@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from conftest import wait_until as until
+from teamworld import shop
 from test_team_handover import ANSWER
-from test_team_tree import shop
 
 from tabmancer import app as app_module
 from tabmancer import handover, teams

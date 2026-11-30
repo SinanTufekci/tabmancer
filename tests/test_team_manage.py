@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
-from test_team_tree import peer, shop, stamp
+from teamworld import peer, shop, stamp
 
 from tabmancer import sessions, teams
 from tabmancer.launch import Launch, Mode

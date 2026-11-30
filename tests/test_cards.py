@@ -4,7 +4,7 @@ counts; the same key or Esc shows everything again; the tokens card opens the st
 from __future__ import annotations
 
 from conftest import wait_until
-from test_team_tree import shop
+from teamworld import shop
 
 from tabmancer.app import SessionPicker
 from tabmancer.statsview import StatsScreen

@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from conftest import box_has_focus, wait_until
-from test_team_tree import ready, shop
+from teamworld import shop
+from test_team_tree import ready
 
 from tabmancer import app as app_module
 from tabmancer import focus, sessions, teams, teamtree

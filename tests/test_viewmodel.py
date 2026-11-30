@@ -10,7 +10,8 @@ from datetime import datetime, timedelta
 
 import pytest
 from conftest import wait_until
-from test_team_tree import ready, shop
+from teamworld import shop
+from test_team_tree import ready
 
 from tabmancer import app as app_module
 from tabmancer import viewmodel as VM

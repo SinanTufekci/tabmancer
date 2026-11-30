@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from conftest import wait_until
-from test_team_tree import peer, send, shop, transcript
+from teamworld import peer, send, shop, transcript
 
 from tabmancer import accounts, actor, agy, gitstate, marks, sessions, shutdowns, store, teams, tokens, usage
 from tabmancer import viewmodel as VM

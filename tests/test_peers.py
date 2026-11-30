@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from conftest import role_of, team_preview, wait_until
-from test_team_tree import peer, send, transcript
+from teamworld import peer, send, transcript
 from textual.app import App
 from textual.widgets import Input, Static, TextArea
 

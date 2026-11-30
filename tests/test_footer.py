@@ -4,7 +4,8 @@ dimmed (never hidden), and the keys keep to the ? screen's groups."""
 from __future__ import annotations
 
 from conftest import wait_until
-from test_team_tree import plain, ready, shop
+from teamworld import shop
+from test_team_tree import plain, ready
 from textual.widgets._footer import FooterKey
 
 from tabmancer import sessions

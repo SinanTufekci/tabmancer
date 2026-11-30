@@ -7,7 +7,8 @@ from dataclasses import replace
 
 import pytest
 from conftest import wait_until
-from test_team_tree import peer, plain, ready, send, shop, transcript
+from teamworld import peer, send, shop, transcript
+from test_team_tree import plain, ready
 
 from tabmancer.app import PANE_LEAST, PANE_MOST, SPLIT_FROM, TEAM_ROW, SessionPicker
 from tabmancer.config import read_json
