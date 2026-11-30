@@ -1,7 +1,7 @@
 """What the dashboard does by itself, through the engine and the real core behind it, with no UI: the
-acting behaviours the terminal dashboard's tests (test_actor_app, test_limits, test_keep_warm,
-test_open_guard) prove through Textual, here driven on engine.Engine with a front that only records. The
-actor lock is a real file (in the test's own config folder), the sessions to continue are saved in the
+acting behaviours the terminal dashboard's tests (test_actor_app_tui, test_limits_tui, test_keep_warm_tui,
+test_open_guard_tui) prove through Textual, here driven on engine.Engine with a front that only records.
+The actor lock is a real file (in the test's own config folder), the sessions to continue are saved in the
 real config.json, a queued handover is claimed for real (actor.first), opening goes through
 actions.open_launches and Openings, the continue prompt through actions.type_continue, and a session's
 state is read from a real transcript. test_engine pins the engine's own decisions with these stood in for.
@@ -359,7 +359,7 @@ def test_a_turn_that_ends_with_a_keep_warm_sleep_running_is_said_to_wait_for_you
     assert [x.session_id for x in next(call[1] for call in front.calls if call[0] == "tell_desktop")] == ["s"]
 
 
-# --- never opened twice; the ones that never came up (test_open_guard) -----------------------------------------
+# --- never opened twice; the ones that never came up (test_open_guard_tui) -------------------------------------
 
 
 def demo(sid: str, title: str) -> Session:

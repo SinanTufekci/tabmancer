@@ -1,6 +1,7 @@
 """Pins and hides as every dashboard and the desktop window make them (marks.change, pin, hide,
 hide_project): read from marks.json as it is now, so what another one changed meanwhile stays. No UI
-here; the dashboard's own tests (test_marks) and the window's (test_desktop_main) press the keys.
+here; the terminal dashboard's own tests (test_marks_tui) and the window's (test_desktop_main) press
+the keys.
 Made-up data only."""
 
 from __future__ import annotations

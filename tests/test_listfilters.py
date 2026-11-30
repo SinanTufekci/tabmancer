@@ -1,6 +1,6 @@
 """The list's filters with no UI (viewmodel, search): the cards, the words, X, one project, pins, Esc
-and the row the cursor keeps. The dashboard's own tests (test_cards, test_marks, test_app ...) show
-the same through its keys."""
+and the row the cursor keeps. The terminal dashboard's own tests (test_cards_tui, test_marks_tui,
+test_app_tui ...) show the same through its keys."""
 
 from __future__ import annotations
 
