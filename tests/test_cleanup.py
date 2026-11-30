@@ -5,7 +5,7 @@ import sys
 import time
 
 import pytest
-from conftest import wait_until
+from conftest import modules_gone, wait_until
 
 from tabmancer import cleanup, cli, desktop, diskclean, sessions, summarize
 from tabmancer.theme import DEFAULT_THEME
@@ -295,6 +295,20 @@ def test_cleanup_with_no_screen_lists_and_says_where_to_pick_by_hand(home, moves
     assert lines[0].startswith("1 sessions use ") and "the old cart" in lines[1]
     assert lines[-1] == cli.CLEAN_UP_BY_HAND.format(how=f"{cli.PROG} desktop" if qt else cli.CORE_INSTALL)
     assert "Settings ▸ Free disk space…" in lines[-1]
+
+
+def test_cleanup_with_the_screen_gone_lists_as_a_core_install_does(home, moves, monkeypatch, capsys):
+    """Once the terminal dashboard leaves, the clean-up screen's module is gone too, Textual there or not:
+    the list, as with no Textual."""
+    _, add = home
+    add("old", prompt="the old cart", days_old=20)
+    modules_gone(monkeypatch, "tabmancer.cleanup")
+    monkeypatch.setattr(desktop, "available", lambda: True)
+    code, out, _ = cleanup_cli(capsys)
+    lines = out.splitlines()
+    assert code == 0 and not moves
+    assert lines[0].startswith("1 sessions use ") and "the old cart" in lines[1]
+    assert lines[-1] == cli.CLEAN_UP_BY_HAND.format(how=f"{cli.PROG} desktop")
 
 
 def test_cleanup_with_no_screen_moves_only_the_closed_ones_older_picks(home, moves, no_screen, monkeypatch, capsys):

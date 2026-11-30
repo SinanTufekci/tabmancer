@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tabmancer import agy, cli, handover, sessions, summarize, teambus, teams, teamview, tokens
+from tabmancer import agy, cli, handover, sessions, summarize, teambus, teams, tokens
 from tabmancer.launch import Launch, Mode
 from tabmancer.sessions import Exit, Session
 
@@ -314,17 +314,6 @@ def test_handover_supports_agy_lead_and_preserves_mixed_lineup(tmp_path, monkeyp
     launches = handover.team_launches(fresh_team, lead_session, written)
     assert launches[-1].cli == "agy" and launches[-1].title == "shop: lead"
     assert "State summary" in (launches[-1].prompt or "")
-
-
-def test_teamview_card_model_and_lineup_graph_show_agy_badge(tmp_path):
-    team = _mixed_team(tmp_path)
-    ui = team.members[2]
-    label, fell = teamview.card_model(None, ui.pick, ui.cli)
-    assert label.startswith("agy") and "high" in label and not fell
-
-    graph = teamview.LineupGraph(team, "#d97757")
-    rendered = graph.render().plain
-    assert "agy" in rendered and "ui" in rendered and "api" in rendered
 
 
 def test_the_bus_command_in_an_agy_role_runs_without_tabmancer(tmp_path):

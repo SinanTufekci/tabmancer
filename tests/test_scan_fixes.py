@@ -4,21 +4,19 @@ transcript, a member started twice, a session missing from the list, a crash, a 
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import pytest
-from conftest import wait_until
 
 from tabmancer import (
-    background,
+    bgjobs,
     context,
     handover,
     launch,
-    newsessions,
+    newforms,
     picks,
     sessions,
     teams,
@@ -77,15 +75,15 @@ def test_a_workspace_takes_a_background_session_for_open(tmp_path):
 
 def test_a_second_linked_team_does_not_take_the_first_ones_name(tmp_path):
     folder = tmp_path / "my-shop-frontends-app"  # cut to 18, it ended in a dash
-    first = newsessions.linked_team(str(folder), "a\nb", picks.Pick(), set())
-    second = newsessions.linked_team(str(folder), "c\nd", picks.Pick(), {first.name})
+    first = newforms.linked_team(str(folder), "a\nb", picks.Pick(), set())
+    second = newforms.linked_team(str(folder), "c\nd", picks.Pick(), {first.name})
     assert first.name != second.name and second.name == teams.clean(second.name)
 
 
 def test_a_background_session_still_starting_is_not_cleared_away():
-    starting = background.Job(id="b1", session_id="s", name="", cwd="", state="working", running=False, started=None)
-    stopped = background.Job(id="b2", session_id="t", name="", cwd="", state="stopped", running=False, started=None)
-    assert background.kind(starting) == "working" and not starting.tidy and stopped.tidy
+    starting = bgjobs.Job(id="b1", session_id="s", name="", cwd="", state="working", running=False, started=None)
+    stopped = bgjobs.Job(id="b2", session_id="t", name="", cwd="", state="stopped", running=False, started=None)
+    assert bgjobs.kind(starting) == "working" and not starting.tidy and stopped.tidy
 
 
 def test_an_idle_member_waiting_for_its_lead_can_be_handed_over():
@@ -135,109 +133,16 @@ def test_where_there_is_no_birth_time_a_transcript_is_born_at_its_first_record(t
     assert born == datetime.fromisoformat("2026-11-01T10:00:00+00:00").timestamp()
 
 
-async def test_s_twice_starts_a_team_once(fake_home, tmp_path, monkeypatch):
-    from tabmancer import app as app_module
-    from tabmancer.app import SessionPicker
-
-    opened = []
-    monkeypatch.setattr(app_module, "open_tabs", lambda launches: opened.extend(launches) or [])
-    team = teams.new_team("shop", str(tmp_path), "Goal", teams.parse_members("api: x"))
-    app = SessionPicker(days=14)
-    async with app.run_test(size=(150, 44)) as pilot:
-        await pilot.pause(0.3)
-        app.open_team(team, teams.start(team, {}))
-        app.open_team(team, teams.start(team, {}))  # again, before the first ones show as open
-        await pilot.pause(0.1)
-    assert sorted(launch.title for launch in opened) == ["shop: api", "shop: lead"]
-
-
 def test_the_handover_and_the_tick_count_follow_the_list_as_it_is_now():
     # Read from the code, as a guard against going back: the handover is given the session as the
-    # list has it now, hiding a project drops its ticks, and the footer's context counts the ticks
-    # (footer.row is given how many, and says them).
-    source = Path(__file__).resolve().parent.parent / "src" / "tabmancer" / "app.py"
-    text = source.read_text(encoding="utf-8")
-    flows = source.with_name("engine.py").read_text(encoding="utf-8")  # handing over: Engine.start_handover
+    # list has it now, and the footer's context counts the ticks (footer.row is given how many, and says
+    # them). The terminal dashboard's half is in test_scan_fixes_tui.
+    source = Path(__file__).resolve().parent.parent / "src" / "tabmancer"
+    flows = (source / "engine.py").read_text(encoding="utf-8")  # handing over: Engine.start_handover
     assert "current = state.sessions.get(session.session_id, session)" in flows
     assert "front.hand_over(current, how)" in flows
-    assert text.count("len(self.selected), self.member_rows)") == 2
-    rules = source.with_name("footer.py").read_text(encoding="utf-8")
+    rules = (source / "footer.py").read_text(encoding="utf-8")
     assert 'return Row("ticked", ticked, anyone)' in rules
-    assert os.path.exists(source)
-
-
-def test_a_background_rows_enter_attaches_to_it():
-    from tabmancer.app import SessionPicker
-
-    app = SessionPicker(days=14)
-    app.background_live = {"bg-1": {"sessionId": "bg-1", "id": "7f3a", "kind": "background"}}
-    session = Session("bg-1", None, cwd="C:/w/api", status=Status.BACKGROUND, exit=Exit.RUNNING,
-                      last_active=datetime.now() - timedelta(minutes=1))
-    made = app.launch_for(session)
-    assert made.mode is Mode.ATTACH and made.argv == ["claude", "attach", "7f3a"]
-
-
-async def test_hiding_a_row_leaves_the_cursor_where_it_was(tmp_path, monkeypatch):
-    # The list is built again on each change, and its cursor went to the top: on the sixth row, x hid
-    # it and the cursor landed on the newest session, so a second x hid that one, never picked.
-    from conftest import _records
-
-    from tabmancer import app as app_module
-    from tabmancer.app import SessionPicker
-
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(app_module, "recent_shutdowns", list)
-    monkeypatch.setattr(app_module, "open_at_shutdown", lambda sessions, shutdowns: set())
-    project = tmp_path / "projects" / "C--work-demo"
-    project.mkdir(parents=True)
-    now = datetime.now().timestamp()
-    for i in range(8):
-        path = project / f"s{i}.jsonl"
-        path.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n"
-                                for r in _records(f"do {i}", "done", f"Task {i}")), encoding="utf-8")
-        os.utime(path, (now - i * 600, now - i * 600))
-    app = SessionPicker(days=14)
-    async with app.run_test(size=(140, 40)) as pilot:
-        await wait_until(pilot, lambda: app.sessions)
-        await pilot.press("down", "down", "down", "down", "down")
-        row, first = app.table.cursor_row, app.current().session_id
-        await pilot.press("x")
-        await pilot.pause(0.2)
-        assert app.table.cursor_row == row and app.current().session_id not in (first, "s0")
-        second = app.current().session_id
-        await pilot.press("x")
-        await pilot.pause(0.2)
-        assert sorted(app.marks.hidden) == sorted([first, second])
-
-
-async def test_a_filter_starts_at_its_newest_match(tmp_path, monkeypatch):
-    # Keeping the cursor's place when its row went (above) also kept it for a filter: on the seventh
-    # row, /alpha landed on the third match, not the newest.
-    from conftest import _records
-
-    from tabmancer import app as app_module
-    from tabmancer.app import SessionPicker
-
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(app_module, "recent_shutdowns", list)
-    monkeypatch.setattr(app_module, "open_at_shutdown", lambda sessions, shutdowns: set())
-    project = tmp_path / "projects" / "C--work-demo"
-    project.mkdir(parents=True)
-    now = datetime.now().timestamp()
-    for i in range(8):
-        word = "alpha" if i < 3 else "beta"
-        path = project / f"s{i}.jsonl"
-        path.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n"
-                                for r in _records(f"do {word} {i}", "done", f"{word} task {i}")), encoding="utf-8")
-        os.utime(path, (now - i * 600, now - i * 600))
-    app = SessionPicker(days=14)
-    async with app.run_test(size=(140, 40)) as pilot:
-        await wait_until(pilot, lambda: app.sessions)
-        await pilot.press(*["down"] * 6)
-        assert app.current().session_id.startswith("s") and "beta" in app.current().title
-        await pilot.press("slash", *"alpha")
-        await pilot.pause(0.3)
-        assert app.current().session_id == "s0"
 
 
 def test_the_hint_to_look_further_back_stays_in_range(tmp_path, monkeypatch):

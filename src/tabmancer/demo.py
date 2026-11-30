@@ -362,8 +362,9 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
     try:
         from . import app as app_module  # the terminal dashboard's own copies, where it is installed
         from . import teamview
-    except ModuleNotFoundError as error:
-        if not (error.name or "").startswith("textual"):
+    except ImportError as error:  # no Textual, or the dashboard's modules gone (`from . import` names the package)
+        if not ((error.name or "").startswith("textual")
+                or error.name in (__package__, f"{__package__}.app", f"{__package__}.teamview")):
             raise
         app_module = teamview = None  # a core install (the desktop window's demo): no dashboard copies
     from .launch import shell_line

@@ -12,9 +12,8 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from conftest import wait_until
 
-from tabmancer import sessions, teamview
+from tabmancer import sessions, teamwords
 from tabmancer.sessions import mark_live, read_session
 
 
@@ -149,37 +148,10 @@ def test_a_members_card_says_until_when_its_cache_is_warm(tmp_path):
     path = transcript(tmp_path, prompt("go"), background("t1", "sleep 3300"), started("t1"), reply())
     session = live(path)
     session.live_state = "resting"
-    label, _, spinning = teamview.status_of(session)
+    label, _, spinning = teamwords.member_status(session)
     assert label == f"idle · warm to {session.warm_until:%H:%M}" and not spinning
     session.live_state = "aside"
-    assert teamview.status_of(session)[0] == "background command"
-
-
-async def test_the_dashboard_rings_when_its_turn_ends_with_a_sleep_running(fake_home, monkeypatch):
-    """The seam: the poll reads the transcript, mark_live tells the sleep apart, and the dashboard
-    sees a session that was working now waiting for you (the bell, j), as with an idle one."""
-    from tabmancer import app as app_module
-    from tabmancer.app import SessionPicker
-
-    path = fake_home / "projects" / "C--work-demo" / "one.jsonl"
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(prompt("fix the bug", 0.2)) + "\n")  # at work: its new message has no reply yet
-    state = {"value": [{"sessionId": "one", "kind": "interactive", "status": "busy"}]}
-    monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: state["value"])
-    monkeypatch.setattr(app_module, "LIVE_REFRESH_SECONDS", 0.1)
-    monkeypatch.setattr(app_module, "FULL_POLL_EVERY", 1)
-    app = SessionPicker(days=14, live=True)
-    bells = []
-    monkeypatch.setattr(app, "bell", lambda: bells.append(1))
-    async with app.run_test() as pilot:
-        await wait_until(pilot, lambda: app.sessions.get("one") and app.sessions["one"].live_state == "busy")
-        assert app.sessions["one"].live_state == "busy"
-        with path.open("a", encoding="utf-8") as f:  # it ends its turn and keeps its cache warm
-            for record in (background("t1", "sleep 3300", 0.1), started("t1", 0.1), reply(minutes_ago=0)):
-                f.write(json.dumps(record) + "\n")
-        await wait_until(pilot, lambda: app.sessions["one"].live_state == "idle")
-        assert app.sessions["one"].live_state == "idle"  # Claude Code still says busy
-        assert bells == [1]
+    assert teamwords.member_status(session)[0] == "background command"
 
 
 def stopped(call: str, task: str = "b1", minutes_ago: float = 2) -> list[dict]:

@@ -1027,9 +1027,9 @@ def clean_up(listing: bool, older: float | None, yes: bool, as_json: bool) -> in
         try:
             from .cleanup import CleanupApp
         except ImportError as error:
-            if not (error.name or "").startswith("textual"):
+            if not (error.name or "").startswith(("textual", f"{__package__}.cleanup")):
                 raise
-            listing = no_screen = True  # a core install: no screen, so the list
+            listing = no_screen = True  # a core install, or the terminal dashboard gone: no screen, so the list
         else:
             CleanupApp().run()
             return 0

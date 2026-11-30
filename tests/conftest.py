@@ -26,6 +26,26 @@ def team_preview(dialog) -> str:
     return f"{title}. {dialog.query_one('#team-preview').render()}"
 
 
+class _Gone:
+    def __init__(self, names):
+        self.names = set(names)
+
+    def find_spec(self, name, path=None, target=None):
+        if name in self.names:
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)  # as for a file not there
+
+
+def modules_gone(monkeypatch, *names: str) -> None:
+    """These modules deleted, as once the terminal dashboard leaves (its archive), not only Textual missing:
+    not loaded, not on their package, and not found again. Put back after the test."""
+    for name in names:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+        package, _, leaf = name.rpartition(".")
+        if package in sys.modules:
+            monkeypatch.delattr(sys.modules[package], leaf, raising=False)
+    monkeypatch.setattr(sys, "meta_path", [_Gone(names), *sys.meta_path])
+
+
 def role_of(argv) -> str:
     """The role a team member starts with: the file its command line names."""
     return Path(argv[list(argv).index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")

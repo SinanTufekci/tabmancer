@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from tabmancer import agy, cli, clis, newsessions, router, summarize, teams
+from tabmancer import agy, cli, clis, newforms, router, summarize, teams
 from tabmancer.config import read_json, write_json
 
 REAL_ASK = summarize.ask  # conftest puts a refusal in its place for every other test
@@ -92,7 +92,7 @@ def test_an_unreadable_config_is_not_written_over(tmp_path):
 ])
 def test_n_starts_the_main_cli_when_it_is_on(listed, main, starts):
     write_json("config.json", {"clis": listed, "main_cli": main})
-    assert newsessions.default_cli() == starts
+    assert newforms.default_cli() == starts
 
 
 # --- team members with no @cli ----------------------------------------------------------------------
@@ -422,45 +422,3 @@ def test_clis_main_takes_one_of_claude_or_agy(names):
 
 
 # --- the , dialog -------------------------------------------------------------------------------------
-
-async def test_m_in_the_cli_dialog_picks_the_main_cli_and_enter_saves_it():
-    from textual.app import App
-
-    from tabmancer.clisettings import CliSettings
-
-    got = []
-
-    class Host(App):
-        def on_mount(self) -> None:
-            self.push_screen(CliSettings(), got.append)
-
-    app = Host()
-    async with app.run_test(size=(110, 40)) as pilot:
-        await pilot.pause()
-        dialog = app.screen
-        assert isinstance(dialog, CliSettings) and "Main CLI: Claude Code" in str(dialog.main_words())
-        await pilot.press("m")
-        words = str(dialog.main_words())
-        assert "Main CLI: Antigravity" in words and "Gemini quota" in words and "never Claude" in words
-        assert clis.main_cli() == "claude"  # nothing saved before Enter
-        await pilot.press("enter")
-        await pilot.pause()
-    assert [saved.after for saved in got] == [["claude", "agy"]]  # agy as main is turned on too (clis.Saved)
-    assert clis.main_cli() == "agy"
-
-
-async def test_esc_in_the_cli_dialog_keeps_the_main_cli():
-    from textual.app import App
-
-    from tabmancer.clisettings import CliSettings
-
-    class Host(App):
-        def on_mount(self) -> None:
-            self.push_screen(CliSettings())
-
-    app = Host()
-    async with app.run_test(size=(110, 40)) as pilot:
-        await pilot.pause()
-        await pilot.press("m", "escape")
-        await pilot.pause()
-    assert clis.main_cli() == "claude" and clis.enabled() == ["claude"]
