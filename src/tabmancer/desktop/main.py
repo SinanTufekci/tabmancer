@@ -31,8 +31,8 @@ the sessions, Esc clears what the list is narrowed to. Pins and hides go to mark
 dashboard changes it (marks.change): what another one changed meanwhile stays, and each shows them at
 its next read; Bit says what a key did. A key not done here is greyed in its menu, the palette and the key bar,
 saying why (done_where). The Team panel (teampanel), a tab beside the list, shows each team's
-picture over its conversation; T brings it to the front. On a team (its card, or its tab with the panel in
-front) s starts it, a adds members and g changes its goal; on the member clicked there (or its row in the
+picture over its conversation; Enter on a team's card brings it to the front, and T makes a new team on every
+press. On a team (its card, or its tab with the panel in front) s starts it, a adds members and g changes its goal; on the member clicked there (or its row in the
 Table) d twice takes it off and H hands it alone over: the terminal team view's keys (teamkeys, one copy), g, d
 and H in a Team menu of their own. Ctrl+K finds any command by a few of its
 words (commandbar): every key as the menus name it, and a team, a project or a session by name.
@@ -166,8 +166,11 @@ LEFT_OUT = {"t"}
 # The dashboard's keys that work here (KEYS names them all); the rest are greyed, saying why (done_where).
 HERE = {"?", "q", "T", "/", "1", "2", "3", "l", "Space", "a", "e", "E", "x", "X", "f", "Tab", "Esc", "Enter", "m",
         "j", "M", "h", "r", "p", "B", ",", "A", "w", "o", "n", "s", "g", "d", "H", "c", "u", "W", "b", "Del"}
-# The window's own words for a key it does its own way: b, Bit here has no pixels or blocks to pick between.
-OWN_WORDS = {"b": "Bit lively, calm, or away (remembered, for the terminal's Bit too)"}
+# The window's own words for a key it does its own way: b, Bit here has no pixels or blocks to pick between; T, a
+# new team on every press, as the Team panel holds the teams (Enter on a team's card, or a click on its tab).
+OWN_WORDS = {"b": "Bit lively, calm, or away (remembered, for the terminal's Bit too)",
+             "T": ("a new team: several sessions on one project with an orchestrator, talking to each other (the "
+                   "Team panel shows the teams: Enter on a team's card, or its tab)")}
 TEAM_GROUP = "The team"
 # The terminal team view's own keys (keys.MONITOR_KEYS' "The team": its a, s, h and x are the dashboard's
 # too, on a team's card): g the team's goal; on a member, picked in the Team panel or its row in the Table, d
@@ -179,9 +182,8 @@ AFTER_SESSION = [group for group, _ in KEYS].index("Work with a session") + 1
 WINDOW_KEYS = [(group, [(key, action, OWN_WORDS.get(key, words)) for key, action, words in entries
                         if key not in LEFT_OUT])
                for group, entries in [*KEYS[:AFTER_SESSION], (TEAM_GROUP, TEAM_KEYS), *KEYS[AFTER_SESSION:]]]
-PICK_MEMBER = "d and H act on a team's member: click one in the Team panel (T), or pick its row in the Table."
-GOAL_PICK = "g changes a team's goal: pick its card, or bring its tab in the Team panel (T)."
-TEAMS_SAID = "The Team panel: T again starts a new team."
+PICK_MEMBER = "d and H act on a team's member: click one in the Team panel, or pick its row in the Table."
+GOAL_PICK = "g changes a team's goal: pick its card, or bring its tab in the Team panel."
 START_ELSEWHERE = "s starts a team, or summarizes a session: pick one."
 # u and W before the store's first count of the tokens (snap.report None till then).
 NOT_COUNTED = "{key} waits for the first count of the tokens: a moment."
@@ -219,7 +221,7 @@ SEVERITY = {"warning": look.AMBER, "error": look.RED}  # how loud what Bit says 
 MENUS = {"Pick and open": "&Open", "Keep the list tidy": "&Tidy", "Work with a session": "&Session",
          TEAM_GROUP: "Te&am",
          "Views": "&Views", "Workspaces": "&Workspaces", "Settings and the rest": "Se&ttings"}
-KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "teams"), ("h", "hand over"), ("c", "continue"), ("M", "monitor"),
+KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "new team"), ("h", "hand over"), ("c", "continue"), ("M", "monitor"),
            ("j", "needs you"), ("/", "filter"), ("A", "accounts"), (commandbar.KEY, "commands"), ("?", "all keys"),
            ("q", "quit")]
 # The top bar's tones (viewmodel.usage_parts, account_parts) as colours.
@@ -664,7 +666,7 @@ class MainWindow(QMainWindow):
         bar = self.menus
         bar.setFont(look.font(9.5))
         self.actions_by_key: dict[str, QAction] = {}
-        doing = {"?": self.show_keys, "q": self.quit_key, "T": self.teams_key, "/": self.find_words,
+        doing = {"?": self.show_keys, "q": self.quit_key, "T": self.new_team, "/": self.find_words,
                  "1": self.only_open, "2": self.only_waiting, "3": self.only_continue, "l": self.toggle_live,
                  "Space": self.toggle, "a": self.toggle_all, "e": self.expand, "E": self.fold_teams, "x": self.hide,
                  "X": self.toggle_hidden, "f": self.pin, "Tab": self.switch_focus, "Esc": self.back,
@@ -1587,20 +1589,12 @@ class MainWindow(QMainWindow):
         self.say(said if saved else f"{said} {NOT_SAVED}", 3 if saved else 8)
 
     def show_teams(self) -> None:
-        """T: the Team panel to the front (back where it was, if it was closed), its tabs to pick with."""
+        """The Team panel to the front (back where it was, if it was closed), its tabs to pick with: Enter on a
+        team's card, a team just made."""
         dock = self.docks["Team"]
         dock.show()
         dock.raise_()
         self.team_panel.tabs.setFocus()
-
-    def teams_key(self) -> None:
-        """T: the Team panel to the front (show_teams); with it in front already, a new team (new_team), as the
-        terminal dashboard's T lists the teams and makes a new one."""
-        if self.team_panel_in_front():
-            self.new_team()
-            return
-        self.show_teams()
-        self.say(TEAMS_SAID)
 
     # --- n and T: fresh sessions, a new team -------------------------------------------------------------
 
@@ -1632,7 +1626,8 @@ class MainWindow(QMainWindow):
         self.show_new_team(built.team.name)
 
     def new_team(self) -> None:
-        """A new team (NewTeamDialog), as the terminal dashboard's T makes one: in team_folder; the folder box
+        """T, on every press: a new team (NewTeamDialog), as the terminal dashboard's T makes one (the Team panel
+        in front or not: Enter on a team's card brings that). In team_folder; the folder box
         completes the folders the sessions are in, newest first; a goal a team at work has already, or adds
         to, is pointed at that team (its open members as the last reading has them)."""
         snap = self.snap

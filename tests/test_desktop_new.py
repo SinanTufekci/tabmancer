@@ -160,7 +160,7 @@ def test_n_linked_while_another_tabmancer_changes_the_teams_starts_nothing_and_s
     assert look.AMBER in shown.bit_line.styleSheet() and not world.tabs and teams.load() == before
 
 
-def test_t_brings_the_team_panel_and_t_again_makes_a_new_team_started_members_first(qapp, window, world, tmp_path):
+def test_t_makes_a_new_team_on_every_press_started_members_first(qapp, window, world, tmp_path):
     here = made_up_lab(tmp_path)
     shown = window()
     shop = shown.snap.team_states["shop"]
@@ -169,10 +169,14 @@ def test_t_brings_the_team_panel_and_t_again_makes_a_new_team_started_members_fi
     taking(shown, replace(shop.sessions[gone], exit=Exit.CLEAN))  # one of shop's members closed since
     snap = shown.snap
     assert not in_front(shown)
-    shown.actions_by_key["T"].trigger()
+    first = by_key(qapp, shown, "T", NewTeamDialog)  # the Team panel behind the list: the dialog all the same
+    assert not in_front(shown)
+    first.reject()
     qapp.processEvents()
-    assert in_front(shown) and said(shown) == "The Team panel: T again starts a new team."
     assert not open_of(shown, NewTeamDialog)
+    shown.show_teams()
+    qapp.processEvents()
+    assert in_front(shown)  # with it in front: the dialog again, below
     picked = next(s for s in snap.sessions.values() if s.cwd and s.title == "Fix the login redirect loop")
     shown.board.reveal(picked.session_id)
     asked = by_key(qapp, shown, "T", NewTeamDialog)
