@@ -52,10 +52,11 @@ jobs:
       - run: uv run --locked pytest -q
       - name: With no extra the dashboard names them
         shell: bash  # -o pipefail: tabmancer's own exit code counts, not grep's alone
+        # The checkout's .venv is uv's, so the words are uv sync --extra ..., not ".[desktop]"
         run: |
-          uv run --locked tabmancer | grep -F '[desktop]'
+          uv run --locked tabmancer | grep -E -- 'the window: +.*(--extra desktop|\[desktop\])'
           if uv run --locked tabmancer --terminal 2> said.txt; then exit 1; fi
-          grep -F '[terminal]' said.txt
+          grep -E -- '--extra terminal|\[terminal\]' said.txt
 
   # A real Mac, where nothing else has run tabmancer yet. Only on a public repository: there the
   # minutes are free, on a private one a Mac minute counts ten times.
