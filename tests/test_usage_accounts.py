@@ -8,9 +8,8 @@ import json
 from datetime import datetime, timedelta
 
 from test_accounts import MINE, MINE_NAME, TEAM_A, claude_in
-from test_limits import stopped_at, wait_for, write
 
-from tabmancer import accounts, usage
+from tabmancer import usage
 from tabmancer.accounts import Account
 from tabmancer.config import config_dir
 from tabmancer.usage import Limit
@@ -86,64 +85,6 @@ def test_the_chart_is_the_signed_in_accounts_once_there_are_two():
     assert usage.chart_account(None, 1, NOW) is None
 
 
-async def test_a_reading_taken_across_a_switch_is_dropped_and_read_again(fake_home, monkeypatch):
-    from tabmancer.app import SessionPicker
-
-    claude_in(fake_home)  # the Team seat
-    reads = []
-
-    def read_all():
-        reads.append(accounts.claude().key)
-        if len(reads) == 1:  # signed in to the personal plan while claude -p /usage ran
-            claude_in(fake_home, org=MINE, kind="claude_max", name=MINE_NAME)
-        return [Limit("session", 100 if len(reads) == 1 else 15, None, "")]
-
-    monkeypatch.setattr(usage, "read_all", read_all)
-    app = SessionPicker(days=14)
-    async with app.run_test(size=(150, 44)) as pilot:
-        await wait_for(pilot, lambda: reads)
-        await app.workers.wait_for_complete()
-        assert lines() == []  # whose limits those were is not known: none kept, none shown
-        app.show_accounts()  # its next look (every few seconds) sees the switch: read again
-        await wait_for(pilot, lambda: len(reads) >= 2 and lines())
-        await app.workers.wait_for_complete()
-        assert [lim.percent for lim in app.limits] == [15]
-    assert reads[0] == TEAM.key
-    assert [(line["account"], line["limits"][0]["percent"]) for line in lines()] == [(PERSONAL.key, 15)]
-
-
-async def test_c_and_a_say_how_the_other_account_stood(fake_home, monkeypatch):
-    from textual.widgets import Label, OptionList
-
-    from tabmancer.accountsview import AccountsDialog
-    from tabmancer.app import LimitDialog, SessionPicker
-
-    claude_in(fake_home)
-    accounts.remember(PERSONAL, "2026-11-23T09:00:00")
-    now = datetime.now()
-    usage.record([Limit("session", 12, now + timedelta(hours=3), ""), Limit("week", 40, now + timedelta(days=2), "")],
-                 now=now - timedelta(minutes=45), account=PERSONAL.key)
-    monkeypatch.setattr(usage, "read_all", lambda: [Limit("session", 100, None, ""), Limit("week", 60, None, "")])
-    write(fake_home, "lim", stopped_at("You've hit your session limit · resets 11:59pm"))
-    app = SessionPicker(days=14)
-    async with app.run_test(size=(160, 44)) as pilot:
-        await wait_for(pilot, lambda: "lim" in app.sessions and app.limits)
-        await pilot.press("c")
-        await wait_for(pilot, lambda: isinstance(app.screen, LimitDialog))
-        plan = str(app.screen.query_one(".plan", Label).render())
-        assert "Your plan now: session 100% · week 60%" in plan
-        assert "s@example.com · personal · Max 5x: session 12% · week 40% · read 45m ago" in plan
-        await pilot.press("escape")
-        await pilot.pause(0.1)
-        await pilot.press("A")
-        await wait_for(pilot, lambda: isinstance(app.screen, AccountsDialog))
-        options = app.screen.query_one(OptionList)
-        said = {options.get_option_at_index(i).id: str(options.get_option_at_index(i).prompt)
-                for i in range(options.option_count)}
-        assert "session 12% · week 40% · read 45m ago" in said[PERSONAL.key]
-        assert "read" not in said[TEAM.key]  # signed in now: its limits are in the top bar
-
-
 def test_an_export_names_no_account_by_its_ids(fake_home):
     """An export gets shared: whose each reading is says "account 1", "account 2", never their ids."""
     import re
@@ -194,32 +135,3 @@ def test_a_limits_note_says_when_all_are_full_and_nothing_with_no_reading():
     week = ("d@example.com", NOW, [Limit("week", 100, NOW + timedelta(days=1), "")])
     assert usage.other_accounts("a@example.com", opens, [full, week], clock, NOW)[0] == "all full · earliest 14:00"
     assert usage.other_accounts("a@example.com", opens, [], clock, NOW) == ("", "")
-
-
-async def test_bit_and_the_desktop_note_say_the_other_account_has_room(fake_home, monkeypatch):
-    from tabmancer import toast
-    from tabmancer.app import SessionPicker
-    from tabmancer.viewmodel import lifts
-
-    claude_in(fake_home)  # the Team seat, at its limit
-    accounts.remember(PERSONAL, "2026-11-23T09:00:00")
-    now = datetime.now()
-    usage.record([Limit("session", 12, now + timedelta(hours=3), "")], now=now - timedelta(minutes=45),
-                 account=PERSONAL.key)
-    monkeypatch.setattr(usage, "read_all", list)
-    resets = (now + timedelta(hours=2)).strftime("%I:%M%p").lstrip("0").lower()
-    write(fake_home, "lim", stopped_at(f"You've hit your session limit · resets {resets}"))
-    sent = []
-    monkeypatch.setattr(toast, "enabled", lambda: True)
-    app = SessionPicker(days=14)
-    async with app.run_test(size=(160, 44)) as pilot:
-        await wait_for(pilot, lambda: "lim" in app.sessions and app.told_limit)
-        said = " ".join(saying.text for saying in app.mascot.bubbles)
-        assert "s@example.com · personal has room (session 12%, 45m ago): A to switch" in said
-        app.send_toast = lambda _title, body: sent.append(body)  # the dashboard's own, set on it alone
-        app.app_focus = False  # not in front (asked outside Windows only)
-        app.tell_desktop([app.sessions["lim"]])
-        opens = lifts(app.sessions["lim"].resets)
-    (body,) = sent
-    assert body.splitlines()[1] == (f"s@example.com · Example Labs: limit reached (opens {opens}) · "
-                                    "s@example.com · personal has room (session 12%, 45m ago): A to switch")

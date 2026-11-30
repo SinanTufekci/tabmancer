@@ -11,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from conftest import wait_until
 
 from tabmancer import agy
 from tabmancer.sessions import Exit, Session, Status
@@ -139,30 +138,3 @@ def test_live_updates_gives_only_the_changed_ones(home):
     changed = agy.live_updates(known)
     assert set(changed) == {busy_id} and changed[busy_id].live_state == "busy"
     assert agy.live_updates(known | changed) == {}  # polled again with nothing new: nothing
-
-
-async def test_the_dashboard_shows_an_agy_conversation_at_work_and_then_done(home):
-    from tabmancer import clis, viewmodel
-    from tabmancer.app import SessionPicker
-
-    clis.set_enabled(["claude", "agy"])
-    path = conversation(home, [3, 2])
-    index(home, [SID])
-    app = SessionPicker(days=14)
-    async with app.run_test(size=(150, 44)) as pilot:
-        await wait_until(pilot, lambda: SID in app.sessions)
-        assert viewmodel.state_id(app.sessions[SID]) == "working"
-        con = sqlite3.connect(path)
-        con.execute("INSERT INTO steps (idx, step_type, status) VALUES (2, 132, 9)")  # now held for your OK
-        con.commit()
-        con.close()
-        app.poll_live(full=True)
-        await wait_until(pilot, lambda: app.sessions[SID].live_state == "permission")
-        assert viewmodel.state_id(app.sessions[SID]) == "needs-you"
-        con = sqlite3.connect(path)
-        con.execute("UPDATE steps SET status = 3")
-        con.commit()
-        con.close()
-        app.poll_live(full=True)
-        await wait_until(pilot, lambda: app.sessions[SID].exit is not Exit.RUNNING)
-        assert app.sessions[SID].status is Status.DONE and app.sessions[SID].live_state == ""

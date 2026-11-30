@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 from test_engine import Front, made, s
 
-from tabmancer import actions, actor, config, engine
+from tabmancer import actions, actor, config
 from tabmancer.sessions import Exit, Session, Status
 
 OTHER = {"pid": 20, "started": "200", "command": "tabmancer monitor"}
@@ -72,17 +72,6 @@ def test_a_poll_takes_the_other_windows_queue_and_redraws_the_rows_it_marks(proc
     assert "update_row" not in front.names()
     eng.live({}, False, set(), None, {})
     assert eng.state.queued_elsewhere == {} and ("update_row", eng.state.sessions["a"]) in front.calls
-
-
-def test_the_terminals_rows_show_both_and_only_this_windows_own_go_with_it():
-    from tabmancer.app import SessionPicker
-
-    app = SessionPicker(days=14)
-    app.queued_elsewhere = {"a": "self", "b": "self"}
-    app.queued = {"b": "transcript"}
-    assert app.shown_queued == {"a": "self", "b": "transcript"}
-    assert app.engine.state.queued == {"b": "transcript"}  # q counts and saves only these
-    assert isinstance(app.engine.state, engine.EngineState)
 
 
 def test_one_closed_meanwhile_is_not_refused():

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from tabmancer import teams, teamtree, teamview
+from tabmancer import teams
 from tabmancer import viewmodel as VM
 
 
@@ -42,8 +42,3 @@ def test_the_lanes_you_first_then_the_team_then_anyone_else():
     assert VM.lanes_of(team, []) == ["lead", "api"]
     assert VM.lanes_of(team, [msg("tabmancer", "api", "x"), msg("stranger", "lead", "y")]) == [
         teams.YOU, "lead", "api", VM.OTHER]
-
-
-def test_one_copy_named_where_it_was():
-    assert teamtree.lanes_of is VM.lanes_of and teamtree.OTHER == VM.OTHER
-    assert teamtree.FLIGHT_SECONDS == teamview.FLIGHT_SECONDS == VM.FLIGHT_SECONDS

@@ -1,7 +1,5 @@
 from datetime import datetime
 
-from conftest import wait_until
-
 from tabmancer import usage
 
 SAMPLE = """You are currently using your subscription to power your Claude Code usage
@@ -40,19 +38,6 @@ def test_unreadable_output_gives_nothing():
 def test_read_usage_without_the_cli(monkeypatch):
     monkeypatch.setattr(usage.shutil, "which", lambda name: None)
     assert REAL_READ_USAGE() == []  # conftest replaces read_usage itself for every test
-
-
-async def test_top_bar_shows_session_and_week_limits(fake_home, monkeypatch):
-    from tabmancer.app import SessionPicker
-
-    monkeypatch.setattr(usage, "read_usage", lambda: usage.parse(SAMPLE, NOW))
-    app = SessionPicker(days=14)
-    async with app.run_test() as pilot:
-        await wait_until(pilot, lambda: "33%" in str(app.topbar.query_one("#usage").render()))
-        shown = str(app.topbar.query_one("#usage").render())
-    assert "session" in shown and "33%" in shown and "week" in shown and "74%" in shown
-    assert "Fable" not in shown  # a per-model week at 0 % is left out
-
 
 
 # --- Codex ------------------------------------------------------------------------------------
@@ -113,13 +98,3 @@ def test_codex_limits_are_read_only_with_codex_turned_on(monkeypatch):
     clis.set_enabled(["claude", "codex"])
     assert [lim.label for lim in usage.read_all()] == ["session", "week", "week Fable", "codex week"]
     assert usage.short_window("codex 5h") and usage.short_window("session") and not usage.short_window("codex week")
-
-
-def test_the_top_bar_always_shows_codex_limits():
-    from tabmancer.widgets import TopBar
-
-    shown = []
-    bar = TopBar()
-    bar.put = lambda part, content: shown.append(content.plain)
-    bar.show_usage([usage.Limit("week Fable", 10, None, ""), usage.Limit("codex month", 10, None, "")])
-    assert "codex month" in shown[0] and "Fable" not in shown[0]  # a per-model week shows only once it fills

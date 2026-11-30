@@ -5,7 +5,8 @@ from __future__ import annotations
 from conftest import wait_until
 
 from tabmancer.app import SessionPicker
-from tabmancer.keysview import KEYS, KeysScreen
+from tabmancer.keys import KEYS
+from tabmancer.keysview import KeysScreen
 
 
 def test_every_key_of_the_dashboard_is_explained():
