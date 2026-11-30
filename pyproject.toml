@@ -5,15 +5,14 @@ build-backend = "hatchling.build"
 [project]
 name = "tabmancer"
 dynamic = ["version", "readme"]
-description = "A terminal dashboard for coding-agent sessions (Claude Code, Codex, Antigravity): see what they are doing, run them as teams, call them back after a reboot"
+description = "A dashboard for coding-agent sessions (Claude Code, Codex, Antigravity): see what they are doing, run them as teams, call them back after a reboot"
 license = "Apache-2.0 AND CC-BY-4.0"
 license-files = ["LICENSE", "LICENSE-BIT", "NOTICE"]
 authors = [{ name = "Sinan Tüfekci" }]
 requires-python = ">=3.10"
 dependencies = [
-    "rich>=14.2",  # doctor, stats, tokens, wrapped and report print with it; Textual's own floor
+    "rich>=14.2",  # doctor, stats, tokens, wrapped and report print with it
     "send2trash>=1.8",
-    "textual>=8.2,<9",  # sixel.py leans on Textual internals: raise the ceiling on purpose, after the newest-textual job is green
 ]
 keywords = ["claude-code", "codex", "coding-agents", "sessions", "dashboard", "resume", "windows-terminal", "tui", "textual"]
 classifiers = [
@@ -33,6 +32,10 @@ classifiers = [
 # LGPL, used as they are installed. No Add-ons: Qt Charts and Qt Graphs are GPL, so charts are drawn
 # by hand. Nothing outside tabmancer.desktop imports Qt; without it tabmancer runs as ever.
 desktop = ["PySide6-Essentials>=6.8"]
+# The terminal dashboard (`tabmancer --terminal`, `pip install "tabmancer[terminal]"`), out of the core since
+# 0.2.0: bare `tabmancer` runs it where Qt is not. Both extras go together. Frozen: fixes only.
+# sixel.py leans on Textual internals: raise the ceiling on purpose, after the newest-textual job is green.
+terminal = ["textual>=8.2,<9"]
 
 [project.urls]
 Homepage = "https://github.com/SinanTufekci/tabmancer"

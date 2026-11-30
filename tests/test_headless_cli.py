@@ -1,6 +1,6 @@
 """The CLI's commands run headless: with neither Textual nor Qt importable, each prints what it prints
-on a made-up home (demo.prepare), in folders of the test's own. What the terminal dashboard is
-archived without, and what a desktop window's stats stand on.
+on a made-up home (demo.prepare), in folders of the test's own. What a core install (neither the
+terminal extra nor the desktop one) runs, and what a desktop window's stats stand on.
 
 Each command runs in a subprocess of its own, with textual, PySide6 and shiboken6 blocked by a
 meta_path finder. An audit hook stops the command should it open anything of the real Claude Code,
@@ -21,6 +21,7 @@ import tabmancer
 
 SOURCE = Path(tabmancer.__file__).parent.parent
 BLOCKED = ("textual", "PySide6", "shiboken6")
+CHOICES = "comes with one of tabmancer's extras since 0.2.0"  # extras.choices: neither extra is there
 REAL_HOME = Path.home()
 GUARD = """
 import os, sys
@@ -137,12 +138,12 @@ def test_a_command_runs_without_textual_or_qt(home, name):
 
 def test_doctor_checks_without_textual_or_qt(home):
     """With no claude on PATH it finds a fault (exit 1) and says so, and checks the rest: the
-    transcripts, and how Bit is drawn (bitart.way_of, not the mascot's widget)."""
+    transcripts, and Bit's row (no terminal dashboard here: the terminal is not asked)."""
     done = run(home, "doctor")
     assert "blocked:" not in done.stderr and "the test " not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 1 and "LOADED []" in done.stderr
     assert "Claude Code CLI (claude) is not on PATH" in done.stdout
-    assert "Endings readable" in done.stdout and "Bit" in done.stdout
+    assert "Endings readable" in done.stdout and "Bit lives in the window here" in done.stdout
 
 
 def test_new_builds_its_launches_without_textual_or_qt(home, tmp_path):
@@ -159,12 +160,13 @@ def test_new_builds_its_launches_without_textual_or_qt(home, tmp_path):
 
 
 def test_no_command_without_textual_or_qt_says_how_to_get_the_window(home):
-    """A core install's `tabmancer`: no terminal dashboard and no Qt, so the install line and the
-    commands, and exit 0."""
+    """A core install's `tabmancer`: no terminal dashboard and no Qt, so both extras to add (an upgrade
+    from 0.1.x lands here) and the commands, and exit 0."""
     done = run(home)
     assert "the test " not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 0 and "LOADED []" in done.stderr, done.stderr[-3000:]
-    assert 'uv tool install "tabmancer[desktop]"' in done.stdout
+    assert f"The dashboard {CHOICES}" in done.stdout
+    assert all(f"{word}]" in done.stdout for word in ("[desktop", "[terminal", "[desktop,terminal"))
     assert "cleanup" in done.stdout and "doctor" in done.stdout  # the command list
 
 
@@ -179,8 +181,8 @@ WINDOWS = {  # what opened the terminal dashboard, and the desktop window it ope
     "team watch": (["team", "watch", "shop"], "WINDOW True 'shop' False 14 False '' ''"),  # desktop --monitor shop
     "team watch, no team": (["team", "watch"], "WINDOW True '' False 14 False '' ''"),  # the window asks which
 }
-DEPRECATED = {"live": "tabmancer live is now the window's Live view (l); tabmancer --terminal live",
-              "team": "tabmancer team watch is now tabmancer desktop --monitor; tabmancer --terminal team watch"}
+DEPRECATED = {"live": "tabmancer live is now the window's Live view (l).",  # no Textual: no --terminal one
+              "team": "tabmancer team watch is now tabmancer desktop --monitor."}
 
 
 @pytest.mark.parametrize("name", list(WINDOWS))
@@ -203,13 +205,12 @@ def test_the_desktop_window_opens_instead(home, name):
 
 @pytest.mark.parametrize(("command", "what"), [(["--demo"], "The demo"),
                                                (["team", "watch", "shop"], "A team's monitor")])
-def test_without_textual_or_qt_they_say_how_to_get_the_window(home, command, what):
+def test_without_textual_or_qt_they_name_both_extras(home, command, what):
     done = run(home, *command)
     assert "the test " not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 0 and "LOADED []" in done.stderr, done.stderr[-3000:]
-    assert f'{what} is a desktop window, which needs Qt: uv tool install "tabmancer[desktop]"' in done.stdout
+    assert f"{what} {CHOICES}" in done.stdout and "[terminal]" in done.stdout
     assert ("doctor" in done.stdout) == (command == ["--demo"])  # the command list, as bare tabmancer says it
-    assert "The terminal one runs as before" not in done.stdout  # nothing to offer without Textual
 
 
 WATCHED = {  # team watch with neither Textual nor Qt: what `team who` says, then the hint; exit code
@@ -227,36 +228,37 @@ def test_team_watch_without_textual_or_qt_says_who_is_in_the_team(home, name):
     assert done.returncode == code and "LOADED []" in done.stderr, done.stderr[-3000:]
     for word in words:
         assert word in done.stdout, done.stdout[-3000:]
-    hint = "A team's monitor is a desktop window, which needs Qt"
-    assert done.stdout.rstrip().endswith(f'{hint}: uv tool install "tabmancer[desktop]"'), done.stdout[-3000:]
+    assert f"A team's monitor {CHOICES}" in done.stdout, done.stdout[-3000:]
+    assert done.stdout.rstrip().splitlines()[-1].lstrip().startswith("both:"), done.stdout[-3000:]  # the hint last
 
 
 def test_team_watch_without_textual_or_qt_says_there_is_no_such_team(home):
     done = run(home, "team", "watch", "docs")
     assert "the test " not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 1 and "There is no team docs. Teams: shop." in done.stderr
-    assert "A team's monitor is a desktop window, which needs Qt" in done.stdout
+    assert f"A team's monitor {CHOICES}" in done.stdout
 
 
-def test_live_without_qt_says_it_is_the_windows_live_view_and_how_to_get_it(home):
+def test_live_without_textual_or_qt_names_both_extras(home):
     done = run(home, "live")
     assert "the test " not in done.stderr and "Traceback" not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 1 and "LOADED []" in done.stderr  # it could not do what it was asked
-    assert DEPRECATED["live"] in done.stderr
-    assert 'The dashboard is a desktop window, which needs Qt: uv tool install "tabmancer[desktop]"' in done.stdout
+    assert " is now " not in done.stderr  # no window to say it is
+    assert f"The dashboard {CHOICES}" in done.stdout
 
 
+MISSING = "The terminal dashboard is the terminal extra since 0.2.0: "  # extras.terminal_missing
 TERMINAL = {  # --terminal without Textual: what it says on stderr, and its exit code
-    "alone": ([], "The terminal dashboard is not installed (no Textual)", 1),
-    "--demo": (["--demo"], "The terminal dashboard is not installed (no Textual)", 1),
-    "live": (["live"], "The terminal dashboard is not installed (no Textual)", 1),
-    "team watch": (["team", "watch", "shop"], "The terminal monitor is not installed (no Textual)", 1),
+    "alone": ([], MISSING, 1),
+    "--demo": (["--demo"], MISSING, 1),
+    "live": (["live"], MISSING, 1),
+    "team watch": (["team", "watch", "shop"], MISSING, 1),
     "with list": (["list"], "--terminal is the terminal dashboard: alone, with --demo, live or team watch", 2),
 }
 
 
 @pytest.mark.parametrize("name", list(TERMINAL))
-def test_terminal_without_textual_says_it_is_not_installed(home, name):
+def test_terminal_without_textual_says_how_to_add_its_extra(home, name):
     given, said, code = TERMINAL[name]
     done = run(home, "--terminal", *given)
     assert "the test " not in done.stderr and "Traceback" not in done.stderr, done.stderr[-3000:]

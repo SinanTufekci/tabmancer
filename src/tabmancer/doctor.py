@@ -14,7 +14,7 @@ import subprocess
 import sys
 from datetime import datetime, timedelta
 
-from . import __version__, accounts, claudeupdate, clis, sixel, summarize, tokens, updates, workspaces
+from . import __version__, accounts, claudeupdate, clis, extras, sixel, summarize, tokens, updates, workspaces
 from .bitart import way_of
 from .config import config_dir, read_json
 from .launch import clean_env, terminal_kind
@@ -222,7 +222,8 @@ def _an_agy_member() -> bool:
 
 def shortcut_check() -> Result | None:
     """Whether the desktop shortcut starts the dashboard as it is now: the window (shortcuts.window_argv),
-    or without Qt the terminal dashboard (--terminal) in its own named Windows Terminal window. One
+    or without Qt the terminal dashboard (--terminal, the terminal extra) in its own named Windows Terminal
+    window; a --terminal one where Textual is gone (a 0.1.x install upgraded) says how to add it. One
     written before the window took over starts bare `tabmancer` in a terminal tab, which now opens the
     window from a console it closes with (or, without Qt, says how to get it and is gone); one older
     still also sends what opens by itself to the window used last. Only read: tabmancer shortcut writes
@@ -244,9 +245,13 @@ def shortcut_check() -> Result | None:
             target.endswith("-desktop.exe") or args[-1:] == ["desktop"]):
         if desktop.available():
             return "ok", "The desktop shortcut opens the dashboard's window."
-        return "warn", f"The desktop shortcut opens the dashboard's window, which needs Qt: {desktop.INSTALL}"
+        return "warn", ("The desktop shortcut opens the dashboard's window, which needs Qt: "
+                        f"{extras.install(extras.DESKTOP)}")
     if target != "wt.exe":
         return None
+    if shortcuts.TERMINAL in found[1] and not extras.installed(extras.TERMINAL):  # 0.1.x's, upgraded past 0.2.0
+        return "warn", ("The desktop shortcut starts the terminal dashboard, which is the terminal extra since "
+                        f"{extras.SINCE}: {extras.install(extras.TERMINAL)}, or for the window {again}")
     if desktop.available() or shortcuts.TERMINAL not in found[1]:
         return "warn", ("The desktop shortcut opens the dashboard in a terminal tab, as before the window took "
                         f"over: {again}")
@@ -280,7 +285,10 @@ def claude_update_check() -> Result:
 
 def bit_check() -> Result:
     """How Bit is drawn in this terminal: in real pixels (and at what cell size), in block
-    characters (and why), or not at all. What to look at first when Bit looks wrong somewhere."""
+    characters (and why), or not at all. What to look at first when Bit looks wrong somewhere. Without
+    the terminal extra there is no terminal dashboard to draw it in: the terminal is not asked."""
+    if not extras.installed(extras.TERMINAL):
+        return "ok", "Bit lives in the window here: the terminal dashboard (the terminal extra) is not installed."
     saved = read_json("config.json")
     way = way_of(saved.get("mascot") if isinstance(saved, dict) else None)
     if way == "away":

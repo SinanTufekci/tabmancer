@@ -144,6 +144,9 @@ def test_the_cli_dialog_says_which_clis_are_listed_now():
 
 
 def test_doctor_says_how_bit_is_drawn_without_a_terminal_to_ask(monkeypatch):
+    from tabmancer import extras
+
+    monkeypatch.setattr(extras, "installed", lambda extra: True)  # the terminal dashboard draws Bit
     monkeypatch.setenv("TABMANCER_SIXEL", "0")
     assert doctor.bit_check() == ("ok", "Bit is drawn in block characters: TABMANCER_SIXEL=0.")
     monkeypatch.delenv("TABMANCER_SIXEL")

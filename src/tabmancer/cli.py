@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import math
 import os
@@ -61,10 +60,10 @@ def main(argv: list[str] | None = None) -> None:
     # The Windows Terminal window the dashboard runs in, by the name tabmancer's own launcher gave it
     # (wt -w <name>): what opens by itself goes there. A monitor is told the dashboard's.
     parser.add_argument("--tabs-window", default="", help=argparse.SUPPRESS)
-    # The terminal dashboard while the window takes over: one flag, which the archive drops (shortcuts.TERMINAL).
+    # The terminal dashboard, from the terminal extra (shortcuts.TERMINAL): bare tabmancer opens it where Qt is not.
     parser.add_argument(shortcuts.TERMINAL, dest="terminal", action="store_true",
-                        help="the terminal dashboard, as before the window (being retired): alone, with --demo, "
-                             "live or team watch")
+                        help='the terminal dashboard (the terminal extra, "tabmancer[terminal]"): alone, with '
+                             "--demo, live or team watch")
     parser.set_defaults(days=None, all=False)  # 14, or a week for report: see below
     sub = parser.add_subparsers(dest="command", metavar="command")
     listing = sub.add_parser("list", parents=[filters],
@@ -232,9 +231,9 @@ def main(argv: list[str] | None = None) -> None:
         if args.action == "watch" and args.terminal:
             sys.exit(team_watch(args.team, args.days, args.tabs_window))
         if args.action == "watch":
-            print(f"{PROG} team watch is now {PROG} desktop --monitor; "
-                  f"{PROG} {shortcuts.TERMINAL} team watch is the terminal one, for now.", file=sys.stderr)
-            sys.exit(monitor_or_install(args.team))
+            moved(f"{PROG} team watch is now {PROG} desktop --monitor",
+                  f"{PROG} {shortcuts.TERMINAL} team watch is the terminal one")
+            sys.exit(monitor_or_install(args.team, args.days, args.tabs_window))
         if not args.team:
             parser.error(f"team {args.action} needs the team's name")
         if args.action in ("add", "start"):
@@ -257,8 +256,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.terminal:
             terminal_dashboard(args.days, args.all, live=True, tabs_window=args.tabs_window)
         else:
-            print(f"{PROG} live is now the window's Live view (l); "
-                  f"{PROG} {shortcuts.TERMINAL} live is the terminal one, for now.", file=sys.stderr)
+            moved(f"{PROG} live is now the window's Live view (l)", f"{PROG} {shortcuts.TERMINAL} live is the terminal one")
             sys.exit(window_or_install(parser, days=args.days, include_all=args.all, tabs_window=args.tabs_window,
                                        view="live"))
     elif args.command == "mcp":
@@ -277,13 +275,26 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(window_or_install(parser, days=args.days, include_all=args.all, tabs_window=args.tabs_window))
 
 
+def moved(now: str, terminal: str) -> None:
+    """`live` and `team watch` opening the window: one line on stderr saying what they are now, and where
+    Textual is too, the terminal one's command. Nothing when Qt is not there: the terminal one opens, or
+    the extras are named."""
+    from . import desktop
+
+    if desktop.available():
+        print(f"{now}; {terminal}." if has_textual() else f"{now}.", file=sys.stderr)
+
+
 def terminal_dashboard(days: float, include_all: bool, demo: bool = False, live: bool = False,
                        tabs_window: str = "") -> None:
-    """`tabmancer --terminal`: the terminal dashboard, as it was before the window took over; with demo
-    over the made-up sessions (`--terminal --demo`), with live on its live view (`--terminal live`).
-    Being retired: this, team_watch's terminal monitor and shortcuts.TERMINAL go when it is archived."""
+    """`tabmancer --terminal`: the terminal dashboard, from the terminal extra (Textual; frozen: fixes only,
+    new features go to the window); with demo over the made-up sessions (`--terminal --demo`), with live
+    on its live view (`--terminal live`). Bare `tabmancer` runs it too where Qt is not (window_or_install).
+    Without Textual it says how to add it (extras.terminal_missing) and exits 1."""
     if not has_textual():
-        sys.exit(f"The terminal dashboard is not installed (no Textual). The dashboard is the window: {PROG}")
+        from . import extras
+
+        sys.exit(extras.terminal_missing())
     if demo:
         from .demo import run
 
@@ -532,13 +543,14 @@ def watched_team(name: str) -> tuple[str, str]:
     return (working[0] if len(working) == 1 else ""), ""
 
 
-def monitor_or_install(name: str) -> int:
-    """`tabmancer team watch [team]`: the desktop monitor (`tabmancer desktop --monitor`); without Qt,
-    who is in the team (as `team who` says it) and how to get the monitor."""
+def monitor_or_install(name: str, days: float = 14, tabs_window: str = "") -> int:
+    """`tabmancer team watch [team]`: the desktop monitor (`tabmancer desktop --monitor`), else the terminal
+    one (team_watch) where Textual is; with neither, who is in the team (as `team who` says it) and how to
+    get a monitor."""
     from . import desktop
 
-    if desktop.available():
-        return window_or_install(team=name or "")
+    if desktop.available() or has_textual():
+        return window_or_install(team=name or "", days=days, tabs_window=tabs_window)
     team, problem = watched_team(name)
     if problem:
         print(problem, file=sys.stderr)
@@ -555,10 +567,12 @@ def monitor_or_install(name: str) -> int:
 def team_watch(name: str, days: float, tabs_window: str = "") -> int:
     """`tabmancer --terminal team watch [team]`: the team's terminal monitor, in this window. It acts
     only when asked (no limits continued, no toasts, no updates): the dashboard stays the one that
-    does. Being retired with the terminal dashboard (terminal_dashboard)."""
+    does. From the terminal extra, as the terminal dashboard (terminal_dashboard): without Textual it
+    says how to add it."""
     if not has_textual():
-        print(f"The terminal monitor is not installed (no Textual). The monitor is a window: "
-              f"{PROG} desktop --monitor", file=sys.stderr)
+        from . import extras
+
+        print(extras.terminal_missing(), file=sys.stderr)
         return 1
     team, problem = watched_team(name)
     if problem:
@@ -575,9 +589,13 @@ def team_watch(name: str, days: float, tabs_window: str = "") -> int:
 
 def m_opens(choice: str) -> int:
     """`tabmancer desktop --m-opens terminal|desktop`, deprecated: which monitor M in the terminal
-    dashboard opens (M in the window opens its own). Kept, and said so, till the terminal one goes."""
-    from . import desktop
+    dashboard opens (M in the window opens its own). Without Textual there is no such M: it says how to
+    add the terminal extra, saves nothing and exits 1."""
+    from . import desktop, extras
 
+    if not has_textual():
+        print(f"--m-opens sets what M in the terminal dashboard opens. {extras.terminal_missing()}", file=sys.stderr)
+        return 1
     print(f"--m-opens is deprecated: it sets only what M in the terminal dashboard ({PROG} {shortcuts.TERMINAL}) "
           "opens; M in the window opens its own monitor.", file=sys.stderr)
     merge_json("config.json", monitor=choice)
@@ -587,40 +605,42 @@ def m_opens(choice: str) -> int:
         print("M in the dashboard opens the team's monitor in the desktop window.")
     else:
         print("M in the dashboard opens the team's monitor in the desktop window once Qt is installed "
-              f"({desktop.INSTALL}); till then, in a terminal window.")
+              f"({extras.install(extras.DESKTOP)}); till then, in a terminal window.")
     return 0
 
 
-CORE_INSTALL = 'uv tool install "tabmancer[desktop]"'
-# `tabmancer cleanup` with no screen to pick in (a core install): where to pick them by hand
+# `tabmancer cleanup` with no screen to pick in (no Textual): where to pick them by hand
 CLEAN_UP_BY_HAND = "To pick them by hand: {how}, then Settings ▸ Free disk space… in the window."
 
 
 def has_textual() -> bool:
-    """Whether the terminal dashboard can run (`tabmancer --terminal`): Textual installed."""
-    try:
-        return importlib.util.find_spec("textual") is not None
-    except ImportError:
-        return False
+    """Whether the terminal dashboard can run (`tabmancer --terminal`): the terminal extra (Textual) installed."""
+    from . import extras
+
+    return extras.installed(extras.TERMINAL)
 
 
 def window_or_install(parser: argparse.ArgumentParser | None = None, demo: bool = False,
                       team: str | None = None, days: float = 14, include_all: bool = False,
                       tabs_window: str = "", view: str = "") -> int:
-    """`tabmancer`, `--demo`, `live` and `team watch`: the desktop window if Qt is there (the dashboard,
-    over the made-up sessions with demo, or a team's monitor with team: "" asks which), the way
-    `tabmancer desktop` opens it; else how to add it, the terminal dashboard while it is kept, and with
-    parser what the commands are (exit 0: they work as they are). days and include_all: --days and
-    --all, which the window lists by as the terminal's did; tabs_window: --tabs-window, the Windows
-    Terminal window its tabs go to; view: the view it opens on (`live`). `live` without Qt exits 1."""
-    from . import desktop
+    """`tabmancer`, `--demo`, `live` and `team watch`: whichever dashboard is installed. The desktop window
+    if Qt is there (the dashboard, over the made-up sessions with demo, or a team's monitor with team: ""
+    asks which), the way `tabmancer desktop` opens it; else the terminal one if Textual is (the same, as
+    `tabmancer --terminal` runs it); else the extras to add (extras.choices) and with parser what the
+    commands are (exit 0: they work as they are). days and include_all: --days and --all, which both list
+    by; tabs_window: --tabs-window, the Windows Terminal window its tabs go to; view: the view it opens on
+    (`live`). `live` with neither exits 1."""
+    from . import desktop, extras
 
     if desktop.available():
         return desktop_window(team is not None, team or "", demo, days, include_all, tabs_window, view)
-    what = "A team's monitor" if team is not None else "The demo" if demo else "The dashboard"
-    print(f"{what} is a desktop window, which needs Qt: {CORE_INSTALL}")
     if has_textual():
-        print(f"The terminal one runs as before, for now: {PROG} {shortcuts.TERMINAL}")
+        if team is not None:
+            return team_watch(team, days, tabs_window)
+        terminal_dashboard(days, include_all, demo=demo, live=view == "live", tabs_window=tabs_window)
+        return 0
+    what = "A team's monitor" if team is not None else "The demo" if demo else "The dashboard"
+    print(extras.choices(what))
     if parser is not None:
         print(f"Without it the commands work as they are:\n\n{parser.format_help()}")
     return 1 if view else 0
@@ -630,16 +650,17 @@ def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 1
                    include_all: bool = False, tabs_window: str = "", view: str = "") -> int:
     """`tabmancer desktop`: the dashboard in a Qt window, from the desktop extra, listing the sessions
     of the last days (--days) and with include_all those tools started too (--all); with --monitor
-    [team], a team's monitor. Without Qt it says how to add it; the terminal dashboard and monitor
-    (team watch) are there either way. The dashboard's tabs go into one named Windows Terminal window:
+    [team], a team's monitor. Without Qt it says how to add it, and where Textual is, the terminal
+    dashboard and monitor's commands. The dashboard's tabs go into one named Windows Terminal window:
     tabs_window (--tabs-window), else the terminal dashboard's own (shortcuts.DASHBOARD_WINDOW), as
     launch.gui_tabs says. view: the view the dashboard opens on ("live" for `tabmancer live`), else its own."""
-    from . import desktop
+    from . import desktop, extras
 
     if not desktop.available():
-        print(f"The desktop window needs Qt, from the desktop extra: {desktop.INSTALL}", file=sys.stderr)
+        print(f"The desktop window needs Qt, from the desktop extra: {extras.install(extras.DESKTOP)}",
+              file=sys.stderr)
         if has_textual():
-            print(f"The terminal ones need nothing more, for now: {PROG} {shortcuts.TERMINAL}, and "
+            print(f"The terminal ones need nothing more: {PROG} {shortcuts.TERMINAL}, and "
                   f"{PROG} {shortcuts.TERMINAL} team watch [team]", file=sys.stderr)
         return 1
     if not monitor and not name:
@@ -1015,8 +1036,8 @@ def clean_up(listing: bool, older: float | None, yes: bool, as_json: bool) -> in
     """`tabmancer cleanup`: the screen, where Textual is installed and no flag is given; else plain
     text. --list lists, --older DAYS says what it would move, and only --yes with --older moves:
     never everything by accident. Which are open is asked again as they move (diskclean.trash). With
-    --older, the line on top is the screen's (cleanupwords.status: what is picked, and its size). A core
-    install (no screen) lists, and says where to pick them by hand: the desktop window."""
+    --older, the line on top is the screen's (cleanupwords.status: what is picked, and its size). With no
+    screen (no terminal extra) it lists, and says where to pick them by hand: the desktop window."""
     from . import cleanupwords, diskclean
 
     if yes and older is None:
@@ -1029,7 +1050,7 @@ def clean_up(listing: bool, older: float | None, yes: bool, as_json: bool) -> in
         except ImportError as error:
             if not (error.name or "").startswith(("textual", f"{__package__}.cleanup")):
                 raise
-            listing = no_screen = True  # a core install, or the terminal dashboard gone: no screen, so the list
+            listing = no_screen = True  # no terminal extra: no screen, so the list
         else:
             CleanupApp().run()
             return 0
@@ -1072,9 +1093,10 @@ def clean_up(listing: bool, older: float | None, yes: bool, as_json: bool) -> in
     else:
         print(f"Pick with --older DAYS (what would move), then add --yes to move them to the {diskclean.BIN}.")
     if no_screen:
-        from . import desktop
+        from . import desktop, extras
 
-        print(CLEAN_UP_BY_HAND.format(how=f"{PROG} desktop" if desktop.available() else CORE_INSTALL))
+        print(CLEAN_UP_BY_HAND.format(how=f"{PROG} desktop" if desktop.available() else
+                                      extras.install(extras.DESKTOP)))
     return 0
 
 
@@ -1113,9 +1135,10 @@ def _windows_only(what: str) -> None:
 
 def create_shortcut(workspace_name: str | None = None) -> None:
     """The desktop shortcut: the dashboard's window, with no console (shortcuts.window_argv); without Qt
-    the terminal dashboard while it is kept. A workspace's opens its sessions in a terminal tab."""
+    the terminal dashboard (the terminal extra); with neither, the extras to add (exit 1). A workspace's
+    opens its sessions in a terminal tab."""
     _windows_only("Creating shortcuts")
-    from . import desktop
+    from . import desktop, extras
 
     name = shortcuts.PICKER_TITLE
     if workspace_name:
@@ -1127,7 +1150,7 @@ def create_shortcut(workspace_name: str | None = None) -> None:
     elif has_textual():
         argv = shortcuts.picker_argv([shortcuts.TERMINAL], title=name)
     else:
-        sys.exit(f"The dashboard is a desktop window, which needs Qt: {CORE_INSTALL}")
+        sys.exit(extras.choices())
     try:
         path = shortcuts.write_shortcut(shortcuts.special_folder("Desktop"), name, argv,
                                         "Reopen recent Claude Code sessions")
@@ -1146,6 +1169,11 @@ def manage_startup(action: str) -> None:
                 sys.exit("No windowless launcher found (tabmancer-startup or pythonw); reinstall tabmancer.")
             path = shortcuts.enable_startup(argv)
             print(f"On: {path}\nAt login the dashboard opens only if sessions were open at shutdown.")
+            from . import extras
+
+            if not (extras.installed(extras.DESKTOP) or has_textual()):  # what it would open is not there
+                print(f"Nothing opens at login till the window or the terminal dashboard is installed: "
+                      f"{extras.install(extras.DESKTOP)} or {extras.install(extras.TERMINAL)}.")
         elif action == "off":
             path.unlink(missing_ok=True)
             print("Off: the dashboard no longer opens at login.")
@@ -1158,8 +1186,8 @@ def manage_startup(action: str) -> None:
 def startup_main() -> None:
     """Runs at login without a console window: opens the dashboard only when sessions
     were open at the last shutdown, otherwise exits without showing anything. The window
-    runs here, windowless already; without Qt, the terminal dashboard in a terminal window
-    while it is kept (--terminal)."""
+    runs here, windowless already; without Qt, the terminal dashboard (the terminal extra) in a
+    terminal window (--terminal); with neither, nothing (`tabmancer startup on` said so)."""
     from . import desktop
 
     try:

@@ -18,6 +18,8 @@ jobs:
           - os: ubuntu-latest
             python: "3.10"
     runs-on: ${{ matrix.os }}
+    env:
+      TABMANCER_NEEDS_TEXTUAL: "1"  # the terminal dashboard's tests fail here without Textual, not skip
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
@@ -25,15 +27,17 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
         with:
           python-version: ${{ matrix.python }}
-      - run: uv sync --locked
-      - run: uv run ruff check .
-      - run: uv run pytest -q
+      # The terminal extra (Textual): the terminal dashboard. Each uv run names it too, as the desktop job
+      # names its own, so no step depends on what an earlier one installed.
+      - run: uv sync --locked --extra terminal
+      - run: uv run --locked --extra terminal ruff check .
+      - run: uv run --locked --extra terminal pytest -q
 
-  # A real Mac, where nothing else has run tabmancer yet. Only on a public repository: there the
-  # minutes are free, on a private one a Mac minute counts ten times.
-  macos:
-    if: ${{ !github.event.repository.private }}
-    runs-on: macos-latest
+  # The core alone, as a plain `uv tool install tabmancer` has it since 0.2.0: neither Qt nor Textual. The whole
+  # suite runs (the window's and the terminal dashboard's tests skip), bare tabmancer names both extras and
+  # exits 0, and --terminal says how to add its extra and exits 1.
+  core:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
@@ -42,11 +46,38 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --locked
-      - run: uv run pytest -q
+      - run: >-
+          uv run --locked python -c "import importlib.util as u;
+          found = [m for m in ('textual', 'PySide6') if u.find_spec(m)]; assert not found, found"
+      - run: uv run --locked pytest -q
+      - name: With no extra the dashboard names them
+        shell: bash  # -o pipefail: tabmancer's own exit code counts, not grep's alone
+        run: |
+          uv run --locked tabmancer | grep -F '[desktop]'
+          if uv run --locked tabmancer --terminal 2> said.txt; then exit 1; fi
+          grep -F '[terminal]' said.txt
+
+  # A real Mac, where nothing else has run tabmancer yet. Only on a public repository: there the
+  # minutes are free, on a private one a Mac minute counts ten times.
+  macos:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-latest
+    env:
+      TABMANCER_NEEDS_TEXTUAL: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --extra terminal
+      - run: uv run --locked --extra terminal pytest -q
 
   # The desktop window (`tabmancer desktop`, the desktop extra: Qt). The jobs above run without the
-  # extra, where its tests skip and nothing else may need Qt; here it is installed and the window is
-  # tested offscreen, with no screen. Linux runs the whole suite beside Qt, Windows the window's tests.
+  # extra, where its tests skip and nothing else may need Qt; here it is installed, with the terminal
+  # extra beside it (both extras, as they go together), and the window is tested offscreen, with no
+  # screen. Linux runs the whole suite beside Qt, Windows the window's tests and their *_tui halves.
   desktop:
     strategy:
       fail-fast: false
@@ -60,6 +91,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       TABMANCER_NEEDS_QT: "1"  # the window's tests fail here without Qt, not skip
+      TABMANCER_NEEDS_TEXTUAL: "1"  # and the *_tui ones without Textual
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
@@ -76,9 +108,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo 'QT_QPA_FONTDIR=C:\Windows\Fonts' >> "$GITHUB_ENV"
-      - run: uv sync --locked --extra desktop
-      - run: uv run --locked --extra desktop python -c "import PySide6; print('PySide6', PySide6.__version__)"
-      - run: uv run --locked --extra desktop pytest -q ${{ matrix.tests }}
+      - run: uv sync --locked --extra desktop --extra terminal
+      - run: uv run --locked --extra desktop --extra terminal python -c "import PySide6; print('PySide6', PySide6.__version__)"
+      - run: uv run --locked --extra desktop --extra terminal pytest -q ${{ matrix.tests }}
 
   # The newest Textual, past the pin in pyproject.toml. sixel.py overrides Textual internals (_display,
   # _end_update, _driver, ChopsUpdate.render_segments), so a new major can break Bit without an error.
@@ -86,6 +118,8 @@ jobs:
   newest-textual:
     runs-on: ubuntu-latest
     continue-on-error: true
+    env:
+      TABMANCER_NEEDS_TEXTUAL: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
@@ -93,7 +127,7 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
         with:
           python-version: "3.14"
-      - run: uv sync --locked
+      - run: uv sync --locked --extra terminal
       - run: uv pip install --upgrade textual
       - run: uv run --no-sync python -c "import textual; print('textual', textual.__version__)"
       - run: uv run --no-sync pytest -q

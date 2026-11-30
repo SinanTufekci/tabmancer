@@ -14,7 +14,7 @@ from pathlib import Path
 import tabmancer
 
 PACKAGE = Path(str(tabmancer.__file__)).parent
-# The terminal dashboard's modules (Textual), until the archive takes them; nothing else may need Textual or Qt.
+# The terminal dashboard's modules (Textual, the terminal extra); nothing else may need Textual or Qt.
 # A module here that no longer exists fails the last test: take it off the list.
 TEXTUAL = {"accountsview", "app", "background", "cleanup", "clisettings", "dialogs", "handoverview", "keysview",
            "mascot", "monitorview", "newsessions", "safework", "statsview", "teamtree", "teamview", "theme",
@@ -110,7 +110,8 @@ def test_the_headless_commands_run_without_textual_or_qt(tmp_path):
 
 def test_doctor_answers_on_a_made_up_machine(tmp_path):
     code, out, asked = cli(tmp_path, "doctor")
-    assert code in (0, 1) and asked == []  # 1: something to fix (no claude here), said, not a crash
+    # doctor looks for the terminal extra (find_spec, never an import) to say where Bit lives
+    assert code in (0, 1) and set(asked) <= {"textual"}  # 1: something to fix (no claude here), said, not a crash
     assert "Traceback" not in out and "✓" in out
     assert f"Own files in {tmp_path / 'tabmancer'}" in out
     assert not (tmp_path / "claude" / ".claude.json").exists()  # claude never ran

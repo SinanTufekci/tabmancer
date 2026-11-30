@@ -143,9 +143,10 @@ class Tty:
 
 
 def test_doctor_says_how_bit_is_drawn(monkeypatch):
-    from tabmancer import sixel
+    from tabmancer import extras, sixel
     from tabmancer.config import write_json
 
+    monkeypatch.setattr(extras, "installed", lambda extra: True)  # the terminal dashboard draws Bit
     assert "TABMANCER_SIXEL=0" in doctor.bit_check()[1]  # as the tests run
     monkeypatch.delenv("TABMANCER_SIXEL")
     assert "not run in a terminal" in doctor.bit_check()[1]

@@ -1,6 +1,6 @@
 """The window is the dashboard: bare `tabmancer`, --demo, live and team watch open it with Textual installed
-too (this suite's Python has it), the terminal dashboard is `tabmancer --terminal` while it is kept, and the
-desktop shortcut and start at login run the window with no console behind it. Qt, the window and every
+too, the terminal dashboard is `tabmancer --terminal` (the terminal extra) and what opens where Qt is not, and
+the desktop shortcut and start at login run the window with no console behind it. Qt, the window and every
 launch are stood in for: no window, tab, shortcut or registry entry is made."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tabmancer import cli, desktop, shortcuts
+from tabmancer import cli, desktop, extras, shortcuts
 
 
 @pytest.fixture
@@ -52,16 +52,23 @@ def test_live_opens_the_window_on_its_live_view(monkeypatch):
     assert ran == [(False, {"view": "live"}, True), (False, {}, True), (True, {}, True)]
 
 
-def test_without_qt_live_says_how_to_get_it_and_offers_the_terminal_one(monkeypatch, capsys):
+def test_without_qt_live_runs_the_terminal_one_and_with_neither_names_the_extras(monkeypatch, capsys):
+    ran = []
     monkeypatch.setattr(desktop, "available", lambda: False)
-    assert exits(["live"]) == 1  # it could not do what it was asked
-    out = capsys.readouterr()
-    assert cli.CORE_INSTALL in out.out and "tabmancer --terminal" in out.out  # Textual is here
-    assert exits([]) == 0 and "doctor" in capsys.readouterr().out  # bare: the install line and the commands
+    monkeypatch.setattr(cli, "has_textual", lambda: True)
+    monkeypatch.setattr(cli, "terminal_dashboard", lambda days, include_all, demo=False, live=False, tabs_window="":
+                        ran.append((demo, live)))
+    assert exits(["live"]) == 0 and ran == [(False, True)]  # the terminal one, on its live view
+    assert capsys.readouterr().err == ""  # no window to say it is now
+    monkeypatch.setattr(cli, "has_textual", lambda: False)
+    assert exits(["live"]) == 1 and len(ran) == 1  # it could not do what it was asked
+    assert extras.choices() in capsys.readouterr().out
+    assert exits([]) == 0 and "doctor" in capsys.readouterr().out  # bare: the extras and the commands
 
 
 def test_desktop_without_qt_names_the_terminal_ones_with_their_flag(monkeypatch, capsys):
     monkeypatch.setattr(desktop, "available", lambda: False)
+    monkeypatch.setattr(cli, "has_textual", lambda: True)
     assert exits(["desktop"]) == 1
     assert "tabmancer --terminal team watch [team]" in capsys.readouterr().err
     monkeypatch.setattr(cli, "has_textual", lambda: False)
@@ -120,14 +127,15 @@ def test_the_desktop_shortcut_opens_the_window(monkeypatch, written):
     assert written == [("tabmancer", ["C:/bin/tabmancer-desktop.exe"])]
 
 
-def test_without_qt_the_shortcut_is_the_terminal_dashboard_while_it_is_kept(monkeypatch, written):
+def test_without_qt_the_shortcut_is_the_terminal_dashboard(monkeypatch, written):
     monkeypatch.setattr(desktop, "available", lambda: False)
+    monkeypatch.setattr(cli, "has_textual", lambda: True)
     cli.create_shortcut()
     assert written == [("tabmancer", ["wt", "tabmancer", "--terminal"])]
     monkeypatch.setattr(cli, "has_textual", lambda: False)
     with pytest.raises(SystemExit) as out:
         cli.create_shortcut()
-    assert cli.CORE_INSTALL in str(out.value.code) and len(written) == 1
+    assert out.value.code == extras.choices() and len(written) == 1  # both extras named, exit 1
 
 
 def test_a_workspaces_shortcut_opens_its_sessions_as_before(monkeypatch, written):

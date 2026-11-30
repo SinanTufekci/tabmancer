@@ -91,7 +91,10 @@ def test_cleanup_with_no_screen_lists_and_says_where_to_pick_by_hand(home, moves
     lines = out.splitlines()
     assert code == 0 and not moves
     assert lines[0].startswith("1 sessions use ") and "the old cart" in lines[1]
-    assert lines[-1] == cli.CLEAN_UP_BY_HAND.format(how=f"{cli.PROG} desktop" if qt else cli.CORE_INSTALL)
+    from tabmancer import extras
+
+    how = f"{cli.PROG} desktop" if qt else extras.install(extras.DESKTOP)
+    assert lines[-1] == cli.CLEAN_UP_BY_HAND.format(how=how)
     assert "Settings ▸ Free disk space…" in lines[-1]
 
 

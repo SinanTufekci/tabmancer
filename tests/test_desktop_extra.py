@@ -184,13 +184,16 @@ def test_available_asks_without_importing(monkeypatch):
 
 
 def test_desktop_without_qt_says_how_to_add_it(monkeypatch, capsys):
+    from tabmancer import extras
+
     monkeypatch.setattr(desktop, "available", lambda: False)
+    monkeypatch.setattr(cli, "has_textual", lambda: True)
     with pytest.raises(SystemExit) as out:
         cli.main(["desktop", "--monitor", "shop"])
     assert out.value.code == 1
     said = capsys.readouterr().err
-    assert desktop.INSTALL in said
-    assert "team watch" in said  # the terminal monitor is there either way
+    assert extras.install(extras.DESKTOP) in said
+    assert "team watch" in said  # the terminal monitor, where the terminal extra is
 
 
 def test_desktop_opens_the_dashboards_window(monkeypatch, capsys):
@@ -281,10 +284,10 @@ def test_m_opens_the_desktop_window_when_chosen(monkeypatch):
 
 
 def test_m_chosen_for_the_desktop_without_qt_opens_the_terminal_one(monkeypatch):
-    from tabmancer import teamwatch
+    from tabmancer import extras, teamwatch
 
     said, started, looked = m_pressed(monkeypatch, "desktop", qt=False)
-    assert said.startswith("The monitor of shop is open already") and desktop.INSTALL in said
+    assert said.startswith("The monitor of shop is open already") and extras.install(extras.DESKTOP) in said
     assert started == [] and looked == [teamwatch.title("shop")]
 
 
@@ -302,6 +305,7 @@ def test_the_cli_says_what_m_opens(monkeypatch, capsys):
     from tabmancer import config, teamwatch
 
     monkeypatch.setattr(desktop, "available", lambda: False)
+    monkeypatch.setattr(cli, "has_textual", lambda: True)  # M is the terminal dashboard's
     for choice, words in (("desktop", "once Qt is installed"), ("terminal", "in a terminal window")):
         with pytest.raises(SystemExit) as out:
             cli.main(["desktop", "--m-opens", choice])

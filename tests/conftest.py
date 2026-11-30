@@ -1,4 +1,6 @@
+import importlib.util
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -11,6 +13,32 @@ try:  # the terminal dashboard (Textual): its own copies are guarded below, wher
     from tabmancer import app as app_module
 except ImportError:
     app_module = None
+
+
+def _textual_found() -> bool:
+    try:
+        return importlib.util.find_spec("textual") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+# The terminal dashboard's tests are the *_tui.py files (the name is the rule: test_tui_names keeps it). Without
+# the terminal extra each such file is one skip; where TABMANCER_NEEDS_TEXTUAL is set (the CI jobs that install
+# it) it is imported as it is, so a Textual missing there fails, never skips, as TABMANCER_NEEDS_QT does for Qt.
+TUI_SKIPPED = not (_textual_found() or os.environ.get("TABMANCER_NEEDS_TEXTUAL"))
+TUI_REASON = 'the terminal extra is not installed (pip install "tabmancer[terminal]")'
+
+
+class _TuiSkipped(pytest.Module):
+    def collect(self):
+        pytest.skip(TUI_REASON, allow_module_level=True)
+
+
+def pytest_pycollect_makemodule(module_path, parent):
+    if TUI_SKIPPED and module_path.name.endswith("_tui.py"):
+        return _TuiSkipped.from_parent(parent, path=module_path)
+    return None
+
 
 CWD = "C:/work/demo"
 # The real ones, for a test of them (real_launch): every other test has stand-ins (isolated).

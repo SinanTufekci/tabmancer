@@ -17,9 +17,9 @@ PICKER_TITLE = "tabmancer"
 # told to the dashboard with --tabs-window: what opens by itself later (a session whose limit lifted,
 # a queued handover's fresh one) goes there by name, not to the window used last.
 DASHBOARD_WINDOW = "tabmancer"
-# The terminal dashboard while the window takes over: `tabmancer --terminal` (also with --demo, live and team
-# watch), and what the terminal dashboard and monitor start of themselves. The window is the dashboard; this
-# flag, and each place that passes it, go when the terminal dashboard is archived.
+# The terminal dashboard, from the terminal extra: `tabmancer --terminal` (also with --demo, live and team
+# watch), and what the terminal dashboard and monitor start of themselves. Bare `tabmancer` runs it too where
+# Qt is not (cli.window_or_install).
 TERMINAL = "--terminal"
 STARTUP_NAME = "tabmancer at login"
 LAUNCH_AGENT = "com.tabmancer.startup"  # macOS: ~/Library/LaunchAgents/<this>.plist

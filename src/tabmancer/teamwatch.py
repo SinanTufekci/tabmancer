@@ -17,7 +17,7 @@ import shlex
 import subprocess
 import sys
 
-from . import desktop, focus
+from . import desktop, extras, focus
 from .config import config_dir, read_json
 from .launch import _wt_escape, terminal_kind
 
@@ -150,7 +150,7 @@ def open_monitor(team: str, folder: str = "", tabs_window: str = "") -> str:
 
         if desktop.available():
             return open_desktop(team)
-        missing = f" The desktop window needs Qt: {desktop.INSTALL}"
+        missing = f" The desktop window needs Qt: {extras.install(extras.DESKTOP)}"
     return open_terminal(team, folder, tabs_window) + missing
 
 

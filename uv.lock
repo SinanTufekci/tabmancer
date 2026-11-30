@@ -255,12 +255,14 @@ source = { editable = "." }
 dependencies = [
     { name = "rich" },
     { name = "send2trash" },
-    { name = "textual" },
 ]
 
 [package.optional-dependencies]
 desktop = [
     { name = "pyside6-essentials" },
+]
+terminal = [
+    { name = "textual" },
 ]
 
 [package.dev-dependencies]
@@ -275,9 +277,9 @@ requires-dist = [
     { name = "pyside6-essentials", marker = "extra == 'desktop'", specifier = ">=6.8" },
     { name = "rich", specifier = ">=14.2" },
     { name = "send2trash", specifier = ">=1.8" },
-    { name = "textual", specifier = ">=8.2,<9" },
+    { name = "textual", marker = "extra == 'terminal'", specifier = ">=8.2,<9" },
 ]
-provides-extras = ["desktop"]
+provides-extras = ["desktop", "terminal"]
 
 [package.metadata.requires-dev]
 dev = [

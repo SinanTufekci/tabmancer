@@ -34,9 +34,10 @@ PYTHONW = (r"C:\tools\tabmancer\Scripts\pythonw.exe", "-m tabmancer desktop")
     (None, True, None, ""),  # no desktop shortcut
 ])
 def test_the_desktop_shortcut_is_checked_for_the_window(monkeypatch, tmp_path, found, qt, level, words):
-    from tabmancer import desktop
+    from tabmancer import desktop, extras
 
     monkeypatch.setattr(desktop, "available", lambda: qt)
+    monkeypatch.setattr(extras, "installed", lambda extra: qt if extra == extras.DESKTOP else True)  # Textual there
     monkeypatch.setattr(doctor.sys, "platform", "win32")
     monkeypatch.setenv("TABMANCER_SHORTCUT_DIR", str(tmp_path))
     asked, written = [], []
