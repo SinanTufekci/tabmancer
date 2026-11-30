@@ -42,8 +42,8 @@ tabmancer --terminal                    # the dashboard in the terminal, as befo
 ```
 
 The window needs Qt, which the `desktop` extra brings. Without it, `tabmancer --terminal` runs the
-dashboard in the terminal and `tabmancer` says how to add the window. The terminal dashboard is
-kept for now, while the window takes over all it does.
+dashboard in the terminal and `tabmancer` says how to add the window. 0.1.11 is the last release
+with the terminal dashboard: from 0.2.0 the window is the only one.
 
 It needs Python 3.10+ and Claude Code's `claude` on your PATH. Upgrade it with
 `uv tool upgrade tabmancer` (or `pipx upgrade tabmancer`): the dashboard says when a newer

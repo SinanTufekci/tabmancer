@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.11
 
+- **The last release with the terminal dashboard.** 0.2.0 retires it: the window (the `desktop`
+  extra) is then the only dashboard, and `tabmancer --terminal` only says so. To keep the terminal
+  one, stay on `tabmancer==0.1.11`.
 - **The window is the dashboard.** `tabmancer` opens it, from the `desktop` extra
   (`uv tool install "tabmancer[desktop]"`, Qt): `--demo`, `--days`, `--all` and `--tabs-window`
   go to it, `tabmancer live` opens it on its Live view (or turns the open one to it), and
