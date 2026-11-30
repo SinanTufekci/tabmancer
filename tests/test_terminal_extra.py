@@ -32,6 +32,7 @@ def extras_are(monkeypatch, kind: str) -> None:
     qt, textual = KINDS[kind]
     monkeypatch.setattr(desktop, "available", lambda: qt)
     monkeypatch.setattr(extras, "installed", lambda extra: qt if extra == extras.DESKTOP else textual)
+    monkeypatch.setattr(updates, "upgrade_command", lambda: "uv tool upgrade tabmancer")  # one way to install
 
 
 @pytest.fixture
@@ -122,6 +123,7 @@ def test_with_neither_team_watch_says_who_is_in_the_team_then_the_extras(monkeyp
     ("uv tool upgrade tabmancer", 'uv tool install "tabmancer[desktop,terminal]"'),
     ("pipx upgrade tabmancer", 'pipx install --force "tabmancer[desktop,terminal]"'),
     ("uvx tabmancer@latest", 'uvx --from "tabmancer[desktop,terminal]" tabmancer'),
+    ('uvx --from "tabmancer[desktop]@latest" tabmancer', 'uvx --from "tabmancer[desktop,terminal]" tabmancer'),
     ("pip install --upgrade tabmancer", 'pip install "tabmancer[desktop,terminal]"'),
     (None, 'pip install -e ".[desktop,terminal]"'),  # a checkout of the source
 ])
@@ -140,6 +142,42 @@ def test_an_editable_uv_tool_is_told_its_own_way(monkeypatch):
     monkeypatch.setattr(extras.sys, "prefix", r"C:\Users\me\AppData\Roaming\uv\tools\tabmancer")
     assert extras.install(extras.TERMINAL) == 'uv tool install -e ".[terminal]"'
     assert extras.install(extras.TERMINAL, extras.DESKTOP) == 'uv tool install -e ".[desktop,terminal]"'  # one order
+
+
+UV_CFG = "home = C:\\uv\\python\nimplementation = CPython\nuv = 0.10.6\nversion_info = 3.12.11\nprompt = tabmancer\n"
+VENV_CFG = "home = C:\\Python312\ninclude-system-site-packages = false\nversion = 3.12.11\nprompt = uv\n"
+VIRTUALENV_CFG = "home = C:\\Python312\nimplementation = CPython\nvirtualenv = 20.29.0\nversion_info = 3.12.11\n"
+
+
+@pytest.mark.parametrize(("cfg", "name", "said"), [
+    (UV_CFG, ".venv", "uv sync --extra desktop --extra terminal"),  # uv sync's own: no pip in it
+    (UV_CFG, "env", 'uv pip install -e ".[desktop,terminal]"'),  # uv venv elsewhere, uv pip install -e into it
+    (VENV_CFG, ".venv", 'pip install -e ".[desktop,terminal]"'),  # python -m venv (a "uv" prompt is no uv line)
+    (VIRTUALENV_CFG, ".venv", 'pip install -e ".[desktop,terminal]"'),
+    (None, ".venv", 'pip install -e ".[desktop,terminal]"'),  # no pyvenv.cfg: not a venv at all
+])
+def test_a_checkout_is_told_the_way_its_environment_takes(monkeypatch, tmp_path, cfg, name, said):
+    """A checkout's environment: uv made it (a `uv =` line in pyvenv.cfg) and seeded no pip, so uv sync, with an
+    --extra for each extra kept (it takes away the ones not named); python -m venv and virtualenv have pip."""
+    prefix = tmp_path / name
+    prefix.mkdir()
+    if cfg is not None:
+        (prefix / "pyvenv.cfg").write_text(cfg, encoding="utf-8")
+    monkeypatch.setattr(updates, "upgrade_command", lambda: None)
+    monkeypatch.setattr(extras, "installed", lambda extra: extra == extras.DESKTOP)
+    monkeypatch.setattr(extras.sys, "prefix", str(prefix))
+    assert extras.install(extras.TERMINAL) == said
+    assert extras.uv_made(str(prefix)) == (cfg is UV_CFG)
+
+
+def test_uv_sync_names_only_what_is_wanted_and_there(monkeypatch, tmp_path):
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "pyvenv.cfg").write_text(UV_CFG, encoding="utf-8")
+    monkeypatch.setattr(updates, "upgrade_command", lambda: None)
+    monkeypatch.setattr(extras, "installed", lambda extra: False)
+    monkeypatch.setattr(extras.sys, "prefix", str(tmp_path / ".venv"))
+    assert extras.install(extras.TERMINAL) == "uv sync --extra terminal"
+    assert extras.choices().splitlines()[-1].endswith("both:              uv sync --extra desktop --extra terminal")
 
 
 def test_with_neither_the_choices_name_each_and_both(monkeypatch):

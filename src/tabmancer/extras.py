@@ -5,7 +5,8 @@ how to add them (choices).
 
 How to add one (install) names the extras already there too: a uv tool's requirement is replaced, not added to,
 so `uv tool install "tabmancer[terminal]"` over a desktop install would take Qt away. It is said the way
-tabmancer was installed (updates.upgrade_command): a uv tool, pipx, uvx, pip, or a checkout of the source.
+tabmancer was installed (updates.upgrade_command): a uv tool, pipx, uvx, pip, or a checkout of the source
+(uv sync where uv made its .venv, which has no pip; pip install -e in a pip venv).
 Neither extra is imported here: both are found without it.
 """
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from pathlib import Path
 
 DESKTOP = "desktop"
 TERMINAL = "terminal"
@@ -31,6 +33,16 @@ def installed(extra: str) -> bool:
         return False
 
 
+def uv_made(prefix: str) -> bool:
+    """Whether uv made this environment: its pyvenv.cfg has a `uv = <version>` line (python -m venv and
+    virtualenv write none). uv seeds no pip there, so `pip install` is not the way in."""
+    try:
+        lines = (Path(prefix) / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return any(line.partition("=")[0].strip() == "uv" for line in lines)
+
+
 def requirement(*wanted: str) -> str:
     """'desktop,terminal': the extras wanted and the ones installed already, in a steady order."""
     return ",".join(extra for extra in (DESKTOP, TERMINAL) if extra in wanted or installed(extra))
@@ -44,8 +56,13 @@ def install(*wanted: str) -> str:
     how = updates.upgrade_command()
     if how is None:  # a checkout of the source (editable), or run from it uninstalled
         where = sys.prefix.replace("\\", "/").lower()
-        tool = "uv tool install -e" if "/uv/tools/" in where else "pip install -e"
-        return f'{tool} ".[{extras}]"'
+        if "/uv/tools/" in where:
+            return f'uv tool install -e ".[{extras}]"'
+        if uv_made(sys.prefix):  # uv sync keeps only the extras it is given: each one there, named
+            if Path(sys.prefix).name == ".venv":  # the checkout's own: uv sync's
+                return "uv sync " + " ".join(f"--extra {extra}" for extra in extras.split(","))
+            return f'uv pip install -e ".[{extras}]"'  # a uv venv of its own elsewhere
+        return f'pip install -e ".[{extras}]"'
     named = f'"tabmancer[{extras}]"'
     if how.startswith("uv tool"):
         return f"uv tool install {named}"

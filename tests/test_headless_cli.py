@@ -22,6 +22,17 @@ import tabmancer
 SOURCE = Path(tabmancer.__file__).parent.parent
 BLOCKED = ("textual", "PySide6", "shiboken6")
 CHOICES = "comes with one of tabmancer's extras since 0.2.0"  # extras.choices: neither extra is there
+
+
+def named(out: str) -> dict[str, set[str]]:
+    """The extras each line of the choices names, in whichever command this environment is told (a uv tool's
+    "tabmancer[desktop]", a checkout's `uv sync --extra desktop` or `pip install -e ".[desktop]"`)."""
+    said = out[out.index(CHOICES):]
+    return {label: {extra for extra in ("desktop", "terminal") if extra in said.split(label, 1)[1].splitlines()[0]}
+            for label in ("the window:", "the terminal one:", "both:")}
+
+
+BOTH = {"the window:": {"desktop"}, "the terminal one:": {"terminal"}, "both:": {"desktop", "terminal"}}
 REAL_HOME = Path.home()
 GUARD = """
 import os, sys
@@ -166,7 +177,7 @@ def test_no_command_without_textual_or_qt_says_how_to_get_the_window(home):
     assert "the test " not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 0 and "LOADED []" in done.stderr, done.stderr[-3000:]
     assert f"The dashboard {CHOICES}" in done.stdout
-    assert all(f"{word}]" in done.stdout for word in ("[desktop", "[terminal", "[desktop,terminal"))
+    assert named(done.stdout) == BOTH
     assert "cleanup" in done.stdout and "doctor" in done.stdout  # the command list
 
 
@@ -209,7 +220,7 @@ def test_without_textual_or_qt_they_name_both_extras(home, command, what):
     done = run(home, *command)
     assert "the test " not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 0 and "LOADED []" in done.stderr, done.stderr[-3000:]
-    assert f"{what} {CHOICES}" in done.stdout and "[terminal]" in done.stdout
+    assert f"{what} {CHOICES}" in done.stdout and named(done.stdout) == BOTH
     assert ("doctor" in done.stdout) == (command == ["--demo"])  # the command list, as bare tabmancer says it
 
 

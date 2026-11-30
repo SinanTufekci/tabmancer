@@ -96,7 +96,10 @@ def upgrade_command() -> str | None:
     if "/pipx/" in where:
         return "pipx upgrade tabmancer"
     if "/uv/cache/" in where or "/archive-v" in where:  # uvx: a passing environment
-        return "uvx tabmancer@latest"
+        from . import extras  # its extras kept: a bare tabmancer@latest has no dashboard since 0.2.0
+
+        named = extras.requirement()
+        return f'uvx --from "tabmancer[{named}]@latest" tabmancer' if named else "uvx tabmancer@latest"
     return "pip install --upgrade tabmancer"
 
 

@@ -35,6 +35,10 @@ def test_pypi_is_asked_once_a_day_and_a_failure_is_not_remembered():
 
 
 def test_the_upgrade_command_follows_how_it_was_installed(monkeypatch):
+    from tabmancer import extras
+
+    monkeypatch.setattr(extras, "installed", lambda extra: False)  # the core alone (uvx names what is there)
+
     class Installed:
         def __init__(self, direct):
             self.direct = direct
@@ -50,6 +54,12 @@ def test_the_upgrade_command_follows_how_it_was_installed(monkeypatch):
                             ("/home/a/venv", "pip install --upgrade tabmancer")):
         monkeypatch.setattr(updates.sys, "prefix", prefix)
         assert updates.upgrade_command() == command, prefix
+    monkeypatch.setattr(extras, "installed", lambda extra: extra == extras.DESKTOP)
+    assert updates.upgrade_command() == 'pip install --upgrade tabmancer'  # pip upgrades keep extras
+    monkeypatch.setattr(updates.sys, "prefix", "C:\\Users\\a\\AppData\\Local\\uv\\cache\\archive-v0\\x1")
+    assert updates.upgrade_command() == 'uvx --from "tabmancer[desktop]@latest" tabmancer'  # not bare: no window
+    monkeypatch.setattr(extras, "installed", lambda extra: True)
+    assert updates.upgrade_command() == 'uvx --from "tabmancer[desktop,terminal]@latest" tabmancer'
     editable = json.dumps({"url": "file:///C:/src/tabmancer", "dir_info": {"editable": True}})
     monkeypatch.setattr(updates.metadata, "distribution", lambda name: Installed(editable))
     assert updates.upgrade_command() is None  # its source: git pull, not a note
