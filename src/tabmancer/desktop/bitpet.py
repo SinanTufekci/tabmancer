@@ -571,8 +571,11 @@ class Pet(QWidget):
 
     def plan(self, then: str, at: int | None, card: QPixmap | None, where: Callable[[], int | None]) -> None:
         """The board's news, aimed on the event loop's next turn (the window moves the cards after it tells the
-        news). Out of sight, away, or with motion off: nothing runs (the line and the call held still say it)."""
+        news). Out of sight, away, or with motion off: nothing runs (the line and the call held still say it).
+        News told in one reading: the last aimed, but a call is never lost to a cheer (one needing you first)."""
         if not self.lively():
+            return
+        if self.planned is not None and self.planned[0] == "call" and then != "call":
             return
         self.planned = (then, at, card, where)
         self.life.planned = True

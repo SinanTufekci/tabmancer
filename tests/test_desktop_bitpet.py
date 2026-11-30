@@ -416,6 +416,29 @@ def test_needing_you_answered_on_the_way_bit_walks_home_without_a_call(qapp, flo
     assert "call" not in seen and not pet.life.out(pet.span())
 
 
+def test_needing_you_and_done_in_one_reading_bit_runs_to_call_whichever_came_last(qapp, floor):
+    """One session needing you, another done, told in the same reading: the call goes first (its run and call
+    under that lane), never lost to the done's cheer; the done's card stays put, unfetched."""
+    card = QPixmap(200, 80)
+    card.fill(QColor("#2e8b57"))
+    for last in ("cheer", "call"):
+        _, pet = floor(600)
+        settle(qapp, pet)
+
+        def call(pet=pet) -> None:
+            pet.needs_you(lambda: screen_x(pet, 400))
+
+        def cheer(pet=pet) -> None:
+            pet.done(screen_x(pet, 500), card, lambda: screen_x(pet, 150))
+
+        for news in ((call, cheer) if last == "cheer" else (cheer, call)):
+            news()
+        pet.set_mood(0, 1)
+        aimed(qapp, pet)
+        assert pet.life.then == "call" and pet.life.goal == pet.floor_x(screen_x(pet, 400)), last
+        assert pet.carried is None and pet.life.to is None, last
+
+
 def test_needing_you_out_of_sight_of_the_board_bit_calls_where_it_stands(qapp, floor):
     _, pet = floor(600)
     settle(qapp, pet)
