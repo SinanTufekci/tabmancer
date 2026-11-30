@@ -20,6 +20,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
+from PySide6.QtCore import QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -29,6 +30,7 @@ from tabmancer import (
     actor,
     alerts,
     bgjobs,
+    bitmoves,
     claudeupdate,
     demo,
     engine,
@@ -44,7 +46,7 @@ from tabmancer import (
     typein,
 )
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import frame, front, look, main
+from tabmancer.desktop import bitpet, frame, front, look, main
 from tabmancer.sessions import Exit
 
 # What a window that does not act may have its front do for a reading: say, light, untick, name.
@@ -222,6 +224,54 @@ def test_events_say_their_note_else_bits_words_in_bits_tone(qapp, window):
     assert look.TEXT in shown.bit_line.styleSheet()
     read(qapp, shown)  # a window that watches: no desktop note goes from it
     assert shown.front.monitoring() is False and shown.front.tell_desktop([busy_one(shown)]) is None
+
+
+def under(pet, place) -> float:
+    """Where Bit stands (octant pixels) with its middle under a place on the board."""
+    return (pet.mapFromGlobal(QPoint(place.center().x(), 0)).x() - bitpet.SPRITE_W / 2) / bitpet.OCTANT
+
+
+def test_a_session_done_sends_bit_under_its_card_and_its_picture_to_the_lane_it_went_to(qapp, window):
+    """front.tell hands a celebrate to Bit's floor (B2): under the card where it was (OPEN NOW, read before the
+    board moves it), a picture of it caught and carried to where the card went (NEED YOU: done is "waiting for
+    you", never the DONE lane), read after this reading's refilter."""
+    shown = window()
+    read(qapp, shown)
+    assert shown.view == "board" and shown.pet.lively()
+    busy = busy_one(shown)
+    card = shown.board.card_of(busy.session_id)
+    was = shown.board.place_of(card)
+    assert was == shown.board.place_of(card) and shown.board.views["open"].geometry().contains(
+        shown.board.views["open"].mapFromGlobal(was.center()) + shown.board.views["open"].pos())
+    taking(shown, replace(busy, live_state="idle"))
+    now = shown.board.place_of(card)
+    assert now is not None and now.center().x() != was.center().x()
+    assert shown.board.views["waiting"].mapToGlobal(QPoint(0, 0)).x() == now.x()  # NEED YOU
+    QTest.qWait(5)
+    qapp.processEvents()
+    life = shown.pet.life
+    assert shown.pet.carried is not None and life.then == "catch"
+    assert abs(life.goal - under(shown.pet, was)) <= 1 and abs(life.to - under(shown.pet, now)) <= 1
+
+
+def test_a_session_needing_you_sends_bit_under_its_lane_and_another_view_keeps_it_where_it_stands(qapp, window):
+    shown = window()
+    read(qapp, shown)
+    busy = busy_one(shown)
+    card = shown.board.card_of(busy.session_id)
+    taking(shown, replace(busy, live_state="waiting"))
+    QTest.qWait(5)
+    qapp.processEvents()
+    life = shown.pet.life
+    assert life.then == "call" and abs(life.goal - under(shown.pet, shown.board.place_of(card))) <= 1
+    shown.set_view("table")
+    read(qapp, shown)
+    other = busy_one(shown)
+    x = life.x
+    taking(shown, replace(other, live_state="idle"))
+    QTest.qWait(5)
+    qapp.processEvents()
+    assert life.goal is None and life.action in bitmoves.CHEERS and life.x == x  # no board in sight: in place
 
 
 def test_the_window_answers_all_the_engine_may_ask_of_its_front_in_its_words():

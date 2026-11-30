@@ -15,8 +15,8 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QContextMenuEvent, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QToolTip, QVBoxLayout, QWidget
 
 from .. import sessionwords
@@ -639,6 +639,28 @@ class Board(QWidget):
             if any(session is not None and session.session_id == key for session in state.sessions.values()):
                 team = VM.TEAM_CARD + name
                 return team if any(team in lane.items for lane in self.lanes) else None
+        return None
+
+    def place_of(self, card: str | None) -> QRect | None:
+        """Where a card's lane is on the screen (Bit runs under it; a folded lane's strip): None while the card is
+        on no lane, or the board is out of sight."""
+        if card is None or not self.isVisible():
+            return None
+        for lane in self.lanes:
+            view = self.views[lane.key]
+            if card in lane.items and view.isVisible():
+                return QRect(view.mapToGlobal(QPoint(0, 0)), view.size())
+        return None
+
+    def picture_of(self, card: str | None) -> QPixmap | None:
+        """A card as it is drawn now (Bit carries its picture to its next lane); None while it is not drawn (the
+        board out of sight, a folded lane)."""
+        if card is None or not self.isVisible():
+            return None
+        for view in self.views.values():
+            rect = view.column.rect_of(card)
+            if rect is not None and view.scroller.isVisible():
+                return view.column.grab(rect.toAlignedRect())
         return None
 
     def reveal(self, key: str) -> bool:

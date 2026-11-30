@@ -197,11 +197,14 @@ class WindowFront(QObject):
 
     def tell(self, event: alerts.Event) -> None:
         """An event on Bit's line: its note, else Bit's own words (one line: the note says more). No
-        bell: the window has no terminal to ring."""
+        bell: the window has no terminal to ring. A session needing you or done: Bit on its floor too, under
+        the session's card (MainWindow.bit_reacts)."""
         if event.note is not None:
             self.say_note(event.note)
         elif event.bit is not None:
             self.show_bit(event.bit)
+        if event.bit is not None and event.bit.how in ("alert", "celebrate") and event.session:
+            self.window().bit_reacts(event.bit.how, event.session)
 
     def say_note(self, note: actions.Note) -> None:
         self.window().say_note(note.words, float(note.seconds or 4), note.severity)

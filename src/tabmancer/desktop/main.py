@@ -1511,6 +1511,30 @@ class MainWindow(QMainWindow):
         said = bitpet.SAID[way]
         self.say(said if saved else f"{said} {NOT_SAVED}", 3 if saved else 8)
 
+    def bit_reacts(self, how: str, session_id: str) -> None:
+        """A session needing you (front's alert) or done (celebrate): Bit runs under its card's lane on the board
+        and calls, or carries the card's picture to the lane it goes to (bitpet.Pet.needs_you, done). Where the
+        card was is read now; where it goes, once the board has moved it (this reading's refilter)."""
+        def lane_now() -> int | None:
+            return self.under_card(self.board.card_of(session_id))
+
+        if how == "alert":
+            self.pet.needs_you(lane_now)
+        elif how == "celebrate":
+            card = self.board.card_of(session_id)
+            at = self.under_card(card)
+            self.pet.done(at, self.board.picture_of(card) if at is not None else None, lane_now)
+
+    def under_card(self, card: str | None) -> int | None:
+        """The middle across of a card's lane on the screen while the board shows it with Bit's floor below;
+        else None (Bit reacts where it stands)."""
+        if self.view != "board" or card is None or not self.pet.isVisible():
+            return None
+        place = self.board.place_of(card)
+        if place is None or self.pet.mapToGlobal(QPoint(0, 0)).y() < place.center().y():
+            return None
+        return place.center().x()
+
     def show_teams(self) -> None:
         """T: the Team panel to the front (back where it was, if it was closed), its tabs to pick with."""
         dock = self.docks["Team"]

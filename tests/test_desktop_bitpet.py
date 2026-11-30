@@ -1,5 +1,6 @@
 """Bit in the window (desktop/bitpet.py): its life a frame at a time, its pictures made once, and its floor's
-timers, which run only while it moves and are single shots while it stands still. Skipped without the desktop
+timers, which run only while it moves and are single shots while it stands still; the board's news on its floor
+(a run under a card's lane, a call there; a card's picture carried to its lane). Skipped without the desktop
 extra (pip install "tabmancer[desktop]")."""
 
 import importlib
@@ -15,6 +16,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
@@ -24,7 +26,8 @@ from tabmancer.desktop import bitpet, look
 
 look.fonts_for_offscreen()
 ACCENT = bitpet.rgb(look.ACCENT)
-SPAN = 40.0  # octant pixels of floor
+SPAN = 40.0  # octant pixels of floor Bit strolls in...
+FLOOR = 120.0  # ...and of its whole floor, which a run goes along
 
 
 @pytest.fixture(scope="module")
@@ -36,12 +39,12 @@ def life(seed: int = 1) -> bitpet.Life:
     return bitpet.Life(random.Random(seed))
 
 
-def live_out(bit: bitpet.Life, most: int = 2000) -> int:
+def live_out(bit: bitpet.Life, most: int = 2000, floor: float | None = None) -> int:
     """Frames till Bit stands still again (each drawn, as the floor does)."""
     for n in range(most):
         if not bit.moving():
             return n
-        bit.advance(SPAN)
+        bit.advance(SPAN, floor)
         bit.picture(ACCENT)
     raise AssertionError(f"still moving after {most} frames: {bit.action}")
 
@@ -115,6 +118,76 @@ def test_quiet_bit_yawns_nods_off_and_sleeps_still_till_a_click_wakes_it():
     assert "yawn" in actions and "nod" in actions and bit.action == "sleep" and not bit.moving()
     bit.click(0.0)
     assert bit.action == "wake" and bit.moving()
+
+
+def test_a_run_goes_along_the_whole_floor_to_its_place_and_back_home_once_nobody_needs_you():
+    bit = life()
+    bit.run_to(100.0, "call")
+    assert bit.action == "hurry" and bit.speed() == bitpet.TRIP["hurry"]
+    frames = 0
+    while bit.goal is not None:
+        bit.advance(SPAN, FLOOR)
+        frames += 1
+    assert bit.x == 100.0 and bit.action == "call" and frames <= 100 / bitpet.TRIP["hurry"] + 1
+    bit.waiting = 1
+    live_out(bit, floor=FLOOR)
+    assert bit.x == 100.0  # needed: it stays under the lane, calling again there
+    bit.set_mood(0, 0)
+    bit.homeward(SPAN)
+    live_out(bit, floor=FLOOR)
+    assert bit.x <= SPAN and bit.resting()
+
+
+def test_a_card_caught_is_carried_to_its_lane_put_down_and_cheered_then_bit_walks_home():
+    bit = life()
+    bit.fetch(100.0, 70.0)  # both past its stroll (SPAN): home again after
+    seen = []
+    for _ in range(3000):
+        if not bit.moving():
+            break
+        bit.advance(SPAN, FLOOR)
+        pose = bit.picture(ACCENT).pose
+        seen.append((bit.action, round(bit.x, 1), bit.holding(), pose.prop))
+    order = [action for n, (action, *_) in enumerate(seen) if n == 0 or seen[n - 1][0] != action]
+    assert order[:4] == ["hurry", "catch", "carry", "drop"] and order[4] in bitmoves.CHEERS
+    assert order[-2:] == ["walk", bitpet.REST] and bit.x <= SPAN
+    assert {x for action, x, *_ in seen if action == "catch"} == {100.0}
+    assert {x for action, x, *_ in seen if action == "drop"} == {70.0}
+    assert all(held == (action in ("catch", "carry", "drop")) for action, _, held, _ in seen)
+    assert all(prop is None for action, _, _, prop in seen if action == "carry")  # its hands hold the card, no box
+
+
+def test_a_planned_run_keeps_the_call_for_where_it_goes():
+    bit = life()
+    bit.planned = True
+    bit.set_mood(0, 1)
+    assert bit.resting()  # no call at home first
+    bit.planned = False
+    bit.set_mood(0, 0)
+    bit.set_mood(0, 1)
+    assert bit.action == "call"
+
+
+def test_another_move_calls_the_run_off_and_lets_the_cards_picture_go():
+    bit = life()
+    bit.fetch(100.0, 20.0)
+    for _ in range(5):
+        bit.advance(SPAN, FLOOR)
+    bit.click(0.0)
+    assert bit.action == "jump" and bit.goal is None and bit.then == bitpet.REST and bit.to is None
+    carrying = life()
+    carrying.x, carrying.carrying = 100.0, True
+    carrying.run_to(20.0, "drop")
+    assert carrying.action == "carry" and carrying.holding()
+    carrying.set_mood(0, 1)  # a session needing you comes first
+    assert carrying.action == "call" and not carrying.holding() and carrying.goal is None
+
+
+def test_calm_runs_walking():
+    bit = life()
+    bit.calm = True
+    bit.run_to(100.0, "cheer")
+    assert bit.action == "walk" and bit.speed() == bitpet.TRIP["walk"]
 
 
 def test_a_still_bit_is_one_picture_made_once(qapp):
@@ -269,6 +342,133 @@ def test_a_narrow_floor_keeps_the_line_readable_and_bit_looks_about_instead(qapp
         pet.life.next_move(pet.span())
         assert not pet.life.speed()  # no stroll where there is no room
         pet.life.rest()
+
+
+def screen_x(pet: bitpet.Pet, x: int) -> int:
+    """A place on the screen above x on Bit's floor."""
+    return pet.mapToGlobal(QPoint(x, 0)).x()
+
+
+def aimed(qapp, pet: bitpet.Pet) -> None:
+    """The event loop's next turn: the run planned for the news aimed."""
+    QTest.qWait(5)
+    qapp.processEvents()
+    assert pet.planned is None and not pet.aimer.isActive()
+
+
+def test_needing_you_bit_runs_under_the_cards_lane_and_calls_there_till_nobody_does(qapp, floor):
+    _, pet = floor(600)
+    settle(qapp, pet)
+    pet.needs_you(lambda: screen_x(pet, 400))
+    pet.set_mood(0, 1)  # the reading after the news: no call at home first
+    assert pet.life.action != "call"
+    aimed(qapp, pet)
+    assert pet.life.then == "call" and pet.life.action == "hurry"
+    for _ in range(500):
+        if pet.life.action == "call":
+            break
+        pet.step()
+    assert pet.life.action == "call" and abs(pet.at.center().x() - 400) <= 2  # its middle under the lane's
+    settle(qapp, pet)
+    assert pet.life.out(pet.span()) and running(pet) == {"blink", "call"}  # it stays there, calling again
+    pet.set_mood(0, 0)
+    settle(qapp, pet)
+    assert not pet.life.out(pet.span()) and running(pet) == {"blink", "move", "doze"}
+
+
+def test_needing_you_out_of_sight_of_the_board_bit_calls_where_it_stands(qapp, floor):
+    _, pet = floor(600)
+    settle(qapp, pet)
+    x = pet.life.x
+    pet.needs_you(lambda: None)
+    aimed(qapp, pet)
+    assert pet.life.action == "call" and pet.life.x == x
+
+
+def test_done_bit_catches_the_cards_picture_carries_it_to_its_lane_and_puts_it_down(qapp, floor):
+    _, pet = floor(600)
+    settle(qapp, pet)
+    card = QPixmap(200, 80)
+    card.fill(QColor("#2e8b57"))
+    pet.done(screen_x(pet, 450), card, lambda: screen_x(pet, 150))
+    aimed(qapp, pet)
+    assert pet.carried is not None and (pet.carried.width(), pet.carried.height()) == (40, 16)  # its shape kept
+    seen, painted = [], None
+    for _ in range(1000):
+        pet.step()
+        seen.append((pet.life.action, pet.at.center().x(), pet.held))
+        if pet.life.action == "carry" and painted is None:
+            place = pet.held[0]
+            painted = pet.grab().toImage().pixelColor(place.center()).name()
+        if pet.life.action in bitmoves.CHEERS:
+            break
+    catch = [held for action, x, held in seen if action == "catch"]
+    assert catch and all(abs(x - 450) <= 2 for action, x, _ in seen if action == "catch")
+    assert catch[0][0].bottom() < catch[-1][0].bottom() and catch[0][1] < catch[-1][1] == 1.0  # it drops in
+    carry = [(x, held) for action, x, held in seen if action == "carry"]
+    assert carry and all(abs(held[0].center().x() - x) <= 4 and held[1] == 1.0 for x, held in carry)
+    assert painted == "#2e8b57"  # drawn in front of Bit
+    drop = [held for action, x, held in seen if action == "drop"]
+    assert all(abs(x - 150) <= 2 for action, x, _ in seen if action == "drop")
+    assert drop[0][1] > drop[-1][1] and drop[0][0].top() > drop[-1][0].top()  # it goes up into its lane
+    assert pet.carried is None and pet.held is None  # put down
+    settle(qapp, pet)
+    assert not pet.life.out(pet.span())  # home again
+
+
+def test_done_a_card_staying_put_gets_a_cheer_under_it_and_one_out_of_sight_where_bit_stands(qapp, floor):
+    _, pet = floor(600)
+    settle(qapp, pet)
+    card = QPixmap(200, 80)
+    pet.done(screen_x(pet, 450), card, lambda: screen_x(pet, 451))
+    aimed(qapp, pet)
+    assert pet.carried is None and pet.life.then == "cheer" and pet.life.action == "hurry"
+    settle(qapp, pet)
+    x = pet.life.x
+    pet.done(None, None, lambda: None)
+    aimed(qapp, pet)
+    assert pet.life.action in bitmoves.CHEERS and pet.life.x == x
+
+
+def test_the_news_out_of_sight_away_or_still_plans_no_run(qapp, floor):
+    _, pet = floor(600)
+    settle(qapp, pet)
+    for hide, back in ((pet.hide, pet.show), (lambda: pet.set_way("away"), lambda: pet.set_way("pixels")),
+                       (lambda: pet.set_motion("off"), lambda: pet.set_motion("full"))):
+        hide()
+        qapp.processEvents()
+        pet.needs_you(lambda: screen_x(pet, 400))
+        assert pet.planned is None and not pet.aimer.isActive() and not pet.life.planned
+        back()
+        qapp.processEvents()
+
+
+def test_a_click_on_bit_out_under_a_lane_brings_it_back_home(qapp, floor):
+    _, pet = floor(600)
+    settle(qapp, pet)
+    pet.life.x = pet.floor()
+    pet.draw()
+    QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=pet.at.center())
+    assert pet.life.action == "walk" and pet.life.goal is not None and pet.life.goal <= pet.span()
+    settle(qapp, pet)
+    assert not pet.life.out(pet.span())
+
+
+def test_out_on_a_run_the_line_keeps_clear_of_bit_else_bit_goes_see_through_behind_it(qapp, floor):
+    _, pet = floor(600)
+    settle(qapp, pet)
+    pet.line.setText("Done!")
+    pet.life.x = pet.floor()
+    pet.draw()  # at the far end: the words to its left
+    assert pet.line.x() + pet.words_width(pet.line.width()) <= pet.at.x() - bitpet.GAP and not pet.ghost
+    pet.life.x = (pet.span() + pet.floor()) / 2
+    pet.draw()  # halfway: the words fit to its right
+    assert pet.line.x() == pet.at.x() + bitpet.SPRITE_W + bitpet.GAP and not pet.ghost
+    pet.line.setText("a long note that wraps " * 10)  # fits on neither side: where it stood, Bit behind it
+    assert pet.line.x() == pet.roam() + bitpet.SPRITE_W + bitpet.GAP and pet.ghost
+    pet.life.x = 0
+    pet.draw()
+    assert pet.line.x() == bitpet.SPRITE_W + bitpet.GAP and not pet.ghost
 
 
 def test_b_choice_is_the_terminals_mascot_setting(qapp):
