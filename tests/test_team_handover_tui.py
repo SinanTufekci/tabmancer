@@ -98,7 +98,7 @@ async def test_h_on_a_team_of_peers_says_to_hand_members_over_one_by_one(fake_ho
 
 
 async def test_h_twice_on_the_teams_row_in_the_list_hands_it_over_too(fake_home, tmp_path, monkeypatch):
-    from test_team_tree import ready
+    from test_team_tree_tui import ready
 
     from tabmancer.app import TEAM_ROW
 
@@ -141,7 +141,7 @@ async def test_the_new_generations_cap_is_picked_in_the_dialog(fake_home, tmp_pa
 
 
 async def test_the_new_team_form_picks_the_members_cap(tmp_path):
-    from test_lead_decides import Host
+    from test_lead_decides_tui import Host
     from textual.widgets import Input, TextArea
 
     from tabmancer.teamview import NewTeamDialog

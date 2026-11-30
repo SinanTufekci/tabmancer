@@ -1,14 +1,12 @@
 import json
 import os
 import re
-import sys
 import time
 
 import pytest
-from conftest import modules_gone, wait_until
+from conftest import modules_gone
 
-from tabmancer import cleanup, cli, desktop, diskclean, sessions, summarize
-from tabmancer.theme import DEFAULT_THEME
+from tabmancer import cli, desktop, diskclean, sessions, summarize
 
 
 @pytest.fixture
@@ -42,7 +40,7 @@ def test_collect_measures_every_file_of_a_session(home):
     _, add = home
     add("big", history_bytes=10_000, subagents=True)
     add("small")
-    items = cleanup.collect()
+    items = diskclean.collect()
     assert [i.session.session_id for i in items] == ["big", "small"]  # biggest first
     big = items[0]
     assert {p.name for p in big.files} == {"big.jsonl", "big"}  # transcript, its folder, file-history
@@ -53,7 +51,7 @@ def test_collect_measures_every_file_of_a_session(home):
 def test_collect_lists_sessions_with_nothing_to_resume(home):
     _, add = home
     add("cleared", prompt="<command-name>/clear</command-name>")
-    (item,) = cleanup.collect()
+    (item,) = diskclean.collect()
     assert "nothing to resume" in item.session.title
 
 
@@ -65,7 +63,7 @@ def test_trash_skips_open_sessions_and_forgets_summaries(home, monkeypatch):
     summarize._store("closed", {"summary": "x", "size": 1})
     trashed = []
     monkeypatch.setattr(diskclean, "_trash_one", lambda path: trashed.append(path.name))
-    items = {i.session.session_id: i for i in cleanup.collect()}
+    items = {i.session.session_id: i for i in diskclean.collect()}
     moved, problems = diskclean.trash(list(items.values()))
     assert [i.session.session_id for i in moved] == ["closed"]
     assert sorted(trashed) == ["closed", "closed.jsonl"]
@@ -78,7 +76,7 @@ def test_trash_refuses_paths_outside_claude_dir(home, tmp_path_factory, monkeypa
     path = add("s")
     outside = tmp_path_factory.mktemp("elsewhere") / "x.txt"
     outside.write_text("keep me", encoding="utf-8")
-    item = cleanup.Item(sessions.read_session(path), [path, outside], 1)
+    item = diskclean.Item(sessions.read_session(path), [path, outside], 1)
     trashed = []
     monkeypatch.setattr(diskclean, "_trash_one", lambda p: trashed.append(p))
     moved, problems = diskclean.trash([item])
@@ -88,54 +86,16 @@ def test_trash_refuses_paths_outside_claude_dir(home, tmp_path_factory, monkeypa
 
 def test_claude_cleanup_days(home):
     root, _ = home
-    assert cleanup.claude_cleanup_days() == 30
+    assert diskclean.claude_cleanup_days() == 30
     (root / "settings.json").write_text('{"cleanupPeriodDays": 7}', encoding="utf-8")
-    assert cleanup.claude_cleanup_days() == 7
+    assert diskclean.claude_cleanup_days() == 7
 
 
 def test_human_sizes():
-    assert cleanup.human(512) == "512 B"
-    assert cleanup.human(2048) == "2 KB"
-    assert cleanup.human(5 * 1024 ** 2) == "5.0 MB"
-    assert cleanup.human(3 * 1024 ** 3) == "3.0 GB"
-
-
-async def test_cleanup_app_select_confirm_and_delete(home, monkeypatch):
-    _, add = home
-    add("old", days_old=20, history_bytes=100)
-    add("new")
-    trashed = []
-    monkeypatch.setattr(diskclean, "_trash_one", lambda path: trashed.append(path.name))
-    app = cleanup.CleanupApp()
-    async with app.run_test() as pilot:
-        await wait_until(pilot, lambda: app.items)
-        assert app.theme == DEFAULT_THEME  # the dashboard's black theme, not Textual's default
-        await pilot.press("o")  # older than 7 days
-        assert app.selected == {"old"}
-        await pilot.press("enter", "n")  # asked, then declined
-        assert trashed == []
-        await pilot.press("enter", "y")
-        assert sorted(trashed) == ["old", "old.jsonl"]
-        assert set(app.items) == {"new"} and app.selected == set()
-
-
-async def test_a_problem_shows_as_plain_words_not_markup(home, monkeypatch):
-    """An OS error's words reach a note as they are: a '[/b]' in one is shown, not parsed as markup."""
-    _, add = home
-    add("old", days_old=20)
-
-    def refuse(path):
-        raise OSError("denied [/b] [red]x")
-
-    monkeypatch.setattr(diskclean, "_trash_one", refuse)
-    app = cleanup.CleanupApp()
-    async with app.run_test() as pilot:
-        await wait_until(pilot, lambda: app.items)
-        await pilot.press("o", "enter", "y")
-        await pilot.pause()
-        said = [note.message for note in app._notifications]
-        assert any("denied [/b] [red]x" in message for message in said), said
-        assert all(not note.markup for note in app._notifications)
+    assert diskclean.human(512) == "512 B"
+    assert diskclean.human(2048) == "2 KB"
+    assert diskclean.human(5 * 1024 ** 2) == "5.0 MB"
+    assert diskclean.human(3 * 1024 ** 3) == "3.0 GB"
 
 
 def test_trash_asks_again_what_is_open(home, monkeypatch):
@@ -144,20 +104,11 @@ def test_trash_asks_again_what_is_open(home, monkeypatch):
     add("later-open")
     trashed = []
     monkeypatch.setattr(diskclean, "_trash_one", lambda path: trashed.append(path.name))
-    items = cleanup.collect()  # nothing open yet
+    items = diskclean.collect()  # nothing open yet
     assert not items[0].is_open
     monkeypatch.setattr(diskclean, "live_sessions", lambda: {"later-open": {"sessionId": "later-open"}})
     moved, problems = diskclean.trash(items)
     assert not moved and not trashed and problems == ["demo: open right now, skipped"]
-
-
-def test_moving_to_the_recycle_bin_is_diskclean_alone():
-    """A stand-in set on cleanup for trash or _trash_one would not reach the Recycle Bin: they are
-    not there, so setting one fails."""
-    assert not any(hasattr(cleanup, name) for name in ("trash", "_trash_one", "live_sessions"))
-    assert cleanup.collect is diskclean.collect and cleanup.Item is diskclean.Item
-    with pytest.raises(AttributeError):
-        pytest.MonkeyPatch().setattr(cleanup, "_trash_one", lambda path: None)
 
 
 # --- `tabmancer cleanup` in plain text: --list, --older, --yes, --json --------------------------------
@@ -250,13 +201,6 @@ def test_cleanup_json_lists_and_marks_what_older_picks(home, moves, capsys):
     assert done["moved"] == ["old"] and done["freed"] > 0 and done["problems"] == [] and moves
 
 
-def test_cleanup_with_no_flag_opens_the_screen(home, moves, monkeypatch, capsys):
-    ran = []
-    monkeypatch.setattr(cleanup.CleanupApp, "run", lambda self: ran.append(self))
-    code, out, _ = cleanup_cli(capsys)
-    assert code == 0 and len(ran) == 1 and not out and not moves
-
-
 def test_cleanup_older_heads_with_what_it_picks_as_the_screen_does(home, moves, capsys):
     """--older's line on top is the screen's (cleanupwords.status): how many are picked, and how big."""
     _, add = home
@@ -268,33 +212,6 @@ def test_cleanup_older_heads_with_what_it_picks_as_the_screen_does(home, moves, 
     assert re.fullmatch(r"2 sessions use .+ · 1 selected \(\d.* KB\) · Claude Code deletes sessions older than "
                         r"30 days on its own", head), head
     assert "by hand" not in out  # a flag given: the plain text was asked for
-
-
-@pytest.fixture
-def no_screen(monkeypatch):
-    """A core install: no Textual, so the clean-up screen (tabmancer.cleanup) does not import. Each of Textual's
-    modules refused, not the package alone: one already imported would be found by its own name. And were the
-    screen started after all, it fails here rather than wait for keys."""
-    for name in [name for name in sys.modules if name.split(".")[0] == "textual"]:
-        monkeypatch.setitem(sys.modules, name, None)
-    monkeypatch.setitem(sys.modules, "textual", None)
-    monkeypatch.delitem(sys.modules, "tabmancer.cleanup", raising=False)
-    monkeypatch.setattr(cleanup.CleanupApp, "run", lambda self: pytest.fail("the screen ran without Textual"))
-
-
-@pytest.mark.parametrize("qt", [False, True])
-def test_cleanup_with_no_screen_lists_and_says_where_to_pick_by_hand(home, moves, no_screen, monkeypatch, capsys,
-                                                                     qt):
-    """No screen to pick in: the list, moving nothing, and the desktop window's way (installed or not)."""
-    _, add = home
-    add("old", prompt="the old cart", days_old=20)
-    monkeypatch.setattr(desktop, "available", lambda: qt)
-    code, out, _ = cleanup_cli(capsys)
-    lines = out.splitlines()
-    assert code == 0 and not moves
-    assert lines[0].startswith("1 sessions use ") and "the old cart" in lines[1]
-    assert lines[-1] == cli.CLEAN_UP_BY_HAND.format(how=f"{cli.PROG} desktop" if qt else cli.CORE_INSTALL)
-    assert "Settings ▸ Free disk space…" in lines[-1]
 
 
 def test_cleanup_with_the_screen_gone_lists_as_a_core_install_does(home, moves, monkeypatch, capsys):
@@ -309,16 +226,3 @@ def test_cleanup_with_the_screen_gone_lists_as_a_core_install_does(home, moves, 
     assert code == 0 and not moves
     assert lines[0].startswith("1 sessions use ") and "the old cart" in lines[1]
     assert lines[-1] == cli.CLEAN_UP_BY_HAND.format(how=f"{cli.PROG} desktop")
-
-
-def test_cleanup_with_no_screen_moves_only_the_closed_ones_older_picks(home, moves, no_screen, monkeypatch, capsys):
-    _, add = home
-    add("old", days_old=20)
-    add("old-open", days_old=20)
-    add("new")
-    monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: [
-        {"sessionId": "old-open", "kind": "interactive"}])
-    code, out, _ = cleanup_cli(capsys, "--older", "7", "--yes")
-    assert code == 0 and moves == ["old.jsonl"] and out.startswith("Moved 1 sessions (")
-    code, out, err = cleanup_cli(capsys, "--yes")  # never everything: --yes moves what --older picks alone
-    assert code == 2 and moves == ["old.jsonl"] and "--older" in err

@@ -6,7 +6,7 @@ from datetime import datetime
 
 from conftest import box_has_focus, wait_until
 from teamworld import shop
-from test_team_tree import ready
+from test_team_tree_tui import ready
 
 from tabmancer import app as app_module
 from tabmancer import focus, sessions, teams, teamtree

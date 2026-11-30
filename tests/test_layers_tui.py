@@ -8,7 +8,7 @@ from rich.style import Style
 
 from tabmancer import app as app_module
 from tabmancer.app import BADGE, LEGEND, SessionPicker, badge
-from tabmancer.theme import AMBER, MUTED, SURFACE, THEMES, mix
+from tabmancer.palette import AMBER, MUTED, SURFACE, THEMES, mix
 
 
 async def settle(pilot, app):

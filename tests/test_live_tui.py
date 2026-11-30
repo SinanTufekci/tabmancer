@@ -5,8 +5,8 @@ from conftest import wait_until as wait_for
 from tabmancer import app as app_module
 from tabmancer import sessions
 from tabmancer.app import SessionPicker, live_label
+from tabmancer.palette import RED
 from tabmancer.sessions import Exit, Status
-from tabmancer.theme import RED
 
 
 def test_live_labels():

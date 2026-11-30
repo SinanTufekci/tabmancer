@@ -5,9 +5,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from conftest import wait_until as until
 
-from tabmancer import background as B
 from tabmancer import bgjobs, sessions
 from tabmancer import launch as L
 
@@ -49,12 +47,12 @@ def cli(monkeypatch):
 
 
 def test_jobs_lists_background_sessions_most_urgent_first(cli):
-    found = B.jobs()
+    found = bgjobs.jobs()
     assert [job.id for job in found] == ["ask1", "busy1", "idle1", "gone1"]
-    assert [B.kind(job) for job in found] == ["needs", "working", "idle", "stopped"]
+    assert [bgjobs.kind(job) for job in found] == ["needs", "working", "idle", "stopped"]
     assert [job.tidy for job in found] == [False, False, True, True]
     assert found[2].project == "web-app" and found[2].session_id == "s-idle"
-    assert B.ago(found[3].started) == "40d ago"
+    assert bgjobs.ago(found[3].started) == "40d ago"
 
 
 def test_a_working_job_whose_turn_is_over_is_idle_in_b_as_in_the_list(monkeypatch):
@@ -63,17 +61,12 @@ def test_a_working_job_whose_turn_is_over_is_idle_in_b_as_in_the_list(monkeypatc
     entry = {"kind": "background", "id": "w1", "sessionId": "s-w", "pid": 13, "state": "working", "status": "idle",
              "cwd": "C:/work/api", "startedAt": NOW_MS}
     monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: [entry])
-    job = B.jobs()[0]
+    job = bgjobs.jobs()[0]
     session = sessions.Session("s-w", None)
     sessions.mark_live(session, entry)
-    assert B.kind(job) == "idle" and job.tidy and session.live_state == "idle"
-    assert B.state_of({"state": "working", "status": "waiting"}) == "waiting"
-    assert B.state_of({"state": "blocked", "status": "idle"}) == "blocked"
-
-
-def test_jobs_is_none_without_the_cli(monkeypatch):
-    monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: None)
-    assert B.jobs() is None
+    assert bgjobs.kind(job) == "idle" and job.tidy and session.live_state == "idle"
+    assert bgjobs.state_of({"state": "working", "status": "waiting"}) == "waiting"
+    assert bgjobs.state_of({"state": "blocked", "status": "idle"}) == "blocked"
 
 
 def test_commands_go_to_the_cli_with_a_clean_environment(monkeypatch):
@@ -99,49 +92,3 @@ def test_commands_go_to_the_cli_with_a_clean_environment(monkeypatch):
 def test_attach_mode_runs_claude_attach():
     launch = L.Launch(title="t", cwd="", mode=L.Mode.ATTACH, session_id="idle1")
     assert launch.argv == ["claude", "attach", "idle1"]
-
-
-async def test_the_dialog_stops_removes_and_cleans_up(fake_home, cli, monkeypatch):
-    from tabmancer import app as app_module
-    from tabmancer.app import SessionPicker
-
-    opened = []
-    monkeypatch.setattr(app_module, "open_tabs", lambda launches: opened.extend(launches) or [])
-    app = SessionPicker(days=14)
-    async with app.run_test(size=(150, 44)) as pilot:
-        await until(pilot, lambda: bool(app.sessions))
-        await pilot.press("B")
-        await until(pilot, lambda: isinstance(app.screen, B.BackgroundDialog))
-        dialog = app.screen
-        assert dialog.current().id == "ask1"
-
-        await pilot.press("x")  # it waits for an answer: a first press only asks
-        assert cli == [] and dialog.armed == ("stop", "ask1")
-        await pilot.press("x")
-        await until(pilot, lambda: cli == [("stop", "ask1")])
-        await until(pilot, lambda: not dialog.busy and not next(j for j in dialog.jobs if j.id == "ask1").running)
-
-        await pilot.press("down")  # moving on drops a pending confirmation
-        await pilot.press("d")
-        assert dialog.armed is not None
-        await pilot.press("up")
-        assert dialog.armed is None
-
-        cli.clear()
-        await pilot.press("c", "c")  # every idle or stopped one: stopped first if it still runs
-        await until(pilot, lambda: len(cli) == 4 and not dialog.busy)
-        assert cli == [("stop", "idle1"), ("rm", "idle1"), ("rm", "ask1"), ("rm", "gone1")]
-        await until(pilot, lambda: [job.id for job in dialog.jobs] == ["busy1"])
-
-        await pilot.press("enter")  # attaches in a new tab
-        await until(pilot, lambda: not isinstance(app.screen, B.BackgroundDialog))
-        assert [launch.argv for launch in opened] == [["claude", "attach", "busy1"]]
-
-
-def test_what_acts_on_a_job_is_bgjobs_alone():
-    """A stand-in set on background for stop, remove or _run would not reach the CLI: they are not
-    there, so setting one fails (the demo's and the tests' stand-ins go on bgjobs)."""
-    assert not any(hasattr(B, name) for name in ("stop", "remove", "_run"))
-    assert B.jobs is bgjobs.jobs and B.Job is bgjobs.Job  # what lists them is named there too
-    with pytest.raises(AttributeError):
-        pytest.MonkeyPatch().setattr(B, "_run", lambda *args: "")

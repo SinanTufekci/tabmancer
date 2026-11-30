@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import inspect
 
-from test_background import until
+from test_background_tui import until
 
 from tabmancer import background as B
 from tabmancer import backgroundwords, sessions

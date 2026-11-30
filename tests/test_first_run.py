@@ -6,10 +6,9 @@ import os
 import sys
 import time
 
-from conftest import _records, wait_until
+from conftest import _records
 
 from tabmancer import cli
-from tabmancer.app import SessionPicker
 
 
 def test_list_says_there_are_no_sessions_yet_and_how_to_see_some(capsys):
@@ -26,14 +25,6 @@ def test_list_says_where_else_to_look_when_the_window_is_empty(fake_home, capsys
     cli.main(["list"])
     said = capsys.readouterr().err
     assert "No sessions in the last" in said and "--days 60" in said and "--all" in said
-
-
-async def test_the_dashboard_says_what_to_do_with_no_sessions():
-    app = SessionPicker(days=14)
-    async with app.run_test() as pilot:
-        await wait_until(pilot, lambda: "No Claude Code sessions yet" in str(app.detail.render()))
-        assert "press n" in str(app.detail.render())
-        assert any("No sessions here yet" in saying.text for saying in app.mascot.bubbles)
 
 
 def test_piped_output_is_utf8_whatever_the_code_page(fake_home, monkeypatch):

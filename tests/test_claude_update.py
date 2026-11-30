@@ -4,14 +4,9 @@ dashboard is asked for meanwhile opened once it is done, and tabmancer new waiti
 from __future__ import annotations
 
 import subprocess
-import threading
 from datetime import date
 
-from conftest import wait_until
-
-from tabmancer import app as app_module
 from tabmancer import claudeupdate, launch
-from tabmancer.app import SessionPicker
 
 
 def fake_claude(monkeypatch, versions=("2.1.322", "2.1.323"), update_code=0, said=""):
@@ -84,29 +79,3 @@ def test_tabmancer_new_updates_first(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(cli, "start_fresh", lambda *args: opened.append(capsys.readouterr().out))
     cli.main(["new", str(tmp_path)])
     assert opened and "Updating Claude Code first" in opened[0] and "1.0.0 → 1.0.1" in opened[0]
-
-
-async def test_the_dashboard_opens_sessions_once_claude_is_updated(fake_home, monkeypatch):
-    claudeupdate.set_enabled(True)
-    release = threading.Event()
-
-    def slow_update(claude=None, timeout=0):
-        release.wait(10)
-        return claudeupdate.Outcome(True, "2.1.322", "2.1.323")
-
-    monkeypatch.setattr(claudeupdate, "run", slow_update)
-    monkeypatch.setattr("tabmancer.doctor.missing_from_cli", lambda claude: [])
-    tabs = []
-    monkeypatch.setattr(app_module, "open_tabs", lambda launches: tabs.extend(launches) or [])
-    app = SessionPicker(days=14)
-    async with app.run_test() as pilot:
-        await wait_until(pilot, lambda: app.sessions)
-        assert app.updating_claude
-        await pilot.press("enter")
-        await pilot.pause(0.1)
-        assert not tabs and len(app.after_claude_update) == 1
-        assert any("Claude Code is updating: the session opens" in n.message for n in app._notifications)
-        release.set()
-        await wait_until(pilot, lambda: tabs)
-        assert len(tabs) == 1 and not app.updating_claude
-        assert any("2.1.322 → 2.1.323" in n.message for n in app._notifications)

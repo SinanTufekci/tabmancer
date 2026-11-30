@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from conftest import wait_until
 from teamworld import shop
-from test_team_tree import plain, ready
+from test_team_tree_tui import plain, ready
 from textual.widgets._footer import FooterKey
 
 from tabmancer import sessions

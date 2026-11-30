@@ -368,7 +368,7 @@ async def test_the_dashboard_store_and_the_terminal_dashboard_show_the_same(fake
     """The seam: what the desktop main window will draw is what the terminal dashboard holds."""
     import time as clock
 
-    from test_team_tree import ready
+    from test_team_tree_tui import ready
 
     from tabmancer.app import SessionPicker
 
