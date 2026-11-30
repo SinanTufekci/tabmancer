@@ -189,6 +189,26 @@ in Claude Code's own `/resume` list too. A closed session runs `/rename` once wi
 turn would write the old name back: `/rename` goes to your clipboard and its tab comes to
 the front, to paste. Team members keep their names, since the team finds them by it.
 
+## Bit in the window
+
+In the window, Bit perches on the board's lane tops (Views ▸ Bit ▸ Perches on the lane tops, the
+default). It strolls along them and runs over a card's lane when there is news: a done card's
+picture it carries up out of its lane and down into the one the card went to; for a session
+needing you it hops down onto the card's top edge, calls once and climbs back up (calm, it calls
+from the tops). It takes a click only on its own pixels, never on the cards under it or the
+picture it carries: a click on Bit makes it hop, or brings it back up from a card. Views ▸ Bit ▸
+Walks the floor of its panel keeps it in its own panel under the board, where it covers no card.
+It walks that floor by itself while the board is out of sight: the Table or Live view, the
+Sessions panel closed, behind a tab or floating.
+
+While the window is minimised or in the tray, Bit peeks over the taskbar by the clock, its head
+alone in sight. When a session needs you it climbs up onto the taskbar's edge and calls under a
+bubble saying how many sessions need you, and goes back down once none does. A click on Bit
+brings the window back; a click beside it reaches whatever is under it. It stays away during a
+full-screen app or a presentation, with `b` set to away, and with the Bit panel closed. Views ▸
+Reduce motion counts there too: Calm climbs without the bounce, No motion shows Bit up or down
+without moving.
+
 ## Write to a session
 
 Press `p` on a session and type what Claude should do next.

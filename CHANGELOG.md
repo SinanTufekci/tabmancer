@@ -63,6 +63,17 @@
   `Ctrl+K` to find a command, and panels you can move, float and close, kept as you left them.
   Closing it puts it in the tray. The few keys still done only in the terminal dashboard are
   greyed and say so.
+- **Bit on the board.** In the window, Bit perches on the board's lane tops (Views ▸ Bit, the
+  default): it strolls along them, runs over a card's lane for its news, carries a done card's
+  picture up out of its lane and down into the one it went to, and for a session needing you hops
+  down onto its card's top edge to call. It takes a click only on its own pixels, so the cards
+  under it stay yours. Views ▸ Bit ▸ Walks the floor of its panel keeps it under the board,
+  covering no card; it walks there by itself while the board is out of sight.
+- **Bit by the clock.** While the window is minimised or in the tray, Bit peeks over the taskbar
+  by the clock, its head alone in sight. For a session needing you it climbs onto the taskbar and
+  calls under a bubble saying how many need you; a click on it brings the window back, one beside
+  it reaches what is under it. It stays away during a full-screen app or a presentation, with `b`
+  set to away, and with the Bit panel closed.
 - **One dashboard acts.** With several open, only one reads limits, sends desktop notes, updates
   Claude Code and runs queued handovers; the others watch and take over when it closes.
 - **An account is an account in an organisation.** The same email in your personal plan and in a
