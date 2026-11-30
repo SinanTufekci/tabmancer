@@ -368,6 +368,70 @@ def apple_terminal_script(launches: list[Launch]) -> str:
 _gui_window: str | None = None
 _gui = False
 
+# The window started on its own (cli.desktop_window): the variable that tells that child it is the window, the
+# file its start-up words go to, and how long the command waits to hear of a start that failed.
+DETACHED_ENV = "TABMANCER_DETACHED"
+WINDOW_LOG = "window.log"
+EARLY_SECONDS = 1.5
+
+
+def has_terminal() -> bool:
+    """Whether closing a terminal would take this process with it, so a window it runs would close too: on
+    Windows a console (python.exe has one; the pythonw launchers of the shortcut and of login have none), else
+    a controlling terminal (its hang-up reaches the whole session)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            return bool(ctypes.windll.kernel32.GetConsoleWindow())
+        except (OSError, AttributeError):
+            return False
+    try:
+        with open("/dev/tty"):
+            return True
+    except OSError:
+        return False
+
+
+def window_python() -> tuple[str, int]:
+    """The Python a window started on its own runs on, and the flag it needs: pythonw beside this one on
+    Windows (no console to flash up, none to be closed with); python.exe with a console of its own that is
+    never shown where there is no pythonw; this Python elsewhere."""
+    python = Path(sys.executable)
+    if sys.platform != "win32":
+        return str(python), 0
+    quiet = python.with_name("pythonw.exe")
+    if quiet.is_file():
+        return str(quiet), 0
+    return str(python.with_name("python.exe")), getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def detach_window(argv: list[str], home: Path) -> subprocess.Popen:
+    """`tabmancer <argv>` started on its own, the window it opens outliving the terminal this was typed in
+    (as `code .` does): told so by DETACHED_ENV (it runs the window itself, and takes the variable out of its
+    environment, so tabs it opens never see it), in tabmancer's folder (home: `-m` imports no tabmancer
+    found where it was typed), what it says on its way going to WINDOW_LOG there. On Windows in a process
+    group of its own, out of a job the terminal holds its processes in where the job allows that; elsewhere
+    in a session of its own (setsid), which the terminal's hang-up never reaches. Raises OSError when it
+    cannot start. Its other environment is this one's: WT_SESSION too, so its tabs go where they did."""
+    python, quiet = window_python()
+    command = [python, "-m", "tabmancer", *argv]
+    env = {**os.environ, DETACHED_ENV: "1"}
+    home.mkdir(parents=True, exist_ok=True)
+    log = open(home / WINDOW_LOG, "w", encoding="utf-8")  # noqa: SIM115 - the child writes to its own handle
+    try:
+        given = {"cwd": home, "env": env, "stdin": subprocess.DEVNULL, "stdout": log, "stderr": log}
+        if sys.platform != "win32":
+            return subprocess.Popen(command, start_new_session=True, **given)
+        flags = quiet | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        try:
+            return subprocess.Popen(command, creationflags=flags | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0),
+                                    **given)
+        except PermissionError:  # a job that lets none of its processes leave: in it, still out of the console
+            return subprocess.Popen(command, creationflags=flags, **given)
+    finally:
+        log.close()
+
 
 @contextmanager
 def gui_tabs(window: str, chosen: bool = False) -> Iterator[None]:

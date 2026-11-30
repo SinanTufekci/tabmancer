@@ -41,6 +41,10 @@
   lane tops or in its panel (the Bit stage menu goes). Drag it anywhere: it wanders on from
   there, and the next window starts it where you dropped it. It takes a click only on its own
   pixels, and for news it walks to the session's card or Table row and calls or cheers there.
+- **The window no longer closes with its terminal.** `tabmancer`, `tabmancer desktop`, `live`
+  and `team watch` typed in a terminal start the window on its own, so closing that terminal
+  leaves it open and the prompt comes back at once; `--wait` keeps it with the terminal as
+  before. A start that fails at once is reported in the terminal.
 - **Open agy sessions show as open.** An agy conversation that sits open in a tab with its turn
   over shows as waiting for you, not cut off; on Windows tabmancer reads which conversation each
   running `agy` has open (only the id from its command line). A conversation agy left marked busy

@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import asdict
 from datetime import timedelta
 
@@ -20,6 +21,10 @@ from .sessions import MOST_DAYS, find_sessions, nothing_found
 from .shutdowns import open_at_shutdown, recent_shutdowns
 
 PROG = shortcuts.PROG
+# How this command was started, for a window started on its own (on_its_own): the arguments main was given, run
+# again as they are there, and whether the window runs here (--wait, or this is that window: launch.DETACHED_ENV).
+_argv: list[str] = []
+_stay = False
 
 
 def days_back(value: str) -> float:
@@ -35,6 +40,11 @@ def days_back(value: str) -> float:
 
 
 def main(argv: list[str] | None = None) -> None:
+    global _argv, _stay
+    from . import launch
+
+    detached = os.environ.pop(launch.DETACHED_ENV, "") == "1"  # the window started on its own: it runs here
+    _argv, _stay = list(sys.argv[1:] if argv is None else argv), detached
     for stream in (sys.stdout, sys.stderr):
         # Piped on Windows, Python writes in the ANSI code page, which jq and the like cannot read
         # and which drops what it cannot show: piped or saved, the output is UTF-8. In a console a
@@ -55,6 +65,9 @@ def main(argv: list[str] | None = None) -> None:
         target.add_argument("--days", type=days_back, help="how far back to look (default 14; for report, 7)")
         target.add_argument("--all", action="store_true",
                             help="include non-terminal sessions (claude -p, desktop app, IDE)")
+        target.add_argument("--wait", action="store_true",
+                            help="the window stays with this terminal, which waits till it closes (and closes it "
+                                 "with it): by default it runs on its own and the prompt comes back")
     parser.add_argument("--demo", action="store_true",
                         help="the dashboard over made-up sessions, to try it: nothing of yours is read or changed")
     # The Windows Terminal window the dashboard runs in, by the name tabmancer's own launcher gave it
@@ -64,7 +77,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(shortcuts.TERMINAL, dest="terminal", action="store_true",
                         help='the terminal dashboard (the terminal extra, "tabmancer[terminal]"): alone, with '
                              "--demo, live or team watch")
-    parser.set_defaults(days=None, all=False)  # 14, or a week for report: see below
+    parser.set_defaults(days=None, all=False, wait=False)  # 14, or a week for report: see below
     sub = parser.add_subparsers(dest="command", metavar="command")
     listing = sub.add_parser("list", parents=[filters],
                              help="print recent sessions instead of opening the picker")
@@ -173,6 +186,7 @@ def main(argv: list[str] | None = None) -> None:
     # What the login shortcut runs when there is no windowless gui launcher.
     sub.add_parser("startup-run", help="(used by the login shortcut)")
     args = parser.parse_args(argv)
+    _stay = _stay or args.wait
     if args.days is None:
         args.days = 7 if args.command == "report" else 14
     watching = args.command == "team" and args.action == "watch"
@@ -664,6 +678,9 @@ def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 1
                   f"{PROG} {shortcuts.TERMINAL} team watch [team]", file=sys.stderr)
         return 1
     if not monitor and not name:
+        started = on_its_own()  # before Qt is imported: the command that starts it on its own needs none
+        if started is not None:
+            return started
         from . import launch
         from .desktop.main import run as run_dashboard
 
@@ -678,9 +695,46 @@ def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 1
         if problem:
             print(problem, file=sys.stderr)
             return 1
+    started = on_its_own()
+    if started is not None:
+        return started
     from .desktop.monitor import run
 
     return run(team, demo=demo, tabs_window=tabs_window)  # "": it asks which, with the list of teams
+
+
+def on_its_own() -> int | None:
+    """The window started on its own when this was typed in a terminal, so it outlives that terminal (as `code
+    .` does): the same command run again, with nothing to wait for (launch.detach_window); its exit code, or
+    None to run it here: --wait, or the window started so (_stay), or no terminal to outlive (the shortcut's
+    and login's launchers have none: launch.has_terminal), or it would not start (said, then run here). What
+    is open already comes to the front: the command run again knocks first, and ends at once. A start that
+    fails at once (no Qt plugin, say) is said here, with what it wrote, and its exit code."""
+    from . import launch
+    from .config import config_dir
+
+    if _stay or not launch.has_terminal():
+        return None
+    home = config_dir()
+    try:
+        child = launch.detach_window(_argv, home)
+    except OSError as error:
+        print(f"The window could not start on its own ({error}): it runs here, and closes with this terminal.",
+              file=sys.stderr)
+        return None
+    until = time.monotonic() + launch.EARLY_SECONDS
+    while (code := child.poll()) is None and time.monotonic() < until:
+        time.sleep(0.05)
+    if not code:  # still starting (its errors go to errors.log, as the window's do), or it knocked and ended
+        return 0
+    try:
+        said = (home / launch.WINDOW_LOG).read_text(encoding="utf-8", errors="replace").strip().splitlines()
+    except OSError:
+        said = []
+    print(f"The window did not start (exit code {code}).", file=sys.stderr)
+    if said:
+        print("\n".join(said[-15:]), file=sys.stderr)
+    return code
 
 
 def team_send(name: str, rest: list[str]) -> int:

@@ -42,7 +42,8 @@ def pytest_pycollect_makemodule(module_path, parent):
 
 CWD = "C:/work/demo"
 # The real ones, for a test of them (real_launch): every other test has stand-ins (isolated).
-REAL_LAUNCH = {name: getattr(launch, name) for name in ("terminal_kind", "run_in_background")}
+REAL_LAUNCH = {name: getattr(launch, name)
+               for name in ("terminal_kind", "run_in_background", "has_terminal", "detach_window")}
 
 
 def team_preview(dialog) -> str:
@@ -126,6 +127,9 @@ def isolated(monkeypatch, tmp_path):
     def no_rename(session, name):
         raise OSError("no claude calls in tests")
 
+    def no_detach(argv, home):
+        raise AssertionError("a test started the window on its own: stand in for launch.detach_window")
+
     monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: [])
     monkeypatch.setattr(summarize, "ask", no_model)  # reports fall back
     monkeypatch.setattr(handover, "write_itself", no_resume)
@@ -163,6 +167,10 @@ def isolated(monkeypatch, tmp_path):
     from tabmancer import actions
 
     monkeypatch.setattr(launch, "terminal_kind", lambda: "none")
+    # The window runs in the test, never started on its own (cli.on_its_own): no terminal to outlive, and a test
+    # that says there is one stands in for detach_window too (test_detach), or this fails it.
+    monkeypatch.setattr(launch, "has_terminal", lambda: False)
+    monkeypatch.setattr(launch, "detach_window", no_detach)
     monkeypatch.setattr(launch, "run_in_background", no_background)
     monkeypatch.setattr(actions, "run_in_background", no_background)
     if app_module is not None:  # the terminal dashboard's own copies (imported by name)
@@ -222,8 +230,8 @@ def _records(prompt, reply, title):
 
 @pytest.fixture
 def real_launch(monkeypatch):
-    """The real launch.terminal_kind and launch.run_in_background, for a test of them. It stands in for
-    what they reach itself (shutil.which, subprocess), so still nothing starts."""
+    """The real launch.terminal_kind, run_in_background, has_terminal and detach_window, for a test of them.
+    It stands in for what they reach itself (shutil.which, subprocess, the console), so still nothing starts."""
     for name, real in REAL_LAUNCH.items():
         monkeypatch.setattr(launch, name, real)
 
