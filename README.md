@@ -144,7 +144,7 @@ tabmancer wrapped --period month --gif   # the last 30 days, moving
 | `j` | the next open session that needs you, else the next one waiting for you |
 | `/` | find by project, title, or anything said in a session |
 | `n` | fresh sessions in several projects at once, with a model, effort, context cap and advisor; `Ctrl+R` takes the router's |
-| `T` | a new team (in the terminal dashboard, the list of teams first) |
+| `T` | the teams: in the window the Team panel, and `T` again (or its New team button) a new team; in the terminal dashboard their list |
 | `h` | hand a session over to a fresh one; on a team, the whole team (twice) |
 | `c` | continue the sessions stopped at a usage limit |
 | `u` | stats; `5` all time, `p` one project |

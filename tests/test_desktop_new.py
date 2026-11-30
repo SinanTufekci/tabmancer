@@ -160,7 +160,9 @@ def test_n_linked_while_another_tabmancer_changes_the_teams_starts_nothing_and_s
     assert look.AMBER in shown.bit_line.styleSheet() and not world.tabs and teams.load() == before
 
 
-def test_t_makes_a_new_team_on_every_press_started_members_first(qapp, window, world, tmp_path):
+def test_t_brings_the_team_panel_and_t_again_makes_a_new_team_started_members_first(qapp, window, world, tmp_path):
+    from tabmancer.desktop import main
+
     here = made_up_lab(tmp_path)
     shown = window()
     shop = shown.snap.team_states["shop"]
@@ -169,14 +171,10 @@ def test_t_makes_a_new_team_on_every_press_started_members_first(qapp, window, w
     taking(shown, replace(shop.sessions[gone], exit=Exit.CLEAN))  # one of shop's members closed since
     snap = shown.snap
     assert not in_front(shown)
-    first = by_key(qapp, shown, "T", NewTeamDialog)  # the Team panel behind the list: the dialog all the same
-    assert not in_front(shown)
-    first.reject()
+    shown.actions_by_key["T"].trigger()
     qapp.processEvents()
+    assert in_front(shown) and said(shown) == main.TEAMS_SAID
     assert not open_of(shown, NewTeamDialog)
-    shown.show_teams()
-    qapp.processEvents()
-    assert in_front(shown)  # with it in front: the dialog again, below
     picked = next(s for s in snap.sessions.values() if s.cwd and s.title == "Fix the login redirect loop")
     shown.board.reveal(picked.session_id)
     asked = by_key(qapp, shown, "T", NewTeamDialog)
@@ -192,6 +190,23 @@ def test_t_makes_a_new_team_on_every_press_started_members_first(qapp, window, w
     assert folder_key(team.cwd) == folder_key(str(here)) and not world.quiet
     assert [t.title for t in world.tabs] == ["made-up-team: api", "made-up-team: lead"]  # the lead last
     assert team.members[0].lead and in_front(shown) and shown.new_team_shown[0] == "made-up-team"
+
+
+def test_the_team_panels_new_team_button_opens_the_dialog(qapp, window):
+    """New team, right of the Team panel's tabs: the new-team dialog, as T again does with the panel in front."""
+    shown = window()
+    shown.show_teams()
+    qapp.processEvents()
+    button = shown.team_panel.new_button
+    assert button.isVisible() and button.text() == teampanel.NEW_TEAM
+    tabs = shown.team_panel.tabs
+    assert button.geometry().left() >= tabs.geometry().right()  # right of the tabs
+    QTimer.singleShot(0, button.click)
+    until(qapp, lambda: isinstance(QApplication.activeWindow(), NewTeamDialog))
+    (asked,) = open_of(shown, NewTeamDialog)
+    asked.reject()
+    qapp.processEvents()
+    assert in_front(shown) and not open_of(shown, NewTeamDialog)
 
 
 def test_a_new_team_while_another_tabmancer_changes_the_teams_is_not_made_and_said(qapp, window, world, tmp_path):
@@ -233,7 +248,7 @@ def test_a_team_just_made_has_its_tab_picked_once_a_reading_shows_it_for_a_while
     panel = shown.team_panel
     picked = []
     monkeypatch.setattr(shown, "team_tab", picked.append)
-    assert panel.names == ["shop"] and teampanel.NO_TEAM.startswith("No team yet. T starts one")
+    assert panel.names == ["shop"] and teampanel.NO_TEAM.startswith("No team yet. New team starts one")
     shown.show_new_team("made-up later")  # no member has run yet: not in the panel
     read(qapp, shown)
     assert shown.new_team_shown[0] == "made-up later" and not picked and in_front(shown)  # still waited for

@@ -19,8 +19,9 @@
   disk to pick from in the terminal, as before; without the extra it prints the list and says
   where to pick them in the window (Settings ▸ Free disk space…). Start at login with neither
   extra opens nothing, and `tabmancer startup on` says so.
-- **T in the window makes a new team** on every press. `Enter` on a team's card (or a click on its
-  tab) brings it in the Team panel.
+- **T in the window brings the Team panel**, and `T` again with the panel in front makes a new
+  team, as does the New team button right of its tabs. `Enter` on a team's card (or a click on
+  its tab) brings that team in the panel.
 - **The window opens on the Table.** The Board/Table/Live switch under the top bar is gone: the
   Board and the Live view are in the Views menu and `Ctrl+K`, and `l` brings the Live view as
   before.

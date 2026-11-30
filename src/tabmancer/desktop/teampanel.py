@@ -4,15 +4,24 @@
 A click on a member lights its messages (again: everyone's) and picks it for the window's d and H
 (main.py: taken off the team, handed over alone); with the panel in front, a, s and g act on its team. Its
 tab and the rest stay the terminal dashboard's and the monitor's (M). A team with a member who needs you says
-so on its tab."""
+so on its tab. New team, right of the tabs, asks the window for a new team (as T does with the panel in
+front)."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QSplitter, QStackedWidget, QTabBar, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QPushButton,
+    QSplitter,
+    QStackedWidget,
+    QTabBar,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .. import teamwords
 from .. import viewmodel as VM
@@ -22,7 +31,9 @@ from .conversation import Conversation
 from .teamgraph import TeamGraph
 from .widgets import text_label
 
-NO_TEAM = "No team yet. T starts one; it shows here once a member has run."
+NO_TEAM = "No team yet. New team starts one (T too, with this panel in front); it shows here once a member has run."
+NEW_TEAM = "New team"
+NEW_TEAM_TIP = "A new team: several sessions on one project with an orchestrator (T too, with this panel in front)"
 HINT = "click: its messages lit · again: everyone's"
 NEEDS = " ●"  # on a team's tab while a member needs you
 
@@ -41,6 +52,8 @@ def tab_tip(view: VM.TeamView) -> str:
 
 
 class TeamPanel(QWidget):
+    new_team_asked = Signal()  # New team clicked: the window's new-team dialog
+
     def __init__(self, accent: str, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
         self.accent = accent
@@ -57,6 +70,16 @@ class TeamPanel(QWidget):
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setFont(look.font(9))
         self.tabs.currentChanged.connect(self.pick_team)
+        self.new_button = QPushButton(NEW_TEAM)  # quiet till the pointer is on it
+        self.new_button.setObjectName("newteam")
+        self.new_button.setFont(look.font(8.6))
+        self.new_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.new_button.setToolTip(NEW_TEAM_TIP)
+        self.new_button.setStyleSheet(
+            f"QPushButton#newteam {{ background: transparent; color: {look.MUTED}; border: 1px solid {look.BORDER};"
+            " border-radius: 4px; padding: 2px 8px; }"
+            f" QPushButton#newteam:hover {{ color: {look.TEXT}; border-color: {accent}; }}")
+        self.new_button.clicked.connect(self.new_team_asked)
         self.graph = TeamGraph(now=now)
         self.graph.hint = HINT
         self.graph.member_clicked.connect(self.pick_member)
@@ -76,7 +99,12 @@ class TeamPanel(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        column.addWidget(self.tabs)
+        head = QHBoxLayout()  # the tabs, New team at the right (alone there before the first team)
+        head.setContentsMargins(0, 2, 6, 2)
+        head.setSpacing(6)
+        head.addWidget(self.tabs, 1)
+        head.addWidget(self.new_button, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        column.addLayout(head)
         column.addWidget(self.pages, 1)
 
     def set(self, snap: DashSnapshot) -> None:

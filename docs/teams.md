@@ -6,7 +6,7 @@
 
 A team is several sessions on one project, each with a focus of its own (the API, the
 screens, the tests), and one of them the orchestrator that splits the goal into tasks and
-hands them out; or, with no orchestrator, [peers](#peers-no-lead) on related topics side by side. Press `T` and give the team a name, a project (while its box has the
+hands them out; or, with no orchestrator, [peers](#peers-no-lead) on related topics side by side. Press `T` (in the window `T` twice, the Team panel first, or its New team button) and give the team a name, a project (while its box has the
 cursor, the projects you have worked in are listed beside it as `n` lists them: type to find
 one, `↑`/`↓` and Enter to pick it, or write a folder path), a goal and its members, one a line as `name: what they work
 on`. The line-ups ready to use (feature team, bug hunt, write and review) are shown by
@@ -336,7 +336,8 @@ A Codex member's role names only the tools, never a `tabmancer team` command: th
 
 To use the tools in a Codex session you started yourself, `codex mcp add tabmancer -- tabmancer mcp --team shop --member qa` keeps the server for every session instead. Set `tool_timeout_sec` under `[mcp_servers.tabmancer]` in Codex's config then.
 
-`Enter` on a team's card brings its tab in the Team panel (a click on the tab does too), and `T`
+`T` brings the Team panel to the front, and `Enter` on a team's card brings it at that team's tab
+(a click on the tab does too). `T` again with the panel in front, or New team right of its tabs,
 starts a new team. A click on a member picks it: its lane and its arrows stay lit and the rest
 go quiet; a click again lights everyone. With the panel in front, `s` starts every member that is
 not open, and `a` adds members, who introduce themselves to the orchestrator. `d` twice takes

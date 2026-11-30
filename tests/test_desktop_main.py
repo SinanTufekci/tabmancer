@@ -224,7 +224,7 @@ def test_a_panel_new_since_the_layout_was_kept_goes_where_it_starts(qapp, window
     assert again.docks["Team"].isHidden()  # known now, and closed: it stays so
 
 
-def test_the_team_panel_is_a_tab_beside_the_list_and_enter_on_a_teams_card_brings_it(qapp, window):
+def test_the_team_panel_is_a_tab_beside_the_list_and_t_or_enter_on_a_teams_card_brings_it(qapp, window):
     shown = window()
     read(qapp, shown)
     team, listed = shown.docks["Team"], shown.docks["Sessions"]
@@ -236,6 +236,13 @@ def test_the_team_panel_is_a_tab_beside_the_list_and_enter_on_a_teams_card_bring
     assert panel.lanes.said == shown.snap.team_states[first.name].said
     assert panel.graph.hint == teampanel.HINT  # a click lights a member here: no tab, no actions
     assert panel.graph.breathing() and not panel.graph.breaths.isActive()  # behind the list: at rest
+    shown.actions_by_key["T"].trigger()
+    qapp.processEvents()
+    assert not team.visibleRegion().isEmpty() and listed.visibleRegion().isEmpty()
+    assert panel.team == first.name and not [d for d in shown.findChildren(NewTeamDialog) if d.isVisible()]
+    listed.raise_()  # the list back in front: Enter on a team's card brings the panel too, at that team
+    qapp.processEvents()
+    assert team.visibleRegion().isEmpty()
     last = shown.snap.view.teams[-1]
     assert shown.board.reveal(VM.TEAM_CARD + last.name)
     shown.actions_by_key["Enter"].trigger()
@@ -431,12 +438,12 @@ def test_ctrl_k_lists_every_key_and_runs_the_menus_own_action(qapp, window):
     assert {c.key for c in bar.shown if c.enabled} == main.HERE
     ran = []
     shown.actions_by_key["T"].triggered.connect(lambda *_: ran.append(1))
-    QTest.keyClicks(bar.line, "a new team")
+    QTest.keyClicks(bar.line, "teams")
     assert bar.picked().key == "T" and bar.note.text() == bar.picked().said
     QTest.keyClick(bar.line, Qt.Key.Key_Return)
-    assert len(ran) == 1 and not bar.isVisible()  # the menu's own action ran (T: a new team)
-    (asked,) = [d for d in shown.findChildren(NewTeamDialog) if d.isVisible()]
-    asked.reject()
+    assert len(ran) == 1 and not bar.isVisible()  # the menu's own action ran (T: the Team panel)
+    assert not shown.docks["Team"].visibleRegion().isEmpty()
+    assert not [d for d in shown.findChildren(NewTeamDialog) if d.isVisible()]
     assert (commandbar.KEY, "commands") in main.KEY_BAR and commandbar.KEY not in shown.keybar.dim
 
 

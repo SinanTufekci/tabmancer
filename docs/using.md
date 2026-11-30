@@ -150,7 +150,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `E` | every team's members under its row, or every team back to one row; each press goes the other way |
 | `p` | write a prompt to the highlighted session |
 | `n` | start fresh sessions in several projects at once |
-| `T` | a new team: several sessions on one project with an orchestrator, talking to each other (the Team panel shows the teams: `Enter` on a team's card, or its tab) |
+| `T` | teams: several sessions on one project with an orchestrator, talking to each other: the Team panel to the front, and `T` again there (or its New team button) a new team |
 | `M` | on a team's row or a member's: the team's monitor in a window of its own, on the second screen if there is one (see [Teams](teams.md#the-teams-monitor-m)) |
 | `h` | hand a session over to a fresh one; an open one is closed |
 | `c` | the sessions stopped at a usage limit: continue them now (signed in with another account) or when the limit lifts |

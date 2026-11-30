@@ -93,6 +93,14 @@ def test_no_team_yet_says_how_one_starts(panel):
     shown.set(snap())
     assert shown.pages.currentWidget() is shown.empty and shown.empty.text() == teampanel.NO_TEAM
     assert shown.tabs.isHidden() and shown.team is None
+    QApplication.processEvents()  # laid out again without the tabs
+    button = shown.new_button  # alone in the row before the first team, at its right
+    assert button.isVisible() and button.geometry().right() >= shown.width() - 12
+    assert button.width() <= button.sizeHint().width() + 2  # its own size, not the row's
+    asked = []
+    shown.new_team_asked.connect(lambda: asked.append(1))
+    button.click()
+    assert asked == [1]
 
 
 def test_a_tab_a_team_the_first_shown(panel):
