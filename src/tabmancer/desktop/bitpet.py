@@ -207,13 +207,14 @@ class Life:
 
     def set_mood(self, working: int, waiting: int) -> bool:
         """working: sessions at work; waiting: sessions that need you. A first one waiting: a call at once; none
-        any more: the call ends. Whether anything changed (news: it wakes Bit)."""
+        any more: the call ends, and a run to call is off (it stands; its floor sends it home). Whether anything
+        changed (news: it wakes Bit)."""
         news = (working, waiting) != (self.working, self.waiting)
         first = waiting and not self.waiting
         self.working, self.waiting = working, waiting
         if first and not self.planned:  # planned: it calls where it runs to
             self.call()
-        elif not waiting and self.action == "call":
+        elif not waiting and (self.action == "call" or self.then == "call"):
             self.rest()
         return news
 

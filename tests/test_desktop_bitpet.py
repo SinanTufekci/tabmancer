@@ -168,6 +168,26 @@ def test_a_planned_run_keeps_the_call_for_where_it_goes():
     assert bit.action == "call"
 
 
+def test_a_run_to_call_is_off_once_nobody_needs_you_any_more():
+    """The session answered while Bit ran to call there: no call where it gets to; it stands (its floor then
+    sends it home)."""
+    bit = life()
+    bit.planned = True
+    bit.set_mood(0, 1)
+    bit.planned = False
+    bit.run_to(100.0, "call")
+    for _ in range(5):
+        bit.advance(SPAN, FLOOR)
+    assert bit.action == "hurry" and bit.then == "call"
+    bit.set_mood(0, 0)
+    assert bit.goal is None and bit.then == bitpet.REST and bit.resting()
+    seen = set()
+    for _ in range(500):
+        bit.advance(SPAN, FLOOR)
+        seen.add(bit.action)
+    assert "call" not in seen
+
+
 def test_another_move_calls_the_run_off_and_lets_the_cards_picture_go():
     bit = life()
     bit.fetch(100.0, 20.0)
@@ -374,6 +394,26 @@ def test_needing_you_bit_runs_under_the_cards_lane_and_calls_there_till_nobody_d
     pet.set_mood(0, 0)
     settle(qapp, pet)
     assert not pet.life.out(pet.span()) and running(pet) == {"blink", "move", "doze"}
+
+
+def test_needing_you_answered_on_the_way_bit_walks_home_without_a_call(qapp, floor):
+    _, pet = floor(600)
+    settle(qapp, pet)
+    pet.needs_you(lambda: screen_x(pet, 550))
+    pet.set_mood(0, 1)
+    aimed(qapp, pet)
+    for _ in range(30):
+        pet.step()
+    assert pet.life.then == "call" and pet.life.out(pet.span())
+    pet.set_mood(0, 0)  # answered before Bit got there
+    assert pet.life.action == "walk" and pet.life.goal is not None and pet.life.goal <= pet.span()
+    seen = set()
+    for _ in range(2000):
+        if not pet.ticker.isActive():
+            break
+        pet.step()
+        seen.add(pet.life.action)
+    assert "call" not in seen and not pet.life.out(pet.span())
 
 
 def test_needing_you_out_of_sight_of_the_board_bit_calls_where_it_stands(qapp, floor):
