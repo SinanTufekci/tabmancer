@@ -350,7 +350,8 @@ class TeamGraph(QWidget):
         self.compact, self.now = compact, now
         self.canvas = canvas  # laid out at this size, drawn scaled whole to the width given (None: the widget's)
         self.hint = HINT  # what a click does, as the window that holds it says
-        self.words_over = True  # the wide picture's riders and bubbles (off: the line at the foot alone)
+        self.words_over = False  # the wide picture's riders and bubbles; off (the line at the foot alone) by
+        # default, as he picked: nothing sets it on but a test
         self.view: VM.TeamView | None = None
         self.colours: dict[str, str] = {}
         self.picked: str | None = None

@@ -73,10 +73,12 @@ def said(*pairs):
 def graph(qapp):
     made = []
 
-    def make(compact=False, mode="full"):
+    def make(compact=False, mode="full", words_over=None):
         clock = Clock()
         shown = teamgraph.TeamGraph(compact=compact, now=clock)
         shown.set_motion(mode)
+        if words_over is not None:  # else as it comes: off
+            shown.words_over = words_over
         shown.resize(380, 300) if compact else shown.resize(900, 560)
         shown.show()
         shown.clock = clock
@@ -303,7 +305,7 @@ def bubble_pixels(g):
 
 
 def test_a_bubble_shows_what_it_said_for_a_moment_once_it_lands(graph):
-    g = graph()
+    g = graph(words_over=True)
     g.set(resting_team(), [], COLOURS)
     g.set(resting_team(), [teams.Message(T0, "lead", "ui", "Take the cart page")], COLOURS)
     flight = g.flights[0]
@@ -321,7 +323,7 @@ def test_a_bubble_shows_what_it_said_for_a_moment_once_it_lands(graph):
 
 def test_one_bubble_a_member_the_newest(graph):
     for mode in ("full", "calm"):
-        g = graph(mode=mode)
+        g = graph(mode=mode, words_over=True)
         g.set(resting_team(), [], COLOURS)
         g.set(resting_team(), [teams.Message(T0, "lead", "api", "first"),
                                teams.Message(T0 + timedelta(seconds=1), "ui", "api", "second"),
@@ -331,7 +333,7 @@ def test_one_bubble_a_member_the_newest(graph):
 
 
 def test_no_bubble_in_the_drawer_or_with_motion_off(graph):
-    for g in (graph(compact=True), graph(mode="off")):
+    for g in (graph(compact=True, words_over=True), graph(mode="off", words_over=True)):  # even with it on
         g.set(resting_team(), [], COLOURS)
         g.set(resting_team(), said(("lead", "api")), COLOURS)
         g.clock.at = g.flights[0].lands + 0.1
@@ -339,7 +341,7 @@ def test_no_bubble_in_the_drawer_or_with_motion_off(graph):
 
 
 def test_calm_paints_once_more_when_its_bubble_goes(graph):
-    calm = graph(mode="calm")
+    calm = graph(mode="calm", words_over=True)
     calm.set(resting_team(), [], COLOURS)
     calm.set(resting_team(), said(("lead", "api")), COLOURS)
     calm.clock.at = calm.flights[0].lands + 0.01
@@ -347,6 +349,13 @@ def test_calm_paints_once_more_when_its_bubble_goes(graph):
     assert not calm.frames.isActive()  # nothing moves in calm once landed
     gone_ms = (teamgraph.BUBBLE_SECONDS - 0.01) * 1000
     assert calm.lights.isActive() and gone_ms <= calm.lights.interval() <= gone_ms + 50
+    quiet = graph(mode="calm")  # as it comes, no bubble: once more only when the glow goes
+    quiet.set(resting_team(), [], COLOURS)
+    quiet.set(resting_team(), said(("lead", "api")), COLOURS)
+    quiet.clock.at = quiet.flights[0].lands + 0.01
+    quiet.on_frame()
+    glow_ms = (teamgraph.LIT_SECONDS - 0.01) * 1000
+    assert quiet.lights.isActive() and glow_ms <= quiet.lights.interval() <= glow_ms + 50
 
 
 def test_its_window_minimized_rests_it_and_back_wakes_it(qapp):
@@ -667,8 +676,9 @@ def test_the_words_are_placed_once_a_view_not_each_breath(graph):
 
 
 def test_without_words_over_the_line_at_the_foot_says_it_alone(graph, monkeypatch):
-    """The switch for the wide picture's riders and bubbles: off, neither is drawn and calm needs no paint
-    for a bubble going."""
+    """The switch for the wide picture's riders and bubbles, off as it comes (he picked the line at the
+    foot alone): off, neither is drawn."""
+    assert teamgraph.TeamGraph().words_over is False
     corners = []
     rounded = QPainter.drawRoundedRect
     monkeypatch.setattr(QPainter, "drawRoundedRect",
