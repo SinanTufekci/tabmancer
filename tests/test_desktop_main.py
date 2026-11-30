@@ -655,6 +655,26 @@ def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp,
     assert f"{member.name}  ·  {member.label} · warm to 14:32  ·  " in side.plain()
 
 
+def test_the_drawers_buttons_wrap_where_the_panel_is_too_narrow_for_three(qapp, window):
+    assert drawer.fitting([110, 92, 116, 74, 92, 116], 330, 6) == 3  # columns 110 + 92 + 116, and 2 spaces
+    assert drawer.fitting([110, 92, 116, 74, 92, 116], 329, 6) == 2
+    assert drawer.fitting([110, 92, 116, 74, 92, 116], 237, 6) == 1
+    assert drawer.fitting([], 10, 6) == drawer.PER_ROW and drawer.fitting([50], 49, 6) == 1
+    shown = window(1399)  # the README's: the Preview too narrow for a team's three a row, which ran past it
+    read(qapp, shown)
+    side = shown.drawer
+    team = VM.TEAM_CARD + shown.snap.view.teams[0].name
+    for width, most in ((1399, 2), (1100, 1), (1700, 3)):
+        shown.resize(width, 950)
+        assert shown.board.reveal(team)
+        qapp.processEvents()
+        room = side.viewport().width()
+        assert side.per_row == most and side.widget().width() <= room  # its lines wrap inside the panel
+        for made in side.made:
+            assert 0 <= made.mapTo(side.viewport(), QPoint(made.width(), 0)).x() <= room, (width, made.text())
+        assert [made.property("key") for made in side.made] == [key for key, _ in side.offered]
+
+
 def test_the_drawer_says_where_the_filters_words_were_said(qapp, window):
     shown = window()
     read(qapp, shown)

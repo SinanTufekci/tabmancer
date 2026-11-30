@@ -14,7 +14,8 @@ counting its members open as the list has them), who needs you, the team as a sm
 
 The buttons are the keys the terminal's footer offers on that row (footer.allowed), worded as its
 footer words them; each runs the window's own action for its key, and is greyed, saying why, while
-the window does not do that key yet.
+the window does not do that key yet. Three a row, fewer where the panel is too narrow for them
+(fitting): never wider than the panel, the lines under them cut off at its right edge.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from html import escape
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
@@ -48,7 +49,17 @@ BUTTONS = (("Enter", "open", "Open"), ("s", "summarize", "Summary"), ("p", "prom
            ("x", "hide", "Hide"))
 # A team card's own, after the footer's: the saved teams to delete one (d twice; main.delete_team_key).
 TEAM_BUTTONS = (("Del", "delete_team", teamkeys.DELETE_BUTTON),)
-PER_ROW = 3
+PER_ROW = 3  # at most
+
+
+def fitting(widths: list[int], room: int, spacing: int, most: int = PER_ROW) -> int:
+    """How many buttons a row fit in room: the most (up to most) whose columns, each as wide as its widest
+    button, and the spacing between them are no wider; 1 when not even two fit."""
+    for count in range(most, 1, -1):
+        columns = [max(widths[at::count]) for at in range(min(count, len(widths)))]
+        if sum(columns) + spacing * max(0, len(columns) - 1) <= room:
+            return count
+    return 1
 
 
 def cell_html(cell: sessionwords.Cell) -> str:
@@ -105,6 +116,8 @@ class Drawer(QScrollArea):
         self.modes: Mapping[str, Mode] = {}  # how a session opens, where m changed it (the window's)
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked in the window: Enter opens them
         self.offered: list[tuple[str, str]] = []  # the buttons shown: (key, words)
+        self.made: list[QPushButton] = []  # their buttons, in that order
+        self.per_row = 0  # how many a row they are placed (fitting), 0 before they are
         self.rows: tuple[list[sessionwords.Row], list[sessionwords.Row]] = ([], [])  # a session's: said, facts
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -257,21 +270,44 @@ class Drawer(QScrollArea):
                     gone.hide()
                     gone.setParent(None)
                     gone.deleteLater()
-            for index, (key, words) in enumerate(offered):
+            self.made = []
+            for key, words in offered:
                 made = QPushButton(f"{words}  {key}")
                 made.setObjectName("drawerbutton")
                 made.setFont(look.font(8.6))
                 made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 made.setProperty("key", key)
                 made.clicked.connect(self.clicked)
-                self.grid.addWidget(made, index // PER_ROW, index % PER_ROW)
+                self.made.append(made)
             self.offered = offered
+            self.per_row = 0
+            self.place_buttons()
         self.buttons.setVisible(bool(offered))
         for index in range(self.grid.count()):
             made = self.grid.itemAt(index).widget()
             key = str(made.property("key"))
             made.setEnabled(key in self.why and self.why[key] is None)
             made.setToolTip(self.why.get(key) or "")
+
+    def place_buttons(self) -> None:
+        """The buttons in rows of as many as fit beside each other in the panel as it is now (PER_ROW at
+        most), placed again only when that changes."""
+        inside = self.widget().layout()
+        margins = inside.contentsMargins() if inside is not None else None
+        room = self.viewport().width() - (margins.left() + margins.right() if margins is not None else 0)
+        count = fitting([made.sizeHint().width() for made in self.made], room, self.grid.horizontalSpacing())
+        if count == self.per_row:
+            return
+        for made in self.made:
+            self.grid.removeWidget(made)
+        for index, made in enumerate(self.made):
+            self.grid.addWidget(made, index // count, index % count)
+        self.per_row = count
+
+    def viewportEvent(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize:  # the panel, or its scroll bar come or gone
+            self.place_buttons()
+        return super().viewportEvent(event)
 
     def clicked(self) -> None:
         made = self.sender()
