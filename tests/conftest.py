@@ -112,6 +112,7 @@ def isolated(monkeypatch, tmp_path):
     from tabmancer import agy
 
     monkeypatch.setattr(agy, "_run_usage", lambda timeout: None)  # never the real `agy -p /usage`
+    monkeypatch.setattr(agy, "_running_agys", lambda: None)  # never the real agy processes
     monkeypatch.setattr(agy, "_last_read", None)
     monkeypatch.setattr(agy, "_version", None)  # no agy version carried from one test to the next
     monkeypatch.setattr(focus, "focus_tab", lambda title: False)  # never switch the real tabs

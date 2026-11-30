@@ -1,0 +1,240 @@
+"""Which agy conversations are open, and where they are: an agy at its prompt is open and waits for you
+(not cut off); a team member's conversation is in its project, not its team's bus folder; one-shot agy
+runs that Claude Code sessions make through an MCP tool are listed only with all sessions (X).
+
+No real process is listed: conftest has agy._running_agys say nothing is known, and these tests put a
+made-up list of what the running agys resume in its place."""
+
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from tabmancer import agy, store, teambus, teams, viewmodel
+from tabmancer.sessions import Exit, Session, Status
+
+SID = "60652c6d-0000-4000-8000-000000000001"
+OTHER = "0b418506-0000-4000-8000-000000000002"
+REAL_RUNNING_AGYS = agy._running_agys  # before conftest stands in for it
+
+
+@pytest.fixture
+def agy_home(tmp_path, monkeypatch):
+    home = tmp_path / "agy"
+    (home / "conversations").mkdir(parents=True)
+    monkeypatch.setattr(agy, "home", lambda: home)
+    monkeypatch.setenv(teambus.BUS_ENV, str(tmp_path / "bus"))
+    return home
+
+
+def running(monkeypatch, *resumed: str) -> None:
+    """The agys running now, each by the conversation its command line resumes ("" for none)."""
+    monkeypatch.setattr(agy, "_running_agys", lambda: list(resumed))
+
+
+def index(home: Path, *rows: tuple[str, list[Path], int]) -> None:
+    """agy's index: one row per (conversation, its workspace folders, not_fully_idle), modified now."""
+    con = sqlite3.connect(home / agy.INDEX)
+    con.execute("CREATE TABLE conversation_summaries (conversation_id text, title text, preview text, "
+                "step_count integer, last_modified_time datetime, workspace_uris text, status text, "
+                "nesting_depth integer, not_fully_idle numeric, killed numeric)")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.0000000+00:00")
+    con.executemany("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    [(sid, f"work {sid[:4]}", f"[tabmancer:shop-ui] work {sid[:4]}", 3, now,
+                      "[" + ",".join(f'"{folder.as_uri()}"' for folder in folders) + "]",
+                      "CASCADE_RUN_STATUS_IDLE", 0, loaded, 0) for sid, folders, loaded in rows])
+    con.commit()
+    con.close()
+
+
+def steps(home: Path, sid: str, statuses: list[int]) -> None:
+    con = sqlite3.connect(home / "conversations" / f"{sid}.db")
+    con.execute("CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, status integer)")
+    con.executemany("INSERT INTO steps VALUES (?, 132, ?)", list(enumerate(statuses)))
+    con.commit()
+    con.close()
+
+
+def found(sid: str = SID) -> Session:
+    return next(s for s in agy.find(2) if s.session_id == sid)
+
+
+# --- where it is: the project, not the bus -------------------------------------------------------------
+
+def test_a_team_members_folder_is_its_project_not_its_bus(agy_home, tmp_path):
+    project = tmp_path / "shop"
+    index(agy_home, (SID, [tmp_path / "bus" / "shop", project], 0))  # agy lists the --add-dir first
+    assert found().cwd == str(project)
+
+
+@pytest.mark.parametrize("bus", ["temp", "env"])
+def test_every_bus_place_is_passed_over(agy_home, tmp_path, monkeypatch, bus):
+    if bus == "temp":
+        monkeypatch.delenv(teambus.BUS_ENV)
+        root = Path(tempfile.gettempdir()) / teambus.BUS_FOLDER
+    else:
+        root = tmp_path / "bus"
+    project = tmp_path / "shop"
+    uris = f'["{(root / "shop").as_uri()}","{project.as_uri()}"]'
+    assert agy._folder(uris) == str(project)
+    assert agy._folder(f'["{project.as_uri()}","{(root / "shop").as_uri()}"]') == str(project)
+
+
+def test_a_conversation_in_the_bus_alone_keeps_it(tmp_path, monkeypatch):
+    monkeypatch.setenv(teambus.BUS_ENV, str(tmp_path / "bus"))
+    bus = tmp_path / "bus" / "shop"
+    assert agy._folder(f'["{bus.as_uri()}"]') == str(bus)
+    near = tmp_path / "bus-other" / "shop"  # a folder whose name only starts the same is no bus
+    assert agy._folder(f'["{near.as_uri()}","{(tmp_path / "x").as_uri()}"]') == str(near)
+    assert agy._folder("") == "" and agy._folder("not json") == "" and agy._folder('["https://x"]') == ""
+
+
+def test_the_member_is_found_in_its_team(agy_home, tmp_path):
+    """The seam: the index row, find, the team's member (by the tag of its first prompt, in its folder)."""
+    project = tmp_path / "shop"
+    project.mkdir()
+    team = teams.new_team("shop", str(project), "Build it",
+                          teams.parse_members("lead: plans @opus\nui: screens @agy", lead_ok=True))
+    team.created = "2000-01-01T00:00:00+00:00"
+    index(agy_home, (SID, [tmp_path / "bus" / "shop", project], 0))
+    session = found()
+    assert teams.member_sessions(team, [session], {})["ui"].session_id == SID
+    assert teams.member_of(session, {"shop": team}) is not None  # so c resumes it as the member
+
+
+# --- whether it is open ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command", [
+    f'"C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe" --conversation {SID}',
+    f"agy --conversation={SID} --mode auto",
+    f'agy --mode auto --conversation "{SID}" -i "go on"',
+])
+def test_the_id_is_all_that_is_taken_from_a_command_line(command):
+    assert agy.conversation_arg(command) == SID
+
+
+@pytest.mark.parametrize("command", ["agy", "agy -p hello", f"agy --conversations {SID}", f"agy -i --conversation{SID}",
+                                     "agy --conversation ../../x", ""])
+def test_no_id_without_one(command):
+    assert agy.conversation_arg(command) == ""
+
+
+def test_the_running_agys_are_read_by_pid_on_windows(monkeypatch):
+    from tabmancer import actor
+
+    monkeypatch.setattr(agy.sys, "platform", "win32")
+    monkeypatch.setattr(agy, "_windows_pids", lambda exe: [11, 12, 13] if exe == "agy.exe" else [])
+    lines = {11: ("1", f"agy --conversation {SID}"), 12: ("2", "agy -p hi")}
+    monkeypatch.setattr(actor, "process", lambda pid: lines.get(pid))  # 13: gone since the snapshot
+    assert REAL_RUNNING_AGYS() == [SID, "", ""]
+    monkeypatch.setattr(agy, "_windows_pids", lambda exe: None)  # the snapshot failed
+    assert REAL_RUNNING_AGYS() is None
+    monkeypatch.setattr(agy.sys, "platform", "linux")  # processes are listed on Windows only
+    assert REAL_RUNNING_AGYS() is None
+
+
+@pytest.mark.parametrize(("resumed", "opened"), [
+    ((SID,), {SID}),  # resumed by id: that one; a row marked loaded is another agy's, gone
+    ((SID, ""), {SID, OTHER}),  # one started fresh: the rows marked loaded too
+    ((), set()),  # no agy runs: none, marked loaded or not
+])
+def test_the_open_conversations(agy_home, tmp_path, monkeypatch, resumed, opened):
+    index(agy_home, (OTHER, [tmp_path], 1), (SID, [tmp_path], 0))
+    running(monkeypatch, *resumed)
+    assert agy.open_conversations() == opened
+
+
+def test_nothing_known_of_processes_is_none(agy_home, tmp_path):
+    index(agy_home, (SID, [tmp_path], 1))
+    assert agy.open_conversations() is None  # conftest: nothing is listed
+
+
+def test_an_agy_at_its_prompt_is_open_and_waits_for_you(agy_home, tmp_path, monkeypatch):
+    """The case seen: resumed in a tab, its turn over (its newest step done), its row marked loaded."""
+    index(agy_home, (SID, [tmp_path], 1))
+    steps(agy_home, SID, [3, 2, 3])
+    running(monkeypatch, SID)
+    session = found()
+    assert (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, "idle")
+    assert viewmodel.label_of(session)[0] == "waiting for you"
+
+
+@pytest.mark.parametrize(("newest", "state"), [(2, "busy"), (8, "busy"), (9, "permission")])
+def test_an_open_agy_at_work_or_held(agy_home, tmp_path, monkeypatch, newest, state):
+    index(agy_home, (SID, [tmp_path], 0))
+    steps(agy_home, SID, [3, newest])
+    running(monkeypatch, SID)
+    assert (found().exit, found().live_state) == (Exit.RUNNING, state)
+
+
+@pytest.mark.parametrize("resumed", [(), (OTHER,), None])
+def test_marked_loaded_with_no_agy_on_it_is_cut_off(agy_home, tmp_path, monkeypatch, resumed):
+    """No agy has it (none runs, or each runs another): it stopped while loaded. With nothing known of
+    processes (None), as before."""
+    index(agy_home, (SID, [tmp_path], 1))
+    if resumed is not None:
+        running(monkeypatch, *resumed)
+    session = found()
+    assert (session.exit, session.status) == (Exit.UNKNOWN, Status.CUT_OFF)
+
+
+def open_session(state: str = "idle", sid: str = SID) -> Session:
+    return Session(session_id=sid, path=None, cwd="", cli="agy", exit=Exit.RUNNING, status=Status.RUNNING,
+                   live_state=state)
+
+
+def test_a_poll_closes_one_no_agy_has_any_more(agy_home, monkeypatch):
+    running(monkeypatch)
+    for state in ("idle", "resting", "busy"):
+        fresh = agy.live_updates({SID: open_session(state)})[SID]
+        assert (fresh.exit, fresh.status, fresh.live_state) == (Exit.UNKNOWN, Status.DONE, "")
+
+
+def test_a_poll_keeps_one_still_open_as_it_is(agy_home, monkeypatch):
+    running(monkeypatch, SID)
+    assert agy.live_updates({SID: open_session("idle")}) == {}
+    assert agy.live_updates({SID: open_session("resting")}) == {}  # store.rest's word for a member's idle
+    steps(agy_home, SID, [3, 2])
+    assert agy.live_updates({SID: open_session("idle")})[SID].live_state == "busy"
+
+
+def test_with_nothing_known_a_poll_leaves_an_idle_one(agy_home):
+    """Not Windows: no process list; an open one at its prompt (a team member's, by its runner) stays."""
+    assert agy.live_updates({SID: open_session("idle"), "agy:ui": open_session("idle", "agy:ui")}) == {}
+
+
+def test_a_poll_lists_the_processes_once_and_only_for_agy(agy_home, monkeypatch):
+    asked = []
+    monkeypatch.setattr(agy, "_running_agys", lambda: asked.append(1) or [SID])
+    claude = Session(session_id="c1", path=None, cwd="", cli="claude")
+    assert agy.live_updates({"c1": claude}) == {} and asked == []
+    agy.live_updates({SID: open_session(), OTHER: open_session(sid=OTHER), "c1": claude})
+    assert asked == [1]
+
+
+# --- one-shot runs from Claude Code sessions ------------------------------------------------------------
+
+def scratchpad(*inside: str) -> Path:
+    return Path(tempfile.gettempdir(), "claude", "C--work-shop", "3f277554-0000-4000-8000-000000000003",
+                "scratchpad", *inside)
+
+
+@pytest.mark.parametrize(("folder", "tool"), [
+    (scratchpad(), True), (scratchpad("ws", "agy"), True),
+    (Path(tempfile.gettempdir(), "claude", "x", "scratchpad"), False),  # not the shape
+    (Path(tempfile.gettempdir(), "elsewhere", "a", "b", "scratchpad"), False),
+    (Path("C:/work/claude/a/b/scratchpad"), False),  # not in the temp folder
+])
+def test_a_claude_scratchpad_is_a_tool_call(folder, tool):
+    assert agy._is_tool_call(str(folder)) is tool
+
+
+def test_tool_calls_are_listed_only_with_all_sessions(agy_home, tmp_path, monkeypatch):
+    index(agy_home, (SID, [tmp_path / "shop"], 0), (OTHER, [scratchpad("ws")], 0))
+    monkeypatch.setattr(store, "other_clis", lambda: ["agy"])
+    assert [s.session_id for s in store.listed_others(2, include_all=False)] == [SID]
+    assert {s.session_id for s in store.listed_others(2, include_all=True)} == {SID, OTHER}

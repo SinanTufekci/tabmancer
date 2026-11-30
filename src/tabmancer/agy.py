@@ -16,6 +16,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -24,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from . import teambus
 from .config import read_json, write_json
 from .sessions import Exit, Session, Status, _shorten
 
@@ -73,17 +75,49 @@ def _when(value) -> datetime | None:
         return None
 
 
-def _folder(uris) -> str:
-    try:
-        first = (json.loads(uris) if isinstance(uris, str) and uris else [None])[0]
-    except (ValueError, IndexError, TypeError):
+def _uri_folder(uri: object) -> str:
+    if not isinstance(uri, str) or not uri.startswith("file:"):
         return ""
-    if not isinstance(first, str) or not first.startswith("file:"):
-        return ""
-    path = unquote(urlparse(first).path)
+    path = unquote(urlparse(uri).path)
     if len(path) > 2 and path[0] == "/" and path[2] == ":":  # /C:/Users -> C:/Users
         path = path[1:]
     return str(Path(path))
+
+
+def _key(folder: str) -> str:
+    return os.path.normcase(os.path.normpath(folder)).rstrip("\\/")
+
+
+def _bus_roots() -> list[str]:
+    """Every place teambus.bus_root() puts team buses, as _key gives them, without making any (bus_root
+    makes its folder on Linux and macOS)."""
+    temp = Path(tempfile.gettempdir())
+    places = [temp / teambus.BUS_FOLDER, Path.home() / ".cache" / teambus.BUS_FOLDER,
+              Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "tabmancer" / "bus"]
+    if hasattr(os, "getuid"):
+        places.append(temp / f"{teambus.BUS_FOLDER}-{os.getuid()}")
+    if os.environ.get(teambus.BUS_ENV):
+        places.append(Path(os.environ[teambus.BUS_ENV]))
+    return [_key(str(place)) for place in places]
+
+
+def _inside(folder: str, roots: list[str]) -> bool:
+    here = _key(folder)
+    return any(here == root or here.startswith(root + os.sep) for root in roots)
+
+
+def _folder(uris) -> str:
+    """The conversation's folder: the first of its workspace folders that is not a team bus's. A team
+    member's agy has its team's bus folder added (--add-dir), and agy lists that before the project."""
+    try:
+        found = json.loads(uris) if isinstance(uris, str) and uris else []
+    except (ValueError, TypeError):
+        return ""
+    folders = [_uri_folder(uri) for uri in found] if isinstance(found, list) else []
+    if not folders or not folders[0]:
+        return ""
+    roots = _bus_roots()
+    return next((folder for folder in folders if folder and not _inside(folder, roots)), folders[0])
 
 
 def _clean_user_text(raw: str) -> str:
@@ -270,6 +304,96 @@ def _db_touched(session_id: str) -> datetime | None:
     return datetime.fromtimestamp(max(times)) if times else None
 
 
+# Which conversations an agy has open now. One resumed names it on its command line
+# (--conversation <id>); one started fresh names none, and agy's index marks the conversation it has
+# loaded not_fully_idle (on 2026-11-30 the one row so marked, of some 700, was the one an agy.exe had
+# open). Only the id is taken from a command line; nothing else of it is kept. Processes are listed on
+# Windows only (one Toolhelp snapshot a poll); elsewhere nothing is known of them and agy's db alone
+# says, as before: open while its newest step is at work or waits for your OK.
+AGY_EXE = "agy.exe"
+CONVERSATION_ARG = re.compile(r'(?:^|\s)--conversation(?:=|\s+)"?([0-9A-Za-z][0-9A-Za-z-]{7,63})(?=["\s]|$)')
+
+
+def conversation_arg(command: str) -> str:
+    """The id a command line resumes (--conversation <id>), or ""."""
+    found = CONVERSATION_ARG.search(command or "")
+    return found.group(1) if found else ""
+
+
+def _windows_pids(exe: str) -> list[int] | None:
+    """The pids of the processes running this executable (lower case), from one Toolhelp snapshot;
+    None when it fails."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not snapshot or snapshot == wintypes.HANDLE(-1).value:
+        return None
+    pids = []
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.szExeFile.lower() == exe:
+                pids.append(int(entry.th32ProcessID))
+            more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return pids
+
+
+def _running_agys() -> list[str] | None:
+    """For each agy running now, the conversation its command line resumes ("" for none, or one that
+    cannot be read); None where processes are not listed (not Windows, or the snapshot failed)."""
+    if sys.platform != "win32":
+        return None
+    from . import actor
+
+    try:
+        pids = _windows_pids(AGY_EXE)
+    except (OSError, ValueError, AttributeError):
+        return None
+    if pids is None:
+        return None
+    found = []
+    for pid in pids:
+        process = actor.process(pid)
+        found.append(conversation_arg(process[1]) if process else "")
+    return found
+
+
+def _loaded(rows: list[dict]) -> set[str]:
+    """The conversations agy's index marks loaded (not_fully_idle)."""
+    return {str(row.get("conversation_id") or "") for row in rows if row.get("not_fully_idle")} - {""}
+
+
+def open_conversations(rows: list[dict] | None = None) -> set[str] | None:
+    """The agy conversations open now: those a running agy resumed by id and, while an agy runs that
+    names none, those the index marks loaded (rows: the index as just read, else it is read). None when
+    processes are not listed here."""
+    agys = _running_agys()
+    if agys is None:
+        return None
+    named = {sid for sid in agys if sid}
+    if "" not in agys:
+        return named
+    return named | _loaded(_rows() if rows is None else rows)
+
+
 def live_state(session_id: str, now: datetime | None = None) -> str:
     """"busy" or "permission" for a conversation written to within LIVE_WITHIN, else ""."""
     touched = _db_touched(session_id)
@@ -278,29 +402,43 @@ def live_state(session_id: str, now: datetime | None = None) -> str:
     return step_state(session_id)
 
 
-def with_live_state(session: Session, now: datetime | None = None) -> Session:
-    """The agy session with what it is doing now put on it, as a Claude session's live state is:
-    at work or waiting for your OK, it is open (Exit.RUNNING, "busy" or "permission"); one marked so
-    before and no longer is back to done. Any other session, or one with nothing new, is returned
-    as it is (the same object), so a caller can tell a change by identity."""
+def with_live_state(session: Session, now: datetime | None = None, opened: set[str] | None = None) -> Session:
+    """The agy session with what it is doing now put on it, as a Claude session's live state is.
+    Open in an agy (opened: open_conversations()), it is open: at work, waiting for your OK, or at its
+    prompt ("idle": waiting for you). Not known to be open, it is open only while its db says it is at
+    work or waits for your OK. One marked open before and no longer is back to done. Any other session,
+    or one with nothing new, is returned as it is (the same object), so a caller can tell a change by
+    identity."""
     if session.cli != "agy":
         return session
+    if opened is not None and session.session_id in opened:
+        state = step_state(session.session_id) or "idle"
+        if ((session.exit, session.status) == (Exit.RUNNING, Status.RUNNING)
+                and (session.live_state == state or (state, session.live_state) == ("idle", "resting"))):
+            return session  # resting: store.rest's word for a team member's idle
+        return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
     state = live_state(session.session_id, now)
     if state:
         if (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, state):
             return session
         return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
-    if session.exit is Exit.RUNNING and session.live_state in LIVE_STATES:
+    closed = (opened is not None and _CONVERSATION_ID.fullmatch(session.session_id or "") is not None
+              and session.live_state in ("idle", "resting"))
+    if session.exit is Exit.RUNNING and (session.live_state in LIVE_STATES or closed):
         return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="")
     return session
 
 
 def live_updates(known: dict[str, Session], now: datetime | None = None) -> dict[str, Session]:
     """For a live poll (the dashboard's, the desktop store's): session id -> the agy sessions among
-    `known` whose live state changed (with_live_state), and only those."""
-    changed = {}
+    `known` whose live state changed (with_live_state), and only those. The processes are listed
+    once, and only with an agy session among them."""
+    changed: dict[str, Session] = {}
+    if not any(s.cli == "agy" for s in known.values()):
+        return changed
+    opened = open_conversations()
     for sid, old in known.items():
-        fresh = with_live_state(old, now)
+        fresh = with_live_state(old, now, opened)
         if fresh is not old:
             changed[sid] = fresh
     return changed
@@ -407,6 +545,19 @@ def background_dir() -> Path:
     return Path(tempfile.gettempdir()) / BACKGROUND_DIR
 
 
+def _is_tool_call(folder: str) -> bool:
+    """A one-shot agy run a Claude Code session made through an MCP tool (antigravity_ask and the like):
+    it runs in that session's scratchpad, <temp>/claude/<project>/<session>/scratchpad, or a folder in
+    it. Told by the folder alone; listed as a non-terminal session is, so shown only with them (X)."""
+    if not folder:
+        return False
+    try:
+        inside = Path(os.path.relpath(_key(folder), _key(tempfile.gettempdir()))).parts
+    except ValueError:  # on another drive
+        return False
+    return len(inside) >= 4 and inside[0].casefold() == "claude" and inside[3].casefold() == "scratchpad"
+
+
 def _is_background(folder: str) -> bool:
     if not folder:
         return False
@@ -419,7 +570,9 @@ def _is_background(folder: str) -> bool:
 def find(days: float = 14) -> list[Session]:
     since = datetime.now() - timedelta(days=days)
     sessions = []
-    for row in _rows():
+    rows = _rows()
+    opened = open_conversations(rows) if rows else None
+    for row in rows:
         sid = str(row.get("conversation_id") or "")
         last = _when(row.get("last_modified_time"))
         if not sid or last is None or last < since or row.get("nesting_depth"):
@@ -443,7 +596,7 @@ def find(days: float = 14) -> list[Session]:
             first_prompt=_shorten(first_prompt, 300),
             last_prompt=_shorten(meta.get("last_prompt") or "", 300),
             last_reply=_shorten(meta.get("last_reply") or "", 400),
-            entrypoint="cli",
+            entrypoint="tool-call" if _is_tool_call(folder) else "cli",
             started=meta.get("started"),
             last_active=last,
             exit=Exit.UNKNOWN,
@@ -453,10 +606,10 @@ def find(days: float = 14) -> list[Session]:
             files=list(meta.get("files") or ()),
         )
         if row.get("killed") or row.get("not_fully_idle"):
-            session.status = Status.CUT_OFF  # stopped while it was still working
+            session.status = Status.CUT_OFF  # stopped while still working, unless an agy has it open (below)
         elif status.endswith("IDLE"):
             session.status = Status.DONE
-        sessions.append(with_live_state(session))
+        sessions.append(with_live_state(session, opened=opened))
     return sessions
 
 
