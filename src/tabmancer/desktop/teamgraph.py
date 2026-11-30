@@ -19,6 +19,10 @@ second and draws only the moving rings over a still picture, and not at all whil
 or minimized. A wire lit, or a bubble shown, in calm or off goes with one more paint.
 Which messages fly is the dashboard's rule (viewmodel.new_flights): none on the first look, then each
 new one.
+
+On a canvas (canvas=(width, height): the Preview's) it is laid out at that size and drawn scaled whole, its
+words too, to the width it is given: never under FLOOR (a narrower panel scrolls sideways), never over
+MOST_SCALE (a wider one has it in the middle), and as high as its width asks (heightForWidth).
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -42,7 +46,7 @@ from PySide6.QtGui import (
     QPolygonF,
     QWindow,
 )
-from PySide6.QtWidgets import QMenu, QToolTip, QWidget
+from PySide6.QtWidgets import QMenu, QSizePolicy, QToolTip, QWidget
 
 from .. import teams, teamwords
 from .. import viewmodel as VM
@@ -68,6 +72,8 @@ YOU = "you"  # the node your messages (and tabmancer's prompts) come from
 WIRE = "#2e2e2e"
 NODE = "#151515"
 QUIET = "#0e0e0e"
+FLOOR = 0.85  # on a canvas: drawn no smaller than this (a narrower panel scrolls sideways)
+MOST_SCALE = 1.5  # and no larger (a wider one has it in the middle)
 
 
 def saved_motion() -> str:
@@ -215,9 +221,11 @@ class TeamGraph(QWidget):
     member_clicked = Signal(str)
     member_menu = Signal(str, QPoint)
 
-    def __init__(self, compact: bool = False, now: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, compact: bool = False, now: Callable[[], float] = time.monotonic,
+                 canvas: tuple[int, int] | None = None) -> None:
         super().__init__()
         self.compact, self.now = compact, now
+        self.canvas = canvas  # laid out at this size, drawn scaled whole to the width given (None: the widget's)
         self.hint = HINT  # what a click does, as the window that holds it says
         self.view: VM.TeamView | None = None
         self.colours: dict[str, str] = {}
@@ -251,7 +259,13 @@ class TeamGraph(QWidget):
         self.waker.setInterval(0)
         self.waker.timeout.connect(self.wake)
         self.setMouseTracking(True)
-        self.setMinimumSize(180, 140) if compact else self.setMinimumSize(360, 260)
+        if canvas is not None:  # as high as its width asks, never narrower than its floor
+            policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            policy.setHeightForWidth(True)
+            self.setSizePolicy(policy)
+            self.setMinimumWidth(math.ceil(canvas[0] * FLOOR))
+        else:
+            self.setMinimumSize(180, 140) if compact else self.setMinimumSize(360, 260)
 
     # --- what it is given ---------------------------------------------------------------------------
 
@@ -364,7 +378,7 @@ class TeamGraph(QWidget):
         for member in self.view.members:
             if standing(member) in ("working", "needs") and member.name in self.drawn:
                 spot, reach = self.drawn[member.name], self.radius.get(member.name, 20) + 34
-                self.update(QRect(int(spot.x() - reach), int(spot.y() - reach), int(reach * 2), int(reach * 2)))
+                self.update(self.on_widget(QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2)))
 
     def showEvent(self, event) -> None:
         window = self.window()
@@ -386,10 +400,52 @@ class TeamGraph(QWidget):
 
     # --- where things are -------------------------------------------------------------------------
 
+    def scale_for(self, width: float) -> float:
+        """How large its canvas is drawn in this width: as wide as it, between FLOOR and MOST_SCALE."""
+        assert self.canvas is not None
+        return max(FLOOR, min(MOST_SCALE, width / self.canvas[0]))
+
+    def heightForWidth(self, width: int) -> int:
+        if self.canvas is None:
+            return super().heightForWidth(width)
+        return math.ceil(self.canvas[1] * self.scale_for(width))
+
+    def sizeHint(self) -> QSize:
+        return QSize(*self.canvas) if self.canvas is not None else super().sizeHint()
+
+    def area(self) -> QRectF:
+        """Where the picture is laid out: on its canvas, else over the whole widget."""
+        return QRectF(0, 0, *self.canvas) if self.canvas is not None else QRectF(self.rect())
+
+    def placing(self) -> tuple[float, float]:
+        """The canvas's left edge on the widget, and its scale (0 and 1 without a canvas)."""
+        if self.canvas is None:
+            return 0.0, 1.0
+        scale = self.scale_for(self.width())
+        return (self.width() - self.canvas[0] * scale) / 2, scale
+
+    def fit(self, p: QPainter) -> None:
+        """The painter put on the canvas."""
+        if self.canvas is not None:
+            left, scale = self.placing()
+            p.translate(left, 0)
+            p.scale(scale, scale)
+
+    def on_canvas(self, point: QPointF) -> QPointF:
+        """A point on the widget, where it is on the canvas."""
+        left, scale = self.placing()
+        return QPointF((point.x() - left) / scale, point.y() / scale)
+
+    def on_widget(self, rect: QRectF) -> QRect:
+        """A rect on the canvas, where it is on the widget."""
+        left, scale = self.placing()
+        return QRectF(left + rect.x() * scale, rect.y() * scale, rect.width() * scale,
+                      rect.height() * scale).toAlignedRect()
+
     def stands(self) -> tuple[dict[str, QPointF], QPointF]:
         """Where each member stands now (and you, when you wrote), and the middle."""
         view = self.view
-        rect = QRectF(self.rect())
+        rect = self.area()
         if view is None:
             return {}, rect.center()
         others = [m.name for m in view.members if not (m.lead and view.lead == m.name)]
@@ -454,8 +510,10 @@ class TeamGraph(QWidget):
         self.drawn = dict(spots)
         if self.mode == "full" and not self.busy(now):  # only breathing: a still picture, the rings over it
             p.drawPixmap(0, 0, self.still_picture(spots, centre, now))
+            self.fit(p)
         else:
             p.fillRect(event.rect(), QColor(look.SUNKEN))
+            self.fit(p)
             self.draw_scene(p, spots, centre, grow, now)
         for member in self.view.members:
             if member.name in spots:
@@ -474,6 +532,7 @@ class TeamGraph(QWidget):
             q = QPainter(picture)
             q.setRenderHint(QPainter.RenderHint.Antialiasing)
             q.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            self.fit(q)
             self.draw_scene(q, spots, centre, {name: 1.0 for name in spots}, now)
             q.end()
             self.still, self.still_key = picture, key
@@ -583,7 +642,7 @@ class TeamGraph(QWidget):
             fade = min(ease(share / 0.15), ease((1 - share) / 0.2))
             text = metrics.elidedText(flight.words, Qt.TextElideMode.ElideRight, 250)
             box = QRectF(head.x() - 60, head.y() - 34, metrics.horizontalAdvance(text) + 16, 20)
-            box.moveLeft(max(4.0, min(box.left(), self.width() - box.width() - 4)))
+            box.moveLeft(max(4.0, min(box.left(), self.area().width() - box.width() - 4)))
             box.moveTop(max(4.0, box.top()))
             p.setPen(QPen(tinted(flight.colour, 150 * fade), 1))
             p.setBrush(tinted("#161616", 235 * fade))
@@ -626,7 +685,7 @@ class TeamGraph(QWidget):
             if box.top() < 4:  # no room over it: under its words instead
                 box.moveTop(spot.y() + r + 44)
                 tail = QPointF(spot.x(), spot.y() + r + 40)
-            box.moveLeft(max(4.0, min(box.left(), self.width() - width - 4)))
+            box.moveLeft(max(4.0, min(box.left(), self.area().width() - width - 4)))
             p.save()
             p.setOpacity(clamp(fade) * min(1.0, pop * 1.4))
             middle = box.center()
@@ -797,12 +856,13 @@ class TeamGraph(QWidget):
         return ""
 
     def mouseMoveEvent(self, event) -> None:
-        words = self.words_at(event.position())
+        point = self.on_canvas(event.position())
+        words = self.words_at(point)
         if words:
             QToolTip.showText(event.globalPosition().toPoint(), words, self)
         else:
             QToolTip.hideText()
-        self.setCursor(Qt.CursorShape.PointingHandCursor if self.member_at(event.position())
+        self.setCursor(Qt.CursorShape.PointingHandCursor if self.member_at(point)
                        else Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(event)
 
@@ -811,13 +871,13 @@ class TeamGraph(QWidget):
         super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        name = self.member_at(event.position())
+        name = self.member_at(self.on_canvas(event.position()))
         if name is not None and event.button() == Qt.MouseButton.LeftButton:
             self.member_clicked.emit(name)
         super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event) -> None:
-        name = self.member_at(QPointF(event.pos()))
+        name = self.member_at(self.on_canvas(QPointF(event.pos())))
         if name is not None:
             self.member_menu.emit(name, event.globalPos())
 

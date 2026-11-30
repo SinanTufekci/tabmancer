@@ -125,8 +125,10 @@ when it was cut off), what the open ones are doing in all (`● 1  ✶ 2`, with 
 and the tokens it has used. When the
 names do not fit, the quietest are counted (`+2`, red if one of them waits for you too), so
 whoever waits for you stays named. `j` goes to the next member waiting for you and shows its
-team's members. With the team picked, the Preview panel shows who talks to whom, in the
-picture the Team panel draws (below), a message flying along its wires as it is sent.
+team's members. With the team or one of its members picked, the team's picture tops the
+Preview panel, as wide as it (its words grow with it; a panel narrower than its least size
+scrolls sideways): who talks to whom, as the Team panel draws it (below), a message flying
+along its wires as it is sent, and the member picked ringed.
 
 `Enter` on the team brings its tab in the Team panel. In the Table, `e` unfolds the team: its
 members hang under its row as a tree, the lead first, each with the latest message to or from

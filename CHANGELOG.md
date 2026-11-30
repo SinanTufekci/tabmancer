@@ -26,6 +26,9 @@
   before.
 - **The Preview's buttons wrap** to fewer a row where the panel is too narrow for three, and a
   team's lines no longer run past its right edge.
+- **A team's picture tops the Preview** for the team and for each of its members, the member
+  ringed in it: as wide as the panel, its words growing with it. A panel narrower than its least
+  size scrolls sideways.
 - **Open agy sessions show as open.** An agy conversation that sits open in a tab with its turn
   over shows as waiting for you, not cut off; on Windows tabmancer reads which conversation each
   running `agy` has open (only the id from its command line). A conversation agy left marked busy

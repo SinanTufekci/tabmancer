@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import importlib.util
 
-INSTALL = 'pip install "tabmancer[desktop]"'
-
 
 def available() -> bool:
     """Whether Qt is installed (the desktop extra), found without importing it."""

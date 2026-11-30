@@ -13,7 +13,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -369,3 +369,62 @@ def test_its_window_minimized_rests_it_and_back_wakes_it(qapp):
         holder.deleteLater()
         qapp.processEvents()
 
+
+
+def test_on_a_canvas_it_is_drawn_scaled_whole_as_high_as_its_width_asks(qapp):
+    """The Preview's: laid out on its canvas, drawn scaled whole to its width between the floor and the most,
+    the mouse taken back onto the canvas; without a canvas, as ever."""
+    shown = teamgraph.TeamGraph(compact=True, now=Clock(), canvas=(340, 260))
+    try:
+        assert shown.hasHeightForWidth() and shown.minimumWidth() == 289 and shown.sizeHint().toTuple() == (340, 260)
+        assert [shown.heightForWidth(w) for w in (200, 289, 340, 425, 510, 900)] == [221, 221, 260, 325, 390, 390]
+        shown.set(resting_team(), [], COLOURS)
+        shown.resize(425, 325)
+        shown.show()
+        shown.grab()
+        assert shown.placing() == (0.0, 1.25)
+        assert all(0 <= spot.x() <= 340 and 0 <= spot.y() <= 260 for spot in shown.drawn.values())
+        spot = shown.drawn["api"]
+        assert shown.member_at(shown.on_canvas(QPointF(spot.x() * 1.25, spot.y() * 1.25))) == "api"
+        assert shown.on_widget(QRectF(10, 20, 40, 8)) == QRect(12, 25, 51, 10)
+        for mode in ("full", "off"):  # the still picture (only breathing) and a frame drawn whole: both scaled
+            shown.set_motion(mode)
+            drawn = shown.grab().toImage()
+            for name, spot in shown.drawn.items():
+                assert drawn.pixelColor(round(spot.x() * 1.25), round(spot.y() * 1.25)) == QColor(teamgraph.QUIET), \
+                    (mode, name)
+        shown.set_motion("full")
+        lead = shown.drawn["lead"]
+        at = QPoint(round(lead.x() * 1.25), round(lead.y() * 1.25))
+        QTest.mouseMove(shown, at)  # the hover and the right-click taken back onto the canvas
+        assert shown.cursor().shape() == Qt.CursorShape.PointingHandCursor
+        menus = []
+        shown.member_menu.connect(lambda name, _at: menus.append(name))
+        QApplication.sendEvent(shown, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, at, shown.mapToGlobal(at)))
+        assert menus == ["lead"]
+        clicked = []
+        shown.member_clicked.connect(clicked.append)
+        QTest.mouseClick(shown, Qt.MouseButton.LeftButton, pos=at)
+        assert clicked == ["lead"]
+        shown.set(busy_team(), [], COLOURS)  # the lead at work breathes: its rings drawn again, on the widget
+        scales = []
+        drawn_aura = shown.draw_aura
+        shown.draw_aura = lambda p, *rest: (scales.append(p.transform().m11()), drawn_aura(p, *rest))
+        shown.grab()  # only breathing: the still picture, the rings over it on the canvas too
+        del shown.draw_aura
+        assert scales and set(scales) == {1.25}
+        asked = []
+        shown.update = lambda *rect: asked.append(rect)
+        shown.on_breath()
+        del shown.update
+        reach = shown.radius["lead"] + 34
+        assert asked and asked[0][0].contains(at) and asked[0][0].width() >= 2 * reach * 1.25
+        shown.resize(700, 390)
+        left, scale = shown.placing()
+        assert scale == teamgraph.MOST_SCALE and left == (700 - 340 * 1.5) / 2  # wider: in the middle
+    finally:
+        shown.close()
+        shown.deleteLater()
+    plain = teamgraph.TeamGraph(compact=True)
+    assert not plain.hasHeightForWidth() and plain.placing() == (0.0, 1.0) and plain.minimumWidth() == 180
+    plain.deleteLater()
