@@ -61,7 +61,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
@@ -97,6 +97,7 @@ from .. import (
     newforms,
     prompting,
     rename,
+    rowwords,
     search,
     sessionwords,
     teamkeys,
@@ -406,7 +407,6 @@ class MainWindow(QMainWindow):
         known = frame.restore_layout(self, LAYOUT_KEY)
         frame.place_new(self, known, self.docks["Team"], [self.docks["Sessions"], self.docks["Preview"]],
                         Qt.DockWidgetArea.RightDockWidgetArea)
-        self.place_bit()
         self.started = time.monotonic()
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.tick)
@@ -520,10 +520,9 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(docks["Sessions"], docks["Team"])  # a tab beside the list: T, or its tab
         docks["Sessions"].raise_()
         docks["Team"].visibilityChanged.connect(self.team_panel.wake)  # behind a tab: its picture rests
-        self.pet.set_perch(bitpet.Perch(self, self.board.tops, docks["Sessions"], (self.board,)))
+        self.pet.set_stage(bitpet.Stage(self, self.bit_area, docks.values()))  # Bit wanders the whole window
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
-        docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # closed, behind a tab: the floor...
-        docks["Sessions"].topLevelChanged.connect(self.place_bit)  # ...floating too
+        docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
         self.board.card.connect(self.toggle_card)
         self.board.picked.connect(self.show_pick)
         self.table.picked.connect(self.show_pick)
@@ -640,10 +639,9 @@ class MainWindow(QMainWindow):
             box.setContentsMargins(12, 10, 6, 0)
             box.addWidget(self.drawer)
         elif title == "Bit":
-            self.pet = bitpet.Pet(self.accent)  # Bit on its panel's floor, its line beside it
+            self.pet = bitpet.Pet(self.accent)  # Bit's line; Bit itself on the whole window (set_stage)
             self.pet.way = bitpet.saved_way()
             self.pet.set_motion(teamgraph.motion())
-            self.bit_home = bitpet.saved_stage()  # View ▸ Bit: perched on the lane tops, or on its panel's floor
             self.bit_line = self.pet.line
             box.addWidget(self.pet)
         made.setWidget(inside)
@@ -703,16 +701,6 @@ class MainWindow(QMainWindow):
         views.insertSeparator(first)
         self.view_group.triggered.connect(self.view_picked)
         views.addSeparator()
-        homes = views.addMenu("Bit")
-        self.bit_homes = QActionGroup(self)
-        for stage, words in bitpet.STAGES.items():
-            made = QAction(words, self)
-            made.setCheckable(True)
-            made.setChecked(stage == self.bit_home)
-            made.setData(stage)
-            self.bit_homes.addAction(made)
-            homes.addAction(made)
-        self.bit_homes.triggered.connect(self.bit_home_picked)
         self.motion = teamgraph.MotionMenu(self, views.addMenu("Reduce motion"))
         self.motion.changed.connect(self.motion_changed)
         settings = self.menus_by_group["Settings and the rest"]
@@ -896,7 +884,6 @@ class MainWindow(QMainWindow):
         dock.show()
         dock.raise_()
         self.shown_now().setFocus()
-        self.place_bit()
 
     def show_pick(self, key: str) -> None:
         """The card picked on the board, in the drawer; the filter's words where they were said in it."""
@@ -1551,59 +1538,62 @@ class MainWindow(QMainWindow):
         self.say(said if saved else f"{said} {NOT_SAVED}", 3 if saved else 8)
 
     def bit_reacts(self, how: str, session_id: str) -> None:
-        """A session needing you (front's alert) or done (celebrate): Bit runs under its card's lane on the board
-        and calls, or carries the card's picture to the lane it goes to (bitpet.Pet.needs_you, done). Where the
-        card was is read now; where it goes, once the board has moved it (this reading's refilter). A hidden
-        session sends it nowhere: Bit counts only the ones in sight (bitpet.mood), as the terminal's."""
+        """A session needing you (front's alert) or done (celebrate): Bit walks to its card on the board or its
+        row in the table and calls or cheers there; on the board, a card gone to another lane, it carries the
+        card's picture there (bitpet.Pet.needs_you, done). Where the card was is read now; where it is, once the
+        board or table has moved it (this reading's refilter). A hidden session sends it nowhere: Bit counts only
+        the ones in sight (bitpet.mood), as the terminal's."""
         if self.snap is not None and session_id in self.snap.hidden:
             return
 
-        def lane_now() -> int | None:
-            return self.under_card(self.board.card_of(session_id))
-
-        def edge_now() -> int | None:  # perched: Bit calls from the card's top edge
-            return self.board.edge_of(self.board.card_of(session_id))
+        def where_now() -> QRect | None:
+            return self.spot_of(session_id)
 
         if how == "alert":
-            self.pet.needs_you(lane_now, edge_now)
+            self.pet.needs_you(where_now)
         elif how == "celebrate":
+            at = self.spot_of(session_id)
+            card = (self.board.picture_of(self.board.card_of(session_id))
+                    if at is not None and self.view == "board" else None)
+            self.pet.done(at, card, where_now)
+
+    def spot_of(self, session_id: str) -> QRect | None:
+        """Where Bit goes for a session, on the screen: its card on the board (its top edge, across its lane; the
+        lane's top while the card is scrolled away or folded), or its row in the Table or Live view (its team's
+        while the team is folded); None while the Sessions panel is not in front in the window, or the session
+        is not in sight there."""
+        dock = self.docks["Sessions"]
+        if not self.sessions_in_front or dock.isFloating() or not self.pet.isVisible():
+            return None
+        if self.view == "board":
             card = self.board.card_of(session_id)
-            at = self.under_card(card)
-            self.pet.done(at, self.board.picture_of(card) if at is not None else None, lane_now)
-
-    def under_card(self, card: str | None) -> int | None:
-        """The middle across of a card's lane on the screen while the board shows it with Bit perched on its lane
-        tops, or with Bit's floor below; else None (Bit reacts where it stands)."""
-        if self.view != "board" or card is None or not self.pet.isVisible():
+            lane = self.board.place_of(card)
+            if lane is None:
+                return None
+            edge = self.board.edge_of(card)
+            return QRect(lane.left(), lane.top() if edge is None else edge, lane.width(), 1)
+        table, key = self.table, session_id
+        members = table.listing.grouped.members if table.listing is not None else {}
+        if key not in table.keys and key in members:
+            key = rowwords.TEAM_ROW + members[key][0]
+        if key not in table.keys or not table.isVisible():
             return None
-        place = self.board.place_of(card)
-        if place is None or (not self.pet.perched() and self.pet.mapToGlobal(QPoint(0, 0)).y()
-                             < place.center().y()):
-            return None
-        return place.center().x()
+        row = table.visualRect(table.grid.index(table.keys.index(key), 0))
+        port = table.viewport()
+        if not row.isValid() or row.bottom() < 0 or row.top() >= port.height():
+            return None  # scrolled away
+        return QRect(port.mapToGlobal(QPoint(0, row.top())), QSize(port.width(), row.height()))
 
-    def place_bit(self, *_changed: bool) -> None:
-        """Bit perched on the board's lane tops (View ▸ Bit's default) while the Sessions panel shows the board,
-        docked and in front; else on its own panel's floor (Table, Live, the panel closed, behind a tab or
-        floating). Drawn again either way: a panel raised may have covered it."""
-        perched = (self.bit_home == "perch" and self.view == "board" and self.sessions_in_front
-                   and not self.docks["Sessions"].isFloating())
-        self.pet.set_stage("perch" if perched else "floor")
-        self.pet.draw()
+    def bit_area(self) -> QRect:
+        """Where Bit lives, in the window: all of it under the top bar, over the key bar."""
+        top = self.menuWidget().geometry().bottom() + 1 if self.menuWidget() is not None else 0
+        bottom = self.statusBar().geometry().top() if self.statusBar().isVisible() else self.height()
+        return QRect(0, top, self.width(), max(0, bottom - top))
 
     def sessions_seen(self, shown: bool) -> None:
-        """The Sessions panel in front or not, as Qt says (behind a tab it stays isVisible, and its region is
-        not yet where it goes when it is shown again): Bit perched, or on its floor."""
+        """The Sessions panel in front or not, as Qt says (behind a tab it stays isVisible): Bit walks only to
+        a card or row in sight."""
         self.sessions_in_front = shown
-        self.place_bit()
-
-    def bit_home_picked(self, action: QAction) -> None:
-        """View ▸ Bit: perched on the lane tops, or walking its panel's floor (it covers no card), saved."""
-        self.bit_home = str(action.data())
-        saved = bitpet.save_stage(self.bit_home)
-        self.place_bit()
-        said = bitpet.STAGE_SAID[self.bit_home]
-        self.say(said if saved else f"{said} {NOT_SAVED}", 3 if saved else 8)
 
     def show_teams(self) -> None:
         """The Team panel to the front (back where it was, if it was closed), its tabs to pick with: T, Enter on

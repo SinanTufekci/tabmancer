@@ -30,7 +30,6 @@ from tabmancer import (
     actor,
     alerts,
     bgjobs,
-    bitmoves,
     claudeupdate,
     demo,
     engine,
@@ -46,7 +45,6 @@ from tabmancer import (
     typein,
 )
 from tabmancer import viewmodel as VM
-from tabmancer.config import merge_json
 from tabmancer.desktop import bitpet, frame, front, look, main
 from tabmancer.sessions import Exit
 
@@ -227,115 +225,98 @@ def test_events_say_their_note_else_bits_words_in_bits_tone(qapp, window):
     assert shown.front.monitoring() is False and shown.front.tell_desktop([busy_one(shown)]) is None
 
 
-def under(pet, place) -> float:
-    """Where Bit stands (octant pixels) with its middle under a place on the board."""
-    return (pet.mapFromGlobal(QPoint(place.center().x(), 0)).x() - bitpet.SPRITE_W / 2) / bitpet.OCTANT
-
-
-def test_a_session_done_sends_bit_under_its_card_and_its_picture_to_the_lane_it_went_to(qapp, window):
-    """front.tell hands a celebrate to Bit's floor (B2, View ▸ Bit's floor): under the card where it was (OPEN
-    NOW, read before the board moves it), a picture of it caught and carried to where the card went (NEED YOU:
-    done is "waiting for you", never the DONE lane), read after this reading's refilter."""
-    merge_json("config.json", pet="floor")
-    shown = window()
-    read(qapp, shown)
-    assert shown.view == "board" and shown.pet.lively()
-    busy = busy_one(shown)
-    card = shown.board.card_of(busy.session_id)
-    was = shown.board.place_of(card)
-    assert was == shown.board.place_of(card) and shown.board.views["open"].geometry().contains(
-        shown.board.views["open"].mapFromGlobal(was.center()) + shown.board.views["open"].pos())
-    taking(shown, replace(busy, live_state="idle"))
-    now = shown.board.place_of(card)
-    assert now is not None and now.center().x() != was.center().x()
-    assert shown.board.views["waiting"].mapToGlobal(QPoint(0, 0)).x() == now.x()  # NEED YOU
-    QTest.qWait(5)
-    qapp.processEvents()
-    life = shown.pet.life
-    assert shown.pet.carried is not None and life.then == "catch"
-    assert abs(life.goal - under(shown.pet, was)) <= 1 and abs(life.to - under(shown.pet, now)) <= 1
-
-
-def test_a_session_needing_you_sends_bit_under_its_lane_and_another_view_keeps_it_where_it_stands(qapp, window):
-    merge_json("config.json", pet="floor")
-    shown = window()
-    read(qapp, shown)
-    busy = busy_one(shown)
-    card = shown.board.card_of(busy.session_id)
-    taking(shown, replace(busy, live_state="waiting"))
-    QTest.qWait(5)
-    qapp.processEvents()
-    life = shown.pet.life
-    assert life.then == "call" and abs(life.goal - under(shown.pet, shown.board.place_of(card))) <= 1
-    shown.set_view("table")
-    read(qapp, shown)
-    other = busy_one(shown)
-    x = life.x
-    taking(shown, replace(other, live_state="idle"))
-    QTest.qWait(5)
-    qapp.processEvents()
-    assert life.goal is None and life.action in bitmoves.CHEERS and life.x == x  # no board in sight: in place
-
-
-def over(pet, place) -> float:
-    """Where perched Bit stands (octant pixels along the lane tops) with its middle over a place on the board."""
-    line = pet.perch.line()
-    local = pet.perch.local(QPoint(place.center().x(), 0)).x() - line[0]
-    return max(0.0, min((local - bitpet.SPRITE_W / 2) / bitpet.OCTANT, pet.floor()))
-
-
-def test_perched_a_session_done_sends_bit_over_its_card_along_the_lane_tops_to_the_lane_it_went_to(qapp, window):
-    """B3, View ▸ Bit's default: the same news, Bit along the lane tops over the card where it was, its picture
-    carried to over where it went."""
-    shown = window()
-    read(qapp, shown)
+def aim_now(shown) -> None:
+    """The run Bit planned for this reading's news aimed by hand (as the event loop's next turn would), and its
+    frame timer stopped: steps are driven here, never by the clock, so no frame slips in before a check."""
     pet = shown.pet
-    assert shown.view == "board" and pet.perched() and pet.perch.bit.isVisible() and pet.at.isNull()
-    busy = busy_one(shown)
-    card = shown.board.card_of(busy.session_id)
-    was = shown.board.place_of(card)
-    taking(shown, replace(busy, live_state="idle"))
-    now = shown.board.place_of(card)
-    assert now is not None and now.center().x() != was.center().x()
-    QTest.qWait(5)
-    qapp.processEvents()
-    life = pet.life
-    assert pet.carried is not None and life.then == "catch" and life.edge is None
-    assert abs(life.goal - over(pet, was)) <= 1 and abs(life.to - over(pet, now)) <= 1
-
-
-def test_perched_a_session_needing_you_sends_bit_over_its_lane_and_down_onto_its_cards_top_edge(qapp, window):
-    """Bit over the card's lane, then down onto its top edge on the screen (board.edge_of, asked once the board
-    has the card where it goes) for one call, its feet on it, and back up on the lane tops."""
-    shown = window()
-    read(qapp, shown)
-    pet = shown.pet
-    busy = busy_one(shown)
-    card = shown.board.card_of(busy.session_id)
-    taking(shown, replace(busy, live_state="waiting"))
-    QTest.qWait(5)
-    qapp.processEvents()
-    life, bit = pet.life, pet.perch.bit
-    edge = shown.board.edge_of(card)
-    assert edge is not None and life.then == "call" and abs(life.goal - over(pet, shown.board.place_of(card))) <= 1
-    column = next(view.column for view in shown.board.views.values() if view.column.rect_of(card) is not None)
-    drawn = column.rect_of(card)
-    assert edge == column.mapToGlobal(QPoint(0, round(drawn.top()))).y() < column.mapToGlobal(
-        QPoint(0, round(drawn.bottom()))).y()  # the card's top edge as drawn, not further down it
-    assert life.edge == pet.low_at(edge) and life.edge >= bitpet.LEAST_HOP
+    if pet.aimer.isActive():
+        pet.aimer.stop()
+        pet.aim()
     pet.ticker.stop()
-    for _ in range(1000):
+    assert pet.planned is None
+
+
+def still(shown) -> None:
+    """Bit standing, nothing timed: no stroll or frame between the news and the checks."""
+    pet = shown.pet
+    pet.life.rest()
+    pet.pause()
+
+
+def stands_for(pet, place) -> tuple[float, float]:
+    return pet.spot(place)
+
+
+def test_a_session_done_on_the_board_sends_bit_to_its_card_and_carries_its_picture_to_where_it_went(qapp, window):
+    """front.tell hands a celebrate to Bit: to the card where it was (OPEN NOW, read before the board moves it),
+    a picture of it caught and carried to where the card went (NEED YOU: done is "waiting for you", never the DONE
+    lane), read after this reading's refilter. Bit stands on the card's top edge, at its right end."""
+    shown = window()
+    read(qapp, shown)
+    pet = shown.pet
+    assert shown.view == "board" and pet.lively() and pet.stage.bit.isVisible()
+    busy = busy_one(shown)
+    card = shown.board.card_of(busy.session_id)
+    was = shown.spot_of(busy.session_id)
+    assert was is not None and was.left() == shown.board.place_of(card).left()
+    assert was.top() == shown.board.edge_of(card)  # its top edge
+    still(shown)
+    taking(shown, replace(busy, live_state="idle"))
+    now = shown.spot_of(busy.session_id)
+    assert now is not None and now.left() != was.left()
+    assert shown.board.views["waiting"].mapToGlobal(QPoint(0, 0)).x() == now.x()  # NEED YOU
+    aim_now(shown)
+    life = pet.life
+    assert pet.carried is not None and life.then == "catch"
+    assert life.goal == pytest.approx(stands_for(pet, was)) and life.to == pytest.approx(stands_for(pet, now))
+
+
+def test_a_session_needing_you_sends_bit_to_its_card_on_the_board_and_to_its_row_in_the_table(qapp, window):
+    """A session needing you: Bit to its card's top edge on the board, its feet there and its right side EDGE in
+    from the lane's right end, calling. In the Table, to its row (no card to carry for one done: a cheer there).
+    The Sessions panel behind a tab: Bit calls where it stands."""
+    shown = window()
+    read(qapp, shown)
+    pet = shown.pet
+    busy = busy_one(shown)
+    card = shown.board.card_of(busy.session_id)
+    still(shown)
+    taking(shown, replace(busy, live_state="waiting"))
+    aim_now(shown)
+    life, bit = pet.life, pet.stage.bit
+    edge = shown.board.edge_of(card)
+    assert edge is not None and life.then == "call"
+    assert life.goal == pytest.approx(stands_for(pet, shown.spot_of(busy.session_id)))
+    for _ in range(2000):
         if life.action == "call":
             break
         pet.step()
         pet.ticker.stop()
-    assert life.action == "call" and bit.geometry().bottom() + 1 == shown.mapFromGlobal(QPoint(0, edge)).y()
     lane = shown.board.place_of(card)
-    assert lane.left() <= bit.mapToGlobal(bit.rect().center()).x() <= lane.right()
-    for _ in range(bitpet.CALL_FOR + bitpet.HOP + 1):
-        pet.step()
-        pet.ticker.stop()
-    assert life.low == 0.0 and bit.geometry().bottom() + 1 == pet.perch.line()[1]
+    assert life.action == "call" and bit.geometry().bottom() + 1 == shown.mapFromGlobal(QPoint(0, edge)).y()
+    assert bit.geometry().right() + 1 == shown.mapFromGlobal(QPoint(lane.right() + 1, 0)).x() - bitpet.EDGE
+    shown.set_view("table")
+    read(qapp, shown)
+    other = busy_one(shown)
+    row = shown.spot_of(other.session_id)
+    index = shown.table.grid.index(shown.table.keys.index(other.session_id), 0)
+    drawn = shown.table.visualRect(index)
+    assert row is not None and row.top() == shown.table.viewport().mapToGlobal(QPoint(0, drawn.top())).y()
+    assert shown.board.isVisible() is False
+    still(shown)
+    taking(shown, replace(other, live_state="idle"))
+    aim_now(shown)
+    assert pet.carried is None and life.then == "cheer" and life.goal == pytest.approx(stands_for(pet, row))
+    shown.docks["Team"].raise_()  # the Sessions panel behind a tab
+    qapp.processEvents()
+    assert shown.spot_of(other.session_id) is None
+    taking(shown, other)  # at work again...
+    aim_now(shown)
+    still(shown)
+    x, y = life.x, life.y
+    taking(shown, replace(other, live_state="waiting"))  # ...and needing you
+    aim_now(shown)
+    assert life.goal is None and life.action == "call" and (life.x, life.y) == (x, y)  # in place
 
 
 def test_a_model_fallback_or_a_hidden_sessions_news_sends_bit_nowhere(qapp, window):

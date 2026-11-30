@@ -37,6 +37,10 @@
   one stays on a line at the picture's foot. It is the same picture in the Team panel, the
   Preview, the monitor and the narrow panel; it moves smoothly while a message flies, and at
   rest it redraws only the members that are working or need you.
+- **Bit wanders the window.** Bit lives on the whole window under the top bar, not on the
+  lane tops or in its panel (the Bit stage menu goes). Drag it anywhere: it wanders on from
+  there, and the next window starts it where you dropped it. It takes a click only on its own
+  pixels, and for news it walks to the session's card or Table row and calls or cheers there.
 - **Open agy sessions show as open.** An agy conversation that sits open in a tab with its turn
   over shows as waiting for you, not cut off; on Windows tabmancer reads which conversation each
   running `agy` has open (only the id from its command line). A conversation agy left marked busy

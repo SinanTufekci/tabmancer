@@ -190,15 +190,16 @@ the front, to paste. Team members keep their names, since the team finds them by
 
 ## Bit in the window
 
-In the window, Bit perches on the board's lane tops (Views ▸ Bit ▸ Perches on the lane tops, the
-default). It strolls along them and runs over a card's lane when there is news: a done card's
-picture it carries up out of its lane and down into the one the card went to; for a session
-needing you it hops down onto the card's top edge, calls once and climbs back up (calm, it calls
-from the tops). It takes a click only on its own pixels, never on the cards under it or the
-picture it carries: a click on Bit makes it hop, or brings it back up from a card. Views ▸ Bit ▸
-Walks the floor of its panel keeps it in its own panel under the board, where it covers no card.
-It walks that floor by itself while the board is out of sight: the Table or Live view, the
-Sessions panel closed, behind a tab or floating.
+In the window, Bit lives on the whole window under the top bar and wanders all of it by itself,
+its line in its own panel. Drag it with the mouse to put it anywhere; it wanders on from where
+you drop it, and the next window starts it there. It takes a click only on its own pixels, never
+on the table, the cards or anything else under it: a click on Bit makes it hop. When there is
+news it walks to the session: to its card on the board or its row in the Table or Live view,
+standing on the card's or row's top edge at its right end so the session stays readable. For a
+session needing you it calls there; for one done it cheers, and on the board, when the card went
+to another lane, it carries a picture of the card from its old place to its new one first. A
+session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
+stands. Close Bit's panel, or press b until it is away, and there is no Bit in the window.
 
 While the window is minimised or in the tray, Bit peeks over the taskbar by the clock, its head
 alone in sight. When a session needs you it climbs up onto the taskbar's edge and calls under a
