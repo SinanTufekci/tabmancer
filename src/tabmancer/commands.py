@@ -3,7 +3,8 @@
 
 A command is a key of keys.py, named as the menus name it (short) and with what keys.py says it does;
 one the window does not do is greyed and says why (where it is done for now, or what to pick first). A
-jump goes to a team, a project, a session or a team's member by name. find() ranks them all for the words typed: the
+jump goes to a view of the window (Board, Table, Live), a team, a project, a session or a team's member by
+name. find() ranks them all for the words typed: the
 key itself, then names that start with the words, then a word in them that does (a jump's kind counts:
 "team shop"), then the words anywhere in the name, then in what a key does or a jump's project, then their
 letters in order; a session also by its folder and prompts, as the list's / finds it (search.matches). At
@@ -23,18 +24,18 @@ if TYPE_CHECKING:
     from .sessions import Session
     from .viewmodel import MemberView, ProjectRow, SessionView, TeamView
 
-KINDS = ("team", "project", "session", "member", "key")  # their order at an equal rank: a name typed is usually meant
+KINDS = ("view", "team", "project", "session", "member", "key")  # their order at an equal rank: a name typed is usually meant
 MOST = 60  # what the palette lists at most
 
 
 @dataclass(frozen=True)
 class Command:
-    kind: str  # key | team | session | member
+    kind: str  # key | view | team | project | session | member
     words: str  # as the menus say it (a key), or its name (a jump)
     said: str = ""  # what a key does in full (keys.py), or a jump's state and project
     key: str = ""  # a key as keys.py writes it
     group: str = ""  # a key's group in keys.py; a jump's project, or a member's part
-    target: str = ""  # a jump's session id, team or member name, or project's folder key
+    target: str = ""  # a jump's session id, team or member name, project's folder key, or view's name
     enabled: bool = True
     why: str = ""  # why it is greyed
 
@@ -62,6 +63,13 @@ def commands(keys: list[tuple[str, list[tuple[str, str, str]]]], here: Iterable[
             why = elsewhere if key not in here else pick_first if key in needs_pick and not picked else ""
             made.append(Command("key", short(words), words, key, group, enabled=not why, why=why))
     return made
+
+
+def view_jumps(views: Iterable[tuple[str, str]], said: dict[str, str], shown: str) -> list[Command]:
+    """The window's views (its VIEWS: name and words, and what each shows): a jump shows one; the one shown
+    says so."""
+    return [Command("view", words, said.get(name, ""), group="shown now" if name == shown else "", target=name)
+            for name, words in views]
 
 
 def team_jumps(teams: Iterable[TeamView]) -> list[Command]:
@@ -117,8 +125,8 @@ def in_order(letters: str, words: str) -> bool:
 
 
 def find(entries: list[Command], typed: str, sessions: dict[str, Session] | None = None) -> list[Command]:
-    """The commands and jumps the words name, the best first (then teams, sessions, members, keys, each
-    in its own order); nothing typed: every key, in keys.py's order. A session also by its folder and
+    """The commands and jumps the words name, the best first (then views, teams, projects, sessions,
+    members, keys, each in its own order); nothing typed: every key, in keys.py's order. A session also by its folder and
     prompts (search.matches), after what its name gives."""
     needle = search.fold(typed.strip())
     if not needle:

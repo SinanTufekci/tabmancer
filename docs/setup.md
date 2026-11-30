@@ -77,13 +77,13 @@ tabmancer desktop --monitor [team]  # a team's monitor in a desktop window (--de
 ### The window and the terminal dashboard
 
 `tabmancer` (or `tabmancer desktop`) opens the dashboard in a window of its own: the top bar, the
-sessions as a board or a table, the Live view, the teams, and panels you can move, float and
-close, kept as you left them. Its menus name every key; the few still done only in the terminal
-dashboard are greyed and say so. It opens once: `tabmancer` again brings it to the front, and
-`tabmancer live` brings it on its Live view. Closing it puts it in the tray; `q`, `Esc` or Quit in
-the tray's menu quits. Started from its shortcut, the tray or at login, its tabs go into one
-Windows Terminal window named `tabmancer` (`--tabs-window` names another); typed in a Windows
-Terminal tab, into that window.
+sessions in a table (the board and the Live view are in the Views menu and `Ctrl+K`, and `l` brings
+the Live view), the teams, and panels you can move, float and close, kept as you left them. Its menus
+name every key; the few still done only in the terminal dashboard are greyed and say so. It opens
+once: `tabmancer` again brings it to the front, and `tabmancer live` brings it on its Live view.
+Closing it puts it in the tray; `q`, `Esc` or Quit in the tray's menu quits. Started from its
+shortcut, the tray or at login, its tabs go into one Windows Terminal window named `tabmancer`
+(`--tabs-window` names another); typed in a Windows Terminal tab, into that window.
 
 `tabmancer --terminal` is the dashboard in the terminal, as it was before the window, kept for
 now while the window takes over all it does: `tabmancer --terminal --demo`, `tabmancer --terminal

@@ -25,7 +25,7 @@ import shiboken6
 from PySide6.QtCore import QObject, QPoint, Qt
 from PySide6.QtGui import QContextMenuEvent, QTextDocument
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMenu, QTabBar, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMenu, QPushButton, QTabBar, QWidget
 from qt_later import later  # noqa: F401  (a fixture)
 
 from tabmancer import (
@@ -110,8 +110,8 @@ def world(tmp_path, monkeypatch):
 def window(qapp, world):
     made = []
 
-    def make(width=1500):
-        shown = main.MainWindow(start=False)
+    def make(width=1500, view="board"):
+        shown = main.MainWindow(start=False, **({} if view is None else {"view": view}))  # None: its own
         shown.resize(width, 950)
         shown.show()
         QTest.qWaitForWindowActive(shown, 3000)  # its keys are the active window's
@@ -263,9 +263,54 @@ def test_the_sessions_panel_is_the_board(qapp, window):
     assert first == board.keys()[0] and board.hasFocus()  # the arrows pick from the start
     QTest.keyClick(board, Qt.Key.Key_Down)
     assert board.pick == board.keys()[1]
-    views = {button.text(): button for button in shown.views.buttons()}
-    assert list(views) == ["Board", "Table", "Live"] and views["Board"].isChecked()
-    assert all(button.isEnabled() and button.toolTip() for button in views.values())
+    views = shown.view_actions
+    assert [action.text() for action in views.values()] == ["Board", "Table", "Live"] and views["board"].isChecked()
+    assert all(action.isEnabled() and action.toolTip() for action in views.values())
+
+
+def test_the_window_opens_on_the_table_with_no_switch_over_it(qapp, window):
+    """Sinan's call (2026-11-30): the window opens on the Table, and no switch under the top bar; the Board
+    and the Live view are in the Views menu (at its top) and Ctrl+K, and l goes back to the view before."""
+    shown = window(view=None)
+    read(qapp, shown)
+    table, board = shown.table, shown.board
+    assert shown.view == "table" and shown.sessions_shown.currentWidget() is table and table.hasFocus()
+    assert not table.live and shown.hint.text() == main.HINTS["table"] and table.keys
+    assert not [button for button in shown.findChildren(QPushButton) if button.objectName() == "view"]
+    assert not shown.hint.parentWidget().findChildren(QPushButton)  # under the top bar: the hint and the box
+    menu = shown.menus_by_group["Views"].actions()
+    assert [action.text() for action in menu[:3]] == ["Board", "Table", "Live"] and menu[3].isSeparator()
+    assert menu[4] is shown.actions_by_key["l"]  # then its keys, as before
+    views = shown.view_actions
+    assert shown.view_group.isExclusive() and [name for name, action in views.items() if action.isChecked()] == \
+        ["table"]
+    views["board"].trigger()  # Views ▸ Board
+    assert shown.view == "board" and shown.sessions_shown.currentWidget() is board and board.hasFocus()
+    assert views["board"].isChecked() and not views["table"].isChecked() and shown.hint.text() == main.HINTS["board"]
+    shown.open_commands()  # Ctrl+K: the views by name, the one shown saying so
+    bar = shown.command_bar
+    jumps = {entry.target: entry for entry in bar.entries if entry.kind == "view"}
+    assert list(jumps) == ["board", "table", "live"] and jumps["board"].group == "shown now"
+    assert all(jumps[name].said == main.VIEW_TIPS[name] for name in jumps)
+    QTest.keyClicks(bar.line, "live")
+    assert bar.picked() == jumps["live"]
+    QTest.keyClick(bar.line, Qt.Key.Key_Return)
+    assert shown.view == "live" and table.live and views["live"].isChecked() and table.hasFocus()
+    QTest.keyClick(shown, Qt.Key.Key_L)  # l: back to the view the palette left
+    assert shown.view == "board" and views["board"].isChecked()
+    QTest.keyClick(shown, Qt.Key.Key_L)
+    assert shown.view == "live"
+    views["table"].trigger()
+    QTest.keyClick(shown, Qt.Key.Key_L)
+    assert shown.view == "live" and views["live"].isChecked()
+    QTest.keyClick(shown, Qt.Key.Key_L)
+    assert shown.view == "table"
+    live = window(view="live")  # as `tabmancer live` asks for it
+    assert live.view == "live" and live.table.live and live.sessions_shown.currentWidget() is live.table
+    assert live.view_actions["live"].isChecked() and live.hint.text() == main.HINTS["live"]
+    QTest.keyClick(live, Qt.Key.Key_L)
+    assert live.view == "table"
+    assert window(view="cards").view == "table"  # a view it does not know: its own
 
 
 def test_the_table_and_the_live_view_list_as_the_terminal_does_and_keep_the_pick(qapp, window):
@@ -275,10 +320,10 @@ def test_the_table_and_the_live_view_list_as_the_terminal_does_and_keep_the_pick
     cards = board.keys()
     session = next(key for key in cards if not key.startswith(VM.TEAM_CARD))
     board.move(session)
-    views = {button.text(): button for button in shown.views.buttons()}
-    QTest.mouseClick(views["Table"], Qt.MouseButton.LeftButton)
+    views = shown.view_actions
+    views["table"].trigger()
     assert shown.view == "table" and shown.sessions_shown.currentWidget() is table and table.hasFocus()
-    assert views["Table"].isChecked() and shown.hint.text() == main.HINTS["table"]
+    assert views["table"].isChecked() and shown.hint.text() == main.HINTS["table"]
     assert table.shown == shown.shown() and not table.live
     assert table.keys == [key for key, _ in rowwords.keys(table.listing)]  # the terminal's rows (test_rowwords)
     assert table.pick == session and drawer.key == session  # the pick came along
@@ -293,7 +338,7 @@ def test_the_table_and_the_live_view_list_as_the_terminal_does_and_keep_the_pick
     assert shown.card == "open" and table.shown == shown.shown()
     QTest.keyClick(shown, Qt.Key.Key_1)
     QTest.keyClick(shown, Qt.Key.Key_L)  # l: the live view
-    assert shown.view == "live" and table.live and views["Live"].isChecked()
+    assert shown.view == "live" and table.live and views["live"].isChecked()
     assert table.shown == shown.shown() == VM.visible(shown.snap.sessions.values(), lambda s: False, live=True)
     assert set(table.keys) == {s.session_id for s in table.shown}
     assert tuple(table.grid.horizontalHeaderItem(c).text() for c in range(table.grid.columnCount())) == \
@@ -302,7 +347,7 @@ def test_the_table_and_the_live_view_list_as_the_terminal_does_and_keep_the_pick
     QTest.keyClick(shown, Qt.Key.Key_L)  # l again: back where it was
     assert shown.view == "table" and not table.live
     picked = drawer.key
-    QTest.mouseClick(views["Board"], Qt.MouseButton.LeftButton)
+    views["board"].trigger()
     assert shown.sessions_shown.currentWidget() is board and board.hasFocus() and board.pick == picked
 
 
@@ -826,8 +871,7 @@ def test_a_row_whose_state_changed_since_the_last_reading_is_lit(qapp, window):
     shown.take(shown.store, dataclasses.replace(snap, sessions={**snap.sessions, plane: opened, new.session_id: new}),
                False, "")
     assert set(shown.table.flash) == {plane}
-    views = {button.text(): button for button in shown.views.buttons()}
-    QTest.mouseClick(views["Table"], Qt.MouseButton.LeftButton)
+    shown.view_actions["table"].trigger()
     shown.tick()
     table = shown.table
     parts = table.grid.item(table.keys.index(plane), COLUMN["status"]).data(PARTS)
@@ -1300,7 +1344,7 @@ def test_the_demo_window_says_what_would_have_opened(qapp, monkeypatch):
         monkeypatch.setenv(name, os.environ.get(name, ""))
     told = main.Told()
     with frame.made_up_world(True, told.said.emit):
-        shown = main.MainWindow(start=False, demo=True)
+        shown = main.MainWindow(start=False, demo=True, view="board")  # on the board (the window's own view is the Table)
         told.said.connect(shown.demo_told)
         try:
             shown.show()
@@ -1679,10 +1723,11 @@ def test_live_with_the_window_open_switches_it_to_live(qapp, window, monkeypatch
     shown = window()
     came = []
     monkeypatch.setattr(shown, "come_forward", lambda: came.append(True))
-    assert shown.view != "live"
+    shown.view_actions["table"].trigger()
     knocked = knocking("live")
     wait(qapp, lambda: knocked.poll() == 0 and shown.view == "live" and came, seconds=20)
-    shown.set_view("table")
+    QTest.keyClick(shown, Qt.Key.Key_L)  # l: back to the view it showed before the knock
+    assert shown.view == "table"
     for said in ((), ("nonsense board-ish",)):
         knocked = knocking(*said)
         wait(qapp, lambda knocked=knocked: knocked.poll() == 0, seconds=20)
@@ -1729,7 +1774,7 @@ def test_cli_opens_the_window_till_it_closes(qapp, world, monkeypatch, later):  
 
 def test_run_opens_on_the_view_asked_for(qapp, world, later):  # noqa: F811
     """`tabmancer live`, the window now: run(view="live") opens it on the live view, and l goes back to the
-    board (the view it had before)."""
+    Table (the window's own view)."""
     seen = []
 
     def look_then_quit():
@@ -1738,15 +1783,15 @@ def test_run_opens_on_the_view_asked_for(qapp, world, later):  # noqa: F811
             later(100, look_then_quit)
             return
         shown = windows[0]
-        seen.append((shown.view, shown.views.checkedButton().text(), shown.table.live))
+        seen.append((shown.view, shown.view_group.checkedAction().text(), shown.table.live))
         shown.toggle_live()
-        seen.append((shown.view, shown.views.checkedButton().text(), shown.table.live))
+        seen.append((shown.view, shown.view_group.checkedAction().text(), shown.table.live))
         qapp.quit()
 
     later(100, look_then_quit)
     later(30_000, lambda: qapp.exit(1))  # never hangs the suite
     assert main.run(view="live") == 0
-    assert seen == [("live", "Live", True), ("board", "Board", False)]
+    assert seen == [("live", "Live", True), ("table", "Table", False)]
 
 
 def test_the_demo_puts_the_world_back(qapp, monkeypatch, later):  # noqa: F811

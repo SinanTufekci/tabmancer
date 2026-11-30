@@ -89,6 +89,21 @@ def test_teams_sessions_and_members_are_jumps_found_by_name_or_where_they_are():
     assert commands.find(found, "endp")[0].target == "api"  # by its part in the team
 
 
+def test_the_windows_views_are_jumps_the_one_shown_saying_so():
+    views = (("board", "Board"), ("table", "Table"), ("live", "Live"))
+    said = {"board": "The sessions as cards", "table": "The terminal's list", "live": "Only the open sessions"}
+    jumps = commands.view_jumps(views, said, "table")
+    assert jumps[1] == commands.Command("view", "Table", "The terminal's list", group="shown now", target="table")
+    assert [(c.target, c.group) for c in jumps] == [("board", ""), ("table", "shown now"), ("live", "")]
+    team = VM.TeamView("board-game", "board-game", "A board game", 2, 0, [], [], [])
+    entries = commands.commands(KEYS, set(), ELSEWHERE) + commands.team_jumps([team]) + jumps
+    assert commands.find(entries, "board")[0] == jumps[0]  # a view first: a team named as one after it
+    assert commands.find(entries, "board")[1].target == "board-game"
+    assert commands.find(entries, "live")[0] == jumps[2]  # before l, the key that toggles it
+    assert commands.find(entries, "view tab")[0] == jumps[1]  # its kind is a word of it too
+    assert commands.find(entries, "l")[0].key == "l"  # the key as typed, still first
+
+
 def test_a_menu_names_a_key_by_its_first_words():
     assert commands.short("take the picked member off the team (twice); its sessions stay") == \
         "Take the picked member off the team"

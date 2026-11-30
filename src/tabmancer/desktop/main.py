@@ -4,11 +4,11 @@ The terminal dashboard in its black, with room: monospace, its accent (one look:
 can drag, split, float and close (Panels puts them back), menus that name every key of the dashboard, and the
 key bar under the window. The top bar says what the terminal dashboard's says, in the same words
 (viewmodel): the sessions listed, who each CLI is signed in as, the plan limits and agy's chain,
-a live dot and the clock. The Sessions panel shows the sessions three ways, picked by a switch under
-the top bar: the Board (board.py), as cards in lanes by what they want from you; the Table
-(table.py), the terminal dashboard's list row for row (its teams unfold under their rows); and the
-Live view, the open sessions by what each does (l, as in the terminal, and l again goes back). The
-pick is one across them: the row or card picked stays picked when the view changes.
+a live dot and the clock. The Sessions panel opens on the Table (table.py), the terminal dashboard's list
+row for row (its teams unfold under their rows), with no switch over it (Sinan's call, 2026-11-30: the
+window was too busy). The Board (board.py), as cards in lanes by what they want from you, and the Live
+view, the open sessions by what each does (l, as in the terminal, and l again goes back), are in the Views
+menu and Ctrl+K. The pick is one across them: the row or card picked stays picked when the view changes.
 
 It acts as the terminal dashboard does (Sinan's call, 2026-11-26): it takes the actor lock when it is free,
 at its start or once the dashboard that held it closes (tick_actor looks every ten seconds, on a thread of its
@@ -66,7 +66,6 @@ from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
-    QButtonGroup,
     QDockWidget,
     QHBoxLayout,
     QLabel,
@@ -74,7 +73,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMenuBar,
-    QPushButton,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
@@ -343,7 +341,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, *, store: Callable[[], DashboardStore] = watching_store, poll_ms: int = POLL_MS,
                  start: bool = True, brand: str = "◆ tabmancer", demo: bool = False,
-                 in_tray: bool = False, monitor: bool = False) -> None:
+                 in_tray: bool = False, monitor: bool = False, view: str = "table") -> None:
         super().__init__()
         self.collected = frame.collector().hold(self)  # Python's cycle collector on this thread while it is up
         self.store = store()
@@ -380,8 +378,8 @@ class MainWindow(QMainWindow):
         self.summarizer.said.connect(self.tell_note)
         self.summarizer.done.connect(self.summary_came)
         self.new_team_shown: tuple[str, float] | None = None  # a team just made, its tab picked until then
-        self.view = "board"  # what the Sessions panel shows (VIEWS)
-        self.before_live = "board"  # the view l goes back to
+        self.view = view if view in dict(VIEWS) else "table"  # what the Sessions panel shows (VIEWS)
+        self.before_live = self.view if self.view != "live" else "table"  # the view l goes back to
         self.project = VM.ALL_PROJECTS  # what the board is narrowed to: a project (the rail),
         self.card: str | None = None  # what a card counts (1 2 3),
         self.words = ""  # and words (/)
@@ -447,7 +445,7 @@ class MainWindow(QMainWindow):
             self.tray.opened.connect(self.come_forward)
             self.tray.quit.connect(self.quit_key)
         self.tick()
-        self.board.setFocus()  # the arrows pick a card from the start
+        self.shown_now().setFocus()  # the arrows pick a row (or a card) from the start
         if start:
             self.mount()
             self.ticker.start(TICK_MS)
@@ -576,16 +574,16 @@ class MainWindow(QMainWindow):
         return holder
 
     def build_toolbar(self) -> QWidget:
-        """Under the top bar: the switch of what the Sessions panel shows: the board, the table or the live
-        view (l)."""
+        """Under the top bar: what the keys do in the view shown, and the box that narrows it to words (/).
+        The view is picked in the Views menu or by Ctrl+K (l: the live view), not here."""
         bar = QWidget()
         bar.setObjectName("toolbar")
         bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        bar.setStyleSheet(f"QWidget#toolbar {{ background:{look.SUNKEN}; }}")  # its own: the buttons keep theirs
+        bar.setStyleSheet(f"QWidget#toolbar {{ background:{look.SUNKEN}; }}")  # its own: the box keeps its own
         row = QHBoxLayout(bar)
         row.setContentsMargins(12, 5, 12, 5)
         row.setSpacing(0)
-        self.hint = text_label(HINTS["board"], look.DIM, 9)
+        self.hint = text_label(HINTS[self.view], look.DIM, 9)
         row.addWidget(self.hint)
         row.addStretch(1)
         self.filter_box = FilterBox()
@@ -597,19 +595,6 @@ class MainWindow(QMainWindow):
         self.filter_box.textChanged.connect(self.words_changed)
         self.filter_box.left.connect(self.back_to_board)
         row.addWidget(self.filter_box)
-        row.addSpacing(12)
-        self.views = QButtonGroup(self)
-        for at, (name, words) in enumerate(VIEWS):
-            button = QPushButton(words)
-            button.setObjectName("view")
-            button.setFont(look.font(9))
-            button.setCheckable(True)
-            button.setChecked(name == "board")
-            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            button.setToolTip(VIEW_TIPS[name])
-            self.views.addButton(button, at)
-            row.addWidget(button)
-        self.views.idClicked.connect(self.view_clicked)
         return bar
 
     def rich_label(self) -> QLabel:
@@ -640,6 +625,8 @@ class MainWindow(QMainWindow):
             self.sessions_shown = QStackedWidget()  # the board, or the table (its live view too)
             self.sessions_shown.addWidget(self.board)
             self.sessions_shown.addWidget(self.table)
+            self.sessions_shown.setCurrentWidget(self.shown_now())  # the Table, unless another was asked for
+            self.table.set_live(self.view == "live")
             box.setContentsMargins(0, 0, 0, 0)
             box.addWidget(self.sessions_shown)
         elif title == "Projects":
@@ -662,7 +649,8 @@ class MainWindow(QMainWindow):
 
     def build_menus(self) -> None:
         """A menu a group of the dashboard's keys, every key in it: the ones done here, and the ones
-        it does not (greyed, saying why). Panels brings closed panels back."""
+        it does not (greyed, saying why). Views also picks what the Sessions panel shows (Board, Table, Live, at
+        its top), and Panels brings closed panels back."""
         bar = self.menus
         bar.setFont(look.font(9.5))
         self.actions_by_key: dict[str, QAction] = {}
@@ -697,6 +685,21 @@ class MainWindow(QMainWindow):
                 self.addAction(made)  # the key works with the menu closed
                 self.actions_by_key[key] = made
         views = self.menus_by_group["Views"]
+        first = next(iter(views.actions()), None)  # the views go above its keys
+        self.view_group = QActionGroup(self)  # one checked: the view shown
+        self.view_actions: dict[str, QAction] = {}
+        for name, words in VIEWS:
+            made = QAction(words, self)
+            made.setCheckable(True)
+            made.setChecked(name == self.view)
+            made.setToolTip(VIEW_TIPS[name])
+            made.setStatusTip(VIEW_TIPS[name])
+            made.setData(name)
+            self.view_group.addAction(made)
+            views.insertAction(first, made)
+            self.view_actions[name] = made
+        views.insertSeparator(first)
+        self.view_group.triggered.connect(self.view_picked)
         views.addSeparator()
         homes = views.addMenu("Bit")
         self.bit_homes = QActionGroup(self)
@@ -855,8 +858,16 @@ class MainWindow(QMainWindow):
     def shown_now(self) -> QWidget:
         return self.board if self.view == "board" else self.table
 
-    def view_clicked(self, at: int) -> None:
-        self.set_view(VIEWS[at][0])
+    def view_picked(self, action: QAction) -> None:
+        """Views ▸ Board, Table or Live."""
+        self.pick_view(str(action.data()))
+
+    def pick_view(self, name: str) -> None:
+        """A view picked (the Views menu, Ctrl+K, `tabmancer live` at the door): the live one goes back, on l,
+        to the one shown before it."""
+        if name == "live" and self.view != "live":
+            self.before_live = self.view
+        self.set_view(name)
 
     def toggle_live(self) -> None:
         """l: the live view, and l again goes back to the view before it."""
@@ -872,7 +883,7 @@ class MainWindow(QMainWindow):
             return
         picked = self.picked_now()
         self.view = name
-        self.views.button(next(at for at, (view, _) in enumerate(VIEWS) if view == name)).setChecked(True)
+        self.view_actions[name].setChecked(True)
         self.hint.setText(HINTS[name])
         self.table.set_live(name == "live")
         self.sessions_shown.setCurrentWidget(self.shown_now())
@@ -1473,9 +1484,10 @@ class MainWindow(QMainWindow):
 
     def open_commands(self) -> None:
         """Ctrl+K: the palette, over every key of the dashboard (the ones not done here greyed, saying
-        why), the teams, the projects and the sessions in sight."""
+        why), the views, the teams, the projects and the sessions in sight."""
         entries = [replace(entry, why=done_where(entry.key)) if not entry.enabled and entry.key in TERMINALS else entry
                    for entry in commands.commands(WINDOW_KEYS, HERE, ELSEWHERE)]
+        entries += commands.view_jumps(VIEWS, VIEW_TIPS, self.view)
         sessions = {}
         if self.snap is not None:
             entries += commands.team_jumps(self.snap.view.teams)
@@ -1485,12 +1497,15 @@ class MainWindow(QMainWindow):
         self.command_bar.offer(entries, sessions)
 
     def run_command(self, command: commands.Command) -> None:
-        """What the palette picked: a key runs its menu action; a project narrows the board to it; a
-        team or a session picks its card (the filters cleared if they kept it out)."""
+        """What the palette picked: a key runs its menu action; a view is shown; a project narrows the list
+        to it; a team or a session picks its row or card (the filters cleared if they kept it out)."""
         if command.kind == "key":
             action = self.actions_by_key.get(command.key)
             if action is not None and action.isEnabled():
                 action.trigger()
+            return
+        if command.kind == "view":
+            self.pick_view(command.target)
             return
         dock = self.docks["Sessions"]
         dock.show()
@@ -2072,7 +2087,7 @@ class MainWindow(QMainWindow):
     def heard_at_door(self, caller) -> None:
         for word in bytes(caller.readAll().data()).decode("utf-8", "replace").split():
             if word in dict(VIEWS):  # nothing else is taken from a knock
-                self.set_view(word)
+                self.pick_view(word)
 
     def door_hung_up(self, caller) -> None:
         self.heard_at_door(caller)  # the last words, should they come with the hang-up

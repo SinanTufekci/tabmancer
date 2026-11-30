@@ -59,7 +59,7 @@ def window(qapp, world):
     made = []
 
     def make():
-        shown = main.MainWindow(start=False)
+        shown = main.MainWindow(start=False, view="board")  # on the board (the window's own view is the Table)
         shown.resize(1500, 950)
         shown.show()
         QTest.qWaitForWindowActive(shown, 3000)
