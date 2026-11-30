@@ -274,6 +274,31 @@ def test_a_session_needing_you_sends_bit_under_its_lane_and_another_view_keeps_i
     assert life.goal is None and life.action in bitmoves.CHEERS and life.x == x  # no board in sight: in place
 
 
+def test_a_model_fallback_or_a_hidden_sessions_news_sends_bit_nowhere(qapp, window):
+    """Only a session in sight needing you or done sends Bit across the board: a model fallback's alert says its
+    note and Bit stays where it is; a hidden session (out of Bit's count, as the terminal's Bit) neither."""
+    shown = window()
+    read(qapp, shown)
+    pet = shown.pet
+    assert pet.lively()
+    busy = busy_one(shown)
+    pet.life.rest()  # done with the call the first reading may have made: only one this news makes counts
+    taking(shown, replace(busy, fell_back="claude-sonnet-5-5"))
+    QTest.qWait(5)
+    qapp.processEvents()
+    assert "It goes on with that model" in shown.bit_line.text()  # told: its note said
+    assert pet.planned is None and pet.life.goal is None and pet.life.action != "call"
+    snap = shown.snap
+    shown.take(shown.store, replace(snap, hidden={*snap.hidden, busy.session_id}), False, "")
+    waiting = pet.life.waiting
+    pet.life.rest()
+    taking(shown, replace(busy, live_state="waiting"))
+    assert busy.session_id in shown.snap.hidden and pet.life.waiting == waiting  # not counted
+    QTest.qWait(5)
+    qapp.processEvents()
+    assert pet.planned is None and pet.life.goal is None and pet.life.action != "call"
+
+
 def test_the_window_answers_all_the_engine_may_ask_of_its_front_in_its_words():
     """Every engine.Front method, with its parameters' names, and every one the team keys ask of a dashboard
     (teamkeys.Surface, Dashboard), taking what they pass (more only with a default): one reached that the window

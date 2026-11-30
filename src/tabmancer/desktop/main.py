@@ -1514,7 +1514,11 @@ class MainWindow(QMainWindow):
     def bit_reacts(self, how: str, session_id: str) -> None:
         """A session needing you (front's alert) or done (celebrate): Bit runs under its card's lane on the board
         and calls, or carries the card's picture to the lane it goes to (bitpet.Pet.needs_you, done). Where the
-        card was is read now; where it goes, once the board has moved it (this reading's refilter)."""
+        card was is read now; where it goes, once the board has moved it (this reading's refilter). A hidden
+        session sends it nowhere: Bit counts only the ones in sight (bitpet.mood), as the terminal's."""
+        if self.snap is not None and session_id in self.snap.hidden:
+            return
+
         def lane_now() -> int | None:
             return self.under_card(self.board.card_of(session_id))
 

@@ -69,6 +69,8 @@ if TYPE_CHECKING:
 TONES = {"amber": look.AMBER, "green": look.GREEN, "red": look.RED}  # Bit's tones, as the terminal's mascot has them
 NOW_SECONDS = 5.0  # how long a handover's thread waits for the window to say how the session is now
 WAITING_BITS = 3  # Bit's words that wait their turn behind something said: the newest few
+RUNS = {alerts.NEEDS_YOU: "alert", alerts.DONE: "celebrate"}  # the news that sends Bit across the board (not a
+# model fallback's alert, nor any other Bit words)
 FAILED_SECONDS = 15.0  # how long a handover that failed is said
 HANDOVER_THREAD = "tabmancer-handover"  # a handover's thread: never cut short on closing (settle)
 # Sinan's call (2026-11-26): the window types into a session's tab itself at a key (c's continue prompt, a
@@ -197,14 +199,15 @@ class WindowFront(QObject):
 
     def tell(self, event: alerts.Event) -> None:
         """An event on Bit's line: its note, else Bit's own words (one line: the note says more). No
-        bell: the window has no terminal to ring. A session needing you or done: Bit on its floor too, under
-        the session's card (MainWindow.bit_reacts)."""
+        bell: the window has no terminal to ring. A session needing you or done (its kind, RUNS): Bit on its
+        floor too, under the session's card (MainWindow.bit_reacts)."""
         if event.note is not None:
             self.say_note(event.note)
         elif event.bit is not None:
             self.show_bit(event.bit)
-        if event.bit is not None and event.bit.how in ("alert", "celebrate") and event.session:
-            self.window().bit_reacts(event.bit.how, event.session)
+        how = RUNS.get(event.kind)
+        if how is not None and event.session:
+            self.window().bit_reacts(how, event.session)
 
     def say_note(self, note: actions.Note) -> None:
         self.window().say_note(note.words, float(note.seconds or 4), note.severity)
