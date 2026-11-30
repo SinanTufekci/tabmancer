@@ -63,6 +63,7 @@ from tabmancer.desktop import (
     main,
     monitor,
     opening,
+    peek,
     rail,
     teamgraph,
     teampanel,
@@ -1721,6 +1722,52 @@ def test_perched_bit_walks_its_floor_while_the_board_is_out_of_sight_and_never_s
     shown.settle()
     shown.close()  # its panels kept so: the next window opens with Sessions behind a tab
     assert not window().pet.perched()
+
+
+def test_minimised_or_in_the_tray_bit_peeks_by_the_clock_told_what_bit_here_is_and_a_click_brings_the_window_back(
+        qapp, window, monkeypatch):
+    """Away (minimised, or in the tray), Bit by the clock (desktop.peek), told what Bit in the window is told; a
+    click on it: the window back, and Bit by the clock gone. With Bit's panel closed or b away: none. Closed for
+    good, the window takes it with it."""
+    monkeypatch.setattr(peek, "busy", lambda: False)
+    shown = window()
+    read(qapp, shown)
+    assert shown.peek is None  # in sight: none made
+    shown.showMinimized()
+    qapp.processEvents()
+    by_clock = shown.peek
+    assert by_clock is not None and by_clock.isVisible() and shown.pet.peek is by_clock
+    assert (by_clock.life.working, by_clock.life.waiting) == (shown.pet.life.working, shown.pet.life.waiting)
+    shown.pet.set_mood(0, shown.pet.life.waiting + 1)
+    assert by_clock.up and by_clock.life.waiting == shown.pet.life.waiting  # the news passed on
+    by_clock.forward.emit()  # a click on it
+    qapp.processEvents()
+    assert not shown.isMinimized() and shown.isVisible() and not by_clock.isVisible()
+    shown.to_tray()
+    assert not shown.isVisible() and by_clock.isVisible()
+    shown.come_forward()
+    assert shown.isVisible() and not by_clock.isVisible()
+    shown.docks["Bit"].setFloating(True)  # floating, it goes to the tray with the window: still Bit's panel open
+    shown.to_tray()
+    assert by_clock.isVisible()
+    shown.come_forward()
+    shown.docks["Bit"].setFloating(False)
+    shown.docks["Bit"].close()
+    shown.showMinimized()
+    qapp.processEvents()
+    assert not by_clock.isVisible()  # its panel closed: no Bit anywhere
+    shown.showNormal()
+    shown.docks["Bit"].show()
+    shown.bit_key()
+    shown.bit_key()
+    assert shown.pet.way == "away"
+    shown.showMinimized()
+    qapp.processEvents()
+    assert not by_clock.isVisible()
+    shown.bit_key()  # lively again, still away: Bit by the clock
+    assert by_clock.isVisible()
+    shown.close()
+    assert shown.peek is None and shown.pet.peek is None and not by_clock.isVisible()
 
 
 def test_bit_knows_what_the_sessions_do_after_each_reading(qapp, window):

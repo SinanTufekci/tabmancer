@@ -124,6 +124,7 @@ from . import (
     monitor,
     newsession,
     newteam,
+    peek,
     teamgraph,
     teamkeysdialogs,
     tray,
@@ -348,6 +349,8 @@ class MainWindow(QMainWindow):
         # A team monitor's hands (monitor.run: its keys act through this window, as the terminal monitor's through
         # the dashboard under it): never shown, never acts (Engine.mount), no door for `tabmancer` to knock at.
         self.monitor = monitor
+        self.peek: peek.Peek | None = None  # Bit by the clock while the window is away (peek_now)
+        self.hidden_in_tray = False  # X put it in the tray (to_tray), till it comes forward
         self.snap: DashSnapshot | None = None
         self.agy_first = False
         self.waiting = False
@@ -2082,7 +2085,8 @@ class MainWindow(QMainWindow):
 
     def come_forward(self) -> None:
         """`tabmancer desktop` again, the tray's Open or a click on its icon: the window in front, from the tray
-        too, with what went there with it (to_tray)."""
+        too, with what went there with it (to_tray), and a click on Bit by the clock (peek_now)."""
+        self.hidden_in_tray = False
         if self.isMinimized():
             self.showNormal()
         self.show()
@@ -2092,12 +2096,34 @@ class MainWindow(QMainWindow):
                 aside.show()
         self.raise_()
         self.activateWindow()
+        self.peek_now()
+
+    def peek_now(self) -> None:
+        """Bit by the clock (desktop.peek) while the window is away, minimised or in the tray, with Bit's panel
+        open (closed: no Bit anywhere); none while the window is in sight. A monitor's hands never peek."""
+        if self.monitor:
+            return
+        away = (self.isMinimized() and self.isVisible()) or self.hidden_in_tray
+        if away:
+            bit = self.docks["Bit"]
+            away = not bit.isHidden() or bool(bit.property(IN_TRAY))  # floating, it went to the tray too
+        if away and self.peek is None:
+            self.peek = peek.Peek(self.accent)
+            self.peek.forward.connect(self.come_forward)
+            self.pet.set_peek(self.peek)
+        if self.peek is not None:
+            self.peek.set_away(away, self.screen())
 
     # --- the window -------------------------------------------------------------------------------
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.fit_accounts()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self.peek_now()  # minimised: Bit by the clock; back: none
 
     def reset_layout(self) -> None:
         self.restoreState(self.default_state, frame.LAYOUT_VERSION)
@@ -2144,6 +2170,10 @@ class MainWindow(QMainWindow):
         self.engine.unmount()  # a real quit, never the tray: the actor lock goes, for another dashboard to take
         if self.tray is not None:
             self.tray.remove()
+        if self.peek is not None:  # Bit by the clock goes with the window
+            self.peek.close_all()
+            self.peek = self.pet.peek = None
+        self.hidden_in_tray = False
         self.closed = True
         super().closeEvent(event)
         self.collected()
@@ -2162,7 +2192,9 @@ class MainWindow(QMainWindow):
             else:  # a floating panel, the keys: with the window, and back with it (come_forward)
                 aside.setProperty(IN_TRAY, True)
                 aside.hide()
+        self.hidden_in_tray = True
         self.setVisible(False)  # QWidget's hide (hide() is the x key here)
+        self.peek_now()  # Bit by the clock
         if self.tray is not None and toast.enabled():
             self.tray.tell_kept()
 

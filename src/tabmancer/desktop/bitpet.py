@@ -16,7 +16,8 @@ window (Perch), its line alone in its panel: it strolls along them, runs over a 
 card's picture up out of one lane and down into the next, and for a session needing you hops down onto its card's
 top edge for one call and back up (a card's words hidden no longer than a call lasts; calm: no hop). It takes a
 click only on its own pixels, never on the picture it carries. While the board is out of sight (Table, Live, the
-Sessions panel closed, behind a tab or floating) it walks its panel's floor.
+Sessions panel closed, behind a tab or floating) it walks its panel's floor. While the window is away (minimised or
+in the tray), Bit peeks over the taskbar's edge by the clock instead (desktop.peek), told what this Bit is told.
 
 Cheap when nothing happens: a still Bit is one picture, made once (Sprites keeps it). The 20 fps timer runs only
 while Bit moves; a blink, the next move, a call or a doze is a single-shot timer, and asleep it breathes twice a
@@ -33,6 +34,7 @@ import math
 import random
 import time
 from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -55,6 +57,9 @@ from ..rowwords import SPINNING
 from ..sessions import Exit, Session
 from ..viewmodel import state_of
 from . import look
+
+if TYPE_CHECKING:
+    from .peek import Peek
 
 FPS = 20
 FRAME_MS = 1000 // FPS
@@ -713,6 +718,7 @@ class Pet(QWidget):
         self.planned: tuple | None = None  # a run for the board's news, aimed on the event loop's next turn
         self.stage = "floor"  # where Bit is: on this floor, or perched (STAGES; the window says)...
         self.perch: Perch | None = None  # ...on the board's lane tops
+        self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
         self.line = Line(self)
         self.line.setFont(look.font(9.5))
         self.line.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
@@ -753,6 +759,12 @@ class Pet(QWidget):
         perch.moved.connect(self.draw)
         perch.bit.clicked.connect(self.poke)
 
+    def set_peek(self, peek: Peek) -> None:
+        """Bit by the clock while the window is away: b, motion and the sessions' mood passed on from now."""
+        self.peek = peek
+        peek.tell(self.way, self.motion)
+        peek.set_mood(self.life.working, self.life.waiting)
+
     def set_stage(self, stage: str) -> None:
         """Perched on the board's lane tops, or on this floor (the window: the floor while the board is out of
         sight). A run, a hop or a card's picture carried across is let go; Bit stays as far along."""
@@ -777,13 +789,17 @@ class Pet(QWidget):
 
     def changed(self) -> None:
         self.life.calm = self.way == "calm" or self.motion == "calm"
+        if self.peek is not None:
+            self.peek.tell(self.way, self.motion)
         self.hold_still()
         self.pause()
         self.draw()
         self.resume()
 
     def set_mood(self, working: int, waiting: int) -> None:
-        """What the sessions do (mood): news wakes Bit; one needing you, a call."""
+        """What the sessions do (mood): news wakes Bit; one needing you, a call (by the clock too)."""
+        if self.peek is not None:
+            self.peek.set_mood(working, waiting)
         if not self.life.set_mood(working, waiting):
             return
         if self.lively() and self.life.drowsy() and not waiting:
