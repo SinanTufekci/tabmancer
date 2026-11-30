@@ -1,4 +1,4 @@
-"""The terminal dashboard's part of test_rowwords.py: it leaves with the TUI."""
+"""The terminal dashboard's part of test_rowwords.py: it needs the terminal extra (skipped without it)."""
 
 import os
 from dataclasses import replace

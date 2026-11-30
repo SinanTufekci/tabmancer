@@ -1,4 +1,4 @@
-"""The terminal dashboard's part of test_demo.py: it leaves with the TUI."""
+"""The terminal dashboard's part of test_demo.py: it needs the terminal extra (skipped without it)."""
 
 from pathlib import Path
 

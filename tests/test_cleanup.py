@@ -215,8 +215,8 @@ def test_cleanup_older_heads_with_what_it_picks_as_the_screen_does(home, moves, 
 
 
 def test_cleanup_with_the_screen_gone_lists_as_a_core_install_does(home, moves, monkeypatch, capsys):
-    """Once the terminal dashboard leaves, the clean-up screen's module is gone too, Textual there or not:
-    the list, as with no Textual."""
+    """Without the terminal dashboard's modules, the clean-up screen's module is gone too, Textual there or
+    not: the list, as with no Textual."""
     _, add = home
     add("old", prompt="the old cart", days_old=20)
     modules_gone(monkeypatch, "tabmancer.cleanup")

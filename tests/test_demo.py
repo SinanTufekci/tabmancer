@@ -26,7 +26,7 @@ def test_everything_that_reaches_outside_has_a_stand_in(tmp_path):
 
 
 def test_the_demo_stands_in_with_the_terminal_dashboard_gone(tmp_path, monkeypatch):
-    """Once the terminal dashboard leaves, its modules are gone, not only Textual (`from . import app` then says
+    """Without the terminal dashboard's modules, not only without Textual (`from . import app` then says
     so as the package's ImportError): the desktop window's demo still gets every core stand-in, and none for
     the dashboard."""
     modules_gone(monkeypatch, "tabmancer.app", "tabmancer.teamview")

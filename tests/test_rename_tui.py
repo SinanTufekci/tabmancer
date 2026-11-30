@@ -1,4 +1,4 @@
-"""The terminal dashboard's part of test_rename.py: it leaves with the TUI."""
+"""The terminal dashboard's part of test_rename.py: it needs the terminal extra (skipped without it)."""
 
 from __future__ import annotations
 

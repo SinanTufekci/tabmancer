@@ -1,5 +1,5 @@
 """What the terminal dashboard's tests reached in the core and nothing else did, tested on the core alone (so it
-stays tested once the terminal dashboard is archived): the fronts' timers and the store's readings on one clock,
+stays tested where the terminal extra is not installed): the fronts' timers and the store's readings on one clock,
 the token chart's days, the background jobs in their order, the sessions on disk for the clean-up, words the
 forms and dialogs say, doctor's word on Bit, a team of peers' line-up, a long message to a closed member, today's
 claude update before a session opens, agy's quota read too long ago, and how long p's notes stay."""

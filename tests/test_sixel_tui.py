@@ -1,4 +1,4 @@
-"""The terminal dashboard's part of test_sixel.py: it leaves with the TUI."""
+"""The terminal dashboard's part of test_sixel.py: it needs the terminal extra (skipped without it)."""
 
 import re
 from types import SimpleNamespace

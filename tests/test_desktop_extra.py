@@ -156,7 +156,7 @@ def test_the_core_runs_without_textual_or_qt(tmp_path):
 
 def test_the_windows_need_no_textual(tmp_path):
     """Every module of the desktop window loads with Qt and without Textual (colours from palette.py, a
-    team's words from teamwords.py), what they will stand on once the terminal dashboard is archived."""
+    team's words from teamwords.py), as where only the desktop extra is installed."""
     if not os.environ.get("TABMANCER_NEEDS_QT"):
         pytest.importorskip("PySide6", reason="the desktop extra is not installed")
     modules = sorted(f"tabmancer.desktop.{path.stem}" for path in (SOURCE / "desktop").glob("*.py")

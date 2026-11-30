@@ -1,7 +1,7 @@
 """conftest's guards hold at the core, not only on the terminal dashboard's copies: no test opens a real tab,
 starts `claude --bg` or reads the system's shutdown log, whatever reaches launch (the desktop window's openers
-look launch.open_tabs up when called) and with tabmancer.app not there at all, as once the terminal dashboard
-is archived. Proven in this process, and in one of its own with Textual (and Qt) blocked."""
+look launch.open_tabs up when called) and with tabmancer.app not there at all, as without the terminal
+dashboard's modules. Proven in this process, and in one of its own with Textual (and Qt) blocked."""
 
 from __future__ import annotations
 

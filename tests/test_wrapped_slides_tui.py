@@ -1,4 +1,4 @@
-"""The terminal dashboard's part of test_wrapped_slides.py: it leaves with the TUI."""
+"""The terminal dashboard's part of test_wrapped_slides.py: it needs the terminal extra (skipped without it)."""
 
 from __future__ import annotations
 

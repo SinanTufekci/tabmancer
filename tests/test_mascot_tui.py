@@ -1,4 +1,4 @@
-"""The terminal dashboard's part of test_mascot.py: it leaves with the TUI."""
+"""The terminal dashboard's part of test_mascot.py: it needs the terminal extra (skipped without it)."""
 
 from conftest import wait_until
 

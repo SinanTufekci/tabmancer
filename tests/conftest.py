@@ -64,8 +64,8 @@ class _Gone:
 
 
 def modules_gone(monkeypatch, *names: str) -> None:
-    """These modules deleted, as once the terminal dashboard leaves (its archive), not only Textual missing:
-    not loaded, not on their package, and not found again. Put back after the test."""
+    """These modules deleted, as in an install without the terminal dashboard's modules, not only Textual
+    missing: not loaded, not on their package, and not found again. Put back after the test."""
     for name in names:
         monkeypatch.delitem(sys.modules, name, raising=False)
         package, _, leaf = name.rpartition(".")

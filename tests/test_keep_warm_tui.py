@@ -1,4 +1,4 @@
-"""The terminal dashboard's part of test_keep_warm.py: it leaves with the TUI."""
+"""The terminal dashboard's part of test_keep_warm.py: it needs the terminal extra (skipped without it)."""
 
 import json
 

@@ -1,5 +1,5 @@
 """Goldens of the terminal dashboard's view on the made-up sessions of `tabmancer --demo`, for the desktop
-window to be checked against once the terminal dashboard is archived (0.2.0): the view model (VM.to_json),
+window to be checked against (the terminal one is frozen: fixes only): the view model (VM.to_json),
 the list's rows (rowwords), each session's preview (sessionwords.detail) and each team member's line
 (teamwords.member_status).
 

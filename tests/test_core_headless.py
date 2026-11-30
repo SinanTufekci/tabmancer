@@ -1,4 +1,4 @@
-"""The core stays headless (0.2.0: Qt an optional extra, Textual gone at the archive): with Textual and PySide6
+"""The core stays headless (0.2.0: Qt and Textual both optional extras): with Textual and PySide6
 blocked as if not installed, every module outside the terminal dashboard's and the window's imports, and the
 CLI's headless commands run. In a child process each time (a meta_path hook raises ModuleNotFoundError for
 them, as a core install would), every config folder and the home in tmp; no process starts there (claude,
