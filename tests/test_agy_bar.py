@@ -10,6 +10,7 @@ import test_agy_picker
 from test_agy_picker import BOTH_OUT, TABLE, neon_out
 
 from tabmancer import agy
+from tabmancer import viewmodel as VM
 
 usage = test_agy_picker.usage  # agy's /usage as a test sets it: no agy is run
 
@@ -60,3 +61,14 @@ def test_every_model_out_tells_bit_which_and_until_when(here):
     stale = agy.bar_view(now=datetime.now(timezone.utc) + timedelta(hours=3))  # a read too old says nothing now
     assert [tone for _, tone in stale["parts"]] == ["unknown"] and stale["parts"][0][0].startswith("agy quota read ")
     assert here["asked"] == 1  # the one read the test made
+
+
+def test_the_top_bar_says_agy_once_whatever_the_chain_says():
+    """The bar's words before agy's chain: "agy Neon 54% left · Hydrogen 31% left", and "agy quota read 14:59"
+    (seen as "agy agy quota read 14:59" on 2026-11-30), never agy twice."""
+    def said(parts) -> str:
+        return "".join(words for words, _ in VM.usage_parts([], parts))
+
+    assert said([("Neon 54% left", "ok"), ("Hydrogen 31% left", "ok")]) == "agy Neon 54% left · Hydrogen 31% left"
+    assert said([("agy quota read 14:59", "unknown")]) == "agy quota read 14:59"
+    assert said([("agy quota not read", "unknown")]) == "agy quota not read"
