@@ -15,10 +15,10 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QPixmap, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QVBoxLayout, QWidget
 
 from tabmancer import bitmoves
 from tabmancer.config import merge_json, read_json
@@ -542,3 +542,337 @@ def test_b_choice_is_the_terminals_mascot_setting(qapp):
         assert bitpet.saved_way() == way
     assert [bitpet.next_way(w) for w in bitpet.WAYS] == ["calm", "away", "pixels"]
     assert bitpet.save_way("calm") and read_json("config.json")["mascot"] == "calm"
+
+
+# --- B3: perched on the lane tops ----------------------------------------------------------------------------
+
+
+def on_edge(bit: bitpet.Life, low: float = 30.0) -> bitpet.Life:
+    """Perched, a session needing you, Bit's run to call over its lane at an end: it hops down onto the card's
+    top edge (low pixels below the lane tops)."""
+    bit.planned = True
+    bit.set_mood(0, 1)  # the run planned: no call at home first
+    bit.planned = False
+    bit.edge = low
+    bit.run_to(bit.x, "call")  # there already
+    return bit
+
+
+def test_perched_a_call_hops_down_onto_its_cards_top_edge_calls_once_there_and_hops_back_up():
+    """The card's words under Bit hidden no longer than a call lasts: a hop down, one call, a hop up."""
+    bit = life()
+    bit.planned = True
+    bit.set_mood(0, 1)
+    bit.planned = False
+    bit.edge = 30.0
+    bit.run_to(60.0, "call")
+    assert bit.action == "hurry" and bit.edge == 30.0  # kept along the run
+    seen = []
+    for _ in range(1000):
+        bit.advance(SPAN, FLOOR)
+        bit.picture(ACCENT)
+        seen.append((bit.action, bit.low, bit.lifted()))
+        if bit.resting() and any(action == "call" for action, *_ in seen):
+            break
+    order = [action for n, (action, *_) in enumerate(seen) if n == 0 or seen[n - 1][0] != action]
+    assert order == ["hurry", "hop", "call", "hop", bitpet.REST] and abs(bit.x - 60.0) < 1e-6 and bit.edge is None
+    assert {low for action, low, _ in seen if action == "call"} == {30.0}
+    assert max(low for _, low, _ in seen) == 30.0 and bit.low == 0.0 and bit.calls == 1
+    assert any(lifted < low for action, low, lifted in seen if action == "hop")  # up on an arc on the way
+    assert sum(1 for _, low, _ in seen if low > 0) <= bitpet.CALL_FOR + 2 * bitpet.HOP
+
+
+def test_perched_a_click_or_nobody_needing_you_hops_bit_back_up_and_any_other_move_stands_it_on_the_tops():
+    def called(bit: bitpet.Life) -> bitpet.Life:
+        for _ in range(bitpet.HOP + 2):
+            bit.advance(SPAN, FLOOR)
+        assert bit.action == "call" and bit.low == 30.0
+        return bit
+
+    clicked = called(on_edge(life()))
+    clicked.click(0.0)
+    assert clicked.action == "hop" and (clicked.hop_from, clicked.hop_to) == (30.0, 0.0)
+    live_out(clicked)
+    assert clicked.low == 0.0 and clicked.resting() and clicked.calls == 0  # the call cut short
+    nobody = called(on_edge(life()))
+    nobody.set_mood(0, 0)
+    assert nobody.action == "hop" and nobody.hop_to == 0.0
+    live_out(nobody)
+    assert nobody.low == 0.0 and nobody.resting()
+    going = on_edge(life())
+    for _ in range(bitpet.HOP // 2):
+        going.advance(SPAN, FLOOR)
+    going.set_mood(0, 0)  # on its way down: no call there, back up
+    actions = set()
+    for _ in range(100):
+        going.advance(SPAN, FLOOR)
+        actions.add(going.action)
+    assert "call" not in actions and going.low == 0.0 and going.resting()
+    halfway = on_edge(life())
+    for _ in range(3):
+        halfway.advance(SPAN, FLOOR)
+    halfway.click(0.0)  # a click on the way down: back up from where it is
+    assert halfway.action == "hop" and 0.0 < halfway.hop_from < 30.0 and halfway.hop_to == 0.0
+    other = called(on_edge(life()))
+    other.start("wave", 10)
+    assert other.low == 0.0 and other.lifted() == 0.0
+
+
+def test_calm_bit_perched_calls_from_the_lane_tops_without_a_hop():
+    bit = life()
+    bit.calm = True
+    on_edge(bit)
+    assert bit.action == "call" and bit.low == 0.0 and bit.edge is None
+    for _ in range(bitpet.CALL_FOR + 5):
+        bit.advance(SPAN, FLOOR)
+        assert bit.action != "hop" and bit.lifted() == 0.0
+
+
+class Takes(QWidget):
+    """What lies under perched Bit (a panel's title bar, a card): the clicks it took."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.clicks = 0
+
+    def mousePressEvent(self, event) -> None:
+        self.clicks += 1
+
+
+@pytest.fixture
+def perched(qapp):
+    """A window as the main window has it, stood in for: a title bar, a board whose lane tops are 100 px down
+    (40 to 600 across) with a card filling it, Bit's floor at the bottom; Bit perched on the tops. Closed after
+    the test."""
+    made = []
+
+    def make() -> tuple[QWidget, bitpet.Pet, QWidget, Takes, Takes]:
+        host = QWidget()
+        host.resize(700, 320)
+        title = Takes(host)
+        title.setGeometry(0, 40, 700, 60)
+        board = QWidget(host)
+        board.setGeometry(40, 100, 560, 160)
+        card = Takes(board)
+        card.setGeometry(0, 0, 560, 160)
+        pet = bitpet.Pet(look.ACCENT, seed=3)
+        pet.setParent(host)
+        pet.setGeometry(0, 260, 700, 60)
+
+        def tops() -> QRect | None:
+            return QRect(board.mapToGlobal(QPoint(0, 0)), QSize(board.width(), 1)) if board.isVisible() else None
+
+        pet.set_perch(bitpet.Perch(host, tops, watched=(board,)))
+        host.show()
+        qapp.processEvents()
+        pet.set_stage("perch")
+        made.append(host)
+        return host, pet, board, title, card
+
+    yield make
+    for host in made:
+        host.close()
+        host.deleteLater()
+    qapp.processEvents()
+
+
+def x_in(host: QWidget, x: int) -> int:
+    """A place on the screen above x in the window."""
+    return host.mapToGlobal(QPoint(x, 0)).x()
+
+
+def test_perched_bit_stands_on_the_lane_tops_and_its_line_takes_its_whole_floor(qapp, perched):
+    _, pet, board, *_ = perched()
+    settle(qapp, pet)
+    bit = pet.perch.bit
+    assert pet.perched() and pet.perch.line() == (40, 100, 560)
+    assert bit.isVisible() and bit.geometry().bottom() + 1 == 100 and pet.at.isNull() and pet.pixmap is None
+    assert pet.line.x() == 0 and pet.line.width() == pet.width()
+    assert pet.span() == pet.floor() == (560 - bitpet.SPRITE_W) / bitpet.OCTANT  # strolls all along
+    pet.life.x = 1000.0
+    pet.draw()
+    assert bit.geometry().right() == 40 + 560 - 1  # no further than the tops go
+    board.move(40, 120)
+    qapp.processEvents()
+    assert bit.geometry().bottom() + 1 == 120  # the board moved: Bit with it
+    board.hide()
+    qapp.processEvents()
+    assert not bit.isVisible()  # no tops in sight: drawn nowhere
+    board.show()
+    qapp.processEvents()
+    assert bit.isVisible()
+    pet.hide()  # its panel closed: no Bit anywhere
+    assert not bit.isVisible()
+    pet.show()
+    qapp.processEvents()
+    assert bit.isVisible()
+
+
+def test_perched_bit_takes_a_click_only_on_its_own_pixels_never_on_the_picture_it_carries(qapp, perched):
+    host, pet, _, title, _ = perched()
+    settle(qapp, pet)
+    bit = pet.perch.bit
+    mask = bit.mask()
+    own = next(QPoint(x, y) for y in range(bit.height()) for x in range(bit.width()) if mask.contains(QPoint(x, y)))
+    beside = QPoint(0, bit.height() - 1)
+    assert not mask.contains(beside)
+    clicks = []
+    bit.clicked.connect(lambda: clicks.append(1))
+    QTest.mouseClick(host.windowHandle(), Qt.MouseButton.LeftButton, pos=bit.mapTo(host, beside))
+    assert clicks == [] and title.clicks == 1  # through to what lies under it
+    QTest.mouseClick(host.windowHandle(), Qt.MouseButton.LeftButton, pos=bit.mapTo(host, own))
+    assert clicks == [1] and title.clicks == 1 and pet.life.action == "jump"
+    assert pet.perch.card.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
+def test_perched_done_the_picture_comes_up_out_of_its_lane_rides_in_front_of_bit_and_goes_down_into_the_next(
+        qapp, perched):
+    host, pet, *_ = perched()
+    settle(qapp, pet)
+    card = QPixmap(200, 80)
+    card.fill(QColor("#2e8b57"))
+    pet.done(x_in(host, 450), card, lambda: x_in(host, 150))
+    aimed(qapp, pet)
+    shown, seen, painted = pet.perch.card, [], None
+    for _ in range(1000):
+        pet.step()
+        seen.append((pet.life.action, pet.perch.bit.geometry().center().x(),
+                     shown.geometry() if shown.isVisible() else None, shown.clear))
+        if pet.life.action == "carry" and painted is None:
+            painted = host.grab().toImage().pixelColor(shown.geometry().center()).name()
+        if pet.life.action in bitmoves.CHEERS:
+            break
+    catch = [(place, clear) for action, _, place, clear in seen if action == "catch"]
+    assert catch and all(abs(x - 450) <= 2 for action, x, *_ in seen if action == "catch")
+    assert catch[0][0].top() > catch[-1][0].top() and catch[0][1] < catch[-1][1] == 1.0  # up into its hands
+    carry = [(x, place) for action, x, place, _ in seen if action == "carry"]
+    assert carry and all(place is not None and abs(place.center().x() - x) <= 4 for x, place in carry)
+    assert painted == "#2e8b57"  # in front of Bit, as on its floor
+    drop = [(place, clear) for action, x, place, clear in seen if action == "drop"]
+    assert all(abs(x - 150) <= 2 for action, x, *_ in seen if action == "drop")
+    assert drop[0][0].top() < drop[-1][0].top() and drop[0][1] > drop[-1][1]  # down into its lane
+    assert pet.carried is None and not shown.isVisible()
+    assert all(place is None or host.childAt(place.center()) is not shown for _, _, place, _ in seen)
+
+
+def test_perched_needing_you_bit_hops_down_onto_its_cards_top_edge_for_one_call_and_back_up(qapp, perched):
+    """Over the card's lane, down onto its top edge (40 px below the tops), one call, back up: a click beside
+    Bit there reaches the card; one on Bit hops it back up at once; motion off holds its call on the tops."""
+    host, pet, _, _, card = perched()
+    settle(qapp, pet)
+    bit = pet.perch.bit
+    pet.needs_you(lambda: x_in(host, 400), lambda: host.mapToGlobal(QPoint(0, 140)).y())
+    pet.set_mood(0, 1)
+    aimed(qapp, pet)
+    assert pet.life.then == "call" and pet.life.edge == 40.0
+    low, clicked = 0, False
+    for _ in range(1000):
+        pet.step()
+        if bit.geometry().bottom() + 1 > 100:
+            low += 1
+        if pet.life.action == "call" and not clicked:
+            assert bit.geometry().bottom() + 1 == 140 and abs(bit.geometry().center().x() - 400) <= 2
+            QTest.mouseClick(host.windowHandle(), Qt.MouseButton.LeftButton,
+                             pos=bit.mapTo(host, QPoint(0, bit.height() - 1)))
+            clicked = card.clicks == 1 and pet.life.action == "call"
+            assert clicked
+        if low and pet.life.resting():
+            break
+    assert 0 < low <= bitpet.CALL_FOR + 2 * bitpet.HOP and pet.life.low == 0.0
+    assert bit.geometry().bottom() + 1 == 100
+    pet.life.x, pet.life.edge = 0.0, None
+    pet.needs_you(lambda: x_in(host, 400), lambda: host.mapToGlobal(QPoint(0, 140)).y())
+    aimed(qapp, pet)
+    for _ in range(500):
+        if pet.life.action == "call":
+            break
+        pet.step()
+    own = bit.mask().boundingRect().center()
+    QTest.mouseClick(host.windowHandle(), Qt.MouseButton.LeftButton, pos=bit.mapTo(host, own))
+    assert pet.life.action == "hop" and pet.life.hop_to == 0.0  # a click on Bit: back up at once
+    for _ in range(500):
+        if pet.life.action != "hop" and pet.life.low == 0.0:
+            break
+        pet.step()
+    pet.life.x, pet.life.edge = 0.0, None
+    pet.needs_you(lambda: x_in(host, 400), lambda: host.mapToGlobal(QPoint(0, 140)).y())
+    aimed(qapp, pet)
+    for _ in range(500):
+        if pet.life.action == "call":
+            break
+        pet.step()
+    assert bit.geometry().bottom() + 1 == 140
+    pet.set_motion("off")  # calling down on the card's edge: its call held, up on the tops
+    assert pet.life.action == "call" and pet.life.low == 0.0 and bit.geometry().bottom() + 1 == 100
+
+
+def test_a_panel_raised_brings_its_tab_to_the_front_and_only_then_is_bit_raised_over_it(qapp):
+    """Perch says moved after Qt's own handling: a panel raised from behind a tab first finds itself on top (its
+    tab to the front), then Bit, drawn on moved, is raised over it again; drawn at once, Bit would be on top
+    instead and the panel would stay behind its tab."""
+    host = QMainWindow()
+    host.setCentralWidget(QWidget())
+    docks = []
+    for name in ("Sessions", "Team"):
+        dock = QDockWidget(name, host)
+        dock.setObjectName(name)
+        dock.setWidget(QWidget())
+        host.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+        docks.append(dock)
+    sessions, team = docks
+    host.tabifyDockWidget(sessions, team)
+    perch = bitpet.Perch(host, lambda: QRect(sessions.mapToGlobal(QPoint(0, 30)), QSize(sessions.width(), 1)),
+                         sessions)
+    picture = QPixmap(bitpet.SPRITE_W, bitpet.SPRITE_H)
+    picture.fill(QColor("#2e8b57"))
+
+    def draw() -> None:
+        perch.show(QRect(QPoint(10, 40), picture.size()), picture, ("still",), QRegion(picture.rect()), None, None)
+
+    perch.moved.connect(draw)
+    host.resize(500, 400)
+    host.show()
+    try:
+        qapp.processEvents()
+        team.raise_()
+        qapp.processEvents()
+        seen: list[bool] = []
+        sessions.visibilityChanged.connect(seen.append)
+        sessions.raise_()
+        qapp.processEvents()
+        assert seen[-1:] == [True]  # its tab to the front
+        assert [kid for kid in host.children() if isinstance(kid, QWidget)][-2:] == [perch.bit, perch.card]  # then Bit
+    finally:
+        host.close()
+        host.deleteLater()
+        qapp.processEvents()
+
+
+def test_another_home_lets_go_of_a_run_and_its_picture_and_bit_stays_as_far_along(qapp, perched, floor):
+    host, pet, *_ = perched()
+    settle(qapp, pet)
+    card = QPixmap(200, 80)
+    card.fill(QColor("#2e8b57"))
+    pet.done(x_in(host, 450), card, lambda: x_in(host, 150))
+    aimed(qapp, pet)
+    for _ in range(5):
+        pet.step()
+    assert pet.life.goal is not None and pet.carried is not None
+    pet.set_stage("floor")
+    assert pet.stage == "floor" and pet.life.goal is None and pet.carried is None and pet.life.resting()
+    assert not pet.perch.bit.isVisible() and not pet.perch.card.isVisible() and not pet.at.isNull()
+    assert pet.life.x <= pet.floor() and pet.line.x() > 0
+    pet.set_stage("perch")
+    assert pet.perch.bit.isVisible() and pet.at.isNull()
+    _, alone = floor()
+    alone.set_stage("perch")  # nowhere to perch: its floor
+    assert alone.stage == "floor" and not alone.perched()
+
+
+def test_view_bit_choice_is_saved_and_perched_by_default(qapp):
+    assert bitpet.saved_stage() == "perch"  # none saved
+    assert bitpet.save_stage("floor") and read_json("config.json")["pet"] == "floor"
+    assert bitpet.saved_stage() == "floor"
+    merge_json("config.json", pet="somewhere")
+    assert bitpet.saved_stage() == "perch"
+    assert list(bitpet.STAGES) == list(bitpet.STAGE_SAID) == ["perch", "floor"]

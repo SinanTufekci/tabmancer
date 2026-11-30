@@ -26,7 +26,7 @@ import shiboken6
 from PySide6.QtCore import QObject, QPoint, Qt
 from PySide6.QtGui import QContextMenuEvent, QTextDocument
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMenu
+from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMenu, QTabBar, QWidget
 from qt_later import later  # noqa: F401  (a fixture)
 
 from tabmancer import (
@@ -1617,8 +1617,9 @@ def test_a_greyed_line_of_question_mark_says_why_and_runs_nothing(qapp, window, 
 def test_b_makes_bit_lively_calm_or_away_and_the_terminals_bit_too(qapp, window):
     """b in the window (Sinan's call, 2026-11-27: the pet): lively, calm, away and lively again, saved as the
     terminal's b saves it (config.json "mascot"), said on Bit's line. Calm makes the team views calm too
-    (teamgraph.motion); away leaves no Bit, its line staying. The terminal's "blocks" reads lively here."""
-    merge_json("config.json", mascot="blocks")
+    (teamgraph.motion); away leaves no Bit, its line staying. The terminal's "blocks" reads lively here. On its
+    floor here (View ▸ Bit); perched, away leaves none on the lane tops either (test_view_bit_...)."""
+    merge_json("config.json", mascot="blocks", pet="floor")
     shown = window()
     pet = shown.pet
     assert shown.bit_line is pet.line and pet.way == "pixels" and not pet.at.isNull()
@@ -1630,6 +1631,96 @@ def test_b_makes_bit_lively_calm_or_away_and_the_terminals_bit_too(qapp, window)
         assert pet.at.isNull() == (way == "away")
         if way == "away":
             assert not any(timer.isActive() for timer in pet.timers) and pet.line.x() == 0
+
+
+def test_view_bit_perches_on_the_lane_tops_by_default_or_walks_its_floor_saved_and_said(qapp, window):
+    """B3: View ▸ Bit, right above Reduce motion: perched on the board's lane tops (the default) or walking its
+    panel's floor, saved (config.json "pet") and said on Bit's line; a window opened after reads it. Away (b):
+    no Bit on the lane tops either."""
+    shown = window()
+    read(qapp, shown)
+    titles = [action.text() for action in shown.menus_by_group["Views"].actions()]
+    assert titles.index("Bit") == titles.index("Reduce motion") - 1
+    picks = {str(action.data()): action for action in shown.bit_homes.actions()}
+    assert list(picks) == list(bitpet.STAGES) and [pick.text() for pick in picks.values()] == list(
+        bitpet.STAGES.values())
+    assert picks["perch"].isChecked() and shown.bit_homes.isExclusive()
+    pet = shown.pet
+    assert pet.perched() and pet.perch.bit.isVisible() and pet.at.isNull()
+    picks["floor"].trigger()
+    assert read_json("config.json")["pet"] == "floor" and shown.bit_line.text() == bitpet.STAGE_SAID["floor"]
+    assert not pet.perched() and not pet.perch.bit.isVisible() and not pet.at.isNull()
+    assert picks["floor"].isChecked() and not picks["perch"].isChecked()
+    again = window()
+    assert again.bit_home == "floor" and not again.pet.perched()
+    assert [pick.isChecked() for pick in again.bit_homes.actions()] == [False, True]
+    picks["perch"].trigger()
+    assert read_json("config.json")["pet"] == "perch" and shown.bit_line.text() == bitpet.STAGE_SAID["perch"]
+    assert pet.perched() and pet.perch.bit.isVisible() and pet.at.isNull()
+    shown.actions_by_key["b"].trigger()  # calm...
+    shown.actions_by_key["b"].trigger()  # ...away
+    assert pet.way == "away" and not pet.perch.bit.isVisible()
+    shown.actions_by_key["b"].trigger()
+    assert pet.way == "pixels" and pet.perch.bit.isVisible()
+
+
+def test_perched_bit_walks_its_floor_while_the_board_is_out_of_sight_and_never_stands_over_the_panels_buttons(
+        qapp, window):
+    """Table, Live, the Sessions panel closed, floating or behind a tab (with Team, as it opens): Bit on its
+    floor; the Bit panel closed: no Bit anywhere. Perched, its line starts at the first lane and ends short of the
+    Sessions panel's buttons, and Bit stays over the panels (one raised: Bit raised again, after the panel's own
+    raise has brought its tab to the front)."""
+    shown = window()
+    read(qapp, shown)
+    pet, dock = shown.pet, shown.docks["Sessions"]
+    bit = pet.perch.bit
+
+    def left_of(widget) -> int:
+        return shown.mapFromGlobal(widget.mapToGlobal(QPoint(0, 0))).x()
+
+    line = pet.perch.line()
+    lanes = [view for view in shown.board.views.values() if view.isVisible()]
+    assert line[0] == min(left_of(view) for view in lanes)
+    assert line[1] == min(shown.mapFromGlobal(view.mapToGlobal(QPoint(0, 0))).y() for view in lanes)
+    buttons = [button for button in pet.perch.buttons if button.isVisible()]
+    assert buttons and all(line[0] + line[2] <= left_of(button) - bitpet.GAP for button in buttons)
+    pet.life.x = 1e6
+    pet.draw()
+    assert all(bit.geometry().right() < left_of(button) for button in buttons)
+    for view in ("table", "live"):
+        shown.set_view(view)
+        assert not pet.perched() and not bit.isVisible() and not pet.at.isNull()
+        shown.set_view("board")
+        assert pet.perched() and bit.isVisible() and pet.at.isNull()
+    def tab(name: str) -> None:  # a tab picked, as a click on it does
+        bar = next(bar for bar in shown.findChildren(QTabBar)
+                   if bar.isVisible() and any(bar.tabText(at) == name for at in range(bar.count())))
+        bar.setCurrentIndex(next(at for at in range(bar.count()) if bar.tabText(at) == name))
+
+    for where, away, back in (("closed", dock.close, lambda: (dock.show(), dock.raise_())),  # as set_view
+                              ("floating", lambda: dock.setFloating(True),
+                               lambda: (dock.setFloating(False), dock.raise_())),  # docked again behind Team
+                              ("behind a tab", lambda: tab("Team"), lambda: tab("Sessions")),
+                              ("raised over", lambda: shown.docks["Team"].raise_(), dock.raise_)):
+        away()
+        qapp.processEvents()
+        assert not pet.perched() and not bit.isVisible() and dock.isVisible() == (where != "closed"), where
+        back()
+        qapp.processEvents()
+        assert pet.perched() and bit.isVisible(), where
+    dock.raise_()  # a panel raised: Bit over it again
+    qapp.processEvents()
+    assert [kid for kid in shown.children() if isinstance(kid, QWidget)][-2:] == [bit, pet.perch.card]
+    shown.docks["Bit"].close()
+    qapp.processEvents()
+    assert not bit.isVisible() and not pet.perch.card.isVisible()
+    shown.docks["Bit"].show()
+    qapp.processEvents()
+    assert bit.isVisible()
+    tab("Team")
+    shown.settle()
+    shown.close()  # its panels kept so: the next window opens with Sessions behind a tab
+    assert not window().pet.perched()
 
 
 def test_bit_knows_what_the_sessions_do_after_each_reading(qapp, window):

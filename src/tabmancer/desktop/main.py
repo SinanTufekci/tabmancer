@@ -62,7 +62,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
@@ -402,6 +402,7 @@ class MainWindow(QMainWindow):
         known = frame.restore_layout(self, LAYOUT_KEY)
         frame.place_new(self, known, self.docks["Team"], [self.docks["Sessions"], self.docks["Preview"]],
                         Qt.DockWidgetArea.RightDockWidgetArea)
+        self.place_bit()
         self.started = time.monotonic()
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.tick)
@@ -515,6 +516,10 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(docks["Sessions"], docks["Team"])  # a tab beside the list: T, or its tab
         docks["Sessions"].raise_()
         docks["Team"].visibilityChanged.connect(self.team_panel.wake)  # behind a tab: its picture rests
+        self.pet.set_perch(bitpet.Perch(self, self.board.tops, docks["Sessions"], (self.board,)))
+        self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
+        docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # closed, behind a tab: the floor...
+        docks["Sessions"].topLevelChanged.connect(self.place_bit)  # ...floating too
         self.board.card.connect(self.toggle_card)
         self.board.picked.connect(self.show_pick)
         self.table.picked.connect(self.show_pick)
@@ -644,6 +649,7 @@ class MainWindow(QMainWindow):
             self.pet = bitpet.Pet(self.accent)  # Bit on its panel's floor, its line beside it
             self.pet.way = bitpet.saved_way()
             self.pet.set_motion(teamgraph.motion())
+            self.bit_home = bitpet.saved_stage()  # View ▸ Bit: perched on the lane tops, or on its panel's floor
             self.bit_line = self.pet.line
             box.addWidget(self.pet)
         made.setWidget(inside)
@@ -687,6 +693,16 @@ class MainWindow(QMainWindow):
                 self.actions_by_key[key] = made
         views = self.menus_by_group["Views"]
         views.addSeparator()
+        homes = views.addMenu("Bit")
+        self.bit_homes = QActionGroup(self)
+        for stage, words in bitpet.STAGES.items():
+            made = QAction(words, self)
+            made.setCheckable(True)
+            made.setChecked(stage == self.bit_home)
+            made.setData(stage)
+            self.bit_homes.addAction(made)
+            homes.addAction(made)
+        self.bit_homes.triggered.connect(self.bit_home_picked)
         self.motion = teamgraph.MotionMenu(self, views.addMenu("Reduce motion"))
         self.motion.changed.connect(self.motion_changed)
         settings = self.menus_by_group["Settings and the rest"]
@@ -862,6 +878,7 @@ class MainWindow(QMainWindow):
         dock.show()
         dock.raise_()
         self.shown_now().setFocus()
+        self.place_bit()
 
     def show_pick(self, key: str) -> None:
         """The card picked on the board, in the drawer; the filter's words where they were said in it."""
@@ -1522,22 +1539,49 @@ class MainWindow(QMainWindow):
         def lane_now() -> int | None:
             return self.under_card(self.board.card_of(session_id))
 
+        def edge_now() -> int | None:  # perched: Bit calls from the card's top edge
+            return self.board.edge_of(self.board.card_of(session_id))
+
         if how == "alert":
-            self.pet.needs_you(lane_now)
+            self.pet.needs_you(lane_now, edge_now)
         elif how == "celebrate":
             card = self.board.card_of(session_id)
             at = self.under_card(card)
             self.pet.done(at, self.board.picture_of(card) if at is not None else None, lane_now)
 
     def under_card(self, card: str | None) -> int | None:
-        """The middle across of a card's lane on the screen while the board shows it with Bit's floor below;
-        else None (Bit reacts where it stands)."""
+        """The middle across of a card's lane on the screen while the board shows it with Bit perched on its lane
+        tops, or with Bit's floor below; else None (Bit reacts where it stands)."""
         if self.view != "board" or card is None or not self.pet.isVisible():
             return None
         place = self.board.place_of(card)
-        if place is None or self.pet.mapToGlobal(QPoint(0, 0)).y() < place.center().y():
+        if place is None or (not self.pet.perched() and self.pet.mapToGlobal(QPoint(0, 0)).y()
+                             < place.center().y()):
             return None
         return place.center().x()
+
+    def place_bit(self, *_changed: bool) -> None:
+        """Bit perched on the board's lane tops (View ▸ Bit's default) while the Sessions panel shows the board,
+        docked and in front; else on its own panel's floor (Table, Live, the panel closed, behind a tab or
+        floating). Drawn again either way: a panel raised may have covered it."""
+        perched = (self.bit_home == "perch" and self.view == "board" and self.sessions_in_front
+                   and not self.docks["Sessions"].isFloating())
+        self.pet.set_stage("perch" if perched else "floor")
+        self.pet.draw()
+
+    def sessions_seen(self, shown: bool) -> None:
+        """The Sessions panel in front or not, as Qt says (behind a tab it stays isVisible, and its region is
+        not yet where it goes when it is shown again): Bit perched, or on its floor."""
+        self.sessions_in_front = shown
+        self.place_bit()
+
+    def bit_home_picked(self, action: QAction) -> None:
+        """View ▸ Bit: perched on the lane tops, or walking its panel's floor (it covers no card), saved."""
+        self.bit_home = str(action.data())
+        saved = bitpet.save_stage(self.bit_home)
+        self.place_bit()
+        said = bitpet.STAGE_SAID[self.bit_home]
+        self.say(said if saved else f"{said} {NOT_SAVED}", 3 if saved else 8)
 
     def show_teams(self) -> None:
         """T: the Team panel to the front (back where it was, if it was closed), its tabs to pick with."""

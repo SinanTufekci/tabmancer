@@ -11,6 +11,13 @@ drops into its hands and it carries it to the lane the card went to, puts it dow
 card stays put). Where the card is not in sight (another view, the board's panel closed, the floor not under it),
 it calls or cheers where it stands. A click while it is out there brings it back home; so does the news ending.
 
+Perched (View ▸ Bit, the default: config.json "pet"), Bit lives on the board's lane tops instead, drawn over the
+window (Perch), its line alone in its panel: it strolls along them, runs over a card's lane for the news, carries a
+card's picture up out of one lane and down into the next, and for a session needing you hops down onto its card's
+top edge for one call and back up (a card's words hidden no longer than a call lasts; calm: no hop). It takes a
+click only on its own pixels, never on the picture it carries. While the board is out of sight (Table, Live, the
+Sessions panel closed, behind a tab or floating) it walks its panel's floor.
+
 Cheap when nothing happens: a still Bit is one picture, made once (Sprites keeps it). The 20 fps timer runs only
 while Bit moves; a blink, the next move, a call or a doze is a single-shot timer, and asleep it breathes twice a
 second. Nothing runs while its panel or the window is out of sight.
@@ -22,11 +29,12 @@ stays). View ▸ Reduce motion on top: calm, or off (a still Bit, its pose chang
 from __future__ import annotations
 
 import dataclasses
+import math
 import random
 import time
 from collections.abc import Callable, Iterable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QHideEvent,
     QImage,
@@ -34,11 +42,12 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPixmap,
+    QRegion,
     QResizeEvent,
     QShowEvent,
     qRgba,
 )
-from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QAbstractButton, QLabel, QSizePolicy, QWidget
 
 from .. import bitart, bitmoves
 from ..config import merge_json, read_json
@@ -74,10 +83,16 @@ TRIP = {"hurry": 2.4, "walk": 1.2, "carry": 1.6}  # octant pixels a frame on a r
 RUN = 10 ** 6  # a run's frames: it ends where it goes, not by count
 CATCH = 10  # frames a card's picture takes to drop into Bit's hands...
 DROP = 8  # ...and to go up into its lane
-DRAWN = {"catch": "carry", "drop": "carry"}  # the window's own moves, drawn as these (the card's picture held)
+DRAWN = {"catch": "carry", "drop": "carry", "hop": "jump"}  # the window's own moves, drawn as these
 HELD = (40, 22)  # the most a carried card's picture is across and down
 SAME = 4.0  # octant pixels: a card's lane this near where it was is the same place (no carry)
 GHOST = 0.25  # Bit passing behind its line's words: this see-through
+HOP = 8  # frames a hop down onto a card's top edge (perched) takes, and one back up
+HOP_ARC = 10  # pixels up on the way
+LEAST_HOP = 6  # pixels: a card's top edge nearer the lane tops than this, and Bit calls from them
+RISE = 36  # perched: pixels a card's picture comes up out of its lane into Bit's hands, and goes down into the next
+STAGES = {"perch": "Perches on the lane tops", "floor": "Walks the floor of its panel (covers no card)"}  # View ▸ Bit
+STAGE_SAID = {"perch": "Bit perches on the lane tops.", "floor": "Bit walks the floor of its panel."}
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
 DROWSY = ("yawn", "nod", "sleep")
@@ -99,6 +114,17 @@ def next_way(way: str) -> str:
 
 def save_way(way: str) -> bool:
     return merge_json("config.json", mascot=way)
+
+
+def saved_stage() -> str:
+    """View ▸ Bit (config.json "pet"): perched on the board's lane tops (the default), or on its panel's floor."""
+    saved = read_json("config.json")
+    stage = saved.get("pet") if isinstance(saved, dict) else None
+    return stage if stage in STAGES else "perch"
+
+
+def save_stage(stage: str) -> bool:
+    return merge_json("config.json", pet=stage)
 
 
 def mood(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> tuple[int, int]:
@@ -147,6 +173,9 @@ class Life:
         self.to: float | None = None  # a card's picture caught: where its lane is now
         self.carrying = False
         self.planned = False  # a run on its way (Pet.plan): no call at home first
+        self.low = 0.0  # perched: pixels below the lane tops Bit stands (on a card's top edge, for a call)...
+        self.hop_from = self.hop_to = 0.0  # ...a hop going from and to there...
+        self.edge: float | None = None  # ...and where a run to call goes down to
 
     # --- what it is doing ------------------------------------------------------------------------
 
@@ -173,6 +202,12 @@ class Life:
         """Past its stroll: a run took it there."""
         return self.x > span + 0.5
 
+    def lifted(self) -> float:
+        """Pixels below its line Bit is drawn: where it stands, up on a hop's arc on the way."""
+        if self.action != "hop":
+            return self.low
+        return self.low - HOP_ARC * math.sin(math.pi * min(1.0, self.beat / HOP))
+
     def speed(self) -> float:
         if self.goal is not None:
             return TRIP.get(self.action, 0.0)
@@ -187,11 +222,13 @@ class Life:
         if self.calm:
             action = bitmoves.CALM.get(action, action)
         if action not in TRIP:
-            self.goal, self.then = None, REST  # another move: the run is off...
+            self.goal, self.then, self.edge = None, REST, None  # another move: the run is off...
             if action != "catch":
                 self.to = None
         if action not in ("carry", "catch", "drop"):
             self.carrying = False  # ...and a card's picture it held let go
+        if action not in ("hop", "call"):
+            self.low = 0.0  # on a card's top edge only for a call, hopping there and back
         self.action, self.left, self.beat = action, frames, 0
         self.blend_from, self.blend_for = self.posed, None
 
@@ -215,7 +252,10 @@ class Life:
         if first and not self.planned:  # planned: it calls where it runs to
             self.call()
         elif not waiting and (self.action == "call" or self.then == "call"):
-            self.rest()
+            if self.low:
+                self.hop(0.0)  # off the card's top edge
+            else:
+                self.rest()
         return news
 
     def call(self) -> None:
@@ -259,8 +299,12 @@ class Life:
         """Where a run went: a call (a session needs you), a card's picture caught, put down in its lane, a
         cheer; or standing (home again)."""
         then, self.goal, self.then = self.then, None, REST
+        edge, self.edge = self.edge, None
         if then == "call":
-            self.call()
+            if edge and not self.calm:
+                self.hop(edge)  # perched: down onto the card's top edge, to call there
+            else:
+                self.call()
         elif then == "catch":
             self.start("catch", CATCH)
             self.look("happy", CATCH)
@@ -288,6 +332,11 @@ class Life:
         self.run_to(at, "catch")
         self.to = to
 
+    def hop(self, to: float) -> None:
+        """Perched: a hop down onto a card's top edge (to: pixels below the lane tops), or back up on them (0)."""
+        self.hop_from, self.hop_to = self.low, to
+        self.start("hop", HOP)
+
     def go_home(self, span: float) -> None:
         """Back to its stroll, walking (a card's picture it held let go)."""
         self.carrying, self.to = False, None
@@ -308,7 +357,10 @@ class Life:
         self.look("alarm", 8)
 
     def click(self, now: float) -> None:
-        """Clicked: awake if drowsy, else a hop, or dizzy after a few quick clicks."""
+        """Clicked: off a card's top edge, awake if drowsy, else a hop, or dizzy after a few quick clicks."""
+        if self.low or self.action == "hop":
+            self.hop(0.0)
+            return
         if self.drowsy():
             self.rouse()
             return
@@ -336,9 +388,20 @@ class Life:
             self.run_to(self.x if to is None else to, "drop")
         elif self.action == "drop":
             self.cheer()  # the picture let go in its lane
+        elif self.action == "hop":
+            self.low = self.hop_to
+            if self.low and self.waiting:
+                self.call()  # on the card's top edge: one call
+            elif self.low:
+                self.hop(0.0)  # nobody needs you any more
+            else:
+                self.rest()
         else:
             if self.action == "call":
                 self.calls += 1  # the next call goes another way (bitmoves.CALLS)
+                if self.low:
+                    self.hop(0.0)  # back up: a card's words hidden no longer than a call lasts
+                    return
             self.rest()
 
     def advance(self, span: float, floor: float | None = None) -> None:
@@ -350,6 +413,8 @@ class Life:
             self.left -= 1
             if self.left <= 0:
                 self.ended()
+        if self.action == "hop":
+            self.low = self.hop_from + (self.hop_to - self.hop_from) * bitmoves.ease(min(1.0, self.beat / HOP))
         speed = self.speed()
         if speed and self.goal is not None:
             self.goal = max(0.0, min(self.goal, floor))
@@ -394,9 +459,12 @@ class Life:
         """Bit this frame: the action's pose with what the life knows, out of the last move's pose."""
         red = bool(self.waiting)
         still = self.resting()
+        height = self.height
+        if self.action == "hop":  # in the air mid-hop: legs tucked (the hop's own arc moves Bit)
+            height = 0.4 if 0.15 < self.beat / HOP < 0.85 else 0.0
         context = bitmoves.Context(
             beat=0 if still else self.beat, frame=0 if still else self.frame, direction=self.direction,
-            distance=self.distance, gait=self.gait, height=self.height,
+            distance=self.distance, gait=self.gait, height=height,
             eyes="normal" if self.eyes == "down" and self.action != "work" else self.eyes, antenna=self.antenna,
             beacon=(1.0 if self.frame % 10 < 5 or still else 0.15) if red else 0.6, beacon_red=red,
             working=bool(self.working),
@@ -430,6 +498,7 @@ class Sprites:
     def __init__(self, most: int = 600) -> None:
         self.most = most
         self.kept: dict[tuple, QPixmap] = {}
+        self.masks: dict[tuple, QRegion] = {}
 
     def get(self, frame: bitart.Frame) -> tuple[tuple, QPixmap]:
         key = (frame.pose, effects_key(frame))
@@ -437,8 +506,17 @@ class Sprites:
         if pixmap is None:
             if len(self.kept) >= self.most:
                 self.kept.clear()
+                self.masks.clear()
             pixmap = self.kept[key] = sprite(frame)
         return key, pixmap
+
+    def mask(self, key: tuple) -> QRegion:
+        """Bit's own pixels in a picture made here (perched, a click beside them goes to what is under it)."""
+        made = self.masks.get(key)
+        if made is None:
+            pixmap = self.kept.get(key)
+            made = self.masks[key] = QRegion(pixmap.mask()) if pixmap is not None else QRegion()
+        return made
 
 
 def sprite(frame: bitart.Frame) -> QPixmap:
@@ -484,6 +562,137 @@ def single(owner: QObject, then) -> QTimer:
     return made
 
 
+class PerchedBit(QWidget):
+    """Bit perched over the board: as big as its picture, and there only on Bit's own pixels (its mask), so a
+    click beside Bit goes to the card under it."""
+
+    clicked = Signal()
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.pixmap: QPixmap | None = None
+        self.shown: tuple | None = None
+        self.hide()
+
+    def show_at(self, at: QRect, pixmap: QPixmap, key: tuple, mask: QRegion) -> None:
+        if key != self.shown:
+            self.shown, self.pixmap = key, pixmap
+            self.setMask(mask)
+            self.update()
+        if self.geometry() != at:
+            self.setGeometry(at)
+        self.show()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if self.pixmap is not None:
+            painter = QPainter(self)
+            painter.drawPixmap(0, 0, self.pixmap)
+            painter.end()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        else:
+            event.ignore()
+
+
+class PerchedCard(QWidget):
+    """The card's picture perched Bit carries: drawn over the board, never taking a click."""
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.picture: QPixmap | None = None
+        self.clear = 1.0
+        self.hide()
+
+    def show_at(self, at: QRect, picture: QPixmap, clear: float) -> None:
+        if picture is not self.picture or clear != self.clear:
+            self.picture, self.clear = picture, clear
+            self.update()
+        if self.geometry() != at:
+            self.setGeometry(at)
+        self.show()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if self.picture is not None:
+            painter = QPainter(self)
+            painter.setOpacity(self.clear)
+            painter.drawPixmap(0, 0, self.picture)
+            painter.end()
+
+
+class Perch(QObject):
+    """Where Bit perches (View ▸ Bit): the board's lane tops (tops: on the screen, read each frame), Bit and the
+    card's picture it carries drawn over the window there. Its feet on them, Bit may stand over the Sessions panel's
+    title bar, never its buttons (the line ends short of them). The panel or the board moved, resized, shown or
+    hidden: moved, so a still Bit is drawn where they are now; a panel raised over it: Bit raised again."""
+
+    moved = Signal()
+
+    def __init__(self, window: QWidget, tops: Callable[[], QRect | None], panel: QWidget | None = None,
+                 watched: Iterable[QWidget] = ()) -> None:
+        super().__init__(window)
+        self.tops = tops
+        self.bit = PerchedBit(window)
+        self.card = PerchedCard(window)
+        self.buttons = [button for button in panel.findChildren(QAbstractButton)
+                        if button.parentWidget() is panel] if panel is not None else []
+        self.later = QTimer(self)  # after Qt's own handling: a panel raised checks it is on top (its tab to front)
+        self.later.setSingleShot(True)
+        self.later.setInterval(0)
+        self.later.timeout.connect(self.moved.emit)
+        for widget in (*watched, *([panel] if panel is not None else [])):
+            widget.installEventFilter(self)
+
+    def line(self) -> tuple[int, int, int] | None:
+        """The lane tops in the window: (left, where Bit's feet go, how far across), short of the panel's title
+        bar buttons Bit would stand over; None while the board is out of sight."""
+        tops = self.tops()
+        if tops is None:
+            return None
+        window = self.window()
+        left = window.mapFromGlobal(tops.topLeft())
+        right = left.x() + tops.width()
+        for button in self.buttons:
+            if button.isVisible():
+                spot = QRect(window.mapFromGlobal(button.mapToGlobal(QPoint(0, 0))), button.size())
+                if spot.top() <= left.y() and spot.bottom() >= left.y() - SPRITE_H:
+                    right = min(right, spot.left() - GAP)
+        return left.x(), left.y(), max(0, right - left.x())
+
+    def window(self) -> QWidget:
+        window = self.bit.parentWidget()
+        assert window is not None  # made on it: never kept here (a window held by its own Bit outlives its close)
+        return window
+
+    def local(self, place: QPoint) -> QPoint:
+        """A place on the screen, in the window."""
+        return self.window().mapFromGlobal(place)
+
+    def show(self, at: QRect, pixmap: QPixmap, key: tuple, mask: QRegion,
+             held: tuple[QRect, float] | None, carried: QPixmap | None) -> None:
+        self.bit.show_at(at, pixmap, key, mask)
+        if held is not None and carried is not None:
+            self.card.show_at(held[0], carried, held[1])
+        else:
+            self.card.hide()
+        widgets = [kid for kid in self.window().children() if isinstance(kid, QWidget)]
+        if widgets[-2:] != [self.bit, self.card]:  # over the panels, the picture in front of Bit, as on its floor
+            self.bit.raise_()
+            self.card.raise_()
+
+    def hide(self) -> None:
+        self.bit.hide()
+        self.card.hide()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide,
+                            QEvent.Type.ZOrderChange):
+            self.later.start()  # many at once in a layout's change: one draw
+        return super().eventFilter(watched, event)
+
+
 class Pet(QWidget):
     """Bit's floor in its panel: Bit where it stands (home at the left, strolling up to ROAM pixels right), its
     line beside it, as the terminal's words go beside its Bit."""
@@ -502,6 +711,8 @@ class Pet(QWidget):
         self.held: tuple[QRect, float] | None = None  # where it is drawn, and how clear
         self.ghost = False  # Bit behind its line's words
         self.planned: tuple | None = None  # a run for the board's news, aimed on the event loop's next turn
+        self.stage = "floor"  # where Bit is: on this floor, or perched (STAGES; the window says)...
+        self.perch: Perch | None = None  # ...on the board's lane tops
         self.line = Line(self)
         self.line.setFont(look.font(9.5))
         self.line.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
@@ -536,6 +747,34 @@ class Pet(QWidget):
         self.motion = mode
         self.changed()
 
+    def set_perch(self, perch: Perch) -> None:
+        """Where Bit perches, drawn again as the board moves; a click on it, as on its floor."""
+        self.perch = perch
+        perch.moved.connect(self.draw)
+        perch.bit.clicked.connect(self.poke)
+
+    def set_stage(self, stage: str) -> None:
+        """Perched on the board's lane tops, or on this floor (the window: the floor while the board is out of
+        sight). A run, a hop or a card's picture carried across is let go; Bit stays as far along."""
+        stage = stage if stage in STAGES and (stage == "floor" or self.perch is not None) else "floor"
+        if stage == self.stage:
+            return
+        self.pause()
+        life = self.life
+        if life.goal is not None or life.holding() or life.action == "hop":
+            life.rest()
+        life.low = 0.0
+        self.stage = stage
+        self.carried = None
+        life.x = min(life.x, self.floor())
+        self.updateGeometry()  # its line: the whole panel while Bit perches
+        self.draw()
+        self.place_line()
+        self.resume()
+
+    def perched(self) -> bool:
+        return self.stage == "perch" and self.perch is not None
+
     def changed(self) -> None:
         self.life.calm = self.way == "calm" or self.motion == "calm"
         self.hold_still()
@@ -556,11 +795,12 @@ class Pet(QWidget):
         self.draw()
         self.go()
 
-    def needs_you(self, where: Callable[[], int | None]) -> None:
+    def needs_you(self, where: Callable[[], int | None], edge: Callable[[], int | None] | None = None) -> None:
         """A session needs you (front's alert): Bit runs under its card's lane and calls there. where: that lane's
         middle on the screen, asked once the board has the card where it goes (None: not in sight, and Bit calls
-        where it stands)."""
-        self.plan("call", None, None, where)
+        where it stands). Perched, over the lane, and down onto the card's top edge (edge, on the screen) for
+        one call."""
+        self.plan("call", None, None, where, edge)
 
     def done(self, at: int | None, card: QPixmap | None, where: Callable[[], int | None]) -> None:
         """A session done (front's celebrate): Bit runs under its card where it is (at, on the screen), a picture
@@ -569,7 +809,8 @@ class Pet(QWidget):
         sight: where Bit stands."""
         self.plan("cheer", at, card, where)
 
-    def plan(self, then: str, at: int | None, card: QPixmap | None, where: Callable[[], int | None]) -> None:
+    def plan(self, then: str, at: int | None, card: QPixmap | None, where: Callable[[], int | None],
+             edge: Callable[[], int | None] | None = None) -> None:
         """The board's news, aimed on the event loop's next turn (the window moves the cards after it tells the
         news). Out of sight, away, or with motion off: nothing runs (the line and the call held still say it).
         News told in one reading: the last aimed, but a call is never lost to a cheer (one needing you first)."""
@@ -577,7 +818,7 @@ class Pet(QWidget):
             return
         if self.planned is not None and self.planned[0] == "call" and then != "call":
             return
-        self.planned = (then, at, card, where)
+        self.planned = (then, at, card, where, edge)
         self.life.planned = True
         self.aimer.start()
 
@@ -586,12 +827,13 @@ class Pet(QWidget):
         self.life.planned = False
         if planned is None or not self.lively():
             return
-        then, at, card, where = planned
+        then, at, card, where, edge = planned
         life, to = self.life, self.floor_x(where())
         if then == "call":
             if to is None:
                 life.call()
             else:
+                life.edge = self.low_at(edge() if edge is not None else None)
                 life.run_to(to, "call")
         else:
             start = self.floor_x(at)
@@ -619,6 +861,20 @@ class Pet(QWidget):
             life.eyes = "normal"
         life.eyes_left, life.blend_from = 0, None
         life.height = life.velocity = life.antenna = life.antenna_speed = 0.0
+        life.low = 0.0  # never held still on a card's top edge
+
+    def poke(self) -> None:
+        """Bit clicked, on its floor or perched: back home from under a lane, back up off a card's top edge, else
+        a hop (dizzy after a few) or awake again."""
+        if self.way == "away" or self.motion == "off":
+            return
+        if not self.perched() and self.life.out(self.span()):
+            self.life.go_home(self.span())  # out under a lane: the click brings it back
+        else:
+            self.life.click(time.monotonic())
+        self.dozer.stop()
+        self.draw()
+        self.go()
 
     # --- its timers ------------------------------------------------------------------------------
 
@@ -715,33 +971,70 @@ class Pet(QWidget):
         return max(0, min(ROAM, self.width() - SPRITE_W - GAP - LEAST_LINE))
 
     def span(self) -> float:
-        return self.roam() / OCTANT
+        """Octant pixels Bit strolls in: right of home on its floor; perched, all along the lane tops."""
+        return self.floor() if self.perched() else self.roam() / OCTANT
 
     def floor(self) -> float:
-        """Octant pixels of the whole floor (a run goes anywhere on it)."""
+        """Octant pixels of the whole floor (a run goes anywhere on it): its panel's, or the lane tops."""
+        if self.perch is not None and self.stage == "perch":
+            line = self.perch.line()
+            return max(0, line[2] - SPRITE_W) / OCTANT if line is not None else 0.0
         return max(0, self.width() - SPRITE_W) / OCTANT
 
     def floor_x(self, place: int | None) -> float | None:
-        """Where Bit stands to be under a place on the screen (its middle under it); None off its floor."""
+        """Where Bit stands to be under a place on the screen (its middle under it; perched, over it); None off
+        its floor."""
         if place is None:
             return None
-        local = self.mapFromGlobal(QPoint(place, 0)).x()
-        if not 0 <= local < self.width():
-            return None
+        if self.perch is not None and self.stage == "perch":
+            line = self.perch.line()
+            if line is None:
+                return None
+            local = self.perch.local(QPoint(place, 0)).x() - line[0]
+            if not -SPRITE_W <= local <= line[2] + SPRITE_W:  # a folded lane past the line's end: as far as it goes
+                return None
+        else:
+            local = self.mapFromGlobal(QPoint(place, 0)).x()
+            if not 0 <= local < self.width():
+                return None
         return max(0.0, min((local - SPRITE_W / 2) / OCTANT, self.floor()))
+
+    def low_at(self, edge: int | None) -> float | None:
+        """Perched: how far below the lane tops a card's top edge on the screen is (Bit hops down onto it to
+        call); None on the floor, or with the edge too near to hop."""
+        if edge is None or self.perch is None or self.stage != "perch":
+            return None
+        line = self.perch.line()
+        if line is None:
+            return None
+        low = self.perch.local(QPoint(0, edge)).y() - line[1]
+        return float(low) if low >= LEAST_HOP else None
 
     def draw(self) -> None:
         """Bit as the life has it now (and a card's picture it carries), drawn again only where it was and is,
-        and only when it changed."""
-        if self.way == "away":
-            key, pixmap, at, held = None, None, QRect(), None
-        else:
+        and only when it changed: on its floor here, or perched (the perch's own widgets over the window, this
+        floor empty but for the line)."""
+        perch = self.perch if self.stage == "perch" else None
+        key, pixmap, at, held = None, None, QRect(), None
+        if self.way != "away":
             key, pixmap = self.sprites.get(self.life.picture(self.accent))
             x = round(min(self.life.x, self.floor()) * OCTANT)
-            at = QRect(x, self.height() - SPRITE_H, SPRITE_W, SPRITE_H)
+            if perch is None:
+                at = QRect(x, self.height() - SPRITE_H, SPRITE_W, SPRITE_H)
+            else:
+                line = perch.line()
+                if line is not None:
+                    at = QRect(line[0] + x, line[1] - SPRITE_H + round(self.life.lifted()), SPRITE_W, SPRITE_H)
             held = self.held_place(at)
         if held is None and self.life.then != "catch":
             self.carried = None  # put down, or let go (none on its way to its hands)
+        if self.perch is not None:
+            if perch is not None and key is not None and pixmap is not None and not at.isNull() and self.isVisible():
+                perch.show(at, pixmap, key, self.sprites.mask(key), held, self.carried)
+            else:
+                self.perch.hide()
+        if perch is not None:
+            key, pixmap, at, held = None, None, QRect(), None  # nothing on this floor
         if key == self.shown and at == self.at and held == self.held:
             return
         moved = at.topLeft() != self.at.topLeft() or at.isNull() != self.at.isNull()
@@ -753,7 +1046,8 @@ class Pet(QWidget):
 
     def held_place(self, at: QRect) -> tuple[QRect, float] | None:
         """Where the card's picture Bit carries is this frame, and how clear: dropping into its hands (catch),
-        held in front of it where bitmoves holds a box, going up into its lane (drop)."""
+        held in front of it where bitmoves holds a box, going up into its lane (drop). Perched, it comes up out of
+        its lane below Bit, and goes down into the next."""
         life, card = self.life, self.carried
         if card is None or not life.holding() or at.isNull():
             return None
@@ -762,12 +1056,15 @@ class Pet(QWidget):
         size = card.deviceIndependentSize()
         w, h = round(size.width()), round(size.height())
         rest = QRect(at.x() + round(hands[0] * across) - w // 2, at.y() + round(hands[1] * down) - 2 - h // 2, w, h)
+        perched = self.perched()
         if life.action == "catch":
             done = bitmoves.ease(min(1.0, (life.beat + 1) / CATCH))
-            return rest.translated(0, -round((rest.bottom() + 1) * (1 - done))), round(done, 2)
+            way = round(RISE * (1 - done)) if perched else -round((rest.bottom() + 1) * (1 - done))
+            return rest.translated(0, way), round(done, 2)
         if life.action == "drop":
             done = bitmoves.ease(min(1.0, (life.beat + 1) / DROP))
-            return rest.translated(0, -round((rest.bottom() + 1) * done)), round(1 - done, 2)
+            way = round(RISE * done) if perched else -round((rest.bottom() + 1) * done)
+            return rest.translated(0, way), round(1 - done, 2)
         return rest, 1.0
 
     def place_line(self) -> None:
@@ -804,8 +1101,9 @@ class Pet(QWidget):
             self.update(self.at)
 
     def line_width(self, width: int) -> int:
-        return width - (0 if self.way == "away" else SPRITE_W + GAP + max(0, min(ROAM, width - SPRITE_W - GAP
-                                                                                   - LEAST_LINE)))
+        if self.way == "away" or self.perched():
+            return width
+        return width - SPRITE_W - GAP - max(0, min(ROAM, width - SPRITE_W - GAP - LEAST_LINE))
 
     def hasHeightForWidth(self) -> bool:
         return True
@@ -830,7 +1128,8 @@ class Pet(QWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        self.life.x = min(self.life.x, self.floor())
+        if not self.perched():
+            self.life.x = min(self.life.x, self.floor())
         self.shown = None  # its place changes with the floor's height
         self.draw()
         self.place_line()
@@ -842,11 +1141,14 @@ class Pet(QWidget):
         window = self.window()
         if window is not self:  # its minimising stops Bit; installed again, it is still installed once. Never
             window.installEventFilter(self)  # kept here: a window held by its own Bit would outlive its close
+        self.draw()  # perched: over the board again
         self.resume()
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)
         self.pause()
+        if self.perch is not None:
+            self.perch.hide()  # its panel closed: no Bit anywhere
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.WindowStateChange and watched is self.window():
@@ -860,9 +1162,4 @@ class Pet(QWidget):
         if self.way == "away" or not self.at.contains(event.position().toPoint()) or self.motion == "off":
             event.ignore()
             return
-        if self.life.out(self.span()):
-            self.life.go_home(self.span())  # out under a lane: the click brings it back
-        else:
-            self.life.click(time.monotonic())
-        self.dozer.stop()
-        self.go()
+        self.poke()

@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QToolTip, QVBoxLayout, QWidget
 
@@ -650,6 +650,29 @@ class Board(QWidget):
             view = self.views[lane.key]
             if card in lane.items and view.isVisible():
                 return QRect(view.mapToGlobal(QPoint(0, 0)), view.size())
+        return None
+
+    def tops(self) -> QRect | None:
+        """The lanes' top edge on the screen, left to right (Bit perches on it): None while the board is out of
+        sight."""
+        shown = [view for view in self.views.values() if view.isVisible()]
+        if not self.isVisible() or not shown:
+            return None
+        left, right = min(view.x() for view in shown), max(view.geometry().right() for view in shown)
+        return QRect(self.mapToGlobal(QPoint(left, min(view.y() for view in shown))), QSize(right - left + 1, 1))
+
+    def edge_of(self, card: str | None) -> int | None:
+        """How far down the screen a card's top edge is while it is in sight in its lane (perched Bit hops down
+        onto it to call); None scrolled away, folded or out of sight."""
+        if card is None or not self.isVisible():
+            return None
+        for view in self.views.values():
+            rect = view.column.rect_of(card)
+            if rect is None or not view.scroller.isVisible():
+                continue
+            port = view.scroller.viewport()
+            top = view.column.mapTo(port, QPoint(0, round(rect.top()))).y()
+            return port.mapToGlobal(QPoint(0, top)).y() if 0 <= top < port.height() else None
         return None
 
     def picture_of(self, card: str | None) -> QPixmap | None:

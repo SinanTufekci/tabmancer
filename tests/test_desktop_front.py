@@ -46,6 +46,7 @@ from tabmancer import (
     typein,
 )
 from tabmancer import viewmodel as VM
+from tabmancer.config import merge_json
 from tabmancer.desktop import bitpet, frame, front, look, main
 from tabmancer.sessions import Exit
 
@@ -232,9 +233,10 @@ def under(pet, place) -> float:
 
 
 def test_a_session_done_sends_bit_under_its_card_and_its_picture_to_the_lane_it_went_to(qapp, window):
-    """front.tell hands a celebrate to Bit's floor (B2): under the card where it was (OPEN NOW, read before the
-    board moves it), a picture of it caught and carried to where the card went (NEED YOU: done is "waiting for
-    you", never the DONE lane), read after this reading's refilter."""
+    """front.tell hands a celebrate to Bit's floor (B2, View ▸ Bit's floor): under the card where it was (OPEN
+    NOW, read before the board moves it), a picture of it caught and carried to where the card went (NEED YOU:
+    done is "waiting for you", never the DONE lane), read after this reading's refilter."""
+    merge_json("config.json", pet="floor")
     shown = window()
     read(qapp, shown)
     assert shown.view == "board" and shown.pet.lively()
@@ -255,6 +257,7 @@ def test_a_session_done_sends_bit_under_its_card_and_its_picture_to_the_lane_it_
 
 
 def test_a_session_needing_you_sends_bit_under_its_lane_and_another_view_keeps_it_where_it_stands(qapp, window):
+    merge_json("config.json", pet="floor")
     shown = window()
     read(qapp, shown)
     busy = busy_one(shown)
@@ -272,6 +275,67 @@ def test_a_session_needing_you_sends_bit_under_its_lane_and_another_view_keeps_i
     QTest.qWait(5)
     qapp.processEvents()
     assert life.goal is None and life.action in bitmoves.CHEERS and life.x == x  # no board in sight: in place
+
+
+def over(pet, place) -> float:
+    """Where perched Bit stands (octant pixels along the lane tops) with its middle over a place on the board."""
+    line = pet.perch.line()
+    local = pet.perch.local(QPoint(place.center().x(), 0)).x() - line[0]
+    return max(0.0, min((local - bitpet.SPRITE_W / 2) / bitpet.OCTANT, pet.floor()))
+
+
+def test_perched_a_session_done_sends_bit_over_its_card_along_the_lane_tops_to_the_lane_it_went_to(qapp, window):
+    """B3, View ▸ Bit's default: the same news, Bit along the lane tops over the card where it was, its picture
+    carried to over where it went."""
+    shown = window()
+    read(qapp, shown)
+    pet = shown.pet
+    assert shown.view == "board" and pet.perched() and pet.perch.bit.isVisible() and pet.at.isNull()
+    busy = busy_one(shown)
+    card = shown.board.card_of(busy.session_id)
+    was = shown.board.place_of(card)
+    taking(shown, replace(busy, live_state="idle"))
+    now = shown.board.place_of(card)
+    assert now is not None and now.center().x() != was.center().x()
+    QTest.qWait(5)
+    qapp.processEvents()
+    life = pet.life
+    assert pet.carried is not None and life.then == "catch" and life.edge is None
+    assert abs(life.goal - over(pet, was)) <= 1 and abs(life.to - over(pet, now)) <= 1
+
+
+def test_perched_a_session_needing_you_sends_bit_over_its_lane_and_down_onto_its_cards_top_edge(qapp, window):
+    """Bit over the card's lane, then down onto its top edge on the screen (board.edge_of, asked once the board
+    has the card where it goes) for one call, its feet on it, and back up on the lane tops."""
+    shown = window()
+    read(qapp, shown)
+    pet = shown.pet
+    busy = busy_one(shown)
+    card = shown.board.card_of(busy.session_id)
+    taking(shown, replace(busy, live_state="waiting"))
+    QTest.qWait(5)
+    qapp.processEvents()
+    life, bit = pet.life, pet.perch.bit
+    edge = shown.board.edge_of(card)
+    assert edge is not None and life.then == "call" and abs(life.goal - over(pet, shown.board.place_of(card))) <= 1
+    column = next(view.column for view in shown.board.views.values() if view.column.rect_of(card) is not None)
+    drawn = column.rect_of(card)
+    assert edge == column.mapToGlobal(QPoint(0, round(drawn.top()))).y() < column.mapToGlobal(
+        QPoint(0, round(drawn.bottom()))).y()  # the card's top edge as drawn, not further down it
+    assert life.edge == pet.low_at(edge) and life.edge >= bitpet.LEAST_HOP
+    pet.ticker.stop()
+    for _ in range(1000):
+        if life.action == "call":
+            break
+        pet.step()
+        pet.ticker.stop()
+    assert life.action == "call" and bit.geometry().bottom() + 1 == shown.mapFromGlobal(QPoint(0, edge)).y()
+    lane = shown.board.place_of(card)
+    assert lane.left() <= bit.mapToGlobal(bit.rect().center()).x() <= lane.right()
+    for _ in range(bitpet.CALL_FOR + bitpet.HOP + 1):
+        pet.step()
+        pet.ticker.stop()
+    assert life.low == 0.0 and bit.geometry().bottom() + 1 == pet.perch.line()[1]
 
 
 def test_a_model_fallback_or_a_hidden_sessions_news_sends_bit_nowhere(qapp, window):
