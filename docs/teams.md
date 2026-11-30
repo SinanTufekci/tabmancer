@@ -30,7 +30,7 @@ on the branch `worktree-<team>-<member>`, and works and commits there. Its role 
 says who brings the branches together: the lead, which stays in the project and merges a
 member's branch when its part is done, or for peers you. The project has to be a git
 repository's top folder. The members are still the team's in their worktrees: in the list, in
-the team view, and resumed there with their name and role. Claude Code locks a worktree for its
+the Team panel, and resumed there with their name and role. Claude Code locks a worktree for its
 session; once a branch is merged, `git worktree unlock` and `git worktree remove` it (tried with
 Claude Code 2.1.317 in `-p` runs: the lock stayed after the session ended).
 
@@ -85,7 +85,7 @@ when it matters, their models and efforts. It adds them with one command,
 `tabmancer team add <team> "name: area @model @effort; name: area"`, the only command it may run
 without asking you, and for its own team only (`--allowedTools=...,Bash(tabmancer team add <team>:*)`). Each member opens in
 its own tab (or, with `Ctrl+B`, in the background) and introduces itself to the lead, and the
-team view shows them join.
+Team panel shows them join.
 
 A member that has closed comes back with `tabmancer team start <team> [member ...]`, as `s` brings
 it back in the dashboard: as itself (its name, its role), where it left off; one that never started
@@ -107,29 +107,30 @@ the API reference and the site's pages, two related pieces of work going on side
 Each opens in its own tab and starts on its part, you talk to each of them there, and they
 tell each other with `SendMessage` what touches the other's work (a shared file, an
 interface, the build), agreeing before they change it. Peers always run in tabs, never in the
-background. In the list their tree has no lead line, each member's wire counts what the
+background. In the Table their tree has no lead line, each member's wire counts what the
 others sent it and what it sent them, and an idle peer waits for you (an idle member of a
-team with a lead waits for the lead). In the team view the cards stand side by side on one
-wire. A note about a change made from the dashboard (`g`, `d`) is for every open peer: it
-goes on the clipboard, to paste into each tab. `Ctrl+L` keeps a line-up of peers as one.
+team with a lead waits for the lead). In the Team panel's picture nobody stands in the
+middle, which says `peers`. A note about a change made from the dashboard (`g`, `d`) is for
+every open peer: it goes on the clipboard, to paste into each tab. `Ctrl+L` keeps a line-up of
+peers as one.
 
 ![A team heading OPEN NOW as one row: each member a name with a sign of what it is doing, and its preview with each member's wire and the messages along it](team-rows.png)
 
-While any of its members is open, the team heads OPEN NOW in the dashboard's own list, as
-one row: the team's name, then each member's name after a sign of what it is doing (red `●`
+While any of its members is open, the team is one card on the board, its members as chips, and
+in the Table it heads OPEN NOW as one row: the team's name, then each member's name after a
+sign of what it is doing (red `●`
 when it waits for you, `!` when it needs you, Claude's turning star while it works, a grey
 `●` when it is idle, waiting for its lead, amber `◐` when it stopped at a usage limit, `▲`
 when it was cut off), what the open ones are doing in all (`● 1  ✶ 2`, with the same signs),
 and the tokens it has used. When the
 names do not fit, the quietest are counted (`+2`, red if one of them waits for you too), so
 whoever waits for you stays named. `j` goes to the next member waiting for you and shows its
-team's members. With the team's row highlighted, the preview shows who talks to whom: each
-member on its wire from the lead, with the count of messages sent along it both ways and the
-latest one beside it, and a message flying along the wires as it is sent. From 150 columns
-the newest messages are listed beside it.
+team's members. With the team picked, the Preview panel shows who talks to whom, in the
+picture the Team panel draws (below), a message flying along its wires as it is sent.
 
-`Enter` on the team's row opens the team view. `e` unfolds the team: its members hang under
-its row as a tree, the lead first, each with the latest message to or from it. `E` does it for every
+`Enter` on the team brings its tab in the Team panel. In the Table, `e` unfolds the team: its
+members hang under its row as a tree, the lead first, each with the latest message to or from
+it. `E` does it for every
 team in the list at once, and again folds them all. A
 member's row is an ordinary session row (`Enter`, `h`, `p` and the rest work as on any
 other), and its preview says how many messages it got and sent. On the team's row, `s`
@@ -138,43 +139,19 @@ the lead) and `x` twice closes the members' tabs.
 
 ### The team's monitor (`M`)
 
-`M` on a team's row, one of its members' or in its view opens the team's monitor: the team view
-in a window of its own, made for a second screen. In Windows Terminal it opens maximized on the
-first screen that is not the main one (with one screen, maximized there); `M` again brings it to
-the front rather than open a second. Elsewhere it opens in a tmux window, or says what to run:
-`tabmancer --terminal team watch <team>` (with no name: the one team with members open, else the
-list of teams to pick from). This is the terminal dashboard's monitor (`tabmancer --terminal`); in
-the window, `M` opens the team's monitor in a desktop window ([below](#in-a-desktop-window-tabmancer-desktop---monitor)).
-
-The monitor shows the team the way its view does, the cards and the conversation, with more on
-it: the plan limits beside the team's name (and agy's quota, for a team with agy members), a line
-naming whoever needs you, and the picked member in two lines under the cards: what it is doing,
-its model, context, tokens and git, for a member on the bus whether it listens and how many
-messages wait for it unread, then its newest message. From 180 columns
-every member stands in a table beside the conversation instead.
-
-Its keys are the team view's (`← →`, `Enter`, `s`, `a`, `d`, `g`, `h`, `H`, `x`), and `j` picks
-the next member that needs you, `p` writes to the picked one (typed into its tab once it waits,
-over the bus for a member on it), `T` shows another team's monitor in the same window, `D` brings
-the dashboard to the front (or opens it: the window, with the `desktop` extra), `?` lists them
-all, `Esc` picks nobody and `q` closes
-the monitor (twice while a handover asked for there is on its way, or a handover is being
-written: that one still ends, the tab waiting for it, but its fresh session does not open). A tab
-it opens joins the dashboard's window, not its own.
+`M` on a team's card, one of its members' or in the Team panel opens the team's monitor: the
+team in a window of its own, made for a second screen, where it opens when there is one; `M`
+again brings it to the front rather than open a second. `tabmancer team watch [team]` or
+`tabmancer desktop --monitor [team]` opens it too (with no name: the one team with members open,
+else the list of teams to pick from). It needs Qt, from the `desktop` extra:
+`uv tool install "tabmancer[desktop]"` (or `pipx install "tabmancer[desktop]"`); with only the
+`terminal` extra, `tabmancer team watch` opens the terminal dashboard's monitor
+([below](#in-the-terminal-dashboard)).
 
 The monitor only shows the team and does what you ask of it. Everything the dashboard does by
 itself stays the dashboard's, however many monitors are open: continuing sessions at a limit,
 desktop notifications, updates, Wrapped, the readings behind the stats. It shows the plan limits
 the dashboard read last (up to 15 minutes old) rather than ask Claude Code a second time.
-
-#### In a desktop window (`tabmancer desktop --monitor`)
-
-The same monitor can open in a desktop window of its own, with room for more than a terminal
-gives it: `tabmancer desktop --monitor [team]`, or `tabmancer team watch [team]` (with no name:
-the one team with members open, else the list of teams). It needs Qt, from the `desktop` extra:
-`uv tool install "tabmancer[desktop]"` (or `pipx install "tabmancer[desktop]"`). Without it,
-`tabmancer desktop` says so, and the terminal monitor runs as ever:
-`tabmancer --terminal team watch [team]`.
 
 It is the dashboard's black with its colours: a card for each member (what it does, its state,
 model, how full its context is, its tokens and git, its newest message), the conversation as
@@ -183,21 +160,41 @@ and agy's chain (Neon, then Hydrogen) as rings. Each of those is a panel you can
 elsewhere, float or close; View puts them back, and the window keeps where you left them. The
 menus name every key of the monitor, and the key bar stays under the window.
 
-Every key of the terminal monitor works here. It reads the team every two seconds, as the
-terminal monitor does. `← →`, `j` and `Esc` pick members, `Enter` brings the picked member's tab to
-the front (and opens a closed one), `T` watches another team, `D` brings the dashboard to the front
-(or opens it), `Ctrl+K` finds a command or a member by name, `?` lists the keys and `q` closes the
-window. The keys that change the team (`s`, `a`, `d`, `g`, `h`, `H`, `x`, `p`) act through a
-dashboard window, as the terminal monitor's act through the dashboard under it: the one `M` was
-pressed in, or, opened on its own, one that is never shown. What runs by itself (continuing when a
-limit lifts, desktop notes) stays with the dashboard that acts. `tabmancer desktop --monitor
---demo` shows it over the made-up team of `tabmancer --demo`.
+It reads the team every two seconds. `← →`, `j` and `Esc` pick members, `Enter` brings the picked
+member's tab to the front (and opens a closed one), `T` watches another team, `D` brings the
+dashboard to the front (or opens it), `Ctrl+K` finds a command or a member by name, `?` lists the
+keys and `q` closes the window. The keys that change the team (`s`, `a`, `d`, `g`, `h`, `H`, `x`,
+`p`) act through a dashboard window: the one `M` was pressed in, or, opened on its own, one that
+is never shown. What runs by itself (continuing when a limit lifts, desktop notes) stays with the
+dashboard that acts. `tabmancer desktop --monitor --demo` shows it over the made-up team of
+`tabmancer --demo`.
 
-`M` in the window opens this one. In the terminal dashboard `M` opens the terminal monitor
-unless you choose the desktop one there: `tabmancer desktop --m-opens desktop` (and
-`--m-opens terminal` back), deprecated now that the window is the dashboard. A team's desktop
-monitor opens once: `M` again, or the command again, brings the open one to the front. If the
-window M started does not show, what it said on its way out is in `desktop.log` in tabmancer's folder.
+A team's monitor opens once: `M` again, or the command again, brings the open one to the front.
+If the window `M` started does not show, what it said on its way out is in `desktop.log` in
+tabmancer's folder.
+
+#### In the terminal dashboard
+
+The terminal dashboard (the `terminal` extra) has a team view of its own: `Enter` on a team's
+row opens it, and `T` lists the teams anywhere, to open one or start a new one. Its cards stand
+on a tree of wires (side by side on one wire for peers), each with what the member is doing,
+how many messages it has not read, how full its context is, its model and its tokens; each wire
+counts the messages that went down it and back up (`3▼ 2▲`), and the conversation is drawn as
+a sequence diagram. `←` `→` pick a member: its card, its lane and its arrows stay lit and the
+rest go quiet.
+
+`M` there opens the terminal monitor: the team view in a terminal window of its own. In Windows
+Terminal it opens maximized on the first screen that is not the main one (with one screen,
+maximized there). Elsewhere it opens in a tmux window, or says what to run:
+`tabmancer --terminal team watch <team>` (`tabmancer team watch` without the window). Over the
+team view it shows the plan limits beside the team's name (and agy's quota, for a team with agy
+members), a line naming whoever needs you, and the picked member in two lines under the cards;
+from 180 columns every member stands in a table beside the conversation instead. Its keys are the
+team view's, and `j`, `p`, `T`, `D` (the dashboard to the front: the window, if it is installed),
+`?`, `Esc` and `q` as in the desktop monitor (`q` twice while a handover asked for there is on
+its way, or one is being written). A tab it opens joins the dashboard's window, not its own.
+`tabmancer desktop --m-opens desktop` makes `M` there open the desktop monitor instead (and
+`--m-opens terminal` back); it is deprecated.
 
 A team whose members are all closed, after a restart say, stays a team: its row sits among
 the closed sessions where it last worked, with a box to tick the whole team. `s` on it
@@ -230,19 +227,16 @@ resumed and handed over like any other. Each starts with:
 They talk with Claude Code's own messaging between sessions: a member calls `SendMessage`
 with another member's name, and the message arrives there as a new turn, even if that
 session was idle. tabmancer never carries a message; it reads them back from the
-transcripts to draw the team view:
+transcripts to draw the Team panel:
 
-- the orchestrator's card on top and the members' cards below it on a tree of wires, each
-  card with what the member is doing (working, waiting, needs you, needs your OK, idle), how
-  many messages it has not read, how full its context is (a small meter), its model and the
-  tokens it has used. The cards grow with the window, a row of them under each wire, and the
-  picked member's focus is written under them;
-- on the wire to each member, how many messages went down it and back up (`3▼ 2▲`);
-- every new message flying along the wires from sender to receiver;
-- the conversation as a sequence diagram: a lane for each member (yours on the left), and
-  for each message an arrow from the sender's lane to the receiver's, with what it said
-  beside it. A message still on its way is a dashed arrow, and a new day is named. The
-  prompts tabmancer starts members with are drawn as tabmancer's, quieter than yours.
+- the team as a picture: the orchestrator in the middle and the members around it, each one
+  breathing while it works, pulsing red while it needs you, quiet at rest and dim once closed,
+  and a wire for each pair that has talked, thicker the more it carried;
+- every new message flying along its wire from sender to receiver, its first words riding
+  along, the receiver rippling when it lands;
+- under it, the conversation as lanes: a lane for each member (yours on the left), and for
+  each message an arrow from the sender's lane to the receiver's, with what it said over it.
+  A message still on its way is a dashed arrow, and a new day is named.
 
 ### Mixing Claude Code and Antigravity (`@agy`)
 
@@ -336,12 +330,11 @@ A Codex member's role names only the tools, never a `tabmancer team` command: th
 
 To use the tools in a Codex session you started yourself, `codex mcp add tabmancer -- tabmancer mcp --team shop --member qa` keeps the server for every session instead. Set `tool_timeout_sec` under `[mcp_servers.tabmancer]` in Codex's config then.
 
-`Enter` on a team's row opens that team's view. `T` lists the teams anywhere, to open one
-or start a new one (on a team's row or a member, with that team picked). `←` `→` pick
-a member: its card, its lane and its arrows stay lit and the rest go quiet; past the last
-member everyone is lit again. `Enter` goes to the member's tab (or opens it if it is
-closed), `s` starts every member that is not open, and `a` adds members, who introduce
-themselves to the orchestrator. `d` twice takes the picked member off the team (never the
+`Enter` on a team's card brings its tab in the Team panel (a click on the tab does too), and `T`
+starts a new team. A click on a member picks it: its lane and its arrows stay lit and the rest
+go quiet; a click again lights everyone. With the panel in front, `s` starts every member that is
+not open, and `a` adds members, who introduce themselves to the orchestrator. `d` twice takes
+the picked member off the team (never the
 lead); its sessions stay, as ordinary ones. `g` changes the team's goal; members started
 from then on get it in their role. An open lead started with the old line-up or goal, so
 either way a note for it goes to the clipboard and you to its tab, to paste it. `h` twice

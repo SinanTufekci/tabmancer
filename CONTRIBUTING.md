@@ -11,13 +11,13 @@ sessions: titles and prompts can say more than you mean them to.
 
 ## Working on it
 
-tabmancer is Python 3.10+ and [Textual](https://textual.textualize.io/), managed with
-[uv](https://docs.astral.sh/uv/).
+tabmancer is Python 3.10+, its window Qt (PySide6) and its terminal dashboard
+[Textual](https://textual.textualize.io/), managed with [uv](https://docs.astral.sh/uv/).
 
 ```sh
 git clone https://github.com/SinanTufekci/tabmancer
 cd tabmancer
-uv sync
+uv sync --all-extras      # with the window (Qt) and the terminal dashboard (Textual)
 uv run tabmancer          # the dashboard, from your checkout
 uv run pytest -q          # the tests (they never touch your real sessions or open tabs)
 uv run ruff check .

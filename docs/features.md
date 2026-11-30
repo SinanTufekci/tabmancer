@@ -4,10 +4,12 @@
 
 ![The dashboard: live counters, projects, recent sessions, how each one ended, and a preview with an AI summary](picker.png)
 
-- **A dashboard in your terminal.** Live counters for open sessions, sessions waiting
-  for you and sessions to continue, a project sidebar with a 14-day token chart,
-  spinners on sessions that are working, and colour themes (`t` cycles them). Each counter
-  is a filter too: `1` `2` `3`, or a click, shows only what it counts.
+- **A dashboard in a window of its own, or in your terminal.** Your sessions as cards in lanes
+  (needs you, open now, to continue, done), as a table, or live; a rail with your projects, your
+  teams and the week's tokens; panels you can move, float and close. Each lane is a filter too:
+  `1` `2` `3`, or a click on its heading, shows only what it counts. The terminal dashboard (the
+  `terminal` extra, kept as it is) has live counters over one list, a project sidebar with a
+  14-day token chart, and colour themes (`t` cycles them).
 - **Your plan limits at a glance.** The top bar shows how full the current session and
   weekly limits are and when they reset. It reads Claude Code's own `/usage` every five
   minutes; that is a local command, not a model call. With Codex on, its limits show too.
@@ -32,17 +34,18 @@
   card on your clipboard, or saves the story card for Instagram.
 - **Find any conversation.** `/` finds a session by anything you or Claude said in it,
   and the preview shows where.
-- **Where each project stands in git.** `±` in the sidebar when a project's folder has
+- **Where each project stands in git.** `±` on the Projects rail when a project's folder has
   changes not committed, `↑` when it has commits not pushed; the preview says how many.
 - **Every project in one list.** Recent sessions across all your projects, newest first.
-  Pick a project in the sidebar to see only its sessions.
+  Pick a project on the Projects rail to see only its sessions.
 - **How each session ended.** Did Claude finish its reply, did you stop it, or was it
   cut off mid-task? Did the process close normally or die?
 - **Remembers what was open.** Sessions that were still open at the last shutdown
   start out ticked.
 - **A short preview.** First and last prompt, Claude's last reply, files edited, git
-  branch, lines changed. In a big window (180x40 and up) it stands beside the list at full
-  height and says more, a team's cards in it as in the team view (the compact tree when they would leave no room for its messages and keys); `V` keeps it under the list.
+  branch, lines changed, in a panel of its own, with a button for each thing you can do with
+  the session; for a team, its picture. In the terminal dashboard it stands under the list, or
+  beside it (`V`).
 - **No more typing "continue".** A session that was cut off mid-task reopens and is
   told to carry on right away. Sessions stopped at a usage limit show when it lifts;
   `c` continues them then, or right away once you have signed in with another account.
@@ -61,11 +64,11 @@
   into a summary), or the cap you pick in `n`, the new-team form or a team's handover; it is given
   back on every resume, which Claude Code forgets. The list's context bars count against the cap.
 - **Teams.** Several sessions on one project, each with its own focus, one of them the
-  orchestrator, or none: peers on related topics, each in its tab. They message each other, and you watch it happen: the team is one row of
-  the list, each member a name with a sign of what it is doing, its preview shows who talks
-  to whom, and `Enter` on it opens the full view: the members' cards on a tree of wires,
-  every message flying from card to card, and the conversation drawn as arrows between the
-  members' lanes. A closed team comes back as
+  orchestrator, or none: peers on related topics, each in its tab. They message each other, and
+  you watch it happen: the team is one card on the board, its members as chips, and the Team
+  panel shows who talks to whom: the lead in the middle and the members around it, every
+  message flying along its wire, and the conversation drawn as arrows between the members'
+  lanes. A closed team comes back as
   a team: `s` on its row resumes every member as itself. `T` lists your teams and starts new ones;
   in its form `Ctrl+R` has Claude suggest the line-up for the goal and how many it needs, and,
   with a team at work in the project, whether the goal is that team's (members added to it, or
@@ -78,19 +81,22 @@
 - **The model and effort of each session.** A column in the list, as Claude Code writes them on
   each reply.
 - **All at once.** Every chosen session opens in its own tab in one go, in the same
-  window. The dashboard stays open in its own tab, so you can come back and open more.
+  window. The dashboard stays open (its window, or its own tab in the terminal), so you can come
+  back and open more.
 - **Workspaces.** Save a set of project folders ("PCB work") and open them together
   later, from the picker or from their own desktop shortcut.
 - **AI summary on demand.** A few sentences on what a session was about and where it
   stopped, written by Claude Code itself.
-- **Live view.** See which open sessions are working and which are waiting for you.
-  A bell rings when one finishes.
+- **Live view.** See which open sessions are working and which are waiting for you. In the
+  terminal dashboard a bell rings when one finishes.
 - **Desktop notifications.** When a session stops working and waits for you, or stops
   at a usage limit, and you are not looking at the dashboard, a notification says so.
 - **Disk cleanup.** See which sessions take the most space, and move old ones to the
   Recycle Bin.
 - **Codex and Antigravity too, if you use them.** Turn them on with `,` and their
   sessions join the list and open in tabs the same way. Only Claude Code is on at first.
+  An open `agy` conversation shows as open, waiting for you once its turn is over;
+  one-shot `agy` calls made from a Claude Code session show only with `--all`.
 - **Hands off your setup.** No hooks and no background service. It writes under
   `~/.claude` only when you ask `tabmancer cleanup` to remove sessions. Its own files
   (workspaces, caches) live in `%APPDATA%\tabmancer`, or in `~/.config/tabmancer` on macOS

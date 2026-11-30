@@ -14,9 +14,10 @@
 **Many Claude Code sessions in many terminals: one screen for all of them, and none lost.**
 tabmancer is a dashboard for your coding-agent sessions, in a desktop window of its own (or in
 the terminal). See every session from every project, which ones are working, which one waits for
-you and how full each one's context is, and go to any of them in a key. Close them when you have to, even halfway through
-a task: they come back where they left off, each in its own tab and folder, and the ones cut
-off mid-reply carry on by themselves. Claude Code first, Codex and Antigravity if you use them.
+you and how full each one's context is, and go to any of them in a key. Close them when you have
+to, even halfway through a task: they come back where they left off, each in its own tab and
+folder, and the ones cut off mid-reply carry on by themselves. Claude Code first, Codex and
+Antigravity if you use them.
 
 > I run Claude Code in several terminals at once, and keeping track of them got hard: which
 > one is working, which one is waiting for me. And I often had to close them before Claude
@@ -30,30 +31,40 @@ off mid-reply carry on by themselves. Claude Code first, Codex and Antigravity i
 ## Try it
 
 ```sh
-uvx --from "tabmancer[desktop]" tabmancer --demo   # made-up sessions: nothing of yours is read or changed
+uvx --from "tabmancer[desktop]" tabmancer --demo    # made-up sessions: nothing of yours is read or changed
+uvx --from "tabmancer[terminal]" tabmancer --demo   # the same, in the terminal
 ```
 
 Every key works in the demo, but nothing opens and no model is asked. Then install it:
 
 ```sh
-uv tool install "tabmancer[desktop]"    # or: pipx install "tabmancer[desktop]"
-tabmancer                               # the dashboard, in its window
-tabmancer --terminal                    # the dashboard in the terminal, as before
+uv tool install "tabmancer[desktop]"            # the window (or: pipx install "tabmancer[desktop]")
+uv tool install "tabmancer[terminal]"           # the dashboard in the terminal
+uv tool install "tabmancer[desktop,terminal]"   # both
+tabmancer                                       # the dashboard: the window, if it is installed
+tabmancer --terminal                            # the one in the terminal, with both
 ```
 
-The window needs Qt, which the `desktop` extra brings. Without it, `tabmancer --terminal` runs the
-dashboard in the terminal and `tabmancer` says how to add the window. 0.1.11 is the last release
-with the terminal dashboard: from 0.2.0 the window is the only one.
+The dashboard comes in an extra: `desktop` is the window (Qt), `terminal` the dashboard in the
+terminal (Textual), kept as it is: it gets fixes, not new features. `tabmancer` opens the window
+when it is installed, else the terminal one; with neither, the commands work and `tabmancer` says
+how to add one.
+
+**Coming from 0.1.x?** The terminal dashboard moved into its extra in 0.2.0, so
+`uv tool upgrade tabmancer` leaves it out. `uv tool install "tabmancer[terminal]"` brings it
+back, or `uv tool install "tabmancer[desktop,terminal]"` if you have the window too (naming
+`terminal` alone would drop it); later upgrades keep the extras.
 
 It needs Python 3.10+ and Claude Code's `claude` on your PATH. Upgrade it with
 `uv tool upgrade tabmancer` (or `pipx upgrade tabmancer`): the dashboard says when a newer
-version is out ([updating](docs/setup.md#updating)). `?` lists every key; in the terminal
-dashboard `Enter` runs the one you pick, and in the window `Ctrl+K` runs any of them by a few
-words. The footer shows the common ones and what they do on the row you are on.
+version is out ([updating](docs/setup.md#updating)). `?` lists every key and `Enter` runs the
+one you pick; in the window `Ctrl+K` runs any of them by a few words. The window's key bar shows
+the common ones and the Preview panel's buttons what they do on the session you picked (in the
+terminal dashboard, the footer, on the row you are on).
 On Windows, `tabmancer shortcut` adds a desktop shortcut and `tabmancer startup on` opens the
 dashboard at login when sessions were left open. A shortcut made by an earlier version opens the
-terminal dashboard: `tabmancer shortcut` writes it again for the window (`tabmancer doctor` says
-when).
+terminal dashboard, which needs the `terminal` extra now: `tabmancer shortcut` writes it again,
+for the window when it is installed (`tabmancer doctor` says when).
 
 ## What it does
 
@@ -71,8 +82,9 @@ when).
 - **Gets past a usage limit.** Sessions stopped at a limit say when it lifts; `c` continues
   them all then, or right away once you have signed in with another account.
 - **Runs teams.** Several sessions on one project with an orchestrator, or as peers on related
-  topics side by side, talking through Claude Code's own messaging between sessions: one row in
-  the list, and a view of who tells whom what. Each member can run on its own model and effort.
+  topics side by side, talking through Claude Code's own messaging between sessions: one card on
+  the board, and a picture of who tells whom what. Each member can run on its own model and
+  effort.
 - **Hands crowded sessions over.** `h` moves the work to a fresh session, with a full handover
   as its first message. A whole team too: its lead writes the handover and the line-up for the
   rest of the work, you change what you like, and the team starts again, fresh.
@@ -132,12 +144,12 @@ tabmancer wrapped --period month --gif   # the last 30 days, moving
 | `j` | the next open session that needs you, else the next one waiting for you |
 | `/` | find by project, title, or anything said in a session |
 | `n` | fresh sessions in several projects at once, with a model, effort, context cap and advisor; `Ctrl+R` takes the router's |
-| `T` | teams |
+| `T` | a new team (in the terminal dashboard, the list of teams first) |
 | `h` | hand a session over to a fresh one; on a team, the whole team (twice) |
 | `c` | continue the sessions stopped at a usage limit |
 | `u` | stats; `5` all time, `p` one project |
 | `W` | Claude Code Wrapped: your week as slides; `←` `→` go through them, `p` shares one, `f` makes it a story |
-| `?` | every key, explained; in the terminal dashboard `Enter` runs the one picked (in the window: `Ctrl+K`) |
+| `?` | every key, explained; `Enter` runs the one picked (in the window `Ctrl+K` finds one by a few words) |
 
 In the window the menus name every key too, and `Ctrl+K` finds and runs any of them by a few
 words. [All the keys](docs/using.md#keys).
@@ -147,11 +159,12 @@ words. [All the keys](docs/using.md#keys).
 Built and used every day on Windows 11 with Windows Terminal: tabs, going to a session's tab,
 start at login, desktop notifications and a desktop shortcut. The window's tabs open in one
 Windows Terminal window named `tabmancer` (in the current one when you type `tabmancer` in a
-Windows Terminal tab). On Linux, tabs open in tmux
-(tried for real), WezTerm, kitty, GNOME Terminal and Konsole; on macOS in iTerm2 and
-Terminal.app, which have not been tried on a real Mac yet. The window, started outside a
-terminal, opens its tabs in Terminal.app on macOS and in GNOME Terminal on Linux, not tried yet
-either. In any other terminal, tabmancer prints the commands to run.
+Windows Terminal tab). On Linux, tabs open in tmux (tried for real, with the terminal
+dashboard), WezTerm, kitty, GNOME Terminal and Konsole; on macOS in iTerm2 and Terminal.app,
+which have not been tried on a real Mac yet. The window, started outside a terminal, opens its
+tabs in Terminal.app on macOS and in GNOME Terminal on Linux, not tried yet either. Where no
+terminal opens tabs, the window puts the commands to run on your clipboard and the terminal
+dashboard prints them.
 [What has been tried where](docs/how-it-works.md#status).
 Reports are welcome.
 
@@ -180,8 +193,8 @@ tabmancer is the latest, to tell you of a newer one (`tabmancer updates off` sto
 if you turn it on (`tabmancer claude-updates on`), runs `claude update` once a day before your
 sessions open. A model
 is called only when you ask for one, through your own CLI
-and plan: an AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` in the team
-view), a report (`r` in the stats), a team's line-up
+and plan: an AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` twice on
+the team), a report (`r` in the stats), a team's line-up
 (`Ctrl+R` in the new-team form, which sends the goal, the project's file names and its README's
 start, and the goal and members' parts of a team at work in that project), and the router
 (`Ctrl+R` in `n`, which sends the first message and the ticked folders' names to Haiku to pick a

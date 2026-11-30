@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+- **The terminal dashboard stays.** 0.1.11 said it was the last release with the terminal
+  dashboard and that 0.2.0 would retire it. It is not retired: it is kept as it is, in the
+  `terminal` extra (`uv tool install "tabmancer[terminal]"`). It gets fixes, not new features.
+- **The dashboard comes in an extra.** `tabmancer[desktop]` is the window (Qt),
+  `tabmancer[terminal]` the terminal dashboard (Textual), `tabmancer[desktop,terminal]` both.
+  `tabmancer` opens the window when it is installed, else the terminal dashboard; with neither,
+  the commands work and `tabmancer` says how to add one. With both, `--terminal` opens the
+  terminal's (with `--demo`, `live` or `team watch` too).
+- **Upgrading from 0.1.x with uv.** Textual moved into the `terminal` extra, so
+  `uv tool upgrade tabmancer` removes it and the terminal dashboard with it. To keep it:
+  `uv tool install "tabmancer[terminal]"`, or `uv tool install "tabmancer[desktop,terminal]"` if
+  you have the window too (naming `terminal` alone would drop Qt). Later upgrades keep the extras.
+- **With only the terminal extra**, `tabmancer live` and `tabmancer team watch` open the terminal
+  dashboard's Live view and team monitor. `tabmancer cleanup` with no flag lists the sessions on
+  disk to pick from in the terminal, as before; without the extra it prints the list and says
+  where to pick them in the window (Settings ▸ Free disk space…). Start at login with neither
+  extra opens nothing, and `tabmancer startup on` says so.
+- **T in the window makes a new team** on every press. `Enter` on a team's card (or a click on its
+  tab) brings it in the Team panel.
+- **The window opens on the Table.** The Board/Table/Live switch under the top bar is gone: the
+  Board and the Live view are in the Views menu and `Ctrl+K`, and `l` brings the Live view as
+  before.
+- **The Preview's buttons wrap** to fewer a row where the panel is too narrow for three, and a
+  team's lines no longer run past its right edge.
+- **Open agy sessions show as open.** An agy conversation that sits open in a tab with its turn
+  over shows as waiting for you, not cut off; on Windows tabmancer reads which conversation each
+  running `agy` has open (only the id from its command line). A conversation agy left marked busy
+  with no `agy` on it is still cut off. On macOS and Linux agy's own records alone say, as before.
+- **An agy team member is in its project.** agy lists the team's bus folder (`--add-dir`) before
+  the project, and the member's session was put in the bus folder: it was missing from its team,
+  and it resumed as a plain `agy --conversation`, outside the team. It is now in the project, in
+  its team, and resumes as the member.
+- **One-shot agy runs from Claude Code are left out.** The `agy` calls a Claude Code session makes
+  through an MCP tool (`antigravity_ask` and the like) run in its scratchpad; they are listed only
+  with `--all`, as `claude -p` runs are.
+
 ## 0.1.11
 
 - **The last release with the terminal dashboard.** 0.2.0 retires it: the window (the `desktop`

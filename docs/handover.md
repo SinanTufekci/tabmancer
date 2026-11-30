@@ -69,8 +69,8 @@ To go on with the same work instead, `/compact` in the session's own tab shrinks
 context in place: it fits carrying on, `h` fits a new phase, a closed session, or wanting to
 read what is passed on.
 
-A team member handed over (`H` in the team view, or `h` on its row) comes back with the same
-name and role, so the rest of the team reaches the new session.
+A team member handed over (`H` on a member picked in the Team panel, or `h` on its row) comes
+back with the same name and role, so the rest of the team reaches the new session.
 
 ## A whole team
 

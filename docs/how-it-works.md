@@ -15,6 +15,11 @@ tabmancer reads the start and end of each recent transcript:
 - Sessions that are open right now come from `claude agents --json`. If the CLI is
   missing or too old, they come from Claude Code's live-session files in
   `~/.claude/sessions` instead.
+- Open `agy` conversations: on Windows, the running `agy` processes, by the conversation
+  id on their command line (nothing else of it is read), and the conversations agy's
+  index marks loaded while an `agy` without one runs. A conversation counts as at work
+  or waiting for your OK by the newest step in its own database; on macOS and Linux only
+  that, within ten minutes of its last write.
 - Shutdown times come from the System event log on Windows, from the journal (each
   earlier boot's last entry) or else wtmp on Linux, and from `last` on macOS. A session
   whose last write lands moments before a shutdown counts as open at that shutdown. Where
@@ -36,7 +41,7 @@ written to `errors.log` in tabmancer's own folder instead of closing the dashboa
 
 ## Status
 
-Early (0.1). It is built and used daily on Windows 11 with Windows Terminal, and the
+Early (0.2). It is built and used daily on Windows 11 with Windows Terminal, and the
 tests run on Windows and Linux.
 
 On macOS and Linux it has not been used day to day yet. What is known:
@@ -44,10 +49,11 @@ On macOS and Linux it has not been used day to day yet. What is known:
 - The dashboard's window is Qt (PySide6) and the terminal dashboard plain Textual: both run
   anywhere Python does. Started outside a terminal, the window opens its tabs in Terminal.app on
   macOS and in GNOME Terminal on Linux; neither has been tried by hand.
-- In tmux on Debian (under WSL) it has been installed with pipx and run for real: `Enter`
-  opened the ticked sessions in tmux windows, each with the right `claude --resume`, and a
-  cut-off session carried on with an auto-continue prompt full of quotes, `$(...)` and `%`,
-  which arrived whole. `tabmancer --demo` ran there too. Opening tabs in WezTerm, kitty,
+- In tmux on Debian (under WSL), the terminal dashboard (0.1) was installed with pipx and run
+  for real: `Enter` opened the ticked sessions in tmux windows, each with the right
+  `claude --resume`, and a cut-off session carried on with an auto-continue prompt full of
+  quotes, `$(...)` and `%`, which arrived whole. `tabmancer --demo` ran there too; the window
+  has not been run there yet. Opening tabs in WezTerm, kitty,
   iTerm2, Terminal.app, GNOME Terminal and Konsole is covered by unit tests but has not been
   tried by hand.
 - The shutdown times (the journal, wtmp) and focusing a session's pane in a real tmux server

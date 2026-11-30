@@ -6,17 +6,22 @@
 
 Requires Python 3.10+ and the Claude Code CLI (`claude`) on your PATH. Tabs open in
 Windows Terminal, tmux, WezTerm, kitty, iTerm2, Terminal.app, GNOME Terminal or Konsole.
-In any other terminal, tabmancer prints the commands to run.
+Elsewhere the window puts the commands to run on your clipboard, and the terminal dashboard,
+`tabmancer new` and `open` print them.
 
 ```sh
-uv tool install "tabmancer[desktop]"    # or: pipx install "tabmancer[desktop]"
-tabmancer shortcut                      # Windows: adds a "tabmancer" shortcut to the desktop
+uv tool install "tabmancer[desktop]"            # the window (or: pipx install "tabmancer[desktop]")
+uv tool install "tabmancer[terminal]"           # the dashboard in the terminal
+uv tool install "tabmancer[desktop,terminal]"   # both
+tabmancer shortcut                              # Windows: adds a "tabmancer" shortcut to the desktop
 ```
 
 Or run `tabmancer` from any terminal: it opens the dashboard in a window of its own. The window
-needs Qt, which the `desktop` extra brings; without it (`uv tool install tabmancer`),
-`tabmancer --terminal` runs the dashboard in the terminal, as before, and `tabmancer` says how to
-add the window. For the latest from GitHub:
+needs Qt, which the `desktop` extra brings. The dashboard in the terminal needs Textual, which the
+`terminal` extra brings; it is kept as it is: it gets fixes, not new features. `tabmancer` opens
+the window when it is installed, else the terminal one; with neither (`uv tool install
+tabmancer`) tabmancer has its commands but no dashboard, and `tabmancer` says how to add one. For
+the latest from GitHub:
 `uv tool install "tabmancer[desktop] @ git+https://github.com/SinanTufekci/tabmancer"`.
 
 ## Updating
@@ -25,10 +30,16 @@ add the window. For the latest from GitHub:
 uv tool upgrade tabmancer    # or: pipx upgrade tabmancer
 ```
 
-`uvx tabmancer@latest` runs the newest without installing it. Once a day the dashboard asks
-PyPI which version is the latest (that question only, nothing of yours goes with it), and when
-a newer one is out it says so: beside its name in the top bar and once in a note with the
-command that upgrades it the way you installed it. `tabmancer doctor` says it too.
+From 0.1.x, `uv tool upgrade tabmancer` leaves the terminal dashboard out: it moved into the
+`terminal` extra in 0.2.0. `uv tool install "tabmancer[terminal]"` brings it back, or
+`uv tool install "tabmancer[desktop,terminal]"` with the window (uv keeps only the extras the
+last install names); later upgrades keep them.
+
+`uvx --from "tabmancer[desktop]@latest" tabmancer` runs the newest without installing it (the
+window; `[terminal]` for the terminal one). Once a day the dashboard asks PyPI which version is
+the latest (that question only, nothing of yours goes with it), and when a newer one is out it
+says so: beside its name in the top bar and once in a note with the command that upgrades it the
+way you installed it. `tabmancer doctor` says it too.
 
 ```sh
 tabmancer updates        # this version, and whether a newer one is out
@@ -65,8 +76,8 @@ tabmancer report         # a report of the week, written by Claude (--save)
 tabmancer wrapped        # your week as a picture to share, in Downloads (--out, --story, --share x); off: no word on Fridays
 tabmancer --days 30      # look further back (default 14)
 tabmancer --all          # include claude -p, desktop app and IDE sessions
-tabmancer live           # the window on its Live view (l)
-tabmancer --terminal     # the dashboard in the terminal (with --demo, live or team watch too)
+tabmancer live           # the dashboard on its Live view (l)
+tabmancer --terminal     # the terminal dashboard (with --demo, live or team watch too)
 tabmancer doctor         # check that everything tabmancer relies on still works
 tabmancer updates        # whether a newer tabmancer is out (off: never ask PyPI)
 tabmancer claude-updates # claude update once a day before sessions open (on, off, now)
@@ -77,23 +88,25 @@ tabmancer desktop --monitor [team]  # a team's monitor in a desktop window (--de
 ### The window and the terminal dashboard
 
 `tabmancer` (or `tabmancer desktop`) opens the dashboard in a window of its own: the top bar, the
-sessions in a table (the board and the Live view are in the Views menu and `Ctrl+K`, and `l` brings
-the Live view), the teams, and panels you can move, float and close, kept as you left them. Its menus
-name every key; the few still done only in the terminal dashboard are greyed and say so. It opens
-once: `tabmancer` again brings it to the front, and `tabmancer live` brings it on its Live view.
-Closing it puts it in the tray; `q`, `Esc` or Quit in the tray's menu quits. Started from its
-shortcut, the tray or at login, its tabs go into one Windows Terminal window named `tabmancer`
-(`--tabs-window` names another); typed in a Windows Terminal tab, into that window.
+sessions in a table (the board and the Live view are in the Views menu and `Ctrl+K`, and `l`
+brings the Live view), the teams, and panels you can move, float and close, kept as you left
+them. Its menus name every key. It opens once: `tabmancer` again brings it to the front, and
+`tabmancer live` brings it on its Live view. Closing it puts it in the tray; `q`, `Esc` or Quit
+in the tray's menu quits. Started from its shortcut, the tray or at login, its tabs go into one
+Windows Terminal window named `tabmancer` (`--tabs-window` names another); typed in a Windows
+Terminal tab, into that window.
 
-`tabmancer --terminal` is the dashboard in the terminal, as it was before the window, kept for
-now while the window takes over all it does: `tabmancer --terminal --demo`, `tabmancer --terminal
-live` and `tabmancer --terminal team watch [team]` are its demo, its Live view and its team
-monitor. It needs no extra.
+The dashboard in the terminal, as it was before the window, comes with the `terminal` extra. It
+is kept as it is: it gets fixes, not new features
+([how it differs from the window](using.md#the-terminal-dashboard)). With it alone, `tabmancer`,
+`tabmancer --demo`, `tabmancer live` and `tabmancer team watch [team]` open the dashboard, its
+demo, its Live view and its team monitor in the terminal. With the window there too, those open
+the window's and `--terminal` the terminal's: `tabmancer --terminal`, `tabmancer --terminal live`,
+and so on.
 
-The commands that opened the terminal ones say where they went: `tabmancer live` opens the window
-on its Live view and `tabmancer team watch` the team's monitor in a desktop window
-([teams](teams.md#in-a-desktop-window-tabmancer-desktop---monitor)). `tabmancer desktop --m-opens`
-is deprecated: it only sets what `M` opens in the terminal dashboard.
+`tabmancer team watch` opens the team's monitor in a desktop window
+([teams](teams.md#the-teams-monitor-m)) when the window is installed. `tabmancer desktop
+--m-opens` is deprecated: it only sets what `M` opens in the terminal dashboard.
 
 Run `tabmancer doctor` after a Claude Code update if something looks off. It checks the
 CLI (its version against the one tabmancer was last checked with, and that every flag and
@@ -107,11 +120,12 @@ tabmancer startup on       # also: off, status
 ```
 
 At login a windowless check runs. If sessions were left open at the last shutdown, the
-dashboard's window opens with them ticked (without the `desktop` extra, the terminal dashboard,
-in a terminal window of its own); if none were, nothing appears. On Windows this is a shortcut
+dashboard's window opens with them ticked (with only the `terminal` extra, the terminal
+dashboard, in a terminal window of its own); if none were, nothing appears. With neither extra
+nothing opens, and `tabmancer startup on` says so. On Windows this is a shortcut
 in your Startup folder, on macOS a LaunchAgent (`~/Library/LaunchAgents/com.tabmancer.startup.plist`)
-and on Linux an autostart entry (`~/.config/autostart/tabmancer.desktop`). Without the extra, the
-terminal dashboard opens in Terminal on macOS, and on Linux in the first terminal found
+and on Linux an autostart entry (`~/.config/autostart/tabmancer.desktop`). The terminal
+dashboard opens in Terminal on macOS, and on Linux in the first terminal found
 (x-terminal-emulator, GNOME Terminal, Konsole, kitty, WezTerm, ...).
 
 ## Desktop notifications
@@ -121,10 +135,11 @@ a usage limit) is also told by a desktop notification, unless you are looking at
 dashboard. Several at once come as one notification.
 
 On Windows a Windows toast shows it (it says it comes from Windows PowerShell, whose app id
-it borrows so that nothing has to be installed). Whether you are looking is asked of
-Windows itself: the window in front is Windows Terminal with the dashboard's tab selected.
-macOS uses `osascript` and Linux `notify-send`, when the terminal reports that the dashboard
-is not focused.
+it borrows so that nothing has to be installed); macOS uses `osascript` and Linux
+`notify-send`. You are looking when the window, or one of its dialogs, is the active window and
+it is not minimised or in the tray, or when a team's monitor opened from it is. For the terminal
+dashboard it is asked of Windows itself: the window in front is Windows Terminal with the
+dashboard's tab selected; on macOS and Linux, the terminal reports that the dashboard is focused.
 
 ```sh
 tabmancer notifications          # on or off
@@ -134,15 +149,20 @@ tabmancer notifications test     # show one now
 
 ## Free disk space
 
+In the window, Settings ▸ Free disk space… lists every session on disk, biggest first. A
+session's size counts its transcript, its folder of subagent transcripts, and its file snapshots
+for rewind. Tick sessions with `Space`, or press `o` to tick everything older than a week (`a`
+ticks all or none). `Enter` asks, then moves them to the Recycle Bin (Trash on macOS and Linux),
+so a mistake can be undone. Sessions that are open right now cannot be ticked.
+
 ```sh
-tabmancer cleanup
+tabmancer cleanup                    # the same list in the terminal (the terminal extra); else printed
+tabmancer cleanup --older 30         # what would move: the closed sessions idle over 30 days
+tabmancer cleanup --older 30 --yes   # move them to the Recycle Bin (--json: as JSON)
 ```
 
-Lists every session on disk, biggest first. A session's size counts its transcript, its
-folder of subagent transcripts, and its file snapshots for rewind. Tick sessions with
-`Space`, or press `o` to tick everything older than a week. `Enter` moves them to the
-Recycle Bin (Trash on macOS and Linux), so a mistake can be undone. Sessions that are
-open right now cannot be ticked.
+With the `terminal` extra, `tabmancer cleanup` is that list in the terminal: `Space`, `o` and
+`Enter` work there too. Without it, the list is printed, and you pick in the window.
 
 Claude Code already deletes sessions older than `cleanupPeriodDays` (30 by default) on
 its own. This is for the big ones in between.
@@ -158,7 +178,7 @@ tabmancer clis                    # which are on, and where each one is installe
 tabmancer clis enable codex agy   # or: disable
 ```
 
-Their sessions then join the list, the project sidebar and the counters, with the CLI's
+Their sessions then join the list, the Projects rail and the counters, with the CLI's
 name in the Process column. They open in tabs like Claude Code's, with that CLI's own
 commands: `codex resume <id>` or `agy --conversation <id>`, and a fresh `codex` or `agy`
 for **new**. Each CLI keeps its sessions in its own format, so what tabmancer can show
@@ -201,16 +221,43 @@ tab and its forecast. Codex has no command to ask, so they come from what its la
 wrote into its session files.
 
 Codex sessions started by `codex exec` are left out like `claude -p` ones; `--all`
-brings them in. Antigravity keeps its conversations in a binary format, so only their
-index (title, folder, time) can be read. Neither of the two says when a session is open,
-so tabmancer cannot stop you from opening one twice.
+brings them in, and with them the one-shot `agy` runs a Claude Code session makes
+through an MCP tool (`antigravity_ask` and the like). Codex does not say when a session
+is open, so tabmancer cannot stop you from opening one twice. agy does not either, but
+on Windows tabmancer sees which conversation each running `agy` has open, by the id on
+its command line.
 
 ## Bit
 
-A little robot of our own walks along the top edge of the preview, below the list: a
-helmet with a dark visor, two eyes and a beacon on a springy antenna, a body with a light
-on its chest, two arms and two legs. It takes up four rows and has no box of its own:
-around it is the list's background.
+A little robot of our own lives in the window: a helmet with a dark visor, two eyes and a
+beacon on a springy antenna, a body with a light on its chest, two arms and two legs, drawn in
+real pixels. It moves a pixel at a time, squashes before a hop and stretches in the air, its
+eyes change with what it does, and it handles things: a laptop, a mug, a clipboard, a box, a
+wrench. It perches on the board's lane tops or walks the floor of its own panel, with its line
+beside it, and while the window is minimised or in the tray it peeks over the taskbar by the
+clock ([Bit in the window](using.md#bit-in-the-window)).
+
+What Bit does follows what the sessions do:
+
+- While sessions work, it works too: at its laptop, thinking it over, reading, fixing things or
+  carrying a box across.
+- While a session needs you, it runs over that card's lane and calls you there.
+- When a session is done, it carries the card's picture to the lane the card went to, puts it
+  down and cheers.
+- When nothing happens, it strolls, sits, stretches and looks about; in the end it yawns, nods
+  off and sleeps. News or a click wakes it.
+
+A click makes it hop; a few quick clicks make it dizzy. Its line says what a key did, and which
+dashboard acts when two are open.
+
+Press `b` to change how Bit lives: lively, calm (fewer moves, no hops or spins) or away (no Bit;
+its line stays), then back; it is remembered. Views ▸ Reduce motion calms it too, or holds it
+still, its pose changing with the news alone.
+
+### Bit in the terminal dashboard
+
+In the terminal dashboard Bit walks along the top edge of the preview, below the list. It takes
+up four rows and has no box of its own: around it is the list's background.
 
 Where the terminal draws Sixel images (Windows Terminal from 1.22, foot, WezTerm, iTerm2,
 Konsole and others that say so), and in kitty and Ghostty with their own graphics protocol,
@@ -256,7 +303,7 @@ It talks in a bubble beside it:
   while background sessions sit idle.
 - Click it for a tip about the keys; click it again and again and it gets dizzy.
 
-Press `b` to change how Bit is drawn: in real pixels (where the terminal draws them), calm
-(the same, standing about more, with no hops, spins or confetti), in block characters, or not
-at all, then back; it is remembered. `tabmancer doctor` says how it is drawn
-in the terminal it runs in, and why.
+There `b` changes how Bit is drawn: in real pixels (where the terminal draws them), calm (the
+same, standing about more, with no hops, spins or confetti), in block characters, or not at
+all, then back; it is remembered. `tabmancer doctor` says how it is drawn in the terminal it
+runs in, and why.

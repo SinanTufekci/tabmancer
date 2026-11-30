@@ -114,60 +114,59 @@ power loss, killed from Task Manager). **Open as** is shown only when a session 
 simply be resumed.
 
 Each colour means one thing everywhere: red is your turn (a session waiting for you, and
-the NEED YOU card), amber is work to continue (cut off, unanswered, and the TO CONTINUE
-card), blue is at work, green is open, grey is done. A state that wants you (needs you, cut
+the NEED YOU lane), amber is work to continue (cut off, unanswered, and the TO CONTINUE
+lane), blue is at work, green is open, grey is done. A state that wants you (needs you, cut
 off, unanswered, a limit lifted) is a badge on its own colour; the rest are plain words. The
-highlighted row takes the theme's colour. Under the projects, a legend says what their marks
-mean. Beside each card's number is what it counts: the open sessions by what they are doing,
-the projects waiting for you or with work to continue, and today's tokens hour by hour. In a
-window under 40 rows each card is two lines instead, its number and then what it counts, so
-the list keeps its room. The top bar shows what the list is narrowed to and how many sessions
-are ticked as pills that a narrow window never cuts off.
+picked card or row takes the accent colour. Under the projects, a legend says what their marks
+mean. Beside each lane's number is what it counts: the open sessions by what they are doing,
+and the projects waiting for you or with work to continue. The top bar shows what the list is
+narrowed to and how many sessions are ticked as pills.
 
 ## Keys
 
-The footer shows most keys, on two rows when one is too narrow for them (three in a very
-narrow window), so none is cut off. It follows the highlighted row: on a team's row `s` reads
-"Start rest" and `x` "Close team", with sessions ticked `Enter` reads "Open 2", and a key that
-does nothing on the row is dimmed there (never hidden). The keys keep to the groups `?` shows
-them in. `?` lists every key with what it does, and runs the one you pick with `Enter`. Under
-the highlighted session the preview says what `Enter` will do with it, as it stands.
+The menus name every key, in the groups `?` shows them in, and the key bar under the window
+shows the common ones. The Preview panel has a button for each key that works on the card you
+picked, in its words there: on a team's `s` reads "Start rest" and `x` "Close team", and with
+sessions ticked `Enter` reads "Open 2". `?` lists every key with what it does, and runs the one
+you pick with `Enter`; `Ctrl+K` finds one by a few words. A right-click on a card or a row lists
+what you can do with it. The terminal dashboard has the same keys, with a footer instead
+([below](#the-terminal-dashboard)).
 
 | Key | Action |
 |---|---|
 | `?` | every key, explained; `Enter` runs the one picked |
 | `Space`, click `[ ]` | tick / untick a session; on a closed team's row, all its members |
-| `Enter` | open the ticked sessions (or the highlighted one if none are ticked); on a team's row, its members, then the team view; on a closed team's row, start the team |
+| `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team, its tab in the Team panel |
 | `j` | go to the next open session that needs you (a question, a permission), again for the one after; when none does, the ones waiting for you |
 | `m` | cycle how it opens: resume → auto-continue → fork → new |
 | `a` | tick / untick everything visible; on a team's row, add members |
 | `/` | find by project, title, or anything said in a session (`Esc` clears) |
-| `1` `2` `3`, click a card | only what OPEN NOW, NEED YOU or TO CONTINUE counts; again (or `Esc`) shows all. A click on TOKENS TODAY opens the stats |
+| `1` `2` `3`, click a lane's heading | only what OPEN NOW, NEED YOU or TO CONTINUE counts; again (or `Esc`) shows all |
 | `w` | save the ticked sessions' folders as a workspace |
 | `o` | open a workspace (`d` deletes one) |
 | `s` | AI summary of the highlighted session; on a team's row, start every member not open |
 | `l` | switch to the live view and back |
-| `e`, click | open the row to see how the session ended (again to close); on a team's row, its members under it (again to fold) |
+| `e`, click `▸` | in the Table, a team's members under its row (again to fold) |
 | `E` | every team's members under its row, or every team back to one row; each press goes the other way |
 | `p` | write a prompt to the highlighted session |
 | `n` | start fresh sessions in several projects at once |
-| `T` | teams: several sessions on one project with an orchestrator, talking to each other; the list of them, and a new one (a team's own view: `Enter` on its row) |
+| `T` | a new team: several sessions on one project with an orchestrator, talking to each other (the Team panel shows the teams: `Enter` on a team's card, or its tab) |
 | `M` | on a team's row or a member's: the team's monitor in a window of its own, on the second screen if there is one (see [Teams](teams.md#the-teams-monitor-m)) |
 | `h` | hand a session over to a fresh one; an open one is closed |
-| `c` | the sessions stopped at a usage limit: continue them now (signed in with another account) or when the limit lifts (in the footer only while one is) |
+| `c` | the sessions stopped at a usage limit: continue them now (signed in with another account) or when the limit lifts |
 | `r` | rename the highlighted session (see below) |
-| `x` | hide the ticked sessions, or the highlighted one (in the sidebar: the whole project); nothing is deleted. On an open team's row, twice: close its members' tabs |
+| `x` | hide the ticked sessions, or the picked one (on the Projects rail: the whole project); nothing is deleted. On an open team's row, twice: close its members' tabs |
 | `X` | show the hidden ones too (`x` on one brings it back) |
 | `f` | pin the ticked sessions, or the highlighted one, above the rest; again unpins |
 | `u` | stats: an overview, tokens, when you work, tools and files, plan limits, a written report; `5` all time, `p` one project |
 | `W` | Claude Code Wrapped: your week, month (`2`) or all time (`3`) as slides to share, `←` `→` between them ([stats](stats.md#claude-code-wrapped)) |
 | `B` | background sessions: attach, stop, remove, clean up |
 | `,` | which CLIs to list: Claude Code, Codex, Antigravity |
-| `t` | next colour theme (remembered) |
-| `b` | Bit in real pixels, calm, in block characters, or away (remembered) |
-| `V` | the preview beside the list, both at full height, or under the list. Beside it by itself in a window of at least 180 columns and 40 rows, a team's cards in it (its compact tree when the cards would leave no room for its messages and keys); `V` keeps it under the list at any size (remembered) |
-| `Tab` | move between the project sidebar and the session list |
-| `q`, `Esc` | quit (`Esc` first clears the filter, then a card's) |
+| `t` | in the terminal dashboard: next colour theme (remembered) |
+| `b` | Bit lively, calm, or away; in the terminal dashboard also in block characters (remembered) |
+| `V` | in the terminal dashboard: the preview beside the list or under it (remembered); the window's panels drag, split and float instead |
+| `Tab` | move between the Projects rail and the sessions |
+| `q`, `Esc` | quit (`Esc` first clears the filter, then a lane's) |
 
 **resume** runs `claude --resume <id>`. **auto-continue** resumes and immediately tells
 Claude to carry on with the interrupted work, so you do not have to type "continue" in
@@ -227,16 +226,14 @@ its window to the front, ready for you to type: in Windows Terminal, in tmux (th
 whose title is the session's), and on macOS in iTerm2 and Terminal. The tab is found by
 its title, which Claude Code sets to the session's name.
 
-Click a session, or press `e`, to open its row and see what it came to: Claude's answer
-for a finished session, the question left hanging for a cut-off one, or the AI summary
-once one exists. Click it again to close it. Clicking its `[ ]` box ticks it instead.
-Opened rows stay open while the list updates.
+Pick a session and the Preview panel shows how it stands, what was said in it last and its
+facts; `s` adds the AI summary.
 
 ## Live view
 
 ![Live view: open sessions sorted by what needs you first](live.png)
 
-`l` in the dashboard, or `tabmancer live` to open the window on it (an open window turns to it),
+`l` in the dashboard, or `tabmancer live` to open it on that view (an open window turns to it),
 lists only the sessions that are open right now (`tabmancer --terminal live` in the terminal).
 It refreshes every few seconds and sorts them by what needs you first:
 
@@ -248,8 +245,8 @@ It refreshes every few seconds and sorts them by what needs you first:
 The dashboard stays live in both views. Every two seconds it reads Claude Code's
 live-session files, which costs next to nothing. Every 16 seconds it also asks
 `claude agents --json`, which covers background sessions and notices sessions that
-have closed. When a session goes from working to waiting, a note pops up. In the live
-view the terminal bell rings as well.
+have closed. When a session goes from working to waiting, a note pops up. In the terminal
+dashboard's live view the terminal bell rings as well.
 
 ## Background sessions
 
@@ -351,9 +348,36 @@ tabmancer shortcut --workspace "PCB work"    # Windows: a desktop shortcut for i
 ## Hide and pin
 
 Old work and test sessions need not crowd the list, and nothing has to be deleted for that.
-`x` hides the ticked sessions, or the highlighted one; with a project picked in the sidebar,
-it hides the whole project. Hidden ones drop out of the list, the counters and the sidebar,
+`x` hides the ticked sessions, or the picked one; with a project picked on the Projects rail,
+it hides the whole project. Hidden ones drop out of the list, the counters and the rail,
 and are not ticked for reopening; their transcripts stay where they are. The status line
 says how many are hidden, `X` lists them too (marked `hidden`), and `x` on one brings it
 back. An open session always shows. `f` pins sessions: they stand under **★ PINNED**,
 above the rest. Both are kept in `marks.json` in tabmancer's own folder.
+
+## The terminal dashboard
+
+The dashboard in the terminal, as it was before the window, comes with the `terminal` extra
+([setup](setup.md#the-window-and-the-terminal-dashboard)). It is kept as it is: it gets fixes,
+not new features. Its keys are the window's, laid out for a terminal:
+
+- The sessions are one list, OPEN NOW over EARLIER, under counter cards: OPEN NOW, NEED YOU,
+  TO CONTINUE, and TOKENS TODAY with a bar for each hour (a click on it opens the stats). In a
+  window under 40 rows each card is two lines, its number and then what it counts. The project
+  sidebar beside the list has a 14-day token chart, and `Tab` moves between the two.
+- The footer shows most keys, on two rows when one is too narrow for them (three in a very
+  narrow window), so none is cut off. It follows the highlighted row: on a team's row `s` reads
+  "Start rest" and `x` "Close team", with sessions ticked `Enter` reads "Open 2", and a key that
+  does nothing on the row is dimmed there (never hidden). Under the highlighted session the
+  preview says what `Enter` will do with it, as it stands.
+- Click a session, or press `e`, to open its row and see what it came to: Claude's answer for a
+  finished session, the question left hanging for a cut-off one, or the AI summary once one
+  exists. Click it again to close it; clicking its `[ ]` box ticks it instead. Opened rows stay
+  open while the list updates.
+- The preview stands under the list, or beside it at full height (`V`); in a window of at least
+  180 columns and 40 rows it stands beside it by itself, a team's cards in it.
+- `Enter` on a team's row shows its members, then the team view; on a closed team's row it
+  starts the team. `T` lists the teams, to open one or make a new one
+  ([teams](teams.md#in-the-terminal-dashboard)).
+- `t` cycles the colour themes, and Bit is drawn in real pixels or block characters
+  ([Bit in the terminal dashboard](setup.md#bit-in-the-terminal-dashboard)).

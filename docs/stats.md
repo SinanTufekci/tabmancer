@@ -25,10 +25,11 @@ nothing in it, one line says there is nothing to set the numbers against; where 
 Code's own record covers it (see below), the tokens and sessions are compared and the time and
 projects are not.
 
-Where the terminal draws Bit in real pixels (Sixel or kitty graphics), the bar charts and the
-map of the hours of the week are drawn in them too: bars of any length with round ends, a
-tile for each hour with a gap around it. Scrolled partly out of sight, the part in sight is
-drawn; elsewhere, and under a dialog, they are block characters, as `tabmancer stats` prints
+In the window the bar charts, the map of the hours of the week and the days' trend are
+painted. In the terminal dashboard, where the terminal draws Bit in real pixels (Sixel or kitty
+graphics), the bar charts and the map are drawn in them too: bars of any length with round
+ends, a tile for each hour with a gap around it. Scrolled partly out of sight, the part in sight
+is drawn; elsewhere, and under a dialog, they are block characters, as `tabmancer stats` prints
 them.
 
 **Tokens.** Today, this week and the whole period; this week against the last (tokens,
@@ -95,12 +96,12 @@ tabmancer tokens                # only the tokens
 
 ### How tokens are counted
 
-The **TOKENS TODAY** card counts what every session used today, with a bar for each hour
-beside the number (the hour now in white), and the chart under the
-project list shows the last 14 days, for the project you pick there: a bar a day, drawn in
-real pixels where the terminal draws Bit in them (Sixel or kitty graphics), in block
-characters elsewhere. The preview shows
-each session's total.
+The chart at the foot of the Projects rail counts what every session used over the last seven
+days, for the project you pick there: a bar a day, today's in the accent, with today's tokens
+over it. The Preview panel shows each session's total. In the terminal dashboard the
+**TOKENS TODAY** card counts what every session used today, with a bar for each hour beside the
+number (the hour now in white), and the chart under the project list shows the last 14 days: a
+bar a day, in real pixels where the terminal draws Bit in them, in block characters elsewhere.
 
 The counts come from the usage figures Claude Code writes into each transcript with
 every reply, subagents included (and from Codex's running totals, if Codex is on). A
@@ -160,8 +161,9 @@ On Fridays from noon, or the first time the dashboard is open over the weekend a
 says your week is ready, once a week. `W` shows the slides at any time: `s` saves the one shown
 as a PNG in your Downloads, `g` as a GIF with its numbers counting up (for a post that takes
 one), `c` copies it. The cards hold counts only; `n` puts the top project's name on the tools
-slide, and it is off again the next time. In a terminal that draws no pictures (or a window too
-small for the story card), the numbers are shown in words; `s` still saves the picture.
+slide, and it is off again the next time. In the terminal dashboard, in a terminal that draws no
+pictures (or a window too small for the story card), the numbers are shown in words; `s` still
+saves the picture.
 
 ```sh
 tabmancer wrapped                                  # the week's card, in your Downloads
