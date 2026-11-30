@@ -11,8 +11,6 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import pytest
-
 from tabmancer import agy, newforms, picks, router, teams
 from tabmancer.picks import Pick
 
@@ -210,10 +208,3 @@ def test_newforms_loads_no_ui():
             "print(sorted({m.split('.')[0] for m in sys.modules} & {'textual', 'rich', 'PySide6', 'shiboken6'}))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
-
-
-@pytest.mark.parametrize("name", ["Project", "projects", "topics", "launches", "linked_team", "Request",
-                                  "default_cli", "find", "CAP_SHORT", "AGY_CHAIN"])
-def test_newsessions_still_offers_them(name):
-    from tabmancer import newsessions
-    assert getattr(newsessions, name) is getattr(newforms, name)

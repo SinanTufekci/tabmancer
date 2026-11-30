@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from test_accounts import MINE, MINE_NAME, claude_in
-from test_limits import stopped_at, wait_for, write
+from test_limits import stopped_at, write
+from test_limits_tui import wait_for
 from test_usage_accounts import PERSONAL, TEAM, lines
 
 from tabmancer import accounts, usage

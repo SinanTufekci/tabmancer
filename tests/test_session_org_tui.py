@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from test_accounts import MINE, MINE_NAME, TEAM_A, claude_in
-from test_limits import stopped_at, wait_for
+from test_limits import stopped_at
+from test_limits_tui import wait_for
 from test_session_org import TEAM_B, called, credential, owner, prompt, transcript
 
 
