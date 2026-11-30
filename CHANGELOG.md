@@ -29,6 +29,13 @@
 - **A team's picture tops the Preview** for the team and for each of its members, the member
   ringed in it: as wide as the panel, its words growing with it. A panel narrower than its least
   size scrolls sideways.
+- **The team picture is redrawn.** The members stand evenly round the orchestrator, in the
+  order whose wires cross least, and a wire between two members bows round the outside, so no
+  two wires cross where that can be helped. Each member's words sit on a dark backing beside
+  it, clear of the other members and their words. A message flies as a comet, and the latest
+  one stays on a line at the picture's foot. It is the same picture in the Team panel, the
+  Preview, the monitor and the narrow panel; it moves smoothly while a message flies, and at
+  rest it redraws only the members that are working or need you.
 - **Open agy sessions show as open.** An agy conversation that sits open in a tab with its turn
   over shows as waiting for you, not cut off; on Windows tabmancer reads which conversation each
   running `agy` has open (only the id from its command line). A conversation agy left marked busy

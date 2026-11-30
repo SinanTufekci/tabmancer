@@ -231,11 +231,15 @@ with another member's name, and the message arrives there as a new turn, even if
 session was idle. tabmancer never carries a message; it reads them back from the
 transcripts to draw the Team panel:
 
-- the team as a picture: the orchestrator in the middle and the members around it, each one
-  breathing while it works, pulsing red while it needs you, quiet at rest and dim once closed,
-  and a wire for each pair that has talked, thicker the more it carried;
-- every new message flying along its wire from sender to receiver, its first words riding
-  along, the receiver rippling when it lands;
+- the team as a picture: the orchestrator in the middle and the members evenly round it, in the
+  order whose wires cross least, each one glowing while it works, pulsing red while it needs
+  you, quiet at rest and dim once closed; a wire for each pair that has talked, thicker the
+  more it carried, a wire between two members bowing round the outside; each member's name,
+  what it is doing and its model on a dark backing beside it, where they meet no other
+  member's (fewer lines in a big team: hover a member for the rest);
+- every new message flying along its wire from sender to receiver as a comet, its first words
+  riding along, the receiver rippling when it lands, and the latest message on one line at the
+  picture's foot;
 - under it, the conversation as lanes: a lane for each member (yours on the left), and for
   each message an arrow from the sender's lane to the receiver's, with what it said over it.
   A message still on its way is a dashed arrow, and a new day is named.
