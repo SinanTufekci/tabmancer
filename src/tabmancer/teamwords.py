@@ -52,7 +52,7 @@ def quota_parts(limits: list, agy_view: dict, with_agy: bool, now: datetime | No
     if read_at is None:
         return [*out, ("agy quota not read", MUTED)]
     if now - read_at > agy.STALE:
-        return [*out, (f"agy quota read {read_at:%H:%M}", MUTED)]
+        return [*out, (f"agy quota read {agy.read_when(read_at, now)}", MUTED)]
     out.append(("agy ", MUTED))
     for i, standing in enumerate(agy_view.get("chain") or []):
         if i:

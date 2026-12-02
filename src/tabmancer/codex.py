@@ -8,6 +8,7 @@ Like Claude Code's transcripts the format is internal, so reading is defensive.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -28,6 +29,40 @@ def home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
+ZST = ".zst"  # Codex compresses a rollout once it is a week old: rollout-....jsonl.zst
+
+
+def _unzstd(raw: bytes) -> bytes | None:
+    """A zstd file's bytes, unpacked: with Python's own module (3.14 on) or the zstandard package where one
+    has it; None where neither is there (such a rollout is then not listed) or the file is damaged."""
+    try:
+        from compression import zstd
+
+        return zstd.decompress(raw)
+    except ImportError:
+        pass
+    except Exception:  # noqa: BLE001 - a damaged file: not a session
+        return None
+    try:
+        import zstandard
+
+        return zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)).read()
+    except Exception:  # noqa: BLE001 - no package, or a damaged file
+        return None
+
+
+def _opened(path: Path) -> tuple[io.BufferedIOBase, int]:
+    """A rollout to read from, and its size as read: the file itself, or a compressed one unpacked (OSError
+    when it cannot be)."""
+    if path.name.endswith(ZST):
+        data = _unzstd(path.read_bytes())
+        if data is None:
+            raise OSError(f"cannot unpack {path.name}")
+        return io.BytesIO(data), len(data)
+    f = path.open("rb")
+    return f, path.stat().st_size
+
+
 def _clean_path(path: str) -> str:
     return path.removeprefix("\\\\?\\")  # Windows long-path prefix
 
@@ -45,18 +80,19 @@ def read(path: Path) -> Session | None:
     """One rollout, or None if it holds no prompt of yours."""
     try:
         stat = path.stat()
-        with path.open("rb") as f:
+        f, size = _opened(path)
+        with f:
             span = HEAD_BYTES
             while True:  # read further while the first prompt is not in view yet
                 f.seek(0)
-                head = _parse_lines(f.read(span), drop_first=False, drop_last=stat.st_size > span)
-                if span >= min(stat.st_size, MAX_HEAD_BYTES) or any(_said(r, "user") for r in head):
+                head = _parse_lines(f.read(span), drop_first=False, drop_last=size > span)
+                if span >= min(size, MAX_HEAD_BYTES) or any(_said(r, "user") for r in head):
                     break
                 span *= 4
-            if stat.st_size <= span:
+            if size <= span:
                 tail = head  # the head was the whole file
             else:
-                start = max(0, stat.st_size - TAIL_BYTES)
+                start = max(0, size - TAIL_BYTES)
                 f.seek(start)
                 tail = _parse_lines(f.read(), drop_first=start > 0, drop_last=False)
     except OSError:
@@ -79,6 +115,9 @@ def read(path: Path) -> Session | None:
     session.first_prompt = _shorten(first, 300)
     session.title = _shorten(first, 80)
     _read_tail(tail, session)
+    if path.name.endswith(ZST):  # the file's time is when it was packed, not when Codex last wrote to it
+        wrote = next((when for r in reversed(tail) if (when := _stamp(r.get("timestamp")))), None)
+        session.last_active = wrote or session.last_active
     return session
 
 
@@ -111,6 +150,37 @@ def _said(record: dict, role: str) -> str | None:
     return message[1] if message and message[0] == role else None
 
 
+def _settings(payload: dict, session: Session) -> None:
+    """The model and reasoning effort a turn runs on (turn_context: model, effort; thread_settings_applied:
+    model, reasoning_effort). One that is not text, or empty, leaves what was read before."""
+    model = payload.get("model")
+    effort = payload.get("effort") or payload.get("reasoning_effort")
+    if isinstance(model, str) and model:
+        session.model = model
+    if isinstance(effort, str) and effort:
+        session.effort = effort
+
+
+def _count(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _tokens(payload: dict, session: Session) -> None:
+    """A token_count event: the tokens the last request used (last_token_usage.total_tokens, which Codex's own
+    "% left" counts) and the window of the model (model_context_window). An event with no info (the limits
+    alone) changes nothing."""
+    info = payload.get("info")
+    if not isinstance(info, dict):
+        return
+    last = info.get("last_token_usage")
+    used = _count(last.get("total_tokens")) if isinstance(last, dict) else 0
+    if used:
+        session.context = used
+    size = _count(info.get("model_context_window"))
+    if size:
+        session.context_size = size
+
+
 def _read_tail(records: list[dict], session: Session) -> None:
     status = Status.UNKNOWN
     worked = False  # anything happened since the last prompt
@@ -125,9 +195,18 @@ def _read_tail(records: list[dict], session: Session) -> None:
                 files.pop(target, None)
                 files[target] = None
             continue
+        if record.get("type") == "turn_context":  # each turn says its model and effort
+            _settings(payload, session)
+            continue
         if record.get("type") != "event_msg":
             continue
         kind = payload.get("type")
+        if kind == "thread_settings_applied":  # ...and so does a change made in the middle of one
+            _settings(payload, session)
+            continue
+        if kind == "token_count":  # after each reply: how much it was sent with, in how big a window
+            _tokens(payload, session)
+            continue
         message = _message(record)
         if message and message[0] == "user":
             session.last_prompt = _shorten(message[1], 300)
@@ -156,7 +235,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
 def rollouts(days: float) -> list[Path]:
     cutoff = (datetime.now() - timedelta(days=days)).timestamp()
     found = []
-    for path in _glob(home() / "sessions", "*/*/*/rollout-*.jsonl"):
+    for path in _glob(home() / "sessions", "*/*/*/rollout-*.jsonl") + _glob(home() / "sessions", f"*/*/*/rollout-*.jsonl{ZST}"):
         try:
             if path.stat().st_mtime >= cutoff:
                 found.append(path)
@@ -173,7 +252,8 @@ def digest(session: Session) -> str:
     """Your prompts and Codex's last replies, for an AI summary."""
     prompts: list[str] = []
     replies: list[str] = []
-    with session.path.open(encoding="utf-8", errors="replace") as f:
+    opened, _ = _opened(session.path)
+    with io.TextIOWrapper(opened, encoding="utf-8", errors="replace") as f:
         for line in f:
             if '"event_msg"' not in line:
                 continue

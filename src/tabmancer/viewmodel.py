@@ -472,7 +472,7 @@ def session_view(session: Session, *, hidden: bool, pinned: bool, member: tuple[
     """One row. cap: the session's context cap in tokens (0: none); default_cap: the one new sessions
     get, past which a session without a cap is crowded."""
     label, tone = label_of(session)
-    share = context.share(session, cap) if session.context and session.cli == "claude" else None
+    share = context.share(session, cap) if session.context and (session.cli == "claude" or session.context_size) else None
     return SessionView(
         id=session.session_id, project=session.project, folder=folder_key(session.cwd), title=session.title,
         cli=session.cli, open=session.exit is Exit.RUNNING,

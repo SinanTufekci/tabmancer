@@ -159,7 +159,7 @@ def status(session: Session, accent: str) -> tuple[Cell, str]:
 def context_bar(session: Session, cap: int, default_cap: int) -> Cell:
     """'▰▰▰▱ 73%' (of its cap, for a session opened with one), amber from the point where a handover is
     worth it, red past 85%; nothing for one with no context to say (or not Claude)."""
-    if not session.context or session.cli != "claude":
+    if not session.context or not (session.cli == "claude" or session.context_size):
         return []
     share = context.share(session, cap)
     colour = RED if share >= 0.85 else AMBER if context.crowded(session, cap, default_cap) else MUTED

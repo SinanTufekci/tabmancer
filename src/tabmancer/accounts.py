@@ -104,10 +104,12 @@ def _claims(token: str) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def codex_account() -> Account | None:
-    auth = _read(codex.home() / "auth.json")
-    if not auth:
-        return None
+_codex_seen: dict[Path, tuple[tuple[int, int], Account | None]] = {}
+
+
+def _codex_of(auth: dict) -> Account | None:
+    """Codex's account out of its auth.json: from the id token's claims (email, plan) only. The access and
+    refresh tokens beside it are never looked at."""
     tokens = auth.get("tokens") if isinstance(auth.get("tokens"), dict) else {}
     claims = _claims(str(tokens.get("id_token") or ""))
     if claims.get("email"):
@@ -117,6 +119,25 @@ def codex_account() -> Account | None:
     if auth.get("OPENAI_API_KEY"):
         return Account("codex", "API key")
     return None
+
+
+def codex_account() -> Account | None:
+    """The account Codex is signed in with. auth.json holds Codex's tokens, so unlike .claude.json it is
+    not kept in memory as a dict: it is read, the Account (an email and a plan) taken from it, and the rest
+    dropped at once; read again only when the file changed."""
+    path = codex.home() / "auth.json"
+    try:
+        stat = path.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if path in _codex_seen and _codex_seen[path][0] == stamp:
+            return _codex_seen[path][1]
+        auth = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    account = _codex_of(auth) if isinstance(auth, dict) else None
+    del auth
+    _codex_seen[path] = (stamp, account)
+    return account
 
 
 def signed_in() -> list[Account]:

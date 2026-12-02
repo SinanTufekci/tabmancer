@@ -153,6 +153,10 @@ def main(argv: list[str] | None = None) -> None:
     plugging = sub.add_parser("agy-plugin", help="Antigravity plugin for agy team members: the team bus as tools "
                                                  "and messages handed over when a turn ends (changes agy's plugins)")
     plugging.add_argument("action", nargs="?", choices=["install", "remove", "status"], default="status")
+    statusing = sub.add_parser("agy-statusline", help="keep what agy tells its status line (context window size, "
+                                                      "quota) for the dashboard, and run your status line as before "
+                                                      "(changes agy's settings)")
+    statusing.add_argument("action", nargs="?", choices=["install", "remove", "status"], default="status")
     telling = sub.add_parser("notifications", help="desktop notifications when a session wants you back")
     telling.add_argument("action", nargs="?", choices=["on", "off", "test"])
     checking = sub.add_parser("updates", help="say when a newer tabmancer is out (PyPI, once a day): on or off")
@@ -281,6 +285,10 @@ def main(argv: list[str] | None = None) -> None:
         from . import agyplugin
 
         sys.exit(agyplugin.main([args.action]))
+    elif args.command == "agy-statusline":
+        from . import agystatus
+
+        sys.exit(agystatus.main([args.action]))
     elif args.command == "startup-run":
         startup_main()
     elif args.terminal:

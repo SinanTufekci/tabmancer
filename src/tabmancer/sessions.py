@@ -25,7 +25,7 @@ from .config import read_json, write_json
 from .teambus import _alive, _windows_process_start  # noqa: F401  (one definition: teambus is stdlib-only)
 
 CACHE_FILE = "index.json"
-CACHE_FORMAT = 10  # bump when Session or the parser changes shape (10: the organisation, the sensitive tools)
+CACHE_FORMAT = 11  # bump when Session or the parser changes shape (11: the context size; 10: the organisation, the sensitive tools)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -134,6 +134,7 @@ class Session:
     size: int = 0  # transcript bytes; a change means new activity
     cli: str = "claude"  # which CLI it belongs to, see clis.CLIS
     context: int = 0  # tokens the last reply was sent with: how full the context window is
+    context_size: int = 0  # the window the CLI itself says it has (Codex: model_context_window); 0: worked out from the model
     model: str = ""   # the model of the last reply
     effort: str = ""  # ...and its effort, which Claude Code writes on each reply (2.1.319); empty before that
     resets: datetime | None = None  # stopped at a usage limit (open or not): when the limit lifts

@@ -153,6 +153,18 @@
 - **One-shot agy runs from Claude Code are left out.** The `agy` calls a Claude Code session makes
   through an MCP tool (`antigravity_ask` and the like) run in its scratchpad; they are listed only
   with `--all`, as `claude -p` runs are.
+- **Codex sessions say more.** A Codex row shows its model and effort and how much of its context
+  is used, of its size, and older Codex sessions, kept compressed (`.jsonl.zst`), are listed too.
+  Codex's usage limits show where the plan's limits do (the window's top bar, the monitor's rings,
+  Stats, the limit dialog): one for each window, `codex 5h`, `codex 7d`, with when each resets.
+- **agy's quota says how old it is.** The quota read from agy's `/usage` shows when it was read,
+  so an old reading is not taken for today's.
+- **An agy session with a command still running in the background says "background command"**
+  once its turn is over, as a Claude Code session does.
+- **`tabmancer agy-statusline install`, `remove` and `status`.** `install` wraps your own agy
+  status line command so the dashboard learns agy's context window size, quota and plan; what the
+  status line shows stays as it was, and `remove` puts the original command back. Nothing is
+  installed unless you run it.
 
 ## 0.1.11
 

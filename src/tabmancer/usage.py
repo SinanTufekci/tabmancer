@@ -111,9 +111,12 @@ def codex_window(minutes: int) -> str:
 
 
 def codex_limits(rate_limits: dict, now: datetime) -> list[Limit]:
-    """One reading's windows as limits. A window that has reset since starts again at 0 %: had
-    Codex been used after it, a newer reading would say so."""
+    """One reading's windows as limits, each named by its length (window_minutes), never by whether Codex
+    calls it primary or secondary. The plan's own limit ("codex", or no limit_id) is "codex 5h"; another
+    one Codex keeps beside it (a limit_id of its own, say a model's) puts its name between: "codex spark 5h".
+    A window that has reset since starts again at 0 %: had Codex been used after it, a newer reading would say so."""
     limits = []
+    other = _limit_name(rate_limits)
     for key in ("primary", "secondary"):
         window = rate_limits.get(key)
         if not isinstance(window, dict):
@@ -126,13 +129,29 @@ def codex_limits(rate_limits: dict, now: datetime) -> list[Limit]:
             continue
         if resets is not None and resets <= now:
             percent, resets = 0, None
-        limits.append(Limit(f"codex {codex_window(minutes)}", percent, resets,
+        limits.append(Limit(f"codex {other}{codex_window(minutes)}", percent, resets,
                             f"{resets:%b %d, %H:%M}" if resets else ""))
     return limits
 
 
+def _limit_id(rate_limits: dict) -> str:
+    found = rate_limits.get("limit_id")
+    return found.strip() if isinstance(found, str) and found.strip() else "codex"
+
+
+def _limit_name(rate_limits: dict) -> str:
+    """'' for the plan's own limit, else its name and a space: 'spark '."""
+    found = _limit_id(rate_limits)
+    if found == "codex":
+        return ""
+    name = re.sub(r"[^a-z0-9.]+", "-", found.lower().removeprefix("codex_").removeprefix("codex-")).strip("-")
+    return f"{name} " if name else ""
+
+
 def read_codex(now: datetime | None = None) -> list[Limit]:
-    """Codex's plan limits as its newest session file last read them; [] without one."""
+    """Codex's plan limits as its newest session file last read them; [] without one. A line carries only
+    the limit it was written for (limit_id), so the newest reading of each one in that file counts: the
+    first line found must not hide another limit's."""
     from . import codex
 
     now = now or datetime.now()
@@ -145,7 +164,8 @@ def read_codex(now: datetime | None = None) -> list[Limit]:
             lines = path.read_bytes().splitlines()
         except OSError:
             continue
-        for raw in reversed(lines):  # the newest reading in the file is the one that counts
+        readings: dict[str, list[Limit]] = {}
+        for raw in reversed(lines):  # the newest reading of each limit in the file is the one that counts
             if b'"rate_limits"' not in raw:
                 continue
             try:
@@ -154,8 +174,10 @@ def read_codex(now: datetime | None = None) -> list[Limit]:
                 continue
             payload = record.get("payload") if isinstance(record, dict) else None
             found = payload.get("rate_limits") if isinstance(payload, dict) else None
-            if isinstance(found, dict) and (limits := codex_limits(found, now)):
-                return limits
+            if isinstance(found, dict) and _limit_id(found) not in readings and (limits := codex_limits(found, now)):
+                readings[_limit_id(found)] = limits
+        if readings:  # the plan's own first, the others as they were found
+            return [limit for _, found in sorted(readings.items(), key=lambda item: item[0] != "codex") for limit in found]
     return []
 
 

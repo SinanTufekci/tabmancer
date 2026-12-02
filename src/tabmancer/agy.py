@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import teambus
+from . import agystatus, teambus
 from .config import read_json, write_json
 from .sessions import Exit, Session, Status, _shorten
 
@@ -146,6 +146,31 @@ def _parse_arg_string(value: object) -> str:
     return value
 
 
+# A command agy runs in the background is one line in the transcript when it starts ("Tool is running as a
+# background task with task id: <conversation>/task-N", GENERIC or RUN_COMMAND, with its command as the task
+# description) and one when it ends: a SYSTEM_MESSAGE ("Task id ... finished with result", or "was canceled")
+# or, when the model cancels it, a GENERIC line ('Task "..." cancelled.'). A start with no end is still running
+# (or was, in an agy that has since gone: background_work leaves those out).
+TASK_START = re.compile(r"running as a background task with task id: (\S+)\s*\nTask Description: ([^\n]*)")
+TASK_END = re.compile(r'Task id "([^"]+)" (?:finished with|was canceled)')
+TASK_CANCELLED = re.compile(r'Task "([^"]+)" cancelled')
+TASK_RECORDS = ("GENERIC", "RUN_COMMAND", "SYSTEM_MESSAGE")
+
+
+def _note_task(tasks: dict[str, tuple[datetime | None, str]], rtype: str, content: str, when: datetime | None) -> None:
+    """One transcript record's word on the background commands: one started, or one ended."""
+    if rtype == "SYSTEM_MESSAGE":
+        for found in TASK_END.finditer(content):
+            tasks.pop(found.group(1), None)
+        return
+    started = TASK_START.search(content)
+    if started:
+        tasks[started.group(1)] = (when, _shorten(started.group(2).strip(), 60))
+        return
+    for found in TASK_CANCELLED.finditer(content):
+        tasks.pop(found.group(1), None)
+
+
 def _read_transcript(path: Path) -> dict:
     """Read key metadata from an agy transcript.jsonl, cached by (mtime_ns, size)."""
     try:
@@ -169,7 +194,9 @@ def _read_transcript(path: Path) -> dict:
         "tag": "",
         "busy": False,
         "size": st.st_size,
+        "tasks": {},  # task id -> (when it started, its command in a few words): the ones with no end yet
     }
+    tasks: dict[str, tuple[datetime | None, str]] = info["tasks"]
     files: list[str] = []
     last_type = ""
     last_status = ""
@@ -192,6 +219,8 @@ def _read_transcript(path: Path) -> dict:
                 rtype = str(record.get("type") or "")
                 rstatus = str(record.get("status") or "")
                 last_type, last_status = rtype, rstatus
+                if rtype in TASK_RECORDS:
+                    _note_task(tasks, rtype, str(record.get("content") or ""), when)
                 if rtype == "USER_INPUT" and record.get("source") == "USER_EXPLICIT":
                     text = _clean_user_text(str(record.get("content") or ""))
                     if text:
@@ -409,6 +438,39 @@ def pid_for(session_id: str) -> int | None:
     return choose_pid(processes, session_id, _loaded(_rows()))
 
 
+def _started(pid: int) -> datetime | None:
+    """When this process started (local time), None where that cannot be read: Windows keeps it as 100 ns
+    ticks since 1601 (actor.process)."""
+    from . import actor
+
+    found = actor.process(pid)
+    if not found or sys.platform != "win32":
+        return None
+    try:
+        return datetime.fromtimestamp(int(found[0]) / 10_000_000 - 11_644_473_600)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def background_work(session_id: str) -> list[str]:
+    """The commands this conversation's agy still runs in the background, in a few words each. Only
+    those begun since that agy started count: a command left running by an agy that has since gone, and
+    never reported ended, is not running. Nothing where its agy is not known for certain (pid_for) or its
+    start cannot be read: not aside is the safe word."""
+    tasks = _read_transcript(transcript_path(session_id)).get("tasks")
+    if not tasks:
+        return []
+    pid = pid_for(session_id)
+    started = _started(pid) if pid else None
+    if started is None:
+        return []
+    since = started - timedelta(seconds=TASK_SLACK)
+    return [text for when, text in tasks.values() if when is not None and when >= since]
+
+
+TASK_SLACK = 5  # seconds: a command begun as agy came up is its own, whatever the two clocks say
+
+
 def _loaded(rows: list[dict]) -> set[str]:
     """The conversations agy's index marks loaded (not_fully_idle)."""
     return {str(row.get("conversation_id") or "") for row in rows if row.get("not_fully_idle")} - {""}
@@ -446,10 +508,13 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
         return session
     if opened is not None and session.session_id in opened:
         state = step_state(session.session_id) or "idle"
-        if ((session.exit, session.status) == (Exit.RUNNING, Status.RUNNING)
+        work = background_work(session.session_id) if state == "idle" else []  # its turn over: what it left running
+        if work:
+            state = "aside"
+        if ((session.exit, session.status) == (Exit.RUNNING, Status.RUNNING) and session.aside == work
                 and (session.live_state == state or (state, session.live_state) == ("idle", "resting"))):
             return session  # resting: store.rest's word for a team member's idle
-        return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
+        return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state, aside=work)
     state = live_state(session.session_id, now)
     if state:
         if (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, state):
@@ -637,6 +702,7 @@ def find(days: float = 14) -> list[Session]:
             model=str(meta.get("model") or ""),
             context=int(meta.get("context") or 0),
             files=list(meta.get("files") or ()),
+            context_size=agystatus.context_size(sid),  # the window agy told its status line, when tabmancer keeps that
         )
         if row.get("killed") or row.get("not_fully_idle"):
             session.status = Status.CUT_OFF  # stopped while still working, unless an agy has it open (below)
@@ -1168,6 +1234,15 @@ def standing(model: str, usage: dict | None = None, now: datetime | None = None)
     return out
 
 
+def read_when(read_at: datetime, now: datetime | None = None) -> str:
+    """When a /usage table was read, for a quota that is too old to say anything: its time of day for a read
+    made in the last day ('09:12'), else how many days ago ('9d ago'): a bare time of a read from some other
+    day looks like today's. read_at and now are local times. The table is only read again when a new session
+    is opened, a router run asks, or an agy session ends in failure: no timer does it."""
+    days = ((now or datetime.now()) - read_at).days
+    return f"{read_at:%H:%M}" if days < 1 else f"{days}d ago"
+
+
 def quota_view(usage: dict | None = None, now: datetime | None = None) -> dict:
     """agy's quota for the dashboard: {'read_at': local time of the /usage read or None, 'unreadable':
     bool, 'chain': [standing() of each model in chain()], 'pick': the model a new session gets ('' when
@@ -1224,7 +1299,7 @@ def bar_view(usage: dict | None = None, now: datetime | None = None) -> dict:
             parts.append((f"{model['name']} {left:.0f}% left", "low" if left < LOW_LEFT else "ok"))
     if all(tone == "unknown" for _, tone in parts):
         read_at = view["read_at"]
-        parts = [("agy quota not read" if read_at is None else f"agy quota read {read_at:%H:%M}", "unknown")]
+        parts = [("agy quota not read" if read_at is None else f"agy quota read {read_when(read_at)}", "unknown")]
     back = all_out(usage, now)
     said = ""
     if back is not None:

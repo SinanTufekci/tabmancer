@@ -130,6 +130,7 @@ COMMANDS = {  # the command, and words its output must hold
     "wrapped": (["wrapped", "--out", "wrapped.png"], ["saved as wrapped.png"]),  # in the made-up home
     "startup status": (["startup", "status"], ["Off"]),
     "agy-plugin status": (["agy-plugin", "status"], ["not installed"]),
+    "agy-statusline status": (["agy-statusline", "status"], ["not installed"]),
     "mcp help": (["mcp", "--help"], ["--team", "--member"]),
 }
 

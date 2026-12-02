@@ -1,0 +1,221 @@
+"""What tabmancer reads of a Codex rollout beyond its status: the model and effort of each turn, the tokens of the
+last request and the window of the model, the plan's limits one by one, a compressed rollout, the account's
+token kept out of memory. All from synthetic lines in the shape of Codex's source (openai/codex, protocol.rs,
+2026-12-02): no Codex, no account, no network."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from tabmancer import accounts, agy, codex, context, rowwords, sessionwords, usage, viewmodel
+from tabmancer.accounts import Account
+
+REAL_READ_CODEX = usage.read_codex  # captured before the autouse fixture swaps it out (as test_usage does)
+NOW = datetime(2026, 12, 2, 12, 0)
+LATER = datetime(2026, 12, 9, 12, 0)
+
+
+def line(kind: str, payload: dict, stamp: str = "2026-12-02T10:00:05.123Z") -> dict:
+    return {"timestamp": stamp, "type": kind, "payload": payload}
+
+
+def meta(sid: str = "t1") -> dict:
+    return line("session_meta", {"id": sid, "cwd": "C:\\proj", "timestamp": "2026-12-02T09:59:00Z", "originator": "codex-tui"})
+
+
+def said(text: str = "hello") -> dict:
+    return line("event_msg", {"type": "user_message", "message": text})
+
+
+def turn(model: str, effort: str) -> dict:
+    return line("turn_context", {"turn_id": "t1", "cwd": "C:\\proj", "approval_policy": "on-request",
+                                 "model": model, "effort": effort})
+
+
+def count(last: int, window: int | None, **limits) -> dict:
+    """A token_count event: the last request's tokens, the model's window (None: no info, the limits alone)."""
+    info = None if window is None else {
+        "total_token_usage": {"input_tokens": 91000, "total_tokens": 93100},
+        "last_token_usage": {"input_tokens": 30500, "output_tokens": 700, "total_tokens": last},
+        "model_context_window": window}
+    return line("event_msg", {"type": "token_count", "info": info, **({"rate_limits": limits} if limits else {})})
+
+
+def rollout(home: Path, records: list[dict], sid: str = "t1", day: str = "02") -> Path:
+    path = home / "sessions" / "2026" / "12" / day / f"rollout-2026-12-{day}T10-00-00-{sid}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    return tmp_path
+
+
+# --- model, effort, context ------------------------------------------------------------------
+
+def test_a_session_has_the_model_and_effort_of_its_last_turn_and_the_tokens_of_its_last_request(home):
+    path = rollout(home, [meta(), said(), turn("gpt-x", "medium"), count(31200, 272000),
+                          turn("gpt-x", "high"), count(52000, 272000)])
+    session = codex.read(path)
+    assert (session.model, session.effort) == ("gpt-x", "high")
+    assert (session.context, session.context_size) == (52000, 272000)  # the last request, not a running total
+
+
+def test_a_mid_turn_change_of_model_counts_and_an_empty_or_odd_value_leaves_what_was_read(home):
+    changed = line("event_msg", {"type": "thread_settings_applied", "model": "gpt-y", "reasoning_effort": "low"})
+    odd = line("turn_context", {"model": 5, "effort": ""})
+    empty = line("turn_context", {"model": "", "effort": "", "reasoning_effort": ""})
+    path = rollout(home, [meta(), said(), turn("gpt-x", "medium"), changed])
+    assert (codex.read(path).model, codex.read(path).effort) == ("gpt-y", "low")
+    path = rollout(home, [meta(), said(), turn("gpt-x", "medium"), odd])
+    assert (codex.read(path).model, codex.read(path).effort) == ("gpt-x", "medium")
+    path = rollout(home, [meta(), said(), turn("gpt-x", "medium"), empty])
+    assert (codex.read(path).model, codex.read(path).effort) == ("gpt-x", "medium")  # nothing said: nothing lost
+
+
+def test_a_token_count_with_no_info_or_nonsense_tokens_changes_nothing(home):
+    path = rollout(home, [meta(), said(), count(31200, 272000), count(0, None),
+                          count(-5, 0), line("event_msg", {"type": "token_count", "info": {"last_token_usage": {
+                              "total_tokens": True}, "model_context_window": "big"}})])
+    session = codex.read(path)
+    assert (session.context, session.context_size) == (31200, 272000)
+    bare = codex.read(rollout(home, [meta("t2"), said()], "t2"))
+    assert (bare.model, bare.effort, bare.context, bare.context_size) == ("", "", 0, 0)
+
+
+def test_the_window_codex_says_is_the_size_and_the_share_of_it_is_shown_where_claude_s_is(home):
+    session = codex.read(rollout(home, [meta(), said(), turn("gpt-x", "medium"), count(136000, 272000)]))
+    assert context.size(session) == 272000 and context.share(session) == pytest.approx(0.5)
+    assert context.share(session, cap=200000) == pytest.approx(0.68)  # a cap still wins
+    assert not context.crowded(session)  # the handover warning is Claude's: Codex has its own compaction
+    assert context.warn_at(session) == int(272000 * context.WARN_SHARE)
+    view = viewmodel.session_view(session, hidden=False, pinned=False, member=None, lead=False, git=None,
+                                  tokens=None, armed=None, queued=None)
+    assert view.context == pytest.approx(0.5) and not view.crowded
+    assert "".join(text for text, _ in rowwords.context_bar(session, 0, 0)).endswith(" 50%")
+    words = "".join(text for text, _ in sessionwords.fill_parts(session))
+    assert words.startswith("136k of 272k") and "(50%)" in words
+    session.context_size = 0  # no window said: nothing is guessed from the model (gpt ids are not Claude's)
+    assert not rowwords.context_bar(session, 0, 0) and viewmodel.session_view(
+        session, hidden=False, pinned=False, member=None, lead=False, git=None, tokens=None, armed=None,
+        queued=None).context is None
+
+
+# --- limits ------------------------------------------------------------------------------------
+
+def window(percent: float, minutes: int, resets: datetime = LATER) -> dict:
+    return {"used_percent": percent, "window_minutes": minutes, "resets_at": int(resets.timestamp())}
+
+
+def test_each_limit_counts_by_its_newest_reading_named_by_the_length_of_its_windows(home):
+    now_main = count(1000, None, limit_id="codex", primary=window(12.0, 300), secondary=window(40.5, 10080))
+    other = count(1000, None, limit_id="codex_spark", primary=window(3.0, 300))
+    newer_main = count(2000, None, limit_id="codex", primary=window(15.0, 300), secondary=window(41.0, 10080))
+    old_main = count(1000, None, limit_id="codex", primary=window(1.0, 300))
+    rollout(home, [meta(), said(), old_main, now_main, other, newer_main])
+    found = REAL_READ_CODEX(NOW)
+    assert [(lim.label, lim.percent) for lim in found] == [
+        ("codex 5h", 15), ("codex week", 41), ("codex spark 5h", 3)]  # the plan's own limit first
+    assert found[0].resets == LATER
+
+
+def test_the_windows_are_named_by_minutes_not_by_primary_and_secondary(home):
+    rollout(home, [meta(), said(), count(1000, None, primary=window(5.0, 10080), secondary=window(9.0, 300))])
+    assert [lim.label for lim in REAL_READ_CODEX(NOW)] == ["codex week", "codex 5h"]  # no limit_id: "codex"
+
+
+def test_a_limit_id_blank_or_with_a_prefix_is_named_by_what_follows_it(home):
+    rollout(home, [meta(), said(), count(1000, None, limit_id="codex", primary=window(10.0, 300)),
+                   count(1000, None, limit_id="  ", primary=window(20.0, 300))])
+    assert [(lim.label, lim.percent) for lim in REAL_READ_CODEX(NOW)] == [("codex 5h", 20)]  # blank: the plan's own
+    rollout(home, [meta(), said(), count(1000, None, limit_id="codex-spark", primary=window(3.0, 300)),
+                   count(1000, None, limit_id="codex_", primary=window(7.0, 300))])
+    assert sorted(lim.label for lim in REAL_READ_CODEX(NOW)) == ["codex 5h", "codex spark 5h"]  # no stray space
+
+
+def test_a_limit_with_no_reading_in_the_newest_file_is_not_made_up(home):
+    rollout(home, [meta(), said(), count(1000, None, limit_id="codex_spark", primary=window(3.0, 300))])
+    assert [lim.label for lim in REAL_READ_CODEX(NOW)] == ["codex spark 5h"]
+
+
+# --- a compressed rollout ----------------------------------------------------------------------
+
+def packed(path: Path, records: list[dict]) -> Path:
+    try:
+        from compression import zstd
+
+        pack = zstd.compress
+    except ImportError:
+        zstandard = pytest.importorskip("zstandard")
+        pack = zstandard.ZstdCompressor().compress
+    raw = "".join(json.dumps(r) + "\n" for r in records).encode("utf-8")
+    out = path.with_name(path.name + ".zst")
+    out.write_bytes(pack(raw))
+    return out
+
+
+def test_a_rollout_a_week_old_is_packed_by_codex_and_still_listed_and_read(home):
+    path = rollout(home, [], "t9", "01")
+    path.unlink()
+    out = packed(path, [meta("t9"), said("old work"), turn("gpt-x", "low"), count(9000, 272000),
+                        line("event_msg", {"type": "task_complete", "last_agent_message": "done"}, "2026-12-01T08:00:00Z")])
+    found = codex.find(days=30)
+    assert [s.session_id for s in found] == ["t9"] and found[0].path == out
+    session = found[0]
+    assert (session.first_prompt, session.model, session.context, session.last_reply) == ("old work", "gpt-x", 9000, "done")
+    assert session.last_active == codex._stamp("2026-12-01T08:00:00Z")  # the last line's own time, not the file's (packed now)
+    assert "old work" in codex.digest(session)
+
+
+def test_a_rollout_that_cannot_be_unpacked_is_not_a_session(home):
+    path = rollout(home, [], "t8", "01")
+    path.unlink()
+    path.with_name(path.name + ".zst").write_bytes(b"not zstd at all")
+    assert codex.find(days=30) == []
+
+
+# --- the account -------------------------------------------------------------------------------
+
+def jwt(claims: dict) -> str:
+    import base64
+
+    part = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"h.{part}.s"
+
+
+def test_codexs_tokens_are_never_kept_in_memory_only_the_account(home, monkeypatch):
+    secret = "ACCESS-SECRET-TOKEN"
+    auth = {"auth_mode": "chatgpt", "tokens": {"id_token": jwt({"email": "you@example.com", "https://api.openai.com/auth": {
+        "chatgpt_plan_type": "plus"}}), "access_token": secret, "refresh_token": "REFRESH-SECRET"}}
+    (home / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+    assert accounts.codex_account() == Account("codex", "you@example.com", "plus")
+    held = repr(accounts._read_before) + repr(accounts._codex_seen)
+    assert secret not in held and "REFRESH-SECRET" not in held and "id_token" not in held
+    reads = []
+    real = accounts.json.loads
+    monkeypatch.setattr(accounts.json, "loads", lambda text, *a, **kw: reads.append(text) or real(text, *a, **kw))
+    assert accounts.codex_account() == Account("codex", "you@example.com", "plus")  # served from the saved account
+    assert reads == []  # not read again while the file is as it was
+    monkeypatch.setattr(accounts.json, "loads", real)
+    auth["tokens"]["id_token"] = jwt({"email": "other@example.com"})
+    (home / "auth.json").write_text(json.dumps(auth), encoding="utf-8")  # changed: read again
+    assert accounts.codex_account() == Account("codex", "other@example.com", "")
+    (home / "auth.json").unlink()
+    assert accounts.codex_account() is None
+
+
+# --- how old agy's /usage table is -------------------------------------------------------------
+
+def test_an_old_usage_read_says_how_many_days_ago_not_a_time_that_looks_like_today():
+    now = datetime(2026, 12, 2, 15, 0)
+    assert agy.read_when(datetime(2026, 12, 2, 9, 12), now) == "09:12"
+    assert agy.read_when(datetime(2026, 12, 1, 15, 30), now) == "15:30"  # not yet a day ago
+    assert agy.read_when(datetime(2026, 12, 1, 14, 59), now) == "1d ago"
+    assert agy.read_when(datetime(2026, 11, 23, 11, 59), now) == "9d ago"

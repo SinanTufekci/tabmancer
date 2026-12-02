@@ -61,11 +61,17 @@ def window(model: str, seen: int = 0) -> int:
     return LARGE if large else SMALL
 
 
+def size(session: Session) -> int:
+    """The window of a session: the one its CLI says it has (Codex writes model_context_window), else worked
+    out from the model's id."""
+    return session.context_size or window(session.model, session.context)
+
+
 def share(session: Session, cap: int = 0) -> float:
     """0..1 of the window in use (of the cap, for a session opened with one); 0 when nothing is known."""
     if not session.context:
         return 0.0
-    return min(1.0, session.context / (cap or window(session.model, session.context)))
+    return min(1.0, session.context / (cap or size(session)))
 
 
 def warn_at(session: Session, cap: int = 0, default_cap: int = 0) -> int:
@@ -74,7 +80,7 @@ def warn_at(session: Session, cap: int = 0, default_cap: int = 0) -> int:
     session gets, whichever comes first (past that, it costs what tabmancer's own sessions never do)."""
     if cap:
         return int(cap * CAPPED_WARN)
-    point = int(window(session.model, session.context) * WARN_SHARE)
+    point = int(size(session) * WARN_SHARE)
     return min(point, default_cap) if default_cap else point
 
 

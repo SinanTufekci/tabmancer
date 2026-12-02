@@ -196,7 +196,7 @@ def fill_parts(session: Session, timed: bool = True, cap: int = 0, now: datetime
         return [("context size not known yet", MUTED)]
     share = context.share(session, cap)
     colour = GREEN if share < context.WARN_SHARE else AMBER if share < 0.85 else RED
-    whole = f"a {human(cap)} cap" if cap else human(context.window(session.model, session.context))
+    whole = f"a {human(cap)} cap" if cap else human(context.size(session))
     out: list[Part] = [(f"{human(session.context)} of {whole} ", TEXT), (f"({share:.0%})", f"bold {colour}")]
     if not timed:
         return out
