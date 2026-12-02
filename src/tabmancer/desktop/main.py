@@ -202,7 +202,7 @@ JOIN_ELSEWHERE = ("{team} is at work on this goal: nothing was made. Adding memb
 STAYS_ARMED = "{names}: still set to continue at the reset in the dashboard that acts, which leaves alone what has gone on."
 HANDOVER_ARMED = ("{names}: set to continue at the reset in the dashboard that acts, which would go on with the old "
                   "session too: c there takes that off, then hand it over here.")
-# Bit's line at rest: who acts (show_bit).
+# What Bit says at rest, in its bubble: who acts (show_bit).
 ACTS_HERE = "This window acts: it continues sessions at their reset, sends the desktop notes and runs the updates."
 ACTS_THERE = "Another tabmancer dashboard acts: this window watches."
 NONE_ACTS = "No dashboard acts now: this window takes over in a few seconds."
@@ -217,6 +217,8 @@ NAMELESS = ("This window could not read its own start time, so it only shows ses
             "their reset, send desktop notes or run updates. Another tabmancer dashboard can.")
 NEW_TEAM_SECONDS = 60  # a team just made: its Team panel tab picked once a reading shows it, for this long
 SAID_MS = 7000  # how long Bit says what a key did before it says who acts again
+REST_S = 7  # seconds the bubble says this window acts (the others stay up while they are true: keys do nothing then)
+BITS_WORDS = (ACTS_THERE, NONE_ACTS, NAMELESS_REST)  # what stays in the bubble till it changes, or a click on Bit
 AFTER_OPEN_MS = 5000  # the sessions read again this soon after tabs opened: they show open by then
 MENU_TITLE = 48  # a right-click menu's heading: the title clipped to this
 SEVERITY = {"warning": look.AMBER, "error": look.RED}  # how loud what Bit says is (actions.Note's)
@@ -229,7 +231,7 @@ KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "teams"), ("h", "hand over"), 
 # The top bar's tones (viewmodel.usage_parts, account_parts) as colours.
 TONES = {"muted": look.MUTED, "text": look.TEXT, "empty": "#2a2a2a", "ok": look.GREEN, "low": look.AMBER,
          "out": look.RED}
-PANELS = ("Sessions", "Preview", "Projects", "Teams", "Bit", "Team")
+PANELS = ("Sessions", "Preview", "Projects", "Teams", "Team")
 VIEWS = (("board", "Board"), ("table", "Table"), ("live", "Live"))  # what the Sessions panel shows
 HINTS = {
     "board": f"↑ ↓ ← → pick a card · 1 2 3 or a lane's heading narrows it · / finds · {commandbar.KEY} any command",
@@ -416,6 +418,8 @@ class MainWindow(QMainWindow):
         self.ticker.timeout.connect(self.tick)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
+        self.rest_said = ""  # what Bit's bubble said at rest last (show_bit), and whether a click put it away
+        self.rest_put_away = False
         self.said_timer = QTimer(self)
         self.said_timer.setSingleShot(True)
         self.said_timer.timeout.connect(self.show_bit)
@@ -514,15 +518,18 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.setDockNestingEnabled(True)
         self.setMenuWidget(self.build_top())  # the menus, and the top bar under them
+        self.pet = bitpet.Pet(self.accent, parent=self)  # no panel of its own: it walks the others' heads
+        self.pet.way = bitpet.saved_way()
+        self.pet.set_motion(teamgraph.motion())
+        self.pet.asked.connect(self.bit_asked)
         self.docks = {name: self.dock(name) for name in PANELS}
         self.setContentsMargins(10, 0, 10, 4)  # the cards off the window's edges, on its floor
-        # The projects beside the board, Bit under it, the preview beside them all: in the side areas,
+        # The projects beside the board, the preview beside them both: in the side areas,
         # which run the window's height (the top one would take what is left over).
         docks = self.docks
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Projects"])
         self.splitDockWidget(docks["Projects"], docks["Sessions"], Qt.Orientation.Horizontal)
         self.splitDockWidget(docks["Projects"], docks["Teams"], Qt.Orientation.Vertical)  # the teams under it
-        self.splitDockWidget(docks["Sessions"], docks["Bit"], Qt.Orientation.Vertical)
         self.tabifyDockWidget(docks["Sessions"], docks["Team"])  # a tab beside the list: T, or its tab
         docks["Sessions"].raise_()
         docks["Team"].visibilityChanged.connect(self.team_panel.wake)  # behind a tab: its picture rests
@@ -543,7 +550,6 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, docks["Preview"])
         self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Preview"]], [210, 900, 390],
                          Qt.Orientation.Horizontal)
-        self.resizeDocks([docks["Sessions"], docks["Bit"]], [700, 100], Qt.Orientation.Vertical)
         self.resizeDocks([docks["Projects"], docks["Teams"]], [560, 310], Qt.Orientation.Vertical)
         self.build_menus()
         self.keybar = KeyBar(KEY_BAR, "greyed: not in the window yet",
@@ -653,12 +659,6 @@ class MainWindow(QMainWindow):
             self.drawer = Drawer(self.accent)
             box.setContentsMargins(12, 10, 6, 0)
             box.addWidget(self.drawer)
-        elif title == "Bit":
-            self.pet = bitpet.Pet(self.accent)  # Bit's line; Bit itself on the panels' floors (set_stage)
-            self.pet.way = bitpet.saved_way()
-            self.pet.set_motion(teamgraph.motion())
-            self.bit_line = self.pet.line
-            box.addWidget(self.pet)
         made.setWidget(inside)
         return made
 
@@ -1121,10 +1121,11 @@ class MainWindow(QMainWindow):
             self.account.setText(shown)
 
     def show_bit(self) -> None:
-        """Bit's line at rest: who acts. This window once it holds the lock; else another dashboard when the last
+        """Bit's words at rest: who acts. This window once it holds the lock; else another dashboard when the last
         reading found the lock held (this window's own, read just before it lost it, means another took it);
         else none, and this one takes over at its next look, unless it cannot read its own start time (it
-        never takes the lock then)."""
+        never takes the lock then). Said when it changes: this window acts for REST_S seconds, the others till
+        they change (keys do nothing then) or a click on Bit puts them away (bit_asked); always in Bit's tooltip."""
         snap = self.snap
         if snap is None:
             words = "Reading your sessions…"
@@ -1134,14 +1135,34 @@ class MainWindow(QMainWindow):
             words = ACTS_THERE
         else:
             words = NAMELESS_REST if actor.nameless() else NONE_ACTS
-        self.bit_line.setText(words)
-        self.bit_line.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
+        self.pet.tip(words)
+        if words != self.rest_said:
+            self.rest_said, self.rest_put_away = words, False
+            self.pet.say(words, look.MUTED, None if words in BITS_WORDS else REST_S)
+        elif words in BITS_WORDS and not self.rest_put_away and (self.pet.speech or ("",))[0] != words:
+            self.pet.say(words, look.MUTED)  # what was said meanwhile has had its time: back to it
+
+    @property
+    def bit_line(self) -> bitpet.Said:
+        """What Bit's bubble says now, or said at rest when none shows (text(), styleSheet())."""
+        return bitpet.Said(self.pet, self.rest_said)
+
+    def bit_asked(self) -> None:
+        """Bit clicked: what it says at rest comes back, or, while it stays in the bubble, goes away till it
+        changes."""
+        shown = (self.pet.speech or ("",))[0]
+        if shown == self.rest_said and self.rest_said in BITS_WORDS:
+            self.rest_put_away = True
+            self.pet.hush()
+        elif self.rest_said:
+            self.rest_put_away = False
+            self.pet.say(self.rest_said, look.MUTED, None if self.rest_said in BITS_WORDS else REST_S)
 
     def say(self, words: str, seconds: float = 4, colour: str = look.TEXT) -> None:
-        """Bit says what a key just did for a while (longer for longer words), then who acts again."""
-        self.bit_line.setText(words)
-        self.bit_line.setStyleSheet(f"color:{colour}; background:transparent;")
-        self.said_timer.start(max(SAID_MS, int(seconds * 1000)))
+        """Bit says what a key just did, in its bubble, for a while (longer for longer words), then who acts again."""
+        lasts = max(SAID_MS, int(seconds * 1000))
+        self.pet.say(words, colour, lasts / 1000)
+        self.said_timer.start(lasts)
 
     def say_note(self, words: str, seconds: float, severity: str) -> None:
         """What came of a key that reached past the window (opening.py), as loud as it is."""
@@ -2137,14 +2158,11 @@ class MainWindow(QMainWindow):
         self.peek_now()
 
     def peek_now(self) -> None:
-        """Bit by the clock (desktop.peek) while the window is away, minimised or in the tray, with Bit's panel
-        open (closed: no Bit anywhere); none while the window is in sight. A monitor's hands never peek."""
+        """Bit by the clock (desktop.peek) while the window is away, minimised or in the tray (b away: it knows,
+        and shows none); none while the window is in sight. A monitor's hands never peek."""
         if self.monitor:
             return
         away = (self.isMinimized() and self.isVisible()) or self.hidden_in_tray
-        if away:
-            bit = self.docks["Bit"]
-            away = not bit.isHidden() or bool(bit.property(IN_TRAY))  # floating, it went to the tray too
         if away and self.peek is None:
             self.peek = peek.Peek(self.accent)
             self.peek.forward.connect(self.come_forward)

@@ -22,7 +22,7 @@ from PySide6.QtGui import QColor, QPixmap, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QStatusBar, QWidget
 
-from tabmancer import bitmoves
+from tabmancer import bitart, bitmoves
 from tabmancer.config import merge_json, read_json
 from tabmancer.desktop import bitpet, look
 
@@ -474,8 +474,8 @@ def test_where_it_was_dropped_is_kept_as_its_floor_and_how_far_along_and_anythin
     assert bitpet.saved_place() == bitpet.HOME
     merge_json("config.json", pet="perch", bit_at=[0.5, 0.5])  # the old choice and 2D place: ignored
     assert bitpet.saved_place() == bitpet.HOME
-    for bad in (["dock-bit"], ["dock-bit", 1.5], ["dock-bit", -0.1], ["", 0.5], [3, 0.5], ["dock-bit", True],
-                ["dock-bit", "0.5"], {"dock-bit": 0.5}, None, ["dock-bit", 0.1, 0.2]):
+    for bad in (["dock-teams"], ["dock-teams", 1.5], ["dock-teams", -0.1], ["", 0.5], [3, 0.5], ["dock-teams", True],
+                ["dock-teams", "0.5"], {"dock-teams": 0.5}, None, ["dock-teams", 0.1, 0.2]):
         merge_json("config.json", bit_on=bad)
         assert bitpet.saved_place() == bitpet.HOME, bad
     assert bitpet.save_place("dock-preview", 1.7) and read_json("config.json")["bit_on"] == ["dock-preview", 1.0]
@@ -523,7 +523,9 @@ def stage(qapp):
     window. Closed after the test."""
     made = []
 
-    def make(width: int = 900, height: int = 520) -> tuple[QMainWindow, bitpet.Pet, Takes]:
+    def make(width: int = 900, height: int = 520, home: bool = True) -> tuple[QMainWindow, bitpet.Pet, Takes]:
+        if home and (read_json("config.json") or {}).get("bit_on") is None:
+            merge_json("config.json", bit_on=["dock-teams", 0.0])  # most tests start it on the panel under the list
         host = QMainWindow()
         top = Takes()
         top.setFixedHeight(40)
@@ -536,23 +538,26 @@ def stage(qapp):
         host.setCentralWidget(middle)
         host.setDockNestingEnabled(True)
         docks = {}
-        for name in ("Sessions", "Team", "Bit", "Preview"):
+        for name in ("Sessions", "Team", "Teams", "Preview"):
             dock = QDockWidget(name, host)
             dock.setObjectName(f"dock-{name.lower()}")
             docks[name] = dock
         table, preview = Takes(), Takes()
-        pet = bitpet.Pet(look.ACCENT, seed=3)
+        pet = bitpet.Pet(look.ACCENT, seed=3, parent=host)
         docks["Sessions"].setWidget(table)
         docks["Team"].setWidget(QWidget())
-        docks["Bit"].setWidget(pet)
+        under = Takes()  # a panel under the Sessions list, as Bit's was: a floor of its own
+        under.setMinimumHeight(60)
+        docks["Teams"].setWidget(under)
         docks["Preview"].setWidget(preview)
         host.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Sessions"])
         host.splitDockWidget(docks["Sessions"], docks["Preview"], Qt.Orientation.Horizontal)
-        host.splitDockWidget(docks["Sessions"], docks["Bit"], Qt.Orientation.Vertical)
+        host.splitDockWidget(docks["Sessions"], docks["Teams"], Qt.Orientation.Vertical)
         host.tabifyDockWidget(docks["Sessions"], docks["Team"])
         docks["Sessions"].raise_()
         host.resize(width, height)
         host.docks, host.preview = docks, preview
+        host.resizeDocks([docks["Sessions"], docks["Teams"]], [height - 150, 100], Qt.Orientation.Vertical)
         pet.set_stage(bitpet.Stage(host, lambda: area_of(host), docks.values()))
         host.show()
         qapp.processEvents()
@@ -602,30 +607,32 @@ def after_layout(qapp) -> None:
         QTest.qWait(1)
 
 
-def test_bit_starts_on_its_own_panels_floor_drawn_over_the_window_its_line_alone_in_its_panel(qapp, stage):
-    """Never dropped yet: on Bit's panel's floor (in its title strip, its feet on the strip's foot), at the left
-    end, over everything else in the window."""
-    host, pet, _ = stage()
+def test_bit_starts_on_the_sessions_floor_drawn_over_the_window_with_no_panel_of_its_own(qapp, stage):
+    """Never dropped yet: on the Sessions panel's floor (in its title strip, its feet on the strip's foot), at
+    the left end, over everything else in the window; Bit is no panel of the window's."""
+    host, pet, _ = stage(home=False)
     bit = pet.stage.bit
     assert bit.isVisible() and bit.parentWidget() is host and bit.geometry() == pet.at
-    panel = in_window(host, host.docks["Bit"])
-    assert feet(pet) == floor_of(host, "Bit") and pet.at.left() == panel.left() and pet.life.on == "dock-bit"
-    assert pet.line.geometry() == pet.rect()  # its words in its own panel
+    panel = in_window(host, host.docks["Sessions"])
+    assert feet(pet) == floor_of(host, "Sessions") and pet.at.left() == panel.left() and pet.life.on == "dock-sessions"
+    assert pet.size() == QSize(0, 0) and pet.parentWidget() is host  # no panel, nothing of it to see
     kids = [kid for kid in host.children() if isinstance(kid, QWidget)]
-    assert kids[-2:] == [bit, pet.stage.card]  # over everything else
+    assert kids[-3:] == [bit, pet.stage.card, pet.stage.speech]  # over everything else, its words over all
 
 
-def test_bits_line_is_in_the_ui_font_numbers_and_all(qapp, stage):
-    """Bit's line says words, so it is in the window's UI font (not the mono one): a number inside the sentence
-    is in the sentence's font, and the font stays as the words told it change."""
-    host, pet, _ = stage()
+def test_bits_words_are_a_bubble_in_the_ui_font_numbers_and_all(qapp, stage):
+    """What Bit says is words, so they are in the window's UI font (not the mono one): a number inside the
+    sentence is in the sentence's font."""
+    _host, pet, _ = stage()
+    speech = pet.stage.speech
     assert look.ui_family() != look.mono_family()  # else the test says nothing
-    assert pet.line.font().family() == look.ui_family()
-    pet.line.setText("Hi! 2 were open when you shut down.")
-    host.show()
-    qapp.processEvents()
-    assert pet.line.font().family() == look.ui_family() and not pet.line.font().fixedPitch()
-    assert pet.line.font().pointSizeF() == 9.5
+    assert speech.font().family() == look.ui_family() and not speech.font().fixedPitch()
+    assert speech.font().pointSizeF() == 9.5
+    assert not speech.isVisible()  # nothing said: no bubble
+    pet.say("Hi! 2 were open when you shut down.", look.TEXT, 5)
+    assert speech.isVisible() and speech.words == "Hi! 2 were open when you shut down."
+    pet.hush()
+    assert not speech.isVisible() and pet.speech is None
 
 
 def test_the_floors_are_the_panels_in_sight_and_the_windows_bottom(qapp, stage):
@@ -638,7 +645,7 @@ def test_the_floors_are_the_panels_in_sight_and_the_windows_bottom(qapp, stage):
     def names() -> list[str]:
         return [ledge.name for ledge in pet.ledges()]
 
-    assert names() == ["dock-sessions", "dock-bit", "dock-preview", bitpet.WINDOW_FLOOR]
+    assert names() == ["dock-sessions", "dock-teams", "dock-preview", bitpet.WINDOW_FLOOR]
     bottom = pet.ledges()[-1]
     assert (bottom.left, bottom.right) == (0.0, (area.width() - bitpet.SPRITE_W) / bitpet.OCTANT)
     assert area.y() + bottom.y * bitpet.OCTANT + bitpet.SPRITE_H == host.statusBar().geometry().top()
@@ -649,7 +656,7 @@ def test_the_floors_are_the_panels_in_sight_and_the_windows_bottom(qapp, stage):
     assert area.x() + sessions.right * bitpet.OCTANT + bitpet.SPRITE_W == panel.right() + 1
     docks["Team"].raise_()
     after_layout(qapp)
-    assert names() == ["dock-team", "dock-bit", "dock-preview", bitpet.WINDOW_FLOOR]
+    assert names() == ["dock-team", "dock-teams", "dock-preview", bitpet.WINDOW_FLOOR]
     docks["Sessions"].raise_()
     docks["Preview"].setFloating(True)
     after_layout(qapp)
@@ -674,7 +681,11 @@ def test_a_panel_says_where_its_floor_and_the_room_its_title_strip_leaves_are(qa
     assert area.y() + preview.y * bitpet.OCTANT + bitpet.SPRITE_H == panel.top() + 52
     assert area.x() + preview.left * bitpet.OCTANT == panel.left() + 30
     assert area.x() + preview.right * bitpet.OCTANT + bitpet.SPRITE_W == panel.left() + 30 + bitpet.SPRITE_W + 40
-    dock.setProperty("bitRight", 30 + bitpet.SPRITE_W - 1)
+    dock.setProperty("bitRight", 30 + bitpet.SPRITE_W - 1)  # too narrow for Bit's whole picture: a slim floor
+    slim = next(ledge for ledge in pet.ledges() if ledge.name == "dock-preview")
+    assert slim.slim and area.x() + slim.left * bitpet.OCTANT + bitpet.SLIM_FROM == panel.left() + 30
+    assert area.x() + slim.right * bitpet.OCTANT + bitpet.SLIM_TO == panel.left() + 30 + bitpet.SPRITE_W - 1
+    dock.setProperty("bitRight", 30 + bitpet.SLIM_TO - bitpet.SLIM_FROM - 1)  # not even the slim moves' room
     assert "dock-preview" not in [ledge.name for ledge in pet.ledges()]
     dock.setProperty("bitRight", True)  # not a number: the whole width
     assert "dock-preview" in [ledge.name for ledge in pet.ledges()]
@@ -707,7 +718,7 @@ def test_bit_starts_where_it_was_dropped_last_and_on_its_own_panel_when_that_pan
     assert abs(pet.at.left() - (panel.left() + (panel.width() - bitpet.SPRITE_W) / 2)) <= 1
     merge_json("config.json", bit_on=["dock-gone", 0.5])
     _, pet, _ = stage()
-    assert pet.life.on == "dock-bit"
+    assert pet.life.on == "dock-sessions"  # home: the Sessions panel's floor
 
 
 def test_the_frame_timer_is_a_precise_one_and_still_only_single_shot_timers_run(qapp, stage):
@@ -736,19 +747,16 @@ def test_with_no_window_to_live_on_nothing_runs(qapp):
         pet.deleteLater()
 
 
-def test_out_of_sight_nothing_runs_and_its_panel_closed_there_is_no_bit(qapp, stage):
-    """Its panel closed, or the window minimised: every timer stops (closed: Bit gone from the window too); back
-    in sight, they wait again."""
+def test_out_of_sight_nothing_runs_and_a_panel_closed_is_no_end_of_bit(qapp, stage):
+    """The window minimised: every timer stops; back in sight, they wait again. A panel closed (any one: Bit has
+    none of its own) leaves Bit on the window, on the floor under it."""
     host, pet, _ = stage()
     settle(qapp, pet)
-    at = QRect(pet.at)
-    host.docks["Bit"].close()
+    host.docks["Teams"].close()
     after_layout(qapp)
-    assert running(pet) == set() and not pet.stage.bit.isVisible() and pet.at.isNull()
-    host.docks["Bit"].show()
-    after_layout(qapp)
-    assert running(pet) == {"blink", "move", "doze"} and pet.stage.bit.isVisible()
-    assert pet.at == at and pet.life.on == "dock-bit"  # back on its panel's floor, where it was
+    settle(qapp, pet)
+    assert pet.stage.bit.isVisible() and not pet.at.isNull() and pet.life.on != "dock-teams"
+    assert running(pet) == {"blink", "move", "doze"}
     host.setWindowState(Qt.WindowState.WindowMinimized)
     qapp.processEvents()
     assert running(pet) == set()
@@ -760,7 +768,7 @@ def test_out_of_sight_nothing_runs_and_its_panel_closed_there_is_no_bit(qapp, st
 def test_strolls_on_the_window_go_along_its_floors_and_never_rest_over_a_panels_content(qapp, stage):
     host, pet, _ = stage()
     settle(qapp, pet)
-    floors = {floor_of(host, name) for name in ("Sessions", "Bit", "Preview")}
+    floors = {floor_of(host, name) for name in ("Sessions", "Teams", "Preview")}
     floors.add(host.statusBar().geometry().top())
     places = set()
     for _ in range(60):
@@ -783,13 +791,15 @@ def test_a_session_needing_you_brings_a_call_and_a_call_again_till_none_does(qap
     assert running(pet) == {"blink", "move", "doze"}
 
 
-def test_away_draws_no_bit_and_its_line_stays(qapp, stage):
-    _, pet, _ = stage()
+def test_away_draws_no_bit_and_its_words_stay(qapp, stage):
+    host, pet, _ = stage()
     settle(qapp, pet)
-    pet.line.setText("hello")
+    pet.say("hello", look.TEXT)
     pet.set_way("away")
+    speech = pet.stage.speech
     assert pet.at.isNull() and not pet.stage.bit.isVisible() and running(pet) == set()
-    assert pet.line.text() == "hello" and pet.line.geometry() == pet.rect()
+    assert speech.isVisible() and speech.words == "hello"  # in the window's bottom corner, where Bit would stand
+    assert speech.geometry().bottom() < area_of(host).bottom() and speech.geometry().left() >= 0
     pet.set_mood(0, 1)  # no call: nothing to show it
     assert running(pet) == set()
     pet.set_way("pixels")
@@ -860,18 +870,18 @@ def test_dragged_bit_goes_with_the_mouse_and_let_go_falls_onto_the_floor_under_i
     QTest.mouseMove(handle, over)
     QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=over)
     assert not pet.dragging and pet.hand is None and table.clicks == 0
-    assert pet.life.action == "fall" and pet.life.fall_to == "dock-bit"
-    panel = in_window(host, host.docks["Bit"])
+    assert pet.life.action == "fall" and pet.life.fall_to == "dock-teams"
+    panel = in_window(host, host.docks["Teams"])
     x = over.x() - own.x()
     saved = read_json("config.json")["bit_on"]
-    assert saved == ["dock-bit", round((x - panel.left()) / (panel.width() - bitpet.SPRITE_W), 4)]
+    assert saved == ["dock-teams", round((x - panel.left()) / (panel.width() - bitpet.SPRITE_W), 4)]
     drops = []
     while pet.life.action == "fall":
         was = pet.at.top()
         pet.step()
         pet.ticker.stop()
         drops.append(pet.at.top() - was)
-    assert max(drops) > drops[0] and feet(pet) == floor_of(host, "Bit") and pet.at.left() == x
+    assert max(drops) > drops[0] and feet(pet) == floor_of(host, "Teams") and pet.at.left() == x
     pet.go()
     settle(qapp, pet)
     assert "call" in running(pet)  # down: its call comes
@@ -885,7 +895,7 @@ def test_a_press_without_a_drag_is_a_click(qapp, stage):
     QTest.mousePress(host.windowHandle(), Qt.MouseButton.LeftButton, pos=at)
     assert pet.life.resting()  # nothing yet: it may be a drag
     QTest.mouseRelease(host.windowHandle(), Qt.MouseButton.LeftButton, pos=at)
-    assert pet.life.action == "jump" and (read_json("config.json") or {}).get("bit_on") is None
+    assert pet.life.action == "jump" and read_json("config.json")["bit_on"] == ["dock-teams", 0.0]  # no new place
 
 
 def test_with_motion_off_bit_can_still_be_dragged_and_is_on_its_floor_at_once(qapp, stage):
@@ -1058,7 +1068,7 @@ def test_done_with_no_card_to_carry_bit_walks_to_it_and_cheers_and_out_of_sight_
     for at, picture in ((None, None), (row_in(host, down=150, w=100)[0], None),  # the Table: where it was, no card
                         (row, card), (nearly.translated(1, 0), card)):
         pet.life.rest()
-        assert pet.life.put_on("dock-bit", 0.0)  # off where it goes
+        assert pet.life.put_on("dock-teams", 0.0)  # off where it goes
         pet.done(at, picture, lambda: row)
         aimed(qapp, pet)
         assert pet.carried is None and pet.life.then == "cheer" and pet.life.goal is not None
@@ -1130,7 +1140,7 @@ def test_a_panel_raised_brings_its_tab_to_the_front_and_only_then_is_bit_raised_
         sessions.raise_()
         qapp.processEvents()
         assert seen[-1:] == [True]  # its tab to the front
-        assert [kid for kid in host.children() if isinstance(kid, QWidget)][-2:] == [stage.bit, stage.card]  # then Bit
+        assert [kid for kid in host.children() if isinstance(kid, QWidget)][-3:] == [stage.bit, stage.card, stage.speech]
         moved = []
         stage.moved.connect(lambda: moved.append(1))
         host.resize(600, 450)  # the window resized: drawn again, once the layout settled
@@ -1141,3 +1151,155 @@ def test_a_panel_raised_brings_its_tab_to_the_front_and_only_then_is_bit_raised_
         host.close()
         host.deleteLater()
         qapp.processEvents()
+
+
+# --- a panel too narrow for all of Bit: a slim floor --------------------------------------------------------
+
+# A panel's title strip leaving 54 px (a rail head's room) beside a wide one and the window's bottom: a slim
+# floor's span is for Bit's top left, so that the columns the slim moves draw on (SLIM_FROM..SLIM_TO) are in the room.
+SLIM_LEFT = (0.0 - bitpet.SLIM_FROM) / bitpet.OCTANT
+SLIM_RIGHT = (54.0 - bitpet.SLIM_TO) / bitpet.OCTANT
+S = bitpet.Ledge("s", 30.0, SLIM_LEFT, SLIM_RIGHT, True)
+WIDE_ABOVE = bitpet.Ledge("w", 10.0, 40.0, 100.0)
+SLIM_FLOORS = (S, WIDE_ABOVE, BOTTOM)
+_columns: dict = {}
+
+
+def drawn(frame) -> tuple[int, int]:
+    """The first and last column of Bit's picture with anything drawn on it."""
+    key = (frame.pose, bitpet.effects_key(frame))
+    if key not in _columns:
+        image = bitpet.sprite(frame).toImage()
+        cols = [x for x in range(image.width()) if any(image.pixelColor(x, y).alpha() for y in range(image.height()))]
+        _columns[key] = (min(cols), max(cols)) if cols else (bitpet.SPRITE_W, -1)
+    return _columns[key]
+
+
+def test_the_slim_moves_are_the_ones_that_stay_in_their_columns(qapp):
+    """What the slim floors rest on: every move in SLIM draws only in SLIM_FROM to SLIM_TO (measured at points of
+    every move, both ways, every call and eyes), and the ones left out are those that reach out of them."""
+    inside, outside = set(), set()
+    for action in bitmoves.TRAITS:
+        for direction, call, eyes, beat in itertools.product((1, -1), bitmoves.CALLS, ("normal", "alarm", "sleep"),
+                                                            (0, 5, 12, 25, 47, 80)):
+            context = bitmoves.Context(beat=beat, frame=beat * 2, direction=direction, distance=beat * 1.2,
+                                       gait=beat / 7, eyes=eyes, call=call, working=True)
+            made = bitmoves.frame(action, context)
+            first, last = drawn(bitart.Frame(bitart.themed(made.pose, (217, 119, 87)), made.effects))
+            (inside if bitpet.SLIM_FROM <= first and last < bitpet.SLIM_TO else outside).add(action)
+    assert not (bitpet.SLIM & outside), bitpet.SLIM & outside  # none of the slim moves reaches out
+    assert outside - bitpet.SLIM >= {"call", "alarm", "cheer", "dance", "yawn", "wake", "jump"}
+
+
+def test_on_a_slim_floor_bit_never_draws_outside_its_room_whatever_happens_to_it(qapp):
+    """Moves, clicks, a doze and a start from it, work to do: every frame it stands on the slim floor, its picture
+    is inside the room (a blend out of a wide pose included)."""
+    stood = 0
+    for seed in range(4):
+        bit = on(S, S.left + 2.0, seed=seed, floors=SLIM_FLOORS)
+        rng = random.Random(seed)
+        now = 0.0
+        for frame in range(1500):
+            if bit.resting() and rng.random() < 0.1:
+                what = rng.choice(("move", "click", "doze", "rouse", "work"))
+                now += 2.0
+                if what == "move":
+                    bit.next_move(WIDE, HIGH)
+                elif what == "click":
+                    bit.click(now)
+                elif what == "doze":
+                    bit.doze()
+                elif what == "rouse":
+                    bit.rouse()
+                else:
+                    bit.set_mood(1, 0)
+            bit.advance(WIDE, HIGH)
+            first, last = drawn(bit.picture(ACCENT))
+            if bit.on == "s" and bit.action not in bitpet.AIR:
+                stood += 1
+                assert bitpet.SLIM_FROM <= first and last < bitpet.SLIM_TO, (seed, frame, bit.action, first, last)
+    assert stood > 3000  # it stood there for most of it
+
+
+def test_a_call_or_a_cheer_on_a_slim_floor_goes_to_a_floor_with_room_first(qapp):
+    """No room for arms up: it hops from where it stands onto the nearest floor with room, and calls (or cheers)
+    there; what it does on the slim floor stays slim."""
+    for how in ("call", "cheer"):
+        bit = on(S, S.left + 2.0, floors=SLIM_FLOORS)
+        if how == "call":
+            bit.set_mood(0, 1)
+        else:
+            bit.cheer()
+        assert bit.action == "hop" and bit.then == how  # no call standing there
+        for _ in range(600):
+            bit.advance(WIDE, HIGH)
+            if bit.action == how:
+                break
+        assert bit.action == how and bit.on in ("w", bitpet.WINDOW_FLOOR), how
+        assert not next(ledge for ledge in SLIM_FLOORS if ledge.name == bit.on).slim
+    quiet = on(S, S.left + 2.0, floors=SLIM_FLOORS)
+    quiet.click(1.0)  # a click: an eyes-wide look and a bounce on the spot, no arms out
+    assert quiet.on == "s" and quiet.action in bitpet.SLIM_OK
+    quiet.doze()
+    assert quiet.action == "nod"  # no yawn with its arms out: it nods off
+    only = on(S, S.left + 2.0, floors=(S,))  # no floor with room at all: it stays and does what fits
+    only.set_mood(0, 1)
+    assert only.on == "s" and only.action in bitpet.SLIM_OK
+
+
+def test_a_floor_is_slim_by_the_room_its_panel_leaves_and_a_drop_reaches_every_head(qapp, stage):
+    """Measured from each panel's room, never from which panel it is: wide enough for the picture, a floor for
+    every move; narrower but wide enough for the slim moves, a slim floor; narrower, none. Let go over any
+    floor's span a little above it, Bit falls onto that floor."""
+    host, pet, _ = stage()
+    dock = host.docks["Preview"]
+    dock.setProperty("bitLeft", 20)
+    for room, slim in ((bitpet.SPRITE_W, False), (bitpet.SPRITE_W - 1, True), (bitpet.SLIM_TO - bitpet.SLIM_FROM, True)):
+        dock.setProperty("bitRight", 20 + room)
+        found = next(ledge for ledge in pet.ledges() if ledge.name == "dock-preview")
+        assert found.slim is slim, room
+    dock.setProperty("bitRight", 20 + bitpet.SLIM_TO - bitpet.SLIM_FROM - 1)
+    assert "dock-preview" not in [ledge.name for ledge in pet.ledges()]
+    dock.setProperty("bitRight", 20 + 54)  # a rail head's room: a slim floor
+    life = pet.life
+    life.set_ledges(pet.ledges())
+    assert [ledge.name for ledge in life.ledges if ledge.slim] == ["dock-preview"]
+    for ledge in life.ledges:
+        for along in (0.0, 0.5, 1.0):
+            at = life.under(ledge.at(along), ledge.y - 6.0)
+            assert at is not None and at.name == ledge.name, (ledge.name, along, at and at.name)
+
+
+def test_bits_words_are_a_bubble_over_it_or_under_it_with_no_room_above_never_taking_a_click(qapp, stage):
+    host, pet, _ = stage()
+    speech = pet.stage.speech
+    assert speech.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    pet.life.put_on("dock-teams", 0.5)
+    pet.draw()
+    pet.say("Hello there", look.TEXT)
+    at, said = pet.at, speech.geometry()
+    assert said.bottom() < at.top() and said.top() >= 0  # over it
+    assert abs(said.center().x() - at.center().x()) <= 2 or said.left() == bitpet.BUBBLE_EDGE
+    pet.life.put_on("dock-sessions", 0.0)
+    host.menuWidget().setFixedHeight(4)  # no room above it in the window
+    after_layout(qapp)
+    pet.life.put_on("dock-sessions", 0.0)
+    pet.draw()
+    assert speech.below and speech.geometry().top() > pet.at.bottom() - 2
+    pet.say("A very long word " * 30, look.AMBER)  # wraps, and stays inside the window
+    assert speech.width() <= bitpet.BUBBLE_MOST and speech.geometry().right() < host.width()
+    pet.hush()
+    assert not speech.isVisible()
+    pet.say("for a moment", look.TEXT, 0.01)
+    QTest.qWait(80)
+    assert not speech.isVisible() and pet.speech is None  # its time is up
+
+
+def test_clicking_bit_asks_what_it_said_last(qapp, stage):
+    host, pet, _ = stage()
+    heard = []
+    pet.asked.connect(lambda: heard.append(1))
+    bit = pet.stage.bit
+    at = bit.mapTo(host, own_pixel(bit))
+    QTest.mouseClick(host.windowHandle(), Qt.MouseButton.LeftButton, pos=at)
+    assert heard == [1]

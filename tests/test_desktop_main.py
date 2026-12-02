@@ -25,7 +25,16 @@ import shiboken6
 from PySide6.QtCore import QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QContextMenuEvent, QTextDocument
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QLabel, QMenu, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDockWidget,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QPushButton,
+    QWidget,
+)
 from qt_later import later  # noqa: F401  (a fixture)
 
 from tabmancer import (
@@ -152,7 +161,7 @@ def test_it_opens_on_the_demo(qapp, window):
     assert shown.snap is not None and len(shown.snap.sessions) >= len(demo.SESSIONS)  # and the team's agy member
     listed = len(shown.snap.sessions)
     assert shown.info.text() == VM.info_words(listed, 0, 14)[0] == f"{listed} sessions, last 14 days"
-    assert list(shown.docks) == ["Sessions", "Preview", "Projects", "Teams", "Bit", "Team"]
+    assert list(shown.docks) == ["Sessions", "Preview", "Projects", "Teams", "Team"]
     assert all(dock.isVisible() for dock in shown.docks.values())
     assert shown.windowTitle() == "tabmancer"
     assert [w for w in qapp.topLevelWidgets() if w.isVisible()] == [shown]  # no panel a window of its own
@@ -186,6 +195,8 @@ def test_short_of_room_the_plan_goes_then_the_email_is_cut(qapp, window):
     read(qapp, shown)
     assert plain(shown.account.text()) == "you@example.com · Max 5x"
     shown.resize(860, 950)
+    qapp.processEvents()
+    shown.topbar.setMaximumWidth(shown.topbar.width() - 90)  # the window's own least width may leave room: take it
     qapp.processEvents()
     shown.fit_accounts()
     narrow = plain(shown.account.text())
@@ -1655,13 +1666,14 @@ def test_a_greyed_line_of_question_mark_says_why_and_runs_nothing(qapp, window, 
 
 def test_b_makes_bit_lively_calm_or_away_and_the_terminals_bit_too(qapp, window):
     """b in the window (Sinan's call, 2026-11-27: the pet): lively, calm, away and lively again, saved as the
-    terminal's b saves it (config.json "mascot"), said on Bit's line. Calm makes the team views calm too
-    (teamgraph.motion); away leaves no Bit on the window, its line staying in its panel. The terminal's "blocks"
+    terminal's b saves it (config.json "mascot"), said in Bit's bubble. Calm makes the team views calm too
+    (teamgraph.motion); away leaves no Bit on the window, its words staying in the bubble. The terminal's "blocks"
     reads lively here."""
     merge_json("config.json", mascot="blocks")
     shown = window()
+    read(qapp, shown)
     pet = shown.pet
-    assert shown.bit_line is pet.line and pet.way == "pixels" and not pet.at.isNull()
+    assert pet.way == "pixels" and not pet.at.isNull()
     for way in ("calm", "away", "pixels"):
         shown.actions_by_key["b"].trigger()
         assert pet.way == way and read_json("config.json")["mascot"] == way
@@ -1669,7 +1681,7 @@ def test_b_makes_bit_lively_calm_or_away_and_the_terminals_bit_too(qapp, window)
         assert pet.life.calm == (way == "calm") and (teamgraph.motion() == "calm") == (way == "calm")
         assert pet.at.isNull() == (way == "away") and pet.stage.bit.isVisible() == (way != "away")
         if way == "away":
-            assert not any(timer.isActive() for timer in pet.timers) and pet.line.geometry() == pet.rect()
+            assert not any(timer.isActive() for timer in pet.timers) and pet.stage.speech.isVisible()
 
 
 def test_bit_walks_the_panels_floors_and_the_windows_bottom_with_no_stage_to_pick_and_an_old_pick_ignored(
@@ -1692,9 +1704,9 @@ def test_bit_walks_the_panels_floors_and_the_windows_bottom_with_no_stage_to_pic
     assert read_json("config.json")["pet"] == "floor"
     life = pet.life
     floors = {ledge.name: ledge for ledge in life.ledges}
-    def room_for_bit(dock) -> bool:  # a title strip that says its room (its dock head does): wide enough for Bit
+    def room_for_bit(dock) -> bool:  # a title strip that says its room (its dock head does): wide enough for the slim
         left, right = bitpet.number(dock.property(bitpet.ROOM_LEFT)), bitpet.number(dock.property(bitpet.ROOM_RIGHT))
-        return left is None or right is None or right - left >= bitpet.SPRITE_W
+        return left is None or right is None or right - left >= bitpet.SLIM_TO - bitpet.SLIM_FROM
 
     in_sight = {dock.objectName() for dock in shown.docks.values()
                 if dock.isVisible() and not dock.isFloating() and not dock.visibleRegion().isEmpty()
@@ -1708,14 +1720,16 @@ def test_bit_walks_the_panels_floors_and_the_windows_bottom_with_no_stage_to_pic
     assert area.y() + bottom.y * bitpet.OCTANT + bitpet.SPRITE_H == pytest.approx(area.bottom() + 1)
     assert bottom.left == 0 and bottom.right * bitpet.OCTANT == pytest.approx(area.width() - bitpet.SPRITE_W)
     here = life.ledge()
-    assert here is not None and here.name == bitpet.HOME[0]  # never dropped: on its own panel's floor
-    assert bit.geometry().bottom() + 1 == shown.docks["Bit"].widget().mapTo(shown, QPoint(0, 0)).y()
+    assert here is not None and here.name == bitpet.HOME[0] == "dock-sessions"  # never dropped: home, on Sessions
+    assert bit.geometry().bottom() + 1 == shown.docks["Sessions"].widget().mapTo(shown, QPoint(0, 0)).y()
+    assert "Bit" not in shown.docks and not hasattr(shown, "bit_dock")  # no panel of its own
 
 
 def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_panel_and_goes_with_its_own_panel(
         qapp, window):
     """Board, Table, Live, the Sessions panel closed, floating or behind a tab: Bit where it is, on the window.
-    A panel raised: Bit raised over it again. Bit's panel closed: no Bit anywhere; back, Bit back where it was."""
+    A panel raised: Bit raised over it again. Bit away (b): none anywhere; back, Bit back where it was."""
+    merge_json("config.json", bit_on=[bitpet.WINDOW_FLOOR, 0.3])  # on the window's bottom: no panel's head moves it
     shown = window()
     read(qapp, shown)
     pet, dock = shown.pet, shown.docks["Sessions"]
@@ -1739,12 +1753,12 @@ def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_pa
         assert bit.isVisible(), where
     dock.raise_()  # a panel raised: Bit over it again
     qapp.processEvents()
-    assert [kid for kid in shown.children() if isinstance(kid, QWidget)][-2:] == [bit, pet.stage.card]
+    assert [kid for kid in shown.children() if isinstance(kid, QWidget)][-3:] == [bit, pet.stage.card, pet.stage.speech]
     at = QRect(bit.geometry())
-    shown.docks["Bit"].close()
+    pet.set_way("away")
     qapp.processEvents()
     assert not bit.isVisible() and not pet.stage.card.isVisible() and not pet.lively()
-    shown.docks["Bit"].show()
+    pet.set_way("pixels")
     qapp.processEvents()
     pet.pause()
     assert bit.isVisible() and bit.geometry() == at
@@ -1789,8 +1803,8 @@ def test_bit_dropped_somewhere_falls_to_a_floor_and_opens_there_in_the_next_wind
 def test_minimised_or_in_the_tray_bit_peeks_by_the_clock_told_what_bit_here_is_and_a_click_brings_the_window_back(
         qapp, window, monkeypatch):
     """Away (minimised, or in the tray), Bit by the clock (desktop.peek), told what Bit in the window is told; a
-    click on it: the window back, and Bit by the clock gone. With Bit's panel closed or b away: none. Closed for
-    good, the window takes it with it."""
+    click on it: the window back, and Bit by the clock gone. With b away: none. Closed for good, the window takes
+    it with it."""
     monkeypatch.setattr(peek, "busy", lambda: False)
     shown = window()
     read(qapp, shown)
@@ -1809,17 +1823,7 @@ def test_minimised_or_in_the_tray_bit_peeks_by_the_clock_told_what_bit_here_is_a
     assert not shown.isVisible() and by_clock.isVisible()
     shown.come_forward()
     assert shown.isVisible() and not by_clock.isVisible()
-    shown.docks["Bit"].setFloating(True)  # floating, it goes to the tray with the window: still Bit's panel open
-    shown.to_tray()
-    assert by_clock.isVisible()
-    shown.come_forward()
-    shown.docks["Bit"].setFloating(False)
-    shown.docks["Bit"].close()
-    shown.showMinimized()
-    qapp.processEvents()
-    assert not by_clock.isVisible()  # its panel closed: no Bit anywhere
     shown.showNormal()
-    shown.docks["Bit"].show()
     shown.bit_key()
     shown.bit_key()
     assert shown.pet.way == "away"
@@ -1982,3 +1986,61 @@ def test_the_demo_puts_the_world_back(qapp, monkeypatch, later):  # noqa: F811
     assert {name: os.environ.get(name) for name in frame.DEMO_ENV} == before
     assert sessions._agents_json is agents
     assert not shiboken6.isValid(kept[0])  # deleted on the GUI thread as run ends
+
+
+def test_who_acts_is_in_bits_bubble_for_a_while_when_it_is_this_window_and_till_a_click_when_it_is_not(qapp, window):
+    """No panel for Bit's line: this window acting is said for REST_S seconds when it starts; another's, or none,
+    stays up through other words till it changes or a click on Bit puts it away (and the next change brings it)."""
+    shown = window()
+    read(qapp, shown)
+    pet = shown.pet
+    shown.engine.state.acts = True
+    shown.show_bit()
+    assert pet.speech and pet.speech[0] == main.ACTS_HERE
+    assert pet.hush_timer.isActive() and pet.hush_timer.interval() == main.REST_S * 1000
+    assert pet.stage.bit.toolTip() == main.ACTS_HERE
+    pet.hush()
+    shown.show_bit()  # unchanged: said once, not again
+    assert pet.speech is None and shown.bit_line.text() == main.ACTS_HERE
+    shown.engine.state.acts = False
+    shown.snap = dataclasses.replace(shown.snap, acting={"pid": 4242, "started": "made-up", "command": "tabmancer"})
+    shown.show_bit()
+    assert pet.speech[0] == main.ACTS_THERE and not pet.hush_timer.isActive()  # no time limit
+    shown.say("Pinned.", 2)  # a key's words come over it ...
+    assert pet.speech[0] == "Pinned."
+    shown.said_timer.timeout.emit()
+    shown.show_bit()  # ... and it comes back after them
+    assert pet.speech[0] == main.ACTS_THERE
+    shown.bit_asked()  # a click puts it away till it changes
+    assert pet.speech is None and shown.rest_put_away
+    shown.show_bit()
+    assert pet.speech is None
+    shown.bit_asked()  # a click again: said again
+    assert pet.speech[0] == main.ACTS_THERE and not shown.rest_put_away
+    shown.snap = dataclasses.replace(shown.snap, acting=None)
+    shown.bit_asked()
+    shown.show_bit()
+    assert pet.speech[0] in (main.NONE_ACTS, main.NAMELESS_REST) and not pet.hush_timer.isActive()
+
+
+def test_a_layout_saved_with_the_old_bit_panel_still_restores_and_bit_stands_on_a_floor(qapp, window):
+    """The window that had the Bit dock saved its name in the layout: restoring it names no dock any more, and
+    Qt leaves it out; the rest of the layout and Bit's floors are the same."""
+    shown = window()
+    read(qapp, shown)
+    old = QMainWindow()
+    old.resize(shown.size())
+    for name in ("dock-sessions", "dock-bit", "dock-preview", "dock-teams", "dock-projects", "dock-team"):
+        dock = QDockWidget(name, old)
+        dock.setObjectName(name)
+        dock.setWidget(QWidget())
+        old.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+    old.setCentralWidget(QWidget())
+    state = old.saveState(frame.LAYOUT_VERSION)
+    assert shown.restoreState(state, frame.LAYOUT_VERSION)
+    qapp.processEvents()
+    assert "Bit" not in shown.docks and not shown.findChildren(QDockWidget, "dock-bit")
+    assert all(dock.isVisible() for dock in shown.docks.values())
+    pet = shown.pet
+    pet.life.set_ledges(pet.ledges())
+    assert pet.life.on in {ledge.name for ledge in pet.life.ledges} or pet.life.on == bitpet.WINDOW_FLOOR

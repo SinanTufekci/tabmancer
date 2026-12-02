@@ -1,10 +1,13 @@
 """Bit in the window, alive: the terminal's mascot (bitart draws it, bitmoves moves it) as a pet that walks on the
-window's floors, its line alone in its own panel.
+window's floors, and says what there is to say in a bubble at it. It has no panel of its own.
 
 Its floors (Ledge; Sinan's pick, 2026-11-30): each panel in sight in the window, in front of its tabs and not
 floating, has one along the top of its content, so Bit stands in the panel's title strip and never over what the
 panel shows (a panel's strip may say where the feet go and the room it leaves free: FLOOR_PROPERTY, ROOM_LEFT,
-ROOM_RIGHT); and the window's bottom, over the key bar, all across, is always one. The floors follow the panels
+ROOM_RIGHT); and the window's bottom, over the key bar, all across, is always one. A room narrower than Bit's
+picture but wide enough for the columns the slim moves draw on (SLIM_FROM to SLIM_TO) is a slim floor: Bit stands
+there and does only the slim moves (a call or a cheer, it hops to a floor with room first); narrower still, none.
+The floors follow the panels
 as they move, resize, close, float or come back (Stage.moved): Bit keeps its place along its floor, and falls to
 the next one below when its floor goes.
 
@@ -30,11 +33,11 @@ instead (desktop.peek), told what this Bit is told.
 Cheap when nothing happens: a still Bit is one picture, made once (Sprites keeps it). The 20 fps timer runs only
 while Bit moves, and is a precise one (Windows' coarse timers round to 15.6 ms, which made motion choppy); a
 blink, the next move, a call or a doze is a single-shot timer, and asleep it breathes twice a second. Nothing runs
-while its panel or the window is out of sight: its panel closed, there is no Bit anywhere.
+while the window is out of sight (minimised, hidden or in the tray).
 
 b picks how it lives, as in the terminal (config.json "mascot", one choice for both): lively ("pixels"; the
 terminal's "blocks" reads so too), calm (bitmoves.CALM: no hops or spins, fewer moves) or away (no Bit; its line
-stays). View ▸ Reduce motion on top: calm, or off (a still Bit, its pose changing with the news alone; it can
+stays: its words are in the bubble at the window's bottom). View ▸ Reduce motion on top: calm, or off (a still Bit, its pose changing with the news alone; it can
 still be dragged)."""
 
 from __future__ import annotations
@@ -48,20 +51,22 @@ import weakref
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QFontMetrics,
     QHideEvent,
     QImage,
     QMouseEvent,
     QPainter,
+    QPainterPath,
     QPaintEvent,
     QPixmap,
+    QPolygonF,
     QRegion,
-    QResizeEvent,
     QShowEvent,
     qRgba,
 )
-from PySide6.QtWidgets import QApplication, QDockWidget, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QWidget
 
 from .. import bitart, bitmoves
 from ..config import merge_json, read_json
@@ -78,7 +83,11 @@ FRAME_MS = 1000 // FPS
 CELL = (6, 12)  # the window's Bit, 66x48 (bitart.size), as big as the still one before it
 SPRITE_W, SPRITE_H = bitart.size(CELL)
 OCTANT = CELL[0] / 2  # screen pixels a terminal octant pixel, which bitmoves' speeds go in
-LEAST_LINE = 160  # the line's panel at its narrowest (its size hint)
+BUBBLE_MOST = 320  # pixels a speech bubble is across at most: longer words wrap
+BUBBLE_PAD = (10, 6)
+BUBBLE_TAIL = 6  # the bubble's point towards Bit
+BUBBLE_GAP = 2  # between the point and Bit's picture
+BUBBLE_EDGE = 6  # the bubble stays this far in from the window's edges
 BLINK_MS = (3500, 8000)
 MOVE_MS = (25_000, 70_000)  # a move this often, standing about...
 WORK_MOVE_MS = (8_000, 20_000)  # ...and at the laptop this often while sessions work
@@ -108,7 +117,13 @@ FLOOR = "content"  # Sinan's pick (2026-11-30): in the panel's title strip, its 
 FLOOR_PROPERTY = "bitFloor"  # a panel's own floor, when it says (a dock property: y in the dock)
 ROOM_LEFT, ROOM_RIGHT = "bitLeft", "bitRight"  # the room its title strip leaves Bit (dock properties: x in the dock)
 WINDOW_FLOOR = "window"  # the window's bottom, over the key bar, all across: always a floor
-HOME = ("dock-bit", 0.0)  # where Bit is before it was ever dropped: its own panel's floor, at the left end
+HOME = ("dock-sessions", 0.0)  # where Bit is before it was ever dropped: the Sessions panel's floor, at its left end
+SLIM_FROM, SLIM_TO = 11, 55  # the columns of its 66 px picture a slim move draws on (measured over every pose)
+SLIM = frozenset(("idle", "look", "tap", "coffee", "sit", "walk", "carry", "work", "think", "read", "fix", "spin",
+                  "worried", "nod", "sleep"))  # the moves that stay in those columns: the others reach out past them
+SLIM_INSTEAD = {"yawn": "nod", "wake": "look", "jump": "look", "dizzy": "worried", "stretch": "idle",
+                "whistle": "idle", "wave": "look", "skip": "walk", "hurry": "walk", "idea": "look", "alarm": "look",
+                "dance": "spin", "cheer": "spin", "call": "look"}  # what a slim floor does instead of a wide move
 HOP_REACH = 24.0  # octant pixels: a floor whose end is this near the end Bit strolls to is one it may hop onto...
 HOP_UP_MOST = 32.0  # ...if it is no higher than this above
 HOP_CHANCE = 0.5
@@ -123,6 +138,7 @@ AIR = ("held", "hop", "fall")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
 DROWSY = ("yawn", "nod", "sleep")
+SLIM_OK = SLIM | {REST, "catch", "drop"}  # what a slim floor lets it do (a carry's catch and drop draw as a carry)
 WAYS = ("pixels", "calm", "away")  # b, in turn: lively, calm, away
 SAID = {"pixels": "Bit, lively.", "calm": "Bit, calm: fewer moves, no hops.", "away": "Bit is away: b brings it back."}
 
@@ -186,12 +202,15 @@ def number(value: object) -> int | None:
 class Ledge:
     """A floor Bit walks: a panel's edge (FLOOR) as Bit's area has it, in octant pixels for Bit's top left;
     standing on it, Bit's top is at y (above the area for a panel right under the top bar), and its top left goes
-    from left to right along it (all of Bit over the panel)."""
+    from left to right along it (all of Bit over the panel). A slim one is a room narrower than Bit's picture but
+    wide enough for the columns the slim moves draw on (SLIM): its left and right are for those, and Bit does
+    only the slim moves there."""
 
     name: str
     y: float
     left: float
     right: float
+    slim: bool = False
 
     def holds(self, x: float) -> float:
         """x, or the end of the floor nearest it."""
@@ -292,6 +311,11 @@ class Life:
             self.x, self.y = now.at(was.along(self.x)), now.y
             if self.goal is not None and abs(self.goal[1] - was.y) < 1e-6:
                 self.goal = (now.at(was.along(self.goal[0])), now.y)
+
+    def slim(self) -> bool:
+        """Whether it stands on a slim floor: it does only the slim moves there."""
+        ledge = self.ledge()
+        return ledge is not None and ledge.slim
 
     def put_on(self, name: str, along: float) -> bool:
         """Standing on a floor this far along (where it was dropped last); whether that floor is there."""
@@ -395,6 +419,8 @@ class Life:
     def start(self, action: str, frames: int) -> None:
         if self.calm:
             action = bitmoves.CALM.get(action, action)
+        if self.slim() and action not in SLIM_OK and action not in AIR:
+            action = SLIM_INSTEAD.get(action, "look")  # no room for it on this floor
         if action not in TRIP and action != "hop":  # a hop on a run's way keeps it on
             self.goal, self.then, self.ahead = None, REST, None  # another move: the run is off...
             if action != "catch":
@@ -407,8 +433,12 @@ class Life:
         self.blend_from, self.blend_for = self.posed, None
 
     def rest(self) -> None:
-        """Back to standing still, out of the move's pose."""
+        """Back to standing still, out of the move's pose (on a slim floor, not out of a wide one: it would reach
+        out past the room for the frames the blend takes)."""
+        wide = self.action not in SLIM_OK
         self.start(REST, 0)
+        if wide and self.slim():
+            self.blend_from, self.blend_for = None, None
 
     def look(self, eyes: str, frames: int) -> None:
         self.eyes, self.eyes_left = eyes, frames
@@ -434,8 +464,23 @@ class Life:
             self.rest()
         return news
 
+    def go_wide(self, then: str) -> bool:
+        """On a slim floor, a wide move (a call, a cheer) has no room: off to the nearest floor with room for it,
+        a hop from where it stands, and there it does it. Whether it set off."""
+        if not self.slim():
+            return False
+        wide = [ledge for ledge in self.ledges if not ledge.slim]
+        if not wide:
+            return False
+        here = (self.x, self.y)
+        self.run_to(min(((ledge.holds(self.x), ledge.y) for ledge in wide), key=lambda spot: math.dist(spot, here)),
+                    then)
+        return True
+
     def call(self) -> None:
         """A call: its arms up, waved (pointing, bouncing: each call another way) and down, eyes wide."""
+        if self.go_wide("call"):
+            return
         self.start("call", CALL_FOR)
         self.look("alarm", CALL_FOR)
 
@@ -478,6 +523,10 @@ class Life:
         here, there = self.ledge(), self.ledge_at(goal)
         ahead = None
         if here is not None and there is not None and here.name != there.name:
+            if here.slim:  # no room to run along a slim floor: a hop from where it stands
+                self.goal, self.then, self.ahead, self.pace = None, then, goal, pace
+                self.hop_to((there.holds(self.x), there.y), there.name)
+                return
             ahead, goal = goal, (here.holds(goal[0]), here.y)
         if math.dist(goal, (self.x, self.y)) < 0.5:
             self.then, self.ahead, self.pace = then, ahead, pace
@@ -511,6 +560,8 @@ class Life:
 
     def cheer(self) -> None:
         """A session done: a cheer (two hops), a dance or a spin, as the terminal's Bit (calm: a wave)."""
+        if self.go_wide("cheer"):
+            return
         if self.drowsy():
             self.eyes, self.eyes_left = "normal", 0
         how = self.rng.choice(bitmoves.CHEERS)
@@ -765,14 +816,80 @@ def held_picture(card: QPixmap) -> QPixmap:
     return made
 
 
-class Line(QLabel):
-    """Bit's line: words told it change its panel's height for them (a long note wraps)."""
+class Speech(QWidget):
+    """What Bit says: a bubble over it (under it when there is no room above in the window), its point at Bit, on
+    the window over everything and never taking a click. A tone colours its border (neutral words: a quiet one)."""
 
-    def setText(self, text: str) -> None:
-        super().setText(text)
-        panel = self.parentWidget()
-        if isinstance(panel, Pet):
-            panel.updateGeometry()
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFont(look.ui_font(9.5))
+        self.words = ""
+        self.colour = look.TEXT
+        self.text = QRect()  # the words' room in the bubble
+        self.point = 0  # where the point is across the bubble
+        self.below = False  # the bubble under Bit, its point up
+        self.hide()
+
+    def say(self, words: str, colour: str, over: QRect) -> None:
+        """words, at over (Bit's picture in the window, or where it would stand)."""
+        window = self.parentWidget()
+        if words != self.words:
+            self.words = words
+            room = QFontMetrics(self.font()).boundingRect(QRect(0, 0, BUBBLE_MOST - 2 * BUBBLE_PAD[0], 10_000),
+                                                          int(Qt.TextFlag.TextWordWrap), words)
+            self.text = QRect(BUBBLE_PAD[0], BUBBLE_PAD[1], room.width(), room.height())
+        self.colour = colour
+        wide, high = self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1] + BUBBLE_TAIL
+        most = max(BUBBLE_EDGE, window.width() - wide - BUBBLE_EDGE)
+        x = max(BUBBLE_EDGE, min(over.center().x() - wide // 2, most))
+        self.below = over.top() - BUBBLE_GAP - high < 0
+        y = over.bottom() + 1 + BUBBLE_GAP if self.below else over.top() - BUBBLE_GAP - high
+        self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
+        shape = QRect(x, y, wide, high)
+        if self.geometry() != shape:
+            self.setGeometry(shape)
+        self.update()
+        self.show()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if not self.words:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        neutral = self.colour in (look.TEXT, look.MUTED)
+        body = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        top = BUBBLE_TAIL if self.below else 0
+        body.setTop(body.top() + top)
+        body.setHeight(body.height() - (0 if self.below else BUBBLE_TAIL))
+        path = QPainterPath()
+        path.addRoundedRect(body, look.RADIUS, look.RADIUS)
+        tip = QPolygonF()
+        edge = body.top() if self.below else body.bottom()
+        tip.append(QPointF(self.point - BUBBLE_TAIL, edge))
+        tip.append(QPointF(self.point, edge + (-BUBBLE_TAIL if self.below else BUBBLE_TAIL)))
+        tip.append(QPointF(self.point + BUBBLE_TAIL, edge))
+        path.addPolygon(tip)
+        painter.setPen(look.qcolor(look.LIFTED if neutral else self.colour))
+        painter.setBrush(look.qcolor(look.PANEL))
+        painter.drawPath(path.simplified())
+        painter.setPen(look.qcolor(self.colour if neutral else look.TEXT))
+        painter.drawText(self.text.translated(0, top), int(Qt.TextFlag.TextWordWrap), self.words)
+        painter.end()
+
+
+class Said:
+    """What Bit's bubble says now (none showing: what it said at rest), as text() and styleSheet(): for whatever
+    wants to know what Bit said and in which tone, as a label would tell (the window's tests do)."""
+
+    def __init__(self, pet: Pet, rest: str) -> None:
+        self.words, self.colour = pet.speech if pet.speech is not None else (rest, look.MUTED)
+
+    def text(self) -> str:
+        return self.words
+
+    def styleSheet(self) -> str:
+        return f"color:{self.colour};"
 
 
 def single(owner: QObject, then) -> QTimer:
@@ -875,6 +992,7 @@ class Stage(QObject):
         self.asked = weakref.WeakMethod(area) if inspect.ismethod(area) else (lambda: area)
         self.bit = BitSprite(window)
         self.card = CardPicture(window)
+        self.speech = Speech(window)
         self.line = line if line in FLOOR_LINES else FLOOR
         self.later = QTimer(self)  # after Qt's own handling: a panel raised checks it is on top (its tab to front)
         self.later.setSingleShot(True)
@@ -938,14 +1056,26 @@ class Stage(QObject):
             self.card.show_at(held[0], carried, held[1])
         else:
             self.card.hide()
+        self.raise_all()
+
+    def raise_all(self) -> None:
+        """Over the panels: Bit, the picture in front of it, its words in front of both."""
         widgets = [kid for kid in self.window().children() if isinstance(kid, QWidget)]
-        if widgets[-2:] != [self.bit, self.card]:  # over the panels, the picture in front of Bit
+        if widgets[-3:] != [self.bit, self.card, self.speech]:
             self.bit.raise_()
             self.card.raise_()
+            self.speech.raise_()
 
     def hide(self) -> None:
         self.bit.hide()
         self.card.hide()
+
+    def speak(self, words: str, colour: str, over: QRect) -> None:
+        self.speech.say(words, colour, over)
+        self.raise_all()
+
+    def hush(self) -> None:
+        self.speech.hide()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide,
@@ -958,11 +1088,15 @@ class Stage(QObject):
 
 
 class Pet(QWidget):
-    """Bit's panel: its line, the whole panel, as the terminal's words go beside its Bit; and Bit itself, on the
-    window (set_stage), alive while this panel is in sight."""
+    """Bit: its life on the window (set_stage) and what it says there (a bubble: say), alive while the window is
+    in sight. A widget only to be in the window's tree (a child of it, no size): it is in sight as the window is,
+    and a minimised or hidden window stops it."""
 
-    def __init__(self, accent: str, seed: int | None = None) -> None:
-        super().__init__()
+    asked = Signal()  # Bit clicked: it is asked what it has said last
+
+    def __init__(self, accent: str, seed: int | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(0, 0)
         self.accent = rgb(accent)
         self.life = Life(random.Random(seed))
         self.sprites = Sprites()
@@ -975,20 +1109,14 @@ class Pet(QWidget):
         self.planned: tuple | None = None  # a run for the news, aimed on the event loop's next turn
         self.stage: Stage | None = None  # the window Bit lives on
         self.placed = False  # put where it was dropped last, once its floors are known...
-        self.awaited: tuple[str, float] | None = None  # ...or that floor, not laid out yet, waited for
+        self.awaited: tuple[tuple[str, float], ...] | None = None  # ...or those floors (dropped on, home), not laid out yet
         self.boxes: dict[str, QRect] = {}  # the panels with floors, in the window (ledges)
         self.hand: QPoint | None = None  # pressed: where on Bit the mouse took it...
         self.pressed_at = QPoint()  # ...and where on the screen
         self.dragging = False
         self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
-        self.line = Line(self)
-        self.line.setFont(look.ui_font(9.5))  # words, in the UI font; a number in one stays in it
-        self.line.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
-        self.line.setWordWrap(True)
-        self.line.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        policy.setHeightForWidth(True)
-        self.setSizePolicy(policy)
+        self.speech: tuple[str, str] | None = None  # what it says now: words, and the colour they come in
+        self.hush_timer = single(self, self.hush)
         self.ticker = QTimer(self)
         self.ticker.setTimerType(Qt.TimerType.PreciseTimer)  # a coarse one rounds to 15.6 ms on Windows: choppy
         self.ticker.setInterval(FRAME_MS)
@@ -1001,6 +1129,41 @@ class Pet(QWidget):
         self.aimer = single(self, self.aim)
         self.aimer.setInterval(0)
         self.timers = (self.ticker, self.blinker, self.mover, self.caller, self.dozer, self.breather, self.aimer)
+
+    # --- what it says ----------------------------------------------------------------------------
+
+    def say(self, words: str, colour: str = look.TEXT, seconds: float | None = None) -> None:
+        """A bubble at Bit with words, for seconds (none: till it is hushed or says something else)."""
+        self.speech = (words, colour)
+        if seconds is None:
+            self.hush_timer.stop()
+        else:
+            self.hush_timer.start(max(1, int(seconds * 1000)))
+        self.speak()
+
+    def hush(self) -> None:
+        """The bubble gone."""
+        self.speech = None
+        self.hush_timer.stop()
+        self.speak()
+
+    def tip(self, words: str) -> None:
+        """What Bit's own pixels say when the mouse rests on them."""
+        if self.stage is not None:
+            self.stage.bit.setToolTip(words)
+
+    def speak(self) -> None:
+        """The bubble where Bit is (where it would stand, away), shown while the window is."""
+        stage = self.stage
+        if stage is None:
+            return
+        area = stage.area()
+        if self.speech is None or not self.isVisible() or area.isNull():
+            stage.hush()
+            return
+        over = self.at if not self.at.isNull() else QRect(area.x() + 2 * BUBBLE_EDGE, area.bottom() + 1 - SPRITE_H,
+                                                          SPRITE_W, SPRITE_H)
+        stage.speak(*self.speech, over)
 
     # --- what the window tells it ----------------------------------------------------------------
 
@@ -1120,6 +1283,7 @@ class Pet(QWidget):
 
     def poke(self) -> None:
         """Bit clicked: a hop (dizzy after a few), or awake again."""
+        self.asked.emit()
         if self.way == "away" or self.motion == "off":
             return
         self.life.click(time.monotonic())
@@ -1279,17 +1443,22 @@ class Pet(QWidget):
 
     def ledges(self) -> list[Ledge]:
         """The floors as Bit's area has them now: each panel in sight in the window (Stage.floors), then the
-        window's bottom, all across (WINDOW_FLOOR). A panel too narrow for Bit is none."""
+        window's bottom, all across (WINDOW_FLOOR). A panel's room wider than Bit's picture is a floor for every
+        move; narrower, but as wide as the columns the slim moves draw on (SLIM_FROM to SLIM_TO), a slim floor; any
+        narrower, none (measured from each panel's own room, never from which panel it is)."""
         if self.stage is None:
             return []
         area = self.stage.area()
         wide, high = self.room()
         found, self.boxes = [], {}
         for name, box, feet, (start, end) in self.stage.floors():
-            left = (start - area.x()) / OCTANT
-            right = (end - SPRITE_W - area.x()) / OCTANT
+            level = (feet - SPRITE_H - area.y()) / OCTANT
+            left, right = (start - area.x()) / OCTANT, (end - SPRITE_W - area.x()) / OCTANT
+            slim = right < left
+            if slim:  # a room for the slim moves alone: Bit's top left where their columns are in it
+                left, right = (start - SLIM_FROM - area.x()) / OCTANT, (end - SLIM_TO - area.x()) / OCTANT
             if right >= left:
-                found.append(Ledge(name, (feet - SPRITE_H - area.y()) / OCTANT, left, right))
+                found.append(Ledge(name, level, left, right, slim))
                 self.boxes[name] = box
         found.append(Ledge(WINDOW_FLOOR, high, 0.0, wide))
         return found
@@ -1339,17 +1508,24 @@ class Pet(QWidget):
         self.resume()
 
     def place(self) -> None:
-        """Bit on the floor it was last dropped on, once (its own panel's, or else the window's bottom, while that
-        one is not there); that floor shown later, before Bit went anywhere: on it then."""
+        """Bit on the floor it was last dropped on, once (else home, the Sessions panel's, else the window's
+        bottom, while those are not there); a better floor shown later, before Bit went anywhere: on it then."""
         life = self.life
         if not self.placed:
-            self.placed, self.awaited = True, saved_place()
-            if life.put_on(*self.awaited):
-                self.awaited = None
-            elif not life.put_on(*HOME):
+            self.placed, self.awaited = True, (saved_place(), HOME)
+            self.take_floor()
+            if not life.on:
                 life.put_on(WINDOW_FLOOR, 0.0)
-        elif self.awaited is not None and life.resting() and life.put_on(*self.awaited):
-            self.awaited = None
+        elif self.awaited is not None and life.resting():
+            self.take_floor()
+
+    def take_floor(self) -> None:
+        """The first of the floors waited for that is there now: Bit on it, the ones before it still waited for."""
+        life = self.life
+        for n, place in enumerate(self.awaited or ()):
+            if life.put_on(*place):
+                self.awaited = self.awaited[:n] or None
+                return
 
     # --- drawing ---------------------------------------------------------------------------------
 
@@ -1372,6 +1548,7 @@ class Pet(QWidget):
             else:
                 stage.hide()
         self.at, self.shown, self.held = at, key, held
+        self.speak()
 
     def held_place(self, at: QRect) -> tuple[QRect, float] | None:
         """Where the card's picture Bit carries is this frame, and how clear: coming up from below Bit into its
@@ -1392,19 +1569,6 @@ class Pet(QWidget):
             done = bitmoves.ease(min(1.0, (life.beat + 1) / DROP))
             return rest.translated(0, round(RISE * done)), round(1 - done, 2)
         return rest, 1.0
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        return self.line.heightForWidth(max(1, width))
-
-    def sizeHint(self) -> QSize:
-        return QSize(LEAST_LINE, self.line.sizeHint().height())
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self.line.setGeometry(0, 0, max(1, self.width()), self.height())
 
     # --- in sight or not -------------------------------------------------------------------------
 

@@ -188,7 +188,7 @@ def test_every_panel_has_a_head_the_sessions_and_projects_heads_count(window):
     assert window.docks["Sessions"].titleBarWidget().count.text() == f"{running} open · {len(shown)}"
     projects = [row for row in window.rail.projects.rows if row.key != VM.ALL_PROJECTS]
     assert window.docks["Projects"].titleBarWidget().count.text() == str(len(projects))
-    for name in ("Preview", "Bit", "Team"):
+    for name in ("Preview", "Team"):
         assert window.docks[name].titleBarWidget().count.isHidden(), name
 
 
