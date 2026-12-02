@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A team member idle while another works says "waiting for team".** In the window, a member
+  of a team that is idle while a teammate works no longer says "waiting for you" (red, your turn):
+  it says `waiting for team`, grey and quiet, and sorts and counts as resting, so only the ones that
+  need you ask for you. When nobody works, the lead waits for you again and the others rest; a
+  member whose last message went to you, at a permission prompt, or at a limit keeps its own
+  words; a session in no team still waits for you. The terminal dashboard (frozen) is unchanged.
 - **No Bit panel.** Bit no longer has a panel of its own: it walks the title strip of every panel
   and the window's bottom, and what it says (who acts, what a key just did) is a bubble over it
   wherever it stands. This window acting is said for a few seconds; another window acting, or none,

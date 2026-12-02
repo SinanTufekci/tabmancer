@@ -52,7 +52,7 @@ def test_a_poll_shows_the_team_as_the_dashboard_does(fake_home, tmp_path, monkey
 
     assert snap is not None and snap.view.name == "shop" and snap.view.lead == "lead"
     by = members(snap)
-    assert by["lead"].session == "lead-1" and by["lead"].needs_you  # open, its turn over: yours
+    assert by["lead"].session == "lead-1" and by["lead"].tone == "done" and not by["lead"].needs_you  # api works: it waits for api
     assert by["api"].session == "api-1" and by["api"].tone == "working" and not by["api"].needs_you
     assert by["ui"].session == "ui-1" and not by["ui"].needs_you  # closed
     assert snap.view.open == 2
@@ -330,6 +330,15 @@ def test_the_dashboard_store_only_watches(fake_home, tmp_path, monkeypatch, quie
         clock.now += store.USAGE_SECONDS
     assert snap.acting is None  # no dashboard runs here
     assert {"lead-1", "api-1", "one"} <= {s.session_id for s in snap.sessions.values() if s.exit is Exit.RUNNING}
+
+
+def test_the_dashboard_store_has_a_member_idle_while_another_works_wait_for_its_team(fake_home, tmp_path, monkeypatch,
+                                                                                    quiet):
+    shop(fake_home, tmp_path, monkeypatch)
+    snap = DashboardStore(clock=Clock()).poll()
+    assert snap.sessions["lead-1"].live_state == "teamwait"  # api works: the lead waits for it, not for you
+    assert snap.team_states["shop"].sessions["lead"] is snap.sessions["lead-1"]  # the team's picture says the same
+    assert snap.sessions["api-1"].live_state == "busy" and snap.sessions["one"].live_state == "busy"
 
 
 def test_the_dashboard_store_shows_who_acts_and_the_marks_of_any_dashboard(fake_home, tmp_path, monkeypatch, quiet):

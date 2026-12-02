@@ -73,6 +73,8 @@ LIVE = {
     "waiting": ("needs you", "your-turn!", 0, "needs-you"),
     "permission": ("needs your OK", "your-turn!", 0, "needs-you"),  # stopped at a permission prompt
     "resting": ("idle", "done", 3, "idle"),  # a team member done for now: it waits for its lead, not you
+    # A team member idle while another works: it waits for them (team_rested), not for you.
+    "teamwait": ("waiting for team", "done", 3, "idle"),
     "idle": ("waiting for you", "your-turn", 1, "waiting"),
     "done": ("waiting for you", "your-turn", 1, "waiting"),
     "busy": ("working", "working", 2, "working"),
@@ -96,7 +98,7 @@ def at_limit(session: Session) -> bool:
     if session.resets is None:
         return False
     if session.exit is Exit.RUNNING:
-        return live_label(session.live_state)[2] == 1 or session.live_state.lower() == "resting"
+        return live_label(session.live_state)[2] == 1 or session.live_state.lower() in ("resting", "teamwait")
     return session.status is Status.LIMIT
 
 
@@ -106,6 +108,45 @@ def state_of(session: Session) -> tuple[str, str, int]:
     if at_limit(session):
         return AT_LIMIT[:3]
     return live_label(session.live_state)
+
+
+BUSY_STATES = ("busy", "working", "shell", "aside")  # a member at work (or on a command it left running)
+WAIT_YOU = ("idle", "done")  # raw live states of a session idle that waits for you
+
+
+def asked_you(name: str, said: Iterable[teams.Message]) -> bool:
+    """Whether the last thing a member said was to you (teams.YOU): it waits for your answer."""
+    for message in reversed(list(said)):
+        if message.sender == name:
+            return message.receiver == teams.YOU
+    return False
+
+
+def team_rested(team: teams.Team, members: Mapping[str, Session | None], said: Iterable[teams.Message]) -> dict[str, str]:
+    """Who a team's idle members wait for: member name -> the raw live state to show instead of the one read.
+    A member idle while another works waits for the others ('teamwait': quiet, not yours); when nobody works
+    the lead waits for you ('idle') and the others rest ('resting': they wait for the lead). One that last
+    spoke to you, or at a permission prompt, or at a usage limit, is as it was read. A lone session is no
+    team's: its idle waits for you."""
+    said = list(said)
+    open_now = {name: s for name, s in members.items() if s is not None and s.exit is Exit.RUNNING}
+    working = {name for name, s in open_now.items() if s.live_state.lower() in BUSY_STATES}
+    lead = team.lead.name if team.lead is not None else None
+    out: dict[str, str] = {}
+    for name, session in open_now.items():
+        raw = session.live_state.lower()
+        if raw not in (*WAIT_YOU, "resting", "teamwait") or at_limit(session):
+            continue
+        if asked_you(name, said):
+            target = "idle"
+        elif working:  # not this one: it is idle itself
+            target = "teamwait"
+        else:
+            target = "resting" if lead is not None and name != lead else "idle"
+        if (target == "idle" and raw in WAIT_YOU) or target == raw:
+            continue
+        out[name] = target
+    return out
 
 
 def state_id(session: Session) -> str:

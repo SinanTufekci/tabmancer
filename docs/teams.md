@@ -127,7 +127,11 @@ in the window the most urgent one's status comes first on its pill, the others c
 and the tokens it has used. When the
 names do not fit, the quietest are counted (`+2`, red if one of them waits for you too), so
 whoever waits for you stays named. `j` goes to the next member waiting for you and shows its
-team's members. With the team or one of its members picked, the team's picture tops the
+team's members. In the window a member idle while a teammate works says `waiting for team`
+(grey, quiet: it does not wait for you, and counts as resting); once nobody works the lead says
+`waiting for you` again and the others `idle`, and a member whose last word went to you, or that
+waits at a permission prompt, says what it did before. A session in no team still waits for you.
+With the team or one of its members picked, the team's picture tops the
 Preview panel, as wide as it (its words grow with it; a panel narrower than its least size
 scrolls sideways): who talks to whom, as the Team panel draws it (below), a message flying
 along its wires as it is sent, and the member picked ringed.

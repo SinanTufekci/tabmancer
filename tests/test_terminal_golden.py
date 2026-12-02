@@ -37,6 +37,7 @@ from tabmancer import viewmodel as VM
 from tabmancer.desktop import drawer, look, table
 from tabmancer.desktop.summaries import Summarizer
 from tabmancer.store import DashboardStore
+VM.team_rested = lambda *_: {}  # the goldens are the terminal's words; its frozen view has no 'waiting for team'
 look.fonts_for_offscreen()
 
 said = json.loads(G.load()["rows"])["listing"]  # the terminal's room for the Title and Model columns

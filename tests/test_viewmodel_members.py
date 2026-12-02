@@ -4,6 +4,7 @@ context, the bus, git and the last word, for the team monitor and any front end.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ import pytest
 from tabmancer import agy, teambus, teams
 from tabmancer import viewmodel as VM
 from tabmancer.sessions import Exit, Session, Status
+from tabmancer.store import settled
 
 NEON, HYDROGEN = agy.DEFAULT_CHAIN
 ARGON, FLASH = "gemini-4-argon-high", "gemini-3.8-flash-high"
@@ -128,3 +130,90 @@ def test_no_agy_no_quota(monkeypatch):
 def test_standing_from_nothing_known_says_nothing(monkeypatch):
     assert agy.standing(ARGON) == {"model": ARGON, "name": "Argon", "left": None, "span": "", "back": None}
     assert agy.standing("gemini-4-neon-high")["left"] is None  # no row of its own
+
+
+# --- who an idle member waits for ---------------------------------------------------------------------------
+
+def crew(tmp_path, peers: bool = False) -> teams.Team:
+    text = "api: endpoints\nui: screens" if peers else "lead: plans\napi: endpoints\nui: screens"
+    members = teams.parse_members(text, lead_ok=not peers)
+    return teams.new_team("shop", str(tmp_path), "Build the shop", members, peers=peers)
+
+
+def moods(team, **states: str) -> dict[str, Session]:
+    return {name: session(f"{name}-1", live) for name, live in states.items()}
+
+
+def spoke(sender: str, receiver: str) -> teams.Message:
+    return teams.Message(datetime.now(), sender, receiver, "a word")
+
+
+def test_a_member_idle_while_another_works_waits_for_the_others_not_for_you(tmp_path):
+    team = crew(tmp_path)
+    working = moods(team, lead="idle", api="busy", ui="idle")
+    assert VM.team_rested(team, working, []) == {"lead": "teamwait", "ui": "teamwait"}  # the lead too
+    assert VM.team_rested(team, moods(team, lead="idle", api="shell", ui="resting"), []) == {
+        "lead": "teamwait", "ui": "teamwait"}  # a command left running is work, "resting" is no excuse
+    lonely = moods(team, lead="busy", api="idle", ui="done")
+    assert VM.team_rested(team, lonely, []) == {"api": "teamwait", "ui": "teamwait"}
+
+
+def test_a_team_all_idle_has_its_lead_wait_for_you_and_the_others_rest(tmp_path):
+    team = crew(tmp_path)
+    assert VM.team_rested(team, moods(team, lead="idle", api="idle", ui="idle"), []) == {"api": "resting", "ui": "resting"}
+    assert VM.team_rested(team, moods(team, lead="teamwait", api="teamwait", ui="busy"), []) == {}  # still at work
+    over = moods(team, lead="teamwait", api="teamwait", ui="teamwait")
+    assert VM.team_rested(team, over, []) == {"lead": "idle", "api": "resting", "ui": "resting"}
+    peers = crew(tmp_path, peers=True)  # nobody leads: each waits for you
+    assert VM.team_rested(peers, moods(peers, api="idle", ui="idle"), []) == {}
+    assert VM.team_rested(peers, moods(peers, api="busy", ui="idle"), []) == {"ui": "teamwait"}
+
+
+def test_the_ones_that_need_you_or_asked_you_or_are_at_a_limit_or_closed_are_as_they_were(tmp_path):
+    team = crew(tmp_path)
+    for raw in ("blocked", "waiting", "permission"):
+        assert VM.team_rested(team, moods(team, lead="idle", api=raw, ui="busy"), []) == {"lead": "teamwait"}, raw
+    asked = moods(team, lead="busy", api="resting", ui="idle")
+    said = [spoke("api", "lead"), spoke("api", teams.YOU), spoke("ui", "api")]  # api's last word was to you
+    assert VM.team_rested(team, asked, said) == {"api": "idle", "ui": "teamwait"}  # api waits for you, not for the team
+    assert VM.team_rested(team, asked, [spoke("api", teams.YOU), spoke("api", "lead")]) == {"api": "teamwait", "ui": "teamwait"}
+    limited = moods(team, lead="busy", api="idle", ui="idle")
+    limited["api"].resets = datetime.now() + timedelta(hours=2)
+    assert VM.team_rested(team, limited, []) == {"ui": "teamwait"}  # at its limit it waits for the limit
+    done = moods(team, lead="done", api="done", ui="done")  # nobody works: the lead's 'done' is already what it says
+    assert VM.team_rested(team, done, []) == {"api": "resting", "ui": "resting"}
+    for raw in ("busy", "working", "shell", "aside"):  # at work, or on a command it left running
+        assert VM.team_rested(team, moods(team, lead="idle", api=raw, ui="resting"), []) == {"lead": "teamwait", "ui": "teamwait"}, raw
+    waiting = replace(session("x-1", "teamwait"), resets=datetime.now() + timedelta(hours=2))
+    assert VM.at_limit(waiting)  # still at its limit, whatever it waited for before
+    closed = moods(team, lead="busy", api="idle", ui="idle")
+    closed["ui"].exit = Exit.CLEAN
+    assert VM.team_rested(team, closed, []) == {"api": "teamwait"}
+    assert VM.team_rested(team, {"lead": closed["lead"], "api": None, "ui": None}, []) == {}
+
+
+def test_what_it_says_is_quiet_and_settling_twice_changes_nothing(tmp_path):
+    team = crew(tmp_path)
+    quiet = replace(session("lead-1", "teamwait"))
+    assert VM.label_of(quiet) == ("waiting for team", "done") and VM.state_of(quiet)[2] == 3
+    assert VM.state_id(quiet) == "idle"  # the team view's chip, the rail and the counts: idle, not yours
+    assert VM.state_of(session("solo", "idle"))[:3] == ("waiting for you", "your-turn", 1)  # a lone session: yours
+    members = moods(team, lead="idle", api="busy", ui="idle")
+    once = {name: replace(s, live_state=VM.team_rested(team, members, [])[name]) if name in VM.team_rested(team, members, []) else s
+            for name, s in members.items()}
+    assert VM.team_rested(team, once, []) == {}
+
+
+def test_the_window_sorts_and_counts_a_member_waiting_for_its_team_as_quiet(tmp_path):
+    team = crew(tmp_path)
+    state = teams.TeamState(team, moods(team, lead="idle", api="busy", ui="idle"), [])
+    solo = session("solo-1", "idle")
+    sessions = {s.session_id: s for s in (*[s for s in state.sessions.values() if s], solo)}
+    got, states = settled(sessions, {"shop": state})
+    assert [got[f"{n}-1"].live_state for n in ("lead", "api", "ui")] == ["teamwait", "busy", "teamwait"]
+    assert got["solo-1"].live_state == "idle"  # a lone one waits for you
+    assert sessions["lead-1"].live_state == "idle" and state.sessions["lead"].live_state == "idle"  # what was read stays
+    assert states["shop"].sessions["lead"] is got["lead-1"]
+    block = VM.by_state((states["shop"], [(n, got[f"{n}-1"]) for n in ("ui", "api", "lead")]))
+    assert [name for name, _ in block[1]] == ["lead", "api", "ui"]  # the lead first, then the work
+    assert VM.urgency(got["lead-1"]) == 3 and VM.urgency(got["solo-1"]) == 1

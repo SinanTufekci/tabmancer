@@ -173,7 +173,8 @@ async def test_pins_and_hides_cross_within_a_poll_and_the_lock_stays_with_the_te
         assert claims == [False] and actor.holds() and app.engine.state.acts
 
 
-async def test_the_windows_table_lists_the_terminals_rows_row_for_row(qapp, side_by_side):
+async def test_the_windows_table_lists_the_terminals_rows_row_for_row(qapp, side_by_side, monkeypatch):
+    monkeypatch.setattr(VM, "team_rested", lambda *_: {})  # the terminal is frozen: it never says "waiting for team"
     window, _claims = side_by_side
     app = SessionPicker(days=14)
     async with app.run_test(size=(280, 50)) as pilot:  # room for the Model column beside the sidebar and preview

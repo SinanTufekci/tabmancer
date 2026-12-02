@@ -108,6 +108,25 @@ def rest(updates: Iterable[Session], resting: set[str]) -> None:
             fresh.live_state = "resting"
 
 
+def settled(sessions: dict[str, Session], team_states: dict[str, teams.TeamState]
+            ) -> tuple[dict[str, Session], dict[str, teams.TeamState]]:
+    """The sessions and teams with each team's idle members saying who they wait for (VM.team_rested): the
+    others, or you. Copies where it changes anything; what was read stays as it was."""
+    out, states = dict(sessions), dict(team_states)
+    for name, state in team_states.items():
+        members = {member: out.get(s.session_id, s) if s is not None else None for member, s in state.sessions.items()}
+        changed = VM.team_rested(state.team, members, state.said)
+        if not changed:
+            continue
+        found = dict(state.sessions)
+        for member, live in changed.items():
+            session = replace(members[member], live_state=live)
+            out[session.session_id] = session
+            found[member] = session
+        states[name] = replace(state, sessions=found)
+    return out, states
+
+
 def other_clis() -> list[str]:
     """The CLIs other than Claude Code whose sessions are listed: those turned on, and agy while a
     team has an agy member."""
@@ -381,6 +400,10 @@ class TeamStore(Polled):
             listed = list(by_id.values())
         live = teams.live_names()
         found = resting(team, open_unsaid(team, teams.member_sessions(team, listed, live), live))
+        said = teams.conversation(team, found, live)
+        changed = VM.team_rested(team, found, said)  # an idle member says who it waits for
+        found = {name: replace(s, live_state=changed[name]) if s is not None and name in changed else s
+                 for name, s in found.items()}
         members = [s for s in found.values() if s is not None]
         if self.is_due("tokens", TOKENS_SECONDS):
             self.read_tokens()
@@ -389,7 +412,7 @@ class TeamStore(Polled):
             self.read_git(folders)  # every minute, and at once for a member come up in a folder not read yet
         if self.is_due("limits", USAGE_SECONDS):
             self.read_limits()
-        state = teams.TeamState(team, found, teams.conversation(team, found, live))
+        state = teams.TeamState(team, found, said)
         quota = agy.load_quota()
         view = VM.team_view(state, self.tokens, {}, agy_usage=quota,
                             git_of=lambda folder: git_words(self.git.get(folder_key(folder))))
@@ -612,9 +635,10 @@ class DashboardStore(Polled):
             self.marks = now
         self.armed = read_armed()
         queued = actions.read_queued()
-        view, hidden, pinned = marked(self.sessions, self.marks, git=self.git, team_states=self.team_states,
+        sessions, team_states = settled(self.sessions, self.team_states)
+        view, hidden, pinned = marked(sessions, self.marks, git=self.git, team_states=team_states,
                                       tokens=self.tokens, limits=self.limits, armed=self.armed, queued=queued)
-        return DashSnapshot(view.at, view, dict(self.sessions), dict(self.team_states), hidden, pinned, self.report,
+        return DashSnapshot(view.at, view, sessions, team_states, hidden, pinned, self.report,
                             list(self.accounts), set(self.shared_emails), dict(self.agy_bar), self.acting,
                             list(self.limits), dict(self.git), dict(self.tokens), dict(self.armed), queued,
                             dict(self.background), set(self.open_at_shutdown), self.limits_read)

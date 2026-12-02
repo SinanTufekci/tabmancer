@@ -8,18 +8,21 @@ from teamworld import shop
 from test_store import comparable
 
 from tabmancer import sessions, store, tokens
+from tabmancer import viewmodel as VM
 from tabmancer.store import DashboardStore, TeamStore
 
 quiet = test_store.quiet  # test_store.py's fixture
 
 
 async def test_the_store_and_the_terminal_monitor_show_the_same_team(fake_home, tmp_path, monkeypatch, quiet):
-    """The seam: what the desktop monitor will draw is what `tabmancer team watch` draws."""
+    """The seam: what the desktop monitor will draw is what `tabmancer team watch` draws (but for the window's
+    own word for a member waiting for its team, which the frozen terminal does not have)."""
     import time as clock
 
     from tabmancer.app import SessionPicker
     from tabmancer.monitorview import TeamMonitor
 
+    monkeypatch.setattr(VM, "team_rested", lambda *_: {})  # the terminal is frozen: it never says "waiting for team"
     shop(fake_home, tmp_path, monkeypatch)
     app = SessionPicker(days=14, watch="shop")
     async with app.run_test(size=(200, 50)) as pilot:
@@ -63,13 +66,15 @@ async def test_the_dashboards_live_read_tells_of_idle_background_sessions_once(f
 
 
 async def test_the_dashboard_store_and_the_terminal_dashboard_show_the_same(fake_home, tmp_path, monkeypatch, quiet):
-    """The seam: what the desktop main window will draw is what the terminal dashboard holds."""
+    """The seam: what the desktop main window will draw is what the terminal dashboard holds (but for the
+    window's own word for a member waiting for its team)."""
     import time as clock
 
     from test_team_tree_tui import ready
 
     from tabmancer.app import SessionPicker
 
+    monkeypatch.setattr(VM, "team_rested", lambda *_: {})  # the terminal is frozen: it never says "waiting for team"
     shop(fake_home, tmp_path, monkeypatch)
     app = SessionPicker(days=14)
     async with app.run_test(size=(150, 44)) as pilot:
