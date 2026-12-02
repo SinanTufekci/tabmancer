@@ -5,6 +5,7 @@ import base64
 import dataclasses
 import gc
 import importlib
+import math
 import os
 import re
 import subprocess
@@ -23,7 +24,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 import shiboken6
-from PySide6.QtCore import QObject, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QContextMenuEvent, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -66,6 +67,7 @@ from tabmancer.desktop import (
     commandbar,
     drawer,
     frame,
+    livedot,
     look,
     main,
     monitor,
@@ -172,6 +174,41 @@ def test_it_opens_on_the_demo(qapp, window):
     assert shown.bit_line.text() == main.NONE_ACTS
     shown.tick()
     assert re.fullmatch(r"\d\d:\d\d:\d\d", shown.clock.text()) and plain(shown.live.text()) == "● live"
+
+
+def test_a_breath_of_the_live_dot_draws_its_own_few_pixels_and_nothing_else(qapp, window):
+    """The top bar's live dot breathing: only its dot's pixels drawn again, never the bar, the window or a
+    panel (a label given new words each tick drew them all, twice: 20 of the window's flushes a second)."""
+    shown = window()
+    painted: list[tuple[QWidget, QRect]] = []
+
+    class Seen(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Paint and isinstance(obj, QWidget) and obj.window() is shown:
+                painted.append((obj, QRect(obj.mapTo(shown, event.rect().topLeft()), event.rect().size())))
+            return False
+
+    seen = Seen()
+    qapp.installEventFilter(seen)
+    try:
+        for _ in range(30):  # first what the window still draws after showing: till 100 ms pass with nothing
+            painted.clear()
+            QTest.qWait(100)
+            if not painted:
+                break
+        assert painted == []
+        for k in range(2 * livedot.LEVELS + 1):  # down and up a whole breath, a step each tick
+            shown.live.breathe(abs(1 - k / livedot.LEVELS))
+            qapp.processEvents()
+    finally:
+        qapp.removeEventFilter(seen)
+    dot = QRect(shown.live.mapTo(shown, QPoint(0, 0)), shown.live.dot_rect().size())
+    assert sum(obj is shown.live for obj, _ in painted) >= 2 * livedot.LEVELS
+    for at, level in ((1.5 * math.pi / 2.2, 0), (0.5 * math.pi / 2.2, livedot.LEVELS)):  # the tick's breath
+        shown.started = time.monotonic() - at
+        shown.tick()
+        assert shown.live.level == level
+    assert [(type(obj).__name__, rect) for obj, rect in painted if not dot.contains(rect)] == []
 
 
 def test_every_dashboard_key_is_in_the_menus(qapp, window):

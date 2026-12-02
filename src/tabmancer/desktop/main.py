@@ -110,7 +110,6 @@ from .. import viewmodel as VM
 from ..bgjobs import Job
 from ..config import NOT_SAVED, UI_TRIES, Busy
 from ..keys import KEYS, MONITOR_KEYS
-from ..palette import mix
 from ..sessions import Exit, Session, Status, folder_key, unreadable_words
 from ..store import DAYS, DashboardStore, DashSnapshot
 from ..teamforms import JoinTeam, TellTeam
@@ -138,6 +137,7 @@ from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer
 from .frame import KeysDialog, made_up_world
 from .front import WindowFront
+from .livedot import LiveDot
 from .monitor import MonitorWindow, sequences
 from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
@@ -576,7 +576,7 @@ class MainWindow(QMainWindow):
         self.account = AccountsLabel()  # a click: A
         self.account.clicked.connect(self.accounts_key)
         self.usage = self.rich_label()
-        self.live = self.rich_label()
+        self.live = LiveDot()  # its dot alone drawn again as it breathes
         self.clock = text_label("", look.MUTED, 9.5, mono=True)
         row.addWidget(self.brand)
         row.addWidget(self.info, 1)
@@ -1508,7 +1508,7 @@ class MainWindow(QMainWindow):
         """The live dot breathes (a slow sine between dim and bright green), the clock goes on."""
         now = time.monotonic()
         phase = (math.sin((now - self.started) * 2.2) + 1) / 2
-        self.live.setText(look.span("● ", mix("#163d1f", look.GREEN, phase)) + look.span("live", look.MUTED))
+        self.live.breathe(phase)
         clock = datetime.now().strftime("%H:%M:%S")
         if self.clock.text() != clock:
             self.clock.setText(clock)
