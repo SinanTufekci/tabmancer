@@ -1,5 +1,5 @@
 """The rail beside the board: the projects, each with how its sessions stand and where its folder is
-in git, and a click narrows every lane to one of them, and the week's tokens; under it, the Teams panel: the
+in git, and a click narrows every lane to one of them, and the week's tokens; beside them, the Teams panel: the
 teams, each as a small live picture (TeamsPanel).
 
 The lines are the terminal dashboard's sidebar (viewmodel.project_rows): All projects first, then one
@@ -13,7 +13,7 @@ project (main.py).
 A team is split across the lanes, a card for each member's state; the Teams panel holds it together: its
 name, how many members are open and how many need you, and the Team panel's picture drawn small
 (teamgraph, compact). A click picks its card on the board and its tab in the Team panel. A panel of its own
-under Projects (look 2, Sinan's pick 2026-11-30), so the projects keep their room as teams come.
+over Preview (look 2, Sinan's pick C 2026-12-02), so the projects keep the left column's height as teams come.
 
 The chart is the terminal's sidebar chart over the last seven days, today's bar in the accent, and
 follows the project picked as that one does (viewmodel.token_ids); today's tokens head it.

@@ -284,28 +284,53 @@ def docked_under(shown, upper, lower) -> bool:
             and one.width() == other.width() and 0 <= other.top() - one.bottom() <= 12)
 
 
-def test_the_teams_panel_is_under_projects_and_a_layout_kept_before_it_gets_it_there(qapp, window):
+def test_the_teams_panel_is_over_preview_and_projects_alone_take_the_left_column(qapp, window):
+    """Sinan's pick C: Projects alone on the left, the column's height; on the right the Teams panel over Preview,
+    about half each, at the window's size and at a bigger one."""
     shown = window()
-    projects, teams = shown.docks["Projects"], shown.docks["Teams"]
-    assert docked_under(shown, projects, teams) and not teams.isHidden()
+    projects, teams, preview = shown.docks["Projects"], shown.docks["Teams"], shown.docks["Preview"]
+    for width, height in ((1500, 950), (1936, 1048)):
+        shown.resize(width, height)
+        qapp.processEvents()
+        assert docked_under(shown, teams, preview) and not teams.isHidden()
+        assert shown.dockWidgetArea(teams) == Qt.DockWidgetArea.RightDockWidgetArea
+        assert shown.dockWidgetArea(projects) == Qt.DockWidgetArea.LeftDockWidgetArea
+        column, side = projects.geometry(), teams.geometry().united(preview.geometry())
+        assert (column.top(), column.bottom()) == (side.top(), side.bottom())  # nothing under Projects
+        listed = shown.docks["Sessions"].geometry()
+        assert column.right() < listed.left() < listed.right() < side.left()  # the list between them
+        assert 0.45 <= teams.height() / (teams.height() + preview.height()) <= 0.55
     assert [label.text() for label in shown.rail.findChildren(QLabel) if label.text() == "TEAMS"] == []  # moved out
-    shown.removeDockWidget(teams)  # its layout as kept before look 2
+
+
+def test_a_layout_kept_before_layout_3_starts_as_new_and_one_without_teams_gets_them_over_preview(qapp, window):
+    shown = window()
+    teams = shown.docks["Teams"]
+    shown.splitDockWidget(shown.docks["Projects"], teams, Qt.Orientation.Vertical)  # where look 2 first had it
     shown.close()
     kept = read_json(frame.LAYOUT_FILE)["main"]
-    merge_json(frame.LAYOUT_FILE, main={**kept, "docks": [n for n in kept["docks"] if n != teams.objectName()]})
+    stale = base64.b64encode(bytes(shown.saveState(2).data())).decode("ascii")
+    merge_json(frame.LAYOUT_FILE, main={**kept, "state": stale})
+    assert frame.LAYOUT_VERSION == 3 and frame.restore_layout(QMainWindow(), "main") is None  # refused: as new
     again = window()
-    assert docked_under(again, again.docks["Projects"], again.docks["Teams"]) and not again.docks["Teams"].isHidden()
-    again.docks["Projects"].close()  # Projects closed in a layout kept before it: Teams in its place
-    again.removeDockWidget(again.docks["Teams"])
+    assert docked_under(again, again.docks["Teams"], again.docks["Preview"])
+    again.removeDockWidget(again.docks["Teams"])  # a layout 3 kept without the panel
     again.close()
     kept = read_json(frame.LAYOUT_FILE)["main"]
     merge_json(frame.LAYOUT_FILE, main={**kept, "docks": [n for n in kept["docks"] if n != teams.objectName()]})
     third = window()
-    assert third.docks["Projects"].isHidden() and not third.docks["Teams"].isHidden()
-    assert third.dockWidgetArea(third.docks["Teams"]) == Qt.DockWidgetArea.LeftDockWidgetArea
-    third.docks["Projects"].show()  # and back: Teams under it, not across the window's bottom
+    assert docked_under(third, third.docks["Teams"], third.docks["Preview"]) and not third.docks["Teams"].isHidden()
+    third.docks["Preview"].close()  # Preview closed in a layout kept without Teams: Teams in its place
+    third.removeDockWidget(third.docks["Teams"])
+    third.close()
+    kept = read_json(frame.LAYOUT_FILE)["main"]
+    merge_json(frame.LAYOUT_FILE, main={**kept, "docks": [n for n in kept["docks"] if n != teams.objectName()]})
+    fourth = window()
+    assert fourth.docks["Preview"].isHidden() and not fourth.docks["Teams"].isHidden()
+    assert fourth.dockWidgetArea(fourth.docks["Teams"]) == Qt.DockWidgetArea.RightDockWidgetArea
+    fourth.docks["Preview"].show()  # and back: under Teams, not across the window's bottom
     qapp.processEvents()
-    assert docked_under(third, third.docks["Projects"], third.docks["Teams"])
+    assert docked_under(fourth, fourth.docks["Teams"], fourth.docks["Preview"])
 
 
 def test_the_teams_panel_counts_the_teams_and_says_when_there_are_none(qapp, window):
@@ -2068,9 +2093,9 @@ def test_who_acts_is_in_bits_bubble_for_a_while_when_it_is_this_window_and_till_
 
 def test_a_layout_kept_with_the_old_bit_panel_is_not_taken_up_so_no_empty_strip_is_left(qapp, window):
     """The window that had the Bit dock kept a v1 layout naming it: Qt would take that up and leave an empty
-    strip where the panel was, so the layout's version moved on (LAYOUT_VERSION 2) and an older one comes back as
+    strip where the panel was, so the layout's version moved on (LAYOUT_VERSION 2, 3 since) and an older one comes back as
     the panels as they start."""
-    assert frame.LAYOUT_VERSION == 2
+    assert frame.LAYOUT_VERSION >= 2
     fresh = window()
     start = {name: dock.geometry().getRect() for name, dock in fresh.docks.items()}
     fresh.close()

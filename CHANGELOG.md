@@ -43,8 +43,10 @@
   whole figure scaled down: a white head with a dark rim, so it shows on a light tray as on a
   dark one, and the orange light on its antenna.
 - **Teams in a panel of their own.** The teams' small pictures moved out of the Projects panel
-  into a Teams panel under it, with the number of teams in its head and a line saying how to
-  make one while there are none. A layout kept from before gets the panel under Projects.
+  into a Teams panel of their own, with the number of teams in its head and a line saying how to
+  make one while there are none. It starts at the top of the right column, over Preview (about
+  half each), and Projects alone keep the left column's full height. The saved layout's version
+  moved on again, so the panels start this way once after this update.
 - **The Sessions table drawn as an app draws it.** Its words are in the window's font (mono stays
   for models and numbers), its signs are drawn rather than taken from a font, a session's status
   sits on a small pill in its colour, a context share is one bar, and the picked row is a raised

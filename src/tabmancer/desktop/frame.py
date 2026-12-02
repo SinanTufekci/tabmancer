@@ -37,7 +37,8 @@ from .widgets import text_label
 
 KNOCK_MS = 500  # how long a second window waits for the first to answer
 LAYOUT_FILE = "desktop.json"
-LAYOUT_VERSION = 2  # 2: the Bit panel gone from the layout (a v1 layout would leave an empty strip where it was)
+LAYOUT_VERSION = 3  # 2: the Bit panel gone from the layout (a v1 layout would leave an empty strip where it was);
+# 3: the Teams panel over Preview, Projects alone on the left (Sinan's pick C): a kept layout takes it once
 COLLECT_MS = 1000  # how often the GUI thread looks whether Python's cycle collector is due, while a window is up
 # Of the youngest generation's collections, every MIDDLE_EVERY-th takes the middle one too and every FULL_EVERY-th
 # all of it: gc's own default schedule (thresholds 10 and 10), counted here, since 3.14's incremental collector
@@ -171,15 +172,16 @@ def save_layout(window: QMainWindow, key: str) -> None:
 
 
 def place_new(window: QMainWindow, known: set[str] | None, dock: QDockWidget, beside: list[QDockWidget],
-              area: Qt.DockWidgetArea, under: QDockWidget | None = None) -> None:
-    """A panel the kept layout did not know: under the panel named by under when that one is docked (the
-    Teams panel under Projects; closed too, so it is there when that one comes back), else a tab behind the
+              area: Qt.DockWidgetArea, over: QDockWidget | None = None) -> None:
+    """A panel the kept layout did not know: over the panel named by over when that one is docked (the
+    Teams panel over Preview; closed too, so it is there when that one comes back), else a tab behind the
     first of beside that is docked and shown, which stays in front, else in area; shown either way. One it knew
     stays as it was kept, closed too."""
     if known is None or dock.objectName() in known:
         return
-    if under is not None and not under.isFloating():
-        window.splitDockWidget(under, dock, Qt.Orientation.Vertical)
+    if over is not None and not over.isFloating():
+        window.splitDockWidget(over, dock, Qt.Orientation.Vertical)  # under it first, in its place
+        window.splitDockWidget(dock, over, Qt.Orientation.Vertical)  # then that one moved under it
         dock.show()
         return
     for other in beside:

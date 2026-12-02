@@ -232,6 +232,7 @@ KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "teams"), ("h", "hand over"), 
 TONES = {"muted": look.MUTED, "text": look.TEXT, "empty": "#2a2a2a", "ok": look.GREEN, "low": look.AMBER,
          "out": look.RED}
 PANELS = ("Sessions", "Preview", "Projects", "Teams", "Team")
+TEAMS_SHARE = 0.5  # the right column's share the Teams panel starts with, over Preview (a team's words and keys)
 VIEWS = (("board", "Board"), ("table", "Table"), ("live", "Live"))  # what the Sessions panel shows
 HINTS = {
     "board": f"↑ ↓ ← → pick a card · 1 2 3 or a lane's heading narrows it · / finds · {commandbar.KEY} any command",
@@ -411,8 +412,8 @@ class MainWindow(QMainWindow):
         known = frame.restore_layout(self, LAYOUT_KEY)
         frame.place_new(self, known, self.docks["Team"], [self.docks["Sessions"], self.docks["Preview"]],
                         Qt.DockWidgetArea.RightDockWidgetArea)
-        frame.place_new(self, known, self.docks["Teams"], [self.docks["Projects"]],  # new in look 2: under Projects
-                        Qt.DockWidgetArea.LeftDockWidgetArea, under=self.docks["Projects"])
+        frame.place_new(self, known, self.docks["Teams"], [self.docks["Preview"]],  # new in look 2: over Preview
+                        Qt.DockWidgetArea.RightDockWidgetArea, over=self.docks["Preview"])
         self.started = time.monotonic()
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.tick)
@@ -524,12 +525,12 @@ class MainWindow(QMainWindow):
         self.pet.asked.connect(self.bit_asked)
         self.docks = {name: self.dock(name) for name in PANELS}
         self.setContentsMargins(10, 0, 10, 4)  # the cards off the window's edges, on its floor
-        # The projects beside the board, the preview beside them both: in the side areas,
-        # which run the window's height (the top one would take what is left over).
+        # The projects beside the board, the teams and the preview beside them both: in the side areas,
+        # which run the window's height (the top one would take what is left over). Projects alone take the
+        # left column's height; the right one is the teams over the preview (Sinan's pick C, 2026-12-02).
         docks = self.docks
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Projects"])
         self.splitDockWidget(docks["Projects"], docks["Sessions"], Qt.Orientation.Horizontal)
-        self.splitDockWidget(docks["Projects"], docks["Teams"], Qt.Orientation.Vertical)  # the teams under it
         self.tabifyDockWidget(docks["Sessions"], docks["Team"])  # a tab beside the list: T, or its tab
         docks["Sessions"].raise_()
         docks["Team"].visibilityChanged.connect(self.team_panel.wake)  # behind a tab: its picture rests
@@ -547,10 +548,12 @@ class MainWindow(QMainWindow):
         self.drawer.summarizer = self.summarizer  # the summaries it shows, and the ones being written
         self.rail.projects.picked.connect(self.set_project)
         self.teams.teams.picked.connect(self.pick_team)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, docks["Preview"])
-        self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Preview"]], [210, 900, 390],
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, docks["Teams"])
+        self.splitDockWidget(docks["Teams"], docks["Preview"], Qt.Orientation.Vertical)  # the preview under them
+        self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Teams"]], [210, 900, 390],
                          Qt.Orientation.Horizontal)
-        self.resizeDocks([docks["Projects"], docks["Teams"]], [560, 310], Qt.Orientation.Vertical)
+        teams = round(self.height() * TEAMS_SHARE)
+        self.resizeDocks([docks["Teams"], docks["Preview"]], [teams, self.height() - teams], Qt.Orientation.Vertical)
         self.build_menus()
         self.keybar = KeyBar(KEY_BAR, "greyed: not in the window yet",
                              dim={key for key, _ in KEY_BAR if key not in HERE and key != commandbar.KEY})
