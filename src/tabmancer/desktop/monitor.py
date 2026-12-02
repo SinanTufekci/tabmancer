@@ -70,7 +70,7 @@ from ..sessions import Exit, Session, Status
 from ..store import Snapshot, TeamStore
 from ..tokens import human
 from . import commandbar, frame, look, teamgraph, teamkeysdialogs
-from .conversation import Conversation
+from .conversation import Conversation, fixed
 from .frame import DEMO_ENV, LAYOUT_FILE, LAYOUT_VERSION, KeysDialog, made_up_world  # noqa: F401  (the first two: named here for the tests)
 from .naming import NameDialog
 from .widgets import (
@@ -241,6 +241,15 @@ class CardsArea(QScrollArea):
         self.resized.emit()
 
 
+def words_label(words: str = "", colour: str = look.TEXT, size: float = 9.5, bold: bool = False,
+                wrap: bool = False) -> QLabel:
+    """A label of words: text_label in the UI font. Ids, paths, numbers and models inside its rich text go in
+    fixed()."""
+    out = text_label(words, colour, size, bold, wrap)
+    out.setFont(look.ui_font(size, bold))
+    return out
+
+
 def bit_pose(snap: Snapshot | None) -> bitart.Pose:
     """Bit beside the team: alert when someone needs you, at work with it, glad when all is quiet."""
     if snap is not None and any(m.needs_you for m in snap.view.members):
@@ -337,7 +346,7 @@ class MonitorWindow(QMainWindow):
         box.setContentsMargins(16, 12, 16, 8)
         box.setSpacing(8)
         top = QHBoxLayout()
-        self.head = text_label(size=11)
+        self.head = words_label(size=11)
         self.head.setTextFormat(Qt.TextFormat.RichText)
         top.addWidget(self.head)
         top.addStretch()
@@ -345,10 +354,10 @@ class MonitorWindow(QMainWindow):
         self.pills.setSpacing(6)
         top.addLayout(self.pills)
         box.addLayout(top)
-        self.goal = text_label(size=9.5, wrap=True)
+        self.goal = words_label(size=9.5, wrap=True)
         self.goal.setTextFormat(Qt.TextFormat.RichText)
         box.addWidget(self.goal)
-        self.needs = text_label(size=9.5, wrap=True)
+        self.needs = words_label(size=9.5, wrap=True)
         self.needs.setTextFormat(Qt.TextFormat.RichText)
         self.needs.setStyleSheet(f"background:#1f0d0c; border-left:3px solid {look.RED}; padding:5px 10px;")
         self.needs.hide()
@@ -372,14 +381,14 @@ class MonitorWindow(QMainWindow):
         self.graph.member_menu.connect(self.member_menu)
         self.member_popup: QMenu | None = None
         box.addWidget(self.graph, 1)
-        self.picked_lines = text_label(size=9.5, wrap=True)
+        self.picked_lines = words_label(size=9.5, wrap=True)
         self.picked_lines.setTextFormat(Qt.TextFormat.RichText)
         self.picked_lines.setStyleSheet(f"background:{look.SURFACE}; border-radius:4px; padding:6px 10px;")
         box.addWidget(self.picked_lines)
         floor = QHBoxLayout()
         self.bit = QLabel()
         self.bit.setStyleSheet("background:transparent;")
-        self.bit_line = text_label(size=9.5)
+        self.bit_line = words_label(size=9.5)
         floor.addWidget(self.bit, 0, Qt.AlignmentFlag.AlignBottom)
         floor.addWidget(self.bit_line, 1, Qt.AlignmentFlag.AlignVCenter)
         box.addLayout(floor)
@@ -387,7 +396,7 @@ class MonitorWindow(QMainWindow):
 
         self.lanes = Conversation()
         self.messages = QTextBrowser()
-        self.messages.setFont(look.font(9))
+        self.messages.setFont(look.ui_font(9.5))
         self.messages.setOpenLinks(False)
         usage = QWidget()
         usage.setStyleSheet(f"background:{look.SUNKEN};")
@@ -420,7 +429,7 @@ class MonitorWindow(QMainWindow):
         made.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
                          | QDockWidget.DockWidgetFeature.DockWidgetFloatable
                          | QDockWidget.DockWidgetFeature.DockWidgetClosable)
-        made.setFont(look.font(9))
+        made.setFont(look.ui_font(9))
         self.addDockWidget(area, made)
         return made
 
@@ -428,7 +437,7 @@ class MonitorWindow(QMainWindow):
         """A menu a group of the monitor's keys, every key in it, as MONITOR_KEYS has them. View brings closed
         panels back."""
         bar = self.menuBar()
-        bar.setFont(look.font(9.5))
+        bar.setFont(look.ui_font(9.5))
         self.actions_by_key: dict[str, list[QAction]] = {}
         doing = {"← →": None, "Enter": self.go_to_tab, "j": self.next_needs, "p": self.message, "Esc": self.clear_pick,
                  "s": self.start_team, "a": self.add_members, "d": self.remove_member, "g": self.edit_goal,
@@ -555,11 +564,11 @@ class MonitorWindow(QMainWindow):
         if self.picked is not None and self.picked not in {m.name for m in view.members}:
             self.picked = None
         said = len(snap.state.said)
-        head = (look.span("TEAM ", f"bold {look.TEXT}") + look.span(view.name, f"bold {self.accent}")
-                + look.span(f"  ·  {view.open} of {len(view.members)} open  ·  {said} message{'s' * (said != 1)}",
-                            look.MUTED))
+        counts = f"{view.open} of {len(view.members)} open  ·  {said} message{'s' * (said != 1)}"
         if view.tokens:
-            head += look.span(f"  ·  {human(view.tokens)} tokens", look.MUTED)
+            counts += f"  ·  {human(view.tokens)} tokens"
+        head = (look.span("TEAM ", f"bold {look.TEXT}") + look.span(view.name, f"bold {self.accent}")
+                + look.span("  ·  ", look.MUTED) + fixed(counts, "", look.MUTED))  # the counts: a readout, in mono
         self.head.setText(head)
         self.goal.setText(look.span("Goal  ", look.MUTED) + look.span(view.goal or "no goal written", look.TEXT))
         needs = teamwords.needs_parts(view, self.colours, tone_colour)  # as the terminal monitor says it
@@ -620,10 +629,10 @@ class MonitorWindow(QMainWindow):
         view = snap.view
         member = next((m for m in view.members if m.name == self.picked), None)
         if member is None:
-            first = look.span("everyone", f"bold {look.TEXT}") + look.span(
-                f"  ·  {view.open} of {len(view.members)} open", look.MUTED)
+            first = look.span("everyone", f"bold {look.TEXT}") + look.span("  ·  ", look.MUTED) + fixed(
+                f"{view.open} of {len(view.members)} open", "", look.MUTED)
             newest = view.latest[-1] if view.latest else None
-            second = (look.span(f"last {newest.at:%H:%M}  ", look.DIM)
+            second = (look.span("last ", look.DIM) + fixed(f"{newest.at:%H:%M}", "", look.DIM) + look.span("  ", look.DIM)
                       + look.span(f"{newest.sender} → {newest.receiver}: {newest.text}", look.TEXT)
                       if newest is not None else look.span("Nothing said yet.", look.MUTED))
         else:
@@ -638,7 +647,7 @@ class MonitorWindow(QMainWindow):
         rows = []
         for message in reversed(view.latest):
             when = f"{message.at:%H:%M}" if message.at else "     "
-            rows.append(look.span(when + "  ", look.DIM)
+            rows.append(fixed(when, "", look.DIM) + look.span("  ", look.DIM)
                         + look.span(message.sender, f"bold {self.colours.get(message.sender, look.TEXT)}")
                         + look.span(" → ", look.MUTED)
                         + look.span(message.receiver, f"bold {self.colours.get(message.receiver, look.TEXT)}")
@@ -646,7 +655,7 @@ class MonitorWindow(QMainWindow):
         html = "<br><br>".join(rows) or look.span("Nothing said yet.", look.MUTED)
         if html != getattr(self, "messages_html", None):
             self.messages_html = html
-            self.messages.setHtml(f'<div style="font-family:{look.mono_family()}">{html}</div>')
+            self.messages.setHtml(html)
 
     def show_rings(self, snap: Snapshot) -> None:
         """A ring a Claude plan limit (how much is used) and a model of agy's chain (how much is left)."""

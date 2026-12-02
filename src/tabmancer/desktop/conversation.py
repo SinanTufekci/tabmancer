@@ -44,6 +44,11 @@ LANE_LINE = "#2a2a2a"
 NOTHING = "Nothing said yet: messages between the members show up here."
 
 
+def fixed(words: str, style: str = "", default: str = look.TEXT) -> str:
+    """look.span in the monospace family: an id, a path, a number or a model among words."""
+    return look.span(words, style, default).replace('style="', f"style=\"font-family:'{look.mono_family()}';", 1)
+
+
 @dataclass
 class Row:
     top: float  # in the whole list, the lanes' names above it
@@ -211,7 +216,7 @@ class Conversation(QAbstractScrollArea):
         if row is None or row.message is None:
             return ""
         m = row.message
-        head = (look.span(f"{m.at:%H:%M}  ", look.DIM) + look.span(m.sender, f"bold {self.colours.get(m.sender, look.TEXT)}")
+        head = (fixed(f"{m.at:%H:%M}", "", look.DIM) + look.span("  ", look.DIM) + look.span(m.sender, f"bold {self.colours.get(m.sender, look.TEXT)}")
                 + look.span(" → ", look.MUTED) + look.span(m.receiver, f"bold {self.colours.get(m.receiver, look.TEXT)}"))
         if not m.delivered:
             head += look.span("  on its way", look.MUTED)
@@ -227,7 +232,7 @@ class Conversation(QAbstractScrollArea):
         p.fillRect(event.rect(), QColor(look.SUNKEN))
         if self.team is None or not self.said:
             p.setPen(QColor(look.DIM))
-            p.setFont(look.font(9))
+            p.setFont(look.ui_font(9.5))
             p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter,
                        "Reading the team…" if self.team is None else NOTHING)
             return
@@ -240,7 +245,7 @@ class Conversation(QAbstractScrollArea):
             if y > h:
                 break
             if row.message is None:
-                p.setFont(look.font(8.4))
+                p.setFont(look.ui_font(9))
                 p.setPen(QColor(look.MUTED))
                 p.drawText(QRectF(10, y, w - 20, DAY_H), Qt.AlignmentFlag.AlignVCenter, row.words)
             else:
@@ -266,11 +271,12 @@ class Conversation(QAbstractScrollArea):
         assert m is not None
         colour = QColor(self.colour_of(m))
         share = self.share(m, now)
-        font = look.font(8.8)
+        font = look.ui_font(9.3)  # the words; the time is a number, in mono
         metrics = QFontMetricsF(font)
-        p.setFont(font)
+        p.setFont(look.font(8.8))
         p.setPen(QColor(look.DIM))
         p.drawText(QRectF(10, y + WORDS_Y, TIME_W - 10, 18), Qt.AlignmentFlag.AlignVCenter, f"{m.at:%H:%M}")
+        p.setFont(font)
         a, b = self.lane_x(m.sender, xs), self.lane_x(m.receiver, xs)
         line = y + ARROW_Y
         if a != b:
@@ -309,7 +315,7 @@ class Conversation(QAbstractScrollArea):
         p.fillRect(QRectF(0, 0, w, HEAD_H), QColor(look.SURFACE))
         p.setPen(QPen(QColor(look.BORDER), 1))
         p.drawLine(QPointF(0, HEAD_H - 0.5), QPointF(w, HEAD_H - 0.5))
-        font = look.font(9, True)
+        font = look.ui_font(9.5, True)
         metrics = QFontMetricsF(font)
         p.setFont(font)
         lead = next((m.name for m in self.team.members if m.lead), None) if self.team is not None else None

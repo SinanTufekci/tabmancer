@@ -520,7 +520,7 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(docks["Sessions"], docks["Team"])  # a tab beside the list: T, or its tab
         docks["Sessions"].raise_()
         docks["Team"].visibilityChanged.connect(self.team_panel.wake)  # behind a tab: its picture rests
-        self.pet.set_stage(bitpet.Stage(self, self.bit_area, docks.values()))  # Bit wanders the whole window
+        self.pet.set_stage(bitpet.Stage(self, self.bit_area, docks.values()))  # Bit walks the panels' floors
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
         docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
         self.board.card.connect(self.toggle_card)
@@ -639,7 +639,7 @@ class MainWindow(QMainWindow):
             box.setContentsMargins(12, 10, 6, 0)
             box.addWidget(self.drawer)
         elif title == "Bit":
-            self.pet = bitpet.Pet(self.accent)  # Bit's line; Bit itself on the whole window (set_stage)
+            self.pet = bitpet.Pet(self.accent)  # Bit's line; Bit itself on the panels' floors (set_stage)
             self.pet.way = bitpet.saved_way()
             self.pet.set_motion(teamgraph.motion())
             self.bit_line = self.pet.line
