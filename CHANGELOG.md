@@ -139,6 +139,10 @@
   over shows as waiting for you, not cut off; on Windows tabmancer reads which conversation each
   running `agy` has open (only the id from its command line). A conversation agy left marked busy
   with no `agy` on it is still cut off. On macOS and Linux agy's own records alone say, as before.
+- **`Enter` on an open agy session finds its tab** (Windows). The tabs tabmancer opens for agy
+  and Codex keep the title it gives them, so they are found by it as Claude Code's are. An agy
+  tab you opened yourself is found by its process: its title turns to a marker for a moment and
+  then gets its old title back. `x` still closes a tab by its title only.
 - **An agy team member is in its project.** agy lists the team's bus folder (`--add-dir`) before
   the project, and the member's session was put in the bus folder: it was missing from its team,
   and it resumed as a plain `agy --conversation`, outside the team. It is now in the project, in
