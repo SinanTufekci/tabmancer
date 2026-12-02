@@ -234,7 +234,12 @@ def test_short_of_room_the_plan_goes_then_the_email_is_cut(qapp, window):
     assert plain(shown.account.text()) == "you@example.com · Max 5x"
     shown.resize(860, 950)
     qapp.processEvents()
-    shown.topbar.setMaximumWidth(shown.topbar.width() - 90)  # the window's own least width may leave room: take it
+    # the window's own least width may leave room: the bar made as wide as the rest of it and 12 cells (the email
+    # cut), measured in this font, not a set width taken off (Linux's font is wider: nothing was left)
+    row, cell = shown.topbar.layout(), shown.account.fontMetrics().horizontalAdvance("0")
+    taken = (sum(part.sizeHint().width() for part in (shown.brand, shown.pills, shown.usage, shown.live, shown.clock))
+             + row.spacing() * 6 + row.contentsMargins().left() + row.contentsMargins().right())
+    shown.topbar.setMaximumWidth(taken + cell * 12 + cell // 2)
     qapp.processEvents()
     shown.fit_accounts()
     narrow = plain(shown.account.text())

@@ -23,6 +23,13 @@ def qapp():
     return QApplication.instance() or QApplication(["tabmancer-tests"])
 
 
+def near(colour: str, colours: set[str], within: int = 12) -> bool:
+    """A pixel of about this colour among them (a font's antialiasing may leave no pixel exactly it: Linux's)."""
+    aim = QColor(colour)
+    return any(max(abs(aim.red() - c.red()), abs(aim.green() - c.green()), abs(aim.blue() - c.blue())) <= within
+               for c in map(QColor, colours))
+
+
 def plain(html: str) -> str:
     made = QTextDocument()
     made.setHtml(html)
@@ -69,5 +76,5 @@ def test_the_dot_is_drawn_in_its_colour_and_the_word_muted(qapp):
         dot_colours = {image.pixelColor(x, y).name() for x in range(dot.dot_width) for y in range(dot.height())}
         word_colours = {image.pixelColor(x, y).name() for x in range(dot.dot_width + 2, dot.width())
                         for y in range(dot.height())}
-        assert dot.colour() in dot_colours and look.MUTED.lower() in word_colours, phase
-        assert dot.colour() not in word_colours
+        assert near(dot.colour(), dot_colours) and near(look.MUTED, word_colours), phase
+        assert not near(dot.colour(), word_colours, 4)
