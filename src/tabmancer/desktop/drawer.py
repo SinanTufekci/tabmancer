@@ -8,9 +8,8 @@ the snapshot (sessionwords.read_inputs): its team and member, its effort, its fo
 its context cap, how it opens (as m in the window changed it: modes), and what Enter does with the
 sessions ticked in the window (ticked).
 
-A team's card, or a member's session: the team as a live picture at the very top, laid out at the
-panel's width (teamgraph's panel picture: the Orbit, or the Rows where the panel is too narrow for it;
-Sinan's call, 2026-11-30), the member picked in it. Under it, a team's head,
+A team's card: no picture of the team (Sinan's call, 2026-12-02: the Teams panel's space and the Team
+tab show it), but its head,
 goal and closed note as the terminal's preview says them (teamwords.team_detail, counting its members open
 as the list has them), who needs you and a line a member; a member's session as any other's.
 
@@ -37,7 +36,6 @@ from ..sessions import Session
 from ..store import DashSnapshot
 from . import look
 from .summaries import Summarizer
-from .teamgraph import TeamGraph
 from .widgets import facts_html, last_words, text_label, tone_colour
 
 ROOM = 60  # the preview's room in characters, as the terminal's beside the list (said_rows clips to it)
@@ -107,10 +105,12 @@ def cell_html(cell: sessionwords.Cell) -> str:
 
 
 def rows_html(rows: list[sessionwords.Row]) -> str:
-    """Rows as a table: the quiet label left, the words beside it ('' goes on from the row above)."""
+    """Rows as a table: the quiet label left, the words beside it ('' goes on from the row above). A label
+    may break ('First prompt') only when the panel is too narrow for it and the words' longest word, so the
+    table never asks for more than the panel (DejaVu's wider words did with labels kept whole)."""
     out = []
     for label, cell in rows:
-        out.append(f'<tr><td style="color:{look.MUTED};padding-right:10px;white-space:pre" valign="top">'
+        out.append(f'<tr><td style="color:{look.MUTED};padding-right:10px" valign="top">'
                    f"{escape(label)}</td><td>{cell_html(cell)}</td></tr>")
     return f'<table cellspacing="0" cellpadding="1">{"".join(out)}</table>'
 
@@ -174,10 +174,6 @@ class Drawer(QScrollArea):
         column = QVBoxLayout(inside)
         column.setContentsMargins(2, 2, 6, 8)
         column.setSpacing(8)
-        self.graph = TeamGraph(panel=True)  # a team's picture, at the very top
-        self.graph.hint = ""
-        column.addWidget(self.graph)
-        self.graph_team: str | None = None  # the team it shows (another one: drawn afresh)
         self.status = self.label(column, 9.2)
         self.name = self.label(column, 11, bold=True)
         self.title = self.label(column, 10)
@@ -226,7 +222,7 @@ class Drawer(QScrollArea):
             made.setText("")
         self.status.setText(look.span(NOTHING, look.MUTED))
         self.offer([])
-        self.hide_graph()
+        self.place_buttons()
         self.facts_heading.hide()
 
     def show_session(self, snap: DashSnapshot, session: Session, found: tuple[str, int, int] | None) -> None:
@@ -246,10 +242,7 @@ class Drawer(QScrollArea):
         self.enter.setText(cell_html(view.enter))  # agy out of quota: when it can open again, in amber
         row = footer.row(snap.sessions.values(), None, session, len(self.ticked), members)
         self.offer(self.offered_for(snap, row, pinned=session.session_id in snap.pinned, at_limit=VM.at_limit(session)))
-        if member is None:
-            self.hide_graph()
-        else:
-            self.show_graph(snap, *member)  # a member: its team's picture over it, it picked there
+        self.place_buttons()
         self.rows = (view.said, view.facts)
         self.said.setText(rows_html(self.rows[0]))
         self.facts_heading.show()
@@ -275,7 +268,7 @@ class Drawer(QScrollArea):
         stopped = any(session is not None and VM.at_limit(session) for session in state.sessions.values())
         self.offer(self.offered_for(snap, row, pinned=False, at_limit=stopped)
                    + [(key, words) for key, _action, words in TEAM_BUTTONS])
-        self.show_graph(snap, name)
+        self.place_buttons()
         lines = []
         for member in view.members:
             lines.append(look.span(member.name, f"bold {colours.get(member.name, look.TEXT)}")
@@ -287,24 +280,6 @@ class Drawer(QScrollArea):
         self.rows = ([], [])
         self.facts_heading.hide()
         self.facts.setText("")
-
-    def show_graph(self, snap: DashSnapshot, name: str, picked: str | None = None) -> None:
-        """The team's picture at the top, the member picked in it (None: the team's card)."""
-        view = next((team for team in snap.view.teams if team.name == name), None)
-        state = snap.team_states.get(name)
-        if view is None or state is None:
-            self.hide_graph()
-            return
-        if name != self.graph_team:  # another team: none of its messages flies on the first look
-            self.graph.clear()
-            self.graph_team = name
-        self.graph.set(view, state.said, teamwords.colours(state.team, self.accent), picked)
-        self.graph.show()
-        self.place_buttons()
-
-    def hide_graph(self) -> None:
-        self.graph.hide()
-        self.place_buttons()
 
     # --- the buttons --------------------------------------------------------------------------------
 

@@ -42,11 +42,20 @@
   show Bit's head, drawn pixel by pixel for each size they ask for (16 to 64 pixels), not Bit's
   whole figure scaled down: a white head with a dark rim, so it shows on a light tray as on a
   dark one, and the orange light on its antenna.
-- **Teams in a panel of their own.** The teams' small pictures moved out of the Projects panel
-  into a Teams panel of their own, with the number of teams in its head and a line saying how to
-  make one while there are none. It starts at the top of the right column, over Preview (about
-  half each), and Projects alone keep the left column's full height. The saved layout's version
-  moved on again, so the panels start this way once after this update.
+- **Teams in a panel of their own, as one live space.** The teams moved out of the Projects
+  panel into a Teams panel of their own, with the number of teams in its head and a line saying
+  how to make one while there are none. It starts at the top of the right column, over Preview
+  (about half each), and Projects alone keep the left column's full height. The saved layout's
+  version moved on again, so the panels start this way once after this update. The panel is one
+  space with every active team in it: each open member is a dot shaped by its CLI (a circle for
+  Claude Code, a rounded square for agy, a hexagon for Codex) with its name and model under it,
+  a lead tied to its members, and messages fly along the ties. One that needs you rings red, one
+  at work turns. Drag to move, the wheel zooms, a double click fits it all; words fade out rather
+  than shrink below the table's size, and a team's name keeps one size at any zoom. A click on a
+  member picks its session and its team's tab, a click on a team's name its card. View > Reduce
+  motion calms it or holds it still. While the panel is too small to read it (under 160x150),
+  the teams' cards show instead. The Preview no longer draws the team (the Teams panel and the
+  Team tab do): a team's card or a member's session starts at its words.
 - **The Sessions table drawn as an app draws it.** Its words are in the window's font (mono stays
   for models and numbers), its signs are drawn rather than taken from a font, a session's status
   sits on a small pill in its colour, a context share is one bar, and the picked row is a raised

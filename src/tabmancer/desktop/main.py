@@ -137,11 +137,12 @@ from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer
 from .frame import KeysDialog, made_up_world
 from .front import WindowFront
+from .graphspace import TeamsSpace
 from .livedot import LiveDot
 from .monitor import MonitorWindow, sequences
 from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
-from .rail import Rail, TeamsPanel
+from .rail import Rail
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .stats import StatsDialog
 from .summaries import Summarizer
@@ -548,6 +549,8 @@ class MainWindow(QMainWindow):
         self.drawer.summarizer = self.summarizer  # the summaries it shows, and the ones being written
         self.rail.projects.picked.connect(self.set_project)
         self.teams.teams.picked.connect(self.pick_team)
+        self.teams.space.team_picked.connect(self.pick_team)
+        self.teams.space.picked.connect(self.pick_member)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, docks["Teams"])
         self.splitDockWidget(docks["Teams"], docks["Preview"], Qt.Orientation.Vertical)  # the preview under them
         self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Teams"]], [210, 900, 390],
@@ -655,7 +658,7 @@ class MainWindow(QMainWindow):
             box.setContentsMargins(6, 0, 0, 0)
             box.addWidget(self.rail)
         elif title == "Teams":
-            self.teams = TeamsPanel(self.accent)
+            self.teams = TeamsSpace(self.accent)
             box.setContentsMargins(10, 2, 8, 0)
             box.addWidget(self.teams)
         elif title == "Preview":
@@ -862,7 +865,7 @@ class MainWindow(QMainWindow):
         self.docks["Sessions"].titleBarWidget().set_count(f"{running} open · {len(shown)}" if shown else "")
         projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
         self.docks["Projects"].titleBarWidget().set_count(str(projects) if projects else "")
-        teams_now = len(self.teams.teams.cards)
+        teams_now = self.teams.count()
         self.docks["Teams"].titleBarWidget().set_count(str(teams_now) if teams_now else "")
 
     def picked_now(self) -> str:
@@ -1565,6 +1568,13 @@ class MainWindow(QMainWindow):
         self.team_tab(name)
         self.run_command(commands.Command("team", name, target=name))
 
+    def pick_member(self, team: str, session: str) -> None:
+        """A member in the Teams panel's space: its session picked in the list (the Preview follows), its
+        team's tab in the Team panel; its team's card when it has no session."""
+        self.team_tab(team)
+        self.run_command(commands.Command("session", team, target=session) if session
+                         else commands.Command("team", team, target=team))
+
     def team_tab(self, name: str) -> None:
         """The team's tab picked in the Team panel."""
         if name in self.team_panel.names:
@@ -1574,7 +1584,7 @@ class MainWindow(QMainWindow):
         """View ▸ Reduce motion picked (or b made Bit calm, or lively again): the Team panel, the Teams panel, the
         table and Bit move as it says now."""
         self.team_panel.show_team()
-        self.teams.teams.set_motion(teamgraph.motion())
+        self.teams.set_motion(teamgraph.motion())
         self.table.set_motion(teamgraph.motion())
         self.pet.set_motion(teamgraph.motion())
 

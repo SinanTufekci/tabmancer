@@ -1,0 +1,517 @@
+"""The Teams panel's graph space (desktop/graphspace.py), offscreen with a clock of the test's own: the layout
+settling still, what wakes it, hover, clicks, the wheel, messages flying, the motion modes, the words and the
+narrow fallback. Skipped without the desktop extra (pip install "tabmancer[desktop]")."""
+
+import importlib
+import math
+import os
+from datetime import datetime
+from itertools import combinations
+from types import SimpleNamespace
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):  # the CI job with the extra: Qt missing fails it, never skips
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from tabmancer import teams
+from tabmancer import viewmodel as VM
+from tabmancer.desktop import graphspace as G
+from tabmancer.desktop import look, rail, teamgraph
+
+look.fonts_for_offscreen()
+T0 = datetime(2026, 1, 5, 10, 0)
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-tests"])
+
+
+@pytest.fixture(autouse=True)
+def full_motion(monkeypatch):
+    monkeypatch.setattr(G, "motion", lambda: "full")  # whatever the machine's config says
+
+
+@pytest.fixture(autouse=True)
+def closed(qapp):
+    """Each test's spaces closed after it: none left on the screen for the next test file's windows."""
+    yield
+    for left in QApplication.topLevelWidgets():
+        if isinstance(left, (G.GraphSpace, G.TeamsSpace)):
+            left.close()
+            left.deleteLater()
+    qapp.processEvents()
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.at = 100.0
+
+    def __call__(self) -> float:
+        return self.at
+
+
+def members(team="shop", names=("lead", "api", "ui", "tests"), states=None, cli=None) -> list[G.Member]:
+    states, cli = states or {}, cli or {}
+    return [G.Member(team, name, name == "lead", states.get(name, "idle"), cli.get(name, "claude"),
+                     f"{name} model", session=f"{team}-{name}-id") for name in names]
+
+
+def made(qapp, shown=None, links=None, size=(640, 420), clock=None):
+    clock = clock or Clock()
+    space = G.GraphSpace(now=clock)
+    space.resize(*size)
+    space.show()
+    qapp.processEvents()
+    if shown is not None:
+        space.set_members(shown, links)
+    return space, clock
+
+
+def run(space, clock, most=2000):
+    """Frames at 60 a second until nothing moves (as the frame timer would)."""
+    for _ in range(most):
+        if not space.frames.isActive():
+            return
+        clock.at += 0.016
+        space.on_frame()
+    raise AssertionError("still moving")
+
+
+def screen(space, key):
+    n = space.space.nodes[key]
+    return space.to_screen(n.x, n.y)
+
+
+def hover(space, point):
+    """The pointer over a point (no button): QTest's mouseMove sends nothing on the offscreen platform."""
+    point = QPointF(point)
+    space.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, point, space.mapToGlobal(point), Qt.MouseButton.NoButton,
+                                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+
+
+def boxes(space):
+    return [n for n in space.space.alive()]
+
+
+def test_the_first_show_lays_the_teams_out_at_once_and_still(qapp):
+    space, clock = made(qapp, members() + members("docs", ("lead", "guides", "site")))
+    assert not space.space.running() and all(n.born == -math.inf for n in space.space.nodes.values())
+    run(space, clock)  # only the view coming to its fit
+    assert not space.frames.isActive() and not space.breaths.isActive()
+    assert set(space.teams()) == {"shop", "docs"} and G.YOU in space.space.nodes
+    for n in space.space.alive():  # every dot in the view, over the foot
+        spot = screen(space, n.key)
+        assert 0 <= spot.x() <= space.width() and 0 <= spot.y() <= space.height() - G.FOOT, n.key
+    leads = {k for k, link in space.space.links.items() if link.kind == "lead"}
+    assert G.pair("shop/lead", "shop/api") in leads and G.pair("docs/lead", "docs/site") in leads
+    assert not any("shop/" in a and "docs/" in b or "docs/" in a and "shop/" in b for a, b in space.space.links)
+
+
+def test_no_two_dots_words_sit_on_each_other(qapp):
+    space, _clock = made(qapp, members() + members("search", ("lead", "index", "ranker", "crawler", "ui")))
+    for a, b in combinations(boxes(space), 2):
+        over_x = a.half + b.half - abs(a.x - b.x)
+        top_a, top_b = a.y - a.radius, b.y - b.radius
+        over_y = (a.below + b.below) / 2 - abs(top_b + b.below / 2 - top_a - a.below / 2)
+        assert over_x <= 2 or over_y <= 2, (a.key, b.key, over_x, over_y)
+
+
+def test_a_box_is_as_wide_as_its_words(qapp):
+    node = G.Node("shop/x", "shop", "a-rather-long-name", False, 0, 0, 0, model="opus 5.5 · xhigh")
+    node.measure()
+    short = G.Node("shop/y", "shop", "ui", False, 0, 0, 0)
+    short.measure()
+    assert node.half > short.half >= short.radius + 2 and node.below > short.below  # a model line: lower too
+
+
+def test_at_rest_only_the_working_and_needs_you_dots_breathe_and_only_round_themselves(qapp):
+    space, clock = made(qapp, members(states={"api": "working", "tests": "needs"}))
+    run(space, clock)
+    assert not space.frames.isActive() and space.breaths.isActive()
+    assert space in teamgraph.beat().graphs
+    asked = []
+    space.update = lambda *rect: asked.append(rect)
+    space.on_breath()
+    assert len(asked) == 2 and all(len(r) == 1 for r in asked)
+    for (rect,) in asked:  # its aura's square, a small share of the space
+        assert rect.width() < space.width() / 5 and rect.height() < space.height() / 3
+    space.update = lambda *rect: None
+    space.set_members(members())  # all quiet again: off the Beat
+    assert not space.breaths.isActive() and space not in teamgraph.beat().graphs
+
+
+def test_a_poll_with_nothing_new_wakes_nothing(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    cache = space.cache
+    space.set_members(members())
+    assert not space.frames.isActive() and space.cache is cache
+
+
+def test_a_state_change_draws_again_without_moving_the_space(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    where = {k: (n.x, n.y) for k, n in space.space.nodes.items()}
+    space.set_members(members(states={"ui": "stopped"}))
+    assert space.cache is None and not space.space.running()
+    assert space.space.nodes["shop/ui"].state == "stopped"
+    assert {k: (n.x, n.y) for k, n in space.space.nodes.items()} == where
+
+
+def test_a_member_grows_in_and_another_shrinks_away(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    space.set_members(members(names=("lead", "api", "ui", "docs")))
+    new, old = space.space.nodes["shop/docs"], space.space.nodes["shop/tests"]
+    assert new.born == clock.at and old.gone == clock.at and space.frames.isActive()
+    assert space.grow(new, clock.at) == 0 and space.grow(old, clock.at) == 1
+    clock.at += G.APPEAR / 2
+    assert 0 < space.grow(new, clock.at) < 1 and 0 < space.grow(old, clock.at) < 1
+    run(space, clock)
+    assert "shop/tests" not in space.space.nodes and not any("shop/tests" in k for k in space.space.links)
+    assert G.pair("shop/lead", "shop/docs") in space.space.links
+
+
+def test_one_small_team_in_a_wide_panel_is_never_blown_up(qapp):
+    space, clock = made(qapp, members(names=("lead", "api")), size=(1200, 700))
+    run(space, clock)
+    assert space.cam.s == pytest.approx(G.FIT_MOST)  # its words at their own size: the wheel can go nearer
+
+
+def test_a_new_team_fits_the_view_again_and_the_last_member_takes_you_with_it(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    space.fitting = False
+    space.set_members(members() + members("docs", ("lead", "site")))
+    assert space.fitting and "docs" in space.teams()
+    run(space, clock)
+    space.set_members([])
+    run(space, clock)
+    assert space.space.nodes == {} and space.space.links == {}
+    assert not space.frames.isActive() and not space.breaths.isActive()
+
+
+def test_a_team_nobody_leads_holds_together_by_links_never_drawn(qapp):
+    peers = [G.Member("pair", name, False) for name in ("a", "b", "c")]
+    space, _clock = made(qapp, peers)
+    kinds = {link.kind for link in space.space.links.values()}
+    assert kinds == {"kin"} and len(space.space.links) == 3
+    assert space.neighbours("pair/a") == {"pair/a"}  # a kin link lights nothing
+    a, b = space.space.nodes["pair/a"], space.space.nodes["pair/b"]
+    assert math.hypot(a.x - b.x, a.y - b.y) < 200
+
+
+def test_hover_lights_a_dot_and_its_neighbours_and_fades_the_rest(qapp):
+    space, clock = made(qapp, members() + members("docs", ("lead", "site")))
+    run(space, clock)
+    hover(space, screen(space, "shop/lead"))
+    assert space.hovered == "shop/lead"
+    assert space.shade_aim(space.space.nodes["shop/api"]) == 1.0
+    assert space.shade_aim(space.space.nodes["docs/site"]) == G.FADED
+    assert space.frames.isActive()  # the fade, eased
+    run(space, clock)
+    assert space.space.nodes["docs/site"].shade == G.FADED
+    space.leaveEvent(None)
+    run(space, clock)
+    assert space.hovered is None and space.space.nodes["docs/site"].shade == 1.0
+
+
+def test_a_click_on_a_dot_picks_its_session_and_one_on_a_team_name_the_team(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    picked, teams_picked = [], []
+    space.picked.connect(lambda team, session: picked.append((team, session)))
+    space.team_picked.connect(teams_picked.append)
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=screen(space, "shop/api").toPoint())
+    assert picked == [("shop", "shop-api-id")] and space.chosen == "shop/api"
+    run(space, clock)
+    space.grab()  # draws the still picture: the team names' places
+    label = space.labels["shop"]
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=label.center().toPoint())
+    assert teams_picked == ["shop"] and picked == [("shop", "shop-api-id")]
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=screen(space, G.YOU).toPoint())
+    assert len(picked) == 1  # you: nothing to pick
+
+
+def test_a_drag_moves_the_dot_and_the_space_follows_without_the_view(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    start = screen(space, "shop/api").toPoint()
+    QTest.mousePress(space, Qt.MouseButton.LeftButton, pos=start)
+    assert space.dragging == "shop/api" and not space.fitting and space.space.target > 0
+    space.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(start + QPoint(60, 30)), QPointF(),
+                                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    for _ in range(10):
+        clock.at += 0.016
+        space.on_frame()
+    spot = screen(space, "shop/api")
+    assert abs(spot.x() - start.x() - 60) < 1.5 and abs(spot.y() - start.y() - 30) < 1.5
+    QTest.mouseRelease(space, Qt.MouseButton.LeftButton, pos=start + QPoint(60, 30))
+    assert space.dragging is None and space.space.target == 0 and space.chosen is None  # a drag is no click
+    run(space, clock)
+    assert not space.space.running()
+
+
+def test_the_wheel_zooms_round_the_pointer_and_dragging_the_ground_pans(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    s = space.cam.s
+    point = QPointF(100, 100)
+    under = space.to_world(point)
+    space.wheelEvent(QWheelEvent(point, space.mapToGlobal(point), QPoint(), QPoint(0, 240), Qt.MouseButton.NoButton,
+                                 Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+    assert not space.fitting and space.aim.s == pytest.approx(min(4.0, s * 1.0015 ** 240))
+    run(space, clock)
+    assert space.to_world(point) == pytest.approx(under, abs=0.05)  # the world under the pointer stays
+    ground = QPoint(5, 5)
+    QTest.mousePress(space, Qt.MouseButton.LeftButton, pos=ground)
+    space.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(ground + QPoint(40, 0)), QPointF(),
+                                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    assert space.cam.x == pytest.approx(space.aim.x) and space.to_world(QPointF(45, 5))[0] == pytest.approx(
+        space.to_world(QPointF(5, 5))[0] + 40 / space.cam.s)
+    QTest.mouseRelease(space, Qt.MouseButton.LeftButton, pos=ground + QPoint(40, 0))
+    QTest.mouseDClick(space, Qt.MouseButton.LeftButton, pos=ground)
+    assert space.fitting
+
+
+def test_a_message_flies_along_its_link_lights_it_and_ripples_its_receiver(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    space.send("shop/api", "shop/ui")  # no wire yet: one is made
+    link = space.space.links[G.pair("shop/api", "shop/ui")]
+    assert link.kind == "bus" and link.count == 0 and space.flights and space.frames.isActive()
+    flight = space.flights[0]
+    clock.at = flight.lands + 0.01
+    space.on_frame()
+    assert link.lit_at == flight.lands and space.ripples[0][0] == "shop/ui"
+    run(space, clock)
+    assert space.flights == [] and space.ripples == []
+    space.send("shop/lead", G.YOU)
+    assert space.space.links[G.pair("shop/lead", G.YOU)].kind == "you"
+    space.send("shop/gone", "shop/ui")  # nobody: nothing
+    assert len(space.flights) == 1
+
+
+def test_while_only_messages_fly_the_still_picture_is_kept_and_only_their_ground_drawn(qapp):
+    space, clock = made(qapp, members(states={"api": "working"}))
+    run(space, clock)
+    space.grab()
+    space.send("shop/lead", "shop/tests")
+    clock.at += 0.1
+    space.full = space.reshaping(clock.at)
+    assert not space.full and space.breaths.isActive()  # the arc keeps its Beat while a message flies
+    asked = []
+    space.update = lambda *rect: asked.append(rect)
+    space.on_frame()
+    assert asked and all(len(r) == 1 and r[0].width() < space.width() for r in asked)
+
+
+def test_calm_motion_settles_at_once_lights_a_link_and_breathes_not(qapp, monkeypatch):
+    space, clock = made(qapp, members(states={"api": "working", "ui": "needs"}))
+    run(space, clock)
+    space.set_motion("calm")
+    assert not space.breaths.isActive() and not space.frames.isActive()
+    space.set_members(members(names=("lead", "api", "ui", "tests", "docs"), states={"api": "working", "ui": "needs"}))
+    assert space.space.nodes["shop/docs"].born == -math.inf and not space.space.running()
+    assert not space.frames.isActive()
+    space.send("shop/api", "shop/ui")
+    link = space.space.links[G.pair("shop/api", "shop/ui")]
+    assert space.flights == [] and link.lit_at == clock.at and space.unlit.isActive()
+    space.set_members(members(names=("lead", "api"), states={"api": "working"}))
+    assert "shop/ui" not in space.space.nodes  # gone at once
+    space.set_motion("off")
+    space.send("shop/lead", "shop/api")
+    assert space.flights == [] and space.space.links[G.pair("shop/lead", "shop/api")].lit_at == -math.inf
+    assert not space.grab().isNull()
+
+
+def test_a_deleted_space_leaves_the_beat(qapp):
+    space, clock = made(qapp, members(states={"api": "working"}))
+    run(space, clock)
+    assert space in teamgraph.beat().graphs
+    space.deleteLater()
+    QApplication.sendPostedEvents(None, 0)
+    teamgraph.beat().tick()
+    assert all(teamgraph.isValid(g) for g in teamgraph.beat().graphs)
+
+
+def test_hidden_it_runs_nothing(qapp):
+    space, _clock = made(qapp, members(states={"api": "working"}))
+    space.hide()
+    assert not space.frames.isActive() and not space.breaths.isActive()
+    space.set_members(members(names=("lead", "api", "x"), states={"api": "working"}))
+    assert not space.frames.isActive() and not space.breaths.isActive()
+
+
+def test_each_cli_has_its_shape(qapp):
+    def painted(cli):
+        image = QImage(40, 40, QImage.Format.Format_ARGB32)
+        image.fill(QColor("black"))
+        p = QPainter(image)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("white"))
+        G.draw_shape(p, cli, QPointF(20, 20), 10)
+        p.end()
+        return {(x, y) for x in range(40) for y in range(40) if image.pixelColor(x, y).red() > 128}
+
+    circle, square, hexagon = painted("claude"), painted("agy"), painted("codex")
+    assert len({frozenset(circle), frozenset(square), frozenset(hexagon)}) == 3
+    assert (12, 12) in square and (12, 12) not in circle  # a square's corner is filled, a circle's not
+    assert (20, 9) in hexagon and (9, 20) not in hexagon  # a point at the top, a flat side at the left
+    for shape in (circle, square, hexagon):
+        assert 0.75 < len(shape) / len(circle) < 1.3  # as large to the eye
+
+
+def test_words_have_the_grounds_halo_and_are_made_once(qapp):
+    runs = (("api", 11, False, False, look.TEXT),)
+    one, again = G.sprite(runs, 1.0), G.sprite(runs, 1.0)
+    assert one is again
+    image = QImage(one.size(), QImage.Format.Format_ARGB32)
+    image.fill(QColor("#ff00ff"))
+    p = QPainter(image)
+    p.drawPixmap(0, 0, one)
+    p.end()
+    colours = {image.pixelColor(x, y).name() for x in range(image.width()) for y in range(image.height())}
+    assert look.GROUND in colours and "#ff00ff" in colours  # a halo round the words, nothing boxed
+    assert any(QColor(c).lightness() > 180 for c in colours)  # and the words in their colour
+
+
+def test_a_teams_name_says_how_it_stands_in_a_few_words(qapp):
+    space, _clock = made(qapp, members())
+    nodes = lambda: [n for n in space.space.alive() if n.team == "shop"]
+    space.cam.s = 1.0
+    assert [r[0] for r in space.team_runs("shop", nodes())] == ["shop"]  # calm: its name
+    space.set_members(members(states={"lead": "needs", "api": "working", "ui": "working", "tests": "stopped"}))
+    words = space.team_runs("shop", nodes())
+    assert words[1][0] == " · 1 needs you · 2 working"  # two at most
+    space.cam.s = 0.3
+    far = space.team_runs("shop", nodes())
+    assert far[1][0] == " 1 !" and far[1][4] == look.RED and far[0][1] == G.TEAM_PX
+
+
+def test_far_out_only_the_hovered_and_its_neighbours_have_words(qapp):
+    space, clock = made(qapp, members() + members("docs", ("lead", "site")), size=(200, 200))
+    run(space, clock)
+    assert space.cam.s < G.LABEL_FROM
+    drawn = []
+    real = space.put
+
+    def put(p, runs, at, opacity, centre=True):
+        drawn.append((runs[0][0], opacity))
+        return real(p, runs, at, opacity, centre)
+
+    space.put = put
+    space.grab()
+    assert {w for w, o in drawn if o > 0.02} == {"shop", "docs"}  # the team names alone
+    hover(space, screen(space, "shop/api"))
+    run(space, clock)
+    drawn.clear()
+    space.grab()
+    shown = {w for w, o in drawn if o > 0.02}
+    assert {"api", "lead", "api model"} <= shown and "ui model" not in shown and "site" not in shown
+
+
+def snapshot(*views, said=None):
+    def state(view):
+        people = [teams.Member(m.name, "", lead=m.lead) for m in view.members]
+        return SimpleNamespace(said=list((said or {}).get(view.name, [])),
+                               team=teams.new_team(view.name, view.project, "", people, peers=view.peers))
+
+    return SimpleNamespace(view=SimpleNamespace(teams=list(views)), team_states={v.name: state(v) for v in views})
+
+
+def member_view(name, tone="done", state="idle", **more):
+    model = more.pop("model", "claude-sonnet-5-5")
+    return VM.MemberView(name, name == "lead", "", f"id-{name}", state, state, tone, model=model, **more)
+
+
+def team_view(name, *people, wires=(), peers=False):
+    return VM.TeamView(name, "C:/work", "", len(people), 0, list(people), list(wires), [], peers=peers,
+                       lead=None if peers else "lead")
+
+
+def test_the_dashboards_teams_are_told_as_the_table_says_them(qapp):
+    view = team_view("shop", member_view("lead", tone="working"), member_view("api", needs_you=True),
+                     member_view("ui", effort="high", fell_back="opus 5.5 → sonnet 5.5 (overloaded)"),
+                     member_view("tests", tone="to-continue-limit"), member_view("old", state="ended"),
+                     member_view("web", cli="agy", model="gemini-4-neon-high"),
+                     wires=[{"from": "api", "to": "ui", "count": 2}, {"from": "ui", "to": "api", "count": 1},
+                            {"from": "lead", "to": teams.YOU, "count": 1}, {"from": "old", "to": "api", "count": 4}])
+    told, links = G.members_of(snapshot(view))
+    by = {m.name: m for m in told}
+    assert set(by) == {"lead", "api", "ui", "tests", "web"}  # a closed member is not in the space
+    assert [by[n].state for n in ("lead", "api", "ui", "tests")] == ["working", "needs", "idle", "stopped"]
+    assert by["lead"].lead and by["api"].session == "id-api"
+    assert by["ui"].model == VM.model_words(view.members[2]) + " ↓" and by["ui"].colour == look.AMBER
+    assert by["api"].colour == look.TEXT and by["web"].cli == "agy" and by["web"].model == "Neon (High)"
+    assert links == {G.pair("shop/api", "shop/ui"): ("bus", 3), G.pair("shop/lead", G.YOU): ("you", 1)}
+    peers = team_view("pair", member_view("lead"), member_view("b"), peers=True)  # peers: nobody leads
+    assert not any(m.lead for m in G.members_of(snapshot(peers))[0])
+
+
+def test_new_messages_fly_and_the_first_look_only_takes_note(qapp):
+    view = team_view("shop", member_view("lead"), member_view("api"))
+    said = [teams.Message(T0, "lead", "api", "go")]
+    seen = G.Messages()
+    told, _ = G.members_of(snapshot(view))
+    assert seen.new(snapshot(view, said={"shop": said}), told) == []
+    said += [teams.Message(T0, "api", teams.YOU, "done?"), teams.Message(T0, "lead", "ghost", "?"),
+             teams.Message(T0, teams.TABMANCER, "lead", "start"), teams.Message(T0, "api", "api", "note")]
+    assert seen.new(snapshot(view, said={"shop": said}), told) == [("shop/api", G.YOU), (G.YOU, "shop/lead")]
+    assert seen.new(snapshot(view, said={"shop": said}), told) == []
+    seen.new(snapshot(), [])
+    assert seen.seen == {}
+
+
+def test_the_teams_panel_shows_the_space_and_the_cards_while_too_narrow(qapp):
+    panel = G.TeamsSpace(look.ACCENT if hasattr(look, "ACCENT") else "#d97757")
+    panel.resize(400, 300)
+    panel.show()
+    qapp.processEvents()
+    view = team_view("shop", member_view("lead"), member_view("api", tone="working"))
+    panel.set(snapshot(view))
+    assert not panel.cards_shown() and panel.space.isVisible() and panel.teams.cards == []
+    assert panel.count() == 1 and panel.none.isHidden()
+    panel.resize(G.NARROW.width() - 10, 300)
+    qapp.processEvents()
+    assert panel.cards_shown() and [c.name for c in panel.teams.cards] == ["shop"]
+    assert not panel.space.isVisible() and not panel.space.breaths.isActive()
+    panel.set(snapshot(view, team_view("docs", member_view("lead"))))  # fed while shown
+    assert [c.name for c in panel.teams.cards] == ["shop", "docs"]
+    panel.resize(400, 300)
+    qapp.processEvents()
+    assert not panel.cards_shown()
+    panel.resize(400, G.NARROW.height() - 10)  # too low, as too narrow
+    qapp.processEvents()
+    assert panel.cards_shown()
+    panel.resize(400, 300)
+    qapp.processEvents()
+    panel.set(snapshot())
+    assert not panel.none.isHidden() and panel.none.text() == rail.NO_TEAMS and panel.count() == 0
+    panel.set_motion("off")
+    assert panel.space.mode == "off"
+
+
+def test_the_still_picture_draws_every_state(qapp):
+    shown = members(states={"lead": "working", "api": "needs", "ui": "stopped"}, cli={"ui": "agy", "tests": "codex"})
+    space, clock = made(qapp, shown, {G.pair("shop/api", "shop/ui"): ("bus", 2), G.pair("shop/lead", G.YOU): ("you", 1)})
+    run(space, clock)
+    space.chosen = "shop/api"
+    image = space.grab().toImage()
+    red = QColor(look.RED)
+    spot = screen(space, "shop/api")
+    r = (space.space.nodes["shop/api"].radius + 3) * space.cam.s
+    ring = [image.pixelColor(round(spot.x() + r * math.cos(a)), round(spot.y() + r * math.sin(a)))
+            for a in (0.3, 1.9, 3.5, 5.0)]
+    assert any(abs(c.red() - red.red()) < 60 and c.red() > 120 and c.green() < 120 for c in ring)  # red when still
+    assert space.size() == QSize(640, 420)

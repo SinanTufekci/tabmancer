@@ -1,0 +1,1284 @@
+"""The graph space: every active team in one space that moves, like Obsidian's graph view (the Teams panel).
+
+Each open member is a dot with its name under it, the lead larger, its shape its CLI (Claude Code a circle,
+agy a rounded square, Codex a hexagon) and its model in a quiet monospace line under the name; a team is a
+cluster in its own quiet tint, its name over it with a few words on how it stands. Links: the lead to each
+member, the bus wires between two members who messaged each other, and a faint one to you once a member
+told you something. The space lays itself out by forces (every dot pushes the others away, a link pulls its
+two ends together, a gentle pull to the middle, two dots' words pushed apart, damped) and settles fully
+still: then nothing runs but the needs-you pulse and the working arcs, on teamgraph's shared Beat, drawn
+only round those members over a still picture of the rest. A state change, a member coming or going, a drag
+or a resize wakes it.
+
+Hover a dot: it, its links and its neighbours light up, the rest fades. Drag a dot: the space follows it
+(springs). The wheel zooms round the pointer, dragging the ground pans, a double click fits the view again,
+which it does by itself when the teams change. A click on a dot picks its session (the Preview follows); one
+on a team's name picks the team. Members grow in when they open and shrink away when they close, a message
+flies along its link. Calm motion: the layout jumps to its rest, a link lights for a moment instead of a
+message flying, nothing breathes; no motion: not even that.
+
+TeamsSpace holds it with the Teams cards (rail.TeamsPanel) as the narrow fallback.
+"""
+
+from __future__ import annotations
+
+import functools
+import math
+import random
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import QStackedLayout, QWidget
+
+from .. import viewmodel as VM
+from ..store import DashSnapshot
+from . import look, signs
+from .rail import NO_TEAMS, TeamsPanel
+from .teamgraph import (
+    GLOW_SECONDS,
+    LIT_SECONDS,
+    NEEDS_PERIOD,
+    RIPPLE_SECONDS,
+    YOU,
+    Breaths,
+    clamp,
+    comet,
+    ease,
+    ease_out,
+    flight_seconds,
+    glow,
+    in_out,
+    mixed,
+    motion,
+    node_of,
+    pairs_of,
+    px_font,
+    sized_font,
+    standing,
+    tinted,
+    ui_px,
+)
+
+FRAME_MS = 16  # 60 a second, only while something moves
+TINTS = ["#4db6a8", "#a08ce0", "#9cc05a", "#d48fc0", "#c9b38a", "#8fa8c8"]  # a team's (not a state's colour)
+RADIUS = {"lead": 10.0, "member": 7.0, YOU: 9.5}  # 20 and 14 pixels across at 1.0: a shape reads as its shape
+APPEAR, VANISH = 0.6, 0.5  # seconds a member takes to grow in, to shrink away
+FADE_SECONDS = 0.18  # hover: the rest fading, the lit coming up
+FADED = 0.16  # what is left of a dot hover leaves out
+# the forces (d3-force's shape: alpha cooling to nothing, velocities damped)
+CHARGE = -200.0
+CHARGE_FAR = 500.0  # no push past this far (two teams across the space do not matter)
+LINK = {"lead": (44.0, 0.8), "bus": (56.0, 0.25), "kin": (60.0, 0.15), "you": (180.0, 0.0)}  # rest, strength
+CENTRE = 0.06  # the pull to the middle; more across a tall panel, more down a wide one (Space.aspect)
+COLLIDE = 0.35  # a share of two boxes' overlap undone each frame (not cooled: words must come apart)
+PAD = 4.0  # between two boxes
+ALPHA_MIN, ALPHA_DECAY, VELOCITY_KEEP = 0.002, 1 - 0.002 ** (1 / 220), 0.58
+STILL_SPEED = 0.03  # world units a frame: slower than this is no move anyone sees
+CALM_FRAMES = 10
+WAKE = 0.35  # alpha a change wakes it to; a drag holds it here
+SETTLE_MOST = 600  # calm and no motion: ticks run at once to the rest (about 50 ms for 30 members)
+WORDS = {"lead": 13, "member": 12, YOU: 12, "model": 11}  # pixels at zoom 1
+WORDS_LEAST = 11.0  # no word drawn smaller (the panels' small words, 8 points): fading out instead, over
+FADE_PX = 2.0  # the last pixels before it; the hovered dot's words and its neighbours' are never faded
+LABEL_FROM = 0.6  # a team's name says only who needs you ('1 !') when the view is farther out than this
+HALO = 1.5  # the ground round each word: a link passing under it stays under it
+FOOT = 20.0
+FIT_PAD = 10.0  # world units round the boxes when the view fits them
+FIT_MOST = 1.0  # a fit never zooms in past this: one small team's words stay at their size (the wheel can)
+TEAM_PX = 12  # a team's name, the same size at any zoom
+TEAM_ABOVE = 20.0  # pixels from its highest dot's top to its name's
+NARROW = QSize(160, 150)  # under this the Teams cards stand in for the space
+CLIS = {"claude": "Claude", "agy": "agy", "codex": "Codex"}  # the foot's key to the shapes
+STATES = {"needs": "needs", "working": "working", "stopped": "stopped", "resting": "idle"}  # teamgraph.standing's
+TEAM_WORDS = (("needs", "needs you"), ("working", "working"), ("stopped", "stopped"))  # two at most, in this order
+
+HAZE = 96  # a team's tint: one soft disc made once and drawn at each size (a gradient each frame cost 1.4 ms)
+HAZE_RECT = QRectF(0, 0, HAZE, HAZE)
+
+
+@functools.cache
+def haze(colour: str) -> QPixmap:
+    out = QPixmap(HAZE, HAZE)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    glow(p, QPointF(HAZE / 2, HAZE / 2), HAZE / 2 * 0.55, HAZE / 2, colour, 20)
+    p.end()
+    return out
+
+
+@functools.lru_cache(maxsize=64)
+def word_font(pixels: int, bold: bool, mono: bool) -> QFont:
+    if mono:
+        return sized_font(pixels, bold)
+    out = QFont(look.ui_font(9, bold))
+    out.setPixelSize(pixels)
+    return out
+
+
+@functools.lru_cache(maxsize=768)
+def sprite(runs: tuple[tuple[str, int, bool, bool, str], ...], ratio: float) -> QPixmap:
+    """Words on one line, each run (text, pixels, bold, mono, colour) after the one before on a shared
+    baseline, with the ground's halo round them; made once for each size and drawn as a picture after."""
+    fonts = [(text, word_font(pixels, bold, mono), colour) for text, pixels, bold, mono, colour in runs]
+    metrics = [QFontMetricsF(f) for _, f, _ in fonts]
+    wide = sum(m.horizontalAdvance(text) for (text, _, _), m in zip(fonts, metrics, strict=True))
+    ascent = max(m.ascent() for m in metrics)
+    tall = ascent + max(m.descent() for m in metrics)
+    out = QPixmap(math.ceil((wide + 2 * HALO + 2) * ratio), math.ceil((tall + 2 * HALO) * ratio))
+    out.setDevicePixelRatio(ratio)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    halo = QPainterPath()
+    x = HALO + 1
+    for (text, f, _), m in zip(fonts, metrics, strict=True):
+        halo.addText(x, HALO + ascent, f, text)
+        x += m.horizontalAdvance(text)
+    p.strokePath(halo, QPen(QColor(look.GROUND), 2 * HALO, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+    x = HALO + 1
+    for (text, f, colour), m in zip(fonts, metrics, strict=True):
+        p.setFont(f)
+        p.setPen(QColor(colour))
+        p.drawText(QPointF(x, HALO + ascent), text)
+        x += m.horizontalAdvance(text)
+    p.end()
+    return out
+
+
+def words_fade(pixels: float) -> float:
+    """How much of a word shows at this size: all from WORDS_LEAST up, fading to nothing over FADE_PX under."""
+    return clamp((pixels - (WORDS_LEAST - FADE_PX)) / FADE_PX)
+
+
+def draw_shape(p: QPainter, cli: str, spot: QPointF, r: float) -> None:
+    """A member's dot in its CLI's shape, as large to the eye as a circle of radius r."""
+    if cli == "agy":
+        side = r * 0.88
+        p.drawRoundedRect(QRectF(spot.x() - side, spot.y() - side, 2 * side, 2 * side), r * 0.3, r * 0.3)
+    elif cli == "codex":
+        reach = r * 1.12
+        p.drawPolygon(QPolygonF([QPointF(spot.x() + reach * math.cos(math.radians(90 + 60 * k)),
+                                         spot.y() + reach * math.sin(math.radians(90 + 60 * k))) for k in range(6)]))
+    else:
+        p.drawEllipse(spot, r, r)
+
+
+def pair(a: str, b: str) -> tuple[str, str]:
+    return (a, b) if a <= b else (b, a)
+
+
+@dataclass(frozen=True)
+class Member:
+    """What the space is told of an open member."""
+
+    team: str
+    name: str
+    lead: bool = False
+    state: str = "idle"  # idle (waiting for its team: quiet), working, needs (you), stopped (at a limit)
+    cli: str = "claude"
+    model: str = ""  # its words, as the table's Model column says them
+    colour: str = look.TEXT  # theirs too: amber while another model took over
+    session: str = ""
+
+    @property
+    def key(self) -> str:
+        return f"{self.team}/{self.name}"
+
+
+@dataclass
+class Node:
+    key: str  # "team/name", or YOU
+    team: str
+    name: str
+    lead: bool
+    x: float
+    y: float
+    born: float
+    state: str = "idle"
+    cli: str = "claude"
+    model: str = ""
+    colour: str = look.TEXT
+    session: str = ""
+    vx: float = 0.0
+    vy: float = 0.0
+    fx: float | None = None  # held where the pointer drags it
+    fy: float | None = None
+    gone: float | None = None  # closing: shrinking away from then
+    shade: float = 1.0  # hover's fade, eased toward its aim
+    half: float = 10.0  # its box: half as wide as its widest words, and how far it reaches under the dot's top
+    below: float = 10.0
+
+    @property
+    def radius(self) -> float:
+        return RADIUS[YOU] if self.key == YOU else RADIUS["lead" if self.lead else "member"]
+
+    def measure(self) -> None:
+        """Its box at zoom 1: its dot, its name and its model line under it."""
+        if self.key == YOU:
+            self.half, self.below = 16.0, 2 * self.radius + 18
+            return
+        wide = max(QFontMetricsF(ui_px(WORDS["lead" if self.lead else "member"], True)).horizontalAdvance(self.name),
+                   QFontMetricsF(px_font(WORDS["model"])).horizontalAdvance(self.model))
+        self.half, self.below = max(self.radius + 2, wide / 2 + 2), 2 * self.radius + (35 if self.model else 20)
+
+
+@dataclass
+class Link:
+    a: str
+    b: str
+    kind: str  # lead, bus, kin (a team nobody leads: drawn not), you
+    born: float
+    count: int = 0
+    lit_at: float = -math.inf  # a message landed: the link glows in its colour, then fades
+    lit: str = look.TEXT
+
+
+@dataclass
+class Flight:
+    a: str
+    b: str
+    colour: str
+    start: float
+    seconds: float
+
+    @property
+    def lands(self) -> float:
+        return self.start + self.seconds
+
+
+@dataclass
+class Camera:
+    x: float = 0.0
+    y: float = 0.0
+    s: float = 1.0
+
+
+@dataclass
+class Space:
+    """The nodes and links, and the forces that lay them out."""
+
+    nodes: dict[str, Node] = field(default_factory=dict)
+    links: dict[tuple[str, str], Link] = field(default_factory=dict)
+    alpha: float = 1.0
+    target: float = 0.0
+    calm: int = 0  # frames in a row nothing moved a visible amount: past CALM_FRAMES it stops, cooled or not
+    aspect: float = 1.0  # the view's width over its height: the pull to the middle shaped like it
+
+    def alive(self) -> list[Node]:
+        return [n for n in self.nodes.values() if n.gone is None]
+
+    def running(self) -> bool:
+        return self.alpha >= ALPHA_MIN or self.target > 0
+
+    def wake(self, alpha: float = WAKE) -> None:
+        self.alpha = max(self.alpha, alpha)
+
+    def live_links(self) -> list[Link]:
+        nodes = self.nodes
+        return [link for link in self.links.values() if link.a in nodes and link.b in nodes
+                and nodes[link.a].gone is None and nodes[link.b].gone is None]
+
+    def tick(self) -> None:
+        self.alpha += (self.target - self.alpha) * ALPHA_DECAY
+        nodes = self.alive()
+        alpha = self.alpha
+        for i, a in enumerate(nodes):  # every dot pushes every other away (not past CHARGE_FAR)
+            for b in nodes[i + 1:]:
+                dx, dy = b.x - a.x, b.y - a.y
+                d2 = dx * dx + dy * dy
+                if d2 > CHARGE_FAR * CHARGE_FAR:
+                    continue
+                if d2 < 1.0:
+                    dx, dy, d2 = random.uniform(-1, 1), random.uniform(-1, 1), 1.0
+                f = CHARGE * alpha / d2 * (1.6 if a.key == YOU or b.key == YOU else 1.0)
+                a.vx += dx * f
+                a.vy += dy * f
+                b.vx -= dx * f
+                b.vy -= dy * f
+        live = self.live_links()
+        degree: dict[str, int] = {}
+        for link in live:
+            degree[link.a] = degree.get(link.a, 0) + 1
+            degree[link.b] = degree.get(link.b, 0) + 1
+        for link in live:  # a link pulls its ends to its length
+            rest, strength = LINK[link.kind]
+            if strength <= 0:
+                continue
+            a, b = self.nodes[link.a], self.nodes[link.b]
+            dx, dy = b.x + b.vx - a.x - a.vx, b.y + b.vy - a.y - a.vy
+            length = math.hypot(dx, dy) or 1.0
+            pull = (length - rest) / length * alpha * strength
+            dx, dy = dx * pull, dy * pull
+            bias = degree[link.a] / (degree[link.a] + degree[link.b])
+            b.vx -= dx * bias
+            b.vy -= dy * bias
+            a.vx += dx * (1 - bias)
+            a.vy += dy * (1 - bias)
+        for i, a in enumerate(nodes):  # two boxes overlapping: apart along the way they overlap least
+            for b in nodes[i + 1:]:
+                dx = b.x + b.vx - a.x - a.vx
+                over_x = a.half + b.half + PAD - abs(dx)
+                if over_x <= 0:
+                    continue
+                top_a, top_b = a.y + a.vy - a.radius, b.y + b.vy - b.radius
+                dy = (top_b + b.below / 2) - (top_a + a.below / 2)
+                over_y = (a.below + b.below) / 2 + PAD - abs(dy)
+                if over_y <= 0:
+                    continue
+                if over_x * 0.6 < over_y:  # sideways is the shorter way (words are wide: a little favoured)
+                    push = over_x * COLLIDE / 2 * (1 if dx >= 0 else -1)
+                    a.vx -= push
+                    b.vx += push
+                else:
+                    push = over_y * COLLIDE / 2 * (1 if dy >= 0 else -1)
+                    a.vy -= push
+                    b.vy += push
+        shape = math.sqrt(min(2.5, max(0.4, self.aspect)))
+        for n in nodes:
+            n.vx -= n.x * CENTRE / shape * alpha
+            n.vy -= n.y * CENTRE * shape * alpha
+            if n.fx is not None:
+                n.x, n.y, n.vx, n.vy = n.fx, n.fy, 0.0, 0.0
+            elif n.key != YOU:
+                n.vx *= VELOCITY_KEEP
+                n.vy *= VELOCITY_KEEP
+                n.x += n.vx
+                n.y += n.vy
+            else:
+                n.vx = n.vy = 0.0
+        fastest = max((math.hypot(n.vx, n.vy) for n in nodes), default=0.0)
+        self.calm = self.calm + 1 if fastest < STILL_SPEED else 0
+        if self.calm >= CALM_FRAMES and self.target == 0:
+            self.alpha = 0.0  # still to the eye: still in fact (nothing runs after)
+        if not self.running():
+            self.calm = 0
+            for n in nodes:
+                n.vx = n.vy = 0.0
+
+
+class GraphSpace(QWidget):
+    """The space. set_members() gives it the open members and the wires each poll, send() a message to fly."""
+
+    picked = Signal(str, str)  # a member's team and its session: the Preview follows it
+    team_picked = Signal(str)  # a click on a team's name
+
+    def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
+        super().__init__()
+        self.now = now
+        self.mode = motion()
+        self.space = Space()
+        self.cam, self.aim = Camera(), Camera()
+        self.fitting = True  # the view follows the teams until you zoom, pan or drag
+        self.flights: list[Flight] = []
+        self.ripples: list[tuple[str, float, str]] = []  # receiver, when, colour
+        self.hovered: str | None = None
+        self.chosen: str | None = None
+        self.dragging: str | None = None
+        self.panning: QPointF | None = None
+        self.pressed: QPointF | None = None
+        self.last_frame = now()
+        self.tints: dict[str, str] = {}
+        self.labels: dict[str, QRectF] = {}  # each team's name where it was drawn last (a click picks the team)
+        self.shown_once = False  # the first call lays the space out at once: nothing grows in
+        self.teams_known = 0  # teams in the view, open members or not (the words when none is open)
+        self.rng = random.Random(7)
+        self.cache: tuple[QPixmap, QPixmap] | None = None  # the still picture: under the auras, over them
+        self.frames = QTimer(self)
+        self.frames.setTimerType(Qt.TimerType.PreciseTimer)
+        self.frames.setInterval(FRAME_MS)
+        self.frames.timeout.connect(self.on_frame)
+        self.unlit = QTimer(self)  # calm: a link lit by a message goes back after LIT_SECONDS
+        self.unlit.setSingleShot(True)
+        self.unlit.timeout.connect(self.redraw)
+        self.breaths = Breaths(self)  # on teamgraph's Beat with every other picture that breathes
+        self.setMouseTracking(True)
+        self.paints = 0
+        self.full = True  # each frame draws the whole picture (reshaping), else the still one is kept
+
+    # --- the world changing -------------------------------------------------------------------------
+
+    def lively(self) -> bool:
+        return self.mode == "full"
+
+    def tint(self, team: str) -> str:
+        if team not in self.tints:
+            used = set(self.tints.values())
+            self.tints[team] = next((t for t in TINTS if t not in used), TINTS[len(self.tints) % len(TINTS)])
+        return self.tints[team]
+
+    def teams(self) -> list[str]:
+        return sorted({n.team for n in self.space.alive() if n.team})
+
+    def set_members(self, members: list[Member], links: dict[tuple[str, str], tuple[str, int]] | None = None,
+             teams_known: int | None = None) -> None:
+        """The open members now, and the wires between them (pair: (kind, messages)): members come, go and
+        change; a wire new since the last call is born; nothing moves when nothing changed."""
+        now, nodes = self.now(), self.space.nodes
+        self.teams_known = len({m.team for m in members}) if teams_known is None else teams_known
+        wanted = {m.key: m for m in members}
+        before = set(self.teams())
+        touched: set[str] = set()  # the teams whose links are made again
+        restyled = False
+        for key, node in list(nodes.items()):
+            if key != YOU and node.gone is None and key not in wanted:
+                self.leave(node, now)
+                touched.add(node.team)
+        for key, m in wanted.items():
+            node = nodes.get(key)
+            if node is None or node.gone is not None:
+                self.open(m, node, now)
+                touched.add(m.team)
+                continue
+            if (node.state, node.cli, node.model, node.colour, node.lead, node.session) != (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session):
+                if node.lead != m.lead:
+                    touched.add(m.team)
+                node.state, node.cli, node.model, node.colour, node.lead, node.session = (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session)
+                node.measure()
+                restyled = True
+        if wanted and YOU not in nodes:
+            nodes[YOU] = Node(YOU, "", YOU, False, 0.0, 0.0, -math.inf)
+            nodes[YOU].measure()
+        elif not wanted and YOU in nodes:
+            del nodes[YOU]
+            self.space.links = {k: v for k, v in self.space.links.items() if YOU not in k}
+        for team in touched:
+            self.relink(team, now)
+        born = self.wires(links or {}, now)
+        if set(self.teams()) != before:
+            self.fitting = True
+        if not self.shown_once and wanted:  # the first teams: laid out at once, nothing growing in
+            self.shown_once = True
+            for n in nodes.values():
+                n.born = -math.inf
+            for link in self.space.links.values():
+                link.born = -math.inf
+            self.settle()
+            self.redraw()
+        elif touched or born:
+            self.changed()
+        elif restyled:
+            self.redraw()
+
+    def open(self, m: Member, old: Node | None, now: float) -> None:
+        nodes = self.space.nodes
+        if old is not None:  # coming back while it shrank away: from where it was
+            at = (old.x, old.y)
+        else:
+            home = next((n for n in nodes.values() if n.team == m.team and n.gone is None), None)
+            if home is not None:
+                at = (home.x + self.rng.uniform(-14, 14), home.y + self.rng.uniform(-14, 14))
+            else:  # a new team: past the others, on a turn of its own
+                reach = max((math.hypot(n.x, n.y) for n in nodes.values()), default=0.0) + 90
+                angle = self.rng.uniform(0, 2 * math.pi)
+                at = (reach * math.cos(angle), reach * math.sin(angle))
+        node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], now if self.lively() else -math.inf, m.state,
+                    m.cli, m.model, m.colour, m.session)
+        node.measure()
+        nodes[m.key] = node
+        self.tint(m.team)
+
+    def leave(self, node: Node, now: float) -> None:
+        node.fx = node.fy = None
+        if self.hovered == node.key:
+            self.hovered = None
+        if self.chosen == node.key:
+            self.chosen = None
+        if self.lively():
+            node.gone = now
+        else:
+            self.drop(node.key)
+
+    def drop(self, key: str) -> None:
+        self.space.nodes.pop(key, None)
+        self.space.links = {k: v for k, v in self.space.links.items() if key not in k}
+
+    def relink(self, team: str, now: float) -> None:
+        """A team's own links: its lead to each member; nobody leading, every two members (drawn not)."""
+        members = [n for n in self.space.alive() if n.team == team]
+        lead = next((n for n in members if n.lead), None)
+        wanted: dict[tuple[str, str], str] = {}
+        for n in members:
+            if lead is not None and n is not lead:
+                wanted[pair(lead.key, n.key)] = "lead"
+            elif lead is None:
+                for other in members:
+                    if other.key > n.key:
+                        wanted[pair(n.key, other.key)] = "kin"
+        keys = {n.key for n in members}
+        for k, link in list(self.space.links.items()):
+            if link.kind in ("lead", "kin") and (k[0] in keys or k[1] in keys) and k not in wanted:
+                del self.space.links[k]
+        for k, kind in wanted.items():
+            link = self.space.links.get(k)
+            if link is None:
+                self.space.links[k] = Link(k[0], k[1], kind, now if self.lively() else -math.inf)
+            elif link.kind != kind:
+                link.kind = kind
+
+    def wires(self, links: dict[tuple[str, str], tuple[str, int]], now: float) -> bool:
+        """The bus wires and those to you, with their counts; True when one is new."""
+        born = False
+        for (a, b), (kind, count) in links.items():
+            k = pair(a, b)
+            ends = [self.space.nodes.get(a), self.space.nodes.get(b)]
+            if any(n is None or n.gone is not None for n in ends):
+                continue
+            link = self.space.links.get(k)
+            if link is None:
+                self.space.links[k] = Link(k[0], k[1], kind, now if self.lively() else -math.inf, count)
+                born = True
+            elif link.count != count:
+                link.count = count
+                self.cache = None
+        return born
+
+    def set_state(self, key: str, state: str) -> None:
+        node = self.space.nodes.get(key)
+        if node is not None and node.state != state:
+            node.state = state
+            self.redraw()
+
+    def send(self, a: str, b: str) -> None:
+        """A message from a to b: it flies along their link (a wire made where there was none)."""
+        nodes, now = self.space.nodes, self.now()
+        if a == b or a not in nodes or b not in nodes or nodes[a].gone is not None or nodes[b].gone is not None:
+            return
+        if self.mode == "off":
+            return
+        k = pair(a, b)
+        if k not in self.space.links:
+            kind = "you" if YOU in k else "lead" if nodes[a].lead or nodes[b].lead else "bus"
+            self.space.links[k] = Link(k[0], k[1], kind, now if self.lively() else -math.inf)
+            self.space.wake(0.15)
+        link = self.space.links[k]
+        colour = self.tint(nodes[a].team) if a != YOU else look.TEXT
+        if not self.lively():  # calm: the link lit a moment instead
+            link.lit_at, link.lit = now, colour
+            self.unlit.start(int(LIT_SECONDS * 1000) + 30)
+            self.redraw()
+            return
+        length = math.hypot(nodes[a].x - nodes[b].x, nodes[a].y - nodes[b].y) * self.cam.s
+        self.flights.append(Flight(a, b, colour, now, flight_seconds(length)))
+        self.cache = None
+        self.wake(physics=False)
+
+    def changed(self) -> None:
+        self.cache = None
+        if self.lively():
+            self.space.wake()
+        else:
+            self.settle()
+        self.wake(physics=False)
+        self.update()
+
+    def redraw(self) -> None:
+        self.cache = None
+        self.wake(physics=False)
+        self.update()
+
+    def settle(self) -> None:
+        """The layout to its rest at once (the first show; calm and no motion each time)."""
+        self.space.wake(1.0 if not self.shown_once else WAKE)
+        for _ in range(SETTLE_MOST):
+            if not self.space.running() or self.space.target > 0:
+                break
+            self.space.tick()
+        if self.space.target == 0:
+            self.space.alpha = 0.0
+
+    def set_motion(self, mode: str) -> None:
+        if mode == self.mode:
+            return
+        self.mode = mode
+        if not self.lively():
+            self.flights, self.ripples = [], []
+            for n in [n for n in self.space.nodes.values() if n.gone is not None]:
+                self.drop(n.key)
+            for n in self.space.nodes.values():
+                n.born = -math.inf
+            for link in self.space.links.values():
+                link.born = -math.inf
+            if self.space.running() and self.dragging is None:
+                self.settle()
+        self.redraw()
+
+    # --- the clock: frames while anything moves, the Beat while only auras do, else nothing --------------
+
+    def moving(self, now: float) -> bool:
+        return self.reshaping(now) or self.flying(now)
+
+    def flying(self, now: float) -> bool:
+        """A message on its way, a link glowing after one, a ripple: drawn over the still picture."""
+        return any(f.lands + GLOW_SECONDS > now for f in self.flights) or any(now - t < RIPPLE_SECONDS
+                                                                             for _, t, _ in self.ripples)
+
+    def reshaping(self, now: float) -> bool:
+        """Anything that changes the still picture itself: the forces, a drag, a member growing in or
+        shrinking away, hover's fade, the view moving. Each frame then draws the whole of it."""
+        if self.dragging is not None or (self.space.running() and self.space.alive()):
+            return True
+        if any(now - n.born < APPEAR or n.gone is not None for n in self.space.nodes.values()):
+            return True
+        if any(now - link.born < APPEAR for link in self.space.links.values()):
+            return True
+        if any(abs(n.shade - self.shade_aim(n)) > 0.004 for n in self.space.nodes.values()):
+            return True
+        if self.fitting and self.space.alive():
+            self.aim_fit()
+        c, a = self.cam, self.aim
+        return abs(c.x - a.x) * c.s > 0.3 or abs(c.y - a.y) * c.s > 0.3 or abs(c.s - a.s) / a.s > 0.002
+
+    def breathing(self) -> bool:
+        return self.lively() and any(n.state in ("working", "needs") for n in self.space.alive())
+
+    def can_move(self) -> bool:
+        return self.isVisible() and not self.window().isMinimized()
+
+    def wake(self, physics: bool = True) -> None:
+        if physics:
+            self.space.wake()
+        if not self.can_move():
+            self.frames.stop()
+            self.breaths.stop()
+            return
+        now = self.now()
+        if not self.lively() and self.dragging is None:  # calm, no motion: the view and the fades at once
+            self.snap_still()
+        self.full = self.reshaping(now)
+        if self.full or self.flying(now):
+            if not self.frames.isActive():
+                self.last_frame = now
+                self.frames.start()
+        else:
+            self.frames.stop()
+        if self.breathing() and not self.full:  # the auras keep the Beat while only messages fly
+            self.breaths.start()
+        else:
+            self.breaths.stop()
+
+    def snap_still(self) -> None:
+        if self.fitting and self.space.alive():
+            self.aim_fit()
+        self.cam.x, self.cam.y, self.cam.s = self.aim.x, self.aim.y, self.aim.s
+        for n in self.space.nodes.values():
+            n.shade = self.shade_aim(n)
+
+    def on_frame(self) -> None:
+        now = self.now()
+        dt = min(0.1, now - self.last_frame)
+        self.last_frame = now
+        if self.space.running():
+            self.space.tick()
+        for n in [n for n in self.space.nodes.values() if n.gone is not None and now - n.gone > VANISH]:
+            self.drop(n.key)
+        for f in self.flights:
+            if f.lands <= now and not any(r[0] == f.b and r[1] == f.lands for r in self.ripples):
+                self.ripples.append((f.b, f.lands, f.colour))
+                link = self.space.links.get(pair(f.a, f.b))
+                if link is not None:
+                    link.lit_at, link.lit = f.lands, f.colour
+        self.flights = [f for f in self.flights if f.lands + GLOW_SECONDS > now]
+        self.ripples = [r for r in self.ripples if now - r[1] < RIPPLE_SECONDS]
+        k = 1 - math.exp(-dt / (FADE_SECONDS / 3))
+        for n in self.space.nodes.values():
+            n.shade += (self.shade_aim(n) - n.shade) * k
+        if self.fitting and self.space.alive():
+            self.aim_fit()
+        k = 1 - math.exp(-dt / 0.11)
+        self.cam.x += (self.aim.x - self.cam.x) * k
+        self.cam.y += (self.aim.y - self.cam.y) * k
+        self.cam.s *= (self.aim.s / self.cam.s) ** k
+        full = self.reshaping(now)
+        if full or self.full:
+            self.cache = None
+            self.update()
+        else:  # only messages: the ground under each one's link, and each ripple
+            for rect in self.flight_rects():
+                self.update(rect)
+        if full != self.full or not self.moving(now):
+            if not full:
+                self.cam.x, self.cam.y, self.cam.s = self.aim.x, self.aim.y, self.aim.s
+                for n in self.space.nodes.values():
+                    n.shade = self.shade_aim(n)
+            self.wake(physics=False)
+
+    def flight_rects(self) -> list:
+        out, s = [], self.cam.s
+        for f in self.flights:
+            a, b = self.space.nodes.get(f.a), self.space.nodes.get(f.b)
+            if a is not None and b is not None:
+                pa, pb = self.to_screen(a.x, a.y), self.to_screen(b.x, b.y)
+                reach = 12 * s + 3
+                out.append(QRectF(pa, pb).normalized().adjusted(-reach, -reach, reach, reach).toAlignedRect())
+        for key, _, _ in self.ripples:
+            n = self.space.nodes.get(key)
+            if n is not None:
+                out.append(self.aura_rect(n))
+        return out
+
+    def aura_rect(self, n: Node):
+        spot, reach = self.to_screen(n.x, n.y), (n.radius + 17) * self.cam.s + 3
+        return QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect()
+
+    def on_breath(self) -> None:
+        """Only round the members whose auras move: the working arc and glow, the needs-you pulse."""
+        if not self.can_move() or not self.breathing():
+            self.wake(physics=False)
+            return
+        for n in self.space.alive():
+            if n.state in ("working", "needs"):
+                self.update(self.aura_rect(n))
+
+    def showEvent(self, event) -> None:
+        self.wake(physics=False)
+
+    def hideEvent(self, event) -> None:
+        self.frames.stop()
+        self.breaths.stop()
+
+    def resizeEvent(self, event) -> None:
+        self.space.aspect = self.width() / max(1.0, self.view_height())
+        self.cache = None
+        self.fitting = True
+        if self.space.alive():
+            self.changed()  # the pull to the middle has a new shape
+        else:
+            self.wake(physics=False)
+
+    # --- the view --------------------------------------------------------------------------------------
+
+    def view_height(self) -> float:
+        return self.height() - FOOT
+
+    def to_screen(self, x: float, y: float) -> QPointF:
+        return QPointF((x - self.cam.x) * self.cam.s + self.width() / 2,
+                       (y - self.cam.y) * self.cam.s + self.view_height() / 2)
+
+    def to_world(self, point: QPointF) -> tuple[float, float]:
+        return ((point.x() - self.width() / 2) / self.cam.s + self.cam.x,
+                (point.y() - self.view_height() / 2) / self.cam.s + self.cam.y)
+
+    def aim_fit(self) -> None:
+        """The boxes in view, and room over them for the teams' names (pixels: the same at any zoom)."""
+        nodes = self.space.alive()
+        left = min(n.x - n.half for n in nodes) - FIT_PAD
+        right = max(n.x + n.half for n in nodes) + FIT_PAD
+        top = min(n.y - n.radius for n in nodes) - FIT_PAD
+        bottom = max(n.y - n.radius + n.below for n in nodes) + FIT_PAD
+        above = TEAM_ABOVE + 6 if any(n.team for n in nodes) else 0.0
+        s = min(self.width() / max(1.0, right - left), (self.view_height() - above) / max(1.0, bottom - top))
+        s = max(0.2, min(FIT_MOST, s))
+        self.aim = Camera((left + right) / 2, (top + bottom) / 2 - above / 2 / s, s)
+
+    def neighbours(self, key: str) -> set[str]:
+        out = {key}
+        for link in self.space.links.values():
+            if key in (link.a, link.b) and link.kind != "kin":
+                out.update((link.a, link.b))
+        return out
+
+    def shade_aim(self, node: Node) -> float:
+        if self.hovered is None:
+            return 1.0
+        return 1.0 if node.key in self.neighbours(self.hovered) else FADED
+
+    def node_at(self, point: QPointF) -> str | None:
+        best, near = None, math.inf
+        for n in self.space.alive():
+            spot = self.to_screen(n.x, n.y)
+            d = math.hypot(spot.x() - point.x(), spot.y() - point.y())
+            if d <= max(9.0, (n.radius + 5) * self.cam.s) and d < near:
+                best, near = n.key, d
+        return best
+
+    def team_at(self, point: QPointF) -> str | None:
+        return next((team for team, rect in self.labels.items() if rect.contains(point)), None)
+
+    # --- drawing ---------------------------------------------------------------------------------------
+
+    def grow(self, n: Node, now: float) -> float:
+        if n.gone is not None:
+            return 1 - ease(clamp((now - n.gone) / VANISH))
+        return ease_out(clamp((now - n.born) / APPEAR)) if n.born > -math.inf else 1.0
+
+    def world(self, p: QPainter) -> None:
+        p.resetTransform()
+        p.translate(self.width() / 2, self.view_height() / 2)
+        p.scale(self.cam.s, self.cam.s)
+        p.translate(-self.cam.x, -self.cam.y)
+
+    def put(self, p: QPainter, runs: tuple, at: QPointF, opacity: float, centre: bool = True) -> QRectF:
+        """A sprite of words drawn with its top at `at` (its middle there, or its left), in screen pixels;
+        kept inside the widget across (a team at the edge keeps its name)."""
+        ratio = self.devicePixelRatioF()
+        picture = sprite(runs, ratio)
+        wide, tall = picture.width() / ratio, picture.height() / ratio
+        left = at.x() - (wide / 2 if centre else HALO + 1)
+        spot = QRectF(max(0.0, min(left, self.width() - wide)), at.y() - HALO, wide, tall)
+        if opacity > 0.01:
+            p.setOpacity(clamp(opacity))
+            p.drawPixmap(spot.topLeft(), picture)
+            p.setOpacity(1.0)
+        return spot
+
+    def team_runs(self, team: str, alive: list[Node]) -> tuple:
+        tint, s, size = self.tint(team), self.cam.s, TEAM_PX
+        counts = {state: sum(1 for n in alive if n.state == state) for state, _ in TEAM_WORDS}
+        runs = [(team, size, True, False, tint)]
+        if s < LABEL_FROM:  # far out: only who needs you, as the cards say it ('2 !'), in red
+            if counts["needs"]:
+                runs.append((f" {counts['needs']} !", size, True, False, look.RED))
+            return tuple(runs)
+        said = [f"{counts[state]} {words}" for state, words in TEAM_WORDS if counts[state]][:2]
+        if said:
+            runs.append((" · " + " · ".join(said), size - 1, False, False, mixed(tint, look.GROUND, 0.2).name()))
+        return tuple(runs)
+
+    def draw_under(self, p: QPainter, now: float) -> None:
+        """The ground, each team's quiet tint and its name, the links (lit a moment in calm)."""
+        p.fillRect(self.rect(), QColor(look.GROUND))
+        nodes = self.space.nodes
+        self.labels = {}
+        if not self.space.alive():
+            p.setFont(ui_px(12))
+            p.setPen(QColor(look.MUTED))
+            words = NO_TEAMS if not self.teams_known else "No member open now: the teams rest."
+            p.drawText(QRectF(8, 0, self.width() - 16, self.view_height()),
+                       Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, words)
+            return
+        self.world(p)
+        for team in self.teams():
+            alive = [n for n in nodes.values() if n.team == team and n.gone is None]
+            cx, cy = sum(n.x for n in alive) / len(alive), sum(n.y for n in alive) / len(alive)
+            reach = max(math.hypot(n.x - cx, n.y - cy) for n in alive) + 34
+            shade = max(n.shade for n in alive)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setOpacity(shade)
+            p.drawPixmap(QRectF(cx - reach, cy - reach, 2 * reach, 2 * reach), haze(self.tint(team)), HAZE_RECT)
+            p.setOpacity(1.0)
+        lit_calm = self.mode == "calm"
+        for link in self.space.links.values():
+            a, b = nodes.get(link.a), nodes.get(link.b)
+            if a is None or b is None or link.kind == "kin":
+                continue
+            grown = min(self.grow(a, now), self.grow(b, now)) * ease_out(clamp((now - link.born) / APPEAR))
+            shade = min(a.shade, b.shade)
+            on = self.hovered is not None and self.hovered in (link.a, link.b)
+            colour = self.tint(a.team or b.team)
+            if lit_calm and 0 <= now - link.lit_at < LIT_SECONDS:
+                colour, on = link.lit, True
+            base = mixed(colour, look.GROUND, 0.55) if link.kind != "you" else QColor("#3a3a44")
+            pen = QPen(QColor(colour) if on else base, self.width_of(link) + (0.6 if on else 0))
+            pen.setColor(tinted(pen.color().name(), 255 * grown * (shade if not on else 1)))
+            if link.kind == "you":
+                pen.setStyle(Qt.PenStyle.DotLine)
+            p.setPen(pen)
+            p.drawLine(QPointF(a.x, a.y), QPointF(b.x, b.y))
+        p.resetTransform()
+        for team in self.teams():  # its name over it, how it stands after
+            alive = [n for n in nodes.values() if n.team == team and n.gone is None]
+            cx = sum(n.x for n in alive) / len(alive)
+            high = self.to_screen(cx, min(n.y - n.radius for n in alive))
+            top = QPointF(high.x(), high.y() - TEAM_ABOVE)
+            shade = max(n.shade for n in alive)
+            self.labels[team] = self.put(p, self.team_runs(team, alive), top, 0.85 * shade)
+
+    def width_of(self, link: Link) -> float:
+        return (1.4 if link.kind == "lead" else 1.1) + min(1.2, 0.25 * math.sqrt(link.count))
+
+    def draw_auras(self, p: QPainter, now: float) -> None:
+        """What moves round a member: the working arc and its glow, the needs-you pulse, a message's ripple.
+        Calm and no motion: the arc stands still, no pulse (the needs-you ring is in draw_over)."""
+        self.world(p)
+        nodes = self.space.nodes
+        lively = self.lively()
+        for link in self.space.links.values():  # a link a message just went along: glowing, fading
+            since, a, b = now - link.lit_at, nodes.get(link.a), nodes.get(link.b)
+            if lively and 0 <= since < GLOW_SECONDS and a is not None and b is not None:
+                p.setPen(QPen(tinted(link.lit, 200 * (1 - ease_out(since / GLOW_SECONDS))), self.width_of(link) + 1.6))
+                p.drawLine(QPointF(a.x, a.y), QPointF(b.x, b.y))
+        for n in self.space.alive():
+            r = n.radius * self.grow(n, now)
+            spot = QPointF(n.x, n.y)
+            if n.state == "working":
+                b = 0.5 - 0.5 * math.cos(2 * math.pi * now / 3.2) if lively else 0.5
+                glow(p, spot, r, r + 7 + 5 * b, look.BLUE, (18 + 34 * b) * n.shade)
+                ring = QRectF(spot.x() - r - 4, spot.y() - r - 4, 2 * r + 8, 2 * r + 8)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(tinted(look.BLUE, 70 * n.shade), 1.6))
+                p.drawEllipse(ring)
+                p.setPen(QPen(tinted(look.BLUE, 255 * n.shade), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                turn = signs.phase_at(now) if lively else 0.0
+                p.drawArc(ring, int((90 - turn) * 16), -110 * 16)
+            elif n.state == "needs" and lively:
+                share = (now / NEEDS_PERIOD) % 1
+                reach = r + 3 + ease_out(share) * 12
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(tinted(look.RED, 210 * (1 - share) ** 1.4 * n.shade), 1.6))
+                p.drawEllipse(spot, reach, reach)
+        for key, at, colour in self.ripples:
+            n = self.space.nodes.get(key)
+            if n is None:
+                continue
+            e = ease_out((now - at) / RIPPLE_SECONDS)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(tinted(colour, 200 * (1 - e)), 1.5))
+            p.drawEllipse(QPointF(n.x, n.y), n.radius + 2 + e * 14, n.radius + 2 + e * 14)
+
+    def draw_over(self, p: QPainter, now: float) -> None:
+        """The dots and their words (and the foot): nothing here moves while the space is still."""
+        self.world(p)
+        lit = self.neighbours(self.hovered) if self.hovered else set()
+        order = sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.lead))
+        for n in order:
+            g = self.grow(n, now)
+            r = n.radius * g
+            if r <= 0.3:
+                continue
+            spot = QPointF(n.x, n.y)
+            alpha = 255 * n.shade * min(1.0, g * 1.4)
+            if n.key == YOU:  # the middle: a ring with a dot in it, a faint glow round it
+                glow(p, spot, r, r + 12, look.TEXT, 22 * n.shade)
+                p.setBrush(QColor(look.GROUND))
+                p.setPen(QPen(tinted(look.TEXT, 0.8 * alpha), 1.8))
+                p.drawEllipse(spot, r, r)
+                p.setBrush(tinted(look.TEXT, 0.8 * alpha))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawEllipse(spot, r * 0.38, r * 0.38)
+                continue
+            tint = self.tint(n.team)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            if n.state == "stopped":
+                p.setPen(QPen(tinted(look.AMBER, 0.85 * alpha), 1.5))
+                p.drawEllipse(spot, r + 4, r + 4)
+            elif n.state == "needs":  # clearly red when still: the pulse goes out from it
+                p.setPen(QPen(tinted(look.RED, 0.92 * alpha), 1.8))
+                p.drawEllipse(spot, r + 3, r + 3)
+            fill = mixed(tint, look.GROUND, 0.12 if n.key in lit or n.state != "idle" else 0.3)
+            p.setBrush(tinted(fill.name(), alpha))
+            if n.key == self.hovered:
+                p.setPen(QPen(tinted(look.TEXT, 0.9 * alpha), 1.4))
+            elif n.lead:  # a lead: a thin light ring round its own
+                p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.25).name(), 0.8 * alpha), 1.0))
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+            draw_shape(p, n.cli, spot, r)
+            if n.key == self.chosen:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(tinted(look.TEXT, alpha), 1.2, Qt.PenStyle.DotLine))
+                p.drawEllipse(spot, r + 7, r + 7)
+        p.resetTransform()
+        self.draw_words(p, now, order, lit)
+        self.draw_foot(p)
+
+    def draw_words(self, p: QPainter, now: float, order: list[Node], lit: set[str]) -> None:
+        """Each dot's name and model line under it, from the sprites (screen pixels, the halo round them)."""
+        s = self.cam.s
+        for n in order:
+            g = self.grow(n, now)
+            on = n.key in lit
+            seen = n.shade * min(1.0, g * 1.4) * (1.0 if n.lead or n.key == YOU or on else 0.85)
+            size = WORDS[YOU if n.key == YOU else "lead" if n.lead else "member"] * s
+            name_alpha = seen * (1.0 if on else words_fade(size))
+            if name_alpha < 0.02:
+                continue
+            under = self.to_screen(n.x, n.y + n.radius * g)
+            big = n.lead or n.key == YOU
+            name_colour = look.TEXT if on or n.state != "idle" or big else look.MUTED
+            if n.key == YOU:
+                name_colour = mixed(look.TEXT, look.GROUND, 0.25).name()
+            spot = self.put(p, ((n.name, round(max(size, WORDS_LEAST)), n.key == self.hovered, False, name_colour),),
+                            QPointF(under.x(), under.y() + 3 * s), name_alpha)
+            size = WORDS["model"] * s
+            model_alpha = seen * (words_fade(size) if not on or size < WORDS_LEAST and n.key != self.hovered else 1.0)
+            if n.model and model_alpha >= 0.02:  # far out, of the lit ones: the hovered dot's alone
+                colour = n.colour if on else mixed(n.colour, look.GROUND, 0.3).name()
+                self.put(p, ((n.model, round(max(size, WORDS_LEAST)), False, True, colour),),
+                         QPointF(under.x(), spot.bottom() - 2 * HALO + 1), model_alpha)
+
+    def draw_foot(self, p: QPainter) -> None:
+        """The key to the shapes on the right; what a click does (or picked) on the left, where it fits."""
+        top = self.height() - FOOT
+        p.fillRect(QRectF(0, top, self.width(), FOOT), tinted(look.GROUND, 235))
+        p.setFont(ui_px(10))
+        metrics = p.fontMetrics()
+        x, mid = self.width() - 6.0, top + FOOT / 2
+        for cli in reversed(CLIS):
+            words = CLIS[cli]
+            x -= metrics.horizontalAdvance(words)
+            p.setPen(QColor(look.DIM))
+            p.drawText(QRectF(x, top, 200, FOOT), Qt.AlignmentFlag.AlignVCenter, words)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(look.MUTED))
+            draw_shape(p, cli, QPointF(x - 7, mid), 3.5)
+            x -= 22
+        chosen = self.space.nodes.get(self.chosen) if self.chosen else None
+        said = f"{chosen.team} · {chosen.name}" if chosen else "click: its session · double click fits"
+        room = x - 8
+        if room > 40:
+            p.setPen(QColor(look.DIM))
+            p.drawText(QRectF(6, top, room, FOOT), Qt.AlignmentFlag.AlignVCenter,
+                       metrics.elidedText(said, Qt.TextElideMode.ElideRight, int(room)))
+
+    def draw_flights(self, p: QPainter, now: float) -> None:
+        self.world(p)
+        for f in self.flights:
+            a, b = self.space.nodes.get(f.a), self.space.nodes.get(f.b)
+            if a is None or b is None or not f.start <= now < f.lands:
+                continue
+            path = QPainterPath(QPointF(a.x, a.y))
+            path.lineTo(QPointF(b.x, b.y))
+            comet(p, path, in_out((now - f.start) / f.seconds), f.colour, False, 0.8)
+
+    def layer(self, draw, now: float) -> QPixmap:
+        ratio = self.devicePixelRatioF()
+        out = QPixmap(QSize(math.ceil(self.width() * ratio), math.ceil(self.height() * ratio)))
+        out.setDevicePixelRatio(ratio)
+        out.fill(Qt.GlobalColor.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        draw(p, now)
+        p.end()
+        return out
+
+    def paintEvent(self, event) -> None:
+        self.paints += 1
+        now = self.now()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        if self.full:  # reshaping: all of it, each frame
+            self.draw_under(p, now)
+            self.draw_auras(p, now)
+            self.draw_over(p, now)
+            self.draw_flights(p, now)
+            return
+        if self.cache is None:  # still (messages may fly over it): the picture once, then only where asked
+            self.cache = (self.layer(self.draw_under, now), self.layer(self.draw_over, now))
+        area = QRectF(event.rect())
+        ratio = self.devicePixelRatioF()
+        source = QRectF(area.x() * ratio, area.y() * ratio, area.width() * ratio, area.height() * ratio)
+        p.drawPixmap(area, self.cache[0], source)
+        self.draw_auras(p, now)
+        p.resetTransform()
+        p.drawPixmap(area, self.cache[1], source)
+        self.draw_flights(p, now)
+
+    # --- the pointer -------------------------------------------------------------------------------------
+
+    def mousePressEvent(self, event) -> None:
+        point = event.position()
+        self.pressed = point
+        key = self.node_at(point)
+        if key is not None and key != YOU and event.button() == Qt.MouseButton.LeftButton:
+            self.dragging = key
+            self.fitting = False  # the view holds still under the pointer while a dot is dragged
+            n = self.space.nodes[key]
+            n.fx, n.fy = n.x, n.y
+            self.space.target = WAKE
+            self.space.wake()
+        else:
+            self.panning = point
+        self.wake(physics=False)
+
+    def mouseMoveEvent(self, event) -> None:
+        point = event.position()
+        if self.dragging is not None:
+            n = self.space.nodes.get(self.dragging)
+            if n is not None:
+                n.fx, n.fy = self.to_world(point)
+            return
+        if self.panning is not None:
+            dx, dy = point.x() - self.panning.x(), point.y() - self.panning.y()
+            self.panning = point
+            self.fitting = False
+            for c in (self.cam, self.aim):
+                c.x -= dx / self.cam.s
+                c.y -= dy / self.cam.s
+            self.cache = None
+            self.update()
+            return
+        key = self.node_at(point)
+        if key != self.hovered:
+            self.hovered = key
+            self.redraw()
+        team = self.team_at(point)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team
+                       else Qt.CursorShape.ArrowCursor)
+
+    def mouseReleaseEvent(self, event) -> None:
+        point = event.position()
+        click = self.pressed is not None and math.hypot(point.x() - self.pressed.x(), point.y() - self.pressed.y()) < 4
+        if self.dragging is not None:
+            n = self.space.nodes.get(self.dragging)
+            if n is not None:
+                n.fx = n.fy = None
+                if click:
+                    self.chosen = n.key
+                    self.picked.emit(n.team, n.session)
+            self.dragging = None
+            self.space.target = 0.0
+            if not self.lively():
+                self.settle()
+            self.cache = None
+        elif click and event.button() == Qt.MouseButton.LeftButton:
+            team = self.team_at(point)
+            if team is not None:
+                self.team_picked.emit(team)
+        self.panning = self.pressed = None
+        self.wake(physics=False)
+        self.update()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self.node_at(event.position()) is None:
+            self.fit()
+
+    def leaveEvent(self, event) -> None:
+        if self.hovered is not None and self.dragging is None:
+            self.hovered = None
+            self.redraw()
+
+    def wheelEvent(self, event) -> None:
+        point = event.position()
+        wx, wy = self.to_world(point)
+        s = max(0.2, min(4.0, self.aim.s * 1.0015 ** event.angleDelta().y()))
+        self.fitting = False
+        self.aim = Camera(wx - (point.x() - self.width() / 2) / s, wy - (point.y() - self.view_height() / 2) / s, s)
+        self.cache = None
+        self.wake(physics=False)
+        self.update()
+
+    def fit(self) -> None:
+        self.fitting = True
+        self.redraw()
+
+
+# --- the dashboard's teams, told to the space ------------------------------------------------------------
+
+
+def members_of(snap: DashSnapshot) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
+    """Each open member of every team (as the table says its model), and the wires: two members who
+    talked (bus), a member and you."""
+    members: list[Member] = []
+    links: dict[tuple[str, str], tuple[str, int]] = {}
+    for view in snap.view.teams:
+        opened: set[str] = set()
+        for m in view.members:
+            state = standing(m)
+            if state == "closed":
+                continue
+            opened.add(m.name)
+            words = VM.model_words(m) + (" ↓" if m.fell_back else "")
+            members.append(Member(view.name, m.name, m.lead and not view.peers, STATES[state], m.cli, words,
+                                  look.AMBER if m.fell_back else look.TEXT, m.session or ""))
+        for (x, y), count in pairs_of(view).items():
+            a, b = key_of(view.name, x, opened), key_of(view.name, y, opened)
+            if a is None or b is None or a == b:
+                continue
+            links[pair(a, b)] = ("you" if YOU in (a, b) else "bus", count)
+    return members, links
+
+
+def key_of(team: str, name: str, opened: set[str]) -> str | None:
+    """A name in a team's messages as the space's key: its open member's, or you."""
+    node = node_of(name, opened)
+    return None if node is None else node if node == YOU else f"{team}/{node}"
+
+
+class Messages:
+    """What each team said, seen once: the messages new since the last look fly (the first look only
+    takes note), between two open members or a member and you."""
+
+    def __init__(self) -> None:
+        self.seen: dict[str, set] = {}
+
+    def new(self, snap: DashSnapshot, members: list[Member]) -> list[tuple[str, str]]:
+        opened: dict[str, set[str]] = {}
+        for m in members:
+            opened.setdefault(m.team, set()).add(m.name)
+        out = []
+        for name, state in snap.team_states.items():
+            said = list(getattr(state, "said", None) or [])
+            keys = {(m.sender, m.receiver, m.text) for m in said}
+            if name not in self.seen:
+                self.seen[name] = keys
+                continue
+            seen = self.seen[name]
+            for message in said:
+                key = (message.sender, message.receiver, message.text)
+                if key in seen:
+                    continue
+                a = key_of(name, message.sender, opened.get(name, set()))
+                b = key_of(name, message.receiver, opened.get(name, set()))
+                if a is not None and b is not None and a != b:
+                    out.append((a, b))
+            self.seen[name] = keys
+        for gone in set(self.seen) - set(snap.team_states):
+            del self.seen[gone]
+        return out
+
+
+class TeamsSpace(QWidget):
+    """The Teams panel: the graph space, and the Teams cards in its place while it is too narrow for it."""
+
+    def __init__(self, accent: str) -> None:
+        super().__init__()
+        self.setObjectName("teamsspace")
+        self.space = GraphSpace()
+        self.cards = TeamsPanel(accent)
+        self.teams, self.none = self.cards.teams, self.cards.none
+        self.narrow = NARROW
+        self.messages = Messages()
+        self.snap: DashSnapshot | None = None
+        self.fed: DashSnapshot | None = None  # the snapshot the cards were set with last (fed while shown)
+        self.stack = QStackedLayout(self)
+        self.stack.setContentsMargins(0, 0, 0, 0)
+        self.stack.addWidget(self.space)
+        self.stack.addWidget(self.cards)
+
+    def count(self) -> int:
+        return len(self.snap.view.teams) if self.snap is not None else 0
+
+    def set(self, snap: DashSnapshot) -> None:
+        self.snap = snap
+        members, links = members_of(snap)
+        self.space.set_members(members, links, len(snap.view.teams))
+        for a, b in self.messages.new(snap, members):
+            self.space.send(a, b)
+        self.none.setVisible(not snap.view.teams)
+        if self.cards_shown():
+            self.feed_cards()
+
+    def feed_cards(self) -> None:
+        if self.snap is not None and self.fed is not self.snap:
+            self.fed = self.snap
+            self.cards.set(self.snap)
+
+    def cards_shown(self) -> bool:
+        return self.stack.currentWidget() is self.cards
+
+    def choose(self) -> None:
+        """The cards while the panel is narrower or lower than the space can be read at, else the space."""
+        narrow = self.width() < self.narrow.width() or self.height() < self.narrow.height()
+        if narrow and not self.cards_shown():
+            self.feed_cards()
+            self.stack.setCurrentWidget(self.cards)
+        elif not narrow and self.cards_shown():
+            self.stack.setCurrentWidget(self.space)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.choose()
+
+    def set_motion(self, mode: str) -> None:
+        self.teams.set_motion(mode)
+        self.space.set_motion(mode)

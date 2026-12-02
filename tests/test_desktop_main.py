@@ -24,7 +24,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QContextMenuEvent, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -67,6 +67,7 @@ from tabmancer.desktop import (
     commandbar,
     drawer,
     frame,
+    graphspace,
     livedot,
     look,
     main,
@@ -751,9 +752,33 @@ def test_a_project_by_name_narrows_the_board_and_a_jump_brings_back_a_card_it_hi
     assert shown.board.pick == api and not shown.narrowed() and shown.pills.text() == ""
 
 
+def test_the_teams_panel_is_a_space_of_every_team_and_a_click_on_a_member_picks_its_session(qapp, window):
+    shown = window(view=None)  # the Table
+    read(qapp, shown)
+    panel, snap = shown.teams, shown.snap
+    space = panel.space
+    assert not panel.cards_shown() and space.isVisible() and panel.count() == len(snap.view.teams)
+    told, _ = graphspace.members_of(snap)
+    assert told and {n.key for n in space.space.alive()} == {m.key for m in told} | {graphspace.YOU}
+    assert shown.docks["Teams"].titleBarWidget().count.text() == str(len(snap.view.teams))
+    wait(qapp, lambda: not space.frames.isActive())
+    member = next(m for m in told if m.session and not m.lead)
+    node = space.space.nodes[member.key]
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.to_screen(node.x, node.y).toPoint())
+    assert shown.drawer.key == member.session and shown.team_panel.team == member.team
+    space.grab()  # drawn: where each team's name is
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.labels[member.team].center().toPoint())
+    assert shown.drawer.key == VM.TEAM_CARD + member.team
+    shown.motion.pick(next(a for a in shown.motion.group.actions() if a.data() == "off"))
+    assert space.mode == "off"  # View > Reduce motion: the space too
+
+
 def test_the_teams_panel_draws_each_team_and_a_click_picks_its_card_and_its_tab(qapp, window):
     shown = window()
     read(qapp, shown)
+    shown.teams.narrow = QSize(10**4, 10**4)  # narrower than the space can be read at: the cards
+    shown.teams.choose()
+    assert shown.teams.cards_shown()
     snap, cards = shown.snap, shown.teams.teams.cards
     assert cards and [card.name for card in cards] == [view.name for view in snap.view.teams]
     view, card = snap.view.teams[0], cards[0]
@@ -798,7 +823,7 @@ def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp,
     snap, side = shown.snap, shown.drawer
     view = snap.view.teams[0]
     assert shown.board.reveal(VM.TEAM_CARD + view.name)  # a pick on the board fills the drawer
-    assert side.key == VM.TEAM_CARD + view.name and side.graph.isVisible() and side.graph.view == view
+    assert side.key == VM.TEAM_CARD + view.name  # no picture: the Teams panel and the Team tab show it
     said = side.plain()
     assert f"TEAM {view.name}" in said and all(member.name in said for member in view.members)
     needing = [member.name for member in view.members if member.needs_you]
@@ -808,7 +833,7 @@ def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp,
     assert side.rows == ([], []) and not side.facts_heading.isVisible()
     closed = next(s for s in snap.sessions.values() if s.title == "Fix the login redirect loop")
     assert shown.board.reveal(closed.session_id)
-    assert side.key == closed.session_id and not side.graph.isVisible() and side.facts_heading.isVisible()
+    assert side.key == closed.session_id and side.facts_heading.isVisible()
     buttons = [side.grid.itemAt(n).widget() for n in range(side.grid.count())]
     assert [b.property("key") for b in buttons] == [key for key, _ in side.offered]
     for b in buttons:  # the window's own keys work; the rest wait till it does them
@@ -870,71 +895,40 @@ def test_the_drawers_buttons_wrap_where_the_panel_is_too_narrow_for_three(qapp, 
     assert side.per_row == 3  # 1700: three a row
 
 
-def test_a_teams_picture_tops_the_preview_laid_out_at_its_width(qapp, window):
-    """Sinan's call (2026-11-30): a team picked (its row or card, or one of its members), its picture is at the
-    very top of the Preview, laid out at the panel's own width (never scaled, never scrolling sideways) and as
-    high as that width asks: the Orbit, or the Rows where the panel is too narrow for it; a lone session's
-    Preview is as before."""
+def test_the_preview_shows_no_team_picture_and_starts_at_the_teams_words(qapp, window):
+    """Sinan's call (2026-12-02): no team picture in the Preview (the Teams panel's space and the Team tab show
+    the team); a team's card or a member's session starts at its words, its buttons in rows that fit the panel."""
     shown = window(view=None)  # the Table
-    shown.resize(1500, 1100)  # tall enough for the Preview's words under the picture: at 950 (look 2's 52 px heads)
-    read(qapp, shown)  # they run 3 px over, and Qt narrows them 4 px rather than show a scroll bar
-    side, graph = shown.drawer, shown.drawer.graph
+    read(qapp, shown)
+    side = shown.drawer
     column = side.widget().layout()
     margins = column.contentsMargins()
+    assert side.findChildren(teamgraph.TeamGraph) == [] and not hasattr(side, "graph")
     name = shown.snap.view.teams[0].name
     assert shown.reveal(VM.TEAM_CARD + name)
     qapp.processEvents()
-    assert side.key == VM.TEAM_CARD + name and graph.isVisible() and graph.view.name == name
-    assert graph.picked is None and column.itemAt(0).widget() is graph and graph.geometry().bottom() < side.status.y()
+    assert side.key == VM.TEAM_CARD + name and column.itemAt(0).widget() is side.status
+    listed = {s.session_id for s in shown.shown()}
+    session = next(session for session in shown.snap.team_states[name].sessions.values()
+                   if session is not None and session.session_id in listed)
+    assert shown.reveal(session.session_id)  # one of its members: its session's words, as any other's
+    qapp.processEvents()
+    assert side.key == session.session_id and column.itemAt(0).widget() is side.status
+    assert side.facts_heading.isVisible()
 
     def room():
         return side.viewport().width() - margins.left() - margins.right()
 
-    assert graph.width() == room() and graph.height() == graph.heightForWidth(room())
-    assert side.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-    listed = {s.session_id for s in shown.shown()}
-    member, session = next((member, session) for member, session in shown.snap.team_states[name].sessions.items()
-                           if session is not None and session.session_id in listed)
-    assert shown.reveal(session.session_id)  # one of its members: its team's picture over its session
-    qapp.processEvents()
-    assert side.key == session.session_id and graph.isVisible() and graph.picked == member
-    assert column.itemAt(0).widget() is graph and side.facts_heading.isVisible()
-    clicked = []
-    graph.member_clicked.connect(clicked.append)
-    graph.grab()  # drawn: where each member stands
-    QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=graph.drawn[member].toPoint())
-    assert clicked == [member]  # a click on it where it is drawn
-    members = drawer.member_ids(shown.snap.team_states)
-    lone = next(s for s in shown.shown() if s.session_id not in members)
-    assert shown.reveal(lone.session_id)
-    qapp.processEvents()
-    assert graph.isHidden()
-    graph.flights.append(teamgraph.Flight("lead", "api", "Add POST /checkout", look.BLUE, graph.now() + 60))
-    side.graph_team = "another"  # as if another team's picture were shown: this one is drawn afresh
-    assert shown.reveal(VM.TEAM_CARD + name)
-    assert graph.flights == [] and side.graph_team == name  # none of its messages flies on the first look
     dock = shown.docks["Preview"]
     dock.setFloating(True)
     widths = [made.sizeHint().width() for made in side.made]
     spacing = side.grid.horizontalSpacing()
-    kinds = set()
-    for wide in (180, 1000):  # narrow: the Rows (stacked); wide: the Orbit; each at the panel's width, its buttons in it
+    for wide in (180, 1000):  # its buttons in the panel at any width
         dock.resize(wide, 800)
         for _ in range(5):
             qapp.processEvents()
-        graph.grab()
-        kinds.add(graph.panel_now().kind)
-        assert graph.width() == room() and graph.height() == graph.heightForWidth(room()), wide
         assert not side.horizontalScrollBar().isVisible() and side.widget().width() <= side.viewport().width()
         assert side.per_row == drawer.fitting(widths, room(), spacing), wide
-        assert all(0 <= spot.x() <= graph.width() for spot in graph.drawn.values()), wide
-    assert kinds == {"stack", "orbit"}
-    side.hide_graph()
-    assert side.per_row == drawer.fitting(widths, room(), spacing)
-    side.show_graph(shown.snap, name)
-    assert shown.reveal(lone.session_id)  # a lone session: its buttons in the panel, as before
-    own = [made.sizeHint().width() for made in side.made]
-    assert side.per_row == drawer.fitting(own, room(), spacing)
 
 
 def test_the_drawer_says_where_the_filters_words_were_said(qapp, window):
