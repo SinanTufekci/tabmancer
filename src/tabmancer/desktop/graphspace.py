@@ -17,6 +17,9 @@ on a team's name picks the team. Members grow in when they open and shrink away 
 flies along its link. Calm motion: the layout jumps to its rest, a link lights for a moment instead of a
 message flying, nothing breathes; no motion: not even that.
 
+An open lone session (in no team: the table's OPEN NOW) is a dot of its own in the same words (its title,
+its model), floating free: no team's tint or name, tied to you by a faint line only while it waits for you.
+
 TeamsSpace holds it with the Teams cards (rail.TeamsPanel) as the narrow fallback.
 """
 
@@ -34,6 +37,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, 
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
 from .. import viewmodel as VM
+from ..sessions import Exit
 from ..store import DashSnapshot
 from . import look, signs
 from .rail import NO_TEAMS, TeamsPanel
@@ -64,6 +68,8 @@ from .teamgraph import (
 
 FRAME_MS = 16  # 60 a second, only while something moves
 TINTS = ["#4db6a8", "#a08ce0", "#9cc05a", "#d48fc0", "#c9b38a", "#8fa8c8"]  # a team's (not a state's colour)
+LONE_TINT = "#a3a3ad"  # a lone session's: no team's, a quiet grey
+LONE_MOST = 22  # a lone session's title, in characters (its name under the dot)
 RADIUS = {"lead": 10.0, "member": 7.0, YOU: 9.5}  # 20 and 14 pixels across at 1.0: a shape reads as its shape
 APPEAR, VANISH = 0.6, 0.5  # seconds a member takes to grow in, to shrink away
 FADE_SECONDS = 0.18  # hover: the rest fading, the lit coming up
@@ -188,7 +194,8 @@ class Member:
 
     @property
     def key(self) -> str:
-        return f"{self.team}/{self.name}"
+        """'team/name'; a lone session (no team) by its session: '/id' (a team's name is never empty)."""
+        return f"{self.team}/{self.name}" if self.team else f"/{self.session}"
 
 
 @dataclass
@@ -407,6 +414,8 @@ class GraphSpace(QWidget):
         return self.mode == "full"
 
     def tint(self, team: str) -> str:
+        if not team:  # a lone session: no team's tint
+            return LONE_TINT
         if team not in self.tints:
             used = set(self.tints.values())
             self.tints[team] = next((t for t in TINTS if t not in used), TINTS[len(self.tints) % len(TINTS)])
@@ -449,6 +458,11 @@ class GraphSpace(QWidget):
         elif not wanted and YOU in nodes:
             del nodes[YOU]
             self.space.links = {k: v for k, v in self.space.links.items() if YOU not in k}
+        told = {pair(a, b) for a, b in (links or {})}
+        for k, link in list(self.space.links.items()):  # a lone session's tie to you: only while it waits for you
+            if link.kind == "you" and k not in told and any(end.startswith("/") for end in k):
+                del self.space.links[k]
+                restyled = True
         for team in touched:
             self.relink(team, now)
         born = self.wires(links or {}, now)
@@ -471,8 +485,8 @@ class GraphSpace(QWidget):
         nodes = self.space.nodes
         if old is not None:  # coming back while it shrank away: from where it was
             at = (old.x, old.y)
-        else:
-            home = next((n for n in nodes.values() if n.team == m.team and n.gone is None), None)
+        else:  # by its team's (a lone session: by itself)
+            home = next((n for n in nodes.values() if m.team and n.team == m.team and n.gone is None), None)
             if home is not None:
                 at = (home.x + self.rng.uniform(-14, 14), home.y + self.rng.uniform(-14, 14))
             else:  # a new team: past the others, on a turn of its own
@@ -501,7 +515,10 @@ class GraphSpace(QWidget):
         self.space.links = {k: v for k, v in self.space.links.items() if key not in k}
 
     def relink(self, team: str, now: float) -> None:
-        """A team's own links: its lead to each member; nobody leading, every two members (drawn not)."""
+        """A team's own links: its lead to each member; nobody leading, every two members (drawn not). Lone
+        sessions are no team: none."""
+        if not team:
+            return
         members = [n for n in self.space.alive() if n.team == team]
         lead = next((n for n in members if n.lead), None)
         wanted: dict[tuple[str, str], str] = {}
@@ -1004,6 +1021,13 @@ class GraphSpace(QWidget):
                 self.put(p, ((n.model, round(max(size, WORDS_LEAST)), False, True, colour),),
                          QPointF(under.x(), spot.bottom() - 2 * HALO + 1), model_alpha)
 
+    def footer_words(self) -> str:
+        """The foot's words: the dot picked ('shop · api'; a lone session by its title alone), else the hint."""
+        chosen = self.space.nodes.get(self.chosen) if self.chosen else None
+        if chosen is None:
+            return "click: its session · double click fits"
+        return " · ".join(part for part in (chosen.team, chosen.name) if part)
+
     def draw_foot(self, p: QPainter) -> None:
         """The key to the shapes on the right; what a click does (or picked) on the left, where it fits."""
         top = self.height() - FOOT
@@ -1020,8 +1044,7 @@ class GraphSpace(QWidget):
             p.setBrush(QColor(look.MUTED))
             draw_shape(p, cli, QPointF(x - 7, mid), 3.5)
             x -= 22
-        chosen = self.space.nodes.get(self.chosen) if self.chosen else None
-        said = f"{chosen.team} · {chosen.name}" if chosen else "click: its session · double click fits"
+        said = self.footer_words()
         room = x - 8
         if room > 40:
             p.setPen(QColor(look.DIM))
@@ -1165,9 +1188,47 @@ class GraphSpace(QWidget):
 # --- the dashboard's teams, told to the space ------------------------------------------------------------
 
 
+def lone_state(tone: str) -> str:
+    """A lone session's state in the space, by its row's tone: needs you (a prompt, a permission) rings; one
+    that waits for you after its turn does not (it is tied to you instead); a background command is idle,
+    as a member's is."""
+    if tone.startswith("your-turn!"):
+        return "needs"
+    if tone == "working":
+        return "working"
+    return "stopped" if tone.startswith("to-continue") else "idle"
+
+
+def clip(words: str, most: int) -> str:
+    return words if len(words) <= most else words[:most - 1].rstrip() + "…"
+
+
+def lone_of(snap: DashSnapshot) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
+    """The open sessions in no team (the table's OPEN NOW, hidden ones left out), each a dot of its own: its
+    title and its model as the table says them; tied to you while it waits for you or needs you."""
+    members: list[Member] = []
+    links: dict[tuple[str, str], tuple[str, int]] = {}
+    for view in snap.view.sessions:
+        if not view.open or view.team is not None or view.hidden:
+            continue
+        session = snap.sessions.get(view.id)
+        model = session.model if session is not None and session.model and not session.model.startswith("<") else ""
+        fell = session is not None and bool(session.fell_back) and session.exit is Exit.RUNNING
+        effort = VM.effort_of(session, False) if session is not None else ""
+        told = VM.MemberView("", False, "", view.id, view.state, view.label, view.tone, cli=view.cli, model=model,
+                             effort=effort)
+        member = Member("", clip(view.title or view.project or "(no title yet)", LONE_MOST), False,
+                        lone_state(view.tone), view.cli, VM.model_words(told) + (" ↓" if fell else ""),
+                        look.AMBER if fell else look.TEXT, view.id)
+        members.append(member)
+        if view.tone.startswith("your-turn"):
+            links[pair(member.key, YOU)] = ("you", 0)
+    return members, links
+
+
 def members_of(snap: DashSnapshot) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
     """Each open member of every team (as the table says its model), and the wires: two members who
-    talked (bus), a member and you."""
+    talked (bus), a member and you; then the open lone sessions (lone_of)."""
     members: list[Member] = []
     links: dict[tuple[str, str], tuple[str, int]] = {}
     for view in snap.view.teams:
@@ -1185,7 +1246,8 @@ def members_of(snap: DashSnapshot) -> tuple[list[Member], dict[tuple[str, str], 
             if a is None or b is None or a == b:
                 continue
             links[pair(a, b)] = ("you" if YOU in (a, b) else "bus", count)
-    return members, links
+    lone, ties = lone_of(snap)
+    return members + lone, links | ties
 
 
 def key_of(team: str, name: str, opened: set[str]) -> str | None:
@@ -1247,6 +1309,17 @@ class TeamsSpace(QWidget):
 
     def count(self) -> int:
         return len(self.snap.view.teams) if self.snap is not None else 0
+
+    def lone(self) -> int:
+        """The open lone sessions in the space."""
+        return sum(1 for n in self.space.space.alive() if n.key.startswith("/"))
+
+    def count_words(self) -> str:
+        """The panel head's count: '6', or '6 teams · 4 lone' with lone sessions in the space too; '' for none."""
+        teams, lone = self.count(), self.lone()
+        if not lone:
+            return str(teams) if teams else ""
+        return f"{teams} {'team' if teams == 1 else 'teams'} · {lone} lone" if teams else f"{lone} lone"
 
     def set(self, snap: DashSnapshot) -> None:
         self.snap = snap

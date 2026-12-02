@@ -865,8 +865,7 @@ class MainWindow(QMainWindow):
         self.docks["Sessions"].titleBarWidget().set_count(f"{running} open · {len(shown)}" if shown else "")
         projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
         self.docks["Projects"].titleBarWidget().set_count(str(projects) if projects else "")
-        teams_now = self.teams.count()
-        self.docks["Teams"].titleBarWidget().set_count(str(teams_now) if teams_now else "")
+        self.docks["Teams"].titleBarWidget().set_count(self.teams.count_words())  # '6 teams · 4 lone'
 
     def picked_now(self) -> str:
         """The card or row picked in the view shown, in the drawer's words ('' for none)."""
@@ -1570,7 +1569,8 @@ class MainWindow(QMainWindow):
 
     def pick_member(self, team: str, session: str) -> None:
         """A member in the Teams panel's space: its session picked in the list (the Preview follows), its
-        team's tab in the Team panel; its team's card when it has no session."""
+        team's tab in the Team panel; its team's card when it has no session. A lone session (team ''): its
+        session only."""
         self.team_tab(team)
         self.run_command(commands.Command("session", team, target=session) if session
                          else commands.Command("team", team, target=team))

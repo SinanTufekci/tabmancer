@@ -338,10 +338,16 @@ def test_the_teams_panel_counts_the_teams_and_says_when_there_are_none(qapp, win
     shown = window()
     read(qapp, shown)
     head, panel = shown.docks["Teams"].titleBarWidget(), shown.teams
-    assert head.count.text() == str(len(shown.snap.view.teams)) and panel.none.isHidden()
+    teams_now = len(shown.snap.view.teams)
+    lone = sum(1 for s in shown.snap.view.sessions if s.open and s.team is None and not s.hidden)
+    assert teams_now and lone and panel.lone() == lone  # the demo's open lone sessions are in the space too
+    assert head.count.text() == f"{teams_now} team{'s' if teams_now > 1 else ''} · {lone} lone" and panel.none.isHidden()
     shown.snap = dataclasses.replace(shown.snap, view=dataclasses.replace(shown.snap.view, teams=[]))
     shown.refilter()
-    assert head.count.isHidden() and not panel.none.isHidden() and panel.teams.cards == []
+    assert head.count.text() == f"{lone} lone" and not panel.none.isHidden() and panel.teams.cards == []
+    shown.snap = dataclasses.replace(shown.snap, view=dataclasses.replace(shown.snap.view, sessions=[]))
+    shown.refilter()
+    assert head.count.isHidden()  # nothing at all: no count
     assert panel.none.text() == rail.NO_TEAMS
 
 
@@ -760,9 +766,14 @@ def test_the_teams_panel_is_a_space_of_every_team_and_a_click_on_a_member_picks_
     assert not panel.cards_shown() and space.isVisible() and panel.count() == len(snap.view.teams)
     told, _ = graphspace.members_of(snap)
     assert told and {n.key for n in space.space.alive()} == {m.key for m in told} | {graphspace.YOU}
-    assert shown.docks["Teams"].titleBarWidget().count.text() == str(len(snap.view.teams))
+    assert shown.docks["Teams"].titleBarWidget().count.text() == panel.count_words()
     wait(qapp, lambda: not space.frames.isActive())
-    member = next(m for m in told if m.session and not m.lead)
+    lone = next(m for m in told if not m.team)  # a lone session: its session picked, no team's tab
+    tab = shown.team_panel.team
+    node = space.space.nodes[lone.key]
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.to_screen(node.x, node.y).toPoint())
+    assert shown.drawer.key == lone.session and shown.team_panel.team == tab
+    member = next(m for m in told if m.session and m.team and not m.lead)
     node = space.space.nodes[member.key]
     QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.to_screen(node.x, node.y).toPoint())
     assert shown.drawer.key == member.session and shown.team_panel.team == member.team

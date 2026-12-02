@@ -26,6 +26,7 @@ from tabmancer import teams
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import look, rail, teamgraph
+from tabmancer.sessions import Exit
 
 look.fonts_for_offscreen()
 T0 = datetime(2026, 1, 5, 10, 0)
@@ -421,13 +422,25 @@ def test_far_out_only_the_hovered_and_its_neighbours_have_words(qapp):
     assert {"api", "lead", "api model"} <= shown and "ui model" not in shown and "site" not in shown
 
 
-def snapshot(*views, said=None):
+def snapshot(*views, said=None, lone=()):
+    """Teams (team_view) and the list's rows (lone_row: each with its session)."""
     def state(view):
         people = [teams.Member(m.name, "", lead=m.lead) for m in view.members]
         return SimpleNamespace(said=list((said or {}).get(view.name, [])),
                                team=teams.new_team(view.name, view.project, "", people, peers=view.peers))
 
-    return SimpleNamespace(view=SimpleNamespace(teams=list(views)), team_states={v.name: state(v) for v in views})
+    return SimpleNamespace(view=SimpleNamespace(teams=list(views), sessions=[row for row, _ in lone]),
+                           team_states={v.name: state(v) for v in views},
+                           sessions={row.id: session for row, session in lone})
+
+
+def lone_row(sid, title="Fix the login form", tone="working", *, open=True, team=None, hidden=False, cli="claude",
+             model="claude-sonnet-5-5", effort="high", fell_back=""):
+    """A row of the list (SessionView's fields the space reads) and its session."""
+    row = SimpleNamespace(id=sid, open=open, team=team, hidden=hidden, title=title, project="web-app", cli=cli,
+                          state=tone, label=tone, tone=tone)
+    return row, SimpleNamespace(model=model, fell_back=fell_back, effort=effort,
+                                exit=Exit.RUNNING if open else Exit.CLEAN)
 
 
 def member_view(name, tone="done", state="idle", **more):
@@ -457,6 +470,43 @@ def test_the_dashboards_teams_are_told_as_the_table_says_them(qapp):
     assert links == {G.pair("shop/api", "shop/ui"): ("bus", 3), G.pair("shop/lead", G.YOU): ("you", 1)}
     peers = team_view("pair", member_view("lead"), member_view("b"), peers=True)  # peers: nobody leads
     assert not any(m.lead for m in G.members_of(snapshot(peers))[0])
+
+
+def test_open_lone_sessions_are_dots_of_their_own_tied_to_you_while_they_wait(qapp):
+    rows = [lone_row("a", "Fix the login form on the settings page", "your-turn!"),
+            lone_row("b", "Nightly report", "your-turn"), lone_row("c", "Refactor", "working", cli="agy",
+                                                                     model="gemini-4-neon-high"),
+            lone_row("d", "Ported", "to-continue-limit", fell_back="opus 5.5 → sonnet 5.5"),
+            lone_row("e", "Aside", "aside"), lone_row("f", "", "done"),
+            lone_row("x", "Closed", open=False), lone_row("y", "In a team", team="shop"),
+            lone_row("z", "Hidden", hidden=True)]
+    told, links = G.members_of(snapshot(lone=rows))
+    by = {m.session: m for m in told}
+    assert set(by) == {"a", "b", "c", "d", "e", "f"}  # open, in no team, not hidden
+    assert all(m.team == "" and not m.lead and m.key == f"/{m.session}" for m in told)
+    assert [by[k].state for k in "abcdef"] == ["needs", "idle", "working", "stopped", "idle", "idle"]
+    assert by["a"].name == "Fix the login form on…" and len(by["a"].name) == G.LONE_MOST
+    assert by["f"].name == "web-app"  # no title yet: its project
+    assert by["b"].model == "sonnet 5.5 · high" and by["c"].model == "Neon (High)" and by["c"].cli == "agy"
+    assert by["d"].model.endswith(" ↓") and by["d"].colour == look.AMBER and by["b"].colour == look.TEXT
+    assert links == {G.pair("/a", G.YOU): ("you", 0), G.pair("/b", G.YOU): ("you", 0)}  # waits for you: tied
+    space, clock = made(qapp, told, links)
+    run(space, clock)
+    assert space.teams() == [] and space.tint("") == G.LONE_TINT and "" not in space.tints  # no team: no tint
+    assert {link.kind for link in space.space.links.values()} == {"you"}  # free: no kin, no lead
+    space.grab()
+    assert space.labels == {}  # no team's name over them
+    rows[1] = lone_row("b", "Nightly report", "working")  # at work again: its tie goes
+    told, links = G.members_of(snapshot(lone=rows))
+    space.set_members(told, links)
+    assert set(space.space.links) == {G.pair("/a", G.YOU)}
+    space.chosen = "/b"
+    assert space.footer_words() == "Nightly report"  # no team before its name
+    first = space.space.nodes["/a"]
+    told, links = G.members_of(snapshot(lone=[*rows, lone_row("g", "New one", "working")]))
+    space.set_members(told, links)
+    born = space.space.nodes["/g"]
+    assert math.hypot(born.x - first.x, born.y - first.y) > 40  # on its own: not by another lone one, as by a team's
 
 
 def test_new_messages_fly_and_the_first_look_only_takes_note(qapp):
@@ -496,8 +546,14 @@ def test_the_teams_panel_shows_the_space_and_the_cards_while_too_narrow(qapp):
     assert panel.cards_shown()
     panel.resize(400, 300)
     qapp.processEvents()
+    assert panel.count_words() == "2"  # shop and docs
+    panel.set(snapshot(view, lone=[lone_row("a"), lone_row("b")]))
+    assert panel.lone() == 2 and panel.count_words() == "1 team · 2 lone"
+    panel.set(snapshot(lone=[lone_row("a")]))
+    assert panel.count_words() == "1 lone"
     panel.set(snapshot())
     assert not panel.none.isHidden() and panel.none.text() == rail.NO_TEAMS and panel.count() == 0
+    assert panel.count_words() == ""
     panel.set_motion("off")
     assert panel.space.mode == "off"
 
