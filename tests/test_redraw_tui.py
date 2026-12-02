@@ -2,6 +2,7 @@
 DataTable's update_cell draws the whole table anew, twelve times a second for a turning star."""
 
 import asyncio
+import math
 import sys
 
 import pytest
@@ -106,12 +107,14 @@ async def test_behind_a_dialog_nothing_animates_and_after_it_all_does_again(fake
         assert touched == [] and drawn == [] and bar.query_one("#live").content.style == dot
         await pilot.press("escape")
         await pilot.pause(0.2)
-        for _ in range(3):
+        styles = set()
+        for _ in range(3):  # a quarter of a breath on each time: three of them never show one colour
             app.spin()
             bit.tick()
-            bar.started -= 0.3
+            bar.started -= math.pi / 2.2 / 2  # (on the clock alone the breath can come round to where it was)
             bar.tick()
-        assert touched and drawn and bar.query_one("#live").content.style != dot  # it breathes again
+            styles.add(bar.query_one("#live").content.style)
+        assert touched and drawn and len(styles) > 1  # it breathes again
 
 
 async def test_the_bar_lays_the_screen_out_again_only_when_a_part_changes_width(fake_home):
