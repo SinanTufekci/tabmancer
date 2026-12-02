@@ -1017,6 +1017,25 @@ def test_words_are_in_the_ui_family_and_only_model_and_context_in_the_monospace(
     assert all(family == mono for family, text in drawn if text.isdigit() or "%" in text)
 
 
+def named(name: str, drawn: list[str], least: int = 4) -> bool:
+    """Whether a member is named among the words drawn: whole, or cut short to its first letters (least of them
+    at least) and '…'. How many letters fit is the font's: DejaVu Sans (Linux) is wider than Segoe UI."""
+    for words in drawn:
+        words = words.removeprefix("★ ")
+        if words == name or (words.endswith("…") and len(words[:-1].rstrip()) >= least
+                             and name.startswith(words[:-1].rstrip())):
+            return True
+    return False
+
+
+def test_a_name_cut_short_still_names_its_member():
+    assert named("payments-api", ["payments-api"]) and named("payments-api", ["★ payments-api"])
+    assert named("payments-api", ["paymen…"]) and named("payments-api", ["payme…"])  # Segoe UI's, DejaVu Sans'
+    assert not named("payments-api", ["pay…"]) and not named("payments-api", ["paymant…"])
+    assert not named("payments-api", ["payments"])  # cut without its '…': not a name
+    assert not named("lead", ["★ leader"]) and named("lead", ["★ lead"])
+
+
 @pytest.mark.parametrize("n", [3, 4, 5, 8])
 def test_in_the_teams_dock_no_words_meet_a_ring_a_wire_or_other_words(qapp, monkeypatch, n):
     """The Teams dock's widths (its least, 150 to 174 as it opens, 250, 335 widened): measured as the
@@ -1081,10 +1100,10 @@ def test_in_the_teams_dock_no_words_meet_a_ring_a_wire_or_other_words(qapp, monk
             said_now = " ".join(drawn)
             assert "★ lead" in drawn, (n, width)
             for one in view.members:
-                assert (one.name if width >= 250 else one.name[:6]) in said_now, (n, width, one.name)
+                assert named(one.name, drawn, len(one.name) if width >= 250 else 4), (n, width, one.name)  # whole from 250
                 assert teamwords.member_status_words(one)[:4] in said_now, (n, width, one.name)
-            foot = [t for t in drawn if t != "you" and t.startswith(("yo", "lead "))]  # who to whom, if cut short
-            assert "you" in drawn and foot, (n, width)  # your corner, and the line at the foot
+            last = g.caption(clock.at)[-1][0]  # the line at the foot: who to whom, if cut short
+            assert "you" in drawn and named(f"{last.sender} → {last.receiver}", [t.rstrip() for t in drawn], 2), (n, width)
     finally:
         g.close()
         g.deleteLater()
