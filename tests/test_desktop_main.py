@@ -166,7 +166,7 @@ def test_it_opens_on_the_demo(qapp, window):
     assert shown.snap is not None and len(shown.snap.sessions) >= len(demo.SESSIONS)  # and the team's agy member
     listed = len(shown.snap.sessions)
     assert shown.info.text() == VM.info_words(listed, 0, 14)[0] == f"{listed} sessions, last 14 days"
-    assert list(shown.docks) == ["Sessions", "Preview", "Projects", "Teams"]  # no Team panel: Teams focuses
+    assert list(shown.docks) == ["Sessions", "Preview", "Projects", "Tokens", "Teams"]  # no Team panel: Teams focuses
     assert all(dock.isVisible() for dock in shown.docks.values())
     assert shown.windowTitle() == "tabmancer"
     assert [w for w in qapp.topLevelWidgets() if w.isVisible()] == [shown]  # no panel a window of its own
@@ -286,34 +286,37 @@ def docked_under(shown, upper, lower) -> bool:
             and one.width() == other.width() and 0 <= other.top() - one.bottom() <= 12)
 
 
-def test_the_teams_panel_is_over_preview_and_projects_alone_take_the_left_column(qapp, window):
-    """Sinan's pick C: Projects alone on the left, the column's height; on the right the Teams panel over Preview,
-    about half each, at the window's size and at a bigger one."""
+def test_the_teams_panel_is_over_preview_and_projects_and_tokens_take_the_left_column(qapp, window):
+    """Sinan's pick C: Projects on the left, the Tokens panel under it at the column's foot (2026-12-02); on the right
+    the Teams panel over Preview, about half each, at the window's size and at a bigger one."""
     shown = window()
     projects, teams, preview = shown.docks["Projects"], shown.docks["Teams"], shown.docks["Preview"]
+    tokens = shown.docks["Tokens"]
     for width, height in ((1500, 950), (1936, 1048)):
         shown.resize(width, height)
         qapp.processEvents()
         assert docked_under(shown, teams, preview) and not teams.isHidden()
         assert shown.dockWidgetArea(teams) == Qt.DockWidgetArea.RightDockWidgetArea
         assert shown.dockWidgetArea(projects) == Qt.DockWidgetArea.LeftDockWidgetArea
-        column, side = projects.geometry(), teams.geometry().united(preview.geometry())
-        assert (column.top(), column.bottom()) == (side.top(), side.bottom())  # nothing under Projects
+        assert docked_under(shown, projects, tokens) and shown.dockWidgetArea(tokens) == shown.dockWidgetArea(projects)
+        column, side = projects.geometry().united(tokens.geometry()), teams.geometry().united(preview.geometry())
+        assert (column.top(), column.bottom()) == (side.top(), side.bottom())  # Tokens at the corner, nothing under
         listed = shown.docks["Sessions"].geometry()
         assert column.right() < listed.left() < listed.right() < side.left()  # the list between them
         assert 0.45 <= teams.height() / (teams.height() + preview.height()) <= 0.55
     assert [label.text() for label in shown.rail.findChildren(QLabel) if label.text() == "TEAMS"] == []  # moved out
 
 
-def test_a_layout_kept_before_layout_4_starts_as_new_and_one_without_teams_gets_them_over_preview(qapp, window):
+def test_a_layout_kept_before_layout_5_starts_as_new_and_one_without_teams_gets_them_over_preview(qapp, window):
     shown = window()
     teams = shown.docks["Teams"]
     shown.splitDockWidget(shown.docks["Projects"], teams, Qt.Orientation.Vertical)  # where look 2 first had it
     shown.close()
     kept = read_json(frame.LAYOUT_FILE)["main"]
-    stale = base64.b64encode(bytes(shown.saveState(3).data())).decode("ascii")  # it had a Team tab
-    merge_json(frame.LAYOUT_FILE, main={**kept, "state": stale})
-    assert frame.LAYOUT_VERSION == 4 and frame.restore_layout(QMainWindow(), "main") is None  # refused: as new
+    for version in (3, 4):  # 3 had a Team tab, 4 the tokens inside Projects
+        stale = base64.b64encode(bytes(shown.saveState(version).data())).decode("ascii")
+        merge_json(frame.LAYOUT_FILE, main={**kept, "state": stale})
+        assert frame.LAYOUT_VERSION == 5 and frame.restore_layout(QMainWindow(), "main") is None  # refused: as new
     again = window()
     assert docked_under(again, again.docks["Teams"], again.docks["Preview"])
     again.removeDockWidget(again.docks["Teams"])  # a layout 3 kept without the panel
@@ -878,22 +881,73 @@ def test_the_teams_panel_draws_each_team_and_a_click_picks_its_card_and_eases_on
     assert card.graph.mode == "off"  # View > Reduce motion: the Teams panel's pictures too
 
 
-def test_the_rails_week_is_the_terminals_chart_and_follows_the_project(qapp, window):
+def test_the_tokens_panels_week_is_the_terminals_chart_and_follows_the_project(qapp, window):
     shown = window()
+    head = shown.docks["Tokens"].titleBarWidget().count
+    assert head.text() == rail.COUNTING  # till the first count is in
     read(qapp, shown)
-    snap, week = shown.snap, shown.rail.week
+    snap, week = shown.snap, shown.token_panel.week
     report = snap.report
     assert report is not None and len(week.days) == rail.WEEK_DAYS
     assert [entry.total for entry in week.days] == [use.total for use in report.daily()[-rail.WEEK_DAYS:]]
     assert week.days[-1].day == report.last and week.where == ""
     today = human(report.total(last_days=1).total)  # the terminal's TOKENS TODAY card
-    assert shown.rail.tokens_heading.text() == f"TOKENS · TODAY {today}"
+    assert head.text() == f"today {today}" and head.isVisible()
+    assert not [label for label in shown.rail.findChildren(QLabel) if "TOKENS" in label.text()]  # out of Projects
     shop = next(row for row in shown.rail.projects.rows if row.name == "shop")
     click_project(qapp, shown, shop.key)
     ids = VM.token_ids(report, snap.sessions, shop.key)
     assert ids and week.days == VM.week_tokens(report, ids) and week.where == "shop"
+    assert head.text() == f"today {human(week.days[-1].total)} · shop"
     assert all(mine.total <= every.total for mine, every in zip(week.days, VM.week_tokens(report), strict=True))
     assert week.tip(len(week.days) - 1).endswith("tokens in shop") and not week.grab().isNull()
+    shown.token_panel.set(dataclasses.replace(snap, report=None), VM.ALL_PROJECTS)  # a count gone: counting again
+    assert shown.token_panel.count == rail.COUNTING and week.days == []
+
+
+def test_the_tokens_panel_is_a_panel_of_its_own_at_the_bottom_left(qapp, window):
+    """Sinan, 2026-12-02: the tokens a panel on their own, not part of Projects. In the Panels menu, under Projects
+    at the corner; it keeps its height as the window grows; Projects closed, it stays and takes the column (its chart
+    taller with it); closed itself, Projects takes the column back; and a kept layout has it as it was left."""
+    shown = window()
+    read(qapp, shown)
+    projects, tokens = shown.docks["Projects"], shown.docks["Tokens"]
+    panels = next(a.menu() for a in shown.menus.actions() if a.text() == "&Panels")
+    assert "Tokens" in [action.text() for action in panels.actions()]
+    assert tokens.objectName() == "dock-tokens" and tokens.features() == projects.features()
+    high = tokens.height()
+    assert tokens.widget().height() == main.TOKENS_ROOM and shown.token_panel.week.height() >= 64
+    for size in (QSize(1500, 1200), QSize(1936, 1048), QSize(1500, 950)):
+        shown.resize(size)
+        QTest.qWait(30)  # the dock layout settles on posted events
+        assert tokens.height() == high and docked_under(shown, projects, tokens), size  # Projects' room changes
+    projects.close()
+    QTest.qWait(30)  # the dock layout settles on posted events
+    assert tokens.isVisible() and tokens.height() > 3 * high  # the column's now
+    assert shown.token_panel.week.height() > 3 * 64
+    projects.show()
+    QTest.qWait(30)  # the dock layout settles on posted events
+    assert docked_under(shown, projects, tokens) and tokens.height() == high  # under Projects again, as it was
+    tokens.close()
+    QTest.qWait(30)  # the dock layout settles on posted events
+    assert projects.isVisible() and projects.geometry().bottom() >= shown.docks["Sessions"].geometry().bottom() - 1
+    tokens.show()
+    tokens.setFloating(True)
+    QTest.qWait(30)  # the dock layout settles on posted events
+    assert tokens.widget().maximumHeight() > main.TOKENS_ROOM  # floating: any height
+    tokens.setFloating(False)
+    shown.tabifyDockWidget(projects, tokens)
+    QTest.qWait(30)  # the dock layout settles on posted events
+    assert tokens.widget().maximumHeight() > main.TOKENS_ROOM  # a tab with Projects: the column's height too
+    QTest.qWait(30)  # the dock layout settles on posted events
+    tokens.close()
+    shown.close()
+    again = window()
+    assert again.docks["Tokens"].isHidden() and not again.docks["Projects"].isHidden()  # kept closed
+    again.reset_layout()
+    QTest.qWait(30)  # the dock layout settles on posted events
+    assert docked_under(again, again.docks["Projects"], again.docks["Tokens"])
+    assert again.docks["Tokens"].widget().height() == main.TOKENS_ROOM
 
 
 def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp, window):

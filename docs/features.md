@@ -5,8 +5,8 @@
 ![The dashboard: live counters, projects, recent sessions, how each one ended, and a preview with an AI summary](picker.png)
 
 - **A dashboard in a window of its own, or in your terminal.** Your sessions as cards in lanes
-  (needs you, open now, to continue, done), as a table, or live; a rail with your projects, your
-  teams and the week's tokens; panels you can move, float and close. Each lane is a filter too:
+  (needs you, open now, to continue, done), as a table, or live; panels for your projects, your
+  teams and the week's tokens, each one you can move, float and close. Each lane is a filter too:
   `1` `2` `3`, or a click on its heading, shows only what it counts. The terminal dashboard (the
   `terminal` extra, kept as it is) has live counters over one list, a project sidebar with a
   14-day token chart, and colour themes (`t` cycles them).

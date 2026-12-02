@@ -147,7 +147,7 @@ from .livedot import LiveDot
 from .monitor import MonitorWindow, sequences
 from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
-from .rail import Rail
+from .rail import Rail, TokensPanel
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .stats import StatsDialog
 from .summaries import Summarizer
@@ -247,7 +247,9 @@ KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "teams"), ("h", "hand over"), 
 # The top bar's tones (viewmodel.usage_parts, account_parts) as colours.
 TONES = {"muted": look.MUTED, "text": look.TEXT, "empty": "#2a2a2a", "ok": look.GREEN, "low": look.AMBER,
          "out": look.RED}
-PANELS = ("Sessions", "Preview", "Projects", "Teams")
+PANELS = ("Sessions", "Preview", "Projects", "Tokens", "Teams")
+TOKENS_ROOM = 76  # the Tokens panel's card under Projects: the week's chart; a resize or a longer list is Projects'
+ANY_HEIGHT = 16777215  # Qt's QWIDGETSIZE_MAX: no limit
 TEAMS_SHARE = 0.5  # the right column's share the Teams panel starts with, over Preview (a team's words and keys)
 VIEWS = (("board", "Board"), ("table", "Table"), ("live", "Live"))  # what the Sessions panel shows
 HINTS = {
@@ -453,6 +455,10 @@ class MainWindow(QMainWindow):
         known = frame.restore_layout(self, LAYOUT_KEY)
         frame.place_new(self, known, self.docks["Teams"], [self.docks["Preview"]],  # new in look 2: over Preview
                         Qt.DockWidgetArea.RightDockWidgetArea, over=self.docks["Preview"])
+        for dock in (self.docks["Tokens"], self.docks["Projects"]):
+            dock.visibilityChanged.connect(self.fit_tokens)
+            dock.topLevelChanged.connect(self.fit_tokens)
+            dock.dockLocationChanged.connect(self.fit_tokens)  # and shown: its height under Projects from the start
         self.started = time.monotonic()
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.tick)
@@ -570,6 +576,7 @@ class MainWindow(QMainWindow):
         docks = self.docks
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Projects"])
         self.splitDockWidget(docks["Projects"], docks["Sessions"], Qt.Orientation.Horizontal)
+        self.splitDockWidget(docks["Projects"], docks["Tokens"], Qt.Orientation.Vertical)  # its own, at the corner
         self.pet.set_stage(bitpet.Stage(self, self.bit_area, docks.values()))  # Bit walks the panels' floors
         self.listing = False  # the Table being listed again (refilter): a pick it makes is its own
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
@@ -690,6 +697,12 @@ class MainWindow(QMainWindow):
             self.rail = Rail(self.accent)
             box.setContentsMargins(6, 0, 0, 0)
             box.addWidget(self.rail)
+        elif title == "Tokens":
+            self.token_panel = TokensPanel(self.accent)
+            box.setContentsMargins(6, 0, 0, 0)
+            box.addWidget(self.token_panel)
+            inside.setMinimumHeight(TOKENS_ROOM)  # and at most that under Projects (fit_tokens)
+            made.titleBarWidget().set_count(self.token_panel.count)  # 'counting…' till the first count
         elif title == "Teams":
             self.teams = TeamsSpace(self.accent)
             box.setContentsMargins(10, 2, 8, 0)
@@ -897,6 +910,7 @@ class MainWindow(QMainWindow):
             finally:
                 self.listing = False
         self.rail.set(snap, self.project, self.show_hidden)
+        self.token_panel.set(snap, self.project, self.rail.project_name(self.project))
         self.teams.set(snap)
         self.count_heads()
         self.show_pick(self.picked_now())
@@ -909,6 +923,7 @@ class MainWindow(QMainWindow):
         self.docks["Sessions"].titleBarWidget().set_count(f"{running} open · {len(shown)}" if shown else "")
         projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
         self.docks["Projects"].titleBarWidget().set_count(str(projects) if projects else "")
+        self.docks["Tokens"].titleBarWidget().set_count(self.token_panel.count)  # 'today 1.4B'
         self.docks["Teams"].titleBarWidget().set_count(self.teams.count_words())  # '6 teams · 4 lone'
 
     def picked_now(self) -> str:
@@ -2243,6 +2258,16 @@ class MainWindow(QMainWindow):
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange:
             self.peek_now()  # minimised: Bit by the clock; back: none
+
+    def fit_tokens(self, *_) -> None:
+        """The Tokens panel under Projects keeps its height (a taller window, a longer list: Projects' room);
+        anywhere else (alone in its column, beside another panel, floating, a tab with Projects) it takes the room
+        it is given, its chart with it."""
+        tokens, projects = self.docks["Tokens"], self.docks["Projects"]
+        under = (not projects.isHidden() and not projects.isFloating() and not tokens.isFloating()
+                 and self.dockWidgetArea(projects) == self.dockWidgetArea(tokens)
+                 and projects not in self.tabifiedDockWidgets(tokens))
+        tokens.widget().setMaximumHeight(TOKENS_ROOM if under else ANY_HEIGHT)
 
     def reset_layout(self) -> None:
         self.restoreState(self.default_state, frame.LAYOUT_VERSION)

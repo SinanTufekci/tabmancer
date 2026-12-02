@@ -49,10 +49,17 @@
   icon (an .ico in tabmancer's config folder, drawn for each size from 16 to 256 pixels) and a
   tooltip for every CLI it lists. Pinned to the taskbar, the window's shortcut and the open window
   are one button. Make it again to bring an older shortcut up to date.
+- **The week's tokens in a panel of their own.** The tokens chart (a bar a day over the week,
+  today's in the accent) moved out of the Projects panel into a Tokens panel at the bottom of the
+  left column, under Projects. Its head says today's tokens (`today 1.4B`, with the project's name
+  when the list is narrowed to one). It moves, floats and closes as the other panels do, and the
+  Panels menu brings it back; it keeps its height as the window grows (the room goes to Projects),
+  and with Projects closed it stays and takes the column. The saved layout's version moved on, so
+  the panels start this way once after this update.
 - **Teams in a panel of their own, as one live space.** The teams moved out of the Projects panel
   into a Teams panel of their own, with how many teams and lone sessions are open in its head
   (`6 teams · 4 lone`) and a line saying how to make a team while there are none. It starts at the
-  top of the right column, over Preview (about half each), and Projects alone keep the left column's
+  top of the right column, over Preview (about half each), and Projects keep the left column's
   full height. The saved layout's version moved on again, so the panels start this way once after
   this update. The panel is one space with every active team in it: each open member is a dot shaped
   by its CLI (a circle for Claude Code, a rounded square for agy, a hexagon for Codex) with its name

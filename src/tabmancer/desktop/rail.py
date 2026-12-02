@@ -1,6 +1,6 @@
 """The rail beside the board: the projects, each with how its sessions stand and where its folder is
-in git, and a click narrows every lane to one of them, and the week's tokens; beside them, the Teams panel: the
-teams, each as a small live picture (TeamsPanel).
+in git, and a click narrows every lane to one of them; under it the Tokens panel, the week's tokens; beside them,
+the Teams panel: the teams, each as a small live picture (TeamsPanel).
 
 The lines are the terminal dashboard's sidebar (viewmodel.project_rows): All projects first, then one
 per project in a stable alphabetical order, marked by its most urgent session (red waiting for you,
@@ -15,8 +15,10 @@ name, how many members are open and how many need you, and the team's picture dr
 (teamgraph, compact). A click picks its card on the board and eases the Teams panel onto it. A panel of its own
 over Preview (look 2, Sinan's pick C 2026-12-02), so the projects keep the left column's height as teams come.
 
-The chart is the terminal's sidebar chart over the last seven days, today's bar in the accent, and
-follows the project picked as that one does (viewmodel.token_ids); today's tokens head it.
+The Tokens panel's chart is the terminal's sidebar chart over the last seven days, today's bar in the accent, and
+follows the project picked as that one does (viewmodel.token_ids); today's tokens are its head's count. A panel of
+its own under Projects (Sinan, 2026-12-02), not part of the projects' list: it stays when Projects is closed, keeps
+its height as the list grows, and moves and closes as the other panels do.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ TEAM_HINT = "a click: its card on the board"
 NO_TEAMS = "No teams yet: T makes one."
 WEEK_DAYS = 7
 PAST_BAR = "#3a3a3a"  # the days before today; today's is the accent
-COUNTING = "TOKENS · COUNTING…"  # till the first count is in
+COUNTING = "counting…"  # the Tokens panel's count till the first count is in
 
 
 def tab_tip(view: VM.TeamView) -> str:
@@ -363,7 +365,7 @@ class WeekChart(QWidget):
         self.accent = accent
         self.days: list[VM.DayTokens] = []
         self.where = ""  # the project counted, when one is picked
-        self.setFixedHeight(64)
+        self.setMinimumHeight(64)  # taller in a taller Tokens panel
         self.setMouseTracking(True)
 
     def set(self, days: list[VM.DayTokens], where: str = "") -> None:
@@ -436,23 +438,40 @@ class Rail(QScrollArea):
         column.addWidget(self.projects)
         self.legend = Legend()
         column.addWidget(self.legend)
-        column.addSpacing(6)
-        self.tokens_heading = text_label(COUNTING, look.MUTED, 8.5, bold=True)
-        column.addWidget(self.tokens_heading)
-        self.week = WeekChart(accent)
-        column.addWidget(self.week)
         column.addStretch(1)
         self.setWidget(inside)
 
     def set(self, snap: DashSnapshot, project: str, show_hidden: bool = False) -> None:
         self.projects.set(project_rows(snap, show_hidden), project)
+
+    def project_name(self, project: str) -> str:
+        """The project picked, by its name in the list ('' for all of them)."""
+        if project == VM.ALL_PROJECTS:
+            return ""
+        return next((row.name for row in self.projects.rows if row.key == project), "")
+
+
+class TokensPanel(QWidget):
+    """The Tokens panel's inside: the week's chart. Its head's count (count) is today's tokens, of the project
+    picked when one is; 'counting…' till the first count is in."""
+
+    def __init__(self, accent: str) -> None:
+        super().__init__()
+        self.setObjectName("tokenspanel")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(4, 6, 6, 2)
+        self.week = WeekChart(accent)
+        column.addWidget(self.week)
+        self.count = COUNTING
+        self.setToolTip(f"Tokens a day, the last {WEEK_DAYS}")
+
+    def set(self, snap: DashSnapshot, project: str, where: str = "") -> None:
         report = snap.report
         if report is None:
             self.week.set([])
+            self.count = COUNTING
             return
         days = VM.week_tokens(report, VM.token_ids(report, snap.sessions, project), WEEK_DAYS)
-        where = next((row.name for row in self.projects.rows if row.key == project), "") \
-            if project != VM.ALL_PROJECTS else ""
         self.week.set(days, where)
-        self.tokens_heading.setText(f"TOKENS · TODAY {tokens.human(days[-1].total if days else 0)}")
-        self.tokens_heading.setToolTip(f"Tokens a day, the last {WEEK_DAYS}" + (f", in {where}" if where else ""))
+        self.count = f"today {tokens.human(days[-1].total if days else 0)}" + (f" · {where}" if where else "")
+        self.setToolTip(f"Tokens a day, the last {WEEK_DAYS}" + (f", in {where}" if where else ""))
