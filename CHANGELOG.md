@@ -7,10 +7,12 @@
   wherever it stands. This window acting is said for a few seconds; another window acting, or none,
   stays in the bubble until it changes or a click on Bit puts it away. A strip too narrow for all
   of Bit (a rail's) is a floor for its quiet moves, and for a call or a cheer it hops to a wider
-  floor first; one narrower still is none. Drag Bit between floors: let go and it falls onto the
-  nearest floor below. `b` and Settings still turn it on and off, and the Panels menu has no Bit
-  entry. The saved layout's version moved on, so the panels start as they do for a new install
-  once after this update (the old layout would have left an empty strip where the Bit panel was).
+  floor first; one narrower still is none. The panels' title strips are a little tighter (title to
+  count, the two buttons), so Bit has room on the Projects panel too. Drag Bit between floors: let
+  go and it falls onto the nearest floor below. `b` and Settings still turn it on and off, and the
+  Panels menu has no Bit entry. The saved layout's version moved on, so the panels start as they do
+  for a new install once after this update (the old layout would have left an empty strip where the
+  Bit panel was).
 - **A new look for the window.** The panels are cards on a darker floor, with small corners
   (4 px for a card, 3 px for a button) and no borders where a tone says it. Each panel has a
   taller head: its title, a count (Sessions: how many are open of those listed; Projects: how

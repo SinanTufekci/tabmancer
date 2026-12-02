@@ -17,6 +17,8 @@ from . import look
 HEIGHT = 52  # a panel's head: room for Bit to stand in (Sinan's pick)
 ROOM = 8  # between Bit's room and the words or the buttons on either side of it
 BUTTON, ICON = 24, 16
+GAP, WORDS_GAP, BUTTONS_GAP = 10, 8, 4  # before Bit's room; title to count; float to close: tight, so Bit
+# has 44 px to stand in on a narrow panel's head too (the Projects panel at its first width)
 TITLE_SIZE, COUNT_SIZE = 9.7, 8.5
 
 
@@ -63,7 +65,7 @@ class DockHead(QWidget):
         self.setFixedHeight(HEIGHT)
         row = QHBoxLayout(self)
         row.setContentsMargins(16, 14, 8, 4)
-        row.setSpacing(10)
+        row.setSpacing(0)
         self.title = QLabel(dock.windowTitle())
         self.title.setFont(look.ui_font(TITLE_SIZE, bold=True))
         self.title.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
@@ -71,12 +73,15 @@ class DockHead(QWidget):
         self.count.setFont(look.font(COUNT_SIZE))
         self.count.setStyleSheet(f"color: {look.QUIET}; background: transparent;")
         self.count.hide()
-        row.addWidget(self.title)
-        row.addWidget(self.count)
-        row.addStretch(1)
         self.floater = self.button("float", "Float the panel", lambda: dock.setFloating(not dock.isFloating()))
         self.closer = self.button("close", "Close the panel", dock.close)
+        row.addWidget(self.title)
+        row.addSpacing(WORDS_GAP)
+        row.addWidget(self.count)
+        row.addSpacing(GAP)
+        row.addStretch(1)
         row.addWidget(self.floater)
+        row.addSpacing(BUTTONS_GAP)
         row.addWidget(self.closer)
         dock.windowTitleChanged.connect(self.retitle)
         dock.featuresChanged.connect(self.follow_features)

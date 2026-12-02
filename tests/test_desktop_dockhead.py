@@ -99,6 +99,20 @@ def test_bits_room_runs_from_past_the_words_to_before_the_first_button(panel):
     assert dock.property("bitRight") == left_of(head.floater, dock) - dockhead.ROOM > before  # wider: it follows
 
 
+def test_the_head_is_tight_so_bit_stands_on_a_narrow_panel_too(panel):
+    """The gaps: title to count 8 px, float to close 4: the Projects panel at its first width (210 px, '14' beside
+    its title) leaves Bit the 44 px it stands in."""
+    window, dock, head = panel
+    dock.setWindowTitle("Projects")
+    head.set_count("14")
+    window.resizeDocks([dock], [210], Qt.Orientation.Horizontal)
+    QApplication.processEvents()
+    assert dock.width() == 210
+    assert left_of(head.count, dock) - right_of(head.title, dock) == dockhead.WORDS_GAP == 8
+    assert left_of(head.closer, dock) - right_of(head.floater, dock) == dockhead.BUTTONS_GAP == 4
+    assert dock.property("bitRight") - dock.property("bitLeft") >= 44
+
+
 def test_the_buttons_follow_what_the_panel_allows(panel):
     _window, dock, head = panel
     dock.setFeatures(FEATURES.DockWidgetMovable | FEATURES.DockWidgetClosable)
