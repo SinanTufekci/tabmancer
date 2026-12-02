@@ -235,7 +235,8 @@ A little robot of our own lives in the window: a helmet with a dark visor, two e
 beacon on a springy antenna, a body with a light on its chest, two arms and two legs, drawn in
 real pixels. It moves a pixel at a time, squashes before a hop and stretches in the air, its
 eyes change with what it does, and it handles things: a laptop, a mug, a clipboard, a box, a
-wrench. It wanders the whole window (drag it anywhere), with its line in its own panel, and
+wrench. It walks along the panels' title strips and the window's bottom, hopping from one to
+the next (drag it anywhere and it falls to the floor below), with its line in its own panel, and
 while the window is minimised or in the tray it peeks over the taskbar by the
 clock ([Bit in the window](using.md#bit-in-the-window)).
 

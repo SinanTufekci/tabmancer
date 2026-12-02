@@ -1621,11 +1621,12 @@ def test_b_makes_bit_lively_calm_or_away_and_the_terminals_bit_too(qapp, window)
             assert not any(timer.isActive() for timer in pet.timers) and pet.line.geometry() == pet.rect()
 
 
-def test_bit_lives_on_the_whole_window_under_the_top_bar_with_no_stage_to_pick_and_an_old_pick_ignored(
+def test_bit_walks_the_panels_floors_and_the_windows_bottom_with_no_stage_to_pick_and_an_old_pick_ignored(
         qapp, window):
-    """Sinan's pick (2026-11-30): no lane-top perch and no floor of its own; Bit on the window under the top bar,
-    over the key bar, wherever it goes. Views has no Bit menu now; a config.json saved with the old "pet" pick
-    still opens as it did, the pick ignored and left in the file."""
+    """Sinan's pick (2026-11-30, b + the window's bottom): Bit stands on floors, each panel in sight in the
+    window under its title strip (the top of its content) and the window's bottom over the key bar, all across;
+    never on a panel's content. Views has no Bit menu; a config.json saved with the old "pet" pick still opens as
+    it did, the pick ignored and left in the file."""
     merge_json("config.json", pet="floor")
     shown = window()
     read(qapp, shown)
@@ -1638,10 +1639,21 @@ def test_bit_lives_on_the_whole_window_under_the_top_bar_with_no_stage_to_pick_a
     bit = pet.stage.bit
     assert bit.parentWidget() is shown and bit.isVisible() and area.contains(pet.at)
     assert read_json("config.json")["pet"] == "floor"
-    for x, y in ((1e6, 1e6), (-1e6, -1e6)):
-        pet.life.x, pet.life.y = x, y
-        pet.draw()
-        assert area.contains(bit.geometry())  # never past the top bar or the key bar
+    life = pet.life
+    floors = {ledge.name: ledge for ledge in life.ledges}
+    in_sight = {dock.objectName() for dock in shown.docks.values()
+                if dock.isVisible() and not dock.isFloating() and not dock.visibleRegion().isEmpty()}
+    assert set(floors) == in_sight | {bitpet.WINDOW_FLOOR}
+    for dock in shown.docks.values():
+        if dock.objectName() in floors:
+            top = dock.widget().mapTo(shown, QPoint(0, 0)).y()
+            assert area.y() + floors[dock.objectName()].y * bitpet.OCTANT + bitpet.SPRITE_H == pytest.approx(top)
+    bottom = floors[bitpet.WINDOW_FLOOR]
+    assert area.y() + bottom.y * bitpet.OCTANT + bitpet.SPRITE_H == pytest.approx(area.bottom() + 1)
+    assert bottom.left == 0 and bottom.right * bitpet.OCTANT == pytest.approx(area.width() - bitpet.SPRITE_W)
+    here = life.ledge()
+    assert here is not None and here.name == bitpet.HOME[0]  # never dropped: on its own panel's floor
+    assert bit.geometry().bottom() + 1 == shown.docks["Bit"].widget().mapTo(shown, QPoint(0, 0)).y()
 
 
 def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_panel_and_goes_with_its_own_panel(
@@ -1682,7 +1694,9 @@ def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_pa
     assert bit.isVisible() and bit.geometry() == at
 
 
-def test_bit_dropped_somewhere_opens_there_in_the_next_window(qapp, window):
+def test_bit_dropped_somewhere_falls_to_a_floor_and_opens_there_in_the_next_window(qapp, window):
+    """Let go over a panel, Bit falls to the floor below (or the window's bottom); where it landed is saved as
+    that floor and how far along it (config.json "bit_on"), and the next window starts Bit there."""
     shown = window()
     read(qapp, shown)
     pet = shown.pet
@@ -1695,15 +1709,25 @@ def test_bit_dropped_somewhere_opens_there_in_the_next_window(qapp, window):
     pet.press(taken)
     pet.drag(to)
     pet.release(to)
+    life = pet.life
+    for _ in range(2000):
+        if life.action not in ("fall", "hop", "held"):
+            break
+        pet.step()
+        pet.ticker.stop()
     pet.pause()
+    landed = life.ledge()
+    assert landed is not None and life.action not in ("fall", "hop", "held")
     dropped = QRect(bit.geometry())
-    assert dropped.topLeft() == shown.mapFromGlobal(to) - own
-    saved = read_json("config.json")["bit_at"]
-    assert 0 < saved[0] < 1 and 0 < saved[1] < 1
+    assert dropped.bottom() >= shown.mapFromGlobal(to).y() - own.y() + bit.height() - 1  # it fell, never rose
+    name, along = read_json("config.json")["bit_on"]
+    assert name == landed.name and along == pytest.approx(landed.along(life.x), abs=1e-4)
     again = window()
     read(qapp, again)
     again.pet.pause()
-    assert again.bit_area() == area and again.pet.stage.bit.geometry() == dropped
+    assert again.bit_area() == area and again.pet.life.ledge().name == name
+    moved = again.pet.stage.bit.geometry()
+    assert moved.size() == dropped.size() and abs(moved.x() - dropped.x()) <= 1 and moved.y() == dropped.y()
 
 
 def test_minimised_or_in_the_tray_bit_peeks_by_the_clock_told_what_bit_here_is_and_a_click_brings_the_window_back(

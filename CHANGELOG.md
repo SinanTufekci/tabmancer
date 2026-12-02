@@ -37,10 +37,13 @@
   one stays on a line at the picture's foot. It is the same picture in the Team panel, the
   Preview, the monitor and the narrow panel; it moves smoothly while a message flies, and at
   rest it redraws only the members that are working or need you.
-- **Bit wanders the window.** Bit lives on the whole window under the top bar, not on the
-  lane tops or in its panel (the Bit stage menu goes). Drag it anywhere: it wanders on from
-  there, and the next window starts it where you dropped it. It takes a click only on its own
-  pixels, and for news it walks to the session's card or Table row and calls or cheers there.
+- **Bit walks on the panels.** Bit stands on floors: each panel's title strip (never over
+  what the panel shows) and the window's bottom over the key bar. It strolls along the one it
+  is on and hops to a neighbouring panel's; a panel closed under it, it falls to the next floor
+  (the Bit stage menu goes). Drag it anywhere and let go: it falls onto the floor below, and
+  the next window starts it there. It takes a click only on its own pixels, and for news it
+  walks and hops to the Sessions panel's floor over the session's card or Table row and calls
+  or cheers there.
 - **The window no longer closes with its terminal.** `tabmancer`, `tabmancer desktop`, `live`
   and `team watch` typed in a terminal start the window on its own, so closing that terminal
   leaves it open and the prompt comes back at once; `--wait` keeps it with the terminal as

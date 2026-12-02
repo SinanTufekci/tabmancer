@@ -247,10 +247,20 @@ def stands_for(pet, place) -> tuple[float, float]:
     return pet.spot(place)
 
 
+def heading(life) -> tuple[float, float] | None:
+    """Where a run ends: past the hop when the place is on another floor than Bit's (its first leg is the goal)."""
+    return life.ahead if life.ahead is not None else life.goal
+
+
+def sessions_floor(shown) -> int:
+    """The Sessions panel's floor in the window: the top of its content (under its title strip)."""
+    return shown.docks["Sessions"].widget().mapTo(shown, QPoint(0, 0)).y()
+
+
 def test_a_session_done_on_the_board_sends_bit_to_its_card_and_carries_its_picture_to_where_it_went(qapp, window):
     """front.tell hands a celebrate to Bit: to the card where it was (OPEN NOW, read before the board moves it),
     a picture of it caught and carried to where the card went (NEED YOU: done is "waiting for you", never the DONE
-    lane), read after this reading's refilter. Bit stands on the card's top edge, at its right end."""
+    lane), read after this reading's refilter. Bit stands over the card, at its right end, on the Sessions panel's floor."""
     shown = window()
     read(qapp, shown)
     pet = shown.pet
@@ -268,12 +278,13 @@ def test_a_session_done_on_the_board_sends_bit_to_its_card_and_carries_its_pictu
     aim_now(shown)
     life = pet.life
     assert pet.carried is not None and life.then == "catch"
-    assert life.goal == pytest.approx(stands_for(pet, was)) and life.to == pytest.approx(stands_for(pet, now))
+    assert heading(life) == pytest.approx(stands_for(pet, was)) and life.to == pytest.approx(stands_for(pet, now))
+    assert stands_for(pet, was)[1] == stands_for(pet, now)[1]  # both on the Sessions panel's floor
 
 
 def test_a_session_needing_you_sends_bit_to_its_card_on_the_board_and_to_its_row_in_the_table(qapp, window):
-    """A session needing you: Bit to its card's top edge on the board, its feet there and its right side EDGE in
-    from the lane's right end, calling. In the Table, to its row (no card to carry for one done: a cheer there).
+    """A session needing you: Bit to its card on the board, its feet on the Sessions panel's floor and its right
+    side EDGE in from the lane's right end, calling. In the Table, to its row (no card to carry for one done: a cheer there).
     The Sessions panel behind a tab: Bit calls where it stands."""
     shown = window()
     read(qapp, shown)
@@ -286,14 +297,14 @@ def test_a_session_needing_you_sends_bit_to_its_card_on_the_board_and_to_its_row
     life, bit = pet.life, pet.stage.bit
     edge = shown.board.edge_of(card)
     assert edge is not None and life.then == "call"
-    assert life.goal == pytest.approx(stands_for(pet, shown.spot_of(busy.session_id)))
+    assert heading(life) == pytest.approx(stands_for(pet, shown.spot_of(busy.session_id)))
     for _ in range(2000):
         if life.action == "call":
             break
         pet.step()
         pet.ticker.stop()
     lane = shown.board.place_of(card)
-    assert life.action == "call" and bit.geometry().bottom() + 1 == shown.mapFromGlobal(QPoint(0, edge)).y()
+    assert life.action == "call" and bit.geometry().bottom() + 1 == sessions_floor(shown)
     assert bit.geometry().right() + 1 == shown.mapFromGlobal(QPoint(lane.right() + 1, 0)).x() - bitpet.EDGE
     shown.set_view("table")
     read(qapp, shown)
@@ -306,7 +317,7 @@ def test_a_session_needing_you_sends_bit_to_its_card_on_the_board_and_to_its_row
     still(shown)
     taking(shown, replace(other, live_state="idle"))
     aim_now(shown)
-    assert pet.carried is None and life.then == "cheer" and life.goal == pytest.approx(stands_for(pet, row))
+    assert pet.carried is None and life.then == "cheer" and heading(life) == pytest.approx(stands_for(pet, row))
     shown.docks["Team"].raise_()  # the Sessions panel behind a tab
     qapp.processEvents()
     assert shown.spot_of(other.session_id) is None

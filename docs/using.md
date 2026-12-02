@@ -190,12 +190,15 @@ the front, to paste. Team members keep their names, since the team finds them by
 
 ## Bit in the window
 
-In the window, Bit lives on the whole window under the top bar and wanders all of it by itself,
-its line in its own panel. Drag it with the mouse to put it anywhere; it wanders on from where
-you drop it, and the next window starts it there. It takes a click only on its own pixels, never
-on the table, the cards or anything else under it: a click on Bit makes it hop. When there is
-news it walks to the session: to its card on the board or its row in the Table or Live view,
-standing on the card's or row's top edge at its right end so the session stays readable. For a
+In the window, Bit walks on floors: each panel's title strip (it stands in the strip, never over
+what the panel shows) and the window's bottom, just above the key bar. It strolls along the one
+it is on and now and then hops onto a neighbouring panel's; when a panel closes under it, it
+falls to the next floor below. Its line stays in its own panel. Drag it with the mouse and let
+go anywhere: it falls onto the floor below that point, and the next window starts it there. It
+takes a click only on its own pixels, never on the table, the cards or anything else under it:
+a click on Bit makes it hop. When there is news it walks (and hops) to the session: to the
+Sessions panel's floor over its card on the board or its row in the Table or Live view, its
+right side by the card's or row's right end, so the session stays readable. For a
 session needing you it calls there; for one done it cheers, and on the board, when the card went
 to another lane, it carries a picture of the card from its old place to its new one first. A
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it

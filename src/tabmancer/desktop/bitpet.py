@@ -1,19 +1,27 @@
-"""Bit in the window, alive: the terminal's mascot (bitart draws it, bitmoves moves it) as a pet that lives on the
-whole window under its top bar, its line alone in its own panel.
+"""Bit in the window, alive: the terminal's mascot (bitart draws it, bitmoves moves it) as a pet that walks on the
+window's floors, its line alone in its own panel.
+
+Its floors (Ledge; Sinan's pick, 2026-11-30): each panel in sight in the window, in front of its tabs and not
+floating, has one along the top of its content, so Bit stands in the panel's title strip and never over what the
+panel shows (a panel's strip may say where the feet go and the room it leaves free: FLOOR_PROPERTY, ROOM_LEFT,
+ROOM_RIGHT); and the window's bottom, over the key bar, all across, is always one. The floors follow the panels
+as they move, resize, close, float or come back (Stage.moved): Bit keeps its place along its floor, and falls to
+the next one below when its floor goes.
 
 Its life (Life) is the terminal's (mascot.Mascot), timed the window's way: still between moves, a move now and
 then (a stroll, a sit, a stretch; at the laptop while sessions work), a call while a session needs you, and in the
-end a doze when nothing happens. A stroll goes anywhere in the window, side-on, towards a place picked at random;
-over many strolls Bit wanders all of it. A click: a hop (three quick ones make it dizzy), or awake again.
+end a doze when nothing happens. A stroll goes along the floor Bit is on, side-on, and now and then hops onto a
+neighbouring panel's floor (never in calm). A click: a hop (three quick ones make it dizzy), or awake again.
 
 It is drawn over the panels (Stage) and takes a click only on its own pixels (its mask), so it never blocks the
-table, the board or anything else under it. Dragged with the mouse, it goes anywhere in the window; dropped, it
-wanders on from there, and where it was dropped is kept (config.json "bit_at", as a fraction of the window's
-area), so the next window puts it there again.
+table, the board or anything else under it. Dragged with the mouse, it goes anywhere in the window; let go, it
+falls (gravity) onto the floor below where it was dropped (the window's bottom is always below), and the floor
+and how far along it are kept (config.json "bit_on"), so the next window puts it there again.
 
-The sessions' news (the window tells it: needs_you, done): a session needing you, Bit walks to its card on the
-board or its row in the table and calls there, standing on the card's or the row's top edge at its right end
-(the card or row itself stays readable). A session done, it walks to it and cheers; on the board, when the card
+The sessions' news (the window tells it: needs_you, done): a session needing you, Bit walks (hopping onto the
+panel's floor when it stands on another) to its card on the board or its row in the table and calls there,
+standing on the floor of the panel holding it, its right side by the card's or row's right end (the card or row
+itself stays readable). A session done, it walks to it and cheers; on the board, when the card
 moved to another lane, a picture of the card comes up into its hands at the card's old place and Bit carries it to
 the new one, puts it down there and cheers. Where the session is not in sight, it calls or cheers where it
 stands. While the window is away (minimised or in the tray), Bit peeks over the taskbar's edge by the clock
@@ -53,7 +61,7 @@ from PySide6.QtGui import (
     QShowEvent,
     qRgba,
 )
-from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QLabel, QSizePolicy, QWidget
 
 from .. import bitart, bitmoves
 from ..config import merge_json, read_json
@@ -90,12 +98,28 @@ TRIP = {"hurry": 2.4, "walk": 1.2, "carry": 1.6}  # octant pixels a frame on a r
 RUN = 10 ** 6  # a run's frames: it ends where it goes, not by count
 CATCH = 10  # frames a card's picture takes to come up into Bit's hands...
 DROP = 8  # ...and to go down into its card's place
-DRAWN = {"catch": "carry", "drop": "carry", "held": "jump"}  # the window's own moves, drawn as these
+DRAWN = {"catch": "carry", "drop": "carry", "held": "jump", "hop": "jump", "fall": "jump"}  # the window's own
 HELD = (40, 22)  # the most a carried card's picture is across and down
 SAME = 4.0  # octant pixels: a card's place this near where it was is the same place (no carry)
 RISE = 36  # pixels a card's picture comes up from below Bit into its hands, and goes down at the next place
-EDGE = 8  # pixels in from a card's or row's right end Bit's right side stands, on its top edge
-HOME = (0.0, 1.0)  # where Bit is before it was ever dropped: the window's bottom left, as fractions of its area
+EDGE = 8  # pixels in from a card's or row's right end Bit's right side stands, on its panel's floor
+FLOOR_LINES = ("top", "content", "bottom")  # a panel's floor: its top edge, its content's top, its bottom edge
+FLOOR = "content"  # Sinan's pick (2026-11-30): in the panel's title strip, its feet on the strip's foot
+FLOOR_PROPERTY = "bitFloor"  # a panel's own floor, when it says (a dock property: y in the dock)
+ROOM_LEFT, ROOM_RIGHT = "bitLeft", "bitRight"  # the room its title strip leaves Bit (dock properties: x in the dock)
+WINDOW_FLOOR = "window"  # the window's bottom, over the key bar, all across: always a floor
+HOME = ("dock-bit", 0.0)  # where Bit is before it was ever dropped: its own panel's floor, at the left end
+HOP_REACH = 24.0  # octant pixels: a floor whose end is this near the end Bit strolls to is one it may hop onto...
+HOP_UP_MOST = 32.0  # ...if it is no higher than this above
+HOP_CHANCE = 0.5
+HOP_ARC = 8.0  # octant pixels a hop rises over the straight way, and more for a climb (HOP_CLIMB of it)
+HOP_CLIMB = 0.35
+HOP_PACE = 2.5  # octant pixels a frame on a hop, between HOP_FRAMES
+HOP_FRAMES = (8, 30)
+GRAVITY = 0.18  # octant pixels a frame, a frame: a drop falls slow at first and faster on (no faster than FALL_MOST)
+FALL_MOST = 4.0
+FALL_SLIDE = 1.5  # octant pixels a frame it drifts across while falling, onto its floor's span
+AIR = ("held", "hop", "fall")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
 DROWSY = ("yawn", "nod", "sleep")
@@ -121,20 +145,20 @@ def save_way(way: str) -> bool:
     return merge_json("config.json", mascot=way)
 
 
-def saved_place() -> tuple[float, float]:
-    """Where Bit was last dropped (config.json "bit_at"): across and down as fractions of the window's area, each
-    0 to 1; HOME when it was never dropped, or what is saved is not such a pair."""
+def saved_place() -> tuple[str, float]:
+    """Where Bit was last dropped (config.json "bit_on"): the panel whose floor it fell on (its dock's object
+    name) and how far along that floor, 0 to 1; HOME when it was never dropped, or what is saved is not such a
+    pair. The 2D place of the windows before floors ("bit_at") is left in the file, unread."""
     saved = read_json("config.json")
-    place = saved.get("bit_at") if isinstance(saved, dict) else None
-    if (isinstance(place, list) and len(place) == 2
-            and all(isinstance(n, (int, float)) and not isinstance(n, bool) and 0 <= n <= 1 for n in place)):
-        return float(place[0]), float(place[1])
+    place = saved.get("bit_on") if isinstance(saved, dict) else None
+    if (isinstance(place, list) and len(place) == 2 and isinstance(place[0], str) and place[0]
+            and isinstance(place[1], (int, float)) and not isinstance(place[1], bool) and 0 <= place[1] <= 1):
+        return place[0], float(place[1])
     return HOME
 
 
-def save_place(across: float, down: float) -> bool:
-    return merge_json("config.json", bit_at=[round(min(1.0, max(0.0, across)), 4),
-                                             round(min(1.0, max(0.0, down)), 4)])
+def save_place(name: str, along: float) -> bool:
+    return merge_json("config.json", bit_on=[name, round(min(1.0, max(0.0, along)), 4)])
 
 
 def mood(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> tuple[int, int]:
@@ -151,6 +175,34 @@ def rgb(colour: str) -> bitart.Colour:
 
 def clamp(value: float, most: float) -> float:
     return max(0.0, min(value, max(0.0, most)))
+
+
+def number(value: object) -> int | None:
+    """A whole number a panel says (a Qt property), or None for none or anything else."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+@dataclasses.dataclass(frozen=True)
+class Ledge:
+    """A floor Bit walks: a panel's edge (FLOOR) as Bit's area has it, in octant pixels for Bit's top left;
+    standing on it, Bit's top is at y (above the area for a panel right under the top bar), and its top left goes
+    from left to right along it (all of Bit over the panel)."""
+
+    name: str
+    y: float
+    left: float
+    right: float
+
+    def holds(self, x: float) -> float:
+        """x, or the end of the floor nearest it."""
+        return max(self.left, min(x, self.right))
+
+    def along(self, x: float) -> float:
+        """How far along the floor x is, 0 to 1."""
+        return (self.holds(x) - self.left) / (self.right - self.left) if self.right > self.left else 0.0
+
+    def at(self, along: float) -> float:
+        return self.left + max(0.0, min(1.0, along)) * (self.right - self.left)
 
 
 class Life:
@@ -190,6 +242,124 @@ class Life:
         self.to: Spot | None = None  # a card's picture caught: where its card is now
         self.carrying = False
         self.planned = False  # a run on its way (Pet.plan): no call where it stands first
+        self.pace = "hurry"
+        self.ledges: tuple[Ledge, ...] = ()  # the floors it walks (set_ledges)...
+        self.on: str | None = None  # ...the one it stands on (none in the air or held)
+        self.hop: tuple[Spot, Spot, str] | None = None  # a hop: from, to, onto which floor...
+        self.hop_for = 0  # ...in this many frames
+        self.ahead: Spot | None = None  # a run's place past a hop onto another floor
+        self.fall_to: str | None = None  # the floor a drop falls onto
+        self.fall_speed = 0.0
+
+    # --- its floors ------------------------------------------------------------------------------
+
+    def ledge(self) -> Ledge | None:
+        """The floor it stands on (none in the air, or it is gone)."""
+        return next((ledge for ledge in self.ledges if ledge.name == self.on), None) if self.on is not None else None
+
+    def ledge_at(self, spot: Spot) -> Ledge | None:
+        """The floor a place is on: the one at its height whose span holds it."""
+        return next((ledge for ledge in self.ledges if abs(ledge.y - spot[1]) < 1e-6
+                     and ledge.left - 1e-6 <= spot[0] <= ledge.right + 1e-6), None)
+
+    def under(self, x: float, y: float) -> Ledge | None:
+        """The floor Bit falls onto from x, y: the nearest under it whose span is under Bit (half Bit over its
+        end will do); none under it, the nearest at all."""
+        reach = SPRITE_W / 2 / OCTANT
+        below = [ledge for ledge in self.ledges
+                 if ledge.left - reach <= x <= ledge.right + reach and ledge.y >= y - 1e-6]
+        if below:
+            return min(below, key=lambda ledge: ledge.y - y)
+        return min(self.ledges, key=lambda ledge: math.dist((ledge.holds(x), ledge.y), (x, y)), default=None)
+
+    def set_ledges(self, ledges: Iterable[Ledge]) -> None:
+        """The floors now (the window resized, panels moved, closed, raised): on one still there, Bit stays as far
+        along it, at its height; its floor gone, it falls onto the one under it; on none yet, it stands on that
+        one at once. Held in the hand, hopping or falling: on as it is (a hop or a fall finds its floor again
+        where it ends)."""
+        was = self.ledge()
+        self.ledges = tuple(ledges)
+        if self.action in AIR or not self.ledges:
+            return
+        now = self.ledge()
+        if now is None and self.on is not None:
+            self.drop_down()
+        elif now is None:
+            put = self.under(self.x, self.y)
+            if put is not None:
+                self.x, self.y, self.on = put.holds(self.x), put.y, put.name
+        elif was is not None and now != was:
+            self.x, self.y = now.at(was.along(self.x)), now.y
+            if self.goal is not None and abs(self.goal[1] - was.y) < 1e-6:
+                self.goal = (now.at(was.along(self.goal[0])), now.y)
+
+    def put_on(self, name: str, along: float) -> bool:
+        """Standing on a floor this far along (where it was dropped last); whether that floor is there."""
+        ledge = next((ledge for ledge in self.ledges if ledge.name == name), None)
+        if ledge is None:
+            return False
+        self.x, self.y, self.on = ledge.at(along), ledge.y, ledge.name
+        return True
+
+    def neighbour(self, here: Ledge, across: float) -> Ledge | None:
+        """A floor going on past this one's end the way Bit goes: its near end within HOP_REACH, no more than
+        HOP_UP_MOST above."""
+        wide = SPRITE_W / OCTANT  # the floors' spans are for Bit's top left: a panel's right end is that further
+        if across > 0:
+            near = [(ledge.left - (here.right + wide), ledge) for ledge in self.ledges]
+        else:
+            near = [((here.left - wide) - ledge.right, ledge) for ledge in self.ledges]
+        near = [(gap, ledge) for gap, ledge in near if ledge.name != here.name and -wide <= gap <= HOP_REACH
+                and here.y - ledge.y <= HOP_UP_MOST]
+        return min(near, key=lambda found: (abs(found[1].y - here.y), found[0]))[1] if near else None
+
+    def hop_to(self, to: Spot, name: str) -> None:
+        """A hop onto a floor (to: where it lands there), an arc there (higher for a climb); a run goes on from
+        where it lands."""
+        start = (self.x, self.y)
+        frames = round(math.dist(start, to) / HOP_PACE)
+        self.face(to[0] - self.x)
+        self.start("hop", max(HOP_FRAMES[0], min(HOP_FRAMES[1], frames)))
+        self.hop, self.hop_for, self.on = (start, to, name), self.left, None
+
+    def landed(self) -> None:
+        """A hop down where it went: on that floor (gone meanwhile: falling to the one under it); a run past the
+        hop goes on."""
+        hop, self.hop = self.hop, None
+        if hop is None:
+            return
+        _, (self.x, self.y), name = hop
+        self.on = name
+        if self.ledge() is None:
+            self.drop_down()
+            return
+        ahead, self.ahead = self.ahead, None
+        if ahead is not None:
+            self.run_to(ahead, self.then, self.pace)
+        elif self.goal is None:
+            self.rest()
+
+    def drop_down(self) -> None:
+        """Let go in the air (dropped, or its floor gone): it falls onto the floor under it, slow at first, faster
+        on; that floor above, it hops up onto it; no floor at all, it stands where it is."""
+        target = self.under(self.x, self.y)
+        if target is None:
+            self.on = None
+            self.land()
+            return
+        if target.y < self.y - 1e-6:
+            self.hop_to((target.holds(self.x), target.y), target.name)
+            return
+        self.start("fall", RUN)
+        self.on, self.fall_to, self.fall_speed = None, target.name, 0.0
+
+    def fall_now(self) -> str | None:
+        """Motion off: a drop is on its floor at once, standing. The floor it went onto."""
+        target = self.under(self.x, self.y)
+        if target is not None:
+            self.x, self.y, self.on = target.holds(self.x), target.y, target.name
+        self.land()
+        return self.on
 
     # --- what it is doing ------------------------------------------------------------------------
 
@@ -225,12 +395,14 @@ class Life:
     def start(self, action: str, frames: int) -> None:
         if self.calm:
             action = bitmoves.CALM.get(action, action)
-        if action not in TRIP:
-            self.goal, self.then = None, REST  # another move: the run is off...
+        if action not in TRIP and action != "hop":  # a hop on a run's way keeps it on
+            self.goal, self.then, self.ahead = None, REST, None  # another move: the run is off...
             if action != "catch":
                 self.to = None
-        if action not in ("carry", "catch", "drop"):
+        if action not in ("carry", "catch", "drop", "hop"):
             self.carrying = False  # ...and a card's picture it held let go
+        if action != "hop":
+            self.hop = None
         self.action, self.left, self.beat = action, frames, 0
         self.blend_from, self.blend_for = self.posed, None
 
@@ -267,24 +439,29 @@ class Life:
         self.start("call", CALL_FOR)
         self.look("alarm", CALL_FOR)
 
+    def floor_for(self, wide: float, high: float) -> Ledge | None:
+        """The floor it stands on, the area's bottom (the whole of it) standing in while it was told of none."""
+        if not self.ledges:
+            self.set_ledges((Ledge("", max(0.0, high), 0.0, max(0.0, wide)),))
+        return self.ledge()
+
     def next_move(self, wide: float, high: float = 0.0) -> None:
         """A move now and then: the terminal's choices (fewer while calm), at the laptop while sessions work. A
-        stroll heads for a place picked anywhere in its area (wide by high octant pixels for its top left); one
-        picked too near, and Bit looks about instead."""
+        stroll heads for a place picked along the floor it stands on (wide by high octant pixels: its area, whose
+        bottom is its floor while it knows of no other); one picked too near, and Bit looks about instead."""
         if self.calm:
             choices = bitmoves.CALM_WORK_CHOICES if self.working else bitmoves.CALM_IDLE_CHOICES
         else:
             choices = bitmoves.WORK_CHOICES if self.working else bitmoves.IDLE_CHOICES
         action = self.rng.choice(choices)
-        place = (self.rng.uniform(0.0, max(0.0, wide)), self.rng.uniform(0.0, max(0.0, high)))
-        way = (place[0] - self.x, place[1] - self.y)
-        if bitmoves.TRAITS[action].speed and math.hypot(*way) < LEAST_ROOM:
+        here = self.floor_for(wide, high)
+        way = (self.rng.uniform(here.left, here.right) - self.x) if here is not None else 0.0
+        if bitmoves.TRAITS[action].speed and abs(way) < LEAST_ROOM:
             action = "look"  # no room to stroll
         self.start(action, self.rng.randint(*bitmoves.TRAITS[action].frames))
         if self.speed():
-            length = math.hypot(*way)
-            self.heading = (way[0] / length, way[1] / length)
-            self.face(way[0])
+            self.heading = (1.0 if way > 0 else -1.0, 0.0)
+            self.face(way)
         if self.action == "look":
             self.look(self.rng.choice(("left", "right")), 20)
         elif self.action == "wave":
@@ -294,21 +471,31 @@ class Life:
 
     def run_to(self, goal: Spot, then: str, pace: str = "hurry") -> None:
         """Off to goal at a run's pace (calm: walking), with the card's picture if it holds one; there, what then
-        says (arrive)."""
+        says (arrive). A goal on another floor: along this one to where that one is nearest, a hop onto it, and on
+        along it."""
         if self.drowsy():
             self.eyes, self.eyes_left = "normal", 0
+        here, there = self.ledge(), self.ledge_at(goal)
+        ahead = None
+        if here is not None and there is not None and here.name != there.name:
+            ahead, goal = goal, (here.holds(goal[0]), here.y)
         if math.dist(goal, (self.x, self.y)) < 0.5:
-            self.then = then
+            self.then, self.ahead, self.pace = then, ahead, pace
             self.arrive()
             return
         self.face(goal[0] - self.x)
         self.start("carry" if self.carrying else pace, RUN)
-        self.goal, self.then = goal, then
+        self.goal, self.then, self.ahead, self.pace = goal, then, ahead, pace
 
     def arrive(self) -> None:
         """Where a run went: a call (a session needs you), a card's picture caught, put down at its card, a
-        cheer; or standing."""
-        then, self.goal, self.then = self.then, None, REST
+        cheer; or standing. On its way to another floor: the hop onto it."""
+        there = self.ledge_at(self.ahead) if self.ahead is not None else None
+        if there is not None:
+            self.goal = None
+            self.hop_to((there.holds(self.x), there.y), there.name)
+            return
+        then, self.goal, self.then, self.ahead = self.then, None, REST, None
         if then == "call":
             self.call()
         elif then == "catch":
@@ -341,12 +528,13 @@ class Life:
     def lift(self) -> None:
         """Picked up with the mouse: held, legs tucked, whatever it was doing let go."""
         self.start("held", RUN)
+        self.on = None
         self.height = self.velocity = 0.0
         self.jumps_left = 0
         self.look("happy", 0)
 
     def land(self) -> None:
-        """Put down where it was dropped: standing, the antenna wobbling on landing, eyes open."""
+        """Down on its floor: standing, the antenna wobbling on landing, eyes open."""
         self.rest()
         self.eyes, self.eyes_left = "normal", 0
         self.antenna_speed += 6 * self.rng.choice((-1, 1))
@@ -389,23 +577,36 @@ class Life:
             self.run_to((self.x, self.y) if to is None else to, "drop")
         elif self.action == "drop":
             self.cheer()  # the picture let go at its card
+        elif self.action == "hop":
+            self.landed()
         else:
             if self.action == "call":
                 self.calls += 1  # the next call goes another way (bitmoves.CALLS)
             self.rest()
 
     def advance(self, wide: float, high: float = 0.0) -> None:
-        """One frame in an area of wide by high octant pixels (for Bit's top left): a run goes straight to its
-        place, a stroll its way, turning back off the area's edges."""
+        """One frame in an area of wide by high octant pixels (for Bit's top left), on its floor (the area's bottom
+        while it knows of none): a run goes along it to its place, a stroll its way, turning back at its ends or
+        hopping onto a floor going on past one; a hop arcs, a drop falls onto its floor."""
         self.frame += 1
         self.beat += 1
+        here = self.floor_for(wide, high) if self.action not in AIR else None
         if self.action not in STILL:
             self.left -= 1
             if self.left <= 0:
                 self.ended()
         speed = self.speed()
-        if speed and self.goal is not None:
-            self.goal = (clamp(self.goal[0], wide), clamp(self.goal[1], high))
+        if self.action == "hop" and self.hop is not None:
+            (x0, y0), (x1, y1), _ = self.hop
+            done = min(1.0, self.beat / max(1, self.hop_for))
+            rise = HOP_ARC * (0.5 if self.calm else 1.0) + max(0.0, y0 - y1) * HOP_CLIMB
+            self.x = x0 + (x1 - x0) * done
+            self.y = y0 + (y1 - y0) * done - 4 * rise * done * (1 - done)
+        elif self.action == "fall":
+            self.fall()
+        elif speed and self.goal is not None:
+            if here is not None:
+                self.goal = (here.holds(self.goal[0]), here.y)  # along its floor
             across, down = self.goal[0] - self.x, self.goal[1] - self.y
             length = math.hypot(across, down)
             step = min(speed, length)
@@ -415,19 +616,25 @@ class Life:
             self.face(across)
             self.distance += step
             self.gait += step / bitmoves.stride_length(speed)
-        elif speed:
-            across, down = self.heading
+        elif speed and here is not None:
+            across = self.heading[0] if self.heading[0] else float(self.direction)
             self.x += speed * across
-            self.y += speed * down
             self.distance += speed
             self.gait += speed / bitmoves.stride_length(speed)
-            if (self.x <= 0 and across < 0) or (self.x >= wide and across > 0):
-                across = -across
-            if (self.y <= 0 and down < 0) or (self.y >= high and down > 0):
-                down = -down
-            self.heading = (across, down)
+            if (self.x <= here.left and across < 0) or (self.x >= here.right and across > 0):
+                self.x = here.holds(self.x)
+                onto = None if self.calm else self.neighbour(here, across)
+                if onto is not None and self.rng.random() < HOP_CHANCE:
+                    self.hop_to((onto.holds(onto.left + 4 if across > 0 else onto.right - 4), onto.y), onto.name)
+                else:
+                    across = -across
+            self.heading = (across, 0.0)
             self.face(across)
-        self.x, self.y = clamp(self.x, wide), clamp(self.y, high)
+        here = self.ledge() if self.action not in AIR else None
+        if here is not None:
+            self.x, self.y = here.holds(self.x), here.y
+        elif self.action == "held":
+            self.x, self.y = clamp(self.x, wide), clamp(self.y, high)
         if self.goal is not None and math.dist(self.goal, (self.x, self.y)) < 1e-6:
             self.arrive()
         if self.calm:
@@ -452,11 +659,30 @@ class Life:
             if not self.eyes_left:
                 self.eyes = "normal"
 
+    def fall(self) -> None:
+        """A frame of a drop: down faster each frame (no faster than FALL_MOST), drifting across onto its floor's
+        span; there, standing on it. Its floor gone meanwhile: the one under it now."""
+        target = next((ledge for ledge in self.ledges if ledge.name == self.fall_to), None)
+        if target is None:
+            target = self.under(self.x, self.y)
+            if target is None:
+                self.land()
+                return
+            self.fall_to = target.name
+        self.fall_speed = min(FALL_MOST, self.fall_speed + GRAVITY)
+        across = target.holds(self.x) - self.x
+        self.x += max(-FALL_SLIDE, min(FALL_SLIDE, across))
+        self.y += self.fall_speed
+        if self.y >= target.y:
+            self.x, self.y, self.on = target.holds(self.x), target.y, target.name
+            self.fall_to, self.fall_speed = None, 0.0
+            self.land()
+
     def picture(self, accent: bitart.Colour) -> bitart.Frame:
         """Bit this frame: the action's pose with what the life knows, out of the last move's pose."""
         red = bool(self.waiting)
         still = self.resting()
-        height = 0.4 if self.action == "held" else self.height  # held up: legs tucked
+        height = 0.4 if self.action in AIR else self.height  # held up, hopping, falling: legs tucked
         context = bitmoves.Context(
             beat=0 if still else self.beat, frame=0 if still else self.frame, direction=self.direction,
             distance=self.distance, gait=self.gait, height=height,
@@ -642,16 +868,21 @@ class Stage(QObject):
 
     moved = Signal()
 
-    def __init__(self, window: QWidget, area: Callable[[], QRect], watched: Iterable[QWidget] = ()) -> None:
+    def __init__(self, window: QWidget, area: Callable[[], QRect], watched: Iterable[QWidget] = (),
+                 line: str = FLOOR) -> None:
         super().__init__(window)
         # A window's own method held weakly: nothing here holds the window (closed, it goes at once).
         self.asked = weakref.WeakMethod(area) if inspect.ismethod(area) else (lambda: area)
         self.bit = BitSprite(window)
         self.card = CardPicture(window)
+        self.line = line if line in FLOOR_LINES else FLOOR
         self.later = QTimer(self)  # after Qt's own handling: a panel raised checks it is on top (its tab to front)
         self.later.setSingleShot(True)
         self.later.setInterval(0)
         self.later.timeout.connect(self.moved.emit)
+        watched = tuple(watched)
+        self.docks: list[weakref.ref[QDockWidget]] = [weakref.ref(dock) for dock in watched
+                                                      if isinstance(dock, QDockWidget)]
         for widget in (window, *watched):
             widget.installEventFilter(self)
 
@@ -659,6 +890,37 @@ class Stage(QObject):
         """Where Bit lives, in the window (none once the window that says it is gone)."""
         asked = self.asked()
         return asked() if asked is not None else QRect()
+
+    def floors(self) -> list[tuple[str, QRect, int, tuple[int, int]]]:
+        """The panels Bit walks on: (its name, where it is in the window, the height in the window Bit's feet go
+        on it, from where to where across the window Bit may stand on it), for each one in sight in the window:
+        shown, in front of its tabs, not floating (a floating panel is a window of its own). The feet go on the
+        panel's line (FLOOR), or where the panel says (FLOOR_PROPERTY); Bit stands all across it, or in the room
+        its title strip leaves free (ROOM_LEFT to ROOM_RIGHT, clear of its title and buttons). The window's bottom
+        is not one of these (Pet.ledges adds it)."""
+        window = self.window()
+        found = []
+        for held in self.docks:
+            dock = held()
+            # a floating panel is a window of its own: its window() is itself, so it is out here
+            if dock is None or not dock.isVisible() or dock.visibleRegion().isEmpty() or dock.window() is not window:
+                continue
+            box = QRect(dock.mapTo(window, QPoint(0, 0)), dock.size())
+            said = number(dock.property(FLOOR_PROPERTY))
+            inner = dock.widget()
+            if said is not None:
+                feet = box.top() + said
+            elif self.line == "content" and inner is not None:
+                feet = inner.mapTo(window, QPoint(0, 0)).y()
+            elif self.line == "bottom":
+                feet = box.bottom() + 1
+            else:
+                feet = box.top()
+            left, right = number(dock.property(ROOM_LEFT)), number(dock.property(ROOM_RIGHT))
+            span = (box.left(), box.right() + 1) if left is None or right is None else (box.left() + left,
+                                                                                         box.left() + right)
+            found.append((dock.objectName() or dock.windowTitle(), box, feet, span))
+        return found
 
     def window(self) -> QWidget:
         window = self.bit.parentWidget()
@@ -689,6 +951,9 @@ class Stage(QObject):
         if event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide,
                             QEvent.Type.ZOrderChange):
             self.later.start()  # many at once in a layout's change: one draw
+        elif (event.type() == QEvent.Type.DynamicPropertyChange and isinstance(watched, QDockWidget)
+              and bytes(event.propertyName().data()).decode() in (FLOOR_PROPERTY, ROOM_LEFT, ROOM_RIGHT)):
+            self.later.start()  # a panel says its floor or room anew (its title strip changed): floors read again
         return super().eventFilter(watched, event)
 
 
@@ -709,8 +974,9 @@ class Pet(QWidget):
         self.held: tuple[QRect, float] | None = None  # where it is drawn, and how clear
         self.planned: tuple | None = None  # a run for the news, aimed on the event loop's next turn
         self.stage: Stage | None = None  # the window Bit lives on
-        self.placed = False  # put where it was dropped last, once its area is known
-        self.room_was: tuple[float, float] | None = None  # its area when last drawn (a window resized: as far along)
+        self.placed = False  # put where it was dropped last, once its floors are known...
+        self.awaited: tuple[str, float] | None = None  # ...or that floor, not laid out yet, waited for
+        self.boxes: dict[str, QRect] = {}  # the panels with floors, in the window (ledges)
         self.hand: QPoint | None = None  # pressed: where on Bit the mouse took it...
         self.pressed_at = QPoint()  # ...and where on the screen
         self.dragging = False
@@ -751,7 +1017,7 @@ class Pet(QWidget):
     def set_stage(self, stage: Stage) -> None:
         """The window Bit lives on, drawn again as it changes; a click or a drag on Bit there."""
         self.stage = stage
-        stage.moved.connect(self.draw)
+        stage.moved.connect(self.refloor)
         stage.bit.pressed.connect(self.press)
         stage.bit.dragged.connect(self.drag)
         stage.bit.released.connect(self.release)
@@ -818,6 +1084,7 @@ class Pet(QWidget):
         if planned is None or not self.lively() or self.dragging:
             return
         then, at, card, where = planned
+        self.awaited = None
         life, to = self.life, self.spot(where())
         if then == "call":
             if to is None:
@@ -875,6 +1142,7 @@ class Pet(QWidget):
         its area (no further)."""
         if self.hand is None or self.stage is None:
             return
+        self.awaited = None
         if not self.dragging:
             if (where - self.pressed_at).manhattanLength() < QApplication.startDragDistance():
                 return
@@ -890,8 +1158,9 @@ class Pet(QWidget):
         self.go()
 
     def release(self, where: QPoint) -> None:
-        """The button let go: a drag puts Bit down there, wandering on from there, the place kept for the next
-        window (save_place); no drag, a click."""
+        """The button let go: a drag lets Bit fall from there onto the floor under it (motion off: on it at once),
+        wandering on from there, that floor and how far along it kept for the next window (save_place); no drag,
+        a click."""
         if self.hand is None:
             return
         self.drag(where)
@@ -900,9 +1169,15 @@ class Pet(QWidget):
             self.poke()
             return
         self.dragging = False
-        self.life.land()
-        wide, high = self.room()
-        save_place(self.life.x / wide if wide else 0.0, self.life.y / high if high else 0.0)
+        life = self.life
+        life.set_ledges(self.ledges())
+        onto = life.under(life.x, life.y)
+        if onto is not None and onto.name:
+            save_place(onto.name, onto.along(life.x))
+        if self.motion == "off" or self.way == "away":
+            life.fall_now()
+        else:
+            life.drop_down()
         self.hold_still()
         self.draw()
         self.go()
@@ -971,6 +1246,7 @@ class Pet(QWidget):
 
     def stroll(self) -> None:
         if self.life.resting() and not self.life.waiting:
+            self.awaited = None
             self.life.next_move(*self.room())
         self.go()
 
@@ -1001,40 +1277,79 @@ class Pet(QWidget):
         area = self.stage.area()
         return max(0, area.width() - SPRITE_W) / OCTANT, max(0, area.height() - SPRITE_H) / OCTANT
 
+    def ledges(self) -> list[Ledge]:
+        """The floors as Bit's area has them now: each panel in sight in the window (Stage.floors), then the
+        window's bottom, all across (WINDOW_FLOOR). A panel too narrow for Bit is none."""
+        if self.stage is None:
+            return []
+        area = self.stage.area()
+        wide, high = self.room()
+        found, self.boxes = [], {}
+        for name, box, feet, (start, end) in self.stage.floors():
+            left = (start - area.x()) / OCTANT
+            right = (end - SPRITE_W - area.x()) / OCTANT
+            if right >= left:
+                found.append(Ledge(name, (feet - SPRITE_H - area.y()) / OCTANT, left, right))
+                self.boxes[name] = box
+        found.append(Ledge(WINDOW_FLOOR, high, 0.0, wide))
+        return found
+
     def spot(self, place: QRect | None) -> Spot | None:
-        """Where Bit stands for a card or row on the screen: on its top edge, its right side EDGE pixels in from
-        the right end (so the card or row stays readable); held in its area. None for no place, or one out of
-        the area."""
+        """Where Bit stands for a card or row on the screen: on the floor of the panel it is in (the window's
+        bottom, out of every panel but in Bit's area), its right side EDGE pixels in from the card's or row's right
+        end (so it is over the card or row it is for). None for no place, or one out of Bit's area."""
         if place is None or self.stage is None:
             return None
         area = self.stage.area()
         local = QRect(self.stage.local(place.topLeft()), place.size())
-        if not area.intersects(local):
+        floors = {ledge.name: ledge for ledge in self.ledges()}
+        held = [(box.intersected(local), name) for name, box in self.boxes.items() if box.intersects(local)]
+        if held:
+            ledge = floors[max(held, key=lambda found: found[0].width() * found[0].height())[1]]
+        elif area.intersects(local):
+            ledge = floors[WINDOW_FLOOR]
+        else:
             return None
-        wide, high = self.room()
-        return (clamp((local.right() + 1 - EDGE - SPRITE_W - area.x()) / OCTANT, wide),
-                clamp((local.top() - SPRITE_H - area.y()) / OCTANT, high))
+        return ledge.holds((local.right() + 1 - EDGE - SPRITE_W - area.x()) / OCTANT), ledge.y
 
     def settle_in(self) -> tuple[float, float] | None:
-        """Bit's room now, Bit put where it was last dropped the first time its area is known, and kept as far
-        across and down it as before when the window's size changed. None while there is no room to draw it."""
+        """Bit's room now, its floors told to its life the first time (refloor tells them again as they change),
+        and Bit put on the floor it was last dropped on. None while there is no room to draw it."""
         if self.stage is None:
             return None
         area = self.stage.area()
         if area.width() < SPRITE_W or area.height() < SPRITE_H:
             return None
-        wide, high = self.room()
+        if not self.placed and not self.stage.window().isVisible():
+            return None  # its panels laid out once the window is shown: their floors known then
+        if not self.life.ledges:
+            self.life.set_ledges(self.ledges())
+        self.place()
+        return self.room()
+
+    def refloor(self) -> None:
+        """The window or a panel moved, resized, shown, hidden or raised, its layout settled (Stage.moved): the
+        floors read again and told to its life (on a floor that moved, as far along it as before; its floor gone,
+        falling onto the one under it), and Bit drawn on them. Read only then: while a panel is being shown, its
+        floor is not there yet, and Bit would fall off it."""
+        if self.stage is not None and self.way != "away" and self.isVisible() and self.placed:
+            self.life.set_ledges(self.ledges())
+            self.place()
+        self.draw()
+        self.resume()
+
+    def place(self) -> None:
+        """Bit on the floor it was last dropped on, once (its own panel's, or else the window's bottom, while that
+        one is not there); that floor shown later, before Bit went anywhere: on it then."""
         life = self.life
         if not self.placed:
-            across, down = saved_place()
-            life.x, life.y, self.placed = across * wide, down * high, True
-        elif self.room_was is not None and self.room_was != (wide, high) and not self.dragging:
-            was_wide, was_high = self.room_was
-            life.x = life.x * wide / was_wide if was_wide else life.x
-            life.y = life.y * high / was_high if was_high else life.y
-        self.room_was = (wide, high)
-        life.x, life.y = clamp(life.x, wide), clamp(life.y, high)
-        return wide, high
+            self.placed, self.awaited = True, saved_place()
+            if life.put_on(*self.awaited):
+                self.awaited = None
+            elif not life.put_on(*HOME):
+                life.put_on(WINDOW_FLOOR, 0.0)
+        elif self.awaited is not None and life.resting() and life.put_on(*self.awaited):
+            self.awaited = None
 
     # --- drawing ---------------------------------------------------------------------------------
 

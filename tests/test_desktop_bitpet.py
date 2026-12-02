@@ -5,7 +5,7 @@ was dropped kept; the news, which sends it to a card or a row (a call there, a c
 place). Skipped without the desktop extra (pip install "tabmancer[desktop]")."""
 
 import importlib
-import math
+import itertools
 import os
 import random
 
@@ -20,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QStatusBar, QWidget
 
 from tabmancer import bitmoves
 from tabmancer.config import merge_json, read_json
@@ -52,54 +52,109 @@ def live_out(bit: bitpet.Life, most: int = 3000) -> int:
 
 # --- its life ------------------------------------------------------------------------------------------------
 
+# Floors as Bit's area has them (octant pixels for Bit's top left; Bit is 22 across): a and b side by side at the
+# same height (a panel's end 2 apart), c under b, too far down to hop up from onto a, and the window's bottom.
+A = bitpet.Ledge("a", 10.0, 0.0, 40.0)
+B = bitpet.Ledge("b", 10.0, 64.0, 98.0)
+C = bitpet.Ledge("c", 50.0, 64.0, 98.0)
+BOTTOM = bitpet.Ledge(bitpet.WINDOW_FLOOR, HIGH, 0.0, WIDE)
+FLOORS = (A, B, C, BOTTOM)
 
-def test_a_stroll_heads_for_a_place_across_and_down_the_area_and_ends_standing_still():
-    bit = life(4)
-    bit.x, bit.y = 60.0, 30.0
+
+def on(ledge: bitpet.Ledge, x: float, seed: int = 1, floors=FLOORS) -> bitpet.Life:
+    """Bit standing on a floor at x."""
+    bit = life(seed)
+    bit.set_ledges(floors)
+    assert bit.put_on(ledge.name, ledge.along(x))
+    return bit
+
+
+def test_a_stroll_goes_along_its_floor_and_ends_standing_still(monkeypatch):
+    monkeypatch.setattr(bitpet, "HOP_CHANCE", 0.0)
+    bit = on(B, 80.0, seed=4)
     while not bit.speed():
         bit.rest()
         bit.next_move(WIDE, HIGH)
-    across, down = bit.heading
-    assert math.isclose(math.hypot(across, down), 1.0)
+    assert bit.heading in ((1.0, 0.0), (-1.0, 0.0))
     seen = set()
     for _ in range(bit.left):
         bit.advance(WIDE, HIGH)
-        seen.add((round(bit.x), round(bit.y)))
-        assert 0 <= bit.x <= WIDE and 0 <= bit.y <= HIGH
-    assert len({x for x, _ in seen}) > 5 or len({y for _, y in seen}) > 5  # it went somewhere
+        seen.add(round(bit.x))
+        assert bit.y == B.y and B.left <= bit.x <= B.right and bit.on == "b"
+    assert len(seen) > 5  # it went somewhere
     live_out(bit)
     assert bit.resting() and not bit.moving()
     first = bit.picture(ACCENT)
     assert bit.picture(ACCENT) == first  # still: the same picture, frame after frame
 
 
-def test_a_stroll_turns_back_off_the_areas_edges_and_faces_the_way_it_goes():
-    bit = life()
+def test_a_stroll_turns_back_at_its_floors_ends_with_none_going_on_past_them_or_while_calm():
+    bit = on(C, C.left + 0.1)
     bit.start("walk", 400)
-    bit.x, bit.y, bit.heading = WIDE - 0.1, HIGH - 0.1, (0.6, 0.8)
+    bit.heading = (-1.0, 0.0)
     bit.advance(WIDE, HIGH)
     bit.advance(WIDE, HIGH)
-    assert bit.heading[0] < 0 and bit.heading[1] < 0 and bit.direction == -1  # off the right and the bottom
-    bit.x, bit.y, bit.heading = 0.1, 0.1, (-0.6, -0.8)
-    bit.advance(WIDE, HIGH)
-    bit.advance(WIDE, HIGH)
-    assert bit.heading[0] > 0 and bit.heading[1] > 0 and bit.direction == 1
-    bit.heading = (0.0, 1.0)  # straight down: facing as it was
-    bit.advance(WIDE, HIGH)
-    assert bit.direction == 1
+    assert bit.heading == (1.0, 0.0) and bit.direction == 1 and bit.on == "c"  # a is too far up from c
+    bit = on(B, B.right - 0.1)
+    bit.start("walk", 400)
+    bit.heading = (1.0, 0.0)
+    for _ in range(3):
+        bit.advance(WIDE, HIGH)
+    assert bit.heading == (-1.0, 0.0) and bit.direction == -1  # nothing on past b's right end
+    calm = on(B, B.left + 0.1)
+    calm.calm = True
+    calm.start("walk", 400)
+    calm.heading = (-1.0, 0.0)
+    for _ in range(40):
+        calm.advance(WIDE, HIGH)
+        assert calm.on == "b" and calm.action != "hop"  # calm: no hops onto a
 
 
-def test_over_many_strolls_bit_wanders_all_of_the_area():
-    """No fixed floor: a place picked anywhere each stroll, so in time Bit goes all over the area."""
-    bit = life(7)
-    xs, ys = [], []
+def test_at_its_floors_end_bit_may_hop_onto_one_going_on_past_it(monkeypatch):
+    """A floor going on past the end Bit strolls to (its near end within HOP_REACH, no more than HOP_UP_MOST
+    above): a hop onto it, arcing over the gap; then Bit stands there."""
+    monkeypatch.setattr(bitpet, "HOP_CHANCE", 1.0)
+    bit = on(B, B.left + 0.5)
+    bit.start("walk", 400)
+    bit.heading = (-1.0, 0.0)
+    path = []
+    for _ in range(200):
+        bit.advance(WIDE, HIGH)
+        path.append((bit.action, bit.x, bit.y))
+        if bit.action != "hop" and bit.on == "a":
+            break
+    hops = [(x, y) for action, x, y in path if action == "hop"]
+    assert hops and min(y for _, y in hops) < A.y - 1  # up over the gap...
+    assert bit.on == "a" and bit.y == A.y and bit.x == pytest.approx(A.right - 4) and bit.resting()  # ...onto a
+    assert bit.direction == -1
+    for far in (bitpet.Ledge("far", 10.0, 0.0, 64.0 - 22 - bitpet.HOP_REACH - 1),  # its end too far
+                bitpet.Ledge("high", 10.0 - bitpet.HOP_UP_MOST - 1, 0.0, 40.0)):  # too far up
+        lone = on(B, B.left + 0.5, floors=(far, B))
+        lone.start("walk", 400)
+        lone.heading = (-1.0, 0.0)
+        for _ in range(3):
+            lone.advance(WIDE, HIGH)
+        assert lone.on == "b" and lone.heading == (1.0, 0.0), far.name
+
+
+def test_over_many_strolls_bit_walks_all_along_its_floor(monkeypatch):
+    monkeypatch.setattr(bitpet, "HOP_CHANCE", 0.0)
+    bit = on(B, 80.0, seed=7)
+    xs = []
     for _ in range(300):
         bit.next_move(WIDE, HIGH)
         live_out(bit)
         xs.append(bit.x)
-        ys.append(bit.y)
-    assert min(xs) < WIDE * 0.2 and max(xs) > WIDE * 0.8
-    assert min(ys) < HIGH * 0.2 and max(ys) > HIGH * 0.8
+        assert bit.y == B.y
+    span = B.right - B.left
+    assert min(xs) < B.left + span * 0.2 and max(xs) > B.right - span * 0.2
+
+
+def test_told_of_no_floor_bit_walks_its_areas_bottom():
+    bit = life(4)
+    bit.x, bit.y = 60.0, 30.0
+    bit.next_move(WIDE, HIGH)
+    assert bit.on == "" and bit.y == HIGH and [(ledge.left, ledge.right) for ledge in bit.ledges] == [(0.0, WIDE)]
 
 
 def test_with_no_room_bit_looks_about_instead_of_strolling():
@@ -165,30 +220,51 @@ def test_quiet_bit_yawns_nods_off_and_sleeps_still_till_a_click_wakes_it():
     assert bit.action == "wake" and bit.moving()
 
 
-def test_a_run_goes_straight_to_its_place_calls_there_and_stays_after():
-    bit = life()
-    bit.x, bit.y = 10.0, 50.0
-    bit.run_to((100.0, 20.0), "call")
+def test_a_run_goes_along_its_floor_to_its_place_calls_there_and_stays_after():
+    bit = on(B, 66.0)
+    bit.run_to((96.0, B.y), "call")
     assert bit.action == "hurry" and bit.speed() == bitpet.TRIP["hurry"] and bit.direction == 1
-    frames, way = 0, math.dist((10.0, 50.0), (100.0, 20.0))
+    frames = 0
     while bit.goal is not None:
         bit.advance(WIDE, HIGH)
         frames += 1
-    assert (bit.x, bit.y) == pytest.approx((100.0, 20.0)) and bit.action == "call"
-    assert frames <= way / bitpet.TRIP["hurry"] + 1
+        assert bit.y == B.y
+    assert (bit.x, bit.y) == pytest.approx((96.0, B.y)) and bit.action == "call"
+    assert frames <= 30 / bitpet.TRIP["hurry"] + 1
     bit.waiting = 1
     live_out(bit)
-    assert (bit.x, bit.y) == pytest.approx((100.0, 20.0))  # needed: it stays there, calling again
+    assert (bit.x, bit.y) == pytest.approx((96.0, B.y))  # needed: it stays there, calling again
     bit.set_mood(0, 0)
     live_out(bit)
-    assert (bit.x, bit.y) == pytest.approx((100.0, 20.0)) and bit.resting()  # no home: it wanders on from there
-    bit.run_to((0.0, 20.0), "cheer")
+    assert (bit.x, bit.y) == pytest.approx((96.0, B.y)) and bit.resting()  # no home: it wanders on from there
+    bit.run_to((70.0, B.y), "cheer")
     assert bit.direction == -1
 
 
+def test_a_run_to_another_floor_goes_along_this_one_hops_onto_that_one_and_on_along_it():
+    """From c, under b, to a place on a: along c to where a is nearest, a hop up onto a (any height, for the
+    news), along a to the place, and the call there."""
+    bit = on(C, 90.0)
+    bit.run_to((10.0, A.y), "call")
+    seen = []
+    for _ in range(2000):
+        bit.advance(WIDE, HIGH)
+        seen.append((bit.action, bit.on, bit.x, bit.y))
+        if bit.action == "call":
+            break
+    order = [action for n, (action, *_) in enumerate(seen) if n == 0 or seen[n - 1][0] != action]
+    assert order == ["hurry", "hop", "hurry", "call"]
+    assert all(on_ == "c" and y == C.y for action, on_, _, y in seen[:5])
+    took_off = next(n for n, (action, *_) in enumerate(seen) if action == "hop")
+    assert seen[took_off][2] == pytest.approx(C.left)  # off c's end nearest a...
+    hop = [y for action, _, _, y in seen if action == "hop"]
+    assert min(hop) < A.y  # ...up over a's floor and down onto it
+    assert bit.on == "a" and (bit.x, bit.y) == pytest.approx((10.0, A.y))
+
+
 def test_a_card_caught_is_carried_to_its_new_place_put_down_and_cheered_there():
-    bit = life()
-    bit.fetch((100.0, 40.0), (20.0, 5.0))
+    bit = on(B, 70.0)
+    bit.fetch((96.0, B.y), (66.0, B.y))
     seen = []
     for _ in range(3000):
         if not bit.moving():
@@ -198,11 +274,26 @@ def test_a_card_caught_is_carried_to_its_new_place_put_down_and_cheered_there():
         seen.append((bit.action, (round(bit.x, 1), round(bit.y, 1)), bit.holding(), pose.prop))
     order = [action for n, (action, *_) in enumerate(seen) if n == 0 or seen[n - 1][0] != action]
     assert order[:4] == ["hurry", "catch", "carry", "drop"] and order[4] in bitmoves.CHEERS
-    assert order[-1] == bitpet.REST and (bit.x, bit.y) == pytest.approx((20.0, 5.0))
-    assert {at for action, at, *_ in seen if action == "catch"} == {(100.0, 40.0)}
-    assert {at for action, at, *_ in seen if action == "drop"} == {(20.0, 5.0)}
+    assert order[-1] == bitpet.REST and (bit.x, bit.y) == pytest.approx((66.0, B.y))
+    assert {at for action, at, *_ in seen if action == "catch"} == {(96.0, B.y)}
+    assert {at for action, at, *_ in seen if action == "drop"} == {(66.0, B.y)}
     assert all(held == (action in ("catch", "carry", "drop")) for action, _, held, _ in seen)
     assert all(prop is None for action, _, _, prop in seen if action == "carry")  # its hands hold the card, no box
+
+
+def test_a_card_carried_to_another_floor_stays_in_its_hands_over_the_hop():
+    bit = on(B, 70.0)
+    bit.fetch((90.0, B.y), (20.0, A.y))
+    seen = []
+    for _ in range(3000):
+        if not bit.moving():
+            break
+        bit.advance(WIDE, HIGH)
+        seen.append((bit.action, bit.holding()))
+    order = [action for n, (action, _) in enumerate(seen) if n == 0 or seen[n - 1][0] != action]
+    assert order[:6] == ["hurry", "catch", "carry", "hop", "carry", "drop"]
+    assert all(held for action, held in seen if action == "hop")
+    assert bit.on == "a" and (bit.x, bit.y) == pytest.approx((20.0, A.y))
 
 
 def test_a_planned_run_keeps_the_call_for_where_it_goes():
@@ -218,11 +309,11 @@ def test_a_planned_run_keeps_the_call_for_where_it_goes():
 
 def test_a_run_to_call_is_off_once_nobody_needs_you_any_more():
     """The session answered while Bit ran to call there: no call where it gets to; it stands, and wanders on."""
-    bit = life()
+    bit = on(BOTTOM, 0.0)
     bit.planned = True
     bit.set_mood(0, 1)
     bit.planned = False
-    bit.run_to((100.0, 50.0), "call")
+    bit.run_to((100.0, HIGH), "call")
     for _ in range(5):
         bit.advance(WIDE, HIGH)
     assert bit.action == "hurry" and bit.then == "call"
@@ -236,42 +327,122 @@ def test_a_run_to_call_is_off_once_nobody_needs_you_any_more():
 
 
 def test_another_move_calls_the_run_off_and_lets_the_cards_picture_go():
-    bit = life()
-    bit.fetch((100.0, 40.0), (20.0, 0.0))
+    bit = on(BOTTOM, 0.0)
+    bit.fetch((100.0, HIGH), (20.0, HIGH))
     for _ in range(5):
         bit.advance(WIDE, HIGH)
     bit.click(0.0)
     assert bit.action == "jump" and bit.goal is None and bit.then == bitpet.REST and bit.to is None
-    carrying = life()
-    carrying.x, carrying.carrying = 100.0, True
-    carrying.run_to((20.0, 10.0), "drop")
+    carrying = on(BOTTOM, 100.0)
+    carrying.carrying = True
+    carrying.run_to((20.0, HIGH), "drop")
     assert carrying.action == "carry" and carrying.holding()
     carrying.set_mood(0, 1)  # a session needing you comes first
     assert carrying.action == "call" and not carrying.holding() and carrying.goal is None
 
 
 def test_calm_runs_walking():
-    bit = life()
+    bit = on(BOTTOM, 0.0)
     bit.calm = True
-    bit.run_to((100.0, 0.0), "cheer")
+    bit.run_to((100.0, HIGH), "cheer")
     assert bit.action == "walk" and bit.speed() == bitpet.TRIP["walk"]
 
 
 def test_held_in_the_hand_bit_tucks_its_legs_and_no_call_starts_till_it_is_put_down():
-    bit = life()
-    bit.run_to((100.0, 40.0), "call")
+    bit = on(B, 70.0)
+    bit.run_to((90.0, B.y), "call")
     bit.lift()
-    assert bit.action == "held" and bit.goal is None and bit.moving() and not bit.speed()
+    assert bit.action == "held" and bit.goal is None and bit.on is None and bit.moving() and not bit.speed()
     tucked = bit.picture(ACCENT).pose
     assert bit.set_mood(0, 1) and bit.action == "held"  # news, but no call in the hand
-    x = bit.x
+    bit.x, bit.y = 30.0, 33.0
     for _ in range(30):
         bit.advance(WIDE, HIGH)
-    assert bit.action == "held" and bit.x == x  # it goes only where the hand takes it
+    assert bit.action == "held" and (bit.x, bit.y) == (30.0, 33.0)  # it goes only where the hand takes it
     bit.land()
     assert bit.resting() and bit.antenna_speed != 0 and bit.moving()  # the antenna wobbles on landing
     live_out(bit)
     assert bit.picture(ACCENT).pose != tucked
+
+
+def drop_from(x: float, y: float, floors=FLOORS) -> bitpet.Life:
+    bit = on(floors[0], floors[0].left, floors=floors)
+    bit.lift()
+    bit.x, bit.y = x, y
+    bit.drop_down()
+    return bit
+
+
+def test_dropped_bit_falls_onto_the_floor_under_it_slow_at_first_then_faster():
+    """Let go between b and c: it falls straight onto c, each frame further than the last (no further than
+    FALL_MOST), and stands there, the antenna wobbling."""
+    bit = drop_from(80.0, 20.0)
+    assert bit.action == "fall" and bit.on is None and bit.fall_to == "c" and bit.moving()
+    ys = [bit.y]
+    while bit.action == "fall":
+        bit.advance(WIDE, HIGH)
+        ys.append(bit.y)
+        bit.picture(ACCENT)
+    steps = [b - a for a, b in itertools.pairwise(ys[:-1])]  # the last: onto its floor
+    assert all(later > sooner for sooner, later in itertools.pairwise(steps) if later < bitpet.FALL_MOST)
+    assert max(steps) <= bitpet.FALL_MOST
+    assert bit.on == "c" and (bit.x, bit.y) == (80.0, C.y) and bit.resting() and bit.antenna_speed != 0
+
+
+def test_dropped_beside_a_floor_bit_drifts_onto_it_as_it_falls_and_off_every_one_onto_the_windows_bottom():
+    bit = drop_from(98.0 + 8, 20.0)  # half of Bit still over c's end: onto c, drifting in
+    for _ in range(200):
+        bit.advance(WIDE, HIGH)
+    assert bit.on == "c" and bit.x == C.right
+    bit = drop_from(115.0, 20.0)  # past every panel: the window's bottom
+    for _ in range(200):
+        bit.advance(WIDE, HIGH)
+    assert bit.on == bitpet.WINDOW_FLOOR and bit.y == HIGH and bit.x == 115.0
+
+
+def test_dropped_under_every_floor_bit_hops_up_onto_the_nearest():
+    bit = drop_from(80.0, 55.0, floors=(A, B, C))
+    assert bit.action == "hop" and bit.hop is not None and bit.hop[2] == "c"
+    for _ in range(200):
+        bit.advance(WIDE, HIGH)
+    assert bit.on == "c" and bit.y == C.y and bit.resting()
+
+
+def test_with_motion_off_a_drop_is_on_its_floor_at_once():
+    bit = on(A, 0.0)
+    bit.lift()
+    bit.x, bit.y = 80.0, 20.0
+    assert bit.fall_now() == "c" and (bit.x, bit.y) == (80.0, C.y) and bit.resting()
+
+
+def test_its_floor_moved_bit_stays_as_far_along_it_and_its_floor_gone_it_falls_onto_the_one_under_it():
+    bit = on(B, 81.0)  # half along
+    moved = bitpet.Ledge("b", 12.0, 70.0, 110.0)
+    bit.set_ledges((A, moved, C, BOTTOM))
+    assert (bit.x, bit.y) == (90.0, 12.0) and bit.on == "b"
+    bit.set_ledges((A, C, BOTTOM))  # b's panel closed
+    assert bit.action == "fall" and bit.fall_to == "c"
+    for _ in range(200):
+        bit.advance(WIDE, HIGH)
+    assert bit.on == "c" and bit.y == C.y
+    bit.set_ledges(())  # none told: as it is
+    assert bit.on == "c" and bit.y == C.y
+
+
+def test_a_hop_onto_a_floor_gone_meanwhile_falls_onto_the_one_under_where_it_came_down(monkeypatch):
+    monkeypatch.setattr(bitpet, "HOP_CHANCE", 1.0)
+    bit = on(B, B.left + 0.5)
+    bit.start("walk", 400)
+    bit.heading = (-1.0, 0.0)
+    for _ in range(5):
+        bit.advance(WIDE, HIGH)
+        if bit.action == "hop":
+            break
+    assert bit.action == "hop"
+    bit.set_ledges((B, C, BOTTOM))  # a's panel closed mid-hop
+    for _ in range(400):
+        bit.advance(WIDE, HIGH)
+    assert bit.on == bitpet.WINDOW_FLOOR and bit.resting()
 
 
 def test_a_still_bit_is_one_picture_made_once(qapp):
@@ -299,25 +470,26 @@ def test_b_choice_is_the_terminals_mascot_setting(qapp):
     assert bitpet.save_way("calm") and read_json("config.json")["mascot"] == "calm"
 
 
-def test_where_it_was_dropped_is_kept_as_fractions_and_anything_else_reads_as_home():
+def test_where_it_was_dropped_is_kept_as_its_floor_and_how_far_along_and_anything_else_reads_as_home():
     assert bitpet.saved_place() == bitpet.HOME
-    merge_json("config.json", pet="perch")  # View ▸ Bit's old choice: ignored
+    merge_json("config.json", pet="perch", bit_at=[0.5, 0.5])  # the old choice and 2D place: ignored
     assert bitpet.saved_place() == bitpet.HOME
-    for bad in ([0.5], [0.5, 1.5], [-0.1, 0.5], ["0.5", 0.5], [True, 0.5], {"x": 0.5}, None, [0.1, 0.2, 0.3]):
-        merge_json("config.json", bit_at=bad)
+    for bad in (["dock-bit"], ["dock-bit", 1.5], ["dock-bit", -0.1], ["", 0.5], [3, 0.5], ["dock-bit", True],
+                ["dock-bit", "0.5"], {"dock-bit": 0.5}, None, ["dock-bit", 0.1, 0.2]):
+        merge_json("config.json", bit_on=bad)
         assert bitpet.saved_place() == bitpet.HOME, bad
-    assert bitpet.save_place(0.25, 1.7) and read_json("config.json")["bit_at"] == [0.25, 1.0]
-    assert bitpet.saved_place() == (0.25, 1.0)
-    assert read_json("config.json")["pet"] == "perch"  # left as it was
+    assert bitpet.save_place("dock-preview", 1.7) and read_json("config.json")["bit_on"] == ["dock-preview", 1.0]
+    assert bitpet.saved_place() == ("dock-preview", 1.0)
+    assert read_json("config.json")["pet"] == "perch" and read_json("config.json")["bit_at"] == [0.5, 0.5]
 
 
 # --- on a window ---------------------------------------------------------------------------------------------
 
 
 class Takes(QWidget):
-    """What lies under Bit (a table, a top bar): the clicks it took."""
+    """What lies under Bit (a table, a panel): the clicks it took."""
 
-    def __init__(self, parent: QWidget) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.clicks = 0
 
@@ -325,28 +497,63 @@ class Takes(QWidget):
         self.clicks += 1
 
 
-def area_of(host: QWidget) -> QRect:
-    """The stand-in window's area: under a 40 px top bar, over a 40 px key bar (Bit's panel there)."""
-    return QRect(0, 40, host.width(), host.height() - 80)
+def area_of(host: QMainWindow) -> QRect:
+    """The stand-in window's area, as the main window's (bit_area): under its top bar, over its key bar."""
+    top = host.menuWidget().geometry().bottom() + 1
+    return QRect(0, top, host.width(), host.statusBar().geometry().top() - top)
+
+
+def in_window(host: QMainWindow, widget: QWidget) -> QRect:
+    return QRect(widget.mapTo(host, QPoint(0, 0)), widget.size())
+
+
+def floor_of(host: QMainWindow, name: str) -> int:
+    """Where Bit's feet go on a panel: its content's top, under its title strip (bitpet.FLOOR)."""
+    return in_window(host, host.docks[name].widget()).top()
+
+
+def feet(pet: bitpet.Pet) -> int:
+    return pet.at.bottom() + 1
 
 
 @pytest.fixture
 def stage(qapp):
-    """A window as the main window has it, stood in for: a top bar, a table filling the area under it, Bit's
-    panel (its line) at the bottom; Bit on the window. Closed after the test."""
+    """A window as the main window has it, stood in for: a top bar, a key bar, the panels all docks (the Sessions
+    list with the Team panel a tab behind it and Bit's panel under it, the Preview beside them); Bit on the
+    window. Closed after the test."""
     made = []
 
-    def make(width: int = 700, height: int = 400) -> tuple[QWidget, bitpet.Pet, Takes]:
-        host = QWidget()
-        host.resize(width, height)
-        top = Takes(host)
-        top.setGeometry(0, 0, width, 40)
-        table = Takes(host)
-        table.setGeometry(area_of(host))
+    def make(width: int = 900, height: int = 520) -> tuple[QMainWindow, bitpet.Pet, Takes]:
+        host = QMainWindow()
+        top = Takes()
+        top.setFixedHeight(40)
+        host.setMenuWidget(top)
+        keys = QStatusBar()
+        keys.setFixedHeight(30)
+        host.setStatusBar(keys)
+        middle = QWidget()
+        middle.setMaximumSize(0, 0)
+        host.setCentralWidget(middle)
+        host.setDockNestingEnabled(True)
+        docks = {}
+        for name in ("Sessions", "Team", "Bit", "Preview"):
+            dock = QDockWidget(name, host)
+            dock.setObjectName(f"dock-{name.lower()}")
+            docks[name] = dock
+        table, preview = Takes(), Takes()
         pet = bitpet.Pet(look.ACCENT, seed=3)
-        pet.setParent(host)
-        pet.setGeometry(0, height - 40, width, 40)
-        pet.set_stage(bitpet.Stage(host, lambda: area_of(host), watched=(table,)))
+        docks["Sessions"].setWidget(table)
+        docks["Team"].setWidget(QWidget())
+        docks["Bit"].setWidget(pet)
+        docks["Preview"].setWidget(preview)
+        host.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Sessions"])
+        host.splitDockWidget(docks["Sessions"], docks["Preview"], Qt.Orientation.Horizontal)
+        host.splitDockWidget(docks["Sessions"], docks["Bit"], Qt.Orientation.Vertical)
+        host.tabifyDockWidget(docks["Sessions"], docks["Team"])
+        docks["Sessions"].raise_()
+        host.resize(width, height)
+        host.docks, host.preview = docks, preview
+        pet.set_stage(bitpet.Stage(host, lambda: area_of(host), docks.values()))
         host.show()
         qapp.processEvents()
         made.append(host)
@@ -388,23 +595,106 @@ def aimed(qapp, pet: bitpet.Pet) -> None:
     assert pet.planned is None
 
 
-def test_bit_starts_at_the_areas_bottom_left_drawn_over_the_window_its_line_alone_in_its_panel(qapp, stage):
+def after_layout(qapp) -> None:
+    """Qt's layout settled and Stage's moved told (its zero timer)."""
+    for _ in range(3):
+        qapp.processEvents()
+        QTest.qWait(1)
+
+
+def test_bit_starts_on_its_own_panels_floor_drawn_over_the_window_its_line_alone_in_its_panel(qapp, stage):
+    """Never dropped yet: on Bit's panel's floor (in its title strip, its feet on the strip's foot), at the left
+    end, over everything else in the window."""
     host, pet, _ = stage()
     bit = pet.stage.bit
-    area = area_of(host)
     assert bit.isVisible() and bit.parentWidget() is host and bit.geometry() == pet.at
-    assert pet.at.left() == area.left() and pet.at.bottom() == area.bottom()  # HOME
+    panel = in_window(host, host.docks["Bit"])
+    assert feet(pet) == floor_of(host, "Bit") and pet.at.left() == panel.left() and pet.life.on == "dock-bit"
     assert pet.line.geometry() == pet.rect()  # its words in its own panel
     kids = [kid for kid in host.children() if isinstance(kid, QWidget)]
     assert kids[-2:] == [bit, pet.stage.card]  # over everything else
 
 
-def test_bit_starts_where_it_was_dropped_last(qapp, stage):
-    merge_json("config.json", bit_at=[0.5, 0.25])
+def test_the_floors_are_the_panels_in_sight_and_the_windows_bottom(qapp, stage):
+    """A floor for each panel shown in the window: the one behind a tab and a floating one have none (it is a
+    window of its own), one closed neither. The window's bottom, over the key bar, all across, always."""
     host, pet, _ = stage()
+    docks = host.docks
     area = area_of(host)
-    assert pet.at.left() == area.left() + round((area.width() - bitpet.SPRITE_W) * 0.5)
-    assert pet.at.top() == area.top() + round((area.height() - bitpet.SPRITE_H) * 0.25)
+
+    def names() -> list[str]:
+        return [ledge.name for ledge in pet.ledges()]
+
+    assert names() == ["dock-sessions", "dock-bit", "dock-preview", bitpet.WINDOW_FLOOR]
+    bottom = pet.ledges()[-1]
+    assert (bottom.left, bottom.right) == (0.0, (area.width() - bitpet.SPRITE_W) / bitpet.OCTANT)
+    assert area.y() + bottom.y * bitpet.OCTANT + bitpet.SPRITE_H == host.statusBar().geometry().top()
+    sessions = pet.ledges()[0]
+    panel = in_window(host, docks["Sessions"])
+    assert area.y() + sessions.y * bitpet.OCTANT + bitpet.SPRITE_H == floor_of(host, "Sessions")
+    assert area.x() + sessions.left * bitpet.OCTANT == panel.left()
+    assert area.x() + sessions.right * bitpet.OCTANT + bitpet.SPRITE_W == panel.right() + 1
+    docks["Team"].raise_()
+    after_layout(qapp)
+    assert names() == ["dock-team", "dock-bit", "dock-preview", bitpet.WINDOW_FLOOR]
+    docks["Sessions"].raise_()
+    docks["Preview"].setFloating(True)
+    after_layout(qapp)
+    assert "dock-preview" not in names()
+    docks["Preview"].setFloating(False)
+    docks["Preview"].close()
+    after_layout(qapp)
+    assert "dock-preview" not in names() and names()[-1] == bitpet.WINDOW_FLOOR
+
+
+def test_a_panel_says_where_its_floor_and_the_room_its_title_strip_leaves_are(qapp, stage):
+    """A title strip of its own (design's): the floor where it says ("bitFloor"), Bit's room between "bitLeft" and
+    "bitRight" (clear of its title and buttons); room narrower than Bit, no floor there."""
+    host, pet, _ = stage()
+    dock = host.docks["Preview"]
+    panel = in_window(host, dock)
+    area = area_of(host)
+    dock.setProperty("bitFloor", 52)
+    dock.setProperty("bitLeft", 30)
+    dock.setProperty("bitRight", 30 + bitpet.SPRITE_W + 40)
+    preview = next(ledge for ledge in pet.ledges() if ledge.name == "dock-preview")
+    assert area.y() + preview.y * bitpet.OCTANT + bitpet.SPRITE_H == panel.top() + 52
+    assert area.x() + preview.left * bitpet.OCTANT == panel.left() + 30
+    assert area.x() + preview.right * bitpet.OCTANT + bitpet.SPRITE_W == panel.left() + 30 + bitpet.SPRITE_W + 40
+    dock.setProperty("bitRight", 30 + bitpet.SPRITE_W - 1)
+    assert "dock-preview" not in [ledge.name for ledge in pet.ledges()]
+    dock.setProperty("bitRight", True)  # not a number: the whole width
+    assert "dock-preview" in [ledge.name for ledge in pet.ledges()]
+
+def test_a_panel_saying_its_floor_or_room_anew_has_the_floors_read_again(qapp, stage):
+    """The title strip changes (design's: a count, a button) and rewrites its dock's properties: the stage tells
+    Bit's panel to read the floors again; any other property is no news."""
+    host, pet, _ = stage()
+    dock = host.docks["Preview"]
+    heard = []
+    pet.stage.moved.connect(lambda: heard.append(1))
+    qapp.processEvents()
+    heard.clear()
+    dock.setProperty("somethingElse", 1)
+    qapp.processEvents()
+    assert not heard
+    for name in ("bitLeft", "bitRight", "bitFloor"):
+        dock.setProperty(name, 40)
+        qapp.processEvents()
+        assert heard, name
+        heard.clear()
+
+
+
+def test_bit_starts_where_it_was_dropped_last_and_on_its_own_panel_when_that_panel_is_gone(qapp, stage):
+    merge_json("config.json", bit_on=["dock-preview", 0.5])
+    host, pet, _ = stage()
+    panel = in_window(host, host.docks["Preview"])
+    assert feet(pet) == floor_of(host, "Preview")
+    assert abs(pet.at.left() - (panel.left() + (panel.width() - bitpet.SPRITE_W) / 2)) <= 1
+    merge_json("config.json", bit_on=["dock-gone", 0.5])
+    _, pet, _ = stage()
+    assert pet.life.on == "dock-bit"
 
 
 def test_the_frame_timer_is_a_precise_one_and_still_only_single_shot_timers_run(qapp, stage):
@@ -438,12 +728,14 @@ def test_out_of_sight_nothing_runs_and_its_panel_closed_there_is_no_bit(qapp, st
     in sight, they wait again."""
     host, pet, _ = stage()
     settle(qapp, pet)
-    pet.hide()
-    qapp.processEvents()
+    at = QRect(pet.at)
+    host.docks["Bit"].close()
+    after_layout(qapp)
     assert running(pet) == set() and not pet.stage.bit.isVisible() and pet.at.isNull()
-    pet.show()
-    qapp.processEvents()
+    host.docks["Bit"].show()
+    after_layout(qapp)
     assert running(pet) == {"blink", "move", "doze"} and pet.stage.bit.isVisible()
+    assert pet.at == at and pet.life.on == "dock-bit"  # back on its panel's floor, where it was
     host.setWindowState(Qt.WindowState.WindowMinimized)
     qapp.processEvents()
     assert running(pet) == set()
@@ -452,17 +744,18 @@ def test_out_of_sight_nothing_runs_and_its_panel_closed_there_is_no_bit(qapp, st
     assert running(pet) == {"blink", "move", "doze"}
 
 
-def test_a_stroll_on_the_window_goes_anywhere_in_its_area(qapp, stage):
+def test_strolls_on_the_window_go_along_its_floors_and_never_rest_over_a_panels_content(qapp, stage):
     host, pet, _ = stage()
     settle(qapp, pet)
-    area = area_of(host)
+    floors = {floor_of(host, name) for name in ("Sessions", "Bit", "Preview")}
+    floors.add(host.statusBar().geometry().top())
     places = set()
     for _ in range(60):
         pet.stroll()
         settle(qapp, pet)
-        assert area.contains(pet.at)
-        places.add((pet.at.x() // 100, pet.at.y() // 60))
-    assert len({x for x, _ in places}) >= 4 and len({y for _, y in places}) >= 3
+        assert feet(pet) in floors
+        places.add(pet.at.x() // 50)
+    assert len(places) >= 3
 
 
 def test_a_session_needing_you_brings_a_call_and_a_call_again_till_none_does(qapp, stage):
@@ -511,48 +804,62 @@ def own_pixel(bit: QWidget) -> QPoint:
 
 
 def test_bit_takes_a_click_only_on_its_own_pixels_never_on_the_picture_it_carries(qapp, stage):
-    """Over the table, a click beside Bit's pixels (in its picture's box) goes to the table under it; one on them
-    hops Bit. The card's picture it carries never takes one."""
-    host, pet, table = stage()
+    """On the window's bottom over the Preview, a click beside Bit's pixels (in its picture's box) goes to the
+    panel under it; one on them hops Bit. The card's picture it carries never takes one."""
+    host, pet, _ = stage()
+    assert pet.life.put_on(bitpet.WINDOW_FLOOR, 1.0)
+    pet.draw()
     settle(qapp, pet)
+    preview = host.preview
     bit = pet.stage.bit
-    beside = QPoint(0, 0)
-    assert not bit.mask().contains(beside)
+    beside = QPoint(0, bit.height() - 1)
+    assert not bit.mask().contains(beside) and in_window(host, preview).contains(bit.mapTo(host, beside))
     QTest.mouseClick(host.windowHandle(), Qt.MouseButton.LeftButton, pos=bit.mapTo(host, beside))
-    assert table.clicks == 1 and pet.life.resting()  # through to what lies under it
+    assert preview.clicks == 1 and pet.life.resting()  # through to what lies under it
     QTest.mouseClick(host.windowHandle(), Qt.MouseButton.LeftButton, pos=bit.mapTo(host, own_pixel(bit)))
-    assert table.clicks == 1 and pet.life.action == "jump"
+    assert preview.clicks == 1 and pet.life.action == "jump"
     assert pet.stage.card.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
 
-def test_dragged_anywhere_bit_goes_with_the_mouse_held_and_put_down_wanders_on_from_there(qapp, stage):
+def test_dragged_bit_goes_with_the_mouse_and_let_go_falls_onto_the_floor_under_it(qapp, stage):
     """Pressed on its pixels and moved past the drag distance: Bit lifted (no click), its place under the mouse as
-    it was taken, never out of its area; let go, it stands there, the place kept as fractions of the area; a
-    session needing you meanwhile: its call waits till it is down."""
+    it was taken, never out of its area; let go over the Sessions list, it falls (faster and faster) onto the
+    floor under it, Bit's panel's, kept with how far along (config.json "bit_on"); a session needing you
+    meanwhile: its call waits till it is down."""
     host, pet, table = stage()
     settle(qapp, pet)
     bit, area = pet.stage.bit, area_of(host)
-    taken = bit.mapTo(host, own_pixel(bit))
+    own = own_pixel(bit)
+    taken = bit.mapTo(host, own)
     handle = host.windowHandle()
     QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=taken)
     QTest.mouseMove(handle, taken + QPoint(1, 0))  # not yet a drag
     assert not pet.dragging and pet.life.resting()
-    QTest.mouseMove(handle, taken + QPoint(250, -120))
+    QTest.mouseMove(handle, taken + QPoint(150, -120))
     assert pet.dragging and pet.life.action == "held" and running(pet) <= {"frames"}
-    offset = taken - QRect(QPoint(area.left(), area.bottom() - bitpet.SPRITE_H + 1), QSize(1, 1)).topLeft()
-    assert pet.at.topLeft() == taken + QPoint(250, -120) - offset  # where the mouse has it
+    assert pet.at.topLeft() == taken + QPoint(150, -120) - own  # where the mouse has it
     pet.set_mood(0, 1)
     assert pet.life.action == "held"  # no call in the hand
     QTest.mouseMove(handle, QPoint(-500, -500))  # past the area's top left: held in it
     assert pet.at.topLeft() == area.topLeft()
-    QTest.mouseMove(handle, QPoint(400, 200))
-    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=QPoint(400, 200))
+    sessions = in_window(host, table)
+    over = QPoint(sessions.center().x(), sessions.top() + 60)
+    QTest.mouseMove(handle, over)
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=over)
     assert not pet.dragging and pet.hand is None and table.clicks == 0
-    assert pet.at.topLeft() == QPoint(400, 200) - offset
-    saved = read_json("config.json")["bit_at"]
-    wide, high = area.width() - bitpet.SPRITE_W, area.height() - bitpet.SPRITE_H
-    assert saved == [round((pet.at.x() - area.x()) / wide, 4), round((pet.at.y() - area.y()) / high, 4)]
-    assert pet.life.action != "held"
+    assert pet.life.action == "fall" and pet.life.fall_to == "dock-bit"
+    panel = in_window(host, host.docks["Bit"])
+    x = over.x() - own.x()
+    saved = read_json("config.json")["bit_on"]
+    assert saved == ["dock-bit", round((x - panel.left()) / (panel.width() - bitpet.SPRITE_W), 4)]
+    drops = []
+    while pet.life.action == "fall":
+        was = pet.at.top()
+        pet.step()
+        pet.ticker.stop()
+        drops.append(pet.at.top() - was)
+    assert max(drops) > drops[0] and feet(pet) == floor_of(host, "Bit") and pet.at.left() == x
+    pet.go()
     settle(qapp, pet)
     assert "call" in running(pet)  # down: its call comes
 
@@ -565,37 +872,43 @@ def test_a_press_without_a_drag_is_a_click(qapp, stage):
     QTest.mousePress(host.windowHandle(), Qt.MouseButton.LeftButton, pos=at)
     assert pet.life.resting()  # nothing yet: it may be a drag
     QTest.mouseRelease(host.windowHandle(), Qt.MouseButton.LeftButton, pos=at)
-    assert pet.life.action == "jump" and (read_json("config.json") or {}).get("bit_at") is None
+    assert pet.life.action == "jump" and (read_json("config.json") or {}).get("bit_on") is None
 
 
-def test_with_motion_off_bit_can_still_be_dragged(qapp, stage):
+def test_with_motion_off_bit_can_still_be_dragged_and_is_on_its_floor_at_once(qapp, stage):
     host, pet, _ = stage()
     pet.set_motion("off")
     bit = pet.stage.bit
     at = bit.mapTo(host, own_pixel(bit))
+    to = in_window(host, host.preview).center()
     QTest.mousePress(host.windowHandle(), Qt.MouseButton.LeftButton, pos=at)
-    QTest.mouseMove(host.windowHandle(), at + QPoint(200, -100))
-    QTest.mouseRelease(host.windowHandle(), Qt.MouseButton.LeftButton, pos=at + QPoint(200, -100))
-    assert bit.geometry().topLeft() == pet.at.topLeft() and pet.at.x() > 150
-    assert running(pet) == set() and pet.life.resting() and read_json("config.json")["bit_at"][0] > 0
+    QTest.mouseMove(host.windowHandle(), to)
+    QTest.mouseRelease(host.windowHandle(), Qt.MouseButton.LeftButton, pos=to)
+    assert bit.geometry().topLeft() == pet.at.topLeft() and feet(pet) == host.statusBar().geometry().top()
+    assert running(pet) == set() and pet.life.resting()
+    assert read_json("config.json")["bit_on"][0] == bitpet.WINDOW_FLOOR
 
 
-def test_a_window_resized_keeps_bit_as_far_across_and_down_it(qapp, stage):
-    merge_json("config.json", bit_at=[0.5, 0.5])
+def test_a_window_resized_keeps_bit_on_its_floor_as_far_along_it(qapp, stage):
+    merge_json("config.json", bit_on=["dock-preview", 0.5])
     host, pet, _ = stage()
     settle(qapp, pet)
-    host.resize(1000, 600)
-    qapp.processEvents()
-    QTest.qWait(5)
-    qapp.processEvents()
-    area = area_of(host)
-    assert abs(pet.at.x() - (area.x() + (area.width() - bitpet.SPRITE_W) / 2)) <= 1
-    assert abs(pet.at.y() - (area.y() + (area.height() - bitpet.SPRITE_H) / 2)) <= 1
-    host.resize(300, 200)
-    qapp.processEvents()
-    QTest.qWait(5)
-    qapp.processEvents()
-    assert area_of(host).contains(pet.at)
+    host.resize(1200, 640)
+    after_layout(qapp)
+    panel = in_window(host, host.docks["Preview"])
+    assert feet(pet) == floor_of(host, "Preview")
+    assert abs(pet.at.left() - (panel.left() + (panel.width() - bitpet.SPRITE_W) / 2)) <= 1
+
+
+def test_its_panel_closed_under_it_bit_falls_onto_the_floor_under_it(qapp, stage):
+    merge_json("config.json", bit_on=["dock-preview", 0.5])
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    host.docks["Preview"].close()
+    after_layout(qapp)
+    assert pet.life.action == "fall" and pet.life.fall_to == bitpet.WINDOW_FLOOR
+    settle(qapp, pet)
+    assert feet(pet) == host.statusBar().geometry().top() and pet.life.resting()
 
 
 def place(host: QWidget, x: int, y: int, w: int = 300, h: int = 24) -> QRect:
@@ -603,48 +916,61 @@ def place(host: QWidget, x: int, y: int, w: int = 300, h: int = 24) -> QRect:
     return QRect(screen(host, x, y), QSize(w, h))
 
 
-def play_till(pet: bitpet.Pet, *actions: str, most: int = 2000) -> None:
+def play_till(pet: bitpet.Pet, *actions: str, most: int = 3000) -> list[str]:
+    seen = []
     for _ in range(most):
         if pet.life.action in actions:
-            return
+            return seen
         pet.step()
         pet.ticker.stop()
+        if not seen or seen[-1] != pet.life.action:
+            seen.append(pet.life.action)
     raise AssertionError(f"never {actions}: {pet.life.action}")
 
 
-def test_needing_you_bit_walks_to_the_row_and_calls_standing_on_its_top_edge_at_its_right_end(qapp, stage):
-    """The row's top edge under Bit's feet, Bit's right side EDGE in from the row's right end: the row itself
-    stays readable."""
+def row_in(host: QMainWindow, down: int = 100, w: int = 300) -> tuple[QRect, QRect]:
+    """A row in the Sessions list, on the screen; and the list, in the window."""
+    sessions = in_window(host, host.docks["Sessions"].widget())
+    return place(host, sessions.left() + 20, sessions.top() + down, w), sessions
+
+
+def test_needing_you_bit_goes_to_its_panels_floor_over_the_row_and_calls_there(qapp, stage):
+    """From its own panel under the list: a hop up onto the Sessions panel's floor, along it to over the row (its
+    right side EDGE in from the row's right end), and a call there; it stays."""
     host, pet, _ = stage()
     settle(qapp, pet)
-    pet.needs_you(lambda: place(host, 100, 200))
+    row, sessions = row_in(host)
+    pet.needs_you(lambda: row)
     assert pet.life.planned and pet.life.resting()  # aimed on the next turn
     pet.set_mood(0, 1)
     assert pet.life.resting()  # planned: no call where it stands first
     aimed(qapp, pet)
     assert pet.life.then == "call"
-    play_till(pet, "call")
+    seen = play_till(pet, "call")
+    assert "hop" in seen
     bit = pet.stage.bit.geometry()
-    assert bit.bottom() + 1 == 200 and bit.right() + 1 == 400 - bitpet.EDGE
+    assert feet(pet) == floor_of(host, "Sessions") and bit.right() + 1 == sessions.left() + 20 + 300 - bitpet.EDGE
     for _ in range(bitpet.CALL_FOR + 5):
         pet.step()
         pet.ticker.stop()
     assert pet.stage.bit.geometry() == bit  # it stays there
 
 
-def test_a_row_at_the_areas_top_or_out_of_it(qapp, stage):
-    """A row right under the top bar: Bit held in its area, over the row. A place out of the area, or none (out
+def test_a_row_past_its_panels_floor_or_out_of_sight(qapp, stage):
+    """A row whose right end is past the floor's: Bit at the floor's end. A place out of Bit's area, or none (out
     of sight): a call where Bit stands."""
     host, pet, _ = stage()
     settle(qapp, pet)
     pet.set_mood(0, 1)
     settle(qapp, pet)
-    pet.needs_you(lambda: place(host, 100, 45))
+    sessions = in_window(host, host.docks["Sessions"])
+    row, _ = row_in(host, w=5000)
+    pet.needs_you(lambda: row)
     aimed(qapp, pet)
     play_till(pet, "call")
-    assert pet.at.top() == area_of(host).top()
+    assert pet.at.right() == sessions.right() and feet(pet) == floor_of(host, "Sessions")
     at = pet.at
-    for where in (lambda: place(host, 100, 380), lambda: None):
+    for where in (lambda: place(host, 100, 5), lambda: None):
         pet.life.rest()
         pet.needs_you(where)
         aimed(qapp, pet)
@@ -653,14 +979,20 @@ def test_a_row_at_the_areas_top_or_out_of_it(qapp, stage):
 
 def test_done_with_a_card_gone_to_another_lane_the_picture_comes_up_into_bits_hands_and_goes_down_at_its_new_place(
         qapp, stage):
+    """Both on the Sessions panel's floor: over where the card was, its picture up into Bit's hands; carried to
+    over where it is now, and down there; a cheer."""
     host, pet, _ = stage()
     settle(qapp, pet)
-    card = QPixmap(200, 80)
+    sessions = in_window(host, host.docks["Sessions"].widget())
+    card = QPixmap(120, 60)
     card.fill(QColor("#2e8b57"))
-    pet.done(place(host, 400, 150, 200), card, lambda: place(host, 50, 300, 200))
+    old = place(host, sessions.left() + 250, sessions.top() + 80, 120)
+    new = place(host, sessions.left() + 30, sessions.top() + 200, 120)
+    pet.done(old, card, lambda: new)
     aimed(qapp, pet)
     shown, seen, painted = pet.stage.card, [], None
-    for _ in range(2000):
+    floor = floor_of(host, "Sessions")
+    for _ in range(3000):
         pet.step()
         pet.ticker.stop()
         geometry = pet.stage.bit.geometry()
@@ -671,31 +1003,35 @@ def test_done_with_a_card_gone_to_another_lane_the_picture_comes_up_into_bits_ha
         if pet.life.action in bitmoves.CHEERS:
             break
     catch = [(spot, clear) for action, _, spot, clear in seen if action == "catch"]
-    assert catch and all(feet == (600 - bitpet.EDGE, 150) for action, feet, *_ in seen if action == "catch")
+    there = sessions.left() + 250 + 120 - bitpet.EDGE
+    assert catch and all(at == (there, floor) for action, at, *_ in seen if action == "catch")
     assert catch[0][0].top() > catch[-1][0].top() and catch[0][1] < catch[-1][1] == 1.0  # up into its hands
     assert any(action == "carry" for action, *_ in seen) and painted == "#2e8b57"  # in front of Bit
     drop = [(spot, clear) for action, _, spot, clear in seen if action == "drop"]
-    assert all(feet == (250 - bitpet.EDGE, 300) for action, feet, *_ in seen if action == "drop")
+    back = sessions.left() + 30 + 120 - bitpet.EDGE
+    assert all(at == (back, floor) for action, at, *_ in seen if action == "drop")
     assert drop[0][0].top() < drop[-1][0].top() and drop[0][1] > drop[-1][1]  # down at its new place
     assert pet.carried is None and not shown.isVisible()
     assert all(spot is None or host.childAt(spot.center()) is not shown for _, _, spot, _ in seen)
 
 
 def test_done_with_no_card_to_carry_bit_walks_to_it_and_cheers_and_out_of_sight_cheers_where_it_stands(qapp, stage):
-    """The Table (no card's picture), a card that stayed in its lane, or where it was not in sight: Bit walks to
-    where the session is now and cheers. Nowhere in sight: a cheer in place."""
+    """The Table (no card's picture), a card that stayed in its lane, or where it was not in sight: Bit goes to
+    over where the session is now and cheers. Nowhere in sight: a cheer in place."""
     host, pet, _ = stage()
     settle(qapp, pet)
     card = QPixmap(200, 80)
-    for at, picture in ((None, None), (place(host, 400, 150), None),  # the Table: where it was, but no card
-                        (place(host, 100, 200), card), (place(host, 101, 201), card)):
+    row, sessions = row_in(host, w=200)
+    nearly, _ = row_in(host, down=101, w=200)
+    for at, picture in ((None, None), (row_in(host, down=150, w=100)[0], None),  # the Table: where it was, no card
+                        (row, card), (nearly.translated(1, 0), card)):
         pet.life.rest()
-        pet.life.x = pet.life.y = 0.0  # off where it goes
-        pet.done(at, picture, lambda: place(host, 100, 200))
+        assert pet.life.put_on("dock-bit", 0.0)  # off where it goes
+        pet.done(at, picture, lambda: row)
         aimed(qapp, pet)
         assert pet.carried is None and pet.life.then == "cheer" and pet.life.goal is not None
         play_till(pet, *bitmoves.CHEERS)
-        assert pet.at.bottom() + 1 == 200 and pet.at.right() + 1 == 400 - bitpet.EDGE
+        assert feet(pet) == floor_of(host, "Sessions") and pet.at.right() + 1 == sessions.left() + 220 - bitpet.EDGE
     at = pet.at
     pet.life.rest()
     pet.done(None, None, lambda: None)
@@ -706,9 +1042,10 @@ def test_done_with_no_card_to_carry_bit_walks_to_it_and_cheers_and_out_of_sight_
 def test_the_news_out_of_sight_away_still_or_in_the_hand_plans_no_run(qapp, stage):
     host, pet, _ = stage()
     settle(qapp, pet)
+    row, _ = row_in(host)
 
     def told() -> bool:
-        pet.needs_you(lambda: place(host, 100, 200))
+        pet.needs_you(lambda: row)
         return pet.planned is not None
 
     pet.set_motion("off")
