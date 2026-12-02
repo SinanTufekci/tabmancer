@@ -1,6 +1,7 @@
 """The dashboard's desktop window (`tabmancer desktop`), offscreen over the made-up sessions of
 `tabmancer --demo`. Skipped without the desktop extra (pip install "tabmancer[desktop]")."""
 
+import base64
 import dataclasses
 import gc
 import importlib
@@ -2023,24 +2024,30 @@ def test_who_acts_is_in_bits_bubble_for_a_while_when_it_is_this_window_and_till_
     assert pet.speech[0] in (main.NONE_ACTS, main.NAMELESS_REST) and not pet.hush_timer.isActive()
 
 
-def test_a_layout_saved_with_the_old_bit_panel_still_restores_and_bit_stands_on_a_floor(qapp, window):
-    """The window that had the Bit dock saved its name in the layout: restoring it names no dock any more, and
-    Qt leaves it out; the rest of the layout and Bit's floors are the same."""
-    shown = window()
-    read(qapp, shown)
+def test_a_layout_kept_with_the_old_bit_panel_is_not_taken_up_so_no_empty_strip_is_left(qapp, window):
+    """The window that had the Bit dock kept a v1 layout naming it: Qt would take that up and leave an empty
+    strip where the panel was, so the layout's version moved on (LAYOUT_VERSION 2) and an older one comes back as
+    the panels as they start."""
+    assert frame.LAYOUT_VERSION == 2
+    fresh = window()
+    start = {name: dock.geometry().getRect() for name, dock in fresh.docks.items()}
+    fresh.close()
     old = QMainWindow()
-    old.resize(shown.size())
+    old.resize(fresh.size())
     for name in ("dock-sessions", "dock-bit", "dock-preview", "dock-teams", "dock-projects", "dock-team"):
         dock = QDockWidget(name, old)
         dock.setObjectName(name)
         dock.setWidget(QWidget())
         old.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
     old.setCentralWidget(QWidget())
-    state = old.saveState(frame.LAYOUT_VERSION)
-    assert shown.restoreState(state, frame.LAYOUT_VERSION)
-    qapp.processEvents()
-    assert "Bit" not in shown.docks and not shown.findChildren(QDockWidget, "dock-bit")
-    assert all(dock.isVisible() for dock in shown.docks.values())
-    pet = shown.pet
-    pet.life.set_ledges(pet.ledges())
-    assert pet.life.on in {ledge.name for ledge in pet.life.ledges} or pet.life.on == bitpet.WINDOW_FLOOR
+    kept = read_json(frame.LAYOUT_FILE)["main"]
+    stale = base64.b64encode(bytes(old.saveState(1).data())).decode("ascii")
+    merge_json(frame.LAYOUT_FILE, main={**kept, "state": stale, "docks": [*kept["docks"], "dock-bit"]})
+    probe = QMainWindow()
+    assert frame.restore_layout(probe, "main") is None  # the old version is refused: the panels as they start
+    again = window()
+    assert "Bit" not in again.docks and not again.findChildren(QDockWidget, "dock-bit")
+    assert {name: dock.geometry().getRect() for name, dock in again.docks.items()} == start  # no strip, nowhere
+    assert all(dock.isVisible() for dock in again.docks.values())
+    again.close()
+    assert base64.b64decode(read_json(frame.LAYOUT_FILE)["main"]["state"])  # kept again, as this version's

@@ -37,7 +37,7 @@ from .widgets import text_label
 
 KNOCK_MS = 500  # how long a second window waits for the first to answer
 LAYOUT_FILE = "desktop.json"
-LAYOUT_VERSION = 1
+LAYOUT_VERSION = 2  # 2: the Bit panel gone from the layout (a v1 layout would leave an empty strip where it was)
 COLLECT_MS = 1000  # how often the GUI thread looks whether Python's cycle collector is due, while a window is up
 # Of the youngest generation's collections, every MIDDLE_EVERY-th takes the middle one too and every FULL_EVERY-th
 # all of it: gc's own default schedule (thresholds 10 and 10), counted here, since 3.14's incremental collector

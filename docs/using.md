@@ -199,8 +199,11 @@ the front, to paste. Team members keep their names, since the team finds them by
 In the window, Bit walks on floors: each panel's title strip (it stands in the strip, never over
 what the panel shows) and the window's bottom, just above the key bar. It strolls along the one
 it is on and now and then hops onto a neighbouring panel's; when a panel closes under it, it
-falls to the next floor below. Its line stays in its own panel. Drag it with the mouse and let
-go anywhere: it falls onto the floor below that point, and the next window starts it there. It
+falls to the next floor below. A strip narrower than Bit is a floor for its quiet moves only (it
+does not call or cheer there: it hops to a wider floor first), and one narrower still is none.
+What Bit says, who acts and what a key just did, is a bubble over it (under it when the window's
+top is too near), wherever it stands; who acts when another window does or none does stays in it
+until that changes or a click on Bit puts it away. Drag it with the mouse and let go anywhere: it falls onto the floor below that point, and the next window starts it there. It
 takes a click only on its own pixels, never on the table, the cards or anything else under it:
 a click on Bit makes it hop. When there is news it walks (and hops) to the session: to the
 Sessions panel's floor over its card on the board or its row in the Table or Live view, its
@@ -208,13 +211,13 @@ right side by the card's or row's right end, so the session stays readable. For 
 session needing you it calls there; for one done it cheers, and on the board, when the card went
 to another lane, it carries a picture of the card from its old place to its new one first. A
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
-stands. Close Bit's panel, or press b until it is away, and there is no Bit in the window.
+stands. Press b until it is away, or turn it off in Settings, and there is no Bit in the window.
 
 While the window is minimised or in the tray, Bit peeks over the taskbar by the clock, its head
 alone in sight. When a session needs you it climbs up onto the taskbar's edge and calls under a
 bubble saying how many sessions need you, and goes back down once none does. A click on Bit
 brings the window back; a click beside it reaches whatever is under it. It stays away during a
-full-screen app or a presentation, with `b` set to away, and with the Bit panel closed. Views ▸
+full-screen app or a presentation, and with `b` set to away. Views ▸
 Reduce motion counts there too: Calm climbs without the bounce, No motion shows Bit up or down
 without moving.
 
