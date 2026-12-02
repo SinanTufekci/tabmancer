@@ -55,6 +55,7 @@ from tabmancer import (
     palette,
     rowwords,
     sessions,
+    shortcuts,
     shutdowns,
     teambus,
     teams,
@@ -535,6 +536,60 @@ def test_free_disk_space_in_settings_opens_the_clean_up_and_what_moved_reads_the
         (entry,) = [a for a in demo_one.menus_by_group["Settings and the rest"].actions()
                     if a.text() == main.CLEAN_UP]
         assert not entry.isEnabled() and entry.toolTip() == main.CLEAN_UP_DEMO
+    finally:
+        demo_one.settle()
+        demo_one.close()
+        demo_one.deleteLater()
+
+
+def test_desktop_shortcut_in_settings_makes_it_on_a_thread_and_bit_says_what_came_of_it(
+        qapp, window, monkeypatch, tmp_path):
+    """tabmancer shortcut in the window (Windows): made, made again, or why not, said by Bit; never on the real
+    desktop (TABMANCER_SHORTCUT_DIR), never in the demo, not off Windows."""
+    monkeypatch.setattr(main, "shortcut_offered", lambda: True)
+    monkeypatch.setenv("TABMANCER_SHORTCUT_DIR", str(tmp_path))
+    asked, gate = [], threading.Event()
+
+    def window_shortcut(folder):
+        asked.append((folder, threading.current_thread() is threading.main_thread()))
+        gate.wait(5)
+        if len(asked) == 3:
+            raise OSError("PowerShell said no")
+        (folder / "tabmancer.lnk").write_bytes(b"")
+        return folder / "tabmancer.lnk"
+
+    monkeypatch.setattr(shortcuts, "window_shortcut", window_shortcut)
+    shown = window()
+    said = []
+    monkeypatch.setattr(shown, "say_note", lambda words, seconds, severity: said.append((words, severity)))
+
+    def entry_of(made):
+        (entry,) = [a for a in made.menus_by_group["Settings and the rest"].actions() if a.text() == main.SHORTCUT]
+        return entry
+
+    entry = entry_of(shown)
+    assert entry.isEnabled() and entry.toolTip() == main.SHORTCUT_TIP and entry.data() is None  # no key
+    entry.trigger()
+    entry.trigger()  # while the first is at work: no second
+    gate.set()
+    wait(qapp, lambda: said)
+    assert said == [(main.SHORTCUT_MADE, "")] and asked == [(tmp_path, False)]  # off the window's thread
+    shown.shortcutter.join(5)
+    said.clear()
+    asked.clear()
+    for count, words, severity in ((1, main.SHORTCUT_AGAIN, ""), (2, main.SHORTCUT_AGAIN, ""),
+                                   (3, main.SHORTCUT_FAILED.format(error="PowerShell said no"), "warning")):
+        entry.trigger()
+        wait(qapp, lambda count=count: len(said) == count)
+        assert said[-1] == (words, severity)
+        shown.shortcutter.join(5)
+    assert asked == [(tmp_path, False)] * 3
+    monkeypatch.setattr(main, "shortcut_offered", lambda: False)
+    assert not entry_of(window()).isEnabled() and entry_of(window()).toolTip() == main.SHORTCUT_ELSEWHERE
+    monkeypatch.setattr(main, "shortcut_offered", lambda: True)
+    demo_one = main.MainWindow(start=False, demo=True)
+    try:
+        assert not entry_of(demo_one).isEnabled() and entry_of(demo_one).toolTip() == main.SHORTCUT_DEMO
     finally:
         demo_one.settle()
         demo_one.close()

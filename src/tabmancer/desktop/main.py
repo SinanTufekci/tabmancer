@@ -55,6 +55,7 @@ beside them; the menu key (or Shift+F10) offers it for the one picked.
 from __future__ import annotations
 
 import math
+import sys
 import threading
 import time
 import weakref
@@ -103,6 +104,7 @@ from .. import (
     rowwords,
     search,
     sessionwords,
+    shortcuts,
     teamkeys,
     teams,
     toast,
@@ -215,6 +217,15 @@ NONE_ACTS = "No dashboard acts now: this window takes over in a few seconds."
 CLEAN_UP = "Free disk space…"
 CLEAN_UP_TIP = f"Old sessions to the {diskclean.BIN}, biggest first, as tabmancer cleanup does"
 CLEAN_UP_DEMO = "Not in the demo: its sessions are made up"
+# Settings ▸ Desktop shortcut: `tabmancer shortcut` in the window (Windows), made on a thread (PowerShell writes it)
+SHORTCUT = "Desktop shortcut"
+SHORTCUT_TIP = ("Put tabmancer's shortcut on the desktop, or make it again, as tabmancer shortcut does: Bit's head on "
+                "it, and pinned to the taskbar it is this window's button")
+SHORTCUT_DEMO = "Not in the demo: it writes to your desktop"
+SHORTCUT_ELSEWHERE = "Windows only for now"
+SHORTCUT_MADE = "The desktop shortcut is there: Bit's head on it, and pinned it is this window's taskbar button."
+SHORTCUT_AGAIN = "The desktop shortcut is made again: Bit's head on it, and pinned it is this window's taskbar button."
+SHORTCUT_FAILED = "Could not make the desktop shortcut: {error}"
 NAMELESS_REST = "This window only watches: it could not read its own start time (another tabmancer dashboard can act)."
 # The terminal dashboard's NAMELESS (app.py), the window's words: one that cannot read its own start time never
 # takes the lock (actor.claim), since the others could not tell it still runs.
@@ -317,12 +328,35 @@ def read_words(index: search.Index | None, sessions: list[Session], relay: Relay
         pass  # the window has gone meanwhile
 
 
+def shortcut_offered() -> bool:
+    """Settings ▸ Desktop shortcut is there to use: on Windows (shortcuts are its own)."""
+    return sys.platform == "win32"
+
+
+def write_shortcut(relay: Relay) -> None:
+    """Settings ▸ Desktop shortcut on a thread of its own (shortcuts.window_shortcut: PowerShell writes it, a
+    moment), what came of it sent back by the relay (as read_store: never the window)."""
+    try:
+        folder = shortcuts.special_folder("Desktop")
+        there = (folder / f"{shortcuts.PICKER_TITLE}.lnk").is_file()
+        shortcuts.window_shortcut(folder)
+        words, severity = SHORTCUT_AGAIN if there else SHORTCUT_MADE, ""
+    except Exception as caught:  # noqa: BLE001 - said in the window; the menu tries again
+        errorlog.log_error("desktop.write_shortcut", caught)
+        words, severity = SHORTCUT_FAILED.format(error=caught), "warning"
+    try:
+        relay.shortcut_made.emit(words, severity)
+    except RuntimeError:
+        pass  # the window has gone meanwhile
+
+
 class Relay(QObject):
     """Brings what the worker thread read back to the window's thread."""
 
     polled = Signal(object, object, bool, str)  # the store asked, its DashSnapshot, agy first in the bar, an error
     indexed = Signal(object, bool)  # the conversations' search.Index (None: it failed), whether it read more
     actor_seen = Signal(object)  # what a look at the actor lock found (engine.Look)
+    shortcut_made = Signal(str, str)  # what came of Settings ▸ Desktop shortcut, and how loud ('' all well)
 
 
 class Told(QObject):
@@ -372,6 +406,8 @@ class MainWindow(QMainWindow):
         self.relay = Relay(self)  # the window's, on its thread: never freed with a cycle on a reader's
         self.relay.polled.connect(self.take)
         self.relay.indexed.connect(self.take_index)
+        self.relay.shortcut_made.connect(self.shortcut_made)
+        self.shortcutter: threading.Thread | None = None  # Settings ▸ Desktop shortcut being made
         self.opener = Opener(self, update=not demo)  # Enter, j and m: what they keep, and their threads
         self.opener.said.connect(self.say_note)
         self.opener.opened.connect(self.took_open)
@@ -729,6 +765,14 @@ class MainWindow(QMainWindow):
         cleaning.setEnabled(not self.demo)  # it reads and moves what is on the disk
         cleaning.triggered.connect(self.clean_up)
         settings.addAction(cleaning)
+        shortcut = QAction(SHORTCUT, self)
+        windows = shortcut_offered()
+        shortcut.setToolTip(SHORTCUT_TIP if windows and not self.demo else
+                            SHORTCUT_DEMO if windows else SHORTCUT_ELSEWHERE)
+        shortcut.setStatusTip(shortcut.toolTip())
+        shortcut.setEnabled(windows and not self.demo)  # it writes to the desktop
+        shortcut.triggered.connect(self.make_shortcut)
+        settings.addAction(shortcut)
         panels = bar.addMenu("&Panels")
         for dock in self.docks.values():
             panels.addAction(dock.toggleViewAction())
@@ -2051,6 +2095,18 @@ class MainWindow(QMainWindow):
         listed = CleanupDialog(self, self.accent)
         listed.changed.connect(self.poll)
         listed.open()
+
+    def make_shortcut(self) -> None:
+        """Settings ▸ Desktop shortcut: tabmancer's on the desktop, made or made again (write_shortcut, on a thread),
+        Bit saying what came of it; once at a time."""
+        if self.shortcutter is not None and self.shortcutter.is_alive():
+            return
+        self.shortcutter = threading.Thread(target=write_shortcut, args=(self.relay,), daemon=True,
+                                            name="tabmancer-shortcut")
+        self.shortcutter.start()
+
+    def shortcut_made(self, words: str, severity: str) -> None:
+        self.say_note(words, 6, severity)
 
     def settings_saved(self, saved: clis.Saved) -> None:
         """Saved: other CLIs listed now are said, and the list is read again with them (the terminal

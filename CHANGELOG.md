@@ -44,6 +44,11 @@
   show Bit's head, drawn pixel by pixel for each size they ask for (16 to 64 pixels), not Bit's
   whole figure scaled down: a white head with a dark rim, so it shows on a light tray as on a
   dark one, and the orange light on its antenna.
+- **The desktop shortcut is tabmancer's.** `tabmancer shortcut`, and the window's new Settings >
+  Desktop shortcut (Windows), make the shortcut with Bit's head on it rather than Claude Code's
+  icon (an .ico in tabmancer's config folder, drawn for each size from 16 to 256 pixels) and a
+  tooltip for every CLI it lists. Pinned to the taskbar, the window's shortcut and the open window
+  are one button. Make it again to bring an older shortcut up to date.
 - **Teams in a panel of their own, as one live space.** The teams moved out of the Projects panel
   into a Teams panel of their own, with how many teams and lone sessions are open in its head
   (`6 teams · 4 lone`) and a line saying how to make a team while there are none. It starts at the
@@ -105,24 +110,20 @@
   disk to pick from in the terminal, as before; without the extra it prints the list and says
   where to pick them in the window (Settings ▸ Free disk space…). Start at login with neither
   extra opens nothing, and `tabmancer startup on` says so.
-- **`T` in the window brings the Teams panel** with the keys on it. There `a`, `s`, `g`, `h` and `x`
-  act on the team in focus, and `d` and `H` on the dot picked there. New team sits in the panel's
-  head.
+- **`T` in the window brings the Teams panel** with the keys on it, and `T` again with the panel in
+  front makes a new team, as does New team in the panel's head. There `a`, `s`, `g`, `h` and `x` act
+  on the team in focus, and `d` and `H` on the dot picked there.
 - **The window opens on the Table.** The Board/Table/Live switch under the top bar is gone: the
   Board and the Live view are in the Views menu and `Ctrl+K`, and `l` brings the Live view as
   before.
 - **The Preview's buttons wrap** to fewer a row where the panel is too narrow for three, and a
   team's lines no longer run past its right edge.
-- **A team's picture tops the Preview** for the team and for each of its members, the member
-  ringed in it: as wide as the panel, its words growing with it. A panel narrower than its least
-  size scrolls sideways.
 - **The team picture is redrawn.** The members stand evenly round the orchestrator, in the order
   whose wires cross least, and a wire between two members bows round the outside, so no two wires
   cross where that can be helped. Each member's words sit on a dark backing beside it, clear of the
   other members and their words. A message flies as a comet, and the latest one stays on a line at
-  the picture's foot. It is the same picture in the Preview, the monitor and the narrow panel; it
-  moves smoothly while a message flies, and at rest it redraws only the members that are working or
-  need you.
+  the picture's foot. It is the same picture in the monitor; it moves smoothly while a message
+  flies, and at rest it redraws only the members that are working or need you.
 - **Bit walks on the panels.** Bit stands on floors: each panel's title strip (never over
   what the panel shows) and the window's bottom over the key bar. It strolls along the one it
   is on and hops to a neighbouring panel's; a panel closed under it, it falls to the next floor

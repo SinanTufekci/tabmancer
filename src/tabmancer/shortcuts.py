@@ -1,15 +1,21 @@
-"""Shortcuts: the desktop picker, one per workspace (Windows), and start at login: a Startup
-folder shortcut on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux."""
+"""Shortcuts: the desktop one to the dashboard's window, one per workspace (Windows), and start at login: a
+Startup folder shortcut on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux. A Windows shortcut
+shows Bit's head (bithead's .ico, in the config folder); the window's also carries the window's taskbar ID, so
+pinned, it and the open window are one taskbar button."""
 
 from __future__ import annotations
 
+import ctypes
 import os
 import plistlib
 import shlex
 import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
+
+from . import bithead
 
 PROG = "tabmancer"
 PICKER_TITLE = "tabmancer"
@@ -22,6 +28,7 @@ DASHBOARD_WINDOW = "tabmancer"
 # Qt is not (cli.window_or_install).
 TERMINAL = "--terminal"
 STARTUP_NAME = "tabmancer at login"
+ABOUT = "Open tabmancer: your Claude Code, agy and Codex sessions"  # a desktop shortcut's tooltip
 LAUNCH_AGENT = "com.tabmancer.startup"  # macOS: ~/Library/LaunchAgents/<this>.plist
 # Linux terminals that open a window running a command, the first found wins, and how each is told
 # what to run.
@@ -171,8 +178,123 @@ def write_shortcut(folder: Path, name: str, argv: list[str], description: str) -
         "if ($env:SC_ICON) { $s.IconLocation = $env:SC_ICON + ',0' };"
         "$s.Save()",
         path=str(path), target=argv[0], args=subprocess.list2cmdline(argv[1:]), desc=description,
-        icon=shutil.which("claude") or "")
+        icon=_icon())
     return path
+
+
+def _icon() -> str:
+    """Bit's head for a shortcut: the .ico written in the config folder ('' where it cannot be: Windows' own)."""
+    try:
+        return str(bithead.write_ico())
+    except OSError:
+        return ""
+
+
+def window_shortcut(folder: Path | None = None) -> Path:
+    """The desktop shortcut to the dashboard's window (tabmancer shortcut, and the window's Settings menu): made, or
+    made again over one there, with Bit's head, and the window's taskbar ID where Windows takes it. folder: the
+    desktop, where it was found already."""
+    path = write_shortcut(folder or special_folder("Desktop"), PICKER_TITLE, window_argv(), ABOUT)
+    set_link_app_id(path, bithead.APP_ID)
+    return path
+
+
+# A shortcut's properties, as Windows' shell keeps them (propkey.h, propsys.h): written through ctypes, with no
+# package for it. Its AppUserModel.ID is the taskbar's name for what it starts: a pinned shortcut that names the
+# window's own (icon.set_app_id) is the same taskbar button as the window.
+GPS_READWRITE = 2
+VT_LPWSTR = 31
+IID_PROPERTY_STORE = "886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"
+APP_USER_MODEL_ID = ("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 5)  # PKEY_AppUserModel_ID
+GET_VALUE, SET_VALUE, COMMIT, RELEASE = 5, 6, 7, 2  # IPropertyStore's methods, by their place in its table
+
+
+class _Guid(ctypes.Structure):
+    _fields_ = [("data1", ctypes.c_uint32), ("data2", ctypes.c_uint16), ("data3", ctypes.c_uint16),
+                ("data4", ctypes.c_ubyte * 8)]
+
+    @classmethod
+    def of(cls, text: str) -> _Guid:
+        made = uuid.UUID(text)
+        return cls(made.time_low, made.time_mid, made.time_hi_version, (ctypes.c_ubyte * 8)(*made.bytes[8:]))
+
+
+class _PropertyKey(ctypes.Structure):
+    _fields_ = [("fmtid", _Guid), ("pid", ctypes.c_uint32)]
+
+
+class _PropVariant(ctypes.Structure):
+    """A PROPVARIANT holding a string: its type, three reserved words, the pointer (the rest of its 16 or 24
+    bytes)."""
+    _fields_ = [("vt", ctypes.c_uint16), ("reserved1", ctypes.c_uint16), ("reserved2", ctypes.c_uint16),
+                ("reserved3", ctypes.c_uint16), ("value", ctypes.c_void_p), ("more", ctypes.c_void_p)]
+
+
+def _link_store(path: Path, write: bool, work):
+    """work(store, method) on the shortcut's property store, COM made ready on this thread for it (and put away
+    after where it was made here). Raises OSError where Windows refuses."""
+    ole32, shell32 = ctypes.OleDLL("ole32"), ctypes.OleDLL("shell32")
+    ready = ctypes.windll.ole32.CoInitializeEx(None, 2)  # apartment; S_FALSE: made before; another kind: as is
+    try:
+        store = ctypes.c_void_p()
+        shell32.SHGetPropertyStoreFromParsingName(ctypes.c_wchar_p(str(path)), None,
+                                                  GPS_READWRITE if write else 0,
+                                                  ctypes.byref(_Guid.of(IID_PROPERTY_STORE)), ctypes.byref(store))
+        table = ctypes.cast(store, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+
+        def method(index: int, *types):
+            return ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *types)(table[index])
+
+        try:
+            return work(store, method)
+        finally:
+            ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[RELEASE])(store)
+    finally:
+        if ready in (0, 1):  # S_OK, S_FALSE: each asks for its own CoUninitialize
+            ole32.CoUninitialize()
+
+
+def set_link_app_id(path: Path, app_id: str) -> bool:
+    """The shortcut's AppUserModel.ID set to app_id. False off Windows, with no shortcut there, or where Windows
+    refuses (the shortcut then works as before, a taskbar button apart from the window's)."""
+    if sys.platform != "win32" or not path.is_file():
+        return False
+    key = _PropertyKey(_Guid.of(APP_USER_MODEL_ID[0]), APP_USER_MODEL_ID[1])
+    words = ctypes.create_unicode_buffer(app_id)
+    value = _PropVariant(vt=VT_LPWSTR, value=ctypes.cast(words, ctypes.c_void_p).value)
+
+    def work(store, method) -> None:
+        method(SET_VALUE, ctypes.POINTER(_PropertyKey), ctypes.POINTER(_PropVariant))(
+            store, ctypes.byref(key), ctypes.byref(value))
+        method(COMMIT)(store)
+
+    try:
+        _link_store(path, True, work)
+    except (AttributeError, OSError):
+        return False
+    return True
+
+
+def link_app_id(path: Path) -> str | None:
+    """The shortcut's AppUserModel.ID, only read: None off Windows, with no shortcut there, without one or where it
+    cannot be read."""
+    if sys.platform != "win32" or not path.is_file():
+        return None
+    key = _PropertyKey(_Guid.of(APP_USER_MODEL_ID[0]), APP_USER_MODEL_ID[1])
+
+    def work(store, method) -> str | None:
+        value = _PropVariant()
+        method(GET_VALUE, ctypes.POINTER(_PropertyKey), ctypes.POINTER(_PropVariant))(
+            store, ctypes.byref(key), ctypes.byref(value))
+        try:
+            return ctypes.wstring_at(value.value) if value.vt == VT_LPWSTR and value.value else None
+        finally:
+            ctypes.OleDLL("ole32").PropVariantClear(ctypes.byref(value))
+
+    try:
+        return _link_store(path, False, work)
+    except (AttributeError, OSError):
+        return None
 
 
 def read_shortcut(path: Path) -> tuple[str, str] | None:

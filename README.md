@@ -61,10 +61,11 @@ version is out ([updating](docs/setup.md#updating)). `?` lists every key and `En
 one you pick; in the window `Ctrl+K` runs any of them by a few words. The window's key bar shows
 the common ones and the Preview panel's buttons what they do on the session you picked (in the
 terminal dashboard, the footer, on the row you are on).
-On Windows, `tabmancer shortcut` adds a desktop shortcut and `tabmancer startup on` opens the
-dashboard at login when sessions were left open. A shortcut made by an earlier version opens the
-terminal dashboard, which needs the `terminal` extra now: `tabmancer shortcut` writes it again,
-for the window when it is installed (`tabmancer doctor` says when).
+On Windows, `tabmancer shortcut` (or the window's Settings > Desktop shortcut) adds a desktop
+shortcut with Bit's head on it, and `tabmancer startup on` opens the dashboard at login when
+sessions were left open. A shortcut made by an earlier version opens the terminal dashboard, which
+needs the `terminal` extra now: `tabmancer shortcut` writes it again, for the window when it is
+installed (`tabmancer doctor` says when).
 
 ## What it does
 

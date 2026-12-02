@@ -1188,26 +1188,24 @@ def _windows_only(what: str) -> None:
 
 
 def create_shortcut(workspace_name: str | None = None) -> None:
-    """The desktop shortcut: the dashboard's window, with no console (shortcuts.window_argv); without Qt
-    the terminal dashboard (the terminal extra); with neither, the extras to add (exit 1). A workspace's
-    opens its sessions in a terminal tab."""
+    """The desktop shortcut: the dashboard's window, with no console (shortcuts.window_shortcut: Bit's head, one
+    taskbar button with the window); without Qt the terminal dashboard (the terminal extra); with neither, the
+    extras to add (exit 1). A workspace's opens its sessions in a terminal tab."""
     _windows_only("Creating shortcuts")
     from . import desktop, extras
 
-    name = shortcuts.PICKER_TITLE
+    name, argv = shortcuts.PICKER_TITLE, None  # None: the window's (shortcuts.window_shortcut)
     if workspace_name:
         workspace = _get_workspace(workspace_name)  # names are kept plain, see clean_name
         name = f"{workspace.name} (Claude)"
         argv = shortcuts.picker_argv(["open", workspace.name], title=name)
-    elif desktop.available():
-        argv = shortcuts.window_argv()
-    elif has_textual():
+    elif not desktop.available():
+        if not has_textual():
+            sys.exit(extras.choices())
         argv = shortcuts.picker_argv([shortcuts.TERMINAL], title=name)
-    else:
-        sys.exit(extras.choices())
     try:
-        path = shortcuts.write_shortcut(shortcuts.special_folder("Desktop"), name, argv,
-                                        "Reopen recent Claude Code sessions")
+        path = (shortcuts.window_shortcut() if argv is None else
+                shortcuts.write_shortcut(shortcuts.special_folder("Desktop"), name, argv, shortcuts.ABOUT))
     except OSError as error:
         sys.exit(f"Could not create the shortcut: {error}")
     print(f"Created {path}")

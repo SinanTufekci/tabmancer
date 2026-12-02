@@ -203,3 +203,29 @@ def test_both_windows_runs_call_it_once_the_application_is_made(qapp, later, mon
     with pytest.raises(Stop):
         main.run(demo=True) if which == "dashboard" else monitor.run("", demo=True)
     assert seen == [QApplication.instance()]
+
+
+def test_the_desktop_shortcuts_ico_is_the_windows_icon_read_back_by_qt(qapp):
+    """The .ico the shortcut points at (bithead), read with Qt's own .ico reader as a program reads it: each size
+    the window draws for itself is there, pixel for pixel, and the larger ones keep its paints."""
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QImageReader
+
+    from tabmancer import bithead
+
+    data = QByteArray(bithead.ico())
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    reader = QImageReader(buffer, b"ico")
+    read = {}
+    for index in range(reader.imageCount()):
+        assert reader.jumpToImage(index)
+        image = reader.read()
+        assert not image.isNull(), (index, reader.errorString())
+        read[image.width()] = image
+    assert sorted(read) == sorted(bithead.ICO_SIZES)
+    for size in set(icon.SIZES) & set(bithead.ICO_SIZES):
+        assert pixels(read[size]) == pixels(icon.head(size)), size
+    for size in (128, 256):
+        assert pixels(read[size]) == pixels(icon.head(size)), size  # the same pixels at sizes the tray never asks
+        assert set(pixels(read[size]).values()) <= {CLEAR, *INK.values()}, size
