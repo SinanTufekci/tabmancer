@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QApplication
 
 from tabmancer import rowwords, teams
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import look, table
+from tabmancer.desktop import look, signs, table
 from tabmancer.palette import mix
 from tabmancer.sessions import Exit, Session, Status
 
@@ -172,20 +172,61 @@ def test_a_narrow_table_cuts_the_title_and_leaves_the_model_out(qapp, shown_tabl
 
 
 def test_what_moves_moves_as_the_window_allows(qapp, shown_table):
+    """Look 2's calm motion: one at work has an arc going round (the session's row and its team's chips), never
+    the star's frames; its words keep the still star, drawn as the arc."""
     shown = shown_table(world())
     status, title = table.COLUMN["status"], table.COLUMN["title"]
     busy, team = shown.keys.index("busy"), shown.keys.index(f"{rowwords.TEAM_ROW}shop")
     still_busy = shown.grid.item(busy, status).data(table.PARTS)
+    still_team = shown.grid.item(team, title).data(table.PARTS)
+
+    def drawn(row: int, column: int):
+        rect = shown.visualRect(shown.grid.index(row, column))
+        return shown.viewport().grab(rect).toImage()
+
     frames = []
     for seconds in (0.0, 0.3):
         shown.tick(seconds)
-        frames.append((shown.grid.item(busy, status).data(table.PARTS), shown.grid.item(team, title).data(table.PARTS)))
-    assert frames[0] != frames[1]  # the star turned, on the session's row and in the team's chips
-    assert frames[0][0][0][0] == f"{rowwords.star_at(0.0)} " and frames[1][1] != frames[0][1]
+        qapp.processEvents()
+        assert shown.phase == signs.phase_at(seconds)
+        frames.append((shown.grid.item(busy, status).data(table.PARTS), drawn(busy, status), drawn(team, title)))
+    for parts, *_pictures in frames:
+        assert parts[0][0] == f"{signs.WORKING} "  # the still star: the arc is drawn for it
+        assert not any(words[:1] in set(rowwords.STAR) - {rowwords.STILL_STAR} for words, _ in parts)
+    assert shown.grid.item(team, title).data(table.PARTS) == still_team  # the chips' words stay
+    assert frames[0][1] != frames[1][1] and frames[0][2] != frames[1][2]  # the arcs went round, both
     shown.set_motion("off")
-    assert shown.grid.item(busy, status).data(table.PARTS) == still_busy
+    assert shown.grid.item(busy, status).data(table.PARTS) == still_busy and shown.phase == signs.STILL
     shown.tick(0.9)
-    assert shown.grid.item(busy, status).data(table.PARTS) == still_busy
+    assert shown.grid.item(busy, status).data(table.PARTS) == still_busy and shown.phase == signs.STILL
+
+
+def test_the_arc_of_one_at_work_is_painted_again_at_each_tick(qapp, shown_table, monkeypatch):
+    """Calm or full: its cell is painted again at each tick for the arc, whether its words changed or not (calm
+    has no sweep: they may be the same)."""
+    shown = shown_table(world())
+    busy, status = shown.keys.index("busy"), table.COLUMN["status"]
+    view = shown.viewport()
+    for motion in ("calm", "full"):
+        shown.set_motion(motion)
+        shown.tick(0.0)
+        asked = []
+        monkeypatch.setattr(view, "update", lambda *rect, asked=asked: asked.append(rect))
+        shown.tick(0.3)
+        assert shown.phase == signs.phase_at(0.3)
+        assert (shown.visualRect(shown.grid.index(busy, status)),) in asked, motion
+        monkeypatch.undo()
+
+
+def test_still_star_puts_a_turned_star_back_and_leaves_the_rest():
+    turned = rowwords.moving([(f"{rowwords.STILL_STAR} ", "bold #d97757"), ("working", "bold blue")], "spin",
+                             ACCENT, 0.5)
+    assert turned[0][0] != f"{rowwords.STILL_STAR} "  # the terminal's frame
+    put = table.still_star(turned)
+    assert put[0] == (f"{signs.WORKING} ", turned[0][1]) and put[1:] == turned[1:]
+    words = [("● waiting", "red")]
+    assert table.still_star(words) == words and table.still_star([]) == []
+    assert table.still_star([("· done", "dim")]) == [("· done", "dim")]  # a frame only alone before its space
 
 
 def test_a_row_whose_state_changed_is_lit_then_goes_out_as_the_window_allows(qapp, shown_table):
@@ -203,7 +244,8 @@ def test_a_row_whose_state_changed_is_lit_then_goes_out_as_the_window_allows(qap
     shown.tick(100.0)
     first = rowwords.flash_background(ACCENT, rowwords.FLASH_SECONDS)
     assert at(done) == rowwords.lit(still[done], first) != still[done]
-    assert at(busy) == rowwords.lit(rowwords.moving(still[busy], "spin", ACCENT, 100.0), first)  # its star turns, lit
+    assert at(busy) == rowwords.lit(table.still_star(rowwords.moving(still[busy], "spin", ACCENT, 100.0)),
+                                    first)  # its arc turns, lit
     assert at(asks) == rowwords.moving(still[asks], "pulse", ACCENT, 100.0)  # its red says it: never lit
     rect = shown.visualRect(shown.grid.index(done, status))
     picture = shown.viewport().grab().toImage()
@@ -245,8 +287,8 @@ def test_a_badge_is_drawn_behind_its_words(qapp, shown_table):
 
 
 def test_a_row_hovered_is_lifted_and_the_picked_one_raised_with_the_accent_bar(qapp, shown_table):
-    """Look 2: a row under the mouse a shade lighter than the card (HOVER), the picked one raised (RAISED) with
-    the accent bar at its left."""
+    """Look 2: a row under the mouse a band a shade lighter than the card (HOVER), the picked one raised (RAISED)
+    with the accent bar at its left; the band in from the panel's sides, with small corners."""
     from PySide6.QtCore import QRect
     from PySide6.QtGui import QImage, QPainter
     from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
@@ -266,8 +308,82 @@ def test_a_row_hovered_is_lifted_and_the_picked_one_raised_with_the_accent_bar(q
         painter.end()
         return picture
 
+    inside = table.BAND_IN + 4
     hovered = drawn(QStyle.StateFlag.State_MouseOver, table.COLUMN["title"])
-    assert hovered.pixelColor(1, 1).name() == look.HOVER.lower()
+    assert hovered.pixelColor(inside, 16).name() == look.HOVER.lower()
+    assert hovered.pixelColor(2, 16).name() == look.CARD.lower()  # in from the side
+    assert hovered.pixelColor(inside, 1).name() == look.CARD.lower()  # and from the row above
     picked = drawn(QStyle.StateFlag.State_Selected, 0)
-    assert picked.pixelColor(1, 1).name() == QColor(ACCENT).name()  # the bar
-    assert picked.pixelColor(10, 1).name() == look.RAISED.lower()
+    assert picked.pixelColor(table.BAND_IN + 4, 16).name() == QColor(ACCENT).name()  # the bar
+    assert picked.pixelColor(table.BAND_IN + 12, 6).name() == look.RAISED.lower()
+    assert picked.pixelColor(table.BAND_IN, 2).name() != look.RAISED.lower()  # its corner, rounded
+    plain = drawn(QStyle.StateFlag.State_None, table.COLUMN["title"])
+    assert plain.pixelColor(inside, 16).name() == look.CARD.lower()
+
+
+def test_a_sessions_status_is_a_pill_and_its_context_one_bar(qapp, shown_table):
+    """Look 2: a session's Status words on a pill with small corners (a badge's own tint, else its words' colour
+    over the card), its sign painted in the words' colour; the context bar one bar, its share filled."""
+    shown = shown_table(world())
+    shown.set_motion("off")
+    picture = shown.viewport().grab().toImage()
+    status = table.COLUMN["status"]
+
+    def row_colours(key: str, column: int) -> set[str]:
+        rect = shown.visualRect(shown.grid.index(shown.keys.index(key), column))
+        return {picture.pixelColor(x, rect.center().y()).name() for x in range(rect.left(), rect.right())}
+
+    waits = rows_of(shown)[shown.keys.index("waits")][1][status]
+    colour = look.ink(waits[0][1]).drawn()[0]
+    assert not look.ink(waits[0][1]).background  # a quiet one: a tint of its colour
+    assert mix(colour, look.CARD, 1 - table.TINT) in row_colours("waits", status)
+    asks = shown.keys.index("asks")  # needs you: a pill of its own red, far from the card
+    rect = shown.visualRect(shown.grid.index(asks, status))
+    left, card = rect.left() + table.PAD, QColor(look.CARD)
+
+    def red(x: int, y: int) -> bool:
+        return abs(picture.pixelColor(x, y).red() - card.red()) > 60  # the pill's own red, not the card
+
+    top = next(y for y in range(rect.top(), rect.bottom()) if red(left + 8, y))  # its top edge
+    assert red(left + 1, rect.center().y())  # its side
+    assert not red(left, top)  # its corner: round, the card shows (square, it would be its red)
+    assert table.main_colour([("✶ ", "#111111", None, True, False), ("wor", "#222222", None, True, False),
+                              ("k", "#333333", None, True, False)]) == "#222222"
+    swept = [("✶ ", "#111111", None, True, False)] + [(c, f"#0000{i:02x}", None, True, False)
+                                                      for i, c in enumerate("work")]
+    assert table.main_colour(swept) == "#000003"  # each letter its own: the last, never the sign's glow
+    assert table.main_colour([("● idle", "#444444", None, False, False)]) == "#444444"
+    assert table.main_colour([("✶ ", "#111111", None, True, False), ("wo", "#111111", None, True, False),
+                              ("rk", "#222222", None, True, False)]) == "#222222"  # the sign never counts
+    title = table.COLUMN["title"]
+    busy = shown.keys.index("busy")
+    shown.grid.item(busy, title).setData(
+        [("▰▰▰", "#8b8b95"), ("▱▱▱▱▱", "#55555e"), (" 30%", "#8b8b95")], table.PARTS)
+    qapp.processEvents()
+    picture = shown.viewport().grab().toImage()
+    rect = shown.visualRect(shown.grid.index(busy, title))
+    line = shown.cells.line()
+    y = int(rect.bottom() + 1 - line + line / 2)
+    empty = [x for x in range(rect.left(), rect.right()) if picture.pixelColor(x, y).name() == table.BAR_EMPTY]
+    s = signs.size_for(shown.cells.by_column[title][2])
+    assert empty and empty[-1] - (rect.left() + table.PAD) <= 8 * s * table.BAR_CELL - 4 + 1  # one bar, its length
+
+
+def test_the_columns_words_are_in_the_windows_font_and_mono_for_models_and_numbers(qapp, shown_table):
+    shown = shown_table(world())
+    cells = shown.cells
+    for index, name in enumerate(rowwords.COLUMNS):
+        plain, bold, _pm, _bm = cells.by_column[index]
+        mono = name in table.MONO_COLUMNS
+        assert (plain.family() == look.mono_family()) == mono, name
+        assert (plain.family() == look.ui_family()) == (not mono), name
+        assert bold.bold() and not plain.bold()
+    assert {"model", "exit", "active"} <= table.MONO_COLUMNS and "title" not in table.MONO_COLUMNS
+    assert shown.header().font().family() == look.ui_family() == shown.font().family()
+    assert cells.cell() > 0 and cells.line() == round(cells.metrics.height() * table.LINE)
+    wide = cells.wide([("ab", "")], table.COLUMN["title"])
+    assert wide == cells.metrics.horizontalAdvance("ab") + 2 * table.PAD
+    assert cells.wide([("ab", "")], 0) == wide - cells.metrics.horizontalAdvance("ab") + cells.by_column[0][
+        2].horizontalAdvance("ab") + table.FIRST
+    pill = cells.wide([("● idle", "")], table.COLUMN["status"])
+    assert pill == cells.measured([("● idle", "")], table.COLUMN["status"]) + 2 * table.PILL_PAD + 2 * table.PAD

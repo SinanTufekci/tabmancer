@@ -15,6 +15,12 @@
 - **Teams in a panel of their own.** The teams' small pictures moved out of the Projects panel
   into a Teams panel under it, with the number of teams in its head and a line saying how to
   make one while there are none. A layout kept from before gets the panel under Projects.
+- **The Sessions table drawn as an app draws it.** Its words are in the window's font (mono stays
+  for models and numbers), its signs are drawn rather than taken from a font, a session's status
+  sits on a small pill in its colour, a context share is one bar, and the picked row is a raised
+  band with the accent bar. One at work has an arc going round instead of a star changing shape;
+  View > Reduce motion holds it still. The Projects panel draws its marks and its picked line the
+  same way, and its legend uses the same signs.
 - **The terminal dashboard stays.** 0.1.11 said it was the last release with the terminal
   dashboard and that 0.2.0 would retire it. It is not retired: it is kept as it is, in the
   `terminal` extra (`uv tool install "tabmancer[terminal]"`). It gets fixes, not new features.

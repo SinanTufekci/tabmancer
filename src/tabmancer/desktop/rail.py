@@ -23,26 +23,24 @@ from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QToolTip, QVBoxLayout, QWidget
 
 from .. import teams, teamwords, tokens
 from .. import viewmodel as VM
 from ..store import DashSnapshot
-from . import look
+from . import look, signs
 from .teamgraph import TeamGraph
 from .teampanel import tab_tip
 from .widgets import text_label
 
-ROW = 22  # a project's line
+ROW = 27  # a project's line
 RULE = 9  # the room of the rule under All projects
 MARKS = {"waiting": ("●", look.RED, "one waiting for you"), "open": ("●", look.GREEN, "open"),
          "continue": ("▲", look.AMBER, "one to continue")}
 SIGNS = {"±": (look.AMBER, "changes not committed"), "↑": (look.CYAN, "commits not pushed")}
-LEGEND = (f'{look.span("● ", look.RED)}{look.span("your turn  ", look.MUTED)}{look.span("● ", look.GREEN)}'
-          f'{look.span("open", look.MUTED)}<br>{look.span("▲ ", look.AMBER)}{look.span("to continue  ", look.MUTED)}'
-          f'{look.span("± ", look.AMBER)}{look.span("↑ ", look.CYAN)}{look.span("git", look.MUTED)}')
+LEGEND = (("waiting", "your turn"), ("open", "open")), (("continue", "to continue"),)  # its lines: MARKS, then git
 TEAM_HINT = "a click: its card on the board"
 NO_TEAMS = "No teams yet: T makes one."
 WEEK_DAYS = 7
@@ -138,39 +136,47 @@ class ProjectList(QWidget):
         return f"{row.name}: {' · '.join(words)}. {what}"
 
     def paintEvent(self, event) -> None:
+        """Look 2: the names in the window's font, the counts in mono, a mark painted (signs); the picked line a
+        raised band with small corners and the accent bar at its left."""
         p = QPainter(self)
-        plain, bold = look.font(9), look.font(9, True)
-        fm = QFontMetricsF(plain)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        plain, bold, mono = look.ui_font(9), look.ui_font(9, True), look.font(8.6)
+        fm, mm = QFontMetricsF(plain), QFontMetricsF(mono)
         width = self.width()
         for index, row in enumerate(self.rows):
             top = self.top_of(index)
             box = QRectF(0, top, width, ROW)
             if row.key == self.pick:
-                p.fillRect(box, QColor(look.PANEL))
-                p.fillRect(QRectF(0, top + 3, 2, ROW - 6), QColor(self.accent))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(look.RAISED))
+                p.drawRoundedRect(box.adjusted(0, 1, -2, -1), look.RADIUS_SMALL, look.RADIUS_SMALL)
+                p.setBrush(QColor(self.accent))
+                p.drawRoundedRect(QRectF(4, top + 7, 3, ROW - 14), 1.5, 1.5)
                 if self.hasFocus():  # the keys are here: the line they move, outlined
                     p.setPen(QColor(self.accent))
-                    p.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5))
-            right = box.right() - 6
-            p.setFont(plain)
-            p.setPen(QColor(look.MUTED))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
+            right = box.right() - 10
+            p.setFont(mono)
+            p.setPen(QColor(look.QUIET))
             count = str(row.count)
-            count_w = fm.horizontalAdvance(count)
+            count_w = mm.horizontalAdvance(count)
             p.drawText(QRectF(right - count_w, top, count_w + 1, ROW), Qt.AlignmentFlag.AlignVCenter, count)
             right -= count_w + (6 if row.git else 0)
+            p.setFont(plain)
             for sign in reversed(row.git):
                 colour = SIGNS.get(sign, (look.MUTED, ""))[0]
                 sign_w = fm.horizontalAdvance(sign)
                 p.setPen(QColor(colour))
                 p.drawText(QRectF(right - sign_w, top, sign_w + 1, ROW), Qt.AlignmentFlag.AlignVCenter, sign)
                 right -= sign_w + 1
-            left = 8.0
+            left = 12.0
             if row.mark in MARKS:
                 glyph, colour, _ = MARKS[row.mark]
-                p.setPen(QColor(colour))
-                p.drawText(QRectF(left, top, 14, ROW), Qt.AlignmentFlag.AlignVCenter, glyph)
+                s = signs.size_for(fm)
+                signs.draw(p, glyph, left + s / 2, top + ROW / 2, s, colour)
             if row.key != VM.ALL_PROJECTS:
-                left += 16
+                left += signs.room_for(fm)
             first = row.key == VM.ALL_PROJECTS
             p.setFont(bold if first else plain)
             p.setPen(QColor(self.accent if row.key == self.pick and not first else look.TEXT))
@@ -178,7 +184,44 @@ class ProjectList(QWidget):
             p.drawText(QRectF(left, top, max(0.0, room), ROW), Qt.AlignmentFlag.AlignVCenter,
                        QFontMetricsF(p.font()).elidedText(row.name, Qt.TextElideMode.ElideRight, max(0.0, room)))
             if first and len(self.rows) > 1:
-                p.fillRect(QRectF(8, top + ROW + RULE / 2 - 0.5, width - 14, 1), QColor(look.BORDER))
+                p.fillRect(QRectF(8, top + ROW + RULE / 2 - 0.5, width - 16, 1), QColor(look.LINE))
+        p.end()
+
+
+class Legend(QWidget):
+    """The key to the projects' marks, in the same painted signs: your turn, open; to continue, and git's."""
+
+    SIZE = 8.2
+    LINE = 20  # a line's height
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(self.LINE * 2 + 6)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        made = look.ui_font(self.SIZE)
+        fm = QFontMetricsF(made)
+        p.setFont(made)
+        s = signs.size_for(fm)
+        for line, items in enumerate(LEGEND):
+            x, y = 8.0, self.LINE * line + self.LINE / 2 + 2
+            baseline = y - fm.height() / 2 + fm.ascent()
+            for mark, words in items:
+                glyph, colour, _ = MARKS[mark]
+                signs.draw(p, glyph, x + s / 2, y, s, colour)
+                x += signs.room_for(fm) - 2
+                p.setPen(QColor(look.QUIET))
+                p.drawText(QPointF(x, baseline), words)
+                x += fm.horizontalAdvance(words) + 14
+            if line == len(LEGEND) - 1:  # git's signs, as the lines have them
+                for sign, (colour, _) in SIGNS.items():
+                    p.setPen(QColor(colour))
+                    p.drawText(QPointF(x, baseline), sign)
+                    x += fm.horizontalAdvance(sign) + 4
+                p.setPen(QColor(look.QUIET))
+                p.drawText(QPointF(x + 2, baseline), "git")
         p.end()
 
 
@@ -383,9 +426,7 @@ class Rail(QScrollArea):
         column.setSpacing(6)
         self.projects = ProjectList(accent)
         column.addWidget(self.projects)
-        self.legend = text_label("", look.MUTED, 8.2)
-        self.legend.setTextFormat(Qt.TextFormat.RichText)
-        self.legend.setText(f'<span style="white-space:pre">{LEGEND}</span>')
+        self.legend = Legend()
         column.addWidget(self.legend)
         column.addSpacing(6)
         self.tokens_heading = text_label(COUNTING, look.MUTED, 8.5, bold=True)

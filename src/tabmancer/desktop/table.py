@@ -9,14 +9,19 @@ The pick is shared with the Board's: it goes out (picked) in the drawer's words,
 team's card (viewmodel.TEAM_CARD + its name). A team's row unfolds its members under it (e, a click on
 its ▸, a double-click; E every team), as in the terminal, where Enter on it opens the team's view (in
 the window, its Team panel tab); the cursor never rests on a heading. A row ticked (Space, or a click
-on its [ ]) shows [x], as there; the Open as column says how m left it."""
+on its [ ]) shows [x], as there; the Open as column says how m left it.
+
+Look 2 (Sinan's pick, 2026-11-30): the same words, drawn as an app draws them: the window's font (mono for ids,
+models and numbers), the signs painted (signs), a session's Status on a pill, a context bar as one bar, the
+picked row a raised band with the accent bar. What moves is calm: one at work has an arc going round (never the
+star's frames), what needs you breathes."""
 
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import replace
 from functools import partial
 
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, QRectF, QSize, Qt, Signal
@@ -34,20 +39,36 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QStyle, QStyledIte
 from .. import picks, rowwords
 from .. import viewmodel as VM
 from ..launch import Mode
+from ..palette import mix
 from ..sessions import Session
 from ..store import DashSnapshot
-from . import look
+from . import look, signs
 
 KEY, PARTS, KIND, MOTION = (Qt.ItemDataRole.UserRole + n for n in range(1, 5))
 SIZE = 9.5  # the table's words, in points
-PAD = 1  # cells of room either side of a column's words, as the terminal's table pads them
-LINE = 1.55  # a row's height, in lines of its words
-HEAD_LINES = 2  # a heading's row: a blank line over it, as the terminal sets it apart
+PAD = 10  # pixels of room either side of a column's words
+LINE = 2.2  # a row's height, in lines of its words: room around its pills
+HEAD_LINES = 1.6  # a heading's row, in rows: room over it, as the terminal sets it apart
+FIRST = 5  # the first column's own room: its sign clear of the picked row's accent bar
+BAND_IN = 6  # the picked (or hovered) row's band: in this far from the panel's sides
+PILL_PAD, PILL_V, CHIP_PAD = 8, 3, 5  # a Status pill's room beside and over its words; a badge's beside them
+TINT = 0.18  # a pill with no colour of its own: its words' colour this much over the card
+BAR_CELL, BAR_HIGH, BAR_EMPTY = 0.75, 4.0, "#34343b"  # a context bar: a ▰'s share of a sign, its height, the empty
+MONO_COLUMNS = frozenset({"sel", "model", "exit", "active"})  # models and numbers: mono; the rest the window's font
+SAMPLE = "Rate limiting for the public API, abcdefghijklmnopqrstuvwxyz"  # a title's letters: how wide one is
 COLUMN = {name: index for index, name in enumerate(rowwords.COLUMNS)}
 
 
 def in_hidden(hidden: set[str], session: Session) -> bool:
     return session.session_id in hidden
+
+
+def still_star(parts: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """A Status cell as rowwords.moving turned it, its star back on the still one: the window turns an arc
+    instead (signs.WORKING at Table.phase)."""
+    if parts and parts[0][0][:1] in rowwords.STAR and parts[0][0][1:] == " ":
+        return [(f"{signs.WORKING} ", parts[0][1]), *parts[1:]]
+    return parts
 
 
 def drawer_key(key: str) -> str:
@@ -56,64 +77,185 @@ def drawer_key(key: str) -> str:
 
 
 class Cells(QStyledItemDelegate):
-    """Draws a cell's parts (rowwords), each in its style (look.ink): a BASED column's first part's
-    style under the rest; a heading's words on its row's last line; the picked row lit."""
+    """Draws a cell's parts (rowwords), each in its style (look.ink): a BASED column's first part's style under
+    the rest; a heading's words on its row's last line. Look 2: words in the window's own font, mono where they
+    are ids, models and numbers (MONO_COLUMNS); signs painted (signs), a session's Status as a pill, a context bar
+    as one bar, a badge with small corners; the picked row a raised band with the accent bar at its left, the
+    one under the mouse a lighter one."""
 
     def __init__(self, table: Table) -> None:
         super().__init__(table)
-        self.font = look.font(SIZE)
-        self.bold = look.font(SIZE, bold=True)
+        self.table = table
+        self.font = look.ui_font(SIZE)
+        self.bold = look.ui_font(SIZE, bold=True)
         self.metrics = QFontMetricsF(self.font)
         self.bold_metrics = QFontMetricsF(self.bold)
         self.accent = table.accent
+        self.by_column = []  # each column's (font, bold font, their metrics)
+        for name in rowwords.COLUMNS:
+            plain, bold = (look.font(SIZE), look.font(SIZE, bold=True)) if name in MONO_COLUMNS else (self.font,
+                                                                                                    self.bold)
+            self.by_column.append((plain, bold, QFontMetricsF(plain), QFontMetricsF(bold)))
 
     def line(self) -> float:
         return round(self.metrics.height() * LINE)
 
-    def wide(self, parts: list[tuple[str, str]]) -> float:
-        """How wide the parts are drawn, padding and all: in the fonts they are drawn in (a glyph from
-        another font, a bar's ▰, can be wider than a cell)."""
-        drawn = sum((self.bold_metrics if look.ink(style).bold else self.metrics).horizontalAdvance(words)
-                    for words, style in parts)
-        return drawn + self.metrics.horizontalAdvance(" " * 2 * PAD)
+    def cell(self) -> float:
+        """One of the terminal's cells, as the title's letters are drawn here (a little over their mean): the
+        room rowwords sizes the title in."""
+        return self.metrics.horizontalAdvance(SAMPLE) / len(SAMPLE) * 1.04
+
+    def fonts(self, column: int | None) -> tuple[QFont, QFont, QFontMetricsF, QFontMetricsF]:
+        return (self.by_column[column] if column is not None
+                else (self.font, self.bold, self.metrics, self.bold_metrics))
+
+    def measured(self, parts: list[tuple[str, str]], column: int | None = None) -> float:
+        """How wide the parts are drawn, signs and chips and all, without the cell's padding."""
+        _plain, _bold, plain_metrics, bold_metrics = self.fonts(column)
+        pill = column is not None and rowwords.COLUMNS[column] == "status"
+        total = 0.0
+        for words, style in parts:
+            ink = look.ink(style)
+            metrics = bold_metrics if ink.bold else plain_metrics
+            total += sum(piece_width(kind, value, metrics) for kind, value in signs.pieces(words))
+            if ink.background and not pill:
+                total += 2 * CHIP_PAD
+        return total
+
+    def wide(self, parts: list[tuple[str, str]], column: int | None = None) -> float:
+        """How wide the cell is drawn, padding and all, in the fonts it is drawn in."""
+        drawn = self.measured(parts, column)
+        if column is not None and rowwords.COLUMNS[column] == "status" and parts:
+            drawn += 2 * PILL_PAD
+        return drawn + 2 * PAD + (FIRST if column == 0 else 0)
 
     def sizeHint(self, option, index: QModelIndex) -> QSize:
         lines = HEAD_LINES if index.data(KIND) == "heading" else 1
-        return QSize(int(self.wide(index.data(PARTS) or [])) + 1, int(self.line() * lines))
+        return QSize(int(self.wide(index.data(PARTS) or [], index.column())) + 1, int(self.line() * lines))
 
     def paint(self, painter: QPainter, option, index: QModelIndex) -> None:
         painter.save()
         rect = QRectF(option.rect)
         painter.setClipRect(rect)
-        kind = index.data(KIND)
-        if kind != "heading":
-            if option.state & QStyle.StateFlag.State_Selected:
-                painter.fillRect(rect, QColor(look.PANEL))
-                if index.column() == 0:
-                    painter.fillRect(QRectF(rect.left(), rect.top(), 3, rect.height()), QColor(self.accent))
-            elif option.state & QStyle.StateFlag.State_MouseOver:
-                painter.fillRect(rect, QColor(look.HOVER))
-        parts = index.data(PARTS) or []
-        under = look.ink(parts[0][1]) if parts and rowwords.COLUMNS[index.column()] in rowwords.BASED else look.Ink()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        kind, column = index.data(KIND), index.column()
+        name = rowwords.COLUMNS[column]
         line = self.line()
         top = rect.bottom() + 1 - line
-        baseline = top + (line - self.metrics.height()) / 2 + self.metrics.ascent()
-        x = rect.left() + self.metrics.horizontalAdvance(" " * PAD)
-        for words, style in parts:
-            colour, background, bold, italic = look.ink(style).over(under).drawn()
-            font, metrics = (self.bold, self.bold_metrics) if bold else (self.font, self.metrics)
+        row = QRectF(rect.left(), top, rect.width(), line)
+        if kind != "heading":
+            picked = bool(option.state & QStyle.StateFlag.State_Selected)
+            if picked or option.state & QStyle.StateFlag.State_MouseOver:
+                view = option.widget
+                width = view.viewport().width() if view is not None else rect.right() + 1
+                band(painter, QRectF(BAND_IN, rect.top() + 2, width - 2 * BAND_IN, rect.height() - 4), picked,
+                     self.accent)
+        parts = index.data(PARTS) or []
+        under = look.ink(parts[0][1]) if parts and name in rowwords.BASED else look.Ink()
+        plain, bold, plain_metrics, bold_metrics = self.by_column[column]
+        mid = top + line / 2
+        x = rect.left() + PAD + (FIRST if column == 0 else 0)
+        drawn = [(words, *look.ink(style).over(under).drawn()) for words, style in parts]
+        sign_colour = None
+        if name == "status" and kind == "session" and drawn:  # its words on a pill, in their colour
+            sign_colour = main_colour(drawn)
+            fill = next((background for *_rest, background, _bold, _italic in reversed(drawn) if background), None)
+            high = plain_metrics.height() + 2 * PILL_V
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(fill or mix(sign_colour, look.CARD, 1 - TINT)))
+            painter.drawRoundedRect(QRectF(x, mid - high / 2, self.measured(parts, column) + 2 * PILL_PAD, high),
+                                    look.RADIUS_SMALL, look.RADIUS_SMALL)
+            x += PILL_PAD
+            drawn = [(words, colour, None, is_bold, italic) for words, colour, _bg, is_bold, italic in drawn]
+        bars = [words for words, *_rest in drawn if words and set(words) <= signs.BAR]
+        share = next((int(found.group(1)) / 100 for words, *_rest in drawn
+                      if (found := re.search(r"(\d+)%", words))), None)
+        bar_done = False
+        for words, colour, background, is_bold, italic in drawn:
+            font, metrics = (bold, bold_metrics) if is_bold else (plain, plain_metrics)
             if italic:
                 font = QFont(font)
                 font.setItalic(True)
                 metrics = QFontMetricsF(font)
             painter.setFont(font)
-            wide = metrics.horizontalAdvance(words)
+            s = signs.size_for(metrics)
+            baseline = mid - metrics.height() / 2 + metrics.ascent()
+            if background:  # a badge: its words on a chip with small corners
+                high = metrics.height() + 2 * PILL_V
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(background))
+                painter.drawRoundedRect(QRectF(x, mid - high / 2, sum(piece_width(kind_, value, metrics) for
+                                                                      kind_, value in signs.pieces(words))
+                                               + 2 * CHIP_PAD, high), look.RADIUS_SMALL, look.RADIUS_SMALL)
+                x += CHIP_PAD
+            for piece, value in signs.pieces(words):
+                room = piece_width(piece, value, metrics)
+                if piece == "sign":
+                    signs.draw(painter, value, x + s / 2, mid, s, sign_colour or colour, self.table.phase)
+                elif piece == "box":
+                    signs.draw_box(painter, value, x + s / 2, mid, s, colour, look.CARD)
+                elif piece == "tree":
+                    signs.draw_tree(painter, value, x, row, s)
+                elif piece == "bar" and not bar_done:  # one bar, its share filled (the % beside it says it)
+                    cells = sum(len(found) for found in bars)
+                    length = cells * s * BAR_CELL - 4
+                    filled = share if share is not None else "".join(bars).count("▰") / max(1, cells)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(BAR_EMPTY))
+                    painter.drawRoundedRect(QRectF(x, mid - BAR_HIGH / 2, length, BAR_HIGH), 2, 2)
+                    painter.setBrush(QColor(drawn[-1][1]))
+                    painter.drawRoundedRect(QRectF(x, mid - BAR_HIGH / 2, max(BAR_HIGH, length * min(1.0, filled)),
+                                                   BAR_HIGH), 2, 2)
+                    bar_done = True
+                elif piece == "counter":  # '+2': the members not named, on a chip
+                    high = metrics.height() + 2 * PILL_V - 2
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(look.RAISED))
+                    painter.drawRoundedRect(QRectF(x, mid - high / 2, room, high), look.RADIUS_SMALL,
+                                            look.RADIUS_SMALL)
+                    painter.setPen(QColor(colour))
+                    painter.drawText(QPointF(x + CHIP_PAD, baseline), value)
+                elif piece == "text":
+                    painter.setPen(QColor(colour))
+                    painter.drawText(QPointF(x, baseline), value)
+                x += room
             if background:
-                painter.fillRect(QRectF(x, top + 2, wide, line - 4), QColor(background))
-            painter.setPen(QColor(colour))
-            painter.drawText(QPointF(x, baseline), words)
-            x += wide
+                x += CHIP_PAD
         painter.restore()
+
+
+def piece_width(kind: str, value: str, metrics: QFontMetricsF) -> float:
+    """How wide a piece (signs.pieces) is drawn in these metrics."""
+    if kind in ("sign", "box", "tree"):
+        return signs.room_for(metrics)
+    if kind == "bar":
+        return len(value) * signs.size_for(metrics) * BAR_CELL
+    if kind == "counter":
+        return metrics.horizontalAdvance(value) + 2 * CHIP_PAD
+    return metrics.horizontalAdvance(value)
+
+
+def main_colour(drawn: list) -> str:
+    """The colour most of a cell's words are in, its signs left out (a sweep of light lights a letter at a time:
+    a tie goes to the later words, never to the sign's glow)."""
+    count: dict[str, tuple[int, int]] = {}
+    for at, (words, colour, *_rest) in enumerate(drawn):
+        written = "".join(value for kind, value in signs.pieces(words) if kind == "text")
+        if written.strip():
+            count[colour] = (count.get(colour, (0, 0))[0] + len(written.strip()), at)
+    return max(count, key=count.__getitem__) if count else drawn[-1][1]
+
+
+def band(painter: QPainter, whole: QRectF, picked: bool, accent: str) -> None:
+    """A picked (or hovered) row: a band with small corners across the whole row, the picked one raised with a
+    thin accent bar at its left."""
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(look.RAISED if picked else look.HOVER))
+    painter.drawRoundedRect(whole, look.RADIUS_SMALL, look.RADIUS_SMALL)
+    if picked:
+        high = whole.height() - 14
+        painter.setBrush(QColor(accent))
+        painter.drawRoundedRect(QRectF(whole.left() + 3, whole.center().y() - high / 2, 3, high), 1.5, 1.5)
 
 
 class Table(QTreeView):
@@ -145,6 +287,7 @@ class Table(QTreeView):
         self.row = 0
         self.width_now, self.model_shown = rowwords.TITLE_WIDEST, True
         self.motion = "full"  # the window's View ▸ Reduce motion
+        self.phase = signs.STILL  # where the arc of one at work is (tick)
         self.cells = Cells(self)
         self.setItemDelegate(self.cells)
         self.grid = QStandardItemModel(0, len(rowwords.COLUMNS), self)
@@ -159,17 +302,17 @@ class Table(QTreeView):
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setFont(look.font(SIZE))
+        self.setFont(look.ui_font(SIZE))
         header = self.header()
         header.setSectionsMovable(False)
         header.setStretchLastSection(True)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        header.setFont(look.font(9, bold=True))
+        header.setFont(look.ui_font(9))
         self.setStyleSheet(
-            f"QTreeView {{ background:{look.BLACK}; border:none; outline:none; }}"
-            f"QHeaderView::section {{ background:{look.BLACK}; color:{look.MUTED}; border:none;"
-            f" border-bottom:1px solid {look.BORDER}; padding:4px 0 4px {self.cells.metrics.horizontalAdvance(' ')}px; }}")
+            f"QTreeView {{ background:{look.CARD}; border:none; outline:none; }}"
+            f"QHeaderView::section {{ background:{look.CARD}; color:{look.QUIET}; border:none;"
+            f" padding:6px 0 6px {PAD}px; }}")
         self.doubleClicked.connect(self.fold_at)
         self.label_columns()
 
@@ -270,10 +413,9 @@ class Table(QTreeView):
         as they are drawn; the last takes what is left."""
         labels = rowwords.labels(self.live, self.model_shown)
         heading = QFontMetricsF(self.header().font())
-        pad = self.cells.metrics.horizontalAdvance(" " * 2 * PAD)
         for column in range(len(rowwords.COLUMNS) - 1):
-            widest = max([heading.horizontalAdvance(labels[column]) + pad] + [
-                self.cells.wide(words.cells[column]) for words in said])
+            widest = max([heading.horizontalAdvance(labels[column]) + 2 * PAD + 4] + [
+                self.cells.wide(words.cells[column], column) for words in said])
             self.header().resizeSection(column, math.ceil(widest))
 
     def off_heading(self, row: int, step: int) -> int | None:
@@ -294,8 +436,11 @@ class Table(QTreeView):
 
     def fit(self, force: bool = False) -> None:
         """The title's room and the model's in the width there is (rowwords.title_room, in the
-        terminal's cells): the rows again where it changed."""
-        cells = int(self.viewport().width() // self.cells.metrics.horizontalAdvance(" "))
+        terminal's cells: Cells.cell, past the room the columns take here beyond the terminal's one cell either
+        side): the rows again where it changed."""
+        cell = self.cells.cell()
+        spare = len(rowwords.COLUMNS) * 2 * (PAD - cell) + 2 * PILL_PAD + FIRST + 2 * BAND_IN
+        cells = int((self.viewport().width() - spare) // cell)
         room = rowwords.title_room(cells, self.live)
         if force or room != (self.width_now, self.model_shown):
             self.width_now, self.model_shown = room
@@ -397,16 +542,17 @@ class Table(QTreeView):
     # --- motion -----------------------------------------------------------------------------------
 
     def tick(self, seconds: float) -> None:
-        """What moves, at this moment: a session at work's star and the light across its words, the red
-        of one that needs you, a folded team's members at work, a row lit after a change (not one that
-        needs you: its red says it) fading. Calm: the stars turn, a lit row is held till it goes out,
-        nothing else; no motion: all still, a lit row held too."""
+        """What moves, at this moment: a session at work's arc and the light across its words, the red
+        of one that needs you, a folded team's members at work (their arcs), a row lit after a change (not one
+        that needs you: its red says it) fading. Calm: the arcs turn, a lit row is held till it goes out,
+        nothing else; no motion: all still, a lit row held too. The star's frames are the terminal's: here
+        one at work is an arc going round (signs.WORKING), its words stay as they are."""
         listing = self.listing
         if listing is None or not (self.motions or self.flash) or not self.isVisible():
             return
         now = self.clock()
         still = self.motion == "off"
-        turning = listing if still else replace(listing, star=rowwords.star_at(seconds))
+        self.phase = signs.STILL if still else signs.phase_at(seconds)
         rows = dict(self.motions)
         if self.flash:  # a lit row's light fades, and one that went out is drawn once more without it
             rows.update({row: self.motions.get(row, "") for row, session in enumerate(self.sessions)
@@ -415,18 +561,21 @@ class Table(QTreeView):
             if row >= len(self.keys):
                 continue
             key, session = self.keys[row], self.sessions[row]
-            if session is None:  # a folded team's row: its members' stars, in the chips
+            if session is None:  # a folded team's row: its members' arcs, in the chips
                 column = COLUMN["title"]
-                parts = rowwords.row(turning, key, None).cells[column]
+                parts = rowwords.row(listing, key, None).cells[column]
             else:
                 column = COLUMN["status"]
                 parts = rowwords.row(listing, key, session).cells[column]
                 if motion and not still and not (self.motion == "calm" and motion == "pulse"):
-                    parts = rowwords.moving(parts, motion, self.accent, seconds, sweep=self.motion == "full")
+                    parts = still_star(rowwords.moving(parts, motion, self.accent, seconds,
+                                                       sweep=self.motion == "full"))
                 if motion != "pulse":
                     parts = rowwords.lit(parts, rowwords.flash_background(
                         self.accent, self.flash.get(session.session_id, now) - now, fade=self.motion == "full"))
             item = self.grid.item(row, column)
             if item is not None and item.data(PARTS) != parts:
                 item.setData(parts, PARTS)
+            if item is not None and motion == "spin" and not still:  # its arc turns, its words changed or not
+                self.viewport().update(self.visualRect(item.index()))
         self.flash = {sid: until for sid, until in self.flash.items() if until > now}

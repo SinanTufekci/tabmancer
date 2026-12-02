@@ -49,11 +49,18 @@ def as_wide_as(qapp, shown, table, cells: int) -> None:
         qapp.processEvents()
         if (table.width_now, table.model_shown) == want:
             return
-        space = table.cells.metrics.horizontalAdvance(" ")
-        have = int(table.viewport().width() // space)
+        space = table.cells.cell()  # one of the terminal's cells, as the window's title font has them
+        have = int((table.viewport().width() - spare(table, space)) // space)
         shown.resize(shown.width() + (cells - have) * space, shown.height())
     raise AssertionError(f"the window's table never had the terminal's room {want}: "
                          f"{(table.width_now, table.model_shown)}")
+
+
+def spare(table, cell: float) -> float:
+    """The room the window's columns take beyond the terminal's one cell either side (Table.fit)."""
+    from tabmancer.desktop import table as drawn
+
+    return len(COLUMNS) * 2 * (drawn.PAD - cell) + 2 * drawn.PILL_PAD + drawn.FIRST + 2 * drawn.BAND_IN
 
 
 def tui_keys(app) -> list[str]:
