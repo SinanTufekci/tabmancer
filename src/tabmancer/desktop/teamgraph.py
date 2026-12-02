@@ -240,6 +240,14 @@ def mono(points: float) -> QFont:
     return look.font(points)
 
 
+def line_font(size: float, bold: bool, fixed: bool, panel: bool) -> QFont:
+    """A line's font (look 2): words in the UI family, a readout (model, context) in the monospace; the
+    panel picture's sized in points, the others' in pixels."""
+    if panel:
+        return mono(size) if fixed else ui(size, bold)
+    return px_font(size, bold) if fixed else ui_px(round(size), bold)
+
+
 def step(points: float) -> float:
     """A line of words this large, in pixels from one to the next (the panel picture's)."""
     return round(points * 1.6)
@@ -419,7 +427,7 @@ class Said:
     colour: str
 
 
-Line = tuple[str, float, str, bool]  # words, size (px; in the panel picture points), colour, bold
+Line = tuple[str, float, str, bool, bool]  # words, size (px; in the panel picture points), colour, bold, fixed
 
 
 @dataclass
@@ -752,15 +760,17 @@ class TeamGraph(QWidget):
         own = look.DIM if closed else self.colours.get(member.name, look.TEXT)
         tone = look.DIM if closed else tone_colour(member.tone)
         star = "★ " if member.lead and self.view is not None and not self.view.peers else ""
-        lines = [(star + member.name, NAME_PT, own, True),
-                 (teamwords.member_status_words(member), STATE_PT, tone, way == "needs")]
-        return [(QFontMetricsF(ui(size, bold)).elidedText(words, Qt.TextElideMode.ElideRight, LABEL_MOST - 10),
-                 size, colour, bold) for words, size, colour, bold in lines]
+        lines = [(star + member.name, NAME_PT, own, True, False),
+                 (teamwords.member_status_words(member), STATE_PT, tone, way == "needs", False)]
+        return [(QFontMetricsF(line_font(size, bold, fixed, True)).elidedText(words, Qt.TextElideMode.ElideRight,
+                                                                              LABEL_MOST - 10),
+                 size, colour, bold, fixed) for words, size, colour, bold, fixed in lines]
 
     @staticmethod
     def label_size(lines: list[Line]) -> tuple[float, float]:
-        width = max(QFontMetricsF(ui(size, bold)).horizontalAdvance(words) for words, size, _, bold in lines) + 10
-        return width, sum(step(size) for _, size, _, _ in lines) + 2
+        width = max(QFontMetricsF(line_font(size, bold, fixed, True)).horizontalAdvance(words)
+                    for words, size, _, bold, fixed in lines) + 10
+        return width, sum(step(size) for _, size, _, _, _ in lines) + 2
 
     def orbit_plan(self, width: float, height: float) -> Plan:
         """The Orbit at this size: the lead in the middle, the others evenly round it on a ring as wide
@@ -870,8 +880,9 @@ class TeamGraph(QWidget):
             wide, high = self.label_size(made)
             wide = min(wide, col - ROW_R - 6)
             box = QRectF(max(2.0, spot.x() - wide / 2), spot.y() + ROWS_LEAD_R + GAP, wide, high)
-            words[lead] = (box, [(QFontMetricsF(ui(size, bold)).elidedText(said, Qt.TextElideMode.ElideRight, wide - 4),
-                                  size, colour, bold) for said, size, colour, bold in made])
+            words[lead] = (box, [(QFontMetricsF(line_font(size, bold, fixed, True)).elidedText(
+                said, Qt.TextElideMode.ElideRight, wide - 4), size, colour, bold, fixed)
+                for said, size, colour, bold, fixed in made])
         if self.you:
             radius[YOU] = 9.0
             spots[YOU] = QPointF(4 + 17, height - PANEL_FOOT / 2)
@@ -885,11 +896,11 @@ class TeamGraph(QWidget):
         closed = way == "closed"
         own = look.DIM if closed else self.colours.get(member.name, look.TEXT)
         tone = look.DIM if closed else tone_colour(member.tone)
-        lines: list[Line] = [(member.name, NAME_PT, own, True),
-                             (teamwords.member_status_words(member), FACTS_PT, tone, way == "needs")]
+        lines: list[Line] = [(member.name, NAME_PT, own, True, False),
+                             (teamwords.member_status_words(member), FACTS_PT, tone, way == "needs", False)]
         facts = facts_line(member)
         if facts and width > ROWS_FACTS_FROM:
-            lines.append((facts, FACTS_PT, look.DIM if closed else look.QUIET, False))
+            lines.append((facts, FACTS_PT, look.DIM if closed else look.QUIET, False, True))
         return lines
 
     def panel_wire(self, a: str, b: str, spots: dict[str, QPointF], plan: Plan) -> QPainterPath:
@@ -1079,17 +1090,19 @@ class TeamGraph(QWidget):
         tone = look.DIM if closed else tone_colour(member.tone)
         star = "★ " if member.lead and self.view is not None and not self.view.peers else ""
         sizes = self.line_sizes(kept)
-        lines: list[Line] = [(star + member.name, sizes[0], own, True)]
+        lines: list[Line] = [(star + member.name, sizes[0], own, True, False)]
         if self.small and kept > 1:
-            lines.append((member.label, sizes[1], tone, False))
+            lines.append((member.label, sizes[1], tone, False, False))
         elif kept > 1:
-            lines.append((teamwords.member_status_words(member), sizes[1], tone, way == "needs"))
+            lines.append((teamwords.member_status_words(member), sizes[1], tone, way == "needs", False))
             facts = facts_line(member)
             if facts and kept > 2:
-                lines.append((facts, sizes[2], look.MUTED if way not in ("closed", "resting") else look.DIM, False))
+                lines.append((facts, sizes[2], look.MUTED if way not in ("closed", "resting") else look.DIM, False,
+                              True))
         room = self.area().width() - 10 if self.small else min(self.area().width() - 10, 230 * self.sizes()[1])
-        return [(QFontMetricsF(px_font(size, bold)).elidedText(words, Qt.TextElideMode.ElideRight, room),
-                 size, colour, bold) for words, size, colour, bold in lines]
+        return [(QFontMetricsF(line_font(size, bold, fixed, False)).elidedText(words, Qt.TextElideMode.ElideRight,
+                                                                               room),
+                 size, colour, bold, fixed) for words, size, colour, bold, fixed in lines]
 
     def placed_words(self, spots: dict[str, QPointF], grow: dict[str, float]) -> dict[str, tuple[QRectF, list[Line]]]:
         """Where each member's words go: under it (out to its side of the ring when it stands to a side),
@@ -1118,9 +1131,9 @@ class TeamGraph(QWidget):
                 continue
             spot, r = spots[name], self.radius.get(name, 16)
             lines = self.words_of(member, kept)
-            width = max(QFontMetricsF(px_font(size, bold)).horizontalAdvance(words)
-                        for words, size, _, bold in lines) + 8
-            height = sum(size + 3.5 for _, size, _, _ in lines) + 2
+            width = max(QFontMetricsF(line_font(size, bold, fixed, False)).horizontalAdvance(words)
+                        for words, size, _, bold, fixed in lines) + 8
+            height = sum(size + 3.5 for _, size, _, _, _ in lines) + 2
             side = spot.x() - centre.x()
             if name == lead or abs(side) <= 0.3 * rx:
                 left = spot.x() - width / 2
@@ -1177,7 +1190,7 @@ class TeamGraph(QWidget):
         if self.view is None or not self.view.members:
             p.fillRect(event.rect(), QColor(self.ground()))
             p.setPen(QColor(look.DIM))
-            p.setFont(ui(STATE_PT) if self.panel else look.font(9))
+            p.setFont(ui(STATE_PT) if self.panel else ui(9))
             p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter,
                        "Reading the team…" if self.view is None else "No members yet.")
             return
@@ -1237,7 +1250,7 @@ class TeamGraph(QWidget):
         assert self.view is not None
         if self.view.lead is None and not self.small:
             p.setPen(QColor(look.DIM))
-            p.setFont(ui(STATE_PT) if self.panel else px_font(11 * self.sizes()[1]))
+            p.setFont(ui(STATE_PT) if self.panel else ui_px(round(11 * self.sizes()[1])))
             p.drawText(QRectF(centre.x() - 60, centre.y() - 9, 120, 18), Qt.AlignmentFlag.AlignCenter, "peers")
         self.draw_wires(p, spots, now)
         for name, spot in self.went.items():
@@ -1358,7 +1371,7 @@ class TeamGraph(QWidget):
             bold, plain = ui(CAPTION_PT, True), ui(CAPTION_PT)
         else:
             size = 9.0 if self.small else 11.5 * self.sizes()[1]
-            bold, plain = px_font(size, True), px_font(size)
+            bold, plain = ui_px(round(size), True), ui_px(round(size))
         middle = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         newest = self.caption(now)
         for k, (said, show) in enumerate(newest):
@@ -1380,7 +1393,7 @@ class TeamGraph(QWidget):
         """The first words of each message in flight, riding over its head (full motion, wide only)."""
         if self.mode != "full" or self.compact or not self.words_over:
             return
-        font = look.font(8.2)
+        font = ui(8.2)
         metrics = QFontMetricsF(font)
         for flight in self.flights:
             if not flight.start <= now < flight.lands:
@@ -1418,7 +1431,7 @@ class TeamGraph(QWidget):
 
     def draw_bubbles(self, p: QPainter, spots: dict[str, QPointF], now: float) -> None:
         """Each bubble pops up over its receiver, its tail at it, and fades as it goes (calm: it just shows)."""
-        font = look.font(8.8)
+        font = ui(8.8)
         metrics = QFontMetricsF(font)
         for flight, since in self.bubbles(now):
             spot = spots.get(flight.receiver)
@@ -1469,7 +1482,7 @@ class TeamGraph(QWidget):
         p.setBrush(QColor("#0d0d0d"))
         box = QRectF(spot.x() - width / 2, spot.y() - high / 2, width, high)
         p.drawRoundedRect(box, look.RADIUS, look.RADIUS)
-        p.setFont(ui(STATE_PT, True) if self.panel else px_font(high * 0.68, True))
+        p.setFont(ui(STATE_PT, True) if self.panel else ui_px(round(high * 0.68), True))
         p.setPen(QColor(look.TEXT))
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, "you")
 
@@ -1527,7 +1540,7 @@ class TeamGraph(QWidget):
                       Qt.PenStyle.DashLine if closed else Qt.PenStyle.SolidLine))
         p.setBrush(self.fill_of(member))
         p.drawEllipse(spot, r, r)
-        p.setFont(ui_px(round(r * 0.72), True) if self.panel else px_font(r * 0.78, True))
+        p.setFont(ui_px(round(r * (0.72 if self.panel else 0.78)), True))
         p.setPen(QColor(look.DIM if closed else own))
         p.drawText(QRectF(spot.x() - r, spot.y() - r, r * 2, r * 2), Qt.AlignmentFlag.AlignCenter, name[:1].upper())
         if member.unread:
@@ -1556,9 +1569,9 @@ class TeamGraph(QWidget):
             p.setBrush(tinted(look.SUNKEN, 200))
             p.drawRoundedRect(box, look.RADIUS_SMALL, look.RADIUS_SMALL)
         top = box.top() + 1
-        for words, size, colour, bold in lines:
+        for words, size, colour, bold, fixed in lines:
             high = step(size) if self.panel else size + 3.5
-            p.setFont(ui(size, bold) if self.panel else px_font(size, bold))
+            p.setFont(line_font(size, bold, fixed, self.panel))
             p.setPen(QColor(colour))
             p.drawText(QRectF(box.left(), top, box.width(), high), Qt.AlignmentFlag.AlignCenter, words)
             top += high
@@ -1567,11 +1580,11 @@ class TeamGraph(QWidget):
         """A member's row in the panel's Rows: its name, its state word, and its model and context to the
         right (in the dashboard's monospace), each elided to its room."""
         middle = Qt.AlignmentFlag.AlignVCenter
-        (name, name_pt, own, _), (state, state_pt, tone, loud), *facts = lines
+        (name, name_pt, own, _, _), (state, state_pt, tone, loud, _), *facts = lines
         name_font = ui(name_pt, True)
         name_w = min(QFontMetricsF(name_font).horizontalAdvance(name) + 10, box.width() * 0.42)
         facts_w = 0.0
-        facts_font = mono(FACTS_PT)
+        facts_font = line_font(FACTS_PT, False, True, True)
         if facts:
             facts_w = QFontMetricsF(facts_font).horizontalAdvance(facts[0][0]) + 4
             facts_w = min(facts_w, max(0.0, box.width() * 0.4))
@@ -1586,7 +1599,7 @@ class TeamGraph(QWidget):
         p.drawText(QRectF(box.left() + name_w, box.top(), state_w, box.height()), Qt.AlignmentFlag.AlignLeft | middle,
                    QFontMetricsF(state_font).elidedText(state, Qt.TextElideMode.ElideRight, state_w))
         if facts:
-            words, _, colour, _ = facts[0]
+            words, _, colour, _, _ = facts[0]
             p.setFont(facts_font)
             p.setPen(QColor(colour))
             p.drawText(QRectF(box.right() - facts_w, box.top(), facts_w, box.height()),

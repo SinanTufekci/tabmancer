@@ -936,3 +936,34 @@ def test_without_words_over_the_line_at_the_foot_says_it_alone(graph, monkeypatc
         assert any("message 0 from lead to api" == s.words for s, _ in g.caption(g.clock.at))
         assert corners and max(corners) <= look.RADIUS  # look 2: no corner rounder than a card's
     assert boxes[True] == boxes[False] + 1  # a rider's box, on its way
+
+
+@pytest.mark.parametrize("kind", ["full", "compact", "panel"])
+def test_words_are_in_the_ui_family_and_only_model_and_context_in_the_monospace(graph, monkeypatch, kind):
+    """Look 2's font rule in every picture: names, state words, 'you' and the foot line's message in the
+    UI family; a member's model and context (a readout) in the monospace."""
+    drawn: list[tuple[str, str]] = []
+    draw = QPainter.drawText
+    monkeypatch.setattr(QPainter, "drawText", lambda painter, *args: (
+        drawn.extend((painter.font().family(), a) for a in args if isinstance(a, str)), draw(painter, *args))[1])
+    g = graph(compact=kind == "compact", panel=kind == "panel")
+    members = [replace(m, context=0.22) for m in resting_team().members]
+    g.set(replace(resting_team(), members=members), said((teams.YOU, "lead"), ("lead", "api")), COLOURS)
+    if kind == "panel":  # the Rows (as where the Orbit does not fit), wide enough for model and context
+        monkeypatch.setattr(g, "fits", lambda width: False)
+        g.resize(480, g.heightForWidth(480))
+    g.clock.at += 5
+    drawn.clear()
+    g.grab()
+    ui, mono = look.ui_family(), look.mono_family()
+    assert ui != mono
+    words = {text: family for family, text in drawn}
+    assert words["api"] == ui and words["you"] == ui
+    assert words["message 1 from lead to api"] == ui
+    assert words[next(t for t in words if t.startswith("lead → api"))] == ui
+    if kind != "compact":  # the narrow picture shows a name and a word, no readout
+        assert words["idle"] == ui
+        readouts = [family for text, family in words.items() if "22%" in text]
+        assert readouts and set(readouts) == {mono}
+    assert {family for family, _ in drawn} <= {ui, mono}
+    assert all(family == mono for family, text in drawn if text.isdigit() or "%" in text)
