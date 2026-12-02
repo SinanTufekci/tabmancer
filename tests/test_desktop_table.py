@@ -105,12 +105,112 @@ def test_the_rows_are_rowwords_rows_over_the_sessions_shown(qapp, shown_table):
     shown = shown_table(snap)
     listing = shown.listing
     expected = [(key, list(rowwords.row(listing, key, session).cells)) for key, session in rowwords.keys(listing)]
+    expected = [(key, list(table.head_status(listing, key, rowwords.RowWords(tuple(cells)))[0].cells))
+                if key.startswith(rowwords.TEAM_ROW) else (key, cells) for key, cells in expected]
     assert rows_of(shown) == expected
     keys = [key for key, _ in expected]
     assert keys[0] == f"{rowwords.HEADING}open" and f"{rowwords.HEADING}pinned" in keys
     assert f"{rowwords.TEAM_ROW}shop" in keys and "api-1" not in keys  # folded, as the list starts
     assert labels_of(shown) == rowwords.labels(False, True)
     assert listing.width == shown.width_now and shown.model_shown
+
+
+def by_state_world(**states):
+    """world() with the shop's ui open too (asking for your OK), its members' states as given."""
+    snap = world()
+    ui = running("ui-1", states.get("ui", "permission"), project="shop")
+    lead = running("lead-1", states.get("lead", "busy"), project="shop")
+    api = running("api-1", states.get("api", "busy"), project="shop")
+    snap.sessions.update({"ui-1": ui, "lead-1": lead, "api-1": api})
+    state = snap.team_states["shop"]
+    snap.team_states["shop"] = teams.TeamState(state.team, {"lead": lead, "api": api, "ui": ui}, [])
+    return snap
+
+
+def test_open_now_goes_by_state_a_team_one_block_at_its_most_urgent_members_place(qapp, shown_table):
+    """Sinan's order (2026-12-02): needs you, waiting for you, at work, the rest; a team one block where its most
+    urgent member goes, the lead first in it, then its members by state; between equals by project, then title.
+    The team's row says that member's state on its pill, the others counted beside it."""
+    shown = shown_table(world())
+    assert shown.keys[:5] == [f"{rowwords.HEADING}open", "asks", "waits", "busy", f"{rowwords.TEAM_ROW}shop"]
+    shown = shown_table(by_state_world())  # ui asks for your OK: the team goes up beside asks (a < s)
+    team = f"{rowwords.TEAM_ROW}shop"
+    assert shown.keys[:5] == [f"{rowwords.HEADING}open", "asks", team, "waits", "busy"]
+    shown.fold("shop")
+    at = shown.keys.index(team)
+    assert shown.keys[at:at + 4] == [team, "lead-1", "ui-1", "api-1"]  # the lead, then the one asking
+    status = table.COLUMN["status"]
+    said = shown.grid.item(at, status).data(table.PARTS)
+    ui = shown.listing.sessions["ui-1"]
+    pill = rowwords.row(shown.listing, "ui-1", ui).cells[status]
+    assert said[:len(pill)] == pill and shown.pills[at] == len(pill)  # its pill: the asking member's own words
+    assert [words.strip() for words, _style in said[len(pill):]] == ["✶ 2"]  # the two at work, counted
+    shown.set_motion("off")
+    picture = shown.viewport().grab().toImage()
+    rect = shown.visualRect(shown.grid.index(at, status))
+    fill = look.ink(pill[0][1]).background
+    y = rect.center().y()
+    filled = [x for x in range(rect.left(), rect.right()) if picture.pixelColor(x, y).name() == fill]
+    assert filled
+    clear = {picture.pixelColor(x, y).name() for x in range(filled[-1] + 2, filled[-1] + table.PILL_PAD)}
+    assert clear == {look.CARD.lower()}  # the counts after the pill's own room, not on its edge
+    calm = shown_table(by_state_world(ui="busy"))  # nobody asks: the team among those at work, by project
+    assert calm.keys[:5] == [f"{rowwords.HEADING}open", "asks", "waits", "busy", team]
+
+
+def test_columns_drawn_wider_than_the_room_cut_the_title_not_the_last_column(qapp, shown_table, monkeypatch):
+    """A wide Status (a team's pill and its counts, a background command) takes room the terminal's cells never
+    counted: the title gives it up, so every column fits and the last one's words are not cut off. (Here the
+    other columns are counted short, so the title is given too much.)"""
+    snap = by_state_world()
+    snap.sessions["bg"] = running("bg", "shell", title="Watch the build and tell me when it breaks " * 2)
+    monkeypatch.setitem(rowwords.OTHER_COLUMNS, "picker", 30)
+    wide = shown_table(snap, width=900)
+    assert wide.squeeze > 0 and wide.listing.width == max(rowwords.TITLE_MIN, wide.width_now - wide.squeeze)
+    said = [rowwords.row(wide.listing, key, one) for key, one in rowwords.keys(wide.listing)]
+    assert wide.over(said) == 0  # as drawn (the team's pill aside: narrower than the background command's)
+    assert sum(wide.widths(said)) <= wide.viewport().width()
+    calm = world()
+    wide.set(calm, shown_of(calm))  # the wide ones gone: the title gets its room back
+    assert wide.squeeze == 0 and wide.listing.width == wide.width_now
+    monkeypatch.undo()
+    roomy = shown_table(world(), width=1900)
+    assert roomy.squeeze == 0 and roomy.listing.width == roomy.width_now
+
+
+def test_by_state_off_the_window_keeps_the_terminals_order_and_team_row(qapp, shown_table):
+    snap = by_state_world()
+    shown = table.Table(ACCENT)
+    shown.by_state = False
+    shown.resize(1300, 600)
+    shown.set(snap, shown_of(snap))
+    try:
+        team = f"{rowwords.TEAM_ROW}shop"
+        assert shown.keys[:2] == [f"{rowwords.HEADING}open", team]  # the teams first, as the terminal has them
+        listing = shown.listing
+        assert rows_of(shown) == [(key, list(rowwords.row(listing, key, one).cells))
+                                  for key, one in rowwords.keys(listing)]
+        assert not shown.pills
+    finally:
+        shown.deleteLater()
+
+
+def test_a_row_that_moves_keeps_its_pick(qapp, shown_table):
+    snap = world()
+    shown = shown_table(snap)
+    said = []
+    shown.picked.connect(said.append)
+    assert shown.show_key("busy") and said[-1] == "busy"
+    before = shown.keys.index("busy")
+    snap.sessions["busy"] = running("busy", "blocked", title="Add --json output to the list command")
+    shown.set(snap, shown_of(snap))  # it needs you now: up it goes, the pick with it
+    assert shown.keys.index("busy") < before
+    assert shown.pick == "busy" and shown.currentIndex().row() == shown.keys.index("busy") and said[-1] == "busy"
+    shown.setFocus()
+    qapp.processEvents()
+    picture = shown.viewport().grab().toImage()  # the table has the keys: its picked row raised, no focus frame over it
+    rect = shown.visualRect(shown.grid.index(shown.keys.index("busy"), table.COLUMN["title"]))
+    assert picture.pixelColor(rect.right() - 3, rect.center().y()).name() == look.RAISED.lower()
 
 
 def test_the_cursor_skips_headings_and_a_teams_row_unfolds(qapp, shown_table):

@@ -80,3 +80,42 @@ def test_a_note_names_a_member_by_its_team_and_any_other_session_by_its_project(
     one = dataclasses.replace(session(), session_id="one")  # in C:/work/demo: its project is demo
     assert VM.who(one, {"one": ("shop", "api")}) == "shop: api"
     assert VM.who(one, {"other": ("shop", "ui")}) == one.project == "demo"
+
+
+def test_open_now_by_state_teams_as_blocks_the_terminals_order_without_it():
+    """group(by_state_too): OPEN NOW by what is going on, a team one block at its most urgent open member's rank
+    (its lead first, then its members by state, a closed one last), a lone session at its own; between equals by
+    project, then title. Without it the order shown keeps (the terminal's: rows stay put under the mouse); the
+    pinned and the rest as they were either way."""
+    from tabmancer import teams
+
+    def one(sid, live="", project="demo", title="", exit=Exit.RUNNING, status=Status.RUNNING):
+        return Session(session_id=sid, path=None, cwd=f"C:/work/{project}", status=status, exit=exit,
+                       live_state=live, title=title or sid)
+
+    lone = [one("b-busy", "busy", "beta"), one("a-busy", "busy", "alpha", "Zed"), one("a-busy2", "busy", "alpha", "Abe"),
+            one("idle", "idle", "zeta"), one("asks", "permission", "omega"), one("rests", "resting", "alpha")]
+    lead, api, ui = one("lead", "busy", "shop"), one("api", "resting", "shop"), one("ui", "blocked", "shop")
+    gone = one("qa", project="shop", exit=Exit.CLEAN, status=Status.DONE)
+    shop = teams.new_team("shop", "C:/work/shop", "Ship it", teams.parse_members("api: a; ui: b; qa: c"))
+    states = {"shop": teams.TeamState(shop, {"lead": lead, "api": api, "ui": ui, "qa": gone}, [])}
+    old = one("old", exit=Exit.CLEAN, status=Status.DONE)
+    shown = VM.visible([*lone, lead, api, ui, gone, old], lambda s: False)
+
+    def ids(grouped, name="open"):
+        return [s.session_id for s in dict(grouped.groups)[name]]
+
+    sorted_now = VM.group(shown, set(), states, by_state_too=True)
+    # the team needs you (ui): with asks at 0, shop after omega; then idle; then at work by project and title
+    assert ids(sorted_now) == ["asks", "lead", "ui", "api", "qa", "idle", "a-busy2", "a-busy", "b-busy", "rests"]
+    assert [name for name, _ in {s.team.name: m for s, m in sorted_now.blocks}["shop"]] == \
+        ["lead", "ui", "api", "qa"]
+    assert ids(sorted_now, "rest") == ["old"]
+    kept = VM.group(shown, set(), states)  # off: the teams first, then the order shown
+    assert ids(kept) == ["lead", "api", "ui", "qa", "a-busy", "a-busy2", "rests", "b-busy", "asks", "idle"]
+    assert [name for name, _ in kept.blocks[0][1]] == ["lead", "api", "ui", "qa"]
+    calm = {"shop": teams.TeamState(shop, {"lead": lead, "api": api, "ui": one("ui", "busy", "shop"), "qa": gone}, [])}
+    shown = VM.visible([*lone, lead, api, calm["shop"].sessions["ui"], gone, old], lambda s: False)
+    assert ids(VM.group(shown, set(), calm, by_state_too=True)) == [
+        "asks", "idle", "a-busy2", "a-busy", "b-busy", "lead", "ui", "api", "qa", "rests"]  # at work: shop after beta
+    assert VM.urgency(gone) == 4 and VM.urgency(ui) == 0

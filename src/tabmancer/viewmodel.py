@@ -229,8 +229,9 @@ def block_open(block: Block) -> bool:
 @dataclass
 class Groups:
     """The sessions shown, in the groups the list heads: open (the teams with a member open first,
-    closed members too), pinned, the rest. A team with nobody open heads a row where its newest member
-    would be. members: session id -> (team, member); placed: group -> the teams heading rows in it."""
+    closed members too; by_state, the teams and the lone sessions together by what they do), pinned, the
+    rest. A team with nobody open heads a row where its newest member would be. members: session id ->
+    (team, member); placed: group -> the teams heading rows in it."""
 
     groups: list[tuple[str, list[Session]]]
     blocks: list[Block]
@@ -254,14 +255,46 @@ def team_blocks(shown: list[Session], team_states: dict[str, TeamState]) -> list
     return blocks
 
 
-def group(shown: list[Session], pinned: set[str], team_states: dict[str, TeamState], teams_too: bool = True) -> Groups:
-    """Split the sessions shown (already sorted: open first) into the list's groups."""
+def urgency(session: Session) -> int:
+    """How soon a session in a team's block wants you: an open one's rank (state_of: 0 needs you ... 3),
+    a closed member after every open one."""
+    return state_of(session)[2] if session.exit is Exit.RUNNING else 4
+
+
+def by_state(block: Block) -> Block:
+    """A team's block with its members by what they do: the lead first, then the most urgent, the team's
+    order between equals."""
+    state, listed = block
+    lead = {m.name for m in state.team.members if m.lead}
+    return state, sorted(listed, key=lambda pair: (pair[0] not in lead, urgency(pair[1])))
+
+
+def by_urgency(blocks: list[Block], lone: list[Session]) -> list[Session]:
+    """OPEN NOW by what is going on: each team as one block at its most urgent open member's rank, each
+    lone open session at its own; between equals by project, then title (the team's name), so the order
+    holds still while nothing changes."""
+    units = [((min(urgency(s) for _, s in listed), listed[0][1].project.casefold(), state.team.name.casefold(),
+               state.team.name), [s for _, s in listed]) for state, listed in blocks]
+    units += [((urgency(s), s.project.casefold(), s.title.casefold(), s.session_id), [s]) for s in lone]
+    return [s for _, items in sorted(units, key=lambda unit: unit[0]) for s in items]
+
+
+def group(shown: list[Session], pinned: set[str], team_states: dict[str, TeamState], teams_too: bool = True,
+          by_state_too: bool = False) -> Groups:
+    """Split the sessions shown (already sorted: open first) into the list's groups. by_state_too (the
+    window's list): OPEN NOW by what is going on (by_urgency), a team's members by it too (by_state); off,
+    the order shown keeps (the terminal's: rows stay put under the mouse)."""
     blocks = team_blocks(shown, team_states) if teams_too else []
+    if by_state_too:
+        blocks = [by_state(block) for block in blocks]
     members = {s.session_id: (state.team.name, name) for state, team in blocks for name, s in team}
     in_teams = [s for block in blocks if block_open(block) for _, s in block[1]]
     taken = {s.session_id for s in in_teams}
     others = [s for s in shown if s.session_id not in taken]  # a closed team's members stay in place
     open_now = in_teams + [s for s in others if s.exit is Exit.RUNNING]
+    if by_state_too:
+        open_now = by_urgency([block for block in blocks if block_open(block)],
+                              [s for s in others if s.exit is Exit.RUNNING])
     pins = [s for s in others if s.exit is not Exit.RUNNING and s.session_id in pinned]
     rest = [s for s in others if s.exit is not Exit.RUNNING and s.session_id not in pinned]
     found = [(name, items) for name, items in (("open", open_now), ("pinned", pins), ("rest", rest)) if items]

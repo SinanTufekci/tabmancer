@@ -117,11 +117,13 @@ peers as one.
 ![A team heading OPEN NOW as one row: each member a name with a sign of what it is doing, and its preview with each member's wire and the messages along it](team-rows.png)
 
 While any of its members is open, the team is one card on the board, its members as chips, and
-in the Table it heads OPEN NOW as one row: the team's name, then each member's name after a
+in the Table it is one row in OPEN NOW, placed where its most urgent member goes (in the
+terminal dashboard it heads OPEN NOW): the team's name, then each member's name after a
 sign of what it is doing (red `●`
 when it waits for you, `!` when it needs you, Claude's turning star while it works, a grey
 `●` when it is idle, waiting for its lead, amber `◐` when it stopped at a usage limit, `▲`
-when it was cut off), what the open ones are doing in all (`● 1  ✶ 2`, with the same signs),
+when it was cut off), what the open ones are doing in all (`● 1  ✶ 2`, with the same signs;
+in the window the most urgent one's status comes first on its pill, the others counted beside it),
 and the tokens it has used. When the
 names do not fit, the quietest are counted (`+2`, red if one of them waits for you too), so
 whoever waits for you stays named. `j` goes to the next member waiting for you and shows its

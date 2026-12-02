@@ -180,6 +180,7 @@ async def test_the_windows_table_lists_the_terminals_rows_row_for_row(qapp, side
         await wait_until(pilot, lambda: len(app.sessions) >= len(demo.SESSIONS), "the terminal's first rows",
                          WAIT_SECONDS)
         shown = window(1700)
+        shown.table.by_state = False  # the terminal's order and team rows (the window sorts OPEN NOW by state)
         read(qapp, shown)
         assert shown.selected == app.selected == app.preselected != set()  # open at the made-up shutdown: ticked
         shown.set_view("table")

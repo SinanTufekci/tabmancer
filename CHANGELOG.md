@@ -21,6 +21,17 @@
   band with the accent bar. One at work has an arc going round instead of a star changing shape;
   View > Reduce motion holds it still. The Projects panel draws its marks and its picked line the
   same way, and its legend uses the same signs.
+- **Open sessions sorted by what they need.** In the window's Sessions table, OPEN NOW lists
+  the sessions that need you or your OK first, then those waiting for you, then those at work
+  or running a command in the background, then the rest (at a limit, idle). A team stays one
+  block (its row with its members under it) and goes where its most urgent member goes; inside
+  it the lead comes first, then the members by the same order. A team's row shows that member's
+  status on its pill, with the others counted beside it. Sessions alone keep a row each, and
+  EARLIER is unchanged. The row you picked stays picked when it moves. The terminal dashboard
+  keeps its order.
+- **The picked row keeps its look while the table has the keys.** A blue tint no longer covers
+  it, its status pill included. When a wide status needs more room, the title gives it up, so
+  the last column is no longer cut off.
 - **Words in the window's font everywhere else too.** The top bar, the menus, the find box, the
   Board's cards and lane headings, the Preview's buttons, a team member's card, the charts' titles
   and Bit's bubble are in Segoe UI Variable (the system's font elsewhere); monospace stays for

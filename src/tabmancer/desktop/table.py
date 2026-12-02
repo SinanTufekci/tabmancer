@@ -14,13 +14,18 @@ on its [ ]) shows [x], as there; the Open as column says how m left it.
 Look 2 (Sinan's pick, 2026-11-30): the same words, drawn as an app draws them: the window's font (mono for ids,
 models and numbers), the signs painted (signs), a session's Status on a pill, a context bar as one bar, the
 picked row a raised band with the accent bar. What moves is calm: one at work has an arc going round (never the
-star's frames), what needs you breathes."""
+star's frames), what needs you breathes.
+
+Sorted by state (Sinan, 2026-12-02): OPEN NOW goes by what is going on (viewmodel.group, by_state_too), a team
+as one block at its most urgent member's place, the lead first in it; a team's row says that member's state on
+its Status pill (head_status), the others counted beside it. The terminal's list keeps its order."""
 
 from __future__ import annotations
 
 import math
 import re
 import time
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
 from functools import partial
 
@@ -40,7 +45,7 @@ from .. import picks, rowwords
 from .. import viewmodel as VM
 from ..launch import Mode
 from ..palette import mix
-from ..sessions import Session
+from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import look, signs
 
@@ -69,6 +74,28 @@ def still_star(parts: list[tuple[str, str]]) -> list[tuple[str, str]]:
     if parts and parts[0][0][:1] in rowwords.STAR and parts[0][0][1:] == " ":
         return [(f"{signs.WORKING} ", parts[0][1]), *parts[1:]]
     return parts
+
+
+def head_status(listing: rowwords.Listing, key: str, words: rowwords.RowWords) -> tuple[rowwords.RowWords, int]:
+    """A team's row with its most urgent open member's Status (its own row's words: the pill) first and the other
+    open members counted beside it, as the terminal's team row counts them; how many parts the pill takes. A team
+    with nobody open as it was, no pill."""
+    open_now = [s for _, s in rowwords.team_members(listing, key.removeprefix(rowwords.TEAM_ROW))
+                if s.exit is Exit.RUNNING]
+    if not open_now:
+        return words, 0
+    urgent = min(open_now, key=VM.urgency)  # the lead first among equals (the block's order)
+    column = COLUMN["status"]
+    pill = still_star(rowwords.row(listing, urgent.session_id, urgent).cells[column])
+    doing = Counter(VM.state_id(s) for s in open_now if s is not urgent)
+    order = list(rowwords.TEAM_GLYPHS)
+    counted = []
+    for what in sorted(doing, key=lambda state: order.index(state) if state in order else len(order)):
+        glyph, style = rowwords.TEAM_GLYPHS.get(what, ("●", rowwords.MUTED))
+        counted.append((f"  {glyph} {doing[what]}", style))
+    cells = list(words.cells)
+    cells[column] = [*pill, *counted]
+    return rowwords.RowWords(tuple(cells), words.motion), len(pill)
 
 
 def drawer_key(key: str) -> str:
@@ -157,21 +184,28 @@ class Cells(QStyledItemDelegate):
         x = rect.left() + PAD + (FIRST if column == 0 else 0)
         drawn = [(words, *look.ink(style).over(under).drawn()) for words, style in parts]
         sign_colour = None
-        if name == "status" and kind == "session" and drawn:  # its words on a pill, in their colour
-            sign_colour = main_colour(drawn)
-            fill = next((background for *_rest, background, _bold, _italic in reversed(drawn) if background), None)
+        pilled = 0  # the parts on the Status pill: a session's all, a team's its most urgent member's (head_status)
+        if name == "status":
+            pilled = len(drawn) if kind == "session" else self.table.pills.get(index.row(), 0) if kind == "team" else 0
+        if pilled:  # its words on a pill, in their colour
+            inside = drawn[:pilled]
+            sign_colour = main_colour(inside)
+            fill = next((background for *_rest, background, _bold, _italic in reversed(inside) if background), None)
             high = plain_metrics.height() + 2 * PILL_V
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(fill or mix(sign_colour, look.CARD, 1 - TINT)))
-            painter.drawRoundedRect(QRectF(x, mid - high / 2, self.measured(parts, column) + 2 * PILL_PAD, high),
-                                    look.RADIUS_SMALL, look.RADIUS_SMALL)
+            painter.drawRoundedRect(QRectF(x, mid - high / 2, self.measured(parts[:pilled], column) + 2 * PILL_PAD,
+                                           high), look.RADIUS_SMALL, look.RADIUS_SMALL)
             x += PILL_PAD
-            drawn = [(words, colour, None, is_bold, italic) for words, colour, _bg, is_bold, italic in drawn]
+            drawn = [(words, colour, None, is_bold, italic) for words, colour, _bg, is_bold, italic in inside] +                 drawn[pilled:]
         bars = [words for words, *_rest in drawn if words and set(words) <= signs.BAR]
         share = next((int(found.group(1)) / 100 for words, *_rest in drawn
                       if (found := re.search(r"(\d+)%", words))), None)
         bar_done = False
-        for words, colour, background, is_bold, italic in drawn:
+        for at, (words, colour, background, is_bold, italic) in enumerate(drawn):
+            if at == pilled and pilled:  # past the pill: its room on the right, the rest in their own colours
+                x += PILL_PAD
+                sign_colour = None
             font, metrics = (bold, bold_metrics) if is_bold else (plain, plain_metrics)
             if italic:
                 font = QFont(font)
@@ -283,9 +317,12 @@ class Table(QTreeView):
         self.keys: list[str] = []
         self.sessions: list[Session | None] = []
         self.motions: dict[int, str] = {}  # row -> how it moves
+        self.pills: dict[int, int] = {}  # a team's row -> the parts of its Status on the pill (head_status)
+        self.by_state = True  # OPEN NOW by what is going on (VM.group's by_state_too); off, the terminal's order
         self.pick: str | None = None  # the key of the row picked
         self.row = 0
         self.width_now, self.model_shown = rowwords.TITLE_WIDEST, True
+        self.squeeze = 0  # cells the title gives up when the columns as drawn come out wider than the room (show_rows)
         self.motion = "full"  # the window's View ▸ Reduce motion
         self.phase = signs.STILL  # where the arc of one at work is (tick)
         self.cells = Cells(self)
@@ -296,7 +333,7 @@ class Table(QTreeView):
         self.setItemsExpandable(False)
         self.setIndentation(0)
         self.setUniformRowHeights(False)
-        self.setAllColumnsShowFocus(True)
+        self.setAllColumnsShowFocus(False)  # the picked row says it (band): no focus frame tinting it over
         self.setMouseTracking(True)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -354,9 +391,11 @@ class Table(QTreeView):
         snap = self.snap
         if snap is None:
             return None
-        grouped = VM.group(self.shown, snap.pinned, snap.team_states, teams_too=not self.live)
+        grouped = VM.group(self.shown, snap.pinned, snap.team_states, teams_too=not self.live,
+                           by_state_too=self.by_state)
         return rowwords.Listing(
-            grouped, snap.sessions, snap.team_states, self.accent, self.width_now, model_shown=self.model_shown,
+            grouped, snap.sessions, snap.team_states, self.accent, max(rowwords.TITLE_MIN, self.width_now - self.squeeze),
+            model_shown=self.model_shown,
             live=self.live, unfolded=frozenset(self.unfolded), selected=self.ticked, pinned=snap.pinned,
             is_hidden=partial(in_hidden, snap.hidden), armed=snap.armed, queued=snap.queued, tokens=snap.session_tokens,
             default_cap=picks.cap_tokens(picks.default_cap()), modes=dict(self.modes), star=star)
@@ -364,12 +403,17 @@ class Table(QTreeView):
     def show_rows(self) -> None:
         """The rows again: in place where they are the same rows, else made anew; the pick kept on its row,
         or on the one that took its place (VM.kept_row)."""
+        self.squeeze = 0
         self.listing = listing = self.listing_now()
         if listing is None:
             return
-        listed = rowwords.keys(listing)
+        listed, said = self.said_now(listing)
+        over = self.over(said) if self.isVisible() else 0
+        if over > 0 and listing.width > rowwords.TITLE_MIN:  # a wide Status (a pill, its counts): the title cut more
+            self.squeeze = math.ceil(over / self.cells.cell()) + 1
+            self.listing = listing = self.listing_now()
+            listed, said = self.said_now(listing)
         keys = [key for key, _ in listed]
-        said = [rowwords.row(listing, key, session) for key, session in listed]
         same = keys == self.keys
         self.keys, self.sessions = keys, [session for _, session in listed]
         self.motions = {row: words.motion for row, words in enumerate(said) if words.motion}
@@ -408,14 +452,30 @@ class Table(QTreeView):
         if self.pick != before:
             self.picked.emit(drawer_key(self.pick or ""))
 
+    def said_now(self, listing: rowwords.Listing) -> tuple[list[tuple[str, Session | None]], list[rowwords.RowWords]]:
+        """The rows (key, session) and their words; a team's row with its most urgent member's pill when by_state."""
+        listed = rowwords.keys(listing)
+        said = [rowwords.row(listing, key, session) for key, session in listed]
+        heads = {row: head_status(listing, key, said[row]) for row, (key, _session) in enumerate(listed)
+                 if self.by_state and key.startswith(rowwords.TEAM_ROW)}
+        self.pills = {row: pilled for row, (_words, pilled) in heads.items() if pilled}
+        return listed, [heads[row][0] if row in heads else words for row, words in enumerate(said)]
+
+    def widths(self, said: list[rowwords.RowWords]) -> list[float]:
+        """Each column's room as its widest words are drawn, its heading's too (size_columns)."""
+        labels = rowwords.labels(self.live, self.model_shown)
+        heading = QFontMetricsF(self.header().font())
+        return [max([heading.horizontalAdvance(labels[column]) + 2 * PAD + 4] + [
+            self.cells.wide(words.cells[column], column) for words in said]) for column in range(len(rowwords.COLUMNS))]
+
+    def over(self, said: list[rowwords.RowWords]) -> float:
+        """How much wider than the room the columns come out, as drawn (0: they fit)."""
+        return max(0.0, sum(self.widths(said)) - self.viewport().width())
+
     def size_columns(self, said: list[rowwords.RowWords]) -> None:
         """Each column as wide as its widest words with their padding (the terminal's table does the same),
         as they are drawn; the last takes what is left."""
-        labels = rowwords.labels(self.live, self.model_shown)
-        heading = QFontMetricsF(self.header().font())
-        for column in range(len(rowwords.COLUMNS) - 1):
-            widest = max([heading.horizontalAdvance(labels[column]) + 2 * PAD + 4] + [
-                self.cells.wide(words.cells[column], column) for words in said])
+        for column, widest in enumerate(self.widths(said)[:-1]):
             self.header().resizeSection(column, math.ceil(widest))
 
     def off_heading(self, row: int, step: int) -> int | None:
@@ -578,4 +638,6 @@ class Table(QTreeView):
                 item.setData(parts, PARTS)
             if item is not None and motion == "spin" and not still:  # its arc turns, its words changed or not
                 self.viewport().update(self.visualRect(item.index()))
+                if session is None and row in self.pills:  # a team's pill: its most urgent member's arc too
+                    self.viewport().update(self.visualRect(self.grid.index(row, COLUMN["status"])))
         self.flash = {sid: until for sid, until in self.flash.items() if until > now}

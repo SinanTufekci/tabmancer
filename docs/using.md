@@ -105,7 +105,13 @@ sessions to continue by hand. When the top bar's last reading shows room on your
 continuing now is offered first. Auto-continue tells Claude what stopped the session (a
 shutdown, a usage limit or a dropped connection), unless you set a prompt of your own.
 
-The list keeps the open sessions under **OPEN NOW** and the rest under **EARLIER**. For an
+The list keeps the open sessions under **OPEN NOW** and the rest under **EARLIER**. OPEN NOW
+goes by what each session needs: those that need you or your OK first, then those waiting for
+you, then those at work (or running a command in the background), then the rest (at a usage
+limit, idle); between equals by project, then title. A team is one block, its row with its
+members under it, placed where its most urgent member goes; inside it the lead comes first. The
+row you picked stays picked when it moves. EARLIER lists the newest first. (The terminal
+dashboard keeps the teams first and the open sessions by project, so its rows stay put.) For an
 open session the **Context** column shows how full its context is. For a closed one (under
 EARLIER, where the column says `process`) it shows how its process ended: it is
 empty when the Claude process closed normally (exit, a closed window or an OS shutdown;

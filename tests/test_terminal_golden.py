@@ -45,6 +45,7 @@ hidden = lambda s: s.session_id in snap.hidden
 ticked = VM.preselect(snap.sessions, snap.open_at_shutdown, hidden)
 shown = table.Table(said["accent"])
 shown.width_now, shown.model_shown = said["width"], said["model_shown"]
+shown.by_state = False  # the terminal's order and its team rows' words (the window sorts OPEN NOW by state)
 shown.set(snap, VM.visible(snap.sessions.values(), hidden), ticked)
 listing = shown.listing
 listed = rowwords.keys(listing)
