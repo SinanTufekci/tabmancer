@@ -2,6 +2,7 @@
 numbers and models. Offscreen over the made-up team, as test_desktop_monitor."""
 
 import os
+import re
 
 import pytest
 
@@ -35,4 +36,6 @@ def test_the_monitors_words_are_in_the_ui_family_and_only_its_readouts_in_mono(q
     assert f"font-family:'{mono}'" in shown.messages_html.split("<br>")[0]  # its time: mono
     document = shown.messages.document()  # what is drawn: a message's words in the UI family, its time in mono
     assert document.find("webhook").charFormat().font().family() == ui
-    assert document.find("10:").charFormat().font().family() == mono
+    when = re.search(r"\b\d{1,2}:\d{2}\b", document.toPlainText())  # the demo's times move with the clock
+    assert when is not None
+    assert document.find(when.group()).charFormat().font().family() == mono
