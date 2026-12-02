@@ -105,6 +105,9 @@ ORBIT_LOW, ORBIT_HIGH = 250, 380  # the Orbit's height for the width, between th
 ORBIT_LINE = 150  # two others or fewer stand on a line with the lead: this high (and the foot)
 ROW, ROW_R, ROWS_TOP, ROWS_LEAD_R = 30.0, 10.0, 12.0, 15.0
 ROWS_FACTS_FROM = 420  # the Rows say model and context from this width
+ROW_GAP = 10.0  # a row's ring to its words: its pulse and ripples stay in it (draw_aura)
+STACK_COL, STACK_LEAD_R = 22.0, 12.0  # the stacked Rows: where the rings stand, the lead's ring
+NAME_SHARE = 0.42  # a row's name: at most this share of its room, the state word and the facts after it
 PANEL_LEAST = 120  # the panel picture's least width (the Preview of a 1100 px window is about 150)
 
 
@@ -481,6 +484,7 @@ class TeamGraph(QWidget):
         self.boxes: dict[str, QRectF] = {}  # where each one's words were drawn last
         self.radius: dict[str, float] = {}
         self.rows: set[str] = set()  # the panel's Rows: whose words are a row
+        self.stacked = False  # and the Rows stacked (stack_plan)
         self.plans: dict[tuple, Plan] = {}  # the panel's, for this version (each size asked)
         self.plans_version = -1
         self.watched: QWindow | None = None  # the window whose minimizing and showing it follows
@@ -712,7 +716,7 @@ class TeamGraph(QWidget):
             return 120
         if self.fits(width):
             return self.orbit_height(width)
-        return self.rows_height()
+        return self.rows_height(width)
 
     def sizeHint(self) -> QSize:
         return QSize(340, self.heightForWidth(340)) if self.panel else super().sizeHint()
@@ -723,9 +727,18 @@ class TeamGraph(QWidget):
             return round(ORBIT_LINE + PANEL_FOOT)
         return round(max(ORBIT_LOW, min(ORBIT_HIGH, width * (0.50 if n <= 5 else 0.56))) + PANEL_FOOT)
 
-    def rows_height(self) -> int:
+    def rows_height(self, width: int) -> int:
         n = len(self.view.members) if self.view is not None else 0
-        return round(ROWS_TOP + ROW * max(n - 1, 3) + 8 + PANEL_FOOT)
+        rows = n if self.stacks(width) else max(n - 1, 3)  # stacked, the lead is a row too
+        return round(ROWS_TOP + ROW * rows + 8 + PANEL_FOOT)
+
+    def stacks(self, width: float) -> bool:
+        """Whether the Rows stack (the lead a row over the others, each row its name over its state word):
+        where a row beside the lead would cut a member's name short."""
+        others = self.others()[1]
+        room = width - 10 - (min(150.0, max(width * 0.2, min(96.0, width * 0.45))) + ROW_R + ROW_GAP)
+        metrics = QFontMetricsF(ui(NAME_PT, True))
+        return any(metrics.horizontalAdvance(name) + 10 > room * NAME_SHARE for name in others)
 
     def fits(self, width: int) -> bool:
         """Whether the Orbit fits this width: laid out as high as it would be, every member's name and
@@ -861,6 +874,8 @@ class TeamGraph(QWidget):
         """The Rows: the lead on the left, half way down the rows; each other member a row (its ring, then
         its name, state word, model and context)."""
         assert self.view is not None
+        if self.stacks(width):
+            return self.stack_plan(width, height)
         lead, others = self.others()
         members = {m.name: m for m in self.view.members}
         col = min(150.0, max(width * 0.2, min(96.0, width * 0.45)))  # narrower only in the narrowest panel
@@ -871,7 +886,7 @@ class TeamGraph(QWidget):
         for k, name in enumerate(others):
             spot = QPointF(col, ROWS_TOP + ROW * k + ROW / 2)
             spots[name], radius[name] = spot, ROW_R
-            left = spot.x() + ROW_R + 8
+            left = spot.x() + ROW_R + ROW_GAP
             words[name] = (QRectF(left, spot.y() - 9, max(10.0, right - left), 18), self.row_lines(members[name], width))
         if lead:
             spot = QPointF(28, ROWS_TOP + ROW * max(len(others), 1) / 2)
@@ -888,6 +903,31 @@ class TeamGraph(QWidget):
             spots[YOU] = QPointF(4 + 17, height - PANEL_FOOT / 2)
         return Plan("rows", spots, radius, words, (spots.get(lead, QPointF(28, height / 2)), col, 0.0),
                     rows=set(others))
+
+    def stack_plan(self, width: float, height: float) -> Plan:
+        """The stacked Rows (a narrow panel, the Teams dock): the lead the first row, then the others, each
+        its ring at the left and its words beside it, its name over its state word (its model and context
+        right of its name where the panel is wide enough); the wires arcs on the rings' left."""
+        assert self.view is not None
+        lead, others = self.others()
+        members = {m.name: m for m in self.view.members}
+        spots: dict[str, QPointF] = {}
+        radius: dict[str, float] = {}
+        words: dict[str, tuple[QRectF, list[Line]]] = {}
+        left = STACK_COL + STACK_LEAD_R + ROW_GAP  # every row's words in line, clear of the lead's pulse too
+        for k, name in enumerate(([lead] if lead else []) + others):
+            spot = QPointF(STACK_COL, ROWS_TOP + ROW * k + ROW / 2)
+            spots[name], radius[name] = spot, STACK_LEAD_R if name == lead else ROW_R
+            lines = self.row_lines(members[name], width)
+            if name == lead and self.view is not None and not self.view.peers:
+                words_, size, colour, bold, fixed = lines[0]
+                lines[0] = ("★ " + words_, size, colour, bold, fixed)
+            words[name] = (QRectF(left, spot.y() - ROW / 2 + 1, max(10.0, width - 10 - left), ROW - 2), lines)
+        if self.you:
+            radius[YOU] = 9.0
+            spots[YOU] = QPointF(4 + 17, height - PANEL_FOOT / 2)
+        return Plan("stack", spots, radius, words, (spots.get(lead, QPointF(STACK_COL, height / 2)), STACK_COL, 0.0),
+                    rows=set(words))
 
     def row_lines(self, member: VM.MemberView, width: float) -> list[Line]:
         """A row's words: its name, its state word, and (where the panel is wide enough) its model and
@@ -906,11 +946,14 @@ class TeamGraph(QWidget):
     def panel_wire(self, a: str, b: str, spots: dict[str, QPointF], plan: Plan) -> QPainterPath:
         """The panel picture's wire from a to b: from your corner a bend up; in the Orbit straight from the
         lead, bowed in between two members; in the Rows a fan out from the lead, a loop through the gap
-        on the rows' left between two members."""
+        on the rows' left between two members; stacked, arcs out on the rings' left."""
         pa, pb = spots[a], spots[b]
         path = QPainterPath(pa)
         lead = self.view.lead if self.view is not None else None
-        if YOU in (a, b):
+        if plan.kind == "stack":  # arcs out to the left, the farther apart the wider, inside the picture
+            far = min((STACK_COL - 3) / 0.75, 8 + 6 * abs(pa.y() - pb.y()) / ROW)
+            path.cubicTo(QPointF(pa.x() - far, pa.y()), QPointF(pb.x() - far, pb.y()), pb)
+        elif YOU in (a, b):
             path.quadTo(QPointF(pa.x(), pb.y()) if a == YOU else QPointF(pb.x(), pa.y()), pb)
         elif plan.kind == "rows":
             if lead in (a, b):
@@ -986,6 +1029,7 @@ class TeamGraph(QWidget):
         if self.panel:
             plan = self.panel_now()
             self.ring, self.radius, self.rows = plan.ring, dict(plan.radius), plan.rows
+            self.stacked = plan.kind == "stack"
             self.slots = [math.radians(angle) for angle in slot_angles(len(self.others()[1]))]
             return dict(plan.spots), plan.ring[0]
         names = {m.name for m in view.members}
@@ -1495,7 +1539,7 @@ class TeamGraph(QWidget):
         if r <= 0.5:
             return
         full = self.mode == "full"
-        scale = 0.6 if self.small else self.sizes()[1]
+        scale = 0.6 if self.small else 0.5 if name in self.rows else self.sizes()[1]  # a row's: in ROW_GAP
         if way == "working":
             b = self.breath(name, now) if full else 0.5
             glow(p, spot, r, r + (7 + 5 * b) * scale, look.BLUE, 255 * (0.07 + 0.13 * b))
@@ -1555,7 +1599,7 @@ class TeamGraph(QWidget):
     def draw_label(self, p: QPainter, name: str, words: tuple[QRectF, list[Line]]) -> None:
         """A member's words: a row in the panel's Rows, else lines on a backing."""
         if name in self.rows:
-            self.draw_row(p, *words)
+            (self.draw_stacked if self.stacked else self.draw_row)(p, *words)
         else:
             self.draw_words(p, *words)
 
@@ -1582,7 +1626,7 @@ class TeamGraph(QWidget):
         middle = Qt.AlignmentFlag.AlignVCenter
         (name, name_pt, own, _, _), (state, state_pt, tone, loud, _), *facts = lines
         name_font = ui(name_pt, True)
-        name_w = min(QFontMetricsF(name_font).horizontalAdvance(name) + 10, box.width() * 0.42)
+        name_w = min(QFontMetricsF(name_font).horizontalAdvance(name) + 10, box.width() * NAME_SHARE)
         facts_w = 0.0
         facts_font = line_font(FACTS_PT, False, True, True)
         if facts:
@@ -1605,6 +1649,32 @@ class TeamGraph(QWidget):
             p.drawText(QRectF(box.right() - facts_w, box.top(), facts_w, box.height()),
                        Qt.AlignmentFlag.AlignRight | middle,
                        QFontMetricsF(facts_font).elidedText(words, Qt.TextElideMode.ElideRight, facts_w))
+
+    def draw_stacked(self, p: QPainter, box: QRectF, lines: list[Line]) -> None:
+        """A stacked row: its name, its model and context right of it (where they came), its state word
+        under them; each elided to its room."""
+        (name, name_pt, own, bold, _), (state, state_pt, tone, loud, _), *facts = lines
+        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        top = QRectF(box.left(), box.top(), box.width(), step(name_pt))
+        under = QRectF(box.left(), top.bottom() - 1, box.width(), step(state_pt))
+        facts_w = 0.0
+        if facts:
+            words, size, colour, _, fixed = facts[0]
+            font = line_font(size, False, fixed, True)
+            facts_w = min(QFontMetricsF(font).horizontalAdvance(words) + 4, box.width() * 0.4)
+            p.setFont(font)
+            p.setPen(QColor(colour))
+            p.drawText(top.adjusted(box.width() - facts_w, 0, 0, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       QFontMetricsF(font).elidedText(words, Qt.TextElideMode.ElideRight, facts_w))
+        font = ui(name_pt, bold)
+        p.setFont(font)
+        p.setPen(QColor(own))
+        p.drawText(top, left, QFontMetricsF(font).elidedText(name, Qt.TextElideMode.ElideRight,
+                                                             box.width() - facts_w - (6 if facts_w else 0)))
+        font = ui(state_pt, loud)
+        p.setFont(font)
+        p.setPen(QColor(tone))
+        p.drawText(under, left, QFontMetricsF(font).elidedText(state, Qt.TextElideMode.ElideRight, box.width()))
 
     def breath(self, name: str, now: float) -> float:
         phase = (sum(map(ord, name)) % 10) / 10

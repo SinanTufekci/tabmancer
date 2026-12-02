@@ -21,7 +21,7 @@ from PySide6.QtGui import QColor, QContextMenuEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tabmancer import teams
+from tabmancer import teams, teamwords
 from tabmancer import viewmodel as VM
 from tabmancer.config import read_json
 from tabmancer.desktop import look, teamgraph
@@ -474,7 +474,7 @@ def long_team(n):
 
 
 def standing_clear(g, plan, width, band) -> list:
-    """What a member's words in a laid-out Orbit meet (the test's own reading): another's words, a ring, a
+    """What a member's words in a laid-out picture meet (the test's own reading): another's words, a ring, a
     wire between two others (members' words only), the picture's edge, or their member left behind; rings
     on rings."""
     met = []
@@ -489,7 +489,7 @@ def standing_clear(g, plan, width, band) -> list:
     for name, box in boxes.items():
         if box.left() < 1 or box.right() > width - 1 or box.top() < 1 or box.bottom() > band:
             met.append(("edge", name))
-        if not box.left() <= plan.spots[name].x() <= box.right():
+        if name not in plan.rows and not box.left() <= plan.spots[name].x() <= box.right():  # a row: beside it
             met.append(("left its member", name))
         for other, (spot, r) in rings.items():
             near = QPointF(max(box.left(), min(spot.x(), box.right())), max(box.top(), min(spot.y(), box.bottom())))
@@ -522,8 +522,10 @@ def test_the_orbit_gives_way_to_the_rows_where_a_members_words_would_not_stand_c
         under = least - 10
         assert standing_clear(g, g.plan(under, g.orbit_height(under), "orbit"), under,
                               g.orbit_height(under) - teamgraph.PANEL_FOOT), n  # something meets there
-        assert g.heightForWidth(least) == high and g.heightForWidth(under) == g.rows_height()
-        assert g.rows_height() == teamgraph.ROWS_TOP + teamgraph.ROW * max(n - 1, 3) + 8 + teamgraph.PANEL_FOOT
+        stacked = g.stacks(under)  # long names: stacked where a row beside the lead would cut one short
+        assert g.heightForWidth(least) == high and g.heightForWidth(under) == g.rows_height(under)
+        assert g.rows_height(under) == (teamgraph.ROWS_TOP + teamgraph.ROW * (n if stacked else max(n - 1, 3)) + 8
+                                        + teamgraph.PANEL_FOOT)
         drawn = []
         draw = QPainter.drawText
         monkeypatch.setattr(QPainter, "drawText", lambda painter, *args: (
@@ -538,11 +540,16 @@ def test_the_orbit_gives_way_to_the_rows_where_a_members_words_would_not_stand_c
             g.grab()
             plan = g.panel_now()
             others = {m.name for m in view.members} - {"lead"}
-            assert plan.kind == kind and g.rows == (others if kind == "rows" else set()), (n, width)
+            if kind == "rows" and g.stacks(width):
+                kind, others = "stack", others | {"lead"}
+            assert plan.kind == kind and g.rows == (others if kind != "orbit" else set()), (n, width)
             said = " ".join(drawn)
             assert ("sonnet · 22%" in said) is facts, (n, width)  # the model and context of the second
             for one in view.members:
                 assert one.name[:6] in said, (n, width, one.name)  # each named, if cut short
+            if kind == "stack":  # the lead the first row, every ring in one column
+                assert g.drawn["lead"].y() < min(g.drawn[name].y() for name in others - {"lead"})
+                assert {g.drawn[name].x() for name in others} == {teamgraph.STACK_COL}
             if kind == "rows":
                 lead = g.drawn["lead"]
                 assert all(g.drawn[name].x() > lead.x() + 40 for name in others)  # the lead on the left
@@ -967,3 +974,120 @@ def test_words_are_in_the_ui_family_and_only_model_and_context_in_the_monospace(
         assert readouts and set(readouts) == {mono}
     assert {family for family, _ in drawn} <= {ui, mono}
     assert all(family == mono for family, text in drawn if text.isdigit() or "%" in text)
+
+
+@pytest.mark.parametrize("n", [3, 4, 5, 8])
+def test_in_the_teams_dock_no_words_meet_a_ring_a_wire_or_other_words(qapp, monkeypatch, n):
+    """The Teams dock's widths (its least, 150 to 174 as it opens, 250, 335 widened): measured as the
+    Preview's, the Orbit where it stands clear, else the Rows, stacked where a row beside the lead would
+    cut a name short. Every member's words clear of the rings (and of their pulse and ripples), the wires,
+    the edges and each other; each named (whole from 250), its state word said, your corner and the line at
+    the foot kept."""
+    clock = Clock()
+    g = teamgraph.TeamGraph(now=clock, panel=True)
+    rings: list[tuple[QPointF, float]] = []
+    ellipse = QPainter.drawEllipse
+    monkeypatch.setattr(QPainter, "drawEllipse", lambda painter, *args: (
+        rings.append((QPointF(args[0]), float(args[1]))) if len(args) == 3 else None, ellipse(painter, *args))[1])
+    drawn: list[str] = []
+    text = QPainter.drawText
+    monkeypatch.setattr(QPainter, "drawText", lambda painter, *args: (
+        drawn.extend(a for a in args if isinstance(a, str)), text(painter, *args))[1])
+    try:
+        view = long_team(n)
+        history = said((teams.YOU, "lead"))
+        g.set(view, history, COLOURS)
+        g.show()
+        for width in (teamgraph.PANEL_LEAST, 150, 174, 250, 335):
+            high = g.heightForWidth(width)
+            g.resize(width, high)
+            plan = g.panel_now()
+            assert standing_clear(g, plan, width, high - teamgraph.PANEL_FOOT) == [], (n, width)
+            boxes = {name: box for name, (box, _) in plan.words.items()}
+            for pair in g.pairs():  # the wires drawn (from your corner only a message flies, a moment)
+                path = g.panel_wire(*pair, plan.spots, plan)
+                points = [path.pointAtPercent(k / 200) for k in range(201)]
+                assert all(0 <= point.x() <= width for point in points), (n, width, pair)
+                others = [box for name, box in boxes.items() if name not in pair]  # (the lead's on a backing)
+                assert not any(box.contains(point) for point in points for box in others), (n, width, pair)
+                if plan.kind == "stack":  # round the rings between its ends, on their left
+                    between = [(plan.spots[name], plan.radius[name]) for name in plan.spots
+                               if name not in pair and name != teams.YOU]
+                    assert all(math.dist(point.toTuple(), spot.toTuple()) > r for point in points
+                               for spot, r in between), (n, width, pair)
+                    assert all(point.x() <= teamgraph.STACK_COL + 0.5 for point in points), (n, width, pair)
+            if plan.kind == "orbit":
+                continue
+            assert plan.kind == ("stack" if g.stacks(width) else "rows")
+            drawn.clear()
+            rings.clear()  # every ring drawn round each member at this width, its pulse's and ripples' too
+            base = math.ceil(clock.at / teamgraph.NEEDS_PERIOD) + 100
+            for k in range(13):  # the pulse of the one that needs you at each phase, then a message landing
+                if k < 12:
+                    clock.at = teamgraph.NEEDS_PERIOD * (base + k / 12)  # the pulse's phases, its widest too
+                else:
+                    history.append(teams.Message(T0 + timedelta(minutes=width), "lead", "checkout-frontend", f"go {width}"))
+                    g.set(view, history, COLOURS)
+                    clock.at = g.flights[-1].lands + 0.05
+                g.grab()
+            assert len({box.left() for box in boxes.values()}) == 1 or plan.kind == "rows"  # stacked: in line
+            for name, box in boxes.items():
+                spot = plan.spots[name]
+                if name in plan.rows:  # a row's words: ROW_GAP past its ring
+                    assert box.left() >= spot.x() + plan.radius[name] + teamgraph.ROW_GAP, (n, width, name)
+                reach = max(r for centre, r in rings if centre == spot)
+                assert spot.x() + reach + 1 <= box.left(), (n, width, name, reach)  # a pixel clear at least
+            said_now = " ".join(drawn)
+            assert "★ lead" in drawn, (n, width)
+            for one in view.members:
+                assert (one.name if width >= 250 else one.name[:6]) in said_now, (n, width, one.name)
+                assert teamwords.member_status_words(one)[:4] in said_now, (n, width, one.name)
+            foot = [t for t in drawn if t != "you" and t.startswith(("yo", "lead "))]  # who to whom, if cut short
+            assert "you" in drawn and foot, (n, width)  # your corner, and the line at the foot
+    finally:
+        g.close()
+        g.deleteLater()
+    qapp.processEvents()
+
+
+def test_the_rows_stand_beside_the_lead_while_every_name_fits_there_else_they_stack(qapp, monkeypatch):
+    """Measured on the names: short ones keep the Rows beside the lead (it on the left, half way down);
+    at the same width long ones would be cut short there, so the Rows stack (the lead the first row). The
+    pulse of one that needs you stays short of its row's words."""
+    clock = Clock()
+    g = teamgraph.TeamGraph(now=clock, panel=True)
+    monkeypatch.setattr(g, "fits", lambda width: False)  # the Rows, as where the Orbit does not fit
+    rings: list[tuple[QPointF, float]] = []
+    ellipse = QPainter.drawEllipse
+    monkeypatch.setattr(QPainter, "drawEllipse", lambda painter, *args: (
+        rings.append((QPointF(args[0]), float(args[1]))) if len(args) == 3 else None, ellipse(painter, *args))[1])
+    try:
+        short = team(*(member(name) for name in ("lead", "api", "ui", "db", "ops", "qa", "docs")),
+                     member("tests", "needs-you", "needs you", "your-turn!", needs_you=True))
+        for view, kind in ((short, "rows"), (long_team(8), "stack")):
+            g.set(view, [], COLOURS)
+            g.resize(300, g.heightForWidth(300))
+            plan = g.panel_now()
+            assert plan.kind == kind and g.stacks(300) is (kind == "stack")
+            others = [m.name for m in view.members if m.name != "lead"]
+            ys = sorted(plan.spots[name].y() for name in others)
+            g.show()
+            base = math.ceil(clock.at / teamgraph.NEEDS_PERIOD) + 100  # past the members' move to their rows
+            for k in range(12):
+                clock.at = teamgraph.NEEDS_PERIOD * (base + k / 12)
+                g.grab()
+            for name in others:
+                spot, box = plan.spots[name], plan.words[name][0]
+                assert spot.x() + max(r for centre, r in rings if centre == spot) + 1 <= box.left(), (kind, name)
+            rings.clear()
+            if kind == "rows":
+                assert plan.spots["lead"].x() + 40 < min(plan.spots[name].x() for name in others)
+                assert ys[0] < plan.spots["lead"].y() < ys[-1]
+                assert g.heightForWidth(300) == teamgraph.ROWS_TOP + teamgraph.ROW * 7 + 8 + teamgraph.PANEL_FOOT
+            else:
+                assert plan.spots["lead"].y() < ys[0] and plan.spots["lead"].x() == plan.spots[others[0]].x()
+                assert g.heightForWidth(300) == teamgraph.ROWS_TOP + teamgraph.ROW * 8 + 8 + teamgraph.PANEL_FOOT
+    finally:
+        g.close()
+        g.deleteLater()
+    qapp.processEvents()

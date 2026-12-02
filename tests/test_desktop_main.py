@@ -681,6 +681,8 @@ def test_the_teams_panel_draws_each_team_and_a_click_picks_its_card_and_its_tab(
     needing = sum(1 for member in view.members if member.needs_you)
     assert card.counts.text() == f"{view.open} open" + (f" · {needing} !" if needing else "")
     assert card.graph.compact and card.graph.view == view and not card.grab().isNull()
+    graph = card.graph  # measured as the Preview's at the card's width, as high as that asks
+    assert graph.panel and graph.height() == graph.heightForWidth(graph.width())
     assert card.graph.colours == colours(snap.team_states[view.name].team, shown.accent)
     assert "a click: its card on the board" in card.toolTip()
     other = next(row for row in shown.rail.projects.rows[1:] if row.name != view.project)
@@ -837,7 +839,7 @@ def test_a_teams_picture_tops_the_preview_laid_out_at_its_width(qapp, window):
     widths = [made.sizeHint().width() for made in side.made]
     spacing = side.grid.horizontalSpacing()
     kinds = set()
-    for wide in (180, 1000):  # narrow: the Rows; wide: the Orbit; each at the panel's width, its buttons in it
+    for wide in (180, 1000):  # narrow: the Rows (stacked); wide: the Orbit; each at the panel's width, its buttons in it
         dock.resize(wide, 800)
         for _ in range(5):
             qapp.processEvents()
@@ -847,7 +849,7 @@ def test_a_teams_picture_tops_the_preview_laid_out_at_its_width(qapp, window):
         assert not side.horizontalScrollBar().isVisible() and side.widget().width() <= side.viewport().width()
         assert side.per_row == drawer.fitting(widths, room(), spacing), wide
         assert all(0 <= spot.x() <= graph.width() for spot in graph.drawn.values()), wide
-    assert kinds == {"rows", "orbit"}
+    assert kinds == {"stack", "orbit"}
     side.hide_graph()
     assert side.per_row == drawer.fitting(widths, room(), spacing)
     side.show_graph(shown.snap, name)

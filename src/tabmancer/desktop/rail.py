@@ -257,9 +257,8 @@ class TeamCard(QFrame):
         top.addStretch(1)
         top.addWidget(self.counts)
         column.addLayout(top)
-        self.graph = TeamGraph(compact=True)
+        self.graph = TeamGraph(panel=True)  # measured as the Preview's: the Orbit where it fits, else the Rows
         self.graph.hint = TEAM_HINT  # its clicks go on to the card (mouseReleaseEvent)
-        self.graph.setMinimumSize(150, 200)  # narrower than the panels it was made for: taller, so the words clear
         column.addWidget(self.graph)
 
     def set(self, view: VM.TeamView, state: teams.TeamState | None) -> None:
