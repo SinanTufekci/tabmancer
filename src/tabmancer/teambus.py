@@ -64,6 +64,9 @@ CHAIN_DEPTH = 12  # parents looked at, at most
 AGENT_MARKERS = ("AI_AGENT", "CLAUDECODE")  # set in the environment of what Claude Code runs
 PRINT_TIMEOUT_EXIT = 3  # agy 1.5+: an expired --print-timeout, not a failure of the model
 INTERRUPTED = {130, -2, 0xC000013A, -1073741510}  # Ctrl+C on POSIX and Windows
+# Windows refuses to replace or read a file while another handle has it open (a listener reading its claim
+# every poll): a moment later it works. Tried this often, a little longer each time (0.3 s in all).
+BUSY_TRIES = 10
 
 
 class Superseded(Exception):
@@ -219,14 +222,18 @@ def _atomic_write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    try:
-        os.replace(tmp, path)
-    except OSError:
+    for k in range(BUSY_TRIES):
         try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+            os.replace(tmp, path)
+            return
+        except OSError as problem:
+            # Windows: open in another handle this moment, a little later it works (refused for good: the last try says)
+            if isinstance(problem, PermissionError) and k + 1 < BUSY_TRIES:
+                time.sleep(0.005 * (k + 1))
+                continue
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            raise
 
 
 def normalize_member(team: str, name: str) -> str:
@@ -587,6 +594,25 @@ def _read_claim(team: str, member: str) -> dict:
     return _read_json_file(_claim_path(team, member))
 
 
+def _claim_now(team: str, member: str) -> dict | None:
+    """The member's claim as it is: {} when there is none (or it is not a claim), None when it could not
+    be read (Windows: another listener replacing it this moment, still so after BUSY_TRIES). Telling the
+    two apart is what keeps a listener from taking a newer one's claim back over a read that failed."""
+    path = _claim_path(team, member)
+    for k in range(BUSY_TRIES):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            return {}
+        except OSError:
+            if k + 1 < BUSY_TRIES:
+                time.sleep(0.005 * (k + 1))
+    return None
+
+
 def listener(team: str, member: str) -> dict | None:
     """The live listener's claim for a member ({pid, procStart, token, since}), or None."""
     claim = _read_claim(team, normalize_member(team, member))
@@ -620,10 +646,13 @@ def listen(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEOUT,
     if report is not None:
         report["claimed"] = claimed
 
-    def mine() -> bool:
+    def mine() -> bool | None:
+        """Whether the claim is still this listener's; None: it could not be read just now."""
         if not claimed:
             return True
-        current = _read_claim(team, who)
+        current = _claim_now(team, who)
+        if current is None:
+            return None
         if not current:  # removed from outside (a cleared presence folder): claimed again
             with contextlib.suppress(OSError):
                 _write_claim(team, who, claim)
@@ -637,7 +666,7 @@ def listen(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEOUT,
     checks = 0
     try:
         while True:
-            if not mine():
+            if mine() is False:
                 raise Superseded(who)
             try:
                 st = msg_file.stat()
@@ -647,9 +676,12 @@ def listen(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEOUT,
             if sig != last_stat:
                 last_stat = sig
                 ready = unread(team, who, since=since)
-                if ready:
-                    if not mine():
-                        raise Superseded(who)
+                owned = mine() if ready else True
+                if owned is False:
+                    raise Superseded(who)
+                if owned is None:  # not sure it is still ours: not delivered, looked at again next poll
+                    last_stat = None
+                elif ready:
                     if ack:
                         mark_delivered(team, who, [m["id"] for m in ready])
                     return ready
@@ -660,7 +692,7 @@ def listen(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEOUT,
                 return []
             time.sleep(min(poll, max(0.01, deadline - time.monotonic())))
     finally:
-        if claimed and _read_claim(team, who).get("token") == token:
+        if claimed and (_claim_now(team, who) or {}).get("token") == token:
             with contextlib.suppress(OSError):
                 _claim_path(team, who).unlink()
 

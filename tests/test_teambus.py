@@ -107,6 +107,71 @@ def test_a_second_listener_takes_over_and_the_first_leaves_without_marking():
     assert teambus.unread("shop", "ui") == []
 
 
+def test_a_claim_written_while_another_listener_reads_it_goes_in_a_moment_later(monkeypatch):
+    """Windows refuses to replace a file another handle has open: a listener reading its claim each poll
+    made a second listener's claim fail now and then (CI run 46442161082), so it listened unclaimed and
+    never took over, and both delivered the message. A refused replace is tried again a moment later."""
+    real = os.replace
+    refused = []
+
+    def busy(src, dst):
+        if len(refused) < 3:
+            refused.append(dst)
+            raise PermissionError(13, "The process cannot access the file")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", busy)
+    teambus._write_claim("shop", "ui", {"pid": os.getpid(), "token": "new"})
+    assert len(refused) == 3 and teambus._claim_now("shop", "ui")["token"] == "new"
+    refused.clear()
+    monkeypatch.setattr(os, "replace", lambda src, dst: (_ for _ in ()).throw(PermissionError(13, "refused")))
+    with pytest.raises(PermissionError):  # refused for good: said, and its temporary file not left behind
+        teambus._write_claim("shop", "ui", {"pid": os.getpid(), "token": "newer"})
+    folder = teambus._claim_path("shop", "ui").parent
+    assert not list(folder.glob("*.tmp")) and teambus._claim_now("shop", "ui")["token"] == "new"
+
+
+def test_a_claim_that_could_not_be_read_is_neither_taken_back_nor_delivered_on(monkeypatch):
+    """A claim being replaced can fail to read for a moment: that is not a claim removed. The listener
+    neither writes its own back over the newer one's nor hands out a message while it cannot tell."""
+    path = teambus._claim_path("shop", "ui")
+    assert teambus._claim_now("shop", "ui") == {}  # none
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("not json", encoding="utf-8")
+    assert teambus._claim_now("shop", "ui") == {}  # not a claim
+    real = teambus._claim_now
+    blind = {"on": True}
+    monkeypatch.setattr(teambus, "_claim_now", lambda team, member: None if blind["on"] else real(team, member))
+    sent = teambus.send("shop", "lead", "ui", "build the form")
+    assert teambus.listen("shop", "ui", timeout=0.3, poll=0.02) == []  # not sure it is its own: kept
+    assert [m["id"] for m in teambus.unread("shop", "ui")] == [sent["id"]]
+    left = teambus._read_claim("shop", "ui")
+    assert left.get("pid") == os.getpid()  # it could not tell the claim was its own: left, not removed blind
+    path.unlink()
+    teambus.ack("shop", "ui", [sent["id"]])
+    first, box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=10, poll=0.02))
+    _until(lambda: teambus._read_claim("shop", "ui").get("token") not in (None, "newer"))
+    teambus._write_claim("shop", "ui", {**teambus._pid_info(os.getpid()), "token": "newer"})  # another takes over
+    time.sleep(0.2)
+    assert teambus._read_claim("shop", "ui")["token"] == "newer"  # not taken back while unreadable
+    blind["on"] = False
+    first.join(5)
+    assert isinstance(box.get("error"), teambus.Superseded) and teambus._read_claim("shop", "ui")["token"] == "newer"
+    read = Path.read_text
+    failed = []
+
+    def busy(self, *args, **kwargs):
+        if len(failed) < 2:
+            failed.append(self)
+            raise PermissionError(13, "busy")
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", busy)
+    assert real("shop", "ui")["token"] == "newer" and len(failed) == 2  # a moment later it reads
+    monkeypatch.setattr(Path, "read_text", lambda self, **kw: (_ for _ in ()).throw(PermissionError(13, "busy")))
+    assert real("shop", "ui") is None  # still unreadable after its tries: unknown, not none
+
+
 def test_a_superseded_listen_says_not_to_start_another(tmp_path, monkeypatch, capsys):
     _team(tmp_path)
 
