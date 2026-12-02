@@ -65,7 +65,8 @@
   for models and numbers), its signs are drawn rather than taken from a font, a session's status
   is its sign and words in its colour on no box (only one that needs you sits on its red pill, and
   a status that just changed lights up on one for a moment), a context share is one bar, and the
-  picked row is a raised band with the accent bar. One at work has an arc going round instead of a
+  picked row is a raised band with the accent bar. A faint line parts the columns, from the
+  header to the panel's bottom (the tick box and the project stay together). One at work has an arc going round instead of a
   star changing shape; View > Reduce motion holds it still. The Projects panel draws its marks and
   its picked line the same way, and its legend uses the same signs.
 - **Open sessions sorted by what they need.** In the window's Sessions table, OPEN NOW lists the

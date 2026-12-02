@@ -507,6 +507,34 @@ def test_a_row_hovered_is_lifted_and_the_picked_one_raised_with_the_accent_bar(q
     assert plain.pixelColor(inside, 16).name() == look.CARD.lower()
 
 
+def test_a_faint_line_parts_the_columns_the_panels_full_height_and_its_head(qapp, shown_table):
+    """Sinan's pick A: a 1 px line of look.LINE at each column's left from Title on, through the rows (over the
+    picked one's band too) and the room under them, and in the head at the same x; none between the tick box and
+    Project, none at the last column's right, none inside a column."""
+    shown = shown_table(world())
+    shown.resize(1300, 1400)  # room under the last row
+    shown.setCurrentIndex(shown.grid.index(shown.keys.index("done"), 0))
+    qapp.processEvents()
+    header, line, card = shown.header(), QColor(look.LINE).name(), QColor(look.CARD).name()
+    rows, head = shown.viewport().grab().toImage(), header.grab().toImage()
+    picked = shown.visualRect(shown.grid.index(shown.keys.index("done"), 0)).center().y()
+    under = shown.visualRect(shown.grid.index(len(shown.keys) - 1, 0)).bottom() + 20
+    assert under < rows.height() - 20
+    ruled = range(table.RULED, header.count())
+    assert table.RULED == table.COLUMN["title"] and len(ruled) >= 5
+    for column in ruled:
+        x = header.sectionViewportPosition(column) - 1
+        assert [rows.pixelColor(x, y).name() for y in (0, picked, under, rows.height() - 1)] == [line] * 4, column
+        assert head.pixelColor(header.sectionPosition(column) - 1, head.height() // 2).name() == line, column
+        middle = header.sectionViewportPosition(column) + header.sectionSize(column) // 2
+        assert rows.pixelColor(middle, under).name() == card, column
+    assert rows.pixelColor(header.sectionViewportPosition(1) - 1, under).name() == card  # the tick box and Project
+    assert head.pixelColor(header.sectionPosition(1) - 1, head.height() // 2).name() == card
+    last = header.count() - 1
+    end = header.sectionPosition(last) + header.sectionSize(last) - 1
+    assert head.pixelColor(min(end, head.width() - 1), head.height() // 2).name() == card
+
+
 def test_a_sessions_status_is_its_sign_and_words_and_its_context_one_bar(qapp, shown_table):
     """Look 2, pick 2: a session's Status its sign and words in their colour on no box, but needs you on a pill of
     its red with small corners; the context bar one bar, its share filled."""

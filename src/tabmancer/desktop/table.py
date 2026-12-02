@@ -15,7 +15,8 @@ Look 2 (Sinan's pick, 2026-11-30): the same words, drawn as an app draws them: t
 models and numbers), the signs painted (signs), a context bar as one bar, the picked row a raised band with the
 accent bar. A Status is its sign and words in its colour, on no box: only what needs you keeps a filled red pill
 (Sinan's pick 2, 2026-12-02), and a state just changed lights a pill for a moment (rowwords.lit). What moves is calm: one at work has an arc going round (never the
-star's frames), what needs you breathes.
+star's frames), what needs you breathes. A faint line (look.LINE) parts the columns from Project's right on,
+the panel's full height, its head too (Sinan's pick A, 2026-12-02); none between the tick box and Project.
 
 Sorted by state (Sinan, 2026-12-02): OPEN NOW goes by what is going on (viewmodel.group, by_state_too), a team
 as one block at its most urgent member's place, the lead first in it; a team's row says that member's state on
@@ -56,6 +57,7 @@ PAD = 10  # pixels of room either side of a column's words
 LINE = 2.2  # a row's height, in lines of its words: room around its pills
 HEAD_LINES = 1.6  # a heading's row, in rows: room over it, as the terminal sets it apart
 FIRST = 5  # the first column's own room: its sign clear of the picked row's accent bar
+RULED = 2  # the first column with a line at its left: Title (the tick box and Project go together)
 BAND_IN = 6  # the picked (or hovered) row's band: in this far from the panel's sides
 PILL_PAD, PILL_V, CHIP_PAD = 8, 3, 5  # a Status pill's room beside and over its words; a badge's beside them
 BAR_CELL, BAR_HIGH, BAR_EMPTY = 0.75, 4.0, "#34343b"  # a context bar: a ▰'s share of a sign, its height, the empty
@@ -370,7 +372,8 @@ class Table(QTreeView):
         self.setStyleSheet(
             f"QTreeView {{ background:{look.CARD}; border:none; outline:none; }}"
             f"QHeaderView::section {{ background:{look.CARD}; color:{look.QUIET}; border:none;"
-            f" padding:6px 0 6px {PAD}px; }}")
+            f" border-right:1px solid {look.LINE}; padding:6px 0 6px {PAD}px; }}"
+            "QHeaderView::section:first, QHeaderView::section:last { border-right:none; }")  # as the rows' lines
         self.doubleClicked.connect(self.fold_at)
         self.label_columns()
 
@@ -515,6 +518,20 @@ class Table(QTreeView):
             if 0 <= at < len(self.keys):
                 return at
         return None
+
+    def paintEvent(self, event) -> None:
+        """The rows, then the columns' lines over them, down to the panel's bottom: painted only where Qt paints
+        anyway (the painter keeps to the event's region), so a tick paints no more than before."""
+        super().paintEvent(event)
+        header = self.header()
+        painter = QPainter(self.viewport())
+        painter.setPen(QColor(look.LINE))
+        bottom = self.viewport().height()
+        for column in range(RULED, header.count()):
+            if not header.isSectionHidden(column):
+                x = header.sectionViewportPosition(column) - 1  # the last pixel of the column before, as the head's
+                painter.drawLine(x, 0, x, bottom)
+        painter.end()
 
     # --- room -------------------------------------------------------------------------------------
 
