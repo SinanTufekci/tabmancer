@@ -2298,7 +2298,7 @@ def run(demo: bool = False, days: float = DAYS, include_all: bool = False, view:
     window's own."""
     look.fonts_for_offscreen()
     app = QApplication.instance() or QApplication(["tabmancer"])
-    app.setWindowIcon(icon.app_icon())  # Bit's head on every window (title bar, Alt+Tab), as in the tray
+    icon.use(app)  # Bit's head on every window (title bar, Alt+Tab, taskbar), as in the tray
     last_closed_quits = app.quitOnLastWindowClosed()
     told = Told(app)  # the demo's stand-ins say what would have happened, from any thread
     with made_up_world(demo, told.said.emit):

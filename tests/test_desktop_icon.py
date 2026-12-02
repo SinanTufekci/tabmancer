@@ -16,8 +16,9 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QIcon, QImage
 from PySide6.QtWidgets import QApplication
+from qt_later import later  # noqa: F401  (a fixture)
 
 from tabmancer.desktop import icon
 
@@ -134,3 +135,71 @@ def test_the_visors_corners_are_rounded_from_20_and_square_below(qapp):
         corner = paint[(left, top)]
         assert (corner == "visor") == (size < 20), (size, corner)  # a rounded corner shows the helmet there
         assert paint[(right, foot)] == corner, size  # and alike at the far corner
+
+
+class Windows:
+    """ctypes.windll as Windows has it, for the application ID asked of the taskbar."""
+
+    def __init__(self, answer: int = 0, error: type[Exception] | None = None) -> None:
+        self.asked: list[str] = []
+        self.answer, self.error = answer, error
+        self.shell32 = self
+
+    def SetCurrentProcessExplicitAppUserModelID(self, name: str) -> int:
+        self.asked.append(name)
+        if self.error is not None:
+            raise self.error("no taskbar")
+        return self.answer
+
+
+def test_on_windows_the_process_is_given_tabmancers_own_taskbar_id(monkeypatch):
+    """Python's own group on the taskbar (and its plain icon) takes every window run by python(w).exe, Bit's icon
+    or not (measured on a real taskbar): the process says it is tabmancer, so its windows are a group of their own."""
+    monkeypatch.setattr(icon.sys, "platform", "win32")
+    windows = Windows()
+    monkeypatch.setattr(icon.ctypes, "windll", windows, raising=False)
+    assert icon.set_app_id() is True and windows.asked == [icon.APP_ID] and icon.APP_ID == "Tabmancer.Desktop"
+    monkeypatch.setattr(icon.ctypes, "windll", Windows(answer=1), raising=False)
+    assert icon.set_app_id() is False  # not S_OK: said so, nothing else breaks
+    monkeypatch.setattr(icon.ctypes, "windll", Windows(error=OSError), raising=False)
+    assert icon.set_app_id() is False
+    monkeypatch.delattr(icon.ctypes, "windll", raising=False)  # no windll at all
+    assert icon.set_app_id() is False
+
+
+def test_elsewhere_there_is_no_taskbar_id_to_give(monkeypatch):
+    windows = Windows()
+    monkeypatch.setattr(icon.ctypes, "windll", windows, raising=False)
+    monkeypatch.setattr(icon.sys, "platform", "linux")
+    assert icon.set_app_id() is False and windows.asked == []
+
+
+def test_use_sets_the_id_and_the_icon_on_the_application(qapp, monkeypatch):
+    told = []
+    monkeypatch.setattr(icon, "set_app_id", lambda: told.append(1) or True)
+    qapp.setWindowIcon(QIcon())
+    icon.use(qapp)
+    assert told == [1] and qapp.windowIcon().cacheKey() == icon.app_icon().cacheKey()
+
+
+class Stop(Exception):
+    pass
+
+
+@pytest.mark.parametrize("which", ["dashboard", "monitor"])
+def test_both_windows_runs_call_it_once_the_application_is_made(qapp, later, monkeypatch, which):  # noqa: F811
+    """The dashboard's run and the monitor's (a process of its own with `desktop --monitor`) each give the
+    application its icon and id before any window: stopped there, no window is made."""
+    from tabmancer.desktop import main, monitor
+
+    seen = []
+
+    def spy(app):
+        seen.append(app)
+        raise Stop
+
+    monkeypatch.setattr(icon, "use", spy)
+    later(4000, qapp.quit)  # a run that went on without calling it ends here, never hangs the suite
+    with pytest.raises(Stop):
+        main.run(demo=True) if which == "dashboard" else monitor.run("", demo=True)
+    assert seen == [QApplication.instance()]

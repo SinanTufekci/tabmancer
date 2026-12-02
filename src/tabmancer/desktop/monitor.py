@@ -69,7 +69,7 @@ from ..keys import MONITOR_KEYS
 from ..sessions import Exit, Session, Status
 from ..store import Snapshot, TeamStore
 from ..tokens import human
-from . import commandbar, frame, look, teamgraph, teamkeysdialogs
+from . import commandbar, frame, icon, look, teamgraph, teamkeysdialogs
 from .conversation import Conversation, fixed
 from .frame import DEMO_ENV, LAYOUT_FILE, LAYOUT_VERSION, KeysDialog, made_up_world  # noqa: F401  (the first two: named here for the tests)
 from .naming import NameDialog
@@ -1096,6 +1096,7 @@ def run(team: str, demo: bool = False, tabs_window: str = "") -> int:
     being written there waited for (settle)."""
     look.fonts_for_offscreen()
     app = QApplication.instance() or QApplication(["tabmancer"])
+    icon.use(app)  # Bit's head, and a taskbar button of its own
     made: list[MainWindow] = []
 
     def hands() -> MainWindow:

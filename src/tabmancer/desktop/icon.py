@@ -1,15 +1,25 @@
 """tabmancer's icon (Sinan's pick, 2026-11-30): Bit's head, drawn pixel by pixel for each size it is shown at,
 hard edges, never scaled: the white helmet with a dark rim (it holds on a light tray as on a dark one), the grey
 antenna with the orange beacon on top, the dark visor and its two eyes. One QIcon holds every size, for the tray
-and every window (run sets it as the application's icon)."""
+and every window (use() sets it as the application's icon when a window runs).
+
+On Windows the taskbar groups windows by the program that runs them, and a window run by python(w).exe sits in
+python's group under python's own plain icon, whatever icon the window has (measured on a real taskbar, with
+Sinan's own window open): use() gives the process its own application ID, so tabmancer's windows get a button
+of their own with Bit's head on it."""
 
 from __future__ import annotations
 
+import ctypes
 import functools
+import sys
 
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
+from PySide6.QtWidgets import QApplication
 
 from .. import bitart
+
+APP_ID = "Tabmancer.Desktop"  # the taskbar's name for the app, as Windows' AppUserModelID wants it: Company.Product
 
 # The tray at 100, 125, 150 and 200 %, title bars, Alt+Tab: each drawn for itself.
 SIZES = (16, 20, 24, 30, 32, 36, 40, 48, 64)
@@ -65,3 +75,21 @@ def app_icon() -> QIcon:
     for size in SIZES:
         made.addPixmap(QPixmap.fromImage(head(size)))
     return made
+
+
+def set_app_id() -> bool:
+    """Windows only: this process is tabmancer to the taskbar (APP_ID), before its first window shows, so its
+    windows are not grouped under python's. False where there is no taskbar to tell, or it would not take it."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID) == 0  # S_OK
+    except (AttributeError, OSError):
+        return False
+
+
+def use(app: QApplication) -> None:
+    """Bit's head as the application's icon, on every window, and tabmancer's own button on the taskbar (run, of
+    the dashboard and of the monitor, call it once the application is made, before a window is shown)."""
+    set_app_id()
+    app.setWindowIcon(app_icon())
