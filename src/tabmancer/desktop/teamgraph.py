@@ -1,22 +1,33 @@
 """The team as a picture that moves (the Orbit): the team widget of `tabmancer desktop`.
 
 The lead in the middle, the members round it in the order whose wires cross least: a straight wire
-from the lead to each member it talked with, an arc round the outside between two members, thicker
-the more it carried. Each member is a ring in its own colour with its initial inside, and its name,
-state and model under it on a dark backing, never past the picture's edge. A new message flies along
-its wire from the sender to the receiver (a comet), the receiver ripples when it lands, and the wire
-glows in the sender's colour, then fades; the line at the foot says the latest message, who to whom
-and its words. In the wide picture its first words ride along too, and what it said shows over the
-receiver for a moment (a bubble). Working members breathe a blue glow, a member that needs you pulses
-red, one at a limit has an amber ring, one at rest is quiet, a closed one dim. A member that joins
-grows in where it belongs while the others make room; one that leaves shrinks away. Hover says the
-words; a click asks for the member's tab and a right-click for its actions, which the window holding
-the widget answers (signals).
+from the lead to each member it talked with, an arc between two members, thicker the more it carried.
+Each member is a ring in its own colour with its initial inside, and its words on a dark backing, never
+past the picture's edge. A new message flies along its wire from the sender to the receiver (a dot with
+a short trail, eased, quicker over a short hop), the receiver catches it (a swell that settles, a
+ripple), and the wire glows in the sender's colour, then fades; the line at the foot says the latest
+message, who to whom and its words, the one before fading out under it. In the wide picture its first
+words may ride along too, and what it said show over the receiver for a moment (a bubble: words_over,
+off as it comes). Working members breathe a slow blue glow, a member that needs you pulses red, one at a
+limit has an amber ring, one at rest is quiet, a closed one dim. A member that joins grows in where it
+belongs while the others make room; one that leaves shrinks away. Hover says the words; a click asks for
+the member's tab and a right-click for its actions, which the window holding the widget answers
+(signals).
+
+Three sizes: the wide one (the Team panel, the monitor: name, state and model under each, an arc round
+the outside between two members), the small one (the rail: dots, a name and a word), and the panel one
+(panel=True: the Preview's, look 2, Sinan's pick 2026-11-30). The panel one is laid out at the panel's
+own width, its words at the window's size, as high as that width asks (heightForWidth): the Orbit with a
+member's name and state word on the outside of the ring (model and context are in the lines below the
+picture), an arc between two members bowed in toward the middle, clear of the words; where the panel is
+too narrow for every name and state word to stand clear of the others, the rings and the wires (measured,
+not a set width), the Rows instead: the lead on the left, each member a row with its name, state, model
+and context, wires fanning out from the lead.
 
 Motion (config.json "motion", the windows' View menu): full; calm, fewer moves (a message still
-travels, as a plain dot; nothing breathes, ripples or grows, a bubble just shows), also whenever Bit
-is calm (b); off, nothing moves (a message lights its wire for a moment, no bubble). The same facts in
-each.
+travels, as a plain dot; nothing breathes, ripples, swells or grows, a bubble just shows), also whenever
+Bit is calm (b); off, nothing moves (a message lights its wire for a moment, no bubble). The same facts
+in each.
 
 Nothing runs while nothing moves: one clock ticks 60 times a second while a message flies, a wire
 fades or a member comes or goes, and stops after. Breathing, the one lasting move, ticks 30 times a
@@ -25,10 +36,6 @@ the window is hidden or minimized. Both clocks are precise timers (Windows' defa
 steps of about 15.6 ms: a message moved in uneven jumps). A wire lit, or a bubble shown, in calm or off
 goes with one more paint. Which messages fly is the dashboard's rule (viewmodel.new_flights): none on
 the first look, then each new one.
-
-On a canvas (canvas=(width, height): the Preview's) it is laid out at that size and drawn scaled whole, its
-words too, to the width it is given: never under FLOOR (a narrower panel scrolls sideways), never over
-MOST_SCALE (a wider one has it in the middle), and as high as its width asks (heightForWidth).
 """
 
 from __future__ import annotations
@@ -37,10 +44,10 @@ import functools
 import math
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import permutations
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -65,26 +72,40 @@ from . import look
 from .widgets import tone_colour
 
 MOTIONS = {"full": "Full motion", "calm": "Calm: fewer moves", "off": "No motion"}
-FLY_SECONDS = 1.2  # a message on its way (the terminal's cells take VM.FLIGHT_SECONDS; pixels move faster)
+FLY_SECONDS = 1.15  # the longest a message is on its way (a long wire); a short hop is quicker
+FLY_SHORTEST = 0.6
 STAGGER = 0.35  # messages read in one poll leave one after another
 MOST_FLYING = 6  # a burst read at once (after a sleep): its newest fly, the rest only count on their wires
-GLOW_SECONDS = 1.6  # a wire's glow fading after its message lands
+GLOW_SECONDS = 1.4  # a wire's glow fading after its message lands
 LIT_SECONDS = 2.0  # calm and off: a wire lit, then not
 RIPPLE_SECONDS = 0.7
-BUBBLE_SECONDS = 1.5  # what a message said, over its receiver once it lands (the wide picture)
+CATCH_SECONDS = 0.45  # the receiver's swell as a message lands
+CATCH_SWELL = 0.16  # how much larger its ring grows at most
+BUBBLE_SECONDS = 1.4  # what a message said, over its receiver once it lands (the wide picture)
 CAPTION_FADE = 0.25  # the line at the foot: the older message's words fading out as the newer's come in
+CAPTION_RISE = 4.0  # and the newer's rising this far into place
 HINT = "click: its tab · right-click: its actions"  # under a member's words (the monitor's)
 MOVE_SECONDS = 0.5  # members making room, growing in, shrinking away
 FRAME_MS = 16  # 60 a second while something flies (a precise timer)
 BREATH_MS = 33  # 30 a second, only the members that breathe
-BREATH_PERIOD = 2.4
-NEEDS_PERIOD = 1.3
+BREATH_PERIOD = 3.2
+NEEDS_PERIOD = 1.6
 YOU = "you"  # the node your messages (and tabmancer's prompts) come from
-WIRE = "#2e2e2e"
+WIRE = "#2c2c33"
 QUIET = "#0e0e0e"  # a closed member's inside, and one leaving
-FLOOR = 0.85  # on a canvas: drawn no smaller than this (a narrower panel scrolls sideways)
-MOST_SCALE = 1.5  # and no larger (a wider one has it in the middle)
 MOST_ORDERED = 6  # members round the lead: up to this many are put in the order whose wires cross least
+# The panel picture (look 2): sizes in the window's own points and pixels, never scaled.
+NAME_PT, STATE_PT, FACTS_PT, CAPTION_PT = 10.0, 8.5, 9.0, 9.0
+LABEL_MOST = 150.0  # a member's words in the Orbit: elided past this
+PANEL_FOOT = 24.0
+PANEL_MARGIN = 8.0
+GAP = 3.0  # between a ring and its words
+ORBIT_R, ORBIT_R_CROWD = 13.0, 11.5  # a member's ring; in a crowd (over MOST_ORDERED)
+ORBIT_LOW, ORBIT_HIGH = 250, 380  # the Orbit's height for the width, between these (and the foot)
+ORBIT_LINE = 150  # two others or fewer stand on a line with the lead: this high (and the foot)
+ROW, ROW_R, ROWS_TOP, ROWS_LEAD_R = 30.0, 10.0, 12.0, 15.0
+ROWS_FACTS_FROM = 420  # the Rows say model and context from this width
+PANEL_LEAST = 120  # the panel picture's least width (the Preview of a 1100 px window is about 150)
 
 
 def saved_motion() -> str:
@@ -152,8 +173,26 @@ def ease(x: float) -> float:
     return x * x * (3 - 2 * x)
 
 
+def in_out(x: float) -> float:
+    """Cubic ease in and out: a message leaves gently, travels, and settles into its receiver."""
+    x = clamp(x)
+    return 4 * x * x * x if x < 0.5 else 1 - (-2 * x + 2) ** 3 / 2
+
+
 def ease_out(x: float) -> float:
     return 1 - (1 - clamp(x)) ** 3
+
+
+def swell(x: float) -> float:
+    """0, a quick rise, then back to 0 (a catch)."""
+    x = clamp(x)
+    return math.sin(math.pi * x) * (1 - x) ** 0.6
+
+
+def flight_seconds(length: float) -> float:
+    """How long a message is on its way along a wire this long (pixels): a short hop quick, a long one
+    a little longer."""
+    return max(FLY_SHORTEST, min(FLY_SECONDS, 0.45 + length / 900))
 
 
 def tinted(colour: str, alpha: float) -> QColor:
@@ -170,7 +209,7 @@ def mixed(colour: str, toward: str, share: float) -> QColor:
 
 
 def px_font(size: float, bold: bool = False) -> QFont:
-    """The dashboard's font, sized in the picture's pixels (on a canvas it is drawn scaled, words too)."""
+    """The dashboard's font, sized in the picture's pixels."""
     return sized_font(max(1, round(size)), bold)
 
 
@@ -180,6 +219,30 @@ def sized_font(pixels: int, bold: bool) -> QFont:
     out = look.font(9, bold)
     out.setPixelSize(pixels)
     return out
+
+
+@functools.lru_cache(maxsize=32)
+def ui(points: float, bold: bool = False) -> QFont:
+    """The window's words (look 2) at this size in points, made once."""
+    return look.ui_font(points, bold)
+
+
+@functools.lru_cache(maxsize=32)
+def ui_px(pixels: int, bold: bool = False) -> QFont:
+    """The window's words in pixels (an initial inside its ring)."""
+    out = QFont(look.ui_font(9, bold))
+    out.setPixelSize(max(1, pixels))
+    return out
+
+
+@functools.lru_cache(maxsize=32)
+def mono(points: float) -> QFont:
+    return look.font(points)
+
+
+def step(points: float) -> float:
+    """A line of words this large, in pixels from one to the next (the panel picture's)."""
+    return round(points * 1.6)
 
 
 def one_line(text: str) -> str:
@@ -242,9 +305,9 @@ def arc_ends(i: int, j: int, n: int, slots: list[float]) -> tuple[int, int]:
 
 
 def crossings(arcs: list[tuple[int, int]], n: int) -> int:
-    """How many pairs of arcs cross: round the outside, two cross when one has just one end inside the
-    other's stretch of the ring (sharing an end, they meet at that member; one inside another bows
-    further out)."""
+    """How many pairs of arcs cross: round the outside (or bowed inside: the same), two cross when one has
+    just one end inside the other's stretch of the ring (sharing an end, they meet at that member; one
+    inside another bows further)."""
     count = 0
     for k, (s1, e1) in enumerate(arcs):
         span = (e1 - s1) % n
@@ -272,6 +335,27 @@ def ordered(names: list[str], links: Iterable[tuple[str, str]]) -> list[str]:
     return min(([names[0], *rest] for rest in permutations(names[1:])), key=cost)
 
 
+def inward(pa: QPointF, pb: QPointF, centre: QPointF, keep_off: float) -> QPointF:
+    """Where the panel Orbit's arc between two members bends: in toward the middle (never out through the
+    words), past the lead (keep_off from the middle) when its chord would run through it."""
+    middle = (pa + pb) * 0.5
+    toward = centre - middle
+    if math.hypot(toward.x(), toward.y()) >= keep_off * 2:
+        return middle + toward * 0.55
+    dx, dy = pb.x() - pa.x(), pb.y() - pa.y()
+    length = math.hypot(dx, dy) or 1.0
+    normal = QPointF(-dy / length, dx / length)
+    if normal.y() < 0 or (abs(normal.y()) < 1e-9 and normal.x() < 0):
+        normal = -normal
+    return middle + normal * keep_off * 3  # a quadratic reaches half way to its bend: 1.5 × keep_off
+
+
+def stroked(path: QPainterPath, width: float = 2.0) -> QPainterPath:
+    stroker = QPainterPathStroker()
+    stroker.setWidth(width)
+    return stroker.createStroke(path)
+
+
 def glow(p: QPainter, spot: QPointF, inner: float, outer: float, colour: str, alpha: float) -> None:
     """A soft disc of colour: even out to inner, fading to nothing at outer."""
     shade = QRadialGradient(spot, outer)
@@ -283,30 +367,31 @@ def glow(p: QPainter, spot: QPointF, inner: float, outer: float, colour: str, al
     p.drawEllipse(spot, outer, outer)
 
 
+TRAIL = 0.16  # a message's trail: this share of its wire behind the dot
+TRAIL_STEPS = 10
+
+
 def comet(p: QPainter, path: QPainterPath, at: float, colour: str, backwards: bool, size: float) -> None:
-    """A message on its way: a bright head with a soft glow and a tapering trail, at share `at` of path."""
-    length = path.length()
+    """A message on its way: a white dot with a soft glow in its sender's colour and a short trail fading
+    behind it, at share `at` of path (eased by the caller)."""
 
-    def point(along: float) -> QPointF:
-        along = max(0.0, min(length, along))
-        return path.pointAtPercent(path.percentAtLength(length - along if backwards else along))
+    def point(share: float) -> QPointF:
+        share = clamp(share)
+        return path.pointAtPercent(1 - share if backwards else share)
 
-    head = at * length
-    trail = min(70.0 * size, 0.35 * length) * min(1.0, at * 3)
-    steps = 14
-    for k in range(steps):
-        a, b = head - trail * k / steps, head - trail * (k + 1) / steps
+    for k in range(TRAIL_STEPS):
+        a, b = at - TRAIL * k / TRAIL_STEPS, at - TRAIL * (k + 1) / TRAIL_STEPS
         if b < 0:
             break
-        share = 1 - k / steps
-        p.setPen(QPen(tinted(colour, 215 * share ** 1.5), (0.6 + 2.8 * share) * size, Qt.PenStyle.SolidLine,
+        share = 1 - k / TRAIL_STEPS
+        p.setPen(QPen(tinted(colour, 200 * share ** 1.6), (0.8 + 2.6 * share) * size, Qt.PenStyle.SolidLine,
                       Qt.PenCapStyle.RoundCap))
         p.drawLine(point(a), point(b))
-    spot = point(head)
-    glow(p, spot, 2 * size, 10 * size, colour, 140)
+    spot = point(at)
+    glow(p, spot, 1.5 * size, 9 * size, colour, 150)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(tinted("#ffffff", 240))
-    p.drawEllipse(spot, 2.4 * size, 2.4 * size)
+    p.setBrush(tinted("#ffffff", 245))
+    p.drawEllipse(spot, 2.6 * size, 2.6 * size)
 
 
 @dataclass
@@ -316,10 +401,11 @@ class Flight:
     words: str
     colour: str
     start: float
+    seconds: float = FLY_SECONDS  # on its way (flight_seconds of its wire)
 
     @property
     def lands(self) -> float:
-        return self.start + FLY_SECONDS
+        return self.start + self.seconds
 
 
 @dataclass
@@ -333,22 +419,35 @@ class Said:
     colour: str
 
 
-Line = tuple[str, float, str, bool]  # words, size (px), colour, bold
+Line = tuple[str, float, str, bool]  # words, size (px; in the panel picture points), colour, bold
+
+
+@dataclass
+class Plan:
+    """The panel picture laid out at one size: the Orbit or the Rows, where each stands and its words go,
+    and (the Orbit) whether every member's words stood clear."""
+
+    kind: str  # "orbit" or "rows"
+    spots: dict[str, QPointF]
+    radius: dict[str, float]
+    words: dict[str, tuple[QRectF, list[Line]]]
+    ring: tuple[QPointF, float, float]
+    clear: bool = True
+    rows: set[str] = field(default_factory=set)  # whose words are a row (the Rows' members)
 
 
 class TeamGraph(QWidget):
     """The Orbit. set() gives it the team (a TeamView, what was said, the members' colours, the pick)
-    each poll; compact draws it for a narrow panel (without a canvas: small dots, a name and a word
-    under each)."""
+    each poll; compact draws it for a narrow panel (small dots, a name and a word under each); panel for
+    the Preview (look 2, at the panel's width: the Orbit, or the Rows where it is too narrow)."""
 
     member_clicked = Signal(str)
     member_menu = Signal(str, QPoint)
 
     def __init__(self, compact: bool = False, now: Callable[[], float] = time.monotonic,
-                 canvas: tuple[int, int] | None = None) -> None:
+                 panel: bool = False) -> None:
         super().__init__()
-        self.compact, self.now = compact, now
-        self.canvas = canvas  # laid out at this size, drawn scaled whole to the width given (None: the widget's)
+        self.compact, self.now, self.panel = compact or panel, now, panel
         self.hint = HINT  # what a click does, as the window that holds it says
         self.words_over = False  # the wide picture's riders and bubbles; off (the line at the foot alone) by
         # default, as he picked: nothing sets it on but a test
@@ -373,6 +472,9 @@ class TeamGraph(QWidget):
         self.drawn: dict[str, QPointF] = {}  # where each was drawn last
         self.boxes: dict[str, QRectF] = {}  # where each one's words were drawn last
         self.radius: dict[str, float] = {}
+        self.rows: set[str] = set()  # the panel's Rows: whose words are a row
+        self.plans: dict[tuple, Plan] = {}  # the panel's, for this version (each size asked)
+        self.plans_version = -1
         self.watched: QWindow | None = None  # the window whose minimizing and showing it follows
         self.version = 0  # each set() and motion change: the still picture is drawn again
         self.still: QPixmap | None = None  # everything but the breathing members, while only they move
@@ -396,18 +498,22 @@ class TeamGraph(QWidget):
         self.waker.setInterval(0)
         self.waker.timeout.connect(self.wake)
         self.setMouseTracking(True)
-        if canvas is not None:  # as high as its width asks, never narrower than its floor
+        if panel:  # as high as its width asks
             policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
             policy.setHeightForWidth(True)
             self.setSizePolicy(policy)
-            self.setMinimumWidth(math.ceil(canvas[0] * FLOOR))
+            self.setMinimumWidth(PANEL_LEAST)
         else:
             self.setMinimumSize(180, 140) if compact else self.setMinimumSize(360, 260)
 
     @property
     def small(self) -> bool:
-        """The narrow panel's picture (compact, no canvas): small dots, a name and a word under each."""
-        return self.compact and self.canvas is None
+        """The narrow panel's picture (compact, not the panel one): small dots, a name and a word under each."""
+        return self.compact and not self.panel
+
+    def ground(self) -> str:
+        """What the picture is drawn on: the Preview's card (look 2), else the sunken panel."""
+        return look.CARD if self.panel else look.SUNKEN
 
     # --- what it is given ---------------------------------------------------------------------------
 
@@ -426,6 +532,7 @@ class TeamGraph(QWidget):
         if not self.captions:  # the first look: the line at the foot says what was said last
             before = self.said_last([m for m in said if m not in new], members, colours)
             self.captions = [before] if before is not None else []
+        spots = self.stands()[0] if new else {}
         for i, message in enumerate(new[-MOST_FLYING:]):
             a, b = node_of(message.sender, members), node_of(message.receiver, members)
             if a is None or b is None or a == b:
@@ -433,9 +540,15 @@ class TeamGraph(QWidget):
             start = now + (i * STAGGER if self.mode == "full" else 0.0)
             colour = str(colours.get(message.sender) or look.TEXT) if a != YOU else look.TEXT
             words = one_line(message.summary or message.text)
-            self.flights.append(Flight(a, b, words, colour, start))
+            flight = Flight(a, b, words, colour, start)
+            found = self.flight_path(flight, spots)
+            if found is not None:
+                flight.seconds = flight_seconds(found[0].length())
+            self.flights.append(flight)
             self.captions.append(Said(start, a, b, words, colour))
         self.captions = self.captions[-(MOST_FLYING + 1):]
+        if self.panel and self.heightForWidth(self.width()) != self.height():
+            self.updateGeometry()  # the Orbit and the Rows are not as high: the panel lays it out again
         self.wake()
         self.update()
 
@@ -554,12 +667,12 @@ class TeamGraph(QWidget):
         scale, moving = self.sizes()[1], self.moving()
         for name in (m.name for m in self.view.members if m.name in moving):
             if name in self.drawn:
-                # the glow reaches r + 18, the pulse r + 21 and its pen: r + 24 holds both
+                # the glow reaches r + 12, the pulse r + 14 and its pen: r + 24 holds both, at any scale
                 spot, reach = self.drawn[name], self.radius.get(name, 20) + 24 * max(1.0, scale)
                 around = QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2)
                 if name in self.boxes:
                     around = around.united(self.boxes[name].adjusted(-2, -2, 2, 2))
-                self.update(self.on_widget(around))
+                self.update(around.toAlignedRect())
 
     def showEvent(self, event) -> None:
         window = self.window()
@@ -579,61 +692,253 @@ class TeamGraph(QWidget):
         self.lights.stop()
         super().hideEvent(event)
 
-    # --- where things are -------------------------------------------------------------------------
+    # --- the panel picture: the Orbit, or the Rows where it is too narrow -------------------------
 
-    def scale_for(self, width: float) -> float:
-        """How large its canvas is drawn in this width: as wide as it, between FLOOR and MOST_SCALE."""
-        assert self.canvas is not None
-        return max(FLOOR, min(MOST_SCALE, width / self.canvas[0]))
+    def hasHeightForWidth(self) -> bool:
+        return self.panel or super().hasHeightForWidth()
 
     def heightForWidth(self, width: int) -> int:
-        if self.canvas is None:
+        if not self.panel:
             return super().heightForWidth(width)
-        return math.ceil(self.canvas[1] * self.scale_for(width))
+        if self.view is None or not self.view.members:
+            return 120
+        if self.fits(width):
+            return self.orbit_height(width)
+        return self.rows_height()
 
     def sizeHint(self) -> QSize:
-        return QSize(*self.canvas) if self.canvas is not None else super().sizeHint()
+        return QSize(340, self.heightForWidth(340)) if self.panel else super().sizeHint()
+
+    def orbit_height(self, width: int) -> int:
+        n = len(self.view.members) if self.view is not None else 0
+        if n <= 3:  # the lead and two others at most: side by side, on a line
+            return round(ORBIT_LINE + PANEL_FOOT)
+        return round(max(ORBIT_LOW, min(ORBIT_HIGH, width * (0.50 if n <= 5 else 0.56))) + PANEL_FOOT)
+
+    def rows_height(self) -> int:
+        n = len(self.view.members) if self.view is not None else 0
+        return round(ROWS_TOP + ROW * max(n - 1, 3) + 8 + PANEL_FOOT)
+
+    def fits(self, width: int) -> bool:
+        """Whether the Orbit fits this width: laid out as high as it would be, every member's name and
+        state word stand clear of the others', of the rings and of the wires."""
+        return self.plan(width, self.orbit_height(width), "orbit").clear
+
+    def plan(self, width: float, height: float, kind: str | None = None) -> Plan:
+        """The panel picture laid out at this size (the Orbit where it fits the width, else the Rows),
+        made once for each size in each version."""
+        if self.plans_version != self.version:
+            self.plans, self.plans_version = {}, self.version
+        kind = kind or ("orbit" if self.fits(round(width)) else "rows")
+        key = (kind, round(width), round(height), self.you, tuple(self.order))
+        if key not in self.plans:
+            self.plans[key] = self.orbit_plan(width, height) if kind == "orbit" else self.rows_plan(width, height)
+        return self.plans[key]
+
+    def others(self) -> tuple[str | None, list[str]]:
+        """The lead (None among peers or when it is not in the team) and the others in their order."""
+        assert self.view is not None
+        names = {m.name for m in self.view.members}
+        lead = self.view.lead if self.view.lead in names else None
+        others = [name for name in self.order if name in names and name != lead]
+        others += [m.name for m in self.view.members if m.name not in others and m.name != lead]
+        return lead, others
+
+    def label_lines(self, member: VM.MemberView) -> list[Line]:
+        """A member's words in the Orbit: its name (★ for the lead) and its state word, elided past
+        LABEL_MOST; model and context are in the lines below the picture."""
+        way = standing(member)
+        closed = way == "closed"
+        own = look.DIM if closed else self.colours.get(member.name, look.TEXT)
+        tone = look.DIM if closed else tone_colour(member.tone)
+        star = "★ " if member.lead and self.view is not None and not self.view.peers else ""
+        lines = [(star + member.name, NAME_PT, own, True),
+                 (teamwords.member_status_words(member), STATE_PT, tone, way == "needs")]
+        return [(QFontMetricsF(ui(size, bold)).elidedText(words, Qt.TextElideMode.ElideRight, LABEL_MOST - 10),
+                 size, colour, bold) for words, size, colour, bold in lines]
+
+    @staticmethod
+    def label_size(lines: list[Line]) -> tuple[float, float]:
+        width = max(QFontMetricsF(ui(size, bold)).horizontalAdvance(words) for words, size, _, bold in lines) + 10
+        return width, sum(step(size) for _, size, _, _ in lines) + 2
+
+    def orbit_plan(self, width: float, height: float) -> Plan:
+        """The Orbit at this size: the lead in the middle, the others evenly round it on a ring as wide
+        and high as their words let it be, each one's words on the outside (over it at the top, under it
+        elsewhere); the lead's under it. clear: every member's words inside the picture at their member,
+        on no other words, no ring and no wire of other members (the lead's sit on their backing in the
+        middle, where its wires start)."""
+        assert self.view is not None
+        lead, others = self.others()
+        members = {m.name: m for m in self.view.members}
+        n = len(others)
+        r = ORBIT_R if n <= MOST_ORDERED else ORBIT_R_CROWD
+        lead_r = r * 1.3
+        band = height - PANEL_FOOT
+        lines = {name: self.label_lines(members[name]) for name in [*([lead] if lead else []), *others]}
+        size = {name: self.label_size(made) for name, made in lines.items()}
+        angles = [math.radians(angle) for angle in slot_angles(n)]
+        over = {name: math.sin(angle) < -0.35 for name, angle in zip(others, angles)}
+        room_x = [(width / 2 - PANEL_MARGIN - max(r, size[name][0] / 2)) / abs(math.cos(angle))
+                  for name, angle in zip(others, angles) if abs(math.cos(angle)) > 1e-6]
+        rx = max(24.0, min(room_x, default=width / 2 - PANEL_MARGIN))
+        if n == 1 and lead:  # the two side by side, the pair in the middle
+            rx = min(rx, width / 2 - PANEL_MARGIN - max(lead_r, size[lead][0] / 2), 140.0)
+        ups = [(-math.sin(a), r + (GAP + size[name][1] if over[name] else 0.0)) for name, a in zip(others, angles)]
+        downs = [(math.sin(a), r + (0.0 if over[name] else GAP + size[name][1])) for name, a in zip(others, angles)]
+        if lead:
+            ups.append((0.0, lead_r))
+            downs.append((0.0, lead_r + GAP + size[lead][1]))
+        room = band - 2 * PANEL_MARGIN
+
+        def reach(ry: float, parts: list[tuple[float, float]]) -> float:
+            return max(c * ry + k for c, k in parts)
+
+        low, high = 0.0, rx
+        for _ in range(30):
+            middle = (low + high) / 2
+            low, high = (middle, high) if reach(middle, ups) + reach(middle, downs) <= room else (low, middle)
+        ry = low
+        top = reach(ry, ups)
+        slack = max(0.0, room - top - reach(ry, downs))
+        centre = QPointF(width / 2 + (rx / 2 if n == 1 and lead else 0.0), PANEL_MARGIN + top + slack / 2)
+        spots = {lead: centre} if lead else {}
+        for name, angle in zip(others, angles):
+            spots[name] = QPointF(centre.x() + rx * math.cos(angle), centre.y() + ry * math.sin(angle))
+        radius = {name: lead_r if name == lead else r for name in spots}
+        words: dict[str, tuple[QRectF, list[Line]]] = {}
+        for name, spot in spots.items():
+            wide, high_ = size[name]
+            if over.get(name, False):
+                box = QRectF(spot.x() - wide / 2, spot.y() - radius[name] - GAP - high_, wide, high_)
+            else:
+                box = QRectF(spot.x() - wide / 2, spot.y() + radius[name] + GAP, wide, high_)
+            box.moveLeft(max(2.0, min(box.left(), width - 2 - wide)))
+            words[name] = (box, lines[name])
+        if self.you:
+            radius[YOU] = 9.0
+            spots[YOU] = QPointF(4 + 17, height - PANEL_FOOT / 2)
+        plan = Plan("orbit", spots, radius, words, (centre, rx, ry))
+        plan.clear = self.stands_clear(plan, width, band, lead)
+        return plan
+
+    def stands_clear(self, plan: Plan, width: float, band: float, lead: str | None) -> bool:
+        """Whether every member's words in this Orbit stand clear (orbit_plan says of what)."""
+        spots, radius = plan.spots, plan.radius
+        members = [name for name in spots if name != YOU]
+        for one, other in ((a, b) for k, a in enumerate(members) for b in members[k + 1:]):
+            gap = math.dist(spots[one].toTuple(), spots[other].toTuple())
+            if gap < radius[one] + radius[other] + 4:
+                return False  # rings on rings
+        rings = [(spots[name], radius[name]) for name in members]
+        wires = {pair: stroked(self.panel_wire(*pair, spots, plan)) for pair in pairs_of(self.view)
+                 if pair[0] in spots and pair[1] in spots}
+        boxes = list(plan.words.items())
+        for k, (name, (box, _)) in enumerate(boxes):
+            if box.top() < 1 or box.bottom() > band or box.left() < 1 or box.right() > width - 1:
+                return False
+            if not box.left() <= spots[name].x() <= box.right():
+                return False  # pushed off its member by the picture's edge
+            if any(box.intersects(other.adjusted(-1, -1, 1, 1)) for _, (other, _) in boxes[k + 1:]):
+                return False
+            if self.meets(box, [], rings):
+                return False
+            if name != lead and any(name not in pair and path.intersects(box) for pair, path in wires.items()):
+                return False
+        return True
+
+    def rows_plan(self, width: float, height: float) -> Plan:
+        """The Rows: the lead on the left, half way down the rows; each other member a row (its ring, then
+        its name, state word, model and context)."""
+        assert self.view is not None
+        lead, others = self.others()
+        members = {m.name: m for m in self.view.members}
+        col = min(150.0, max(width * 0.2, min(96.0, width * 0.45)))  # narrower only in the narrowest panel
+        spots: dict[str, QPointF] = {}
+        radius: dict[str, float] = {}
+        words: dict[str, tuple[QRectF, list[Line]]] = {}
+        right = width - 10
+        for k, name in enumerate(others):
+            spot = QPointF(col, ROWS_TOP + ROW * k + ROW / 2)
+            spots[name], radius[name] = spot, ROW_R
+            left = spot.x() + ROW_R + 8
+            words[name] = (QRectF(left, spot.y() - 9, max(10.0, right - left), 18), self.row_lines(members[name], width))
+        if lead:
+            spot = QPointF(28, ROWS_TOP + ROW * max(len(others), 1) / 2)
+            spots[lead], radius[lead] = spot, ROWS_LEAD_R
+            made = self.label_lines(members[lead])
+            wide, high = self.label_size(made)
+            wide = min(wide, col - ROW_R - 6)
+            box = QRectF(max(2.0, spot.x() - wide / 2), spot.y() + ROWS_LEAD_R + GAP, wide, high)
+            words[lead] = (box, [(QFontMetricsF(ui(size, bold)).elidedText(said, Qt.TextElideMode.ElideRight, wide - 4),
+                                  size, colour, bold) for said, size, colour, bold in made])
+        if self.you:
+            radius[YOU] = 9.0
+            spots[YOU] = QPointF(4 + 17, height - PANEL_FOOT / 2)
+        return Plan("rows", spots, radius, words, (spots.get(lead, QPointF(28, height / 2)), col, 0.0),
+                    rows=set(others))
+
+    def row_lines(self, member: VM.MemberView, width: float) -> list[Line]:
+        """A row's words: its name, its state word, and (where the panel is wide enough) its model and
+        context, elided as the row is drawn."""
+        way = standing(member)
+        closed = way == "closed"
+        own = look.DIM if closed else self.colours.get(member.name, look.TEXT)
+        tone = look.DIM if closed else tone_colour(member.tone)
+        lines: list[Line] = [(member.name, NAME_PT, own, True),
+                             (teamwords.member_status_words(member), FACTS_PT, tone, way == "needs")]
+        facts = facts_line(member)
+        if facts and width > ROWS_FACTS_FROM:
+            lines.append((facts, FACTS_PT, look.DIM if closed else look.QUIET, False))
+        return lines
+
+    def panel_wire(self, a: str, b: str, spots: dict[str, QPointF], plan: Plan) -> QPainterPath:
+        """The panel picture's wire from a to b: from your corner a bend up; in the Orbit straight from the
+        lead, bowed in between two members; in the Rows a fan out from the lead, a loop through the gap
+        on the rows' left between two members."""
+        pa, pb = spots[a], spots[b]
+        path = QPainterPath(pa)
+        lead = self.view.lead if self.view is not None else None
+        if YOU in (a, b):
+            path.quadTo(QPointF(pa.x(), pb.y()) if a == YOU else QPointF(pb.x(), pa.y()), pb)
+        elif plan.kind == "rows":
+            if lead in (a, b):
+                dx = (pb.x() - pa.x()) * 0.55
+                path.cubicTo(QPointF(pa.x() + dx, pa.y()), QPointF(pb.x() - dx, pb.y()), pb)
+            else:
+                far = 26 + 12 * abs(pa.y() - pb.y()) / ROW
+                path.cubicTo(QPointF(pa.x() - far, pa.y()), QPointF(pb.x() - far, pb.y()), pb)
+        elif lead in (a, b):
+            path.lineTo(pb)
+        else:
+            keep_off = plan.radius[lead] + 6 if lead is not None and lead in plan.radius else 0.0
+            path.quadTo(inward(pa, pb, plan.ring[0], keep_off), pb)
+        return path
+
+    def panel_now(self) -> Plan:
+        return self.plan(self.width(), self.height())
+
+    # --- where things are -------------------------------------------------------------------------
 
     def area(self) -> QRectF:
-        """Where the picture is laid out: on its canvas, else over the whole widget."""
-        return QRectF(0, 0, *self.canvas) if self.canvas is not None else QRectF(self.rect())
-
-    def placing(self) -> tuple[float, float]:
-        """The canvas's left edge on the widget, and its scale (0 and 1 without a canvas)."""
-        if self.canvas is None:
-            return 0.0, 1.0
-        scale = self.scale_for(self.width())
-        return (self.width() - self.canvas[0] * scale) / 2, scale
-
-    def fit(self, p: QPainter) -> None:
-        """The painter put on the canvas."""
-        if self.canvas is not None:
-            left, scale = self.placing()
-            p.translate(left, 0)
-            p.scale(scale, scale)
-
-    def on_canvas(self, point: QPointF) -> QPointF:
-        """A point on the widget, where it is on the canvas."""
-        left, scale = self.placing()
-        return QPointF((point.x() - left) / scale, point.y() / scale)
-
-    def on_widget(self, rect: QRectF) -> QRect:
-        """A rect on the canvas, where it is on the widget."""
-        left, scale = self.placing()
-        return QRectF(left + rect.x() * scale, rect.y() * scale, rect.width() * scale,
-                      rect.height() * scale).toAlignedRect()
+        return QRectF(self.rect())
 
     def sizes(self) -> tuple[float, float]:
-        """A member's radius, and how large the words are against the Preview's canvas (1 there)."""
+        """A member's radius, and how large the words are against the Preview's (1 there)."""
         if self.small:
             return 10.0, 0.8
+        if self.panel:
+            return ORBIT_R, 1.0
         rect = self.area()
         r = max(14.0, min(26.0, min(rect.width(), rect.height()) * 0.062))
         return r, max(0.9, min(1.3, r / 16))
 
     def lines_kept(self, n: int) -> int:
         """How many lines go under each of n members: all three (name, state, model) while they fit, the
-        name and state in a crowd, the name alone in a bigger one (hovering says the rest)."""
+        name and state in a crowd, the name alone in a bigger one (hovering says the rest); the panel's
+        Orbit, the name and state."""
+        if self.panel:
+            return 2
         if self.small:
             return 2 if n <= MOST_ORDERED else 1
         if n <= 4 or (self.area().height() / self.sizes()[1] >= 400 and n <= 7):
@@ -651,9 +956,13 @@ class TeamGraph(QWidget):
         return sum(size + 3.5 for size in self.line_sizes(kept)) + 2
 
     def foot_height(self) -> float:
+        if self.panel:
+            return PANEL_FOOT
         return 16.0 if self.small else 22 * self.sizes()[1]
 
     def you_size(self) -> tuple[float, float]:
+        if self.panel:
+            return 34.0, 18.0
         return (26.0, 12.0) if self.small else (32 * self.sizes()[1], 15 * self.sizes()[1])
 
     def stands(self) -> tuple[dict[str, QPointF], QPointF]:
@@ -663,6 +972,11 @@ class TeamGraph(QWidget):
         rect = self.area()
         if view is None:
             return {}, rect.center()
+        if self.panel:
+            plan = self.panel_now()
+            self.ring, self.radius, self.rows = plan.ring, dict(plan.radius), plan.rows
+            self.slots = [math.radians(angle) for angle in slot_angles(len(self.others()[1]))]
+            return dict(plan.spots), plan.ring[0]
         names = {m.name for m in view.members}
         lead = view.lead if view.lead in names else None
         others = [name for name in self.order if name in names and name != lead]
@@ -722,7 +1036,9 @@ class TeamGraph(QWidget):
 
     def wire(self, a: str, b: str, spots: dict[str, QPointF]) -> QPainterPath:
         """The wire from a to b as drawn: straight from the lead, an arc round the outside between two
-        members, a bend up from your corner."""
+        members, a bend up from your corner (the panel picture's: panel_wire)."""
+        if self.panel and self.view is not None:
+            return self.panel_wire(a, b, spots, self.panel_now())
         pa, pb = spots[a], spots[b]
         path = QPainterPath(pa)
         lead = self.view.lead if self.view is not None else None
@@ -779,9 +1095,15 @@ class TeamGraph(QWidget):
         """Where each member's words go: under it (out to its side of the ring when it stands to a side),
         over it, or beside it (away from the middle first), the first of those that meets no ring and no
         words placed before, else the one that meets least; inside the picture, over the line at the
-        foot, either way. The lead's first."""
+        foot, either way. The lead's first. The panel picture's are laid out with it (plan), moving with
+        their member while it makes room."""
         if self.view is None:
             return {}
+        if self.panel:
+            plan = self.panel_now()
+            return {name: (box.translated(spots[name] - plan.spots[name]), lines)
+                    for name, (box, lines) in plan.words.items()
+                    if name in spots and name in plan.spots and grow.get(name, 1.0) >= 1}
         rect = self.area()
         room = QRectF(rect.left() + 3, rect.top() + 2, rect.width() - 6, rect.height() - self.foot_height() - 2)
         centre, rx, _ = self.ring
@@ -853,9 +1175,9 @@ class TeamGraph(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         if self.view is None or not self.view.members:
-            p.fillRect(event.rect(), QColor(look.SUNKEN))
+            p.fillRect(event.rect(), QColor(self.ground()))
             p.setPen(QColor(look.DIM))
-            p.setFont(look.font(9))
+            p.setFont(ui(STATE_PT) if self.panel else look.font(9))
             p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter,
                        "Reading the team…" if self.view is None else "No members yet.")
             return
@@ -868,17 +1190,12 @@ class TeamGraph(QWidget):
             moving = self.moving()
             still, over = self.still_picture(spots, centre, words, moving, now)
             p.drawPixmap(0, 0, still)
-            p.save()
-            self.fit(p)
             for member in self.view.members:
                 if member.name in moving and member.name in spots:
                     self.draw_aura(p, member, spots[member.name], 1.0, now)
-            p.restore()
             p.drawPixmap(0, 0, over)
-            self.fit(p)
         else:
-            p.fillRect(event.rect(), QColor(look.SUNKEN))
-            self.fit(p)
+            p.fillRect(event.rect(), QColor(self.ground()))
             self.draw_scene(p, spots, centre, grow, words, now)
         self.draw_riders(p, spots, now)
         self.draw_bubbles(p, spots, now)
@@ -891,14 +1208,13 @@ class TeamGraph(QWidget):
         key = (self.version, self.width(), self.height(), ratio, frozenset(moving))
         if self.still is None or self.over is None or self.still_key != key:
             layers = []
-            for ground in (QColor(look.SUNKEN), QColor(0, 0, 0, 0)):
+            for ground in (QColor(self.ground()), QColor(0, 0, 0, 0)):
                 picture = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
                 picture.setDevicePixelRatio(ratio)
                 picture.fill(ground)
                 q = QPainter(picture)
                 q.setRenderHint(QPainter.RenderHint.Antialiasing)
                 q.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-                self.fit(q)
                 if not layers:
                     self.draw_scene(q, spots, centre, {name: 1.0 for name in spots}, words, now, skip=moving)
                 else:
@@ -907,12 +1223,12 @@ class TeamGraph(QWidget):
                         if member.name in moving and member.name in spots:
                             self.draw_member(q, member, spots[member.name], 1.0)
                             if member.name in words:
-                                self.draw_words(q, *words[member.name])
+                                self.draw_label(q, member.name, words[member.name])
                 q.end()
                 layers.append(picture)
             self.still, self.over = layers
             self.still_key = key
-        assert self.over is not None
+        assert self.still is not None and self.over is not None
         return self.still, self.over
 
     def draw_scene(self, p: QPainter, spots: dict[str, QPointF], centre: QPointF, grow: dict[str, float],
@@ -921,7 +1237,7 @@ class TeamGraph(QWidget):
         assert self.view is not None
         if self.view.lead is None and not self.small:
             p.setPen(QColor(look.DIM))
-            p.setFont(px_font(11 * self.sizes()[1]))
+            p.setFont(ui(STATE_PT) if self.panel else px_font(11 * self.sizes()[1]))
             p.drawText(QRectF(centre.x() - 60, centre.y() - 9, 120, 18), Qt.AlignmentFlag.AlignCenter, "peers")
         self.draw_wires(p, spots, now)
         for name, spot in self.went.items():
@@ -936,10 +1252,11 @@ class TeamGraph(QWidget):
         shown = [m for m in self.view.members if m.name in spots and m.name not in skip]
         for member in shown:
             self.draw_aura(p, member, spots[member.name], grow.get(member.name, 1.0), now)
-            self.draw_member(p, member, spots[member.name], grow.get(member.name, 1.0))
+            caught = 1 + CATCH_SWELL * self.catch(member.name, now)
+            self.draw_member(p, member, spots[member.name], grow.get(member.name, 1.0) * caught)
         for member in shown:
             if member.name in words:
-                self.draw_words(p, *words[member.name])
+                self.draw_label(p, member.name, words[member.name])
         if YOU in spots:
             self.draw_you(p, spots[YOU])
         self.draw_flights(p, spots, now)
@@ -961,30 +1278,42 @@ class TeamGraph(QWidget):
         if now < flight.start:
             return 0.0
         if now < flight.lands:
-            return 0.35 + 0.65 * ease((now - flight.start) / FLY_SECONDS)
-        return max(0.0, 1 - (now - flight.lands) / GLOW_SECONDS)
+            return 0.25 + 0.75 * in_out((now - flight.start) / flight.seconds)
+        return max(0.0, 1 - ease_out((now - flight.lands) / GLOW_SECONDS))
+
+    def catch(self, name: str, now: float) -> float:
+        """How far a member's ring is swollen by a message it just caught (full motion; 0 else)."""
+        if self.mode != "full":
+            return 0.0
+        return max((swell((now - f.lands) / CATCH_SECONDS) for f in self.flights
+                    if f.receiver == name and 0 <= now - f.lands < CATCH_SECONDS), default=0.0)
+
+    def wire_width(self, count: int) -> float:
+        if self.panel:
+            return 1.0 + 0.35 * min(count, 6)
+        return (0.8 + 0.35 * min(count, 6)) if self.small else (1.2 + 0.5 * min(count, 6)) * self.sizes()[1]
 
     def draw_wires(self, p: QPainter, spots: dict[str, QPointF], now: float) -> None:
         p.setBrush(Qt.BrushStyle.NoBrush)
         for (a, b), count in self.pairs().items():
             if a in spots and b in spots:
-                width = (0.8 + 0.35 * min(count, 6)) if self.small else (1.2 + 0.5 * min(count, 6)) * self.sizes()[1]
-                p.setPen(QPen(QColor(WIRE), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.setPen(QPen(QColor(WIRE), self.wire_width(count), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 p.drawPath(self.wire(a, b, spots))
+        size = 1.0 if self.panel else 0.8 if self.small else self.sizes()[1]
         for flight in self.flights:
             light = self.lit(flight, now)
             found = self.flight_path(flight, spots) if light > 0 else None
             if found is not None:
-                width = (1.5 if self.small else 2.0) + 2.5 * light
-                p.setPen(QPen(tinted(flight.colour, 150 * light), width, Qt.PenStyle.SolidLine,
+                p.setPen(QPen(tinted(flight.colour, 140 * light), (1.6 + 1.6 * light) * size, Qt.PenStyle.SolidLine,
                               Qt.PenCapStyle.RoundCap))
                 p.drawPath(found[0])
 
     def draw_flights(self, p: QPainter, spots: dict[str, QPointF], now: float) -> None:
-        """Each message on its way: a comet in full motion, a plain dot in calm, nothing with motion off."""
+        """Each message on its way: a dot with its trail in full motion, a plain dot in calm, nothing with
+        motion off."""
         if self.mode == "off":
             return
-        size = 0.7 if self.small else self.sizes()[1]
+        size = 1.0 if self.panel else 0.7 if self.small else self.sizes()[1]
         for flight in self.flights:
             if not flight.start <= now < flight.lands:
                 continue
@@ -992,7 +1321,7 @@ class TeamGraph(QWidget):
             if found is None:
                 continue
             path, backwards = found
-            at = ease((now - flight.start) / FLY_SECONDS)
+            at = in_out((now - flight.start) / flight.seconds)
             if self.mode == "full":
                 comet(p, path, at, flight.colour, backwards, size)
                 continue
@@ -1008,7 +1337,7 @@ class TeamGraph(QWidget):
             return []
         since = now - shown[-1].at
         if self.mode == "full" and len(shown) > 1 and since < CAPTION_FADE:
-            share = ease(since / CAPTION_FADE)
+            share = in_out(since / CAPTION_FADE)
             return [(shown[-2], 1 - share), (shown[-1], share)]
         return [(shown[-1], 1.0)]
 
@@ -1016,27 +1345,35 @@ class TeamGraph(QWidget):
         """The line at the foot, right of your corner when it is drawn."""
         rect = self.area()
         height = self.foot_height()
-        left = rect.left() + (self.you_size()[0] + 10 if self.you else 6)
-        return QRectF(left, rect.bottom() - height, rect.right() - 6 - left, height)
+        left = rect.left() + (self.you_size()[0] + 10 if self.you else 6 if not self.panel else 10)
+        return QRectF(left, rect.bottom() - height, rect.right() - (10 if self.panel else 6) - left, height)
 
     def draw_caption(self, p: QPainter, now: float) -> None:
-        """'lead → api  Add POST /checkout…': who to whom in the sender's colour, then the words."""
+        """'lead → api  Add POST /checkout…': who to whom in the sender's colour, then the words; the
+        newer rising into place as the older fades (the panel picture's under a hairline)."""
         box = self.foot()
-        size = 9.0 if self.small else 11.5 * self.sizes()[1]
-        bold, plain = px_font(size, True), px_font(size)
+        if self.panel:
+            p.setPen(QPen(QColor(look.LINE), 1))
+            p.drawLine(QPointF(0, box.top() + 0.5), QPointF(self.width(), box.top() + 0.5))
+            bold, plain = ui(CAPTION_PT, True), ui(CAPTION_PT)
+        else:
+            size = 9.0 if self.small else 11.5 * self.sizes()[1]
+            bold, plain = px_font(size, True), px_font(size)
         middle = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        for said, show in self.caption(now):
+        newest = self.caption(now)
+        for k, (said, show) in enumerate(newest):
             if show <= 0:
                 continue
+            line = box.translated(0, CAPTION_RISE * (1 - show)) if k == len(newest) - 1 else box
             head = QFontMetricsF(bold).elidedText(f"{said.sender} → {said.receiver}  ", Qt.TextElideMode.ElideRight,
-                                                  box.width() * 0.6)
+                                                  box.width() * (0.45 if self.panel else 0.6))
             used = QFontMetricsF(bold).horizontalAdvance(head)
             p.setFont(bold)
             p.setPen(tinted(said.colour, 255 * show))
-            p.drawText(box, middle, head)
+            p.drawText(line, middle, head)
             p.setFont(plain)
             p.setPen(tinted(look.TEXT, 235 * show))
-            p.drawText(box.adjusted(used, 0, 0, 0), middle,
+            p.drawText(line.adjusted(used, 0, 0, 0), middle,
                        QFontMetricsF(plain).elidedText(said.words, Qt.TextElideMode.ElideRight, box.width() - used))
 
     def draw_riders(self, p: QPainter, spots: dict[str, QPointF], now: float) -> None:
@@ -1052,8 +1389,8 @@ class TeamGraph(QWidget):
             if found is None:
                 continue
             path, backwards = found
-            share = (now - flight.start) / FLY_SECONDS
-            head = path.pointAtPercent(clamp(1 - ease(share) if backwards else ease(share)))
+            share = (now - flight.start) / flight.seconds
+            head = path.pointAtPercent(clamp(1 - in_out(share) if backwards else in_out(share)))
             fade = min(ease(share / 0.15), ease((1 - share) / 0.2))
             text = metrics.elidedText(flight.words, Qt.TextElideMode.ElideRight, 250)
             box = QRectF(head.x() - 60, head.y() - 34, metrics.horizontalAdvance(text) + 16, 20)
@@ -1061,21 +1398,21 @@ class TeamGraph(QWidget):
             box.moveTop(max(4.0, box.top()))
             p.setPen(QPen(tinted(flight.colour, 150 * fade), 1))
             p.setBrush(tinted("#161616", 235 * fade))
-            p.drawRoundedRect(box, 10, 10)
+            p.drawRoundedRect(box, look.RADIUS, look.RADIUS)  # look 2: corners 4 px at most
             p.setFont(font)
             p.setPen(tinted(look.TEXT, 255 * fade))
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     def bubbles(self, now: float) -> list[tuple[Flight, float]]:
-        """The messages landed a moment ago, the newest for each receiver, with how long ago: what the
-        wide picture shows over them (not in the narrow one, not with motion off, not with words_over off)."""
+        """The messages landed a moment ago, the newest for each receiver (the one said last, not the one
+        that landed last: a short hop said later can land first), with how long ago: what the wide picture
+        shows over them (not in the narrow one, not with motion off, not with words_over off)."""
         if self.compact or self.mode == "off" or not self.words_over:
             return []
         newest: dict[str, tuple[Flight, float]] = {}
-        for flight in self.flights:
+        for flight in self.flights:  # oldest first: a newer one landed takes its receiver's bubble
             since = now - flight.lands
-            # flights come oldest first: on a tie (calm starts them together) the later one is the newer
-            if 0 <= since < BUBBLE_SECONDS and (flight.receiver not in newest or since <= newest[flight.receiver][1]):
+            if 0 <= since < BUBBLE_SECONDS:
                 newest[flight.receiver] = (flight, since)
         return list(newest.values())
 
@@ -1110,7 +1447,7 @@ class TeamGraph(QWidget):
             p.scale(scale, scale)
             p.translate(-middle)
             outline = QPainterPath()
-            outline.addRoundedRect(box, 8, 8)
+            outline.addRoundedRect(box, look.RADIUS, look.RADIUS)
             below = tail.y() > box.bottom()
             edge = box.bottom() if below else box.top()
             base = min(max(tail.x(), box.left() + 16), box.right() - 16)
@@ -1128,16 +1465,16 @@ class TeamGraph(QWidget):
     def draw_you(self, p: QPainter, spot: QPointF) -> None:
         """Your corner, left of the line at the foot: where your messages (and tabmancer's prompts) leave."""
         width, high = self.you_size()
-        p.setPen(QPen(QColor("#3a3a3a"), 1.2, Qt.PenStyle.DashLine))
+        p.setPen(QPen(QColor("#3a3a3a"), 1.1 if self.panel else 1.2, Qt.PenStyle.DashLine))
         p.setBrush(QColor("#0d0d0d"))
         box = QRectF(spot.x() - width / 2, spot.y() - high / 2, width, high)
-        p.drawRoundedRect(box, high / 2, high / 2)
-        p.setFont(px_font(high * 0.68, True))
+        p.drawRoundedRect(box, look.RADIUS, look.RADIUS)
+        p.setFont(ui(STATE_PT, True) if self.panel else px_font(high * 0.68, True))
         p.setPen(QColor(look.TEXT))
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, "you")
 
     def draw_aura(self, p: QPainter, member: VM.MemberView, spot: QPointF, grow: float, now: float) -> None:
-        """What shows round a member, under its ring: the blue glow of one at work (breathing), the red
+        """What shows round a member, under its ring: the slow blue glow of one at work (breathing), the red
         pulse of one that needs you, the ripple of a message landing (full motion; calm and off: the glow
         and one ring stand still)."""
         name, way = member.name, standing(member)
@@ -1148,29 +1485,28 @@ class TeamGraph(QWidget):
         scale = 0.6 if self.small else self.sizes()[1]
         if way == "working":
             b = self.breath(name, now) if full else 0.5
-            glow(p, spot, r, r + (10 + 8 * b) * scale, look.BLUE, 255 * (0.10 + 0.22 * b))
+            glow(p, spot, r, r + (7 + 5 * b) * scale, look.BLUE, 255 * (0.07 + 0.13 * b))
         elif way == "needs":
+            share = (now / NEEDS_PERIOD) % 1 if full else 0.35
+            reach = r + 2 + ease_out(share) * 12 * scale
             p.setBrush(Qt.BrushStyle.NoBrush)
-            for k in (0.0, 0.5) if full else (0.0,):
-                share = ((now / NEEDS_PERIOD) + k) % 1 if full else 0.35
-                reach = r + 3 + share * 18 * scale
-                p.setPen(QPen(tinted(look.RED, 190 * (1 - share) ** 1.3), 2.0))
-                p.drawEllipse(spot, reach, reach)
+            p.setPen(QPen(tinted(look.RED, 200 * (1 - share) ** 1.4), 1.6))
+            p.drawEllipse(spot, reach, reach)
         if full:
             p.setBrush(Qt.BrushStyle.NoBrush)
             for flight in self.flights:  # a message arriving: a ripple
                 since = now - flight.lands
                 if flight.receiver == name and 0 <= since < RIPPLE_SECONDS:
                     e = ease_out(since / RIPPLE_SECONDS)
-                    reach = r + 3 + e * 24 * scale
-                    p.setPen(QPen(tinted(flight.colour, 220 * (1 - e)), 2))
+                    reach = r + 2 + e * 14 * scale
+                    p.setPen(QPen(tinted(flight.colour, 200 * (1 - e)), 1.5))
                     p.drawEllipse(spot, reach, reach)
 
     def fill_of(self, member: VM.MemberView) -> QColor:
         """Inside a member's ring: its colour, dark; a closed one's quiet."""
         if standing(member) == "closed":
             return QColor(QUIET)
-        return mixed(self.colours.get(member.name, look.TEXT), look.SUNKEN, 0.82)
+        return mixed(self.colours.get(member.name, look.TEXT), self.ground(), 0.80 if self.panel else 0.82)
 
     def draw_member(self, p: QPainter, member: VM.MemberView, spot: QPointF, grow: float) -> None:
         """A member's ring in its colour with its initial inside (nothing here moves; its words apart)."""
@@ -1185,13 +1521,13 @@ class TeamGraph(QWidget):
             p.setPen(QPen(QColor(own), 1.4, Qt.PenStyle.DotLine))
             p.drawEllipse(spot, r + 7, r + 7)
         if way == "stopped":  # at a limit: an amber ring round its own
-            p.setPen(QPen(tinted(look.AMBER, 210), 1.6))
+            p.setPen(QPen(tinted(look.AMBER, 210), 1.6 if not self.panel else 1.4))
             p.drawEllipse(spot, r + 3.5, r + 3.5)
-        p.setPen(QPen(QColor("#3a3a3a" if closed else own), 1.6 if self.small else 2.2,
+        p.setPen(QPen(QColor("#3a3a3a" if closed else own), 1.6 if self.small else 1.8 if self.panel else 2.2,
                       Qt.PenStyle.DashLine if closed else Qt.PenStyle.SolidLine))
         p.setBrush(self.fill_of(member))
         p.drawEllipse(spot, r, r)
-        p.setFont(px_font(r * 0.78, True))
+        p.setFont(ui_px(round(r * 0.72), True) if self.panel else px_font(r * 0.78, True))
         p.setPen(QColor(look.DIM if closed else own))
         p.drawText(QRectF(spot.x() - r, spot.y() - r, r * 2, r * 2), Qt.AlignmentFlag.AlignCenter, name[:1].upper())
         if member.unread:
@@ -1203,17 +1539,59 @@ class TeamGraph(QWidget):
             p.setPen(QColor(look.BLACK))
             p.drawText(QRectF(badge.x() - 7, badge.y() - 7, 14, 14), Qt.AlignmentFlag.AlignCenter, str(member.unread))
 
+    def draw_label(self, p: QPainter, name: str, words: tuple[QRectF, list[Line]]) -> None:
+        """A member's words: a row in the panel's Rows, else lines on a backing."""
+        if name in self.rows:
+            self.draw_row(p, *words)
+        else:
+            self.draw_words(p, *words)
+
     def draw_words(self, p: QPainter, box: QRectF, lines: list[Line]) -> None:
         """A member's lines on a dark backing (the wires and the comets under them stay faintly seen)."""
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(tinted(look.SUNKEN, 200))
-        p.drawRoundedRect(box, 5, 5)
+        if self.panel:
+            p.setBrush(tinted(self.ground(), 215))
+            p.drawRoundedRect(box.adjusted(2, 0, -2, 0), look.RADIUS_SMALL, look.RADIUS_SMALL)
+        else:
+            p.setBrush(tinted(look.SUNKEN, 200))
+            p.drawRoundedRect(box, look.RADIUS_SMALL, look.RADIUS_SMALL)
         top = box.top() + 1
         for words, size, colour, bold in lines:
-            p.setFont(px_font(size, bold))
+            high = step(size) if self.panel else size + 3.5
+            p.setFont(ui(size, bold) if self.panel else px_font(size, bold))
             p.setPen(QColor(colour))
-            p.drawText(QRectF(box.left(), top, box.width(), size + 3.5), Qt.AlignmentFlag.AlignCenter, words)
-            top += size + 3.5
+            p.drawText(QRectF(box.left(), top, box.width(), high), Qt.AlignmentFlag.AlignCenter, words)
+            top += high
+
+    def draw_row(self, p: QPainter, box: QRectF, lines: list[Line]) -> None:
+        """A member's row in the panel's Rows: its name, its state word, and its model and context to the
+        right (in the dashboard's monospace), each elided to its room."""
+        middle = Qt.AlignmentFlag.AlignVCenter
+        (name, name_pt, own, _), (state, state_pt, tone, loud), *facts = lines
+        name_font = ui(name_pt, True)
+        name_w = min(QFontMetricsF(name_font).horizontalAdvance(name) + 10, box.width() * 0.42)
+        facts_w = 0.0
+        facts_font = mono(FACTS_PT)
+        if facts:
+            facts_w = QFontMetricsF(facts_font).horizontalAdvance(facts[0][0]) + 4
+            facts_w = min(facts_w, max(0.0, box.width() * 0.4))
+        p.setFont(name_font)
+        p.setPen(QColor(own))
+        p.drawText(QRectF(box.left(), box.top(), name_w, box.height()), Qt.AlignmentFlag.AlignLeft | middle,
+                   QFontMetricsF(name_font).elidedText(name, Qt.TextElideMode.ElideRight, name_w - 6))
+        state_font = ui(state_pt, loud)
+        state_w = max(0.0, box.width() - name_w - facts_w - 8)
+        p.setFont(state_font)
+        p.setPen(QColor(tone))
+        p.drawText(QRectF(box.left() + name_w, box.top(), state_w, box.height()), Qt.AlignmentFlag.AlignLeft | middle,
+                   QFontMetricsF(state_font).elidedText(state, Qt.TextElideMode.ElideRight, state_w))
+        if facts:
+            words, _, colour, _ = facts[0]
+            p.setFont(facts_font)
+            p.setPen(QColor(colour))
+            p.drawText(QRectF(box.right() - facts_w, box.top(), facts_w, box.height()),
+                       Qt.AlignmentFlag.AlignRight | middle,
+                       QFontMetricsF(facts_font).elidedText(words, Qt.TextElideMode.ElideRight, facts_w))
 
     def breath(self, name: str, now: float) -> float:
         phase = (sum(map(ord, name)) % 10) / 10
@@ -1222,7 +1600,7 @@ class TeamGraph(QWidget):
     # --- the mouse ----------------------------------------------------------------------------------
 
     def member_at(self, point: QPointF) -> str | None:
-        """The member under a point on the canvas: its ring, or its words."""
+        """The member under a point: its ring, or its words."""
         for name, spot in self.drawn.items():
             if name != YOU and math.hypot((point - spot).x(), (point - spot).y()) <= self.radius.get(name, 16) + 4:
                 return name
@@ -1255,21 +1633,19 @@ class TeamGraph(QWidget):
         for flight in self.flights:
             found = self.flight_path(flight, spots) if flight.start <= now < flight.lands else None
             if found is not None:
-                share = ease((now - flight.start) / FLY_SECONDS)
+                share = in_out((now - flight.start) / flight.seconds)
                 head = found[0].pointAtPercent(clamp(1 - share if found[1] else share))
                 if math.hypot((point - head).x(), (point - head).y()) < 14:
                     return (look.span(f"{flight.sender} → {flight.receiver}  ", f"bold {flight.colour}")
                             + look.span(flight.words[:240], look.TEXT))
-        stroker = QPainterPathStroker()
-        stroker.setWidth(10)
         for (a, b), count in self.pairs().items():
-            if a in spots and b in spots and stroker.createStroke(self.wire(a, b, spots)).contains(point):
+            if a in spots and b in spots and stroked(self.wire(a, b, spots), 10).contains(point):
                 return look.span(f"{a} ↔ {b}", f"bold {look.TEXT}") + look.span(
                     f"  {count} message{'s' * (count != 1)}", look.MUTED)
         return ""
 
     def mouseMoveEvent(self, event) -> None:
-        point = self.on_canvas(event.position())
+        point = event.position()
         words = self.words_at(point)
         if words:
             QToolTip.showText(event.globalPosition().toPoint(), words, self)
@@ -1284,12 +1660,12 @@ class TeamGraph(QWidget):
         super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        name = self.member_at(self.on_canvas(event.position()))
+        name = self.member_at(event.position())
         if name is not None and event.button() == Qt.MouseButton.LeftButton:
             self.member_clicked.emit(name)
         super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event) -> None:
-        name = self.member_at(self.on_canvas(QPointF(event.pos())))
+        name = self.member_at(QPointF(event.pos()))
         if name is not None:
             self.member_menu.emit(name, event.globalPos())

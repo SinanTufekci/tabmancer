@@ -4,8 +4,9 @@ a clock of the test's own. Skipped without the desktop extra (pip install "tabma
 import importlib
 import math
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta
-from itertools import combinations
+from itertools import combinations, pairwise
 
 import pytest
 
@@ -15,7 +16,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -73,13 +74,16 @@ def said(*pairs):
 def graph(qapp):
     made = []
 
-    def make(compact=False, mode="full", words_over=None):
+    def make(compact=False, mode="full", words_over=None, panel=False):
         clock = Clock()
-        shown = teamgraph.TeamGraph(compact=compact, now=clock)
+        shown = teamgraph.TeamGraph(compact=compact, now=clock, panel=panel)
         shown.set_motion(mode)
         if words_over is not None:  # else as it comes: off
             shown.words_over = words_over
-        shown.resize(380, 300) if compact else shown.resize(900, 560)
+        if panel:  # the Preview's: as high as a team of four asks at this width
+            shown.resize(600, 300 + round(teamgraph.PANEL_FOOT))
+        else:
+            shown.resize(380, 300) if compact else shown.resize(900, 560)
         shown.show()
         shown.clock = clock
         made.append(shown)
@@ -157,14 +161,14 @@ def test_calm_starts_them_together_and_off_flies_none(graph):
     off.set(resting_team(), said(("lead", "api")), COLOURS)
     assert off.lit(off.flights[0], off.clock.at) == 1.0  # its wire lights
     assert not off.frames.isActive() and not off.breaths.isActive()  # nothing moves
-    lit_ms = (teamgraph.FLY_SECONDS + teamgraph.LIT_SECONDS) * 1000
+    lit_ms = (off.flights[0].seconds + teamgraph.LIT_SECONDS) * 1000  # its wire's time, then lit a while
     assert off.lights.isActive() and lit_ms <= off.lights.interval() <= lit_ms + 50  # one paint puts it out
-    off.clock.at += teamgraph.FLY_SECONDS + teamgraph.LIT_SECONDS
+    off.clock.at += off.flights[0].seconds + teamgraph.LIT_SECONDS
     assert off.lit(off.flights[0], off.clock.at) == 0.0  # then goes out
     off.lights.stop()  # as when it fires: a single shot
     off.lights_out()
     assert not off.lights.isActive() and off.flights == []  # nothing lit is left: nothing more to paint
-    calm.clock.at += teamgraph.FLY_SECONDS + 0.01  # landed: no frames, but its wire still lit a while
+    calm.clock.at += max(f.seconds for f in calm.flights) + 0.01  # landed: no frames, but its wire still lit a while
     calm.on_frame()
     assert not calm.frames.isActive() and calm.lights.isActive()
     assert calm.lights.interval() <= teamgraph.LIT_SECONDS * 1000 + 30
@@ -273,16 +277,16 @@ def test_a_wire_says_how_much_it_carried(graph):
 
 
 def test_it_draws_in_each_motion_and_size(graph):
-    for compact in (False, True):
+    for compact, panel in ((False, False), (True, False), (False, True)):
         for mode in teamgraph.MOTIONS:
-            g = graph(compact=compact, mode=mode)
+            g = graph(compact=compact, mode=mode, panel=panel)
             g.set(busy_team(), [], COLOURS, picked="api")
             g.set(busy_team(), said(("lead", "api"), (teams.YOU, "tests")), COLOURS, picked="api")
             g.clock.at += 0.5
             image = g.grab().toImage()
             assert image.width() > 0
             spot = g.drawn["tests"].toPoint()
-            assert image.pixelColor(spot) != QColor(look.SUNKEN)  # the member is there
+            assert image.pixelColor(spot) != QColor(g.ground())  # the member is there
     empty = graph()
     assert empty.grab().toImage().width() > 0  # before anything is read: "Reading the team…"
 
@@ -322,13 +326,17 @@ def test_a_bubble_shows_what_it_said_for_a_moment_once_it_lands(graph):
 
 
 def test_one_bubble_a_member_the_newest(graph):
+    """The one said last, not the one that landed last: an arc round the ring takes longer than a hop
+    from the lead, so in calm (all leaving together) the older lands after the newer."""
     for mode in ("full", "calm"):
         g = graph(mode=mode, words_over=True)
         g.set(resting_team(), [], COLOURS)
-        g.set(resting_team(), [teams.Message(T0, "lead", "api", "first"),
-                               teams.Message(T0 + timedelta(seconds=1), "ui", "api", "second"),
+        g.set(resting_team(), [teams.Message(T0, "ui", "api", "first"),
+                               teams.Message(T0 + timedelta(seconds=1), "lead", "api", "second"),
                                teams.Message(T0 + timedelta(seconds=2), "lead", "tests", "third")], COLOURS)
-        g.clock.at = g.flights[-1].lands + 0.1
+        if mode == "calm":
+            assert g.flights[0].lands > g.flights[1].lands  # the older one, round the ring, lands last
+        g.clock.at = max(f.lands for f in g.flights) + 0.1
         assert sorted(f.words for f, _ in g.bubbles(g.clock.at)) == ["second", "third"], mode
 
 
@@ -386,64 +394,291 @@ def test_its_window_minimized_rests_it_and_back_wakes_it(qapp):
 
 
 
-def test_on_a_canvas_it_is_drawn_scaled_whole_as_high_as_its_width_asks(qapp):
-    """The Preview's: laid out on its canvas, drawn scaled whole to its width between the floor and the most,
-    the mouse taken back onto the canvas; without a canvas, as ever."""
-    shown = teamgraph.TeamGraph(compact=True, now=Clock(), canvas=(340, 260))
+def test_the_preview_picture_is_laid_out_at_its_width_as_high_as_that_asks(qapp):
+    """The Preview's (panel): laid out at the panel's own width, its words at the window's size, never
+    scaled; as high as the Orbit asks for that width (a line for two others or fewer), or the Rows where
+    it is too narrow; on the Preview's card; the mouse on it as drawn."""
+    shown = teamgraph.TeamGraph(now=Clock(), panel=True)
     try:
-        assert shown.hasHeightForWidth() and shown.minimumWidth() == 289 and shown.sizeHint().toTuple() == (340, 260)
-        assert [shown.heightForWidth(w) for w in (200, 289, 340, 425, 510, 900)] == [221, 221, 260, 325, 390, 390]
+        assert shown.hasHeightForWidth() and shown.minimumWidth() == teamgraph.PANEL_LEAST and shown.compact
+        assert not shown.small and shown.heightForWidth(400) == 120  # nothing read yet
         shown.set(resting_team(), [], COLOURS)
-        shown.resize(425, 325)
+        foot = teamgraph.PANEL_FOOT
+        assert [shown.heightForWidth(w) for w in (400, 600, 760, 900)] == [250 + foot, 300 + foot, 380 + foot,
+                                                                          380 + foot]
+        assert shown.sizeHint().toTuple() == (340, shown.heightForWidth(340))
+        shown.resize(600, shown.heightForWidth(600))
         shown.show()
-        shown.grab()
-        assert shown.placing() == (0.0, 1.25)
-        assert all(0 <= spot.x() <= 340 and 0 <= spot.y() <= 260 for spot in shown.drawn.values())
-        spot = shown.drawn["api"]
-        assert shown.member_at(shown.on_canvas(QPointF(spot.x() * 1.25, spot.y() * 1.25))) == "api"
-        assert shown.on_widget(QRectF(10, 20, 40, 8)) == QRect(12, 25, 51, 10)
-        for mode in ("full", "off"):  # the still picture (only breathing) and a frame drawn whole: both scaled
+        drawn = shown.grab().toImage()
+        assert shown.panel_now().kind == "orbit" and not shown.rows and shown.lines_kept(3) == 2
+        assert drawn.pixelColor(1, 1) == QColor(look.CARD) == QColor(shown.ground())
+        assert all(0 <= s.x() <= 600 and 0 <= s.y() <= shown.height() - foot for s in shown.drawn.values())
+        for mode in ("full", "off"):  # the still picture (only breathing) and a frame drawn whole: as laid out
             shown.set_motion(mode)
             drawn = shown.grab().toImage()
-            for member in shown.view.members:  # inside its ring, under its initial: its colour, dark
-                spot, r = shown.drawn[member.name], shown.radius[member.name]
-                assert drawn.pixelColor(round(spot.x() * 1.25), round((spot.y() + r * 0.6) * 1.25)) == \
-                    shown.fill_of(member) != QColor(look.SUNKEN), (mode, member.name)
+            for one in shown.view.members:  # inside its ring, under its initial: its colour, dark
+                spot, r = shown.drawn[one.name], shown.radius[one.name]
+                assert drawn.pixelColor(round(spot.x()), round(spot.y() + r * 0.6)) == shown.fill_of(one) \
+                    != QColor(look.CARD), (mode, one.name)
         shown.set_motion("full")
-        lead = shown.drawn["lead"]
-        at = QPoint(round(lead.x() * 1.25), round(lead.y() * 1.25))
-        QTest.mouseMove(shown, at)  # the hover and the right-click taken back onto the canvas
+        lead = shown.drawn["lead"].toPoint()
+        QTest.mouseMove(shown, lead)
         assert shown.cursor().shape() == Qt.CursorShape.PointingHandCursor
-        menus = []
+        menus, clicked = [], []
         shown.member_menu.connect(lambda name, _at: menus.append(name))
-        QApplication.sendEvent(shown, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, at, shown.mapToGlobal(at)))
-        assert menus == ["lead"]
-        clicked = []
         shown.member_clicked.connect(clicked.append)
-        QTest.mouseClick(shown, Qt.MouseButton.LeftButton, pos=at)
-        assert clicked == ["lead"]
-        shown.set(busy_team(), [], COLOURS)  # the lead at work breathes: its rings drawn again, on the widget
-        scales = []
-        drawn_aura = shown.draw_aura
-        shown.draw_aura = lambda p, *rest: (scales.append(p.transform().m11()), drawn_aura(p, *rest))
-        shown.grab()  # only breathing: the still picture, the rings over it on the canvas too
-        del shown.draw_aura
-        assert scales and set(scales) == {1.25}
+        QApplication.sendEvent(shown, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, lead, shown.mapToGlobal(lead)))
+        QTest.mouseClick(shown, Qt.MouseButton.LeftButton, pos=lead)
+        assert menus == clicked == ["lead"]
         asked = []
+        shown.set(busy_team(), [], COLOURS)
+        shown.grab()
         shown.update = lambda *rect: asked.append(rect)
         shown.on_breath()
         del shown.update
-        reach = shown.radius["lead"] + 3 + 18 * shown.sizes()[1] + 1  # as far as the glow or the pulse reaches
-        assert asked and asked[0][0].contains(at) and asked[0][0].width() >= 2 * reach * 1.25
-        shown.resize(700, 390)
-        left, scale = shown.placing()
-        assert scale == teamgraph.MOST_SCALE and left == (700 - 340 * 1.5) / 2  # wider: in the middle
+        reach = shown.radius["lead"] + 2 + 12 + 1  # as far as the glow or the pulse reaches
+        assert asked and asked[0][0].contains(lead) and asked[0][0].width() >= 2 * reach
+        grown = team(member("lead"), *(member(name) for name in ("a", "b", "c", "d", "e", "f")))
+        shown.set(grown, [], COLOURS)  # seven: a little higher for the width
+        assert shown.heightForWidth(600) == round(600 * 0.56 + foot)
+        pair = team(member("lead"), member("api"), member("ui"))
+        shown.set(pair, [], COLOURS)  # the lead and two others: a line
+        assert shown.heightForWidth(600) == teamgraph.ORBIT_LINE + foot
     finally:
         shown.close()
         shown.deleteLater()
-    plain = teamgraph.TeamGraph(compact=True)
-    assert not plain.hasHeightForWidth() and plain.placing() == (0.0, 1.0) and plain.minimumWidth() == 180
-    plain.deleteLater()
+    qapp.processEvents()
+
+
+LONG = [("lead", "working", "working", "working", {"context": 0.39}),
+        ("checkout-frontend", "idle", "idle", "done", {"context": 0.22}),
+        ("payments-api", "working", "background command: uv run pytest -q tests/integration", "working",
+         {"context": 0.61}),
+        ("integration-tests", "needs-you", "needs you: allow Bash(docker compose up)", "your-turn!",
+         {"needs_you": True, "context": 0.47}),
+        ("docs-and-release-notes", "idle", "idle", "done", {"cli": "agy"}),
+        ("infra-terraform", "limit", "at its limit: resets 18:00", "to-continue", {"context": 0.88}),
+        ("data-pipeline-migrations", "working", "working", "working", {}),
+        ("search-indexer", "not-started", "closed", "done", {})]
+
+
+def long_team(n):
+    """n members with long made-up names and long state words; the lead talks to each, two pairs too."""
+    members = [member(name, state, label, tone, **more) for name, state, label, tone, more in LONG[:n]]
+    names = {m.name for m in members}
+    links = [("payments-api", "integration-tests"), ("checkout-frontend", "payments-api"),
+             ("data-pipeline-migrations", "search-indexer")]
+    wires = [{"from": "lead", "to": m.name, "count": 2} for m in members[1:]]
+    return team(*members, wires=[*wires, *({"from": a, "to": b, "count": 1} for a, b in links
+                                           if a in names and b in names)])
+
+
+def standing_clear(g, plan, width, band) -> list:
+    """What a member's words in a laid-out Orbit meet (the test's own reading): another's words, a ring, a
+    wire between two others (members' words only), the picture's edge, or their member left behind; rings
+    on rings."""
+    met = []
+    rings = {name: (spot, plan.radius[name]) for name, spot in plan.spots.items() if name != teamgraph.YOU}
+    for (one, (a, ra)), (other, (b, rb)) in combinations(rings.items(), 2):
+        if math.dist(a.toTuple(), b.toTuple()) < ra + rb + 4:
+            met.append(("rings", one, other))
+    boxes = {name: box for name, (box, _) in plan.words.items()}
+    for (one, box), (other, its) in combinations(boxes.items(), 2):
+        if box.intersects(its.adjusted(-1, -1, 1, 1)):  # touching too: a pixel apart at least
+            met.append(("words", one, other))
+    for name, box in boxes.items():
+        if box.left() < 1 or box.right() > width - 1 or box.top() < 1 or box.bottom() > band:
+            met.append(("edge", name))
+        if not box.left() <= plan.spots[name].x() <= box.right():
+            met.append(("left its member", name))
+        for other, (spot, r) in rings.items():
+            near = QPointF(max(box.left(), min(spot.x(), box.right())), max(box.top(), min(spot.y(), box.bottom())))
+            if math.dist(spot.toTuple(), near.toTuple()) < r + 2:
+                met.append(("ring", name, other))
+        if name == g.view.lead:
+            continue
+        for pair in g.pairs():
+            if name not in pair and all(end in plan.spots for end in pair):
+                path = g.panel_wire(*pair, plan.spots, plan)
+                if any(box.contains(path.pointAtPercent(k / 200)) for k in range(201)):
+                    met.append(("wire", name, pair))
+    return met
+
+
+@pytest.mark.parametrize("n", [3, 5, 8])
+def test_the_orbit_gives_way_to_the_rows_where_a_members_words_would_not_stand_clear(qapp, monkeypatch, n):
+    """Not a set width: measured. From the narrowest width where every member's name and state word stand
+    clear in the Orbit, the Orbit; under it the Rows, as high as they ask, with each member's model and
+    context once the panel is wide enough. The Orbit says neither (the lines below the picture do)."""
+    g = teamgraph.TeamGraph(now=Clock(), panel=True)
+    try:
+        view = long_team(n)
+        g.set(view, [], COLOURS)
+        fits = {width: g.fits(width) for width in range(160, 1201, 10)}
+        least = min(width for width, ok in fits.items() if ok)
+        assert all(fits[width] for width in range(least, 1201, 10)), n  # wider never stops fitting
+        high = g.orbit_height(least)
+        assert standing_clear(g, g.plan(least, high, "orbit"), least, high - teamgraph.PANEL_FOOT) == [], n
+        under = least - 10
+        assert standing_clear(g, g.plan(under, g.orbit_height(under), "orbit"), under,
+                              g.orbit_height(under) - teamgraph.PANEL_FOOT), n  # something meets there
+        assert g.heightForWidth(least) == high and g.heightForWidth(under) == g.rows_height()
+        assert g.rows_height() == teamgraph.ROWS_TOP + teamgraph.ROW * max(n - 1, 3) + 8 + teamgraph.PANEL_FOOT
+        drawn = []
+        draw = QPainter.drawText
+        monkeypatch.setattr(QPainter, "drawText", lambda painter, *args: (
+            drawn.extend(a for a in args if isinstance(a, str)), draw(painter, *args))[1])
+        for width, kind, facts in ((least, "orbit", False), (under, "rows", under > teamgraph.ROWS_FACTS_FROM),
+                                   (teamgraph.ROWS_FACTS_FROM, "rows", False)):
+            if kind == "rows" and width >= least:
+                continue
+            g.resize(width, g.heightForWidth(width))
+            g.show()
+            drawn.clear()
+            g.grab()
+            plan = g.panel_now()
+            others = {m.name for m in view.members} - {"lead"}
+            assert plan.kind == kind and g.rows == (others if kind == "rows" else set()), (n, width)
+            said = " ".join(drawn)
+            assert ("sonnet · 22%" in said) is facts, (n, width)  # the model and context of the second
+            for one in view.members:
+                assert one.name[:6] in said, (n, width, one.name)  # each named, if cut short
+            if kind == "rows":
+                lead = g.drawn["lead"]
+                assert all(g.drawn[name].x() > lead.x() + 40 for name in others)  # the lead on the left
+                rows = sorted(g.drawn[name].y() for name in others)
+                assert all(b - a == teamgraph.ROW for a, b in pairwise(rows))  # a row each
+        g.hide()
+    finally:
+        g.close()
+        g.deleteLater()
+    qapp.processEvents()
+
+
+def test_in_the_orbit_the_words_stand_outside_and_an_arc_between_two_members_bows_in(qapp):
+    g = teamgraph.TeamGraph(now=Clock(), panel=True)
+    try:
+        g.set(long_team(5), [], COLOURS)
+        g.resize(700, g.heightForWidth(700))
+        g.show()
+        g.grab()
+        centre, _, ry = g.ring
+        lead = g.view.lead
+        for name, box in g.boxes.items():
+            spot, r = g.drawn[name], g.radius[name]
+            if name != lead and centre.y() - spot.y() > 0.35 * ry:
+                assert box.bottom() <= spot.y() - r, name  # standing high: its words over it
+            else:
+                assert box.top() >= spot.y() + r, name  # else under it
+        a, b = "checkout-frontend", "payments-api"
+        middle = g.wire(a, b, g.drawn).pointAtPercent(0.5)
+        chord = (g.drawn[a] + g.drawn[b]) * 0.5
+        assert math.dist(middle.toTuple(), centre.toTuple()) < math.dist(chord.toTuple(), centre.toTuple()) - 10
+        assert g.wire("lead", a, g.drawn).pointAtPercent(0.5) == (g.drawn["lead"] + g.drawn[a]) * 0.5  # straight
+    finally:
+        g.close()
+        g.deleteLater()
+    qapp.processEvents()
+    bend = teamgraph.inward(QPointF(-100, 0), QPointF(100, 0), QPointF(0, 0), 20)
+    assert bend == QPointF(0, 60)  # a chord through the middle bows past the lead: half way, 30 off it
+    assert teamgraph.inward(QPointF(-100, 100), QPointF(100, 100), QPointF(0, 0), 20) == QPointF(0, 45)
+
+
+def test_words_on_the_wire_between_two_other_members_do_not_stand_clear(qapp):
+    """The Orbit gives way to the Rows when a member's words would sit on a wire between two others (the
+    lead's own wires start under its words: those may)."""
+    spokes = [{"from": "lead", "to": name, "count": 1} for name in "abcd"]
+    shown = {}
+    for linked in (True, False):
+        g = teamgraph.TeamGraph(now=Clock(), panel=True)
+        g.set(team(member("lead"), *(member(name) for name in "abcd"),
+                   wires=[*spokes, *([{"from": "a", "to": "b", "count": 1}] if linked else [])]), [], COLOURS)
+        shown[linked] = g
+    g = shown[True]
+    high = g.orbit_height(600)
+    plan = g.plan(600, high, "orbit")
+    assert plan.clear
+    middle = g.panel_wire("a", "b", plan.spots, plan).pointAtPercent(0.5)
+    box = QRectF(middle.x() - 20, middle.y() - 8, 40, 16)  # c's words on the a-b wire, c over them
+    moved = replace(plan, spots={**plan.spots, "c": QPointF(middle.x(), box.top() - teamgraph.GAP - plan.radius["c"])},
+                    words={**plan.words, "c": (box, plan.words["c"][1])})
+    band = high - teamgraph.PANEL_FOOT
+    assert not g.stands_clear(moved, 600, band, "lead")
+    assert shown[False].stands_clear(moved, 600, band, "lead")  # no wire there: clear
+    assert g.stands_clear(moved, 600, band, "c")  # the lead's words may sit on wires: named the lead, c's may
+    for made in shown.values():
+        made.deleteLater()
+    qapp.processEvents()
+
+
+def test_a_message_takes_its_wires_time_and_its_receiver_swells_as_it_catches_it(graph, monkeypatch):
+    assert teamgraph.flight_seconds(0) == teamgraph.FLY_SHORTEST == 0.6
+    assert teamgraph.flight_seconds(180) == pytest.approx(0.65) and teamgraph.flight_seconds(900) == 1.15
+    assert teamgraph.flight_seconds(5000) == teamgraph.FLY_SECONDS
+    assert teamgraph.swell(0) == teamgraph.swell(1) == 0 and teamgraph.swell(0.3) > 0.5
+    assert teamgraph.in_out(0.5) == 0.5 and teamgraph.in_out(0.1) < 0.1 and teamgraph.in_out(0.9) > 0.9
+    for panel in (False, True):
+        g = graph(panel=panel)
+        g.set(resting_team(), [], COLOURS)
+        g.grab()
+        g.set(resting_team(), said(("lead", "api"), ("tests", "ui")), COLOURS)
+        spots = g.stands()[0]
+        for flight in g.flights:
+            path = g.flight_path(flight, spots)[0]
+            assert flight.seconds == pytest.approx(teamgraph.flight_seconds(path.length())), panel
+        flight = g.flights[0]
+        shares = []
+        real_comet = teamgraph.comet
+
+        def drawn_at(p, path, at, *rest, shares=shares, real=real_comet):
+            shares.append(at)
+            return real(p, path, at, *rest)
+
+        monkeypatch.setattr(teamgraph, "comet", drawn_at)
+        g.clock.at = flight.start + flight.seconds / 4
+        g.grab()
+        assert shares and shares[0] == pytest.approx(teamgraph.in_out(0.25)), panel  # eased: slow to leave
+        assert g.lit(flight, g.clock.at) == pytest.approx(0.25 + 0.75 * teamgraph.in_out(0.25))  # its wire too
+        monkeypatch.setattr(teamgraph, "comet", real_comet)
+        grown = {}
+
+        def drawing(p, one, spot, grow, grown=grown, real=g.draw_member):
+            grown[one.name] = grow
+            return real(p, one, spot, grow)
+
+        g.draw_member = drawing
+        g.clock.at = flight.lands + teamgraph.CATCH_SECONDS * 0.3
+        g.grab()
+        assert grown["api"] == pytest.approx(1 + teamgraph.CATCH_SWELL * teamgraph.swell(0.3)) and grown["ui"] == 1
+        g.clock.at = flight.lands + teamgraph.CATCH_SECONDS
+        g.grab()
+        assert grown["api"] == 1
+        g.set_motion("calm")
+        assert g.catch("api", flight.lands + teamgraph.CATCH_SECONDS * 0.3) == 0  # calm: nothing swells
+        del g.draw_member
+
+
+def test_the_newer_line_at_the_foot_rises_into_place_as_the_older_fades(graph, monkeypatch):
+    lines = []
+    draw = QPainter.drawText
+
+    def drawing(painter, *args):
+        if isinstance(args[0], QRectF) and isinstance(args[-1], str):
+            lines.append((args[0].top(), args[-1]))
+        return draw(painter, *args)
+
+    monkeypatch.setattr(QPainter, "drawText", drawing)
+    g = graph(panel=True)
+    g.set(resting_team(), said(("lead", "api")), COLOURS)
+    g.set(resting_team(), [*said(("lead", "api")), teams.Message(T0 + timedelta(minutes=1), "api", "ui", "Run it")],
+          COLOURS)
+    g.clock.at += teamgraph.CAPTION_FADE / 2
+    lines.clear()
+    g.grab()
+    top = g.foot().top()
+    tops = {words: at for at, words in lines}
+    assert tops["Run it"] == pytest.approx(top + teamgraph.CAPTION_RISE / 2)  # half way in, half risen
+    assert tops["message 0 from lead to api"] == pytest.approx(top)  # the older fades where it was
 
 
 def test_members_stand_evenly_round_never_straight_over_or_under_the_lead():
@@ -535,20 +770,22 @@ def roster(n):
                                            if a in names and b in names)])
 
 
-@pytest.mark.parametrize("where", ["canvas", "wide", "narrow"])
+@pytest.mark.parametrize("where", ["panel", "wide", "narrow"])
 def test_each_members_words_stay_in_the_picture_clear_of_the_rings_and_each_other(qapp, where):
-    """The Preview's canvas, the Team panel and the narrow panel, one to seven members round the lead:
+    """The Preview's picture (at its own width), the Team panel and the narrow panel, one to seven members round the lead:
     every member's words are drawn, inside the picture over the line at the foot, on no ring and on no
     other member's words; fewer lines as the team grows (hovering says the rest)."""
     for n in range(1, 8):
-        made = {"canvas": lambda: teamgraph.TeamGraph(compact=True, now=Clock(), canvas=(340, 260)),
+        made = {"panel": lambda: teamgraph.TeamGraph(now=Clock(), panel=True),
                 "wide": lambda: teamgraph.TeamGraph(now=Clock()),
                 "narrow": lambda: teamgraph.TeamGraph(compact=True, now=Clock())}[where]()
-        made.resize(*{"canvas": (340, 260), "wide": (900, 560), "narrow": (220, 300)}[where])
+        made.resize(*{"panel": (340, 260), "wide": (900, 560), "narrow": (220, 300)}[where])
         made.show()
         try:
             view = roster(n)
             made.set(view, said(("lead", "api")), COLOURS)
+            if where == "panel":  # as high as its width asks
+                made.resize(340, made.heightForWidth(340))
             made.grab()
             area = made.area()
             lowest = area.bottom() - made.foot_height()
@@ -560,7 +797,7 @@ def test_each_members_words_stay_in_the_picture_clear_of_the_rings_and_each_othe
                     assert math.dist(spot.toTuple(), near.toTuple()) >= made.radius[other], (where, n, name, other)
             for one, other in combinations(made.boxes, 2):
                 assert not made.boxes[one].intersects(made.boxes[other]), (where, n, one, other)
-            assert made.lines_kept(n) == ({"canvas": [3, 3, 3, 3, 2, 2, 1], "wide": [3] * 7, "narrow": [2] * 6 + [1]}
+            assert made.lines_kept(n) == ({"panel": [2] * 7, "wide": [3] * 7, "narrow": [2] * 6 + [1]}
                                           [where][n - 1]), (where, n)
         finally:
             made.close()
@@ -608,11 +845,12 @@ def test_the_line_at_the_foot_says_the_latest_message(graph, monkeypatch):
     assert quiet.caption(quiet.clock.at) == [] and not quiet.you
 
 
-def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(graph):
+@pytest.mark.parametrize("panel", [False, True])
+def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(graph, panel):
     """Full motion with nothing flying: the still picture has everyone but the members at work or needing
     you; their rings and words are drawn once on a clear picture laid over their glows, and a breath draws
     only the glows. Both are drawn again only when something changes."""
-    g = graph()
+    g = graph(panel=panel)
     g.set(busy_team(), [], COLOURS)  # the lead at work, tests needs you
     members, glows = [], []
     real_member, real_aura = g.draw_member, g.draw_aura
@@ -623,14 +861,14 @@ def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(g
     still, over = g.still.toImage(), g.over.toImage()
     for m in busy_team().members:
         spot = g.drawn[m.name]
-        at = g.on_widget(QRectF(spot.x(), spot.y() + 0.6 * g.radius[m.name], 1, 1)).topLeft()
+        at = QRectF(spot.x(), spot.y() + 0.6 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
         fill = g.fill_of(m).name()
         if m.name in ("lead", "tests"):
-            assert still.pixelColor(at).name() == look.SUNKEN.lower() and over.pixelColor(at).name() == fill, m.name
+            assert still.pixelColor(at) == QColor(g.ground()) and over.pixelColor(at).name() == fill, m.name
         else:
             assert still.pixelColor(at).name() == fill and over.pixelColor(at).alpha() == 0, m.name
     for name in ("lead", "tests"):  # their words are over the glows too, on their backing
-        assert over.pixelColor(g.on_widget(g.boxes[name]).center()).alpha() > 0, name
+        assert over.pixelColor(g.boxes[name].toAlignedRect().center()).alpha() > 0, name
     members.clear()
     glows.clear()
     g.clock.at += 0.4
@@ -639,7 +877,7 @@ def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(g
     shown = g.grab().toImage()
     for m in busy_team().members:  # the rings over the glows, as in the still picture for the rest
         spot = g.drawn[m.name]
-        at = g.on_widget(QRectF(spot.x(), spot.y() + 0.6 * g.radius[m.name], 1, 1)).topLeft()
+        at = QRectF(spot.x(), spot.y() + 0.6 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
         assert shown.pixelColor(at).name() == g.fill_of(m).name(), m.name
     asked = []
     g.update = lambda *rect: asked.append(rect[0])
@@ -648,8 +886,8 @@ def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(g
     scale = g.sizes()[1]
     for name in ("lead", "tests"):  # its words, and as far as its glow or its pulse reaches
         spot, reach = g.drawn[name], g.radius[name] + 3 + 18 * scale + 1
-        aura = g.on_widget(QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2))
-        assert any(rect.contains(g.on_widget(g.boxes[name])) and rect.contains(aura) for rect in asked), name
+        aura = QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect()
+        assert any(rect.contains(g.boxes[name].toAlignedRect()) and rect.contains(aura) for rect in asked), name
     assert not any(rect.contains(g.drawn["ui"].toPoint()) for rect in asked)
 
 
@@ -679,10 +917,11 @@ def test_without_words_over_the_line_at_the_foot_says_it_alone(graph, monkeypatc
     """The switch for the wide picture's riders and bubbles, off as it comes (he picked the line at the
     foot alone): off, neither is drawn."""
     assert teamgraph.TeamGraph().words_over is False
-    corners = []
+    corners = []  # each rounded box drawn: the corners look 2 allows at most
     rounded = QPainter.drawRoundedRect
     monkeypatch.setattr(QPainter, "drawRoundedRect",
                         lambda painter, *args: (corners.append(args[1]), rounded(painter, *args))[1])
+    boxes = {}
     for over in (True, False):
         g = graph()
         g.words_over = over
@@ -691,7 +930,9 @@ def test_without_words_over_the_line_at_the_foot_says_it_alone(graph, monkeypatc
         g.clock.at += teamgraph.FLY_SECONDS / 2
         corners.clear()
         g.grab()
-        assert (10 in corners) is over  # a rider's round ends
+        boxes[over] = len(corners)
         g.clock.at = g.flights[0].lands + 0.1
         assert bool(g.bubbles(g.clock.at)) is over
         assert any("message 0 from lead to api" == s.words for s, _ in g.caption(g.clock.at))
+        assert corners and max(corners) <= look.RADIUS  # look 2: no corner rounder than a card's
+    assert boxes[True] == boxes[False] + 1  # a rider's box, on its way

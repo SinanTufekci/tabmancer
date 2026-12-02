@@ -8,17 +8,16 @@ the snapshot (sessionwords.read_inputs): its team and member, its effort, its fo
 its context cap, how it opens (as m in the window changed it: modes), and what Enter does with the
 sessions ticked in the window (ticked).
 
-A team's card, or a member's session: the team as a live picture at the very top, as wide as the panel
-(teamgraph, compact, laid out on CANVAS and scaled whole, its words too; never under teamgraph.FLOOR, the
-panel then scrolling sideways: Sinan's call, 2026-11-30), the member picked in it. Under it, a team's head,
+A team's card, or a member's session: the team as a live picture at the very top, laid out at the
+panel's width (teamgraph's panel picture: the Orbit, or the Rows where the panel is too narrow for it;
+Sinan's call, 2026-11-30), the member picked in it. Under it, a team's head,
 goal and closed note as the terminal's preview says them (teamwords.team_detail, counting its members open
 as the list has them), who needs you and a line a member; a member's session as any other's.
 
 The buttons are the keys the terminal's footer offers on that row (footer.allowed), worded as its
 footer words them; each runs the window's own action for its key, and is greyed, saying why, while
 the window does not do that key yet. Three a row, fewer where the panel is too narrow for them
-(fitting): never wider than the panel, the lines under them cut off at its right edge; with a team's
-picture narrower than its floor, never wider than that floor, the panel scrolling sideways.
+(fitting): never wider than the panel, the lines under them cut off at its right edge.
 """
 
 from __future__ import annotations
@@ -41,7 +40,6 @@ from .teamgraph import TeamGraph
 from .widgets import facts_html, last_words, text_label, tone_colour
 
 ROOM = 60  # the preview's room in characters, as the terminal's beside the list (said_rows clips to it)
-CANVAS = (340, 260)  # a team's picture is laid out at this size, then scaled whole to the panel's width
 MORE = 3  # as much of each as the terminal's preview beside the list shows
 NOTHING = "Pick a card: how it stands, what was said in it, and its facts."
 # The buttons: (key, the dashboard action, its words where the footer gives none). Shown when the
@@ -138,7 +136,7 @@ class Drawer(QScrollArea):
         column = QVBoxLayout(inside)
         column.setContentsMargins(2, 2, 6, 8)
         column.setSpacing(8)
-        self.graph = TeamGraph(compact=True, canvas=CANVAS)  # a team's picture, at the very top
+        self.graph = TeamGraph(panel=True)  # a team's picture, at the very top
         self.graph.hint = ""
         column.addWidget(self.graph)
         self.graph_team: str | None = None  # the team it shows (another one: drawn afresh)
@@ -264,12 +262,10 @@ class Drawer(QScrollArea):
             self.graph_team = name
         self.graph.set(view, state.said, teamwords.colours(state.team, self.accent), picked)
         self.graph.show()
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)  # under its floor: sideways
         self.place_buttons()
 
     def hide_graph(self) -> None:
         self.graph.hide()
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # a session's lines wrap
         self.place_buttons()
 
     # --- the buttons --------------------------------------------------------------------------------
@@ -317,12 +313,10 @@ class Drawer(QScrollArea):
 
     def place_buttons(self) -> None:
         """The buttons in rows of as many as fit beside each other in the panel as it is now (PER_ROW at
-        most), or in a team's picture's floor where that is wider; placed again only when that changes."""
+        most); placed again only when that changes."""
         inside = self.widget().layout()
         margins = inside.contentsMargins() if inside is not None else None
         room = self.viewport().width() - (margins.left() + margins.right() if margins is not None else 0)
-        if not self.graph.isHidden():  # the panel scrolls sideways under the picture's floor: all of it does
-            room = max(room, self.graph.minimumWidth())
         count = fitting([made.sizeHint().width() for made in self.made], room, self.grid.horizontalSpacing())
         if count == self.per_row:
             return

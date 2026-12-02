@@ -4,7 +4,6 @@
 import dataclasses
 import gc
 import importlib
-import math
 import os
 import re
 import subprocess
@@ -23,7 +22,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 import shiboken6
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, Qt
+from PySide6.QtCore import QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QContextMenuEvent, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMenu, QPushButton, QWidget
@@ -718,27 +717,28 @@ def test_the_drawers_buttons_wrap_where_the_panel_is_too_narrow_for_three(qapp, 
     side = shown.drawer
     team = VM.TEAM_CARD + shown.snap.view.teams[0].name
     margins = side.widget().layout().contentsMargins()
-    floor = math.ceil(drawer.CANVAS[0] * teamgraph.FLOOR) + margins.left() + margins.right()  # its picture's
-    for width, most in ((1399, 2), (1100, 2), (1700, 3)):  # 1100: the Preview under the picture's floor, its width
+    for width in (1399, 1100, 1700):  # 1100: a narrow Preview, its team picture the Rows
         shown.resize(width, 950)
         assert shown.board.reveal(team)
         qapp.processEvents()
         room = side.viewport().width()
-        assert side.per_row == most and side.widget().width() <= max(room, floor)  # its lines wrap in the panel
+        widths = [made.sizeHint().width() for made in side.made]
+        most = drawer.fitting(widths, room - margins.left() - margins.right(), side.grid.horizontalSpacing())
+        assert side.per_row == most and side.widget().width() <= room  # its lines wrap in the panel
         for made in side.made:
-            assert 0 <= made.mapTo(side.viewport(), QPoint(made.width(), 0)).x() <= max(room, floor),                 (width, made.text())
+            assert 0 <= made.mapTo(side.viewport(), QPoint(made.width(), 0)).x() <= room, (width, made.text())
         assert [made.property("key") for made in side.made] == [key for key, _ in side.offered]
+    assert side.per_row == 3  # 1700: three a row
 
 
-def test_a_teams_picture_tops_the_preview_as_wide_as_it_scaled_whole(qapp, window):
+def test_a_teams_picture_tops_the_preview_laid_out_at_its_width(qapp, window):
     """Sinan's call (2026-11-30): a team picked (its row or card, or one of its members), its picture is at the
-    very top of the Preview, as wide as the panel: laid out on a canvas and scaled whole, its words too, never
-    under the floor (a narrower panel scrolls sideways) nor over the most (a wider one has it in the middle);
-    a lone session's Preview is as before."""
+    very top of the Preview, laid out at the panel's own width (never scaled, never scrolling sideways) and as
+    high as that width asks: the Orbit, or the Rows where the panel is too narrow for it; a lone session's
+    Preview is as before."""
     shown = window(view=None)  # the Table
     read(qapp, shown)
     side, graph = shown.drawer, shown.drawer.graph
-    wide, high = drawer.CANVAS
     column = side.widget().layout()
     margins = column.contentsMargins()
     name = shown.snap.view.teams[0].name
@@ -746,9 +746,12 @@ def test_a_teams_picture_tops_the_preview_as_wide_as_it_scaled_whole(qapp, windo
     qapp.processEvents()
     assert side.key == VM.TEAM_CARD + name and graph.isVisible() and graph.view.name == name
     assert graph.picked is None and column.itemAt(0).widget() is graph and graph.geometry().bottom() < side.status.y()
-    room = side.viewport().width() - margins.left() - margins.right()
-    scale = max(teamgraph.FLOOR, min(teamgraph.MOST_SCALE, room / wide))
-    assert graph.width() == room and graph.height() == math.ceil(high * scale)
+
+    def room():
+        return side.viewport().width() - margins.left() - margins.right()
+
+    assert graph.width() == room() and graph.height() == graph.heightForWidth(room())
+    assert side.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     listed = {s.session_id for s in shown.shown()}
     member, session = next((member, session) for member, session in shown.snap.team_states[name].sessions.items()
                            if session is not None and session.session_id in listed)
@@ -758,53 +761,40 @@ def test_a_teams_picture_tops_the_preview_as_wide_as_it_scaled_whole(qapp, windo
     assert column.itemAt(0).widget() is graph and side.facts_heading.isVisible()
     clicked = []
     graph.member_clicked.connect(clicked.append)
-    graph.grab()  # drawn: where each member stands, on the canvas
-    left, scale = graph.placing()
-    spot = graph.drawn[member]
-    QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=QPoint(round(left + spot.x() * scale),
-                                                                  round(spot.y() * scale)))
-    assert clicked == [member]  # a click on it as drawn, scaled
+    graph.grab()  # drawn: where each member stands
+    QTest.mouseClick(graph, Qt.MouseButton.LeftButton, pos=graph.drawn[member].toPoint())
+    assert clicked == [member]  # a click on it where it is drawn
     members = drawer.member_ids(shown.snap.team_states)
     lone = next(s for s in shown.shown() if s.session_id not in members)
     assert shown.reveal(lone.session_id)
     qapp.processEvents()
-    assert graph.isHidden() and side.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert graph.isHidden()
     graph.flights.append(teamgraph.Flight("lead", "api", "Add POST /checkout", look.BLUE, graph.now() + 60))
     side.graph_team = "another"  # as if another team's picture were shown: this one is drawn afresh
     assert shown.reveal(VM.TEAM_CARD + name)
     assert graph.flights == [] and side.graph_team == name  # none of its messages flies on the first look
     dock = shown.docks["Preview"]
     dock.setFloating(True)
-    dock.resize(240, 800)
-    for _ in range(5):
-        qapp.processEvents()
-    assert graph.width() == math.ceil(wide * teamgraph.FLOOR) and graph.height() == math.ceil(high * teamgraph.FLOOR)
-    assert side.horizontalScrollBar().isVisible()  # narrower than its floor: the panel scrolls sideways
     widths = [made.sizeHint().width() for made in side.made]
-    margins_wide = margins.left() + margins.right()
-    narrow = drawer.fitting(widths, side.viewport().width() - margins_wide, side.grid.horizontalSpacing())
-    floor = drawer.fitting(widths, graph.minimumWidth(), side.grid.horizontalSpacing())
-    assert side.per_row == floor != narrow  # its buttons laid out in the picture's floor, all of it scrolling
-    def in_panel():
-        return drawer.fitting(widths, side.viewport().width() - margins_wide, side.grid.horizontalSpacing())
-
+    spacing = side.grid.horizontalSpacing()
+    kinds = set()
+    for wide in (180, 1000):  # narrow: the Rows; wide: the Orbit; each at the panel's width, its buttons in it
+        dock.resize(wide, 800)
+        for _ in range(5):
+            qapp.processEvents()
+        graph.grab()
+        kinds.add(graph.panel_now().kind)
+        assert graph.width() == room() and graph.height() == graph.heightForWidth(room()), wide
+        assert not side.horizontalScrollBar().isVisible() and side.widget().width() <= side.viewport().width()
+        assert side.per_row == drawer.fitting(widths, room(), spacing), wide
+        assert all(0 <= spot.x() <= graph.width() for spot in graph.drawn.values()), wide
+    assert kinds == {"rows", "orbit"}
     side.hide_graph()
-    qapp.processEvents()  # laid out without the picture, no scroll bar
-    side.show_graph(shown.snap, name)  # the same buttons placed again there and then, not on a later resize
-    assert side.per_row == floor
-    side.hide_graph()
-    assert side.per_row == in_panel()
+    assert side.per_row == drawer.fitting(widths, room(), spacing)
     side.show_graph(shown.snap, name)
     assert shown.reveal(lone.session_id)  # a lone session: its buttons in the panel, as before
     own = [made.sizeHint().width() for made in side.made]
-    assert side.per_row == drawer.fitting(own, side.viewport().width() - margins_wide, side.grid.horizontalSpacing())
-    assert shown.reveal(VM.TEAM_CARD + name) and side.per_row == floor  # placed again with the picture
-    dock.resize(1000, 800)
-    for _ in range(5):
-        qapp.processEvents()
-    left, scale = graph.placing()
-    assert scale == teamgraph.MOST_SCALE and graph.height() == math.ceil(high * scale)
-    assert left > 0 and graph.on_canvas(QPointF(graph.width() / 2, 0)).x() == pytest.approx(wide / 2)  # middle
+    assert side.per_row == drawer.fitting(own, room(), spacing)
 
 
 def test_the_drawer_says_where_the_filters_words_were_said(qapp, window):
