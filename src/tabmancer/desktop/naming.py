@@ -49,7 +49,7 @@ class NameDialog(QDialog):
         box.addWidget(self.line)
         self.keys = label(keys_html(keys))
         box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QLineEdit {{ color:{look.TEXT}; background:{look.BLACK}; border:1px solid {look.BORDER};"
                            " border-radius:4px; padding:5px 8px; }"
                            f"QLineEdit:focus {{ border-color:{accent}; }}")

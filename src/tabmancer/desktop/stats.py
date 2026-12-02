@@ -99,7 +99,7 @@ def html_of(thing: RenderableType, columns: int = COLUMNS) -> str:
 
 
 def words(thing: RenderableType, columns: int = COLUMNS) -> QLabel:
-    made = label(html_of(thing, columns))
+    made = label(html_of(thing, columns), mono=True)  # rich's tables: their columns line up in mono
     made.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return made
 
@@ -444,17 +444,18 @@ class StatsDialog(QDialog):
         box.addWidget(self.note)
         box.addWidget(label(keys_html(statsmodel.KEY_PAIRS)))
         self.setStyleSheet(
-            f"QDialog {{ background:{look.SURFACE}; }} QLabel {{ color:{look.TEXT}; }}"
-            f"QTabWidget::pane {{ border:none; border-top:1px solid {look.BORDER}; }}"
-            f"QTabBar::tab {{ background:{look.SURFACE}; color:{look.MUTED}; padding:5px 14px; border:none;"
+            f"QDialog {{ background:{look.GROUND}; }} QLabel {{ color:{look.TEXT}; }}"
+            f"QTabWidget::pane {{ border:none; border-top:1px solid {look.LINE}; }}"
+            f"QTabBar::tab {{ background:{look.GROUND}; color:{look.MUTED}; padding:5px 14px; border:none;"
             " border-bottom:2px solid transparent; }"
             f"QTabBar::tab:selected {{ color:{look.TEXT}; border-bottom:2px solid {accent}; }}"
             f"QTabBar::tab:hover {{ color:{look.TEXT}; }}"
-            f"QScrollArea, QScrollArea > QWidget > QWidget {{ background:{look.SURFACE}; border:none; }}"
-            f"QFrame#card {{ background:{look.PANEL}; border:1px solid {look.BORDER}; border-radius:4px; }}"
+            f"QScrollArea, QScrollArea > QWidget > QWidget {{ background:{look.GROUND}; border:none; }}"
+            f"QFrame#card {{ background:{look.CARD}; border:none; border-radius:{look.RADIUS}px; }}"
             f"QFrame#card QLabel {{ border:none; }}"
-            f"QScrollBar:vertical {{ background:{look.SURFACE}; width:10px; border:none; }}"
-            f"QScrollBar::handle:vertical {{ background:{look.FAINT}; border-radius:4px; min-height:24px; }}"
+            f"QScrollBar:vertical {{ background:{look.GROUND}; width:10px; border:none; }}"
+            f"QScrollBar::handle:vertical {{ background:{look.LIFTED}; border-radius:{look.RADIUS_SMALL}px;"
+            " min-height:24px; }"
             "QScrollBar::add-line, QScrollBar::sub-line { height:0; }"
             "QScrollBar::add-page, QScrollBar::sub-page { background:none; }")
         self.finished.connect(self.deleteLater)

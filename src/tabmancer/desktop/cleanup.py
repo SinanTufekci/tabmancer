@@ -30,6 +30,12 @@ from .formparts import keys_html
 from .handover import label
 
 NOTE_COLOURS = {"information": look.TEXT, "warning": look.AMBER, "error": look.RED}
+MONO_COLUMNS = {"active", "size"}  # a time and a number: mono (look 2)
+
+
+def a_path(words: str) -> bool:
+    """A detail line that names a file or a folder (a Windows path, ~/x): in mono."""
+    return "\\" in words or "/" in words
 
 
 class Disk(QObject):
@@ -97,7 +103,7 @@ class CleanupDialog(QDialog):
         box.addWidget(self.heading)
         self.table = QTableWidget(0, len(cleanupwords.COLUMNS))
         self.table.setHorizontalHeaderLabels([words for _, words in cleanupwords.COLUMNS])
-        self.table.setFont(look.font(9.5))
+        self.table.setFont(look.ui_font(9.5))  # its times and sizes in mono (draw_row)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -118,10 +124,11 @@ class CleanupDialog(QDialog):
         box.addWidget(self.note)
         self.keys = label(keys_html(cleanupwords.KEY_PAIRS))
         box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
-                           f"QTableWidget {{ background:{look.BLACK}; color:{look.TEXT}; border:none; outline:none; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
+                           f"QTableWidget {{ background:{look.CARD}; color:{look.TEXT}; border:none; outline:none;"
+                           f" border-radius:{look.RADIUS}px; }}"
                            f"QTableWidget::item:selected {{ background:{look.PANEL}; border-bottom:1px solid {accent}; }}"
-                           f"QHeaderView::section {{ background:{look.SURFACE}; color:{look.MUTED}; border:none;"
+                           f"QHeaderView::section {{ background:{look.GROUND}; color:{look.MUTED}; border:none;"
                            " padding:2px 8px; }")
         self.disk.read.connect(self.show_items)
         self.disk.moved.connect(self.came)
@@ -155,7 +162,9 @@ class CleanupDialog(QDialog):
             item = QTableWidgetItem(words)
             colour, _, bold, _ = look.ink(style).drawn()  # dim: the quiet grey, as the terminal dims an open one
             item.setForeground(look.qcolor(colour))
-            if bold:
+            if cleanupwords.COLUMNS[column][0] in MONO_COLUMNS:
+                item.setFont(look.font(9.5, bold))
+            elif bold:
                 font = QFont(self.table.font())
                 font.setBold(True)
                 item.setFont(font)
@@ -164,7 +173,7 @@ class CleanupDialog(QDialog):
     def draw(self) -> None:
         """The line about them all and the picked one's detail."""
         self.heading.setText(look.span(cleanupwords.status(list(self.items.values()), self.selected), look.MUTED))
-        self.detail.setText("".join(look.styled(words, style) for words, style in
+        self.detail.setText("".join(look.styled(words, style, mono=a_path(words)) for words, style in
                                     cleanupwords.detail_parts(self.current())))
 
     def current(self) -> Item | None:

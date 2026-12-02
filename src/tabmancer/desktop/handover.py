@@ -21,7 +21,7 @@ TITLE_CHARS = 50  # the session's title in the heading, clipped as the terminal'
 
 def parts_html(parts: list[tuple[str, str]]) -> str:
     """(words, style) parts, as sessionwords gives them, as HTML for a QLabel."""
-    return "".join(look.span(words, style) for words, style in parts)
+    return "".join(look.span(words, style, mono=look.an_email(words)) for words, style in parts)
 
 
 def way_html(way: handoverwords.Way) -> str:
@@ -29,10 +29,11 @@ def way_html(way: handoverwords.Way) -> str:
             + look.span(f"  {way.how}", look.MUTED))
 
 
-def label(html: str, wrap: bool = False) -> QLabel:
+def label(html: str, wrap: bool = False, mono: bool = False) -> QLabel:
+    """A dialog's words in the window's font (look 2); mono for what lines up in columns (stats' tables)."""
     made = QLabel(html)
     made.setTextFormat(Qt.TextFormat.RichText)
-    made.setFont(look.font(9.5))
+    made.setFont(look.font(9.5) if mono else look.ui_font(9.5))
     made.setWordWrap(wrap)
     made.setStyleSheet("background:transparent;")
     return made
@@ -59,7 +60,7 @@ class HandoverDialog(QDialog):
         self.about = label(look.span(handoverwords.about(session), look.MUTED), wrap=True)
         box.addWidget(self.about)
         self.ways = QListWidget()
-        self.ways.setFont(look.font(9.5))
+        self.ways.setFont(look.ui_font(9.5))
         for way in handoverwords.ways(session):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, way.id)
@@ -72,9 +73,10 @@ class HandoverDialog(QDialog):
         self.ways.setFixedHeight(sum(self.ways.sizeHintForRow(row) for row in range(self.ways.count())) + 6)
         self.ways.itemActivated.connect(self.choose)  # Enter, or a double click
         box.addWidget(self.ways)
-        box.addWidget(label(look.span("   ").join(look.span(key, f"bold {look.TEXT}") + look.span(f" {words}", look.MUTED)
+        box.addWidget(label(look.span("   ").join(look.span(key, f"bold {look.TEXT}", mono=True)
+                                                  + look.span(f" {words}", look.MUTED)
                                                   for key, words in HINT)))  # the gaps kept: HTML folds spaces
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QListWidget {{ background:{look.BLACK}; border:none; outline:none; }}"
                            f"QListWidget::item:selected {{ background:{look.PANEL}; border-left:2px solid {accent}; }}")
         self.finished.connect(self.deleteLater)

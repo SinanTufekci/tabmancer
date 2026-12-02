@@ -38,14 +38,14 @@ class CloseDialog(QDialog):
         self.keep = QPushButton("Keep it open")
         self.leave = QPushButton("Close anyway")
         for button in (self.keep, self.leave):
-            button.setFont(look.font(9.5))
+            button.setFont(look.ui_font(9.5))
             row.addWidget(button)
         self.keep.setDefault(True)
         self.keep.clicked.connect(self.reject)
         self.leave.clicked.connect(self.accept)
         box.addLayout(row)
         box.addWidget(label(keys_html(HINT)))
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QPushButton {{ color:{look.TEXT}; background:{look.PANEL}; border:1px solid {look.BORDER};"
                            " border-radius:4px; padding:4px 14px; }"
                            f"QPushButton:focus {{ border-color:{accent}; }}")

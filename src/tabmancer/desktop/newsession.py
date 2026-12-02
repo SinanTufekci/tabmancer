@@ -232,11 +232,11 @@ class NewSessionDialog(QDialog):
         self.folders_card = Card("Folders")
         self.filter = FilterLine()
         self.filter.setPlaceholderText(newforms.FILTER_PLACEHOLDER)
-        self.filter.setFont(look.font(10))
+        self.filter.setFont(look.ui_font(10))
         self.folders_card.add(self.filter)
         self.folders_card.add(label(look.span(HEADING, f"bold {look.MUTED}")))
         self.folders = FolderList()
-        self.folders.setFont(look.font(9.5))
+        self.folders.setFont(look.font(9.5))  # project, sessions, last: in columns, so mono
         self.folders_card.add(self.folders, 1)
         self.where = label("")
         self.folders_card.add(self.where)
@@ -248,7 +248,7 @@ class NewSessionDialog(QDialog):
         self.message_card = Card("First message")
         self.message = QPlainTextEdit()
         self.message.setPlaceholderText(newforms.MESSAGE_PLACEHOLDER)
-        self.message.setFont(look.font(10))
+        self.message.setFont(look.ui_font(10))
         self.message.setTabChangesFocus(True)
         self.message.setFixedHeight(96)
         self.message_card.add(self.message)
@@ -280,11 +280,11 @@ class NewSessionDialog(QDialog):
         box.addWidget(self.note)
         self.keys = label(keys_html(KEYS), wrap=True)
         box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QLineEdit, QPlainTextEdit {{ color:{look.TEXT}; background:{look.BLACK};"
                            f" border:1px solid {look.BORDER}; border-radius:4px; padding:4px 6px; }}"
                            f"QLineEdit:focus, QPlainTextEdit:focus {{ border-color:{accent}; }}"
-                           f"QListWidget {{ background:{look.BLACK}; color:{look.TEXT}; border:none; outline:none; }}"
+                           f"QListWidget {{ background:{look.CARD}; color:{look.TEXT}; border:none; outline:none; }}"
                            f"QListWidget::item:selected {{ background:{look.PANEL}; border-left:2px solid {accent}; }}")
         self.shortcuts: list[QShortcut] = []
         for key, act in (("Ctrl+S", lambda: self.start(True)), ("Ctrl+O", self.next_cli), ("Ctrl+L", self.toggle_link),

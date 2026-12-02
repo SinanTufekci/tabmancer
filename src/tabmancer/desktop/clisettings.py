@@ -6,21 +6,37 @@ the terminal's. Nothing is saved till Enter.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QMargins, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QDialog, QFrame, QLabel, QVBoxLayout, QWidget
 
 from .. import clis
 from . import look
-from .formparts import keys_html
+from .formparts import fit_height, keys_html
 from .handover import label
 
 TITLE = "CLI settings"  # the dialog's window title
 
 
 def parts_html(parts: list[clis.Part]) -> str:
-    """clis' (words, style) parts as HTML for a QLabel, a line break kept."""
-    return "".join(look.styled(words, style) for words, style in parts)
+    """clis' (words, style) parts as HTML for a QLabel, a line break kept; an email in mono (an id)."""
+    return "".join(look.styled(words, style, mono=look.an_email(words)) for words, style in parts)
+
+
+ROOM = QMargins(10, 5, 10, 5)  # round a row's words: its own margins, counted in its size (a style
+# sheet's padding is not, at 200% it cut a row's foot)
+BOX, NAME = 30, 128  # a row's columns: its [x] (mono), the CLI's name; installed after them, what it reads under
+
+
+def option_html(parts: list[clis.Part]) -> str:
+    """A CLI's row (clis.option_parts) laid out in columns, as the terminal's padding lines them up in its cells:
+    [x] in mono, the name, installed; what it reads on a line of its own under the name."""
+    (box, box_style), (name, name_style), (found, found_style), (reads, reads_style) = parts
+    cell = '<td style="padding:0;" width="{}">{}</td>'
+    top = (cell.format(BOX, look.styled(box.strip(), box_style, mono=True))
+           + cell.format(NAME, look.styled(name.strip(), name_style)) + cell.format("", look.styled(found, found_style)))
+    under = cell.format(BOX, "") + f'<td colspan="2" style="padding:0;">{look.styled(reads.strip(), reads_style)}</td>'
+    return f'<table width="100%" cellspacing="0" cellpadding="0"><tr>{top}</tr><tr>{under}</tr></table>'
 
 
 class Row(QLabel):
@@ -32,7 +48,8 @@ class Row(QLabel):
         super().__init__()
         self.at = at
         self.setTextFormat(Qt.TextFormat.RichText)
-        self.setFont(look.font(9.5))
+        self.setFont(look.ui_font(9.5))
+        self.setContentsMargins(ROOM)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -86,6 +103,7 @@ class CliSettingsDialog(QDialog):
         self.rows: list[Row] = []
         for at in range(len(self.names)):
             row = Row(at)
+            row.setWordWrap(True)  # its columns (option_html) laid out at its width, its height to fit them
             row.clicked.connect(self.click)
             rows.addWidget(row)
             self.rows.append(row)
@@ -94,17 +112,18 @@ class CliSettingsDialog(QDialog):
         box.addWidget(self.main)
         self.keys = label(keys_html(clis.SETTINGS_KEYS))
         box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QFrame#listed {{ background:{look.BLACK}; border:none; }}")
         self.finished.connect(self.deleteLater)
+        fit_height(self)  # at 680 px (200%) its rows' second lines were cut off
         self.draw()
 
     def draw(self) -> None:
         """Each CLI's row as the terminal's dialog words it, the picked one lit; the main CLI below."""
         for at, (name, row) in enumerate(zip(self.names, self.rows, strict=True)):
-            row.setText(parts_html(clis.option_parts(name, name in self.picked.on)))
+            row.setText(option_html(clis.option_parts(name, name in self.picked.on)))
             edge, ground = (self.accent, look.PANEL) if at == self.at else ("transparent", "transparent")
-            row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge}; padding:4px 10px;")
+            row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge};")
         self.main.setText(parts_html(clis.main_parts(self.picked.main)))
 
     def click(self, at: int) -> None:

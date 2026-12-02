@@ -91,3 +91,27 @@ def test_a_boards_card_has_its_words_in_the_ui_family_and_its_meta_line_in_mono(
 def test_bits_bubble_and_a_forms_card_title_are_in_the_ui_family(qapp):
     assert peek.Bubble().font().family() == look.ui_family()
     assert formparts.Card("Model", "what it runs on").title.font().family() == look.ui_family()
+
+
+def test_a_dialogs_words_are_in_the_ui_family_its_keys_and_emails_in_mono_on_the_windows_ground(qapp):
+    from PySide6.QtWidgets import QPushButton, QWidget
+
+    from tabmancer.desktop.closing import CloseDialog
+
+    assert look.mono_family() in look.span("C:/work", mono=True) and look.mono_family() not in look.span("Close")
+    assert look.mono_family() in look.styled("[x]", mono=True) and look.mono_family() not in look.styled("[x]")
+    assert look.an_email("signed in as you@example.com") and look.an_email("you@exa…com")
+    assert not look.an_email("Claude Code") and not look.an_email("@ the top")
+    keys = formparts.keys_html([("Enter", "save")])
+    assert keys.count(look.mono_family()) == 1 and keys.index(look.mono_family()) < keys.index("Enter")
+    parent = QWidget()
+    asked = CloseDialog(parent, ["shop · api"], "#d97757")
+    assert {button.font().family() for button in asked.findChildren(QPushButton)} == {look.ui_family()}
+    assert f"background:{look.GROUND}" in asked.styleSheet()  # the window's ground, as its cards stand on
+    card = formparts.Card("Model")
+    assert f"background:{look.CARD}; border:none" in card.styleSheet()  # a card, no frame drawn round it
+    choice = formparts.Choice(["low", "high"], "high", "#d97757")
+    lifted, flat = choice.group.button(1).styleSheet(), choice.group.button(0).styleSheet()
+    assert f"background:{look.LIFTED}" in lifted and f"background:{look.RAISED}" in flat  # the pick lifted
+    asked.reject()
+    parent.deleteLater()

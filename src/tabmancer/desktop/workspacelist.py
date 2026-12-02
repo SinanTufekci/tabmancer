@@ -57,7 +57,7 @@ class WorkspacesDialog(QDialog):
         box.addWidget(listed)
         self.keys = label(keys_html(workspacewords.LIST_KEYS))
         box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QFrame#listed {{ background:{look.BLACK}; border:none; }}")
         self.finished.connect(self.deleteLater)
         self.draw()
@@ -67,7 +67,7 @@ class WorkspacesDialog(QDialog):
         for at, (name, row) in enumerate(zip(self.names, self.rows, strict=True)):
             row.setText(parts_html(workspacewords.option_parts(self.saved[name])))
             edge, ground = (self.accent, look.PANEL) if at == self.at else ("transparent", "transparent")
-            row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge}; padding:4px 10px;")
+            row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge};")
 
     def step(self, by: int) -> None:
         """↑↓: the next workspace, round the list."""

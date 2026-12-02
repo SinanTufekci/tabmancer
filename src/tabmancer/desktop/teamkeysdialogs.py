@@ -62,12 +62,12 @@ class GoalDialog(QDialog):
         heading = look.span(teamforms.GOAL_TITLE, f"bold {look.TEXT}")
         box.addWidget(label(heading + (look.span(f" · {team}", look.MUTED) if team else "")))
         self.goal = QPlainTextEdit(goal)
-        self.goal.setFont(look.font(10))
+        self.goal.setFont(look.ui_font(10))
         box.addWidget(self.goal, 1)
         box.addWidget(label(keys_html(teamforms.GOAL_KEYS)))
         self.save = QShortcut(QKeySequence("Ctrl+S"), self)
         self.save.activated.connect(self.answer)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QPlainTextEdit {{ color:{look.TEXT}; background:{look.BLACK}; border:1px solid {look.BORDER};"
                            " border-radius:4px; padding:5px 8px; }"
                            f"QPlainTextEdit:focus {{ border-color:{accent}; }}")
@@ -137,7 +137,7 @@ class DeleteTeamDialog(QDialog):
         for key in ("D", "Delete"):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(self.delete)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QListWidget {{ color:{look.TEXT}; background:{look.BLACK}; border:1px solid {look.BORDER};"
                            " border-radius:4px; padding:4px; }"
                            f"QListWidget::item:selected {{ background:{look.PANEL}; color:{accent}; }}")

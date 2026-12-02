@@ -132,13 +132,13 @@ class RoleDialog(QDialog):
         box.addWidget(self.heading)
         self.role = QPlainTextEdit(said.role)
         self.role.setReadOnly(True)
-        self.role.setFont(look.font(9.5))
+        self.role.setFont(look.ui_font(9.5))
         box.addWidget(self.role, 1)
         self.first = label(look.span("Its first message: ", look.MUTED) + look.span(said.first, look.TEXT)
                            if said.first else look.span(said.instead, look.MUTED), wrap=True)
         box.addWidget(self.first)
         box.addWidget(label(keys_html(ROLE_KEYS)))
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QPlainTextEdit {{ color:{look.TEXT}; background:{look.BLACK}; border:none; }}")
         closer = QShortcut(QKeySequence("Ctrl+G"), self)
         closer.activated.connect(self.reject)
@@ -220,7 +220,7 @@ class NewTeamDialog(QDialog):
         self.goal.setTabChangesFocus(True)
         self.goal.setFixedHeight(72)
         for widget in (self.name, self.folder, self.goal):
-            widget.setFont(look.font(10))
+            widget.setFont(look.ui_font(10))
         self.team_card.add(row("Name", self.name))
         self.team_card.add(row("Project", self.folder))
         self.team_card.add(row("Goal", self.goal))
@@ -271,7 +271,7 @@ class NewTeamDialog(QDialog):
         box.addWidget(self.keys)
         self.ids: dict[QWidget, str] = dict(zip((self.name, self.folder, self.goal, self.members, self.most, self.cap, self.advisor),
                             BOX_IDS, strict=True))
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QLineEdit, QPlainTextEdit {{ color:{look.TEXT}; background:{look.BLACK};"
                            f" border:1px solid {look.BORDER}; border-radius:4px; padding:4px 6px; }}"
                            f"QLineEdit:focus, QPlainTextEdit:focus {{ border-color:{accent}; }}")

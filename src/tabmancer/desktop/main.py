@@ -250,13 +250,13 @@ def done_where(key: str) -> str:
     return TERMINALS.get(key, ELSEWHERE)
 
 
-def parts_html(parts: list[tuple[str, str]]) -> str:
-    """The top bar's (words, tone) parts as HTML for a QLabel."""
+def parts_html(parts: list[tuple[str, str]], mono: Callable[[str], bool] | None = None) -> str:
+    """The top bar's (words, tone) parts as HTML for a QLabel; mono: which words are ids, in mono."""
     shown = []
     for words, tone in parts:
         bold, _, name = tone.rpartition(" ")
         colour = TONES.get(name, look.TEXT)
-        shown.append(look.span(words, f"bold {colour}" if bold else colour))
+        shown.append(look.span(words, f"bold {colour}" if bold else colour, mono=bool(mono and mono(words))))
     return f'<span style="white-space:pre">{"".join(shown)}</span>'
 
 
@@ -1116,7 +1116,7 @@ class MainWindow(QMainWindow):
             parts, claude_shown = VM.account_parts(snap.accounts, snap.shared_emails, room - least)
             if claude_shown or not any(account.cli == "claude" for account in snap.accounts):
                 break
-        shown = parts_html(parts)
+        shown = parts_html(parts, mono=look.an_email)  # its email an id: mono
         if shown != self.account.text():
             self.account.setText(shown)
 

@@ -136,7 +136,7 @@ class BackgroundDialog(QDialog):
         box.addWidget(self.note)
         self.keys = label(keys_html(backgroundwords.KEYS))
         box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QTableWidget {{ background:{look.BLACK}; color:{look.TEXT}; border:none; outline:none; }}"
                            f"QTableWidget::item:selected {{ background:{look.PANEL}; border-bottom:1px solid {accent}; }}"
                            f"QHeaderView::section {{ background:{look.SURFACE}; color:{look.MUTED}; border:none;"

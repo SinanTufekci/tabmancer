@@ -20,6 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from test_desktop_clisettings import squeezed, whole
 
 from tabmancer import limitwords
 from tabmancer.desktop import look
@@ -81,6 +82,16 @@ def test_given_acts_every_way_is_offered_as_in_the_terminal(qapp):
     assert [way for way, _ in dialog.ways] == ["lift", "now", "handover", "off"]
     assert "gets the prompt in its tab" in words(dialog)  # given it types into tabs, as the terminal says it
     assert limitwords.NOT_HERE not in words(dialog)
+    parent.deleteLater()
+
+
+def test_each_row_shown_whole_the_picked_ones_too(qapp):
+    parent = QWidget()
+    dialog = LimitDialog(parent, asked(), look.ORANGE, acts=True, types=True)
+    dialog.show()
+    squeezed(qapp, dialog)
+    assert all(whole(row) for row in dialog.session_rows + dialog.way_rows)  # no padding cutting a foot
+    dialog.reject()
     parent.deleteLater()
 
 

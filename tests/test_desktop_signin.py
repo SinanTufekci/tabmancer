@@ -26,6 +26,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
+from test_desktop_clisettings import squeezed, whole
 from test_desktop_front import read
 from test_desktop_handover import until
 
@@ -126,8 +127,11 @@ def test_a_lists_each_account_as_the_terminals_dialog_words_it(qapp, window, wor
         parts_html(accountwords.another_parts("default browser"))]
     assert "session reset since" in asked.rows[1].text()  # its last limits, as Bit says them
     assert lit(asked) == [1]  # the first one to switch to: not the one signed in now
+    squeezed(qapp, asked)
+    assert all(whole(row) for row in asked.rows)  # the picked one too: no padding cutting its foot
     assert asked.heading.text() == (look.span("Claude accounts", f"bold {look.TEXT}") + "&nbsp;&nbsp;"
-                                    + look.span("signed in as you@example.com", look.MUTED))
+                                    + look.span("signed in as ", look.MUTED)
+                                    + look.span("you@example.com", look.MUTED, mono=True))  # an id, in mono
     stopped = sum(1 for s in shown.snap.sessions.values() if VM.at_limit(s))  # the demo's two: c continues them here
     assert asked.note.text() == look.span(accountwords.note(True, stopped), look.MUTED)
     assert asked.keys.text() == keys_html(accountwords.key_pairs(True)) and len(places) == 4

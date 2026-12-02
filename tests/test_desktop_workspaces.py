@@ -18,6 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+from test_desktop_clisettings import squeezed, whole
 from test_desktop_front import read
 from test_desktop_handover import until
 
@@ -160,7 +161,8 @@ def test_o_lists_them_as_the_terminal_does_and_d_deletes_the_picked_one_at_once(
     (asked,) = shown_of(shown, WorkspacesDialog)
     assert asked.windowTitle() == workspacewords.TITLE and asked.keys.text() == keys_html(workspacewords.LIST_KEYS)
     assert [row.text() for row in asked.rows] == [parts_html(workspacewords.option_parts(w)) for w in (one, two)]
-    assert lit(asked) == [0]
+    squeezed(qapp, asked)
+    assert lit(asked) == [0] and all(whole(row) for row in asked.rows)
     press(qapp, asked, Qt.Key.Key_Down)
     assert lit(asked) == [1]
     press(qapp, asked, Qt.Key.Key_Down)  # round the list

@@ -33,6 +33,7 @@ RADIUS, RADIUS_SMALL = 4, 3  # a card's corners; a button's, a pill's, the picke
 UI_FAMILIES = ("Segoe UI Variable", "Segoe UI")  # Windows 11's, then Windows 10's
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 SPACES = re.compile(r"(?<= ) ")  # every space after another one
+EMAIL = re.compile(r"\S@\S")
 MONO_FAMILIES = ("Cascadia Mono", "Cascadia Code", "Consolas", "JetBrains Mono", "DejaVu Sans Mono", "Menlo",
                  "Liberation Mono", "Courier New")
 
@@ -52,12 +53,19 @@ def colour_of(style: str, default: str = TEXT) -> tuple[str, bool]:
     return (found.group(0) if found else default), "bold" in (style or "").split()
 
 
-def span(words: str, style: str = "", default: str = TEXT) -> str:
-    """Words as HTML in a style's colour, for a QLabel."""
+def span(words: str, style: str = "", default: str = TEXT, mono: bool = False) -> str:
+    """Words as HTML in a style's colour, for a QLabel; mono: in the monospace family (an id, a path, a
+    key), whatever the label's own font."""
     colour, bold = colour_of(style, default)
     weight = "font-weight:600;" if bold else ""
+    family = f"font-family:'{mono_family()}';" if mono else ""
     text = SPACES.sub("&nbsp;", escape(words))  # 'NEEDS YOU  tests': HTML would fold the two spaces into one
-    return f'<span style="color:{colour};{weight}">{text}</span>'
+    return f'<span style="color:{colour};{weight}{family}">{text}</span>'
+
+
+def an_email(words: str) -> bool:
+    """Words with an account's email in them (or one cut in the middle): an id, so in mono (look 2)."""
+    return bool(EMAIL.search(words))
 
 
 @dataclass(frozen=True)
@@ -113,13 +121,14 @@ def ink(style: str) -> Ink:
     return Ink(**found)
 
 
-def styled(words: str, style: str = "", default: str = TEXT) -> str:
+def styled(words: str, style: str = "", default: str = TEXT, mono: bool = False) -> str:
     """Words as HTML in any style sessionwords and teamwords give: a colour, bold, dim (toward black,
     or the quiet grey), italic, reverse (the colour behind black words) and a background ('on');
-    a line break kept."""
+    a line break kept. mono: in the monospace family, as span's."""
     colour, background, bold, italic = ink(style).drawn(default)
     css = (f"color:{colour};" + (f"background:{background};" if background else "")
-           + ("font-weight:600;" if bold else "") + ("font-style:italic;" if italic else ""))
+           + ("font-weight:600;" if bold else "") + ("font-style:italic;" if italic else "")
+           + (f"font-family:'{mono_family()}';" if mono else ""))
     text = SPACES.sub("&nbsp;", escape(words)).replace("\n", "<br>")
     return f'<span style="{css}">{text}</span>'
 

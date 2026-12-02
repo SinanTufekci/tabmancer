@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QDialog, QFrame, QVBoxLayout, QWidget
 from .. import limitwords
 from . import look
 from .clisettings import PickRow, Row, parts_html
-from .formparts import keys_html
+from .formparts import fit_height, keys_html
 from .handover import label
 
 TICKED, UNTICKED = "[x] ", "[ ] "
@@ -73,9 +73,10 @@ class LimitDialog(QDialog):
         self.note = label("", wrap=True)
         box.addWidget(self.note)
         box.addWidget(label(keys_html(limitwords.KEY_PAIRS)))
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QFrame#listed {{ background:{look.BLACK}; border:none; }}")
         self.finished.connect(self.deleteLater)
+        fit_height(self)  # its picked row's lines whole at its smallest
         self.draw()
 
     def rows(self, box: QVBoxLayout, count: int, click, pick: bool = False) -> list[Row]:
@@ -118,7 +119,7 @@ class LimitDialog(QDialog):
     def light(self, row: Row, picked: bool, here: bool = True) -> None:
         edge = (self.accent if here else look.BORDER) if picked else "transparent"
         ground = look.PANEL if picked else "transparent"
-        row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge}; padding:4px 10px;")
+        row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge};")
 
     def click_session(self, at: int) -> None:
         self.place, self.at = SESSIONS, at

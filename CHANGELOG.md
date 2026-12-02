@@ -13,6 +13,13 @@
   Panels menu has no Bit entry. The saved layout's version moved on, so the panels start as they do
   for a new install once after this update (the old layout would have left an empty strip where the
   Bit panel was).
+- **The dialogs in the window's new look.** New session, new team, Settings (the CLIs), the
+  accounts, the limit, workspaces, handovers, close and the others stand on the window's darker
+  floor with cards on it, their words in the window's font (mono stays for keys, paths, models,
+  numbers and emails), and a picked choice is lifted rather than framed. Nothing in them moved or
+  went. In Settings each CLI's name, whether it is installed and what tabmancer reads from it
+  line up in columns, and at 200% scale its second line is no longer cut off. The picked row in
+  the accounts, limit and workspaces lists is no longer cut at its foot.
 - **A new look for the window.** The panels are cards on a darker floor, with small corners
   (4 px for a card, 3 px for a button) and no borders where a tone says it. Each panel has a
   taller head: its title, a count (Sessions: how many are open of those listed; Projects: how

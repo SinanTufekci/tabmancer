@@ -78,7 +78,8 @@ class Row(QStyledItemDelegate):
         if option.state & QStyle.StateFlag.State_Selected:
             painter.fillRect(box, look.qcolor(look.PANEL))
             painter.fillRect(QRectF(box.left(), box.top() + 5, 3, box.height() - 10), look.qcolor(self.accent))
-        words_font, side_font = look.font(9.8, command.kind != "key"), look.font(8.6, command.kind == "key")
+        words_font = look.ui_font(9.8, command.kind != "key")  # a key's cap in mono, the rest in the window's font
+        side_font = look.font(8.6, True) if command.kind == "key" else look.ui_font(8.6)
         side = command.key if command.kind == "key" else " · ".join(p for p in (command.kind, command.group) if p)
         side_metrics = QFontMetricsF(side_font)
         side_width = side_metrics.horizontalAdvance(side) + (14 if command.kind == "key" else 0)
@@ -88,7 +89,7 @@ class Row(QStyledItemDelegate):
             cap = QRectF(right - side_width, box.center().y() - 10, side_width, 20)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(look.qcolor(look.FAINT))
-            painter.drawRoundedRect(cap, 4, 4)
+            painter.drawRoundedRect(cap, look.RADIUS_SMALL, look.RADIUS_SMALL)
             painter.setPen(look.qcolor(look.TEXT if command.enabled else look.DIM))
             painter.drawText(cap, Qt.AlignmentFlag.AlignCenter, side)
         else:
@@ -122,7 +123,7 @@ class CommandBar(QFrame):
         box.setSpacing(6)
         self.line = Line()
         self.line.setObjectName("commandline")
-        self.line.setFont(look.font(10.5))
+        self.line.setFont(look.ui_font(10.5))
         self.line.setPlaceholderText(placeholder)
         self.rows = QListWidget()
         self.rows.setObjectName("commands")
@@ -133,7 +134,7 @@ class CommandBar(QFrame):
         self.rows.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.rows.setFixedHeight(ROW * ROWS + 4)
         self.note = text_label("", look.MUTED, 9, wrap=True)
-        self.note.setMinimumHeight(int(QFontMetricsF(look.font(9)).lineSpacing() * 2) + 2)
+        self.note.setMinimumHeight(int(QFontMetricsF(look.ui_font(9)).lineSpacing() * 2) + 2)
         self.note.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         box.addWidget(self.line)
         box.addWidget(self.rows)

@@ -5,9 +5,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QFocusEvent, QKeyEvent
-from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .. import picks
 from . import look
@@ -15,9 +24,30 @@ from . import look
 GAP = "   "  # between a key line's keys
 
 
+class FitHeight(QObject):
+    """Keeps a dialog as high as its words ask at its width: a window's own minimum counts its wrapped words at
+    their narrowest, so at its smallest (and at 200%, where it opened at it) its rows were cut at their foot."""
+
+    FITS = (QEvent.Type.Show, QEvent.Type.Resize, QEvent.Type.LayoutRequest)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() in self.FITS and isinstance(watched, QDialog) and watched.layout() is not None:
+            layout = watched.layout()
+            if layout.hasHeightForWidth():
+                watched.setMinimumHeight(layout.totalHeightForWidth(max(watched.width(), watched.minimumWidth())))
+        return False
+
+
+def fit_height(dialog: QDialog) -> None:
+    """dialog kept as high as its words ask at its width, whatever they come to (FitHeight)."""
+    keeper = FitHeight(dialog)
+    dialog.installEventFilter(keeper)
+
+
 def keys_html(keys: Iterable[tuple[str, str]]) -> str:
-    """'Enter hand over   Esc cancel': each key bold, what it does muted; the gaps kept (HTML folds spaces)."""
-    return look.span(GAP).join(look.span(key, f"bold {look.TEXT}") + look.span(f" {words}", look.MUTED)
+    """'Enter hand over   Esc cancel': each key bold in mono, what it does muted in the label's font; the gaps
+    kept (HTML folds spaces)."""
+    return look.span(GAP).join(look.span(key, f"bold {look.TEXT}", mono=True) + look.span(f" {words}", look.MUTED)
                                for key, words in keys)
 
 
@@ -89,13 +119,13 @@ class Choice(QWidget):
         for index, word in enumerate(self.words):
             pill = self.group.button(index)
             pill.setText(self.shown(word))
-            if word == self.value:
-                edge = self.accent if self.hasFocus() else look.DIM
-                pill.setStyleSheet(f"color:{look.TEXT}; background:{look.PANEL}; border:1px solid {edge};"
-                                   "border-radius:3px; padding:2px 10px;")
+            if word == self.value:  # lifted; edged in the accent only while the Choice has the focus
+                edge = self.accent if self.hasFocus() else look.LIFTED
+                pill.setStyleSheet(f"color:{look.TEXT}; background:{look.LIFTED}; border:1px solid {edge};"
+                                   f"border-radius:{look.RADIUS_SMALL}px; padding:2px 10px;")
             else:
-                pill.setStyleSheet(f"color:{look.MUTED}; background:transparent; border:1px solid {look.FAINT};"
-                                   "border-radius:3px; padding:2px 10px;")
+                pill.setStyleSheet(f"color:{look.MUTED}; background:{look.RAISED}; border:1px solid {look.RAISED};"
+                                   f"border-radius:{look.RADIUS_SMALL}px; padding:2px 10px;")
 
 
 class Card(QFrame):
@@ -104,7 +134,7 @@ class Card(QFrame):
     def __init__(self, title: str, about: str = "") -> None:
         super().__init__()
         self.setObjectName("card")
-        self.setStyleSheet(f"QFrame#card {{ background:{look.BLACK}; border:1px solid {look.BORDER}; border-radius:4px; }}")
+        self.setStyleSheet(f"QFrame#card {{ background:{look.CARD}; border:none; border-radius:{look.RADIUS}px; }}")
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(10, 8, 10, 10)
         self.box.setSpacing(6)

@@ -28,7 +28,7 @@ from ..config import UI_TRIES
 from ..teamwords import Part
 from . import look
 from .clisettings import PickRow, parts_html
-from .formparts import keys_html
+from .formparts import fit_height, keys_html
 from .handover import label
 
 
@@ -125,6 +125,14 @@ class Accounts(QObject):
             thread.join(seconds)
 
 
+def heading_html(words: str) -> str:
+    """'signed in as you@example.com': the words muted, the email in mono."""
+    said, _, email = words.rpartition(" ")
+    if not look.an_email(email):
+        return look.span(words, look.MUTED)
+    return look.span(f"{said} ", look.MUTED) + look.span(email, look.MUTED, mono=True)
+
+
 class AccountsLabel(QLabel):
     """The top bar's accounts: a click opens A, as a click on them does in the terminal dashboard."""
 
@@ -133,7 +141,7 @@ class AccountsLabel(QLabel):
     def __init__(self) -> None:
         super().__init__()
         self.setTextFormat(Qt.TextFormat.RichText)
-        self.setFont(look.font(9.5))
+        self.setFont(look.ui_font(9.5))  # its plan in the window's font, its email in mono (main.parts_html)
         self.setStyleSheet(f"color:{look.TEXT}; background:transparent;")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("A: the Claude accounts you use, to sign in with another one")
@@ -173,7 +181,7 @@ class AccountsDialog(QDialog):
         box.setContentsMargins(18, 14, 18, 12)
         box.setSpacing(8)
         self.heading = label(look.span(accountwords.TITLE, f"bold {look.TEXT}") + "&nbsp;&nbsp;"
-                             + look.span(accountwords.title_words(self.current), look.MUTED))
+                             + heading_html(accountwords.title_words(self.current)))
         box.addWidget(self.heading)
         listed = QFrame()
         listed.setObjectName("listed")
@@ -197,9 +205,10 @@ class AccountsDialog(QDialog):
         box.addWidget(self.not_kept)
         self.keys = label(keys_html(accountwords.key_pairs(bool(self.places))))
         box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}"
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QFrame#listed {{ background:{look.BLACK}; border:none; }}")
         self.finished.connect(self.deleteLater)
+        fit_height(self)  # its picked row's lines whole at its smallest
         self.draw()
 
     def is_current(self, key: str) -> bool:
@@ -218,7 +227,7 @@ class AccountsDialog(QDialog):
         for at, (key, row) in enumerate(zip(self.ids, self.rows, strict=True)):
             row.setText(parts_html(self.parts(key)))
             edge, ground = (self.accent, look.PANEL) if at == self.at else ("transparent", "transparent")
-            row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge}; padding:4px 10px;")
+            row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge};")
 
     def step(self, by: int) -> None:
         """↑↓: the next account to pick, round the list, past the one signed in now."""

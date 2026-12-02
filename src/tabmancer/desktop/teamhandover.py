@@ -29,7 +29,7 @@ def text_box(text: str, read_only: bool) -> QPlainTextEdit:
     box = QPlainTextEdit(text)
     box.setReadOnly(read_only)
     box.setTabChangesFocus(True)
-    box.setFont(look.font(9.5))
+    box.setFont(look.ui_font(9.5))
     box.setStyleSheet(f"QPlainTextEdit {{ background:{look.BLACK}; color:{look.TEXT}; border:none; }}")
     return box
 
@@ -75,7 +75,7 @@ class TeamHandoverDialog(QDialog):
         self.warning.hide()
         box.addWidget(self.warning)
         box.addWidget(label(keys_html(HINT)))
-        self.setStyleSheet(f"QDialog {{ background:{look.SURFACE}; }}")
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}")
         QWidget.setTabOrder(self.lineup, self.cap)
         QWidget.setTabOrder(self.cap, self.text)
         self.lineup.textChanged.connect(self.show_preview)
