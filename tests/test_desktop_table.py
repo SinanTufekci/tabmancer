@@ -242,3 +242,32 @@ def test_a_badge_is_drawn_behind_its_words(qapp, shown_table):
     tint = look.ink(style).background
     assert tint and tint in {picture.pixelColor(x, rect.center().y()).name()
                              for x in range(rect.left() + 2, rect.right() - 2)}
+
+
+def test_a_row_hovered_is_lifted_and_the_picked_one_raised_with_the_accent_bar(qapp, shown_table):
+    """Look 2: a row under the mouse a shade lighter than the card (HOVER), the picked one raised (RAISED) with
+    the accent bar at its left."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+
+    shown = shown_table(world())
+    row = shown.keys.index("done")
+    cells = shown.itemDelegate()
+
+    def drawn(state, column) -> QImage:
+        picture = QImage(240, 32, QImage.Format.Format_ARGB32)
+        picture.fill(QColor(look.CARD))
+        option = QStyleOptionViewItem()
+        option.rect = QRect(0, 0, 240, 32)
+        option.state = QStyle.StateFlag.State_Enabled | state
+        painter = QPainter(picture)
+        cells.paint(painter, option, shown.grid.index(row, column))
+        painter.end()
+        return picture
+
+    hovered = drawn(QStyle.StateFlag.State_MouseOver, table.COLUMN["title"])
+    assert hovered.pixelColor(1, 1).name() == look.HOVER.lower()
+    picked = drawn(QStyle.StateFlag.State_Selected, 0)
+    assert picked.pixelColor(1, 1).name() == QColor(ACCENT).name()  # the bar
+    assert picked.pixelColor(10, 1).name() == look.RAISED.lower()

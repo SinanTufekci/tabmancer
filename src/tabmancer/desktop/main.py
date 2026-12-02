@@ -133,6 +133,7 @@ from .board import Board
 from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
 from .closing import CloseDialog
+from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer
 from .frame import KeysDialog, made_up_world
 from .front import WindowFront
@@ -511,6 +512,7 @@ class MainWindow(QMainWindow):
         self.setDockNestingEnabled(True)
         self.setMenuWidget(self.build_top())  # the menus, and the top bar under them
         self.docks = {name: self.dock(name) for name in PANELS}
+        self.setContentsMargins(10, 0, 10, 4)  # the cards off the window's edges, on its floor
         # The projects beside the board, Bit under it, the preview beside them all: in the side areas,
         # which run the window's height (the top one would take what is left over).
         docks = self.docks
@@ -552,7 +554,7 @@ class MainWindow(QMainWindow):
         self.menus = QMenuBar()  # its own, not menuBar(): setMenuWidget would drop that one
         column.addWidget(self.menus)
         self.topbar = QWidget()
-        self.topbar.setStyleSheet(f"background:{look.SURFACE};")
+        self.topbar.setStyleSheet(f"background:{look.GROUND};")  # on the floor, as the menus
         row = QHBoxLayout(self.topbar)
         row.setContentsMargins(12, 5, 12, 5)
         row.setSpacing(18)
@@ -579,7 +581,7 @@ class MainWindow(QMainWindow):
         bar = QWidget()
         bar.setObjectName("toolbar")
         bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        bar.setStyleSheet(f"QWidget#toolbar {{ background:{look.SUNKEN}; }}")  # its own: the box keeps its own
+        bar.setStyleSheet(f"QWidget#toolbar {{ background:{look.GROUND}; }}")  # its own: the box keeps its own
         row = QHBoxLayout(bar)
         row.setContentsMargins(12, 5, 12, 5)
         row.setSpacing(0)
@@ -609,8 +611,12 @@ class MainWindow(QMainWindow):
                          | QDockWidget.DockWidgetFeature.DockWidgetFloatable
                          | QDockWidget.DockWidgetFeature.DockWidgetClosable)
         made.setFont(look.font(9))
-        inside = QWidget()
-        inside.setStyleSheet(f"background:{look.BLACK};")
+        made.setTitleBarWidget(DockHead(made))  # 52 px: the title, a count, float and close; Bit's room between
+        inside = QWidget()  # the card under the head (its top Bit's floor: no room above it)
+        inside.setObjectName("card")
+        inside.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        inside.setStyleSheet(f"QWidget#card {{ background:{look.CARD}; border-bottom-left-radius:{look.RADIUS}px;"
+                             f" border-bottom-right-radius:{look.RADIUS}px; }}")
         box = QVBoxLayout(inside)
         box.setContentsMargins(12, 10, 12, 10)
         if title == "Team":
@@ -832,8 +838,17 @@ class MainWindow(QMainWindow):
         else:
             self.table.set(snap, self.shown(), self.selected)
         self.rail.set(snap, self.project, self.show_hidden)
+        self.count_heads()
         self.show_pick(self.picked_now())
         self.show_pills()
+
+    def count_heads(self) -> None:
+        """The counts in the panels' heads: the sessions listed (how many of them are open), the projects."""
+        shown = self.shown()
+        running = sum(1 for session in shown if session.exit is Exit.RUNNING)
+        self.docks["Sessions"].titleBarWidget().set_count(f"{running} open · {len(shown)}" if shown else "")
+        projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
+        self.docks["Projects"].titleBarWidget().set_count(str(projects) if projects else "")
 
     def picked_now(self) -> str:
         """The card or row picked in the view shown, in the drawer's words ('' for none)."""

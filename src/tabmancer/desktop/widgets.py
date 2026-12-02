@@ -64,7 +64,7 @@ class Pill(QLabel):
 
     def set(self, words: str, colour: str, ground: str = "#1a1a1a") -> None:
         self.setText(words)
-        self.setStyleSheet(f"color:{colour}; background:{ground}; border-radius:9px; padding:2px 9px;")
+        self.setStyleSheet(f"color:{colour}; background:{ground}; border-radius:3px; padding:2px 9px;")
         if words and self.parent() is None:
             return  # shown by the layout it goes into: shown now, it would be a window of its own
         self.setVisible(bool(words))
@@ -171,7 +171,7 @@ class MemberCard(QFrame):
         colour = tone_colour(member.tone)
         edge = accent if picked else "#5a2a2a" if member.needs_you else look.BORDER
         width = 2 if picked else 1
-        self.setStyleSheet(f"#card {{ background:{look.SURFACE}; border:{width}px solid {edge}; border-radius:6px; }}")
+        self.setStyleSheet(f"#card {{ background:{look.SURFACE}; border:{width}px solid {edge}; border-radius:4px; }}")
         self.dot.set_colour(colour)
         self.title.setText(("★ " if member.lead else "") + member.name)
         self.title.setStyleSheet(f"color:{colours.get(member.name, look.TEXT)}; background:transparent;")
@@ -286,8 +286,8 @@ class KeyBar(QWidget):
             pair.setSpacing(5)
             cap = QLabel(key)
             cap.setFont(look.font(9, True))
-            cap.setStyleSheet(f"color:{look.DIM if key in dim else look.TEXT}; background:{look.FAINT}; "
-                              "border-radius:4px; padding:1px 6px;")
+            cap.setStyleSheet(f"color:{look.DIM if key in dim else look.TEXT}; background:{look.RAISED}; "
+                              f"border-radius:{look.RADIUS_SMALL}px; padding:1px 6px;")
             pair.addWidget(cap)
             pair.addWidget(text_label(words, look.DIM if key in dim else look.MUTED, 9))
             row.addLayout(pair)

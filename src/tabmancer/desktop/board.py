@@ -30,7 +30,7 @@ GAP = 8  # between cards, and between lanes
 PAD_X, PAD_Y = 11, 9  # inside a card
 TITLE_LINES = 2  # a card's title wraps to two lines at most
 STRIP = 38  # a folded lane's width
-GROUND, EDGE = "#121212", "#262626"  # a card's
+GROUND, EDGE = look.RAISED, look.LIFTED  # a card's, raised on its lane
 MODEL_ROOM = 22  # a card's model words ('sonnet 5.5·xhigh', 'Hydrogen (High)')
 HEAD = (8.6, True)  # (size, bold) of a card's first line
 TITLE = (9.6, True)
@@ -235,7 +235,7 @@ class Column(QWidget):
                 continue
             picked = card.key == self.picked
             shape = QPainterPath()
-            shape.addRoundedRect(box, 7, 7)
+            shape.addRoundedRect(box, look.RADIUS, look.RADIUS)
             p.fillPath(shape, QColor(GROUND))
             p.save()
             p.setClipPath(shape)

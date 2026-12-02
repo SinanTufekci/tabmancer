@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A new look for the window.** The panels are cards on a darker floor, with small corners
+  (4 px for a card, 3 px for a button) and no borders where a tone says it. Each panel has a
+  taller head: its title, a count (Sessions: how many are open of those listed; Projects: how
+  many projects), and float and close at the right. A double click on a head still floats the
+  panel. The Projects panel no longer repeats PROJECTS inside it. The Preview's first button
+  (Open) is in the accent.
 - **The terminal dashboard stays.** 0.1.11 said it was the last release with the terminal
   dashboard and that 0.2.0 would retire it. It is not retired: it is kept as it is, in the
   `terminal` extra (`uv tool install "tabmancer[terminal]"`). It gets fixes, not new features.

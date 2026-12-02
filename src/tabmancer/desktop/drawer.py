@@ -129,10 +129,11 @@ class Drawer(QScrollArea):
         inside.setObjectName("drawerinside")
         inside.setStyleSheet(
             "QWidget#drawerinside { background: transparent; }"
-            f" QPushButton#drawerbutton {{ background: {look.PANEL}; color: {look.TEXT}; border: 1px solid {look.BORDER};"
-            " border-radius: 4px; padding: 4px 6px; }"
-            f" QPushButton#drawerbutton:hover {{ border-color: {accent}; }}"
-            f" QPushButton#drawerbutton:disabled {{ color: {look.DIM}; background: {look.SUNKEN}; }}")
+            f" QPushButton#drawerbutton {{ background: {look.RAISED}; color: {look.TEXT}; border: none;"
+            f" border-radius: {look.RADIUS_SMALL}px; padding: 4px 6px; }}"
+            f" QPushButton#drawerbutton:hover {{ background: {look.LIFTED}; }}"
+            f" QPushButton#drawerbutton[primary=\"true\"] {{ background: {accent}; color: {look.CARD}; }}"
+            f" QPushButton#drawerbutton:disabled {{ color: {look.DIM}; background: {look.HOVER}; }}")
         column = QVBoxLayout(inside)
         column.setContentsMargins(2, 2, 6, 8)
         column.setSpacing(8)
@@ -299,6 +300,7 @@ class Drawer(QScrollArea):
                 made.setFont(look.font(8.6))
                 made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 made.setProperty("key", key)
+                made.setProperty("primary", key == "Enter")  # what Enter does: in the accent
                 made.clicked.connect(self.clicked)
                 self.made.append(made)
             self.offered = offered

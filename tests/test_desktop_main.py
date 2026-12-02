@@ -737,7 +737,8 @@ def test_a_teams_picture_tops_the_preview_laid_out_at_its_width(qapp, window):
     high as that width asks: the Orbit, or the Rows where the panel is too narrow for it; a lone session's
     Preview is as before."""
     shown = window(view=None)  # the Table
-    read(qapp, shown)
+    shown.resize(1500, 1100)  # tall enough for the Preview's words under the picture: at 950 (look 2's 52 px heads)
+    read(qapp, shown)  # they run 3 px over, and Qt narrows them 4 px rather than show a scroll bar
     side, graph = shown.drawer, shown.drawer.graph
     column = side.widget().layout()
     margins = column.contentsMargins()
@@ -1631,8 +1632,13 @@ def test_bit_walks_the_panels_floors_and_the_windows_bottom_with_no_stage_to_pic
     assert read_json("config.json")["pet"] == "floor"
     life = pet.life
     floors = {ledge.name: ledge for ledge in life.ledges}
+    def room_for_bit(dock) -> bool:  # a title strip that says its room (its dock head does): wide enough for Bit
+        left, right = bitpet.number(dock.property(bitpet.ROOM_LEFT)), bitpet.number(dock.property(bitpet.ROOM_RIGHT))
+        return left is None or right is None or right - left >= bitpet.SPRITE_W
+
     in_sight = {dock.objectName() for dock in shown.docks.values()
-                if dock.isVisible() and not dock.isFloating() and not dock.visibleRegion().isEmpty()}
+                if dock.isVisible() and not dock.isFloating() and not dock.visibleRegion().isEmpty()
+                and room_for_bit(dock)}
     assert set(floors) == in_sight | {bitpet.WINDOW_FLOOR}
     for dock in shown.docks.values():
         if dock.objectName() in floors:

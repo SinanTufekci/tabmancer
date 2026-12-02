@@ -92,7 +92,7 @@ class Cells(QStyledItemDelegate):
                 if index.column() == 0:
                     painter.fillRect(QRectF(rect.left(), rect.top(), 3, rect.height()), QColor(self.accent))
             elif option.state & QStyle.StateFlag.State_MouseOver:
-                painter.fillRect(rect, QColor(look.SUNKEN))
+                painter.fillRect(rect, QColor(look.HOVER))
         parts = index.data(PARTS) or []
         under = look.ink(parts[0][1]) if parts and rowwords.COLUMNS[index.column()] in rowwords.BASED else look.Ink()
         line = self.line()

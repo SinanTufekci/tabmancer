@@ -92,10 +92,10 @@ class Choice(QWidget):
             if word == self.value:
                 edge = self.accent if self.hasFocus() else look.DIM
                 pill.setStyleSheet(f"color:{look.TEXT}; background:{look.PANEL}; border:1px solid {edge};"
-                                   "border-radius:9px; padding:2px 10px;")
+                                   "border-radius:3px; padding:2px 10px;")
             else:
                 pill.setStyleSheet(f"color:{look.MUTED}; background:transparent; border:1px solid {look.FAINT};"
-                                   "border-radius:9px; padding:2px 10px;")
+                                   "border-radius:3px; padding:2px 10px;")
 
 
 class Card(QFrame):
@@ -104,7 +104,7 @@ class Card(QFrame):
     def __init__(self, title: str, about: str = "") -> None:
         super().__init__()
         self.setObjectName("card")
-        self.setStyleSheet(f"QFrame#card {{ background:{look.BLACK}; border:1px solid {look.BORDER}; border-radius:6px; }}")
+        self.setStyleSheet(f"QFrame#card {{ background:{look.BLACK}; border:1px solid {look.BORDER}; border-radius:4px; }}")
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(10, 8, 10, 10)
         self.box.setSpacing(6)

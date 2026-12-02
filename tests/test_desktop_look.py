@@ -4,8 +4,11 @@ rounding (a card's corners at most 4 px, a button's less), and the UI font: Sego
 system's own, bold as DemiBold.
 Skipped without the desktop extra (pip install "tabmancer[desktop]")."""
 
+import ast
 import importlib
 import os
+import re
+from pathlib import Path
 
 import pytest
 
@@ -105,3 +108,46 @@ def test_the_tones_go_lighter_from_the_floor_up_and_words_stay_readable():
 def test_little_rounding():
     """Sinan: 'çok fazla radius olsun istemiyorum'."""
     assert 0 < look.RADIUS_SMALL < look.RADIUS <= 4
+
+
+def test_lifted_is_lighter_still_and_the_older_names_are_look_2s_tones():
+    tones = [look.GROUND, look.CARD, look.HOVER, look.RAISED, look.LIFTED]
+    assert [luminance(tone) for tone in tones] == sorted(luminance(tone) for tone in tones)
+    assert len(set(tones)) == len(tones)
+    assert look.BLACK == look.SUNKEN == look.SURFACE == look.CARD  # what sat on black sits on a card
+    assert (look.PANEL, look.FAINT, look.BORDER, look.MUTED) == (look.RAISED, look.LIFTED, look.LINE, look.QUIET)
+    assert luminance(look.FAINT) > luminance(look.PANEL)  # a track (FAINT) still shows on a raised row (PANEL)
+    assert luminance(look.CARD) < luminance(look.DIM) < luminance(look.QUIET)
+
+
+RADII = re.compile(r"border(?:-[a-z]+)*-radius:\s*(\d+(?:\.\d+)?)px")
+
+
+def test_the_sheet_rounds_little_and_the_floor_is_the_ground():
+    made = look.sheet(look.ACCENT)
+    found = [float(r) for r in RADII.findall(made)]
+    assert found and max(found) <= look.RADIUS
+    assert f"QMainWindow, QWidget#central {{ background: {look.GROUND}; }}" in made
+    assert "#000000" not in made  # no black left in the window's own look
+
+
+DESKTOP = Path(look.__file__).parent
+LATER = {"teamgraph.py"}  # the team picture's own corners: its lane brings them to 4 px (its own round)
+
+
+def test_no_corner_in_the_window_is_rounder_than_a_card():
+    """Every border-radius a sheet writes and every rounded rectangle drawn with a number for its corners, in the
+    window's code: at most a card's 4 px ('çok fazla radius olsun istemiyorum')."""
+    rounder = []
+    for path in sorted(DESKTOP.glob("*.py")):
+        if path.name in LATER:
+            continue
+        source = path.read_text(encoding="utf-8")
+        rounder += [f"{path.name}: {r}px" for r in RADII.findall(source) if float(r) > look.RADIUS]
+        for node in ast.walk(ast.parse(source)):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr.endswith("RoundedRect") and len(node.args) >= 3):
+                rounder += [f"{path.name}:{node.lineno}: {arg.value}" for arg in node.args[1:3]
+                            if isinstance(arg, ast.Constant) and isinstance(arg.value, int | float)
+                            and arg.value > look.RADIUS]
+    assert rounder == []

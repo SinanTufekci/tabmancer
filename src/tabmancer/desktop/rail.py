@@ -195,8 +195,8 @@ class TeamCard(QFrame):
         super().__init__()
         self.name, self.accent = name, accent
         self.setObjectName("railteam")
-        self.setStyleSheet(f"QFrame#railteam {{ background: {look.SUNKEN}; border: 1px solid {look.BORDER};"
-                           " border-radius: 6px; }")
+        self.setStyleSheet(f"QFrame#railteam {{ background: {look.CARD}; border: 1px solid {look.LINE};"
+                           f" border-radius: {look.RADIUS}px; }}")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.colours: dict[str, str] = {}
@@ -350,7 +350,6 @@ class Rail(QScrollArea):
         column = QVBoxLayout(inside)
         column.setContentsMargins(4, 8, 6, 8)
         column.setSpacing(6)
-        column.addWidget(text_label("PROJECTS", look.MUTED, 8.5, bold=True))
         self.projects = ProjectList(accent)
         column.addWidget(self.projects)
         self.legend = text_label("", look.MUTED, 8.2)

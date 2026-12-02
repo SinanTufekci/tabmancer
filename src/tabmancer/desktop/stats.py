@@ -451,7 +451,7 @@ class StatsDialog(QDialog):
             f"QTabBar::tab:selected {{ color:{look.TEXT}; border-bottom:2px solid {accent}; }}"
             f"QTabBar::tab:hover {{ color:{look.TEXT}; }}"
             f"QScrollArea, QScrollArea > QWidget > QWidget {{ background:{look.SURFACE}; border:none; }}"
-            f"QFrame#card {{ background:{look.PANEL}; border:1px solid {look.BORDER}; border-radius:8px; }}"
+            f"QFrame#card {{ background:{look.PANEL}; border:1px solid {look.BORDER}; border-radius:4px; }}"
             f"QFrame#card QLabel {{ border:none; }}"
             f"QScrollBar:vertical {{ background:{look.SURFACE}; width:10px; border:none; }}"
             f"QScrollBar::handle:vertical {{ background:{look.FAINT}; border-radius:4px; min-height:24px; }}"

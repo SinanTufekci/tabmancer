@@ -19,13 +19,16 @@ from .. import palette
 
 GREEN, BLUE, AMBER, RED, ORANGE, CYAN = (palette.GREEN, palette.BLUE, palette.AMBER, palette.RED, palette.ORANGE,
                                          palette.CYAN)
-MUTED, TEXT = palette.MUTED, palette.TEXT
-BLACK, SUNKEN, SURFACE = "#000000", palette.SUNKEN, palette.SURFACE
-PANEL, BORDER, FAINT, DIM = "#181818", "#2a2a2a", "#262626", "#5a5a5a"
 # Look 2 (Sinan's pick, 2026-11-30): the window's own tones, darkest first: its floor, its cards, a row
-# hovered, what is raised on a card (a button, the picked row); hairlines; the grey of words that say less.
-# The window's alone: palette keeps the terminal dashboard's.
-GROUND, CARD, HOVER, RAISED, LINE, QUIET = "#09090b", "#141417", "#1a1a1f", "#202026", "#222228", "#8f8f98"
+# hovered, what is raised on a card (a button, the picked row), raised further (a button hovered, a menu's picked
+# line); hairlines; the grey of words that say less. The window's alone: palette keeps the terminal dashboard's.
+GROUND, CARD, HOVER, RAISED, LIFTED, LINE, QUIET = ("#09090b", "#141417", "#1a1a1f", "#202026", "#2a2a31", "#222228",
+                                                   "#8f8f98")
+TEXT, MUTED, DIM = palette.TEXT, QUIET, "#5d5d66"
+# The older names, as look 2's tones: what sat on black sits on a card (one tone for a panel, a dialog, a list in
+# it), a panel's head and a picked line are raised, a track is lifted (lighter than what it lies on), a border a line.
+BLACK = SUNKEN = SURFACE = CARD
+PANEL, FAINT, BORDER = RAISED, LIFTED, LINE
 RADIUS, RADIUS_SMALL = 4, 3  # a card's corners; a button's, a pill's, the picked row's (he wants little rounding)
 UI_FAMILIES = ("Segoe UI Variable", "Segoe UI")  # Windows 11's, then Windows 10's
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
@@ -173,46 +176,50 @@ def qcolor(colour: str) -> QColor:
 
 
 def sheet(accent_colour: str) -> str:
-    """The window's style sheet: black, hairline borders, the accent where something is picked."""
+    """The window's style sheet (look 2): cards on a dark floor, small corners, no borders where a tone says it,
+    the accent where something is picked."""
     return f"""
-    QMainWindow, QWidget#central {{ background: {BLACK}; }}
-    QMainWindow::separator {{ background: {BORDER}; width: 3px; height: 3px; }}
+    QMainWindow, QWidget#central {{ background: {GROUND}; }}
+    QMainWindow::separator {{ background: transparent; width: 8px; height: 8px; }}
     QWidget {{ color: {TEXT}; }}
-    QMenuBar {{ background: {SUNKEN}; color: {TEXT}; padding: 2px 6px; }}
-    QMenuBar::item {{ padding: 3px 10px; background: transparent; }}
-    QMenuBar::item:selected {{ background: {PANEL}; }}
-    QMenu {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {BORDER}; }}
-    QMenu::item {{ padding: 4px 22px 4px 14px; }}
-    QMenu::item:selected {{ background: {PANEL}; color: {accent_colour}; }}
+    QMenuBar {{ background: transparent; color: {TEXT}; padding: 4px 8px; }}
+    QMenuBar::item {{ padding: 5px 10px; background: transparent; border-radius: {RADIUS_SMALL}px; }}
+    QMenuBar::item:selected {{ background: {RAISED}; }}
+    QMenu {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS}px; padding: 4px; }}
+    QMenu::item {{ padding: 6px 24px 6px 12px; border-radius: {RADIUS_SMALL}px; margin: 1px 2px; }}
+    QMenu::item:selected {{ background: {LIFTED}; color: {accent_colour}; }}
     QMenu::item:disabled {{ color: {DIM}; }}
-    QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 8px; }}
-    QDockWidget {{ color: {MUTED}; }}
-    QDockWidget::title {{ background: {PANEL}; padding: 5px 10px; text-align: left;
-                          border-bottom: 1px solid {BORDER}; }}
-    QMainWindow > QTabBar {{ background: {SUNKEN}; }}
-    QMainWindow > QTabBar::tab {{ background: {SUNKEN}; color: {MUTED}; padding: 4px 14px; border: none;
-                                  border-top: 2px solid transparent; }}
-    QMainWindow > QTabBar::tab:selected {{ background: {PANEL}; color: {TEXT}; border-top: 2px solid {accent_colour}; }}
+    QMenu::separator {{ height: 1px; background: {LINE}; margin: 4px 8px; }}
+    QDockWidget {{ color: {TEXT}; }}
+    QDockWidget::title {{ background: {CARD}; padding: 12px 16px 6px 16px; text-align: left;
+                          border-top-left-radius: {RADIUS}px; border-top-right-radius: {RADIUS}px; }}
+    QDockWidget::close-button, QDockWidget::float-button {{ border: none; background: transparent; padding: 0; }}
+    QMainWindow > QTabBar {{ background: {GROUND}; }}
+    QMainWindow > QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 5px 14px; border: none;
+                                  border-radius: {RADIUS_SMALL}px; margin: 4px 2px; }}
+    QMainWindow > QTabBar::tab:selected {{ background: {RAISED}; color: {TEXT}; }}
     QMainWindow > QTabBar::tab:hover {{ color: {TEXT}; }}
-    QTabBar#teams {{ background: {BLACK}; }}
-    QTabBar#teams::tab {{ background: {BLACK}; color: {MUTED}; padding: 5px 14px; border: none;
+    QTabBar#teams {{ background: transparent; }}
+    QTabBar#teams::tab {{ background: transparent; color: {MUTED}; padding: 6px 14px; border: none;
                           border-bottom: 2px solid transparent; }}
     QTabBar#teams::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {accent_colour}; }}
     QTabBar#teams::tab:hover {{ color: {TEXT}; }}
-    QSplitter::handle {{ background: {BORDER}; }}
-    QFrame#lane {{ background: {SUNKEN}; border: 1px solid {FAINT}; border-radius: 8px; }}
-    QFrame#commandbar {{ background: {SURFACE}; border: 1px solid {accent_colour}; }}
-    QLineEdit#commandline {{ background: {SUNKEN}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 4px;
-                             padding: 6px 10px; selection-background-color: {accent_colour}; selection-color: {BLACK}; }}
+    QSplitter::handle {{ background: {LINE}; }}
+    QFrame#lane {{ background: {HOVER}; border: none; border-radius: {RADIUS}px; }}
+    QFrame#commandbar {{ background: {CARD}; border: 1px solid {accent_colour}; border-radius: {RADIUS}px; }}
+    QLineEdit#commandline {{ background: {GROUND}; color: {TEXT}; border: 1px solid {LINE};
+                             border-radius: {RADIUS_SMALL}px; padding: 6px 10px;
+                             selection-background-color: {accent_colour}; selection-color: {CARD}; }}
     QListWidget#commands {{ background: transparent; border: none; outline: none; }}
-    QLineEdit#filter {{ background: {BLACK}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 4px;
-                        padding: 3px 8px; selection-background-color: {accent_colour}; selection-color: {BLACK}; }}
+    QLineEdit#filter {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS}px;
+                        padding: 5px 12px; selection-background-color: {accent_colour}; selection-color: {CARD}; }}
     QLineEdit#filter:focus {{ border-color: {accent_colour}; }}
-    QStatusBar {{ background: {SURFACE}; border-top: 1px solid {BORDER}; }}
+    QStatusBar {{ background: {GROUND}; border: none; }}
     QStatusBar::item {{ border: none; }}
-    QScrollArea, QTextBrowser {{ background: {SUNKEN}; border: none; }}
-    QScrollBar:vertical {{ background: {SUNKEN}; width: 10px; }}
-    QScrollBar::handle:vertical {{ background: {FAINT}; border-radius: 4px; min-height: 24px; }}
+    QScrollArea, QTextBrowser {{ background: transparent; border: none; }}
+    QScrollArea > QWidget > QWidget {{ background: transparent; }}
+    QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+    QScrollBar::handle:vertical {{ background: {RAISED}; border-radius: {RADIUS_SMALL}px; min-height: 24px; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
-    QToolTip {{ background: {PANEL}; color: {TEXT}; border: 1px solid {BORDER}; }}
+    QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS_SMALL}px; }}
     """
