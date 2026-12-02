@@ -21,7 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 
 import shiboken6
 from PySide6.QtCore import QPoint
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 from qt_later import later  # noqa: F401  (a fixture)
@@ -31,7 +31,7 @@ from test_desktop_handover import until
 
 from tabmancer import actor, toast
 from tabmancer.config import read_json
-from tabmancer.desktop import frame, main, tray
+from tabmancer.desktop import frame, icon, main, tray
 from tabmancer.desktop.closing import CloseDialog
 
 
@@ -91,6 +91,7 @@ def x(qapp, shown) -> None:
 def test_x_puts_the_window_in_the_tray_and_tabmancer_goes_on(qapp, window, icons):
     shown = window()
     assert shown.tray is not None and icons.shown == [shown.tray.icon] and shown.tray.icon.toolTip() == tray.TIP
+    assert shown.tray.icon.icon().cacheKey() == icon.app_icon().cacheKey()  # Bit's head (icon.py)
     assert [a.text() for a in shown.tray.menu.actions() if a.text()] == [tray.OPEN, tray.QUIT]
     assert shown.engine.state.acts and actor.holds()
     dock = next(iter(shown.docks.values()))
@@ -242,9 +243,11 @@ def test_run_outlives_its_window_in_the_tray_and_ends_at_quit(qapp, world, icons
 
     later(100, to_tray)
     later(30_000, lambda: qapp.exit(1))  # never hangs the suite (exit: no close to call it off)
+    qapp.setWindowIcon(QIcon())  # whatever a run before left
     began = time.monotonic()
     assert main.run() == 0
     assert time.monotonic() - began < 20  # ended by Quit, not by the safety net
+    assert qapp.windowIcon().cacheKey() == icon.app_icon().cacheKey()  # Bit's head on every window
     assert seen[:2] == [(False, True, True), (True, False)]
     assert not shiboken6.isValid(seen[2]) and not actor.holds() and len(icons.hidden) == 1
     assert qapp.quitOnLastWindowClosed()  # as it was before run

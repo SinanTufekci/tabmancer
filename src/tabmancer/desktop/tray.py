@@ -6,11 +6,10 @@ quits, as before. Bit's on, calm and away join the menu with the pet."""
 from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon, QWidget
 
-from .. import bitart
-from .widgets import bit_pixmap
+from . import icon
 
 TIP = "tabmancer"
 OPEN = "Open tabmancer"
@@ -44,7 +43,7 @@ class Tray(QObject):
         quitting = QAction(QUIT, self.menu)
         quitting.triggered.connect(self.quit_picked)
         self.menu.addAction(quitting)
-        self.icon = QSystemTrayIcon(QIcon(bit_pixmap(bitart.Pose(eyes="happy"))), self)
+        self.icon = QSystemTrayIcon(icon.app_icon(), self)  # Bit's head, drawn for each size
         self.icon.setToolTip(TIP)
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(self.clicked)

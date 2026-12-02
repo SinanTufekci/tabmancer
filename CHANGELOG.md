@@ -8,6 +8,10 @@
   many projects), and float and close at the right. A double click on a head still floats the
   panel. The Projects panel no longer repeats PROJECTS inside it. The Preview's first button
   (Open) is in the accent.
+- **tabmancer's icon is Bit's head.** The tray and the windows (their title bars, Alt+Tab)
+  show Bit's head, drawn pixel by pixel for each size they ask for (16 to 64 pixels), not Bit's
+  whole figure scaled down: a white head with a dark rim, so it shows on a light tray as on a
+  dark one, and the orange light on its antenna.
 - **The terminal dashboard stays.** 0.1.11 said it was the last release with the terminal
   dashboard and that 0.2.0 would retire it. It is not retired: it is kept as it is, in the
   `terminal` extra (`uv tool install "tabmancer[terminal]"`). It gets fixes, not new features.
