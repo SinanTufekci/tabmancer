@@ -1,6 +1,6 @@
 """The rail beside the board: the projects, each with how its sessions stand and where its folder is
-in git, and a click narrows every lane to one of them; the teams, each as a small live picture; and the
-week's tokens.
+in git, and a click narrows every lane to one of them, and the week's tokens; under it, the Teams panel: the
+teams, each as a small live picture (TeamsPanel).
 
 The lines are the terminal dashboard's sidebar (viewmodel.project_rows): All projects first, then one
 per project in a stable alphabetical order, marked by its most urgent session (red waiting for you,
@@ -10,9 +10,10 @@ again (or on All projects) shows every project. Tab puts the keys on the list, a
 sidebar: ↑ ↓ narrow to the project above or below, Enter or → go back to the sessions, and x hides the
 project (main.py).
 
-A team is split across the lanes, a card for each member's state; the rail holds it together: its
+A team is split across the lanes, a card for each member's state; the Teams panel holds it together: its
 name, how many members are open and how many need you, and the Team panel's picture drawn small
-(teamgraph, compact). A click picks its card on the board and its tab in the Team panel.
+(teamgraph, compact). A click picks its card on the board and its tab in the Team panel. A panel of its own
+under Projects (look 2, Sinan's pick 2026-11-30), so the projects keep their room as teams come.
 
 The chart is the terminal's sidebar chart over the last seven days, today's bar in the accent, and
 follows the project picked as that one does (viewmodel.token_ids); today's tokens head it.
@@ -43,6 +44,7 @@ LEGEND = (f'{look.span("● ", look.RED)}{look.span("your turn  ", look.MUTED)}{
           f'{look.span("open", look.MUTED)}<br>{look.span("▲ ", look.AMBER)}{look.span("to continue  ", look.MUTED)}'
           f'{look.span("± ", look.AMBER)}{look.span("↑ ", look.CYAN)}{look.span("git", look.MUTED)}')
 TEAM_HINT = "a click: its card on the board"
+NO_TEAMS = "No teams yet: T makes one."
 WEEK_DAYS = 7
 PAST_BAR = "#3a3a3a"  # the days before today; today's is the accent
 COUNTING = "TOKENS · COUNTING…"  # till the first count is in
@@ -273,6 +275,35 @@ class TeamList(QWidget):
             card.graph.set_motion(mode)
 
 
+class TeamsPanel(QScrollArea):
+    """The Teams panel: a TeamCard a team, scrolled when they are taller than the panel; a quiet line while
+    there are none."""
+
+    def __init__(self, accent: str) -> None:
+        super().__init__()
+        self.setObjectName("teams")
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget"
+                           " { background: transparent; }")
+        inside = QWidget()
+        column = QVBoxLayout(inside)
+        column.setContentsMargins(0, 0, 0, 8)
+        column.setSpacing(0)
+        self.none = text_label(NO_TEAMS, look.MUTED, 8.5)
+        column.addWidget(self.none)
+        self.teams = TeamList(accent)
+        column.addWidget(self.teams)
+        column.addStretch(1)
+        self.setWidget(inside)
+
+    def set(self, snap: DashSnapshot) -> None:
+        self.teams.set(snap)
+        self.none.setVisible(not self.teams.cards)
+
+
 class WeekChart(QWidget):
     """Tokens a day over the week, a bar a day, today's in the accent, the day's letters under them."""
 
@@ -357,11 +388,6 @@ class Rail(QScrollArea):
         self.legend.setText(f'<span style="white-space:pre">{LEGEND}</span>')
         column.addWidget(self.legend)
         column.addSpacing(6)
-        self.teams_heading = text_label("TEAMS", look.MUTED, 8.5, bold=True)
-        column.addWidget(self.teams_heading)
-        self.teams = TeamList(accent)
-        column.addWidget(self.teams)
-        column.addSpacing(6)
         self.tokens_heading = text_label(COUNTING, look.MUTED, 8.5, bold=True)
         column.addWidget(self.tokens_heading)
         self.week = WeekChart(accent)
@@ -371,9 +397,6 @@ class Rail(QScrollArea):
 
     def set(self, snap: DashSnapshot, project: str, show_hidden: bool = False) -> None:
         self.projects.set(project_rows(snap, show_hidden), project)
-        self.teams.set(snap)
-        self.teams_heading.setVisible(bool(self.teams.cards))
-        self.teams.setVisible(bool(self.teams.cards))
         report = snap.report
         if report is None:
             self.week.set([])

@@ -12,6 +12,9 @@
   show Bit's head, drawn pixel by pixel for each size they ask for (16 to 64 pixels), not Bit's
   whole figure scaled down: a white head with a dark rim, so it shows on a light tray as on a
   dark one, and the orange light on its antenna.
+- **Teams in a panel of their own.** The teams' small pictures moved out of the Projects panel
+  into a Teams panel under it, with the number of teams in its head and a line saying how to
+  make one while there are none. A layout kept from before gets the panel under Projects.
 - **The terminal dashboard stays.** 0.1.11 said it was the last release with the terminal
   dashboard and that 0.2.0 would retire it. It is not retired: it is kept as it is, in the
   `terminal` extra (`uv tool install "tabmancer[terminal]"`). It gets fixes, not new features.

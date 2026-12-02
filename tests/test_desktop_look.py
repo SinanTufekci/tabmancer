@@ -132,7 +132,6 @@ def test_the_sheet_rounds_little_and_the_floor_is_the_ground():
 
 
 DESKTOP = Path(look.__file__).parent
-LATER = {"teamgraph.py"}  # the team picture's own corners: its lane brings them to 4 px (its own round)
 
 
 def test_no_corner_in_the_window_is_rounder_than_a_card():
@@ -140,8 +139,6 @@ def test_no_corner_in_the_window_is_rounder_than_a_card():
     window's code: at most a card's 4 px ('çok fazla radius olsun istemiyorum')."""
     rounder = []
     for path in sorted(DESKTOP.glob("*.py")):
-        if path.name in LATER:
-            continue
         source = path.read_text(encoding="utf-8")
         rounder += [f"{path.name}: {r}px" for r in RADII.findall(source) if float(r) > look.RADIUS]
         for node in ast.walk(ast.parse(source)):

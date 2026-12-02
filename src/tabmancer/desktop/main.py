@@ -141,7 +141,7 @@ from .front import WindowFront
 from .monitor import MonitorWindow, sequences
 from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
-from .rail import Rail
+from .rail import Rail, TeamsPanel
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .stats import StatsDialog
 from .summaries import Summarizer
@@ -229,7 +229,7 @@ KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "teams"), ("h", "hand over"), 
 # The top bar's tones (viewmodel.usage_parts, account_parts) as colours.
 TONES = {"muted": look.MUTED, "text": look.TEXT, "empty": "#2a2a2a", "ok": look.GREEN, "low": look.AMBER,
          "out": look.RED}
-PANELS = ("Sessions", "Preview", "Projects", "Bit", "Team")
+PANELS = ("Sessions", "Preview", "Projects", "Teams", "Bit", "Team")
 VIEWS = (("board", "Board"), ("table", "Table"), ("live", "Live"))  # what the Sessions panel shows
 HINTS = {
     "board": f"↑ ↓ ← → pick a card · 1 2 3 or a lane's heading narrows it · / finds · {commandbar.KEY} any command",
@@ -409,6 +409,8 @@ class MainWindow(QMainWindow):
         known = frame.restore_layout(self, LAYOUT_KEY)
         frame.place_new(self, known, self.docks["Team"], [self.docks["Sessions"], self.docks["Preview"]],
                         Qt.DockWidgetArea.RightDockWidgetArea)
+        frame.place_new(self, known, self.docks["Teams"], [self.docks["Projects"]],  # new in look 2: under Projects
+                        Qt.DockWidgetArea.LeftDockWidgetArea, under=self.docks["Projects"])
         self.started = time.monotonic()
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.tick)
@@ -519,6 +521,7 @@ class MainWindow(QMainWindow):
         docks = self.docks
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Projects"])
         self.splitDockWidget(docks["Projects"], docks["Sessions"], Qt.Orientation.Horizontal)
+        self.splitDockWidget(docks["Projects"], docks["Teams"], Qt.Orientation.Vertical)  # the teams under it
         self.splitDockWidget(docks["Sessions"], docks["Bit"], Qt.Orientation.Vertical)
         self.tabifyDockWidget(docks["Sessions"], docks["Team"])  # a tab beside the list: T, or its tab
         docks["Sessions"].raise_()
@@ -536,11 +539,12 @@ class MainWindow(QMainWindow):
         self.drawer.act.connect(self.run_key)
         self.drawer.summarizer = self.summarizer  # the summaries it shows, and the ones being written
         self.rail.projects.picked.connect(self.set_project)
-        self.rail.teams.picked.connect(self.pick_team)
+        self.teams.teams.picked.connect(self.pick_team)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, docks["Preview"])
         self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Preview"]], [210, 900, 390],
                          Qt.Orientation.Horizontal)
         self.resizeDocks([docks["Sessions"], docks["Bit"]], [700, 100], Qt.Orientation.Vertical)
+        self.resizeDocks([docks["Projects"], docks["Teams"]], [560, 310], Qt.Orientation.Vertical)
         self.build_menus()
         self.keybar = KeyBar(KEY_BAR, "greyed: not in the window yet",
                              dim={key for key, _ in KEY_BAR if key not in HERE and key != commandbar.KEY})
@@ -641,6 +645,10 @@ class MainWindow(QMainWindow):
             self.rail = Rail(self.accent)
             box.setContentsMargins(6, 0, 0, 0)
             box.addWidget(self.rail)
+        elif title == "Teams":
+            self.teams = TeamsPanel(self.accent)
+            box.setContentsMargins(10, 2, 8, 0)
+            box.addWidget(self.teams)
         elif title == "Preview":
             self.drawer = Drawer(self.accent)
             box.setContentsMargins(12, 10, 6, 0)
@@ -839,6 +847,7 @@ class MainWindow(QMainWindow):
         else:
             self.table.set(snap, self.shown(), self.selected)
         self.rail.set(snap, self.project, self.show_hidden)
+        self.teams.set(snap)
         self.count_heads()
         self.show_pick(self.picked_now())
         self.show_pills()
@@ -850,6 +859,8 @@ class MainWindow(QMainWindow):
         self.docks["Sessions"].titleBarWidget().set_count(f"{running} open · {len(shown)}" if shown else "")
         projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
         self.docks["Projects"].titleBarWidget().set_count(str(projects) if projects else "")
+        teams_now = len(self.teams.teams.cards)
+        self.docks["Teams"].titleBarWidget().set_count(str(teams_now) if teams_now else "")
 
     def picked_now(self) -> str:
         """The card or row picked in the view shown, in the drawer's words ('' for none)."""
@@ -1536,10 +1547,10 @@ class MainWindow(QMainWindow):
             self.team_panel.tabs.setCurrentIndex(self.team_panel.names.index(name))  # its pick_team
 
     def motion_changed(self) -> None:
-        """View ▸ Reduce motion picked (or b made Bit calm, or lively again): the Team panel, the rail's teams, the
+        """View ▸ Reduce motion picked (or b made Bit calm, or lively again): the Team panel, the Teams panel, the
         table and Bit move as it says now."""
         self.team_panel.show_team()
-        self.rail.teams.set_motion(teamgraph.motion())
+        self.teams.teams.set_motion(teamgraph.motion())
         self.table.set_motion(teamgraph.motion())
         self.pet.set_motion(teamgraph.motion())
 

@@ -25,7 +25,7 @@ import shiboken6
 from PySide6.QtCore import QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QContextMenuEvent, QTextDocument
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMenu, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QLabel, QMenu, QPushButton, QWidget
 from qt_later import later  # noqa: F401  (a fixture)
 
 from tabmancer import (
@@ -152,7 +152,7 @@ def test_it_opens_on_the_demo(qapp, window):
     assert shown.snap is not None and len(shown.snap.sessions) >= len(demo.SESSIONS)  # and the team's agy member
     listed = len(shown.snap.sessions)
     assert shown.info.text() == VM.info_words(listed, 0, 14)[0] == f"{listed} sessions, last 14 days"
-    assert list(shown.docks) == ["Sessions", "Preview", "Projects", "Bit", "Team"]
+    assert list(shown.docks) == ["Sessions", "Preview", "Projects", "Teams", "Bit", "Team"]
     assert all(dock.isVisible() for dock in shown.docks.values())
     assert shown.windowTitle() == "tabmancer"
     assert [w for w in qapp.topLevelWidgets() if w.isVisible()] == [shown]  # no panel a window of its own
@@ -221,6 +221,48 @@ def test_a_panel_new_since_the_layout_was_kept_goes_where_it_starts(qapp, window
     shown.close()
     again = window()
     assert again.docks["Team"].isHidden()  # known now, and closed: it stays so
+
+
+def docked_under(shown, upper, lower) -> bool:
+    """lower sits right under upper, as wide, in the same side area."""
+    one, other = upper.geometry(), lower.geometry()
+    return (shown.dockWidgetArea(upper) == shown.dockWidgetArea(lower) and one.left() == other.left()
+            and one.width() == other.width() and 0 <= other.top() - one.bottom() <= 12)
+
+
+def test_the_teams_panel_is_under_projects_and_a_layout_kept_before_it_gets_it_there(qapp, window):
+    shown = window()
+    projects, teams = shown.docks["Projects"], shown.docks["Teams"]
+    assert docked_under(shown, projects, teams) and not teams.isHidden()
+    assert [label.text() for label in shown.rail.findChildren(QLabel) if label.text() == "TEAMS"] == []  # moved out
+    shown.removeDockWidget(teams)  # its layout as kept before look 2
+    shown.close()
+    kept = read_json(frame.LAYOUT_FILE)["main"]
+    merge_json(frame.LAYOUT_FILE, main={**kept, "docks": [n for n in kept["docks"] if n != teams.objectName()]})
+    again = window()
+    assert docked_under(again, again.docks["Projects"], again.docks["Teams"]) and not again.docks["Teams"].isHidden()
+    again.docks["Projects"].close()  # Projects closed in a layout kept before it: Teams in its place
+    again.removeDockWidget(again.docks["Teams"])
+    again.close()
+    kept = read_json(frame.LAYOUT_FILE)["main"]
+    merge_json(frame.LAYOUT_FILE, main={**kept, "docks": [n for n in kept["docks"] if n != teams.objectName()]})
+    third = window()
+    assert third.docks["Projects"].isHidden() and not third.docks["Teams"].isHidden()
+    assert third.dockWidgetArea(third.docks["Teams"]) == Qt.DockWidgetArea.LeftDockWidgetArea
+    third.docks["Projects"].show()  # and back: Teams under it, not across the window's bottom
+    qapp.processEvents()
+    assert docked_under(third, third.docks["Projects"], third.docks["Teams"])
+
+
+def test_the_teams_panel_counts_the_teams_and_says_when_there_are_none(qapp, window):
+    shown = window()
+    read(qapp, shown)
+    head, panel = shown.docks["Teams"].titleBarWidget(), shown.teams
+    assert head.count.text() == str(len(shown.snap.view.teams)) and panel.none.isHidden()
+    shown.snap = dataclasses.replace(shown.snap, view=dataclasses.replace(shown.snap.view, teams=[]))
+    shown.refilter()
+    assert head.count.isHidden() and not panel.none.isHidden() and panel.teams.cards == []
+    assert panel.none.text() == rail.NO_TEAMS
 
 
 def test_the_team_panel_is_a_tab_beside_the_list_and_t_or_enter_on_a_teams_card_brings_it(qapp, window):
@@ -630,10 +672,10 @@ def test_a_project_by_name_narrows_the_board_and_a_jump_brings_back_a_card_it_hi
     assert shown.board.pick == api and not shown.narrowed() and shown.pills.text() == ""
 
 
-def test_the_rail_draws_each_team_and_a_click_picks_its_card_and_its_tab(qapp, window):
+def test_the_teams_panel_draws_each_team_and_a_click_picks_its_card_and_its_tab(qapp, window):
     shown = window()
     read(qapp, shown)
-    snap, cards = shown.snap, shown.rail.teams.cards
+    snap, cards = shown.snap, shown.teams.teams.cards
     assert cards and [card.name for card in cards] == [view.name for view in snap.view.teams]
     view, card = snap.view.teams[0], cards[0]
     needing = sum(1 for member in view.members if member.needs_you)
@@ -648,7 +690,7 @@ def test_the_rail_draws_each_team_and_a_click_picks_its_card_and_its_tab(qapp, w
     assert shown.board.pick == VM.TEAM_CARD + view.name and not shown.narrowed()
     assert shown.team_panel.team == view.name
     shown.motion.pick(next(a for a in shown.motion.group.actions() if a.data() == "off"))
-    assert card.graph.mode == "off"  # View > Reduce motion: the rail's pictures too
+    assert card.graph.mode == "off"  # View > Reduce motion: the Teams panel's pictures too
 
 
 def test_the_rails_week_is_the_terminals_chart_and_follows_the_project(qapp, window):

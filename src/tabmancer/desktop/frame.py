@@ -171,11 +171,16 @@ def save_layout(window: QMainWindow, key: str) -> None:
 
 
 def place_new(window: QMainWindow, known: set[str] | None, dock: QDockWidget, beside: list[QDockWidget],
-              area: Qt.DockWidgetArea) -> None:
-    """A panel the kept layout did not know: a tab behind the first of beside that is docked and
-    shown (it stays in front), else in area; shown either way. One it knew stays as it was kept,
-    closed too."""
+              area: Qt.DockWidgetArea, under: QDockWidget | None = None) -> None:
+    """A panel the kept layout did not know: under the panel named by under when that one is docked (the
+    Teams panel under Projects; closed too, so it is there when that one comes back), else a tab behind the
+    first of beside that is docked and shown, which stays in front, else in area; shown either way. One it knew
+    stays as it was kept, closed too."""
     if known is None or dock.objectName() in known:
+        return
+    if under is not None and not under.isFloating():
+        window.splitDockWidget(under, dock, Qt.Orientation.Vertical)
+        dock.show()
         return
     for other in beside:
         if not other.isHidden() and not other.isFloating():
