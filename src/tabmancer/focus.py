@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 
 _FIND = r"""
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -31,32 +32,74 @@ $byTab = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeP
 function Plain([string]$s) { ($s -replace '^[^\p{L}\p{N}]+', '').Trim() }
 $want = Plain $env:CCR_TITLE
 """
-_FOCUS = _FIND + r"""
+_SELECT = r"""
 Add-Type -Namespace W -Name U -MemberDefinition '
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);'
+function Bring($w, $t, $name) {
+  $t.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  $hwnd = [System.IntPtr]$w.Current.NativeWindowHandle
+  if ([W.U]::IsIconic($hwnd)) { [void][W.U]::ShowWindow($hwnd, 9) }   # SW_RESTORE
+  try { $w.SetFocus() } catch { }
+  [void][W.U]::SetForegroundWindow($hwnd)
+  # The keys to the terminal in the tab, not to the tab in the strip, where the window's own
+  # focus can land: what you type goes to the prompt, the arrow keys to Claude's choices. The
+  # terminal is named as its tab; the tab's own may take a moment to come in.
+  $byTerm = New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, 'TermControl')
+  for ($i = 0; $i -lt 40; $i++) {
+    $term = $w.FindAll($scope::Descendants, $byTerm) | Where-Object { (Plain $_.Current.Name) -eq $name } | Select-Object -First 1
+    if ($term) { try { $term.SetFocus() } catch { }; break }
+    Start-Sleep -Milliseconds 25
+  }
+}
+"""
+_FOCUS = _FIND + _SELECT + r"""
 foreach ($w in $A::RootElement.FindAll($scope::Children, $byClass)) {
   foreach ($t in $w.FindAll($scope::Descendants, $byTab)) {
     if ((Plain $t.Current.Name) -ne $want) { continue }
-    $t.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    $hwnd = [System.IntPtr]$w.Current.NativeWindowHandle
-    if ([W.U]::IsIconic($hwnd)) { [void][W.U]::ShowWindow($hwnd, 9) }   # SW_RESTORE
-    try { $w.SetFocus() } catch { }
-    [void][W.U]::SetForegroundWindow($hwnd)
-    # The keys to the terminal in the tab, not to the tab in the strip, where the window's own
-    # focus can land: what you type goes to the prompt, the arrow keys to Claude's choices. The
-    # terminal is named as its tab; the tab's own may take a moment to come in.
-    $byTerm = New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, 'TermControl')
-    for ($i = 0; $i -lt 40; $i++) {
-      $term = $w.FindAll($scope::Descendants, $byTerm) | Where-Object { (Plain $_.Current.Name) -eq $want } | Select-Object -First 1
-      if ($term) { try { $term.SetFocus() } catch { }; break }
-      Start-Sleep -Milliseconds 25
-    }
+    Bring $w $t $want
     exit 0
   }
 }
 exit 3
+"""
+# A tab opened by hand, with no name to look for: the tab of a process. This helper (a PowerShell of its own,
+# never the dashboard) attaches to the process's console, names it with a title nobody else has ($want, the
+# marker), finds the tab that now carries it and selects it, then gives the console its old title back, whatever
+# came in between. 0: selected; 3: attached, but no tab showed the marker; 4: could not attach (gone, or no
+# console).
+_BY_PID = _FIND + _SELECT + r"""
+Add-Type -Namespace K -Name C -MemberDefinition '
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool FreeConsole();
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool AttachConsole(uint pid);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern uint GetConsoleTitleW(System.Text.StringBuilder s, uint n);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SetConsoleTitleW(string s);'
+$code = 4
+[void][K.C]::FreeConsole()
+if ([K.C]::AttachConsole([uint32]$env:CCR_PID)) {
+  $code = 3
+  $old = New-Object System.Text.StringBuilder 2048
+  [void][K.C]::GetConsoleTitleW($old, 2048)
+  try {
+    if ([K.C]::SetConsoleTitleW($env:CCR_TITLE)) {
+      $clock = [System.Diagnostics.Stopwatch]::StartNew()
+      while ($code -ne 0 -and $clock.ElapsedMilliseconds -lt 1500) {
+        foreach ($w in $A::RootElement.FindAll($scope::Children, $byClass)) {
+          foreach ($t in $w.FindAll($scope::Descendants, $byTab)) {
+            if ((Plain $t.Current.Name) -eq $want) { Bring $w $t $want; $code = 0; break }
+          }
+          if ($code -eq 0) { break }
+        }
+        if ($code -ne 0) { Start-Sleep -Milliseconds 50 }
+      }
+    }
+  } finally {
+    [void][K.C]::SetConsoleTitleW($old.ToString())
+    [void][K.C]::FreeConsole()
+  }
+}
+exit $code
 """
 _CLOSE = _FIND + r"""
 $byClose = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, 'CloseButton')
@@ -83,14 +126,14 @@ exit 3
 """
 
 
-def _run(script: str, title: str, timeout: float) -> bool:
+def _run(script: str, title: str, timeout: float, **env: str) -> bool:
     if sys.platform != "win32" or not title.strip():
         return False
     try:
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
              "-Command", script],
-            env=dict(os.environ, CCR_TITLE=title), capture_output=True, text=True, timeout=timeout,
+            env=dict(os.environ, CCR_TITLE=title, **env), capture_output=True, text=True, timeout=timeout,
             check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return False
@@ -107,6 +150,34 @@ def focus_tab(title: str, timeout: float = 20) -> bool:
     if _tmux_select(title):
         return True
     return sys.platform == "darwin" and _mac_select(title, timeout)
+
+
+def marker() -> str:
+    """A tab title nothing else carries, for finding a tab by its process (focus_process)."""
+    return f"tabmancer-find-{uuid.uuid4().hex[:12]}"
+
+
+def focus_process(pid: int, timeout: float = 10) -> bool:
+    """Select the Windows Terminal tab whose console this process (an agy a person opened by hand: its tab has
+    no name to look for) is in. Its console is given a marker as its title for a moment and set back as it was.
+    False where that is not Windows, the pid is not one, or no tab showed the marker."""
+    if sys.platform != "win32" or not isinstance(pid, int) or pid <= 0:
+        return False
+    return _run(_BY_PID, marker(), timeout, CCR_PID=str(pid))
+
+
+def focus_session(session) -> bool:
+    """Bring the tab of this session to the front: by its title first (every tab tabmancer opened, and Claude's
+    own); where that finds none and it is an agy running on Windows, by its process (focus_process), which also
+    finds a tab opened by hand. False when neither finds it, or the process is not certain (agy.pid_for)."""
+    if focus_tab(session.title):
+        return True
+    if sys.platform != "win32" or getattr(session, "cli", "") != "agy":
+        return False
+    from . import agy
+
+    pid = agy.pid_for(session.session_id)
+    return pid is not None and focus_process(pid)
 
 
 _GIVE_BACK = r"""

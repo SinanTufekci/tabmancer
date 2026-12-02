@@ -20,6 +20,7 @@ from tabmancer.sessions import Exit, Session, Status
 SID = "60652c6d-0000-4000-8000-000000000001"
 OTHER = "0b418506-0000-4000-8000-000000000002"
 REAL_RUNNING_AGYS = agy._running_agys  # before conftest stands in for it
+REAL_AGY_PROCESSES = agy._agy_processes
 
 
 @pytest.fixture
@@ -126,11 +127,13 @@ def test_no_id_without_one(command):
 def test_the_running_agys_are_read_by_pid_on_windows(monkeypatch):
     from tabmancer import actor
 
+    monkeypatch.setattr(agy, "_agy_processes", REAL_AGY_PROCESSES)  # conftest's stand-in out
     monkeypatch.setattr(agy.sys, "platform", "win32")
     monkeypatch.setattr(agy, "_windows_pids", lambda exe: [11, 12, 13] if exe == "agy.exe" else [])
     lines = {11: ("1", f"agy --conversation {SID}"), 12: ("2", "agy -p hi")}
     monkeypatch.setattr(actor, "process", lambda pid: lines.get(pid))  # 13: gone since the snapshot
     assert REAL_RUNNING_AGYS() == [SID, "", ""]
+    assert REAL_AGY_PROCESSES() == [(11, SID), (12, ""), (13, "")]  # with their pids
     monkeypatch.setattr(agy, "_windows_pids", lambda exe: None)  # the snapshot failed
     assert REAL_RUNNING_AGYS() is None
     monkeypatch.setattr(agy.sys, "platform", "linux")  # processes are listed on Windows only

@@ -292,6 +292,18 @@ def test_enter_goes_to_the_tab_and_says_where_it_cannot(qapp, window, monkeypatc
     assert asked == [shown.snap.state.sessions["api"].title]
 
 
+def test_enter_hands_the_whole_session_to_the_finder_so_an_agy_tab_opened_by_hand_is_found_by_its_process(
+        qapp, window, monkeypatch):
+    shown = window()
+    read(qapp, shown)
+    asked = []
+    monkeypatch.setattr(monitor.focus, "focus_session", lambda session: asked.append(session) or True)
+    shown.picked = "api"
+    shown.go_to_tab()
+    wait(qapp, lambda: "Switched" in shown.bit_line.text())
+    assert asked == [shown.snap.state.sessions["api"]]
+
+
 def test_a_tab_switch_ending_after_the_window_went_is_no_error(qapp, window, monkeypatch):
     """Enter's switch finding the tab as the monitor goes: its words have no window to go to, and that is no
     error for errors.log (as everywhere a window goes meanwhile)."""

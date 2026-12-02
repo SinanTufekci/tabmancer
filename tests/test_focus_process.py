@@ -1,0 +1,206 @@
+"""Enter on an open agy: its tab is found by the name tabmancer gave it (kept now that agy and Codex tabs are
+opened with --suppressApplicationTitle) and, for a tab opened by hand, by its process. Nothing here touches a
+real tab or process: conftest stands the finders in, and these tests put made-up ones in their place."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from tabmancer import actions, agy, focus
+from tabmancer.launch import Launch, Mode, windows_terminal_command
+from tabmancer.sessions import Exit, Session
+
+SID = "60652c6d-0000-4000-8000-000000000001"
+OTHER = "0b418506-0000-4000-8000-000000000002"
+THIRD = "5c1d7e22-0000-4000-8000-000000000003"
+REAL_RUNNING_AGYS = agy._running_agys  # before conftest stands in for them
+REAL_FOCUS_PROCESS = focus.focus_process
+
+
+def launching(cli: str, title: str = "shop (agy)") -> Launch:
+    return Launch(title=title, cwd="C:/work/shop", mode=Mode.NEW, session_id="", cli=cli)
+
+
+def session(cli: str = "agy", sid: str = SID) -> Session:
+    return Session(session_id=sid, path=None, cwd="C:/work/shop", title="shop (agy)", exit=Exit.RUNNING,
+                   live_state="idle", cli=cli)
+
+
+# --- the tab keeps its name --------------------------------------------------------------------
+
+@pytest.mark.parametrize("cli, kept", [("agy", True), ("codex", True), ("claude", False)])
+def test_a_tab_of_a_cli_that_names_nothing_keeps_the_title_it_was_opened_with(cli, kept):
+    args = windows_terminal_command([launching(cli)], window="0")
+    assert ("--suppressApplicationTitle" in args) is kept
+    if kept:  # an option of new-tab, before what it runs
+        assert args.index("--title") < args.index("--suppressApplicationTitle") < args.index("-d")
+
+
+def test_each_tab_of_a_batch_says_so_for_itself():
+    args = windows_terminal_command([launching("agy", "a"), launching("claude", "b"), launching("codex", "c")], "0")
+    tabs = " ".join(args).split(" ; ")
+    assert [("--suppressApplicationTitle" in tab) for tab in tabs] == [True, False, True]
+
+
+# --- which agy it is ----------------------------------------------------------------------------
+
+def test_a_resumed_agy_is_the_one_that_names_the_conversation():
+    assert agy.choose_pid([(10, SID), (11, OTHER), (12, "")], SID, {SID}) == 10
+    assert agy.choose_pid([(10, SID), (11, OTHER)], OTHER, set()) == 11
+
+
+def test_two_agys_naming_the_same_conversation_are_not_told_apart():
+    assert agy.choose_pid([(10, SID), (11, SID)], SID, {SID}) is None
+
+
+def test_a_fresh_agy_counts_only_when_it_is_the_only_one_naming_nothing_and_the_conversation_is_the_one_left():
+    assert agy.choose_pid([(10, "")], SID, {SID}) == 10
+    assert agy.choose_pid([(10, ""), (11, OTHER)], SID, {SID, OTHER}) == 10  # OTHER is accounted for by its agy
+    assert agy.choose_pid([(10, ""), (11, "")], SID, {SID}) is None  # two fresh: never a guess
+    assert agy.choose_pid([(10, "")], SID, {SID, OTHER}) is None  # two conversations the one fresh agy may hold
+    assert agy.choose_pid([(10, "")], SID, set()) is None  # nothing marks it loaded
+    assert agy.choose_pid([(10, "")], SID, {OTHER}) is None  # another is the loaded one
+    assert agy.choose_pid([], SID, {SID}) is None
+    assert agy.choose_pid([(10, "")], "", {""}) is None
+
+
+def test_the_pid_is_looked_up_from_the_running_agys_and_the_index(monkeypatch):
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, ""), (11, OTHER)])
+    monkeypatch.setattr(agy, "_rows", lambda: [{"conversation_id": SID, "not_fully_idle": 1},
+                                               {"conversation_id": OTHER, "not_fully_idle": 1},
+                                               {"conversation_id": THIRD, "not_fully_idle": 0}])
+    assert agy.pid_for(SID) == 10 and agy.pid_for(OTHER) == 11
+    assert agy.pid_for(THIRD) is None  # no agy has it
+    monkeypatch.setattr(agy, "_agy_processes", lambda: None)  # processes not listed here
+    assert agy.pid_for(SID) is None
+    monkeypatch.setattr(agy, "_agy_processes", list)
+    assert agy.pid_for(SID) is None
+
+
+def test_running_agys_are_the_conversations_of_the_processes_listed(monkeypatch):
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, SID), (11, "")])
+    assert REAL_RUNNING_AGYS() == [SID, ""]  # the real function over a made-up listing
+    monkeypatch.setattr(agy, "_agy_processes", lambda: None)
+    assert REAL_RUNNING_AGYS() is None
+
+
+# --- the tab, by its title first, then by its process ---------------------------------------------
+
+@pytest.fixture
+def windows(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+
+
+def test_the_title_is_looked_for_first_and_the_process_only_when_it_finds_nothing(monkeypatch, windows):
+    asked = []
+    monkeypatch.setattr(focus, "focus_tab", lambda title: asked.append(("title", title)) or True)
+    monkeypatch.setattr(agy, "pid_for", lambda sid: asked.append(("pid", sid)) or 7)
+    monkeypatch.setattr(focus, "focus_process", lambda pid: asked.append(("process", pid)) or True)
+    assert focus.focus_session(session()) is True
+    assert asked == [("title", "shop (agy)")]
+
+    asked.clear()
+    monkeypatch.setattr(focus, "focus_tab", lambda title: asked.append(("title", title)) or False)
+    assert focus.focus_session(session()) is True
+    assert asked == [("title", "shop (agy)"), ("pid", SID), ("process", 7)]
+
+
+def test_what_the_process_does_not_find_stays_not_found(monkeypatch, windows):
+    monkeypatch.setattr(focus, "focus_tab", lambda title: False)
+    monkeypatch.setattr(agy, "pid_for", lambda sid: 7)
+    monkeypatch.setattr(focus, "focus_process", lambda pid: False)
+    assert focus.focus_session(session()) is False  # no tab showed the marker
+    monkeypatch.setattr(agy, "pid_for", lambda sid: None)
+    monkeypatch.setattr(focus, "focus_process", lambda pid: pytest.fail("no pid is certain: nothing is attached"))
+    assert focus.focus_session(session()) is False
+
+
+def test_only_an_agy_is_looked_for_by_its_process(monkeypatch, windows):
+    monkeypatch.setattr(focus, "focus_tab", lambda title: False)
+    monkeypatch.setattr(agy, "pid_for", lambda sid: pytest.fail("not an agy"))
+    monkeypatch.setattr(focus, "focus_process", lambda pid: pytest.fail("not an agy"))
+    assert focus.focus_session(session("claude")) is False
+    assert focus.focus_session(session("codex")) is False  # a Codex process names no session cleanly: not guessed
+
+
+def test_off_windows_the_title_alone_is_looked_for(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(focus, "focus_tab", lambda title: False)
+    monkeypatch.setattr(agy, "pid_for", lambda sid: pytest.fail("no processes here"))
+    assert focus.focus_session(session()) is False
+
+
+def test_enter_in_the_dashboard_and_in_the_window_use_it(monkeypatch, windows):
+    monkeypatch.setattr(focus, "focus_tab", lambda title: False)
+    monkeypatch.setattr(agy, "pid_for", lambda sid: 7)
+    monkeypatch.setattr(focus, "focus_process", lambda pid: True)
+    note = actions.go_to_tab(session())
+    assert note.words == "Switched to shop. Type your prompt there." and note.severity == "information"
+
+
+# --- the helper that finds a tab by its process ----------------------------------------------------
+
+def test_a_process_is_looked_for_by_a_marker_no_other_tab_carries(monkeypatch, windows):
+    ran = []
+
+    def run(argv, **kwargs):
+        ran.append((argv, kwargs["env"]))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(focus.subprocess, "run", run)
+    assert REAL_FOCUS_PROCESS(4321) is True
+    assert REAL_FOCUS_PROCESS(4321) is True
+    (argv, env), (_, env2) = ran
+    assert argv[0] == "powershell.exe" and argv[-1] == focus._BY_PID
+    assert env["CCR_PID"] == "4321"
+    assert env["CCR_TITLE"].startswith("tabmancer-find-") and env["CCR_TITLE"] != env2["CCR_TITLE"]
+    assert focus.plain(env["CCR_TITLE"]) == env["CCR_TITLE"]  # the tab's name, after the glyph is taken off, is it whole
+
+
+def test_the_helper_says_what_happened_in_its_exit_code(monkeypatch, windows):
+    for code, found in ((0, True), (3, False), (4, False)):
+        monkeypatch.setattr(focus.subprocess, "run", lambda argv, code=code, **kw: subprocess.CompletedProcess(argv, code))
+        assert REAL_FOCUS_PROCESS(99) is found
+    monkeypatch.setattr(focus.subprocess, "run", lambda argv, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(argv, 1)))
+    assert REAL_FOCUS_PROCESS(99) is False
+
+
+@pytest.mark.parametrize("pid", [0, -5, "12", None, 1.5])
+def test_no_helper_is_started_for_what_is_not_a_pid(monkeypatch, windows, pid):
+    monkeypatch.setattr(focus.subprocess, "run", lambda *a, **kw: pytest.fail("started"))
+    assert REAL_FOCUS_PROCESS(pid) is False
+
+
+def test_the_helper_attaches_off_the_dashboard_names_the_console_and_always_gives_its_title_back():
+    script = focus._BY_PID
+    detached = "[void][K.C]::FreeConsole()"  # the call, not the declaration above it
+    assert script.index(detached) < script.index("[K.C]::AttachConsole(")  # a console of its own cannot attach
+    assert script.index("GetConsoleTitleW($old") < script.index("SetConsoleTitleW($env:CCR_TITLE)")  # kept first
+    finally_part = script[script.index("} finally {"):]
+    finally_part = finally_part[:finally_part.index("\n  }")]  # only what is in the finally block
+    assert "[K.C]::SetConsoleTitleW($old.ToString())" in finally_part and detached in finally_part
+    assert "(Plain $t.Current.Name) -eq $want) { Bring" in script  # the tab that carries the marker, no other
+    assert script.count("exit ") == 1 and script.rstrip().endswith("exit $code")  # nothing leaves before the finally
+    assert "Bring $w $t $want" in script and script.index("try {") < script.index("Bring $w $t $want") < script.index("} finally {")
+    assert "-lt 1500" in script  # it looks for about a second and a half, then gives up
+
+
+def test_the_title_search_selects_a_tab_the_same_way_as_before():
+    assert "Bring $w $t $want" in focus._FOCUS and focus._FOCUS.rstrip().endswith("exit 3")
+    assert "SetForegroundWindow" in focus._SELECT and "TermControl" in focus._SELECT
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell's own parser, on Windows")
+@pytest.mark.parametrize("name", ["_FOCUS", "_BY_PID", "_CLOSE", "_ANY"])
+def test_every_script_is_valid_powershell(name):
+    script = getattr(focus, name)
+    parse = ("$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:CCR_SCRIPT, [ref]$null, [ref]$e); "
+             "if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 }")
+    import os
+
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", parse], check=False,
+                            env=dict(os.environ, CCR_SCRIPT=script), capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr

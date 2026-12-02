@@ -213,7 +213,7 @@ def test_enter_opens_a_closed_member_through_the_hands_and_goes_to_an_open_one(q
     hands = Hands()
     shown = window(hands)
     switched = []
-    monkeypatch.setattr(monitor, "switch_tab", lambda relay, title, name: switched.append(name))
+    monkeypatch.setattr(monitor, "switch_tab", lambda relay, session, name: switched.append(name))
     state = shown.snap.state
     state.sessions["ui"] = dataclasses.replace(state.sessions["ui"], exit=Exit.CLEAN)
     pick(qapp, shown, "ui")

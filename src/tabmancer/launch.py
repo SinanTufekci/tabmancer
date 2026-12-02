@@ -265,6 +265,12 @@ def _ps_command(argv: list[str], env: tuple[tuple[str, str], ...]) -> str:
     return before + " ".join(_ps_quote(arg) for arg in argv) + after
 
 
+# The CLIs that never name their own tab: the shell's prompt (or the CLI's last title) then replaces the
+# tab's --title, and Enter on the row cannot find the tab by its name. Claude names its tab itself, after
+# the session (focus.py reads that), so it is left to.
+KEEPS_TITLE = ("agy", "codex")
+
+
 def windows_terminal_command(launches: list[Launch], window: str) -> list[str]:
     pwsh = shutil.which("pwsh")
     shell = "pwsh.exe" if pwsh else "powershell.exe"
@@ -277,6 +283,7 @@ def windows_terminal_command(launches: list[Launch], window: str) -> list[str]:
         args += [
             "new-tab",
             "--title", _wt_escape(launch.title),
+            *(["--suppressApplicationTitle"] if launch.cli in KEEPS_TITLE else []),
             "-d", _wt_escape(launch.directory),
             # -NoExit keeps the tab as a shell in that folder after Claude exits.
             shell, "-NoLogo", "-NoExit", "-Command",

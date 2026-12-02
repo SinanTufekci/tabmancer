@@ -356,9 +356,9 @@ def _windows_pids(exe: str) -> list[int] | None:
     return pids
 
 
-def _running_agys() -> list[str] | None:
-    """For each agy running now, the conversation its command line resumes ("" for none, or one that
-    cannot be read); None where processes are not listed (not Windows, or the snapshot failed)."""
+def _agy_processes() -> list[tuple[int, str]] | None:
+    """Each agy running now: its pid and the conversation its command line resumes ("" for none, or one
+    that cannot be read); None where processes are not listed (not Windows, or the snapshot failed)."""
     if sys.platform != "win32":
         return None
     from . import actor
@@ -372,8 +372,41 @@ def _running_agys() -> list[str] | None:
     found = []
     for pid in pids:
         process = actor.process(pid)
-        found.append(conversation_arg(process[1]) if process else "")
+        found.append((pid, conversation_arg(process[1]) if process else ""))
     return found
+
+
+def _running_agys() -> list[str] | None:
+    """For each agy running now, the conversation its command line resumes ("" for none, or one that
+    cannot be read); None where processes are not listed (not Windows, or the snapshot failed)."""
+    found = _agy_processes()
+    return None if found is None else [sid for _, sid in found]
+
+
+def choose_pid(processes: list[tuple[int, str]], session_id: str, loaded: set[str]) -> int | None:
+    """The pid of the agy that holds this conversation, or None where that is not certain. One that
+    resumed it names it on its command line: it is that one, unless two name it. One started fresh names
+    nothing: it is this conversation's only when exactly one agy names none and this is the one
+    conversation the index marks loaded that no named agy accounts for. Never a guess between two."""
+    if not session_id:
+        return None
+    named = [pid for pid, sid in processes if sid == session_id]
+    if named:
+        return named[0] if len(named) == 1 else None
+    fresh = [pid for pid, sid in processes if not sid]
+    if len(fresh) != 1:
+        return None
+    unnamed = loaded - {sid for _, sid in processes if sid}
+    return fresh[0] if unnamed == {session_id} else None
+
+
+def pid_for(session_id: str) -> int | None:
+    """The pid of the agy running this conversation (choose_pid), None where it is not certain or
+    processes are not listed here."""
+    processes = _agy_processes()
+    if not processes:
+        return None
+    return choose_pid(processes, session_id, _loaded(_rows()))
 
 
 def _loaded(rows: list[dict]) -> set[str]:

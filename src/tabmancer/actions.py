@@ -346,9 +346,9 @@ class Note:
 
 
 def go_to_tab(session: Session) -> Note:
-    """Switch to the Windows Terminal tab where this session is open (focus.focus_tab). Blocks for a
+    """Switch to the Windows Terminal tab where this session is open (focus.focus_session). Blocks for a
     moment: not on a screen's thread."""
-    if focus.focus_tab(session.title):
+    if focus.focus_session(session):
         return Note(f"Switched to {session.project}. Type your prompt there.", seconds=4)
     return Note(f"Could not find the tab of {session.project}. It may be open outside Windows Terminal, or its tab "
                 "has been renamed.", "warning", 8)

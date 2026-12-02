@@ -145,10 +145,12 @@ def isolated(monkeypatch, tmp_path):
 
     monkeypatch.setattr(agy, "_run_usage", lambda timeout: None)  # never the real `agy -p /usage`
     monkeypatch.setattr(agy, "_running_agys", lambda: None)  # never the real agy processes
+    monkeypatch.setattr(agy, "_agy_processes", lambda: None)  # nor their pids
     monkeypatch.setattr(agy, "_last_read", None)
     monkeypatch.setattr(agy, "_version", None)  # no agy version carried from one test to the next
     monkeypatch.setattr(focus, "focus_tab", lambda title: False)  # never switch the real tabs
     monkeypatch.setattr(focus, "close_tab", lambda title: False)  # nor close them
+    monkeypatch.setattr(focus, "focus_process", lambda pid, timeout=10: False)  # nor name a real console
     monkeypatch.setattr(focus, "foreground", lambda: 0)  # nor take the keys back to a window
     monkeypatch.setattr(focus, "give_back", lambda hwnd, wait=3.0, timeout=20: False)
     monkeypatch.setattr(focus, "tab_open", lambda start, timeout=5: False)  # nor look through the real tabs
