@@ -51,28 +51,30 @@
   a dot shaped by its CLI (a circle for Claude Code, a rounded square for agy, a hexagon for
   Codex) with its name and model under it, a lead tied to its members, and messages fly along the
   ties. One that needs you rings red, one at work turns. Drag to move, the wheel zooms, a double
-  click fits it all; words fade out rather than shrink below the table's size, and a team's name
-  keeps one size at any zoom. A click on a member picks its session and its team's tab, a click on
-  a team's name its card. View > Reduce motion calms it or holds it still. While the panel is too
-  small to read it (under 160x150), the teams' cards show instead. Open sessions in no team are in
-  the space too, a dot each in the same words (its CLI's shape, its title and model, the red ring,
-  the arc), free of the teams and tied to you by a faint line while they wait for you; a click
-  picks its session. The Preview no longer draws the team (the Teams panel and the Team tab do): a
-  team's card or a member's session starts at its words.
+  click fits it all; every dot's name and model stay at their own size at any zoom and fade out
+  only far out; where two would sit on each other the less urgent one makes room (needs you, a
+  lead, working, the rest), and the hovered dot and its neighbours always keep theirs. A team's
+  name keeps one size at any zoom. A click on a member picks its session and its team's tab, a
+  click on a team's name its card. View > Reduce motion calms it or holds it still. While the
+  panel is too small to read it (under 160x150), the teams' cards show instead. Open sessions in
+  no team are in the space too, a dot each in the same words (its CLI's shape, its title and
+  model, the red ring, the arc), free of the teams and tied to you by a faint line while they wait
+  for you; a click picks its session. The Preview no longer draws the team (the Teams panel and
+  the Team tab do): a team's card or a member's session starts at its words.
 - **The Sessions table drawn as an app draws it.** Its words are in the window's font (mono stays
   for models and numbers), its signs are drawn rather than taken from a font, a session's status
-  sits on a small pill in its colour, a context share is one bar, and the picked row is a raised
-  band with the accent bar. One at work has an arc going round instead of a star changing shape;
-  View > Reduce motion holds it still. The Projects panel draws its marks and its picked line the
-  same way, and its legend uses the same signs.
-- **Open sessions sorted by what they need.** In the window's Sessions table, OPEN NOW lists
-  the sessions that need you or your OK first, then those waiting for you, then those at work
-  or running a command in the background, then the rest (at a limit, idle). A team stays one
-  block (its row with its members under it) and goes where its most urgent member goes; inside
-  it the lead comes first, then the members by the same order. A team's row shows that member's
-  status on its pill, with the others counted beside it. Sessions alone keep a row each, and
-  EARLIER is unchanged. The row you picked stays picked when it moves. The terminal dashboard
-  keeps its order.
+  is its sign and words in its colour on no box (only one that needs you sits on its red pill, and
+  a status that just changed lights up on one for a moment), a context share is one bar, and the
+  picked row is a raised band with the accent bar. One at work has an arc going round instead of a
+  star changing shape; View > Reduce motion holds it still. The Projects panel draws its marks and
+  its picked line the same way, and its legend uses the same signs.
+- **Open sessions sorted by what they need.** In the window's Sessions table, OPEN NOW lists the
+  sessions that need you or your OK first, then those waiting for you, then those at work or
+  running a command in the background, then the rest (at a limit, idle). A team stays one block
+  (its row with its members under it) and goes where its most urgent member goes; inside it the
+  lead comes first, then the members by the same order. A team's row shows that member's status,
+  with the others counted beside it. Sessions alone keep a row each, and EARLIER is unchanged. The
+  row you picked stays picked when it moves. The terminal dashboard keeps its order.
 - **The picked row keeps its look while the table has the keys.** A blue tint no longer covers
   it, its status pill included. When a wide status needs more room, the title gives it up, so
   the last column is no longer cut off.

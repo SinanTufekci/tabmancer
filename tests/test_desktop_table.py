@@ -130,7 +130,7 @@ def by_state_world(**states):
 def test_open_now_goes_by_state_a_team_one_block_at_its_most_urgent_members_place(qapp, shown_table):
     """Sinan's order (2026-12-02): needs you, waiting for you, at work, the rest; a team one block where its most
     urgent member goes, the lead first in it, then its members by state; between equals by project, then title.
-    The team's row says that member's state on its pill, the others counted beside it."""
+    The team's row says that member's state (on its pill: ui needs you), the others counted beside it."""
     shown = shown_table(world())
     assert shown.keys[:5] == [f"{rowwords.HEADING}open", "asks", "waits", "busy", f"{rowwords.TEAM_ROW}shop"]
     shown = shown_table(by_state_world())  # ui asks for your OK: the team goes up beside asks (a < s)
@@ -156,6 +156,18 @@ def test_open_now_goes_by_state_a_team_one_block_at_its_most_urgent_members_plac
     assert clear == {look.CARD.lower()}  # the counts after the pill's own room, not on its edge
     calm = shown_table(by_state_world(ui="busy"))  # nobody asks: the team among those at work, by project
     assert calm.keys[:5] == [f"{rowwords.HEADING}open", "asks", "waits", "busy", team]
+    calm.set_motion("off")
+    at = calm.keys.index(team)
+    said = calm.grid.item(at, status).data(table.PARTS)
+    head = calm.pills[at]
+    assert table.pill_fill([(words, *look.ink(style).drawn()) for words, style in said[:head]]) is None  # no box
+    picture = calm.viewport().grab().toImage()
+    rect = calm.visualRect(calm.grid.index(at, status))
+    y0, y1 = rect.top() + 2, rect.bottom() - 2
+    last = max(x for x in range(rect.left(), rect.right()) for y in range(y0, y1)
+               if picture.pixelColor(x, y).name() != look.CARD.lower())
+    end = rect.left() + table.PAD + calm.cells.measured(said, status) + table.PILL_PAD  # the counts after a gap
+    assert end - 5 <= last <= end + 1
 
 
 def test_columns_drawn_wider_than_the_room_cut_the_title_not_the_last_column(qapp, shown_table, monkeypatch):
@@ -435,7 +447,9 @@ def test_a_row_whose_state_changed_is_lit_then_goes_out_as_the_window_allows(qap
         assert at(done) == still[done] and not shown.flash
 
 
-def test_a_badge_is_drawn_behind_its_words(qapp, shown_table):
+def test_only_needs_you_keeps_a_filled_pill_a_badges_tint_is_none(qapp, shown_table):
+    """Sinan's pick 2 (2026-12-02): needs you on its red pill; cut off (a badge: its amber tinted behind it in the
+    terminal) its sign and words in amber on no box; a state just changed lit on a pill for a moment."""
     shown = shown_table(world())
     shown.set_motion("off")  # the pulse at its middle shade
     row = shown.keys.index("asks")
@@ -448,8 +462,14 @@ def test_a_badge_is_drawn_behind_its_words(qapp, shown_table):
     rect = shown.visualRect(shown.grid.index(cut, table.COLUMN["status"]))
     style = rows_of(shown)[cut][1][table.COLUMN["status"]][0][1]
     tint = look.ink(style).background
-    assert tint and tint in {picture.pixelColor(x, rect.center().y()).name()
-                             for x in range(rect.left() + 2, rect.right() - 2)}
+    colours = {picture.pixelColor(x, rect.center().y()).name() for x in range(rect.left() + 2, rect.right() - 2)}
+    assert tint and tint not in colours and look.ink(style).drawn()[0] in colours  # no box; its sign in amber
+    amber, red = look.ink(style).drawn()[0], look.ink(rowwords.status(shown.sessions[row], ACCENT)[0][0][1])
+    assert table.pill_fill([("▲ cut off", amber, tint, True, False)]) is None
+    assert table.pill_fill([("! needs you", "#ffffff", red.background, True, False)]) == red.background
+    flash = look.ink(rowwords.flash_background(ACCENT, rowwords.FLASH_SECONDS)).background
+    assert table.pill_fill([("● ", amber, None, True, False), ("idle", amber, flash, True, False)]) == flash
+    assert table.pill_fill([("● idle", amber, None, False, False)]) is None
 
 
 def test_a_row_hovered_is_lifted_and_the_picked_one_raised_with_the_accent_bar(qapp, shown_table):
@@ -487,9 +507,9 @@ def test_a_row_hovered_is_lifted_and_the_picked_one_raised_with_the_accent_bar(q
     assert plain.pixelColor(inside, 16).name() == look.CARD.lower()
 
 
-def test_a_sessions_status_is_a_pill_and_its_context_one_bar(qapp, shown_table):
-    """Look 2: a session's Status words on a pill with small corners (a badge's own tint, else its words' colour
-    over the card), its sign painted in the words' colour; the context bar one bar, its share filled."""
+def test_a_sessions_status_is_its_sign_and_words_and_its_context_one_bar(qapp, shown_table):
+    """Look 2, pick 2: a session's Status its sign and words in their colour on no box, but needs you on a pill of
+    its red with small corners; the context bar one bar, its share filled."""
     shown = shown_table(world())
     shown.set_motion("off")
     picture = shown.viewport().grab().toImage()
@@ -501,8 +521,15 @@ def test_a_sessions_status_is_a_pill_and_its_context_one_bar(qapp, shown_table):
 
     waits = rows_of(shown)[shown.keys.index("waits")][1][status]
     colour = look.ink(waits[0][1]).drawn()[0]
-    assert not look.ink(waits[0][1]).background  # a quiet one: a tint of its colour
-    assert mix(colour, look.CARD, 1 - table.TINT) in row_colours("waits", status)
+    assert not look.ink(waits[0][1]).background  # a quiet one: no box at all
+    assert mix(colour, look.CARD, 0.82) not in row_colours("waits", status) and colour in row_colours("waits", status)
+    rect = shown.visualRect(shown.grid.index(shown.keys.index("waits"), status))
+    ink = {picture.pixelColor(x, y).name() for x in range(rect.left(), rect.left() + table.PAD)
+           for y in range(rect.top() + 2, rect.bottom() - 2)}
+    assert ink == {look.CARD.lower()}  # nothing round it
+    first = min(x for x in range(rect.left(), rect.right()) for y in range(rect.top() + 2, rect.bottom() - 2)
+                if picture.pixelColor(x, y).name() != look.CARD.lower())
+    assert first < rect.left() + table.PAD + table.PILL_PAD / 2  # its sign right at the column's room, no pill's
     asks = shown.keys.index("asks")  # needs you: a pill of its own red, far from the card
     rect = shown.visualRect(shown.grid.index(asks, status))
     left, card = rect.left() + table.PAD, QColor(look.CARD)
@@ -551,5 +578,8 @@ def test_the_columns_words_are_in_the_windows_font_and_mono_for_models_and_numbe
     assert wide == cells.metrics.horizontalAdvance("ab") + 2 * table.PAD
     assert cells.wide([("ab", "")], 0) == wide - cells.metrics.horizontalAdvance("ab") + cells.by_column[0][
         2].horizontalAdvance("ab") + table.FIRST
-    pill = cells.wide([("● idle", "")], table.COLUMN["status"])
-    assert pill == cells.measured([("● idle", "")], table.COLUMN["status"]) + 2 * table.PILL_PAD + 2 * table.PAD
+    status = table.COLUMN["status"]
+    bare = cells.wide([("● idle", "")], status)  # no pill: the gap before a team's counts only
+    assert bare == cells.measured([("● idle", "")], status) + table.PILL_PAD + 2 * table.PAD
+    asks = [("! needs you", f"bold #ffffff on {mix(*rowwords.PULSE, 0.5)}")]
+    assert cells.wide(asks, status) == cells.measured(asks, status) + 2 * table.PILL_PAD + 2 * table.PAD

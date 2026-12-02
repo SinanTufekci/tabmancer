@@ -12,13 +12,14 @@ the window, its Team panel tab); the cursor never rests on a heading. A row tick
 on its [ ]) shows [x], as there; the Open as column says how m left it.
 
 Look 2 (Sinan's pick, 2026-11-30): the same words, drawn as an app draws them: the window's font (mono for ids,
-models and numbers), the signs painted (signs), a session's Status on a pill, a context bar as one bar, the
-picked row a raised band with the accent bar. What moves is calm: one at work has an arc going round (never the
+models and numbers), the signs painted (signs), a context bar as one bar, the picked row a raised band with the
+accent bar. A Status is its sign and words in its colour, on no box: only what needs you keeps a filled red pill
+(Sinan's pick 2, 2026-12-02), and a state just changed lights a pill for a moment (rowwords.lit). What moves is calm: one at work has an arc going round (never the
 star's frames), what needs you breathes.
 
 Sorted by state (Sinan, 2026-12-02): OPEN NOW goes by what is going on (viewmodel.group, by_state_too), a team
 as one block at its most urgent member's place, the lead first in it; a team's row says that member's state on
-its Status pill (head_status), the others counted beside it. The terminal's list keeps its order."""
+its Status (head_status), the others counted beside it. The terminal's list keeps its order."""
 
 from __future__ import annotations
 
@@ -57,7 +58,6 @@ HEAD_LINES = 1.6  # a heading's row, in rows: room over it, as the terminal sets
 FIRST = 5  # the first column's own room: its sign clear of the picked row's accent bar
 BAND_IN = 6  # the picked (or hovered) row's band: in this far from the panel's sides
 PILL_PAD, PILL_V, CHIP_PAD = 8, 3, 5  # a Status pill's room beside and over its words; a badge's beside them
-TINT = 0.18  # a pill with no colour of its own: its words' colour this much over the card
 BAR_CELL, BAR_HIGH, BAR_EMPTY = 0.75, 4.0, "#34343b"  # a context bar: a ▰'s share of a sign, its height, the empty
 MONO_COLUMNS = frozenset({"sel", "model", "exit", "active"})  # models and numbers: mono; the rest the window's font
 SAMPLE = "Rate limiting for the public API, abcdefghijklmnopqrstuvwxyz"  # a title's letters: how wide one is
@@ -153,10 +153,11 @@ class Cells(QStyledItemDelegate):
         return total
 
     def wide(self, parts: list[tuple[str, str]], column: int | None = None) -> float:
-        """How wide the cell is drawn, padding and all, in the fonts it is drawn in."""
+        """How wide the cell is drawn, padding and all, in the fonts it is drawn in: a Status on a pill its room
+        either side, one on none the room before a team's counts."""
         drawn = self.measured(parts, column)
         if column is not None and rowwords.COLUMNS[column] == "status" and parts:
-            drawn += 2 * PILL_PAD
+            drawn += (2 if pill_fill([(words, *look.ink(style).drawn()) for words, style in parts]) else 1) * PILL_PAD
         return drawn + 2 * PAD + (FIRST if column == 0 else 0)
 
     def sizeHint(self, option, index: QModelIndex) -> QSize:
@@ -191,23 +192,26 @@ class Cells(QStyledItemDelegate):
         pilled = 0  # the parts on the Status pill: a session's all, a team's its most urgent member's (head_status)
         if name == "status":
             pilled = len(drawn) if kind == "session" else self.table.pills.get(index.row(), 0) if kind == "team" else 0
-        if pilled:  # its words on a pill, in their colour
+        pad = 0.0  # the pill's room either side of its words (none: no pill)
+        if pilled:  # its sign and words in their colour; on a pill only when needs you (or just lit)
             inside = drawn[:pilled]
             sign_colour = main_colour(inside)
-            fill = next((background for *_rest, background, _bold, _italic in reversed(inside) if background), None)
-            high = plain_metrics.height() + 2 * PILL_V
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(fill or mix(sign_colour, look.CARD, 1 - TINT)))
-            painter.drawRoundedRect(QRectF(x, mid - high / 2, self.measured(parts[:pilled], column) + 2 * PILL_PAD,
-                                           high), look.RADIUS_SMALL, look.RADIUS_SMALL)
-            x += PILL_PAD
+            fill = pill_fill(inside)
+            if fill is not None:
+                pad = PILL_PAD
+                high = plain_metrics.height() + 2 * PILL_V
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(fill))
+                painter.drawRoundedRect(QRectF(x, mid - high / 2, self.measured(parts[:pilled], column) + 2 * pad,
+                                               high), look.RADIUS_SMALL, look.RADIUS_SMALL)
+            x += pad
             drawn = [(words, colour, None, is_bold, italic) for words, colour, _bg, is_bold, italic in inside] +                 drawn[pilled:]
         bars = [words for words, *_rest in drawn if words and set(words) <= signs.BAR]
         share = next((int(found.group(1)) / 100 for words, *_rest in drawn
                       if (found := re.search(r"(\d+)%", words))), None)
         bar_done = False
         for at, (words, colour, background, is_bold, italic) in enumerate(drawn):
-            if at == pilled and pilled:  # past the pill: its room on the right, the rest in their own colours
+            if at == pilled and pilled:  # past the Status: the pill's room on its right or a gap, the counts after
                 x += PILL_PAD
                 sign_colour = None
             font, metrics = (bold, bold_metrics) if is_bold else (plain, plain_metrics)
@@ -273,6 +277,16 @@ def piece_width(kind: str, value: str, metrics: QFontMetricsF) -> float:
     if kind == "counter":
         return metrics.horizontalAdvance(value) + 2 * CHIP_PAD
     return metrics.horizontalAdvance(value)
+
+
+def pill_fill(drawn: list) -> str | None:
+    """The fill a Status's pill is drawn in, or None for no pill: a badge's own tint (its words' colour over black,
+    rowwords.badge) is none in the window, so cut off or a limit is its sign and words in their colour; white words
+    on red (needs you) keep theirs, and a state just changed is lit on one for a moment (rowwords.lit)."""
+    for _words, colour, background, *_rest in reversed(drawn):
+        if background and background.lower() != mix("#000000", colour, rowwords.BADGE).lower():
+            return background
+    return None
 
 
 def main_colour(drawn: list) -> str:
@@ -653,7 +667,7 @@ class Table(QTreeView):
             else:
                 column = COLUMN["status"]
                 parts = rowwords.row(listing, key, session).cells[column]
-                if motion and self.motion == "full":  # calm: its words held (a pill draws its sign in the
+                if motion and self.motion == "full":  # calm: its words held (a Status draws its sign in its
                     # words' colour, so the star's glow never showed): only its arc turns, painted alone
                     parts = still_star(rowwords.moving(parts, motion, self.accent, seconds,
                                                        sweep=self.motion == "full"))
@@ -665,6 +679,6 @@ class Table(QTreeView):
                 item.setData(parts, PARTS)
             if item is not None and motion == "spin" and not still:  # its arc turns, its words changed or not
                 self.turn(row, column)
-                if session is None and row in self.pills:  # a team's pill: its most urgent member's arc too
+                if session is None and row in self.pills:  # a team's Status: its most urgent member's arc too
                     self.turn(row, COLUMN["status"])
         self.flash = {sid: until for sid, until in self.flash.items() if until > now}
