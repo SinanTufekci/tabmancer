@@ -631,7 +631,12 @@ def test_the_still_picture_draws_every_state(qapp):
     red = QColor(look.RED)
     spot = screen(space, "shop/api")
     r = (space.space.nodes["shop/api"].radius + 3) * space.cam.s
-    ring = [image.pixelColor(round(spot.x() + r * math.cos(a)), round(spot.y() + r * math.sin(a)))
-            for a in (0.3, 1.9, 3.5, 5.0)]
-    assert any(abs(c.red() - red.red()) < 60 and c.red() > 120 and c.green() < 120 for c in ring)  # red when still
+    quarters = set()  # the ring is a thin smoothed line: looked for all round it, a pixel in or out
+    for step in range(72):
+        a = step * math.pi / 36
+        for out in (-1, 0, 1):
+            c = image.pixelColor(round(spot.x() + (r + out) * math.cos(a)), round(spot.y() + (r + out) * math.sin(a)))
+            if abs(c.red() - red.red()) < 60 and c.red() > 120 and c.green() < 120:
+                quarters.add(step // 18)
+    assert len(quarters) >= 3, quarters  # red when still, all round (a word may sit on a piece of it)
     assert space.size() == QSize(640, 420)
