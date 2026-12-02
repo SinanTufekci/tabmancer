@@ -63,7 +63,8 @@ from PySide6.QtGui import (
     QRadialGradient,
     QWindow,
 )
-from PySide6.QtWidgets import QMenu, QSizePolicy, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QToolTip, QWidget
+from shiboken6 import isValid
 
 from .. import teams, teamwords
 from .. import viewmodel as VM
@@ -87,7 +88,7 @@ CAPTION_RISE = 4.0  # and the newer's rising this far into place
 HINT = "click: its tab · right-click: its actions"  # under a member's words (the monitor's)
 MOVE_SECONDS = 0.5  # members making room, growing in, shrinking away
 FRAME_MS = 16  # 60 a second while something flies (a precise timer)
-BREATH_MS = 33  # 30 a second, only the members that breathe
+BREATH_MS = 66  # 15 a second, only the members that breathe: a slow glow or pulse needs no more (Beat)
 BREATH_PERIOD = 3.2
 NEEDS_PERIOD = 1.6
 YOU = "you"  # the node your messages (and tabmancer's prompts) come from
@@ -447,6 +448,77 @@ class Plan:
     rows: set[str] = field(default_factory=set)  # whose words are a row (the Rows' members)
 
 
+class Beat(QObject):
+    """The one clock every picture's breaths tick on. Each its own timer, the pictures breathing in a window
+    (the Teams dock's cards and the Preview) asked for a paint each at its own moment, and the window composed
+    and flushed itself once for each (2026-12-02: three at 30 a second, 54 flushes a second, at rest); on one
+    clock their updates come in the same turn of the event loop and the window does it once a beat."""
+
+    def __init__(self, parent: QObject) -> None:
+        super().__init__(parent)
+        self.graphs: list[TeamGraph] = []  # those breathing, in the order they began
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setInterval(BREATH_MS)
+        self.timer.timeout.connect(self.tick)
+
+    def join(self, graph: TeamGraph) -> None:
+        if graph not in self.graphs:
+            self.graphs.append(graph)
+        if not self.timer.isActive():
+            self.timer.start()
+
+    def leave(self, graph: TeamGraph) -> None:
+        if graph in self.graphs:
+            self.graphs.remove(graph)
+        if not self.graphs:
+            self.timer.stop()
+
+    def tick(self) -> None:
+        for graph in list(self.graphs):
+            if isValid(graph):
+                graph.on_breath()
+            else:  # deleted with its window, never hidden: off the clock
+                self.leave(graph)
+
+
+_beat: Beat | None = None
+
+
+def beat() -> Beat:
+    """The application's Beat (made with the first picture that breathes)."""
+    global _beat
+    if _beat is None or not isValid(_beat):
+        _beat = Beat(QApplication.instance())
+    return _beat
+
+
+class Breaths:
+    """A picture's place on the Beat, asked as its own timer was (isActive, start, stop, interval, timerType)."""
+
+    def __init__(self, graph: TeamGraph) -> None:
+        self.graph = graph
+        self.on = False
+
+    def isActive(self) -> bool:
+        return self.on
+
+    def start(self) -> None:
+        self.on = True
+        beat().join(self.graph)
+
+    def stop(self) -> None:
+        if self.on:
+            self.on = False
+            beat().leave(self.graph)
+
+    def interval(self) -> int:
+        return BREATH_MS
+
+    def timerType(self) -> Qt.TimerType:
+        return beat().timer.timerType()
+
+
 class TeamGraph(QWidget):
     """The Orbit. set() gives it the team (a TeamView, what was said, the members' colours, the pick)
     each poll; compact draws it for a narrow panel (small dots, a name and a word under each); panel for
@@ -498,10 +570,7 @@ class TeamGraph(QWidget):
         self.frames.setTimerType(Qt.TimerType.PreciseTimer)
         self.frames.setInterval(FRAME_MS)
         self.frames.timeout.connect(self.on_frame)
-        self.breaths = QTimer(self)
-        self.breaths.setTimerType(Qt.TimerType.PreciseTimer)
-        self.breaths.setInterval(BREATH_MS)
-        self.breaths.timeout.connect(self.on_breath)
+        self.breaths = Breaths(self)  # on the Beat, with every other picture that breathes
         self.lights = QTimer(self)  # calm and off: the paint that puts a lit wire out
         self.lights.setSingleShot(True)
         self.lights.timeout.connect(self.lights_out)
@@ -676,15 +745,13 @@ class TeamGraph(QWidget):
         if self.view is None or not self.can_move():
             self.wake()
             return
-        scale, moving = self.sizes()[1], self.moving()
+        moving = self.moving()
         for name in (m.name for m in self.view.members if m.name in moving):
             if name in self.drawn:
-                # the glow reaches r + 12, the pulse r + 14 and its pen: r + 24 holds both, at any scale
-                spot, reach = self.drawn[name], self.radius.get(name, 20) + 24 * max(1.0, scale)
-                around = QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2)
-                if name in self.boxes:
-                    around = around.united(self.boxes[name].adjusted(-2, -2, 2, 2))
-                self.update(around.toAlignedRect())
+                # the glow reaches r + 12 x its scale, the pulse r + 2 + 12 x and its pen: only that changes on a
+                # breath (the rings and words over it are the still over layer, drawn again where it is asked)
+                spot, reach = self.drawn[name], self.radius.get(name, 20) + 4 + 14 * self.aura_scale(name)
+                self.update(QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect())
 
     def showEvent(self, event) -> None:
         window = self.window()
@@ -1539,7 +1606,7 @@ class TeamGraph(QWidget):
         if r <= 0.5:
             return
         full = self.mode == "full"
-        scale = 0.6 if self.small else 0.5 if name in self.rows else self.sizes()[1]  # a row's: in ROW_GAP
+        scale = self.aura_scale(name)
         if way == "working":
             b = self.breath(name, now) if full else 0.5
             glow(p, spot, r, r + (7 + 5 * b) * scale, look.BLUE, 255 * (0.07 + 0.13 * b))
@@ -1558,6 +1625,10 @@ class TeamGraph(QWidget):
                     reach = r + 2 + e * 14 * scale
                     p.setPen(QPen(tinted(flight.colour, 200 * (1 - e)), 1.5))
                     p.drawEllipse(spot, reach, reach)
+
+    def aura_scale(self, name: str) -> float:
+        """How large a member's glow, pulse and ripple are against the Preview's Orbit (a row's: in ROW_GAP)."""
+        return 0.6 if self.small else 0.5 if name in self.rows else self.sizes()[1]
 
     def fill_of(self, member: VM.MemberView) -> QColor:
         """Inside a member's ring: its colour, dark; a closed one's quiet."""

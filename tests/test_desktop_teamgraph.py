@@ -16,8 +16,8 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent, QPainter
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -189,7 +189,7 @@ def test_breathing_ticks_slowly_and_never_while_hidden_or_calm(graph):
     g = graph()
     g.set(busy_team(), [], COLOURS)
     assert g.breaths.isActive() and not g.frames.isActive()
-    assert g.breaths.interval() == teamgraph.BREATH_MS == 33 and g.frames.interval() == teamgraph.FRAME_MS == 16
+    assert g.breaths.interval() == teamgraph.BREATH_MS == 66 and g.frames.interval() == teamgraph.FRAME_MS == 16
     # precise: Windows' default timer ticks in steps of about 15.6 ms, and a message moved in uneven jumps
     assert g.breaths.timerType() == g.frames.timerType() == Qt.TimerType.PreciseTimer
     g.hide()
@@ -890,12 +890,53 @@ def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(g
     g.update = lambda *rect: asked.append(rect[0])
     g.on_breath()
     del g.update, g.draw_member, g.draw_aura
-    scale = g.sizes()[1]
-    for name in ("lead", "tests"):  # its words, and as far as its glow or its pulse reaches
-        spot, reach = g.drawn[name], g.radius[name] + 3 + 18 * scale + 1
+    for name in ("lead", "tests"):  # as far as its glow or its pulse and pen reach, and no farther: its words stay
+        spot, reach = g.drawn[name], g.radius[name] + 2 + 12 * g.aura_scale(name) + 1
         aura = QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect()
-        assert any(rect.contains(g.boxes[name].toAlignedRect()) and rect.contains(aura) for rect in asked), name
+        assert any(rect.contains(aura) and rect.width() <= aura.width() + 8 for rect in asked), name
     assert not any(rect.contains(g.drawn["ui"].toPoint()) for rect in asked)
+    for _ in range(4):  # what a breath asks, painted over the frame before it: the picture drawn whole, to the pixel
+        frame = g.grab().toImage()
+        g.clock.at += 0.3
+        asked.clear()
+        g.update = lambda *rect: asked.append(rect[0])
+        g.on_breath()
+        del g.update
+        p = QPainter(frame)
+        for rect in asked:
+            g.render(p, rect.topLeft(), QRegion(rect))
+        p.end()
+        assert frame == g.grab().toImage()
+
+
+def test_every_picture_breathes_on_one_clock(graph):
+    """The pictures breathing in a window tick on one clock (Beat), so the window composes and flushes them once a
+    beat, not once for each; one hidden or gone is off it, and with none it stops."""
+    a, b = graph(panel=True), graph(panel=True)
+    a.set(busy_team(), [], COLOURS)
+    b.set(busy_team(), [], COLOURS)
+    beat = teamgraph.beat()
+    assert a.breaths.isActive() and b.breaths.isActive() and beat.timer.isActive()
+    assert beat.graphs[-2:] == [a, b] and beat.timer.interval() == teamgraph.BREATH_MS
+    ticked = []
+    for g in (a, b):
+        g.on_breath = lambda g=g: ticked.append(g)
+    beat.tick()
+    assert ticked == [a, b]  # in the same turn of the loop
+    a.hide()
+    assert a not in beat.graphs and b in beat.graphs and beat.timer.isActive()
+    b.set(resting_team(), [], COLOURS)
+    assert b not in beat.graphs and not b.breaths.isActive()
+    assert beat.graphs or not beat.timer.isActive()  # nobody breathing: the clock stops
+    gone = teamgraph.TeamGraph(panel=True, now=Clock())
+    gone.resize(600, 300)
+    gone.show()
+    gone.set(busy_team(), [], COLOURS)
+    assert gone in beat.graphs
+    gone.deleteLater()  # with its window, never hidden first
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+    beat.tick()  # no error from a picture deleted: it is off the clock
+    assert all(g is not gone for g in beat.graphs)
 
 
 def test_the_words_are_placed_once_a_view_not_each_breath(graph):
