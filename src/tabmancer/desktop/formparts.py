@@ -110,7 +110,7 @@ class Card(QFrame):
         self.box.setSpacing(6)
         self.title = QLabel()
         self.title.setTextFormat(Qt.TextFormat.RichText)
-        self.title.setFont(look.font(9.5))
+        self.title.setFont(look.ui_font(9.5))
         self.title.setStyleSheet("background:transparent; border:none;")
         self.box.addWidget(self.title)
         self.set_title(title, about)

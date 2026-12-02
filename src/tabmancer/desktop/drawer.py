@@ -340,7 +340,7 @@ class Drawer(QScrollArea):
                     self.pictures[made] = glyph_icon(glyph, look.CARD if key == "Enter" else look.TEXT, look.DIM)
                     made.setIcon(self.pictures[made])
                     made.setIconSize(QSize(GLYPH + AIR, GLYPH))
-                made.setFont(look.font(8.6))
+                made.setFont(look.ui_font(8.6))
                 made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 made.setProperty("key", key)
                 made.setProperty("primary", key == "Enter")  # what Enter does: in the accent

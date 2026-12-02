@@ -571,7 +571,7 @@ class MainWindow(QMainWindow):
         self.account.clicked.connect(self.accounts_key)
         self.usage = self.rich_label()
         self.live = self.rich_label()
-        self.clock = text_label("", look.MUTED, 9.5)
+        self.clock = text_label("", look.MUTED, 9.5, mono=True)
         row.addWidget(self.brand)
         row.addWidget(self.info, 1)
         for part in (self.pills, self.account, self.usage, self.live, self.clock):
@@ -595,7 +595,7 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         self.filter_box = FilterBox()
         self.filter_box.setObjectName("filter")
-        self.filter_box.setFont(look.font(9))
+        self.filter_box.setFont(look.ui_font(9))
         self.filter_box.setPlaceholderText(FILTER_WORDS)
         self.filter_box.setClearButtonEnabled(True)
         self.filter_box.setMinimumWidth(360)
@@ -615,7 +615,7 @@ class MainWindow(QMainWindow):
         made.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable
                          | QDockWidget.DockWidgetFeature.DockWidgetFloatable
                          | QDockWidget.DockWidgetFeature.DockWidgetClosable)
-        made.setFont(look.font(9))
+        made.setFont(look.ui_font(9))
         made.setTitleBarWidget(DockHead(made))  # 52 px: the title, a count, float and close; Bit's room between
         inside = QWidget()  # the card under the head (its top Bit's floor: no room above it)
         inside.setObjectName("card")
@@ -667,7 +667,7 @@ class MainWindow(QMainWindow):
         it does not (greyed, saying why). Views also picks what the Sessions panel shows (Board, Table, Live, at
         its top), and Panels brings closed panels back."""
         bar = self.menus
-        bar.setFont(look.font(9.5))
+        bar.setFont(look.ui_font(9.5))
         self.actions_by_key: dict[str, QAction] = {}
         doing = {"?": self.show_keys, "q": self.quit_key, "T": self.teams_key, "/": self.find_words,
                  "1": self.only_open, "2": self.only_waiting, "3": self.only_continue, "l": self.toggle_live,

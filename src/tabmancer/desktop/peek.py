@@ -86,7 +86,7 @@ class Bubble(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setFont(look.font(9.5))
+        self.setFont(look.ui_font(9.5))
         self.words = ""
 
     def say(self, words: str, over: QRect, left: bool) -> None:

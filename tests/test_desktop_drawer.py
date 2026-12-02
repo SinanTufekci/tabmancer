@@ -147,7 +147,10 @@ def test_a_panel_too_narrow_for_the_widest_button_shows_its_words_alone(font, qa
     side.resize(420, 600)
     qapp.processEvents()
     assert all(not made.icon().isNull() for made in side.made) and side.pictured
-    side.resize(130, 600)  # the widest with its picture is wider than the panel: it ran past the edge
+    margins = side.widget().layout().contentsMargins()
+    # the widest with its picture wider than the panel (it ran past the edge), its words alone not
+    narrow = max(made.sizeHint().width() for made in side.made) + margins.left() + margins.right() - PICTURE.width() // 2
+    side.resize(narrow, 600)
     qapp.processEvents()
     room = side.viewport().width()
     assert not side.pictured and all(made.icon().isNull() for made in side.made)
@@ -160,7 +163,7 @@ def test_a_panel_too_narrow_for_the_widest_button_shows_its_words_alone(font, qa
     side.resize(420, 600)  # room again: the pictures come back
     qapp.processEvents()
     assert side.pictured and all(not made.icon().isNull() for made in side.made)
-    side.resize(130, 600)
+    side.resize(narrow, 600)
     side.offer([("Enter", "Open"), ("Del", "Delete team")])  # new buttons while narrow: they are measured again
     qapp.processEvents()
     assert not side.pictured and all(made.icon().isNull() for made in side.made)

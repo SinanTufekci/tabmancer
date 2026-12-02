@@ -26,9 +26,10 @@ def tone_colour(tone: str) -> str:
 
 
 def text_label(words: str = "", colour: str = look.TEXT, size: float = 9.5, bold: bool = False,
-               wrap: bool = False) -> QLabel:
+               wrap: bool = False, mono: bool = False) -> QLabel:
+    """Words in the window's font (look 2); mono for ids, paths, numbers, models and times."""
     out = QLabel(words)
-    out.setFont(look.font(size, bold))
+    out.setFont(look.font(size, bold) if mono else look.ui_font(size, bold))
     out.setStyleSheet(f"color:{colour}; background:transparent;")
     out.setWordWrap(wrap)
     return out
@@ -58,7 +59,7 @@ class Pill(QLabel):
 
     def __init__(self, words: str = "", colour: str = look.TEXT, ground: str = "#1a1a1a", size: float = 8.5) -> None:
         super().__init__()
-        self.setFont(look.font(size))
+        self.setFont(look.ui_font(size))
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.set(words, colour, ground)
 
@@ -152,7 +153,7 @@ class MemberCard(QFrame):
         self.focus = text_label(colour=look.MUTED, size=9, wrap=True)
         box.addWidget(self.focus)
         row = QHBoxLayout()
-        self.model = text_label(size=9)
+        self.model = text_label(size=9, mono=True)
         self.bar = ContextBar()
         row.addWidget(self.model)
         row.addStretch()
@@ -206,10 +207,11 @@ class HourChart(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
         p.setPen(QColor(look.MUTED))
-        p.setFont(look.font(9))
+        p.setFont(look.ui_font(9))
         total = sum(self.hours)
         p.drawText(QRectF(8, 2, w, 18), Qt.AlignmentFlag.AlignLeft,
                    f"Tokens an hour · today · {human(total)}" if total else "Tokens an hour · today")
+        p.setFont(look.font(9))  # the scale's numbers
         top, bottom, left = 26, h - 20, 44
         most = max(self.hours, default=0)
         if most:
@@ -261,10 +263,10 @@ class LimitRing(QWidget):
         p.setPen(QColor(look.TEXT))
         p.setFont(look.font(12, True))
         p.drawText(ring, Qt.AlignmentFlag.AlignCenter, self.middle)
-        p.setFont(look.font(8.5, True))
+        p.setFont(look.ui_font(8.5, True))
         p.drawText(QRectF(0, s - 14, s, 16), Qt.AlignmentFlag.AlignHCenter, self.title)
         p.setPen(QColor(look.MUTED))
-        p.setFont(look.font(8))
+        p.setFont(look.ui_font(8))
         metrics = QFontMetrics(p.font())
         p.drawText(QRectF(0, s + 4, s, 16), Qt.AlignmentFlag.AlignHCenter,
                    metrics.elidedText(self.under, Qt.TextElideMode.ElideRight, s))

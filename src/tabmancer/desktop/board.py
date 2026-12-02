@@ -16,7 +16,16 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QFont,
+    QFontMetricsF,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QToolTip, QVBoxLayout, QWidget
 
 from .. import sessionwords
@@ -34,12 +43,17 @@ GROUND, EDGE = look.RAISED, look.LIFTED  # a card's, raised on its lane
 MODEL_ROOM = 22  # a card's model words ('sonnet 5.5·xhigh', 'Hydrogen (High)')
 HEAD = (8.6, True)  # (size, bold) of a card's first line
 TITLE = (9.6, True)
-META = (8.4, False)
+META = (8.4, False)  # its project, model, git and context: mono
 CHIP = (8.2, True)
 
 
+def made(spec: tuple[float, bool]) -> QFont:
+    """A card's font for that line: the window's font for words, mono for the meta line (look 2)."""
+    return look.font(*spec) if spec is META else look.ui_font(*spec)
+
+
 def metrics(spec: tuple[float, bool]) -> QFontMetricsF:
-    return QFontMetricsF(look.font(*spec))
+    return QFontMetricsF(made(spec))
 
 
 def wrapped(words: str, fm: QFontMetricsF, width: float, most: int) -> list[str]:
@@ -226,7 +240,7 @@ class Column(QWidget):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        head, title, meta, chip = (look.font(*HEAD), look.font(*TITLE), look.font(*META), look.font(*CHIP))
+        head, title, meta, chip = (made(HEAD), made(TITLE), made(META), made(CHIP))
         fm_head, fm_title, fm_meta, fm_chip = (QFontMetricsF(f) for f in (head, title, meta, chip))
         seen = event.rect()
         for one in self.placed:
@@ -345,7 +359,8 @@ class Heading(QWidget):
     def set(self, lane: VM.Lane, folds: bool, on: bool = False) -> None:
         self.lane, self.folds, self.on = lane, folds, on
         lines = 2 + bool(lane.away)
-        self.setFixedHeight(int(metrics((9, True)).height() + (lines - 1) * metrics(META).height() + 14))
+        self.setFixedHeight(int(QFontMetricsF(look.ui_font(9, True)).height()
+                                + (lines - 1) * QFontMetricsF(look.ui_font(*META)).height() + 14))
         card = VM.CARDS.get(lane.key)
         if folds:
             tip = "a click folds it"
@@ -382,7 +397,7 @@ class Heading(QWidget):
         if self.on:  # the list is narrowed to its card: a bar in the accent under the heading
             p.fillRect(QRectF(4, self.height() - 2, self.width() - 8, 2), QColor(self.accent))
         colour = tone_colour(lane.tone) if lane.count else look.MUTED
-        big, small = look.font(9, True), look.font(*META)
+        big, small = look.ui_font(9, True), look.ui_font(*META)
         fm_big, fm_small = QFontMetricsF(big), QFontMetricsF(small)
         box = QRectF(self.rect()).adjusted(4, 6, -4, 0)
         p.setFont(big)
@@ -429,7 +444,7 @@ class Strip(QWidget):
         if lane is None:
             return
         p = QPainter(self)
-        p.setFont(look.font(8.8, True))
+        p.setFont(look.ui_font(8.8, True))
         fm = QFontMetricsF(p.font())
         p.setPen(QColor(look.MUTED))
         y = 12.0

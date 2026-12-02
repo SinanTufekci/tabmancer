@@ -749,6 +749,22 @@ def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp,
     assert f"{member.name}  ·  {member.label} · warm to 14:32  ·  " in side.plain()
 
 
+def test_the_windows_words_are_in_the_ui_family_and_its_clock_in_mono(qapp, window):
+    """Look 2: the top bar, the menus, the box that narrows the list, the panels and the Preview's buttons in
+    the UI family; the clock (a time) in mono."""
+    shown = window(1700)
+    read(qapp, shown)
+    ui = look.ui_family()
+    assert shown.brand.font().family() == shown.info.font().family() == shown.pills.font().family() == ui
+    assert shown.usage.font().family() == shown.live.font().family() == shown.hint.font().family() == ui
+    assert shown.menus.font().family() == shown.filter_box.font().family() == ui
+    assert {dock.font().family() for dock in shown.docks.values()} == {ui}
+    assert shown.clock.font().family() == look.mono_family()
+    assert shown.board.reveal(VM.TEAM_CARD + shown.snap.view.teams[0].name)
+    qapp.processEvents()
+    assert shown.drawer.made and {made.font().family() for made in shown.drawer.made} == {ui}
+
+
 def test_the_drawers_buttons_wrap_where_the_panel_is_too_narrow_for_three(qapp, window):
     assert drawer.fitting([110, 92, 116, 74, 92, 116], 330, 6) == 3  # columns 110 + 92 + 116, and 2 spaces
     assert drawer.fitting([110, 92, 116, 74, 92, 116], 329, 6) == 2

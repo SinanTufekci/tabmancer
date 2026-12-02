@@ -21,6 +21,10 @@
   band with the accent bar. One at work has an arc going round instead of a star changing shape;
   View > Reduce motion holds it still. The Projects panel draws its marks and its picked line the
   same way, and its legend uses the same signs.
+- **Words in the window's font everywhere else too.** The top bar, the menus, the find box, the
+  Board's cards and lane headings, the Preview's buttons, a team member's card, the charts' titles
+  and Bit's bubble are in Segoe UI Variable (the system's font elsewhere); monospace stays for
+  models, numbers, times and the keys.
 - **The terminal dashboard stays.** 0.1.11 said it was the last release with the terminal
   dashboard and that 0.2.0 would retire it. It is not retired: it is kept as it is, in the
   `terminal` extra (`uv tool install "tabmancer[terminal]"`). It gets fixes, not new features.
