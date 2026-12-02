@@ -22,11 +22,12 @@ the window does not do that key yet. Three a row, fewer where the panel is too n
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Collection, Mapping
 from html import escape
 
-from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QTextDocument
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextDocument
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from .. import footer, picks, sessionwords, teamkeys, teams, teamwords
@@ -52,6 +53,40 @@ BUTTONS = (("Enter", "open", "Open"), ("s", "summarize", "Summary"), ("p", "prom
 # A team card's own, after the footer's: the saved teams to delete one (d twice; main.delete_team_key).
 TEAM_BUTTONS = (("Del", "delete_team", teamkeys.DELETE_BUTTON),)
 PER_ROW = 3  # at most
+# The buttons' pictures, left of their words: Segoe Fluent Icons' glyphs (Windows 11; Segoe MDL2 Assets, Windows
+# 10's, has the same codes), by key. Where neither font is installed (Linux, macOS) a button is its words alone.
+ICON_FAMILIES = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
+ICONS = {"Enter": "", "s": "", "p": "", "h": "", "c": "", "M": "",
+         "f": "", "x": "", "Del": ""}
+UNPIN = ""  # f's picture while the card is pinned
+GLYPH = 16  # a picture's size in pixels
+AIR = 4  # and the clear pixels after it, between it and the words
+
+
+@functools.cache
+def icon_family() -> str:
+    """The first of ICON_FAMILIES installed, '' where none is. Looked up once, as look.mono_family."""
+    families = set(QFontDatabase.families())
+    return next((family for family in ICON_FAMILIES if family in families), "")
+
+
+def glyph_icon(glyph: str, colour: str, dim: str) -> QIcon:
+    """A glyph drawn in colour, and in dim for a disabled button, with AIR clear after it; two pixels to a pixel,
+    so it stays sharp."""
+    out = QIcon()
+    for mode, tone in ((QIcon.Mode.Normal, colour), (QIcon.Mode.Disabled, dim)):
+        picture = QPixmap((GLYPH + AIR) * 2, GLYPH * 2)
+        picture.setDevicePixelRatio(2)
+        picture.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(picture)
+        face = QFont(icon_family())
+        face.setPixelSize(GLYPH)
+        painter.setFont(face)
+        painter.setPen(QColor(tone))
+        painter.drawText(QRectF(0, 0, GLYPH, GLYPH), Qt.AlignmentFlag.AlignCenter, glyph)
+        painter.end()
+        out.addPixmap(picture, mode)
+    return out
 
 
 def fitting(widths: list[int], room: int, spacing: int, most: int = PER_ROW) -> int:
@@ -120,6 +155,8 @@ class Drawer(QScrollArea):
         self.offered: list[tuple[str, str]] = []  # the buttons shown: (key, words)
         self.made: list[QPushButton] = []  # their buttons, in that order
         self.per_row = 0  # how many a row they are placed (fitting), 0 before they are
+        self.pictures: dict[QPushButton, QIcon] = {}  # the buttons' pictures; none shown where one is too wide
+        self.pictured = True  # the pictures are on the buttons (not while a panel is too narrow for the widest)
         self.rows: tuple[list[sessionwords.Row], list[sessionwords.Row]] = ([], [])  # a session's: said, facts
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -294,9 +331,15 @@ class Drawer(QScrollArea):
                     gone.setParent(None)
                     gone.deleteLater()
             self.made = []
+            self.pictures = {}
             for key, words in offered:
                 made = QPushButton(f"{words}  {key}")
                 made.setObjectName("drawerbutton")
+                glyph = UNPIN if key == "f" and words == "Unpin" else ICONS.get(key, "")
+                if glyph and icon_family():
+                    self.pictures[made] = glyph_icon(glyph, look.CARD if key == "Enter" else look.TEXT, look.DIM)
+                    made.setIcon(self.pictures[made])
+                    made.setIconSize(QSize(GLYPH + AIR, GLYPH))
                 made.setFont(look.font(8.6))
                 made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 made.setProperty("key", key)
@@ -319,7 +362,11 @@ class Drawer(QScrollArea):
         inside = self.widget().layout()
         margins = inside.contentsMargins() if inside is not None else None
         room = self.viewport().width() - (margins.left() + margins.right() if margins is not None else 0)
-        count = fitting([made.sizeHint().width() for made in self.made], room, self.grid.horizontalSpacing())
+        self.show_pictures(True)  # measured with them
+        widths = [made.sizeHint().width() for made in self.made]
+        count = fitting(widths, room, self.grid.horizontalSpacing())
+        if count == 1 and max(widths, default=0) > room:  # the widest does not fit alone: its words, no picture
+            self.show_pictures(False)
         if count == self.per_row:
             return
         for made in self.made:
@@ -327,6 +374,12 @@ class Drawer(QScrollArea):
         for index, made in enumerate(self.made):
             self.grid.addWidget(made, index // count, index % count)
         self.per_row = count
+
+    def show_pictures(self, shown: bool) -> None:
+        if shown != self.pictured:
+            for made, picture in self.pictures.items():
+                made.setIcon(picture if shown else QIcon())
+            self.pictured = shown
 
     def viewportEvent(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Resize:  # the panel, or its scroll bar come or gone
