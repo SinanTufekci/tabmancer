@@ -914,14 +914,33 @@ def test_a_window_resized_keeps_bit_on_its_floor_as_far_along_it(qapp, stage):
 
 
 def test_its_panel_closed_under_it_bit_falls_onto_the_floor_under_it(qapp, stage):
+    """Preview closed under Bit: it falls onto the nearest floor under it, wherever the platform's layout puts
+    one: the Sessions panel that fills the room Preview left when its head is as high as Preview's was (a
+    title bar's height follows the style and the font), else the window's bottom. Worked out from the floors'
+    geometry, never a layout assumed."""
     merge_json("config.json", bit_on=["dock-preview", 0.5])
     host, pet, _ = stage()
     settle(qapp, pet)
+    life = pet.life
+    x, y = life.x, life.y
+    assert life.on == "dock-preview"
     host.docks["Preview"].close()
     after_layout(qapp)
-    assert pet.life.action == "fall" and pet.life.fall_to == bitpet.WINDOW_FLOOR
+    reach = bitpet.SPRITE_W / 2 / bitpet.OCTANT
+    under = [ledge for ledge in life.ledges
+             if ledge.left - reach <= x <= ledge.right + reach and ledge.y >= y - 1e-6]
+    assert under and "dock-preview" not in {ledge.name for ledge in life.ledges}  # at least the window's bottom
+    nearest = min(under, key=lambda ledge: ledge.y)
+    # the nearest floor once the layout has settled, or the window's bottom: where the fall is aimed is chosen at
+    # the first move told, which may come before Sessions has grown into Preview's room (timing, per platform)
+    assert life.action == "fall" and life.fall_to in {nearest.name, bitpet.WINDOW_FLOOR}
     settle(qapp, pet)
-    assert feet(pet) == host.statusBar().geometry().top() and pet.life.resting()
+    assert life.resting() and life.on in {nearest.name, bitpet.WINDOW_FLOOR}
+    if life.on == bitpet.WINDOW_FLOOR:
+        assert feet(pet) == host.statusBar().geometry().top()
+    else:
+        panel = next(dock for dock in host.docks.values() if dock.objectName() == life.on)
+        assert feet(pet) == in_window(host, panel.widget()).top()
 
 
 def place(host: QWidget, x: int, y: int, w: int = 300, h: int = 24) -> QRect:
