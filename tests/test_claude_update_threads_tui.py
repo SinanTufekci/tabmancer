@@ -28,7 +28,7 @@ async def test_what_opens_unasked_waits_for_the_update_in_a_worker(fake_home, mo
     monkeypatch.setattr(app_module, "open_tabs", lambda launches, window=None: opened.append(window) or [])
     app = SessionPicker(days=14, tabs_window="tabmancer")
     async with app.run_test(size=(120, 30)) as pilot:
-        await pilot.pause(0.3)
+        await wait_until(pilot, lambda: "one" in app.sessions, "the sessions")  # loaded on a worker: slow on a busy runner
         claudeupdate.set_enabled(True)  # due now: the day turned while the dashboard was open
         stopped = replace(app.sessions["one"], exit=Exit.CLEAN)
         app.continue_these([stopped], unasked=True)  # its limit lifted
@@ -50,7 +50,7 @@ async def test_a_key_press_waits_for_the_update_without_freezing(fake_home, monk
     monkeypatch.setattr(app_module, "open_tabs", lambda launches: tabs.extend(launches) or [])
     app = SessionPicker(days=14)
     async with app.run_test(size=(120, 30)) as pilot:
-        await pilot.pause(0.3)
+        await wait_until(pilot, lambda: "one" in app.sessions, "the sessions")  # loaded on a worker: slow on a busy runner
         assert not app.updating_claude  # off when the dashboard started
         claudeupdate.set_enabled(True)
         app.open_sessions([app.launch_for(replace(app.sessions["one"], exit=Exit.CLEAN))])
