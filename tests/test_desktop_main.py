@@ -76,9 +76,9 @@ from tabmancer.desktop import (
     peek,
     rail,
     teamgraph,
-    teampanel,
 )
 from tabmancer.desktop.cleanup import CleanupDialog
+from tabmancer.desktop.history import HEADING as MESSAGES
 from tabmancer.desktop.newteam import NewTeamDialog
 from tabmancer.desktop.stats import StatsDialog
 from tabmancer.desktop.table import COLUMN, PARTS
@@ -165,7 +165,7 @@ def test_it_opens_on_the_demo(qapp, window):
     assert shown.snap is not None and len(shown.snap.sessions) >= len(demo.SESSIONS)  # and the team's agy member
     listed = len(shown.snap.sessions)
     assert shown.info.text() == VM.info_words(listed, 0, 14)[0] == f"{listed} sessions, last 14 days"
-    assert list(shown.docks) == ["Sessions", "Preview", "Projects", "Teams", "Team"]
+    assert list(shown.docks) == ["Sessions", "Preview", "Projects", "Teams"]  # no Team panel: Teams focuses
     assert all(dock.isVisible() for dock in shown.docks.values())
     assert shown.windowTitle() == "tabmancer"
     assert [w for w in qapp.topLevelWidgets() if w.isVisible()] == [shown]  # no panel a window of its own
@@ -262,20 +262,20 @@ def test_the_layout_is_kept(qapp, window):
 
 def test_a_panel_new_since_the_layout_was_kept_goes_where_it_starts(qapp, window):
     old = window()
-    old.removeDockWidget(old.docks["Team"])  # its layout as kept before the Team panel
+    old.removeDockWidget(old.docks["Teams"])  # its layout as kept before the Teams panel
     old.close()
     kept = read_json(frame.LAYOUT_FILE)["main"]
     merge_json(frame.LAYOUT_FILE, main={"geometry": kept["geometry"], "state": kept["state"]})  # before it named them
     shown = window()
-    team, listed = shown.docks["Team"], shown.docks["Sessions"]
-    assert team in shown.tabifiedDockWidgets(listed) and not team.isHidden()  # not squeezed in beside the rest
+    space = shown.docks["Teams"]
+    assert docked_under(shown, space, shown.docks["Preview"]) and not space.isHidden()  # not squeezed in elsewhere
     shown.show_teams()
     qapp.processEvents()
-    assert team.width() > 400 and not team.visibleRegion().isEmpty()
-    team.close()
+    assert not space.visibleRegion().isEmpty() and shown.teams_in_front()
+    space.close()
     shown.close()
     again = window()
-    assert again.docks["Team"].isHidden()  # known now, and closed: it stays so
+    assert again.docks["Teams"].isHidden()  # known now, and closed: it stays so
 
 
 def docked_under(shown, upper, lower) -> bool:
@@ -304,15 +304,15 @@ def test_the_teams_panel_is_over_preview_and_projects_alone_take_the_left_column
     assert [label.text() for label in shown.rail.findChildren(QLabel) if label.text() == "TEAMS"] == []  # moved out
 
 
-def test_a_layout_kept_before_layout_3_starts_as_new_and_one_without_teams_gets_them_over_preview(qapp, window):
+def test_a_layout_kept_before_layout_4_starts_as_new_and_one_without_teams_gets_them_over_preview(qapp, window):
     shown = window()
     teams = shown.docks["Teams"]
     shown.splitDockWidget(shown.docks["Projects"], teams, Qt.Orientation.Vertical)  # where look 2 first had it
     shown.close()
     kept = read_json(frame.LAYOUT_FILE)["main"]
-    stale = base64.b64encode(bytes(shown.saveState(2).data())).decode("ascii")
+    stale = base64.b64encode(bytes(shown.saveState(3).data())).decode("ascii")  # it had a Team tab
     merge_json(frame.LAYOUT_FILE, main={**kept, "state": stale})
-    assert frame.LAYOUT_VERSION == 3 and frame.restore_layout(QMainWindow(), "main") is None  # refused: as new
+    assert frame.LAYOUT_VERSION == 4 and frame.restore_layout(QMainWindow(), "main") is None  # refused: as new
     again = window()
     assert docked_under(again, again.docks["Teams"], again.docks["Preview"])
     again.removeDockWidget(again.docks["Teams"])  # a layout 3 kept without the panel
@@ -351,32 +351,23 @@ def test_the_teams_panel_counts_the_teams_and_says_when_there_are_none(qapp, win
     assert panel.none.text() == rail.NO_TEAMS
 
 
-def test_the_team_panel_is_a_tab_beside_the_list_and_t_or_enter_on_a_teams_card_brings_it(qapp, window):
+def test_t_puts_the_keys_on_the_teams_panel_and_enter_on_a_teams_card_eases_it_onto_that_team(qapp, window):
     shown = window()
     read(qapp, shown)
-    team, listed = shown.docks["Team"], shown.docks["Sessions"]
-    assert team in shown.tabifiedDockWidgets(listed)
-    assert team.visibleRegion().isEmpty() and not listed.visibleRegion().isEmpty()  # the list in front
-    panel = shown.team_panel
-    first = shown.snap.view.teams[0]
-    assert panel.team == first.name and panel.graph.view is first
-    assert panel.lanes.said == shown.snap.team_states[first.name].said
-    assert panel.graph.hint == teampanel.HINT  # a click lights a member here: no tab, no actions
-    assert panel.graph.breathing() and not panel.graph.breaths.isActive()  # behind the list: at rest
+    space, listed = shown.teams.space, shown.docks["Sessions"]
+    assert space.focused is None and not shown.teams_in_front()  # every team at first, the keys on the list
     shown.actions_by_key["T"].trigger()
     qapp.processEvents()
-    assert not team.visibleRegion().isEmpty() and listed.visibleRegion().isEmpty()
-    assert panel.team == first.name and not [d for d in shown.findChildren(NewTeamDialog) if d.isVisible()]
-    listed.raise_()  # the list back in front: Enter on a team's card brings the panel too, at that team
-    qapp.processEvents()
-    assert team.visibleRegion().isEmpty()
+    assert shown.teams_in_front() and space.focused is None and not listed.visibleRegion().isEmpty()
+    assert not [d for d in shown.findChildren(NewTeamDialog) if d.isVisible()]
+    shown.table.setFocus()  # back on the list: Enter on a team's card eases the space onto that team
     last = shown.snap.view.teams[-1]
     assert shown.board.reveal(VM.TEAM_CARD + last.name)
     shown.actions_by_key["Enter"].trigger()
     qapp.processEvents()
-    assert not team.visibleRegion().isEmpty() and listed.visibleRegion().isEmpty()
-    assert panel.team == last.name  # its tab picked
-    assert panel.graph.breaths.isActive()  # in front: its members breathe
+    assert space.focused == last.name and shown.teams_in_front() and not listed.visibleRegion().isEmpty()
+    QTest.keyClick(space, Qt.Key.Key_Escape)  # Esc: every team again
+    assert space.focused is None
     assert "T" not in shown.keybar.dim  # the key bar and the menus in step
     assert shown.keybar.dim == {key for key in shown.keybar.keys
                                 if key != commandbar.KEY and not shown.actions_by_key[key].isEnabled()}
@@ -509,10 +500,10 @@ def test_views_says_how_much_moves(qapp, window):
     assert "Reduce motion" in [action.text() for action in views.actions()]
     picks = {str(action.data()): action for action in shown.motion.group.actions()}
     assert list(picks) == list(teamgraph.MOTIONS) and picks["full"].isChecked()
-    graph = shown.team_panel.graph
+    graph = shown.teams.space
     assert graph.mode == "full"
     picks["off"].trigger()
-    assert read_json("config.json")["motion"] == "off" and graph.mode == "off" and shown.team_panel.lanes.mode == "off"
+    assert read_json("config.json")["motion"] == "off" and graph.mode == "off"
     assert picks["off"].isChecked() and not picks["full"].isChecked() and shown.table.motion == "off"
     picks["full"].trigger()
     assert graph.mode == "full" and shown.table.motion == "full"
@@ -568,8 +559,8 @@ def test_ctrl_k_lists_every_key_and_runs_the_menus_own_action(qapp, window):
     QTest.keyClicks(bar.line, "teams")
     assert bar.picked().key == "T" and bar.note.text() == bar.picked().said
     QTest.keyClick(bar.line, Qt.Key.Key_Return)
-    assert len(ran) == 1 and not bar.isVisible()  # the menu's own action ran (T: the Team panel)
-    assert not shown.docks["Team"].visibleRegion().isEmpty()
+    assert len(ran) == 1 and not bar.isVisible()  # the menu's own action ran (T: the Teams panel)
+    assert shown.teams_in_front()
     assert not [d for d in shown.findChildren(NewTeamDialog) if d.isVisible()]
     assert (commandbar.KEY, "commands") in main.KEY_BAR and commandbar.KEY not in shown.keybar.dim
 
@@ -768,15 +759,15 @@ def test_the_teams_panel_is_a_space_of_every_team_and_a_click_on_a_member_picks_
     assert told and {n.key for n in space.space.alive()} == {m.key for m in told} | {graphspace.YOU}
     assert shown.docks["Teams"].titleBarWidget().count.text() == panel.count_words()
     wait(qapp, lambda: not space.frames.isActive())
-    lone = next(m for m in told if not m.team)  # a lone session: its session picked, no team's tab
-    tab = shown.team_panel.team
+    lone = next(m for m in told if not m.team)  # a lone session: its session picked, no team eased onto
     node = space.space.nodes[lone.key]
     QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.to_screen(node.x, node.y).toPoint())
-    assert shown.drawer.key == lone.session and shown.team_panel.team == tab
+    assert shown.drawer.key == lone.session and space.focused is None
     member = next(m for m in told if m.session and m.team and not m.lead)
     node = space.space.nodes[member.key]
     QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.to_screen(node.x, node.y).toPoint())
-    assert shown.drawer.key == member.session and shown.team_panel.team == member.team
+    assert shown.drawer.key == member.session and space.focused == member.team  # picked for d and H, its team lit
+    assert shown.member_at_hand()[1].name == member.name
     space.grab()  # drawn: where each team's name is
     QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.labels[member.team].center().toPoint())
     assert shown.drawer.key == VM.TEAM_CARD + member.team
@@ -784,7 +775,29 @@ def test_the_teams_panel_is_a_space_of_every_team_and_a_click_on_a_member_picks_
     assert space.mode == "off"  # View > Reduce motion: the space too
 
 
-def test_the_teams_panel_draws_each_team_and_a_click_picks_its_card_and_its_tab(qapp, window):
+def test_a_team_row_picked_by_you_eases_the_teams_panel_onto_it_and_a_dot_right_clicked_has_its_menu(qapp, window,
+                                                                                                      monkeypatch):
+    shown = window(view=None)  # the Table
+    read(qapp, shown)
+    space, snap = shown.teams.space, shown.snap
+    assert space.focused is None  # the Table picked its first row itself as it listed: no focus
+    team = snap.view.teams[0].name
+    assert shown.table.show_key(VM.TEAM_CARD + team)
+    assert space.focused == team
+    space.fit()
+    listed = shown.table.set
+    monkeypatch.setattr(shown.table, "set", lambda *given: (listed(*given),  # it picks the team's row as it lists
+                                                            shown.table.picked.emit(VM.TEAM_CARD + team)))
+    shown.refilter()  # listed again: its own pick moves nothing
+    assert space.focused is None and shown.picked_team() == team
+    menus = []
+    monkeypatch.setattr(shown, "pick_menu", menus.append)
+    member = next(s for s in snap.team_states[team].sessions.values() if s is not None)
+    space.menu_asked.emit(team, member.session_id, QPoint(5, 6))
+    assert shown.drawer.key == member.session_id and menus == [QPoint(5, 6)]
+
+
+def test_the_teams_panel_draws_each_team_and_a_click_picks_its_card_and_eases_onto_it(qapp, window):
     shown = window()
     read(qapp, shown)
     shown.teams.narrow = QSize(10**4, 10**4)  # narrower than the space can be read at: the cards
@@ -805,7 +818,7 @@ def test_the_teams_panel_draws_each_team_and_a_click_picks_its_card_and_its_tab(
     assert VM.TEAM_CARD + view.name not in {item for lane in shown.board.lanes for item in lane.items}
     QTest.mouseClick(card.graph, Qt.MouseButton.LeftButton, pos=QPoint(4, 4))  # the picture passes it on
     assert shown.board.pick == VM.TEAM_CARD + view.name and not shown.narrowed()
-    assert shown.team_panel.team == view.name
+    assert shown.teams.space.focused == view.name
     shown.motion.pick(next(a for a in shown.motion.group.actions() if a.data() == "off"))
     assert card.graph.mode == "off"  # View > Reduce motion: the Teams panel's pictures too
 
@@ -834,17 +847,21 @@ def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp,
     snap, side = shown.snap, shown.drawer
     view = snap.view.teams[0]
     assert shown.board.reveal(VM.TEAM_CARD + view.name)  # a pick on the board fills the drawer
-    assert side.key == VM.TEAM_CARD + view.name  # no picture: the Teams panel and the Team tab show it
+    assert side.key == VM.TEAM_CARD + view.name  # no picture: the Teams panel shows it
     said = side.plain()
     assert f"TEAM {view.name}" in said and all(member.name in said for member in view.members)
     needing = [member.name for member in view.members if member.needs_you]
     assert needing and f"needs you: {', '.join(needing)}" in said
-    assert {"Enter": "Team view", "h": "Hand team over", "M": "Monitor", "x": "Close team"}.items() \
+    assert {"Enter": drawer.TEAM_ENTER_BUTTON, "h": "Hand team over", "M": "Monitor", "x": "Close team"}.items() \
         <= dict(side.offered).items()
     assert side.rows == ([], []) and not side.facts_heading.isVisible()
+    told = snap.team_states[view.name].said
+    assert told and side.history.isVisibleTo(side) and side.history.team == view.name
+    assert said.index(f"{MESSAGES}  ·  {len(told)}") > said.index(view.members[-1].name)  # under them
     closed = next(s for s in snap.sessions.values() if s.title == "Fix the login redirect loop")
     assert shown.board.reveal(closed.session_id)
     assert side.key == closed.session_id and side.facts_heading.isVisible()
+    assert not side.history.isVisibleTo(side) and MESSAGES not in side.plain()  # a team's card only
     buttons = [side.grid.itemAt(n).widget() for n in range(side.grid.count())]
     assert [b.property("key") for b in buttons] == [key for key, _ in side.offered]
     for b in buttons:  # the window's own keys work; the rest wait till it does them
@@ -1381,9 +1398,8 @@ def test_enter_opens_the_ticked_ones_goes_to_an_open_ones_tab_and_shows_a_teams_
     assert shown.bit_line.text() == f"Switched to {open_one.project}. Type your prompt there."
     team = shown.snap.view.teams[0].name
     assert board.reveal(VM.TEAM_CARD + team)
-    press(shown, "Enter")  # a team's card: its Team panel tab, as Enter on its row opens its view there
-    panel = shown.team_panel
-    assert shown.docks["Team"].isVisible() and panel.names[panel.tabs.currentIndex()] == team
+    press(shown, "Enter")  # a team's card: the Teams panel eased onto it, as Enter on its row opens its view there
+    assert shown.docks["Teams"].isVisible() and shown.teams.space.focused == team
     assert len(asked["opened"]) == 1 and len(asked["focused"]) == 1
 
 
@@ -1816,7 +1832,8 @@ def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_pa
     for where, away, back in (("closed", dock.close, lambda: (dock.show(), dock.raise_())),
                               ("floating", lambda: dock.setFloating(True),
                                lambda: (dock.setFloating(False), dock.raise_())),
-                              ("raised over", lambda: shown.docks["Team"].raise_(), dock.raise_)):
+                              ("raised over", lambda: (shown.tabifyDockWidget(dock, shown.docks["Preview"]),
+                                                       shown.docks["Preview"].raise_()), dock.raise_)):
         away()
         qapp.processEvents()
         assert bit.isVisible(), where
@@ -2099,7 +2116,7 @@ def test_who_acts_is_in_bits_bubble_for_a_while_when_it_is_this_window_and_till_
 
 def test_a_layout_kept_with_the_old_bit_panel_is_not_taken_up_so_no_empty_strip_is_left(qapp, window):
     """The window that had the Bit dock kept a v1 layout naming it: Qt would take that up and leave an empty
-    strip where the panel was, so the layout's version moved on (LAYOUT_VERSION 2, 3 since) and an older one comes back as
+    strip where the panel was, so the layout's version moved on (LAYOUT_VERSION 2, 4 since) and an older one comes back as
     the panels as they start."""
     assert frame.LAYOUT_VERSION >= 2
     fresh = window()

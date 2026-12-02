@@ -17,7 +17,7 @@ limits (its Engine decides, the terminal's one copy; WindowFront starts what act
 another dashboard holds the lock it watches, as a second dashboard does, and Bit's line says who acts. The
 dashboard's store (store.DashboardStore) is read on a thread of its own every two seconds. What a key asks for, it
 does as the terminal's keys do. Enter opens the ticked sessions, or the picked one, in new tabs, and
-brings an open one's tab to the front (a team's card: its Team panel tab); j goes to the next open
+brings an open one's tab to the front (a team's card: the Teams panel eases onto it); j goes to the next open
 session waiting for you, and m changes how the picked one opens (opening.py, each on a thread of its
 own); p opens a closed one with a prompt, in a new tab or in the background, and r renames one (naming.py,
 in prompting.py's and rename.py's words); B lists the background sessions, to attach to, stop, remove
@@ -30,18 +30,21 @@ team with members open, x twice closes their tabs, as on /exit), X shows the hid
 the sessions, Esc clears what the list is narrowed to. Pins and hides go to marks.json as every
 dashboard changes it (marks.change): what another one changed meanwhile stays, and each shows them at
 its next read; Bit says what a key did. A key not done here is greyed in its menu, the palette and the key bar,
-saying why (done_where). The Team panel (teampanel), a tab beside the list, shows each team's
-picture over its conversation; T brings it to the front (Enter on a team's card too, that team's tab picked),
-and T again there, or its New team button, makes a new team. On a team (its card, or its tab with the panel in front) s starts it, a adds members and g changes its goal; on the member clicked there (or its row in the
-Table) d twice takes it off and H hands it alone over: the terminal team view's keys (teamkeys, one copy), g, d
-and H in a Team menu of their own. Ctrl+K finds any command by a few of its
+saying why (done_where). The Teams panel (graphspace) holds every active team in one space: a click on a
+team's name or its lead, a team's row in the Table, or Enter on a team's card eases it onto that team (the rest
+dim; Esc, a click on the ground or a double click lets go), and the Preview says the team, its members and its
+messages. T brings the panel to the front, and T again there, or the New team in its head, makes a new team.
+On a team (its card or row, else the team in focus) s starts it, a adds members and g changes its goal; on the
+member clicked in the space (its row picked in the Table; a right-click gives its menu) d twice takes it off and
+H hands it alone over: the terminal team view's keys (teamkeys, one copy), g, d and H in a Team menu of their
+own. Ctrl+K finds any command by a few of its
 words (commandbar): every key as the menus name it, and a team, a project or a session by name.
 
 The board narrows as the terminal dashboard's list does (viewmodel.visible): to a project (a click
 on the rail, rail.py), to what a card counts (1 2 3, or a click on a lane's heading) and to words (/,
 the box over the board: a project, a title, or anything said in a session, as search.py indexes the
 conversations, on a thread of its own). The top bar says what it is narrowed to. The rail also holds
-each team as a small picture (a click picks its card and its Team panel tab) and the week's tokens.
+each team as a small picture (a click picks its card, the Teams panel eases onto it) and the week's tokens.
 
 The Preview panel is the drawer (drawer.py): the picked card as the terminal dashboard's preview says
 it, with a button for each key its footer offers there (greyed, saying why, while this window does
@@ -147,7 +150,6 @@ from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .stats import StatsDialog
 from .summaries import Summarizer
 from .table import Table, drawer_key
-from .teampanel import TeamPanel
 from .widgets import KeyBar, text_label
 from .workspacelist import WorkspacesDialog
 from .wrapped import WrappedDialog
@@ -169,13 +171,13 @@ LEFT_OUT = {"t"}
 HERE = {"?", "q", "T", "/", "1", "2", "3", "l", "Space", "a", "e", "E", "x", "X", "f", "Tab", "Esc", "Enter", "m",
         "j", "M", "h", "r", "p", "B", ",", "A", "w", "o", "n", "s", "g", "d", "H", "c", "u", "W", "b", "Del"}
 # The window's own words for a key it does its own way: b, Bit here has no pixels or blocks to pick between; T, the
-# Team panel holds the teams (the terminal's list of them), and T again there makes a new one.
+# Teams panel holds the teams (the terminal's list of them), and T again there makes a new one.
 OWN_WORDS = {"b": "Bit lively, calm, or away (remembered, for the terminal's Bit too)",
-             "T": ("teams: several sessions on one project with an orchestrator, talking to each other: the Team "
-                   "panel to the front, and T again there (or its New team button) a new team")}
+             "T": ("teams: several sessions on one project with an orchestrator, talking to each other: the Teams "
+                   "panel to the front, and T again there (or New team in its head) a new team")}
 TEAM_GROUP = "The team"
 # The terminal team view's own keys (keys.MONITOR_KEYS' "The team": its a, s, h and x are the dashboard's
-# too, on a team's card): g the team's goal; on a member, picked in the Team panel or its row in the Table, d
+# too, on a team's card): g the team's goal; on a member, clicked in the Teams panel or its row in the Table, d
 # takes it off and H hands it alone over. A menu of their own after a session's, in their words.
 # Del, the window's own: the saved teams, to delete one (d twice), as the terminal's T list deletes one.
 TEAM_KEYS = [*(entry for entry in dict(MONITOR_KEYS)[TEAM_GROUP] if entry[0] in {"g", "d", "H"}),
@@ -184,9 +186,11 @@ AFTER_SESSION = [group for group, _ in KEYS].index("Work with a session") + 1
 WINDOW_KEYS = [(group, [(key, action, OWN_WORDS.get(key, words)) for key, action, words in entries
                         if key not in LEFT_OUT])
                for group, entries in [*KEYS[:AFTER_SESSION], (TEAM_GROUP, TEAM_KEYS), *KEYS[AFTER_SESSION:]]]
-PICK_MEMBER = "d and H act on a team's member: click one in the Team panel (T), or pick its row in the Table."
-GOAL_PICK = "g changes a team's goal: pick its card, or bring its tab in the Team panel (T)."
-TEAMS_SAID = "The Team panel: T again (or its New team button) starts a new team."
+PICK_MEMBER = "d and H act on a team's member: click one in the Teams panel (T), or pick its row in the Table."
+GOAL_PICK = "g changes a team's goal: pick its row, or click its name in the Teams panel (T)."
+TEAMS_SAID = "The Teams panel: T again (or New team in its head) starts a new team."
+NEW_TEAM = "New team"  # in the Teams panel's head
+NEW_TEAM_TIP = "A new team: several sessions on one project with an orchestrator (T too, with the Teams panel in front)"
 START_ELSEWHERE = "s starts a team, or summarizes a session: pick one."
 # u and W before the store's first count of the tokens (snap.report None till then).
 NOT_COUNTED = "{key} waits for the first count of the tokens: a moment."
@@ -216,7 +220,7 @@ NAMELESS_REST = "This window only watches: it could not read its own start time 
 # takes the lock (actor.claim), since the others could not tell it still runs.
 NAMELESS = ("This window could not read its own start time, so it only shows sessions: it does not continue them at "
             "their reset, send desktop notes or run updates. Another tabmancer dashboard can.")
-NEW_TEAM_SECONDS = 60  # a team just made: its Team panel tab picked once a reading shows it, for this long
+NEW_TEAM_SECONDS = 60  # a team just made: picked, the Teams panel on it, once a reading shows it, for this long
 SAID_MS = 7000  # how long Bit says what a key did before it says who acts again
 REST_S = 7  # seconds the bubble says this window acts (the others stay up while they are true: keys do nothing then)
 BITS_WORDS = (ACTS_THERE, NONE_ACTS, NAMELESS_REST)  # what stays in the bubble till it changes, or a click on Bit
@@ -232,7 +236,7 @@ KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "teams"), ("h", "hand over"), 
 # The top bar's tones (viewmodel.usage_parts, account_parts) as colours.
 TONES = {"muted": look.MUTED, "text": look.TEXT, "empty": "#2a2a2a", "ok": look.GREEN, "low": look.AMBER,
          "out": look.RED}
-PANELS = ("Sessions", "Preview", "Projects", "Teams", "Team")
+PANELS = ("Sessions", "Preview", "Projects", "Teams")
 TEAMS_SHARE = 0.5  # the right column's share the Teams panel starts with, over Preview (a team's words and keys)
 VIEWS = (("board", "Board"), ("table", "Table"), ("live", "Live"))  # what the Sessions panel shows
 HINTS = {
@@ -411,8 +415,6 @@ class MainWindow(QMainWindow):
         self.drawer.modes = self.table.modes = self.opener.modes  # m: what the preview and Open as say
         self.default_state = self.saveState(frame.LAYOUT_VERSION)
         known = frame.restore_layout(self, LAYOUT_KEY)
-        frame.place_new(self, known, self.docks["Team"], [self.docks["Sessions"], self.docks["Preview"]],
-                        Qt.DockWidgetArea.RightDockWidgetArea)
         frame.place_new(self, known, self.docks["Teams"], [self.docks["Preview"]],  # new in look 2: over Preview
                         Qt.DockWidgetArea.RightDockWidgetArea, over=self.docks["Preview"])
         self.started = time.monotonic()
@@ -532,10 +534,8 @@ class MainWindow(QMainWindow):
         docks = self.docks
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Projects"])
         self.splitDockWidget(docks["Projects"], docks["Sessions"], Qt.Orientation.Horizontal)
-        self.tabifyDockWidget(docks["Sessions"], docks["Team"])  # a tab beside the list: T, or its tab
-        docks["Sessions"].raise_()
-        docks["Team"].visibilityChanged.connect(self.team_panel.wake)  # behind a tab: its picture rests
         self.pet.set_stage(bitpet.Stage(self, self.bit_area, docks.values()))  # Bit walks the panels' floors
+        self.listing = False  # the Table being listed again (refilter): a pick it makes is its own
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
         docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
         self.board.card.connect(self.toggle_card)
@@ -551,6 +551,9 @@ class MainWindow(QMainWindow):
         self.teams.teams.picked.connect(self.pick_team)
         self.teams.space.team_picked.connect(self.pick_team)
         self.teams.space.picked.connect(self.pick_member)
+        self.teams.space.menu_asked.connect(self.member_menu)
+        self.table.picked.connect(self.focus_picked)  # a team's row: the Teams panel eases onto it
+        docks["Teams"].titleBarWidget().add_button(NEW_TEAM, NEW_TEAM_TIP, self.new_team)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, docks["Teams"])
         self.splitDockWidget(docks["Teams"], docks["Preview"], Qt.Orientation.Vertical)  # the preview under them
         self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Teams"]], [210, 900, 390],
@@ -636,13 +639,7 @@ class MainWindow(QMainWindow):
                              f" border-bottom-right-radius:{look.RADIUS}px; }}")
         box = QVBoxLayout(inside)
         box.setContentsMargins(12, 10, 12, 10)
-        if title == "Team":
-            self.team_panel = TeamPanel(self.accent)
-            self.team_panel.new_team_asked.connect(self.new_team)
-            self.team_panel.tabs.currentChanged.connect(self.forget_new_team)  # another team picked meanwhile
-            box.setContentsMargins(0, 0, 0, 0)
-            box.addWidget(self.team_panel)
-        elif title == "Sessions":
+        if title == "Sessions":
             self.board = Board(self.accent)
             self.table = Table(self.accent)
             self.table.set_motion(teamgraph.motion())
@@ -819,7 +816,6 @@ class MainWindow(QMainWindow):
         if came_up is not None:
             self.say_note(came_up.words, came_up.seconds or 4, came_up.severity)
         self.refilter()
-        self.team_panel.set(snap)
         self.pick_new_team()
         if len(self.words.strip()) >= search.SHORTEST:
             self.index_words()  # what the sessions said since
@@ -851,7 +847,11 @@ class MainWindow(QMainWindow):
         if self.view == "board":
             self.board.set(snap, self.shown(), self.card, self.selected)
         else:
-            self.table.set(snap, self.shown(), self.selected)
+            self.listing = True  # the Table's own pick, if it changes, is not yours (focus_picked)
+            try:
+                self.table.set(snap, self.shown(), self.selected)
+            finally:
+                self.listing = False
         self.rail.set(snap, self.project, self.show_hidden)
         self.teams.set(snap)
         self.count_heads()
@@ -1039,12 +1039,15 @@ class MainWindow(QMainWindow):
         self.shown_now().setFocus()
 
     def back(self) -> None:
-        """Esc: the words cleared, else a card's narrowing, else the project's; with nothing to clear, the
-        window closes, as Esc quits the terminal dashboard."""
+        """Esc: the words cleared, else the Teams panel's focus let go (all the teams again), else a card's
+        narrowing, else the project's; with nothing to clear, the window closes, as Esc quits the terminal
+        dashboard."""
         step = VM.back_step(bool(self.words) or self.filter_box.hasFocus(), self.card)
         if step == "search":
             self.filter_box.clear()
             self.back_to_board()
+        elif self.teams.space.focused is not None:
+            self.teams.space.fit()
         elif step == "card" and self.card is not None:
             self.toggle_card(self.card)
         elif self.project != VM.ALL_PROJECTS:
@@ -1269,8 +1272,8 @@ class MainWindow(QMainWindow):
             self.flip(ids)
 
     def toggle_all(self) -> None:
-        """a: every session shown ticked, or unticked when they all were; on a team (its card, or its tab in the
-        Team panel in front), new members asked for and added (teamkeysdialogs.ask_add: TeamKeys.add, at work
+        """a: every session shown ticked, or unticked when they all were; on a team (its card or row, else the one
+        the Teams panel is on), new members asked for and added (teamkeysdialogs.ask_add: TeamKeys.add, at work
         they open and introduce themselves to the lead, closed they join it)."""
         state = self.team_at_hand()
         if state is not None:
@@ -1313,9 +1316,8 @@ class MainWindow(QMainWindow):
 
     def hide(self) -> None:
         """x: the ticked sessions, or the picked one (a closed team's members), out of sight; one hidden
-        already (listed with X), back in sight. With the keys on the rail, its project. With the Team panel
-        over the sessions, the terminal's team view's x: its open members' tabs closed (x twice), never its
-        sessions hidden (none open: said so)."""
+        already (listed with X), back in sight. With the keys on the rail, its project. On a team with members
+        open, the terminal's team view's x: its open members' tabs closed (x twice)."""
         snap = self.snap
         if snap is None:
             return
@@ -1323,13 +1325,13 @@ class MainWindow(QMainWindow):
             self.hide_project()
             return
         state = self.team_at_hand(panel_else=False) if not self.selected else None
-        if state is not None and (self.team_panel_over_sessions() or VM.members_open(state, snap.sessions)):
-            self.close_team(state)
+        if state is not None and (self.teams_in_front() or VM.members_open(state, snap.sessions)):
+            self.close_team(state)  # the keys on the Teams panel: its team's x (none open: it says so)
             return
         if state is not None:
             chosen = [snap.sessions.get(s.session_id, s) for s in state.sessions.values() if s is not None]
-        else:  # the Team panel over the sessions with no team in it: the one picked behind it is out of sight
-            chosen = [] if self.team_panel_over_sessions() and not self.selected else self.chosen()
+        else:  # the keys on the Teams panel with no team in it: the list's pick is not what they are on
+            chosen = [] if self.teams_in_front() and not self.selected else self.chosen()
         if chosen:
             self.remarked(marks.change(partial(marks.hide, chosen=chosen)))
 
@@ -1346,18 +1348,17 @@ class MainWindow(QMainWindow):
         return {name: sessions.get(s.session_id, s) if s is not None else None for name, s in state.sessions.items()}
 
     def start_key(self) -> None:
-        """s on a team's card (or its row in the Table, or the Team panel's team): every member not open
+        """s on a team's card (or its row in the Table, else the team the Teams panel is on): every member not open
         started, a closed one resumed as itself, one never started new, the lead last, as the terminal
         dashboard's s starts them (WindowFront.start_team: teamkeys.TeamKeys.start, one copy; the members
         claimed under a lock, waited for UI_TRIES at most here); its cache gone, s again starts it. On a
         session (a member's too): its short summary written on a thread (Summarizer: summarize.summarize, as
         the terminal's s), shown in the drawer when it comes; one that ran on another organisation says what
-        goes where first. The team at hand as h takes it: with a session picked and the Team panel beside the
-        sessions, that session."""
+        goes where first. The team at hand as h takes it: with a session picked, that session."""
         snap = self.snap
         if snap is None:
             return
-        session = None if self.team_panel_over_sessions() else snap.sessions.get(self.picked_now())
+        session = None if self.teams_in_front() else snap.sessions.get(self.picked_now())
         state = self.team_at_hand(panel_else=session is None)
         if state is not None:
             self.front.start_team(state.team, self.members_now(state))
@@ -1377,29 +1378,20 @@ class MainWindow(QMainWindow):
         if self.picked_now() == sid:
             self.show_pick(sid)
 
-    def team_panel_in_front(self) -> bool:
-        dock = self.docks["Team"]
-        return dock.isVisible() and not dock.visibleRegion().isEmpty()
-
-    def team_panel_over_sessions(self) -> bool:
-        """The Team panel in front where the sessions would show (its tab picked over theirs): what is picked
-        among the sessions is out of sight, so the keys take the panel's team and member, never that."""
-        sessions = self.docks["Sessions"]
-        return self.team_panel_in_front() and (not sessions.isVisible() or sessions.visibleRegion().isEmpty())
-
     def team_at_hand(self, panel_else: bool = True) -> teams.TeamState | None:
-        """The team a, s, g, h and x act on: the Team panel's with the panel over the sessions (the terminal's
-        team view's keys); else the one picked (its card, or its row in the Table), and with none picked the
-        panel's when it shows beside them (panel_else: a, s and g; h and x act on the picked session then)."""
+        """The team a, s, g, h and x act on: with the keys on the Teams panel (teams_in_front), the team it is
+        eased onto; else the one picked (its card, or its row in the Table), and with none picked the one the
+        Teams panel is on (panel_else: a, s and g; h and x act on the picked session then)."""
         snap = self.snap
         if snap is None:
             return None
-        if self.team_panel_over_sessions():
-            name = self.team_panel.team
+        focused = self.teams.space.focus_on()
+        if self.teams_in_front():  # the terminal's team view's keys: the panel's team only
+            name = focused
         else:
             name = self.picked_team()
-            if name is None and panel_else and self.team_panel_in_front():
-                name = self.team_panel.team
+            if name is None and panel_else:
+                name = focused
         return snap.team_states.get(name) if name is not None else None
 
     def team_members(self, name: str) -> Callable[[], dict[str, Session | None]]:
@@ -1413,20 +1405,20 @@ class MainWindow(QMainWindow):
         return self.members_now(state) if state is not None else {}
 
     def member_at_hand(self) -> tuple[teams.TeamState, teams.Member, Session | None] | None:
-        """The member d and H act on: the one picked in the Team panel with the panel in front (over the sessions,
-        only that: none picked there, none), else the member whose row is picked in the Table; with its session
-        as the newest reading has it (None: never run)."""
-        snap, panel = self.snap, self.team_panel
+        """The member d and H act on: with the keys on the Teams panel, the member whose dot is picked there
+        (none: nobody); else the one whose row is picked in the Table (a click on its dot picks it there too);
+        with its session as the newest reading has it (None: never run)."""
+        snap = self.snap
         if snap is None:
             return None
-        found: tuple[str, str] | None = None
-        if self.team_panel_in_front() and panel.team is not None and panel.picked is not None:
-            found = (panel.team, panel.picked)
-        elif not self.team_panel_over_sessions():
-            key = self.picked_now()
-            found = next(((team, name) for team, state in snap.team_states.items()
-                          for name, session in state.sessions.items() if session is not None
-                          and session.session_id == key), None)
+        key = self.picked_now()
+        if self.teams_in_front():
+            space = self.teams.space
+            node = space.space.nodes.get(space.chosen) if space.chosen else None
+            key = node.session if node is not None and node.team else ""
+        found = next(((team, name) for team, state in snap.team_states.items()
+                      for name, session in state.sessions.items() if session is not None
+                      and session.session_id == key), None)
         state = snap.team_states.get(found[0]) if found is not None else None
         member = next((m for m in state.team.members if m.name == found[1]), None) if state and found else None
         if state is None or member is None:
@@ -1447,7 +1439,7 @@ class MainWindow(QMainWindow):
     def remove_key(self) -> None:
         """d, twice: the member at hand taken off its team, its sessions kept (TeamKeys.remove: the first press
         says what the second does, never the lead; under the teams' lock, waited for UI_TRIES at most); then
-        everyone's again in the Team panel, the teams read again and the lead told (TeamKeys.changed)."""
+        the teams read again and the lead told (TeamKeys.changed)."""
         found = self.member_at_hand()
         if found is None:
             self.say(PICK_MEMBER)
@@ -1457,9 +1449,6 @@ class MainWindow(QMainWindow):
         changed = keys.remove(state.team, member, session)
         if changed is None:
             return
-        if self.team_panel.team == state.team.name and self.team_panel.picked == member.name:
-            self.team_panel.picked = None
-            self.team_panel.show_team()
         keys.changed(changed, self.members_now(state))
 
     def delete_team_key(self) -> None:
@@ -1562,28 +1551,33 @@ class MainWindow(QMainWindow):
         self.shown_now().setFocus()
 
     def pick_team(self, name: str) -> None:
-        """A team on the rail: its card on the board (the filters cleared if they kept it out), and its tab
-        in the Team panel, for when that one is brought to the front."""
-        self.team_tab(name)
+        """A team on the rail, or its name or lead clicked in the Teams panel: its card or row picked (the filters
+        cleared if they kept it out; the Preview says it), the Teams panel eased onto it."""
+        self.new_team_shown = None  # another team picked meanwhile: the one just made is not picked over it
+        self.teams.space.focus(name)
         self.run_command(commands.Command("team", name, target=name))
 
     def pick_member(self, team: str, session: str) -> None:
-        """A member in the Teams panel's space: its session picked in the list (the Preview follows), its
-        team's tab in the Team panel; its team's card when it has no session. A lone session (team ''): its
-        session only."""
-        self.team_tab(team)
+        """A member in the Teams panel's space: its session picked in the list (the Preview follows; d and H act
+        on it); its team's card when it has no session. A lone session (team ''): its session only."""
         self.run_command(commands.Command("session", team, target=session) if session
                          else commands.Command("team", team, target=team))
 
-    def team_tab(self, name: str) -> None:
-        """The team's tab picked in the Team panel."""
-        if name in self.team_panel.names:
-            self.team_panel.tabs.setCurrentIndex(self.team_panel.names.index(name))  # its pick_team
+    def member_menu(self, team: str, session: str, at: QPoint) -> None:
+        """A dot right-clicked in the Teams panel: picked (pick_member), then its menu, as a row's right-click."""
+        self.pick_member(team, session)
+        self.pick_menu(at)
+
+    def focus_picked(self, key: str) -> None:
+        """A team's row picked in the Table by you (a click, the arrows): the Teams panel eases onto that team. The
+        row the Table picks itself as a reading lists the sessions again (the first one, the next for a row gone)
+        moves nothing."""
+        if key.startswith(VM.TEAM_CARD) and not self.listing:
+            self.teams.space.focus(key[len(VM.TEAM_CARD):])
 
     def motion_changed(self) -> None:
-        """View ▸ Reduce motion picked (or b made Bit calm, or lively again): the Team panel, the Teams panel, the
-        table and Bit move as it says now."""
-        self.team_panel.show_team()
+        """View ▸ Reduce motion picked (or b made Bit calm, or lively again): the Teams panel, the table and Bit
+        move as it says now."""
         self.teams.set_motion(teamgraph.motion())
         self.table.set_motion(teamgraph.motion())
         self.pet.set_motion(teamgraph.motion())
@@ -1657,17 +1651,21 @@ class MainWindow(QMainWindow):
         self.sessions_in_front = shown
 
     def show_teams(self) -> None:
-        """The Team panel to the front (back where it was, if it was closed), its tabs to pick with: T, Enter on
-        a team's card, a team just made."""
-        dock = self.docks["Team"]
+        """The Teams panel to the front (back where it was, if it was closed), the keys in it: T, Enter on a
+        team's card, a team just made."""
+        dock = self.docks["Teams"]
         dock.show()
         dock.raise_()
-        self.team_panel.tabs.setFocus()
+        self.teams.space.setFocus()
+
+    def teams_in_front(self) -> bool:
+        """The Teams panel shown with the keys in it (T brought it, or a click)."""
+        return self.docks["Teams"].isVisible() and self.teams.space.hasFocus()
 
     def teams_key(self) -> None:
-        """T: the Team panel to the front (show_teams); with it in front already, a new team (new_team), as the
+        """T: the Teams panel to the front (show_teams); with it in front already, a new team (new_team), as the
         terminal dashboard's T lists the teams and makes a new one."""
-        if self.team_panel_in_front():
+        if self.teams_in_front():
             self.new_team()
             return
         self.show_teams()
@@ -1687,7 +1685,7 @@ class MainWindow(QMainWindow):
 
     def start_new(self, request: newforms.Request) -> None:
         """n's Enter: a fresh session in each folder for each line, or the lines linked as a team of peers,
-        saved under the teams' lock (UI_TRIES: ~75 ms at most here), started and shown in the Team panel.
+        saved under the teams' lock (UI_TRIES: ~75 ms at most here), started and shown in the Teams panel.
         Nothing starts, and that is said, while another tabmancer changes the teams or teams.json can't be read."""
         if not request.folders:
             return
@@ -1703,7 +1701,7 @@ class MainWindow(QMainWindow):
         self.show_new_team(built.team.name)
 
     def new_team(self) -> None:
-        """T again with the Team panel in front (teams_key), or the panel's New team button: a new team
+        """T again with the Teams panel in front (teams_key), or New team in its head: a new team
         (NewTeamDialog), as the terminal dashboard's T makes one. In team_folder; the folder box
         completes the folders the sessions are in, newest first; a goal a team at work has already, or adds
         to, is pointed at that team (its open members as the last reading has them)."""
@@ -1738,7 +1736,7 @@ class MainWindow(QMainWindow):
 
     def team_made(self, made: object) -> None:
         """The new team's Ctrl+S: saved under the teams' lock (UI_TRIES), started, its members first and the
-        lead last, and shown in the Team panel; not made, and that is said, while another tabmancer changes the
+        lead last, and shown in the Teams panel; not made, and that is said, while another tabmancer changes the
         teams, teams.json can't be read, or a team of that name was made meanwhile. A goal a team at work has
         already (Tell: its lead, or the peer it concerns, is told) or adds to (Join: the members join and open, and
         it is told), as the terminal's T does (teamkeys.TeamKeys, one copy): the message typed into its tab once it
@@ -1767,35 +1765,31 @@ class MainWindow(QMainWindow):
         self.show_new_team(made.name)
 
     def show_new_team(self, name: str) -> None:
-        """A team just made: the Team panel to the front, the team's tab picked as soon as a reading shows it
-        (once a member has run), for NEW_TEAM_SECONDS."""
+        """A team just made: the Teams panel to the front, on that team as soon as a member of it is open, and its
+        row picked once a reading shows it, for NEW_TEAM_SECONDS."""
         self.new_team_shown = (name, time.monotonic() + NEW_TEAM_SECONDS)
         self.show_teams()
+        self.teams.space.focus(name)
         self.pick_new_team()
 
     def pick_new_team(self) -> None:
-        """The team just made: its tab picked once the Team panel has it (each reading asks), then forgotten;
-        forgotten too once NEW_TEAM_SECONDS have gone by."""
+        """The team just made: picked once a reading has it (each reading asks), then forgotten; forgotten too
+        once NEW_TEAM_SECONDS have gone by, or another team is picked meanwhile (pick_team)."""
         if self.new_team_shown is None:
             return
         name, deadline = self.new_team_shown
+        snap = self.snap
         if time.monotonic() > deadline:
             self.new_team_shown = None
-        elif name in self.team_panel.names:
-            self.new_team_shown = None
-            self.team_tab(name)
-
-    def forget_new_team(self, _index: int = -1) -> None:
-        """Another team's tab picked (a click, a key, Enter on its card): the team just made is not picked
-        over it when it shows. A reading changes the tabs with their signals blocked: never this."""
-        self.new_team_shown = None
+        elif snap is not None and any(view.name == name for view in snap.view.teams):
+            self.pick_team(name)
 
     # --- the keys that reach past the window -------------------------------------------------------
 
     def open_key(self) -> None:
         """Enter: from the words' box or the rail, back to the sessions. Else the ticked sessions open, or
-        the picked one: an open one's tab comes to the front, and a team's card brings its Team panel tab
-        (as Enter on its row opens the team's view in the terminal)."""
+        the picked one: an open one's tab comes to the front, and on a team's card the Teams panel comes to the
+        front, eased onto it (as Enter on its row opens the team's view in the terminal)."""
         if self.filter_box.hasFocus() or self.rail.projects.hasFocus():
             self.back_to_board()
             return
@@ -1804,8 +1798,8 @@ class MainWindow(QMainWindow):
             return
         team = self.picked_team()
         if team is not None and not self.selected:
-            self.team_tab(team)
             self.show_teams()
+            self.teams.space.focus(team)
             return
         chosen = self.chosen()
         if not chosen:
@@ -1849,15 +1843,15 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if snap is None:
             return
-        state = self.team_at_hand(panel_else=False)  # the Team panel's over the sessions, else a team picked
+        state = self.team_at_hand(panel_else=False)  # the Teams panel's with the keys on it, else a team picked
         if state is not None:
             self.engine.team_handover(state.team, self.members_now(state))
             return
         gone = self.picked_team()
-        if gone is not None and not self.team_panel_over_sessions():
+        if gone is not None and not self.teams_in_front():
             self.say_note(TEAM_GONE.format(team=gone), 6, "warning")  # its card not yet taken away by a reading
             return
-        session = None if self.team_panel_over_sessions() else snap.sessions.get(self.picked_now())
+        session = None if self.teams_in_front() else snap.sessions.get(self.picked_now())
         if session is None:
             self.say("h hands a session over to a fresh one: pick one.")
             return

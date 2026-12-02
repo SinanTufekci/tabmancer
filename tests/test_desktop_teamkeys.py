@@ -98,14 +98,26 @@ def members_of(name: str = SHOP) -> list[str]:
     return [member.name for member in teams.load()[name].members]
 
 
-def on_the_team_panel(qapp, shown, member: str | None) -> None:
-    """The Team panel in front (T, or Enter on a team's card), this member of shop picked in it (a click)."""
+def on_the_teams_panel(qapp, shown, member: str | None) -> None:
+    """The keys on the Teams panel (T), eased onto shop (a click on its name), this member's dot picked in it (a
+    click on it)."""
     shown.show_teams()
+    shown.teams.space.focus(SHOP)
     qapp.processEvents()
-    assert shown.team_panel_in_front() and shown.team_panel.team == SHOP
+    assert shown.teams_in_front() and shown.team_at_hand().team.name == SHOP
     if member is not None:
-        shown.team_panel.pick_member(member)
-    assert shown.team_panel.picked == member
+        pick_dot(qapp, shown, member)
+    picked = shown.member_at_hand()
+    assert (picked[1].name if picked is not None else None) == member
+
+
+def pick_dot(qapp, shown, member: str) -> None:
+    """A click on shop's member in the Teams panel's space (GraphSpace.clicked: what a press and release on it do)."""
+    space = shown.teams.space
+    space.clicked(space.space.nodes[f"{SHOP}/{member}"])
+    qapp.processEvents()
+    shown.show_teams()  # the keys on the panel again, as after a click in it
+    qapp.processEvents()
 
 
 def test_g_d_and_h_are_in_a_team_menu_in_the_team_views_words(qapp, window):
@@ -146,37 +158,36 @@ def test_g_changes_the_goal_and_the_note_for_the_lead_is_on_the_clipboard_with_y
     assert [session.session_id for session in world.went] == [lead.session_id]
 
 
-def test_g_without_a_team_card_takes_the_team_panels_team_in_front_else_says_how(qapp, window):
+def test_g_without_a_team_card_takes_the_teams_panels_team_else_says_how(qapp, window):
     shown = window()
     assert shown.board.reveal(busy_one(shown).session_id)  # a session's card, not a team's
     press(qapp, shown, "g")
     assert said(shown) == main.GOAL_PICK and not shown.findChildren(GoalDialog)
-    on_the_team_panel(qapp, shown, None)
+    on_the_teams_panel(qapp, shown, None)
     asked = by_key(qapp, shown, "g", GoalDialog)
     assert asked.goal.toPlainText() == teams.load()[SHOP].goal
     asked.reject()
 
 
-def test_s_with_the_team_panel_in_front_starts_its_team(qapp, window, world):
+def test_s_with_the_keys_on_the_teams_panel_starts_its_team(qapp, window, world):
     shown = window()
     members = shown.members_now(shown.snap.team_states[SHOP])
     taking(shown, replace(members["ui"], exit=Exit.CLEAN))
-    assert shown.board.reveal(busy_one(shown).session_id)  # a session's card picked, behind the panel
-    on_the_team_panel(qapp, shown, None)
+    assert shown.board.reveal(busy_one(shown).session_id)  # a session's card picked: s would summarize it
+    on_the_teams_panel(qapp, shown, None)
     press(qapp, shown, "s")
     assert [tab.title for tab in world.tabs] == ["shop: ui"]
 
 
-def test_d_twice_takes_the_member_picked_in_the_team_panel_off_and_tells_the_lead(qapp, window, world):
+def test_d_twice_takes_the_member_picked_in_the_teams_panel_off_and_tells_the_lead(qapp, window, world):
     shown = window()
     lead = shown.members_now(shown.snap.team_states[SHOP])["lead"]
-    on_the_team_panel(qapp, shown, "api")
+    on_the_teams_panel(qapp, shown, "api")
     press(qapp, shown, "d")
     assert said(shown).startswith("Press d again to take api off the team shop. Its sessions stay.")
     assert "api" in members_of()
     press(qapp, shown, "d")
     assert members_of() == ["lead", "ui", "tests"]
-    assert shown.team_panel.picked is None  # everyone's again
     until(qapp, lambda: [m.name for m in shown.snap.team_states[SHOP].team.members] == ["lead", "ui", "tests"])
     assert said(shown).startswith("api is off the team. A note for the lead is on the clipboard")
     assert [session.session_id for session in world.went] == [lead.session_id]
@@ -187,10 +198,10 @@ def test_d_takes_nobody_off_with_none_picked_on_the_lead_or_while_another_tabman
     assert shown.board.reveal(busy_one(shown).session_id)
     press(qapp, shown, "d")
     assert said(shown) == main.PICK_MEMBER
-    on_the_team_panel(qapp, shown, "lead")
+    on_the_teams_panel(qapp, shown, "lead")
     press(qapp, shown, "d")
     assert said(shown).startswith("The lead stays: a team has one.")
-    shown.team_panel.pick_member("ui")
+    pick_dot(qapp, shown, "ui")
     press(qapp, shown, "d")
     with config.locked(teams.FILE):  # another window, or the terminal, changing the teams
         press(qapp, shown, "d")
@@ -213,40 +224,30 @@ def test_h_hands_the_member_whose_row_is_picked_alone_over_asked_how_as_h_asks(q
     assert written == [(ui.session_id, "self")]
 
 
-def with_docs(shown) -> None:
-    """A second made-up team, docs, in the window's reading (shop's line-up under another name)."""
-    shop = shown.snap.team_states[SHOP]
-    shown.snap.team_states["docs"] = replace(shop, team=replace(shop.team, name="docs"))
-
-
-def test_the_team_panel_over_the_sessions_is_at_hand_not_the_card_behind_it(qapp, window, monkeypatch):
+def test_with_the_keys_on_the_teams_panel_its_team_is_at_hand_not_the_card_picked_beside_it(qapp, window,
+                                                                                            monkeypatch):
     shown = window()
-    with_docs(shown)
     handed, closing = [], []
     monkeypatch.setattr(shown.engine, "team_handover", lambda team, members: handed.append(team.name))
     monkeypatch.setattr(shown, "close_team", lambda state: closing.append(state.team.name))
-    assert shown.board.reveal(VM.TEAM_CARD + SHOP)  # shop's card picked on the board
-    shown.show_teams()
-    qapp.processEvents()
-    shown.team_panel.team = "docs"  # the panel over the sessions shows docs (its tab clicked)
-    assert shown.team_panel_over_sessions() and shown.team_at_hand().team.name == "docs"
-    press(qapp, shown, "h")
-    press(qapp, shown, "x")
-    assert handed == ["docs"] and closing == ["docs"]
     asked = []
     monkeypatch.setattr(shown.engine, "handover", lambda session, how=None: asked.append(session))
     closed = next(s for s in shown.snap.sessions.values()  # x hides a closed one (an open one always shows)
                   if s.exit is not Exit.RUNNING and s.session_id not in shown.front.members)
-    assert shown.board.reveal(closed.session_id)  # a session's card behind, the panel with no team
-    shown.show_teams()
-    qapp.processEvents()
-    shown.team_panel.team = None
+    assert shown.board.reveal(closed.session_id)  # a session's card picked in the list
+    on_the_teams_panel(qapp, shown, None)
     press(qapp, shown, "h")
     press(qapp, shown, "x")
-    assert asked == [] and not marks.Marks.load().hidden  # what is out of sight is not handed over nor hidden
-    shown.docks["Sessions"].raise_()  # the sessions in front again: x hides the card picked there
+    assert handed == [SHOP] and closing == [SHOP] and asked == [] and not marks.Marks.load().hidden
+    shown.teams.space.focus(None)  # the keys still on the panel, no team in it: the list's pick is not theirs
     qapp.processEvents()
-    assert not shown.team_panel_over_sessions()
+    assert shown.teams_in_front()
+    press(qapp, shown, "h")
+    press(qapp, shown, "x")
+    assert not marks.Marks.load().hidden and closing == [SHOP] and asked == [] and handed == [SHOP]
+    shown.shown_now().setFocus()  # the keys back on the list: x hides the card picked there
+    qapp.processEvents()
+    assert not shown.teams_in_front()
     press(qapp, shown, "x")
     assert marks.Marks.load().hidden == {closed.session_id}
 
@@ -262,7 +263,7 @@ def test_h_on_a_team_gone_meanwhile_hands_nothing_over_and_says_it_is_gone(qapp,
     assert asked == [] and said(shown) == "There is no team shop any more."  # not "pick one": a card is picked
 
 
-def test_x_on_a_team_with_none_open_hides_it_from_its_card_never_from_the_team_panel(qapp, window):
+def test_x_on_a_team_with_none_open_hides_it_from_its_card_never_from_the_teams_panel(qapp, window):
     """The terminal's team view: x closes the open members' tabs, and with none open says so; the team's
     closed sessions stay in sight. On the team's card (the dashboard's row) x hides them, as the terminal's."""
     shown = window()
@@ -270,32 +271,28 @@ def test_x_on_a_team_with_none_open_hides_it_from_its_card_never_from_the_team_p
     closed = {name: replace(s, session_id=f"closed-{name}", exit=Exit.CLEAN)  # none open: closed copies
               for name, s in shop.sessions.items() if s is not None}
     shown.snap.team_states[SHOP] = replace(shop, sessions=closed)
-    assert shown.board.reveal(VM.TEAM_CARD + SHOP)  # its card picked behind the panel
-    on_the_team_panel(qapp, shown, None)
-    assert shown.team_panel_over_sessions() and not VM.members_open(shown.team_at_hand(), shown.snap.sessions)
+    assert shown.board.reveal(VM.TEAM_CARD + SHOP)  # its card picked in the list
+    on_the_teams_panel(qapp, shown, None)
+    assert not VM.members_open(shown.team_at_hand(), shown.snap.sessions)
     press(qapp, shown, "x")
     press(qapp, shown, "x")
     assert said(shown) == teamkeys.NOBODY_OPEN and not marks.Marks.load().hidden
-    shown.docks["Sessions"].raise_()  # the sessions in front: x on its card hides its closed members
+    shown.shown_now().setFocus()  # the keys back on the list: x on its card hides its closed members
     qapp.processEvents()
-    assert not shown.team_panel_over_sessions() and shown.picked_team() == SHOP
+    assert not shown.teams_in_front() and shown.picked_team() == SHOP
     press(qapp, shown, "x")
     assert marks.Marks.load().hidden == {s.session_id for s in closed.values()}
 
 
-def test_the_team_panel_beside_the_sessions_leaves_what_is_picked_there_at_hand(qapp, window, monkeypatch):
+def test_with_the_keys_on_the_list_what_is_picked_there_is_at_hand(qapp, window, monkeypatch):
     shown = window()
-    with_docs(shown)
     handed = []
     monkeypatch.setattr(shown.engine, "team_handover", lambda team, members: handed.append(team.name))
     monkeypatch.setattr(shown.engine, "handover", lambda session, how=None: handed.append(session.session_id))
-    shown.show_teams()
-    shown.docks["Team"].setFloating(True)  # beside them: both in sight
-    shown.docks["Sessions"].show()
-    shown.docks["Sessions"].raise_()
+    on_the_teams_panel(qapp, shown, None)
+    shown.shown_now().setFocus()  # the Teams panel still on shop, the keys on the list
     qapp.processEvents()
-    shown.team_panel.team = "docs"
-    assert shown.team_panel_in_front() and not shown.team_panel_over_sessions()
+    assert not shown.teams_in_front()
     assert shown.board.reveal(VM.TEAM_CARD + SHOP)
     assert shown.team_at_hand().team.name == SHOP
     press(qapp, shown, "h")
@@ -303,32 +300,32 @@ def test_the_team_panel_beside_the_sessions_leaves_what_is_picked_there_at_hand(
     assert shown.board.reveal(busy.session_id)  # a session's card: h hands it over, never the panel's team
     press(qapp, shown, "h")
     assert handed == [SHOP, busy.session_id]
-    assert shown.team_at_hand().team.name == "docs"  # a, s and g: none picked, the panel's in sight
+    assert shown.team_at_hand().team.name == SHOP  # a, s and g: none picked, the team the panel is on
+    assert shown.team_at_hand(panel_else=False) is None
 
 
-def test_d_with_the_team_panel_over_the_sessions_and_nobody_picked_there_takes_nobody_off(qapp, window):
+def test_d_with_the_keys_on_the_teams_panel_and_no_dot_picked_there_takes_nobody_off(qapp, window):
     shown = window()
     ui = shown.members_now(shown.snap.team_states[SHOP])["ui"]
     shown.set_view("table")
     shown.table.fold(SHOP)
-    assert shown.table.show_key(ui.session_id)  # ui's row picked, then out of sight
-    on_the_team_panel(qapp, shown, None)
+    assert shown.table.show_key(ui.session_id)  # ui's row picked, then the keys on the Teams panel
+    on_the_teams_panel(qapp, shown, None)
     press(qapp, shown, "d")
     press(qapp, shown, "d")
     assert said(shown) == main.PICK_MEMBER and members_of() == ["lead", "api", "ui", "tests"]
 
 
-def test_d_off_a_tables_row_keeps_the_pick_of_another_team_in_the_panel(qapp, window):
+def test_d_off_a_tables_row_keeps_the_dot_picked_in_the_teams_panel(qapp, window):
     shown = window()
-    with_docs(shown)
     api = shown.members_now(shown.snap.team_states[SHOP])["api"]
-    shown.team_panel.team, shown.team_panel.picked = "docs", "api"  # docs' api, picked earlier in the panel
+    shown.teams.space.chosen = f"{SHOP}/tests"  # tests' dot, picked earlier in the panel
     shown.set_view("table")
     shown.table.fold(SHOP)
-    assert shown.table.show_key(api.session_id) and not shown.team_panel_in_front()
+    assert shown.table.show_key(api.session_id) and not shown.teams_in_front()
     press(qapp, shown, "d")
     press(qapp, shown, "d")
-    assert members_of() == ["lead", "ui", "tests"] and shown.team_panel.picked == "api"
+    assert members_of() == ["lead", "ui", "tests"] and shown.teams.space.chosen == f"{SHOP}/tests"
 
 
 def test_h_alone_on_a_member_asks_how_and_the_engines_way_writes(qapp, window, monkeypatch):

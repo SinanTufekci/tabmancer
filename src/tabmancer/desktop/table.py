@@ -8,7 +8,7 @@ state changed (rowwords.changed), as in the terminal: fading, or held then put o
 The pick is shared with the Board's: it goes out (picked) in the drawer's words, a session's id or a
 team's card (viewmodel.TEAM_CARD + its name). A team's row unfolds its members under it (e, a click on
 its ▸, a double-click; E every team), as in the terminal, where Enter on it opens the team's view (in
-the window, its Team panel tab); the cursor never rests on a heading. A row ticked (Space, or a click
+the window, the Teams panel eased onto it); the cursor never rests on a heading. A row ticked (Space, or a click
 on its [ ]) shows [x], as there; the Open as column says how m left it.
 
 Look 2 (Sinan's pick, 2026-11-30): the same words, drawn as an app draws them: the window's font (mono for ids,

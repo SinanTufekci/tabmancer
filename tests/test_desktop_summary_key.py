@@ -200,7 +200,7 @@ def test_the_drawers_summary_button_does_as_s(qapp, window, model):
     until(qapp, lambda: model.asked == [session.session_id])
 
 
-def test_s_still_starts_a_team_and_the_team_panel_over_the_sessions_takes_its_team(qapp, window, model, monkeypatch):
+def test_s_still_starts_a_team_and_with_the_keys_on_the_teams_panel_takes_its_team(qapp, window, model, monkeypatch):
     shown = window()
     asking(shown, model)
     started = []
@@ -208,36 +208,34 @@ def test_s_still_starts_a_team_and_the_team_panel_over_the_sessions_takes_its_te
     assert shown.board.reveal(VM.TEAM_CARD + SHOP)
     press_s(qapp, shown)
     assert started == [SHOP]
-    assert shown.board.reveal(closed_one(shown).session_id)  # a session's card behind the Team panel
+    assert shown.board.reveal(closed_one(shown).session_id)  # a session's card picked in the list
     shown.show_teams()
+    shown.teams.space.focus(SHOP)
     qapp.processEvents()
-    shown.team_panel.team = SHOP
-    assert shown.team_panel_over_sessions()
+    assert shown.teams_in_front()
     press_s(qapp, shown)
     assert started == [SHOP, SHOP] and model.asked == []
-    shown.team_panel.team = None  # the panel over them with no team: the card behind is out of sight
+    shown.teams.space.focus(None)  # the keys on the panel with no team in it: not the list's pick
     press_s(qapp, shown)
     assert started == [SHOP, SHOP] and model.asked == [] and said(shown) == main.START_ELSEWHERE
 
 
-def test_s_with_the_team_panel_beside_the_sessions_summarizes_the_card_picked(qapp, window, model, monkeypatch):
+def test_s_with_the_keys_on_the_list_summarizes_the_card_picked(qapp, window, model, monkeypatch):
     shown = window()
     asking(shown, model)
     started = []
     monkeypatch.setattr(shown.front, "start_team", lambda team, members: started.append(team.name))
     shown.show_teams()
-    shown.docks["Team"].setFloating(True)  # beside them: both in sight
-    shown.docks["Sessions"].show()
-    shown.docks["Sessions"].raise_()
+    shown.teams.space.focus(SHOP)
+    shown.shown_now().setFocus()  # the Teams panel on shop, the keys on the list
     qapp.processEvents()
-    shown.team_panel.team = SHOP
-    assert shown.team_panel_in_front() and not shown.team_panel_over_sessions()
+    assert not shown.teams_in_front()
     session = closed_one(shown)
     assert shown.board.reveal(session.session_id)
     press_s(qapp, shown)
     until(qapp, lambda: model.asked == [session.session_id])
     assert started == []
-    shown.board.pick = None  # nothing picked: the panel's team, as a and g take it
+    shown.board.pick = None  # nothing picked: the team the Teams panel is on, as a and g take it
     press_s(qapp, shown)
     assert started == [SHOP]
 
@@ -263,6 +261,6 @@ def test_s_with_nothing_picked_says_what_it_does(qapp, window, model):
     shown = window()
     asking(shown, model)
     shown.board.pick = None
-    assert not shown.team_panel_in_front()
+    assert not shown.teams_in_front() and shown.teams.space.focus_on() is None
     press_s(qapp, shown)
     assert said(shown) == main.START_ELSEWHERE and model.asked == []

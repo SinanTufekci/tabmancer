@@ -157,7 +157,7 @@ def test_s_on_a_session_starts_no_team_it_summarizes_that_session(qapp, window, 
     assert dict(shown.drawer.offered)["s"] == "Summary"  # the terminal's word for s on a session
 
 
-def test_a_team_tab_picked_while_a_new_team_comes_keeps_the_panel_on_it(qapp, window):
+def test_a_team_picked_while_a_new_team_comes_keeps_the_teams_panel_on_it(qapp, window):
     shown = window()
     snap = shown.snap
     (view,) = snap.view.teams
@@ -169,10 +169,10 @@ def test_a_team_tab_picked_while_a_new_team_comes_keeps_the_panel_on_it(qapp, wi
         qapp.processEvents()
 
     teams_shown("made-up other")
-    tabs = shown.team_panel.tabs
+    space = shown.teams.space
     shown.show_new_team("made-up new")  # T made it; no member has run yet
-    assert shown.new_team_shown is not None and shown.team_panel.team == SHOP
-    QTest.mouseClick(tabs, Qt.MouseButton.LeftButton, pos=tabs.tabRect(1).center())  # meanwhile, another team
-    assert shown.team_panel.team == "made-up other" and shown.new_team_shown is None
+    assert shown.new_team_shown is not None and space.focused == "made-up new"
+    space.team_picked.emit("made-up other")  # meanwhile, another team's name clicked
+    assert space.focused == "made-up other" and shown.new_team_shown is None
     teams_shown("made-up other", "made-up new")  # it shows now: the panel stays where it was put
-    assert shown.team_panel.team == "made-up other" and tabs.currentIndex() == 1
+    assert space.focused == "made-up other" and shown.new_team_shown is None

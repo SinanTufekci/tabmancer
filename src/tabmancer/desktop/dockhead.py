@@ -64,6 +64,8 @@ class DockHead(QWidget):
                            f" QToolButton:hover {{ background: {look.RAISED}; }}")
         self.setFixedHeight(HEIGHT)
         row = QHBoxLayout(self)
+        self.row = row
+        self.extras: list[QToolButton] = []  # a panel's own buttons, in words, left of float (add_button)
         row.setContentsMargins(16, 14, 8, 4)
         row.setSpacing(0)
         self.title = QLabel(dock.windowTitle())
@@ -106,6 +108,24 @@ class DockHead(QWidget):
         made.clicked.connect(slot)
         return made
 
+    def add_button(self, words: str, tip: str, slot) -> QToolButton:
+        """A button of the panel's own, in words, left of float (the Teams panel's New team); Bit's room ends
+        before it."""
+        made = QToolButton()
+        made.setObjectName("dockhead-extra")
+        made.setText(words)
+        made.setFont(look.ui_font(9))
+        made.setStyleSheet(f"color: {look.QUIET}; padding: 2px 8px;")
+        made.setToolTip(tip)
+        made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        made.clicked.connect(slot)
+        at = self.row.indexOf(self.floater)
+        self.row.insertWidget(at, made)
+        self.row.insertSpacing(at + 1, BUTTONS_GAP)
+        self.extras.append(made)
+        self.settle()
+        return made
+
     def retitle(self, title: str) -> None:
         self.title.setText(title)
         self.settle()
@@ -136,7 +156,7 @@ class DockHead(QWidget):
     def mark(self) -> None:
         """Bit's room on the panel, in its coordinates: past the words to before the first button shown."""
         words = self.count if self.count.isVisibleTo(self) else self.title
-        shown = [made for made in (self.floater, self.closer) if made.isVisibleTo(self)]
+        shown = [made for made in (*self.extras, self.floater, self.closer) if made.isVisibleTo(self)]
         end = shown[0].geometry().left() if shown else self.width() - self.layout().contentsMargins().right()
         left = self.mapTo(self.dock, words.geometry().topRight()).x() + 1 + ROOM
         right = self.mapTo(self.dock, self.rect().topLeft()).x() + end - ROOM

@@ -8,10 +8,11 @@ the snapshot (sessionwords.read_inputs): its team and member, its effort, its fo
 its context cap, how it opens (as m in the window changed it: modes), and what Enter does with the
 sessions ticked in the window (ticked).
 
-A team's card: no picture of the team (Sinan's call, 2026-12-02: the Teams panel's space and the Team
-tab show it), but its head,
-goal and closed note as the terminal's preview says them (teamwords.team_detail, counting its members open
-as the list has them), who needs you and a line a member; a member's session as any other's.
+A team's card: no picture of the team (Sinan's call, 2026-12-02: the Teams panel's space shows it, Enter
+eases it onto the team), but its head, goal and closed note as the terminal's preview says them
+(teamwords.team_detail, counting its members open as the list has them), who needs you, a line a member, and
+under them the team's messages, newest first (history.History: more as the Preview is scrolled to its end);
+a member's session as any other's.
 
 The buttons are the keys the terminal's footer offers on that row (footer.allowed), worded as its
 footer words them; each runs the window's own action for its key, and is greyed, saying why, while
@@ -35,6 +36,7 @@ from ..launch import Mode
 from ..sessions import Session
 from ..store import DashSnapshot
 from . import look
+from .history import History
 from .summaries import Summarizer
 from .widgets import facts_html, last_words, text_label, tone_colour
 
@@ -50,6 +52,8 @@ BUTTONS = (("Enter", "open", "Open"), ("s", "summarize", "Summary"), ("p", "prom
            ("x", "hide", "Hide"))
 # A team card's own, after the footer's: the saved teams to delete one (d twice; main.delete_team_key).
 TEAM_BUTTONS = (("Del", "delete_team", teamkeys.DELETE_BUTTON),)
+TEAM_ENTER = "focus it in Teams"  # what Enter does on a team's card: the Teams panel eases onto it
+TEAM_ENTER_BUTTON = "Focus in Teams"  # its button (the terminal's footer still says Team view: its own)
 PER_ROW = 3  # at most
 # The buttons' pictures, left of their words: Segoe Fluent Icons' glyphs (Windows 11; Segoe MDL2 Assets, Windows
 # 10's, has the same codes), by key. Where neither font is installed (Linux, macOS) a button is its words alone.
@@ -184,6 +188,10 @@ class Drawer(QScrollArea):
         self.grid.setSpacing(6)
         column.addWidget(self.buttons)
         self.said = self.label(column, 9)
+        self.history = History()  # a team's messages, under its members
+        self.history.follow(self)
+        self.history.hide()
+        column.addWidget(self.history)
         self.facts_heading = text_label("FACTS", look.MUTED, 8.5, bold=True)
         column.addWidget(self.facts_heading)
         self.facts = self.label(column, 9)
@@ -224,6 +232,7 @@ class Drawer(QScrollArea):
         self.offer([])
         self.place_buttons()
         self.facts_heading.hide()
+        self.history.hide()
 
     def show_session(self, snap: DashSnapshot, session: Session, found: tuple[str, int, int] | None) -> None:
         members = member_ids(snap.team_states)
@@ -245,6 +254,7 @@ class Drawer(QScrollArea):
         self.place_buttons()
         self.rows = (view.said, view.facts)
         self.said.setText(rows_html(self.rows[0]))
+        self.history.hide()
         self.facts_heading.show()
         self.facts.setText(rows_html(self.rows[1]))
 
@@ -262,7 +272,7 @@ class Drawer(QScrollArea):
         self.name.setText(look.span(f"needs you: {', '.join(needing)}", f"bold {look.RED}") if needing else "")
         self.title.setText(cell_html(words.goal))
         self.enter.setText(cell_html(words.closed) if words.closed else
-                           look.span("⏎ ", f"bold {self.accent}") + look.span("team view", self.accent))
+                           look.span("⏎ ", f"bold {self.accent}") + look.span(TEAM_ENTER, self.accent))
         at_work = bool(open_now)
         row = footer.row(snap.sessions.values(), (name, at_work, False), None, 0, member_ids(snap.team_states))
         stopped = any(session is not None and VM.at_limit(session) for session in state.sessions.values())
@@ -277,6 +287,8 @@ class Drawer(QScrollArea):
                          + look.span("  ·  ", look.DIM) + facts_html(member, leave_out_model=False)
                          + "<br>" + last_words(member, colours))
         self.said.setText("<br><br>".join(lines))
+        self.history.set(name, state.said, colours)
+        self.history.show()
         self.rows = ([], [])
         self.facts_heading.hide()
         self.facts.setText("")
@@ -294,6 +306,8 @@ class Drawer(QScrollArea):
                               own=(), sessions=snap.sessions.values(), at=lambda: row) is not True:
                 continue
             said = footer.words(action, row, 0) or ("Unpin" if action == "pin" and pinned else words)
+            if action == "open" and row[0] in ("team", "team-closed"):
+                said = TEAM_ENTER_BUTTON
             out.append((key, said))
         return out
 
@@ -373,5 +387,7 @@ class Drawer(QScrollArea):
             document = QTextDocument()
             document.setHtml(made.text())
             parts.append(document.toPlainText())
+            if made is self.said and not self.history.isHidden():
+                parts.append(self.history.plain())
         return "\n".join(part for part in parts if part)
 

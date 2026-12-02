@@ -264,7 +264,7 @@ def test_join_has_the_members_join_and_open_and_the_lead_told_as_the_terminals_t
     shown.front.settle()
     until(qapp, lambda: bool(world.typed))
     assert world.typed == [(lead.session_id, "Docs joins")] and shown.engine.state.notes == {}
-    assert shown.team_panel_in_front() and shown.team_panel.team == SHOP  # its view: its tab picked in the panel
+    assert shown.teams.space.focused == SHOP  # its view: the Teams panel eased onto it
 
 
 def test_join_with_typing_off_is_said_and_its_goal_put_on_the_clipboard(qapp, window, world, monkeypatch):

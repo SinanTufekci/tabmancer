@@ -244,6 +244,103 @@ def test_a_click_on_a_dot_picks_its_session_and_one_on_a_team_name_the_team(qapp
     assert len(picked) == 1  # you: nothing to pick
 
 
+
+def two_teams(qapp, size=(640, 420)):
+    """shop (four) and docs (two) with a lone session tied to you, settled."""
+    lone = G.Member("", "Fix it", state="idle", session="lone-id")
+    shown = members() + members("docs", ("lead", "site")) + [lone]
+    space, clock = made(qapp, shown, {G.pair("/lone-id", G.YOU): ("you", 0)}, size=size)
+    run(space, clock)
+    return space, clock
+
+
+def test_focus_eases_onto_a_team_nearer_dims_the_rest_and_fit_lets_it_go(qapp):
+    space, clock = two_teams(qapp)
+    whole = space.cam.s
+    assert space.focused is None and space.focus_on() is None
+    assert space.footer_words() == "click a team: focus it · double click fits"
+    space.focus("docs")
+    assert space.focused == space.focus_on() == "docs" and space.fitting and space.frames.isActive()
+    run(space, clock)
+    nodes = space.space.nodes
+    assert space.cam.s > whole and space.cam.s <= G.FOCUS_MOST  # nearer, never past FOCUS_MOST
+    docs = [n for n in nodes.values() if n.team == "docs"]
+    middle = (min(n.x - n.half for n in docs) + max(n.x + n.half for n in docs)) / 2
+    assert space.cam.x == pytest.approx(middle, abs=1)  # its own boxes in the middle of the view
+    assert {n.key: n.shade for n in nodes.values()} == {
+        **{n.key: 1.0 for n in docs}, **{n.key: G.DIMMED for n in nodes.values() if n.team != "docs"}}
+    assert space.footer_words() == "docs · Esc or a click on the ground: all teams"
+    assert space.rank(nodes["shop/lead"], set()) == G.RANKS["lead"] + 10  # its words give way to the team in focus
+    assert space.rank(nodes["docs/lead"], set()) == G.RANKS["lead"]
+    space.grab()
+    kept = space.cache
+    space.focus("docs")  # again: nothing new, the still picture kept
+    assert kept is not None and space.cache is kept and not space.frames.isActive()
+    space.fit()
+    run(space, clock)
+    assert space.focused is None and all(n.shade == 1.0 for n in nodes.values())
+    assert space.cam.s == pytest.approx(whole, abs=0.01)
+
+
+def test_you_stay_lit_with_a_focused_team_tied_to_you_and_a_team_not_there_dims_nothing(qapp):
+    space, clock = two_teams(qapp)
+    you = space.space.nodes[G.YOU]
+    space.focus("shop")
+    assert space.shade_aim(you) == G.DIMMED  # nobody of shop waits for you
+    space.set_members(members(states={"api": "needs"}) + members("docs", ("lead", "site")),
+                      {G.pair("shop/api", G.YOU): ("you", 0)})
+    run(space, clock)
+    assert space.shade_aim(you) == 1.0  # api waits for you: you are part of the picture
+    space.focus("docs")
+    assert space.shade_aim(you) == G.DIMMED  # tied to another team than the one in focus
+    space.focus("shop")
+    space.focus("gone-team")
+    assert space.focus_on() is None and space.shade_aim(space.space.nodes["docs/site"]) == 1.0
+    space.focus(None)
+    space.hovered = "docs/site"  # hover lights any dot, focus or not
+    space.focus("shop")
+    assert space.shade_aim(space.space.nodes["docs/site"]) == 1.0
+
+
+def test_a_click_on_a_lead_or_a_name_focuses_its_team_a_member_is_picked_and_the_ground_lets_go(qapp):
+    space, clock = two_teams(qapp)
+    picked, teams_picked = [], []
+    space.picked.connect(lambda team, session: picked.append((team, session)))
+    space.team_picked.connect(teams_picked.append)
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=screen(space, "docs/lead").toPoint())
+    assert space.focused == "docs" and teams_picked == ["docs"] and picked == [] and space.chosen is None
+    run(space, clock)
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=screen(space, "docs/lead").toPoint())
+    assert picked == [("docs", "docs-lead-id")] and space.chosen == "docs/lead"  # in focus: picked as any
+    space.clicked(space.space.nodes["shop/api"])  # another team's member: picked, its team in focus
+    assert picked[-1] == ("shop", "shop-api-id") and space.focused == "shop" and teams_picked == ["docs"]
+    space.clicked(space.space.nodes["/lone-id"])  # a lone session: the focus let go
+    assert picked[-1] == ("", "lone-id") and space.focused is None
+    run(space, clock)
+    space.grab()
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.labels["shop"].center().toPoint())
+    assert space.focused == "shop" and teams_picked == ["docs", "shop"]
+    run(space, clock)
+    ground = QPoint(4, 4)
+    assert space.node_at(QPointF(ground)) is None and space.team_at(QPointF(ground)) is None
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=ground)
+    assert space.focused is None and teams_picked == ["docs", "shop"]
+
+
+def test_a_right_click_on_a_dot_with_a_session_asks_for_its_menu(qapp):
+    from PySide6.QtGui import QContextMenuEvent
+
+    space, _ = two_teams(qapp)
+    asked = []
+    space.menu_asked.connect(lambda team, session, at: asked.append((team, session, at)))
+    for key in ("shop/ui", G.YOU):
+        at = screen(space, key).toPoint()
+        space.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, at, space.mapToGlobal(at)))
+    (said,) = asked  # you: no menu
+    assert said == ("shop", "shop-ui-id", space.mapToGlobal(screen(space, "shop/ui").toPoint()))
+    assert space.chosen == "shop/ui"
+
+
 def test_a_drag_moves_the_dot_and_the_space_follows_without_the_view(qapp):
     space, clock = made(qapp, members())
     run(space, clock)

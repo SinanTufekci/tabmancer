@@ -129,7 +129,7 @@ GOAL_KEYS = [("Ctrl+S", "save"), ("Enter", "a new line"), ("Esc", "cancel")]
 
 
 def team_title(words: str, team: str) -> str:
-    """A team key's dialog title with the team it acts on: 'The team's goal · shop' (a key from the Team panel
+    """A team key's dialog title with the team it acts on: 'The team's goal · shop' (a key from the Teams panel
     or a team's card shows no team around it)."""
     return f"{words} · {team}" if team else words
 

@@ -26,7 +26,7 @@ from test_desktop_front import read, taking
 from test_desktop_handover import until
 
 from tabmancer import claudeupdate, config, demo, launch, shutdowns, teams, workspaces
-from tabmancer.desktop import frame, look, teampanel
+from tabmancer.desktop import frame, look
 from tabmancer.desktop.newsession import NewSessionDialog
 from tabmancer.desktop.newteam import NewTeamDialog
 from tabmancer.newforms import home_as_tilde
@@ -107,8 +107,9 @@ def said(shown) -> str:
     return shown.bit_line.text()
 
 
-def in_front(shown) -> bool:
-    return not shown.docks["Team"].visibleRegion().isEmpty()
+def on_team(shown, name: str) -> bool:
+    """The Teams panel in sight, eased onto that team."""
+    return not shown.docks["Teams"].visibleRegion().isEmpty() and shown.teams.space.focused == name
 
 
 def test_n_starts_a_fresh_session_for_each_line_in_the_rails_project_ticked(qapp, window, world, tmp_path):
@@ -127,7 +128,7 @@ def test_n_starts_a_fresh_session_for_each_line_in_the_rails_project_ticked(qapp
     assert not open_of(shown, NewSessionDialog) and set(teams.load()) == before and shown.new_team_shown is None  # apart
 
 
-def test_n_linked_lines_start_as_a_team_of_peers_shown_in_the_team_panel(qapp, window, world, tmp_path):
+def test_n_linked_lines_start_as_a_team_of_peers_the_teams_panel_eased_onto_it(qapp, window, world, tmp_path):
     here = made_up_lab(tmp_path)
     shown = window()
     before = set(teams.load())
@@ -142,7 +143,7 @@ def test_n_linked_lines_start_as_a_team_of_peers_shown_in_the_team_panel(qapp, w
     team = teams.load()[name]
     assert folder_key(team.cwd) == folder_key(str(here)) and sorted(m.name for m in team.members) == ["api", "ui"]
     assert sorted(t.title for t in world.tabs) == [f"{name}: api", f"{name}: ui"]  # peers: no lead
-    assert in_front(shown) and shown.new_team_shown is not None and shown.new_team_shown[0] == name  # shows once run
+    assert on_team(shown, name) and shown.new_team_shown is not None and shown.new_team_shown[0] == name  # picked once run
 
 
 def test_n_linked_while_another_tabmancer_changes_the_teams_starts_nothing_and_says_so(qapp, window, world, tmp_path):
@@ -160,7 +161,7 @@ def test_n_linked_while_another_tabmancer_changes_the_teams_starts_nothing_and_s
     assert look.AMBER in shown.bit_line.styleSheet() and not world.tabs and teams.load() == before
 
 
-def test_t_brings_the_team_panel_and_t_again_makes_a_new_team_started_members_first(qapp, window, world, tmp_path):
+def test_t_brings_the_teams_panel_and_t_again_makes_a_new_team_started_members_first(qapp, window, world, tmp_path):
     from tabmancer.desktop import main
 
     here = made_up_lab(tmp_path)
@@ -170,10 +171,12 @@ def test_t_brings_the_team_panel_and_t_again_makes_a_new_team_started_members_fi
     gone = min(running)
     taking(shown, replace(shop.sessions[gone], exit=Exit.CLEAN))  # one of shop's members closed since
     snap = shown.snap
-    assert not in_front(shown)
+    shown.table.setFocus()
+    qapp.processEvents()
+    assert not shown.teams_in_front()
     shown.actions_by_key["T"].trigger()
     qapp.processEvents()
-    assert in_front(shown) and said(shown) == main.TEAMS_SAID
+    assert shown.teams_in_front() and said(shown) == main.TEAMS_SAID
     assert not open_of(shown, NewTeamDialog)
     picked = next(s for s in snap.sessions.values() if s.cwd and s.title == "Fix the login redirect loop")
     shown.board.reveal(picked.session_id)
@@ -189,24 +192,29 @@ def test_t_brings_the_team_panel_and_t_again_makes_a_new_team_started_members_fi
     team = teams.load()["made-up-team"]
     assert folder_key(team.cwd) == folder_key(str(here)) and not world.quiet
     assert [t.title for t in world.tabs] == ["made-up-team: api", "made-up-team: lead"]  # the lead last
-    assert team.members[0].lead and in_front(shown) and shown.new_team_shown[0] == "made-up-team"
+    assert team.members[0].lead and on_team(shown, "made-up-team") and shown.new_team_shown[0] == "made-up-team"
 
 
-def test_the_team_panels_new_team_button_opens_the_dialog(qapp, window):
-    """New team, right of the Team panel's tabs: the new-team dialog, as T again does with the panel in front."""
+def test_the_teams_panels_new_team_button_opens_the_dialog(qapp, window):
+    """New team, in the Teams panel's head left of float: the new-team dialog, as T again does with the panel in
+    front."""
+    from tabmancer.desktop import main
+
     shown = window()
     shown.show_teams()
     qapp.processEvents()
-    button = shown.team_panel.new_button
-    assert button.isVisible() and button.text() == teampanel.NEW_TEAM
-    tabs = shown.team_panel.tabs
-    assert button.geometry().left() >= tabs.geometry().right()  # right of the tabs
+    head = shown.docks["Teams"].titleBarWidget()
+    (button,) = head.extras
+    assert button.isVisible() and button.text() == main.NEW_TEAM and button.toolTip() == main.NEW_TEAM_TIP
+    assert button.geometry().right() < head.floater.geometry().left()  # left of float
+    dock = shown.docks["Teams"]
+    assert dock.property("bitRight") < head.mapTo(dock, button.geometry().topLeft()).x()  # Bit's room ends before it
     QTimer.singleShot(0, button.click)
     until(qapp, lambda: isinstance(QApplication.activeWindow(), NewTeamDialog))
     (asked,) = open_of(shown, NewTeamDialog)
     asked.reject()
     qapp.processEvents()
-    assert in_front(shown) and not open_of(shown, NewTeamDialog)
+    assert not shown.docks["Teams"].visibleRegion().isEmpty() and not open_of(shown, NewTeamDialog)
 
 
 def test_a_new_team_while_another_tabmancer_changes_the_teams_is_not_made_and_said(qapp, window, world, tmp_path):
@@ -243,18 +251,19 @@ def test_with_typing_off_a_goal_a_team_at_work_has_or_adds_to_is_said_and_put_on
     assert teams.load() == before and not world.tabs and shown.new_team_shown is None
 
 
-def test_a_team_just_made_has_its_tab_picked_once_a_reading_shows_it_for_a_while(qapp, window, monkeypatch):
+def test_a_team_just_made_is_picked_once_a_reading_shows_it_for_a_while(qapp, window, monkeypatch):
     shown = window()
-    panel = shown.team_panel
     picked = []
-    monkeypatch.setattr(shown, "team_tab", picked.append)
-    assert panel.names == ["shop"] and teampanel.NO_TEAM.startswith("No team yet. New team starts one")
-    shown.show_new_team("made-up later")  # no member has run yet: not in the panel
+    pick = shown.pick_team
+    monkeypatch.setattr(shown, "pick_team", lambda name: (picked.append(name), pick(name)))
+    assert [view.name for view in shown.snap.view.teams] == ["shop"]
+    shown.show_new_team("made-up later")  # no member has run yet: not listed
     read(qapp, shown)
-    assert shown.new_team_shown[0] == "made-up later" and not picked and in_front(shown)  # still waited for
+    assert shown.new_team_shown[0] == "made-up later" and not picked and on_team(shown, "made-up later")  # waited for
     shown.new_team_shown = ("shop", time.monotonic() + 30)  # as if made a moment ago: the next reading picks it
     read(qapp, shown)
-    assert picked == ["shop"] and shown.new_team_shown is None
+    assert picked == ["shop"] and shown.new_team_shown is None and shown.picked_team() == "shop"
+    assert shown.teams.space.focused == "shop"
     shown.new_team_shown = ("shop", time.monotonic() - 1)  # too late: forgotten, nothing picked
     read(qapp, shown)
     assert picked == ["shop"] and shown.new_team_shown is None

@@ -418,8 +418,8 @@ class WindowFront(QObject):
         self.window().poll()
 
     def show_team(self, team: teams.Team) -> None:
-        """Its own view (members joined it, Join): the Team panel to the front, its tab picked as soon as a
-        reading has it (MainWindow.show_new_team)."""
+        """Its own view (members joined it, Join): the Teams panel to the front, eased onto it, its row
+        picked as soon as a reading has it (MainWindow.show_new_team)."""
         self.window().show_new_team(team.name)
 
     def go_to_tab(self, session: Session) -> None:

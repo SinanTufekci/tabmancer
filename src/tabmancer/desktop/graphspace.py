@@ -36,7 +36,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
@@ -101,6 +101,8 @@ HALO = 1.5  # the ground round each word: a link passing under it stays under it
 FOOT = 20.0
 FIT_PAD = 10.0  # world units round the boxes when the view fits them
 FIT_MOST = 1.0  # a fit never zooms in past this: one small team's words stay at their size (the wheel can)
+FOCUS_MOST = 1.6  # a focused team is eased onto, in to this at most
+DIMMED = 0.22  # what is left of the dots a focus leaves out (hover still lights any)
 TEAM_PX = 12  # a team's name, the same size at any zoom
 TEAM_ABOVE = 20.0  # pixels from its highest dot's top to its name's
 NARROW = QSize(160, 150)  # under this the Teams cards stand in for the space
@@ -380,7 +382,8 @@ class GraphSpace(QWidget):
     """The space. set_members() gives it the open members and the wires each poll, send() a message to fly."""
 
     picked = Signal(str, str)  # a member's team and its session: the Preview follows it
-    team_picked = Signal(str)  # a click on a team's name
+    team_picked = Signal(str)  # a click on a team's name, or on a lead of a team not in focus: the team's card
+    menu_asked = Signal(str, str, QPoint)  # a right-click on a dot: its team, its session, where
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
@@ -393,6 +396,7 @@ class GraphSpace(QWidget):
         self.ripples: list[tuple[str, float, str]] = []  # receiver, when, colour
         self.hovered: str | None = None
         self.chosen: str | None = None
+        self.focused: str | None = None  # the team eased onto (focus): the rest dimmed
         self.dragging: str | None = None
         self.panning: QPointF | None = None
         self.pressed: QPointF | None = None
@@ -412,6 +416,7 @@ class GraphSpace(QWidget):
         self.unlit.timeout.connect(self.redraw)
         self.breaths = Breaths(self)  # on teamgraph's Beat with every other picture that breathes
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # T brings the keys here: T again makes a team
         self.paints = 0
         self.full = True  # each frame draws the whole picture (reshaping), else the still one is kept
 
@@ -790,16 +795,32 @@ class GraphSpace(QWidget):
         return ((point.x() - self.width() / 2) / self.cam.s + self.cam.x,
                 (point.y() - self.view_height() / 2) / self.cam.s + self.cam.y)
 
+    def focus(self, team: str | None) -> None:
+        """Ease onto a team (its dots fill the view, in to FOCUS_MOST; the rest dim), or back to them all (None)."""
+        team = team or None
+        if team == self.focused and self.fitting:
+            return
+        self.focused = team
+        self.fitting = True
+        self.redraw()
+
+    def focus_on(self) -> str | None:
+        """The team in focus while it has a dot in the space; None else (nothing dims for a team not there)."""
+        team = self.focused
+        return team if team is not None and any(n.team == team for n in self.space.alive()) else None
+
     def aim_fit(self) -> None:
-        """The boxes in view, and room over them for the teams' names (pixels: the same at any zoom)."""
-        nodes = self.space.alive()
+        """The boxes in view, and room over them for the teams' names (pixels: the same at any zoom); with a
+        team in focus, its own boxes only, nearer."""
+        focus = self.focus_on()
+        nodes = [n for n in self.space.alive() if n.team == focus] if focus is not None else self.space.alive()
         left = min(n.x - n.half for n in nodes) - FIT_PAD
         right = max(n.x + n.half for n in nodes) + FIT_PAD
         top = min(n.y - n.radius for n in nodes) - FIT_PAD
         bottom = max(n.y - n.radius + n.below for n in nodes) + FIT_PAD
         above = TEAM_ABOVE + 6 if any(n.team for n in nodes) else 0.0
         s = min(self.width() / max(1.0, right - left), (self.view_height() - above) / max(1.0, bottom - top))
-        s = max(0.2, min(FIT_MOST, s))
+        s = max(0.2, min(FOCUS_MOST if focus is not None else FIT_MOST, s))
         self.aim = Camera((left + right) / 2, (top + bottom) / 2 - above / 2 / s, s)
 
     def neighbours(self, key: str) -> set[str]:
@@ -810,9 +831,18 @@ class GraphSpace(QWidget):
         return out
 
     def shade_aim(self, node: Node) -> float:
-        if self.hovered is None:
+        if self.hovered is not None:
+            return 1.0 if node.key in self.neighbours(self.hovered) else FADED
+        focus = self.focus_on()
+        if focus is None or node.team == focus:
             return 1.0
-        return 1.0 if node.key in self.neighbours(self.hovered) else FADED
+        return 1.0 if node.key == YOU and any(n.team == focus for n in self.ties_of(node.key)) else DIMMED
+
+    def ties_of(self, key: str) -> list[Node]:
+        """The dots tied to this one (kin left out)."""
+        nodes = self.space.nodes
+        return [nodes[other] for link in self.space.links.values() if key in (link.a, link.b) and link.kind != "kin"
+                for other in (link.a, link.b) if other != key and other in nodes]
 
     def node_at(self, point: QPointF) -> str | None:
         best, near = None, math.inf
@@ -1012,11 +1042,13 @@ class GraphSpace(QWidget):
         (and you), working, the rest."""
         if n.key in lit:
             return -1 if n.key == self.hovered else 0
+        focus = self.focus_on()
+        after = 10 if focus is not None and n.team != focus and n.key != YOU else 0  # the team in focus first
         if n.state == "needs":
-            return RANKS["needs"]
+            return RANKS["needs"] + after
         if n.lead or n.key == YOU:
-            return RANKS["lead"]
-        return RANKS.get(n.state, 4)
+            return RANKS["lead"] + after
+        return RANKS.get(n.state, 4) + after
 
     def word_spots(self, now: float, order: list[Node], lit: set[str]) -> list[tuple[Node, tuple, QRectF, float]]:
         """Each dot's words to draw (runs, where, how seen): its name, then its model line, at their own size at
@@ -1062,7 +1094,8 @@ class GraphSpace(QWidget):
         """The foot's words: the dot picked ('shop · api'; a lone session by its title alone), else the hint."""
         chosen = self.space.nodes.get(self.chosen) if self.chosen else None
         if chosen is None:
-            return "click: its session · double click fits"
+            return (f"{self.focused} · Esc or a click on the ground: all teams" if self.focused
+                    else "click a team: focus it · double click fits")
         return " · ".join(part for part in (chosen.team, chosen.name) if part)
 
     def draw_foot(self, p: QPainter) -> None:
@@ -1183,8 +1216,7 @@ class GraphSpace(QWidget):
             if n is not None:
                 n.fx = n.fy = None
                 if click:
-                    self.chosen = n.key
-                    self.picked.emit(n.team, n.session)
+                    self.clicked(n)
             self.dragging = None
             self.space.target = 0.0
             if not self.lively():
@@ -1193,10 +1225,33 @@ class GraphSpace(QWidget):
         elif click and event.button() == Qt.MouseButton.LeftButton:
             team = self.team_at(point)
             if team is not None:
+                self.focus(team)
                 self.team_picked.emit(team)
+            elif self.node_at(point) is None and self.focused is not None:  # the ground: back to them all
+                self.focus(None)
         self.panning = self.pressed = None
         self.wake(physics=False)
         self.update()
+
+    def clicked(self, n: Node) -> None:
+        """A dot clicked: a lead of a team not in focus eases onto its team (its card in the Preview); any
+        other member is picked (the Preview follows it, d and H act on it), its team in focus; a lone
+        session picked, the focus let go."""
+        if n.lead and n.team and n.team != self.focused:
+            self.focus(n.team)
+            self.team_picked.emit(n.team)
+            return
+        self.chosen = n.key
+        self.focus(n.team or None)
+        self.picked.emit(n.team, n.session)
+
+    def contextMenuEvent(self, event) -> None:
+        key = self.node_at(QPointF(event.pos()))
+        n = self.space.nodes.get(key) if key is not None else None
+        if n is not None and key != YOU and n.session:
+            self.chosen = n.key
+            self.redraw()
+            self.menu_asked.emit(n.team, n.session, event.globalPos())
 
     def mouseDoubleClickEvent(self, event) -> None:
         if self.node_at(event.position()) is None:
@@ -1218,6 +1273,8 @@ class GraphSpace(QWidget):
         self.update()
 
     def fit(self) -> None:
+        """Every team in view again (a double click on the ground): any focus let go."""
+        self.focused = None
         self.fitting = True
         self.redraw()
 

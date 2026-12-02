@@ -47,22 +47,25 @@
 - **Teams in a panel of their own, as one live space.** The teams moved out of the Projects panel
   into a Teams panel of their own, with how many teams and lone sessions are open in its head
   (`6 teams · 4 lone`) and a line saying how to make a team while there are none. It starts at the
-  top of the right column, over Preview (about half each), and Projects alone keep the left
-  column's full height. The saved layout's version moved on again, so the panels start this way
-  once after this update. The panel is one space with every active team in it: each open member is
-  a dot shaped by its CLI (a circle for Claude Code, a rounded square for agy, a hexagon for
-  Codex) with its name and model under it, a lead tied to its members, and messages fly along the
-  ties. One that needs you rings red, one at work turns. Drag to move, the wheel zooms, a double
-  click fits it all; every dot's name and model stay at their own size at any zoom and fade out
-  only far out; where two would sit on each other the less urgent one makes room (needs you, a
-  lead, working, the rest), and the hovered dot and its neighbours always keep theirs. A team's
-  name keeps one size at any zoom. A click on a member picks its session and its team's tab, a
-  click on a team's name its card. View > Reduce motion calms it or holds it still. While the
-  panel is too small to read it (under 160x150), the teams' cards show instead. Open sessions in
-  no team are in the space too, a dot each in the same words (its CLI's shape, its title and
-  model, the red ring, the arc), free of the teams and tied to you by a faint line while they wait
-  for you; a click picks its session. The Preview no longer draws the team (the Teams panel and
-  the Team tab do): a team's card or a member's session starts at its words.
+  top of the right column, over Preview (about half each), and Projects alone keep the left column's
+  full height. The saved layout's version moved on again, so the panels start this way once after
+  this update. The panel is one space with every active team in it: each open member is a dot shaped
+  by its CLI (a circle for Claude Code, a rounded square for agy, a hexagon for Codex) with its name
+  and model under it, a lead tied to its members, and messages fly along the ties. One that needs
+  you rings red, one at work turns. Drag to move, the wheel zooms, a double click fits it all; every
+  dot's name and model stay at their own size at any zoom and fade out only far out; where two would
+  sit on each other the less urgent one makes room (needs you, a lead, working, the rest), and the
+  hovered dot and its neighbours always keep theirs. A team's name keeps one size at any zoom. A
+  click on a member picks its session; a click on a team's name or its lead eases the space onto
+  that team and dims the rest, as do a click on its row in the table and `Enter` on its card, and
+  `Esc` or a click on the empty ground eases back. Right-click a member's dot for its menu. View >
+  Reduce motion calms it or holds it still. While the panel is too small to read it (under 160x150),
+  the teams' cards show instead. Open sessions in no team are in the space too, a dot each in the
+  same words (its CLI's shape, its title and model, the red ring, the arc), free of the teams and
+  tied to you by a faint line while they wait for you; a click picks its session. The Preview no
+  longer draws the team (the Teams panel does): a team's card starts at its words and lists its
+  messages under its members, newest first, with more as you scroll; a member's session starts at
+  its words. The Team tab beside the Sessions table is gone.
 - **The Sessions table drawn as an app draws it.** Its words are in the window's font (mono stays
   for models and numbers), its signs are drawn rather than taken from a font, a session's status is
   its sign and words in its colour on no box (only one that needs you sits on its red pill, and a
@@ -102,9 +105,9 @@
   disk to pick from in the terminal, as before; without the extra it prints the list and says
   where to pick them in the window (Settings ▸ Free disk space…). Start at login with neither
   extra opens nothing, and `tabmancer startup on` says so.
-- **T in the window brings the Team panel**, and `T` again with the panel in front makes a new
-  team, as does the New team button right of its tabs. `Enter` on a team's card (or a click on
-  its tab) brings that team in the panel.
+- **`T` in the window brings the Teams panel** with the keys on it. There `a`, `s`, `g`, `h` and `x`
+  act on the team in focus, and `d` and `H` on the dot picked there. New team sits in the panel's
+  head.
 - **The window opens on the Table.** The Board/Table/Live switch under the top bar is gone: the
   Board and the Live view are in the Views menu and `Ctrl+K`, and `l` brings the Live view as
   before.
@@ -113,13 +116,13 @@
 - **A team's picture tops the Preview** for the team and for each of its members, the member
   ringed in it: as wide as the panel, its words growing with it. A panel narrower than its least
   size scrolls sideways.
-- **The team picture is redrawn.** The members stand evenly round the orchestrator, in the
-  order whose wires cross least, and a wire between two members bows round the outside, so no
-  two wires cross where that can be helped. Each member's words sit on a dark backing beside
-  it, clear of the other members and their words. A message flies as a comet, and the latest
-  one stays on a line at the picture's foot. It is the same picture in the Team panel, the
-  Preview, the monitor and the narrow panel; it moves smoothly while a message flies, and at
-  rest it redraws only the members that are working or need you.
+- **The team picture is redrawn.** The members stand evenly round the orchestrator, in the order
+  whose wires cross least, and a wire between two members bows round the outside, so no two wires
+  cross where that can be helped. Each member's words sit on a dark backing beside it, clear of the
+  other members and their words. A message flies as a comet, and the latest one stays on a line at
+  the picture's foot. It is the same picture in the Preview, the monitor and the narrow panel; it
+  moves smoothly while a message flies, and at rest it redraws only the members that are working or
+  need you.
 - **Bit walks on the panels.** Bit stands on floors: each panel's title strip (never over
   what the panel shows) and the window's bottom over the key bar. It strolls along the one it
   is on and hops to a neighbouring panel's; a panel closed under it, it falls to the next floor

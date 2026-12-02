@@ -14,7 +14,7 @@ belongs while the others make room; one that leaves shrinks away. Hover says the
 the member's tab and a right-click for its actions, which the window holding the widget answers
 (signals).
 
-Three sizes: the wide one (the Team panel, the monitor: name, state and model under each, an arc round
+Three sizes: the wide one (the monitor: name, state and model under each, an arc round
 the outside between two members), the small one (the rail: dots, a name and a word), and the panel one
 (panel=True: the Preview's, look 2, Sinan's pick 2026-11-30). The panel one is laid out at the panel's
 own width, its words at the window's size, as high as that width asks (heightForWidth): the Orbit with a

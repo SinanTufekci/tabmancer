@@ -11,8 +11,8 @@ sidebar: ↑ ↓ narrow to the project above or below, Enter or → go back to t
 project (main.py).
 
 A team is split across the lanes, a card for each member's state; the Teams panel holds it together: its
-name, how many members are open and how many need you, and the Team panel's picture drawn small
-(teamgraph, compact). A click picks its card on the board and its tab in the Team panel. A panel of its own
+name, how many members are open and how many need you, and the team's picture drawn small
+(teamgraph, compact). A click picks its card on the board and eases the Teams panel onto it. A panel of its own
 over Preview (look 2, Sinan's pick C 2026-12-02), so the projects keep the left column's height as teams come.
 
 The chart is the terminal's sidebar chart over the last seven days, today's bar in the accent, and
@@ -32,7 +32,6 @@ from .. import viewmodel as VM
 from ..store import DashSnapshot
 from . import look, signs
 from .teamgraph import TeamGraph
-from .teampanel import tab_tip
 from .widgets import text_label
 
 ROW = 27  # a project's line
@@ -46,6 +45,16 @@ NO_TEAMS = "No teams yet: T makes one."
 WEEK_DAYS = 7
 PAST_BAR = "#3a3a3a"  # the days before today; today's is the accent
 COUNTING = "TOKENS · COUNTING…"  # till the first count is in
+
+
+def tab_tip(view: VM.TeamView) -> str:
+    """A team's tip: its goal, how many of its members are open, who needs you."""
+    needing = [m.name for m in view.members if m.needs_you]
+    lines = [view.goal] if view.goal else []
+    lines.append(f"{view.open} of {len(view.members)} open")
+    if needing:
+        lines.append(f"needs you: {', '.join(needing)}")
+    return "\n".join(lines)
 
 
 def project_rows(snap: DashSnapshot, show_hidden: bool = False) -> list[VM.ProjectRow]:
@@ -270,7 +279,7 @@ class TeamCard(QFrame):
         if state is None:
             return
         names = [member.name for member in state.team.members]
-        if names != self.coloured:  # a member joined or left: the colours picked again, as the Team panel does
+        if names != self.coloured:  # a member joined or left: the colours picked again, as the monitor does
             self.colours, self.coloured = teamwords.colours(state.team, self.accent), names
         self.graph.set(view, state.said, self.colours)
 

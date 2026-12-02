@@ -318,7 +318,8 @@ def test_a_session_needing_you_sends_bit_to_its_card_on_the_board_and_to_its_row
     taking(shown, replace(other, live_state="idle"))
     aim_now(shown)
     assert pet.carried is None and life.then == "cheer" and heading(life) == pytest.approx(stands_for(pet, row))
-    shown.docks["Team"].raise_()  # the Sessions panel behind a tab
+    shown.tabifyDockWidget(shown.docks["Sessions"], shown.docks["Preview"])
+    shown.docks["Preview"].raise_()  # the Sessions panel behind a tab
     qapp.processEvents()
     assert shown.spot_of(other.session_id) is None
     taking(shown, other)  # at work again...
