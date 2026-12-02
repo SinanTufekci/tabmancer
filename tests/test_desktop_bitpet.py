@@ -617,7 +617,7 @@ def test_bit_starts_on_the_sessions_floor_drawn_over_the_window_with_no_panel_of
     assert feet(pet) == floor_of(host, "Sessions") and pet.at.left() == panel.left() and pet.life.on == "dock-sessions"
     assert pet.size() == QSize(0, 0) and pet.parentWidget() is host  # no panel, nothing of it to see
     kids = [kid for kid in host.children() if isinstance(kid, QWidget)]
-    assert kids[-3:] == [bit, pet.stage.card, pet.stage.speech]  # over everything else, its words over all
+    assert kids[-4:] == [pet.stage.glow, bit, pet.stage.card, pet.stage.speech]  # over everything else, its words over all
 
 
 def test_bits_words_are_a_bubble_in_the_ui_font_numbers_and_all(qapp, stage):
@@ -912,6 +912,145 @@ def test_with_motion_off_bit_can_still_be_dragged_and_is_on_its_floor_at_once(qa
     assert read_json("config.json")["bit_on"][0] == bitpet.WINDOW_FLOOR
 
 
+def lift(host, pet):
+    """Bit taken and moved past the drag distance; the mouse handle and the point it was taken at."""
+    bit = pet.stage.bit
+    own = own_pixel(bit)
+    taken = bit.mapTo(host, own)
+    handle = host.windowHandle()
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=taken)
+    QTest.mouseMove(handle, taken + QPoint(30, 30))
+    assert pet.dragging
+    return handle, own
+
+
+def hold(host, own: QPoint, x: int, floor: int) -> QPoint:
+    """Where the mouse is for Bit, taken by its pixel own, to be held just over a floor whose feet line is at floor
+    (Bit's top a few pixels above where it would stand), its picture's middle at x."""
+    return QPoint(x - bitpet.SPRITE_W // 2 + own.x(), floor - bitpet.SPRITE_H + own.y() - 8)
+
+
+def test_while_bit_is_held_every_floor_it_can_stand_on_is_lit_and_the_one_under_it_is_the_target(qapp, stage):
+    """Lifted: a light on each panel head in sight and the window's bottom (the floors Bit has), the one it would
+    land on named and aimed at the line its feet go on, Bit's picture wide, kept in step with every move; the
+    target is the floor release drops it onto."""
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    pet.set_motion("off")
+    glow = pet.stage.glow
+    assert not glow.isVisible() and glow.lights == ()  # nothing while it is not in the hand
+    handle, own = lift(host, pet)
+    names = {ledge.name for ledge in pet.life.ledges}
+    assert glow.isVisible() and glow.level == 1.0 and glow.geometry() == host.rect()
+    assert {light.name for light in glow.lights} == names | {bitpet.WINDOW_FLOOR} and "dock-teams" in names
+    area = area_of(host)
+    window = next(light for light in glow.lights if light.name == bitpet.WINDOW_FLOOR)
+    assert window.feet == area.bottom() + 1 and window.strip.isNull()
+    for name in ("Teams", "Preview"):
+        light = next(light for light in glow.lights if light.name == f"dock-{name.lower()}")
+        panel = in_window(host, host.docks[name])
+        assert light.feet == floor_of(host, name) and light.strip.top() == panel.top()  # the head, down to the feet line
+        assert light.strip.bottom() + 1 == light.feet
+    spots = {"dock-teams": hold(host, own, in_window(host, host.docks["Teams"]).center().x(), floor_of(host, "Teams")),
+             bitpet.WINDOW_FLOOR: hold(host, own, area.center().x(), area.bottom() + 1)}
+    for name, spot in spots.items():
+        QTest.mouseMove(handle, spot)
+        assert glow.target == name == pet.life.under(pet.life.x, pet.life.y).name, name
+        landed = glow.landing
+        assert landed.width() == bitpet.SPRITE_W and landed.height() == 1
+        assert abs(landed.left() - (spot.x() - own.x())) <= bitpet.OCTANT  # where it would stand: under the hand
+    QTest.mouseMove(handle, QPoint(-500, -500))
+    assert glow.target and glow.isVisible()  # held in the area: a floor still the one under it
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=QPoint(-500, -500))
+
+
+def test_a_panel_with_no_room_for_bit_is_not_lit(qapp, stage):
+    """Only the floors Bit can stand on are lit: a head too narrow for it has no light."""
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    pet.set_motion("off")
+    host.docks["Preview"].setProperty("bitLeft", 20)
+    host.docks["Preview"].setProperty("bitRight", 20 + bitpet.SLIM_TO - bitpet.SLIM_FROM - 1)
+    lift(host, pet)
+    names = {light.name for light in pet.stage.glow.lights}
+    assert "dock-preview" not in names and {"dock-teams", bitpet.WINDOW_FLOOR} <= names
+
+
+def test_the_light_goes_out_when_bit_is_let_go_at_once_with_motion_off_and_by_a_fade_otherwise(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    for motion in ("off", "calm", "full"):
+        pet.set_motion(motion)
+        glow = pet.stage.glow
+        handle, _ = lift(host, pet)
+        assert glow.isVisible()
+        if motion != "off":
+            assert glow.fader.duration() == {"calm": 280, "full": 160}[motion]  # fading in: calm slower
+        over = in_window(host, host.docks["Teams"]).center()
+        QTest.mouseMove(handle, over)
+        QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=over)
+        if motion == "off":
+            assert not glow.isVisible() and glow.level == 0.0 and glow.lights == ()
+        else:
+            assert glow.isVisible() and glow.fader.endValue() == 0.0 and glow.fader.state() == glow.fader.State.Running
+            for _ in range(200):
+                if not glow.isVisible():
+                    break
+                QTest.qWait(10)
+            assert not glow.isVisible() and glow.level == 0.0 and glow.lights == () and glow.target == ""
+        settle(qapp, pet)
+
+
+def test_the_light_costs_nothing_when_bit_is_not_in_the_hand(qapp, stage):
+    _host, pet, _ = stage()
+    settle(qapp, pet)
+    glow = pet.stage.glow
+    pet.set_motion("full")
+    assert not glow.isVisible() and glow.fader.state() == glow.fader.State.Stopped
+    pet.aim_floors()  # no hand: nothing aimed, nothing shown
+    assert glow.target == "" and not glow.isVisible()
+    glow.dim(100)  # dimming what is not lit starts nothing
+    assert glow.fader.state() == glow.fader.State.Stopped
+    assert glow.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # never takes a click
+
+
+def test_bit_hidden_while_held_puts_the_light_out(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    pet.set_motion("calm")
+    lift(host, pet)
+    glow = pet.stage.glow
+    assert glow.isVisible()
+    pet.hide()
+    assert not glow.isVisible() and glow.lights == () and glow.fader.state() == glow.fader.State.Stopped
+
+
+def test_the_light_is_under_bit_and_over_the_panels_and_drawn_in_the_accent_on_the_target_only(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    pet.set_motion("off")
+    handle, own = lift(host, pet)
+    kids = [kid for kid in host.children() if isinstance(kid, QWidget)]
+    assert kids[-4:] == [pet.stage.glow, pet.stage.bit, pet.stage.card, pet.stage.speech]
+    teams = in_window(host, host.docks["Teams"])
+    over = hold(host, own, teams.center().x(), floor_of(host, "Teams"))
+    QTest.mouseMove(handle, over)
+    image = host.grab().toImage()
+    light = next(light for light in pet.stage.glow.lights if light.name == "dock-teams")
+    other = next(light for light in pet.stage.glow.lights if light.name == "dock-preview")
+    accent = QColor(*pet.accent)
+
+    def warmth(point: QPoint) -> int:
+        colour = image.pixelColor(point)
+        return colour.red() - colour.blue()
+
+    target_head = QPoint(light.strip.right() - 120, light.strip.top() + 6)
+    other_head = QPoint(other.strip.right() - 120, other.strip.top() + 6)
+    assert warmth(target_head) > warmth(other_head)  # the accent washes the target's head and not the others
+    assert accent.red() > accent.blue()
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=over)
+
+
 def test_a_window_resized_keeps_bit_on_its_floor_as_far_along_it(qapp, stage):
     merge_json("config.json", bit_on=["dock-preview", 0.5])
     host, pet, _ = stage()
@@ -1140,7 +1279,8 @@ def test_a_panel_raised_brings_its_tab_to_the_front_and_only_then_is_bit_raised_
         sessions.raise_()
         qapp.processEvents()
         assert seen[-1:] == [True]  # its tab to the front
-        assert [kid for kid in host.children() if isinstance(kid, QWidget)][-3:] == [stage.bit, stage.card, stage.speech]
+        assert [kid for kid in host.children() if isinstance(kid, QWidget)][-4:] == [
+            stage.glow, stage.bit, stage.card, stage.speech]
         moved = []
         stage.moved.connect(lambda: moved.append(1))
         host.resize(600, 450)  # the window resized: drawn again, once the layout settled

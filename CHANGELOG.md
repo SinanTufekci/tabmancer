@@ -15,10 +15,12 @@
   of Bit (a rail's) is a floor for its quiet moves, and for a call or a cheer it hops to a wider
   floor first; one narrower still is none. The panels' title strips are a little tighter (title to
   count, the two buttons), so Bit has room on the Projects panel too. Drag Bit between floors: let
-  go and it falls onto the nearest floor below. `b` and Settings still turn it on and off, and the
-  Panels menu has no Bit entry. The saved layout's version moved on, so the panels start as they do
-  for a new install once after this update (the old layout would have left an empty strip where the
-  Bit panel was).
+  go and it falls onto the nearest floor below. While it is dragged, every floor it can stand on
+  lights up, and the one it would land on shows a soft edge along its line; the light fades once
+  it is let go (gently with Reduce motion's calm, not at all with motion off). `b` and Settings
+  still turn it on and off, and the Panels menu has no Bit entry. The saved layout's version moved
+  on, so the panels start as they do for a new install once after this update (the old layout
+  would have left an empty strip where the Bit panel was).
 - **A calmer Sessions table to draw.** While sessions work, the table paints again only the
   arcs going round, not a folded team's whole row: with Reduce motion on calm, that is all
   that moves (the pill's sign already took its words' colour); with full motion the light
@@ -62,13 +64,13 @@
   for you; a click picks its session. The Preview no longer draws the team (the Teams panel and
   the Team tab do): a team's card or a member's session starts at its words.
 - **The Sessions table drawn as an app draws it.** Its words are in the window's font (mono stays
-  for models and numbers), its signs are drawn rather than taken from a font, a session's status
-  is its sign and words in its colour on no box (only one that needs you sits on its red pill, and
-  a status that just changed lights up on one for a moment), a context share is one bar, and the
-  picked row is a raised band with the accent bar. A faint line parts the columns, from the
-  header to the panel's bottom (the tick box and the project stay together). One at work has an arc going round instead of a
-  star changing shape; View > Reduce motion holds it still. The Projects panel draws its marks and
-  its picked line the same way, and its legend uses the same signs.
+  for models and numbers), its signs are drawn rather than taken from a font, a session's status is
+  its sign and words in its colour on no box (only one that needs you sits on its red pill, and a
+  status that just changed lights up on one for a moment), a context share is one bar, and the
+  picked row is a raised band with the accent bar. A faint line parts the columns, from the header
+  to the panel's bottom (the tick box and the project stay together). One at work has an arc going
+  round instead of a star changing shape; View > Reduce motion holds it still. The Projects panel
+  draws its marks and its picked line the same way, and its legend uses the same signs.
 - **Open sessions sorted by what they need.** In the window's Sessions table, OPEN NOW lists the
   sessions that need you or your OK first, then those waiting for you, then those at work or
   running a command in the background, then the rest (at a limit, idle). A team stays one block

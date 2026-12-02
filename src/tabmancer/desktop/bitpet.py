@@ -51,8 +51,21 @@ import weakref
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QPoint,
+    QPointF,
+    QRect,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import (
+    QColor,
     QFontMetrics,
     QHideEvent,
     QImage,
@@ -60,8 +73,10 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPaintEvent,
+    QPen,
     QPixmap,
     QPolygonF,
+    QRadialGradient,
     QRegion,
     QShowEvent,
     qRgba,
@@ -977,6 +992,141 @@ class CardPicture(QWidget):
             painter.end()
 
 
+GLOW_MS = {"full": 160, "calm": 280}  # the floors' light fades in and out this long (motion off: at once)
+GLOW_REACH = 16  # pixels the soft edge goes up from the line Bit's feet would go on
+GLOW_SIDE = 12  # ...and out to each side of where they would go
+GLOW_TONES = {"strip": (20, 28), "line": (120, 130), "feet": 240, "edge": 150}  # alphas: the floors, the one it lands on
+
+
+@dataclasses.dataclass(frozen=True)
+class Light:
+    """A floor to light: its name, its panel's title strip in the window (none for the window's bottom), the
+    height the feet go on, and from where to where across the window Bit may stand there."""
+
+    name: str
+    strip: QRect
+    feet: int
+    left: int
+    right: int
+
+
+class Glow(QWidget):
+    """What Bit may stand on, lit while it is held: every floor's title strip and the line its feet go on,
+    quietly, and the one it would land on if let go now brighter, with a soft edge over the exact line (a little
+    glow at where the feet would be, in the accent). Over the panels, under Bit, never taking a click; hidden, and
+    nothing running, whenever Bit is not in the hand."""
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.lights: tuple[Light, ...] = ()
+        self.target = ""  # the floor it would land on
+        self.landing = QRect()  # where its feet would go: Bit's picture's width, on the line
+        self.colour = QColor(look.ACCENT)
+        self.level = 0.0
+        self.fader = QVariantAnimation(self)
+        self.fader.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.fader.valueChanged.connect(self.fade_to)
+        self.fader.finished.connect(self.faded)
+        self.hide()
+
+    def light(self, lights: Iterable[Light], colour: QColor, ms: int) -> None:
+        """Every one of lights on, fading in over ms (0: at once)."""
+        self.lights, self.colour = tuple(lights), colour
+        window = self.parentWidget()
+        if window is not None and self.geometry() != window.rect():
+            self.setGeometry(window.rect())
+        self.show()
+        self.fade(1.0, ms)
+
+    def aim(self, target: str, landing: QRect) -> None:
+        """The floor it would land on now, and where on it."""
+        if (target, landing) != (self.target, self.landing):
+            self.target, self.landing = target, landing
+            self.update()
+
+    def dim(self, ms: int) -> None:
+        """Out, fading over ms (0: at once). Nothing to do when it is not lit."""
+        if self.isVisible():
+            self.fade(0.0, ms)
+
+    def fade(self, to: float, ms: int) -> None:
+        self.fader.stop()
+        if ms <= 0:
+            self.fade_to(to)
+            self.faded()
+            return
+        self.fader.setDuration(ms)
+        self.fader.setStartValue(self.level)
+        self.fader.setEndValue(to)
+        self.fader.start()
+
+    def fade_to(self, level: float) -> None:
+        self.level = float(level)
+        self.update()
+
+    def faded(self) -> None:
+        if self.level <= 0.0:
+            self.hide()
+            self.lights, self.target, self.landing = (), "", QRect()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if not self.lights or self.level <= 0.0:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setOpacity(self.level)
+        quiet = look.qcolor(look.TEXT)
+        for light in self.lights:
+            if light.name != self.target:
+                self.floor(painter, light, quiet, GLOW_TONES["strip"][0], GLOW_TONES["line"][0])
+        for light in self.lights:  # the one it lands on over the others
+            if light.name == self.target:
+                self.floor(painter, light, self.colour, GLOW_TONES["strip"][1], GLOW_TONES["line"][1])
+                self.edge(painter, light)
+        painter.end()
+
+    @staticmethod
+    def floor(painter: QPainter, light: Light, colour: QColor, strip: int, line: int) -> None:
+        """A floor lit: its title strip washed, the line the feet go on drawn along the room Bit has there."""
+        tone = QColor(colour)
+        if not light.strip.isNull():
+            tone.setAlpha(strip)
+            painter.fillRect(QRectF(light.strip), tone)
+        tone.setAlpha(line)
+        painter.setPen(QPen(tone, 1.0))
+        painter.drawLine(QPointF(light.left, light.feet - 0.5), QPointF(light.right, light.feet - 0.5))
+
+    def edge(self, painter: QPainter, light: Light) -> None:
+        """Where the feet would go: a soft edge of light over the line (up from it, fading out to each side) and the
+        line itself strong under Bit's width."""
+        if self.landing.isNull():
+            return
+        across = self.landing.width() / 2 + GLOW_SIDE
+        centre = self.landing.center().x() + 0.5
+        painter.save()
+        painter.setClipRect(QRectF(centre - across, light.feet - GLOW_REACH, 2 * across, GLOW_REACH))
+        painter.translate(centre, light.feet)
+        painter.scale(1.0, GLOW_REACH / across)
+        soft = QRadialGradient(0.0, 0.0, across)
+        tone = QColor(self.colour)
+        tone.setAlpha(GLOW_TONES["edge"])
+        soft.setColorAt(0.0, tone)
+        tone.setAlpha(0)
+        soft.setColorAt(1.0, tone)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(soft)
+        painter.drawEllipse(QPointF(0.0, 0.0), across, across)
+        painter.restore()
+        tone = QColor(self.colour)
+        tone.setAlpha(GLOW_TONES["feet"])
+        pen = QPen(tone, 2.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawLine(QPointF(self.landing.left() + 1, light.feet - 1.0),
+                         QPointF(self.landing.right(), light.feet - 1.0))
+
+
 class Stage(QObject):
     """Where Bit lives: the window's area under its top bar (area: in the window, read each frame), Bit and the
     card's picture it carries drawn over the panels there. The window or a panel (watched) moved, resized, shown,
@@ -993,6 +1143,7 @@ class Stage(QObject):
         self.bit = BitSprite(window)
         self.card = CardPicture(window)
         self.speech = Speech(window)
+        self.glow = Glow(window)  # the floors lit while Bit is in the hand
         self.line = line if line in FLOOR_LINES else FLOOR
         self.later = QTimer(self)  # after Qt's own handling: a panel raised checks it is on top (its tab to front)
         self.later.setSingleShot(True)
@@ -1059,9 +1210,10 @@ class Stage(QObject):
         self.raise_all()
 
     def raise_all(self) -> None:
-        """Over the panels: Bit, the picture in front of it, its words in front of both."""
+        """Over the panels: the floors' light, Bit over it, the picture in front of Bit, its words in front of all."""
         widgets = [kid for kid in self.window().children() if isinstance(kid, QWidget)]
-        if widgets[-3:] != [self.bit, self.card, self.speech]:
+        if widgets[-4:] != [self.glow, self.bit, self.card, self.speech]:
+            self.glow.raise_()
             self.bit.raise_()
             self.card.raise_()
             self.speech.raise_()
@@ -1314,12 +1466,43 @@ class Pet(QWidget):
             self.pause()
             self.carried = None
             self.life.lift()
+            self.light_floors()
         area = self.stage.area()
         wide, high = self.room()
         spot = self.stage.local(where) - self.hand - area.topLeft()
         self.life.x, self.life.y = clamp(spot.x() / OCTANT, wide), clamp(spot.y() / OCTANT, high)
+        self.aim_floors()
         self.draw()
         self.go()
+
+    def light_floors(self) -> None:
+        """Bit lifted: every floor it can stand on lit (each panel's title strip in sight, the window's bottom), the
+        one it would land on brighter (aim_floors)."""
+        stage = self.stage
+        if stage is None:
+            return
+        self.life.set_ledges(self.ledges())
+        names = {ledge.name for ledge in self.life.ledges}
+        area = stage.area()
+        lights = [Light(name, QRect(box.left(), box.top(), box.width(), max(0, feet - box.top())), feet, start, end)
+                  for name, box, feet, (start, end) in stage.floors() if name in names]
+        lights.append(Light(WINDOW_FLOOR, QRect(), area.bottom() + 1, area.left(), area.right() + 1))
+        stage.glow.light(lights, QColor(*self.accent), GLOW_MS.get(self.motion, 0))
+        self.aim_floors()
+
+    def aim_floors(self) -> None:
+        """Where it would land if let go now: the floor under it (the one release drops it onto), and the width of
+        Bit's picture on it."""
+        stage = self.stage
+        if stage is None or not stage.glow.isVisible():
+            return
+        life = self.life
+        onto = life.under(life.x, life.y)
+        if onto is None:
+            stage.glow.aim("", QRect())
+            return
+        area = stage.area()
+        stage.glow.aim(onto.name, QRect(area.x() + round(onto.holds(life.x) * OCTANT), 0, SPRITE_W, 1))
 
     def release(self, where: QPoint) -> None:
         """The button let go: a drag lets Bit fall from there onto the floor under it (motion off: on it at once),
@@ -1333,6 +1516,7 @@ class Pet(QWidget):
             self.poke()
             return
         self.dragging = False
+        self.stage.glow.dim(GLOW_MS.get(self.motion, 0))
         life = self.life
         life.set_ledges(self.ledges())
         onto = life.under(life.x, life.y)
@@ -1584,6 +1768,8 @@ class Pet(QWidget):
         super().hideEvent(event)
         self.pause()
         self.hand, self.dragging = None, False
+        if self.stage is not None:
+            self.stage.glow.dim(0)
         self.draw()  # its panel closed: no Bit anywhere
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:

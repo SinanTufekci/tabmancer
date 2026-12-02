@@ -1826,7 +1826,8 @@ def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_pa
         assert bit.isVisible(), where
     dock.raise_()  # a panel raised: Bit over it again
     qapp.processEvents()
-    assert [kid for kid in shown.children() if isinstance(kid, QWidget)][-3:] == [bit, pet.stage.card, pet.stage.speech]
+    assert [kid for kid in shown.children() if isinstance(kid, QWidget)][-4:] == [
+        pet.stage.glow, bit, pet.stage.card, pet.stage.speech]
     at = QRect(bit.geometry())
     pet.set_way("away")
     qapp.processEvents()
