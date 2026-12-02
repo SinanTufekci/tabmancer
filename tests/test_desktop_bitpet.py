@@ -615,6 +615,19 @@ def test_bit_starts_on_its_own_panels_floor_drawn_over_the_window_its_line_alone
     assert kids[-2:] == [bit, pet.stage.card]  # over everything else
 
 
+def test_bits_line_is_in_the_ui_font_numbers_and_all(qapp, stage):
+    """Bit's line says words, so it is in the window's UI font (not the mono one): a number inside the sentence
+    is in the sentence's font, and the font stays as the words told it change."""
+    host, pet, _ = stage()
+    assert look.ui_family() != look.mono_family()  # else the test says nothing
+    assert pet.line.font().family() == look.ui_family()
+    pet.line.setText("Hi! 2 were open when you shut down.")
+    host.show()
+    qapp.processEvents()
+    assert pet.line.font().family() == look.ui_family() and not pet.line.font().fixedPitch()
+    assert pet.line.font().pointSizeF() == 9.5
+
+
 def test_the_floors_are_the_panels_in_sight_and_the_windows_bottom(qapp, stage):
     """A floor for each panel shown in the window: the one behind a tab and a floating one have none (it is a
     window of its own), one closed neither. The window's bottom, over the key bar, all across, always."""

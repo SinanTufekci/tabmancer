@@ -982,7 +982,7 @@ class Pet(QWidget):
         self.dragging = False
         self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
         self.line = Line(self)
-        self.line.setFont(look.font(9.5))
+        self.line.setFont(look.ui_font(9.5))  # words, in the UI font; a number in one stays in it
         self.line.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
         self.line.setWordWrap(True)
         self.line.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
