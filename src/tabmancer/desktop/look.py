@@ -22,6 +22,12 @@ GREEN, BLUE, AMBER, RED, ORANGE, CYAN = (palette.GREEN, palette.BLUE, palette.AM
 MUTED, TEXT = palette.MUTED, palette.TEXT
 BLACK, SUNKEN, SURFACE = "#000000", palette.SUNKEN, palette.SURFACE
 PANEL, BORDER, FAINT, DIM = "#181818", "#2a2a2a", "#262626", "#5a5a5a"
+# Look 2 (Sinan's pick, 2026-11-30): the window's own tones, darkest first: its floor, its cards, a row
+# hovered, what is raised on a card (a button, the picked row); hairlines; the grey of words that say less.
+# The window's alone: palette keeps the terminal dashboard's.
+GROUND, CARD, HOVER, RAISED, LINE, QUIET = "#09090b", "#141417", "#1a1a1f", "#202026", "#222228", "#8f8f98"
+RADIUS, RADIUS_SMALL = 4, 3  # a card's corners; a button's, a pill's, the picked row's (he wants little rounding)
+UI_FAMILIES = ("Segoe UI Variable", "Segoe UI")  # Windows 11's, then Windows 10's
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 SPACES = re.compile(r"(?<= ) ")  # every space after another one
 MONO_FAMILIES = ("Cascadia Mono", "Cascadia Code", "Consolas", "JetBrains Mono", "DejaVu Sans Mono", "Menlo",
@@ -133,6 +139,25 @@ def mono_family() -> str:
     families = set(QFontDatabase.families())
     found = next((f for f in MONO_FAMILIES if f in families), None)
     return found or QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
+
+
+@functools.cache
+def ui_family() -> str:
+    """The family the window's words are in: Segoe UI Variable, Segoe UI, else the system's own (Linux,
+    macOS). Looked up once, as mono_family."""
+    families = set(QFontDatabase.families())
+    found = next((f for f in UI_FAMILIES if f in families), None)
+    return found or QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).family()
+
+
+def ui_font(size: float, bold: bool = False) -> QFont:
+    """The window's words: the UI family at this size in points, bold as DemiBold (Segoe's semibold). Ids,
+    paths, numbers and model names stay in font's monospace."""
+    out = QFont(ui_family())
+    out.setPointSizeF(size)
+    out.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
+    out.setStyleHint(QFont.StyleHint.SansSerif)
+    return out
 
 
 def font(size: float, bold: bool = False, family: str = "") -> QFont:
