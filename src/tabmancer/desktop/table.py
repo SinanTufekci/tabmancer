@@ -98,6 +98,9 @@ def head_status(listing: rowwords.Listing, key: str, words: rowwords.RowWords) -
     return rowwords.RowWords(tuple(cells), words.motion), len(pill)
 
 
+SQUEEZES = 3  # how many times the title is cut more, at most, till the columns fit the room
+
+
 def drawer_key(key: str) -> str:
     """A row's key as the drawer and the Board know it: a team's row is the team's card."""
     return VM.TEAM_CARD + key[len(rowwords.TEAM_ROW):] if key.startswith(rowwords.TEAM_ROW) else key
@@ -178,6 +181,7 @@ class Cells(QStyledItemDelegate):
                 band(painter, QRectF(BAND_IN, rect.top() + 2, width - 2 * BAND_IN, rect.height() - 4), picked,
                      self.accent)
         parts = index.data(PARTS) or []
+        arcs = self.table.arcs[(index.row(), column)] = []  # where its arcs are, for a tick to paint them alone
         under = look.ink(parts[0][1]) if parts and name in rowwords.BASED else look.Ink()
         plain, bold, plain_metrics, bold_metrics = self.by_column[column]
         mid = top + line / 2
@@ -226,6 +230,8 @@ class Cells(QStyledItemDelegate):
                 room = piece_width(piece, value, metrics)
                 if piece == "sign":
                     signs.draw(painter, value, x + s / 2, mid, s, sign_colour or colour, self.table.phase)
+                    if value == signs.WORKING:
+                        arcs.append(QRectF(x, mid - s / 2, s, s).translated(-rect.topLeft()))
                 elif piece == "box":
                     signs.draw_box(painter, value, x + s / 2, mid, s, colour, look.CARD)
                 elif piece == "tree":
@@ -325,6 +331,7 @@ class Table(QTreeView):
         self.squeeze = 0  # cells the title gives up when the columns as drawn come out wider than the room (show_rows)
         self.motion = "full"  # the window's View ▸ Reduce motion
         self.phase = signs.STILL  # where the arc of one at work is (tick)
+        self.arcs: dict[tuple[int, int], list[QRectF]] = {}  # (row, column): its arcs as last painted, in the cell
         self.cells = Cells(self)
         self.setItemDelegate(self.cells)
         self.grid = QStandardItemModel(0, len(rowwords.COLUMNS), self)
@@ -409,10 +416,17 @@ class Table(QTreeView):
             return
         listed, said = self.said_now(listing)
         over = self.over(said) if self.isVisible() else 0
-        if over > 0 and listing.width > rowwords.TITLE_MIN:  # a wide Status (a pill, its counts): the title cut more
-            self.squeeze = math.ceil(over / self.cells.cell()) + 1
+        cell = self.cells.cell()  # a guess: in a wider family (DejaVu on Linux) one cut by it left 7 px over
+        for _ in range(SQUEEZES):  # a wide Status (a pill, its counts): the title cut more, measured again
+            if over <= 0 or listing.width <= rowwords.TITLE_MIN:
+                break
+            cut = math.ceil(over / cell) + 1
+            self.squeeze += cut
             self.listing = listing = self.listing_now()
             listed, said = self.said_now(listing)
+            over, before = self.over(said), over
+            if before > over:  # what a cell came to as drawn: the next cut by that
+                cell = min(cell, (before - over) / cut)
         keys = [key for key, _ in listed]
         same = keys == self.keys
         self.keys, self.sessions = keys, [session for _, session in listed]
@@ -601,6 +615,18 @@ class Table(QTreeView):
 
     # --- motion -----------------------------------------------------------------------------------
 
+    def turn(self, row: int, column: int) -> None:
+        """A cell's arcs painted again, they alone (a folded team's Title cell is the table's widest: painting it
+        whole ten times a second for its chips' arcs was most of the table's cost); a cell not painted yet,
+        whole."""
+        cell = self.visualRect(self.grid.index(row, column))
+        arcs = self.arcs.get((row, column))
+        if not arcs:
+            self.viewport().update(cell)
+            return
+        for arc in arcs:  # a pixel round it for the antialiasing
+            self.viewport().update(arc.translated(cell.topLeft()).adjusted(-1, -1, 1, 1).toAlignedRect())
+
     def tick(self, seconds: float) -> None:
         """What moves, at this moment: a session at work's arc and the light across its words, the red
         of one that needs you, a folded team's members at work (their arcs), a row lit after a change (not one
@@ -627,7 +653,8 @@ class Table(QTreeView):
             else:
                 column = COLUMN["status"]
                 parts = rowwords.row(listing, key, session).cells[column]
-                if motion and not still and not (self.motion == "calm" and motion == "pulse"):
+                if motion and self.motion == "full":  # calm: its words held (a pill draws its sign in the
+                    # words' colour, so the star's glow never showed): only its arc turns, painted alone
                     parts = still_star(rowwords.moving(parts, motion, self.accent, seconds,
                                                        sweep=self.motion == "full"))
                 if motion != "pulse":
@@ -637,7 +664,7 @@ class Table(QTreeView):
             if item is not None and item.data(PARTS) != parts:
                 item.setData(parts, PARTS)
             if item is not None and motion == "spin" and not still:  # its arc turns, its words changed or not
-                self.viewport().update(self.visualRect(item.index()))
+                self.turn(row, column)
                 if session is None and row in self.pills:  # a team's pill: its most urgent member's arc too
-                    self.viewport().update(self.visualRect(self.grid.index(row, COLUMN["status"])))
+                    self.turn(row, COLUMN["status"])
         self.flash = {sid: until for sid, until in self.flash.items() if until > now}

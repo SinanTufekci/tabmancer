@@ -13,6 +13,12 @@
   Panels menu has no Bit entry. The saved layout's version moved on, so the panels start as they do
   for a new install once after this update (the old layout would have left an empty strip where the
   Bit panel was).
+- **A calmer Sessions table to draw.** While sessions work, the table paints again only the
+  arcs going round, not a folded team's whole row: with Reduce motion on calm, that is all
+  that moves (the pill's sign already took its words' colour); with full motion the light
+  running across a working session's words and the red of one that needs you are painted too.
+  With a wider font (Linux) a wide Status no longer pushes the table's last column a few
+  pixels past the edge: the title is measured again and cut again till the columns fit.
 - **The dialogs in the window's new look.** New session, new team, Settings (the CLIs), the
   accounts, the limit, workspaces, handovers, close and the others stand on the window's darker
   floor with cards on it, their words in the window's font (mono stays for keys, paths, models,

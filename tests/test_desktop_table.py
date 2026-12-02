@@ -15,7 +15,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, QRect, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -170,6 +170,13 @@ def test_columns_drawn_wider_than_the_room_cut_the_title_not_the_last_column(qap
     said = [rowwords.row(wide.listing, key, one) for key, one in rowwords.keys(wide.listing)]
     assert wide.over(said) == 0  # as drawn (the team's pill aside: narrower than the background command's)
     assert sum(wide.widths(said)) <= wide.viewport().width()
+    guess = table.Cells.cell  # a letter's width is a guess: in a wider family (DejaVu) one cut fell 7 px short
+    guessed = shown_table(snap, width=900)
+    with monkeypatch.context() as wider:  # the title's room as before, the cut guessed with letters too wide
+        wider.setattr(table.Cells, "cell", lambda cells: guess(cells) * 2.5)
+        guessed.show_rows()
+        said = [rowwords.row(guessed.listing, key, one) for key, one in rowwords.keys(guessed.listing)]
+        assert guessed.over(said) == 0  # measured again and cut again till it fits
     calm = world()
     wide.set(calm, shown_of(calm))  # the wide ones gone: the title gets its room back
     assert wide.squeeze == 0 and wide.listing.width == wide.width_now
@@ -314,8 +321,67 @@ def test_the_arc_of_one_at_work_is_painted_again_at_each_tick(qapp, shown_table,
         monkeypatch.setattr(view, "update", lambda *rect, asked=asked: asked.append(rect))
         shown.tick(0.3)
         assert shown.phase == signs.phase_at(0.3)
-        assert (shown.visualRect(shown.grid.index(busy, status)),) in asked, motion
+        cell = shown.visualRect(shown.grid.index(busy, status))
+        assert any(len(rect) == 1 and cell.contains(rect[0]) for rect in asked), motion  # its arc, in its cell
         monkeypatch.undo()
+
+
+class Paints(QObject):
+    """The regions a widget is painted in."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rects: list[QRect] = []
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Paint:
+            self.rects += list(event.region())
+        return False
+
+
+def test_a_tick_paints_the_arcs_alone_and_calm_holds_the_words(qapp, shown_table):
+    """A folded team's Title cell is the table's widest: painted whole at each tick for its chips' arcs it was most
+    of the table's cost. Calm: only the arcs are painted again (the pill draws its sign in its words' colour, so
+    the words are held); full: the swept words and the red's breath too, never a team's whole Title cell."""
+    shown = shown_table(world())
+    status, title = table.COLUMN["status"], table.COLUMN["title"]
+    busy, asks, team = shown.keys.index("busy"), shown.keys.index("asks"), shown.keys.index(f"{rowwords.TEAM_ROW}shop")
+    spy = Paints()
+    shown.viewport().installEventFilter(spy)
+
+    def ticked(seconds: float) -> list[QRect]:
+        qapp.processEvents()
+        spy.rects.clear()
+        shown.tick(seconds)
+        qapp.processEvents()
+        return spy.rects
+
+    def arcs(row: int, column: int) -> list[QRect]:
+        cell = shown.visualRect(shown.grid.index(row, column))
+        found = [arc.translated(cell.topLeft()).adjusted(-1, -1, 1, 1).toAlignedRect()
+                 for arc in shown.arcs[(row, column)]]
+        assert all(cell.contains(arc) for arc in found)  # where it is drawn: in its cell
+        return found
+
+    shown.set_motion("calm")
+    held = shown.grid.item(busy, status).data(table.PARTS)
+    ticked(10.0)
+    painted = ticked(10.3)
+    turning = arcs(busy, status) + arcs(team, title) + arcs(team, status)
+    assert len(arcs(team, title)) == 2 and len(arcs(busy, status)) == 1  # api's and lead's chips, busy's pill
+    assert len(arcs(team, status)) == 2  # the team's pill (its most urgent member's) and the other at work beside it
+    assert painted and all(any(arc.contains(rect) for arc in turning) for rect in painted)
+    assert all(any(rect.contains(arc) for rect in painted) for arc in turning)  # each arc painted again
+    assert sum(r.width() * r.height() for r in painted) <= sum(a.width() * a.height() for a in turning)
+    assert shown.grid.item(busy, status).data(table.PARTS) == held
+    shown.set_motion("full")
+    ticked(20.0)
+    painted = ticked(20.3)
+    cells = [shown.visualRect(shown.grid.index(row, status)) for row in (busy, asks)]
+    assert all(any(box.contains(rect) for box in turning + cells) for rect in painted)
+    whole_title = shown.visualRect(shown.grid.index(team, title))
+    assert not any(rect.contains(whole_title) for rect in painted)
+    assert shown.grid.item(busy, status).data(table.PARTS) != held  # the light runs across its words
 
 
 def test_still_star_puts_a_turned_star_back_and_leaves_the_rest():
