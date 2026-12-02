@@ -17,7 +17,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -400,10 +400,17 @@ def test_a_teams_name_says_how_it_stands_in_a_few_words(qapp):
     assert far[1][0] == " 1 !" and far[1][4] == look.RED and far[0][1] == G.TEAM_PX
 
 
+def zoomed(space, zoom):
+    """The view held at this zoom (no fit)."""
+    space.fitting = False
+    space.cam.s = space.aim.s = zoom
+    space.cache = None
+
+
 def test_far_out_only_the_hovered_and_its_neighbours_have_words(qapp):
-    space, clock = made(qapp, members() + members("docs", ("lead", "site")), size=(200, 200))
+    space, clock = made(qapp, members() + members("docs", ("lead", "site")), size=(400, 300))
     run(space, clock)
-    assert space.cam.s < G.LABEL_FROM
+    zoomed(space, G.NAMES_FROM - G.NAMES_FADE - 0.05)
     drawn = []
     real = space.put
 
@@ -420,6 +427,63 @@ def test_far_out_only_the_hovered_and_its_neighbours_have_words(qapp):
     space.grab()
     shown = {w for w, o in drawn if o > 0.02}
     assert {"api", "lead", "api model"} <= shown and "ui model" not in shown and "site" not in shown
+    assert G.words_fade(G.NAMES_FROM) == 1.0 and G.words_fade(G.NAMES_FROM - G.NAMES_FADE) == 0.0
+    assert 0 < G.words_fade(G.NAMES_FROM - G.NAMES_FADE / 2) < 1
+
+
+def test_words_keep_their_own_size_at_any_zoom_and_never_sit_on_each_other(qapp):
+    space, clock = made(qapp, members() + members("search", ("lead", "index", "ranker", "crawler", "ui")),
+                        size=(500, 340))
+    run(space, clock)
+    sizes = {}
+    for zoom in (1.0, 0.7, G.NAMES_FROM):
+        zoomed(space, zoom)
+        space.grab()
+        spots = space.word_spots(clock(), list(space.space.nodes.values()), set())
+        for n, runs, spot, seen in spots:
+            assert runs[0][1] == (G.WORDS["model"] if runs[0][3] else
+                                  G.WORDS[G.YOU if n.key == G.YOU else "lead" if n.lead else "member"])
+            sizes.setdefault(runs[0][0], set()).add(round(spot.height(), 1))
+        inner = [(n.key, spot.adjusted(G.HALO, G.HALO, -G.HALO, -G.HALO)) for n, _, spot, _ in spots]
+        assert not any(a.intersects(b) for (one, a), (other, b) in combinations(inner, 2) if one != other), zoom
+        assert not any(a.intersects(b) for _, a in inner for b in space.labels.values()), zoom  # nor a team's name
+    assert all(len(tall) == 1 for tall in sizes.values())  # the same size near or far
+
+
+def test_where_two_dots_words_would_meet_the_lower_one_goes(qapp):
+    shown = [G.Member("shop", "lead", True, "idle", model="opus"), G.Member("shop", "api", False, "idle", model="m1"),
+             G.Member("shop", "ui", False, "needs", model="m2")]
+    space, clock = made(qapp, shown)
+    run(space, clock)
+    zoomed(space, 1.0)
+    space.grab()
+    nodes = space.space.nodes
+    nodes["shop/api"].x, nodes["shop/api"].y = nodes["shop/ui"].x + 3, nodes["shop/ui"].y  # on top of each other
+    words = lambda lit: {runs[0][0] for _, runs, _, _ in space.word_spots(clock(), list(nodes.values()), lit)}
+    said = words(set())
+    assert {"ui", "m2"} <= said and "api" not in said and "m1" not in said  # needs you beats the rest
+    space.hovered = "shop/api"
+    said = words({"shop/api", "shop/lead"})
+    assert {"api", "m1"} <= said and "ui" not in said  # hovered: its own always
+    assert space.rank(nodes["shop/api"], {"shop/api"}) < space.rank(nodes["shop/lead"], {"shop/api", "shop/lead"})
+    assert space.rank(nodes["shop/lead"], set()) == G.RANKS["lead"] and space.rank(nodes[G.YOU], set()) == G.RANKS["lead"]
+    nodes["shop/api"].state = "working"
+    assert space.rank(nodes["shop/api"], set()) == G.RANKS["working"] < space.rank(
+        G.Node("/x", "", "x", False, 0, 0, 0), set())
+    nodes["shop/lead"].state = "needs"
+    assert space.rank(nodes["shop/lead"], set()) == G.RANKS["needs"]  # a lead that needs you: as needs you
+    nodes["shop/lead"].state = "idle"
+    space.hovered = None
+    space.labels = {}  # the team's name out of the way (it comes back below)
+    nodes["shop/api"].x, nodes["shop/api"].y = nodes["shop/ui"].x + 200, nodes["shop/ui"].y  # apart again
+    spots = {runs[0][0]: spot for _, runs, spot, _ in space.word_spots(clock(), list(nodes.values()), set())}
+    api = nodes["shop/api"]
+    api.x = nodes["shop/ui"].x
+    api.y += spots["ui"].top() + 1 - spots["api"].bottom()  # api's model line on ui's name, its name clear of it
+    said = words(set())
+    assert {"ui", "m2", "api"} <= said and "m1" not in said  # its model line goes, its name stays
+    space.labels = {"shop": QRectF(spots["ui"])}  # a team's name where ui's name is: ui's words go
+    assert "ui" not in words(set())
 
 
 def snapshot(*views, said=None, lone=()):

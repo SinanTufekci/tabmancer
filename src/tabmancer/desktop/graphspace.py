@@ -17,6 +17,10 @@ on a team's name picks the team. Members grow in when they open and shrink away 
 flies along its link. Calm motion: the layout jumps to its rest, a link lights for a moment instead of a
 message flying, nothing breathes; no motion: not even that.
 
+Words are drawn at their own size at any zoom (names 12-13 px, models 11), fading out only far out (under
+NAMES_FROM); where two dots' words would sit on each other the lower one goes, its model line first: needs
+you, a lead, working, the rest, the hovered dot and its neighbours always kept.
+
 An open lone session (in no team: the table's OPEN NOW) is a dot of its own in the same words (its title,
 its model), floating free: no team's tint or name, tied to you by a faint line only while it waits for you.
 
@@ -86,9 +90,12 @@ STILL_SPEED = 0.03  # world units a frame: slower than this is no move anyone se
 CALM_FRAMES = 10
 WAKE = 0.35  # alpha a change wakes it to; a drag holds it here
 SETTLE_MOST = 600  # calm and no motion: ticks run at once to the rest (about 50 ms for 30 members)
-WORDS = {"lead": 13, "member": 12, YOU: 12, "model": 11}  # pixels at zoom 1
-WORDS_LEAST = 11.0  # no word drawn smaller (the panels' small words, 8 points): fading out instead, over
-FADE_PX = 2.0  # the last pixels before it; the hovered dot's words and its neighbours' are never faded
+WORDS = {"lead": 13, "member": 12, YOU: 12, "model": 11}  # pixels, at any zoom: words are never scaled
+NAMES_FROM = 0.45  # farther out than this the dots' words fade out (the hovered one's and its neighbours' stay)
+NAMES_FADE = 0.07  # over this much zoom under NAMES_FROM
+# Two dots' words never sit on each other: the lower one of these goes (its model line first), the hovered dot
+# and its neighbours always kept.
+RANKS = {"needs": 1, "lead": 2, "working": 3}  # 0: lit; the rest 4
 LABEL_FROM = 0.6  # a team's name says only who needs you ('1 !') when the view is farther out than this
 HALO = 1.5  # the ground round each word: a link passing under it stays under it
 FOOT = 20.0
@@ -157,9 +164,9 @@ def sprite(runs: tuple[tuple[str, int, bool, bool, str], ...], ratio: float) -> 
     return out
 
 
-def words_fade(pixels: float) -> float:
-    """How much of a word shows at this size: all from WORDS_LEAST up, fading to nothing over FADE_PX under."""
-    return clamp((pixels - (WORDS_LEAST - FADE_PX)) / FADE_PX)
+def words_fade(zoom: float) -> float:
+    """How much of the dots' words shows at this zoom: all from NAMES_FROM in, to nothing NAMES_FADE out from it."""
+    return clamp((zoom - (NAMES_FROM - NAMES_FADE)) / NAMES_FADE)
 
 
 def draw_shape(p: QPainter, cli: str, spot: QPointF, r: float) -> None:
@@ -832,14 +839,18 @@ class GraphSpace(QWidget):
         p.scale(self.cam.s, self.cam.s)
         p.translate(-self.cam.x, -self.cam.y)
 
-    def put(self, p: QPainter, runs: tuple, at: QPointF, opacity: float, centre: bool = True) -> QRectF:
-        """A sprite of words drawn with its top at `at` (its middle there, or its left), in screen pixels;
-        kept inside the widget across (a team at the edge keeps its name)."""
+    def spot_of(self, runs: tuple, at: QPointF, centre: bool = True) -> tuple[QPixmap, QRectF]:
+        """A sprite of words and where it goes with its top at `at` (its middle there, or its left), in screen
+        pixels; kept inside the widget across (a team at the edge keeps its name)."""
         ratio = self.devicePixelRatioF()
         picture = sprite(runs, ratio)
         wide, tall = picture.width() / ratio, picture.height() / ratio
         left = at.x() - (wide / 2 if centre else HALO + 1)
-        spot = QRectF(max(0.0, min(left, self.width() - wide)), at.y() - HALO, wide, tall)
+        return picture, QRectF(max(0.0, min(left, self.width() - wide)), at.y() - HALO, wide, tall)
+
+    def put(self, p: QPainter, runs: tuple, at: QPointF, opacity: float, centre: bool = True) -> QRectF:
+        """A sprite of words drawn (spot_of), seen as much as opacity says; where it went."""
+        picture, spot = self.spot_of(runs, at, centre)
         if opacity > 0.01:
             p.setOpacity(clamp(opacity))
             p.drawPixmap(spot.topLeft(), picture)
@@ -996,30 +1007,56 @@ class GraphSpace(QWidget):
         self.draw_words(p, now, order, lit)
         self.draw_foot(p)
 
-    def draw_words(self, p: QPainter, now: float, order: list[Node], lit: set[str]) -> None:
-        """Each dot's name and model line under it, from the sprites (screen pixels, the halo round them)."""
+    def rank(self, n: Node, lit: set[str]) -> int:
+        """Whose words stay where two would sit on each other: lit (the hovered one first), needs you, a lead
+        (and you), working, the rest."""
+        if n.key in lit:
+            return -1 if n.key == self.hovered else 0
+        if n.state == "needs":
+            return RANKS["needs"]
+        if n.lead or n.key == YOU:
+            return RANKS["lead"]
+        return RANKS.get(n.state, 4)
+
+    def word_spots(self, now: float, order: list[Node], lit: set[str]) -> list[tuple[Node, tuple, QRectF, float]]:
+        """Each dot's words to draw (runs, where, how seen): its name, then its model line, at their own size at
+        any zoom; by rank, those that would sit on words already placed (or on a team's name) left out, the
+        model line first. Fading out farther than NAMES_FROM, the lit ones' kept."""
         s = self.cam.s
-        for n in order:
+        far = words_fade(s)
+        taken = [spot.adjusted(-2, -1, 2, 1) for spot in self.labels.values()]
+        out = []
+        for n in sorted(order, key=lambda n: (self.rank(n, lit), n.key)):
             g = self.grow(n, now)
             on = n.key in lit
-            seen = n.shade * min(1.0, g * 1.4) * (1.0 if n.lead or n.key == YOU or on else 0.85)
-            size = WORDS[YOU if n.key == YOU else "lead" if n.lead else "member"] * s
-            name_alpha = seen * (1.0 if on else words_fade(size))
-            if name_alpha < 0.02:
+            seen = n.shade * min(1.0, g * 1.4) * (1.0 if n.lead or n.key == YOU or on else 0.85) * (1.0 if on else far)
+            if seen < 0.02:
                 continue
             under = self.to_screen(n.x, n.y + n.radius * g)
             big = n.lead or n.key == YOU
             name_colour = look.TEXT if on or n.state != "idle" or big else look.MUTED
             if n.key == YOU:
                 name_colour = mixed(look.TEXT, look.GROUND, 0.25).name()
-            spot = self.put(p, ((n.name, round(max(size, WORDS_LEAST)), n.key == self.hovered, False, name_colour),),
-                            QPointF(under.x(), under.y() + 3 * s), name_alpha)
-            size = WORDS["model"] * s
-            model_alpha = seen * (words_fade(size) if not on or size < WORDS_LEAST and n.key != self.hovered else 1.0)
-            if n.model and model_alpha >= 0.02:  # far out, of the lit ones: the hovered dot's alone
+            size = WORDS[YOU if n.key == YOU else "lead" if n.lead else "member"]
+            name = ((n.name, size, n.key == self.hovered, False, name_colour),)
+            _, name_spot = self.spot_of(name, QPointF(under.x(), under.y() + 3))
+            parts = [(name, name_spot)]
+            if n.model:
                 colour = n.colour if on else mixed(n.colour, look.GROUND, 0.3).name()
-                self.put(p, ((n.model, round(max(size, WORDS_LEAST)), False, True, colour),),
-                         QPointF(under.x(), spot.bottom() - 2 * HALO + 1), model_alpha)
+                model = ((n.model, WORDS["model"], False, True, colour),)
+                parts.append((model, self.spot_of(model, QPointF(under.x(), name_spot.bottom() - 2 * HALO + 1))[1]))
+            if not on:  # its model line goes first, then its name
+                while parts and any(spot.intersects(other) for _, spot in parts for other in taken):
+                    parts.pop()
+            for runs, spot in parts:
+                taken.append(spot.adjusted(HALO, HALO, -HALO, -HALO))
+                out.append((n, runs, spot, seen))
+        return out
+
+    def draw_words(self, p: QPainter, now: float, order: list[Node], lit: set[str]) -> None:
+        """Each dot's words (word_spots), from the sprites, the halo round them."""
+        for _, runs, spot, seen in self.word_spots(now, order, lit):
+            self.put(p, runs, QPointF(spot.center().x(), spot.top() + HALO), seen)
 
     def footer_words(self) -> str:
         """The foot's words: the dot picked ('shop · api'; a lone session by its title alone), else the hint."""
