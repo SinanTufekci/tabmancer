@@ -151,6 +151,7 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(focus, "focus_tab", lambda title: False)  # never switch the real tabs
     monkeypatch.setattr(focus, "close_tab", lambda title: False)  # nor close them
     monkeypatch.setattr(focus, "focus_process", lambda pid, timeout=10: False)  # nor name a real console
+    monkeypatch.setattr(focus, "close_process", lambda pid, timeout=10: False)  # nor close its tab
     monkeypatch.setattr(focus, "foreground", lambda: 0)  # nor take the keys back to a window
     monkeypatch.setattr(focus, "give_back", lambda hwnd, wait=3.0, timeout=20: False)
     monkeypatch.setattr(focus, "tab_open", lambda start, timeout=5: False)  # nor look through the real tabs

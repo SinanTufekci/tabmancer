@@ -320,6 +320,16 @@ def _process_state(pid: int) -> tuple[str, int | None]:
     return RUNNING, None
 
 
+def process_info(pid: int) -> dict:
+    """{pid, procStart}: this process told apart from a later one given its pid (runs)."""
+    return _pid_info(pid)
+
+
+def runs(info: dict) -> bool:
+    """Whether the process in info (process_info) is still the one running (_alive)."""
+    return _alive(info)
+
+
 def _alive(info: dict) -> bool:
     """Whether the process in info ({pid, procStart}) still runs: on Windows, the same one (a pid
     is reused after a restart, its start time is not). Dead means gone, or a different start time;

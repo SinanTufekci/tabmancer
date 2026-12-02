@@ -150,7 +150,7 @@ def test_a_team_handed_over_closes_the_rest_then_its_lead_which_writes(team_call
     handed = actions.write_team_handover(team, members, lambda lead: (lead, list(members.values())),
                                          lambda names: closed.append(names) or ("closed", "information"))
     assert handed == actions.TeamHanded(members["lead"], "## Goal\nA checkout.", "api: endpoints @sonnet", True)
-    assert closed == [["shop-api"]]  # only the open ones, never the lead's here
+    assert closed == [{"shop-api": members["api"]}]  # only the open ones, never the lead's here, with their sessions
     assert team_calls[0] == "left"  # what git shows, read before anyone closes
     assert team_calls[1][:2] == ("close", "shop-lead") and "h twice again" in team_calls[1][2]
     assert team_calls[2] == ("write", "shop-lead", "a file not committed")

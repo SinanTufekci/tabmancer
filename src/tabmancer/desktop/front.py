@@ -429,9 +429,9 @@ class WindowFront(QObject):
     def put_on_clipboard(self, text: str) -> None:
         QApplication.clipboard().setText(text)
 
-    def close_tabs(self, names: list[str]) -> None:
+    def close_tabs(self, members: dict[str, Session]) -> None:
         """These members' tabs closed, as on /exit, on a thread of its own (Opener.close_team)."""
-        self.window().opener.close_team(names)
+        self.window().opener.close_team(members)
 
     def member_session(self, team: str, member: str) -> Session | None:
         """A member's session as the newest reading has it (None: never run)."""

@@ -194,7 +194,7 @@ def test_the_title_search_selects_a_tab_the_same_way_as_before():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="PowerShell's own parser, on Windows")
-@pytest.mark.parametrize("name", ["_FOCUS", "_BY_PID", "_CLOSE", "_ANY"])
+@pytest.mark.parametrize("name", ["_FOCUS", "_BY_PID", "_CLOSE_PID", "_CLOSE", "_ANY"])
 def test_every_script_is_valid_powershell(name):
     script = getattr(focus, name)
     parse = ("$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:CCR_SCRIPT, [ref]$null, [ref]$e); "
@@ -204,3 +204,105 @@ def test_every_script_is_valid_powershell(name):
     result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", parse], check=False,
                             env=dict(os.environ, CCR_SCRIPT=script), capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# --- closing a tab by its process ----------------------------------------------------------------------
+
+REAL_CLOSE_PROCESS = focus.close_process
+
+
+def test_the_title_is_closed_first_and_the_process_only_when_that_closes_nothing(monkeypatch, windows):
+    asked = []
+    monkeypatch.setattr(focus, "close_tab", lambda title: asked.append(("title", title)) or True)
+    monkeypatch.setattr(agy, "pid_for", lambda sid: asked.append(("pid", sid)) or 7)
+    monkeypatch.setattr(focus, "close_process", lambda pid: asked.append(("process", pid)) or True)
+    assert focus.close_session(session()) is True
+    assert asked == [("title", "shop (agy)")]
+
+    asked.clear()
+    monkeypatch.setattr(focus, "close_tab", lambda title: asked.append(("title", title)) or False)  # none, or two of a name
+    assert focus.close_session(session()) is True
+    assert asked == [("title", "shop (agy)"), ("pid", SID), ("process", 7)]
+
+
+def test_a_tab_the_process_does_not_close_stays_not_closed(monkeypatch, windows):
+    monkeypatch.setattr(focus, "close_tab", lambda title: False)
+    monkeypatch.setattr(agy, "pid_for", lambda sid: 7)
+    monkeypatch.setattr(focus, "close_process", lambda pid: False)
+    assert focus.close_session(session()) is False
+    monkeypatch.setattr(agy, "pid_for", lambda sid: None)
+    monkeypatch.setattr(focus, "close_process", lambda pid: pytest.fail("no pid is certain: nothing is attached"))
+    assert focus.close_session(session()) is False
+
+
+def test_only_an_agy_is_closed_by_its_process_and_only_on_windows(monkeypatch, windows):
+    monkeypatch.setattr(focus, "close_tab", lambda title: False)
+    monkeypatch.setattr(agy, "pid_for", lambda sid: pytest.fail("not an agy"))
+    monkeypatch.setattr(focus, "close_process", lambda pid: pytest.fail("not an agy"))
+    assert focus.close_session(session("claude")) is False
+    assert focus.close_session(session("codex")) is False
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(agy, "pid_for", lambda sid: pytest.fail("no processes here"))
+    assert focus.close_session(session()) is False
+
+
+def test_a_tab_is_closed_through_a_helper_with_the_marker_and_the_pid(monkeypatch, windows):
+    ran = []
+
+    def run(argv, **kwargs):
+        ran.append((argv, kwargs["env"]))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(focus.subprocess, "run", run)
+    assert REAL_CLOSE_PROCESS(4321) is True
+    assert REAL_CLOSE_PROCESS(4321) is True
+    (argv, env), (_, env2) = ran
+    assert argv[-1] == focus._CLOSE_PID and env["CCR_PID"] == "4321"
+    assert env["CCR_TITLE"].startswith("tabmancer-find-") and env["CCR_TITLE"] != env2["CCR_TITLE"]
+
+
+def test_the_close_helper_says_what_happened_in_its_exit_code(monkeypatch, windows):
+    for code, closed in ((0, True), (3, False), (4, False)):
+        monkeypatch.setattr(focus.subprocess, "run", lambda argv, code=code, **kw: subprocess.CompletedProcess(argv, code))
+        assert REAL_CLOSE_PROCESS(99) is closed
+    monkeypatch.setattr(focus.subprocess, "run", lambda argv, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(argv, 1)))
+    assert REAL_CLOSE_PROCESS(99) is False
+
+
+@pytest.mark.parametrize("pid", [0, -5, "12", None, 1.5])
+def test_no_close_helper_is_started_for_what_is_not_a_pid(monkeypatch, windows, pid):
+    monkeypatch.setattr(focus.subprocess, "run", lambda *a, **kw: pytest.fail("started"))
+    assert REAL_CLOSE_PROCESS(pid) is False
+
+
+def test_off_windows_no_close_helper_is_started(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(focus.subprocess, "run", lambda *a, **kw: pytest.fail("started"))
+    assert REAL_CLOSE_PROCESS(7) is False
+
+
+def test_the_tab_is_closed_only_after_the_console_has_its_title_back_and_is_let_go():
+    script = focus._CLOSE_PID
+    finally_start = script.index("} finally {")
+    finally_part = script[finally_start:]
+    finally_part = finally_part[:finally_part.index("\n  }")]
+    assert "[K.C]::SetConsoleTitleW($old.ToString())" in finally_part and "[void][K.C]::FreeConsole()" in finally_part
+    assert finally_part.index("SetConsoleTitleW($old.ToString())") < finally_part.index("FreeConsole()")  # title first
+    invoke = script.index("Invoke()")
+    assert invoke > script.index("FreeConsole()", finally_start)  # the close kills the console: let go of it first
+    assert script.count("Invoke()") == 1 and "Bring" not in script.split("function Bring")[1].split("\n}\n", 1)[1]  # nothing is selected
+    assert "$hit = $t" in script and script.index("$hit = $t") < finally_start  # the tab is noted while attached
+    assert "(Plain $t.Current.Name) -eq $want) { $hit = $t" in script  # the tab that carries the marker, no other
+    assert "'CloseButton'" in script and "$hit.FindFirst(" in script  # its own button, not any tab's
+    assert script.count("exit ") == 1 and script.rstrip().endswith("exit $code")
+
+
+def test_a_close_that_finds_no_button_is_not_a_close():
+    script = focus._CLOSE_PID
+    after = script[script.index("if ($code -eq 0) {\n  $code = 3"):]
+    assert "$code = 3" in after and after.index("$code = 3") < after.index("$code = 0")  # 3 until the button is pressed
+
+
+def test_the_search_by_process_is_the_one_body_for_selecting_and_closing():
+    assert "@@" not in focus._BY_PID and "@@" not in focus._CLOSE_PID
+    assert focus._BY_PID.rstrip().endswith("exit $code") and "$hit" not in focus._BY_PID

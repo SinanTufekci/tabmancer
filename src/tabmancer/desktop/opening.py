@@ -187,13 +187,13 @@ class Opener(QObject):
 
     # --- x twice on a team ---------------------------------------------------------------------------
 
-    def close_team(self, names: list[str]) -> None:
-        """These members' tabs closed, as on /exit (actions.closed_note), on a thread of its own: finding
-        each tab takes a moment."""
-        self.start(self.close_now, names)
+    def close_team(self, members: dict[str, Session]) -> None:
+        """These members' tabs (session name -> session) closed, as on /exit (actions.closed_note), on a
+        thread of its own: finding each tab takes a moment, and an agy's exit is waited for."""
+        self.start(self.close_now, members)
 
-    def close_now(self, names: list[str]) -> None:
-        self.say(actions.closed_note(names))
+    def close_now(self, members: dict[str, Session]) -> None:
+        self.say(actions.closed_note(members))
         try:
             self.closed.emit()
         except RuntimeError:

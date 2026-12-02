@@ -9,6 +9,7 @@ from tabmancer import bgjobs, cli, focus, teams
 from tabmancer import launch as launch_module
 from tabmancer.actions import close_tabs
 from tabmancer.launch import Launch, Mode
+from tabmancer.sessions import Exit, Session
 
 
 def a_team(tmp_path, background_too=True) -> teams.Team:
@@ -50,8 +51,11 @@ def test_closing_stops_the_members_that_have_no_tab(monkeypatch):
         bgjobs.Job("b1", "s1", "shop-api", "C:/shop", "idle", True, datetime.now()),
         bgjobs.Job("b2", "s2", "shop-ui", "C:/shop", "stopped", False, datetime.now())])
     monkeypatch.setattr(bgjobs, "stop", lambda job_id: stopped.append(job_id) or "stopped")
-    said, severity = close_tabs(["shop-lead", "shop-api"])
+    def open_one(name: str) -> Session:
+        return Session(session_id=name, path=None, title=name, exit=Exit.RUNNING, live_state="idle")
+
+    said, severity = close_tabs({"shop-lead": open_one("shop-lead"), "shop-api": open_one("shop-api")})
     assert stopped == ["b1"] and severity == "information"
     assert said == "The team's members: closed 1 tab and stopped 1 in the background."
-    said, severity = close_tabs(["shop-ui"])  # not running: nothing to stop, and it says so
+    said, severity = close_tabs({"shop-ui": open_one("shop-ui")})  # not running: nothing to stop, and it says so
     assert severity == "warning" and "shop-ui" in said

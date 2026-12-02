@@ -71,8 +71,9 @@ class Surface(Protocol):
         """The teams' handovers written and not taken yet (EngineState.kept_handovers)."""
         ...
 
-    def close_tabs(self, names: list[str]) -> None:
-        """These members' tabs closed off the UI thread, and actions.closed_note said."""
+    def close_tabs(self, members: dict[str, Session]) -> None:
+        """These members' tabs (session name -> session) closed off the UI thread, and actions.closed_note
+        said."""
         ...
 
     def adopt(self, team: teams.Team) -> None:
@@ -231,7 +232,7 @@ class TeamKeys:
         if not self.again("close", team.name, CLOSE_AGAIN_SECONDS):
             self.say(note, CLOSE_AGAIN_SECONDS)
             return
-        self.surface.close_tabs(actions.open_names(team, members))
+        self.surface.close_tabs(actions.open_members(team, members))
 
     def open_member(self, team: teams.Team, member: teams.Member | None, session: Session | None) -> None:
         """Enter on a member: its tab when it is open, else it opens (resumed when it has a session); one

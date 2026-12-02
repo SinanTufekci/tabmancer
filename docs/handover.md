@@ -63,7 +63,8 @@ works in Windows Terminal only for now; elsewhere, close the session yourself (`
 and press `h` on it then. Only a session that waits for you is closed. `h` on one that is working queues the handover:
 **Open as** says `▶ hand over`, it happens as soon as the session finishes, and `h` again
 cancels it. One whose tab cannot be told apart from another of the same title is left
-alone: close it yourself (`/exit`), then press `h` again.
+alone (an Antigravity session on Windows is told by its process instead): close it yourself
+(`/exit`), then press `h` again.
 
 To go on with the same work instead, `/compact` in the session's own tab shrinks its
 context in place: it fits carrying on, `h` fits a new phase, a closed session, or wanting to

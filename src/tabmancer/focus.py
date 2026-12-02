@@ -68,8 +68,10 @@ exit 3
 # never the dashboard) attaches to the process's console, names it with a title nobody else has ($want, the
 # marker), finds the tab that now carries it and selects it, then gives the console its old title back, whatever
 # came in between. 0: selected; 3: attached, but no tab showed the marker; 4: could not attach (gone, or no
-# console).
-_BY_PID = _FIND + _SELECT + r"""
+# console). The same body closes the tab (_CLOSE_PID): there the tab is only noted while attached, and its close
+# button is pressed after the console's title is back and the helper has let go of it: the close ends every
+# process in that console, this helper too if it were still attached to it.
+_BY_PID_BODY = _FIND + _SELECT + r"""
 Add-Type -Namespace K -Name C -MemberDefinition '
   [DllImport("kernel32.dll", SetLastError=true)] public static extern bool FreeConsole();
   [DllImport("kernel32.dll", SetLastError=true)] public static extern bool AttachConsole(uint pid);
@@ -87,7 +89,7 @@ if ([K.C]::AttachConsole([uint32]$env:CCR_PID)) {
       while ($code -ne 0 -and $clock.ElapsedMilliseconds -lt 1500) {
         foreach ($w in $A::RootElement.FindAll($scope::Children, $byClass)) {
           foreach ($t in $w.FindAll($scope::Descendants, $byTab)) {
-            if ((Plain $t.Current.Name) -eq $want) { Bring $w $t $want; $code = 0; break }
+            if ((Plain $t.Current.Name) -eq $want) { @@FOUND@@; $code = 0; break }
           }
           if ($code -eq 0) { break }
         }
@@ -99,8 +101,19 @@ if ([K.C]::AttachConsole([uint32]$env:CCR_PID)) {
     [void][K.C]::FreeConsole()
   }
 }
-exit $code
+@@AFTER@@exit $code
 """
+_BY_PID = _BY_PID_BODY.replace("@@FOUND@@", "Bring $w $t $want").replace("@@AFTER@@", "")
+_CLOSE_PID = _BY_PID_BODY.replace("@@FOUND@@", "$hit = $t").replace("@@AFTER@@", r"""if ($code -eq 0) {
+  $code = 3
+  $byClose = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, 'CloseButton')
+  $button = $hit.FindFirst($scope::Descendants, $byClose)
+  if ($button) {
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $code = 0
+  }
+}
+""")
 _CLOSE = _FIND + r"""
 $byClose = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, 'CloseButton')
 $found = @()
@@ -164,6 +177,15 @@ def focus_process(pid: int, timeout: float = 10) -> bool:
     if sys.platform != "win32" or not isinstance(pid, int) or pid <= 0:
         return False
     return _run(_BY_PID, marker(), timeout, CCR_PID=str(pid))
+
+
+def close_process(pid: int, timeout: float = 10) -> bool:
+    """Close the Windows Terminal tab whose console this process is in (focus_process finds it the same way; the
+    close button is pressed once the console has its title back and the helper has let go of it). False where
+    that is not Windows, the pid is not one, or no tab showed the marker."""
+    if sys.platform != "win32" or not isinstance(pid, int) or pid <= 0:
+        return False
+    return _run(_CLOSE_PID, marker(), timeout, CCR_PID=str(pid))
 
 
 def focus_session(session) -> bool:
@@ -377,3 +399,17 @@ def close_tab(title: str, timeout: float = 20) -> bool:
     """Close the one Windows Terminal tab titled after this session. False if no tab, or more
     than one, has that title."""
     return _run(_CLOSE, title, timeout)
+
+
+def close_session(session) -> bool:
+    """Close the tab of this session: by its title first (close_tab, which never guesses between two tabs of one
+    name); where that closes none and it is an agy running on Windows, by its process (close_process), which also
+    closes a tab opened by hand. False when neither does, or the process is not certain (agy.pid_for)."""
+    if close_tab(session.title):
+        return True
+    if sys.platform != "win32" or getattr(session, "cli", "") != "agy":
+        return False
+    from . import agy
+
+    pid = agy.pid_for(session.session_id)
+    return pid is not None and close_process(pid)

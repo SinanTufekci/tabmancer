@@ -2284,8 +2284,8 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         return self.row_keys.cold
 
     @work(thread=True, group="team-close")
-    def close_team_tabs(self, names: list[str]) -> None:
-        note = actions.closed_note(names, close_tabs)
+    def close_team_tabs(self, members: dict[str, Session]) -> None:
+        note = actions.closed_note(members, close_tabs)
         self.call_from_thread(self.notify, note.words, severity=note.severity, timeout=note.seconds)
 
     def action_new_sessions(self) -> None:
@@ -3156,8 +3156,8 @@ class RowSurface:
     def kept_handovers(self) -> dict:
         return self.app.engine.state.kept_handovers
 
-    def close_tabs(self, names: list[str]) -> None:
-        self.app.close_team_tabs(names)
+    def close_tabs(self, members: dict[str, Session]) -> None:
+        self.app.close_team_tabs(members)
 
     def adopt(self, team: teams.Team) -> None:
         self.app.poll_teams()  # the list reads its teams again

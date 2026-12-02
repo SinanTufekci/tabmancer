@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +43,7 @@ from .sessions import Session, _registry_sessions, _shorten, folder_key, sanitiz
 MODEL = os.environ.get("TABMANCER_HANDOVER_MODEL", "sonnet")
 WRITE_SECONDS = 900  # a crowded session reads its whole context back before it writes
 CLOSE_SECONDS = 15
+AGY_EXIT_SECONDS = 10  # an agy whose tab closed: gone by then, else said to be still running
 IDLE = {"idle", "done", "resting", "teamwait"}  # live states in which a session waits (resting: a member, for its lead)
 AGAIN = "Close it yourself (/exit), then press h again"  # when an open session cannot be closed
 # The handover travels on the command line of the new tab, which Windows caps at 32K characters.
@@ -114,13 +116,50 @@ class HandoverError(Exception):
     pass
 
 
+def by_process(session: Session) -> bool:
+    """Whether its tab can be told by its process where its title cannot (an agy on Windows:
+    focus.close_session)."""
+    return session.cli == "agy" and sys.platform == "win32"
+
+
+def title_shared(session: Session, open_sessions: list[Session]) -> bool:
+    """Whether its title tells its tab from no other: none, or another open session of its CLI has it."""
+    return not session.title or sum(s.title == session.title for s in open_sessions if s.cli == session.cli) > 1
+
+
 def cannot_close(session: Session, open_sessions: list[Session], again: str = AGAIN) -> str | None:
-    """Why this open session cannot be closed now; None if it can. `again` says what to do instead."""
+    """Why this open session cannot be closed now; None if it can. `again` says what to do instead. An agy
+    on Windows sharing its title is told by its process (close), which says so where that is not certain."""
     if session.live_state not in IDLE:
         return "it is working. Hand it over once it waits for you"
-    if not session.title or sum(s.title == session.title for s in open_sessions if s.cli == session.cli) > 1:
+    if title_shared(session, open_sessions) and not by_process(session):
         return f"another open session has the same title, so its tab cannot be told apart. {again}"
     return None
+
+
+def agy_process(session: Session) -> dict | None:
+    """The agy process running this session ({pid, procStart}: teambus.process_info) where that is
+    certain (agy.pid_for), else None; found before its tab closes, so its exit can be waited for."""
+    if not by_process(session):
+        return None
+    from . import agy, teambus
+
+    pid = agy.pid_for(session.session_id)
+    return teambus.process_info(pid) if pid is not None else None
+
+
+def still_running(processes: dict[str, dict], seconds: float | None = None) -> list[str]:
+    """Of these processes (name -> process_info), the ones still running after up to `seconds`
+    (AGY_EXIT_SECONDS), their pid and start time checked: a pid given to another process meanwhile is gone.
+    Blocks: a worker's."""
+    from . import teambus
+
+    deadline = time.monotonic() + (AGY_EXIT_SECONDS if seconds is None else seconds)
+    while True:
+        left = [name for name, process in processes.items() if teambus.runs(process)]
+        if not left or time.monotonic() >= deadline:
+            return left
+        time.sleep(0.25)
 
 
 def close(session: Session, open_sessions: list[Session], again: str = AGAIN) -> None:
@@ -128,8 +167,19 @@ def close(session: Session, open_sessions: list[Session], again: str = AGAIN) ->
     reason = cannot_close(session, open_sessions, again)
     if reason:
         raise HandoverError(reason)
-    if not focus.close_tab(session.title):
+    process = agy_process(session)
+    if title_shared(session, open_sessions):  # an agy (cannot_close): by its process alone, never a namesake's tab
+        if process is None:
+            raise HandoverError(f"another open session has the same title, so its tab cannot be told apart. {again}")
+        closed = focus.close_process(int(process["pid"]))
+    else:
+        closed = focus.close_session(session)
+    if not closed:
         raise HandoverError(f"its tab was not found in Windows Terminal. {again}")
+    if process is not None:  # the next agy must not resume the conversation while this one still holds it
+        if still_running({session.title: process}):
+            raise HandoverError(f"its tab closed, but Antigravity is still running. {again}")
+        return
     # agy and Codex keep no registry of what is open, as Claude does: a team member's runner says,
     # whose presence ends with the CLI it runs. Outside a team nothing marks one open (codex.read
     # never does), so there is no process to wait for: the closed tab is all that can be known.

@@ -379,8 +379,9 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         tell(f"Nothing opens in the demo. For real, a new tab would run: {line}{more}")
         return []
 
-    def would_close(names: list[str]) -> tuple[str, str]:
+    def would_close(members: dict) -> tuple[str, str]:
         """x twice on a team, as close_tabs says what it did: which tabs would have closed (none does)."""
+        names = list(members)
         tabs = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
         said = (f"Nothing closes in the demo. For real, the tab{'s' if len(names) != 1 else ''} of {tabs} would "
                 "close, as on /exit; the sessions stay.")

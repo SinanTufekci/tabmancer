@@ -533,8 +533,8 @@ class ScreenSurface:
     def kept_handovers(self) -> dict:
         return getattr(self.screen.app, "kept_handovers", {})
 
-    def close_tabs(self, names: list[str]) -> None:
-        self.screen.close_members(names)
+    def close_tabs(self, members: dict[str, Session]) -> None:
+        self.screen.close_members(members)
 
     def adopt(self, team: teams.Team) -> None:
         self.screen.adopt(team)
@@ -753,8 +753,8 @@ class TeamScreen(Screen):
         self.team_keys.close(self.team, self.sessions)
 
     @work(thread=True, group="team-close")
-    def close_members(self, names: list[str]) -> None:
-        note = actions.closed_note(names, close_tabs)
+    def close_members(self, members: dict[str, Session]) -> None:
+        note = actions.closed_note(members, close_tabs)
         self.app.call_from_thread(self.notify, note.words, severity=note.severity, timeout=note.seconds)
 
     def action_start_team(self) -> None:

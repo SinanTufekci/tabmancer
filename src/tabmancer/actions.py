@@ -120,16 +120,25 @@ def write_handover(session: Session, how: str, now: Callable[[], tuple[Session, 
 
 # --- a whole team's handover ----------------------------------------------------------------------
 
+def open_members(team: teams.Team, sessions: dict[str, Session | None]) -> dict[str, Session]:
+    """The members open now, by session name (their tabs' titles): the tabs x closes."""
+    return {team.session_name(m): s for m in team.members
+            if (s := sessions.get(m.name)) is not None and s.exit is Exit.RUNNING}
+
+
 def open_names(team: teams.Team, sessions: dict[str, Session | None]) -> list[str]:
     """The session names of the members open now, the tabs x closes."""
-    return [team.session_name(m) for m in team.members
-            if (s := sessions.get(m.name)) is not None and s.exit is Exit.RUNNING]
+    return list(open_members(team, sessions))
 
 
-def close_tabs(names: list[str]) -> tuple[str, str]:
-    """Close the members' tabs (Claude exits as on /exit), and stop the ones running in the background,
-    which have none (claude stop: the session stays): what to say, and how loud. Slow: a worker's."""
-    missed = [name for name in names if not focus.close_tab(name)]
+def close_tabs(members: dict[str, Session]) -> tuple[str, str]:
+    """Close the members' tabs (Claude exits as on /exit; an agy's tab found by its process where its name
+    finds none, and waited for until it has exited), and stop the ones running in the background, which
+    have none (claude stop: the session stays): what to say, and how loud. Slow: a worker's."""
+    processes = {name: process for name, session in members.items()
+                 if (process := handover.agy_process(session)) is not None}  # before its tab closes
+    names = list(members)
+    missed = [name for name, session in members.items() if not focus.close_session(replace(session, title=name))]
     stopped = 0
     if missed:
         from . import bgjobs
@@ -145,6 +154,10 @@ def close_tabs(names: list[str]) -> tuple[str, str]:
                 stopped += 1
     if missed:
         return f"Could not find the tab of {', '.join(missed)}: close it yourself (/exit).", "warning"
+    lingering = handover.still_running(processes)
+    if lingering:
+        said = f"Closed the tab of {', '.join(lingering)}, but Antigravity is still running there: close it yourself."
+        return said, "warning"
     closed = len(names) - stopped
     said = [f"closed {closed} tab{'s' if closed != 1 else ''}"] if closed else []
     said += [f"stopped {stopped} in the background"] if stopped else []
@@ -188,7 +201,7 @@ class TeamHanded:
 
 def write_team_handover(team: teams.Team, members: dict[str, Session | None],
                         now: Callable[[Session], tuple[Session, list[Session]]],
-                        close: Callable[[list[str]], tuple[str, str]] | None = None) -> TeamHanded | None:
+                        close: Callable[[dict[str, Session]], tuple[str, str]] | None = None) -> TeamHanded | None:
     """A whole team handed over: its open members' tabs closed, its lead closed and resumed once to write
     the handover and the line-up for the rest (handover.write_team). Blocks for minutes: never on a
     screen's thread. None for a team with no lead session. `now(lead)` gives the lead as the list has
@@ -199,8 +212,8 @@ def write_team_handover(team: teams.Team, members: dict[str, Session | None],
         return None
     try:
         left = handover.work_left(team, members)  # before anyone closes: what git shows still lying about
-        others = [team.session_name(m) for m in team.members if not m.lead
-                  and (s := members.get(m.name)) is not None and s.exit is Exit.RUNNING]
+        others = {team.session_name(m): s for m in team.members if not m.lead
+                  and (s := members.get(m.name)) is not None and s.exit is Exit.RUNNING}
         if others:
             said, severity = (close or close_tabs)(others)
             if severity == "warning":
@@ -467,9 +480,10 @@ def cold_note(team: teams.Team, sessions: dict[str, Session | None]) -> str | No
             f"instead: the lead writes a handover and the members start fresh, {human(spared)} less.")
 
 
-def closed_note(names: list[str], close: Callable[[list[str]], tuple[str, str]] | None = None) -> Note:
+def closed_note(members: dict[str, Session],
+                close: Callable[[dict[str, Session]], tuple[str, str]] | None = None) -> Note:
     """x twice: the open members' tabs closed (`close`: close_tabs), and what it says."""
-    said, severity = (close or close_tabs)(names)
+    said, severity = (close or close_tabs)(members)
     return Note(said, severity, 8 if severity == "warning" else 4)
 
 

@@ -39,8 +39,9 @@ class Recorder:
     def kept_handovers(self) -> dict:
         return self.kept
 
-    def close_tabs(self, names) -> None:
-        self.calls.append(("close_tabs", names))
+    def close_tabs(self, members) -> None:
+        self.calls.append(("close_tabs", list(members)))
+        self.closed = members
 
     def adopt(self, team) -> None:
         self.calls.append(("adopt", [m.name for m in team.members]))
@@ -89,6 +90,7 @@ def test_x_twice_closes_the_open_members_and_a_first_press_is_forgotten_in_time(
     keys.close(team, members)
     keys.close(team, members)
     assert surface.calls[-1] == ("close_tabs", ["shop-lead", "shop-api"]) and keys.closing is None
+    assert surface.closed == {"shop-lead": members["lead"], "shop-api": members["api"]}  # their sessions carried
 
 
 def test_s_drops_the_kept_handover_leaves_the_opening_ones_and_asks_a_cold_team(fake_home, tmp_path):
