@@ -36,6 +36,7 @@ from .sessions import (
 )
 
 DAYS = 14  # the sessions read when the store starts, as the dashboard lists them
+SESSIONS_STEP, TEAMS_STEP = "sessions", "teams"  # the first reading's steps, as DashboardStore.progress is told them
 FULL_EVERY = 8  # every 8th poll asks `claude agents --json`; the others read the pid files
 OTHERS_SECONDS = 60  # Codex's and agy's sessions have no live feed: read again each minute
 TOKENS_SECONDS = 60
@@ -474,7 +475,8 @@ class DashboardStore(Polled):
     for two threads at once."""
 
     def __init__(self, *, days: float = DAYS, include_all: bool = False, ask_limits: bool = True,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, quick_first: bool = False,
+                 progress: Callable[[str, int, int], None] | None = None) -> None:
         super().__init__(clock)
         self.days = days
         self.include_all = include_all  # sessions started by tools too (claude -p), as `tabmancer --all`
@@ -503,6 +505,10 @@ class DashboardStore(Polled):
         self.polls = 0
         self.given: list[Session] = []  # sessions a front end changed itself (take): in the next reading
         self.relisting = False  # other CLIs listed now (relist): the next reading lists the sessions again
+        # The first reading as soon as the list and its teams are read (the window's, a card over it till then): the
+        # tokens and the plan limits (claude -p /usage: seconds) at the next one, which the window asks for at once.
+        self.quick_first = quick_first
+        self.progress = progress  # told (step, read, of) as the first reading goes: STEPS; from the poll's thread
 
     def take(self, session: Session) -> None:
         """A session as the window read it again after changing it itself (r renamed a closed one, which no
@@ -532,7 +538,15 @@ class DashboardStore(Polled):
 
     def list_sessions(self) -> None:
         """Every session of the last days, of the CLIs listed now."""
-        self.sessions = {s.session_id: s for s in find_sessions(self.days, self.include_all, quick=True)}
+        told = self.progress
+        found = find_sessions(self.days, self.include_all, quick=True,
+                              progress=(lambda done, of: told(SESSIONS_STEP, done, of)) if told else None)
+        self.sessions = {s.session_id: s for s in found}
+
+    def tell(self, step: str) -> None:
+        """A step of the reading begun (STEPS), for the window's card."""
+        if self.progress is not None:
+            self.progress(step, 0, 0)
 
     def read_live(self, full: bool) -> None:
         live, self.background = live_entries(full, self.background)
@@ -600,8 +614,10 @@ class DashboardStore(Polled):
         if self.limits_again:
             self.limits_again = False
             self.due.pop("limits", None)  # due now
+        quick = self.quick_first and self.polls == 0  # the list and its teams now, the rest at the next reading
         if self.polls == 0:
             self.read_listed()
+            self.tell(TEAMS_STEP)
             self.read_teams()  # who rests, before the first live read: the dashboard reads its teams with its list
             self.due["others"] = self.clock() + OTHERS_SECONDS  # find_sessions has just read them
         elif relisting:
@@ -618,13 +634,15 @@ class DashboardStore(Polled):
         self.read_live(full=relisting or self.polls % FULL_EVERY == 0)  # the first asks `claude agents --json`
         self.polls += 1
         self.read_teams()
-        if self.is_due("tokens", TOKENS_SECONDS):
+        if quick:
+            pass  # the tokens, and the days kept back, at the next reading
+        elif self.is_due("tokens", TOKENS_SECONDS):
             self.read_tokens()
         elif not self.kept_back and self.report is not None:
             self.keep_back()
         if self.is_due("git", GIT_SECONDS):
             self.read_git()
-        if self.is_due("limits", USAGE_SECONDS):
+        if not quick and self.is_due("limits", USAGE_SECONDS):
             self.read_limits()
         if self.is_due("accounts", ACCOUNTS_SECONDS):
             self.read_accounts()

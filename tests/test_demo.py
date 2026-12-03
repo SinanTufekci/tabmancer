@@ -82,8 +82,8 @@ def test_the_demo_reads_the_same_on_any_machine(tmp_path, monkeypatch):
     read, glob = sessions._read_cached, sessions._glob
     moment = full[0].last_active
 
-    def at_one_moment(paths):  # as the goldens' frozen clock dates the team's four
-        made = read(paths)
+    def at_one_moment(paths, progress=None):  # as the goldens' frozen clock dates the team's four
+        made = read(paths, progress=progress)
         for session in made:
             session.last_active = moment
         return made

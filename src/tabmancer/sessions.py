@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
@@ -25,6 +26,7 @@ from .config import read_json, write_json
 from .teambus import _alive, _windows_process_start  # noqa: F401  (one definition: teambus is stdlib-only)
 
 CACHE_FILE = "index.json"
+Progress = Callable[[int, int], None]  # told (read, of) as files are read
 CACHE_FORMAT = 11  # bump when Session or the parser changes shape (11: the context size; 10: the organisation, the sensitive tools)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
@@ -1052,17 +1054,20 @@ def _from_cache(data: dict) -> Session:
         warm_until=datetime.fromisoformat(data["warm_until"]) if data.get("warm_until") else None))
 
 
-def _read_cached(paths: list[Path], reader=None) -> list[Session]:
+def _read_cached(paths: list[Path], reader=None, progress: Progress | None = None) -> list[Session]:
     """reader (read_session by default) for many files, skipping those unchanged since last time.
 
     The cache maps path -> size, mtime and the parsed session. Entries for
     transcripts that no longer exist are dropped, so it never outgrows ~/.claude.
+    progress is told how many of the files are read, of how many, before each and once all are.
     """
     stamp = f"{CACHE_FORMAT}:{__version__}"  # a new parser version starts afresh
     cached = read_json(CACHE_FILE)
     entries = cached.get("entries", {}) if isinstance(cached, dict) and cached.get("stamp") == stamp else {}
     fresh, sessions = {}, []
-    for path in paths:
+    for done, path in enumerate(paths):
+        if progress is not None:
+            progress(done, len(paths))
         try:
             stat = path.stat()
         except OSError:
@@ -1092,6 +1097,8 @@ def _read_cached(paths: list[Path], reader=None) -> list[Session]:
             sessions.append(session)
     # Keep what a wider --days run parsed, as long as the transcript is still there.
     fresh.update({key: hit for key, hit in entries.items() if key not in fresh and Path(key).exists()})
+    if progress is not None:
+        progress(len(paths), len(paths))
     try:
         write_json(CACHE_FILE, {"stamp": stamp, "entries": fresh}, indent=None)
     except OSError:
@@ -1099,12 +1106,14 @@ def _read_cached(paths: list[Path], reader=None) -> list[Session]:
     return sessions
 
 
-def find_sessions(days: float = 14, include_all: bool = False, quick: bool = False) -> list[Session]:
+def find_sessions(days: float = 14, include_all: bool = False, quick: bool = False,
+                  progress: Progress | None = None) -> list[Session]:
     """Recent sessions across every project, newest first.
 
     include_all keeps non-terminal sessions too (claude -p, desktop app, IDE).
     quick takes open sessions from the pid files instead of waiting about a second
     for `claude agents --json`; refine with live_sessions() afterwards.
+    progress: how many of Claude Code's transcripts are read, of how many (_read_cached).
     """
     cutoff = (datetime.now() - timedelta(days=days)).timestamp()
     paths = []
@@ -1121,12 +1130,12 @@ def find_sessions(days: float = 14, include_all: bool = False, quick: bool = Fal
     live: dict[str, dict] = {}
     if "claude" in on:
         if quick:
-            sessions = _read_cached(paths)
+            sessions = _read_cached(paths, progress=progress)
             live = {entry["sessionId"]: entry for entry in _registry_sessions()}
         else:
             with ThreadPoolExecutor(max_workers=1) as pool:
                 live_query = pool.submit(live_sessions)  # spawns the CLI; overlap it with parsing
-                sessions = _read_cached(paths)
+                sessions = _read_cached(paths, progress=progress)
                 live = live_query.result()
     others = [name for name in on if name != "claude"]
     if "agy" not in others and teams.has_cli("agy"):

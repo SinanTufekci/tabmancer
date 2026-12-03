@@ -397,7 +397,7 @@ def test_the_dashboard_store_lists_the_sessions_again_once_other_clis_are_listed
     real = store.find_sessions
     listed: list[bool] = []
 
-    def find(days, include_all=False, quick=False):
+    def find(days, include_all=False, quick=False, progress=None):
         listed.append(quick)
         return [*real(days, include_all, quick=quick), replace(one, session_id="c1", cli="codex")]
 
@@ -450,6 +450,44 @@ def test_the_dashboard_store_reads_as_often_as_the_dashboard(fake_home, tmp_path
     assert len(full) == 2 and dash.polls == store.FULL_EVERY + 1  # the first poll and the ninth ask the CLI
     assert poll_at(1060) == ["others", "tokens", "git", "accounts", "acting"]
     assert poll_at(1300) == ["others", "tokens", "git", "limits", "accounts", "acting"]
+
+
+def test_the_windows_first_reading_is_the_list_and_its_teams_and_says_how_far_it_is(fake_home, tmp_path,
+                                                                                      monkeypatch, quiet):
+    """quick_first (the window's): the first reading is back once the list and its teams are read, the tokens and
+    the plan limits (seconds) left to the next one; progress is told how many transcripts are read, of how many,
+    then that the teams are being read. A store without quick_first reads them all at once, as before."""
+    shop(fake_home, tmp_path, monkeypatch)
+    clock = Clock()
+    told: list[tuple[str, int, int]] = []
+    dash = DashboardStore(clock=clock, quick_first=True, progress=lambda *step: told.append(step))
+    read: list[str] = []
+    for name in ("read_tokens", "read_limits"):
+        then = getattr(dash, name)
+        monkeypatch.setattr(dash, name, lambda name=name, then=then: read.append(name[5:]) or then())
+    first = dash.poll()
+    assert read == [] and first.report is None and first.limits_read == 0 and len(first.sessions) >= 3
+    transcripts = [(done, of) for step, done, of in told if step == store.SESSIONS_STEP]
+    of = transcripts[-1][1]
+    assert of >= 3 and transcripts == [(done, of) for done in range(of + 1)]  # each file, then all of them
+    assert told[-1] == (store.TEAMS_STEP, 0, 0) and told.index(told[-1]) == len(transcripts)  # then the teams
+    clock.now += 2
+    second = dash.poll()
+    assert read == ["tokens", "limits"] and second.report is not None and second.limits_read == 1
+    assert told[-1] == (store.TEAMS_STEP, 0, 0) and len(told) == of + 2  # told nothing more after the first
+    whole = DashboardStore(clock=Clock())
+    assert whole.poll().report is not None and whole.limits_read == 1  # as before: all at the first
+
+
+def test_find_sessions_says_how_many_transcripts_it_has_read(fake_home, tmp_path, monkeypatch):
+    shop(fake_home, tmp_path, monkeypatch)
+    told: list[tuple[int, int]] = []
+    found = sessions.find_sessions(14, quick=True, progress=lambda done, of: told.append((done, of)))
+    of = told[0][1]
+    assert of >= 3 and told == [(done, of) for done in range(of + 1)] and len(found) >= 3
+    again: list[tuple[int, int]] = []
+    sessions.find_sessions(14, quick=True, progress=lambda done, of: again.append((done, of)))
+    assert again == told  # from the cache too: the same count, the files known
 
 
 def test_the_dashboard_store_asks_git_again_soon_once_when_it_begins_failing(fake_home, tmp_path, monkeypatch, quiet):
