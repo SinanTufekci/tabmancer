@@ -158,9 +158,9 @@ words. [All the keys](docs/using.md#keys).
 ## Where it runs
 
 Built and used every day on Windows 11 with Windows Terminal: tabs, going to a session's tab,
-start at login, desktop notifications and a desktop shortcut. The window's tabs open in one
-Windows Terminal window named `tabmancer` (in the current one when you type `tabmancer` in a
-Windows Terminal tab). On Linux, tabs open in tmux (tried for real, with the terminal
+start at login, desktop notifications and a desktop shortcut. The window's tabs open in a
+Windows Terminal window of their own: a team's members in their team's, any other session in its
+project's (`--tabs-window` puts them all in one). On Linux, tabs open in tmux (tried for real, with the terminal
 dashboard), WezTerm, kitty, GNOME Terminal and Konsole; on macOS in iTerm2 and Terminal.app,
 which have not been tried on a real Mac yet. The window, started outside a terminal, opens its
 tabs in Terminal.app on macOS and in GNOME Terminal on Linux, not tried yet either. Where no

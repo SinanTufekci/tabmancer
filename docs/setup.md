@@ -94,9 +94,10 @@ menus name every key. It opens once: `tabmancer` again brings it to the front, a
 brings it on its Live view. Closing it puts it in the tray; `q`, `Esc` or Quit in the tray's menu
 quits. Typed in a terminal, it starts on its own and the prompt comes back: closing that terminal
 leaves the window open (`--wait` keeps it with the terminal, as before 0.2.0; a start that fails at
-once is told in the terminal). Started from its shortcut, the tray or at login, its tabs go into one
-Windows Terminal window named `tabmancer` (`--tabs-window` names another); typed in a Windows
-Terminal tab, into that window.
+once is told in the terminal). Its tabs go into Windows Terminal windows of their own, made by the
+first tab and found by the next: a team's members into the team's window (`tabmancer-team-<team>`),
+any other session into its project's (`tabmancer-project-<folder>`); `--tabs-window` puts every tab
+in the one window it names instead.
 
 The dashboard in the terminal, as it was before the window, comes with the `terminal` extra. It
 is kept as it is: it gets fixes, not new features

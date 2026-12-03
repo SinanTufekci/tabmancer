@@ -20,6 +20,7 @@ from .browsers import DEFAULT, Place, guess
 from .launch import Launch, Mode
 from .palette import CYAN, GREEN, MUTED, TEXT
 from .sessions import Session, sensitive_calls
+from .shortcuts import DASHBOARD_WINDOW
 from .teamwords import Part
 from .viewmodel import lifts
 
@@ -149,10 +150,11 @@ def key_pairs(has_places: bool) -> list[tuple[str, str]]:
 
 def sign_in_launch(email: str, place: str) -> Launch:
     """Claude Code's own sign-in (`claude auth login`, with --email for a known account), in a new
-    tab, its page opening where place says (browsers.login_environment sets BROWSER for it)."""
+    tab, its page opening where place says (browsers.login_environment sets BROWSER for it). From the desktop
+    window it opens in the dashboard's own Windows Terminal window: it is no project's."""
     return Launch(title=f"Sign in{f': {email}' if email else ''}", cwd=str(Path.home()), mode=Mode.NEW,
                   session_id="", options=("auth", "login", *(("--email", email) if email else ())),
-                  env=browsers.login_environment(place))
+                  env=browsers.login_environment(place), window=DASHBOARD_WINDOW)
 
 
 def where_words(login: Launch, places: list[Place], place: str) -> str:

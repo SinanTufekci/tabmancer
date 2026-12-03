@@ -32,10 +32,15 @@ and asks what to do with the ticked ones (all to begin with; `Tab` to the list, 
 
 What opens by itself (a session whose limit lifted, the fresh session of a handover that waited
 for its session to finish) opens in the dashboard's own window, not in the window you used last,
-and another window you are in keeps the keys. Started from its shortcut, the tray or at login,
-the window puts every tab it opens in one Windows Terminal window named `tabmancer`; typed in a
-Windows Terminal tab, `tabmancer` puts them in that window, as a command typed there does
-(`--tabs-window` names one either way). The terminal dashboard knows its window by name when
+and another window you are in keeps the keys. The window puts the tabs it opens in Windows
+Terminal windows of their own: a team's members in their team's window, any other session in its
+project's, whether it was started from its shortcut, the tray, at login or typed in a Windows
+Terminal tab. One window a team keeps a team's tabs together, its lead's last; a window you closed
+is made again by the next tab that goes there. `--tabs-window` puts every tab in the one window it
+names instead. A sign-in tab goes to the window named `tabmancer`. Enter, `x` and `h` find a
+session's tab in any of these windows. The terminal dashboard (frozen) puts its tabs where it did:
+in the window used last when typed in a Windows Terminal tab, else in its named one. The terminal
+dashboard knows its window by name when
 tabmancer started it (a shortcut from before the window, `D` in a team's monitor without the
 `desktop` extra).
 Started by hand, it does not know it, and never brings its own tab to the front for this (what you

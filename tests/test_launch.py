@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from tabmancer import launch as L
@@ -161,35 +162,100 @@ def windows_terminal_started(monkeypatch) -> list[list[str]]:
     return started
 
 
-def test_the_desktop_windows_tabs_go_into_its_named_window_not_a_new_one_each(monkeypatch):
+def tabs_of(command: list[str]) -> list[str]:
+    """The titles of the tabs one wt command line opens, in its order."""
+    return [command[i + 2] for i, arg in enumerate(command) if arg == "new-tab"]
+
+
+def test_the_desktop_windows_tabs_go_into_their_projects_window_not_a_new_one_each(monkeypatch):
     started = windows_terminal_started(monkeypatch)
-    assert L.open_tabs([launch()]) == [] and started[-1][1:3] == ["-w", "new"]  # outside the window: as ever
+    shop = "C:/work/shop"
+    assert L.open_tabs([launch(cwd=shop)]) == [] and started[-1][1:3] == ["-w", "new"]  # outside the window: as ever
     with L.gui_tabs("tabmancer"):
-        L.open_tabs([launch()])
-        L.open_tabs([launch(), launch(title="demo: two")])
-        assert [command[1:3] for command in started[1:]] == [["-w", "tabmancer"]] * 2  # each Enter: the one window
-        L.open_tabs([launch()], "0")  # a caller that says where: there
+        L.open_tabs([launch(cwd=shop)])
+        L.open_tabs([launch(cwd=shop), launch(cwd=shop + "/", title="demo: two")])
+        assert [command[1:3] for command in started[1:]] == [["-w", "tabmancer-project-shop"]] * 2  # its project's
+        assert tabs_of(started[-1]) == ["demo: fix bug", "demo: two"]  # one command line for the window
+        L.open_tabs([Launch("Sign in", "", Mode.NEW, "")])
+        assert started[-1][1:3] == ["-w", "tabmancer"]  # no folder: the window's own named one
+        L.open_tabs([launch(cwd=shop)], "0")  # a caller that says where: there
         assert started[-1][1:3] == ["-w", "0"]
-    L.open_tabs([launch()])
+    L.open_tabs([launch(cwd=shop)])
     assert started[-1][1:3] == ["-w", "new"]  # put back once the window is gone
 
 
-def test_started_inside_windows_terminal_the_windows_tabs_go_to_the_current_window(monkeypatch):
-    """`tabmancer` typed in a Windows Terminal tab: the window's tabs join the window used last ("0"), as the
-    command's own would; --tabs-window still names one there. Outside it (WT_SESSION unset), the named one."""
+def test_a_teams_members_open_in_their_teams_window_one_command_line_a_window_in_their_order(monkeypatch):
+    """Enter on ticked rows of two projects and a team: one wt command line a window, the windows in the order
+    their first tab comes, each tab in its window in its order, so the team's lead (last of its team) opens
+    after its members; a member in a worktree folder still goes with its team."""
+    started = windows_terminal_started(monkeypatch)
+    team = L.team_window("Shop!")
+    launches = [launch(cwd="C:/work/shop", title="shop: one"),
+                Launch("Shop: api", "C:/work/shop/.claude/worktrees/shop-api", Mode.RESUME, "a", window=team),
+                launch(cwd="D:/blog", title="blog: post"),
+                launch(cwd="C:/work/shop", title="shop: two"),
+                Launch("Shop: lead", "C:/work/shop", Mode.NEW, "", window=team)]
+    with L.gui_tabs("tabmancer"):
+        assert L.open_tabs(launches) == []
+    assert [(command[2], tabs_of(command)) for command in started] == [
+        ("tabmancer-project-shop", ["shop: one", "shop: two"]),
+        ("tabmancer-team-shop", ["Shop: api", "Shop: lead"]),
+        ("tabmancer-project-blog", ["blog: post"])]
+    assert [window for window, _ in L.by_window(launches, "x")] == [command[2] for command in started]
+
+
+def test_a_window_too_long_for_one_command_line_keeps_its_name_in_each(monkeypatch):
+    started = windows_terminal_started(monkeypatch)
+    monkeypatch.setattr(L, "WT_MOST", 600)
+    many = [launch(cwd="C:/work/shop", title=f"shop: {n}") for n in range(6)]
+    with L.gui_tabs("tabmancer"):
+        L.open_tabs([*many, launch(cwd="D:/blog", title="blog: post")])
+    assert len(started) > 2 and {command[2] for command in started[:-1]} == {"tabmancer-project-shop"}
+    assert started[-1][2] == "tabmancer-project-blog"
+    assert [title for command in started for title in tabs_of(command)] == [*(f"shop: {n}" for n in range(6)),
+                                                                           "blog: post"]
+
+
+def test_started_inside_windows_terminal_the_windows_tabs_still_go_to_their_own_windows(monkeypatch):
+    """`tabmancer` typed in a Windows Terminal tab: a project's tabs still go to its window; one with no folder
+    joins the window used last ("0"), as the command's own would. --tabs-window puts every tab, a team's too,
+    in the one it names, there or not."""
     started = windows_terminal_started(monkeypatch)
     monkeypatch.setenv("WT_SESSION", "a-tab")
+    member = Launch("shop: api", "C:/work/shop", Mode.NEW, "", window=L.team_window("shop"))
     with L.gui_tabs("tabmancer"):
-        L.open_tabs([launch()])
+        L.open_tabs([launch(cwd="C:/work/shop")])
+        assert started[-1][1:3] == ["-w", "tabmancer-project-shop"]
+        L.open_tabs([Launch("Sign in", "", Mode.NEW, "")])
         assert started[-1][1:3] == ["-w", "0"]
     with L.gui_tabs("mine", chosen=True):
-        L.open_tabs([launch()])
-        assert started[-1][1:3] == ["-w", "mine"]
+        L.open_tabs([launch(cwd="C:/work/shop"), member])
+        assert len(started) == 3 and started[-1][1:3] == ["-w", "mine"] and len(tabs_of(started[-1])) == 2
     monkeypatch.delenv("WT_SESSION")
-    with L.gui_tabs("tabmancer"):
-        L.open_tabs([launch()])
-        assert started[-1][1:3] == ["-w", "tabmancer"]
-    assert (L._gui, L._gui_window) == (False, None)
+    with L.gui_tabs("mine", chosen=True):
+        L.open_tabs([member])
+        assert started[-1][1:3] == ["-w", "mine"]
+    assert (L._gui, L._gui_window, L._gui_chosen) == (False, None, False)
+
+
+def test_window_names_are_safe_for_wt_and_say_the_team_or_project():
+    """Letters, digits and dashes only: wt splits on ';' and a space would end the name; accents off, Turkish's
+    dotless i an i; a name with nothing readable left gets a hash, so two such are two windows."""
+    assert L.team_window("Shop!") == "tabmancer-team-shop"
+    assert L.team_window("api; ui team") == "tabmancer-team-api-ui-team"
+    assert L.team_window("Çalışma Ekibi") == "tabmancer-team-calisma-ekibi"
+    assert L.project_window("C:/Users/you/Desktop/Yeni Proje") == "tabmancer-project-yeni-proje"
+    assert L.project_window("D:\\") == "tabmancer-project-" + L._window_slug("D:\\") and L.project_window("") == ""
+    odd, other = L.team_window(";;;"), L.team_window("数据")
+    assert odd != other and all(name[len(L.TEAM_WINDOW):].isalnum() for name in (odd, other))
+    assert L.team_window("x" * 99) == L.TEAM_WINDOW + "x" * L.WINDOW_NAME_CHARS  # capped
+    assert L.team_window("a" * 47 + " " + "b" * 9) == L.TEAM_WINDOW + "a" * 47  # cut at a dash: none left over
+    for name in ("api; ui team", "Çalışma Ekibi", ";;;", "a b;c", "-x-", "x" * 99):
+        made = L.team_window(name)
+        assert re.fullmatch(r"tabmancer-team-[a-z0-9]+(-[a-z0-9]+)*", made), made
+        assert L._wt_escape(made) == made  # nothing for wt to split on
+    assert L.window_of(Launch("t", "C:/work/shop", Mode.NEW, "", window="tabmancer-team-x")) == "tabmancer-team-x"
+    assert L.window_of(Launch("t", "C:/work/shop", Mode.NEW, "")) == "tabmancer-project-shop"
 
 
 def test_off_windows_the_desktop_window_finds_a_terminal_where_a_shell_had_its_variables(monkeypatch, real_launch):

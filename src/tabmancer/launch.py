@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -81,6 +83,9 @@ class Launch:
     new_id: str = ""  # a fresh session's id, given by tabmancer (--session-id) so its pick is kept
     env: tuple[tuple[str, str], ...] = ()  # set in the tab for this command, e.g. a sign-in's BROWSER
     wrapper: tuple[str, ...] = ()  # optional prefix command (e.g. tabmancer team run <team> <member> --)
+    # The Windows Terminal window the desktop window opens it in (window_of): a team's member its team's
+    # (team_window); empty, its project's (project_window, by its folder).
+    window: str = ""
 
     @property
     def posix_argv(self) -> list[str]:
@@ -297,6 +302,50 @@ def windows_terminal_command(launches: list[Launch], window: str) -> list[str]:
 WT_MOST = 30000
 
 
+# The named windows the desktop window's tabs go to, one a team and one a project (window_of).
+TEAM_WINDOW = "tabmancer-team-"
+PROJECT_WINDOW = "tabmancer-project-"
+WINDOW_NAME_CHARS = 48
+
+
+def _window_slug(name: str) -> str:
+    """A name as Windows Terminal takes a window's: ASCII letters, digits and dashes, the accents taken off
+    (and Turkish's dotless i made an i) so "Çalışma" stays readable; ';', spaces and the rest become dashes.
+    A name with nothing of that left (all symbols, or another script) is a short hash of it, so two such
+    names still get two windows. Two names that read the same here (My team, my-team) share one."""
+    plain = unicodedata.normalize("NFKD", name.replace("ı", "i").replace("İ", "I"))
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", plain.encode("ascii", "ignore").decode()).strip("-").lower()
+    slug = slug[:WINDOW_NAME_CHARS].strip("-")
+    return slug or hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+
+
+def team_window(team: str) -> str:
+    """The window a team's members open in from the desktop window: one a team, named for it."""
+    return TEAM_WINDOW + _window_slug(team)
+
+
+def project_window(cwd: str) -> str:
+    """The window a session of no team opens in from the desktop window: one a project, named for its folder
+    (as the list's Project column says it). "" with no folder."""
+    name = (Path(cwd).name or cwd) if cwd else ""
+    return PROJECT_WINDOW + _window_slug(name) if name else ""
+
+
+def window_of(launch: Launch) -> str:
+    """The named window the desktop window opens this launch in: its own (a team's), else its project's."""
+    return launch.window or project_window(launch.cwd)
+
+
+def by_window(launches: list[Launch], fallback: str) -> list[tuple[str, list[Launch]]]:
+    """The launches split by the window each goes in (window_of; fallback for one with none), the windows in
+    the order their first launch comes, each one's launches in theirs: a team's lead, last of its team, is
+    still the last of its window to open."""
+    windows: dict[str, list[Launch]] = {}
+    for launch in launches:
+        windows.setdefault(window_of(launch) or fallback, []).append(launch)
+    return list(windows.items())
+
+
 def windows_terminal_commands(launches: list[Launch], window: str) -> list[list[str]]:
     """wt.exe command lines for the launches, each short enough to run, in as few as that allows. When
     there is more than one, a new window is given a name of its own, so that they all go in it."""
@@ -374,6 +423,7 @@ def apple_terminal_script(launches: list[Launch]) -> str:
 # its tabs go to by name, and that it is one (off Windows, a terminal found on the machine opens them).
 _gui_window: str | None = None
 _gui = False
+_gui_chosen = False  # --tabs-window named it: every tab goes there
 
 # The window started on its own (cli.desktop_window): the variable that tells that child it is the window, the
 # file its start-up words go to, and how long the command waits to hear of a start that failed.
@@ -442,20 +492,22 @@ def detach_window(argv: list[str], home: Path) -> subprocess.Popen:
 
 @contextmanager
 def gui_tabs(window: str, chosen: bool = False) -> Iterator[None]:
-    """While the desktop window runs. Started from a shortcut, the tray or at login it has no WT_SESSION, so its
-    tabs would each open a new Windows Terminal window: they go into the one named window instead (window, as
-    the terminal dashboard's do with --tabs-window), made by the first and found by the rest. Started from a
-    Windows Terminal tab (WT_SESSION), its tabs go to the window used last ("0"), as a command typed there
-    does; chosen (--tabs-window named it) goes to window there too. Off Windows a GUI app has none of the
-    terminals' variables (TMUX, KITTY_WINDOW_ID…): a terminal found on the machine opens them (gui_terminal),
-    not shell lines to run by hand. Put back after."""
-    global _gui, _gui_window
-    kept = _gui, _gui_window
+    """While the desktop window runs, its tabs go into named Windows Terminal windows, made by the first tab and
+    found by the rest (by_window): a team's members into their team's, a session of no team into its project's
+    (window_of), whether it was started from a shortcut, the tray, at login or from a Windows Terminal tab
+    (WT_SESSION). chosen (--tabs-window named window) puts every tab in that one window instead, as the terminal
+    dashboard's go. A tab with no window of its own goes to window, or started from a Windows Terminal tab to
+    the window used last ("0"). Off Windows a GUI app has none of the terminals' variables (TMUX,
+    KITTY_WINDOW_ID…): a terminal found on the machine opens them (gui_terminal), not shell lines to run by
+    hand. Put back after."""
+    global _gui, _gui_window, _gui_chosen
+    kept = _gui, _gui_window, _gui_chosen
     _gui, _gui_window = True, (window or None) if chosen or not os.environ.get("WT_SESSION") else None
+    _gui_chosen = chosen
     try:
         yield
     finally:
-        _gui, _gui_window = kept
+        _gui, _gui_window, _gui_chosen = kept
 
 
 def gui_terminal() -> str:
@@ -517,19 +569,21 @@ def open_tabs(launches: list[Launch], window: str | None = None) -> list[str]:
 
     Inside Windows Terminal the tabs join the current window (the one used last: "0"), otherwise a
     new one; window says which instead ("0", "new" or a window's name), for a caller that is not
-    where the tabs belong (the team monitor, in a window of its own). The desktop window's go to its
-    named one (gui_tabs) unless window says otherwise. Anything that could not be
-    opened comes back as a shell line to run by hand. Raises OSError when Windows Terminal would
-    not start.
+    where the tabs belong (the team monitor, in a window of its own). The desktop window's go to their
+    team's or project's named window (gui_tabs), one wt command line a window, in the order the
+    launches come, unless window says otherwise. Anything that could not be opened comes back as a
+    shell line to run by hand. Raises OSError when Windows Terminal would not start.
     """
     if any(launch.cli == "claude" for launch in launches):
         claudeupdate.before_opening()  # today's claude update first, when it is on
     _note(launches)
     kind = terminal_kind()
     if kind == "windows-terminal":
-        window = window or _gui_window or ("0" if os.environ.get("WT_SESSION") else "new")
+        fallback = window or _gui_window or ("0" if os.environ.get("WT_SESSION") else "new")
+        grouped = _gui and not _gui_chosen and not window
+        windows = by_window(launches, fallback) if grouped else [(fallback, launches)]
         started = None
-        for command in windows_terminal_commands(launches, window):
+        for command in [line for name, group in windows for line in windows_terminal_commands(group, name)]:
             if started is not None:  # in their order: a team's lead, which comes last, opens last
                 try:
                     started.wait(timeout=10)

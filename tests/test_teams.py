@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from conftest import role_of
 
 from tabmancer import teams
-from tabmancer.launch import Mode
+from tabmancer.launch import Launch, Mode
 from tabmancer.sessions import Exit, Session
 
 
@@ -55,6 +55,49 @@ def test_start_opens_the_closed_and_the_missing_with_the_orchestrator_last(tmp_p
     assert launches[0].mode is Mode.RESUME and launches[0].argv[:4] == ["claude", "--resume", "api-1", "--name"]
     assert launches[1].mode is Mode.NEW
     assert [launch.mode for launch in teams.start(made, {"api": closed}, fresh=True)] == [Mode.NEW] * 3
+
+
+def test_a_teams_tabs_carry_its_window_resumed_from_the_list_too_but_a_fork_is_its_own(tmp_path):
+    """Every member's tab (new, resumed, the lead's) and a member resumed from the list as that member open in
+    the team's Windows Terminal window from the desktop window; a fork of one is a session of its project."""
+    made = team(tmp_path)
+    closed = Session(session_id="api-1", path=tmp_path / "api.jsonl", cwd=made.cwd, exit=Exit.CLEAN)
+    launches = teams.start(made, {"api": closed})
+    assert [launch.window for launch in launches] == ["tabmancer-team-shop"] * 3
+    assert {launch.mode for launch in launches} == {Mode.RESUME, Mode.NEW}
+    listed = Session(session_id="api-1", path=None, cwd=made.cwd, title="shop-api")
+    resumed = teams.as_member(listed, Launch("shop: x", made.cwd, Mode.RESUME, "api-1"), {"shop": made})
+    assert resumed.window == "tabmancer-team-shop" and resumed.title == "shop: api"
+    fork = teams.as_member(listed, Launch("shop: x", made.cwd, Mode.FORK, "api-1"), {"shop": made})
+    assert fork.window == "" and fork.title == "shop: x"
+
+
+def test_from_the_desktop_window_a_team_and_a_lone_session_open_in_their_own_windows(tmp_path, monkeypatch):
+    """The seam: what Enter opens (actions.launch_for, teams.start) through actions.open_launches and the real
+    launch.open_tabs, as the window's front calls it (window "": none named), while gui_tabs is on: one wt
+    command line a window, the lone one's in its project's, the team's in its own with the lead last."""
+    from tabmancer import actions
+    from tabmancer import launch as L
+
+    started: list[list[str]] = []
+
+    class Started:
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(L, "terminal_kind", lambda: "windows-terminal")
+    monkeypatch.setattr(L.claudeupdate, "before_opening", lambda: None)
+    monkeypatch.setattr(L.subprocess, "Popen", lambda command, **kwargs: started.append(command) or Started())
+    monkeypatch.delenv("WT_SESSION", raising=False)
+    made = team(tmp_path)
+    lone = Session(session_id="z1", path=None, cwd=str(tmp_path / "blog"), title="a post", exit=Exit.CLEAN)
+    launches = [actions.launch_for(lone, Mode.RESUME, saved={"shop": made}), *teams.start(made, {})]
+    with L.gui_tabs("tabmancer"):
+        opened = actions.open_launches(launches, lambda: set(), lambda rest: L.open_tabs(rest, ""))
+    assert len(opened.opened) == 4 and not opened.leftover
+    assert [command[1:3] for command in started] == [["-w", "tabmancer-project-blog"], ["-w", "tabmancer-team-shop"]]
+    titles = [started[1][i + 2] for i, arg in enumerate(started[1]) if arg == "new-tab"]
+    assert titles == ["shop: api", "shop: ui", "shop: lead"]
 
 
 def test_members_are_found_by_name_open_or_closed(tmp_path):

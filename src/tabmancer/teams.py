@@ -34,7 +34,7 @@ from pathlib import Path
 
 from . import clis, picks, router, teambus
 from .config import Busy, config_dir, locked, read_json, write_json
-from .launch import Launch, Mode
+from .launch import Launch, Mode, team_window
 from .sessions import (
     Exit,
     Session,
@@ -1326,7 +1326,12 @@ def _agy_wrapper(team: Team, member: Member) -> tuple[str, ...]:
 
 
 def launch(team: Team, member: Member, resume: Session | None = None, prompt: str | None = None) -> Launch:
-    """A member's tab: a fresh session, or its last one resumed with the same name and role."""
+    """A member's tab: a fresh session, or its last one resumed with the same name and role; opened from the
+    desktop window, in its team's Windows Terminal window (launch.team_window)."""
+    return replace(_member_launch(team, member, resume, prompt), window=team_window(team.name))
+
+
+def _member_launch(team: Team, member: Member, resume: Session | None, prompt: str | None) -> Launch:
     env = bus_env(team, member)
     if member.cli in ("agy", "codex"):  # each under `team run`, its role in the bus folder
         role_file(team, member)
@@ -1541,7 +1546,8 @@ def member_of(session: Session, saved: dict[str, Team] | None = None) -> tuple[T
 def as_member(session: Session, plain: Launch, saved: dict[str, Team] | None = None) -> Launch:
     """A session resumed from the list, as the member it plays when it plays one: with its name, its
     role and the setting that lets the team's messages in, all of which `claude --resume` alone leaves
-    out. A fork or a new session is a session of its own, not the member."""
+    out, and opened from the desktop window, its team's window (launch.team_window). A fork or a new session
+    is a session of its own, not the member."""
     found = member_of(session, saved) if plain.mode in (Mode.RESUME, Mode.AUTO) else None
     if found is None:
         return plain
@@ -1551,9 +1557,10 @@ def as_member(session: Session, plain: Launch, saved: dict[str, Team] | None = N
         bus_role = teambus.write_role_file(team.name, team.session_name(member), role(team, member))
         return replace(plain, title=f"{team.name}: {member.name}", options=options(team, member),
                        env=bus_env(team, member), wrapper=_agy_wrapper(team, member),
-                       prompt=_first_prompt(team, member, bus_role, plain.prompt, resuming=True))
+                       prompt=_first_prompt(team, member, bus_role, plain.prompt, resuming=True),
+                       window=team_window(team.name))
     return replace(plain, title=f"{team.name}: {member.name}", options=options(team, member),
-                   env=bus_env(team, member))
+                   env=bus_env(team, member), window=team_window(team.name))
 
 
 def lead_last(sessions: list[Session], saved: dict[str, Team] | None = None) -> list[Session]:

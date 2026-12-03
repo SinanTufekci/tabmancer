@@ -71,6 +71,7 @@ def test_the_sign_in(monkeypatch):
     assert accountwords.where_words(login, PLACES, "chrome:Profile 3") == "Chrome · Work"
     another = accountwords.sign_in_launch("", "")
     assert another.options == ("auth", "login") and another.env == () and another.title == "Sign in"
+    assert login.window == another.window == "tabmancer"  # no project's: the dashboard's own window
     assert accountwords.where_words(another, PLACES, "") == "your browser"
     assert accountwords.signing_in_note("", "your browser", []).words.startswith("Signing in in a new tab")
     assert accountwords.signing_in_note("a@b", "x", ["claude auth login"]).seconds == 15
