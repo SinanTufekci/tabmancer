@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Antigravity live tracking, context window, and quota reset fixes.** Freshly started Antigravity
+  sessions (without `--conversation`) now stay open and show as `waiting for you` when idle at the
+  prompt (using their active uncheckpointed SQLite WAL while `agy.exe` runs, so Bit alerts and
+  Enter/`x` focus/close work on idle fresh tabs too), and sessions that exit while `aside` cleanly
+  close to done. Gemini/Antigravity models now default to a 1M context window (`context.window`)
+  instead of 200k when status-line window sizes are absent, and Go's zero/epoch reset timestamps
+  (`1970-01-01T00:00:00Z`) are filtered out of Antigravity quota limits.
 - **Richer Bit look and livelier motion.** Desktop Bit now renders at 2× HiDPI (`66×48` logical)
   with a crisp dark silhouette rim, soft translucent ground shadow, eye catchlights with subtle
   visor glow, flickering cyan laptop-screen reflection on the lower visor while working, and soft

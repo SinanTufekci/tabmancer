@@ -47,9 +47,9 @@ def short_model(model: str, most: int = 12) -> str:
 
 
 def window(model: str, seen: int = 0) -> int:
-    """Context window of a model id such as claude-opus-5-5 or claude-sonnet-4-6[1m]."""
+    """Context window of a model id such as claude-opus-5-5, claude-sonnet-4-6[1m], or gemini-4-neon-high."""
     name = model.lower()
-    if "[1m]" in name or seen > SMALL:
+    if "[1m]" in name or seen > SMALL or name.startswith("gemini-"):
         return LARGE
     match = MODEL.search(name)
     if not match:

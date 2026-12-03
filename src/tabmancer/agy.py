@@ -454,7 +454,7 @@ def pid_for(session_id: str) -> int | None:
     processes = _agy_processes()
     if not processes:
         return None
-    return choose_pid(processes, session_id, _loaded(_rows()))
+    return choose_pid(processes, session_id, _loaded_live(_rows(), processes))
 
 
 def _started(pid: int) -> datetime | None:
@@ -490,22 +490,65 @@ def background_work(session_id: str) -> list[str]:
 TASK_SLACK = 5  # seconds: a command begun as agy came up is its own, whatever the two clocks say
 
 
+WAL_MAX_AGE = timedelta(hours=24)  # fallback age bound when a fresh agy's process start time is unreadable
+WAL_SLACK = timedelta(minutes=2)
+
+
+def _active_wal(session_id: str, since: datetime | None = None, now: datetime | None = None) -> bool:
+    """Whether this conversation holds an uncheckpointed SQLite WAL (size > 0): agy keeps a non-empty
+    WAL while a conversation is open in a running agy.exe — even when idle at the prompt with
+    not_fully_idle=0 — and checkpoints it to 0 bytes on clean exit."""
+    if not _CONVERSATION_ID.fullmatch(session_id or ""):
+        return False
+    wal = home() / "conversations" / f"{session_id}.db-wal"
+    try:
+        st = wal.stat()
+    except OSError:
+        return False
+    if st.st_size <= 0:
+        return False
+    mtime = datetime.fromtimestamp(st.st_mtime)
+    if since is not None:
+        return mtime >= since - WAL_SLACK
+    return (now or datetime.now()) - mtime <= WAL_MAX_AGE
+
+
 def _loaded(rows: list[dict]) -> set[str]:
     """The conversations agy's index marks loaded (not_fully_idle)."""
     return {str(row.get("conversation_id") or "") for row in rows if row.get("not_fully_idle")} - {""}
 
 
+def _loaded_live(rows: list[dict], processes: list[tuple[int, str]] | None = None) -> set[str]:
+    """Conversations currently loaded in an unnamed agy.exe: rows marked not_fully_idle plus top-level,
+    non-killed conversations that hold an active non-empty SQLite WAL (so an idle fresh agy waiting at
+    its prompt stays open instead of dropping to done)."""
+    found = _loaded(rows)
+    since: datetime | None = None
+    if processes:
+        starts = [t for pid, sid in processes if not sid and (t := _started(pid)) is not None]
+        if starts:
+            since = min(starts)
+    now = datetime.now()
+    for row in rows:
+        sid = str(row.get("conversation_id") or "")
+        if not sid or sid in found or row.get("nesting_depth") or row.get("killed"):
+            continue
+        if _active_wal(sid, since=since, now=now):
+            found.add(sid)
+    return found
+
+
 def open_conversations(rows: list[dict] | None = None) -> set[str] | None:
     """The agy conversations open now: those a running agy resumed by id and, while an agy runs that
-    names none, those the index marks loaded (rows: the index as just read, else it is read). None when
-    processes are not listed here."""
+    names none, those the index marks loaded or holding an active WAL (rows: the index as just read,
+    else it is read). None when processes are not listed here."""
     agys = _running_agys()
     if agys is None:
         return None
     named = {sid for sid in agys if sid}
     if "" not in agys:
         return named
-    return named | _loaded(_rows() if rows is None else rows)
+    return named | _loaded_live(_rows() if rows is None else rows, _agy_processes())
 
 
 def live_state(session_id: str, now: datetime | None = None) -> str:
@@ -540,9 +583,9 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
             return session
         return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
     closed = (opened is not None and _CONVERSATION_ID.fullmatch(session.session_id or "") is not None
-              and session.live_state in ("idle", "resting"))
+              and session.live_state in ("idle", "resting", "aside"))
     if session.exit is Exit.RUNNING and (session.live_state in LIVE_STATES or closed):
-        return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="")
+        return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="", aside=[])
     return session
 
 
@@ -860,6 +903,8 @@ def _utc(value) -> datetime | None:
         found = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
+    if found.year < 1980:
+        return None  # Go's zero/epoch time (e.g. 1970-01-01T00:00:00Z): never set
     return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
 
 

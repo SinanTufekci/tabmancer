@@ -192,9 +192,32 @@ def open_session(state: str = "idle", sid: str = SID) -> Session:
 
 def test_a_poll_closes_one_no_agy_has_any_more(agy_home, monkeypatch):
     running(monkeypatch)
-    for state in ("idle", "resting", "busy"):
+    for state in ("idle", "resting", "busy", "aside"):
         fresh = agy.live_updates({SID: open_session(state)})[SID]
-        assert (fresh.exit, fresh.status, fresh.live_state) == (Exit.UNKNOWN, Status.DONE, "")
+        assert (fresh.exit, fresh.status, fresh.live_state, fresh.aside) == (Exit.UNKNOWN, Status.DONE, "", [])
+
+
+def test_a_fresh_idle_agy_with_active_wal_stays_open_until_process_exits(agy_home, tmp_path, monkeypatch):
+    """A freshly started agy (no --conversation arg) flips not_fully_idle=0 once its turn ends and it waits
+    at the prompt, while keeping a non-empty .db-wal open until exit; checkpointed 0-byte WALs are closed."""
+    from tabmancer import context
+
+    index(agy_home, (SID, [tmp_path], 0), (OTHER, [tmp_path], 0))
+    steps(agy_home, SID, [3, 2, 3])
+    (agy_home / "conversations" / f"{SID}.db-wal").write_bytes(b"active wal bytes")
+    (agy_home / "conversations" / f"{OTHER}.db-wal").write_bytes(b"")  # checkpointed on clean exit
+
+    running(monkeypatch, "")  # one fresh unnamed agy.exe running
+    assert agy.open_conversations() == {SID}
+    session = found(SID)
+    assert (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, "idle")
+    assert viewmodel.label_of(session)[0] == "waiting for you"
+    assert found(OTHER).exit is Exit.UNKNOWN  # 0-byte WAL is not open
+
+    running(monkeypatch)  # agy.exe closed: SID drops cleanly to done
+    assert agy.open_conversations() == set()
+    assert context.window("gemini-4-neon-high") == context.LARGE
+    assert context.window("gemini-4-hydrogen-high") == context.LARGE
 
 
 def test_a_poll_keeps_one_still_open_as_it_is(agy_home, monkeypatch):

@@ -41,6 +41,8 @@ def test_a_table_becomes_limits_that_say_how_much_is_used_with_a_label_per_famil
     assert agy.quota_limits({"read_at": "", "rows": []}) == (None, [])
     assert agy.quota_limits({"rows": [["Gemini Models", "Some Limit", "50%", "x"]]})[1][0].label == "agy Gemini models limit"
     assert agy.quota_limits({"rows": [["Gemini Models", "Some Limit", "50%", "x"]]})[1][0].resets is None
+    epoch = agy.quota_limits({"rows": [["Claude and GPT models", "Weekly Limit Remaining", "100%", "1970-01-01T00:00:00Z"]]})
+    assert epoch[1][0].percent == 0 and epoch[1][0].resets is None  # Go's zero/epoch time is never a reset
 
 
 def entry(saved: datetime, quota: dict) -> dict:
