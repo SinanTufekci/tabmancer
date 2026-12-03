@@ -144,6 +144,7 @@ from .frame import KeysDialog, made_up_world
 from .front import WindowFront
 from .graphspace import TeamsSpace
 from .livedot import LiveDot
+from .loading import LoadingCard, transcripts_words
 from .monitor import MonitorWindow, sequences
 from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
@@ -283,7 +284,17 @@ def watching_store(days: float = DAYS, include_all: bool = False) -> DashboardSt
     # As the terminal dashboard that watches (another one acts): it asks for the plan limits when it
     # has no fresh reading of the acting dashboard's, and records neither them nor an account. days
     # and include_all as `tabmancer --days N --all` give them.
-    return DashboardStore(days=days, include_all=include_all, ask_limits=True)
+    # The first reading as soon as the list and its teams are in (the loading card till then), the rest next.
+    return DashboardStore(days=days, include_all=include_all, ask_limits=True, quick_first=True)
+
+
+def failure_words(caught: Exception) -> str:
+    """Why a reading failed, as the window says it: a file the system refused by its words and the path as it
+    is ('Permission denied: ' and the folder, never the error's repr with its quoted, doubled backslashes),
+    anything else by its type and words."""
+    if isinstance(caught, OSError) and caught.strerror:
+        return f"{caught.strerror}: {caught.filename}" if caught.filename is not None else caught.strerror
+    return f"{type(caught).__name__}: {caught}"
 
 
 def read_store(store: DashboardStore, relay: Relay) -> None:
@@ -291,10 +302,13 @@ def read_store(store: DashboardStore, relay: Relay) -> None:
     relay, never the window: a window gone meanwhile is never let go of here, off the GUI thread."""
     try:
         snap, error = store.poll(), ""
+        if store.quick_first and store.polls == 1:  # the list and its teams (the loading card goes): the rest now
+            relay.early.emit(store, snap)
+            snap = store.poll()
         first = bool(snap.agy_bar) and clis.main_cli() == "agy"  # agy the main CLI: its chain before the limits
     except Exception as caught:  # noqa: BLE001 - said in the window, tried again at the next poll
         errorlog.log_error("desktop.read_store", caught)
-        snap, first, error = None, False, f"{type(caught).__name__}: {caught}"
+        snap, first, error = None, False, failure_words(caught)
     try:
         relay.polled.emit(store, snap, first, error)
     except RuntimeError:
@@ -359,6 +373,8 @@ class Relay(QObject):
     indexed = Signal(object, bool)  # the conversations' search.Index (None: it failed), whether it read more
     actor_seen = Signal(object)  # what a look at the actor lock found (engine.Look)
     shortcut_made = Signal(str, str)  # what came of Settings ▸ Desktop shortcut, and how loud ('' all well)
+    progress = Signal(str, int, int)  # the first reading's step, the transcripts read and of how many (loading card)
+    early = Signal(object, object)  # the store asked, its first reading's quick part (no tokens or limits yet)
 
 
 class Told(QObject):
@@ -407,6 +423,9 @@ class MainWindow(QMainWindow):
         self.brand_words = brand
         self.relay = Relay(self)  # the window's, on its thread: never freed with a cycle on a reader's
         self.relay.polled.connect(self.take)
+        self.relay.progress.connect(self.reading_told)
+        self.relay.early.connect(self.take_early)
+        self.store.progress = self.relay.progress.emit  # from the reading's thread, queued to this one
         self.relay.indexed.connect(self.take_index)
         self.relay.shortcut_made.connect(self.shortcut_made)
         self.shortcutter: threading.Thread | None = None  # Settings ▸ Desktop shortcut being made
@@ -568,6 +587,7 @@ class MainWindow(QMainWindow):
         self.pet.way = bitpet.saved_way()
         self.pet.set_motion(teamgraph.motion())
         self.pet.asked.connect(self.bit_asked)
+        self.pet.hide()  # the loading card has Bit till the first reading is in (loaded: shown again, never earlier)
         self.docks = {name: self.dock(name) for name in PANELS}
         self.setContentsMargins(10, 0, 10, 4)  # the cards off the window's edges, on its floor
         # The projects beside the board, the teams and the preview beside them both: in the side areas,
@@ -604,6 +624,9 @@ class MainWindow(QMainWindow):
                          Qt.Orientation.Horizontal)
         teams = round(self.height() * TEAMS_SHARE)
         self.resizeDocks([docks["Teams"], docks["Preview"]], [teams, self.height() - teams], Qt.Orientation.Vertical)
+        self.loading: LoadingCard | None = LoadingCard(docks["Sessions"].widget(), self.accent,
+                                                       with_bit=self.pet.way != "away")
+        self.loading.retry.connect(self.poll)
         self.build_menus()
         self.keybar = KeyBar(KEY_BAR, "greyed: not in the window yet",
                              dim={key for key, _ in KEY_BAR if key not in HERE and key != commandbar.KEY})
@@ -629,6 +652,12 @@ class MainWindow(QMainWindow):
         self.account = AccountsLabel()  # a click: A
         self.account.clicked.connect(self.accounts_key)
         self.usage = self.rich_label()
+        # As tall from the start as with the plan limits in it (their ▰▱ from a fallback font where the UI's has
+        # none, a little taller): they come in a moment after the list (the loading card's quick first reading),
+        # and the top bar growing then would push every panel, and Bit's floors, down under the eye.
+        self.usage.setText(parts_html([("▰▱", "muted"), (" 0%", "bold muted")]))
+        self.usage.setMinimumHeight(self.usage.sizeHint().height())
+        self.usage.setText("")
         self.live = LiveDot()  # its dot alone drawn again as it breathes
         self.clock = text_label("", look.MUTED, 9.5, mono=True)
         row.addWidget(self.brand)
@@ -841,17 +870,26 @@ class MainWindow(QMainWindow):
         for shown in self.monitors.values():
             shown.settle(seconds)  # a read of its own (Python's: there after the window is deleted too)
 
-    def take(self, store: DashboardStore, snap: DashSnapshot | None, first: bool, error: str) -> None:
-        self.waiting = False
+    def take_early(self, store: DashboardStore, snap: DashSnapshot) -> None:
+        """The first reading's quick part (the list and its teams): shown, the tokens and limits still being read."""
+        self.take(store, snap, False, "", more=True)
+
+    def take(self, store: DashboardStore, snap: DashSnapshot | None, first: bool, error: str,
+             more: bool = False) -> None:
+        self.waiting = more  # more: the same read goes on (take_early), no other one begun meanwhile
         if error or snap is None:
             self.info.setText(f"Could not read the sessions: {error}")
             self.info.setStyleSheet(f"color:{look.AMBER}; background:transparent;")
+            if self.loading is not None:
+                self.loading.failed(error)  # why, and Try again; never a card waiting on for nothing
+                self.pet.show()  # Bit on its floors meanwhile: the card's own is put away
             return
         if self.remark is not None:  # read before the window changed the marks: as they are now (the file
             now = marks.Marks.read(tries=1)  # held or unreadable now: as this window saved them; no wait here)
             snap, self.remark = snap.with_marks(now if now is not None else self.remark), None
         starting, self.snap, self.agy_first = self.snap is None, snap, first
         if starting:  # the ones open at the last shutdown come ticked, as in the terminal dashboard
+            self.loaded()
             self.selected = VM.preselect(snap.sessions, snap.open_at_shutdown, lambda s: s.session_id in snap.hidden)
             self.preselected = set(self.selected)
         listed = snap.sessions.keys()
@@ -877,6 +915,22 @@ class MainWindow(QMainWindow):
         self.pick_new_team()
         if len(self.words.strip()) >= search.SHORTEST:
             self.index_words()  # what the sessions said since
+
+    def reading_told(self, step: str, done: int, of: int) -> None:
+        """The first reading under way (DashboardStore.progress): on the loading card and in the top bar."""
+        if self.loading is None:  # gone with the first reading
+            return
+        self.loading.told(step, done, of)
+        self.info.setText(f"Reading your sessions…  {transcripts_words(done, of)}" if of else "Reading your sessions…")
+        self.info.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
+
+    def loaded(self) -> None:
+        """The first reading in: the card goes, Bit steps onto its floors."""
+        if self.loading is not None:
+            self.loading.hide()
+            self.loading.deleteLater()
+            self.loading = None
+        self.pet.show()
 
     # --- narrowing --------------------------------------------------------------------------------
 

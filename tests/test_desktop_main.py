@@ -70,6 +70,7 @@ from tabmancer.desktop import (
     frame,
     graphspace,
     livedot,
+    loading,
     look,
     main,
     monitor,
@@ -948,6 +949,115 @@ def test_the_tokens_panel_is_a_panel_of_its_own_at_the_bottom_left(qapp, window)
     QTest.qWait(30)  # the dock layout settles on posted events
     assert docked_under(again, again.docks["Projects"], again.docks["Tokens"])
     assert again.docks["Tokens"].widget().height() == main.TOKENS_ROOM
+
+
+def gone(qapp, widget) -> bool:
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    return not shiboken6.isValid(widget)
+
+
+def test_the_loading_card_is_over_the_sessions_till_the_list_and_teams_are_read_then_bit_steps_out(qapp, window):
+    """Sinan's pick A: the card (Bit, a line, the steps) over the empty Sessions panel while the first reading
+    goes, Bit itself put away meanwhile; the list and its teams in, the card goes and Bit is on its floors, the
+    tokens and the plan limits read on the same thread right after (one read: nothing else begun meanwhile)."""
+    shown = window()
+    card = shown.loading
+    assert card is not None and card.isVisible() and card.parentWidget() is shown.docks["Sessions"].widget()
+    assert card.with_bit and shown.pet.isHidden() and shown.snap is None
+    assert not shown.teams.space.read  # the Teams panel says it reads them (graphspace.READING), not 'no teams'
+    sessions_card = card.parentWidget()
+    assert card.geometry().center().x() in range(sessions_card.width() // 2 - 2, sessions_card.width() // 2 + 3)
+    told: list[tuple[str, int, int]] = []
+    early: list[tuple] = []
+    shown.relay.progress.connect(lambda *step: told.append(step))
+    shown.relay.early.connect(lambda store, snap: early.append((snap.report, shown.loading, shown.waiting)))
+    top = shown.menuWidget().height()
+    read(qapp, shown)
+    assert shown.menuWidget().height() == top and shown.usage.text()  # the limits in: no panel pushed down
+    of = told[0][2]
+    assert of >= 3 and told == [("sessions", done, of) for done in range(of + 1)] + [("teams", 0, 0)]
+    assert early == [(None, None, True)]  # shown without the tokens, the card gone, the same read going on
+    assert shown.snap.report is not None and shown.store.polls == 2 and not shown.waiting
+    assert shown.loading is None and gone(qapp, card) and not shown.pet.isHidden() and shown.teams.space.read
+    shown.reading_told("sessions", 1, 2)  # a late word from the reading: no card to tell, nothing said
+    assert "of 2" not in shown.info.text()
+
+
+def test_the_loading_card_says_how_many_transcripts_are_read_and_draws_its_line_that_far(qapp, window):
+    shown = window()
+    card = shown.loading
+    shown.reading_told("sessions", 3, 10)
+    assert (card.step, card.done_files, card.of) == ("sessions", 3, 10)
+    assert shown.info.text() == "Reading your sessions…  3 of 10 transcripts"
+    assert card.sub_words().startswith("3 of 10 transcripts")
+    assert math.isclose(card.share(), loading.SESSIONS_SHARE * 0.3)
+    picture = card.grab().toImage()
+    line_y, left, right = 95, card.text_left(), card.width() - 26
+    assert picture.pixelColor(left + 4, line_y).name() == shown.accent.lower()  # filled to 0.85 × 3/10
+    assert picture.pixelColor(left + int((right - left) * 0.2), line_y).name() == shown.accent.lower()
+    assert picture.pixelColor(left + int((right - left) * 0.3), line_y).name() == look.LINE.lower()
+    bit = card.bit.width() * loading.BIT_SCALE
+    assert left == loading.GAP * 2 + bit  # the words right of Bit
+    assert picture.pixelColor(left - 4, line_y).name() == look.PANEL.lower()
+    shown.reading_told("teams", 0, 0)
+    assert card.step == "teams" and card.of == 10 and card.sub_words() == "10 of 10 transcripts read · now your teams"
+    assert math.isclose(card.share(), loading.SESSIONS_SHARE + (1 - loading.SESSIONS_SHARE) / 2)
+    assert shown.info.text() == "Reading your sessions…"
+    shown.reading_told("sessions", 0, 0)
+    assert card.sub_words().startswith(loading.transcripts_words(0, 0)) and card.share() == 0.0
+
+
+def test_with_bit_away_the_loading_card_has_no_bit(qapp, window, monkeypatch):
+    monkeypatch.setattr(bitpet, "saved_way", lambda: "away")
+    shown = window()
+    assert not shown.loading.with_bit and shown.loading.text_left() == loading.GAP
+
+
+def test_a_failed_reading_says_the_systems_words_and_the_path_as_it_is(qapp, window, monkeypatch):
+    """Not the error's repr ('[Errno 13] Permission denied: 'C:\\\\Users...'', the backslashes doubled): its words
+    and the path as Explorer shows it, on the card and in the top bar."""
+    folder = r"C:\Users\you\.claude\projects"
+    assert main.failure_words(PermissionError(13, "Permission denied", folder)) == "Permission denied: " + folder
+    assert main.failure_words(OSError(28, "No space left on device")) == "No space left on device"  # no path
+    assert main.failure_words(OSError("the disk went away")) == "OSError: the disk went away"  # no system words
+    assert main.failure_words(ValueError("bad line")) == "ValueError: bad line"
+    shown = window()
+
+    def refused():
+        raise PermissionError(13, "Permission denied", folder)
+
+    monkeypatch.setattr(shown.store, "poll", refused)
+    read(qapp, shown)
+    assert shown.loading.error == "Permission denied: " + folder
+    assert shown.info.text() == "Could not read the sessions: Permission denied: " + folder
+    assert "\\\\" not in shown.info.text() and "'" not in shown.info.text()
+
+
+def test_a_first_reading_that_fails_says_why_with_try_again_and_bit_steps_out_meanwhile(qapp, window, monkeypatch):
+    shown = window()
+    card, real = shown.loading, shown.store.poll
+    broken = [True]
+
+    def poll():
+        if broken[0]:
+            raise OSError("the disk went away")
+        return real()
+
+    monkeypatch.setattr(shown.store, "poll", poll)
+    read(qapp, shown)
+    assert shown.loading is card and card.error == "OSError: the disk went away" and card.isVisible()
+    assert card.again.isVisibleTo(card) and card.sub_words() == loading.FAILED_SUB
+    assert not card.with_bit and card.text_left() == loading.GAP  # Bit on its floors, not twice
+    assert not shown.pet.isHidden() and shown.info.text().startswith("Could not read the sessions")
+    assert look.AMBER in shown.info.styleSheet()
+    assert card.grab().toImage().pixelColor(card.width() - 40, 95).name() == look.PANEL.lower()  # no line
+    broken[0] = False
+    QTest.mouseClick(card.again, Qt.MouseButton.LeftButton)
+    assert shown.waiting  # Try again: read now
+    wait(qapp, lambda: not shown.waiting)
+    assert shown.snap is not None and shown.loading is None and gone(qapp, card) and not shown.pet.isHidden()
+    assert shown.snap.report is not None  # the quick part, then the rest, as at a first reading that went well
 
 
 def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp, window):
@@ -1901,6 +2011,8 @@ def test_bit_walks_the_panels_floors_and_the_windows_bottom_with_no_stage_to_pic
     assert bit.parentWidget() is shown and bit.isVisible() and area.contains(pet.at)
     assert read_json("config.json")["pet"] == "floor"
     life = pet.life
+    # a title strip says its room anew at the reading: Bit reads its floors again at the next turn
+    wait(qapp, lambda: [ledge.name for ledge in life.ledges] == [ledge.name for ledge in pet.ledges()])
     floors = {ledge.name: ledge for ledge in life.ledges}
     def room_for_bit(dock) -> bool:  # a title strip that says its room (its dock head does): wide enough for the slim
         left, right = bitpet.number(dock.property(bitpet.ROOM_LEFT)), bitpet.number(dock.property(bitpet.ROOM_RIGHT))

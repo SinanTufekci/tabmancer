@@ -49,6 +49,14 @@
   icon (an .ico in tabmancer's config folder, drawn for each size from 16 to 256 pixels) and a
   tooltip for every CLI it lists. Pinned to the taskbar, the window's shortcut and the open window
   are one button. Make it again to bring an older shortcut up to date.
+- **The window says how far its first reading is.** While the window reads your sessions at
+  its start, a card over the empty Sessions panel shows Bit, a line that fills as the transcripts
+  are read (`31 of 78 transcripts`), and the steps (your sessions, then teams); the top bar says
+  the same. The sessions show as soon as the list and its teams are read (about two seconds on a
+  usual start, the first one ever takes longer), and the week's tokens and the plan limits follow
+  on their own a moment later. If the reading fails, the card says why in amber with Try again
+  (tabmancer also tries again by itself), and Bit waits on its floors meanwhile. With Bit away
+  (`b`), the card has no Bit.
 - **The week's tokens in a panel of their own.** The tokens chart (a bar a day over the week,
   today's in the accent) moved out of the Projects panel into a Tokens panel at the bottom of the
   left column, under Projects. Its head says today's tokens (`today 1.4B`, with the project's name
