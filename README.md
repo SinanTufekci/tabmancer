@@ -94,6 +94,8 @@ installed (`tabmancer doctor` says when).
   peers on related topics side by side, talking through tabmancer's team bus: one folded row in
   Sessions, an interactive Teams graph with live message lanes, and a dedicated Monitor window.
 
+![Interactive Session Space: mixed-CLI teams (Claude Code, Antigravity, Codex) with live working auras, needs-you alerts, flying message comets, and smooth team focus](docs/session-space.webp)
+
 ![Teams graph, folded team row, and live team preview with message lanes](docs/team.png)
 
 - **Board view & Bit, your desktop companion.** View sessions as Kanban lanes (**NEED YOU**,
