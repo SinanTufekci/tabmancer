@@ -931,7 +931,7 @@ class Life:
             raw = min(1.0, self.beat / max(1, self.hop_for))
             u = 0.0 if raw < 0.14 else min(1.0, (raw - 0.14) / 0.86)
             direc = self.direction
-            bob = math.sin(self.beat * 0.55)
+            bob = math.sin((self.beat % 8) * (math.pi / 4.0))
             if raw < 0.14:
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
@@ -955,7 +955,7 @@ class Life:
                 ))
             elif self.jet_style == "hover" and 0.36 <= u <= 0.64:
                 # Mid-air scout hover: gentle bob, curious glance left & right!
-                glance = math.sin((u - 0.36) / 0.28 * 2 * math.pi)
+                glance = round(math.sin((u - 0.36) / 0.28 * 2 * math.pi) * 4) / 4
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=9.5 + bob * 1.3,
@@ -975,11 +975,12 @@ class Life:
             elif self.jet_style == "loop" and 0.32 <= u <= 0.68:
                 # Joyful 360-degree mid-air spin with star eyes!
                 spin_t = (u - 0.32) / 0.36
+                spin_deg = round(360.0 * bitmoves.ease(spin_t) / 20.0) * 20.0
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=10.5,
                     squash=1.05,
-                    turn=(direc * 28.0 + direc * 360.0 * bitmoves.ease(spin_t)) % 360.0,
+                    turn=(direc * 28.0 + direc * spin_deg) % 360.0,
                     lean=direc * 10.0,
                     tucked=True,
                     left=bitart.Arm("hang", 54),
@@ -992,7 +993,7 @@ class Life:
                 if self.beat % 4 < 2:
                     effects.append(bitart.Effect("spark", 55 - direc * 22, 26, size=0.9))
             elif raw < 0.86:
-                wave_pitch = math.cos(2 * math.pi * u) * 5.0 if self.jet_style == "swoop" else 0.0
+                wave_pitch = round(math.cos(2 * math.pi * u) * 2) * 2.5 if self.jet_style == "swoop" else 0.0
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=10.0 + bob * 1.2,
@@ -1077,21 +1078,42 @@ def effects_key(frame: bitart.Frame) -> tuple:
 
 class Sprites:
     """Bit's pictures, each made once: a still Bit, a blink and the poses a move comes round to are drawn again
-    from here (bitmoves.steady makes poses repeat)."""
+    from here (bitmoves.steady makes poses repeat). Base figures (with rim, glows and hit-mask) are kept apart
+    from jetpack flame overlays so flame phases reuse the base render with zero extra SDF or mask work."""
 
-    def __init__(self, most: int = 600) -> None:
+    def __init__(self, most: int = 900) -> None:
         self.most = most
         self.kept: dict[tuple, QPixmap] = {}
         self.masks: dict[tuple, QRegion] = {}
+        self.bases: dict[tuple, tuple[QImage, QRegion]] = {}
 
     def get(self, frame: bitart.Frame, jetpack: tuple[float, int, int] | None = None) -> tuple[tuple, QPixmap]:
-        key = (frame.pose, effects_key(frame), jetpack)
+        ekey = effects_key(frame)
+        key = (frame.pose, ekey, jetpack)
         pixmap = self.kept.get(key)
-        if pixmap is None:
-            if len(self.kept) >= self.most:
-                self.kept.clear()
-                self.masks.clear()
-            pixmap = self.kept[key] = sprite(frame, jetpack=jetpack)
+        if pixmap is not None:
+            return key, pixmap
+        hide_shadow = jetpack is not None and frame.pose.lift >= 5.0
+        bkey = (frame.pose, ekey, hide_shadow)
+        base = self.bases.get(bkey)
+        if base is None:
+            if len(self.bases) >= self.most:
+                del self.bases[next(iter(self.bases))]
+            base = self.bases[bkey] = _base_sprite(frame, hide_shadow)
+        base_image, base_mask = base
+        if jetpack is not None:
+            image = base_image.copy()
+            _paint_jetpack(image, frame.pose, jetpack)
+        else:
+            image = base_image
+        pixmap = QPixmap.fromImage(image)
+        pixmap.setDevicePixelRatio(float(RENDER_SCALE))
+        if len(self.kept) >= self.most:
+            old = next(iter(self.kept))
+            del self.kept[old]
+            self.masks.pop(old, None)
+        self.kept[key] = pixmap
+        self.masks[key] = base_mask
         return key, pixmap
 
     def mask(self, key: tuple) -> QRegion:
@@ -1302,30 +1324,76 @@ def _paint_jetpack(image: QImage, pose: bitart.Pose, jetpack: tuple[float, int, 
     painter.end()
 
 
-def sprite(frame: bitart.Frame, jetpack: tuple[float, int, int] | None = None) -> QPixmap:
-    """A frame as a 2x HiDPI picture (66x48 logical, 132x96 physical), clear where nothing is drawn: crisp
-    silhouette rim, soft translucent ground shadow, subtle beacon/chest/visor glows, and optional jetpack."""
+def _rows_mask(out_rows: list[bytearray], shadow_idx: int, w: int, h: int, y0: int, y1: int) -> QRegion:
+    """Fast logical hit-test mask (SPRITE_W x SPRITE_H) built directly from rimmed palette rows (skips
+    QPixmap->QImage Alpha8 roundtrip and ignores ground shadow & faint outer glow halos)."""
+    dpr = RENDER_SCALE
+    lw, lh = w // dpr, h // dpr
+    mask_data = bytearray(lw * lh)
+    ly0, ly1 = max(0, y0 // dpr), min(lh, (y1 + dpr - 1) // dpr)
+    for ly in range(ly0, ly1):
+        r0 = out_rows[ly * dpr]
+        r1 = out_rows[ly * dpr + 1] if ly * dpr + 1 < h else r0
+        row_off = ly * lw
+        for lx in range(lw):
+            x0 = lx * dpr
+            p0 = r0[x0]
+            p1 = r0[x0 + 1]
+            p2 = r1[x0]
+            p3 = r1[x0 + 1]
+            if ((p0 and p0 != shadow_idx) or (p1 and p1 != shadow_idx)
+                    or (p2 and p2 != shadow_idx) or (p3 and p3 != shadow_idx)):
+                mask_data[row_off + lx] = 1
+    mask_img = QImage(bytes(mask_data), lw, lh, lw, QImage.Format.Format_Indexed8)
+    mask_img.setColorTable([qRgba(0, 0, 0, 0), qRgba(255, 255, 255, 255)])
+    return QRegion(QPixmap.fromImage(mask_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)).mask())
+
+
+def _base_sprite(frame: bitart.Frame, hide_shadow: bool) -> tuple[QImage, QRegion]:
+    """Base 2x HiDPI image (silhouette rim, ground shadow, additive glows) and its logical hit-test mask."""
     palette, rows = bitart.indexed(frame, RENDER_CELL)
     w, h = len(rows[0]), len(rows)
     shadow_idx = next((i for i, colour in enumerate(palette) if colour == bitart.SHADOW), -1)
     rim_idx = len(palette)
+    blank = bytes(w)
 
+    non_empty = [y for y, row in enumerate(rows) if row != blank]
     out_rows = [bytearray(row) for row in rows]
-    for y in range(h):
-        row = rows[y]
-        out = out_rows[y]
-        prev_row = rows[y - 1] if y > 0 else None
-        next_row = rows[y + 1] if y + 1 < h else None
-        for x in range(w):
-            if row[x] == 0 and (
-                (x > 0 and (nb := row[x - 1]) != 0 and nb != shadow_idx)
-                or (x + 1 < w and (nb := row[x + 1]) != 0 and nb != shadow_idx)
-                or (prev_row is not None and (nb := prev_row[x]) != 0 and nb != shadow_idx)
-                or (next_row is not None and (nb := next_row[x]) != 0 and nb != shadow_idx)
-            ):
-                out[x] = rim_idx
+    if non_empty:
+        y_first, y_last = max(0, non_empty[0] - 1), min(h - 1, non_empty[-1] + 1)
+        x_bounds: list[tuple[int, int]] = []
+        for row in rows:
+            if row == blank:
+                x_bounds.append((w, 0))
+            else:
+                x_bounds.append((len(row) - len(row.lstrip(b"\x00")), len(row.rstrip(b"\x00"))))
+        for y in range(y_first, y_last + 1):
+            row = rows[y]
+            out = out_rows[y]
+            prev_row = rows[y - 1] if y > 0 else None
+            next_row = rows[y + 1] if y + 1 < h else None
+            lo, hi = x_bounds[y]
+            if prev_row is not None:
+                plo, phi = x_bounds[y - 1]
+                lo, hi = min(lo, plo), max(hi, phi)
+            if next_row is not None:
+                nlo, nhi = x_bounds[y + 1]
+                lo, hi = min(lo, nlo), max(hi, nhi)
+            if lo >= hi:
+                continue
+            xa, xb = max(0, lo - 1), min(w, hi + 1)
+            for x in range(xa, xb):
+                if row[x] == 0 and (
+                    (x > 0 and (nb := row[x - 1]) != 0 and nb != shadow_idx)
+                    or (x + 1 < w and (nb := row[x + 1]) != 0 and nb != shadow_idx)
+                    or (prev_row is not None and (nb := prev_row[x]) != 0 and nb != shadow_idx)
+                    or (next_row is not None and (nb := next_row[x]) != 0 and nb != shadow_idx)
+                ):
+                    out[x] = rim_idx
+        hit_mask = _rows_mask(out_rows, shadow_idx, w, h, y_first, y_last + 1)
+    else:
+        hit_mask = QRegion()
 
-    hide_shadow = jetpack is not None and frame.pose.lift >= 5.0
     shadow_rgba = 0 if hide_shadow else qRgba(4, 6, 10, 105)
     table = [
         qRgba(0, 0, 0, 0) if colour is None else (shadow_rgba if i == shadow_idx else qRgba(*colour, 255))
@@ -1335,8 +1403,15 @@ def sprite(frame: bitart.Frame, jetpack: tuple[float, int, int] | None = None) -
     indexed = QImage(b"".join(out_rows), w, h, w, QImage.Format.Format_Indexed8)
     indexed.setColorTable(table)
     image = indexed.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-
     _paint_glows(image, frame.pose)
+    return image, hit_mask
+
+
+def sprite(frame: bitart.Frame, jetpack: tuple[float, int, int] | None = None) -> QPixmap:
+    """A frame as a 2x HiDPI picture (66x48 logical, 132x96 physical), clear where nothing is drawn: crisp
+    silhouette rim, soft translucent ground shadow, subtle beacon/chest/visor glows, and optional jetpack."""
+    hide_shadow = jetpack is not None and frame.pose.lift >= 5.0
+    image, _ = _base_sprite(frame, hide_shadow)
     if jetpack is not None:
         _paint_jetpack(image, frame.pose, jetpack)
     pixmap = QPixmap.fromImage(image)
@@ -1372,6 +1447,7 @@ class Speech(QWidget):
         self.text = QRect()  # the words' room in the bubble
         self.point = 0  # where the point is across the bubble
         self.below = False  # the bubble under Bit, its point up
+        self._last: tuple[str, str, QRect, int, bool] | None = None
         self.hide()
 
     def say(self, words: str, colour: str, over: QRect) -> None:
@@ -1390,6 +1466,10 @@ class Speech(QWidget):
         y = over.bottom() + 1 + BUBBLE_GAP if self.below else over.top() - BUBBLE_GAP - high
         self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
         shape = QRect(x, y, wide, high)
+        state = (words, colour, shape, self.point, self.below)
+        if self.isVisible() and state == self._last:
+            return
+        self._last = state
         if self.geometry() != shape:
             self.setGeometry(shape)
         self.update()
@@ -1562,11 +1642,47 @@ class Glow(QWidget):
         self.colour = QColor(look.ACCENT)
         self.level = 0.0
         self.puffs: list[list[float]] = []  # world-space jetpack smoke & sparks: [x, y, r, alpha, vx, vy, spark]
+        self._puff_rect = QRect()
+        self._lights_rect = QRect()
         self.fader = QVariantAnimation(self)
         self.fader.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.fader.valueChanged.connect(self.fade_to)
         self.fader.finished.connect(self.faded)
         self.hide()
+
+    @staticmethod
+    def _puff_box(px: float, py: float, rad: float) -> QRect:
+        pad = math.ceil(rad) + 3
+        return QRect(math.floor(px) - pad, math.floor(py) - pad, pad * 2 + 1, pad * 2 + 1)
+
+    def _puffs_bounds(self) -> QRect:
+        if not self.puffs:
+            return QRect()
+        x0 = min(p[0] - p[2] for p in self.puffs)
+        y0 = min(p[1] - p[2] for p in self.puffs)
+        x1 = max(p[0] + p[2] for p in self.puffs)
+        y1 = max(p[1] + p[2] for p in self.puffs)
+        left, top = math.floor(x0) - 3, math.floor(y0) - 3
+        right, bottom = math.ceil(x1) + 3, math.ceil(y1) + 3
+        return QRect(left, top, max(1, right - left + 1), max(1, bottom - top + 1))
+
+    @staticmethod
+    def _light_box(light: Light, landing: QRect | None = None) -> QRect:
+        box = QRect(light.left - 2, light.feet - GLOW_REACH - 2,
+                    max(4, light.right - light.left + 4), GLOW_REACH + 6)
+        if not light.strip.isNull():
+            box = box.united(light.strip.adjusted(-1, -1, 1, 1))
+        if landing is not None and not landing.isNull():
+            side = GLOW_SIDE + 3
+            box = box.united(QRect(landing.left() - side, light.feet - GLOW_REACH - 2,
+                                   landing.width() + 2 * side, GLOW_REACH + 6))
+        return box
+
+    def _dirty_target(self, target: str, landing: QRect) -> QRect:
+        for light in self.lights:
+            if light.name == target:
+                return self._light_box(light, landing)
+        return QRect()
 
     def puff(self, x: float, y: float, vx: float, vy: float, spark: bool = False) -> None:
         """Spawn a world-space exhaust smoke puff or glowing orange spark behind Bit's jetpack."""
@@ -1575,10 +1691,13 @@ class Glow(QWidget):
             self.setGeometry(window.rect())
         if len(self.puffs) >= 36:
             del self.puffs[0]
-        self.puffs.append([x, y, 2.0 if spark else 3.2, 210.0 if spark else 120.0, vx, vy, 1.0 if spark else 0.0])
+        rad = 2.0 if spark else 3.2
+        self.puffs.append([x, y, rad, 210.0 if spark else 120.0, vx, vy, 1.0 if spark else 0.0])
+        box = self._puff_box(x, y, rad)
+        self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
         if not self.isVisible():
             self.show()
-        self.update()
+        self.update(box)
 
     def tick_puffs(self) -> bool:
         """Advance and fade exhaust puffs one frame; hides the overlay once empty & unlit."""
@@ -1594,26 +1713,36 @@ class Glow(QWidget):
             if puff[3] > 6.0 and puff[2] > 0.5:
                 alive.append(puff)
         self.puffs = alive
+        now_box = self._puffs_bounds()
+        dirty = now_box if self._puff_rect.isNull() else (self._puff_rect if now_box.isNull() else self._puff_rect.united(now_box))
+        self._puff_rect = now_box
         if self.puffs:
-            self.update()
+            if not dirty.isNull():
+                self.update(dirty)
             return True
         if self.level <= 0.0 and not self.lights:
             self.hide()
-        else:
-            self.update()
+        elif not dirty.isNull():
+            self.update(dirty)
         return False
 
     def clear_puffs(self) -> None:
         if self.puffs:
             self.puffs.clear()
+            dirty, self._puff_rect = self._puff_rect, QRect()
             if self.level <= 0.0 and not self.lights:
                 self.hide()
-            else:
-                self.update()
+            elif not dirty.isNull():
+                self.update(dirty)
 
     def light(self, lights: Iterable[Light], colour: QColor, ms: int) -> None:
         """Every one of lights on, fading in over ms (0: at once)."""
         self.lights, self.colour = tuple(lights), colour
+        bounds = QRect()
+        for light in self.lights:
+            box = self._light_box(light)
+            bounds = box if bounds.isNull() else bounds.united(box)
+        self._lights_rect = bounds
         window = self.parentWidget()
         if window is not None and self.geometry() != window.rect():
             self.setGeometry(window.rect())
@@ -1623,8 +1752,14 @@ class Glow(QWidget):
     def aim(self, target: str, landing: QRect) -> None:
         """The floor it would land on now, and where on it."""
         if (target, landing) != (self.target, self.landing):
+            old_box = self._dirty_target(self.target, self.landing)
             self.target, self.landing = target, landing
-            self.update()
+            new_box = self._dirty_target(target, landing)
+            dirty = new_box if old_box.isNull() else (old_box if new_box.isNull() else old_box.united(new_box))
+            if not dirty.isNull():
+                self.update(dirty)
+            else:
+                self.update()
 
     def dim(self, ms: int) -> None:
         """Out, fading over ms (0: at once). Nothing to do when it is not lit."""
@@ -1644,11 +1779,14 @@ class Glow(QWidget):
 
     def fade_to(self, level: float) -> None:
         self.level = float(level)
-        self.update()
+        if not self._lights_rect.isNull():
+            self.update(self._lights_rect)
+        else:
+            self.update()
 
     def faded(self) -> None:
         if self.level <= 0.0:
-            self.lights, self.target, self.landing = (), "", QRect()
+            self.lights, self.target, self.landing, self._lights_rect = (), "", QRect(), QRect()
             if not self.puffs:
                 self.hide()
 
@@ -1656,11 +1794,15 @@ class Glow(QWidget):
         has_lights = bool(self.lights and self.level > 0.0)
         if not has_lights and not self.puffs:
             return
+        clip = event.rect()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.puffs:
             painter.setPen(Qt.PenStyle.NoPen)
+            c_left, c_top, c_right, c_bottom = clip.left(), clip.top(), clip.right(), clip.bottom()
             for px, py, rad, alpha, _vx, _vy, spark in self.puffs:
+                if px + rad + 2 < c_left or px - rad - 2 > c_right or py + rad + 2 < c_top or py - rad - 2 > c_bottom:
+                    continue
                 a = max(0, min(255, round(alpha)))
                 if spark > 0.5:
                     painter.setBrush(QColor(255, 192, 92, a))
@@ -1859,6 +2001,7 @@ class Pet(QWidget):
         self.hand: QPoint | None = None  # pressed: where on Bit the mouse took it...
         self.pressed_at = QPoint()  # ...and where on the screen
         self.dragging = False
+        self._last_gaze_t = 0.0
         self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
         self.speech: tuple[str, str] | None = None  # what it says now: words, and the colour they come in
         self.hush_timer = single(self, self.hush)
@@ -2418,19 +2561,31 @@ class Pet(QWidget):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         etype = event.type()
+        if etype == QEvent.Type.MouseMove:
+            if (self.way != "away" and self.motion != "off" and not self.life.calm and not self.dragging
+                    and self.life.land_bounce == 0 and (self.life.resting() or self.life.action in ("idle", "sit"))
+                    and isinstance(event, QMouseEvent) and event.buttons() == Qt.MouseButton.NoButton
+                    and isinstance(watched, QWidget) and watched.window() is self.window()):
+                now = time.monotonic()
+                if now - self._last_gaze_t >= 0.05:
+                    self._last_gaze_t = now
+                    self.look_at(event.globalPosition().toPoint())
+            return False
+        if etype == QEvent.Type.HoverMove:
+            if (self.way != "away" and self.motion != "off" and not self.life.calm and not self.dragging
+                    and self.life.land_bounce == 0 and (self.life.resting() or self.life.action in ("idle", "sit"))
+                    and isinstance(event, QHoverEvent) and QApplication.mouseButtons() == Qt.MouseButton.NoButton
+                    and isinstance(watched, QWidget) and watched.window() is self.window()):
+                now = time.monotonic()
+                if now - self._last_gaze_t >= 0.05:
+                    self._last_gaze_t = now
+                    self.look_at(watched.mapToGlobal(event.position().toPoint()))
+            return False
         if etype == QEvent.Type.WindowStateChange and watched is self.window():
             if self.lively():
                 self.resume()
             else:
                 self.pause()
-        elif (etype == QEvent.Type.MouseMove and isinstance(event, QMouseEvent)
-              and event.buttons() == Qt.MouseButton.NoButton
-              and isinstance(watched, QWidget) and watched.window() is self.window()):
-            self.look_at(event.globalPosition().toPoint())
-        elif (etype == QEvent.Type.HoverMove and isinstance(event, QHoverEvent)
-              and QApplication.mouseButtons() == Qt.MouseButton.NoButton
-              and isinstance(watched, QWidget) and watched.window() is self.window()):
-            self.look_at(watched.mapToGlobal(event.position().toPoint()))
         elif etype == QEvent.Type.Leave and watched is self.window():
             self.unhover()
-        return super().eventFilter(watched, event)
+        return False

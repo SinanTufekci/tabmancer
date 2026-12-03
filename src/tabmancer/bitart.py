@@ -213,6 +213,10 @@ class _Space:
         self._head = _moved(_turned_about(self._body, *self.tilt, 55, p.head_y + 40), 0.0, -p.head_y)
         self._helmet = _narrowed(self._head, self.head_across)
         self._torso = _narrowed(self._body, self.body_across)
+        self._face_at: tuple[float, float] = (-1.0, -1.0)
+        self._face_val: tuple[float, float] = (FAR, 0.0)
+        self._chest_at: tuple[float, float] = (-1.0, -1.0)
+        self._chest_val: tuple[float, float] = (FAR, 0.0)
 
     def across(self, space: str) -> float | None:
         """How far a screen pixel across goes, at most, in a space's design coordinates (_Space's
@@ -262,11 +266,17 @@ class _Space:
     def face(self, x, y):
         """The head's coordinates on its front, where the visor and the eyes are: turned, they go
         round to the side and out of sight, narrower as they go."""
-        return _surface(*self.helmet(x, y), 35.0, self.head_round, True)
+        if (x, y) == self._face_at:
+            return self._face_val
+        ax, bx, cx, ay, by, cy = self._helmet
+        val = _surface(ax * x + bx * y + cx, ay * x + by * y + cy, 35.0, self.head_round, True)
+        self._face_at, self._face_val = (x, y), val
+        return val
 
     def nape(self, x, y):
         """The head's coordinates on its back, seen as Bit turns away."""
-        return _surface(*self.helmet(x, y), 35.0, self.head_round, False)
+        ax, bx, cx, ay, by, cy = self._helmet
+        return _surface(ax * x + bx * y + cx, ay * x + by * y + cy, 35.0, self.head_round, False)
 
     def torso(self, x, y):
         """The body's coordinates for its outline, as wide as it is turned."""
@@ -275,11 +285,17 @@ class _Space:
 
     def chest(self, x, y):
         """The body's coordinates on its front (the panel, its light, the vents)."""
-        return _surface(*self.torso(x, y), 17.5, self.body_round, True)
+        if (x, y) == self._chest_at:
+            return self._chest_val
+        ax, bx, cx, ay, by, cy = self._torso
+        val = _surface(ax * x + bx * y + cx, ay * x + by * y + cy, 17.5, self.body_round, True)
+        self._chest_at, self._chest_val = (x, y), val
+        return val
 
     def back(self, x, y):
         """The body's coordinates on its back."""
-        return _surface(*self.torso(x, y), 17.5, self.body_round, False)
+        ax, bx, cx, ay, by, cy = self._torso
+        return _surface(ax * x + bx * y + cx, ay * x + by * y + cy, 17.5, self.body_round, False)
 
     def seen(self, left: float, right: float, part: str = "head", front: bool = True) -> tuple[float, float] | None:
         """Where across what lies from left to right on the front (or the back) of the head or the
@@ -433,7 +449,7 @@ def _shapes(p: Pose, s: _Space):
                 lambda x, y, b=bx: _rounded(*s.face(x, y), b, 49.6, 2.6, 0.9, 0.9), flat(BLUSH))
     tip = _antenna_tip(p)
     tip = (55 + s.turned(tip[0] - 55)[0], tip[1])  # it sways across Bit, which turns
-    add("stem", (45, 4, 65, 22), lambda x, y: _segment(*s.head(x, y), 55, 21, tip[0], tip[1] + 3, 1.3), flat(HELMET_SHADE))
+    add("stem", (44, 4, 66, 23), lambda x, y: _segment(*s.head(x, y), 55, 21, tip[0], tip[1] + 3, 1.3), flat(HELMET_SHADE))
     add("beacon", (tip[0] - 6, tip[1] - 6, tip[0] + 6, tip[1] + 6),
         lambda x, y: _circle(*s.head(x, y), *tip, 4.4),
         lambda x, y, d: BEACON_RIM if d > -0.9 else (
@@ -719,7 +735,56 @@ def _reach(part: str, s: _Space) -> float | None:
     return None if across is None else bound * across * 1.01  # a little over: rounding never skips a pixel
 
 
-@lru_cache(maxsize=1024)
+def _part_affine(part: str, s: _Space) -> tuple[float, float, float, float, float, float]:
+    """Exact affine map (screen -> design) corresponding to a shape's design bounding box."""
+    if part == "ground":
+        return s._ground
+    if part == "helmet":
+        return s._helmet
+    if part == "body":
+        return s._torso
+    if part == "lap" or part.startswith(("leg", "foot", "shoe")):
+        return s._legs
+    if (part in ("visor", "grille", "stem", "beacon", "glass", "screw", "gear")
+            or part.startswith(("ear", "eye", "blush", "dot"))):
+        return s._head
+    return s._body
+
+
+def _scanline_x(box: tuple[float, float, float, float], m: tuple[float, float, float, float, float, float],
+                cy: float, x0: int, x1: int) -> tuple[int, int]:
+    """Tight screen-x interval [rx0, rx1) on scanline cy whose transformed (u, v) falls inside box."""
+    u0, v0, u1, v1 = box
+    ax, bx, cx, ay, by, cy0 = m
+    lo, hi = float(x0), float(x1)
+    # u0 <= ax*x + bx*cy + cx <= u1
+    ub = bx * cy + cx
+    if ax > 1e-9:
+        t0, t1 = (u0 - ub) / ax, (u1 - ub) / ax
+    elif ax < -1e-9:
+        t0, t1 = (u1 - ub) / ax, (u0 - ub) / ax
+    else:
+        return (x0, x0) if ub < u0 or ub > u1 else (x0, x1)
+    lo = max(lo, t0)
+    hi = min(hi, t1)
+    # v0 <= ay*x + by*cy + cy0 <= v1
+    vb = by * cy + cy0
+    if ay > 1e-9:
+        t0, t1 = (v0 - vb) / ay, (v1 - vb) / ay
+        lo = max(lo, t0)
+        hi = min(hi, t1)
+    elif ay < -1e-9:
+        t0, t1 = (v1 - vb) / ay, (v0 - vb) / ay
+        lo = max(lo, t0)
+        hi = min(hi, t1)
+    elif vb < v0 or vb > v1:
+        return x0, x0
+    rx0 = max(x0, math.floor(lo) - 1)
+    rx1 = min(x1, math.ceil(hi) + 1)
+    return (rx0, rx1) if rx0 < rx1 else (x0, x0)
+
+
+@lru_cache(maxsize=2048)
 def drawn(pose: Pose, cell: tuple[int, int] = WT_CELL) -> tuple[tuple[Colour | None, ...], tuple[bytes, ...]]:
     """The shapes of a pose, the lights in their stand-in colours: a palette and rows of indices
     into it, a byte a pixel, so that hundreds of poses kept take a few megabytes.
@@ -732,13 +797,14 @@ def drawn(pose: Pose, cell: tuple[int, int] = WT_CELL) -> tuple[tuple[Colour | N
     index: dict[Colour, int] = {}
     out = [bytearray(width) for _ in range(height)]
     for part, box, distance, paint in reversed(_shapes(pose, s)):
-        x0, y0, x1, y1 = _screen_box(box, part, s, width, height)
+        m = _part_affine(part, s)
+        x0, y0, x1, y1 = _screen_box(box, part, s, width, height, m)
         reach = _reach(part, s)
         for y in range(y0, y1):
             row = out[y]
             cy = y + 0.5
-            x = x0
-            while x < x1:
+            x, rx1 = _scanline_x(box, m, cy, x0, x1)
+            while x < rx1:
                 if row[x]:
                     x += 1
                     continue
@@ -759,16 +825,27 @@ def drawn(pose: Pose, cell: tuple[int, int] = WT_CELL) -> tuple[tuple[Colour | N
     return tuple(palette), tuple(bytes(row) for row in out)
 
 
-def _screen_box(box, part, s: _Space, width: int, height: int) -> tuple[int, int, int, int]:
-    """The screen pixels a part's design box can reach, tilted or leaning, plus a margin."""
-    which = "head" if part in ("helmet", "visor", "grille", "stem", "beacon", "glass", "screw", "gear") or part.startswith(
-        ("ear", "eye", "blush", "dot")) else "legs" if part.startswith(("leg", "foot", "shoe")) or part in ("ground", "lap") else "body"
-    corners = [s.to_screen(x, y, which) for x in (box[0], box[2]) for y in (box[1], box[3])]
-    spin = 4 + abs(s.p.tilt) * 0.6 + abs(s.p.lean) * 0.6  # rotation can carry a corner this far
-    xs = [c[0] for c in corners]
-    ys = [c[1] for c in corners]
-    return (max(0, int(min(xs) - spin * s.sx)), max(0, int(min(ys) - spin * s.sy)),
-            min(width, int(max(xs) + spin * s.sx) + 1), min(height, int(max(ys) + spin * s.sy) + 1))
+def _screen_box(box, part, s: _Space, width: int, height: int,
+                m: tuple[float, float, float, float, float, float] | None = None) -> tuple[int, int, int, int]:
+    """Tight screen bounding box of a part's design box via its exact inverse affine map."""
+    if m is None:
+        m = _part_affine(part, s)
+    ax, bx, cx, ay, by, cy = m
+    det = ax * by - bx * ay
+    if abs(det) < 1e-12:
+        return 0, 0, width, height
+    inv = 1.0 / det
+    u0, v0, u1, v1 = box
+    xs = []
+    ys = []
+    for u in (u0, u1):
+        du = u - cx
+        for v in (v0, v1):
+            dv = v - cy
+            xs.append((by * du - bx * dv) * inv)
+            ys.append((-ay * du + ax * dv) * inv)
+    return (max(0, math.floor(min(xs)) - 1), max(0, math.floor(min(ys)) - 1),
+            min(width, math.ceil(max(xs)) + 2), min(height, math.ceil(max(ys)) + 2))
 
 
 # --- effects -------------------------------------------------------------------------------------

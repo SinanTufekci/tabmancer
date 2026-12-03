@@ -432,7 +432,8 @@ class Table(QTreeView):
         if listing is None:
             return
         listed, said = self.said_now(listing)
-        over = self.over(said) if self.isVisible() else 0
+        widths = self.widths(said)
+        over = max(0.0, sum(widths) - self.viewport().width()) if self.isVisible() else 0.0
         cell = self.cells.cell()  # a guess: in a wider family (DejaVu on Linux) one cut by it left 7 px over
         for _ in range(SQUEEZES):  # a wide Status (a pill, its counts): the title cut more, measured again
             if over <= 0 or listing.width <= rowwords.TITLE_MIN:
@@ -441,7 +442,8 @@ class Table(QTreeView):
             self.squeeze += cut
             self.listing = listing = self.listing_now()
             listed, said = self.said_now(listing)
-            over, before = self.over(said), over
+            widths = self.widths(said)
+            over, before = max(0.0, sum(widths) - self.viewport().width()), over
             if before > over:  # what a cell came to as drawn: the next cut by that
                 cell = min(cell, (before - over) / cut)
         keys = [key for key, _ in listed]
@@ -469,7 +471,7 @@ class Table(QTreeView):
                         item.setFlags(Qt.ItemFlag.ItemIsEnabled)  # never picked
                     items.append(item)
                 self.grid.appendRow(items)
-        self.size_columns(said)
+        self.size_columns(said, widths)
         place = VM.kept_row(keys, self.pick, self.row, True)
         place = self.off_heading(place if place is not None else 0, 1)
         before = self.pick
@@ -503,11 +505,14 @@ class Table(QTreeView):
         """How much wider than the room the columns come out, as drawn (0: they fit)."""
         return max(0.0, sum(self.widths(said)) - self.viewport().width())
 
-    def size_columns(self, said: list[rowwords.RowWords]) -> None:
+    def size_columns(self, said: list[rowwords.RowWords], widths: list[float] | None = None) -> None:
         """Each column as wide as its widest words with their padding (the terminal's table does the same),
         as they are drawn; the last takes what is left."""
-        for column, widest in enumerate(self.widths(said)[:-1]):
-            self.header().resizeSection(column, math.ceil(widest))
+        header = self.header()
+        for column, widest in enumerate((widths if widths is not None else self.widths(said))[:-1]):
+            want = math.ceil(widest)
+            if header.sectionSize(column) != want:
+                header.resizeSection(column, want)
 
     def off_heading(self, row: int, step: int) -> int | None:
         """The nearest row from this one that is not a heading, this way first, then the other."""

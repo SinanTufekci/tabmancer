@@ -1524,3 +1524,28 @@ def test_bit_jetpack_fires_on_cross_panel_flight_and_lands_with_squash(qapp, sta
     calm.calm = True
     calm.hop_to((10.0, A.y), A.name)
     assert calm.jetpack is False  # calm mode never fires the jetpack
+
+
+def test_bit_sprites_reuse_base_across_flame_phases_and_glow_uses_tight_dirty_bounds(qapp, stage):
+    bit = on(B, 80.0)
+    frame = bit.picture(ACCENT)
+    sprites = bitpet.Sprites(most=3)
+    k0, _ = sprites.get(frame, jetpack=(1.0, 0, 1))
+    k1, _ = sprites.get(frame, jetpack=(1.0, 1, 1))
+    k2, _ = sprites.get(frame, jetpack=(1.0, 2, 1))
+    k3, _ = sprites.get(frame, jetpack=(1.0, 3, 1))
+    # All four flame phases share one base render and hit-mask; eviction drops oldest instead of clearing all
+    assert len(sprites.bases) == 1
+    assert sprites.mask(k1) == sprites.mask(k2) == sprites.mask(k3)
+    assert len(sprites.kept) == 3 and k0 not in sprites.kept and k3 in sprites.kept
+
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    glow = pet.stage.glow
+    glow.puff(120.0, 90.0, -1.0, 0.5, spark=False)
+    glow.puff(124.0, 92.0, -1.0, 0.5, spark=True)
+    bounds = glow._puffs_bounds()
+    assert not bounds.isNull() and bounds.width() < 40 and bounds.height() < 40
+    assert bounds.width() * bounds.height() < host.width() * host.height() // 20
+    glow.clear_puffs()
+    assert glow._puffs_bounds().isNull() and not glow.isVisible()
