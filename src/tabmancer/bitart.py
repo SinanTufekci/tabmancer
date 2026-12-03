@@ -40,8 +40,10 @@ HELMET_SHADE: Colour = (184, 191, 200)
 RIM: Colour = (252, 253, 255)
 VISOR: Colour = (11, 15, 20)
 VISOR_EDGE: Colour = (30, 38, 48)
+VISOR_GLOW: Colour = (28, 56, 78)
 GLINT: Colour = (56, 68, 84)
 EYE: Colour = (232, 244, 255)
+EYE_SHINE: Colour = (255, 255, 255)
 BLUSH: Colour = (232, 112, 132)
 BODY: Colour = (201, 207, 214)
 BODY_SHADE: Colour = (162, 170, 180)
@@ -422,7 +424,7 @@ def _shapes(p: Pose, s: _Space):
     # The back of the head, turned away: a grille where the visor is in front.
     add("grille", on(45, 34, 65, 50, "head", front=False),
         lambda x, y: min(_segment(*s.nape(x, y), 47, gy, 63, gy, 1.1) for gy in (37, 42, 47)), flat(HELMET_SHADE))
-    add("visor", on(29, 28, 81, 55, "head"), lambda x, y: _rounded(*s.face(x, y), 55, 41.5, 25, 12.5, 6.5), _visor(s))
+    add("visor", on(29, 28, 81, 55, "head"), lambda x, y: _rounded(*s.face(x, y), 55, 41.5, 25, 12.5, 6.5), _visor(p, s))
     shapes += _eyes(p, s)
     if p.blush:
         for side in (-1, 1):
@@ -454,12 +456,16 @@ def _helmet(s: _Space):
     return paint
 
 
-def _visor(s: _Space):
+def _visor(p: Pose, s: _Space):
+    laptop = p.prop == "laptop"
+
     def paint(x, y, d):
         hx, hy = s.face(x, y)
         across = hx - 34 + (hy - 31) * 0.9  # a glint running down to the right, top left
         if 0 <= across <= 3 and hy < 37:
             return GLINT
+        if laptop and hy > 48.0 and abs(hx - 55) < 17.5:
+            return VISOR_GLOW  # soft cyan screen reflection on the lower visor while working
         if d > -1.2 and hy < 41:
             return VISOR_EDGE
         return VISOR
@@ -485,8 +491,17 @@ def _eyes(p: Pose, s: _Space):
         seen = s.seen(cx - 8, cx + 8)
         if seen is None:  # round the side, out of sight
             continue
-        shapes.append((f"eye{side}:{own}", (seen[0], cy - 8, seen[1], cy + 8), distance,
-                       _flat(PINK if own == "heart" else YELLOW if own == "star" else EYE)))
+        def paint(x, y, d, own=own, cx=cx, cy=cy):
+            if own == "heart":
+                return PINK
+            if own == "star":
+                return YELLOW
+            if own in ("open", "wide", "focused", "worried"):
+                fx, fy = s.face(x, y)
+                if _circle(fx, fy, cx - 1.4, cy - 2.1, 1.15) <= 0:
+                    return EYE_SHINE
+            return EYE
+        shapes.append((f"eye{side}:{own}", (seen[0], cy - 8, seen[1], cy + 8), distance, paint))
     return shapes
 
 

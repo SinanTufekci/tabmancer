@@ -93,10 +93,13 @@ from . import look
 if TYPE_CHECKING:
     from .peek import Peek
 
-FPS = 20
+FPS = 30
 FRAME_MS = 1000 // FPS
-CELL = (6, 12)  # the window's Bit, 66x48 (bitart.size), as big as the still one before it
+CELL = (6, 12)  # the window's Bit, 66x48 logical (bitart.size), rendered at 2x HiDPI for crispness
+RENDER_SCALE = 2
+RENDER_CELL = (CELL[0] * RENDER_SCALE, CELL[1] * RENDER_SCALE)
 SPRITE_W, SPRITE_H = bitart.size(CELL)
+LAND_FRAMES = 7  # frames of landing squash & rebound after a hop or drop (not in calm / motion off)
 OCTANT = CELL[0] / 2  # screen pixels a terminal octant pixel, which bitmoves' speeds go in
 BUBBLE_MOST = 320  # pixels a speech bubble is across at most: longer words wrap
 BUBBLE_PAD = (10, 6)
@@ -284,6 +287,10 @@ class Life:
         self.ahead: Spot | None = None  # a run's place past a hop onto another floor
         self.fall_to: str | None = None  # the floor a drop falls onto
         self.fall_speed = 0.0
+        self.land_bounce = 0  # frames left of landing squash & dust after a drop or hop
+        self.drag_swing = 0.0  # smoothed horizontal pendulum swing while dragged
+        self.walk_turn = 0.0  # smooth 3/4 walk pivot (-24..+24 deg) so turn-arounds never snap
+        self.gaze = 0.0  # curious hover gaze (-1 left .. +1 right) while resting
 
     # --- its floors ------------------------------------------------------------------------------
 
@@ -377,6 +384,9 @@ class Life:
             self.run_to(ahead, self.then, self.pace)
         elif self.goal is None:
             self.rest()
+            if not self.calm:
+                self.land_bounce = LAND_FRAMES
+                self.antenna_speed += 5 * self.rng.choice((-1, 1))
 
     def drop_down(self) -> None:
         """Let go in the air (dropped, or its floor gone): it falls onto the floor under it, slow at first, faster
@@ -398,6 +408,7 @@ class Life:
         if target is not None:
             self.x, self.y, self.on = target.holds(self.x), target.y, target.name
         self.land()
+        self.land_bounce = 0
         return self.on
 
     # --- what it is doing ------------------------------------------------------------------------
@@ -413,9 +424,10 @@ class Life:
 
     def moving(self) -> bool:
         """Whether the next frame can differ: a move under way, on its way out of the last one's pose, off the
-        ground, a blink, or the antenna still swinging."""
+        ground, a blink, landing bounce, or the antenna still swinging."""
         return (self.action not in STILL or self.blending() or self.height > 0 or self.velocity != 0
-                or self.eyes_left > 0 or abs(self.antenna) > 0.5 or abs(self.antenna_speed) > 0.5)
+                or self.eyes_left > 0 or self.land_bounce > 0
+                or abs(self.antenna) > 0.5 or abs(self.antenna_speed) > 0.5)
 
     def holding(self) -> bool:
         """A card's picture in its hands, coming up into them or going down at its card's place."""
@@ -445,6 +457,8 @@ class Life:
         if action != "hop":
             self.hop = None
         self.action, self.left, self.beat = action, frames, 0
+        self.land_bounce = 0
+        self.gaze = 0.0
         self.blend_from, self.blend_for = self.posed, None
 
     def rest(self) -> None:
@@ -597,12 +611,21 @@ class Life:
         self.on = None
         self.height = self.velocity = 0.0
         self.jumps_left = 0
+        self.drag_swing = 0.0
         self.look("happy", 0)
 
+    def pull(self, dx: float) -> None:
+        """Horizontal drag motion in octant pixels: feeds the pendulum dangle while held."""
+        if self.action == "held" and not self.calm:
+            target = max(-18.0, min(18.0, -dx * 2.4))
+            self.drag_swing = self.drag_swing * 0.55 + target * 0.45
+
     def land(self) -> None:
-        """Down on its floor: standing, the antenna wobbling on landing, eyes open."""
+        """Down on its floor: standing, landing squash & antenna wobble, eyes open."""
         self.rest()
         self.eyes, self.eyes_left = "normal", 0
+        self.drag_swing = 0.0
+        self.land_bounce = 0 if self.calm else LAND_FRAMES
         self.antenna_speed += 6 * self.rng.choice((-1, 1))
 
     def doze(self) -> None:
@@ -656,6 +679,8 @@ class Life:
         hopping onto a floor going on past one; a hop arcs, a drop falls onto its floor."""
         self.frame += 1
         self.beat += 1
+        if self.land_bounce:
+            self.land_bounce -= 1
         here = self.floor_for(wide, high) if self.action not in AIR else None
         if self.action not in STILL:
             self.left -= 1
@@ -724,6 +749,18 @@ class Life:
             self.eyes_left -= 1
             if not self.eyes_left:
                 self.eyes = "normal"
+        if self.action == "held":
+            self.drag_swing *= 0.84
+            if abs(self.drag_swing) < 0.2:
+                self.drag_swing = 0.0
+        target_turn = (
+            self.direction * (18.0 if self.action == "carry" else 24.0)
+            if self.action in ("walk", "hurry", "skip", "carry") and not self.calm else 0.0
+        )
+        if abs(target_turn - self.walk_turn) <= 6.0:
+            self.walk_turn = target_turn
+        else:
+            self.walk_turn += 6.0 if target_turn > self.walk_turn else -6.0
 
     def fall(self) -> None:
         """A frame of a drop: down faster each frame (no faster than FALL_MOST), drifting across onto its floor's
@@ -757,7 +794,61 @@ class Life:
             working=bool(self.working),
             call="wave" if self.calm else bitmoves.CALLS[self.calls % len(bitmoves.CALLS)])
         made = bitmoves.frame("idle" if still else DRAWN.get(self.action, self.action), context)
-        pose = bitart.themed(made.pose, accent)
+        pose, effects = bitart.themed(made.pose, accent), list(made.effects)
+        if self.action == "held" and not self.calm:
+            swing = self.drag_swing
+            kick = math.sin(self.beat * 0.55)
+            moving_fast = abs(swing) > 3.5
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                lift=4.0,
+                squash=1.07,
+                lean=swing * 0.72,
+                tilt=swing * 0.6,
+                turn=swing * 0.75,
+                tucked=not moving_fast,
+                left_foot=2.5 + kick * 2.4 if moving_fast else 0.0,
+                right_foot=2.5 - kick * 2.4 if moving_fast else 0.0,
+                left=bitart.Arm("raise", -16 + kick * 10 + swing * 0.45),
+                right=bitart.Arm("raise", 16 + kick * 10 + swing * 0.45),
+                eyes="surprised" if moving_fast else "wide",
+                look=(max(-3.0, min(3.0, -swing * 0.18)), 1.5),
+                antenna=max(-28.0, min(28.0, swing * 1.25 + self.antenna)),
+                beacon=0.9,
+            ))
+        elif still and self.land_bounce > 0:
+            step = LAND_FRAMES - self.land_bounce
+            t = step / max(1, LAND_FRAMES - 1)
+            sq = 0.84 + 0.20 * bitmoves.ease(t / 0.55) if t < 0.55 else 1.04 - 0.04 * bitmoves.ease((t - 0.55) / 0.45)
+            dip = 2.2 * max(0.0, 1.0 - t * 2.2)
+            pose = bitmoves.steady(dataclasses.replace(pose, squash=sq, head_y=dip))
+            if step < 3 and not self.slim():
+                spread = 11.0 + step * 2.5
+                effects.extend((
+                    bitart.Effect("dust", 55 - spread, 76, size=0.85 - step * 0.2, alpha=0.85 - step * 0.25),
+                    bitart.Effect("dust", 55 + spread, 76, size=0.85 - step * 0.2, alpha=0.85 - step * 0.25),
+                ))
+        elif self.action in ("walk", "hurry", "skip", "carry") and not self.calm and abs(self.walk_turn) >= 3.0:
+            s = math.sin(2 * math.pi * bitmoves.stride(context))
+            bob = abs(s)
+            lean_extra = self.direction * (2.5 if self.action == "walk" else 0.0)
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                turn=self.walk_turn,
+                lean=pose.lean + lean_extra,
+                squash=pose.squash + (bob - 0.5) * 0.04,
+                head_y=pose.head_y - bob * 0.3,
+            ))
+        elif still and abs(self.gaze) > 0.05 and not self.calm and self.eyes == "normal":
+            g = max(-1.0, min(1.0, self.gaze))
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                tilt=g * 4.0,
+                turn=g * 8.0,
+                look=(g * 2.5, -1.0),
+                head_y=-0.5,
+                beacon=0.85,
+            ))
         if self.holding():
             pose = dataclasses.replace(pose, prop=None)  # the card's picture in its hands, not the box
         if self.blend_from is not None:
@@ -770,7 +861,7 @@ class Life:
             else:
                 self.blend_from = None
         self.posed = pose
-        return bitart.Frame(pose, made.effects)
+        return bitart.Frame(pose, effects)
 
 
 def effects_key(frame: bitart.Frame) -> tuple:
@@ -798,22 +889,165 @@ class Sprites:
         return key, pixmap
 
     def mask(self, key: tuple) -> QRegion:
-        """Bit's own pixels in a picture made here (a click beside them goes to what is under it)."""
+        """Bit's own pixels in a picture made here, in logical sprite pixels (a click beside them goes to what is
+        under it)."""
         made = self.masks.get(key)
         if made is None:
             pixmap = self.kept.get(key)
-            made = self.masks[key] = QRegion(pixmap.mask()) if pixmap is not None else QRegion()
+            made = self.masks[key] = _logical_mask(pixmap) if pixmap is not None else QRegion()
         return made
 
 
+def _inv_affine(m: tuple[float, float, float, float, float, float], u: float, v: float) -> tuple[float, float]:
+    """Invert a bitart._Space affine map (screen -> design) to get exact screen coords under tilt & lean."""
+    ax, bx, cx, ay, by, cy = m
+    det = ax * by - bx * ay
+    du, dv = u - cx, v - cy
+    return (by * du - bx * dv) / det, (-ay * du + ax * dv) / det
+
+
+def _face_screen(space: bitart._Space, fx: float, fy: float) -> tuple[float, float] | None:
+    """Exact screen coords of a point (fx, fy) on Bit's curved front visor."""
+    u = max(-1.0, min(1.0, (fx - 55.0) / 35.0))
+    at = math.asin(u)
+    if math.cos(at + space.head_round) < 0.05:
+        return None
+    hx = 55.0 + 35.0 * math.sin(at + space.head_round) * space.head_across
+    return _inv_affine(space._head, hx, fy)
+
+
+def _paint_glows(image: QImage, pose: bitart.Pose) -> None:
+    """Soft additive glows on the 2x HiDPI desktop sprite: beacon orb, chest LED, visor eye halo, and laptop
+    screen reflection on the lower visor."""
+    space = bitart._Space(pose, RENDER_CELL)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+    painter.setPen(Qt.PenStyle.NoPen)
+
+    facing_front = abs(pose.turn % 360) < 82 or abs(pose.turn % 360) > 278
+
+    # Soft eye halo inside the visor
+    if facing_front and pose.eyes not in ("closed", "blink", "x"):
+        lx, ly = pose.look
+        shift = {"left": (-3, 0), "right": (3, 0), "up": (0, -3), "down": (0, 4)}.get(pose.eyes, (0, 0))
+        kind = {"left": "open", "right": "open", "up": "open", "down": "open"}.get(pose.eyes, pose.eyes)
+        eye_col = (244, 112, 148) if kind == "heart" else (255, 214, 88) if kind == "star" else (110, 210, 255)
+        rad = 8.0 if kind in ("wide", "star", "heart") else 6.5
+        for ex in (45.0, 65.0):
+            pt = _face_screen(space, ex + lx + shift[0], 41.0 + ly + shift[1])
+            if pt is None:
+                continue
+            grad = QRadialGradient(QPointF(*pt), rad)
+            grad.setColorAt(0.0, QColor(*eye_col, 48))
+            grad.setColorAt(0.55, QColor(*eye_col, 16))
+            grad.setColorAt(1.0, QColor(*eye_col, 0))
+            painter.setBrush(grad)
+            painter.drawEllipse(QPointF(*pt), rad, rad)
+
+    # Soft cyan laptop screen glow on lower visor
+    if facing_front and pose.prop == "laptop":
+        vp = _face_screen(space, 55.0, 50.5)
+        if vp is not None:
+            pulse = 0.72 + 0.28 * pose.chest
+            grad = QRadialGradient(QPointF(vp[0], vp[1] + 2.0), 17.0)
+            grad.setColorAt(0.0, QColor(110, 210, 255, round(64 * pulse)))
+            grad.setColorAt(0.55, QColor(80, 185, 240, round(24 * pulse)))
+            grad.setColorAt(1.0, QColor(80, 185, 240, 0))
+            painter.setBrush(grad)
+            painter.drawEllipse(QPointF(*vp), 18.0, 9.0)
+
+    # Antenna beacon halo
+    tip = bitart._antenna_tip(pose)
+    tip = (55 + space.turned(tip[0] - 55)[0], tip[1])
+    bx, by = _inv_affine(space._head, tip[0], tip[1])
+    if pose.beacon > 0.15:
+        rad = 13.0 * (0.65 + 0.5 * pose.beacon)
+        grad = QRadialGradient(QPointF(bx, by), rad)
+        grad.setColorAt(0.0, QColor(*pose.beacon_colour, round(125 * pose.beacon)))
+        grad.setColorAt(0.45, QColor(*pose.beacon_colour, round(48 * pose.beacon)))
+        grad.setColorAt(1.0, QColor(*pose.beacon_colour, 0))
+        painter.setBrush(grad)
+        painter.drawEllipse(QPointF(bx, by), rad, rad)
+
+    # Chest LED halo
+    if pose.chest > 0.2 and facing_front:
+        cx_d = 55.0 + 17.5 * math.sin(space.body_round) * space.body_across
+        cx, cy = _inv_affine(space._body, cx_d, 66.0)
+        rad = 9.5 * (0.6 + 0.45 * pose.chest)
+        grad = QRadialGradient(QPointF(cx, cy), rad)
+        grad.setColorAt(0.0, QColor(*pose.chest_colour, round(85 * pose.chest)))
+        grad.setColorAt(0.5, QColor(*pose.chest_colour, round(30 * pose.chest)))
+        grad.setColorAt(1.0, QColor(*pose.chest_colour, 0))
+        painter.setBrush(grad)
+        painter.drawEllipse(QPointF(cx, cy), rad, rad)
+
+    painter.end()
+
+
+def _logical_mask(pixmap: QPixmap) -> QRegion:
+    """Hit-test mask in logical sprite coords (SPRITE_W x SPRITE_H), ignoring faint outer glow halos."""
+    image = pixmap.toImage().convertToFormat(QImage.Format.Format_Alpha8)
+    dpr = max(1, round(pixmap.devicePixelRatio()))
+    w, h = image.width() // dpr, image.height() // dpr
+    stride = image.bytesPerLine()
+    raw = bytes(image.constBits())
+    mask_data = bytearray(w * h)
+    for ly in range(h):
+        for lx in range(w):
+            y0, x0 = ly * dpr, lx * dpr
+            hit = False
+            for dy in range(dpr):
+                off = (y0 + dy) * stride + x0
+                for dx in range(dpr):
+                    if raw[off + dx] >= 150:
+                        hit = True
+                        break
+                if hit:
+                    break
+            if hit:
+                mask_data[ly * w + lx] = 1
+    mask_img = QImage(bytes(mask_data), w, h, w, QImage.Format.Format_Indexed8)
+    mask_img.setColorTable([qRgba(0, 0, 0, 0), qRgba(255, 255, 255, 255)])
+    return QRegion(QPixmap.fromImage(mask_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)).mask())
+
+
 def sprite(frame: bitart.Frame) -> QPixmap:
-    """A frame as a picture, clear where nothing is drawn (bitart's palette and rows of indices: one byte a
-    pixel, an 8-bit image with that palette)."""
-    palette, rows = bitart.indexed(frame, CELL)
-    data = b"".join(rows)
-    image = QImage(data, SPRITE_W, SPRITE_H, SPRITE_W, QImage.Format.Format_Indexed8)
-    image.setColorTable([qRgba(0, 0, 0, 0) if colour is None else qRgba(*colour, 255) for colour in palette])
-    return QPixmap.fromImage(image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied))
+    """A frame as a 2x HiDPI picture (66x48 logical, 132x96 physical), clear where nothing is drawn: crisp
+    silhouette rim, soft translucent ground shadow, and subtle beacon/chest/visor glows."""
+    palette, rows = bitart.indexed(frame, RENDER_CELL)
+    w, h = len(rows[0]), len(rows)
+    shadow_idx = next((i for i, colour in enumerate(palette) if colour == bitart.SHADOW), -1)
+    rim_idx = len(palette)
+
+    out_rows = [bytearray(row) for row in rows]
+    for y in range(h):
+        row = rows[y]
+        out = out_rows[y]
+        prev_row = rows[y - 1] if y > 0 else None
+        next_row = rows[y + 1] if y + 1 < h else None
+        for x in range(w):
+            if row[x] == 0 and (
+                (x > 0 and (nb := row[x - 1]) != 0 and nb != shadow_idx)
+                or (x + 1 < w and (nb := row[x + 1]) != 0 and nb != shadow_idx)
+                or (prev_row is not None and (nb := prev_row[x]) != 0 and nb != shadow_idx)
+                or (next_row is not None and (nb := next_row[x]) != 0 and nb != shadow_idx)
+            ):
+                out[x] = rim_idx
+
+    table = [
+        qRgba(0, 0, 0, 0) if colour is None else (qRgba(4, 6, 10, 105) if i == shadow_idx else qRgba(*colour, 255))
+        for i, colour in enumerate(palette)
+    ]
+    table.append(qRgba(14, 17, 23, 185))
+    indexed = QImage(b"".join(out_rows), w, h, w, QImage.Format.Format_Indexed8)
+    indexed.setColorTable(table)
+    image = indexed.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+    _paint_glows(image, frame.pose)
+    pixmap = QPixmap.fromImage(image)
+    pixmap.setDevicePixelRatio(float(RENDER_SCALE))
+    return pixmap
 
 
 def held_picture(card: QPixmap) -> QPixmap:
@@ -922,11 +1156,14 @@ class BitSprite(QWidget):
     pressed = Signal(QPoint)
     dragged = Signal(QPoint)
     released = Signal(QPoint)
+    hovered = Signal(float)
+    unhovered = Signal()
 
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)
         self.pixmap: QPixmap | None = None
         self.shown: tuple | None = None
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.hide()
 
@@ -956,7 +1193,13 @@ class BitSprite(QWidget):
         if event.buttons() & Qt.MouseButton.LeftButton:
             self.dragged.emit(event.globalPosition().toPoint())
         else:
+            offset = (event.position().x() / max(1, self.width()) - 0.5) * 2.0
+            self.hovered.emit(max(-1.0, min(1.0, offset)))
             event.ignore()
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self.unhovered.emit()
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
@@ -1336,6 +1579,8 @@ class Pet(QWidget):
         stage.bit.pressed.connect(self.press)
         stage.bit.dragged.connect(self.drag)
         stage.bit.released.connect(self.release)
+        stage.bit.hovered.connect(self.hover)
+        stage.bit.unhovered.connect(self.unhover)
         self.draw()
         self.resume()
 
@@ -1432,6 +1677,22 @@ class Pet(QWidget):
             life.eyes = "normal"
         life.eyes_left, life.blend_from = 0, None
         life.height = life.velocity = life.antenna = life.antenna_speed = 0.0
+        life.land_bounce, life.drag_swing, life.gaze = 0, 0.0, 0.0
+
+    def hover(self, offset: float) -> None:
+        """Curious hover gaze: gently glance toward the cursor while resting (zero timers)."""
+        if not (self.lively() and not self.life.calm and self.life.resting() and not self.dragging
+                and self.life.land_bounce == 0):
+            return
+        snapped = round(offset * 4) / 4
+        if snapped != self.life.gaze:
+            self.life.gaze = snapped
+            self.draw()
+
+    def unhover(self) -> None:
+        if self.life.gaze != 0.0:
+            self.life.gaze = 0.0
+            self.draw()
 
     def poke(self) -> None:
         """Bit clicked: a hop (dizzy after a few), or awake again."""
@@ -1470,7 +1731,9 @@ class Pet(QWidget):
         area = self.stage.area()
         wide, high = self.room()
         spot = self.stage.local(where) - self.hand - area.topLeft()
+        old_x = self.life.x
         self.life.x, self.life.y = clamp(spot.x() / OCTANT, wide), clamp(spot.y() / OCTANT, high)
+        self.life.pull(self.life.x - old_x)
         self.aim_floors()
         self.draw()
         self.go()

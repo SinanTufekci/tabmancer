@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Richer Bit look and livelier motion.** Desktop Bit now renders at 2× HiDPI (`66×48` logical)
+  with a crisp dark silhouette rim, soft translucent ground shadow, eye catchlights with subtle
+  visor glow, flickering cyan laptop-screen reflection on the lower visor while working, and soft
+  radial beacon and chest glows. Motion now runs at 30 FPS while moving (still 0% CPU at rest):
+  walking, hurrying, and skipping turn 3/4 into the direction of travel with a bouncy stride;
+  jumps and drops play crouch anticipation and landing squash-and-rebound with twin dust puffs;
+  dragging Bit swings it like a velocity-driven pendulum with kicking legs; and hovering over a
+  resting Bit gently tracks the cursor with a curious head tilt and gaze.
 - **On-model pixel-art Bit head icon.** The window, tray, and desktop `.ico` icon (`bithead.py`,
   `desktop/icon.py`) now renders Bit's true rounded squircle helmet with side ear pods, three-tone
   curved shading and crown highlight, a metallic antenna stalk topped by a round highlighted orange

@@ -451,10 +451,12 @@ def test_a_still_bit_is_one_picture_made_once(qapp):
     key, first = sprites.get(bit.picture(ACCENT))
     again_key, again = sprites.get(bit.picture(ACCENT))
     assert again_key == key and again is first and len(sprites.kept) == 1
-    assert (first.width(), first.height()) == (bitpet.SPRITE_W, bitpet.SPRITE_H) == (66, 48)
+    logical = first.deviceIndependentSize()
+    assert (round(logical.width()), round(logical.height())) == (bitpet.SPRITE_W, bitpet.SPRITE_H) == (66, 48)
+    assert first.devicePixelRatio() == float(bitpet.RENDER_SCALE)
     image = first.toImage()
     assert image.pixelColor(0, 0).alpha() == 0  # clear where nothing is drawn
-    assert any(image.pixelColor(x, y).alpha() == 255 for x in range(66) for y in range(48))
+    assert any(image.pixelColor(x, y).alpha() == 255 for x in range(image.width()) for y in range(image.height()))
     bit.blink()
     blink_key, _ = sprites.get(bit.picture(ACCENT))
     assert blink_key != key
@@ -1306,11 +1308,13 @@ _columns: dict = {}
 
 
 def drawn(frame) -> tuple[int, int]:
-    """The first and last column of Bit's picture with anything drawn on it."""
+    """The first and last logical column of Bit's picture with anything drawn on it."""
     key = (frame.pose, bitpet.effects_key(frame))
     if key not in _columns:
-        image = bitpet.sprite(frame).toImage()
-        cols = [x for x in range(image.width()) if any(image.pixelColor(x, y).alpha() for y in range(image.height()))]
+        pm = bitpet.sprite(frame)
+        dpr = max(1, round(pm.devicePixelRatio()))
+        image = pm.toImage()
+        cols = [x // dpr for x in range(image.width()) if any(image.pixelColor(x, y).alpha() for y in range(image.height()))]
         _columns[key] = (min(cols), max(cols)) if cols else (bitpet.SPRITE_W, -1)
     return _columns[key]
 
@@ -1443,3 +1447,45 @@ def test_clicking_bit_asks_what_it_said_last(qapp, stage):
     at = bit.mapTo(host, own_pixel(bit))
     QTest.mouseClick(host.windowHandle(), Qt.MouseButton.LeftButton, pos=at)
     assert heard == [1]
+
+
+def test_bit_v2_walk_turns_three_quarters_and_landing_squashes_with_dust():
+    bit = on(B, 80.0)
+    bit.start("walk", 40)
+    bit.heading = (1.0, 0.0)
+    bit.direction = 1
+    for _ in range(4):
+        bit.advance(WIDE, HIGH)
+    walk_pose = bit.picture(ACCENT).pose
+    assert 18 <= walk_pose.turn <= 30  # smoothly pivoted 3/4 toward travel direction
+
+    dropped = drop_from(80.0, 20.0)
+    while dropped.action == "fall":
+        dropped.advance(WIDE, HIGH)
+    assert dropped.land_bounce == bitpet.LAND_FRAMES and dropped.moving()
+    impact = dropped.picture(ACCENT)
+    assert impact.pose.squash < 0.95 and any(e.kind == "dust" for e in impact.effects)
+    live_out(dropped)
+    assert dropped.land_bounce == 0 and not dropped.moving()
+
+
+def test_bit_v2_drag_pendulum_swings_and_hover_gaze_stays_zero_timer(qapp, stage):
+    bit = on(B, 80.0)
+    bit.lift()
+    bit.pull(6.0)
+    bit.pull(6.0)
+    swung = bit.picture(ACCENT).pose
+    assert abs(swung.lean) > 0 and abs(swung.tilt) > 0
+    for _ in range(40):
+        bit.advance(WIDE, HIGH)
+    assert bit.drag_swing == 0.0  # settles when drag stops
+
+    _host, pet, _ = stage()
+    settle(qapp, pet)
+    assert "frames" not in running(pet)
+    pet.hover(0.8)
+    assert pet.life.gaze > 0 and "frames" not in running(pet)  # hover gaze never spins the frame timer
+    gazing = pet.life.picture(ACCENT).pose
+    assert gazing.tilt > 0 and gazing.look[0] > 0
+    pet.unhover()
+    assert pet.life.gaze == 0.0

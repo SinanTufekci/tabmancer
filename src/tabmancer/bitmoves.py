@@ -234,11 +234,24 @@ def _wave(c: Context) -> Frame:
 
 def _jump(c: Context) -> Frame:
     up = c.height > 0.3
-    dust = [Effect("dust", 55 + side * (12 + c.beat % 6), 76, size=0.8, alpha=0.8) for side in (-1, 1)] \
-        if not up and 2 < c.beat < 8 else []
-    k = min(ease((c.beat + 1) / 6), ease((15 - c.beat) / 8))  # the arms up as it takes off, down after it lands
-    return Frame(Pose(squash=1.05 if up else (0.92 if c.beat < 3 else 1.0), tucked=up, eyes="happy",
-                      **_arms((_hang(24), _raise(10), k), (_hang(24), _raise(10), k))), dust)
+    landing = not up and 8 <= c.beat <= 15
+    crouch = not up and c.beat < 3
+    if crouch:
+        squash, head_y = 0.86, 1.8
+    elif up:
+        squash, head_y = 1.07, 0.0
+    elif landing:
+        t = (c.beat - 8) / 7.0
+        squash = 0.84 + 0.20 * ease(t) if t < 0.55 else 1.04 - 0.04 * ease((t - 0.55) / 0.45)
+        head_y = 2.0 * (1.0 - min(1.0, t * 2.0))
+    else:
+        squash, head_y = 1.0, 0.0
+    dust = [Effect("dust", 55 + side * (13 + (c.beat - 8) * 1.6), 76, size=0.9, alpha=0.85) for side in (-1, 1)] \
+        if landing and c.beat < 12 else []
+    k = min(ease((c.beat + 1) / 5), ease((15 - c.beat) / 7))  # the arms up as it takes off, down after it lands
+    return Frame(Pose(squash=squash, head_y=head_y, tucked=up, eyes="half" if crouch else "happy",
+                      antenna=10 if crouch else (12 if landing and c.beat < 11 else 0),
+                      **_arms((_hang(24), _raise(12), k), (_hang(24), _raise(12), k))), dust)
 
 
 STRIDE_STEPS = 24  # a stride's poses: a walk comes round to the same ones
