@@ -1178,6 +1178,28 @@ def test_the_preview_shows_no_team_picture_and_starts_at_the_teams_words(qapp, w
         assert side.per_row == drawer.fitting(widths, room(), spacing), wide
 
 
+def test_a_members_card_shows_its_own_messages_as_lanes(qapp, window):
+    shown = window(view=None)  # the Table
+    read(qapp, shown)
+    side = shown.drawer
+    name = shown.snap.view.teams[0].name
+    state = shown.snap.team_states[name]
+    assert shown.reveal(VM.TEAM_CARD + name)
+    qapp.processEvents()
+    assert side.history.me is None
+    listed = {s.session_id for s in shown.shown()}
+    who, session = next((who, s) for who, s in state.sessions.items() if s is not None and s.session_id in listed
+                        and any(who in (m.sender, m.receiver) for m in state.said))
+    assert shown.reveal(session.session_id)
+    qapp.processEvents()
+    assert side.key == session.session_id
+    assert side.history.isVisibleTo(side) and side.history.me == who and side.history.team == name
+    mine = [m for m in state.said if who in (m.sender, m.receiver) or (m.receiver in ("*", "all") and m.sender != who)]
+    said = side.plain()
+    assert f"{MESSAGES}  ·  {len(mine)}" in said and said.index(MESSAGES) < said.index("Last active")  # before FACTS
+    assert who in side.history.lanes.layout_for(side.history.lanes.width()).lanes
+
+
 def test_the_drawer_says_where_the_filters_words_were_said(qapp, window):
     shown = window()
     read(qapp, shown)

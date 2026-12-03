@@ -64,6 +64,12 @@
   Panels menu brings it back; it keeps its height as the window grows (the room goes to Projects),
   and with Projects closed it stays and takes the column. The saved layout's version moved on, so
   the panels start this way once after this update.
+- **A team's messages drawn as lanes.** The Preview draws a team's messages as lanes: each member
+  a lane in the team's colour, each message an arrow from its sender's lane to its receiver's with
+  its words under it, a broadcast reaching every lane, one not read yet dashed and marked on its
+  way. A member's card shows its own messages the same way, its lane ringed. The newest come
+  first and older ones load as you scroll; a right click copies a message's words, or all those
+  shown.
 - **The Teams space has settings.** The gear right of New team opens sliders for link force
   (softer by default), link distance, repel and centre force, link thickness, node size and text
   fade; the space follows each slider and is still again after, and they are kept for every

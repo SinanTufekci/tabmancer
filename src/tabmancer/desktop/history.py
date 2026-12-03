@@ -1,26 +1,26 @@
-"""A team's messages in the Preview, under its members: newest first, one plain line each (when, who to whom,
-the words), PAGE at first and PAGE more each time the Preview is scrolled to its end (Sinan, 2026-12-02: the
-Preview is the team's detail place; its conversation's lanes stay the monitor's, M).
+"""A team's messages in the Preview, under its members (and on a member's card, those to and from it): newest
+first, drawn as lanes (msglanes: each message an arrow from the sender's lane to the receiver's, its words under
+it; Sinan's pick, 2026-12-02), PAGE at first and PAGE more each time the Preview is scrolled to its end.
 
-A line says the message's summary when the sender gave one, else its words, cut to MOST characters; one still on
-its way (not read yet) says so, quieter."""
+A message says its summary when the sender gave one, else its words, cut to MOST characters; one still on its way
+(not read yet) says so, quieter. plain() gives one line each (when, who to whom, the words), as line() has it."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from html import escape
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
 from .. import teams
 from . import look
+from .msglanes import Lanes, is_broadcast
 from .widgets import cut, text_label
 
 PAGE = 20  # lines shown at first, and more each time the Preview is scrolled to its end
 MOST = 110  # a line's words, in characters
 HEADING = "MESSAGES"
 NONE_YET = "Nothing said in the team yet."
+NONE_WITH = "Nothing said to or by {} yet."  # a member's card
 ON_ITS_WAY = "  · on its way"
 
 
@@ -41,30 +41,33 @@ def line(message: teams.Message, colours: dict[str, str], now: datetime) -> str:
 
 
 class History(QWidget):
-    """The heading and the lines; more() when the Preview reaches its end."""
+    """The heading and the lanes; more() when the Preview reaches its end."""
 
     def __init__(self) -> None:
         super().__init__()
         self.said: list[teams.Message] = []
         self.colours: dict[str, str] = {}
         self.team = ""
+        self.me: str | None = None  # on a member's card, the member
         self.shown = PAGE
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 6, 0, 0)
         box.setSpacing(6)
         self.heading = text_label(HEADING, look.MUTED, 8.5, bold=True)
         box.addWidget(self.heading)
-        self.lines = text_label("", look.TEXT, 9, wrap=True)
-        self.lines.setTextFormat(Qt.TextFormat.RichText)
-        self.lines.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        box.addWidget(self.lines)
+        self.lanes = Lanes()
+        box.addWidget(self.lanes)
+        self.nothing = text_label("", look.DIM, 9, wrap=True)
+        box.addWidget(self.nothing)
 
     def set(self, team: str, said: list[teams.Message], colours: dict[str, str],
-            now: datetime | None = None) -> None:
-        """A team's messages, oldest first as the team keeps them; another team starts at PAGE again."""
-        if team != self.team:
-            self.team, self.shown = team, PAGE
-        self.said, self.colours = list(said), dict(colours)
+            now: datetime | None = None, me: str | None = None) -> None:
+        """A team's messages, oldest first as the team keeps them; with me, only those to or from that member
+        (a broadcast by another too). Another team or member starts at PAGE again."""
+        if (team, me) != (self.team, self.me):
+            self.team, self.me, self.shown = team, me, PAGE
+        self.said = [m for m in said if me is None or mine(m, me)]
+        self.colours = dict(colours)
         self.draw(now)
 
     def more(self, now: datetime | None = None) -> bool:
@@ -81,8 +84,10 @@ class History(QWidget):
         count = len(self.said)
         self.heading.setText(HEADING + (f"  ·  {len(newest)} of {count}" if count > len(newest) else
                                         f"  ·  {count}" if count else ""))
-        self.lines.setText("<br>".join(line(m, self.colours, now) for m in newest) if newest
-                           else look.span(escape(NONE_YET), look.DIM))
+        self.lanes.set(newest, self.colours, self.me, count - len(newest), now)
+        self.lanes.setVisible(bool(newest))
+        self.nothing.setText(NONE_YET if self.me is None else NONE_WITH.format(self.me))
+        self.nothing.setVisible(not newest)
 
     def follow(self, scroll: QScrollArea) -> None:
         """More lines each time that scroll area is scrolled to its end while this shows."""
@@ -93,7 +98,14 @@ class History(QWidget):
         """What it says, as plain text (the tests read it)."""
         from PySide6.QtGui import QTextDocument
 
+        if not self.said:
+            return self.heading.text() + "\n" + self.nothing.text()
         document = QTextDocument()
-        document.setHtml(self.lines.text())
+        document.setHtml("<br>".join(line(m, self.colours, self.lanes.now) for m in self.lanes.said))
         return self.heading.text() + "\n" + document.toPlainText()
+
+
+def mine(message: teams.Message, me: str) -> bool:
+    """To or from that member, or a broadcast by another."""
+    return me in (message.sender, message.receiver) or (is_broadcast(message.receiver) and message.sender != me)
 

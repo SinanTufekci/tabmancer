@@ -12,7 +12,8 @@ A team's card: no picture of the team (Sinan's call, 2026-12-02: the Teams panel
 eases it onto the team), but its head, goal and closed note as the terminal's preview says them
 (teamwords.team_detail, counting its members open as the list has them), who needs you, a line a member, and
 under them the team's messages, newest first (history.History: more as the Preview is scrolled to its end);
-a member's session as any other's.
+a member's session as any other's, with its own messages, to and from it, as lanes under what it said
+(history.History with me: msglanes).
 
 The buttons are the keys the terminal's footer offers on that row (footer.allowed), worded as its
 footer words them; each runs the window's own action for its key, and is greyed, saying why, while
@@ -254,7 +255,10 @@ class Drawer(QScrollArea):
         self.place_buttons()
         self.rows = (view.said, view.facts)
         self.said.setText(rows_html(self.rows[0]))
-        self.history.hide()
+        state = snap.team_states.get(member[0]) if member else None
+        if state is not None:  # a member's card: its messages, to and from it, under what it said
+            self.history.set(member[0], state.said, teamwords.colours(state.team, self.accent), me=member[1])
+        self.history.setVisible(state is not None)
         self.facts_heading.show()
         self.facts.setText(rows_html(self.rows[1]))
 
