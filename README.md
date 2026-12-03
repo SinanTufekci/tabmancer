@@ -25,7 +25,7 @@ Antigravity if you use them.
 > and every session back where it left off, all of them at once. *Sinan Tüfekci*
 
 <p align="center">
-  <img src="docs/demo.webp" alt="tabmancer in use: a cut-off session, a card filter, a team, the team view and the keys" width="100%">
+  <img src="docs/picker.png" alt="tabmancer desktop window: live counters, projects, recent sessions, interactive teams graph, Bit on the title strip, and a preview with an AI summary" width="100%">
 </p>
 
 ## Try it
@@ -69,38 +69,56 @@ installed (`tabmancer doctor` says when).
 
 ## What it does
 
-![The dashboard: live counters, projects, recent sessions, how each one ended, and a preview with an AI summary](docs/picker.png)
-
 - **Shows what each one is doing.** Every open session, whichever terminal it is in: working,
   waiting for you or needing you, the model and effort it runs on, and how full its context is;
-  your plan limits in the top bar.
-  `j` goes to the next one that needs you (then the ones waiting for you), and `Enter` on an open one goes to its tab.
+  your Claude Code, Codex and Antigravity plan limits in the top bar. Switch between Table, Board
+  (Kanban lanes) and Live views; `j` goes to the next session that needs you, and `Enter` on an
+  open one goes to its tab.
 - **Brings your sessions back.** Closed before they were done, by you, a reboot or a crash,
   they say how they ended (cut off, unanswered, at a usage limit, done) and wait under TO
-  CONTINUE. `Enter` opens them again where they left off, each in its own tab and folder, and
-  the ones cut off mid-task are told to carry on. After a reboot the ones that were open start
-  out ticked: one `Enter` brings them all back. Resume, fork or start fresh, per session.
+  CONTINUE. `Enter` opens them again where they left off, each in its own tab and folder (teams in
+  their own Windows Terminal window, lone sessions in their project's), and the ones cut off
+  mid-task are told to carry on. After a reboot the ones that were open start out ticked: one
+  `Enter` brings them all back. Resume, fork or start fresh, per session.
 - **Gets past a usage limit.** Sessions stopped at a limit say when it lifts; `c` continues
   them all then, or right away once you have signed in with another account.
-- **Runs teams.** Several sessions on one project with an orchestrator, or as peers on related
-  topics side by side, talking through Claude Code's own messaging between sessions: one card on
-  the board, and a picture of who tells whom what. Each member can run on its own model and
-  effort.
+- **One dialog for new sessions and mixed-CLI teams.** Press `n` (Session mode) or `T` / **New
+  team** (Team mode): describe what you want done, `Ctrl+E` improves the prompt, and `Ctrl+R` asks
+  a single cross-CLI router (reading the project, active teams, enabled CLIs and live quotas)
+  whether a single session or a team fits best — mixing Claude Code, Antigravity and Codex in the
+  same team when appropriate.
+
+![Unified New session and New team dialog with cross-CLI router](docs/new-dialog.png)
+
+- **Runs teams with a live graph.** Several sessions on one project with an orchestrator, or as
+  peers on related topics side by side, talking through tabmancer's team bus: one folded row in
+  Sessions, an interactive Teams graph with live message lanes, and a dedicated Monitor window.
+
+![Teams graph, folded team row, and live team preview with message lanes](docs/team.png)
+
+- **Board view & Bit, your desktop companion.** View sessions as Kanban lanes (**NEED YOU**,
+  **OPEN NOW**, **TO CONTINUE**, **DONE**) while Bit walks your panel title strips, follows your
+  cursor, alerts you when a session needs you, and fires a twin-nozzle jetpack to fly across panels.
+
+![Kanban Board view with Bit flying across panels](docs/live.png)
+
 - **Hands crowded sessions over.** `h` moves the work to a fresh session, with a full handover
   as its first message. A whole team too: its lead writes the handover and the line-up for the
   rest of the work, you change what you like, and the team starts again, fresh.
 - **Goes easy on your plan's limit.** Every reply reads the whole conversation again, so a long
   session is where most of a limit goes. The sessions tabmancer starts keep to a context cap
-  (300k unless you pick another), and in `n` a quick router suggests the model, effort and cap
-  for your first message: the cheapest that will still do the work well, yours to take with
-  `Ctrl+R` or leave. [The context cap](docs/handover.md#the-context-cap).
-- **Counts.** Tokens, when you work, tools and files, plan limits with a forecast, and a
-  written report of the week to share; an overview set against the period before, one project at
-  a time, and all time, kept past the day Claude Code deletes a transcript.
+  (300k unless you pick another), and `Ctrl+R` in `n` suggests the cheapest CLI, model, effort and
+  cap that will do the work well. [The context cap](docs/handover.md#the-context-cap).
+- **Counts across every CLI.** Tokens, time at work, tools and files, plan limits with a forecast
+  (Claude Code, Codex and Antigravity together), and a written report of the week to share — kept
+  past the day transcripts are deleted.
+
+![Stats overview: tokens, time at work, daily chart, top projects, models, and records](docs/stats-overview.png)
+
 - **Wraps your week up.** [Claude Code Wrapped](#claude-code-wrapped): your week, month or all
   time as slides to post on X, Bluesky, Threads or your Instagram story, still or moving.
-- **Finds.** `/` finds a session by anything you or Claude said in it.
-- **Codex and Antigravity too**, if you use them.
+- **Finds.** `/` finds a session by anything you or the agent said in it.
+- **Codex and Antigravity too**, alongside Claude Code.
 
 [Everything it does](docs/features.md), and the details: [using it](docs/using.md) (what each
 status means, every key, writing to a session, background sessions, workspaces) ·
@@ -144,8 +162,8 @@ tabmancer wrapped --period month --gif   # the last 30 days, moving
 | `p` | write a prompt to a session (an open one: go to its tab) |
 | `j` | the next open session that needs you, else the next one waiting for you |
 | `/` | find by project, title, or anything said in a session |
-| `n` | fresh sessions in several projects at once, with a model, effort, context cap and advisor; `Ctrl+R` takes the router's |
-| `T` | the teams: in the window the Team panel, and `T` again (or its New team button) a new team; in the terminal dashboard their list |
+| `n` | unified New session / New team dialog: pick projects, improve prompt (`Ctrl+E`), or let the cross-CLI router (`Ctrl+R`) choose Session or Team, CLI and models |
+| `T` | the teams: in the window the Teams panel, and `T` again (or its New team button) opens the unified dialog in Team mode; in the terminal dashboard their list |
 | `h` | hand a session over to a fresh one; on a team, the whole team (twice) |
 | `c` | continue the sessions stopped at a usage limit |
 | `u` | stats; `5` all time, `p` one project |
@@ -195,12 +213,10 @@ if you turn it on (`tabmancer claude-updates on`), runs `claude update` once a d
 sessions open. A model
 is called only when you ask for one, through your own CLI
 and plan: an AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` twice on
-the team), a report (`r` in the stats), a team's line-up
-(`Ctrl+R` in the new-team form, which sends the goal, the project's file names and its README's
-start, and the goal and members' parts of a team at work in that project), and the router
-(`Ctrl+R` in `n`, which sends the first message and the ticked folders' names to Haiku to pick a
-model, effort and context cap), and `Ctrl+E` there or in the new-team form, which sends the first
-message or the goal (with the folders' names) to Sonnet to have it rewritten clearer. It types into
+the team), a report (`r` in the stats), the unified router (`Ctrl+R` in `n` or `T`, which sends
+the prompt/goal, the project's file names and its README's start, active teams in that project,
+and enabled CLIs/quotas to pick a single session or team line-up), and `Ctrl+E` there, which sends
+the prompt or goal (with the folders' names) to Sonnet to have it rewritten clearer. It types into
 an open session only when you have it continue the ones stopped at a usage limit (`c`), or send
 a team at work's lead the message `Ctrl+R` wrote for it (`Ctrl+S`).
 Sharing your week's card (`p` on it) opens the platform's own page for a new post in your
