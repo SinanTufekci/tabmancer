@@ -17,15 +17,16 @@ from ..actions import Note
 from ..bitart import Colour
 from ..sessions import Session
 from ..tokens import Report
-from . import look
+from . import look, wrappedart
 from .formparts import keys_html
 from .handover import label
 from .stats import Worker
 
-NIGHT = wrappedwords.hex_colour(wrapped.GROUND)  # the window is the card's sky, so the card sits in it
-FRAME = wrappedwords.hex_colour(wrapped.VIOLET)
-PICKED = "#2d333b"  # the ground of the word picked, as the terminal's pills
+NIGHT = "#0a0b0f"  # obsidian ground matching Option A Wrapped cards
+FRAME = "#2b2e3a"
+PICKED = "#232634"  # active pill surface
 NOTE_COLOURS = {"information": look.TEXT, "warning": look.AMBER, "error": look.RED}
+_ORIG_MOVING = wrapped.moving
 
 
 def rgb(colour: str) -> Colour:
@@ -35,6 +36,8 @@ def rgb(colour: str) -> Colour:
 
 def image_of(canvas: card.Canvas) -> QImage:
     """A card (rows of palette indices) as an image: the rows as they are, the palette as its colour table."""
+    if isinstance(canvas, wrappedart.RenderedCanvas):
+        return canvas.image.copy()
     data = b"".join(bytes(row) for row in canvas.rows)
     image = QImage(data, canvas.width, canvas.height, canvas.width, QImage.Format.Format_Indexed8)
     image.setColorTable([0xFF000000 | (r << 16) | (g << 8) | b for r, g, b in canvas.palette])
@@ -70,10 +73,10 @@ class CardView(QWidget):
 
     def picture(self) -> QImage:
         d = self.dialog
-        key = (id(d.week), d.shape, d.slide, d.names, self.unit())
+        key = (id(d.week), d.shape, d.slide, d.names)
         if key != self.drawn or self.image is None:
             self.drawn = key
-            self.image = image_of(wrapped.draw(d.week, d.rgb, self.unit(), d.shape, d.slide, names=d.names))
+            self.image = wrappedart.render_image(d.week, d.rgb, d.shape, d.slide, names=d.names)
         return self.image
 
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -84,7 +87,7 @@ class CardView(QWidget):
         image = self.picture()
         painter = QPainter(self)
         painter.fillRect(self.rect(), look.qcolor(NIGHT))
-        scale = min(1.0, self.width() / image.width(), self.height() / image.height())  # a window smaller than one unit
+        scale = min(1.0, self.width() / image.width(), self.height() / image.height())
         if scale < 1.0:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             image = image.scaled(int(image.width() * scale), int(image.height() * scale),
@@ -153,8 +156,9 @@ class WrappedDialog(QDialog):
         self.note.setText(look.span(words, NOTE_COLOURS.get(note.severity, look.TEXT)))
 
     def canvas(self, shape: str | None = None) -> card.Canvas:
-        """The card as saved: three real pixels a design pixel."""
-        return wrapped.draw(self.week, self.rgb, shape=shape or self.shape, slide=self.slide, names=self.names)
+        """The card as saved: crisp native 24-bit Option A render."""
+        return wrappedart.draw_canvas(self.week, self.rgb, shape=shape or self.shape, slide=self.slide,
+                                      names=self.names)
 
     # --- the keys -----------------------------------------------------------------------------------
 
@@ -198,11 +202,24 @@ class WrappedDialog(QDialog):
     def save_moving(self) -> None:
         self.say(wrappedwords.DRAWING)
         week, shape, slide, names = self.week, self.shape, self.slide, self.names
-        self.worker.run(lambda: wrappedwords.saved_moving(week, self.rgb, shape, slide, names), self.say)
+        if wrapped.moving is _ORIG_MOVING:
+            # Render QImage frames on the GUI thread (QFont/DirectWrite safe); encode GIF off-thread.
+            images = wrappedart.render_frames(week, self.rgb, shape, slide, names)
+
+            def _save() -> Note:
+                try:
+                    data = wrappedart.encode_moving(images, self.rgb, slide)
+                    path = card.save_data(data, wrapped.filename(week, shape, slide, "gif"))
+                except OSError as error:
+                    return Note(f"The moving card was not saved: {error}", "error", 10)
+                return Note(f"Saved as {path}: a GIF, for a post that takes one (X does).", seconds=10)
+            self.worker.run(_save, self.say)
+        else:
+            self.worker.run(lambda: wrappedwords.saved_moving(week, self.rgb, shape, slide, names), self.say)
 
     def copy(self) -> None:
         """The card on the clipboard as the window's own (QClipboard), on every system."""
-        image = image_of(self.canvas())
+        image = wrappedart.render_image(self.week, self.rgb, self.shape, self.slide, names=self.names)
         QGuiApplication.clipboard().setImage(image)
         self.say(wrappedwords.COPIED if not image.isNull() else wrappedwords.NOT_COPIED)
 

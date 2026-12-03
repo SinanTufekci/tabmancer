@@ -57,11 +57,25 @@ class Shared:
     note: str  # what was done and what is left to you, in a line or two
 
 
+def _draw_card(week: wrapped.Week, accent: Colour, shape: str, slide: str, names: bool) -> card.Canvas:
+    """Use the Hi-Res Qt renderer when running inside the desktop window; pure-Python canvas otherwise."""
+    try:
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.instance() is not None:
+            from .desktop import wrappedart
+
+            return wrappedart.draw_canvas(week, accent, shape=shape, slide=slide, names=names)
+    except ImportError:
+        return wrapped.draw(week, accent, shape=shape, slide=slide, names=names)
+    return wrapped.draw(week, accent, shape=shape, slide=slide, names=names)
+
+
 def share(place: Place, week: wrapped.Week, accent: Colour, folder: Path | None = None, slide: str = "summary",
           names: bool = False) -> Shared:
     """The slide (the card that sums it up by default) saved and copied in the place's shape, and the
     place's new post opened. Raises OSError when it cannot be saved."""
-    canvas = wrapped.draw(week, accent, shape=place.shape, slide=slide, names=names)
+    canvas = _draw_card(week, accent, place.shape, slide, names)
     path = card.save(canvas, wrapped.filename(week, place.shape, slide), folder)
     copied = card.copy_picture(canvas)
     address = page(place, wrapped.words(week))

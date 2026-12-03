@@ -130,14 +130,14 @@ status means, every key, writing to a session, background sessions, workspaces) 
 ## Claude Code Wrapped
 
 <p align="center">
-  <img src="docs/wrapped-slides.png" alt="Claude Code Wrapped's six slides from the demo's week, each in a sky of its own colour: I'm the Night Owl, 43% of the work at night, Bit with a mug; 55.1M tokens and a bar a day; 14h 14m at work and the hours of the day; 13 sessions, up to 4 at once; the top tool and the models; and the card that sums it all up" width="100%">
+  <img src="docs/wrapped-slides.png" alt="Claude Code Wrapped's six obsidian bento slides from the demo's week: The Comeback Kid with Bit, 62.4M tokens and daily bars, 15h 52m at work and hourly bars, 14 sessions up to 4 at once, Bash and model breakdown, and the summary card" width="100%">
 </p>
 <p align="center">
   <img src="docs/wrapped-moving.gif" alt="The tokens slide as a GIF: the numbers and the bars count up, then hold" width="64%">
   <img src="docs/wrapped-story.png" alt="The same week as a story card: every number, the models used, the longest session, the top tool and the hours of the day the work was done in" width="20%">
 </p>
 
-Your week with Claude Code as slides worth posting, drawn in pixels like Bit. On Fridays Bit
+Your week with Claude Code as slides worth posting, with Bit in a pose of its own. On Fridays Bit
 says it is ready, and `W` shows it any day: who the week made you (the Conductor, the Night
 Owl, the Marathoner, the Comeback Kid and more, each with the number behind it and Bit in a pose
 of its own), then a slide each for the tokens against the period before, the time at work and

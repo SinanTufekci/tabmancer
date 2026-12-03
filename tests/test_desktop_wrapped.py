@@ -131,3 +131,27 @@ def test_saving_copying_and_sharing(qapp, faked, monkeypatch, tmp_path):
     dialog.share("nowhere")
     assert "Wrapped for X" in dialog.note.text()  # nothing said for a key with no place
     dialog.close()
+
+
+def test_option_a_renderer_covers_all_slides_shapes_and_gif(qapp):
+    from tabmancer.desktop import wrappedart
+
+    wk = wrapped.week(empty(14), {})
+    for shape, expected_size in (("wide", wrappedart.WIDE_SIZE), ("story", wrappedart.STORY_SIZE)):
+        for slide in wrapped.SLIDES:
+            img = wrappedart.render_image(wk, RGB, shape=shape, slide=slide)
+            assert (img.width(), img.height()) == expected_size
+
+    canvas = wrappedart.draw_canvas(wk, RGB, shape="wide", slide="summary")
+    assert isinstance(canvas, card.Canvas)
+    assert canvas.png()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert W.image_of(canvas).size().toTuple() == wrappedart.WIDE_SIZE
+    assert len(canvas.rgb(0, 0)) == 3
+
+    gif_bytes = wrappedart.moving(wk, RGB, shape="wide", slide="tokens", frames=4, scale=0.25)
+    assert gif_bytes[:6] == b"GIF89a" and len(gif_bytes) > 200
+
+    assert wrappedart._pretty_line("CLAUDE WROTE 1.1M · ~9 NOVELS") == "Claude wrote 1.1M · ~9 novels"
+    assert wrappedart._pretty_line("OVER 7 DAYS · 2H 16M A DAY") == "Over 7 days · 2h 16m a day"
+    assert wrappedart._pretty_line("OPUS 87% · SONNET 11% · HAIKU 3%") == "Opus 87% · Sonnet 11% · Haiku 3%"
+    assert wrappedart._pretty_line("BUSIEST DAY 2 DEC · 16.5M") == "Busiest day 2 Dec · 16.5M"
