@@ -1,13 +1,14 @@
-"""Bit's head, tabmancer's icon (Sinan's pick, 2026-11-30), as pixels and as an .ico file, with no Qt: the window
-draws its icon from these pixels (desktop/icon.py) and the desktop shortcut shows the .ico (shortcuts), so the two
-are one picture. Each size is drawn for itself, hard edges, never scaled: the white helmet with a dark rim (it holds
-on a light background as on a dark one), the grey antenna with the orange beacon on top, the dark visor and its two
-eyes, the helmet shaded at its foot. Past 64 pixels (Explorer's large icons) the rim, the antenna and the visor's
-corners grow with the head; up to 64 they are a pixel or two, as the tray has them."""
+"""Bit's head, tabmancer's icon, as pixels and as an .ico file, with no Qt: the window draws its icon
+from these pixels (desktop/icon.py) and the desktop shortcut shows the .ico (shortcuts), so the two
+are one picture. Each size is drawn for itself, hard edges, never scaled: Bit's rounded squircle
+helmet with side ear pods and a dark outer rim (it holds on a light background as on a dark one),
+curved three-tone shading with a crown highlight, a metallic antenna stalk topped by a round
+highlighted orange beacon, and a dark glass visor with diagonal glint and two rounded pill eyes."""
 
 from __future__ import annotations
 
 import functools
+import math
 import struct
 import zlib
 from pathlib import Path
@@ -16,10 +17,39 @@ from . import bitart
 from .config import config_dir
 
 APP_ID = "Tabmancer.Desktop"  # the taskbar's name for the app, as Windows' AppUserModelID wants it: Company.Product
-RIM: bitart.Colour = (27, 31, 36)  # dark: the white head holds on a light tray
-ANTENNA: bitart.Colour = (154, 163, 173)  # grey: seen on dark and light
-PAINTS = {"helmet": bitart.HELMET, "shade": bitart.HELMET_SHADE, "rim": RIM, "visor": bitart.VISOR,
-          "eye": bitart.EYE, "antenna": ANTENNA, "beacon": bitart.ACCENT}
+RIM: bitart.Colour = (24, 28, 34)          # dark outer outline: holds on both light and dark trays/desktops
+CROWN: bitart.Colour = (253, 254, 255)     # bright top helmet rim light
+ANTENNA: bitart.Colour = (154, 163, 173)   # metallic grey antenna stalk (shaded side)
+ANTENNA_HI: bitart.Colour = (192, 200, 212)  # metallic grey antenna stalk (lit side)
+BEACON_HI: bitart.Colour = (244, 144, 100)   # lit upper beacon tone
+BEACON_SHINE: bitart.Colour = (255, 234, 214)  # crisp beacon specular dot
+BEACON_RIM: bitart.Colour = (176, 86, 56)      # rich warm lower beacon edge
+GLINT: bitart.Colour = (46, 58, 74)        # diagonal glass reflection on visor
+EYE: bitart.Colour = (220, 244, 255)       # friendly cyan-white rounded pill eyes
+EYE_SHINE: bitart.Colour = (255, 255, 255)  # crisp eye catchlight dot
+EAR_HI: bitart.Colour = (210, 217, 226)    # ear pod outer ring
+EAR_SHADE: bitart.Colour = (180, 189, 201)  # ear pod recessed center
+
+PAINTS: dict[str, bitart.Colour] = {
+    "crown": CROWN,
+    "helmet": bitart.HELMET,
+    "mid": bitart.HELMET_MID,
+    "shade": bitart.HELMET_SHADE,
+    "ear": EAR_HI,
+    "ear_shade": EAR_SHADE,
+    "rim": RIM,
+    "visor": bitart.VISOR,
+    "visor_edge": bitart.VISOR_EDGE,
+    "glint": GLINT,
+    "eye": EYE,
+    "eye_shine": EYE_SHINE,
+    "antenna": ANTENNA,
+    "antenna_hi": ANTENNA_HI,
+    "beacon": bitart.ACCENT,
+    "beacon_hi": BEACON_HI,
+    "beacon_shine": BEACON_SHINE,
+    "beacon_rim": BEACON_RIM,
+}
 SIDES = ((1, 0), (-1, 0), (0, 1), (0, -1))
 # The .ico's sizes: the desktop at 100 to 200 % (32 to 64), the taskbar and lists (16 to 40), Explorer's large
 # and extra large icons (128, 256; 256 kept as PNG, as Windows wants it there).
@@ -27,44 +57,109 @@ ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 ICO_NAME = "tabmancer.ico"
 
 
+def _rrect(x: float, y: float, cx: float, cy: float, hx: float, hy: float, r: float) -> float:
+    qx, qy = abs(x - cx) - hx + r, abs(y - cy) - hy + r
+    return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - r
+
+
+def _circle(x: float, y: float, cx: float, cy: float, r: float) -> float:
+    return math.hypot(x - cx, y - cy) - r
+
+
+def _seg(x: float, y: float, ax: float, ay: float, bx: float, by: float, r: float) -> float:
+    px, py, vx, vy = x - ax, y - ay, bx - ax, by - ay
+    h = max(0.0, min(1.0, (px * vx + py * vy) / (vx * vx + vy * vy or 1.0)))
+    return math.hypot(px - vx * h, py - vy * h) - r
+
+
+def _sample(u: float, v: float, size: int) -> str:
+    """Paint name at normalized coords u, v in [0, 1] for Bit's on-model head, or '' where clear."""
+    rim_w = max(0.032, 1.15 / size)
+
+    # 1. Round highlighted orange beacon
+    db = _circle(u, v, 0.5, 0.125, 0.092)
+    if db <= rim_w * 0.75:
+        if db > 0:
+            return "rim"
+        if _circle(u, v, 0.465, 0.095, 0.028) <= 0:
+            return "beacon_shine"
+        if db > -0.022 and v > 0.11:
+            return "beacon_rim"
+        return "beacon_hi" if v < 0.125 else "beacon"
+
+    # 2. Metallic antenna stalk (keep at least 1 crisp metallic pixel wide on tiny tray icons)
+    stalk_r = max(0.026, 0.55 / size)
+    ds = _seg(u, v, 0.5, 0.195, 0.5, 0.32, stalk_r)
+    if ds <= rim_w * 0.65:
+        if ds > 0:
+            return "rim"
+        return "antenna_hi" if u < 0.5 else "antenna"
+
+    # 3. Rounded squircle helmet + side ear pods
+    dh = _rrect(u, v, 0.5, 0.625, 0.375, 0.295, 0.145)
+    de_l = _circle(u, v, 0.11, 0.63, 0.072)
+    de_r = _circle(u, v, 0.89, 0.63, 0.072)
+    du = min(dh, de_l, de_r)
+    if du <= rim_w:
+        if du > 0:
+            return "rim"
+
+        # Curved dark glass visor
+        dv = _rrect(u, v, 0.5, 0.635, 0.265, 0.175, 0.098)
+        if dv <= 0:
+            eye_l = _rrect(u, v, 0.395, 0.635, 0.055, 0.078, 0.036)
+            eye_r = _rrect(u, v, 0.605, 0.635, 0.055, 0.078, 0.036)
+            if min(eye_l, eye_r) <= 0:
+                if size >= 32 and (
+                    _circle(u, v, 0.38, 0.595, 0.018) <= 0 or _circle(u, v, 0.59, 0.595, 0.018) <= 0
+                ):
+                    return "eye_shine"
+                return "eye"
+            if size >= 24:
+                glint = (u - 0.28) + (v - 0.48) * 0.9
+                if 0.0 <= glint <= 0.055 and v < 0.59:
+                    return "glint"
+                if dv > -0.022 and v < 0.62:
+                    return "visor_edge"
+            return "visor"
+
+        # Ear pods
+        if dh > 0:
+            ear_c = de_l if u < 0.5 else de_r
+            return "ear_shade" if ear_c < -0.028 else "ear"
+
+        # Helmet 3-tone curved shading + bright top crown highlight
+        if dh > -0.026 and v < 0.47:
+            return "crown"
+        curve = (v - 0.33) / 0.59 + ((u - 0.5) ** 2) * 0.45
+        if curve > 0.74:
+            return "shade"
+        if curve > 0.48:
+            return "mid"
+        return "helmet"
+
+    return ""
+
+
+@functools.cache
 def pixels(size: int) -> dict[tuple[int, int], str]:
     """Bit's head drawn for this size: each painted pixel (x, y) by its paint's name (PAINTS); the rest clear."""
     drawn: dict[tuple[int, int], str] = {}
-    bulb = max(2, round(size * 0.12))  # the beacon, square
-    stalk = max(1, round(size * 0.06))
-    top = bulb + stalk  # where the helmet starts
-    cx, cy, rx, ry = size / 2, top + (size - top) / 2, size / 2, (size - top) / 2
-    helmet = {(x, y) for y in range(top, size) for x in range(size)
-              if ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1.0}
-    low = top + (size - top) * 0.78  # the shaded band at its foot
-    thick = max(1, size // 48)  # the rim: a pixel up to 95, then thicker with the head
-    for x, y in helmet:
-        rim = any((x + dx * k, y + dy * k) not in helmet for dx, dy in SIDES for k in range(1, thick + 1))
-        drawn[x, y] = "rim" if rim else "shade" if y >= low else "helmet"
-    middle = size // 2
-    wide = 1 if size < 24 else max(2, size // 32)  # the antenna: one pixel below 24, two up to 95, then wider
-    for y in range(bulb, top):
-        for x in range(middle - max(1, wide // 2), middle - max(1, wide // 2) + wide):
-            drawn[x, y] = "antenna"
-    for y in range(bulb):
-        for x in range(middle - bulb // 2 - bulb % 2, middle + bulb // 2):
-            drawn[x, y] = "beacon"
-    left, right = round(size * 0.2), size - round(size * 0.2)
-    visor_top, visor_foot = top + round((size - top) * 0.28), top + round((size - top) * 0.74)
-    corner = 0 if size < 20 else max(1, size // 64)  # the visor's round corners: a pixel cut up to 127
-    for y in range(visor_top, visor_foot):
-        for x in range(left, right):
-            dx, dy = min(x - left, right - 1 - x), min(y - visor_top, visor_foot - 1 - y)  # in from its sides
-            if not (dx < corner and dy < corner and (corner - dx - 0.5) ** 2 + (corner - dy - 0.5) ** 2
-                    > (corner - 0.5) ** 2):
-                drawn[x, y] = "visor"
-    eye_w, eye_h = max(2, round(size * 0.1)), max(2, round((visor_foot - visor_top) * 0.55))
-    gap = max(2, round(size * 0.12))
-    eye_top = visor_top + (visor_foot - visor_top - eye_h) // 2
-    for eye_left in (middle + (-gap) // 2 - eye_w, middle + gap // 2):
-        for y in range(eye_top, eye_top + eye_h):
-            for x in range(eye_left, eye_left + eye_w):
-                drawn[x, y] = "eye"
+    for y in range(size):
+        v = (y + 0.5) / size
+        for x in range(size):
+            paint = _sample((x + 0.5) / size, v, size)
+            if paint:
+                drawn[x, y] = paint
+
+    # Guarantee no light helmet/ear pixel ever touches clear background even on tiny tray sizes (16/20 px).
+    shell = ("crown", "helmet", "mid", "shade", "ear", "ear_shade")
+    to_rim = [
+        (x, y) for (x, y), name in drawn.items()
+        if name in shell and any((x + dx, y + dy) not in drawn for dx, dy in SIDES)
+    ]
+    for at in to_rim:
+        drawn[at] = "rim"
     return drawn
 
 

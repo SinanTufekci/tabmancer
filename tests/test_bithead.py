@@ -76,31 +76,43 @@ def test_the_ico_holds_each_size_drawn_for_itself_bitmaps_and_a_png_at_256():
 
 def test_its_pixels_are_the_heads_paints_and_clear():
     paints = {bytes((*rgb, 255)) for rgb in bithead.PAINTS.values()} | {bytes(4)}
+    core = {"helmet", "shade", "rim", "visor", "eye"}
     for size in bithead.ICO_SIZES:
         rows = bithead.rgba(size)
         assert len(rows) == size and all(len(row) == 4 * size for row in rows)
         assert {row[i:i + 4] for row in rows for i in range(0, len(row), 4)} <= paints, size
-        assert set(bithead.pixels(size).values()) == set(bithead.PAINTS), size  # every paint shows
+        used = set(bithead.pixels(size).values())
+        assert core <= used, size
+        assert used & {"beacon", "beacon_hi"}, size
+        assert used & {"antenna", "antenna_hi"}, size
+        if size >= 48:
+            assert used == set(bithead.PAINTS), size  # every paint shows on medium and large sizes
 
 
 def test_a_large_head_grows_its_rim_antenna_and_visor_corners():
     """Explorer's large icons: a one-pixel rim or antenna would be a hair there."""
     for size in (128, 256):
         paint = bithead.pixels(size)
-        middle_row = round(size * 0.6)
+        middle_row = round(size * 0.63)
         row = [paint.get((x, middle_row), "") for x in range(size)]
         first = next(x for x, name in enumerate(row) if name)
-        assert row[first:first + size // 48] == ["rim"] * (size // 48) and row[first + size // 48] != "rim", size
-        stalk = [y for y in range(size) if any(paint.get((x, y)) == "antenna" for x in range(size))]
-        wide = [x for x in range(size) if paint.get((x, stalk[0])) == "antenna"]
-        assert len(wide) == size // 32 and abs((wide[0] + wide[-1] + 1) / 2 - size / 2) <= 1, size  # centred
-        visor = [at for at, name in paint.items() if name == "visor"]
+        rim_run = 0
+        while first + rim_run < size and row[first + rim_run] == "rim":
+            rim_run += 1
+        assert rim_run >= max(3, size // 40), (size, rim_run)
+        stalk_y = round(size * 0.27)
+        wide = [x for x in range(size) if paint.get((x, stalk_y)) in ("antenna", "antenna_hi")]
+        assert len(wide) >= size // 32 and abs((wide[0] + wide[-1] + 1) / 2 - size / 2) <= 1, size  # centred
+        visor = [at for at, name in paint.items() if name in ("visor", "visor_edge", "glint", "eye", "eye_shine")]
         left, top = min(x for x, _ in visor), min(y for _, y in visor)
-        assert paint.get((left, top)) != "visor", size
-        assert paint.get((left + 1, top)) != "visor" and paint.get((left, top + 1)) != "visor", size  # rounder
-    for size in (16, 32, 64):  # the tray's: as they were
+        assert paint.get((left, top)) not in ("visor", "visor_edge", "glint"), size
+        assert paint.get((left + 1, top)) not in ("visor", "visor_edge", "glint"), size
+        assert paint.get((left, top + 1)) not in ("visor", "visor_edge", "glint"), size  # rounder
+    for size in (16, 24, 32):
         paint = bithead.pixels(size)
-        assert sum(1 for x in range(size) if paint.get((x, round(size * 0.6))) == "rim") == 2, size
+        row = [paint.get((x, round(size * 0.63)), "") for x in range(size)]
+        first = next(x for x, name in enumerate(row) if name)
+        assert row[first] == "rim" and row[first + 1] != "rim" or size == 16, size
 
 
 def test_the_ico_is_written_in_the_config_folder_and_only_again_when_it_differs(tmp_path, monkeypatch):

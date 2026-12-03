@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **On-model pixel-art Bit head icon.** The window, tray, and desktop `.ico` icon (`bithead.py`,
+  `desktop/icon.py`) now renders Bit's true rounded squircle helmet with side ear pods, three-tone
+  curved shading and crown highlight, a metallic antenna stalk topped by a round highlighted orange
+  beacon, and a dark glass visor with diagonal glint and rounded pill eyes, hard-edged at every
+  size (`16` to `256` px) with a crisp dark outer rim for both light and dark taskbars.
 - **One dialog for a new session or a new team, with a cross-CLI router.** In the desktop window,
   `n` (Session mode) and `T` / **New team** (Team mode) now open one unified dialog (`Ctrl+M` or
   the top toggle switches between them). Enter in the prompt/goal box adds a newline; `Ctrl+E`

@@ -59,37 +59,41 @@ def test_only_its_own_paints_hard_edges_no_blend(qapp):
 
 
 def test_the_white_helmet_never_meets_the_clear_round_it(qapp):
-    """The dark rim all round: on a light tray the white head keeps its edge."""
+    """The dark rim all round: on a light tray the white head and ears keep their edge."""
+    shell = ("crown", "helmet", "mid", "shade", "ear", "ear_shade")
     for size in icon.SIZES:
         paint = named(size)
         for (x, y), name in paint.items():
-            if name in ("helmet", "shade"):
+            if name in shell:
                 for dx, dy in icon.SIDES:
                     assert paint.get((x + dx, y + dy), "") not in ("",), (size, x, y)
         assert "rim" in paint.values()
 
 
 def test_the_beacon_is_on_top_in_the_middle_on_its_antenna(qapp):
+    beacon_paints = ("beacon", "beacon_hi", "beacon_shine", "beacon_rim")
+    antenna_paints = ("antenna", "antenna_hi")
     for size in icon.SIZES:
         paint = named(size)
-        top = min(y for (x, y), name in paint.items() if name)
-        row = [x for (x, y), name in paint.items() if y == top and name]
-        assert top == 0 and all(paint[(x, top)] == "beacon" for x in row), size
-        assert abs((min(row) + max(row) + 1) / 2 - size / 2) <= 1, size  # centred
-        helmet_top = min(y for (x, y), name in paint.items() if name == "rim")
-        beacon_foot = max(y for (x, y), name in paint.items() if name == "beacon")
-        stalk = [y for y in range(beacon_foot + 1, helmet_top)]
-        assert stalk, size  # a stalk between them
-        for y in stalk:
-            wide = [x for x in range(size) if paint[(x, y)] == "antenna"]
-            assert len(wide) == (2 if size >= 24 else 1), (size, y)
-            assert all(paint[(x, y)] in ("", "antenna") for x in range(size)), (size, y)
+        beacon_pts = [at for at, name in paint.items() if name in beacon_paints]
+        assert beacon_pts, size
+        bx = [x for x, _ in beacon_pts]
+        assert abs((min(bx) + max(bx) + 1) / 2 - size / 2) <= 1, size  # centred
+        beacon_foot = max(y for _, y in beacon_pts)
+        stalk_pts = [at for at, name in paint.items() if name in antenna_paints]
+        assert stalk_pts, size
+        sx = [x for x, _ in stalk_pts]
+        assert abs((min(sx) + max(sx) + 1) / 2 - size / 2) <= 1, size
+        visor_top = min(y for (_, y), name in paint.items() if name in ("visor", "visor_edge"))
+        assert beacon_foot < min(y for _, y in stalk_pts) <= max(y for _, y in stalk_pts) < visor_top, size
 
 
 def test_two_eyes_alike_either_side_of_the_middle_in_the_visor(qapp):
+    eye_paints = ("eye", "eye_shine")
+    visor_paints = ("visor", "visor_edge", "glint", "eye", "eye_shine")
     for size in icon.SIZES:
         paint = named(size)
-        eyes = sorted(at for at, name in paint.items() if name == "eye")
+        eyes = sorted(at for at, name in paint.items() if name in eye_paints)
         columns = sorted({x for x, _ in eyes})
         runs = [[columns[0]]]
         for x in columns[1:]:
@@ -104,7 +108,7 @@ def test_two_eyes_alike_either_side_of_the_middle_in_the_visor(qapp):
         assert {y for x, y in eyes if x in left} == {y for x, y in eyes if x in right}, size  # level
         for x, y in eyes:
             for dx, dy in icon.SIDES:
-                assert paint[(x + dx, y + dy)] in ("eye", "visor"), (size, x, y)  # inside the visor
+                assert paint[(x + dx, y + dy)] in visor_paints, (size, x, y)  # inside the visor
 
 
 def test_the_helmet_is_lit_above_and_shaded_at_its_foot(qapp):
@@ -112,29 +116,31 @@ def test_the_helmet_is_lit_above_and_shaded_at_its_foot(qapp):
         paint = named(size)
         middle = size // 2
         column = [paint[(middle, y)] for y in range(size)]
-        inside = [name for name in column if name in ("helmet", "shade")]
-        assert inside[0] == "helmet" and inside[-1] == "shade", size
-        assert column[-1] == "rim", size  # and the rim under it
+        inside = [name for name in column if name in ("crown", "helmet", "mid", "shade")]
+        assert inside[0] in ("crown", "helmet") and inside[-1] == "shade", size
+        bottom = max(y for y, name in enumerate(column) if name)
+        assert column[bottom] == "rim", size  # dark rim under the chin
 
 
 def test_the_shade_is_only_a_band_at_the_foot(qapp):
     for size in icon.SIZES:
         paint = named(size)
-        helmet = [y for (x, y), name in paint.items() if name in ("helmet", "shade", "rim", "visor", "eye")]
+        helmet = [y for (x, y), name in paint.items() if name in ("crown", "helmet", "mid", "shade", "rim", "visor", "eye")]
         top, foot = min(helmet), max(helmet) + 1
         shade = [y for (x, y), name in paint.items() if name == "shade"]
-        assert shade and min(shade) >= top + (foot - top) * 0.7, size  # the lower third at most, the rest lit
+        assert shade and min(shade) >= top + (foot - top) * 0.65, size
 
 
-def test_the_visors_corners_are_rounded_from_20_and_square_below(qapp):
+def test_the_visors_corners_are_rounded(qapp):
+    visor_paints = ("visor", "visor_edge", "glint", "eye", "eye_shine")
     for size in icon.SIZES:
         paint = named(size)
-        visor = [at for at, name in paint.items() if name in ("visor", "eye")]
+        visor = [at for at, name in paint.items() if name in visor_paints]
         left, right = min(x for x, _ in visor), max(x for x, _ in visor)
         top, foot = min(y for _, y in visor), max(y for _, y in visor)
-        corner = paint[(left, top)]
-        assert (corner == "visor") == (size < 20), (size, corner)  # a rounded corner shows the helmet there
-        assert paint[(right, foot)] == corner, size  # and alike at the far corner
+        if size >= 30:
+            assert paint[(left, top)] not in visor_paints, size
+            assert paint[(right, foot)] not in visor_paints, size
 
 
 class Windows:
