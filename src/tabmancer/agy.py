@@ -120,6 +120,25 @@ def _folder(uris) -> str:
     return next((folder for folder in folders if folder and not _inside(folder, roots)), folders[0])
 
 
+def lineage(rows: list[dict] | None = None) -> dict[str, tuple[str, str]]:
+    """Per conversation id: (the conversation it belongs to, its folder). A nested conversation (a
+    subagent another one started) belongs to the one that started it, as a Claude subagent does, and
+    has its folder; one whose parent the index does not hold stands for itself."""
+    rows = _rows() if rows is None else rows
+    by_id = {str(row.get("conversation_id") or ""): row for row in rows}
+    by_id.pop("", None)
+    found: dict[str, tuple[str, str]] = {}
+    for sid, row in by_id.items():
+        top = sid
+        for _ in range(len(by_id)):  # a parent loop in the index ends here
+            parent = str(by_id[top].get("parent_conversation_id") or "")
+            if not parent or parent not in by_id or parent == top:
+                break
+            top = parent
+        found[sid] = (top, _folder(by_id[top].get("workspace_uris")) or _folder(row.get("workspace_uris")))
+    return found
+
+
 def _clean_user_text(raw: str) -> str:
     """Extract the user's own message from agy's <USER_REQUEST>...</USER_REQUEST> wrapper."""
     found = USER_REQUEST.search(raw)
@@ -739,6 +758,7 @@ SHARED_FAMILY = "Gemini Models"
 MODEL_NAME = re.compile(r"^gemini-[\d.]+-([a-z]+)-(?:minimal|low|medium|high|xhigh)$")
 QUOTA_FILE = "agy_quota.json"
 STALE = timedelta(hours=2)  # a /usage read older than this says nothing about now
+SHOWN = timedelta(days=30)  # the stats still show a saved table this old, with its age: older says nothing
 NOTED_FOR = timedelta(hours=5)  # a quota failure noted with no reset time holds this long
 USAGE_SINCE = (1, 1, 11)  # older agy hands "/usage" to the model as a prompt, which spends quota
 CLAUDE_WORDS = re.compile(r"claude|\b(opus|sonnet|haiku|fable)\b", re.IGNORECASE)
@@ -1022,7 +1042,17 @@ def _refresh(timeout: float, now: datetime | None) -> bool:
 
     data["out"] = {model: until for model, until in data["out"].items() if still_out(model, until)}
     _save_quota(data)
+    _keep_reading(data)
     return True
+
+
+def _keep_reading(data: dict) -> None:
+    """Keep this read's table in the stats' history of agy's quota, at the time it was read."""
+    from . import usage
+
+    read_at, limits = quota_limits(data)
+    if read_at is not None and limits:
+        usage.record(limits, now=read_at, name=usage.AGY_HISTORY)  # an OSError is its own to swallow
 
 
 def _fresh(quota: dict, now: datetime) -> datetime | None:
@@ -1232,6 +1262,74 @@ def standing(model: str, usage: dict | None = None, now: datetime | None = None)
     except Exception:  # noqa: BLE001 - nothing known beats a crash in a view
         return {**out, "left": None, "span": "", "back": None}
     return out
+
+
+def quota_limits(quota: dict | None = None) -> tuple[datetime | None, list]:
+    """The saved /usage table as plan limits: (when it was read, local time, usage.Limit per row). Limit
+    percent is how much is USED, as Claude's are (the table says what is left); the label is 'agy <family>
+    <window>' ('agy Gemini Models 5h'). Whatever age the table is: the caller says how old it is. Rows
+    that give no share are left out."""
+    from .usage import Limit
+
+    quota = quota if quota is not None else load_quota()
+    read_at = _local(_utc(str(quota.get("read_at") or "")))
+    limits = []
+    for family, limit, remaining, *rest in quota.get("rows") or []:
+        left = _percent(remaining)
+        if left is None:
+            continue
+        text = str(limit).lower()
+        span = "5h" if "five" in text else "week" if "week" in text else "limit"
+        limits.append(Limit(f"agy {str(family).strip()} {span}", int(max(0.0, min(100.0, 100 - left))),
+                            _local(_utc(str(rest[0] if rest else ""))), ""))
+    return read_at, limits
+
+
+def status_limits(entry: dict | None = None) -> tuple[datetime | None, list]:
+    """The quota agy told its status line (agystatus.latest) as plan limits, as quota_limits gives them:
+    (when it was kept, local time; usage.Limit per bucket, labelled 'agy <bucket>'). None and [] when
+    tabmancer keeps nothing of it. The bucket names are agy's own."""
+    from .usage import Limit
+
+    entry = entry if entry is not None else agystatus.latest()
+    if not entry or not entry.get("quota"):
+        return None, []
+    saved = datetime.fromtimestamp(float(entry["saved_at"]))
+    limits = []
+    for bucket, fields in entry["quota"].items():
+        left = fields.get("remaining_fraction")
+        if left is None or fields.get("disabled"):
+            continue
+        resets = None
+        if fields.get("reset_in_seconds") is not None:
+            resets = saved + timedelta(seconds=float(fields["reset_in_seconds"]))
+        elif fields.get("reset_time"):
+            resets = _local(_utc(str(fields["reset_time"])))
+        limits.append(Limit(f"agy {bucket}", int(max(0.0, min(100.0, 100 - left * 100))), resets, ""))
+    return (saved, limits) if limits else (None, [])
+
+
+def quota_readings(days: float = 7, now: datetime | None = None, quota: dict | None = None,
+                   entry: dict | None = None) -> list:
+    """agy's quota as usage.Readings for the stats: the table of each /usage read kept in the last `days`
+    (usage.AGY_HISTORY, one per read: agy is asked only when a session opens, the router asks or a run fails,
+    so they are sparse), the saved table as the newest when it is not among them yet (whatever its age up to
+    SHOWN: the stats say how old it is), and the status line's quota when that is newer than the table.
+    Oldest first; at is when agy told it, not now."""
+    from . import usage
+
+    now = now or datetime.now()
+    found = usage.history(days, now, name=usage.AGY_HISTORY)
+    read_at, limits = quota_limits(quota)
+    if read_at is not None and limits and now - read_at <= SHOWN and not any(
+            r.at == read_at.replace(microsecond=0) for r in found):
+        found += [usage.Reading(read_at.replace(microsecond=0), limit.label, limit.percent, limit.resets)
+                  for limit in limits]
+    saved, fresh = status_limits(entry)
+    if saved is not None and fresh and (read_at is None or saved > read_at) and now - saved <= SHOWN:
+        found += [usage.Reading(saved.replace(microsecond=0), limit.label, limit.percent, limit.resets)
+                  for limit in fresh]
+    return sorted(found, key=lambda r: r.at)
 
 
 def read_when(read_at: datetime, now: datetime | None = None) -> str:

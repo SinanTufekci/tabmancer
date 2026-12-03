@@ -1,7 +1,9 @@
 """u in the window: the stats, as the terminal's stats screen shows them (StatsDialog): an overview, where the
 tokens went, when you work, which tools and files, how the limits fill, and the written report. Over a period
 or all of the time kept (history.py), for every project or one. What it counts and says is statsmodel.py's
-and statstext.py's, one copy with the terminal's; here they are drawn. The charts are painted (QPainter: bars,
+and statstext.py's, one copy with the terminal's; here they are drawn. The overview and the plan limits are a
+dashboard (Sinan's pick B, 2026-12-02): the big numbers beside one chart of every day, rings for the models,
+where the tokens go and each limit. The charts are painted (QPainter: bars,
 the hours of the week, the days' trend); the words and grids are rich's, shown as HTML in the window's
 monospace. Counting, writing the report and the export run off the window's thread (Worker)."""
 
@@ -10,17 +12,29 @@ from __future__ import annotations
 import io
 import threading
 from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from html import escape
 from typing import Any
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QGuiApplication, QKeyEvent, QPainter, QPaintEvent, QShowEvent
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QFont,
+    QFontMetricsF,
+    QGuiApplication,
+    QKeyEvent,
+    QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QPen,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QTabWidget,
@@ -30,10 +44,11 @@ from PySide6.QtWidgets import (
 from rich.console import Console, Group, RenderableType
 from rich.style import Style
 
-from .. import palette, statsmodel, usage
+from .. import agy, clis, palette, stats, statsmodel, usage
 from ..actions import Note
 from ..sessions import Session
 from ..statstext import (
+    CHART,
     CHARTED,
     TAB_LABELS,
     TABS,
@@ -46,10 +61,15 @@ from ..statstext import (
     Kpis,
     Trend,
     WeekChart,
+    history_slices,
+    level_colour,
+    limit_words,
+    read_words,
     render_limits,
     render_report,
+    reset_words,
 )
-from ..tokens import Report
+from ..tokens import Report, duration, human
 from . import look
 from .formparts import keys_html
 from .handover import label
@@ -246,6 +266,284 @@ class TrendChart(QWidget):
             painter.drawText(under, Qt.AlignmentFlag.AlignRight, f"{trend.last:{shape}}")
         painter.end()
 
+# --- the dashboard's charts, painted -------------------------------------------------------------------
+
+def shades(accent: str) -> list[str]:
+    """The colours of a donut's slices, the accent first and then what sits beside it."""
+    return [accent, palette.mix(accent, "#ffffff", 0.35), palette.mix(accent, look.GROUND, 0.45), "#6b6b75",
+            palette.mix(accent, "#ffffff", 0.6), "#3a3a42"]
+
+
+def slice_spans(values: list[float]) -> list[tuple[int, float]]:
+    """A donut's slices as (the part's number, its degrees of the 360): a part of nothing has none, a sliver at
+    least two degrees so that it shows."""
+    total = sum(values)
+    return [(at, max(2.0, 360.0 * value / total)) for at, value in enumerate(values) if value > 0]
+
+
+def date_shape(first: date, last: date) -> str:
+    """How the first and the last day are written: with the year over a long span."""
+    return "%d %b %Y" if first.year != last.year or (last - first).days > 180 else "%a %d %b"
+
+
+class DailyChart(QWidget):
+    """EVERY DAY: the tokens of each day as bars, the time at work as a line over them, each against its own
+    scale (tokens on the left, time on the right); the weekday under a bar wide enough for one, the first and
+    the last day under the chart."""
+
+    LEFT, RIGHT, TOP, BOTTOM = 54, 54, 28, 38
+
+    def __init__(self, tokens: Trend, work: Trend, accent: str) -> None:
+        super().__init__()
+        self.tokens, self.work, self.accent = tokens, work, accent
+        self.setMinimumHeight(230)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def sizeHint(self) -> QSize:
+        return QSize(560, 250)
+
+    def plot(self) -> QRectF:
+        return QRectF(self.LEFT, self.TOP, max(1, self.width() - self.LEFT - self.RIGHT),
+                      max(1, self.height() - self.TOP - self.BOTTOM))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        area = self.plot()
+        values, worked = self.tokens.values, self.work.values
+        peak, top = max(values, default=0), max(worked, default=0)
+        left_side = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        painter.setFont(look.ui_font(8))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(look.qcolor(self.accent))
+        painter.drawRoundedRect(QRectF(area.right() - 118, 9, 8, 8), 2, 2)
+        painter.setBrush(look.qcolor(look.BLUE))
+        painter.drawEllipse(QPointF(area.right() - 46, 13), 4, 4)
+        painter.setPen(look.qcolor(look.MUTED))
+        painter.drawText(QRectF(area.right() - 106, 4, 50, 18), left_side, "tokens")
+        painter.drawText(QRectF(area.right() - 38, 4, 50, 18), left_side, "at work")
+        for step in range(4):
+            y = area.top() + area.height() * step / 3
+            pen = QPen(look.qcolor(look.DIM if step == 3 else look.LIFTED), 1)
+            if step < 3:
+                pen.setStyle(Qt.PenStyle.DotLine)
+            painter.setPen(pen)
+            painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+            painter.setPen(look.qcolor(look.MUTED))
+            painter.drawText(QRectF(0, y - 9, self.LEFT - 8, 18),
+                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, human(peak * (3 - step) / 3))
+            painter.setPen(look.qcolor(look.BLUE))
+            painter.drawText(QRectF(area.right() + 8, y - 9, self.RIGHT - 8, 18), left_side,
+                             duration(top * (3 - step) / 3))
+        painter.setPen(Qt.PenStyle.NoPen)
+        if values:
+            each = area.width() / len(values)
+            gap = 3.0 if each >= 8 else 1.0 if each >= 4 else 0.0
+            for at, value in enumerate(values):
+                left = area.left() + at * each + gap / 2
+                if value <= 0:
+                    painter.setBrush(look.qcolor(TILE_NONE))
+                    painter.drawRect(QRectF(left, area.bottom() - 1.5, max(1.0, each - gap), 1.5))
+                    continue
+                tall = max(3.0, value / peak * area.height())
+                painter.setBrush(look.qcolor(self.accent if at == len(values) - 1
+                                             else palette.mix(self.accent, look.GROUND, 0.12)))
+                painter.drawRoundedRect(QRectF(left, area.bottom() - tall, max(1.0, each - gap), tall), 2, 2)
+            if each >= 14:
+                painter.setPen(look.qcolor(look.MUTED))
+                painter.setFont(look.ui_font(7.5))
+                for at in range(len(values)):
+                    day = self.tokens.first + timedelta(days=at)
+                    painter.drawText(QRectF(area.left() + at * each, area.bottom() + 3, each, 14),
+                                     Qt.AlignmentFlag.AlignHCenter, WEEKDAYS[day.weekday()][:1])
+        if worked and top > 0:
+            each = area.width() / len(worked)
+            points = [QPointF(area.left() + (at + 0.5) * each, area.bottom() - value / top * area.height())
+                      for at, value in enumerate(worked)]
+            path = QPainterPath(points[0])
+            for point in points[1:]:
+                path.lineTo(point)
+            painter.setPen(QPen(look.qcolor(look.BLUE), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
+            if len(worked) <= 31:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(look.qcolor(look.BLUE))
+                for point, value in zip(points, worked, strict=True):
+                    if value > 0:
+                        painter.drawEllipse(point, 2.8, 2.8)
+        shape = date_shape(self.tokens.first, self.tokens.last)
+        painter.setFont(look.ui_font(8))
+        painter.setPen(look.qcolor(look.MUTED))
+        under = QRectF(area.left(), area.bottom() + 19, area.width(), 16)
+        painter.drawText(under, Qt.AlignmentFlag.AlignLeft, f"{self.tokens.first:{shape}}")
+        painter.drawText(under, Qt.AlignmentFlag.AlignRight, f"{self.tokens.last:{shape}}")
+        painter.end()
+
+
+def ring_font(text: str, room: float, size: float = 17, floor: float = 9) -> QFont:
+    """The bold UI font for the figure in a ring: `size` points, smaller (down to `floor`) until `text` fits `room`
+    pixels, so a three-digit percent stays inside the ring in a wide font too."""
+    font = look.ui_font(size, True)
+    while size > floor and QFontMetricsF(font).horizontalAdvance(text) > room:
+        size -= 0.5
+        font = look.ui_font(size, True)
+    return font
+
+
+class Ring(QWidget):
+    """A limit's gauge: a ring filled as far as the limit is, the percent in it, green, amber or red as it
+    fills."""
+
+    SIZE, THICK = 104, 11
+
+    def __init__(self, percent: float) -> None:
+        super().__init__()
+        self.percent = max(0.0, min(100.0, float(percent)))
+        self.setFixedSize(self.SIZE, self.SIZE)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        inset = self.THICK / 2 + 1
+        box = QRectF(inset, inset, self.SIZE - 2 * inset, self.SIZE - 2 * inset)
+        colour = level_colour(self.percent)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(look.qcolor(look.LIFTED), self.THICK, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawArc(box, 0, 360 * 16)
+        if self.percent > 0:
+            painter.setPen(QPen(look.qcolor(colour), self.THICK, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(box, 90 * 16, -round(360 * 16 * self.percent / 100))
+        figure = f"{self.percent:.0f}%"
+        painter.setFont(ring_font(figure, (box.width() - self.THICK) * 0.86))  # inside the stroke, a chord not the diameter
+        painter.setPen(look.qcolor(colour))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, figure)
+        painter.end()
+
+
+class Donut(QWidget):
+    """The parts of a whole as slices of a ring (the models, where the tokens go), the first share in the
+    middle."""
+
+    SIZE, THICK = 92, 12
+
+    def __init__(self, values: list[float], colours: list[str], centre: str = "") -> None:
+        super().__init__()
+        self.values, self.colours, self.centre = list(values), colours, centre
+        self.setFixedSize(self.SIZE, self.SIZE)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        inset = self.THICK / 2 + 1
+        box = QRectF(inset, inset, self.SIZE - 2 * inset, self.SIZE - 2 * inset)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        total = sum(self.values)
+        if total <= 0:
+            painter.setPen(QPen(look.qcolor(look.LIFTED), self.THICK))
+            painter.drawArc(box, 0, 360 * 16)
+        start = 90.0
+        for at, span in slice_spans(self.values):
+            painter.setPen(QPen(look.qcolor(self.colours[at % len(self.colours)]), self.THICK,
+                                Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            painter.drawArc(box, round((start - 0.5) * 16), -round((span - 1.0) * 16))
+            start -= span
+        if self.centre:
+            painter.setFont(look.ui_font(13, True))
+            painter.setPen(look.qcolor(look.TEXT))
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, self.centre)
+        painter.end()
+
+
+class Meter(QWidget):
+    """A thin bar as long as its value against the largest, on a track."""
+
+    def __init__(self, value: float, peak: float, colour: str, thick: int = 6) -> None:
+        super().__init__()
+        self.value, self.peak, self.colour, self.thick = value, peak, colour, thick
+        self.setFixedHeight(thick + 4)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        top = (self.height() - self.thick) / 2
+        painter.setBrush(look.qcolor(look.LIFTED))
+        painter.drawRoundedRect(QRectF(0, top, self.width(), self.thick), self.thick / 2, self.thick / 2)
+        if self.value > 0 and self.peak > 0:
+            painter.setBrush(look.qcolor(self.colour))
+            long = max(float(self.thick), self.value / self.peak * self.width())
+            painter.drawRoundedRect(QRectF(0, top, long, self.thick), self.thick / 2, self.thick / 2)
+        painter.end()
+
+
+class LimitHistory(QWidget):
+    """How a limit filled over a day or a week: a bar for each slice of time, the highest reading in it,
+    coloured by how full; the 85 % line dotted; the first moment and "now" under it."""
+
+    def __init__(self, readings: list[usage.Reading], label: str, now: datetime) -> None:
+        super().__init__()
+        span = timedelta(hours=24) if usage.short_window(label) else timedelta(days=7)
+        self.start = now - span
+        self.slices = history_slices(readings, self.start, now, CHART)
+        self.setMinimumHeight(110)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tall, wide = self.height() - 20, self.width()
+        pen = QPen(look.qcolor(look.LIFTED), 1)
+        pen.setStyle(Qt.PenStyle.DotLine)
+        painter.setPen(pen)
+        painter.drawLine(QPointF(0, tall * 0.15), QPointF(wide, tall * 0.15))
+        painter.setPen(look.qcolor(look.DIM))
+        painter.drawLine(QPointF(0, tall), QPointF(wide, tall))
+        each = wide / len(self.slices)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for at, value in enumerate(self.slices):
+            if value is None:
+                continue
+            high = max(1.0, value / 100 * tall)
+            painter.setBrush(look.qcolor(level_colour(value)))
+            painter.drawRect(QRectF(at * each, tall - high, max(1.0, each - 0.6), high))
+        painter.setFont(look.ui_font(8))
+        painter.setPen(look.qcolor(look.MUTED))
+        under = QRectF(0, tall + 3, wide, 15)
+        painter.drawText(under, Qt.AlignmentFlag.AlignLeft, f"{self.start:%a %H:%M}")
+        painter.drawText(under, Qt.AlignmentFlag.AlignRight, "now")
+        painter.end()
+
+
+class Elided(QLabel):
+    """One line of plain words, cut with … where the card is too narrow, the whole of it in the tooltip."""
+
+    def __init__(self, words_: str, colour: str, size: float = 8.5, bold: bool = False) -> None:
+        super().__init__(words_)
+        self.colour = colour
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setFont(look.ui_font(size, bold))
+        self.setToolTip(words_)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(20, self.fontMetrics().height() + 2)
+
+    def sizeHint(self) -> QSize:
+        return QSize(120, self.fontMetrics().height() + 2)
+
+    def shown(self) -> str:
+        """The words as far as they fit: cut with … where the card is too narrow."""
+        return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setFont(self.font())
+        painter.setPen(look.qcolor(self.colour))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.shown())
+        painter.end()
+
 
 # --- the cards ---------------------------------------------------------------------------------------
 
@@ -274,13 +572,13 @@ class KpiCard(QFrame):
         line = QHBoxLayout()
         line.setSpacing(8)
         number = QLabel(kpi.number)
-        number.setFont(look.font(22, bold=True))
+        number.setFont(look.ui_font(26, bold=True))
         number.setStyleSheet(f"color:{accent}; background:transparent;")
         line.addWidget(number)
         beside = label(look.span(kpi.unit, look.MUTED) + "<br>" + look.span(kpi.change, f"bold {look.TEXT}"))
-        line.addWidget(beside, 1)
+        line.addWidget(beside, 1, Qt.AlignmentFlag.AlignBottom)
         box.addLayout(line)
-        caption = label(look.span(kpi.caption, look.MUTED))
+        caption = label(look.span(kpi.caption, look.MUTED), wrap=True)
         caption.setToolTip(kpi.caption)
         box.addWidget(caption)
         self.kpi = kpi
@@ -365,6 +663,278 @@ def widgets_for(parts: list, accent: str) -> list[QWidget]:
     settle()
     return out
 
+# --- the dashboard: the overview and the plan limits ---------------------------------------------------
+
+def note_label(text: str, colour: str = look.MUTED, size: float = 9) -> QLabel:
+    """A line of explanation that wraps inside its card instead of widening it."""
+    made = QLabel(text)
+    made.setTextFormat(Qt.TextFormat.PlainText)
+    made.setFont(look.ui_font(size))
+    made.setWordWrap(True)
+    made.setStyleSheet(f"color:{colour}; background:transparent;")
+    return made
+
+
+def says(figures: tuple) -> str:
+    """A row's figures as the card shows them: how much, then its share, then the change against before."""
+    values = [str(figure) for figure in figures]
+    amount = values[1] if len(values) > 1 else ""
+    return "  ".join(part for part in (amount, values[0] if values else "", *values[2:]) if part)
+
+
+def ranked(chart: BarChart, accent: str) -> QWidget:
+    """TOP PROJECTS: a row each, the name and its figures above a thin bar."""
+    box = QWidget()
+    grid = QGridLayout(box)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setHorizontalSpacing(8)
+    grid.setVerticalSpacing(1)
+    peak = max(chart.values, default=0)
+    for at, (name, value, figures) in enumerate(zip(chart.labels, chart.values, chart.figures, strict=False)):
+        grid.addWidget(label(look.span(str(name), look.TEXT, mono=True)), at * 2, 0)
+        grid.addWidget(label(look.span(says(figures), look.MUTED, mono=True)), at * 2, 1, Qt.AlignmentFlag.AlignRight)
+        grid.addWidget(Meter(value, peak, accent), at * 2 + 1, 0, 1, 2)
+    grid.setColumnStretch(0, 1)
+    return box
+
+
+def donut_part(chart: BarChart, accent: str) -> QWidget:
+    """MODELS, WHERE THE TOKENS GO: the parts of the whole as a ring, a legend beside it with each part's
+    figures."""
+    box = QWidget()
+    line = QHBoxLayout(box)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.setSpacing(12)
+    colours = shades(accent)
+    first = str(chart.figures[0][0]) if chart.figures else ""
+    line.addWidget(Donut(chart.values, colours, first), 0, Qt.AlignmentFlag.AlignTop)
+    legend = QGridLayout()
+    legend.setHorizontalSpacing(8)
+    legend.setVerticalSpacing(3)
+    for at, (name, figures) in enumerate(zip(chart.labels, chart.figures, strict=False)):
+        legend.addWidget(label(look.span("● ", colours[at % len(colours)]) + look.span(str(name), look.TEXT, mono=True)),
+                         at, 0)
+        legend.addWidget(label(look.span(says(figures), look.MUTED, mono=True)), at, 1, Qt.AlignmentFlag.AlignRight)
+    legend.setColumnStretch(0, 1)
+    line.addLayout(legend, 1)
+    return box
+
+
+def records_list(grid: Any) -> QWidget:
+    """RECORDS: what each is and how much, big, with when under it."""
+    box = QWidget()
+    column = QVBoxLayout(box)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(2)
+    rows = list(zip(*[[str(cell) for cell in col.cells] for col in grid.columns], strict=False))
+    for at, row in enumerate(rows):
+        what, much, when = (list(row) + ["", "", ""])[:3]
+        line = QHBoxLayout()
+        line.setContentsMargins(0, 0, 0, 0)
+        line.addWidget(label(look.span(what, look.MUTED)))
+        line.addStretch(1)
+        line.addWidget(label(look.span(much, f"bold {look.TEXT}")))
+        column.addLayout(line)
+        if when:
+            column.addWidget(Elided(when, look.DIM))
+        if at < len(rows) - 1:
+            rule = QFrame()
+            rule.setFixedHeight(1)
+            rule.setStyleSheet(f"background:{look.LINE};")
+            column.addWidget(rule)
+    return box
+
+
+def titled(title: str, content: list[QWidget]) -> QFrame:
+    frame, box = framed(title)
+    for widget in content:
+        box.addWidget(widget)
+    box.addStretch(1)
+    return frame
+
+
+def donut_card(models: Card | None, flow: Card | None, accent: str) -> QFrame | None:
+    """MODELS above WHERE THE TOKENS GO in one card: a ring for each, and the words that stand with them."""
+    parts = [part for part in (models, flow) if part is not None]
+    if not parts:
+        return None
+    frame, box = framed("")
+    for at, part in enumerate(parts):
+        if at:
+            rule = QFrame()
+            rule.setFixedHeight(1)
+            rule.setStyleSheet(f"background:{look.LINE};")
+            box.addWidget(rule)
+        box.addWidget(label(look.span(part.title, f"bold {look.MUTED}")))
+        for item in part.body:
+            if isinstance(item, BarChart):
+                box.addWidget(donut_part(item, accent))
+            else:
+                box.addWidget(note_label(str(item), size=8.5))
+    box.addStretch(1)
+    return frame
+
+
+def sections(part: Card, accent: str) -> list[QWidget]:
+    """A card of ranked rows: the bars, then its notes."""
+    return [ranked(item, accent) if isinstance(item, BarChart) else note_label(str(item))
+            for item in part.body]
+
+
+def project_card(first: Card, then: Card | None, accent: str) -> QFrame:
+    """TOP PROJECTS, and under it BY CLI when several CLIs are in the stats (a rule between them)."""
+    frame, box = framed(first.title)
+    for widget in sections(first, accent):
+        box.addWidget(widget)
+    if then is not None:
+        rule = QFrame()
+        rule.setFixedHeight(1)
+        rule.setStyleSheet(f"background:{look.LINE};")
+        box.addWidget(rule)
+        box.addWidget(label(look.span(then.title, f"bold {look.MUTED}")))
+        for widget in sections(then, accent):
+            box.addWidget(widget)
+    box.addStretch(1)
+    return frame
+
+
+def overview_widgets(parts: list, accent: str) -> list[QWidget] | None:
+    """The overview as the dashboard: the big numbers in a block beside one chart of every day (tokens as
+    bars, time at work as a line), then the top projects, the models and where the tokens go as rings, and
+    the records. None where the parts are not the overview's (no big numbers or no two daily series): the
+    caller lays them out as cards."""
+    kpis = next((part for part in parts if isinstance(part, Kpis)), None)
+    daily = next((part for part in parts if isinstance(part, Card) and part.title == "EVERY DAY"), None)
+    trends = [item for item in daily.body if isinstance(item, Trend)] if daily else []
+    if kpis is None or len(trends) != 2:
+        return None
+    cards = {part.title: part for part in parts if isinstance(part, Card) and part.half}
+    before = parts[:parts.index(kpis)]
+    between = parts[parts.index(kpis) + 1:parts.index(daily)]
+    used = [kpis, daily, *before, *between, *cards.values()]
+    rest = [part for part in parts if not any(part is taken for taken in used)]
+    out: list[QWidget] = list(widgets_for(before, accent))
+    top = QWidget()
+    line = QHBoxLayout(top)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.setSpacing(10)
+    block = QWidget()
+    block.setFixedWidth(330)
+    tiles = QGridLayout(block)
+    tiles.setContentsMargins(0, 0, 0, 0)
+    tiles.setSpacing(10)
+    for at, kpi in enumerate(kpis.cards):
+        tiles.addWidget(KpiCard(kpi, accent), at // 2, at % 2)
+    for at, item in enumerate(between):
+        tiles.addWidget(note_label(str(item), size=8.5), 2 + at, 0, 1, 2)
+    line.addWidget(block)
+    chart_card = titled("EVERY DAY", [DailyChart(trends[0], trends[1], accent)])
+    line.addWidget(chart_card, 1)
+    out.append(top)
+    bottom = QWidget()
+    row = QHBoxLayout(bottom)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(10)
+    projects = cards.get("TOP PROJECTS")
+    by_cli = cards.get("BY CLI")
+    if projects is not None:
+        charts = [item for item in projects.body if isinstance(item, BarChart)]
+        if charts:
+            row.addWidget(project_card(projects, by_cli, accent), 1)
+        else:
+            row.addWidget(card(projects, accent, HALF), 1)
+    elif by_cli is not None:  # one project: no projects to rank, the CLIs on their own
+        row.addWidget(project_card(by_cli, None, accent), 1)
+    rings = donut_card(cards.get("MODELS"), cards.get("WHERE THE TOKENS GO"), accent)
+    if rings is not None:
+        row.addWidget(rings, 1)
+    found = cards.get("RECORDS")
+    if found is not None:
+        grids = [item for item in found.body if hasattr(item, "columns")]
+        row.addWidget(titled(found.title, [records_list(grids[0])]) if grids else card(found, accent, HALF), 1)
+    if row.count():
+        out.append(bottom)
+    out.extend(widgets_for(rest, accent))
+    return out
+
+
+def limit_card(reading: usage.Reading, readings: list[usage.Reading], now: datetime) -> QFrame:
+    """One plan limit: its name and whose it is, a ring with how full, when it resets, how it is filling."""
+    frame, box = framed("")
+    head = QHBoxLayout()
+    cli, name = usage.split_label(reading.label)
+    head.addWidget(Elided(name, look.TEXT, 9.5, True), 1)  # takes the room, cut with … where it is short
+    head.addWidget(label(look.span(clis.label(cli), look.DIM)))
+    box.addLayout(head)
+    box.addWidget(Ring(reading.percent), 0, Qt.AlignmentFlag.AlignHCenter)
+    when = note_label(" · ".join(part for part in (reset_words(reading, now), read_words(reading, now)) if part))
+    when.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+    box.addWidget(when)
+    words_, colour, bold = limit_words(reading, usage.forecast(readings, reading.label, now), now)
+    box.addWidget(label(look.span(words_, f"bold {colour}" if bold else colour), wrap=True))
+    box.addStretch(1)
+    return frame
+
+
+def history_card(reading: usage.Reading, readings: list[usage.Reading], now: datetime) -> QFrame:
+    """How one limit filled: its readings as bars over the last day (a limit that resets within hours) or week."""
+    frame, box = framed("")
+    head = QHBoxLayout()
+    cli, name = usage.split_label(reading.label)
+    head.addWidget(Elided(name, look.TEXT, 9.5, True), 1)
+    span = "24 h" if usage.short_window(reading.label) else "7 days"
+    head.addWidget(label(look.span(span if cli == "claude" else f"{clis.label(cli)} · {span}", look.DIM)))
+    box.addLayout(head)
+    box.addWidget(LimitHistory([r for r in readings if r.label == reading.label], reading.label, now), 1)
+    return frame
+
+
+def cards_row(cards: list[QFrame], columns: int = 4) -> QWidget:
+    """Cards side by side, as many as there are (up to `columns`), a row of them after that."""
+    box = QWidget()
+    grid = QGridLayout(box)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setSpacing(10)
+    for at, made in enumerate(cards):
+        grid.addWidget(made, at // columns, at % columns)
+    for column in range(columns):
+        grid.setColumnStretch(column, 1)  # two cards take half the width, not all of it
+    return box
+
+
+def limits_widgets(readings: list[usage.Reading], accent: str, now: datetime | None = None,
+                   agy_readings: list[usage.Reading] | None = None) -> list[QWidget]:
+    """The plan limits: a ring for each limit as it stands, then how each filled; Antigravity's quota
+    (agy_readings, agy.quota_readings) after them, on its own, as it is read only now and then. No readings
+    yet: the terminal's words for that."""
+    now = now or datetime.now()
+    away = [reading for reading in agy_readings or []]
+    if not readings and not away:
+        return [words(render_limits(readings, accent, now))]
+    out: list[QWidget] = [note_label("PLAN LIMITS · how they filled, and where they head", look.MUTED, 9.5)]
+    if readings:
+        latest_at = readings[-1].at
+        current = [reading for reading in readings if reading.at == latest_at]
+        out += [note_label(f"Last read {latest_at:%a %H:%M}. Readings come every five minutes while the dashboard is "
+                           "open; gaps are when it was closed.", look.DIM, 9),
+                cards_row([limit_card(reading, readings, now) for reading in current]),
+                note_label("HOW THEY FILLED", look.MUTED, 9.5),
+                cards_row([history_card(reading, readings, now) for reading in current])]
+    if away:
+        newest = max(reading.at for reading in away)
+        shown = [reading for reading in away if reading.at == newest]
+        told = f"{newest:%a %H:%M}" if newest.date() == now.date() else f"{newest:%a %d %b %H:%M}"  # not today: its date
+        out += [note_label(f"{clis.label('agy').upper()} · how full its quota is", look.MUTED, 9.5),
+                note_label(f"Told {told}. Antigravity says it only when a session opens, the router asks "
+                           "or a run fails: each ring is as old as that read. A ring is how much is used, as above.",
+                           look.DIM, 9),
+                cards_row([limit_card(reading, away, now) for reading in shown])]
+        week = now - timedelta(days=7)
+        charted = [reading for reading in shown if any(r.label == reading.label and r.at >= week for r in away)]
+        if charted:  # a table read longer ago than the chart's week has no chart
+            out.append(cards_row([history_card(reading, away, now) for reading in charted]))
+    return out
+
 
 # --- off the window's thread -----------------------------------------------------------------------------
 
@@ -425,8 +995,23 @@ class StatsDialog(QDialog):
         box = QVBoxLayout(self)
         box.setContentsMargins(18, 14, 18, 12)
         box.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(6)
         self.head = label("")
-        box.addWidget(self.head)
+        self.head.setFont(look.ui_font(12))
+        top.addWidget(self.head, 1)
+        self.pills: list[QPushButton] = []
+        for key, days in enumerate(statsmodel.PERIODS, 1):
+            pill = QPushButton("All" if days == stats.ALL_TIME else f"{days}d")
+            pill.setObjectName("pill")
+            pill.setCheckable(True)
+            pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            pill.setCursor(Qt.CursorShape.PointingHandCursor)
+            pill.setToolTip(f"{key}: {stats.period_words(days)}")
+            pill.clicked.connect(lambda _checked=False, days=days: self.pick_period(days))
+            self.pills.append(pill)
+            top.addWidget(pill)
+        box.addLayout(top)
         self.tabs = QTabWidget()
         self.tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.tabs.tabBar().setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -445,11 +1030,15 @@ class StatsDialog(QDialog):
         box.addWidget(label(keys_html(statsmodel.KEY_PAIRS)))
         self.setStyleSheet(
             f"QDialog {{ background:{look.GROUND}; }} QLabel {{ color:{look.TEXT}; }}"
-            f"QTabWidget::pane {{ border:none; border-top:1px solid {look.LINE}; }}"
-            f"QTabBar::tab {{ background:{look.GROUND}; color:{look.MUTED}; padding:5px 14px; border:none;"
-            " border-bottom:2px solid transparent; }"
-            f"QTabBar::tab:selected {{ color:{look.TEXT}; border-bottom:2px solid {accent}; }}"
+            "QTabWidget::pane { border:none; }"
+            f"QTabBar::tab {{ background:{look.GROUND}; color:{look.MUTED}; padding:6px 16px; margin:0 6px 6px 0;"
+            " border:none; border-radius:4px; }"
+            f"QTabBar::tab:selected {{ background:{look.RAISED}; color:{look.TEXT}; }}"
             f"QTabBar::tab:hover {{ color:{look.TEXT}; }}"
+            f"QPushButton#pill {{ background:{look.RAISED}; color:{look.TEXT}; border:none; border-radius:4px;"
+            " padding:5px 12px; min-width:24px; }"
+            f"QPushButton#pill:hover {{ background:{look.LIFTED}; }}"
+            f"QPushButton#pill:checked {{ background:{accent}; color:#1b1008; font-weight:600; }}"
             f"QScrollArea, QScrollArea > QWidget > QWidget {{ background:{look.GROUND}; border:none; }}"
             f"QFrame#card {{ background:{look.CARD}; border:none; border-radius:{look.RADIUS}px; }}"
             f"QFrame#card QLabel {{ border:none; }}"
@@ -464,7 +1053,7 @@ class StatsDialog(QDialog):
         self.turn += 1
         turn = self.turn
         self.worker.run(lambda: (statsmodel.project_list(report, self.sessions),
-                                 statsmodel.tab_parts(report, self.sessions, None, "", accent)),
+                                 statsmodel.tab_parts(report, self.sessions, None, "", accent, True)),
                         lambda first: self.shown_first(turn, *first))
 
     def showEvent(self, event: QShowEvent) -> None:
@@ -473,10 +1062,21 @@ class StatsDialog(QDialog):
 
     # --- what it shows -------------------------------------------------------------------------------
 
+    def pick_period(self, days: int) -> None:
+        """A period picked, by its key or its pill: counted again, unless it is the one shown or one is counting."""
+        if days != self.period and not self.counting:
+            self.recount(days)
+        self.show_head()
+
     def show_head(self) -> None:
         name = statsmodel.project_name(self.projects, self.project)
-        self.head.setText("".join(look.styled(words_, style) for words_, style in
-                                  statsmodel.head_parts(self.period, name, self.counting, self.accent)))
+        span = stats.period_words(self.period)
+        self.head.setText(look.span("Stats", f"bold {look.TEXT}") + look.span(
+            f"  ·  {span if self.period == stats.ALL_TIME else 'last ' + span}  ·  "
+            + (f"project {name}" if name else "all projects") + ("  ·  counting…" if self.counting else ""),
+            look.MUTED))
+        for pill, days in zip(self.pills, statsmodel.PERIODS, strict=True):
+            pill.setChecked(days == self.period)
 
     def fill(self, key: str, widgets: list[QWidget]) -> None:
         """A tab's widgets, in place of what it showed; where it was scrolled to kept."""
@@ -495,11 +1095,12 @@ class StatsDialog(QDialog):
     def show_parts(self, parts: dict[str, list]) -> None:
         for key, tab in parts.items():
             if key in CHARTED:
-                self.fill(key, widgets_for(tab, self.accent))
+                self.fill(key, (overview_widgets(tab, self.accent) if key == "overview" else None)
+                          or widgets_for(tab, self.accent))
 
     def show_side(self) -> None:
         """The limits and the report: read again each time (they change on their own)."""
-        self.fill("limits", [words(render_limits(usage.chart_history(7), self.accent))])
+        self.fill("limits", limits_widgets(usage.chart_history(7), self.accent, agy_readings=agy.quota_readings(7)))
         entry, current = statsmodel.latest(self.report, self.sessions)
         self.fill("report", [words(render_report(entry, current, self.report.days, self.writing, self.accent))])
 
@@ -521,7 +1122,7 @@ class StatsDialog(QDialog):
         turn, project = self.turn, self.project
         self.counting = True
         self.show_head()
-        self.worker.run(lambda: statsmodel.recount(period, project, self.sessions, self.accent),
+        self.worker.run(lambda: statsmodel.recount(period, project, self.sessions, self.accent, True),
                         lambda counted: self.recounted(turn, counted))
 
     def recounted(self, turn: int, counted: statsmodel.Counted) -> None:
@@ -544,7 +1145,7 @@ class StatsDialog(QDialog):
         def work():
             shown, before = statsmodel.narrowed(report, longer, project, self.sessions)
             name = statsmodel.project_name(projects, project)
-            return shown, before, statsmodel.tab_parts(shown, self.sessions, before, name, self.accent)
+            return shown, before, statsmodel.tab_parts(shown, self.sessions, before, name, self.accent, True)
 
         self.worker.run(work, lambda done: self.narrowed(turn, *done))
 
@@ -560,9 +1161,7 @@ class StatsDialog(QDialog):
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key, text = event.key(), event.text()
         if text and text in "12345":
-            days = statsmodel.PERIODS[int(text) - 1]
-            if days != self.period and not self.counting:
-                self.recount(days)
+            self.pick_period(statsmodel.PERIODS[int(text) - 1])
         elif text in ("p", "P"):
             if not self.counting:
                 self.narrow(statsmodel.stepped(self.projects, self.project, 1 if text == "p" else -1))

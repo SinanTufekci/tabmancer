@@ -239,7 +239,8 @@ class HourChart(QWidget):
 
 
 class LimitRing(QWidget):
-    """A ring: how much of a limit is used (or of a model's quota left), and when it lifts."""
+    """A ring: how much of a limit is used (or of a model's quota left), and when it lifts. `under` may be
+    several lines (a '\\n' between them): the ring is as tall as it needs."""
 
     def __init__(self, size: int = 104) -> None:
         super().__init__()
@@ -248,6 +249,7 @@ class LimitRing(QWidget):
 
     def set(self, title: str, share: float, middle: str, under: str, colour: str) -> None:
         self.title, self.share, self.middle, self.under, self.colour = title, share, middle, under, colour
+        self.setFixedHeight(self.width() + 30 + 13 * max(0, under.count("\n")))
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -264,12 +266,14 @@ class LimitRing(QWidget):
         p.setFont(look.font(12, True))
         p.drawText(ring, Qt.AlignmentFlag.AlignCenter, self.middle)
         p.setFont(look.ui_font(8.5, True))
-        p.drawText(QRectF(0, s - 14, s, 16), Qt.AlignmentFlag.AlignHCenter, self.title)
+        p.drawText(QRectF(0, s - 14, s, 16), Qt.AlignmentFlag.AlignHCenter,
+                   QFontMetrics(p.font()).elidedText(self.title, Qt.TextElideMode.ElideRight, s))
         p.setPen(QColor(look.MUTED))
         p.setFont(look.ui_font(8))
         metrics = QFontMetrics(p.font())
-        p.drawText(QRectF(0, s + 4, s, 16), Qt.AlignmentFlag.AlignHCenter,
-                   metrics.elidedText(self.under, Qt.TextElideMode.ElideRight, s))
+        for at, line in enumerate(self.under.split("\n")):
+            p.drawText(QRectF(0, s + 4 + 13 * at, s, 16), Qt.AlignmentFlag.AlignHCenter,
+                       metrics.elidedText(line, Qt.TextElideMode.ElideRight, s))
 
 
 class KeyBar(QWidget):

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import accounts, usage
+from . import accounts, clis, usage
 from .sessions import Session, folder_key
 from .tokens import Day, Report, Tokens, duration, human
 
@@ -59,10 +59,47 @@ def tool_group(name: str) -> str:
     return name
 
 
-def tools(report: Report) -> list[tuple[str, int]]:
+def cli_of(sid: str, report: Report) -> str:
+    """The CLI a session ran in; sessions from before there were others are Claude Code's."""
+    return report.clis.get(sid, "claude")
+
+
+def per_cli(report: Report) -> list[dict]:
+    """Per CLI: its key, tokens, sessions and time at work (its sessions side by side counted once),
+    most tokens first. The kept days (history) keep no CLI, so they are not in it."""
+    groups: dict[str, dict] = {}
+    for sid, use in report.per_session().items():
+        entry = groups.setdefault(cli_of(sid, report), {"cli": cli_of(sid, report), "tokens": Tokens(),
+                                                        "sessions": 0, "ids": set()})
+        entry["tokens"].add(use)
+        entry["sessions"] += 1
+        entry["ids"].add(sid)
+    walls = report.wall_seconds_by({key: entry["ids"] for key, entry in groups.items()})
+    for key, entry in groups.items():
+        del entry["ids"]
+        entry["seconds"] = walls[key]
+    return sorted(groups.values(), key=lambda row: row["tokens"].total, reverse=True)
+
+
+def tool_label(name: str, cli: str) -> str:
+    """A tool as listed when several CLIs are in the stats: Claude Code's as it is, the others' with
+    their CLI after (run_command · Antigravity), as their names mean nothing alone."""
+    return name if cli == "claude" else f"{name} · {clis.label(cli)}"
+
+
+def tools(report: Report, tagged: bool = False) -> list[tuple[str, int]]:
+    """Tool calls by tool, MCP ones by server. `tagged`: each CLI's tools told apart (tool_label)."""
     grouped: Counter[str] = Counter()
-    for name, count in report.tools().items():
-        grouped[tool_group(name)] += count
+    if tagged:
+        for event in report.window_events():
+            for name in event.tools:
+                grouped[tool_label(tool_group(name), cli_of(event.session, report))] += 1
+        for kept in report.archive.values():  # the kept days know no CLI
+            for name, count in kept.tools.items():
+                grouped[tool_group(name)] += count
+    else:
+        for name, count in report.tools().items():
+            grouped[tool_group(name)] += count
     return grouped.most_common()
 
 
@@ -129,6 +166,8 @@ def export(report: Report, sessions: dict[str, Session]) -> dict:
         "first_day": report.first.isoformat(), "days": report.days,
         "daily": daily_rows(report),
         "projects": projects,
+        "clis": [{"cli": row["cli"], "sessions": row["sessions"], "minutes": round(row["seconds"] / 60),
+                  **_use(row["tokens"])} for row in per_cli(report)],
         "sessions": [{"session_id": sid, "cli": report.clis.get(sid, "claude"),
                       "folder": folder_of(sid, report, sessions),
                       "title": sessions[sid].title if sid in sessions else "",

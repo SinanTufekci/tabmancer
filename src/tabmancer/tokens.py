@@ -677,6 +677,19 @@ def _born(path: Path, stat) -> float:
     return stat.st_mtime
 
 
+def _agy_family(entries: dict[str, dict]) -> dict[str, tuple[str, str]]:
+    """agy's conversation index read for the sessions counted: each one's top conversation and folder
+    (agy.lineage). Only read when an agy session is in the window."""
+    if not any(entry.get("cli") == "agy" for entry in entries.values()):
+        return {}
+    from . import agy
+
+    try:
+        return agy.lineage()
+    except (OSError, ValueError):
+        return {}
+
+
 def _collect(days: float) -> Report:
     span = max(1, math.ceil(days))
     first = date.today() - timedelta(days=span - 1)
@@ -714,11 +727,15 @@ def _collect(days: float) -> Report:
 
     report = Report(first=first, days=span)
     seen: set[str] = set()
+    family = _agy_family(fresh)
     for _, entry in sorted(fresh.items(), key=lambda item: (item[1].get("born", 0), item[0])):
         sid = entry["session"]
+        folder = entry.get("cwd") or ""
+        if entry.get("cli") == "agy" and sid in family:
+            sid, folder = family[sid][0], family[sid][1] or folder  # a nested conversation is its parent's
         report.clis[sid] = entry.get("cli", "claude")
-        if entry.get("cwd") and (entry.get("main") or sid not in report.folders):
-            report.folders[sid] = entry["cwd"]  # a subagent's folder only stands in for a missing one
+        if folder and (entry.get("main") or sid not in report.folders):
+            report.folders[sid] = folder  # a subagent's folder only stands in for a missing one
         for message_id, at, model, *rest in entry["rows"]:
             if message_id in seen:
                 continue

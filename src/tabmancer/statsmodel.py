@@ -41,12 +41,13 @@ def head_parts(period: int, name: str, counting: bool, accent: str) -> list[tupl
 
 
 def tab_parts(shown: Report, sessions: dict[str, Session], before: stats.Before | None, name: str,
-              accent: str) -> dict[str, list]:
-    """What each tab with charts shows. Over many days it takes a second: off the host's thread."""
-    return {"overview": overview_parts(shown, sessions, accent, before, name),
-            "tokens": tokens_parts(shown, sessions, accent),
-            "work": work_parts(shown, sessions, accent),
-            "tools": tools_parts(shown, sessions, accent)}
+              accent: str, cli_split: bool = False) -> dict[str, list]:
+    """What each tab with charts shows. Over many days it takes a second: off the host's thread.
+    `cli_split`: the window's, with its split by CLI (the terminal's does without)."""
+    return {"overview": overview_parts(shown, sessions, accent, before, name, cli_split),
+            "tokens": tokens_parts(shown, sessions, accent, cli_split),
+            "work": work_parts(shown, sessions, accent, cli_split),
+            "tools": tools_parts(shown, sessions, accent, cli_split)}
 
 
 def project_list(report: Report, sessions: dict[str, Session]) -> Projects:
@@ -89,15 +90,16 @@ class Counted:
     parts: dict[str, list]
 
 
-def recount(period: int, project: str, sessions: dict[str, Session], accent: str) -> Counted:
-    """The period counted with the kept days, and the one before it as long, for the project picked."""
+def recount(period: int, project: str, sessions: dict[str, Session], accent: str, cli_split: bool = False) -> Counted:
+    """The period counted with the kept days, and the one before it as long, for the project picked.
+    `cli_split` as in tab_parts."""
     all_time = period == stats.ALL_TIME
     report = history.collect(None if all_time else period)
     longer = None if all_time else history.collect(period * 2)
     projects = project_list(report, sessions)
     shown, before = narrowed(report, longer, project, sessions)
     return Counted(period, report, longer, shown, before, projects,
-                   tab_parts(shown, sessions, before, dict(projects).get(project, ""), accent))
+                   tab_parts(shown, sessions, before, dict(projects).get(project, ""), accent, cli_split))
 
 
 def latest(report: Report, sessions: dict[str, Session]) -> tuple[dict | None, bool]:

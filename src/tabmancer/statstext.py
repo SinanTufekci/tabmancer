@@ -7,6 +7,7 @@ dashboard (statsview.py) draws the same parts, and a desktop window can too.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -15,8 +16,8 @@ from rich.markdown import Markdown
 from rich.table import Table
 from rich.text import Text
 
+from . import clis, stats, tokens, usage
 from . import report as reports
-from . import stats, tokens, usage
 from .palette import AMBER, GREEN, MUTED, RED, TEXT, mix
 from .sessions import Session
 from .tokens import Report, Tokens, duration, human
@@ -253,6 +254,28 @@ def _model_name(model: str) -> str:
     return model.removeprefix("claude-")[:18]
 
 
+def cli_notes(report: Report) -> list[Text]:
+    """What BY CLI leaves out: the kept days (history) keep no CLI."""
+    if not report.archive:
+        return []
+    return [Text("The days from the history are not split by CLI: only sessions counted from their files "
+                 "are here.", style=MUTED)]
+
+
+def cli_chart(rows: list[dict], total: int, width: int = 8) -> BarChart:
+    """BY CLI as bars: each CLI's tokens, its share, its sessions and time at work."""
+    return BarChart(
+        "", [Text(clis.label(row["cli"]), style=TEXT) for row in rows], [row["tokens"].total for row in rows],
+        [(_share(row["tokens"].total, total), human(row["tokens"].total),
+          Text(f"{_sessions(row['sessions'])} · {duration(row['seconds'])}", style=MUTED)) for row in rows],
+        width=width, justify=("left", "right", "right", "left"))
+
+
+def _cli_column(sid: str, report: Report, split: bool) -> list:
+    """A session's CLI as the first cell of a row when several CLIs are listed together, else nothing."""
+    return [Text(clis.label(stats.cli_of(sid, report)), style=MUTED)] if split else []
+
+
 def history_notes(report: Report) -> list[Text]:
     """What the days told by the history (history.py) do not show."""
     if not report.archive:
@@ -270,10 +293,11 @@ def history_notes(report: Report) -> list[Text]:
 # --- the overview -----------------------------------------------------------------------------
 
 def overview_parts(report: Report, sessions: dict[str, Session], accent: str, before: stats.Before | None = None,
-                   project: str = "") -> list:
+                   project: str = "", cli_split: bool = False) -> list:
     """The overview, in order: the period, the big numbers (Kpis, against the period before when it is
     given), every day's tokens and time at work (Trend), then cards: the top projects (not for one
-    project), the models, where the tokens go, the records; and what the kept days leave out."""
+    project), the models, where the tokens go, the records; and what the kept days leave out. `cli_split` (the window's): BY CLI among the
+    cards when several CLIs are in the stats."""
     window = report.total()
     activity = report.activity
     daily = report.daily()
@@ -281,6 +305,7 @@ def overview_parts(report: Report, sessions: dict[str, Session], accent: str, be
     active_days = sum(1 for seconds, use in zip(activity.day_seconds, daily) if seconds > 0 or use.total)
     count = stats.session_count(report)
     rows = stats.per_project(report, sessions)
+    by_cli = stats.per_cli(report) if cli_split else []
     lengths = [s for s in activity.session_seconds.values() if s > 0]
     out: list = [Text.assemble(("OVERVIEW", f"bold {TEXT}"), (f" · {stats.span(report)}", MUTED),
                                (f" · {project}" if project else "", f"bold {accent}"))]
@@ -344,6 +369,8 @@ def overview_parts(report: Report, sessions: dict[str, Session], accent: str, be
               Text(against(use.total, before.models.get(model, 0) if before else 0), style=MUTED))
              for model, use in ranked],
             width=8, justify=("left", "right", "right", "left"))], half=True))
+    if len(by_cli) > 1:
+        out.append(Card("BY CLI", [cli_chart(by_cli, total), *cli_notes(report)], half=True))
     if total:
         kinds = [("cache reads", window.cache_read), ("cache writes", window.cache_write),
                  ("fresh input", window.input), ("output", window.output)]
@@ -380,8 +407,9 @@ def render_tokens(report: Report, sessions: dict[str, Session], accent: str) -> 
     return in_text(tokens_parts(report, sessions, accent), accent)
 
 
-def tokens_parts(report: Report, sessions: dict[str, Session], accent: str) -> list:
-    """The tokens tab, in order: lines of text, and its charts (BarChart)."""
+def tokens_parts(report: Report, sessions: dict[str, Session], accent: str, cli_split: bool = False) -> list:
+    """The tokens tab, in order: lines of text, and its charts (BarChart). `cli_split` as in overview_parts:
+    BY CLI, and each session's CLI in its table."""
     window = report.total()
     out: list = [
         Text.assemble(("TOKENS", f"bold {TEXT}"), (f" · {stats.span(report)}", MUTED)),
@@ -411,6 +439,14 @@ def tokens_parts(report: Report, sessions: dict[str, Session], accent: str) -> l
     out.append(Card(heading, [BarChart("", [label for label, _, _, _ in groups], [use.total for _, use, _, _ in groups],
                                        [(human(use.total) if use.total else Text("·", style=MUTED), _out(use))
                                         for _, use, _, _ in groups])]))
+    by_cli = stats.per_cli(report) if cli_split else []
+    split = len(by_cli) > 1
+    if split:
+        out.append(Card("BY CLI", [BarChart(
+            "", [Text(clis.label(row["cli"]), style=TEXT) for row in by_cli], [row["tokens"].total for row in by_cli],
+            [(_share(row["tokens"].total, window.total), human(row["tokens"].total), _out(row["tokens"]),
+              Text(_sessions(row["sessions"]), style=MUTED)) for row in by_cli],
+            width=16, justify=("left", "right", "right", "right", "right")), *cli_notes(report)]))
 
     rows = projects(report, sessions)
     if rows:
@@ -426,11 +462,11 @@ def tokens_parts(report: Report, sessions: dict[str, Session], accent: str) -> l
 
     ranked = sorted(report.per_session().items(), key=lambda item: item[1].total, reverse=True)[:TOP]
     if ranked:
-        grid = _grid("left", "left", "right", "right")
+        grid = _grid(*(["left"] * split), "left", "left", "right", "right")
         for sid, use in ranked:
             project, title = _title(sid, report, sessions)
-            grid.add_row(Text(project[:18], style=TEXT), Text(title[:48], style=MUTED if title == UNLISTED else ""),
-                         human(use.total), _out(use))
+            grid.add_row(*_cli_column(sid, report, split), Text(project[:18], style=TEXT),
+                         Text(title[:48], style=MUTED if title == UNLISTED else ""), human(use.total), _out(use))
         out.append(Card("TOP SESSIONS", [grid]))
 
     if report.models:
@@ -450,9 +486,9 @@ def render_work(report: Report, sessions: dict[str, Session], accent: str) -> Gr
     return in_text(work_parts(report, sessions, accent), accent)
 
 
-def work_parts(report: Report, sessions: dict[str, Session], accent: str) -> list:
+def work_parts(report: Report, sessions: dict[str, Session], accent: str, cli_split: bool = False) -> list:
     """The tab of when you work, in order: lines of text, the hours of the week (WeekChart, without
-    any time at work none) and BY DAY (BarChart)."""
+    any time at work none) and BY DAY (BarChart). `cli_split` as in overview_parts."""
     activity = report.activity
     worked = sum(activity.day_seconds)
     active_days = sum(1 for s in activity.day_seconds if s > 0)
@@ -481,14 +517,22 @@ def work_parts(report: Report, sessions: dict[str, Session], accent: str) -> lis
         "", [label for label, _, _, _ in groups], [seconds for _, _, seconds, _ in groups],
         [(duration(seconds) if seconds else Text("·", style=MUTED), Text(_sessions(count) if count else "", style=MUTED))
          for _, _, seconds, count in groups])]))
+    every = stats.per_cli(report) if cli_split else []
+    split = len(every) > 1
+    by_cli = [row for row in every if row["seconds"] > 0]
+    if split and by_cli:
+        out.append(Card("BY CLI", [BarChart(
+            "", [Text(clis.label(row["cli"]), style=TEXT) for row in by_cli], [row["seconds"] for row in by_cli],
+            [(duration(row["seconds"]), Text(_sessions(row["sessions"]), style=MUTED)) for row in by_cli],
+            width=16, justify=("left", "right", "right")), *cli_notes(report)]))
 
     longest = sorted(activity.session_seconds.items(), key=lambda kv: kv[1], reverse=True)[:TOP]
     if longest:
-        grid = _grid("left", "left", "right")
+        grid = _grid(*(["left"] * split), "left", "left", "right")
         for sid, seconds in longest:
             project, title = _title(sid, report, sessions)
-            grid.add_row(Text(project[:18], style=TEXT), Text(title[:52], style=MUTED if title == UNLISTED else ""),
-                         duration(seconds))
+            grid.add_row(*_cli_column(sid, report, split), Text(project[:18], style=TEXT),
+                         Text(title[:52], style=MUTED if title == UNLISTED else ""), duration(seconds))
         out.append(Card("LONGEST SESSIONS", [grid]))
     return out + history_notes(report)
 
@@ -499,18 +543,27 @@ def render_tools(report: Report, sessions: dict[str, Session], accent: str) -> G
     return in_text(tools_parts(report, sessions, accent), accent)
 
 
-def tools_parts(report: Report, sessions: dict[str, Session], accent: str) -> list:
-    """The tab of tools and files, in order: lines of text and TOOLS (BarChart)."""
-    used = stats.tools(report)
+def _tool_words(name: str, room: int = 36) -> str:
+    """A tool as one row names it: a long name is cut, the CLI after it (' · Antigravity') never is."""
+    base, dot, tag = name.rpartition(" · ")
+    return f"{base[:room]}{dot}{tag}" if dot else name[:room]
+
+
+def tools_parts(report: Report, sessions: dict[str, Session], accent: str, cli_split: bool = False) -> list:
+    """The tab of tools and files, in order: lines of text and TOOLS (BarChart). `cli_split` as in
+    overview_parts: each CLI's tools told apart."""
+    other = cli_split and len(stats.per_cli(report)) > 1
+    used = stats.tools(report, tagged=other)
     calls = sum(count for _, count in used)
     unnamed = report.calls() - calls  # the days of Claude Code's record: their calls counted, not named
     out: list = [Text.assemble(("TOOLS AND FILES", f"bold {TEXT}"), (f" · {stats.span(report)}", MUTED)),
                  Text(f"{calls + unnamed:,} tool calls" + (f" ({unnamed:,} of them not named: the days of Claude "
                                                             "Code's own record)" if unnamed else "")
-                      + " · MCP tools are counted per server.", style=MUTED)]
+                      + " · MCP tools are counted per server."
+                      + (" Each CLI's own tools are marked with it." if other else ""), style=MUTED)]
     if used:
         shown = used[:15]
-        body: list = [BarChart("", [Text(name[:28], style=TEXT) for name, _ in shown], [count for _, count in shown],
+        body: list = [BarChart("", [Text(_tool_words(name), style=TEXT) for name, _ in shown], [count for _, count in shown],
                                [(f"{count:,}", Text(_share(count, calls), style=MUTED)) for _, count in shown],
                                width=20, justify=("left", "right", "right"))]
         if len(used) > 15:
@@ -527,8 +580,9 @@ def tools_parts(report: Report, sessions: dict[str, Session], accent: str) -> li
         grid = _grid("left", "right", "right")
         for name, added, removed in lines[:TOP]:
             grid.add_row(Text(name[:22], style=TEXT), Text(f"+{added:,}", style=GREEN), Text(f"−{removed:,}", style=RED))
-        out.append(Card("LINES CHANGED", [grid, Text("By Claude Code's own count, which it records for a session "
-                                                      "when the session exits.", style=MUTED)]))
+        out.append(Card("LINES CHANGED", [grid, Text(
+            "By Claude Code's own count, which it records for a session when the session exits."
+            + (" Antigravity and Codex keep no such count." if other else ""), style=MUTED)]))
     return out
 
 
@@ -550,16 +604,15 @@ def render_limits(readings: list[usage.Reading], accent: str, now: datetime | No
     out.append(Text(f"Last read {latest_at:%a %H:%M}. Readings come every five minutes while the dashboard is "
                     "open; gaps are when it was closed.", style=MUTED))
     for reading in current:
-        colour = GREEN if reading.percent < 60 else AMBER if reading.percent < 85 else RED
-        left = usage.until(reading.resets, now)
+        colour = level_colour(reading.percent)
         line = Text.assemble((f"\n{reading.label:<14}", f"bold {TEXT}"),
                              ("▰" * round(reading.percent / 10), colour),
                              ("▱" * (10 - round(reading.percent / 10)), "#2a2a2a"),
                              (f" {reading.percent}%", f"bold {colour}"),
-                             (f"   resets {reading.resets:%a %H:%M} ({left})" if reading.resets else "", MUTED))
+                             (f"   {reset_words(reading, now)}" if reading.resets else "", MUTED))
         out.append(line)
         guess = usage.forecast(readings, reading.label, now)
-        out.append(_forecast_line(guess))
+        out.append(_forecast_line(reading, guess, now))
         span = timedelta(hours=24) if usage.short_window(reading.label) else timedelta(days=7)
         out.append(_history_chart([r for r in readings if r.label == reading.label], now - span, now, CHART))
         since = f"{(now - span):%a %H:%M}"
@@ -571,35 +624,83 @@ def _pace(per_hour: float) -> str:
     return f"{per_hour:.0f}%" if per_hour >= 10 else f"{per_hour:.1f}%"
 
 
-def _forecast_line(guess: usage.Forecast | None) -> Text:
+def level_colour(percent: float) -> str:
+    """A limit's colour as it fills: green, amber from 60 %, red from 85 %."""
+    return GREEN if percent < 60 else AMBER if percent < 85 else RED
+
+
+def read_words(reading: usage.Reading, now: datetime) -> str:
+    """'read 9d ago' for a reading that is more than two hours old, else ''. Claude's are taken every five
+    minutes while the dashboard is open; agy's only when it is asked, so its table is often old, and a ring
+    from an old table must not look current."""
+    if now - reading.at <= timedelta(hours=2):
+        return ""
+    from .agy import read_when
+
+    return f"read {read_when(reading.at, now)}"
+
+
+def forecast_words(guess: usage.Forecast | None) -> tuple[str, str, bool]:
+    """How a limit is filling, in words: (the words, their colour, bold). The terminal's line and the window's
+    ring card say it the same way."""
     if guess is None:
-        return Text(f"{'':14}Not enough readings since the last reset to tell how fast it fills.", style=MUTED)
+        return "Not enough readings since the last reset to tell how fast it fills.", MUTED, False
     if guess.per_hour <= 0.01:
-        return Text(f"{'':14}Not filling right now.", style=MUTED)
+        return "Not filling right now.", MUTED, False
     pace = f"{_pace(guess.per_hour)} an hour"
     if guess.fills_first and guess.full_at:
-        return Text(f"{'':14}At {pace} it is full around {guess.full_at:%a %H:%M}, before it resets.",
-                    style=f"bold {RED}")
+        return f"At {pace} it is full around {guess.full_at:%a %H:%M}, before it resets.", RED, True
     end = guess.at_reset
-    return Text(f"{'':14}At {pace} it reaches about {end}% by the reset." if end is not None
-                else f"{'':14}Filling at {pace}.", style=AMBER if end is not None and end >= 85 else GREEN)
+    return (f"At {pace} it reaches about {end}% by the reset." if end is not None else f"Filling at {pace}.",
+            AMBER if end is not None and end >= 85 else GREEN, False)
 
 
-def _history_chart(readings: list[usage.Reading], start: datetime, end: datetime, width: int) -> Text:
-    """One column per slice of time: the highest reading in it, or a gap where there was none."""
+def reset_words(reading: usage.Reading, now: datetime) -> str:
+    """When a limit resets, how far off, or that the time given has passed; "" when it does not say."""
+    if reading.resets is None:
+        return ""
+    if reading.resets <= now:
+        return f"was due to reset {reading.resets:%a %H:%M}"
+    return f"resets {reading.resets:%a %H:%M} ({usage.until(reading.resets, now)})"
+
+
+def limit_words(reading: usage.Reading, guess: usage.Forecast | None, now: datetime) -> tuple[str, str, bool]:
+    """What stands under a limit: that it is full (and when it resets), that its reset has passed so the reading
+    is old, that nothing is used yet, or how it is filling (forecast_words). (The words, their colour, bold.)"""
+    if reading.resets is not None and reading.resets <= now:
+        return "Its reset time has passed: the next reading shows where it stands.", MUTED, False
+    if reading.percent >= 100:
+        when = f": it {reset_words(reading, now)}" if reading.resets else ""
+        return f"Full{when}.", RED, True
+    if reading.percent <= 0 and (guess is None or guess.per_hour <= 0.01):
+        return "Nothing used yet.", MUTED, False
+    return forecast_words(guess)
+
+
+def _forecast_line(reading: usage.Reading, guess: usage.Forecast | None, now: datetime) -> Text:
+    words, colour, bold = limit_words(reading, guess, now)
+    return Text(f"{'':14}{words}", style=f"bold {colour}" if bold else colour)
+
+
+def history_slices(readings: list[usage.Reading], start: datetime, end: datetime, width: int) -> list[int | None]:
+    """One value per slice of time: the highest reading in it, or None where there was none."""
     slice_seconds = (end - start).total_seconds() / width
     columns: list[int | None] = [None] * width
     for reading in readings:
-        index = int((reading.at - start).total_seconds() / slice_seconds)
+        index = math.floor((reading.at - start).total_seconds() / slice_seconds)  # not int(): -0.2 is before the start
         if 0 <= index < width:
             columns[index] = max(columns[index] or 0, reading.percent)
+    return columns
+
+
+def _history_chart(readings: list[usage.Reading], start: datetime, end: datetime, width: int) -> Text:
+    """The slices as block characters, the colour of how full."""
     line = Text(" " * 14)
-    for value in columns:
+    for value in history_slices(readings, start, end, width):
         if value is None:
             line.append(" ")
             continue
-        colour = GREEN if value < 60 else AMBER if value < 85 else RED
-        line.append(LEVELS[min(7, round(value / 100 * 7))], style=colour)
+        line.append(LEVELS[min(7, round(value / 100 * 7))], style=level_colour(value))
     return line
 
 

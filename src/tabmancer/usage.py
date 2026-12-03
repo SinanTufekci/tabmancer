@@ -184,6 +184,7 @@ def read_codex(now: datetime | None = None) -> list[Limit]:
 # --- history and forecast -------------------------------------------------------------
 
 HISTORY_FILE = "usage-history.jsonl"
+AGY_HISTORY = "agy-usage-history.jsonl"  # Antigravity's quota readings, a file of their own: see agy.quota_readings
 KEEP_DAYS = 90
 TRIM_BYTES = 1024 * 1024  # past this size the history is cut back to KEEP_DAYS
 MIN_SPAN_SECONDS = 20 * 60  # a forecast needs readings at least this far apart
@@ -198,10 +199,11 @@ class Reading:
     account: str = ""  # the Claude account's key (accounts.Account.key); "" in a line from before
 
 
-def record(limits: list[Limit], now: datetime | None = None, account: str = "") -> None:
+def record(limits: list[Limit], now: datetime | None = None, account: str = "",
+           name: str = HISTORY_FILE) -> None:
     """Add a reading to the history. The dashboard reads the limits every five minutes;
     each reading is kept, so the stats can chart them and see how fast they fill. account: the key
-    of the Claude account signed in while it was read (the limits are that account's)."""
+    of the Claude account signed in while it was read (the limits are that account's). name: the file."""
     if not limits:
         return
     now = now or datetime.now()
@@ -210,21 +212,21 @@ def record(limits: list[Limit], now: datetime | None = None, account: str = "") 
             "limits": [{"label": lim.label, "percent": lim.percent,
                         "resets": lim.resets.isoformat(timespec="minutes") if lim.resets else None}
                        for lim in limits]}
-    path = config_dir() / HISTORY_FILE
+    path = config_dir() / name
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
         if path.stat().st_size > TRIM_BYTES:
-            keep = [r for r in _raw_history() if now - r[0] < timedelta(days=KEEP_DAYS)]
+            keep = [r for r in _raw_history(name) if now - r[0] < timedelta(days=KEEP_DAYS)]
             path.write_text("".join(json.dumps(r[1]) + "\n" for r in keep), encoding="utf-8")
     except OSError:
         pass  # without a history the stats only show the current reading
 
 
-def _raw_history() -> list[tuple[datetime, dict]]:
+def _raw_history(name: str = HISTORY_FILE) -> list[tuple[datetime, dict]]:
     try:
-        lines = (config_dir() / HISTORY_FILE).read_text(encoding="utf-8").splitlines()
+        lines = (config_dir() / name).read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
     out = []
@@ -266,12 +268,13 @@ def latest(max_age: float = SHARED_FOR, now: datetime | None = None, account: st
     return _limits(data)
 
 
-def history(days: float = 7, now: datetime | None = None, account: str | None = None) -> list[Reading]:
+def history(days: float = 7, now: datetime | None = None, account: str | None = None,
+            name: str = HISTORY_FILE) -> list[Reading]:
     """Readings from the last `days` days, oldest first: with an account (its key), that account's
-    only (and none from before readings named theirs)."""
+    only (and none from before readings named theirs). name: the file (Antigravity's has its own)."""
     since = (now or datetime.now()) - timedelta(days=days)
     readings = []
-    for at, data in _raw_history():
+    for at, data in _raw_history(name):
         whose = str(data.get("account") or "")
         if at < since or (account is not None and whose != account):
             continue
@@ -426,6 +429,15 @@ def other_accounts(this: str, opens: datetime | None, others: list[tuple[str, da
     back = [moment for moment in (opens, *(full_until(limits, now) for _, _, limits in others)) if moment]
     part = f"{'both' if len(others) == 1 else 'all'} full{f' · earliest {when(min(back))}' if back else ''}"
     return part, part
+
+
+def split_label(label: str) -> tuple[str, str]:
+    """A limit's CLI and its name without the CLI: 'codex week' -> ('codex', 'week'), 'agy Gemini Models
+    5h' -> ('agy', 'Gemini Models 5h'); a Claude limit has no prefix: 'week' -> ('claude', 'week')."""
+    for cli in ("codex", "agy"):
+        if label.startswith(cli + " "):
+            return cli, label[len(cli) + 1:]
+    return "claude", label
 
 
 def short_window(label: str) -> bool:

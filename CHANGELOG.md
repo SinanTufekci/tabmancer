@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Stats is a dashboard, and counts Antigravity and Codex too.** The overview puts the period's
+  big numbers (tokens, time at work, sessions, projects) two by two beside one chart of every day
+  (tokens as bars, time at work as a line), with the top projects, the models and where the tokens
+  go as rings, and the records under it. Plan limits is a ring a limit, each with how it filled and
+  where it heads; a full one says so in red, with when it resets. Stats now sums Claude Code,
+  Antigravity and Codex together: a BY CLI card (tokens, sessions and time for each), a CLI column
+  in the top and longest sessions, and each CLI's own tools marked with it. An Antigravity
+  conversation's subagents fold into the conversation that started them, so they no longer show
+  as a project of their own (`?`). Plan limits has an Antigravity section too: a ring for each
+  model family and window, as full as Antigravity last said (it says so when a session opens, the
+  router asks or a run fails), with how old that reading is. Lines changed and days from the
+  archive still count Claude Code alone, and say so. The window says Antigravity, not agy, in
+  Stats and in the monitor's limit rings (the model under it: Neon, Hydrogen).
 - **A Windows Terminal window a team, and one a project.** The window no longer puts every tab it
   opens in the one window named `tabmancer`: a team's members open in their team's own window
   (`tabmancer-team-<team>`), a tab attached to one running in the background too, and any other

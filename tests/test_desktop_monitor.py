@@ -363,11 +363,13 @@ def test_agy_chain_on_the_bar_and_in_rings(qapp, window):
     shown.take(shown.store, dataclasses.replace(shown.snap, agy_quota=quota), bar, "")
     pills = [shown.pills.itemAt(i).widget().text() for i in range(shown.pills.count())]
     assert pills[-2:] == ["Neon 72% left", "Hydrogen ?"]
-    assert [r.title for r in shown.ring_widgets][-2:] == ["agy Neon", "agy Hydrogen"]
-    assert (shown.ring_widgets[-2].middle, shown.ring_widgets[-2].under) == ("72%", "left · week")
+    assert [r.title for r in shown.ring_widgets][-2:] == ["Antigravity", "Antigravity"]  # the model is under it
+    assert (shown.ring_widgets[-2].middle, shown.ring_widgets[-2].under) == ("72%", "Neon\nleft · week")
+    assert shown.ring_widgets[-2].height() > shown.ring_widgets[0].height()  # two lines under it: taller
+    assert all(shown.rings.itemAt(i).alignment() & Qt.AlignmentFlag.AlignTop for i in range(len(shown.ring_widgets)))
     out = {**NEON, "left": 0.0, "back": datetime.now().replace(hour=23, minute=59)}
     shown.take(shown.store, dataclasses.replace(shown.snap, agy_quota={**quota, "chain": [out, HYDROGEN]}), bar, "")
-    assert (shown.ring_widgets[-2].middle, shown.ring_widgets[-2].under) == ("out", "till 23:59")
+    assert (shown.ring_widgets[-2].middle, shown.ring_widgets[-2].under) == ("out", "Neon\nout till 23:59")
 
 
 def test_bit_says_when_all_of_agy_is_out(qapp, window):

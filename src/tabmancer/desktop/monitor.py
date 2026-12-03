@@ -53,6 +53,7 @@ from .. import (
     __version__,
     agy,
     bitart,
+    clis,
     commands,
     engine,
     errorlog,
@@ -666,22 +667,23 @@ class MonitorWindow(QMainWindow):
             rings.append((f"Claude {limit.label}", limit.percent / 100, f"{limit.percent}%", under,
                           colour if colour != look.TEXT else self.accent))
         today = datetime.now().date()
+        agy_label = clis.label("agy")
         for standing in snap.agy_quota.get("chain") or []:
             name, left, back = standing.get("name") or standing.get("model", "?"), standing.get("left"), standing.get("back")
             if back is not None:  # 'Neon out till 14:00', as the terminal monitor says it
                 when = f"{back:%H:%M}" if back.date() == today else f"{back:%a %H:%M}"
-                rings.append((f"agy {name}", 0.0, "out", f"till {when}", look.RED))
+                rings.append((agy_label, 0.0, "out", f"{name}\nout till {when}", look.RED))
             elif left is None:
-                rings.append((f"agy {name}", 0.0, "?", "quota not known now", look.MUTED))
+                rings.append((agy_label, 0.0, "?", f"{name}\nquota not known now", look.MUTED))
             else:  # its colour as the terminal monitor's: amber from 60% used, red from 85%
                 colour = look.percent_colour(100 - left)
-                rings.append((f"agy {name}", left / 100, f"{left:.0f}%", f"left · {standing.get('span') or 'limit'}",
+                rings.append((agy_label, left / 100, f"{left:.0f}%", f"{name}\nleft · {standing.get('span') or 'limit'}",
                               look.CYAN if colour == look.TEXT else colour))
         if len(rings) != len(self.ring_widgets):
             clear(self.rings)
             self.ring_widgets = [LimitRing() for _ in rings]
             for ring in self.ring_widgets:
-                self.rings.addWidget(ring)
+                self.rings.addWidget(ring, 0, Qt.AlignmentFlag.AlignTop)  # rings of two under-lines are taller
             self.rings.addStretch()
         for ring, shown in zip(self.ring_widgets, rings, strict=True):
             ring.set(*shown)
