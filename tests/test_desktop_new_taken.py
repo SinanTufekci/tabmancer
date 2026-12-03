@@ -21,7 +21,7 @@ from test_desktop_new import CTRL, by_key, made_up_lab, said
 
 from tabmancer import config, teams
 from tabmancer.desktop import look
-from tabmancer.desktop.newteam import NewTeamDialog
+from tabmancer.desktop.unifiednew import UnifiedNewDialog
 
 qapp, world, window = new.qapp, new.world, new.window  # its fixtures, used here as they are there
 
@@ -35,14 +35,15 @@ def test_a_team_of_that_name_made_meanwhile_is_kept_and_yours_is_not_made(qapp, 
     monkeypatch.setattr(teams, "load", lambda tries=None: loads.append(tries) or real_load(tries))
     shown.show_teams()
     qapp.processEvents()
-    asked = by_key(qapp, shown, "T", NewTeamDialog)
+    asked = by_key(qapp, shown, "T", UnifiedNewDialog)
     assert config.UI_TRIES in loads  # the names in use, read on the UI thread
-    asked.name.setText("made-up-team")
-    asked.folder.setText(str(here))
-    asked.goal.setPlainText("Add a made-up checkout with tests")
+    asked.filter.setText(str(here))
+    asked._enter_filter()
+    asked.set_team_name("made-up-team", auto=False)
+    asked.prompt.setPlainText("Add a made-up checkout with tests")
     other = teams.new_team("made-up-team", str(here), "Another window's made-up goal", teams.parse_members("docs: z"))
     teams.put(other)  # made meanwhile, elsewhere
-    QTest.keyClick(asked.name, Qt.Key.Key_S, CTRL)
+    QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
     qapp.processEvents()
     assert said(shown) == ("made-up-team was not made: a team named made-up-team was made meanwhile. "
                            "Give yours another name.")

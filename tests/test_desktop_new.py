@@ -26,10 +26,8 @@ from test_desktop_front import read, taking
 from test_desktop_handover import until
 
 from tabmancer import claudeupdate, config, demo, launch, shutdowns, teams, workspaces
-from tabmancer.desktop import frame, look
-from tabmancer.desktop.newsession import NewSessionDialog
-from tabmancer.desktop.newteam import NewTeamDialog
-from tabmancer.newforms import home_as_tilde
+from tabmancer.desktop import frame, look, unifiednew
+from tabmancer.desktop.unifiednew import UnifiedNewDialog
 from tabmancer.sessions import Exit, folder_key
 from tabmancer.teamforms import JoinTeam, TellTeam
 from tabmancer.workspaces import Entry, Workspace
@@ -112,52 +110,58 @@ def on_team(shown, name: str) -> bool:
     return not shown.docks["Teams"].visibleRegion().isEmpty() and shown.teams.space.focused == name
 
 
-def test_n_starts_a_fresh_session_for_each_line_in_the_rails_project_ticked(qapp, window, world, tmp_path):
+def test_n_starts_a_fresh_session_keeping_multiline_prompt_whole(qapp, window, world, tmp_path):
     here = made_up_lab(tmp_path)
     shown = window()
     before = set(teams.load())
     shown.set_project(folder_key(str(here)))
-    asked = by_key(qapp, shown, "n", NewSessionDialog)
-    assert asked.form.ticked == {folder_key(str(here))} and asked.form.cli == "claude"
+    asked = by_key(qapp, shown, "n", UnifiedNewDialog)
+    assert asked.mode == unifiednew.SESSION_MODE
+    assert asked.session_form.ticked == {folder_key(str(here))} and asked.session_form.cli == "claude"
     assert asked.asker is shown.asker  # one for the window, settled with it
-    asked.message.setPlainText("Fix the made-up login\nWrite the made-up docs")
+    asked.prompt.setPlainText("Fix the made-up login\nWrite the made-up docs")
     QTest.keyClick(asked.folders, Qt.Key.Key_S, CTRL)
-    until(qapp, lambda: len(world.tabs) >= 2)
+    until(qapp, lambda: len(world.tabs) >= 1)
     assert [(folder_key(t.cwd), t.cli, t.prompt) for t in world.tabs] == [
-        (folder_key(str(here)), "claude", "Fix the made-up login"), (folder_key(str(here)), "claude", "Write the made-up docs")]
-    assert not open_of(shown, NewSessionDialog) and set(teams.load()) == before and shown.new_team_shown is None  # apart
+        (folder_key(str(here)), "claude", "Fix the made-up login\nWrite the made-up docs")]
+    assert not open_of(shown, UnifiedNewDialog) and set(teams.load()) == before and shown.new_team_shown is None
 
 
-def test_n_linked_lines_start_as_a_team_of_peers_the_teams_panel_eased_onto_it(qapp, window, world, tmp_path):
+def test_n_switched_to_team_mode_creates_a_team_and_eases_onto_it(qapp, window, world, tmp_path):
     here = made_up_lab(tmp_path)
     shown = window()
     before = set(teams.load())
     shown.set_project(folder_key(str(here)))
-    asked = by_key(qapp, shown, "n", NewSessionDialog)
-    asked.message.setPlainText("api: the made-up endpoints\nui: the made-up screens")
-    QTest.keyClick(asked.folders, Qt.Key.Key_L, CTRL)
-    assert asked.form.linked
-    QTest.keyClick(asked.folders, Qt.Key.Key_S, CTRL)
+    asked = by_key(qapp, shown, "n", UnifiedNewDialog)
+    QTest.keyClick(asked.folders, Qt.Key.Key_M, CTRL)
+    assert asked.mode == unifiednew.TEAM_MODE
+    asked.set_team_name("made-up-peers", auto=False)
+    asked.prompt.setPlainText("Build the made-up endpoints and screens")
+    asked.members.setPlainText("api: the made-up endpoints\nui: the made-up screens")
+    QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
     until(qapp, lambda: len(world.tabs) >= 2)
     (name,) = set(teams.load()) - before
     team = teams.load()[name]
-    assert folder_key(team.cwd) == folder_key(str(here)) and sorted(m.name for m in team.members) == ["api", "ui"]
+    assert name == "made-up-peers" and folder_key(team.cwd) == folder_key(str(here))
+    assert sorted(m.name for m in team.members) == ["api", "ui"]
     assert sorted(t.title for t in world.tabs) == [f"{name}: api", f"{name}: ui"]  # peers: no lead
-    assert on_team(shown, name) and shown.new_team_shown is not None and shown.new_team_shown[0] == name  # picked once run
+    assert on_team(shown, name) and shown.new_team_shown is not None and shown.new_team_shown[0] == name
 
 
-def test_n_linked_while_another_tabmancer_changes_the_teams_starts_nothing_and_says_so(qapp, window, world, tmp_path):
+def test_n_in_team_mode_while_another_tabmancer_changes_the_teams_starts_nothing_and_says_so(qapp, window, world, tmp_path):
     here = made_up_lab(tmp_path)
     shown = window()
     before = teams.load()
     shown.set_project(folder_key(str(here)))
-    asked = by_key(qapp, shown, "n", NewSessionDialog)
-    asked.message.setPlainText("api: the made-up endpoints\nui: the made-up screens")
-    QTest.keyClick(asked.folders, Qt.Key.Key_L, CTRL)
+    asked = by_key(qapp, shown, "n", UnifiedNewDialog)
+    QTest.keyClick(asked.folders, Qt.Key.Key_M, CTRL)
+    asked.set_team_name("made-up-peers", auto=False)
+    asked.prompt.setPlainText("Build the made-up endpoints and screens")
+    asked.members.setPlainText("api: the made-up endpoints\nui: the made-up screens")
     with config.locked(teams.FILE):
-        QTest.keyClick(asked.folders, Qt.Key.Key_S, CTRL)
+        QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
     qapp.processEvents()
-    assert said(shown) == teams.not_saved_words("Nothing was started", config.Busy(teams.FILE))
+    assert said(shown) == teams.not_saved_words("made-up-peers was not made", config.Busy(teams.FILE))
     assert look.AMBER in shown.bit_line.styleSheet() and not world.tabs and teams.load() == before
 
 
@@ -177,17 +181,19 @@ def test_t_brings_the_teams_panel_and_t_again_makes_a_new_team_started_members_f
     shown.actions_by_key["T"].trigger()
     qapp.processEvents()
     assert shown.teams_in_front() and said(shown) == main.TEAMS_SAID
-    assert not open_of(shown, NewTeamDialog)
+    assert not open_of(shown, UnifiedNewDialog)
     picked = next(s for s in snap.sessions.values() if s.cwd and s.title == "Fix the login redirect loop")
     shown.board.reveal(picked.session_id)
-    asked = by_key(qapp, shown, "T", NewTeamDialog)
-    assert asked.folder.text() == home_as_tilde(picked.cwd) and asked.form.taken == set(teams.load())
-    assert [(team.name, names) for team, names in asked.form.working] == [("shop", running - {gone})]  # at work
-    asked.name.setText("made-up-team")
-    asked.folder.setText(str(here))
-    asked.goal.setPlainText("Add a made-up checkout with tests")
+    asked = by_key(qapp, shown, "T", UnifiedNewDialog)
+    assert asked.mode == unifiednew.TEAM_MODE
+    assert folder_key(asked.primary_folder()) == folder_key(picked.cwd) and asked.team_form.taken == set(teams.load())
+    assert [(team.name, names) for team, names in asked.team_form.working] == [("shop", running - {gone})]  # at work
+    asked.filter.setText(str(here))
+    asked._enter_filter()
+    asked.set_team_name("made-up-team", auto=False)
+    asked.prompt.setPlainText("Add a made-up checkout with tests")
     asked.members.setPlainText("lead: hands out the work\napi: the made-up endpoints")
-    QTest.keyClick(asked.name, Qt.Key.Key_S, CTRL)
+    QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
     until(qapp, lambda: len(world.tabs) >= 2)
     team = teams.load()["made-up-team"]
     assert folder_key(team.cwd) == folder_key(str(here)) and not world.quiet
@@ -196,8 +202,8 @@ def test_t_brings_the_teams_panel_and_t_again_makes_a_new_team_started_members_f
 
 
 def test_the_teams_panels_new_team_button_opens_the_dialog(qapp, window):
-    """New team, in the Teams panel's head left of float: the new-team dialog, as T again does with the panel in
-    front."""
+    """New team, in the Teams panel's head left of float: the unified dialog in Team mode, as T again does
+    with the panel in front."""
     from tabmancer.desktop import main
 
     shown = window()
@@ -210,11 +216,12 @@ def test_the_teams_panels_new_team_button_opens_the_dialog(qapp, window):
     dock = shown.docks["Teams"]
     assert dock.property("bitRight") < head.mapTo(dock, button.geometry().topLeft()).x()  # Bit's room ends before it
     QTimer.singleShot(0, button.click)
-    until(qapp, lambda: isinstance(QApplication.activeWindow(), NewTeamDialog))
-    (asked,) = open_of(shown, NewTeamDialog)
+    until(qapp, lambda: isinstance(QApplication.activeWindow(), UnifiedNewDialog))
+    (asked,) = open_of(shown, UnifiedNewDialog)
+    assert asked.mode == unifiednew.TEAM_MODE
     asked.reject()
     qapp.processEvents()
-    assert not shown.docks["Teams"].visibleRegion().isEmpty() and not open_of(shown, NewTeamDialog)
+    assert not shown.docks["Teams"].visibleRegion().isEmpty() and not open_of(shown, UnifiedNewDialog)
 
 
 def test_a_new_team_while_another_tabmancer_changes_the_teams_is_not_made_and_said(qapp, window, world, tmp_path):
@@ -223,12 +230,13 @@ def test_a_new_team_while_another_tabmancer_changes_the_teams_is_not_made_and_sa
     before = teams.load()
     shown.show_teams()
     qapp.processEvents()
-    asked = by_key(qapp, shown, "T", NewTeamDialog)
-    asked.name.setText("made-up-team")
-    asked.folder.setText(str(here))
-    asked.goal.setPlainText("Add a made-up checkout with tests")
+    asked = by_key(qapp, shown, "T", UnifiedNewDialog)
+    asked.filter.setText(str(here))
+    asked._enter_filter()
+    asked.set_team_name("made-up-team", auto=False)
+    asked.prompt.setPlainText("Add a made-up checkout with tests")
     with config.locked(teams.FILE):
-        QTest.keyClick(asked.name, Qt.Key.Key_S, CTRL)
+        QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
     qapp.processEvents()
     assert said(shown) == teams.not_saved_words("made-up-team was not made", config.Busy(teams.FILE))
     assert look.AMBER in shown.bit_line.styleSheet() and teams.load() == before and not world.tabs

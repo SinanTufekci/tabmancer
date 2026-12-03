@@ -81,10 +81,10 @@ from tabmancer.desktop import (
 )
 from tabmancer.desktop.cleanup import CleanupDialog
 from tabmancer.desktop.history import HEADING as MESSAGES
-from tabmancer.desktop.newteam import NewTeamDialog
 from tabmancer.desktop.stats import StatsDialog
 from tabmancer.desktop.table import COLUMN, PARTS
 from tabmancer.desktop.teamkeysdialogs import AddMembersDialog
+from tabmancer.desktop.unifiednew import UnifiedNewDialog
 from tabmancer.desktop.wrapped import WrappedDialog
 from tabmancer.keys import KEYS
 from tabmancer.launch import Mode
@@ -364,7 +364,7 @@ def test_t_puts_the_keys_on_the_teams_panel_and_enter_on_a_teams_card_eases_it_o
     shown.actions_by_key["T"].trigger()
     qapp.processEvents()
     assert shown.teams_in_front() and space.focused is None and not listed.visibleRegion().isEmpty()
-    assert not [d for d in shown.findChildren(NewTeamDialog) if d.isVisible()]
+    assert not [d for d in shown.findChildren(UnifiedNewDialog) if d.isVisible()]
     shown.table.setFocus()  # back on the list: Enter on a team's card eases the space onto that team
     last = shown.snap.view.teams[-1]
     assert shown.board.reveal(VM.TEAM_CARD + last.name)
@@ -620,7 +620,7 @@ def test_ctrl_k_lists_every_key_and_runs_the_menus_own_action(qapp, window):
     QTest.keyClick(bar.line, Qt.Key.Key_Return)
     assert len(ran) == 1 and not bar.isVisible()  # the menu's own action ran (T: the Teams panel)
     assert shown.teams_in_front()
-    assert not [d for d in shown.findChildren(NewTeamDialog) if d.isVisible()]
+    assert not [d for d in shown.findChildren(UnifiedNewDialog) if d.isVisible()]
     assert (commandbar.KEY, "commands") in main.KEY_BAR and commandbar.KEY not in shown.keybar.dim
 
 

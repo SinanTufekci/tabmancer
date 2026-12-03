@@ -308,6 +308,14 @@ DEMO_LINEUP = ("Team size: 3, because the endpoints, the pages and the tests can
                "web: the pages that use them [src/web] @sonnet @high\n"
                "tests: tests for both, end to end [tests] @sonnet @medium")
 DEMO_ROUTE = "Pick: sonnet medium 300k\nWhy: a routine change, well defined"  # the router's answer
+DEMO_UNIFIED_SINGLE = ("Decision: single\nCLI: claude\nPick: sonnet medium 300k\n"
+                       "Why: focused task, faster in one session")
+DEMO_UNIFIED_TEAM = ("Decision: new team\nTeam name: checkout-flow\n"
+                     "Why: API, UI and tests can proceed in parallel across separate files\n"
+                     "lead: plans the work, hands it out and checks it @opus @high\n"
+                     "api: checkout endpoints [src/api] @sonnet @medium\n"
+                     "ui: payment screens [src/ui] @agy\n"
+                     "tests: end-to-end checkout tests [tests] @sonnet @medium")
 GIT = {  # project -> (changed, to push): what the sidebar's ± and ↑ show
     "pcb-router": (3, 0), "web-app": (0, 2), "docs-site": (1, 0),
 }
@@ -402,6 +410,9 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
             return DEMO_LINEUP
         if prompt.startswith(router.PROMPT_START):  # the new-session dialog's router
             return DEMO_ROUTE
+        from . import unirouter
+        if prompt.startswith(unirouter.PROMPT_START):  # the unified desktop dialog's Ctrl+R
+            return DEMO_UNIFIED_TEAM if len(prompt.split("<task>", 1)[-1].split("</task>", 1)[0].split()) >= 8 else DEMO_UNIFIED_SINGLE
         return HANDOVER_ANSWER if prompt.startswith(handover.INSTRUCTIONS) else SUMMARY_ANSWER
 
     def git(folder: str):

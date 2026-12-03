@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **One dialog for a new session or a new team, with a cross-CLI router.** In the desktop window,
+  `n` (Session mode) and `T` / **New team** (Team mode) now open one unified dialog (`Ctrl+M` or
+  the top toggle switches between them). Enter in the prompt/goal box adds a newline; `Ctrl+E`
+  improves it; `Ctrl+R` asks one router call (reading the project, active teams, enabled CLIs, and
+  live quotas) to pick a single session, a new team (with an auto-suggested short name and mixed
+  Claude Code, Antigravity, and Codex members when appropriate), joining an active team, or telling
+  an active team. Session mode keeps multi-project ticking and quick blank-prompt launch on Enter in
+  the folder list; Team mode keeps presets, `lead decides`, role preview (`Ctrl+G`), worktrees
+  (`Ctrl+O`), tabs/background (`Ctrl+B`), Context and Advisor picks. Standalone Codex launches now
+  also accept a router-chosen model (`-m`). The terminal dashboard (frozen) is unchanged.
 - **The dashboards say Antigravity, not agy,** wherever they name the CLI: the top bar's model chain,
   Bit's line, the quota and pick words, the router's line, the new-session form, a handover's way,
   a member's model line and card tag, the Context cell and the Teams legend, in the window and the

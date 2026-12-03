@@ -134,6 +134,9 @@ class Launch:
             return ["codex", "fork", *more, self.session_id]
         if self.mode is Mode.CONTINUE:
             return ["codex", "resume", *more, "--last"]  # the most recent session in this folder
+        if self.model and "-m" not in more and "--model" not in more and re.match(r"(?i)^(gpt-|o\d|codex-)[\w.\-]*$",
+                                                                                   self.model):
+            more = ["-m", self.model, *more]
         return ["codex", *more, *prompt]
 
     def _agy_argv(self) -> list[str]:

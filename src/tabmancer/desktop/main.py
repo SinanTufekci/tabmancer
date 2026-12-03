@@ -127,11 +127,11 @@ from . import (
     look,
     monitor,
     newsession,
-    newteam,
     peek,
     teamgraph,
     teamkeysdialogs,
     tray,
+    unifiednew,
 )
 from .backgrounds import OPEN, BackgroundDialog, Jobs
 from .board import Board
@@ -1787,20 +1787,39 @@ class MainWindow(QMainWindow):
 
     # --- n and T: fresh sessions, a new team -------------------------------------------------------------
 
-    def new_sessions_key(self) -> None:
-        """n: fresh sessions in several projects at once (NewSessionDialog), as the terminal dashboard's n
-        starts them; the project the rail narrows to comes ticked."""
+    def _working_teams(self) -> list[tuple[teams.Team, set[str]]]:
+        snap = self.snap
+        working: list[tuple[teams.Team, set[str]]] = []
+        for state in snap.team_states.values() if snap is not None else []:
+            open_now = {name for name, s in self.members_now(state).items() if s is not None and s.exit is Exit.RUNNING}
+            if open_now:
+                working.append((state.team, open_now))
+        return working
+
+    def _open_unified(self, initial_mode: str, ticked: set[str], initial_folder: str = "") -> None:
         snap = self.snap
         found = newforms.projects(list(snap.sessions.values()) if snap is not None else [])
-        ticked = {self.project} if self.project != VM.ALL_PROJECTS else set()
-        asked = newsession.NewSessionDialog(self, found, ticked, self.asker, self.accent)
-        asked.requested.connect(self.start_new)
+        asked = unifiednew.UnifiedNewDialog(
+            self, found, ticked, set(teams.load(UI_TRIES)), self._working_teams(),
+            self.asker, self.accent, initial_mode=initial_mode, initial_folder=initial_folder,
+        )
+        asked.session_requested.connect(self.start_unified_sessions)
+        asked.team_made.connect(self.team_made)
         asked.open()
 
+    def new_sessions_key(self) -> None:
+        """n: unified New session / team dialog opened in Session mode; the rail's project comes ticked."""
+        ticked = {self.project} if self.project != VM.ALL_PROJECTS else set()
+        self._open_unified(unifiednew.SESSION_MODE, ticked)
+
+    def start_unified_sessions(self, request: unifiednew.SessionRequest) -> None:
+        """Session mode submission: one fresh session per ticked folder with the prompt kept whole."""
+        if not request.folders:
+            return
+        self.engine.open(unifiednew.build_launches(request))
+
     def start_new(self, request: newforms.Request) -> None:
-        """n's Enter: a fresh session in each folder for each line, or the lines linked as a team of peers,
-        saved under the teams' lock (UI_TRIES: ~75 ms at most here), started and shown in the Teams panel.
-        Nothing starts, and that is said, while another tabmancer changes the teams or teams.json can't be read."""
+        """Legacy newforms.Request launcher (kept for callers constructing requests directly)."""
         if not request.folders:
             return
         try:
@@ -1815,23 +1834,11 @@ class MainWindow(QMainWindow):
         self.show_new_team(built.team.name)
 
     def new_team(self) -> None:
-        """T again with the Teams panel in front (teams_key), or New team in its head: a new team
-        (NewTeamDialog), as the terminal dashboard's T makes one. In team_folder; the folder box
-        completes the folders the sessions are in, newest first; a goal a team at work has already, or adds
-        to, is pointed at that team (its open members as the last reading has them)."""
-        snap = self.snap
-        sessions = list(snap.sessions.values()) if snap is not None else []
-        newest = sorted(sessions, key=lambda s: s.last_active, reverse=True)
-        folders = list(dict.fromkeys(s.cwd for s in newest if s.cwd))
-        working: list[tuple[teams.Team, set[str]]] = []
-        for state in snap.team_states.values() if snap is not None else []:
-            open_now = {name for name, s in self.members_now(state).items() if s is not None and s.exit is Exit.RUNNING}
-            if open_now:
-                working.append((state.team, open_now))
-        asked = newteam.NewTeamDialog(self, self.team_folder(), set(teams.load(UI_TRIES)), folders, working,
-                                      self.asker, self.accent)
-        asked.made.connect(self.team_made)
-        asked.open()
+        """T again with the Teams panel in front (teams_key), or New team in its head: unified dialog
+        opened directly in Team mode on team_folder."""
+        folder = self.team_folder()
+        ticked = {folder_key(folder)} if folder else set()
+        self._open_unified(unifiednew.TEAM_MODE, ticked, initial_folder=folder)
 
     def team_folder(self) -> str:
         """Where T's new team starts: the project the rail narrows to, else the picked session's folder (a
