@@ -1493,19 +1493,33 @@ def test_bit_v2_drag_pendulum_swings_and_hover_gaze_stays_zero_timer(qapp, stage
     assert pet.life.gaze == (0.0, 0.0)
 
 
-def test_bit_jetpack_fires_on_cross_panel_flight_and_lands_with_squash(qapp):
-    bit = on(C, 90.0)
-    bit.hop_to((10.0, A.y), A.name)
-    assert bit.action == "hop" and bit.jetpack is True
-    state = bit.jetpack_state()
-    assert state is not None and state[0] > 0
-    pm = bitpet.sprite(bit.picture(ACCENT), jetpack=state)
-    assert pm.devicePixelRatio() == float(bitpet.RENDER_SCALE)
-    for _ in range(100):
-        bit.advance(WIDE, HIGH)
-        if bit.action != "hop":
-            break
-    assert bit.on == A.name and bit.jetpack is False and bit.land_bounce > 0
+def test_bit_jetpack_fires_on_cross_panel_flight_and_lands_with_squash(qapp, stage):
+    for style in bitpet.JET_STYLES:
+        bit = on(C, 90.0)
+        bit.hop_to((10.0, A.y), A.name, style=style)
+        assert bit.action == "hop" and bit.jetpack is True and bit.jet_style == style
+        assert bit.hop_for >= bitpet.JET_FRAMES[0]
+        state = bit.jetpack_state()
+        assert state is not None and state[0] > 0
+        pm = bitpet.sprite(bit.picture(ACCENT), jetpack=state)
+        assert pm.devicePixelRatio() == float(bitpet.RENDER_SCALE)
+        for _ in range(160):
+            bit.advance(WIDE, HIGH)
+            bit.picture(ACCENT)
+            if bit.action != "hop":
+                break
+        assert bit.on == A.name and bit.jetpack is False and bit.land_bounce > 0
+
+    # World-space smoke/spark puffs appear during flight and clear cleanly when finished
+    _host, pet, _ = stage()
+    settle(qapp, pet)
+    pet.life.hop_to((pet.life.x + 60.0, pet.life.y), pet.life.on or bitpet.WINDOW_FLOOR, jetpack=True, style="swoop")
+    for _ in range(8):
+        pet.step()
+    assert pet.stage.glow.puffs and pet.stage.glow.isVisible()
+    settle(qapp, pet)
+    assert not pet.stage.glow.puffs and not pet.stage.glow.isVisible() and "frames" not in running(pet)
+
     calm = on(C, 90.0)
     calm.calm = True
     calm.hop_to((10.0, A.y), A.name)

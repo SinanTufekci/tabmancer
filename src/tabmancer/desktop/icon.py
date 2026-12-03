@@ -22,8 +22,8 @@ from .. import bithead
 
 APP_ID = bithead.APP_ID  # the taskbar's name for the app; the desktop shortcut carries it too (shortcuts)
 
-# The tray at 100, 125, 150 and 200 %, title bars, Alt+Tab: each drawn for itself.
-SIZES = (16, 20, 24, 30, 32, 36, 40, 48, 64)
+# The tray at 100, 125, 150 and 200 %, title bars, taskbar, Alt+Tab: each drawn for itself.
+SIZES = (16, 20, 24, 30, 32, 36, 40, 48, 64, 128)
 RIM, ANTENNA, PAINTS, SIDES = bithead.RIM, bithead.ANTENNA, bithead.PAINTS, bithead.SIDES
 
 

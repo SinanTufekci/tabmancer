@@ -56,7 +56,8 @@ SIDES = ((1, 0), (-1, 0), (0, 1), (0, -1))
 # The .ico's sizes: the desktop at 100 to 200 % (32 to 64), the taskbar and lists (16 to 40), Explorer's large
 # and extra large icons (128, 256; 256 kept as PNG, as Windows wants it there).
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
-ICO_NAME = "tabmancer.ico"
+# Versioned filename busts Windows Explorer's persistent per-path iconcache_*.db when the art changes.
+ICO_NAME = "tabmancer-v2.ico"
 
 
 def _rrect(x: float, y: float, cx: float, cy: float, hx: float, hy: float, r: float) -> float:
@@ -225,6 +226,12 @@ def _notify_shell() -> None:
     try:
         ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)  # SHCNE_ASSOCCHANGED, SHCNF_IDLIST
     except (AttributeError, OSError):
+        pass
+    try:
+        import subprocess
+        subprocess.Popen(["ie4uinit.exe", "-show"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:
         pass
 
 

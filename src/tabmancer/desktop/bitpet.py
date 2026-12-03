@@ -150,12 +150,13 @@ HOP_ARC = 8.0  # octant pixels a hop rises over the straight way, and more for a
 HOP_CLIMB = 0.35
 HOP_PACE = 2.5  # octant pixels a frame on a hop, between HOP_FRAMES
 HOP_FRAMES = (8, 30)
-JET_DIST = 14.0  # octant pixels: a cross-panel hop this far (or climbing up) fires the jetpack (not in calm)
-JET_CLIMB = 6.0
-JET_ARC = 13.0
-JET_PACE = 2.0
-JET_FRAMES = (18, 38)
-JET_CHANCE = 0.24  # lively idle chance to take a patrol jetpack flight to another panel's floor
+JET_DIST = 26.0  # octant pixels: a cross-panel hop this far (or climbing up) fires the jetpack (not in calm)
+JET_CLIMB = 10.0
+JET_ARC = 18.0
+JET_PACE = 0.80  # graceful cruise speed (~1.6 to 3.2 s at 30 fps)
+JET_FRAMES = (48, 96)
+JET_CHANCE = 0.28  # lively idle chance to take a varied jetpack flight across the window
+JET_STYLES = ("arc", "swoop", "hover", "loop")
 GRAVITY = 0.18  # octant pixels a frame, a frame: a drop falls slow at first and faster on (no faster than FALL_MOST)
 FALL_MOST = 4.0
 FALL_SLIDE = 1.5  # octant pixels a frame it drifts across while falling, onto its floor's span
@@ -292,6 +293,9 @@ class Life:
         self.hop: tuple[Spot, Spot, str] | None = None  # a hop: from, to, onto which floor...
         self.hop_for = 0  # ...in this many frames
         self.jetpack = False  # this hop flies with Bit's twin-nozzle jetpack
+        self.jet_style = "arc"  # arc, swoop, hover, or loop
+        self.flights = 0  # cycles through JET_STYLES so consecutive flights stay varied
+        self.last_flight_from = ""  # avoids ping-ponging right back to the previous panel
         self.ahead: Spot | None = None  # a run's place past a hop onto another floor
         self.fall_to: str | None = None  # the floor a drop falls onto
         self.fall_speed = 0.0
@@ -367,23 +371,30 @@ class Life:
                 and here.y - ledge.y <= HOP_UP_MOST]
         return min(near, key=lambda found: (abs(found[1].y - here.y), found[0]))[1] if near else None
 
-    def hop_to(self, to: Spot, name: str, jetpack: bool | None = None) -> None:
-        """A hop (or jetpack flight, across wider gaps or climbs) onto a floor (to: where it lands there); a run
-        goes on from where it lands."""
+    def hop_to(self, to: Spot, name: str, jetpack: bool | None = None, style: str = "") -> None:
+        """A hop (or graceful multi-style jetpack flight across wider gaps/climbs) onto a floor (to: where it
+        lands there); a run goes on from where it lands."""
         start = (self.x, self.y)
         dist = math.dist(start, to)
         use_jet = (not self.calm) and (
             jetpack if jetpack is not None else (dist >= JET_DIST or (start[1] - to[1]) >= JET_CLIMB)
         )
         if use_jet:
-            frames = round(dist / JET_PACE)
+            chosen = style if style in JET_STYLES else JET_STYLES[self.flights % len(JET_STYLES)]
+            self.flights += 1
+            extra = 16 if chosen == "hover" else (10 if chosen == "loop" else 0)
+            frames = round(dist / JET_PACE) + extra
             count = max(JET_FRAMES[0], min(JET_FRAMES[1], frames))
         else:
+            chosen = "arc"
             frames = round(dist / HOP_PACE)
             count = max(HOP_FRAMES[0], min(HOP_FRAMES[1], frames))
+        origin = self.on or ""
         self.face(to[0] - self.x)
         self.start("hop", count)
-        self.hop, self.hop_for, self.jetpack, self.on = (start, to, name), self.left, use_jet, None
+        self.hop, self.hop_for, self.jetpack, self.jet_style, self.on = (start, to, name), self.left, use_jet, chosen, None
+        if use_jet and origin:
+            self.last_flight_from = origin
 
     def landed(self) -> None:
         """A hop down where it went: on that floor (gone meanwhile: falling to the one under it); a run past the
@@ -546,14 +557,37 @@ class Life:
         else:
             choices = bitmoves.WORK_CHOICES if self.working else bitmoves.IDLE_CHOICES
         here = self.floor_for(wide, high)
-        # Occasional joyful jetpack patrol flight to another panel's floor when lively!
-        if not self.calm and HOP_CHANCE > 0 and here is not None and not self.slim():
+        # Occasional joyful jetpack patrol flight to a varied floor/spot (weighted by roomy width, avoiding corners)
+        if not self.calm and HOP_CHANCE > 0 and here is not None and here.name and not self.slim():
             others = [ledge for ledge in self.ledges if ledge.name != here.name and not ledge.slim]
+            same_wide = bool(others) and (here.right - here.left >= 55.0)
             if others and self.rng.random() < JET_CHANCE:
-                dest = self.rng.choice(others)
-                target_x = dest.at(self.rng.uniform(0.15, 0.85))
-                self.hop_to((target_x, dest.y), dest.name, jetpack=True)
-                return
+                candidates: list[tuple[Ledge, float]] = []
+                for ledge in others:
+                    weight = max(12.0, ledge.right - ledge.left)
+                    if ledge.name == self.last_flight_from and len(others) > 1:
+                        weight *= 0.25  # strongly prefer exploring a fresh panel rather than ping-ponging
+                    candidates.append((ledge, weight))
+                if same_wide:
+                    candidates.append((here, (here.right - here.left) * 0.45))
+                total_w = sum(w for _, w in candidates)
+                pick_w = self.rng.uniform(0.0, total_w)
+                dest = candidates[-1][0]
+                acc = 0.0
+                for ledge, w in candidates:
+                    acc += w
+                    if pick_w <= acc:
+                        dest = ledge
+                        break
+                if dest.name == here.name:
+                    # Fly to the opposite side of the same roomy floor!
+                    on_left = here.along(self.x) < 0.5
+                    target_x = dest.at(self.rng.uniform(0.65, 0.90) if on_left else self.rng.uniform(0.10, 0.35))
+                else:
+                    target_x = dest.at(self.rng.uniform(0.15, 0.85))
+                if math.dist((self.x, self.y), (target_x, dest.y)) >= 20.0:
+                    self.hop_to((target_x, dest.y), dest.name, jetpack=True)
+                    return
         action = self.rng.choice(choices)
         way = (self.rng.uniform(here.left, here.right) - self.x) if here is not None else 0.0
         if bitmoves.TRAITS[action].speed and abs(way) < LEAST_ROOM:
@@ -715,12 +749,40 @@ class Life:
         speed = self.speed()
         if self.action == "hop" and self.hop is not None:
             (x0, y0), (x1, y1), _ = self.hop
-            raw_done = min(1.0, self.beat / max(1, self.hop_for))
-            done = bitmoves.ease(raw_done) if self.jetpack else raw_done
-            base_arc = JET_ARC if self.jetpack else HOP_ARC * (0.5 if self.calm else 1.0)
-            rise = base_arc + max(0.0, y0 - y1) * HOP_CLIMB
-            self.x = x0 + (x1 - x0) * done
-            self.y = y0 + (y1 - y0) * done - 4 * rise * raw_done * (1 - raw_done)
+            raw = min(1.0, self.beat / max(1, self.hop_for))
+            if self.jetpack:
+                # 0..0.14: ignition on pad; 0.14..0.90: styled flight curve; 0.90..1.0: soft retro touchdown
+                if raw < 0.14:
+                    u = 0.0
+                else:
+                    u = min(1.0, (raw - 0.14) / 0.86)
+                if self.jet_style == "hover":
+                    # Smoothly fly halfway (0..0.38), pause & hover (0.38..0.62), then zoom to target (0.62..1.0)
+                    if u < 0.38:
+                        prog = 0.5 * bitmoves.ease(u / 0.38)
+                    elif u < 0.62:
+                        prog = 0.5
+                    else:
+                        prog = 0.5 + 0.5 * bitmoves.ease((u - 0.62) / 0.38)
+                    hover_bob = math.sin((u - 0.38) * 18.0) * 1.4 if 0.38 <= u <= 0.62 else 0.0
+                    rise = JET_ARC + max(0.0, y0 - y1) * HOP_CLIMB
+                    self.x = x0 + (x1 - x0) * prog
+                    self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise + hover_bob
+                elif self.jet_style == "swoop":
+                    prog = bitmoves.ease(u)
+                    rise = JET_ARC * 0.85 + max(0.0, y0 - y1) * HOP_CLIMB
+                    wave = math.sin(2 * math.pi * u) * 5.5 * math.sin(math.pi * u)
+                    self.x = x0 + (x1 - x0) * prog
+                    self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise - wave
+                else:  # "arc" or "loop"
+                    prog = bitmoves.ease(u)
+                    rise = (JET_ARC * 1.15 if self.jet_style == "loop" else JET_ARC) + max(0.0, y0 - y1) * HOP_CLIMB
+                    self.x = x0 + (x1 - x0) * prog
+                    self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise
+            else:
+                rise = HOP_ARC * (0.5 if self.calm else 1.0) + max(0.0, y0 - y1) * HOP_CLIMB
+                self.x = x0 + (x1 - x0) * raw
+                self.y = y0 + (y1 - y0) * raw - 4 * rise * raw * (1 - raw)
         elif self.action == "fall":
             self.fall()
         elif speed and self.goal is not None:
@@ -744,7 +806,8 @@ class Life:
                 self.x = here.holds(self.x)
                 onto = None if self.calm else self.neighbour(here, across)
                 if onto is not None and self.rng.random() < HOP_CHANCE:
-                    self.hop_to((onto.holds(onto.left + 4 if across > 0 else onto.right - 4), onto.y), onto.name)
+                    self.hop_to((onto.holds(onto.left + 4 if across > 0 else onto.right - 4), onto.y),
+                                onto.name, jetpack=False)
                 else:
                     across = -across
             self.heading = (across, 0.0)
@@ -865,15 +928,16 @@ class Life:
                     bitart.Effect("dust", 55 + spread, 76, size=0.85 - step * 0.2, alpha=0.85 - step * 0.25),
                 ))
         elif self.action == "hop" and self.jetpack and not self.calm:
-            done = min(1.0, self.beat / max(1, self.hop_for))
+            raw = min(1.0, self.beat / max(1, self.hop_for))
+            u = 0.0 if raw < 0.14 else min(1.0, (raw - 0.14) / 0.86)
             direc = self.direction
-            bob = math.sin(self.beat * 0.65)
-            if done < 0.14:
+            bob = math.sin(self.beat * 0.55)
+            if raw < 0.14:
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
-                    lift=2.0,
-                    squash=0.88,
-                    head_y=1.5,
+                    lift=1.5,
+                    squash=0.86,
+                    head_y=1.8,
                     turn=direc * 14.0,
                     lean=direc * 6.0,
                     tucked=False,
@@ -889,20 +953,59 @@ class Life:
                     bitart.Effect("dust", 43, 76, 0.8, 0.8),
                     bitart.Effect("dust", 67, 76, 0.8, 0.8),
                 ))
-            elif done < 0.80:
+            elif self.jet_style == "hover" and 0.36 <= u <= 0.64:
+                # Mid-air scout hover: gentle bob, curious glance left & right!
+                glance = math.sin((u - 0.36) / 0.28 * 2 * math.pi)
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=9.5 + bob * 1.3,
+                    squash=1.02,
+                    turn=glance * 20.0,
+                    lean=glance * 4.0,
+                    tilt=glance * 5.0,
+                    tucked=True,
+                    left=bitart.Arm("hang", 24 + bob * 6),
+                    right=bitart.Arm("hang", 24 - bob * 6),
+                    eyes="open",
+                    look=(glance * 3.0, 1.0),
+                    antenna=glance * 10.0,
+                    beacon=0.95,
+                    chest=0.9,
+                ))
+            elif self.jet_style == "loop" and 0.32 <= u <= 0.68:
+                # Joyful 360-degree mid-air spin with star eyes!
+                spin_t = (u - 0.32) / 0.36
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=10.5,
+                    squash=1.05,
+                    turn=(direc * 28.0 + direc * 360.0 * bitmoves.ease(spin_t)) % 360.0,
+                    lean=direc * 10.0,
+                    tucked=True,
+                    left=bitart.Arm("hang", 54),
+                    right=bitart.Arm("hang", 54),
+                    eyes="star",
+                    antenna=-direc * 16.0,
+                    beacon=1.0,
+                    chest=1.0,
+                ))
+                if self.beat % 4 < 2:
+                    effects.append(bitart.Effect("spark", 55 - direc * 22, 26, size=0.9))
+            elif raw < 0.86:
+                wave_pitch = math.cos(2 * math.pi * u) * 5.0 if self.jet_style == "swoop" else 0.0
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=10.0 + bob * 1.2,
                     squash=1.05,
                     turn=direc * 28.0,
-                    lean=direc * 18.0,
+                    lean=direc * (18.0 + wave_pitch),
                     tilt=-direc * 6.0,
                     tucked=False,
                     left_foot=3.2 + bob * 0.8,
                     right_foot=1.8 - bob * 0.8,
                     left=bitart.Arm("hang", 32 - direc * 8),
                     right=bitart.Arm("hang", 32 + direc * 8),
-                    eyes="star" if (self.beat // 6) % 3 == 0 else "happy",
+                    eyes="star" if (self.beat // 8) % 3 == 0 else "happy",
                     look=(direc * 3.0, -0.5),
                     antenna=-direc * (22.0 + bob * 3.0),
                     beacon=1.0,
@@ -911,7 +1014,7 @@ class Life:
             else:
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
-                    lift=6.0,
+                    lift=5.5,
                     squash=1.03,
                     turn=direc * 12.0,
                     lean=-direc * 10.0,
@@ -1458,11 +1561,55 @@ class Glow(QWidget):
         self.landing = QRect()  # where its feet would go: Bit's picture's width, on the line
         self.colour = QColor(look.ACCENT)
         self.level = 0.0
+        self.puffs: list[list[float]] = []  # world-space jetpack smoke & sparks: [x, y, r, alpha, vx, vy, spark]
         self.fader = QVariantAnimation(self)
         self.fader.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.fader.valueChanged.connect(self.fade_to)
         self.fader.finished.connect(self.faded)
         self.hide()
+
+    def puff(self, x: float, y: float, vx: float, vy: float, spark: bool = False) -> None:
+        """Spawn a world-space exhaust smoke puff or glowing orange spark behind Bit's jetpack."""
+        window = self.parentWidget()
+        if window is not None and self.geometry() != window.rect():
+            self.setGeometry(window.rect())
+        if len(self.puffs) >= 36:
+            del self.puffs[0]
+        self.puffs.append([x, y, 2.0 if spark else 3.2, 210.0 if spark else 120.0, vx, vy, 1.0 if spark else 0.0])
+        if not self.isVisible():
+            self.show()
+        self.update()
+
+    def tick_puffs(self) -> bool:
+        """Advance and fade exhaust puffs one frame; hides the overlay once empty & unlit."""
+        if not self.puffs:
+            return False
+        alive: list[list[float]] = []
+        for puff in self.puffs:
+            puff[0] += puff[4]
+            puff[1] += puff[5]
+            spark = puff[6] > 0.5
+            puff[2] += -0.05 if spark else 0.16
+            puff[3] -= 13.0 if spark else 5.2
+            if puff[3] > 6.0 and puff[2] > 0.5:
+                alive.append(puff)
+        self.puffs = alive
+        if self.puffs:
+            self.update()
+            return True
+        if self.level <= 0.0 and not self.lights:
+            self.hide()
+        else:
+            self.update()
+        return False
+
+    def clear_puffs(self) -> None:
+        if self.puffs:
+            self.puffs.clear()
+            if self.level <= 0.0 and not self.lights:
+                self.hide()
+            else:
+                self.update()
 
     def light(self, lights: Iterable[Light], colour: QColor, ms: int) -> None:
         """Every one of lights on, fading in over ms (0: at once)."""
@@ -1501,23 +1648,35 @@ class Glow(QWidget):
 
     def faded(self) -> None:
         if self.level <= 0.0:
-            self.hide()
             self.lights, self.target, self.landing = (), "", QRect()
+            if not self.puffs:
+                self.hide()
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        if not self.lights or self.level <= 0.0:
+        has_lights = bool(self.lights and self.level > 0.0)
+        if not has_lights and not self.puffs:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setOpacity(self.level)
-        quiet = look.qcolor(look.TEXT)
-        for light in self.lights:
-            if light.name != self.target:
-                self.floor(painter, light, quiet, GLOW_TONES["strip"][0], GLOW_TONES["line"][0])
-        for light in self.lights:  # the one it lands on over the others
-            if light.name == self.target:
-                self.floor(painter, light, self.colour, GLOW_TONES["strip"][1], GLOW_TONES["line"][1])
-                self.edge(painter, light)
+        if self.puffs:
+            painter.setPen(Qt.PenStyle.NoPen)
+            for px, py, rad, alpha, _vx, _vy, spark in self.puffs:
+                a = max(0, min(255, round(alpha)))
+                if spark > 0.5:
+                    painter.setBrush(QColor(255, 192, 92, a))
+                else:
+                    painter.setBrush(QColor(186, 198, 214, a))
+                painter.drawEllipse(QPointF(px, py), rad, rad)
+        if has_lights:
+            painter.setOpacity(self.level)
+            quiet = look.qcolor(look.TEXT)
+            for light in self.lights:
+                if light.name != self.target:
+                    self.floor(painter, light, quiet, GLOW_TONES["strip"][0], GLOW_TONES["line"][0])
+            for light in self.lights:  # the one it lands on over the others
+                if light.name == self.target:
+                    self.floor(painter, light, self.colour, GLOW_TONES["strip"][1], GLOW_TONES["line"][1])
+                    self.edge(painter, light)
         painter.end()
 
     @staticmethod
@@ -2002,11 +2161,12 @@ class Pet(QWidget):
                 and not (window is not None and window.isMinimized()))
 
     def go(self) -> None:
-        """The frame timer while Bit moves; still, the single-shot timers for what comes next."""
+        """The frame timer while Bit moves (or jetpack smoke finishes fading); still, the single-shot timers."""
         if not self.lively():
             self.ticker.stop()
             return
-        if self.life.moving():
+        has_puffs = self.stage is not None and bool(self.stage.glow.puffs)
+        if self.life.moving() or has_puffs:
             if not self.ticker.isActive():
                 self.ticker.start()
             return
@@ -2048,6 +2208,19 @@ class Pet(QWidget):
     def step(self) -> None:
         self.life.advance(*self.room())
         self.draw()
+        if self.stage is not None:
+            self.stage.glow.tick_puffs()
+            jet = self.life.jetpack_state()
+            if jet is not None and not self.at.isNull():
+                _thrust, phase, direc = jet
+                if phase % 2 == 0:
+                    nx = self.at.center().x() - direc * 9.0
+                    ny = self.at.bottom() - 7.0
+                    self.stage.glow.puff(nx, ny, -direc * 0.9, 0.55, spark=False)
+                if phase == 1:
+                    nx = self.at.center().x() - direc * 7.0 + self.life.rng.uniform(-3.0, 3.0)
+                    ny = self.at.bottom() - 8.0
+                    self.stage.glow.puff(nx, ny, -direc * 1.4, 1.1, spark=True)
         self.go()
 
     def blink(self) -> None:
@@ -2239,6 +2412,7 @@ class Pet(QWidget):
         self.pause()
         self.hand, self.dragging = None, False
         if self.stage is not None:
+            self.stage.glow.clear_puffs()
             self.stage.glow.dim(0)
         self.draw()  # its panel closed: no Bit anywhere
 
