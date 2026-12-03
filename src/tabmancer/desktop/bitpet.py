@@ -68,6 +68,7 @@ from PySide6.QtGui import (
     QColor,
     QFontMetrics,
     QHideEvent,
+    QHoverEvent,
     QImage,
     QMouseEvent,
     QPainter,
@@ -107,8 +108,8 @@ BUBBLE_TAIL = 6  # the bubble's point towards Bit
 BUBBLE_GAP = 2  # between the point and Bit's picture
 BUBBLE_EDGE = 6  # the bubble stays this far in from the window's edges
 BLINK_MS = (3500, 8000)
-MOVE_MS = (25_000, 70_000)  # a move this often, standing about...
-WORK_MOVE_MS = (8_000, 20_000)  # ...and at the laptop this often while sessions work
+MOVE_MS = (6_000, 16_000)  # a lively move this often, standing about...
+WORK_MOVE_MS = (5_000, 14_000)  # ...and at the laptop this often while sessions work
 CALL_FOR = 48  # frames of a call (bitmoves' call: the arms up, waved and down again)
 CALL_GAP_MS = 8_000  # between two calls while a session needs you
 CALL_HELD = 20  # motion off: a call held still at this frame, its arms up
@@ -149,6 +150,12 @@ HOP_ARC = 8.0  # octant pixels a hop rises over the straight way, and more for a
 HOP_CLIMB = 0.35
 HOP_PACE = 2.5  # octant pixels a frame on a hop, between HOP_FRAMES
 HOP_FRAMES = (8, 30)
+JET_DIST = 14.0  # octant pixels: a cross-panel hop this far (or climbing up) fires the jetpack (not in calm)
+JET_CLIMB = 6.0
+JET_ARC = 13.0
+JET_PACE = 2.0
+JET_FRAMES = (18, 38)
+JET_CHANCE = 0.24  # lively idle chance to take a patrol jetpack flight to another panel's floor
 GRAVITY = 0.18  # octant pixels a frame, a frame: a drop falls slow at first and faster on (no faster than FALL_MOST)
 FALL_MOST = 4.0
 FALL_SLIDE = 1.5  # octant pixels a frame it drifts across while falling, onto its floor's span
@@ -284,13 +291,14 @@ class Life:
         self.on: str | None = None  # ...the one it stands on (none in the air or held)
         self.hop: tuple[Spot, Spot, str] | None = None  # a hop: from, to, onto which floor...
         self.hop_for = 0  # ...in this many frames
+        self.jetpack = False  # this hop flies with Bit's twin-nozzle jetpack
         self.ahead: Spot | None = None  # a run's place past a hop onto another floor
         self.fall_to: str | None = None  # the floor a drop falls onto
         self.fall_speed = 0.0
         self.land_bounce = 0  # frames left of landing squash & dust after a drop or hop
         self.drag_swing = 0.0  # smoothed horizontal pendulum swing while dragged
         self.walk_turn = 0.0  # smooth 3/4 walk pivot (-24..+24 deg) so turn-arounds never snap
-        self.gaze = 0.0  # curious hover gaze (-1 left .. +1 right) while resting
+        self.gaze: tuple[float, float] = (0.0, 0.0)  # whole-window 2D cursor gaze (-1..1, -1..1)
 
     # --- its floors ------------------------------------------------------------------------------
 
@@ -359,19 +367,28 @@ class Life:
                 and here.y - ledge.y <= HOP_UP_MOST]
         return min(near, key=lambda found: (abs(found[1].y - here.y), found[0]))[1] if near else None
 
-    def hop_to(self, to: Spot, name: str) -> None:
-        """A hop onto a floor (to: where it lands there), an arc there (higher for a climb); a run goes on from
-        where it lands."""
+    def hop_to(self, to: Spot, name: str, jetpack: bool | None = None) -> None:
+        """A hop (or jetpack flight, across wider gaps or climbs) onto a floor (to: where it lands there); a run
+        goes on from where it lands."""
         start = (self.x, self.y)
-        frames = round(math.dist(start, to) / HOP_PACE)
+        dist = math.dist(start, to)
+        use_jet = (not self.calm) and (
+            jetpack if jetpack is not None else (dist >= JET_DIST or (start[1] - to[1]) >= JET_CLIMB)
+        )
+        if use_jet:
+            frames = round(dist / JET_PACE)
+            count = max(JET_FRAMES[0], min(JET_FRAMES[1], frames))
+        else:
+            frames = round(dist / HOP_PACE)
+            count = max(HOP_FRAMES[0], min(HOP_FRAMES[1], frames))
         self.face(to[0] - self.x)
-        self.start("hop", max(HOP_FRAMES[0], min(HOP_FRAMES[1], frames)))
-        self.hop, self.hop_for, self.on = (start, to, name), self.left, None
+        self.start("hop", count)
+        self.hop, self.hop_for, self.jetpack, self.on = (start, to, name), self.left, use_jet, None
 
     def landed(self) -> None:
         """A hop down where it went: on that floor (gone meanwhile: falling to the one under it); a run past the
         hop goes on."""
-        hop, self.hop = self.hop, None
+        hop, self.hop, self.jetpack = self.hop, None, False
         if hop is None:
             return
         _, (self.x, self.y), name = hop
@@ -456,9 +473,10 @@ class Life:
             self.carrying = False  # ...and a card's picture it held let go
         if action != "hop":
             self.hop = None
+            self.jetpack = False
         self.action, self.left, self.beat = action, frames, 0
         self.land_bounce = 0
-        self.gaze = 0.0
+        self.gaze = (0.0, 0.0)
         self.blend_from, self.blend_for = self.posed, None
 
     def rest(self) -> None:
@@ -527,8 +545,16 @@ class Life:
             choices = bitmoves.CALM_WORK_CHOICES if self.working else bitmoves.CALM_IDLE_CHOICES
         else:
             choices = bitmoves.WORK_CHOICES if self.working else bitmoves.IDLE_CHOICES
-        action = self.rng.choice(choices)
         here = self.floor_for(wide, high)
+        # Occasional joyful jetpack patrol flight to another panel's floor when lively!
+        if not self.calm and HOP_CHANCE > 0 and here is not None and not self.slim():
+            others = [ledge for ledge in self.ledges if ledge.name != here.name and not ledge.slim]
+            if others and self.rng.random() < JET_CHANCE:
+                dest = self.rng.choice(others)
+                target_x = dest.at(self.rng.uniform(0.15, 0.85))
+                self.hop_to((target_x, dest.y), dest.name, jetpack=True)
+                return
+        action = self.rng.choice(choices)
         way = (self.rng.uniform(here.left, here.right) - self.x) if here is not None else 0.0
         if bitmoves.TRAITS[action].speed and abs(way) < LEAST_ROOM:
             action = "look"  # no room to stroll
@@ -689,10 +715,12 @@ class Life:
         speed = self.speed()
         if self.action == "hop" and self.hop is not None:
             (x0, y0), (x1, y1), _ = self.hop
-            done = min(1.0, self.beat / max(1, self.hop_for))
-            rise = HOP_ARC * (0.5 if self.calm else 1.0) + max(0.0, y0 - y1) * HOP_CLIMB
+            raw_done = min(1.0, self.beat / max(1, self.hop_for))
+            done = bitmoves.ease(raw_done) if self.jetpack else raw_done
+            base_arc = JET_ARC if self.jetpack else HOP_ARC * (0.5 if self.calm else 1.0)
+            rise = base_arc + max(0.0, y0 - y1) * HOP_CLIMB
             self.x = x0 + (x1 - x0) * done
-            self.y = y0 + (y1 - y0) * done - 4 * rise * done * (1 - done)
+            self.y = y0 + (y1 - y0) * done - 4 * rise * raw_done * (1 - raw_done)
         elif self.action == "fall":
             self.fall()
         elif speed and self.goal is not None:
@@ -781,6 +809,14 @@ class Life:
             self.fall_to, self.fall_speed = None, 0.0
             self.land()
 
+    def jetpack_state(self) -> tuple[float, int, int] | None:
+        """(thrust, flame_phase_bucket, direction) while flying with the jetpack, else None."""
+        if self.action != "hop" or not self.jetpack:
+            return None
+        done = min(1.0, self.beat / max(1, self.hop_for))
+        thrust = 0.7 if done < 0.14 else (1.1 if done < 0.80 else 0.9)
+        return (thrust, self.beat % 4, self.direction)
+
     def picture(self, accent: bitart.Colour) -> bitart.Frame:
         """Bit this frame: the action's pose with what the life knows, out of the last move's pose."""
         red = bool(self.waiting)
@@ -828,6 +864,69 @@ class Life:
                     bitart.Effect("dust", 55 - spread, 76, size=0.85 - step * 0.2, alpha=0.85 - step * 0.25),
                     bitart.Effect("dust", 55 + spread, 76, size=0.85 - step * 0.2, alpha=0.85 - step * 0.25),
                 ))
+        elif self.action == "hop" and self.jetpack and not self.calm:
+            done = min(1.0, self.beat / max(1, self.hop_for))
+            direc = self.direction
+            bob = math.sin(self.beat * 0.65)
+            if done < 0.14:
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=2.0,
+                    squash=0.88,
+                    head_y=1.5,
+                    turn=direc * 14.0,
+                    lean=direc * 6.0,
+                    tucked=False,
+                    left=bitart.Arm("hang", 26),
+                    right=bitart.Arm("hang", 26),
+                    eyes="focused",
+                    look=(direc * 2.0, -1.5),
+                    antenna=-direc * 10.0,
+                    beacon=1.0,
+                    chest=1.0,
+                ))
+                effects.extend((
+                    bitart.Effect("dust", 43, 76, 0.8, 0.8),
+                    bitart.Effect("dust", 67, 76, 0.8, 0.8),
+                ))
+            elif done < 0.80:
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=10.0 + bob * 1.2,
+                    squash=1.05,
+                    turn=direc * 28.0,
+                    lean=direc * 18.0,
+                    tilt=-direc * 6.0,
+                    tucked=False,
+                    left_foot=3.2 + bob * 0.8,
+                    right_foot=1.8 - bob * 0.8,
+                    left=bitart.Arm("hang", 32 - direc * 8),
+                    right=bitart.Arm("hang", 32 + direc * 8),
+                    eyes="star" if (self.beat // 6) % 3 == 0 else "happy",
+                    look=(direc * 3.0, -0.5),
+                    antenna=-direc * (22.0 + bob * 3.0),
+                    beacon=1.0,
+                    chest=0.95,
+                ))
+            else:
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=6.0,
+                    squash=1.03,
+                    turn=direc * 12.0,
+                    lean=-direc * 10.0,
+                    tilt=direc * 4.0,
+                    tucked=False,
+                    left_foot=1.5,
+                    right_foot=0.5,
+                    left=bitart.Arm("hang", 36),
+                    right=bitart.Arm("hang", 36),
+                    eyes="wide",
+                    look=(direc * 1.5, 2.0),
+                    antenna=direc * 14.0,
+                    beacon=1.0,
+                    chest=1.0,
+                ))
         elif self.action in ("walk", "hurry", "skip", "carry") and not self.calm and abs(self.walk_turn) >= 3.0:
             s = math.sin(2 * math.pi * bitmoves.stride(context))
             bob = abs(s)
@@ -839,14 +938,18 @@ class Life:
                 squash=pose.squash + (bob - 0.5) * 0.04,
                 head_y=pose.head_y - bob * 0.3,
             ))
-        elif still and abs(self.gaze) > 0.05 and not self.calm and self.eyes == "normal":
-            g = max(-1.0, min(1.0, self.gaze))
+        elif ((still or self.action in ("idle", "sit"))
+              and (abs(self.gaze[0]) > 0.05 or abs(self.gaze[1]) > 0.05)
+              and not self.calm and self.eyes == "normal"):
+            gx = max(-1.0, min(1.0, self.gaze[0]))
+            gy = max(-1.0, min(1.0, self.gaze[1]))
             pose = bitmoves.steady(dataclasses.replace(
                 pose,
-                tilt=g * 4.0,
-                turn=g * 8.0,
-                look=(g * 2.5, -1.0),
-                head_y=-0.5,
+                tilt=gx * 5.0,
+                turn=gx * 16.0,
+                look=(gx * 3.5, gy * 2.5),
+                head_y=-0.5 if gy < -0.2 else (0.5 if gy > 0.35 else 0.0),
+                antenna=pose.antenna + gx * 4.5,
                 beacon=0.85,
             ))
         if self.holding():
@@ -878,14 +981,14 @@ class Sprites:
         self.kept: dict[tuple, QPixmap] = {}
         self.masks: dict[tuple, QRegion] = {}
 
-    def get(self, frame: bitart.Frame) -> tuple[tuple, QPixmap]:
-        key = (frame.pose, effects_key(frame))
+    def get(self, frame: bitart.Frame, jetpack: tuple[float, int, int] | None = None) -> tuple[tuple, QPixmap]:
+        key = (frame.pose, effects_key(frame), jetpack)
         pixmap = self.kept.get(key)
         if pixmap is None:
             if len(self.kept) >= self.most:
                 self.kept.clear()
                 self.masks.clear()
-            pixmap = self.kept[key] = sprite(frame)
+            pixmap = self.kept[key] = sprite(frame, jetpack=jetpack)
         return key, pixmap
 
     def mask(self, key: tuple) -> QRegion:
@@ -1012,9 +1115,93 @@ def _logical_mask(pixmap: QPixmap) -> QRegion:
     return QRegion(QPixmap.fromImage(mask_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)).mask())
 
 
-def sprite(frame: bitart.Frame) -> QPixmap:
+def _paint_jetpack(image: QImage, pose: bitart.Pose, jetpack: tuple[float, int, int]) -> None:
+    """Draw Bit's twin-nozzle metallic jetpack and flickering orange/yellow/white-hot flame cones behind Bit."""
+    thrust, phase_i, direction = jetpack
+    phase = phase_i * 1.4
+    space = bitart._Space(pose, RENDER_CELL)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOver)
+
+    lean_rad = math.radians(pose.lean)
+    down_x, down_y = -math.sin(lean_rad), math.cos(lean_rad)
+    right_x, right_y = math.cos(lean_rad), math.sin(lean_rad)
+    bx_off, _ = space.turned(0.0, -18.0)
+    pack_cx, pack_cy = _inv_affine(space._body, 55.0 + bx_off, 64.5)
+
+    pod_offsets = (-15.0, 15.0) if abs(pose.turn) < 10 else (-13.5 * direction, -3.5 * direction)
+    accent = pose.chest_colour
+    nozzles: list[tuple[float, float]] = []
+    for off in pod_offsets:
+        px, py = pack_cx + right_x * off, pack_cy + right_y * off
+        painter.save()
+        painter.translate(px, py)
+        painter.rotate(pose.lean)
+        painter.setPen(QColor(14, 17, 23, 240))
+        painter.setBrush(QColor(138, 149, 164))
+        painter.drawRoundedRect(QRectF(-4.6, -7.8, 9.2, 14.0), 3.0, 3.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(*accent))
+        painter.drawRect(QRectF(-3.6, -2.0, 7.2, 2.8))
+        painter.setBrush(QColor(220, 229, 240, 185))
+        painter.drawRect(QRectF(-3.0, -6.5, 1.8, 10.6))
+        painter.setPen(QColor(14, 17, 23, 245))
+        painter.setBrush(QColor(64, 72, 86))
+        bell = QPolygonF([QPointF(-2.8, 5.8), QPointF(2.8, 5.8), QPointF(4.2, 9.2), QPointF(-4.2, 9.2)])
+        painter.drawPolygon(bell)
+        painter.restore()
+        nozzles.append((px + down_x * 9.2, py + down_y * 9.2))
+
+    if thrust > 0.05:
+        for idx, (nx, ny) in enumerate(nozzles):
+            flicker = 0.84 + 0.24 * math.sin(phase * 3.1 + idx * 2.1)
+            flame_len = (10.5 + 12.5 * thrust) * flicker
+            flame_w = (3.6 + 2.2 * thrust) * (0.92 + 0.1 * math.cos(phase * 2.3 + idx))
+            tip_x, tip_y = nx + down_x * flame_len, ny + down_y * flame_len
+            mid_x, mid_y = nx + down_x * (flame_len * 0.45), ny + down_y * (flame_len * 0.45)
+
+            rad = 10.5 + 8.5 * thrust
+            glow = QRadialGradient(QPointF(mid_x, mid_y), rad)
+            glow.setColorAt(0.0, QColor(255, 165, 85, round(155 * min(1.0, thrust))))
+            glow.setColorAt(0.5, QColor(235, 105, 55, round(75 * min(1.0, thrust))))
+            glow.setColorAt(1.0, QColor(90, 195, 255, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(glow)
+            painter.drawEllipse(QPointF(mid_x, mid_y), rad, rad)
+
+            outer = QPolygonF([
+                QPointF(nx - right_x * flame_w, ny - right_y * flame_w),
+                QPointF(nx + right_x * flame_w, ny + right_y * flame_w),
+                QPointF(tip_x + right_x * math.sin(phase * 4 + idx) * 1.4,
+                        tip_y + right_y * math.sin(phase * 4 + idx) * 1.4),
+            ])
+            painter.setBrush(QColor(255, 128, 56, 240))
+            painter.drawPolygon(outer)
+
+            iw = flame_w * 0.64
+            mid_poly = QPolygonF([
+                QPointF(nx - right_x * iw, ny - right_y * iw),
+                QPointF(nx + right_x * iw, ny + right_y * iw),
+                QPointF(nx + down_x * (flame_len * 0.68), ny + down_y * (flame_len * 0.68)),
+            ])
+            painter.setBrush(QColor(255, 224, 118, 250))
+            painter.drawPolygon(mid_poly)
+
+            cw = flame_w * 0.36
+            core_poly = QPolygonF([
+                QPointF(nx - right_x * cw, ny - right_y * cw),
+                QPointF(nx + right_x * cw, ny + right_y * cw),
+                QPointF(nx + down_x * (flame_len * 0.36), ny + down_y * (flame_len * 0.36)),
+            ])
+            painter.setBrush(QColor(230, 250, 255, 255))
+            painter.drawPolygon(core_poly)
+    painter.end()
+
+
+def sprite(frame: bitart.Frame, jetpack: tuple[float, int, int] | None = None) -> QPixmap:
     """A frame as a 2x HiDPI picture (66x48 logical, 132x96 physical), clear where nothing is drawn: crisp
-    silhouette rim, soft translucent ground shadow, and subtle beacon/chest/visor glows."""
+    silhouette rim, soft translucent ground shadow, subtle beacon/chest/visor glows, and optional jetpack."""
     palette, rows = bitart.indexed(frame, RENDER_CELL)
     w, h = len(rows[0]), len(rows)
     shadow_idx = next((i for i, colour in enumerate(palette) if colour == bitart.SHADOW), -1)
@@ -1035,8 +1222,10 @@ def sprite(frame: bitart.Frame) -> QPixmap:
             ):
                 out[x] = rim_idx
 
+    hide_shadow = jetpack is not None and frame.pose.lift >= 5.0
+    shadow_rgba = 0 if hide_shadow else qRgba(4, 6, 10, 105)
     table = [
-        qRgba(0, 0, 0, 0) if colour is None else (qRgba(4, 6, 10, 105) if i == shadow_idx else qRgba(*colour, 255))
+        qRgba(0, 0, 0, 0) if colour is None else (shadow_rgba if i == shadow_idx else qRgba(*colour, 255))
         for i, colour in enumerate(palette)
     ]
     table.append(qRgba(14, 17, 23, 185))
@@ -1045,6 +1234,8 @@ def sprite(frame: bitart.Frame) -> QPixmap:
     image = indexed.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
 
     _paint_glows(image, frame.pose)
+    if jetpack is not None:
+        _paint_jetpack(image, frame.pose, jetpack)
     pixmap = QPixmap.fromImage(image)
     pixmap.setDevicePixelRatio(float(RENDER_SCALE))
     return pixmap
@@ -1579,8 +1770,6 @@ class Pet(QWidget):
         stage.bit.pressed.connect(self.press)
         stage.bit.dragged.connect(self.drag)
         stage.bit.released.connect(self.release)
-        stage.bit.hovered.connect(self.hover)
-        stage.bit.unhovered.connect(self.unhover)
         self.draw()
         self.resume()
 
@@ -1677,21 +1866,32 @@ class Pet(QWidget):
             life.eyes = "normal"
         life.eyes_left, life.blend_from = 0, None
         life.height = life.velocity = life.antenna = life.antenna_speed = 0.0
-        life.land_bounce, life.drag_swing, life.gaze = 0, 0.0, 0.0
+        life.land_bounce, life.drag_swing, life.gaze = 0, 0.0, (0.0, 0.0)
 
-    def hover(self, offset: float) -> None:
-        """Curious hover gaze: gently glance toward the cursor while resting (zero timers)."""
-        if not (self.lively() and not self.life.calm and self.life.resting() and not self.dragging
+    def hover(self, offset_x: float, offset_y: float = 0.0) -> None:
+        """Whole-window 2D cursor gaze: gently turn and look toward the mouse anywhere in the window (zero timers)."""
+        if not (self.lively() and not self.life.calm and not self.dragging
+                and (self.life.resting() or self.life.action in ("idle", "sit"))
                 and self.life.land_bounce == 0):
             return
-        snapped = round(offset * 4) / 4
+        snapped = (round(max(-1.0, min(1.0, offset_x)) * 4) / 4,
+                   round(max(-1.0, min(1.0, offset_y)) * 4) / 4)
         if snapped != self.life.gaze:
             self.life.gaze = snapped
             self.draw()
 
+    def look_at(self, global_pos: QPoint) -> None:
+        """Aim Bit's 2D gaze from its head toward a global screen point inside the window."""
+        if self.stage is None or self.at.isNull():
+            return
+        pos = self.stage.local(global_pos)
+        dx = pos.x() - self.at.center().x()
+        dy = pos.y() - (self.at.top() + 20)
+        self.hover(dx / 220.0, dy / 180.0)
+
     def unhover(self) -> None:
-        if self.life.gaze != 0.0:
-            self.life.gaze = 0.0
+        if self.life.gaze != (0.0, 0.0):
+            self.life.gaze = (0.0, 0.0)
             self.draw()
 
     def poke(self) -> None:
@@ -1982,7 +2182,7 @@ class Pet(QWidget):
         key, pixmap, at, held = None, None, QRect(), None
         stage = self.stage
         if stage is not None and self.way != "away" and self.isVisible() and self.settle_in() is not None:
-            key, pixmap = self.sprites.get(self.life.picture(self.accent))
+            key, pixmap = self.sprites.get(self.life.picture(self.accent), jetpack=self.life.jetpack_state())
             area = stage.area()
             at = QRect(area.x() + round(self.life.x * OCTANT), area.y() + round(self.life.y * OCTANT),
                        SPRITE_W, SPRITE_H)
@@ -2023,12 +2223,19 @@ class Pet(QWidget):
         super().showEvent(event)
         window = self.window()
         if window is not self:  # its minimising stops Bit; installed again, it is still installed once. Never
+            window.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
             window.installEventFilter(self)  # kept here: a window held by its own Bit would outlive its close
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
         self.draw()
         self.resume()
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         self.pause()
         self.hand, self.dragging = None, False
         if self.stage is not None:
@@ -2036,9 +2243,20 @@ class Pet(QWidget):
         self.draw()  # its panel closed: no Bit anywhere
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.WindowStateChange and watched is self.window():
+        etype = event.type()
+        if etype == QEvent.Type.WindowStateChange and watched is self.window():
             if self.lively():
                 self.resume()
             else:
                 self.pause()
+        elif (etype == QEvent.Type.MouseMove and isinstance(event, QMouseEvent)
+              and event.buttons() == Qt.MouseButton.NoButton
+              and isinstance(watched, QWidget) and watched.window() is self.window()):
+            self.look_at(event.globalPosition().toPoint())
+        elif (etype == QEvent.Type.HoverMove and isinstance(event, QHoverEvent)
+              and QApplication.mouseButtons() == Qt.MouseButton.NoButton
+              and isinstance(watched, QWidget) and watched.window() is self.window()):
+            self.look_at(watched.mapToGlobal(event.position().toPoint()))
+        elif etype == QEvent.Type.Leave and watched is self.window():
+            self.unhover()
         return super().eventFilter(watched, event)

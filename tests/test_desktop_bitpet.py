@@ -1480,12 +1480,33 @@ def test_bit_v2_drag_pendulum_swings_and_hover_gaze_stays_zero_timer(qapp, stage
         bit.advance(WIDE, HIGH)
     assert bit.drag_swing == 0.0  # settles when drag stops
 
-    _host, pet, _ = stage()
+    host, pet, _ = stage()
     settle(qapp, pet)
     assert "frames" not in running(pet)
-    pet.hover(0.8)
-    assert pet.life.gaze > 0 and "frames" not in running(pet)  # hover gaze never spins the frame timer
+    # Whole-window 2D gaze: point far to the right and below Bit's head
+    far = host.mapToGlobal(QPoint(pet.at.center().x() + 260, pet.at.top() + 180))
+    pet.look_at(far)
+    assert pet.life.gaze[0] > 0.5 and pet.life.gaze[1] > 0.5 and "frames" not in running(pet)
     gazing = pet.life.picture(ACCENT).pose
-    assert gazing.tilt > 0 and gazing.look[0] > 0
+    assert gazing.tilt > 0 and gazing.turn > 0 and gazing.look[0] > 0 and gazing.look[1] > 0
     pet.unhover()
-    assert pet.life.gaze == 0.0
+    assert pet.life.gaze == (0.0, 0.0)
+
+
+def test_bit_jetpack_fires_on_cross_panel_flight_and_lands_with_squash(qapp):
+    bit = on(C, 90.0)
+    bit.hop_to((10.0, A.y), A.name)
+    assert bit.action == "hop" and bit.jetpack is True
+    state = bit.jetpack_state()
+    assert state is not None and state[0] > 0
+    pm = bitpet.sprite(bit.picture(ACCENT), jetpack=state)
+    assert pm.devicePixelRatio() == float(bitpet.RENDER_SCALE)
+    for _ in range(100):
+        bit.advance(WIDE, HIGH)
+        if bit.action != "hop":
+            break
+    assert bit.on == A.name and bit.jetpack is False and bit.land_bounce > 0
+    calm = on(C, 90.0)
+    calm.calm = True
+    calm.hop_to((10.0, A.y), A.name)
+    assert calm.jetpack is False  # calm mode never fires the jetpack

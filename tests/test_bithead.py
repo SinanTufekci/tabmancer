@@ -117,10 +117,15 @@ def test_a_large_head_grows_its_rim_antenna_and_visor_corners():
 
 def test_the_ico_is_written_in_the_config_folder_and_only_again_when_it_differs(tmp_path, monkeypatch):
     monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "config"))
+    notified = []
+    monkeypatch.setattr(bithead, "_notify_shell", lambda: notified.append(1))
     path = bithead.write_ico()
     assert path == tmp_path / "config" / bithead.ICO_NAME and path.read_bytes() == bithead.ico()
+    assert len(notified) == 1
     os.utime(path, ns=(10**9, 10**9))
     assert bithead.write_ico() == path and path.stat().st_mtime_ns == 10**9  # the same: left as it is
+    assert len(notified) == 1
     path.write_bytes(b"an older head")
     bithead.write_ico()
     assert path.read_bytes() == bithead.ico()
+    assert len(notified) == 2

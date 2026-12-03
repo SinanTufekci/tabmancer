@@ -7,9 +7,11 @@ highlighted orange beacon, and a dark glass visor with diagonal glint and two ro
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import math
 import struct
+import sys
 import zlib
 from pathlib import Path
 
@@ -216,12 +218,23 @@ def ico_path() -> Path:
     return config_dir() / ICO_NAME
 
 
+def _notify_shell() -> None:
+    """Tell Windows Explorer that icon files changed so cached desktop/taskbar shortcut icons refresh."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)  # SHCNE_ASSOCCHANGED, SHCNF_IDLIST
+    except (AttributeError, OSError):
+        pass
+
+
 def write_ico() -> Path:
     """The .ico in tabmancer's config folder, where a shortcut points (written again only when it differs, so a
-    shortcut's icon is not re-read for nothing)."""
+    shortcut's icon is not re-read for nothing). On Windows, notifies Explorer when the file changes."""
     path = ico_path()
     made = ico()
     if not path.is_file() or path.read_bytes() != made:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(made)
+        _notify_shell()
     return path

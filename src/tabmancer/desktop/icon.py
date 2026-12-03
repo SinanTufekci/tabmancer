@@ -59,6 +59,12 @@ def set_app_id() -> bool:
 
 def use(app: QApplication) -> None:
     """Bit's head as the application's icon, on every window, and tabmancer's own button on the taskbar (run, of
-    the dashboard and of the monitor, call it once the application is made, before a window is shown)."""
+    the dashboard and of the monitor, call it once the application is made, before a window is shown). If a
+    desktop shortcut's .ico already exists in the config folder, refresh it in place when the icon changes."""
     set_app_id()
+    if sys.platform == "win32" and bithead.ico_path().is_file():
+        try:
+            bithead.write_ico()
+        except OSError:
+            pass
     app.setWindowIcon(app_icon())
