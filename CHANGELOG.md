@@ -56,6 +56,13 @@
   Panels menu brings it back; it keeps its height as the window grows (the room goes to Projects),
   and with Projects closed it stays and takes the column. The saved layout's version moved on, so
   the panels start this way once after this update.
+- **The Teams space has settings.** The gear right of New team opens sliders for link force
+  (softer by default), link distance, repel and centre force, link thickness, node size and text
+  fade; the space follows each slider and is still again after, and they are kept for every
+  window, even when the window closes with the sliders open. A lone session's dot takes its
+  project's own bright colour (one project, one colour; never a team's colour or the red of one
+  that needs you). Before the first reading the space says it is reading your teams, not that
+  there are none.
 - **Teams in a panel of their own, as one live space.** The teams moved out of the Projects panel
   into a Teams panel of their own, with how many teams and lone sessions are open in its head
   (`6 teams · 4 lone`) and a line saying how to make a team while there are none. It starts at the

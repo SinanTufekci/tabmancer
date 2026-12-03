@@ -597,6 +597,7 @@ class MainWindow(QMainWindow):
         self.teams.space.menu_asked.connect(self.member_menu)
         self.table.picked.connect(self.focus_picked)  # a team's row: the Teams panel eases onto it
         docks["Teams"].titleBarWidget().add_button(NEW_TEAM, NEW_TEAM_TIP, self.new_team)
+        self.teams.add_tuning(docks["Teams"].titleBarWidget())  # the space's settings, right of New team
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, docks["Teams"])
         self.splitDockWidget(docks["Teams"], docks["Preview"], Qt.Orientation.Vertical)  # the preview under them
         self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Teams"]], [210, 900, 390],

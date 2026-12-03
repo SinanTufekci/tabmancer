@@ -204,7 +204,7 @@ def test_the_teams_panels_new_team_button_opens_the_dialog(qapp, window):
     shown.show_teams()
     qapp.processEvents()
     head = shown.docks["Teams"].titleBarWidget()
-    (button,) = head.extras
+    button = next(b for b in head.extras if b.text() == main.NEW_TEAM)  # the settings gear sits right of it
     assert button.isVisible() and button.text() == main.NEW_TEAM and button.toolTip() == main.NEW_TEAM_TIP
     assert button.geometry().right() < head.floater.geometry().left()  # left of float
     dock = shown.docks["Teams"]

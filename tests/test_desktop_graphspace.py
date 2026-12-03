@@ -596,9 +596,9 @@ def snapshot(*views, said=None, lone=()):
 
 
 def lone_row(sid, title="Fix the login form", tone="working", *, open=True, team=None, hidden=False, cli="claude",
-             model="claude-sonnet-5-5", effort="high", fell_back=""):
+             model="claude-sonnet-5-5", effort="high", fell_back="", project="web-app"):
     """A row of the list (SessionView's fields the space reads) and its session."""
-    row = SimpleNamespace(id=sid, open=open, team=team, hidden=hidden, title=title, project="web-app", cli=cli,
+    row = SimpleNamespace(id=sid, open=open, team=team, hidden=hidden, title=title, project=project, cli=cli,
                           state=tone, label=tone, tone=tone)
     return row, SimpleNamespace(model=model, fell_back=fell_back, effort=effort,
                                 exit=Exit.RUNNING if open else Exit.CLEAN)
@@ -737,3 +737,49 @@ def test_the_still_picture_draws_every_state(qapp):
                 quarters.add(step // 18)
     assert len(quarters) >= 3, quarters  # red when still, all round (a word may sit on a piece of it)
     assert space.size() == QSize(640, 420)
+
+
+def test_a_lone_session_takes_its_projects_own_bright_hue(qapp):
+    rows = [lone_row("a", "Fix the login", "your-turn", project="web-app"),
+            lone_row("b", "Rename helpers", "working", project="web-app"),
+            lone_row("c", "Docs pass", "working", project="api-docs"), lone_row("d", "Scratch", "working", project="")]
+    told, links = G.members_of(snapshot(team_view("shop", member_view("lead"), member_view("api")), lone=rows))
+    assert {m.session: m.project for m in told if not m.team} == {"a": "web-app", "b": "web-app", "c": "api-docs",
+                                                                 "d": ""}
+    space, clock = made(qapp, told, links)
+    run(space, clock)
+    nodes = space.space.nodes
+    hue = {k: space.colour_of(nodes[f"/{k}"]) for k in "abcd"}
+    assert hue["a"] == hue["b"] != hue["c"]  # one project, one hue; another its own
+    assert hue["a"] in G.LONE_TINTS and hue["c"] in G.LONE_TINTS and hue["d"] == G.LONE_TINT  # none: grey
+    assert space.colour_of(nodes["shop/api"]) == space.tint("shop")  # a team's members: its tint
+    assert not set(G.LONE_TINTS) & set(G.TINTS) and look.RED not in G.LONE_TINTS
+    for tone in G.LONE_TINTS:  # none near the red of needs-you
+        assert sum(abs(QColor(tone).getRgb()[i] - QColor(look.RED).getRgb()[i]) for i in range(3)) > 120, tone
+    image = space.grab().toImage()  # the idle one drawn in its hue, as bright as one at work
+    a = screen(space, "/a")
+    drawn = image.pixelColor(round(a.x() * image.devicePixelRatio()), round(a.y() * image.devicePixelRatio()))
+    want = G.mixed(hue["a"], look.GROUND, 0.12)
+    assert sum(abs(x - y) for x, y in zip(drawn.getRgb()[:3], want.getRgb()[:3], strict=True)) < 30
+    rows[2] = lone_row("c", "Docs pass", "working", project="web-app")  # moved to web-app: its hue goes with it
+    told, links = G.members_of(snapshot(lone=rows))
+    space.set_members(told, links)
+    assert space.colour_of(nodes["/c"]) == hue["a"]
+
+
+def test_before_the_first_reading_it_says_it_is_reading_not_that_there_are_no_teams(qapp, monkeypatch):
+    said = []
+
+    class Recording(QPainter):
+        def drawText(self, *args):
+            said.append(args[-1])
+            return super().drawText(*args)
+
+    monkeypatch.setattr(G, "QPainter", Recording)
+    space, _ = made(qapp)
+    space.grab()
+    assert G.READING in said and G.NO_TEAMS not in said and not space.read
+    said.clear()
+    space.set_members([], {}, 0)
+    space.grab()
+    assert space.read and G.NO_TEAMS in said and G.READING not in said

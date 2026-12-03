@@ -22,7 +22,12 @@ NAMES_FROM); where two dots' words would sit on each other the lower one goes, i
 you, a lead, working, the rest, the hovered dot and its neighbours always kept.
 
 An open lone session (in no team: the table's OPEN NOW) is a dot of its own in the same words (its title,
-its model), floating free: no team's tint or name, tied to you by a faint line only while it waits for you.
+its model), floating free, tied to you by a faint line only while it waits for you: no team's tint or name, its
+project's own hue instead (LONE_TINTS: bright, none a team's, none near the red of needs-you), the same for each
+session of one project.
+
+The forces and sizes are the panel's settings (spacetune: the gear in its head, as Obsidian's), kept for every
+window; each a share of the space's own here (the links' pull softer by default).
 
 TeamsSpace holds it with the Teams cards (rail.TeamsPanel) as the narrow fallback.
 """
@@ -33,6 +38,7 @@ import functools
 import math
 import random
 import time
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -45,6 +51,8 @@ from ..sessions import Exit
 from ..store import DashSnapshot
 from . import look, signs
 from .rail import NO_TEAMS, TeamsPanel
+from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
+from .spacetune import load as load_tuning
 from .teamgraph import (
     GLOW_SECONDS,
     LIT_SECONDS,
@@ -71,8 +79,13 @@ from .teamgraph import (
 )
 
 FRAME_MS = 16  # 60 a second, only while something moves
+RESETTLE_MS = 90  # calm or no motion: a setting's new rest this long after its slider last moved
 TINTS = ["#4db6a8", "#a08ce0", "#9cc05a", "#d48fc0", "#c9b38a", "#8fa8c8"]  # a team's (not a state's colour)
-LONE_TINT = "#a3a3ad"  # a lone session's: no team's, a quiet grey
+READING = "Reading your teams…"  # before the first reading: not yet known to be none
+LONE_TINT = "#a3a3ad"  # a lone session of no project: a quiet grey
+# a lone session's project's (by its name: the same each time): brighter than the teams', none of theirs, none
+# near look.RED (needs you)
+LONE_TINTS = ["#ffb38a", "#4fc3f7", "#b57cf2", "#5ed6a0", "#e9c46a", "#e879c0"]
 LONE_MOST = 22  # a lone session's title, in characters (its name under the dot)
 RADIUS = {"lead": 10.0, "member": 7.0, YOU: 9.5}  # 20 and 14 pixels across at 1.0: a shape reads as its shape
 APPEAR, VANISH = 0.6, 0.5  # seconds a member takes to grow in, to shrink away
@@ -166,9 +179,9 @@ def sprite(runs: tuple[tuple[str, int, bool, bool, str], ...], ratio: float) -> 
     return out
 
 
-def words_fade(zoom: float) -> float:
-    """How much of the dots' words shows at this zoom: all from NAMES_FROM in, to nothing NAMES_FADE out from it."""
-    return clamp((zoom - (NAMES_FROM - NAMES_FADE)) / NAMES_FADE)
+def words_fade(zoom: float, start: float = NAMES_FROM) -> float:
+    """How much of the dots' words shows at this zoom: all from start in, to nothing NAMES_FADE out from it."""
+    return clamp((zoom - (start - NAMES_FADE)) / NAMES_FADE)
 
 
 def draw_shape(p: QPainter, cli: str, spot: QPointF, r: float) -> None:
@@ -200,6 +213,7 @@ class Member:
     model: str = ""  # its words, as the table's Model column says them
     colour: str = look.TEXT  # theirs too: amber while another model took over
     session: str = ""
+    project: str = ""  # a lone session's (its hue)
 
     @property
     def key(self) -> str:
@@ -229,10 +243,12 @@ class Node:
     shade: float = 1.0  # hover's fade, eased toward its aim
     half: float = 10.0  # its box: half as wide as its widest words, and how far it reaches under the dot's top
     below: float = 10.0
+    scale: float = 1.0  # the settings' node size
+    project: str = ""  # a lone session's (its hue)
 
     @property
     def radius(self) -> float:
-        return RADIUS[YOU] if self.key == YOU else RADIUS["lead" if self.lead else "member"]
+        return (RADIUS[YOU] if self.key == YOU else RADIUS["lead" if self.lead else "member"]) * self.scale
 
     def measure(self) -> None:
         """Its box at zoom 1: its dot, its name and its model line under it."""
@@ -285,6 +301,7 @@ class Space:
     target: float = 0.0
     calm: int = 0  # frames in a row nothing moved a visible amount: past CALM_FRAMES it stops, cooled or not
     aspect: float = 1.0  # the view's width over its height: the pull to the middle shaped like it
+    tuning: Tuning = field(default_factory=Tuning)  # the settings: each force a share of the space's own
 
     def alive(self) -> list[Node]:
         return [n for n in self.nodes.values() if n.gone is None]
@@ -304,6 +321,8 @@ class Space:
         self.alpha += (self.target - self.alpha) * ALPHA_DECAY
         nodes = self.alive()
         alpha = self.alpha
+        tuning = self.tuning
+        charge = CHARGE * tuning.repel
         for i, a in enumerate(nodes):  # every dot pushes every other away (not past CHARGE_FAR)
             for b in nodes[i + 1:]:
                 dx, dy = b.x - a.x, b.y - a.y
@@ -312,7 +331,7 @@ class Space:
                     continue
                 if d2 < 1.0:
                     dx, dy, d2 = random.uniform(-1, 1), random.uniform(-1, 1), 1.0
-                f = CHARGE * alpha / d2 * (1.6 if a.key == YOU or b.key == YOU else 1.0)
+                f = charge * alpha / d2 * (1.6 if a.key == YOU or b.key == YOU else 1.0)
                 a.vx += dx * f
                 a.vy += dy * f
                 b.vx -= dx * f
@@ -324,6 +343,7 @@ class Space:
             degree[link.b] = degree.get(link.b, 0) + 1
         for link in live:  # a link pulls its ends to its length
             rest, strength = LINK[link.kind]
+            rest, strength = rest * tuning.distance, strength * tuning.link
             if strength <= 0:
                 continue
             a, b = self.nodes[link.a], self.nodes[link.b]
@@ -355,10 +375,10 @@ class Space:
                     push = over_y * COLLIDE / 2 * (1 if dy >= 0 else -1)
                     a.vy -= push
                     b.vy += push
-        shape = math.sqrt(min(2.5, max(0.4, self.aspect)))
+        shape, centre = math.sqrt(min(2.5, max(0.4, self.aspect))), CENTRE * tuning.centre
         for n in nodes:
-            n.vx -= n.x * CENTRE / shape * alpha
-            n.vy -= n.y * CENTRE * shape * alpha
+            n.vx -= n.x * centre / shape * alpha
+            n.vy -= n.y * centre * shape * alpha
             if n.fx is not None:
                 n.x, n.y, n.vx, n.vy = n.fx, n.fy, 0.0, 0.0
             elif n.key != YOU:
@@ -405,6 +425,7 @@ class GraphSpace(QWidget):
         self.labels: dict[str, QRectF] = {}  # each team's name where it was drawn last (a click picks the team)
         self.shown_once = False  # the first call lays the space out at once: nothing grows in
         self.teams_known = 0  # teams in the view, open members or not (the words when none is open)
+        self.read = False  # told the teams once: till then it is reading them (never 'no teams yet')
         self.rng = random.Random(7)
         self.cache: tuple[QPixmap, QPixmap] | None = None  # the still picture: under the auras, over them
         self.frames = QTimer(self)
@@ -419,6 +440,11 @@ class GraphSpace(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # T brings the keys here: T again makes a team
         self.paints = 0
         self.full = True  # each frame draws the whole picture (reshaping), else the still one is kept
+        self.space.tuning = load_tuning()
+        self.resettle = QTimer(self)  # calm or no motion: a setting moved, its new rest once the slider pauses
+        self.resettle.setSingleShot(True)
+        self.resettle.setInterval(RESETTLE_MS)
+        self.resettle.timeout.connect(self.changed)
 
     # --- the world changing -------------------------------------------------------------------------
 
@@ -433,6 +459,14 @@ class GraphSpace(QWidget):
             self.tints[team] = next((t for t in TINTS if t not in used), TINTS[len(self.tints) % len(TINTS)])
         return self.tints[team]
 
+    def colour_of(self, n: Node) -> str:
+        """A dot's colour: its team's tint; a lone session's, its project's hue (grey with none)."""
+        if n.team or n.key == YOU:
+            return self.tint(n.team)
+        if not n.project:
+            return LONE_TINT
+        return LONE_TINTS[zlib.crc32(n.project.encode("utf-8")) % len(LONE_TINTS)]
+
     def teams(self) -> list[str]:
         return sorted({n.team for n in self.space.alive() if n.team})
 
@@ -440,6 +474,9 @@ class GraphSpace(QWidget):
              teams_known: int | None = None) -> None:
         """The open members now, and the wires between them (pair: (kind, messages)): members come, go and
         change; a wire new since the last call is born; nothing moves when nothing changed."""
+        if not self.read:  # read once: the words before it go (drawn again, even with nothing to show)
+            self.read = True
+            self.redraw()
         now, nodes = self.now(), self.space.nodes
         self.teams_known = len({m.team for m in members}) if teams_known is None else teams_known
         wanted = {m.key: m for m in members}
@@ -456,16 +493,16 @@ class GraphSpace(QWidget):
                 self.open(m, node, now)
                 touched.add(m.team)
                 continue
-            if (node.state, node.cli, node.model, node.colour, node.lead, node.session) != (
-                    m.state, m.cli, m.model, m.colour, m.lead, m.session):
+            if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project) != (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project):
                 if node.lead != m.lead:
                     touched.add(m.team)
-                node.state, node.cli, node.model, node.colour, node.lead, node.session = (
-                    m.state, m.cli, m.model, m.colour, m.lead, m.session)
+                node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project = (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project)
                 node.measure()
                 restyled = True
         if wanted and YOU not in nodes:
-            nodes[YOU] = Node(YOU, "", YOU, False, 0.0, 0.0, -math.inf)
+            nodes[YOU] = Node(YOU, "", YOU, False, 0.0, 0.0, -math.inf, scale=self.space.tuning.size)
             nodes[YOU].measure()
         elif not wanted and YOU in nodes:
             del nodes[YOU]
@@ -506,7 +543,7 @@ class GraphSpace(QWidget):
                 angle = self.rng.uniform(0, 2 * math.pi)
                 at = (reach * math.cos(angle), reach * math.sin(angle))
         node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], now if self.lively() else -math.inf, m.state,
-                    m.cli, m.model, m.colour, m.session)
+                    m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project)
         node.measure()
         nodes[m.key] = node
         self.tint(m.team)
@@ -588,7 +625,7 @@ class GraphSpace(QWidget):
             self.space.links[k] = Link(k[0], k[1], kind, now if self.lively() else -math.inf)
             self.space.wake(0.15)
         link = self.space.links[k]
-        colour = self.tint(nodes[a].team) if a != YOU else look.TEXT
+        colour = self.colour_of(nodes[a]) if a != YOU else look.TEXT
         if not self.lively():  # calm: the link lit a moment instead
             link.lit_at, link.lit = now, colour
             self.unlit.start(int(LIT_SECONDS * 1000) + 30)
@@ -622,6 +659,24 @@ class GraphSpace(QWidget):
             self.space.tick()
         if self.space.target == 0:
             self.space.alpha = 0.0
+
+    def tune(self, tuning: Tuning) -> None:
+        """The settings changed (a slider moving): the forces and sizes to them, the space moving to its new
+        rest, then still; calm or no motion, at its rest at once when the slider pauses. Thickness and words:
+        drawn again, nothing moves."""
+        before, self.space.tuning = self.space.tuning, tuning
+        if tuning.size != before.size:
+            for n in self.space.nodes.values():
+                n.scale = tuning.size
+                n.measure()
+        shaped = (tuning.link, tuning.distance, tuning.repel, tuning.centre, tuning.size)
+        if shaped == (before.link, before.distance, before.repel, before.centre, before.size):
+            self.redraw()
+        elif self.lively():
+            self.changed()
+        else:
+            self.resettle.start()
+            self.redraw()
 
     def set_motion(self, mode: str) -> None:
         if mode == self.mode:
@@ -908,7 +963,8 @@ class GraphSpace(QWidget):
         if not self.space.alive():
             p.setFont(ui_px(12))
             p.setPen(QColor(look.MUTED))
-            words = NO_TEAMS if not self.teams_known else "No member open now: the teams rest."
+            words = (READING if not self.read else NO_TEAMS if not self.teams_known
+                     else "No member open now: the teams rest.")
             p.drawText(QRectF(8, 0, self.width() - 16, self.view_height()),
                        Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, words)
             return
@@ -930,12 +986,13 @@ class GraphSpace(QWidget):
             grown = min(self.grow(a, now), self.grow(b, now)) * ease_out(clamp((now - link.born) / APPEAR))
             shade = min(a.shade, b.shade)
             on = self.hovered is not None and self.hovered in (link.a, link.b)
-            colour = self.tint(a.team or b.team)
+            colour = self.colour_of(a if a.key != YOU else b)
             if lit_calm and 0 <= now - link.lit_at < LIT_SECONDS:
                 colour, on = link.lit, True
             base = mixed(colour, look.GROUND, 0.55) if link.kind != "you" else QColor("#3a3a44")
             pen = QPen(QColor(colour) if on else base, self.width_of(link) + (0.6 if on else 0))
-            pen.setColor(tinted(pen.color().name(), 255 * grown * (shade if not on else 1)))
+            seen = min(1.0, self.space.tuning.thickness)  # thinner than built: fainter too
+            pen.setColor(tinted(pen.color().name(), 255 * grown * (shade if not on else 1) * seen))
             if link.kind == "you":
                 pen.setStyle(Qt.PenStyle.DotLine)
             p.setPen(pen)
@@ -950,7 +1007,8 @@ class GraphSpace(QWidget):
             self.labels[team] = self.put(p, self.team_runs(team, alive), top, 0.85 * shade)
 
     def width_of(self, link: Link) -> float:
-        return (1.4 if link.kind == "lead" else 1.1) + min(1.2, 0.25 * math.sqrt(link.count))
+        built = (1.4 if link.kind == "lead" else 1.1) + min(1.2, 0.25 * math.sqrt(link.count))
+        return built * self.space.tuning.thickness
 
     def draw_auras(self, p: QPainter, now: float) -> None:
         """What moves round a member: the working arc and its glow, the needs-you pulse, a message's ripple.
@@ -1012,7 +1070,7 @@ class GraphSpace(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.drawEllipse(spot, r * 0.38, r * 0.38)
                 continue
-            tint = self.tint(n.team)
+            tint = self.colour_of(n)
             p.setBrush(Qt.BrushStyle.NoBrush)
             if n.state == "stopped":
                 p.setPen(QPen(tinted(look.AMBER, 0.85 * alpha), 1.5))
@@ -1020,7 +1078,8 @@ class GraphSpace(QWidget):
             elif n.state == "needs":  # clearly red when still: the pulse goes out from it
                 p.setPen(QPen(tinted(look.RED, 0.92 * alpha), 1.8))
                 p.drawEllipse(spot, r + 3, r + 3)
-            fill = mixed(tint, look.GROUND, 0.12 if n.key in lit or n.state != "idle" else 0.3)
+            bright = n.key in lit or n.state != "idle" or (not n.team and bool(n.project))  # a lone one: its hue
+            fill = mixed(tint, look.GROUND, 0.12 if bright else 0.3)
             p.setBrush(tinted(fill.name(), alpha))
             if n.key == self.hovered:
                 p.setPen(QPen(tinted(look.TEXT, 0.9 * alpha), 1.4))
@@ -1055,7 +1114,7 @@ class GraphSpace(QWidget):
         any zoom; by rank, those that would sit on words already placed (or on a team's name) left out, the
         model line first. Fading out farther than NAMES_FROM, the lit ones' kept."""
         s = self.cam.s
-        far = words_fade(s)
+        far = words_fade(s, self.space.tuning.fade)
         taken = [spot.adjusted(-2, -1, 2, 1) for spot in self.labels.values()]
         out = []
         for n in sorted(order, key=lambda n: (self.rank(n, lit), n.key)):
@@ -1313,7 +1372,7 @@ def lone_of(snap: DashSnapshot) -> tuple[list[Member], dict[tuple[str, str], tup
                              effort=effort)
         member = Member("", clip(view.title or view.project or "(no title yet)", LONE_MOST), False,
                         lone_state(view.tone), view.cli, VM.model_words(told) + (" ↓" if fell else ""),
-                        look.AMBER if fell else look.TEXT, view.id)
+                        look.AMBER if fell else look.TEXT, view.id, view.project or "")
         members.append(member)
         if view.tone.startswith("your-turn"):
             links[pair(member.key, YOU)] = ("you", 0)
@@ -1400,6 +1459,20 @@ class TeamsSpace(QWidget):
         self.stack.setContentsMargins(0, 0, 0, 0)
         self.stack.addWidget(self.space)
         self.stack.addWidget(self.cards)
+        self.tune_button: QWidget | None = None
+        self.tuner: TunePopover | None = None
+
+    def add_tuning(self, head) -> None:
+        """The settings' gear in the panel's head (dockhead.add_button), right of its other buttons."""
+        self.tune_button = head.add_button(BUTTON_WORDS, BUTTON_TIP, self.open_tuning)
+        head_button(self.tune_button)
+
+    def open_tuning(self) -> None:
+        """The settings' popover under the gear (the space follows each slider; saved when it closes)."""
+        if self.tuner is None:
+            self.tuner = TunePopover(self, self.space.space.tuning)
+            self.tuner.changed.connect(self.space.tune)
+        self.tuner.open_under(self.tune_button or self)
 
     def count(self) -> int:
         return len(self.snap.view.teams) if self.snap is not None else 0
