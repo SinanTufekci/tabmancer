@@ -21,7 +21,8 @@ DEFAULT = ("claude",)
 @dataclass(frozen=True)
 class Cli:
     name: str        # the id used in config files and on the command line
-    label: str
+    label: str       # its name wherever a dashboard says it ('Antigravity', never 'agy')
+    short: str       # the same where room is short (the Teams legend, a member's tag)
     command: str     # the executable
     can_fork: bool
     can_background: bool
@@ -29,11 +30,11 @@ class Cli:
 
 
 CLIS: dict[str, Cli] = {cli.name: cli for cli in (
-    Cli("claude", "Claude Code", "claude", can_fork=True, can_background=True,
+    Cli("claude", "Claude Code", "Claude", "claude", can_fork=True, can_background=True,
         reads="everything: endings, live state, tokens, summaries, background sessions"),
-    Cli("codex", "Codex", "codex", can_fork=True, can_background=False,
+    Cli("codex", "Codex", "Codex", "codex", can_fork=True, can_background=False,
         reads="endings, last prompt and reply, edited files, tokens, summaries"),
-    Cli("agy", "Antigravity", "agy", can_fork=False, can_background=False,
+    Cli("agy", "Antigravity", "Antigravity", "agy", can_fork=False, can_background=False,
         reads="titles, folders, times, transcripts, models, tokens and mixed teams"),
 )}
 
@@ -70,7 +71,7 @@ MAINS = ("claude", "agy")
 MAIN_COST = {  # what each choice costs, said where it is picked
     "claude": "tabmancer's own calls (router, summaries, improve, team line-up, handovers, report) "
               "run on your Claude plan: a small model, a few seconds each.",
-    "agy": "tabmancer's own calls run on agy's model chain (Neon, then Hydrogen), never Claude: about "
+    "agy": f"tabmancer's own calls run on {CLIS['agy'].label}'s model chain (Neon, then Hydrogen), never Claude: about "
            "10 s and some 1% of the 5-hour Gemini quota each. Nothing runs while the chain is out of quota.",
 }
 
@@ -97,6 +98,12 @@ def set_main(name: str) -> str:
 def label(name: str) -> str:
     cli = CLIS.get(name)
     return cli.label if cli else name
+
+
+def short(name: str) -> str:
+    """The CLI's name where room is short: Claude, Antigravity, Codex; an unknown one as it is."""
+    cli = CLIS.get(name)
+    return cli.short if cli else name
 
 
 # What the , dialog says of each CLI and of the main one, as (words, style) parts: a palette colour,

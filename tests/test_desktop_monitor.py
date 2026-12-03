@@ -184,7 +184,7 @@ def test_words_are_the_dashboards(qapp, window):
     assert plain(shown.needs.text()) == "NEEDS YOU  tests: needs you   j picks them in turn"
     shown.picked = "lead"
     shown.refresh_pick()
-    assert "claude · opus 5.5" in plain(shown.picked_lines.text())
+    assert "Claude · opus 5.5" in plain(shown.picked_lines.text())
 
 
 def test_a_team_watched_already_comes_forward(qapp, window, monkeypatch):

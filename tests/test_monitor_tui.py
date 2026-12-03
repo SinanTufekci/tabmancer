@@ -389,12 +389,12 @@ def test_the_quota_beside_the_name():
     chain = [{"name": "Argon", "left": 0.0, "back": datetime(2026, 11, 25, 10, 2)},
              {"name": "Hydrogen", "left": 31.0, "back": None}, {"name": "Flash", "left": None, "back": None}]
     shown = quota_line([limit], {"read_at": now - timedelta(minutes=5), "chain": chain}, True, now).plain
-    assert shown == "Claude session 91%   agy Argon out till Wed 10:02 · Hydrogen 31% · Flash ?"
+    assert shown == "Claude session 91%   Antigravity Argon out till Wed 10:02 · Hydrogen 31% · Flash ?"
     assert quota_line([limit], {"read_at": now - timedelta(minutes=5), "chain": chain}, False, now).plain == \
         "Claude session 91%"  # no agy member: no agy
     assert quota_line([], {"read_at": now - agy.STALE - timedelta(minutes=1), "chain": chain}, True, now).plain == \
-        "agy quota read 09:59"
-    assert quota_line([], {"read_at": None, "chain": []}, True, now).plain == "agy quota not read"
+        "Antigravity quota read 09:59"
+    assert quota_line([], {"read_at": None, "chain": []}, True, now).plain == "Antigravity quota not read"
 
 
 def test_the_picked_lines_are_cut_with_an_ellipsis(shop):

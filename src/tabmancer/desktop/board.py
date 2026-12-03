@@ -28,7 +28,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QToolTip, QVBoxLayout, QWidget
 
-from .. import sessionwords
+from .. import clis, sessionwords
 from .. import viewmodel as VM
 from ..sessions import Session
 from ..store import DashSnapshot
@@ -134,7 +134,7 @@ def team_card(team: VM.TeamView, views: dict[str, VM.SessionView], lane_tone: st
     pinned = any(v.pinned for v in known)
     meta = [[(team.project, look.CYAN)], [(f"{team.open} of {len(team.members)} open", look.MUTED)]]
     if team.clis and team.clis != ["claude"]:
-        meta.append([(" + ".join(team.clis), look.MUTED)])
+        meta.append([(" + ".join(clis.short(cli) for cli in team.clis), look.MUTED)])
     goal = team.goal or "no goal written"
     tip = "\n".join([f"team {team.name}: {goal}",
                      *(f"{'★ ' if m.lead else ''}{m.name}: {m.label}" for m in team.members)])

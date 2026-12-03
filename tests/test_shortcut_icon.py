@@ -41,7 +41,7 @@ def test_the_windows_shortcut_shows_bits_head_says_every_cli_and_carries_the_win
     assert shortcuts.read_shortcut(path) == (TARGET, "")
     assert icon_and_words(path) == (f"{bithead.ico_path()},0", shortcuts.ABOUT)
     assert bithead.ico_path().read_bytes() == bithead.ico()
-    assert all(name in shortcuts.ABOUT for name in ("Claude Code", "agy", "Codex"))
+    assert all(name in shortcuts.ABOUT for name in ("Claude Code", "Antigravity", "Codex"))
     assert shortcuts.link_app_id(path) == bithead.APP_ID == shell_app_id(path)
     again = shortcuts.window_shortcut()  # made again over it: the same, still one button with the window
     assert again == path and shortcuts.link_app_id(path) == bithead.APP_ID

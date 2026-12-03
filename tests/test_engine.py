@@ -539,7 +539,7 @@ def test_a_limit_near_said_each_reading_and_agy_out_once_until_back():
     front = Front()
     eng = made(front)
     near = [usage.Limit("session", 90, None, "")]
-    out = {"all_out": NOW + timedelta(hours=3), "said": "agy: Neon and Hydrogen out", "parts": []}
+    out = {"all_out": NOW + timedelta(hours=3), "said": "Antigravity: Neon and Hydrogen out", "parts": []}
     eng.usage(near, {})
     eng.usage(near, {})
     eng.usage([], out)

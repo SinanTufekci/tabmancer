@@ -23,6 +23,7 @@ from textual.widgets.option_list import Option
 from . import (
     actions,
     agy,
+    clis,
     context,
     handoverwords,
     improve,
@@ -75,8 +76,8 @@ LOG_LINES = 200
 def card_model(session: Session | None, pick, cli: str = "claude") -> tuple[str, bool]:
     """The model on a member's card: the one that answers, with its version, where its session says
     ("opus 5.5/high"), with a ↓ when another took over by itself (and True, for amber); else the one
-    picked for it ("sonnet/high"). Non-Claude members carry their CLI tag ("agy")."""
-    prefix = f"{cli} " if cli != "claude" else ""
+    picked for it ("sonnet/high"). Non-Claude members carry their CLI's name ("Antigravity")."""
+    prefix = f"{clis.short(cli)} " if cli != "claude" else ""
     if session is None or not session.model or session.model.startswith("<"):
         short = pick.short()
         return (f"{prefix}{short}".strip() if prefix else short), False
@@ -621,7 +622,7 @@ class TeamScreen(Screen):
     def show_head(self) -> None:
         open_now = sum(1 for s in self.sessions.values() if s is not None and s.exit is Exit.RUNNING)
         spent = self.spent()
-        cli_badge = (" + ".join(sorted(self.team.clis)) if self.team.uses_bus else "")
+        cli_badge = (" + ".join(clis.short(cli) for cli in sorted(self.team.clis)) if self.team.uses_bus else "")
         self.query_one("#team-head", Static).update(Text.assemble(
             ("TEAM ", f"bold {MUTED}"), (self.team.name, f"bold {self.accent}"),
             (f"  ·  {cli_badge}" if cli_badge else "", f"bold {CYAN}"),
@@ -993,7 +994,7 @@ class LineupGraph(TeamGraph):
         canvas.put(x, y + 2, "╰" + "─" * (card - 2) + "╯", edge)
         inner = card - 4
         quiet = self.team.background and not member.lead and self.team.lead is not None and member.cli == "claude"
-        tag = f"{member.cli} {member.pick.short()}".strip() if member.cli != "claude" else member.pick.short()
+        tag = f"{clis.short(member.cli)} {member.pick.short()}".strip() if member.cli != "claude" else member.pick.short()
         right = ("◌ " if quiet else "") + tag
         name = ("★ " if member.lead else "") + member.name
         right = right if len(name) + 1 + len(right) <= inner else ""

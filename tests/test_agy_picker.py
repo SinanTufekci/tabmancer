@@ -74,7 +74,7 @@ def test_agy_notes_name_the_members_whose_model_was_replaced(tmp_path, usage):
                                   "neon: tries @agy @gemini-4-neon-high", lead_ok=True)
     team = teams.new_team("shop", str(tmp_path), "Build it", members)
     notes = teams.agy_notes(team)
-    assert len(notes) == 1 and notes[0].startswith("ui: opus never runs through agy: Neon instead")
+    assert len(notes) == 1 and notes[0].startswith("ui: opus never runs through Antigravity: Neon instead")
     assert teams.agy_notes(team, {"qa"}) == []
 
 
@@ -87,7 +87,7 @@ def test_team_start_says_when_an_agy_member_gets_another_model(fake_home, tmp_pa
     teams.save({"shop": teams.new_team("shop", str(tmp_path), "Build it", members)})
     assert cli.start_team("shop", "ui") == 0
     said = capsys.readouterr().out
-    assert "ui: claude-sonnet-5-5-high never runs through agy: Neon instead" in said
+    assert "ui: claude-sonnet-5-5-high never runs through Antigravity: Neon instead" in said
     argv = opened[0].argv
     assert argv[argv.index("--model") + 1] == NEON
 
@@ -111,4 +111,4 @@ def test_team_start_with_both_out_opens_nothing_and_says_why(fake_home, tmp_path
     assert cli.start_team("shop", "ui") != 0
     said = capsys.readouterr()
     assert opened == []
-    assert "no agy model now: Neon and Hydrogen out until" in said.out + said.err
+    assert "no Antigravity model: Neon and Hydrogen out until" in said.out + said.err

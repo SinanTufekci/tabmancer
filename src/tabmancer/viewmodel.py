@@ -748,8 +748,8 @@ def usage_parts(limits: list, agy_parts: list[tuple[str, str]] | tuple = (), agy
             plan.append((f" · {left}", "muted"))
     chain: list[tuple[str, str]] = []
     for i, (words, tone) in enumerate(agy_parts):
-        named = words.startswith("agy ")  # "agy quota read 14:59" names agy itself: no "agy agy"
-        chain += [(" · " if i else "" if named else "agy ", "muted"),
+        named = words.startswith(f"{agy.NAME} ")  # "Antigravity quota read 14:59" names it itself: not twice
+        chain += [(" · " if i else "" if named else f"{agy.NAME} ", "muted"),
                   (words, {"ok": "ok", "low": "low", "out": "bold out"}.get(tone, "muted"))]
     if plan and chain:
         return [*chain, BAR_GAP, *plan] if agy_first else [*plan, BAR_GAP, *chain]

@@ -30,7 +30,7 @@ async def test_the_dashboard_lists_and_opens_codex_sessions(fake_home, codex_hom
         await pilot.press("down", "space", "enter")  # turn Codex on
         await wait_until(pilot, lambda: "c1" in app.sessions)
         assert clis.enabled() == ["claude", "codex"]
-        assert str(app.table.get_cell("c1", "exit")) == "codex"
+        assert str(app.table.get_cell("c1", "exit")) == "Codex"
         app.table.move_cursor(row=app.table.get_row_index("c1"))
         await pilot.press("m", "m")  # resume -> auto -> fork: Codex can fork
         assert app.mode(app.sessions["c1"]) is Mode.FORK

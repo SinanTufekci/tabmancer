@@ -221,7 +221,7 @@ def test_with_the_chain_out_of_quota_nothing_runs_and_it_says_until_when(monkeyp
         summarize.ask("x", "haiku")
     assert not seen
     text = str(said.value)
-    assert "no agy model now" in text and "Neon" in text and "Hydrogen" in text
+    assert "no Antigravity model" in text and "Neon" in text and "Hydrogen" in text
     assert back.astimezone().strftime("%H:%M") in text
 
 
@@ -336,7 +336,7 @@ def test_the_router_says_when_the_chain_is_out_and_guesses(monkeypatch, runs):
     for model in agy.chain():
         agy.note_out_of_quota(model, datetime.now(timezone.utc) + timedelta(hours=1))
     route = router.suggest("add a settings page with a form and its tests", ["shop"], cli="claude")
-    assert route.guessed and "no agy model now" in route.why and not seen
+    assert route.guessed and "no Antigravity model" in route.why and not seen
 
 
 # --- tabmancer's own agy calls are not your conversations ---------------------------------------------

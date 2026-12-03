@@ -26,4 +26,4 @@ async def test_h_offers_an_agy_session_to_write_its_own(fake_home, monkeypatch, 
         options = app.screen.query_one(OptionList)
         assert [options.get_option_at_index(i).id for i in range(options.option_count)] == offered
         if offered[0] == "self":
-            assert "on the chain's model (agy)" in str(options.get_option_at_index(0).prompt)
+            assert "on the chain's model (Antigravity)" in str(options.get_option_at_index(0).prompt)

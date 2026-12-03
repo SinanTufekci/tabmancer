@@ -31,10 +31,10 @@ def test_the_limits_and_agys_chain():
     assert teamwords.quota_parts([Limit("session", 42)], {}, True, NOW) == [("Claude ", MUTED), ("session 42%", TEXT)]
     chain = [{"name": "Neon", "left": 31.4}, {"name": "Hydrogen", "back": NOW + timedelta(days=1)}]
     parts = teamwords.quota_parts([], {"read_at": NOW, "chain": chain}, True, NOW)
-    assert "".join(w for w, _ in parts) == "agy Neon 31% · Hydrogen out till Thu 14:00"
+    assert "".join(w for w, _ in parts) == "Antigravity Neon 31% · Hydrogen out till Thu 14:00"
     assert parts[-1][1] == RED
     old = teamwords.quota_parts([], {"read_at": NOW - timedelta(hours=3), "chain": chain}, True, NOW)
-    assert old == [("agy quota read 11:00", MUTED)]
+    assert old == [("Antigravity quota read 11:00", MUTED)]
     assert teamwords.quota_parts([], {"read_at": NOW, "chain": chain}, False, NOW) == []
 
 
@@ -56,10 +56,10 @@ def test_a_members_facts_model_first():
     agy = member("api", cli="agy", model="gemini-4-neon-high", context=0.9, unread=2, quota={"back": NOW},
                  git={"branch": "feat", "changed": 3})
     facts = teamwords.facts(agy)
-    assert facts[0] == ("agy · Neon (High)", CYAN)
+    assert facts[0] == ("Antigravity · Neon (High)", CYAN)
     assert ("context 90%", f"bold {RED}") in facts and ("2 unread", AMBER) in facts
     assert ("feat +3", MUTED) in facts and ("out of quota till 14:00", RED) in facts
-    assert teamwords.facts(member("x", model="claude-opus-5-5", effort="high")) == [("claude · opus 5.5 · high", MUTED)]
+    assert teamwords.facts(member("x", model="claude-opus-5-5", effort="high")) == [("Claude · opus 5.5 · high", MUTED)]
 
 
 def test_a_member_done_for_now_says_until_when_its_cache_is_warm():

@@ -26,7 +26,7 @@ def test_the_ways_the_session_writes_it_first_where_it_can(monkeypatch):
     assert [w.id for w in handoverwords.ways(s("agy"))] == ["transcript"]
     monkeypatch.setattr(clis, "installed", lambda name: "C:/bin/agy.exe")
     first = handoverwords.ways(s("agy"))[0]
-    assert first.id == "self" and "on the chain's model (agy)" in first.how
+    assert first.id == "self" and "on the chain's model (Antigravity)" in first.how
     assert handover.MODEL in handoverwords.ways(s())[1].how
 
 
@@ -66,7 +66,7 @@ def test_the_line_up_preview():
     members = teams.parse_members("api: build @sonnet @high\nui: screens @agy @neon")
     parts = handoverwords.lineup_parts(members, 300_000, [])
     said = "".join(w for w, _ in parts)
-    assert said.startswith("Opens 3 tabs: the lead, with the handover\n● api  sonnet/high\n● ui  agy · ")
+    assert said.startswith("Opens 3 tabs: the lead, with the handover\n● api  sonnet/high\n● ui  Antigravity · ")
     assert said.endswith("\nEach under a 300k context cap.") and parts[1] == ("3 tabs", f"bold {GREEN}")
     loud = handoverwords.lineup_parts([], 0, ["a member at least, one a line"])
     assert loud[-1] == ("\n▲ needs a member at least, one a line", AMBER)

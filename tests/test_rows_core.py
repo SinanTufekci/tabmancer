@@ -158,8 +158,8 @@ def test_the_limits_in_the_top_bar_and_agys_chain():
     assert "▰" * 2 + "▱" * 6 in text  # 30% of eight
     chain = [("Neon 54% left", "ok"), ("Hydrogen 0% left", "out")]
     after, first = VM.usage_parts(limits, chain, now=now), VM.usage_parts(limits, chain, agy_first=True, now=now)
-    assert after[0][0] == "session " and first[0] == ("agy ", "muted") and ("Hydrogen 0% left", "bold out") in first
-    assert VM.usage_parts([], chain, now=now)[0] == ("agy ", "muted")  # agy alone
+    assert after[0][0] == "session " and first[0] == ("Antigravity ", "muted") and ("Hydrogen 0% left", "bold out") in first
+    assert VM.usage_parts([], chain, now=now)[0] == ("Antigravity ", "muted")  # agy alone
 
 
 def test_a_teams_tabs_are_named_team_colon_member(tmp_path):

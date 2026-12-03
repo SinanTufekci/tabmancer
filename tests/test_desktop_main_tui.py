@@ -54,7 +54,7 @@ def test_agy_and_the_limits_as_the_terminals_top_bar(qapp, window):
         assert plain(shown.usage.text()) == bar_text(parts).plain  # the terminal's words
         words = plain(shown.usage.text())
         assert "week Fable" not in words  # a model's weekly limit only once it fills up
-        assert words.startswith("agy Neon") is first
+        assert words.startswith("Antigravity Neon") is first
         assert "session ▰▰▰▰▰▰▰▱ 91% · 3d" in words and "week Opus ▰▰▰▰▰▰▱▱ 70% · 3d" in words
     html = shown.usage.text()
     assert f'color:{look.RED};font-weight:600;">Neon' in html and f'color:{look.AMBER};font-weight:600;"> 70%' in html
@@ -72,7 +72,7 @@ async def test_the_top_bar_says_what_the_dashboards_says(qapp, world, monkeypatc
     monkeypatch.setattr(store, "uses_agy", lambda listed, team_states: True)
     monkeypatch.setattr(agy, "bar_view", lambda usage=None, now=None: dict(bar))
     tui = demo.picker()
-    async with tui.run_test(size=(240, 40)) as pilot:
+    async with tui.run_test(size=(250, 40)) as pilot:  # room for the account's plan beside Antigravity's chain
         counted, steady = -1, 0
         for _ in range(400):  # the bar filled in, and the list read whole (the same count a while)
             await pilot.pause(0.05)
@@ -83,7 +83,7 @@ async def test_the_top_bar_says_what_the_dashboards_says(qapp, world, monkeypatc
                 break
         said = {part: bar_words(tui.query_one(f"#{part}")) for part in ("info", "account", "usage")}
     assert "session" in said["usage"] and "you@example.com" in said["account"]
-    assert said["usage"].endswith("agy Neon out till 23:59 · Hydrogen 31% left")
+    assert said["usage"].endswith("Antigravity Neon out till 23:59 · Hydrogen 31% left")
     shown = main.MainWindow(start=False)
     try:
         shown.resize(1800, 950)

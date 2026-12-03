@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import agystatus, teambus
+from . import agystatus, clis, teambus
 from .config import read_json, write_json
 from .sessions import Exit, Session, Status, _shorten
 
@@ -764,7 +764,9 @@ USAGE_SINCE = (1, 1, 11)  # older agy hands "/usage" to the model as a prompt, w
 CLAUDE_WORDS = re.compile(r"claude|\b(opus|sonnet|haiku|fable)\b", re.IGNORECASE)
 GPT_WORDS = re.compile(r"gpt", re.IGNORECASE)  # gpt-oss-120b, chatgpt-4o; o3/o4 are left alone
 REREAD_AFTER = 30.0  # seconds: a quota read this recent serves the next caller too
-UNREADABLE = "couldn't read agy's quota"
+NAME = clis.label("agy")  # how every word a dashboard shows names it: Antigravity, never agy
+NO_MODEL = f"no {NAME} model"  # its why after it says till when: a dialog's line holds some 80 characters
+UNREADABLE = f"couldn't read {NAME}'s quota"
 LOW_LEFT = 15  # percent left of a model's quota from which the top bar shows it amber
 
 _version: tuple[int, ...] | None = None  # agy's version once read; a failed read is tried again
@@ -1107,7 +1109,7 @@ def pick_model(usage: dict | None = None, now: datetime | None = None, start: st
     one who starts the session decides. ('', why) too when there is no agy. Never a Claude or GPT
     model. Reads only the saved quota (refresh_quota() reads agy's), so it is cheap; never raises."""
     if not installed():
-        return "", "agy is not installed"
+        return "", f"{NAME} is not installed"
     return _pick(usage, now, start)
 
 
@@ -1152,7 +1154,7 @@ def out_words(skipped: list[tuple[str, datetime]]) -> str:
     some 80 characters. The time is when the first of them is back."""
     names = [name(m) for m, _ in skipped]
     back = min(b for _, b in skipped)
-    who = " and ".join(names) if len(names) <= 2 else "all agy models"
+    who = " and ".join(names) if len(names) <= 2 else f"all {NAME} models"
     return f"{who} out until {_when_back(back)}{PICK_OR_WAIT}"
 
 
@@ -1172,19 +1174,19 @@ def resolve(model: str = "", usage: dict | None = None, now: datetime | None = N
         return picked, ("" if picked == asked else why)
     if barred(word):
         # With the chain out, only why: the short line a dialog holds (the model asked for is not run anyway).
-        return picked, f"{word} never runs through agy: {name(picked)} instead ({why})" if picked else why
+        return picked, f"{word} never runs through {NAME}: {name(picked)} instead ({why})" if picked else why
     return picked, why
 
 
 def no_model(why: str) -> NoModel:
-    return NoModel(f"no agy model now: {why}" if why else "no agy model now")
+    return NoModel(f"{NO_MODEL}: {why}" if why else NO_MODEL)
 
 
 def wait_words(why: NoModel) -> str:
     """Why it would not open, where nothing is chosen (a session's preview): which models are out and
     until when, and that nothing opens it until the quota is back. Never another model."""
-    said = str(why).removeprefix("no agy model now").removeprefix(": ").removesuffix(PICK_OR_WAIT)
-    return f"{said or 'no agy model now'}: nothing opens it until the quota is back"
+    said = str(why).removeprefix(NO_MODEL).removeprefix(": ").removesuffix(PICK_OR_WAIT)
+    return f"{said or NO_MODEL}: nothing opens it until the quota is back"
 
 
 def model_flags(model: str, options: tuple[str, ...] | list[str] = (), session_id: str = "",
@@ -1223,7 +1225,7 @@ def model_flags(model: str, options: tuple[str, ...] | list[str] = (), session_i
             raise no_model(why)
         if not ran_on:
             return ["--model", safe], opts, ""
-        said = "never runs through agy" if barred(ran_on) else "is not in the chain"
+        said = f"never runs through {NAME}" if barred(ran_on) else "is not in the chain"
         return ["--model", safe], opts, f"it ran on {ran_on}, which {said}: {why}"
     safe, note = resolve(word, usage, now)
     if not safe:
@@ -1397,12 +1399,12 @@ def bar_view(usage: dict | None = None, now: datetime | None = None) -> dict:
             parts.append((f"{model['name']} {left:.0f}% left", "low" if left < LOW_LEFT else "ok"))
     if all(tone == "unknown" for _, tone in parts):
         read_at = view["read_at"]
-        parts = [("agy quota not read" if read_at is None else f"agy quota read {read_when(read_at)}", "unknown")]
+        parts = [(f"{NAME} quota not read" if read_at is None else f"{NAME} quota read {read_when(read_at)}", "unknown")]
     back = all_out(usage, now)
     said = ""
     if back is not None:
         quota = _quota(usage)
-        said = "agy: " + out_words([(m, b) for m in chain() if (b := _out_until(m, quota, now)) is not None])
+        said = f"{NAME}: " + out_words([(m, b) for m in chain() if (b := _out_until(m, quota, now)) is not None])
     return {"parts": parts, "all_out": _local(back), "said": said}
 
 

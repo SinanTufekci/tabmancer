@@ -358,7 +358,7 @@ def test_an_agy_pick_with_no_model_left_or_a_claude_one_is_none(agy_chain):
         router.suggest("refactor the session list", ["a"], cli="agy")
     assert str(said.value) == f"{router.AGY_NONE} (Neon and Hydrogen out of quota until 14:00)"
     agy_chain["pick"] = ("", "")
-    with pytest.raises(summarize.SummaryError, match=r"pick one in agy's row, or wait \(none is usable\)"):
+    with pytest.raises(summarize.SummaryError, match=r"no Antigravity model now: pick one or wait \(none is usable\)"):
         router.suggest("refactor the session list", ["a"], cli="agy")
     agy_chain["pick"] = ("claude-opus-5-5", "")
     with pytest.raises(summarize.SummaryError, match="never runs Claude through agy"):

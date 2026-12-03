@@ -220,11 +220,11 @@ def test_agys_quota_read_longer_ago_than_stale_says_when_not_how_much():
                                                                    with_agy, now))
 
     assert said([limit], now - timedelta(minutes=5)) == \
-        "Claude session 91%   agy Neon out till Wed 10:02 · Hydrogen 31% · Flash ?"
+        "Claude session 91%   Antigravity Neon out till Wed 10:02 · Hydrogen 31% · Flash ?"
     assert said([limit], now - timedelta(minutes=5), with_agy=False) == "Claude session 91%"  # no agy member
-    assert said([], now - agy.STALE).startswith("agy Neon")  # just within
-    assert said([], now - agy.STALE - timedelta(minutes=1)) == "agy quota read 09:59"
-    assert said([], None) == "agy quota not read" and agy.STALE == timedelta(hours=2)
+    assert said([], now - agy.STALE).startswith("Antigravity Neon")  # just within
+    assert said([], now - agy.STALE - timedelta(minutes=1)) == "Antigravity quota read 09:59"
+    assert said([], None) == "Antigravity quota not read" and agy.STALE == timedelta(hours=2)
 
 
 # --- how long p's notes stay ------------------------------------------------------------------------------

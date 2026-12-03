@@ -356,7 +356,7 @@ def route_line(cli: str, message: str, asking: bool, found: router.Route | str |
         return [("Router: ", "muted"), ("Ctrl+R", "muted-bold"), (" suggests a pick once there is a ", "muted"),
                 ("first message", "warn-bold"), (" (3 words or more).", "muted")]
     if asking:
-        doing = "reading agy's quota…" if cli == "agy" else f"asking {router.MODEL} what this needs…"
+        doing = f"reading {agy.NAME}'s quota…" if cli == "agy" else f"asking {router.MODEL} what this needs…"
         return [("Router: ", "muted"), (doing, "muted"), ("  it goes in when it comes" if take_route else "", "muted")]
     if isinstance(found, router.Route):
         why = f" — {found.why}" if found.why else ""

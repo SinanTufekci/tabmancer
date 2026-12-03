@@ -31,12 +31,12 @@ async def test_the_top_bar_shows_agy_only_while_it_is_used_and_first_when_it_is_
         assert app.uses_agy()
         app.agy_bar = agy.bar_view()
         app.show_usage(limits)
-        assert shown().startswith("session ") and shown().endswith("agy Neon 54% left · Hydrogen 54% left")
+        assert shown().startswith("session ") and shown().endswith("Antigravity Neon 54% left · Hydrogen 54% left")
         monkeypatch.setattr(clis, "main_cli", lambda: "agy")
         app.show_usage(limits)
-        assert shown().startswith("agy Neon 54% left · Hydrogen 54% left   session ")
+        assert shown().startswith("Antigravity Neon 54% left · Hydrogen 54% left   session ")
         app.show_usage([])
-        assert shown() == "agy Neon 54% left · Hydrogen 54% left"
+        assert shown() == "Antigravity Neon 54% left · Hydrogen 54% left"
         assert HYDROGEN  # the chain the bar names, as test_agy_picker has it
 
 

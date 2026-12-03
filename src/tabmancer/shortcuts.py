@@ -28,7 +28,7 @@ DASHBOARD_WINDOW = "tabmancer"
 # Qt is not (cli.window_or_install).
 TERMINAL = "--terminal"
 STARTUP_NAME = "tabmancer at login"
-ABOUT = "Open tabmancer: your Claude Code, agy and Codex sessions"  # a desktop shortcut's tooltip
+ABOUT = "Open tabmancer: your Claude Code, Antigravity and Codex sessions"  # a desktop shortcut's tooltip
 LAUNCH_AGENT = "com.tabmancer.startup"  # macOS: ~/Library/LaunchAgents/<this>.plist
 # Linux terminals that open a window running a command, the first found wins, and how each is told
 # what to run.

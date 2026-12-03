@@ -173,6 +173,6 @@ def test_on_agy_with_the_chain_out_no_summary_runs(session, monkeypatch, usage):
     monkeypatch.setattr(Z.shutil, "which", lambda name: f"C:/tools/{name}.exe")
     monkeypatch.setattr(clis, "main_cli", lambda: "agy")
     monkeypatch.setattr(Z, "_run", lambda argv, timeout, cwd: runs.append(argv) or (0, "x", ""))
-    with pytest.raises(Z.SummaryError, match="no agy model now"):
+    with pytest.raises(Z.SummaryError, match="no Antigravity model"):
         Z.summarize(session)
     assert runs == [] and Z.load_cache() == {}

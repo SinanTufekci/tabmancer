@@ -187,7 +187,7 @@ def folder_row(project: Project, ticked: bool) -> str:
     Claude Code it was worked with (as the terminal's n lists them)."""
     count = f"{project.sessions}" if project.sessions else "none"
     last = newforms.ago(project.last) if project.last else ""
-    used = ", ".join(sorted(project.used - {"claude"}))
+    used = ", ".join(clis.short(cli) for cli in sorted(project.used - {"claude"}))
     return (f"{'✓' if ticked else '·'} {newforms.fit(project.name, NAME_WIDTH).ljust(NAME_WIDTH)}"
             f"{count.rjust(9)}{last.rjust(10)}" + (f"  {used}" if used else ""))
 

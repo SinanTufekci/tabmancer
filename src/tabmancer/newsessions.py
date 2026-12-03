@@ -272,7 +272,7 @@ class NewSessions(ModalScreen[Request | None]):
         list_ = self.folders
         width = (list_.size.width - list_.styles.scrollbar_size_vertical - 1 if self.is_mounted else 0)
         width = width if width > 24 else 48
-        tag = max((len(", ".join(sorted(p.used - {"claude"}))) for p in self.form.everything()), default=0)
+        tag = max((len(", ".join(clis.short(cli) for cli in sorted(p.used - {"claude"}))) for p in self.form.everything()), default=0)
         tag = tag + 2 if tag else 0
         return max(8, width - 2 - TAIL - tag), tag
 
@@ -287,7 +287,7 @@ class NewSessions(ModalScreen[Request | None]):
         the filter found is lit."""
         ticked = key in self.ticked
         name_width, tag = self.columns()
-        used = ", ".join(sorted(project.used - {"claude"}))
+        used = ", ".join(clis.short(cli) for cli in sorted(project.used - {"claude"}))
         row = Text.assemble(("✓ " if ticked else "· ", f"bold {CYAN}" if ticked else MUTED),
                             project_columns(project, name_width, self.filter_box.value.split(), CYAN if ticked else TEXT),
                             (f"  {used}".ljust(tag) if tag else "", CYAN))

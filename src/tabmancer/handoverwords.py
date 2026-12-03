@@ -37,7 +37,7 @@ def ways(session: Session) -> list[Way]:
     out = [Way("transcript", "Write it from the transcript", "cheaper; misses what was never written down",
                f"Claude ({handover.MODEL}) writes it in about a minute; the session is not resumed")]
     if session.cli == "claude" or (session.cli == "agy" and clis.installed("agy")):
-        on = " on the chain's model (agy)" if session.cli == "agy" else ""
+        on = f" on the chain's model ({clis.label('agy')})" if session.cli == "agy" else ""
         out.insert(0, Way("self", "Let the session write it", "the most complete: it knows everything",
                           f"resumed once in the background{on}, without a tab; it writes the handover and exits"))
     return out
@@ -149,7 +149,7 @@ def lineup_parts(members: list[teams.Member], cap: int, problems: list[str]) -> 
     for member in members:
         out.append(("\n● ", GREEN))
         out.append((member.name, f"bold {CYAN}"))
-        cli_part = f"{member.cli} · " if member.cli != "claude" else ""
+        cli_part = f"{clis.short(member.cli)} · " if member.cli != "claude" else ""
         out.append((f"  {cli_part}{member.pick.short() or 'your default model and effort'}", MUTED))
     out.append((f"\nEach under a {human(cap)} context cap." if cap else
                 "\nEach on Claude Code's own window, with no cap.", MUTED))

@@ -30,7 +30,7 @@ TIMEOUT = 90
 AGY_QUOTA_TIMEOUT = 25  # seconds for agy's /usage, read before an agy pick
 # When agy's chain has no model to give (every one out of quota, or no agy): what to do instead,
 # first, as the dialog's router line keeps a failure's first 80 characters.
-AGY_NONE = "no agy model now: pick one in agy's row, or wait"
+AGY_NONE = f"no {clis.label('agy')} model now: pick one or wait"  # the why after it fits the line's 80
 MIN_WORDS = 3  # a first message shorter than this says too little to route
 MAX_CHARS = 4000  # of the first message sent: its start says what the work is
 

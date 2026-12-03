@@ -46,6 +46,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
+from .. import clis
 from .. import viewmodel as VM
 from ..sessions import Exit
 from ..store import DashSnapshot
@@ -119,7 +120,7 @@ DIMMED = 0.22  # what is left of the dots a focus leaves out (hover still lights
 TEAM_PX = 12  # a team's name, the same size at any zoom
 TEAM_ABOVE = 20.0  # pixels from its highest dot's top to its name's
 NARROW = QSize(160, 150)  # under this the Teams cards stand in for the space
-CLIS = {"claude": "Claude", "agy": "agy", "codex": "Codex"}  # the foot's key to the shapes
+CLIS = {cli: clis.short(cli) for cli in ("claude", "agy", "codex")}  # the foot's key to the shapes
 STATES = {"needs": "needs", "working": "working", "stopped": "stopped", "resting": "idle"}  # teamgraph.standing's
 TEAM_WORDS = (("needs", "needs you"), ("working", "working"), ("stopped", "stopped"))  # two at most, in this order
 

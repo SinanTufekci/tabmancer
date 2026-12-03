@@ -72,7 +72,7 @@ def test_a_mixed_teams_members_carry_cli_model_quota_and_state(tmp_path, quota):
     # agy, not started: the model it starts with, never Claude: Neon, with why.
     ui = by["ui"]
     assert ui.cli == "agy" and ui.model == NEON and not agy.barred(ui.model) and ui.effort == ""
-    assert "opus never runs through agy" in ui.model_note and ui.state == "not-started"
+    assert "opus never runs through Antigravity" in ui.model_note and ui.state == "not-started"
     assert ui.context is None and ui.quota is not None and ui.quota["left"] == 80.0 and ui.quota["span"] == "week"
     assert by["qa"].model == FLASH and by["qa"].model_note == ""  # a model written for it: kept, Flash too
 

@@ -36,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
-from . import focus, gitstate, picks, router, summarize, teams
+from . import clis, focus, gitstate, picks, router, summarize, teams
 from .launch import Launch, Mode, clean_env
 from .sessions import Session, _registry_sessions, _shorten, folder_key, sanitize
 
@@ -226,7 +226,7 @@ def write_itself(session: Session, request: str = REQUEST) -> str:
             from . import agy
 
             agy.note_quota_error(f"{result.stderr}\n{result.stdout}", model)  # out of quota: the chain moves on
-        raise HandoverError(result.stderr.strip()[:300] or f"{session.cli} returned nothing")
+        raise HandoverError(result.stderr.strip()[:300] or f"{clis.label(session.cli)} returned nothing")
     if START in answer and request == REQUEST:
         answer = answer.split(START, 1)[1].split(END, 1)[0].strip()
     return answer

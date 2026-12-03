@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The dashboards say Antigravity, not agy,** wherever they name the CLI: the top bar's model chain,
+  Bit's line, the quota and pick words, the router's line, the new-session form, a handover's way,
+  a member's model line and card tag, the Context cell and the Teams legend, in the window and the
+  terminal dashboard alike. The command, its `@agy` tag and its settings stay `agy`.
 - **Stats is a dashboard, and counts Antigravity and Codex too.** The overview puts the period's
   big numbers (tokens, time at work, sessions, projects) two by two beside one chart of every day
   (tokens as bars, time at work as a line), with the top projects, the models and where the tokens

@@ -76,7 +76,7 @@ def test_a_chain_model_it_ran_on_is_kept(tmp_path, monkeypatch, usage, ran):
 def test_every_model_out_runs_nothing_and_says_why(tmp_path, monkeypatch, usage, ran):
     usage["table"] = BOTH_OUT
     assert agy.refresh_quota()  # as saved: the handover reads no /usage of its own
-    with pytest.raises(handover.HandoverError, match="no agy model now"):
+    with pytest.raises(handover.HandoverError, match="no Antigravity model"):
         WRITE_ITSELF(agy_session(tmp_path, monkeypatch, ARGON))
     assert ran["argv"] == []
 

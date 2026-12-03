@@ -42,7 +42,7 @@ def qapp():
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    """A project folder, the config in a folder of its own (no agy quota read yet: the chain's first), and a
+    """A project folder, the config in a folder of its own (no Antigravity quota read yet: the chain's first), and a
     made-up Claude that keeps what it was asked and on which thread; gate: an Event it waits on."""
     monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "config"))
     project = tmp_path / "shop"
@@ -192,15 +192,15 @@ def test_an_agy_member_is_drawn_with_the_chain_never_a_claude_model(qapp, world,
     dialog.members.setPlainText(f"{teamforms.LEAD_LINE}\nui: screens @agy @opus")
     drawn = text_of(dialog.drawn)
     ui = next(line for line in drawn.splitlines() if "-ui" in line or line.startswith("● ui") or " ui" in line)
-    assert "agy · Neon" in ui and "opus" not in ui
-    assert "never runs through agy" in drawn  # said, as where the team starts
+    assert "Antigravity · Neon" in ui and "opus" not in ui
+    assert "never runs through Antigravity" in drawn  # said, as where the team starts
     agy.note_out_of_quota(NEON, datetime.now(timezone.utc) + timedelta(hours=3))
     dialog.members.setPlainText(f"{teamforms.LEAD_LINE}\nui: screens @agy")
-    assert "agy · Hydrogen" in text_of(dialog.drawn)
+    assert "Antigravity · Hydrogen" in text_of(dialog.drawn)
     agy.note_out_of_quota(HYDROGEN, datetime.now(timezone.utc) + timedelta(hours=3))
     dialog.members.setPlainText(f"{teamforms.LEAD_LINE}\nui: screens @agy @sonnet")
     drawn = text_of(dialog.drawn)
-    assert "agy · no model now" in drawn and "sonnet" not in drawn.split("agy · no model now")[0].splitlines()[-1]
+    assert "Antigravity · no model now" in drawn and "sonnet" not in drawn.split("Antigravity · no model now")[0].splitlines()[-1]
 
 
 def test_ctrl_r_suggests_a_line_up_off_the_thread(qapp, world, opened):

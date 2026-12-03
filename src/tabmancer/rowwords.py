@@ -32,7 +32,7 @@ from datetime import datetime
 
 from rich.cells import cell_len, set_cell_size
 
-from . import context, sessionwords, teams, teamwords
+from . import clis, context, sessionwords, teams, teamwords
 from . import viewmodel as VM
 from .actions import clip
 from .launch import Mode, default_mode
@@ -171,7 +171,7 @@ def process(session: Session, cap: int, default_cap: int) -> Cell:
     """The Context column: how full an open one's context is, how a closed one's process ended (the
     usual, clean, unsaid); other CLIs leave no record of that, so it names the CLI."""
     if session.cli != "claude":
-        return [(session.cli, CYAN)]
+        return [(clis.short(session.cli), CYAN)]
     if session.exit is Exit.RUNNING:
         return context_bar(session, cap, default_cap)
     if session.exit is Exit.CLEAN:

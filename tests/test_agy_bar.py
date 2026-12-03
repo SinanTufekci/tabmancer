@@ -29,7 +29,7 @@ def read(here, table: str) -> None:
 
 
 def test_nothing_read_says_so_and_agy_missing_shows_nothing(here, monkeypatch):
-    assert agy.bar_view() == {"parts": [("agy quota not read", "unknown")], "all_out": None, "said": ""}
+    assert agy.bar_view() == {"parts": [("Antigravity quota not read", "unknown")], "all_out": None, "said": ""}
     assert here["asked"] == 0  # the bar never runs agy itself
     monkeypatch.setattr(agy, "installed", lambda: None)
     assert agy.bar_view() == {}
@@ -56,19 +56,19 @@ def test_every_model_out_tells_bit_which_and_until_when(here):
     bar = agy.bar_view()
     assert [tone for _, tone in bar["parts"]] == ["out", "out"]
     assert bar["all_out"] is not None and bar["all_out"].tzinfo is None  # local, as the bar shows it
-    assert bar["said"].startswith("agy: Neon and Hydrogen out until ") and "pick one or wait" in bar["said"]
+    assert bar["said"].startswith("Antigravity: Neon and Hydrogen out until ") and "pick one or wait" in bar["said"]
     assert all(words.split("till ")[1][:3].isalpha() for words, _ in bar["parts"])  # another day: its weekday
     stale = agy.bar_view(now=datetime.now(timezone.utc) + timedelta(hours=3))  # a read too old says nothing now
-    assert [tone for _, tone in stale["parts"]] == ["unknown"] and stale["parts"][0][0].startswith("agy quota read ")
+    assert [tone for _, tone in stale["parts"]] == ["unknown"] and stale["parts"][0][0].startswith("Antigravity quota read ")
     assert here["asked"] == 1  # the one read the test made
 
 
 def test_the_top_bar_says_agy_once_whatever_the_chain_says():
-    """The bar's words before agy's chain: "agy Neon 54% left · Hydrogen 31% left", and "agy quota read 14:59"
-    (seen as "agy agy quota read 14:59" on 2026-11-30), never agy twice."""
+    """The bar's words before agy's chain: "Antigravity Neon 54% left · Hydrogen 31% left", and "Antigravity quota read 14:59"
+    (seen as "agy agy quota read 14:59" on 2026-11-30), never its name twice."""
     def said(parts) -> str:
         return "".join(words for words, _ in VM.usage_parts([], parts))
 
-    assert said([("Neon 54% left", "ok"), ("Hydrogen 31% left", "ok")]) == "agy Neon 54% left · Hydrogen 31% left"
-    assert said([("agy quota read 14:59", "unknown")]) == "agy quota read 14:59"
-    assert said([("agy quota not read", "unknown")]) == "agy quota not read"
+    assert said([("Neon 54% left", "ok"), ("Hydrogen 31% left", "ok")]) == "Antigravity Neon 54% left · Hydrogen 31% left"
+    assert said([("Antigravity quota read 14:59", "unknown")]) == "Antigravity quota read 14:59"
+    assert said([("Antigravity quota not read", "unknown")]) == "Antigravity quota not read"

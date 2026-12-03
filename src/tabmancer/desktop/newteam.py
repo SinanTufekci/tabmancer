@@ -97,7 +97,7 @@ def member_words(member: teams.Member) -> str:
     never a Claude model), a Claude Code one its pick."""
     if member.cli == "agy":
         model, why = agy.resolve(member.model)
-        return f"agy · {agy.name(model)}" if model else f"agy · no model now: {why}"
+        return f"{agy.NAME} · {agy.name(model)}" if model else f"{agy.NAME} · no model now: {why}"
     return member.pick.words() or "default"
 
 

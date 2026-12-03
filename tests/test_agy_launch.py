@@ -115,7 +115,7 @@ def all_out(monkeypatch):
 ])
 def test_with_the_chain_out_a_new_session_is_not_opened_on_another_model(all_out, mode, model, options):
     launch = Launch("x", "C:/work", mode, "", cli="agy", model=model, options=options)
-    with pytest.raises(agy.NoModel, match=r"^no agy model now: (Neon and )?Hydrogen out until \w+ \d+ \d\d:\d\d: pick one or wait$"):
+    with pytest.raises(agy.NoModel, match=r"^no Antigravity model: (Neon and )?Hydrogen out until \w+ \d+ \d\d:\d\d: pick one or wait$"):
         launch.argv  # noqa: B018 - building it is what raises
     assert issubclass(agy.NoModel, OSError)  # each place that opens tabs says an OSError
 

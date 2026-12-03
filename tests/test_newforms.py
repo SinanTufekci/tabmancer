@@ -98,7 +98,7 @@ def test_the_router_line_and_its_pick(monkeypatch):
     assert "".join(text for text, _ in short) == "Router: Ctrl+R suggests a pick once there is a first message (3 words or more)."
     message = "write the API reference pages"
     asking = newforms.route_line("agy", message, True, None, True, Pick())
-    assert asking[1] == ("reading agy's quota…", "muted") and asking[2][0] == "  it goes in when it comes"
+    assert asking[1] == ("reading Antigravity's quota…", "muted") and asking[2][0] == "  it goes in when it comes"
     suggests = newforms.route_line("claude", message, False, claude, False, Pick())
     assert suggests[0] == ("Router suggests ", "muted") and suggests[-1] == (" takes it", "muted")
     took = newforms.route_line("claude", message, False, claude, False, Pick("sonnet", "high", "300k"))

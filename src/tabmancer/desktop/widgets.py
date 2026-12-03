@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from .. import bitart, teamwords
+from .. import bitart, clis, teamwords
 from .. import viewmodel as VM
 from ..tokens import human
 from ..viewmodel import model_words  # the Model column's and the team view's words, for every front end
@@ -176,7 +176,7 @@ class MemberCard(QFrame):
         self.dot.set_colour(colour)
         self.title.setText(("★ " if member.lead else "") + member.name)
         self.title.setStyleSheet(f"color:{colours.get(member.name, look.TEXT)}; background:transparent;")
-        self.cli.set(f"@{member.cli}" if member.cli != "claude" else "", look.CYAN, "#0f2326")
+        self.cli.set(clis.short(member.cli) if member.cli != "claude" else "", look.CYAN, "#0f2326")
         self.state.set(teamwords.member_status_words(member), colour)  # as the terminal's card says it
         self.focus.setText(member.focus)
         self.model.setText(model_words(member))

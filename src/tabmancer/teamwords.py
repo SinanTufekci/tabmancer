@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import NamedTuple
 
-from . import agy, teams
+from . import agy, clis, teams
 from . import viewmodel as VM
 from .palette import AMBER, BLUE, CYAN, GREEN, MUTED, ORANGE, RED, TEXT
 from .sessions import Exit, Session
@@ -50,10 +50,10 @@ def quota_parts(limits: list, agy_view: dict, with_agy: bool, now: datetime | No
         out.append(("   ", ""))
     read_at = agy_view.get("read_at")
     if read_at is None:
-        return [*out, ("agy quota not read", MUTED)]
+        return [*out, (f"{agy.NAME} quota not read", MUTED)]
     if now - read_at > agy.STALE:
-        return [*out, (f"agy quota read {agy.read_when(read_at, now)}", MUTED)]
-    out.append(("agy ", MUTED))
+        return [*out, (f"{agy.NAME} quota read {agy.read_when(read_at, now)}", MUTED)]
+    out.append((f"{agy.NAME} ", MUTED))
     for i, standing in enumerate(agy_view.get("chain") or []):
         if i:
             out.append((" · ", MUTED))
@@ -175,8 +175,8 @@ def member_status_words(member: VM.MemberView) -> str:
 
 
 def model_of(member: VM.MemberView) -> str:
-    """'claude · opus 5.5 · high', 'agy · Neon (High)': as the team view and the desktop monitor say it."""
-    return f"{member.cli} · {VM.model_words(member)}"
+    """'Claude · opus 5.5 · high', 'Antigravity · Neon (High)': as the team view and the desktop monitor say it."""
+    return f"{clis.short(member.cli)} · {VM.model_words(member)}"
 
 
 def facts(member: VM.MemberView) -> list[Part]:

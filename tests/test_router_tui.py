@@ -189,5 +189,5 @@ async def test_with_no_agy_model_to_give_the_n_dialog_says_so_and_picks_none(fak
         route = dialog.query_one("#new-route")
         await until(pilot, lambda: "out of quota" in str(route.render()))
         shown = " ".join(str(route.render()).split())
-        assert "pick one in agy's row, or wait" in shown
+        assert "no Antigravity model now: pick one or wait" in shown
         assert row.value == before  # no model put in its place, silently or not

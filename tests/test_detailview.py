@@ -107,7 +107,7 @@ def test_with_agys_chain_all_out_the_preview_says_nothing_opens_it(monkeypatch):
     monkeypatch.setattr(agy, "model_flags", out_of_quota)
     said = "Neon and Hydrogen out until Nov 25 14:00: nothing opens it until the quota is back"
     assert agy.wait_words(agy.no_model(why)) == said  # never another model: there, nothing is chosen
-    assert agy.wait_words(agy.no_model("")) == "no agy model now: nothing opens it until the quota is back"
+    assert agy.wait_words(agy.no_model("")) == "no Antigravity model: nothing opens it until the quota is back"
     gemini = s("g1", cli="agy")
     inputs = sessionwords.DetailInputs(launch=lambda: Launch(title="t", cwd="C:/w", mode=Mode.RESUME,
                                                              session_id="g1", cli="agy"), mode=Mode.RESUME)

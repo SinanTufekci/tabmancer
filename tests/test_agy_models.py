@@ -79,7 +79,7 @@ def test_their_shared_family_at_nothing_is_both_out_and_no_model(window):
     model, why = agy.pick_model(usage, NOW)
     assert model == ""
     assert why.startswith("Neon and Hydrogen out until") and why.endswith("pick one or wait")
-    assert len(f"no agy model now: {why}") <= 80  # a dialog's line holds some 80 characters
+    assert len(f"{agy.NO_MODEL}: {why}") <= 80  # a dialog's line holds some 80 characters
     assert agy.resolve("", usage, NOW) == ("", why)  # the two agree; never agy's own default
 
 
@@ -110,7 +110,7 @@ def test_unknown_quota_tries_neon_first():
 
 def test_no_model_without_agy(monkeypatch):
     monkeypatch.setattr(agy, "installed", lambda: False)
-    assert agy.pick_model(quota(), NOW) == ("", "agy is not installed")
+    assert agy.pick_model(quota(), NOW) == ("", "Antigravity is not installed")
 
 
 def test_a_broken_quota_never_raises():
@@ -134,7 +134,7 @@ def test_no_claude_model_ever_comes_out_for_agy(asked, state):
     assert model in (*agy.chain(), "")  # the chain's, or none: never another put in its place
     assert (model == "") == (state == "both out")
     if agy.barred(asked) and model:  # with none, only why: a dialog's short line
-        assert "never runs through agy" in note
+        assert "never runs through Antigravity" in note
 
 
 def test_a_chain_model_asked_for_is_kept_and_goes_on_down_the_chain():
@@ -193,7 +193,7 @@ def test_a_chain_of_ones_own_follows_each_models_family():
     model, why = agy.pick_model(quota(argon="0%"), NOW)
     assert model == HYDROGEN and why.startswith("Argon out of quota until")
     model, why = agy.pick_model(quota(argon="0%", gemini_5h="0%"), NOW)
-    assert model == "" and why.startswith("all agy models out until")
+    assert model == "" and why.startswith("all Antigravity models out until")
     assert agy.resolve(NEON, quota(), NOW) == (NEON, "")  # out of this chain: typed, kept
 
 
@@ -243,7 +243,7 @@ def test_an_answer_that_is_no_table_is_said_where_the_pick_is(monkeypatch):
     monkeypatch.setattr(agy, "_run_usage", lambda timeout: "Usage: something new\n")
     assert not agy.refresh_quota(now=NOW)
     model, why = agy.pick_model(now=NOW)
-    assert model == NEON and "couldn't read agy's quota" in why
+    assert model == NEON and "couldn't read Antigravity's quota" in why
 
 
 @pytest.mark.parametrize("table", [
