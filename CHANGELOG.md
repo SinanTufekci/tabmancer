@@ -2,17 +2,18 @@
 
 ## Unreleased
 
-- **A Windows Terminal window a team, and one a project.** The window no longer puts every tab
-  it opens in the one window named `tabmancer`: a team's members open in their team's own window
-  (`tabmancer-team-<team>`), and any other session in its project's (`tabmancer-project-<folder>`).
-  That holds for Enter and the ticked rows, a new session, a new team and a team's start, a
-  handover (a whole team's or one session's), continue, and a monitor's open and hand-over; typed
-  in a Windows Terminal tab too. Several opened at once go in one command line a window, in their
-  order, so a team's lead still opens after its members. A window you closed is made again by the
-  next tab for it. Names are letters, digits and dashes (a team named with spaces or `;` is safe;
-  accents are taken off). `--tabs-window` still puts every tab in the one window it names. A
-  sign-in tab goes to the `tabmancer` window. Enter, `x` and `h` find a tab in any window, as they
-  did. The terminal dashboard (frozen) is unchanged.
+- **A Windows Terminal window a team, and one a project.** The window no longer puts every tab it
+  opens in the one window named `tabmancer`: a team's members open in their team's own window
+  (`tabmancer-team-<team>`), a tab attached to one running in the background too, and any other
+  session in its project's (`tabmancer-project-<folder>`). That holds for Enter and the ticked
+  rows, a new session, a new team and a team's start, a handover (a whole team's or one
+  session's), continue, and a monitor's open and hand-over; typed in a Windows Terminal tab too.
+  Several opened at once go in one command line a window, in their order, so a team's lead still
+  opens after its members. A window you closed is made again by the next tab for it. Names are
+  letters, digits and dashes (a team named with spaces or `;` is safe; accents are taken off).
+  `--tabs-window` still puts every tab in the one window it names. A sign-in tab goes to the
+  `tabmancer` window. Enter, `x` and `h` find a tab in any window, as they did. The terminal
+  dashboard (frozen) is unchanged.
 - **A team member idle while another works says "waiting for team".** In the window, a member
   of a team that is idle while a teammate works no longer says "waiting for you" (red, your turn):
   it says `waiting for team`, grey and quiet, and sorts and counts as resting, so only the ones that

@@ -1543,6 +1543,14 @@ def member_of(session: Session, saved: dict[str, Team] | None = None) -> tuple[T
     return None
 
 
+def window_of(session: Session, saved: dict[str, Team] | None = None) -> str:
+    """The Windows Terminal window a tab of this session opens in from the desktop window when nothing else
+    says (a tab attached to it in the background): its team's when it plays a member (member_of), else ""
+    (its project's, launch.window_of)."""
+    found = member_of(session, saved)
+    return team_window(found[0].name) if found is not None else ""
+
+
 def as_member(session: Session, plain: Launch, saved: dict[str, Team] | None = None) -> Launch:
     """A session resumed from the list, as the member it plays when it plays one: with its name, its
     role and the setting that lets the team's messages in, all of which `claude --resume` alone leaves

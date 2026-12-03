@@ -248,10 +248,11 @@ def launch_for(session: Session, mode: Mode, job: dict | None = None,
     """How a closed session opens, in `mode` (the front end's pick for it): a team member's as that
     member (teams.as_member), one tabmancer opened with an effort at that effort again (picks.resumed).
     One running in the background (`job`, its entry in `claude agents`) is attached to, as its preview
-    says: resumed, it was dropped as open already, and nothing opened."""
+    says: resumed, it was dropped as open already, and nothing opened; a member's in its team's window."""
     title = clip(f"{session.project}: {session.title}", 48)
     if session.status is Status.BACKGROUND and job and job.get("id"):
-        return Launch(title=title, cwd=session.cwd, mode=Mode.ATTACH, session_id=str(job["id"]), cli=session.cli)
+        return Launch(title=title, cwd=session.cwd, mode=Mode.ATTACH, session_id=str(job["id"]), cli=session.cli,
+                      window=teams.window_of(session, saved))
     return picks.resumed(teams.as_member(session, Launch(
         title=title, cwd=session.cwd, mode=mode, session_id=session.session_id, cli=session.cli,
         prompt=continue_prompt(session.status) if mode is Mode.AUTO else None), saved),

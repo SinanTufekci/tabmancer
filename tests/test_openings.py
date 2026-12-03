@@ -91,6 +91,7 @@ def test_launches_open_as_m_says_the_lead_last_and_attach_to_a_background_one(mo
 
     monkeypatch.setattr(teams, "lead_last", lead_last)
     monkeypatch.setattr(teams, "as_member", lambda session, plain, given=None: plain)
+    monkeypatch.setattr(teams, "window_of", lambda session, given=None: f"team-of-{session.session_id}")
     kept = openings.Openings(clock=Clock())
     lead, api, bg = made("l1"), made("a1"), made("b1", Status.BACKGROUND, Exit.RUNNING, "busy")
     modes = {"a1": Mode.FORK}
@@ -98,6 +99,7 @@ def test_launches_open_as_m_says_the_lead_last_and_attach_to_a_background_one(mo
                         {"b1": {"id": "7f3a", "sessionId": "b1"}, "l1": {"id": "nope"}})
     assert [(launch.session_id, launch.mode) for launch in out] == [
         ("a1", Mode.FORK), ("7f3a", Mode.ATTACH), ("l1", Mode.RESUME)]  # a closed one is never attached to
+    assert out[1].window == "team-of-b1"  # attached to, in its team's window (teams.window_of)
     assert asked == [saved]
     other = {"other": object()}  # given: not loaded again
     assert kept.launches([api], lambda s: Mode.NEW, {}, saved=other)[0].mode is Mode.NEW

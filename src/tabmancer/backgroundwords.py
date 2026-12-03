@@ -11,11 +11,12 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import bgjobs
+from . import bgjobs, teams
 from .actions import clip
 from .bgjobs import Job, kind
 from .launch import Launch, Mode
 from .palette import MUTED
+from .sessions import Session
 
 CONFIRM_SECONDS = 4  # a second press within this long confirms
 REFRESH_SECONDS = 5  # the list read again this often while it is shown
@@ -44,10 +45,12 @@ def row(job: Job) -> list[tuple[str, str]]:
             (bgjobs.ago(job.started), MUTED), (job.id, MUTED)]
 
 
-def attach_launch(job: Job) -> Launch:
-    """Enter: a tab attached to it (`claude attach`)."""
+def attach_launch(job: Job, saved: dict[str, teams.Team] | None = None) -> Launch:
+    """Enter: a tab attached to it (`claude attach`); a team member's (its name is the member's session
+    name, in the team's folder: teams.member_of) in its team's window, from the desktop window."""
+    played = Session(session_id=job.session_id, path=None, cwd=job.cwd, title=job.name, started=job.started)
     return Launch(title=clip(f"{job.project}: {job.name}", TAB_TITLE_CHARS), cwd=job.cwd, mode=Mode.ATTACH,
-                  session_id=job.id)
+                  session_id=job.id, window=teams.window_of(played, saved))
 
 
 class Confirm:

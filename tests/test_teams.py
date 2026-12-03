@@ -100,6 +100,31 @@ def test_from_the_desktop_window_a_team_and_a_lone_session_open_in_their_own_win
     assert titles == ["shop: api", "shop: ui", "shop: lead"]
 
 
+def test_a_members_tab_attached_in_the_background_opens_in_its_teams_window_too(tmp_path):
+    """Enter on a member running in the background (the list's row, or the B screen's job) attaches to it in its
+    team's window, as its other tabs; a background session of no team, or a member of another folder, in its
+    project's (window "")."""
+    from datetime import datetime
+
+    from tabmancer import actions, backgroundwords
+    from tabmancer.bgjobs import Job
+    from tabmancer.sessions import Status
+
+    made = team(tmp_path)
+    saved = {"shop": made}
+    member = Session(session_id="api-1", path=None, cwd=made.cwd, title="shop-api", status=Status.BACKGROUND)
+    lone = Session(session_id="z-1", path=None, cwd=made.cwd, title="nightly tests", status=Status.BACKGROUND)
+    attached = actions.launch_for(member, Mode.RESUME, {"id": "bg-1"}, saved)
+    assert (attached.mode, attached.session_id, attached.window) == (Mode.ATTACH, "bg-1", "tabmancer-team-shop")
+    assert actions.launch_for(lone, Mode.RESUME, {"id": "bg-2"}, saved).window == ""
+    now = datetime.now()
+    job = Job(id="bg-1", session_id="api-1", name="shop-api", cwd=made.cwd, state="working", running=True, started=now)
+    assert backgroundwords.attach_launch(job, saved).window == "tabmancer-team-shop"
+    other = Job(id="bg-3", session_id="x", name="shop-api", cwd=str(tmp_path), state="idle", running=True, started=now)
+    assert backgroundwords.attach_launch(other, saved).window == ""
+    assert backgroundwords.attach_launch(job, {}).window == ""
+
+
 def test_members_are_found_by_name_open_or_closed(tmp_path):
     made = team(tmp_path)
     now = datetime.now()
