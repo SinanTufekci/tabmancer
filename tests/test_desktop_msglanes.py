@@ -162,8 +162,8 @@ def test_one_on_its_way_is_dashed_and_says_so(qapp):
     x = lanes.layout_for(400).lanes
 
     def gaps(y):
-        return sum(not near(image, at, y, LEAD, reach=0, most=90) for at in range(int(x["lead"]) + 8,
-                                                                                  int(x["ui"]) - 10))
+        return sum(not any(near(image, at, y + dy, LEAD, reach=0, most=90) for dy in (-1, 0, 1))
+                   for at in range(int(x["lead"]) + 8, int(x["ui"]) - 10))
 
     assert gaps(arrow_y(lanes, 0)) > 5 and gaps(arrow_y(lanes, 1)) == 0
     rows = [row for row in lanes.layout_for(400).rows if row.message is not None]

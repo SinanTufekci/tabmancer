@@ -29,7 +29,8 @@ def index(home: Path, *rows: tuple[str, str, int, str]) -> None:
                 "nesting_depth integer, not_fully_idle numeric, killed numeric, parent_conversation_id text)")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.0000000+00:00")
     con.executemany("INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    [(sid, "work", "work", 3, now, json.dumps([Path(folder).as_uri()]) if folder else "",
+                    [(sid, "work", "work", 3, now,
+                      json.dumps([f"file:///{folder.lstrip('/')}"]) if folder else "",
                       "CASCADE_RUN_STATUS_IDLE", depth, 0, 0, parent) for sid, parent, depth, folder in rows])
     con.commit()
     con.close()
