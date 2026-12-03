@@ -38,25 +38,42 @@ from . import look
 WIDE_SIZE = (wrapped.SHAPES["wide"][0] * wrapped.UNIT, wrapped.SHAPES["wide"][1] * wrapped.UNIT)    # 1200x675
 STORY_SIZE = (wrapped.SHAPES["story"][0] * wrapped.UNIT, wrapped.SHAPES["story"][1] * wrapped.UNIT)  # 1080x1920
 
-BG_TOP = QColor("#0a0b0f")
-BG_MID = QColor("#0f1017")
-BG_FOOT = QColor("#14121b")
-CARD_BG = QColor(22, 23, 31, 222)
-CARD_SUB_BG = QColor(29, 31, 41, 200)
-CARD_BORDER = QColor(255, 255, 255, 22)
-TEXT_BRIGHT = QColor("#f4f5f7")
-TEXT_BODY = QColor("#d5d9e2")
-TEXT_MUTED = QColor("#8e94a4")
-TEXT_DIM = QColor("#6b7282")
-GREEN = QColor("#4cc38a")
-RED = QColor("#f07878")
-CYAN = QColor("#39c5cf")
-VIOLET = QColor("#a78bfa")
-AMBER = QColor("#e3b341")
-PINK = QColor("#f078a0")
-SKY = QColor("#6cb6ff")
+BG_TOP = QColor("#08090e")
+BG_MID = QColor("#0d0e16")
+BG_FOOT = QColor("#12111d")
+CARD_BG = QColor(14, 15, 23, 226)
+CARD_SUB_BG = QColor(22, 24, 35, 214)
+CARD_BORDER = QColor(255, 255, 255, 34)
+INK_DARK = QColor("#090a0f")
+TEXT_BRIGHT = QColor("#f7f8fa")
+TEXT_BODY = QColor("#dde1ea")
+TEXT_MUTED = QColor("#9aa1b4")
+TEXT_DIM = QColor("#747c90")
+GREEN = QColor("#1ed760")       # iconic Spotify Wrapped vibrant green
+RED = QColor("#ff5c77")
+CYAN = QColor("#18e0d0")
+VIOLET = QColor("#a26bff")
+AMBER = QColor("#ffc83d")
+PINK = QColor("#ff4d9e")
+SKY = QColor("#54b6ff")
 
 TILE_HUES = (CYAN, VIOLET, GREEN, AMBER, PINK, SKY)
+
+
+def _slide_palette(slide: str, accent: Colour) -> tuple[QColor, QColor, QColor]:
+    """Spotify Wrapped-inspired 3-colour kinetic world (primary, secondary, pop) per slide."""
+    acc = _qcol(accent)
+    if slide == "you":
+        return acc, PINK, AMBER
+    if slide == "tokens":
+        return acc, PINK, AMBER
+    if slide == "time":
+        return CYAN, SKY, VIOLET
+    if slide == "sessions":
+        return VIOLET, PINK, SKY
+    if slide == "tools":
+        return GREEN, CYAN, AMBER
+    return acc, PINK, GREEN  # summary: full multi-ribbon poster energy
 
 
 def _qcol(c: Colour, alpha: int = 255) -> QColor:
@@ -134,31 +151,45 @@ def _bit_image(persona_name: str, accent: Colour, cell_w: int) -> QImage:
     return idx_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
 
 
-def _draw_bg(p: QPainter, w: float, h: float, slide_col: QColor, accent_col: QColor) -> None:
-    """Obsidian background with subtle dot-matrix grid and soft ambient aurora pools."""
+def _draw_ribbon(p: QPainter, pts: list[tuple[float, float]], thickness: float,
+                 c0: QColor, c1: QColor, alpha: int = 215) -> None:
+    """Draw a bold Spotify Wrapped curved graphic ribbon along cubic control points."""
+    path = QPainterPath()
+    path.moveTo(pts[0][0], pts[0][1])
+    path.cubicTo(pts[1][0], pts[1][1], pts[2][0], pts[2][1], pts[3][0], pts[3][1])
+    grad = QLinearGradient(pts[0][0], pts[0][1], pts[3][0], pts[3][1])
+    grad.setColorAt(0.0, QColor(c0.red(), c0.green(), c0.blue(), alpha))
+    grad.setColorAt(1.0, QColor(c1.red(), c1.green(), c1.blue(), alpha))
+    pen = QPen(grad, thickness, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(pen)
+    p.drawPath(path)
+
+
+def _draw_bg(p: QPainter, w: float, h: float, slide: str, accent: Colour) -> None:
+    """Spotify Wrapped kinetic colour-ribbon poster backdrop with subtle halftone dots."""
+    c1, c2, c3 = _slide_palette(slide, accent)
     bg = QLinearGradient(0, 0, w, h)
     bg.setColorAt(0.0, BG_TOP)
-    bg.setColorAt(0.55, BG_MID)
+    bg.setColorAt(0.5, QColor(
+        round(BG_MID.red() * 0.90 + c1.red() * 0.10),
+        round(BG_MID.green() * 0.90 + c1.green() * 0.10),
+        round(BG_MID.blue() * 0.90 + c1.blue() * 0.10),
+    ))
     bg.setColorAt(1.0, QColor(
-        round(BG_FOOT.red() * 0.88 + slide_col.red() * 0.12),
-        round(BG_FOOT.green() * 0.88 + slide_col.green() * 0.12),
-        round(BG_FOOT.blue() * 0.88 + slide_col.blue() * 0.12),
+        round(BG_FOOT.red() * 0.84 + c2.red() * 0.16),
+        round(BG_FOOT.green() * 0.84 + c2.green() * 0.16),
+        round(BG_FOOT.blue() * 0.84 + c2.blue() * 0.16),
     ))
     p.fillRect(QRectF(0, 0, w, h), bg)
 
-    # Subtle dot matrix
+    # Rich ambient colour bloom
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(255, 255, 255, 10))
-    step = 32 if w >= 1000 else 28
-    for gx in range(24, int(w), step):
-        for gy in range(24, int(h), step):
-            p.drawEllipse(QPointF(gx, gy), 0.9, 0.9)
-
-    # Ambient glow pools
     pools = [
-        (w * 0.20, h * 0.36, min(w, h) * 0.52, slide_col, 52),
-        (w * 0.82, h * 0.18, min(w, h) * 0.48, VIOLET if slide_col != VIOLET else accent_col, 34),
-        (w * 0.80, h * 0.84, min(w, h) * 0.42, CYAN if slide_col != CYAN else accent_col, 24),
+        (w * 0.14, h * 0.16, min(w, h) * 0.62, c1, 88),
+        (w * 0.88, h * 0.22, min(w, h) * 0.56, c2, 72),
+        (w * 0.78, h * 0.86, min(w, h) * 0.58, c3, 62),
+        (w * 0.18, h * 0.88, min(w, h) * 0.48, c2, 46),
     ]
     for cx, cy, rad, col, alpha in pools:
         g = QRadialGradient(QPointF(cx, cy), rad)
@@ -167,45 +198,148 @@ def _draw_bg(p: QPainter, w: float, h: float, slide_col: QColor, accent_col: QCo
         p.setBrush(g)
         p.drawEllipse(QPointF(cx, cy), rad, rad)
 
+    # Per-slide Spotify Wrapped bold graphic waves / stripes / soundwave rings
+    thick = min(w, h) * 0.16
+    if slide == "you":
+        _draw_ribbon(p, [(-w * 0.08, h * 0.88), (w * 0.22, h * 0.52), (w * 0.56, h * 0.98), (w * 1.08, h * 0.36)],
+                     thick * 1.15, c1, c2, 185)
+        _draw_ribbon(p, [(-w * 0.06, h * 0.18), (w * 0.34, -h * 0.04), (w * 0.72, h * 0.24), (w * 1.08, h * 0.04)],
+                     thick * 0.82, c3, c1, 155)
+        # Subtle bold white graphic contour line
+        _draw_ribbon(p, [(-w * 0.05, h * 0.92), (w * 0.26, h * 0.58), (w * 0.60, h * 1.02), (w * 1.08, h * 0.42)],
+                     2.5, TEXT_BRIGHT, c3, 95)
+    elif slide == "tokens":
+        _draw_ribbon(p, [(-w * 0.10, h * 0.12), (w * 0.28, h * 0.48), (w * 0.66, -h * 0.06), (w * 1.08, h * 0.32)],
+                     thick * 1.2, c1, c2, 195)
+        _draw_ribbon(p, [(-w * 0.08, h * 0.94), (w * 0.36, h * 0.68), (w * 0.74, h * 0.98), (w * 1.08, h * 0.62)],
+                     thick * 0.95, c3, c1, 165)
+        _draw_ribbon(p, [(-w * 0.08, h * 0.16), (w * 0.30, h * 0.52), (w * 0.68, -h * 0.02), (w * 1.08, h * 0.36)],
+                     2.2, TEXT_BRIGHT, c3, 90)
+    elif slide == "time":
+        # Concentric audio/time soundwave rings + sweeping cyan ribbon
+        _draw_ribbon(p, [(-w * 0.08, h * 0.78), (w * 0.26, h * 0.98), (w * 0.72, h * 0.26), (w * 1.08, h * 0.10)],
+                     thick * 1.1, c1, c3, 180)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for k, frac in enumerate((0.24, 0.36, 0.48, 0.60)):
+            col = c1 if k % 2 == 0 else c2
+            p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), 115 - k * 20), 6.0 - k))
+            rad = min(w, h) * frac
+            p.drawEllipse(QPointF(w * 0.88, h * 0.22), rad, rad)
+        _draw_ribbon(p, [(-w * 0.06, h * 0.16), (w * 0.24, h * 0.02), (w * 0.52, h * 0.18), (w * 0.88, -h * 0.06)],
+                     thick * 0.65, c2, c1, 140)
+    elif slide == "sessions":
+        # Iconic diagonal Spotify capsule stripes
+        p.save()
+        p.translate(w * 0.5, h * 0.5)
+        p.rotate(-22.0)
+        stripes = [
+            (-w * 0.75, -h * 0.56, w * 1.5, thick * 0.72, c1, c2, 175),
+            (-w * 0.75, -h * 0.36, w * 1.5, thick * 0.44, c3, c1, 145),
+            (-w * 0.75, h * 0.34, w * 1.5, thick * 0.78, c2, c3, 180),
+            (-w * 0.75, h * 0.54, w * 1.5, thick * 0.42, c1, c3, 130),
+        ]
+        p.setPen(Qt.PenStyle.NoPen)
+        for sx, sy, sw, sh, sc0, sc1, al in stripes:
+            g = QLinearGradient(sx, sy, sx + sw, sy)
+            g.setColorAt(0.0, QColor(sc0.red(), sc0.green(), sc0.blue(), al))
+            g.setColorAt(1.0, QColor(sc1.red(), sc1.green(), sc1.blue(), al))
+            p.setBrush(g)
+            p.drawRoundedRect(QRectF(sx, sy, sw, sh), sh / 2.0, sh / 2.0)
+        p.restore()
+    elif slide == "tools":
+        # Classic Spotify green bold waves + electric cyan ribbon
+        _draw_ribbon(p, [(-w * 0.08, h * 0.22), (w * 0.32, -h * 0.06), (w * 0.68, h * 0.44), (w * 1.08, h * 0.12)],
+                     thick * 1.25, c1, c2, 195)
+        _draw_ribbon(p, [(-w * 0.08, h * 0.90), (w * 0.28, h * 0.66), (w * 0.72, h * 0.98), (w * 1.08, h * 0.72)],
+                     thick * 0.9, c3, c1, 160)
+        _draw_ribbon(p, [(-w * 0.06, h * 0.28), (w * 0.34, 0.0), (w * 0.70, h * 0.48), (w * 1.08, h * 0.18)],
+                     2.5, TEXT_BRIGHT, c1, 95)
+    else:
+        # Summary: signature multi-colour Spotify Wrapped poster ribbons wrapping all edges
+        _draw_ribbon(p, [(-w * 0.10, h * 0.18), (w * 0.22, -h * 0.06), (w * 0.74, h * 0.22), (w * 1.08, -h * 0.02)],
+                     thick * 1.15, c1, c2, 205)
+        _draw_ribbon(p, [(-w * 0.10, h * 0.88), (w * 0.26, h * 0.66), (w * 0.68, h * 1.04), (w * 1.10, h * 0.74)],
+                     thick * 1.25, VIOLET, c3, 195)
+        _draw_ribbon(p, [(w * 0.84, -h * 0.08), (w * 1.06, h * 0.30), (w * 0.82, h * 0.64), (w * 1.08, h * 1.02)],
+                     thick * 0.78, c2, AMBER, 165)
+        _draw_ribbon(p, [(-w * 0.06, h * 0.22), (w * 0.26, -h * 0.02), (w * 0.76, h * 0.26), (w * 1.08, h * 0.02)],
+                     2.4, TEXT_BRIGHT, AMBER, 105)
 
-def _draw_card(p: QPainter, rect: QRectF, tint: QColor | None = None, radius: float = 16.0,
-               sub: bool = False) -> None:
-    p.setPen(QPen(CARD_BORDER, 1.0))
+    # Subtle halftone dot grid for editorial print texture
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(255, 255, 255, 13))
+    step = 28 if w >= 1000 else 26
+    for gx in range(20, int(w), step):
+        for gy in range(20, int(h), step):
+            p.drawEllipse(QPointF(gx, gy), 0.95, 0.95)
+
+
+def _draw_card(p: QPainter, rect: QRectF, tint: QColor | None = None, radius: float = 18.0,
+               sub: bool = False, stripe_col: QColor | None = None) -> None:
+    border_col = QColor(tint.red(), tint.green(), tint.blue(), 115) if tint is not None else CARD_BORDER
+    p.setPen(QPen(border_col, 1.4 if tint is not None else 1.0))
     p.setBrush(CARD_SUB_BG if sub else CARD_BG)
     p.drawRoundedRect(rect, radius, radius)
-    if tint is not None:
+    if tint is not None or stripe_col is not None:
         p.save()
         clip = QPainterPath()
         clip.addRoundedRect(rect, radius, radius)
         p.setClipPath(clip)
-        g = QRadialGradient(QPointF(rect.center().x(), rect.top() + rect.height() * 0.12), rect.width() * 0.72)
-        g.setColorAt(0.0, QColor(tint.red(), tint.green(), tint.blue(), 36))
-        g.setColorAt(1.0, QColor(tint.red(), tint.green(), tint.blue(), 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(g)
-        p.drawRect(rect)
+        if tint is not None:
+            g = QRadialGradient(QPointF(rect.center().x(), rect.top() + rect.height() * 0.08), rect.width() * 0.78)
+            g.setColorAt(0.0, QColor(tint.red(), tint.green(), tint.blue(), 54))
+            g.setColorAt(1.0, QColor(tint.red(), tint.green(), tint.blue(), 0))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(g)
+            p.drawRect(rect)
+        if stripe_col is not None:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(stripe_col)
+            p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), 4.5))
         p.restore()
 
 
 def _draw_spotlight_bit(p: QPainter, cx: float, cy: float, radius: float, glow_col: QColor,
                         persona_name: str, accent: Colour, cell_w: int) -> None:
+    # Vibrant Spotify-style radiant halo + dashed orbit ring behind Bit
     sp = QRadialGradient(QPointF(cx, cy), radius)
-    sp.setColorAt(0.0, QColor(glow_col.red(), glow_col.green(), glow_col.blue(), 70))
-    sp.setColorAt(0.58, QColor(VIOLET.red(), VIOLET.green(), VIOLET.blue(), 22))
+    sp.setColorAt(0.0, QColor(glow_col.red(), glow_col.green(), glow_col.blue(), 120))
+    sp.setColorAt(0.52, QColor(PINK.red(), PINK.green(), PINK.blue(), 42))
     sp.setColorAt(1.0, QColor(glow_col.red(), glow_col.green(), glow_col.blue(), 0))
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(sp)
     p.drawEllipse(QPointF(cx, cy), radius, radius)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(glow_col.red(), glow_col.green(), glow_col.blue(), 95), 1.6, Qt.PenStyle.DashLine))
+    p.drawEllipse(QPointF(cx, cy), radius * 0.74, radius * 0.74)
+    # Four crisp editorial sparkle diamonds around Bit
+    p.setPen(Qt.PenStyle.NoPen)
+    sparkles = (
+        (-radius * 0.68, -radius * 0.44, 5.5, AMBER),
+        (radius * 0.66, -radius * 0.48, 4.5, CYAN),
+        (radius * 0.70, radius * 0.38, 5.0, PINK),
+        (-radius * 0.64, radius * 0.46, 4.0, GREEN),
+    )
+    for dx, dy, sz, scol in sparkles:
+        sx, sy = cx + dx, cy + dy
+        dm = QPainterPath()
+        dm.moveTo(sx, sy - sz)
+        dm.lineTo(sx + sz * 0.7, sy)
+        dm.lineTo(sx, sy + sz)
+        dm.lineTo(sx - sz * 0.7, sy)
+        dm.closeSubpath()
+        p.setBrush(scol)
+        p.drawPath(dm)
     bit_img = _bit_image(persona_name, accent, cell_w)
     p.drawImage(QPointF(cx - bit_img.width() / 2.0, cy - bit_img.height() / 2.0), bit_img)
 
 
 def _draw_pill(p: QPainter, x: float, y: float, text: str, fg: QColor, bg: QColor, border: QColor,
-               pt: float = 10.0, height: float = 28.0, max_w: float = 420.0) -> float:
-    f = _font_mono(pt, QFont.Weight.DemiBold)
+               pt: float = 10.0, height: float = 28.0, max_w: float = 420.0, bold: bool = True) -> float:
+    f = _font_mono(pt, QFont.Weight.Bold if bold else QFont.Weight.DemiBold)
     p.setFont(f)
     shown = _elide(text, f, max_w - 20)
-    w = min(max_w, QFontMetricsF(f).horizontalAdvance(shown) + 22)
+    w = min(max_w, QFontMetricsF(f).horizontalAdvance(shown) + 24)
     p.setPen(QPen(border, 1.0))
     p.setBrush(bg)
     p.drawRoundedRect(QRectF(x, y, w, height), height / 2.0, height / 2.0)
@@ -215,15 +349,14 @@ def _draw_pill(p: QPainter, x: float, y: float, text: str, fg: QColor, bg: QColo
 
 
 def _pill_style(line: str, slide_col: QColor) -> tuple[QColor, QColor, QColor]:
+    """High-contrast Spotify Wrapped pill badges: solid vibrant fill + dark ink for key callouts."""
     if line.startswith("+"):
-        return GREEN, QColor(76, 195, 138, 28), QColor(76, 195, 138, 90)
+        return INK_DARK, GREEN, GREEN
     if line.startswith("-"):
-        return RED, QColor(240, 120, 120, 28), QColor(240, 120, 120, 90)
+        return INK_DARK, RED, RED
     if "busiest" in line.lower() or "most" in line.lower() or "brought back" in line.lower():
-        return slide_col.lighter(112), QColor(slide_col.red(), slide_col.green(), slide_col.blue(), 26), QColor(
-            slide_col.red(), slide_col.green(), slide_col.blue(), 86
-        )
-    return TEXT_BODY, QColor(255, 255, 255, 14), QColor(255, 255, 255, 36)
+        return INK_DARK, slide_col, slide_col
+    return TEXT_BRIGHT, QColor(255, 255, 255, 24), QColor(255, 255, 255, 58)
 
 
 _PROPER_WORDS = {
@@ -329,73 +462,114 @@ def _draw_dots(p: QPainter, x_right: float, y: float, slide: str, accent_col: QC
     gap = 8.0
     total = sum(widths) + gap * (len(widths) - 1)
     left = x_right - total / 2.0 if centred else x_right - total
+    pad_x, pad_y = 12.0, 6.0
+    p.setPen(QPen(QColor(255, 255, 255, 32), 1.0))
+    p.setBrush(QColor(10, 11, 17, 205))
+    p.drawRoundedRect(QRectF(left - pad_x, y - pad_y, total + pad_x * 2, 6.0 + pad_y * 2), 9.0, 9.0)
     p.setPen(Qt.PenStyle.NoPen)
     for name, w in zip(wrapped.SLIDES, widths, strict=True):
-        p.setBrush(accent_col if name == slide else QColor(255, 255, 255, 44))
+        p.setBrush(accent_col if name == slide else QColor(255, 255, 255, 90))
         p.drawRoundedRect(QRectF(left, y, w, 6.0), 3.0, 3.0)
         left += w + gap
 
 
 def _draw_chrome(p: QPainter, w: float, h: float, wk: wrapped.Week, accent_col: QColor,
                  slide: str, wide: bool) -> None:
+    slide_col, _, _ = _slide_palette(slide, (accent_col.red(), accent_col.green(), accent_col.blue()))
     if wide:
-        p.setFont(_font_sans(13.0, QFont.Weight.Bold))
-        p.setPen(accent_col)
-        p.drawText(QPointF(42, 46), "◆")
+        # Frosted obsidian brand stamp (stays crisp even over bright kinetic ribbons)
+        f_hd = _font_sans(12.5, QFont.Weight.ExtraBold)
+        fm = QFontMetricsF(f_hd)
+        p1, p2 = "◆  CLAUDE CODE ", "WRAPPED"
+        bw = fm.horizontalAdvance(p1 + p2) + 28
+        p.setPen(QPen(QColor(255, 255, 255, 42), 1.0))
+        p.setBrush(QColor(10, 11, 17, 215))
+        p.drawRoundedRect(QRectF(42, 20, bw, 34), 17, 17)
+        p.setFont(f_hd)
+        p.setPen(slide_col)
+        p.drawText(QPointF(56, 42), "◆")
         p.setPen(TEXT_BRIGHT)
-        p.drawText(QPointF(64, 46), "CLAUDE CODE ")
-        cw = QFontMetricsF(_font_sans(13.0, QFont.Weight.Bold)).horizontalAdvance("CLAUDE CODE ")
-        p.setPen(accent_col)
-        p.drawText(QPointF(64 + cw, 46), "WRAPPED")
-        p.setFont(_font_mono(11.0))
-        p.setPen(TEXT_MUTED)
-        p.drawText(QRectF(42, 24, w - 84, 28), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                   wrapped.span(wk))
+        p.drawText(QPointF(56 + fm.horizontalAdvance("◆  "), 42), "CLAUDE CODE ")
+        p.setPen(slide_col)
+        p.drawText(QPointF(56 + fm.horizontalAdvance(p1), 42), p2)
 
-        # Footer
-        p.setFont(_font_mono(10.5, QFont.Weight.DemiBold))
-        p.setPen(accent_col)
-        p.drawText(QPointF(42, h - 22), "tabmancer")
-        tw = QFontMetricsF(_font_mono(10.5, QFont.Weight.DemiBold)).horizontalAdvance("tabmancer")
-        p.setFont(_font_mono(10.5))
-        p.setPen(TEXT_DIM)
-        p.drawText(QPointF(42 + tw + 10, h - 22), "·  " + wrapped.REPO.lower())
-        _draw_dots(p, w - 42, h - 30, slide, accent_col, centred=False)
+        # Period pill stamp (top-right)
+        span_txt = wrapped.span(wk).upper()
+        f_sp = _font_mono(10.0, QFont.Weight.Bold)
+        sw = QFontMetricsF(f_sp).horizontalAdvance(span_txt) + 26
+        p.setPen(QPen(QColor(slide_col.red(), slide_col.green(), slide_col.blue(), 130), 1.1))
+        p.setBrush(QColor(10, 11, 17, 215))
+        p.drawRoundedRect(QRectF(w - 42 - sw, 21, sw, 32), 16, 16)
+        p.setFont(f_sp)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(w - 42 - sw, 21, sw, 32), int(Qt.AlignmentFlag.AlignCenter), span_txt)
+
+        # Footer pill + dots
+        f_ft = _font_mono(10.0, QFont.Weight.Bold)
+        f_fm = _font_mono(10.0)
+        tw = QFontMetricsF(f_ft).horizontalAdvance("tabmancer")
+        rw = QFontMetricsF(f_fm).horizontalAdvance("  ·  " + wrapped.REPO.lower())
+        fw_pill = tw + rw + 28
+        p.setPen(QPen(QColor(255, 255, 255, 32), 1.0))
+        p.setBrush(QColor(10, 11, 17, 205))
+        p.drawRoundedRect(QRectF(42, h - 42, fw_pill, 28), 14, 14)
+        p.setFont(f_ft)
+        p.setPen(slide_col)
+        p.drawText(QPointF(56, h - 24), "tabmancer")
+        p.setFont(f_fm)
+        p.setPen(TEXT_BODY)
+        p.drawText(QPointF(56 + tw, h - 24), "  ·  " + wrapped.REPO.lower())
+        _draw_dots(p, w - 42, h - 31, slide, slide_col, centred=False)
     else:
-        # Story header
-        f_hd = _font_sans(22.0, QFont.Weight.Bold)
+        # Story header poster stamp
+        f_hd = _font_sans(21.0, QFont.Weight.Black)
         p.setFont(f_hd)
         fm = QFontMetricsF(f_hd)
         part1, part2 = "◆  CLAUDE CODE ", "WRAPPED"
         tot = fm.horizontalAdvance(part1 + part2)
+        bw = tot + 44
+        p.setPen(QPen(QColor(255, 255, 255, 48), 1.2))
+        p.setBrush(QColor(10, 11, 17, 222))
+        p.drawRoundedRect(QRectF((w - bw) / 2.0, 34, bw, 52), 26, 26)
         x0 = (w - tot) / 2.0
-        p.setPen(accent_col)
-        p.drawText(QPointF(x0, 74), "◆")
+        p.setPen(slide_col)
+        p.drawText(QPointF(x0, 68), "◆")
         p.setPen(TEXT_BRIGHT)
-        p.drawText(QPointF(x0 + fm.horizontalAdvance("◆  "), 74), "CLAUDE CODE ")
-        p.setPen(accent_col)
-        p.drawText(QPointF(x0 + fm.horizontalAdvance(part1), 74), part2)
-        p.setFont(_font_mono(13.5))
-        p.setPen(TEXT_MUTED)
-        p.drawText(QRectF(42, 88, w - 84, 30), int(Qt.AlignmentFlag.AlignCenter), wrapped.span(wk))
+        p.drawText(QPointF(x0 + fm.horizontalAdvance("◆  "), 68), "CLAUDE CODE ")
+        p.setPen(slide_col)
+        p.drawText(QPointF(x0 + fm.horizontalAdvance(part1), 68), part2)
+
+        span_txt = wrapped.span(wk).upper()
+        f_sp = _font_mono(12.0, QFont.Weight.Bold)
+        sw = QFontMetricsF(f_sp).horizontalAdvance(span_txt) + 30
+        p.setPen(QPen(QColor(slide_col.red(), slide_col.green(), slide_col.blue(), 130), 1.1))
+        p.setBrush(QColor(10, 11, 17, 210))
+        p.drawRoundedRect(QRectF((w - sw) / 2.0, 94, sw, 30), 15, 15)
+        p.setFont(f_sp)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF((w - sw) / 2.0, 94, sw, 30), int(Qt.AlignmentFlag.AlignCenter), span_txt)
 
         # Story footer
-        _draw_dots(p, w / 2.0, h - 108, slide, accent_col, centred=True)
-        p.setFont(_font_mono(13.0, QFont.Weight.DemiBold))
-        p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(42, h - 86, w - 84, 26), int(Qt.AlignmentFlag.AlignCenter), wrapped.TAG)
-        f_ft = _font_mono(12.0, QFont.Weight.DemiBold)
-        f_fm = _font_mono(12.0)
+        _draw_dots(p, w / 2.0, h - 114, slide, slide_col, centred=True)
+        tag_w = QFontMetricsF(_font_mono(12.5, QFont.Weight.Bold)).horizontalAdvance(wrapped.TAG) + 32
+        _draw_pill(p, (w - tag_w) / 2.0, h - 94, wrapped.TAG, INK_DARK, slide_col, slide_col,
+                   pt=12.5, height=34.0, max_w=w - 100)
+        f_ft = _font_mono(11.5, QFont.Weight.Bold)
+        f_fm = _font_mono(11.5)
         left_w = QFontMetricsF(f_ft).horizontalAdvance("tabmancer")
         right_s = "  ·  " + wrapped.REPO.lower()
         right_w = QFontMetricsF(f_fm).horizontalAdvance(right_s)
+        pill_w = left_w + right_w + 30
+        p.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
+        p.setBrush(QColor(10, 11, 17, 210))
+        p.drawRoundedRect(QRectF((w - pill_w) / 2.0, h - 50, pill_w, 30), 15, 15)
         fx = (w - (left_w + right_w)) / 2.0
         p.setFont(f_ft)
-        p.setPen(accent_col)
-        p.drawText(QPointF(fx, h - 38), "tabmancer")
+        p.setPen(slide_col)
+        p.drawText(QPointF(fx, h - 30), "tabmancer")
         p.setFont(f_fm)
-        p.setPen(TEXT_DIM)
-        p.drawText(QPointF(fx + left_w, h - 38), right_s)
+        p.setPen(TEXT_BODY)
+        p.drawText(QPointF(fx + left_w, h - 30), right_s)
 
 
 def _format_figure(what: str, figure: str) -> str:
@@ -408,8 +582,8 @@ def _format_figure(what: str, figure: str) -> str:
 
 
 def _draw_kpi_card(p: QPainter, rect: QRectF, tile: tuple[str, str, str], col: QColor,
-                   tint_card: bool = False, big_pt: float = 34.0, story: bool = False) -> None:
-    _draw_card(p, rect, col if tint_card else None, radius=16.0)
+                   tint_card: bool = False, big_pt: float = 36.0, story: bool = False) -> None:
+    _draw_card(p, rect, col if tint_card else None, radius=18.0, stripe_col=col)
     what, raw_fig, raw_note = tile
     fig = _format_figure(what, raw_fig)
     note = raw_note.strip()
@@ -418,19 +592,19 @@ def _draw_kpi_card(p: QPainter, rect: QRectF, tile: tuple[str, str, str], col: Q
     # Accent pip + uppercase mono label
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(col)
-    p.drawEllipse(QPointF(rect.left() + pad_x + 4, rect.top() + 28), 4.5, 4.5)
-    p.setFont(_font_mono(10.0 if not story else 11.0, QFont.Weight.DemiBold))
+    p.drawEllipse(QPointF(rect.left() + pad_x + 4, rect.top() + 30), 4.5, 4.5)
+    p.setFont(_font_mono(10.0 if not story else 11.0, QFont.Weight.Bold))
     p.setPen(col)
-    p.drawText(QPointF(rect.left() + pad_x + 17, rect.top() + 33), what)
+    p.drawText(QPointF(rect.left() + pad_x + 17, rect.top() + 35), what)
 
-    # Big figure (auto-fitted so it never clips)
-    f_big = _fit_font(fig, rect.width() - pad_x * 2, big_pt, 18.0, QFont.Weight.Bold)
+    # Big chunky Spotify-style figure (auto-fitted so it never clips)
+    f_big = _fit_font(fig, rect.width() - pad_x * 2, big_pt, 18.0, QFont.Weight.Black)
     p.setFont(f_big)
     p.setPen(TEXT_BRIGHT)
-    fig_y = rect.top() + (100 if not story else 102)
+    fig_y = rect.top() + (102 if not story else 104)
     p.drawText(QPointF(rect.left() + pad_x - 2, fig_y), _elide(fig, f_big, rect.width() - pad_x * 2))
 
-    # Subtitle or growth pill
+    # Subtitle or bold solid Spotify-style growth pill
     if note:
         pretty = _pretty_line(note)
         if note.startswith(("+", "-")):
@@ -438,9 +612,9 @@ def _draw_kpi_card(p: QPainter, rect: QRectF, tile: tuple[str, str, str], col: Q
             _draw_pill(p, rect.left() + pad_x - 2, rect.bottom() - 44, pretty, fg, bg, bd,
                        pt=9.5 if not story else 10.5, height=26.0, max_w=rect.width() - pad_x * 2)
         else:
-            f_sub = _font_sans(11.0 if not story else 12.0)
+            f_sub = _font_sans(11.0 if not story else 12.0, QFont.Weight.Medium)
             p.setFont(f_sub)
-            p.setPen(TEXT_MUTED)
+            p.setPen(TEXT_BODY)
             p.drawText(QPointF(rect.left() + pad_x, rect.bottom() - 24),
                        _elide(pretty, f_sub, rect.width() - pad_x * 2))
 
@@ -490,43 +664,48 @@ def _draw_tools_viz(p: QPainter, rect: QRectF, shown: wrapped.Week, full: wrappe
             p.drawText(QPointF(legend_x + 16, legend_y), lbl)
             legend_x += lw + 34
 
-    # Ranked Top Tools bars
+    # Ranked Top Tools bars (Spotify Wrapped "Top Songs" numbered style: 01 / 02 / 03)
     tools_y = legend_y + (28 if wide else 46)
-    p.setFont(_font_mono(10.5 if wide else 12.0, QFont.Weight.DemiBold))
+    p.setFont(_font_mono(10.5 if wide else 12.0, QFont.Weight.Bold))
     p.setPen(TEXT_MUTED)
     p.drawText(QPointF(x, tools_y), "TOP TOOLS")
 
     top_calls = max((n for _, n in full.top_tools), default=0) or 1
     row_h = 34.0 if wide else 52.0
-    label_w = 132.0 if wide else 160.0
+    rank_w = 34.0 if wide else 46.0
+    label_w = 120.0 if wide else 148.0
     count_w = 78.0 if wide else 96.0
-    track_w = max(80.0, w - label_w - count_w - 24)
+    track_w = max(80.0, w - rank_w - label_w - count_w - 28)
     for k, ((tname, _full_n), (_, cur_n)) in enumerate(zip(full.top_tools[:3], shown.top_tools[:3], strict=False)):
         ry = tools_y + 18 + k * row_h
         if ry + 20 > rect.bottom() - 10:
             break
+        col = hues[k % len(hues)]
+        p.setFont(_font_mono(12.0 if wide else 15.0, QFont.Weight.Black))
+        p.setPen(col)
+        p.drawText(QRectF(x, ry, rank_w, 22), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                   f"{k + 1:02d}")
         clean = tname.replace(" (MCP)", "")
-        f_tn = _font_sans(11.5 if wide else 13.5, QFont.Weight.DemiBold)
+        f_tn = _font_sans(12.0 if wide else 14.0, QFont.Weight.Bold)
         p.setFont(f_tn)
         p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(x, ry, label_w, 22), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+        p.drawText(QRectF(x + rank_w, ry, label_w, 22), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
                    _elide(clean, f_tn, label_w - 6))
-        tx = x + label_w + 10
-        th = 10.0 if wide else 14.0
+        tx = x + rank_w + label_w + 10
+        th = 11.0 if wide else 15.0
         ty = ry + (22 - th) / 2.0
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 18))
+        p.setBrush(QColor(255, 255, 255, 22))
         p.drawRoundedRect(QRectF(tx, ty, track_w, th), th / 2.0, th / 2.0)
         fill_w = max(th, track_w * (cur_n / top_calls)) if cur_n > 0 else 0.0
         if fill_w > 0:
             grad = QLinearGradient(tx, ty, tx + fill_w, ty)
-            col = hues[k % len(hues)]
-            grad.setColorAt(0.0, col.darker(110))
-            grad.setColorAt(1.0, col.lighter(112))
+            grad.setColorAt(0.0, col)
+            grad.setColorAt(1.0, col.lighter(118))
             p.setBrush(grad)
             p.drawRoundedRect(QRectF(tx, ty, fill_w, th), th / 2.0, th / 2.0)
-        p.setFont(_font_mono(10.5 if wide else 12.5, QFont.Weight.DemiBold))
-        p.setPen(TEXT_MUTED)
+        p.setFont(_font_mono(10.5 if wide else 12.5, QFont.Weight.Bold))
+        p.setPen(TEXT_BODY)
         p.drawText(QRectF(tx + track_w + 10, ry, count_w, 22),
                    int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight), f"{cur_n:,}")
 
@@ -585,45 +764,44 @@ def _draw_you_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: 
     ]
     if wide:
         left_card = QRectF(42, 72, 430, 540)
-        _draw_card(p, left_card, accent_col)
+        _draw_card(p, left_card, accent_col, stripe_col=accent_col)
         _draw_spotlight_bit(p, left_card.center().x(), left_card.center().y() - 10, 165, accent_col, name, accent, 26)
-        p.setFont(_font_mono(10.0, QFont.Weight.DemiBold))
+        p.setFont(_font_mono(10.0, QFont.Weight.Bold))
         p.setPen(TEXT_MUTED)
         p.drawText(QRectF(left_card.left() + 20, left_card.bottom() - 48, left_card.width() - 40, 24),
                    int(Qt.AlignmentFlag.AlignCenter), "BIT · YOUR CODING COMPANION")
 
         right_card = QRectF(492, 72, w - 42 - 492, 540)
         _draw_card(p, right_card)
-        p.setFont(_font_mono(11.5, QFont.Weight.DemiBold))
-        p.setPen(TEXT_MUTED)
-        p.drawText(QPointF(right_card.left() + 36, 134), opening)
+        _draw_pill(p, right_card.left() + 36, 108, opening, INK_DARK, accent_col, accent_col,
+                   pt=10.0, height=26.0, max_w=right_card.width() - 72)
 
         title = name.title()
-        f_title = _fit_font(title, right_card.width() - 72, 46.0, 28.0, QFont.Weight.Bold)
+        f_title = _fit_font(title, right_card.width() - 72, 50.0, 28.0, QFont.Weight.Black)
         p.setFont(f_title)
-        p.setPen(accent_col)
+        p.setPen(TEXT_BRIGHT)
         p.drawText(QPointF(right_card.left() + 34, 214), title)
 
-        p.setFont(_font_sans(15.5))
+        p.setFont(_font_sans(15.5, QFont.Weight.Medium))
         p.setPen(TEXT_BODY)
         p.drawText(QRectF(right_card.left() + 36, 238, right_card.width() - 72, 60),
                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
                    why.capitalize())
 
-        p.setPen(QPen(QColor(255, 255, 255, 18), 1.0))
+        p.setPen(QPen(QColor(255, 255, 255, 22), 1.0))
         p.drawLine(QPointF(right_card.left() + 36, 352), QPointF(right_card.right() - 36, 352))
 
         fw = (right_card.width() - 72 - 32) / 3.0
         for idx, (lbl, fig, sub, col) in enumerate(facts):
             fr = QRectF(right_card.left() + 36 + idx * (fw + 16), 382, fw, 194)
-            _draw_card(p, fr, col if idx == 0 else None, radius=14.0, sub=True)
+            _draw_card(p, fr, col if idx == 0 else None, radius=16.0, sub=True, stripe_col=col)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(col)
-            p.drawEllipse(QPointF(fr.left() + 22, fr.top() + 26), 4.0, 4.0)
-            p.setFont(_font_mono(10.0, QFont.Weight.DemiBold))
+            p.drawEllipse(QPointF(fr.left() + 22, fr.top() + 28), 4.0, 4.0)
+            p.setFont(_font_mono(10.0, QFont.Weight.Bold))
             p.setPen(col)
-            p.drawText(QPointF(fr.left() + 34, fr.top() + 31), lbl)
-            f_num = _fit_font(fig, fr.width() - 36, 38.0, 22.0, QFont.Weight.Bold)
+            p.drawText(QPointF(fr.left() + 34, fr.top() + 33), lbl)
+            f_num = _fit_font(fig, fr.width() - 36, 40.0, 22.0, QFont.Weight.Black)
             p.setFont(f_num)
             p.setPen(TEXT_BRIGHT)
             p.drawText(QPointF(fr.left() + 18, fr.top() + 114), fig)
@@ -632,16 +810,16 @@ def _draw_you_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: 
             p.drawText(QPointF(fr.left() + 20, fr.bottom() - 24), sub)
     else:
         hero = QRectF(42, 148, w - 84, 1120)
-        _draw_card(p, hero, accent_col, radius=22.0)
+        _draw_card(p, hero, accent_col, radius=22.0, stripe_col=accent_col)
         _draw_spotlight_bit(p, hero.center().x(), 470, 240, accent_col, name, accent, 38)
-        p.setFont(_font_mono(14.0, QFont.Weight.DemiBold))
-        p.setPen(TEXT_MUTED)
-        p.drawText(QRectF(hero.left() + 40, 770, hero.width() - 80, 32), int(Qt.AlignmentFlag.AlignCenter), opening)
+        op_w = QFontMetricsF(_font_mono(13.0, QFont.Weight.Bold)).horizontalAdvance(opening) + 32
+        _draw_pill(p, hero.center().x() - op_w / 2.0, 764, opening, INK_DARK, accent_col, accent_col,
+                   pt=13.0, height=34.0, max_w=hero.width() - 80)
         title = name.title()
-        f_title = _fit_font(title, hero.width() - 80, 56.0, 32.0, QFont.Weight.Bold)
+        f_title = _fit_font(title, hero.width() - 80, 58.0, 32.0, QFont.Weight.Black)
         p.setFont(f_title)
-        p.setPen(accent_col)
-        p.drawText(QRectF(hero.left() + 40, 820, hero.width() - 80, 96), int(Qt.AlignmentFlag.AlignCenter), title)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(hero.left() + 40, 822, hero.width() - 80, 96), int(Qt.AlignmentFlag.AlignCenter), title)
         p.setFont(_font_sans(19.0))
         p.setPen(TEXT_BODY)
         p.drawText(QRectF(hero.left() + 60, 940, hero.width() - 120, 80),
@@ -679,17 +857,17 @@ def _draw_summary_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, fu
 
     if wide:
         hero = QRectF(42, 72, 376, 540)
-        _draw_card(p, hero, accent_col)
+        _draw_card(p, hero, accent_col, stripe_col=accent_col)
         _draw_spotlight_bit(p, hero.center().x(), 202, 130, accent_col, name, accent, 20)
 
-        p.setFont(_font_mono(10.0, QFont.Weight.DemiBold))
-        p.setPen(TEXT_MUTED)
-        p.drawText(QRectF(hero.left() + 20, 312, hero.width() - 40, 20), int(Qt.AlignmentFlag.AlignCenter),
-                   "THIS WEEK I WAS" if not full.whole else "ALL-TIME PERSONA")
+        tag_txt = "THIS WEEK I WAS" if not full.whole else "ALL-TIME PERSONA"
+        tag_w = QFontMetricsF(_font_mono(9.5, QFont.Weight.Bold)).horizontalAdvance(tag_txt) + 22
+        _draw_pill(p, hero.center().x() - tag_w / 2.0, 304, tag_txt, INK_DARK, accent_col, accent_col,
+                   pt=9.5, height=22.0, max_w=hero.width() - 40)
         title = name.title()
-        f_title = _fit_font(title, hero.width() - 36, 24.0, 16.0, QFont.Weight.Bold)
+        f_title = _fit_font(title, hero.width() - 36, 26.0, 16.0, QFont.Weight.Black)
         p.setFont(f_title)
-        p.setPen(accent_col)
+        p.setPen(TEXT_BRIGHT)
         p.drawText(QRectF(hero.left() + 18, 332, hero.width() - 36, 42), int(Qt.AlignmentFlag.AlignCenter), title)
         f_why = _font_sans(11.0)
         p.setFont(f_why)
@@ -713,21 +891,21 @@ def _draw_summary_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, fu
             _draw_kpi_card(p, r, every[tile_idx], colours[idx % len(colours)], tint_card=(idx == 0))
     else:
         # Story Summary: Hero card + 2x5 KPI Bento Grid + 24h Activity chart
-        hero = QRectF(42, 134, w - 84, 420)
-        _draw_card(p, hero, accent_col, radius=20.0)
-        _draw_spotlight_bit(p, hero.center().x(), 284, 165, accent_col, name, accent, 27)
-        p.setFont(_font_mono(12.0, QFont.Weight.DemiBold))
-        p.setPen(TEXT_MUTED)
-        p.drawText(QRectF(hero.left() + 30, 412, hero.width() - 60, 24), int(Qt.AlignmentFlag.AlignCenter),
-                   "I'M")
+        hero = QRectF(42, 138, w - 84, 416)
+        _draw_card(p, hero, accent_col, radius=22.0, stripe_col=accent_col)
+        _draw_spotlight_bit(p, hero.center().x(), 274, 158, accent_col, name, accent, 26)
+        tag_txt = "THIS WEEK I WAS" if not full.whole else "ALL-TIME PERSONA"
+        tag_w = QFontMetricsF(_font_mono(11.0, QFont.Weight.Bold)).horizontalAdvance(tag_txt) + 28
+        _draw_pill(p, hero.center().x() - tag_w / 2.0, 398, tag_txt, INK_DARK, accent_col, accent_col,
+                   pt=11.0, height=28.0, max_w=hero.width() - 80)
         title = name.title()
-        f_title = _fit_font(title, hero.width() - 60, 36.0, 24.0, QFont.Weight.Bold)
+        f_title = _fit_font(title, hero.width() - 60, 40.0, 24.0, QFont.Weight.Black)
         p.setFont(f_title)
-        p.setPen(accent_col)
-        p.drawText(QRectF(hero.left() + 30, 438, hero.width() - 60, 56), int(Qt.AlignmentFlag.AlignCenter), title)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(hero.left() + 30, 434, hero.width() - 60, 56), int(Qt.AlignmentFlag.AlignCenter), title)
         p.setFont(_font_sans(14.5))
         p.setPen(TEXT_BODY)
-        p.drawText(QRectF(hero.left() + 30, 502, hero.width() - 60, 30), int(Qt.AlignmentFlag.AlignCenter),
+        p.drawText(QRectF(hero.left() + 30, 498, hero.width() - 60, 30), int(Qt.AlignmentFlag.AlignCenter),
                    why.capitalize())
 
         # 2x5 KPI Bento Grid (all 10 tiles)
@@ -756,7 +934,7 @@ def _draw_summary_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, fu
 def _draw_metric_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
                        accent: Colour, slide: str, names: bool, progress: float, wide: bool) -> None:
     accent_col = _qcol(accent)
-    slide_col = _slide_qcol(slide, accent)
+    slide_col, _, _ = _slide_palette(slide, accent)
     name, _ = wrapped.persona(full)
     what, raw_fig, lines = wrapped._slide_words(shown, full, slide, names)
     fig = _format_figure(what, raw_fig)
@@ -764,15 +942,15 @@ def _draw_metric_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, ful
 
     if wide:
         top_card = QRectF(42, 72, w - 84, 248)
-        _draw_card(p, top_card, slide_col)
+        _draw_card(p, top_card, slide_col, stripe_col=slide_col)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(slide_col)
-        p.drawEllipse(QPointF(76, 108), 5.0, 5.0)
-        p.setFont(_font_mono(11.0, QFont.Weight.DemiBold))
+        p.drawEllipse(QPointF(76, 110), 5.5, 5.5)
+        p.setFont(_font_mono(11.0, QFont.Weight.Bold))
         p.setPen(slide_col)
-        p.drawText(QPointF(92, 113), what)
+        p.drawText(QPointF(92, 115), what)
 
-        f_big = _fit_font(fig, 760.0, 64.0, 34.0, QFont.Weight.Bold)
+        f_big = _fit_font(fig, 760.0, 68.0, 34.0, QFont.Weight.Black)
         p.setFont(f_big)
         p.setPen(TEXT_BRIGHT)
         p.drawText(QPointF(70, 208), _elide(fig, f_big, 760.0))
@@ -784,14 +962,14 @@ def _draw_metric_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, ful
         _draw_slide_chart(p, chart_card, shown, full, slide, slide_col, accent_col, progress, wide=True)
     else:
         hero = QRectF(42, 148, w - 84, 820)
-        _draw_card(p, hero, slide_col, radius=22.0)
+        _draw_card(p, hero, slide_col, radius=22.0, stripe_col=slide_col)
         _draw_spotlight_bit(p, hero.center().x(), 320, 170, slide_col, name, accent, 28)
 
-        p.setFont(_font_mono(14.0, QFont.Weight.DemiBold))
+        p.setFont(_font_mono(14.0, QFont.Weight.Bold))
         p.setPen(slide_col)
         p.drawText(QRectF(hero.left() + 40, 480, hero.width() - 80, 30), int(Qt.AlignmentFlag.AlignCenter), what)
 
-        f_big = _fit_font(fig, hero.width() - 80, 84.0, 42.0, QFont.Weight.Bold)
+        f_big = _fit_font(fig, hero.width() - 80, 88.0, 42.0, QFont.Weight.Black)
         p.setFont(f_big)
         p.setPen(TEXT_BRIGHT)
         p.drawText(QRectF(hero.left() + 40, 520, hero.width() - 80, 130), int(Qt.AlignmentFlag.AlignCenter),
@@ -825,12 +1003,11 @@ def render_image(week: wrapped.Week, accent: Colour, shape: str = "wide", slide:
         p.scale(scale, scale)
 
     accent_col = _qcol(accent)
-    slide_col = accent_col if slide == "summary" else _slide_qcol(slide, accent)
     wide = shape == "wide"
     eased = wrapped.ease(progress)
     shown = wrapped.scaled(week, eased)
 
-    _draw_bg(p, base_w, base_h, slide_col, accent_col)
+    _draw_bg(p, base_w, base_h, slide, accent)
     _draw_chrome(p, base_w, base_h, week, accent_col, slide, wide)
     if slide == "you":
         _draw_you_slide(p, base_w, base_h, shown, week, accent, wide)
@@ -915,10 +1092,10 @@ def _build_palette(image: QImage, pinned: list[Colour] | None = None) -> list[in
         for k, n in counts.items()
     ]
     seeds: list[Colour] = [
-        (10, 11, 15), (15, 16, 23), (20, 18, 27), (22, 23, 31), (29, 31, 41),
-        (244, 245, 247), (213, 217, 226), (142, 148, 164), (107, 114, 130),
-        (76, 195, 138), (240, 120, 120), (57, 197, 207), (167, 139, 250),
-        (227, 179, 65), (240, 120, 160), (108, 182, 255),
+        (8, 9, 14), (13, 14, 22), (14, 15, 23), (22, 24, 35), (9, 10, 15),
+        (247, 248, 250), (221, 225, 234), (154, 161, 180), (116, 124, 144),
+        (30, 215, 96), (255, 92, 119), (24, 224, 208), (162, 107, 255),
+        (255, 200, 61), (255, 77, 158), (84, 182, 255),
     ]
     if pinned:
         seeds.extend(pinned)
