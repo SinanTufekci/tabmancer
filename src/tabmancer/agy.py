@@ -1282,7 +1282,7 @@ def quota_limits(quota: dict | None = None) -> tuple[datetime | None, list]:
             continue
         text = str(limit).lower()
         span = "5h" if "five" in text else "week" if "week" in text else "limit"
-        limits.append(Limit(f"agy {str(family).strip()} {span}", int(max(0.0, min(100.0, 100 - left))),
+        limits.append(Limit(f"agy {str(family).strip().replace('Models', 'models')} {span}", int(max(0.0, min(100.0, 100 - left))),
                             _local(_utc(str(rest[0] if rest else ""))), ""))
     return read_at, limits
 

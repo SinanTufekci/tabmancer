@@ -45,7 +45,9 @@ def bar(value: float, peak: float, width: int = BAR) -> str:
 
 
 def _share(part: float, whole: float) -> str:
-    return f"{part / whole:.0%}" if whole else "–"
+    if not whole:
+        return "–"
+    return "<1%" if part and round(part / whole * 100) == 0 else f"{part / whole:.0%}"  # some, not none
 
 
 def _grid(*justify: str) -> Table:
@@ -427,12 +429,16 @@ def tokens_parts(report: Report, sessions: dict[str, Session], accent: str, cli_
     weeks = report.week_against_last()
     if weeks:
         now, before = weeks
-        line = Text("This week against the last: ", style=MUTED)
+        out.append(Text("This week against the last:", style=MUTED))
+        line = Table.grid(padding=(0, 2))  # a cell for each figure and its change: a wrap falls between them
+        cells: list[Text] = []
         for label, key, show in (("tokens", "tokens", human), ("output", "output", human),
                                  ("at work", "seconds", duration), ("sessions", "sessions", str)):
-            line.append(f"{label} {show(now[key])} ", style=TEXT)
             delta = f"{now[key] - before[key]:+d}" if key == "sessions" else stats.change(now[key], before[key])
-            line.append(f"({delta})   ", style=MUTED)
+            cells.append(Text.assemble((f"{label} {show(now[key])} ", TEXT), (f"({delta})", MUTED)))
+        for _ in cells:
+            line.add_column(no_wrap=True)
+        line.add_row(*cells)
         out.append(line)
 
     heading, groups = stats.grouped(report)

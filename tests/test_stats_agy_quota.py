@@ -34,12 +34,12 @@ def test_a_table_becomes_limits_that_say_how_much_is_used_with_a_label_per_famil
     read_at, limits = agy.quota_limits(table())
     assert read_at == local(READ)
     assert [(lim.label, lim.percent) for lim in limits] == [
-        ("agy Gemini Models week", 7), ("agy Gemini Models 5h", 23), ("agy Claude and GPT models week", 100),
+        ("agy Gemini models week", 7), ("agy Gemini models 5h", 23), ("agy Claude and GPT models week", 100),
         ("agy Gemini 4 Argon week", 99)]  # "<1%" left is still some left: 99 used, not 100; no share: left out
     assert limits[0].resets == local(datetime(2026, 12, 9, 7, 16, 24, tzinfo=timezone.utc))
     assert limits[1].resets == local(datetime(2026, 12, 2, 14, 16, 24, tzinfo=timezone.utc))
     assert agy.quota_limits({"read_at": "", "rows": []}) == (None, [])
-    assert agy.quota_limits({"rows": [["Gemini Models", "Some Limit", "50%", "x"]]})[1][0].label == "agy Gemini Models limit"
+    assert agy.quota_limits({"rows": [["Gemini Models", "Some Limit", "50%", "x"]]})[1][0].label == "agy Gemini models limit"
     assert agy.quota_limits({"rows": [["Gemini Models", "Some Limit", "50%", "x"]]})[1][0].resets is None
 
 
@@ -49,7 +49,7 @@ def entry(saved: datetime, quota: dict) -> dict:
 
 def test_a_share_left_above_a_hundred_is_nothing_used():
     rows = [["Gemini Models", "Weekly Limit Remaining", "150%", ""]]
-    assert [(lim.label, lim.percent) for lim in agy.quota_limits(table(rows=rows))[1]] == [("agy Gemini Models week", 0)]
+    assert [(lim.label, lim.percent) for lim in agy.quota_limits(table(rows=rows))[1]] == [("agy Gemini models week", 0)]
 
 
 def test_what_agy_told_its_status_line_becomes_limits_too_off_buckets_left_out():
@@ -103,8 +103,8 @@ def test_kept_reads_either_side_of_the_saved_table_are_listed_oldest_first(confi
     read_at = agy.quota_limits(table())[0]
     earlier = read_at - timedelta(hours=6)
     later = read_at + timedelta(hours=2)
-    usage.record([usage.Limit("agy Gemini Models 5h", 40, None, "")], now=earlier, name=usage.AGY_HISTORY)
-    usage.record([usage.Limit("agy Gemini Models 5h", 50, None, "")], now=later, name=usage.AGY_HISTORY)
+    usage.record([usage.Limit("agy Gemini models 5h", 40, None, "")], now=earlier, name=usage.AGY_HISTORY)
+    usage.record([usage.Limit("agy Gemini models 5h", 50, None, "")], now=later, name=usage.AGY_HISTORY)
     got = agy.quota_readings(7, read_at + timedelta(hours=3), table(), {})
     assert [r.at for r in got] == [earlier] + [read_at] * 4 + [later]  # oldest first, the saved table's four between
     assert got[0].percent == 40 and got[-1].percent == 50
@@ -112,11 +112,11 @@ def test_kept_reads_either_side_of_the_saved_table_are_listed_oldest_first(confi
 
 def test_agys_readings_live_in_a_file_of_their_own(config):
     usage.record([usage.Limit("session", 10, None, "")], now=datetime(2026, 12, 2, 9, 0))
-    usage.record([usage.Limit("agy Gemini Models 5h", 20, None, "")], now=datetime(2026, 12, 2, 9, 5),
+    usage.record([usage.Limit("agy Gemini models 5h", 20, None, "")], now=datetime(2026, 12, 2, 9, 5),
                  name=usage.AGY_HISTORY)
     now = datetime(2026, 12, 2, 10, 0)
     assert [r.label for r in usage.history(7, now)] == ["session"]
-    assert [r.label for r in usage.history(7, now, name=usage.AGY_HISTORY)] == ["agy Gemini Models 5h"]
+    assert [r.label for r in usage.history(7, now, name=usage.AGY_HISTORY)] == ["agy Gemini models 5h"]
     assert usage.last_by_account() == {} and usage.latest(now=now, max_age=10**6)[0].label == "session"
     assert [r.label for r in usage.chart_history(7, now)] == ["session"]  # the terminal's chart never has agy's
     assert (config / usage.AGY_HISTORY).is_file() and (config / usage.HISTORY_FILE).is_file()
@@ -144,7 +144,7 @@ def test_a_history_that_cannot_be_written_does_not_fail_the_read(config, monkeyp
 def test_a_label_is_split_into_its_cli_and_its_name():
     assert usage.split_label("session") == ("claude", "session") and usage.split_label("week Fable") == ("claude", "week Fable")
     assert usage.split_label("codex 5h") == ("codex", "5h")
-    assert usage.split_label("agy Gemini Models 5h") == ("agy", "Gemini Models 5h")
+    assert usage.split_label("agy Gemini models 5h") == ("agy", "Gemini models 5h")
     assert usage.split_label("agyx") == ("claude", "agyx") and usage.split_label("codexx 5") == ("claude", "codexx 5")
 
 

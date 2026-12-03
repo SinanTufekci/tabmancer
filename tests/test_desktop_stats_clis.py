@@ -103,14 +103,14 @@ def reading(label: str, percent: int, at: datetime, resets=None) -> usage.Readin
 
 def test_antigravitys_quota_is_rings_of_its_own_named_for_it_and_old_reads_say_so(qapp):
     told = NOW - timedelta(days=9)
-    away = [reading("agy Gemini Models 5h", 23, told - timedelta(days=1), told),
-            reading("agy Gemini Models 5h", 23, told, told + timedelta(hours=5)),
-            reading("agy Gemini Models week", 7, told, told + timedelta(days=7))]
+    away = [reading("agy Gemini models 5h", 23, told - timedelta(days=1), told),
+            reading("agy Gemini models 5h", 23, told, told + timedelta(hours=5)),
+            reading("agy Gemini models week", 7, told, told + timedelta(days=7))]
     mine = [reading("session", 40, NOW, NOW + timedelta(hours=2)), reading("week", 20, NOW, NOW + timedelta(days=3))]
     box = column_of(S.limits_widgets(mine, ACCENT, NOW, agy_readings=away))
     shown = texts(box)
     assert [r.percent for r in box.findChildren(S.Ring)] == [40, 20, 23, 7]  # the newest read of agy's quota only
-    for words in ("ANTIGRAVITY · how full its quota is", "Told Mon 23 Nov 17:00", "Gemini Models 5h", "Gemini Models week",
+    for words in ("ANTIGRAVITY · how full its quota is", "Told Mon 23 Nov 17:00", "Gemini models 5h", "Gemini models week",
                   "Antigravity", "read 9d ago", "Its reset time has passed", "Claude", "PLAN LIMITS"):
         assert words in shown, words
     assert "agy " not in shown  # the label's prefix is not shown: Antigravity is the word
@@ -122,8 +122,8 @@ def test_antigravitys_quota_is_rings_of_its_own_named_for_it_and_old_reads_say_s
 
 def test_a_recent_antigravity_read_gives_no_age_and_a_forecast_where_it_has_a_pace(qapp):
     now = NOW
-    away = [reading("agy Gemini Models week", 10, now - timedelta(hours=5), now + timedelta(days=5)),
-            reading("agy Gemini Models week", 20, now - timedelta(minutes=30), now + timedelta(days=5))]
+    away = [reading("agy Gemini models week", 10, now - timedelta(hours=5), now + timedelta(days=5)),
+            reading("agy Gemini models week", 20, now - timedelta(minutes=30), now + timedelta(days=5))]
     shown = texts(column_of(S.limits_widgets([], ACCENT, now, agy_readings=away)))
     assert " ago" not in shown and "Last read" not in shown  # no Claude readings: no Claude part
     assert "PLAN LIMITS" in shown and "Antigravity" in shown and "At 2" in shown  # the pace of its two reads
@@ -147,6 +147,14 @@ def test_a_ring_with_two_lines_under_it_is_taller_than_one_with_a_line(qapp):
     assert low  # the second line is drawn below the first, not over it
     ring.set("Claude week", 0.4, "40%", "lifts Mon 10:00", look.GREEN)
     assert ring.height() == 104 + 30
+
+
+def test_a_ring_of_a_full_quota_is_drawn_full_and_an_out_one_too(qapp):
+    from tabmancer.desktop import look, widgets
+
+    ring = widgets.LimitRing()
+    ring.set("Antigravity", 1.0, "out", "Hydrogen\nout till 07:02", look.RED)
+    assert ring.share == 1.0 and not ring.grab().isNull()
 
 
 def test_a_ring_figure_shrinks_until_it_fits_inside_the_ring(qapp):

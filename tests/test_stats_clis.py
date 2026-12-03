@@ -236,6 +236,27 @@ def test_the_by_cli_card_says_the_kept_days_are_not_split(agy_home, tmp_path, mo
     assert any("not split by CLI" in str(item) for item in over.body[1:])
 
 
+def test_a_share_under_one_percent_says_so_and_none_says_nothing():
+    from tabmancer import statstext
+
+    assert statstext._share(37, 100_000) == "<1%" and statstext._share(0, 100) == "0%"
+    assert statstext._share(1, 100) == "1%" and statstext._share(50, 100) == "50%" and statstext._share(1, 0) == "\u2013"
+
+
+def test_the_week_against_the_last_keeps_each_figure_with_its_change(agy_home, tmp_path, monkeypatch):
+    from rich.table import Table
+
+    from tabmancer import statstext
+
+    report = mixed(tmp_path, monkeypatch, agy_home)
+    parts = statstext.tokens_parts(report, {}, "#fff", cli_split=True)
+    at = next(i for i, p in enumerate(parts) if "This week against" in getattr(p, "plain", ""))
+    line = parts[at + 1]  # under the words
+    assert isinstance(line, Table) and len(line.columns) == 4  # a cell for each of the four figures
+    cells = [str(column._cells[0]) for column in line.columns]
+    assert cells[3].startswith("sessions ") and cells[3].endswith(")") and "(" in cells[0]
+
+
 def test_a_long_tool_name_is_cut_but_the_cli_after_it_never_is():
     from tabmancer import statstext
 
