@@ -214,7 +214,7 @@ def pair(a: str, b: str) -> tuple[str, str]:
 
 @dataclass(frozen=True)
 class Member:
-    """What the space is told of an open member."""
+    """What the space is told of a member (open or recent closed)."""
 
     team: str
     name: str
@@ -225,6 +225,7 @@ class Member:
     colour: str = look.TEXT  # theirs too: amber while another model took over
     session: str = ""
     project: str = ""  # a lone session's (its hue)
+    live: bool = True  # True when its session process is open/running; False for closed/recent history
 
     @property
     def key(self) -> str:
@@ -256,6 +257,7 @@ class Node:
     below: float = 10.0
     scale: float = 1.0  # the settings' node size
     project: str = ""  # a lone session's (its hue)
+    live: bool = True  # True while its session is open; False for closed sessions in "All nodes" mode
 
     @property
     def radius(self) -> float:
@@ -508,12 +510,12 @@ class GraphSpace(QWidget):
                 self.open(m, node, now)
                 touched.add(m.team)
                 continue
-            if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project) != (
-                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project):
+            if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live) != (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live):
                 if node.lead != m.lead:
                     touched.add(m.team)
-                node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project = (
-                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project)
+                node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live = (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live)
                 node.measure()
                 restyled = True
         if wanted and YOU not in nodes:
@@ -558,7 +560,7 @@ class GraphSpace(QWidget):
                 angle = self.rng.uniform(0, 2 * math.pi)
                 at = (reach * math.cos(angle), reach * math.sin(angle))
         node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], now if self.lively() else -math.inf, m.state,
-                    m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project)
+                    m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project, live=m.live)
         node.measure()
         nodes[m.key] = node
         self.tint(m.team)
@@ -1030,7 +1032,8 @@ class GraphSpace(QWidget):
             alive = [n for n in nodes.values() if n.team == team and n.gone is None]
             cx, cy = sum(n.x for n in alive) / len(alive), sum(n.y for n in alive) / len(alive)
             reach = max(math.hypot(n.x - cx, n.y - cy) for n in alive) + 34
-            shade = max(n.shade for n in alive)
+            any_live = any(n.live for n in alive)
+            shade = max(n.shade for n in alive) * (1.0 if any_live else 0.42)
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.setOpacity(shade)
             p.drawPixmap(QRectF(cx - reach, cy - reach, 2 * reach, 2 * reach), haze(self.tint(team)), HAZE_RECT)
@@ -1046,12 +1049,15 @@ class GraphSpace(QWidget):
             colour = self.colour_of(a if a.key != YOU else b)
             if lit_calm and 0 <= now - link.lit_at < LIT_SECONDS:
                 colour, on = link.lit, True
+            both_closed = a.key != YOU and b.key != YOU and not a.live and not b.live
             base = mixed(colour, look.GROUND, 0.55) if link.kind != "you" else QColor("#3a3a44")
             pen = QPen(QColor(colour) if on else base, self.width_of(link) + (0.6 if on else 0))
-            seen = min(1.0, self.space.tuning.thickness)  # thinner than built: fainter too
+            seen = min(1.0, self.space.tuning.thickness) * (0.55 if both_closed and not on else 1.0)
             pen.setColor(tinted(pen.color().name(), 255 * grown * (shade if not on else 1) * seen))
             if link.kind == "you":
                 pen.setStyle(Qt.PenStyle.DotLine)
+            elif both_closed:
+                pen.setStyle(Qt.PenStyle.DashLine)
             p.setPen(pen)
             p.drawLine(QPointF(a.x, a.y), QPointF(b.x, b.y))
         p.resetTransform()
@@ -1107,10 +1113,12 @@ class GraphSpace(QWidget):
             p.drawEllipse(QPointF(n.x, n.y), n.radius + 2 + e * 14, n.radius + 2 + e * 14)
 
     def draw_over(self, p: QPainter, now: float) -> None:
-        """The dots and their words (and the foot): nothing here moves while the space is still."""
+        """The dots and their words (and the foot): nothing here moves while the space is still.
+        Live (open) sessions draw as luminous solid shapes with an ambient glow (and emerald live indicator
+        when idle); closed sessions draw as hollow dark-centered outlines so open vs closed reads instantly."""
         self.world(p)
         lit = self.neighbours(self.hovered) if self.hovered else set()
-        order = sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.lead))
+        order = sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.live, n.lead))
         for n in order:
             g = self.grow(n, now)
             r = n.radius * g
@@ -1128,27 +1136,57 @@ class GraphSpace(QWidget):
                 p.drawEllipse(spot, r * 0.38, r * 0.38)
                 continue
             tint = self.colour_of(n)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            if n.state == "stopped":
-                p.setPen(QPen(tinted(look.AMBER, 0.85 * alpha), 1.5))
-                p.drawEllipse(spot, r + 4, r + 4)
-            elif n.state == "needs":  # clearly red when still: the pulse goes out from it
-                p.setPen(QPen(tinted(look.RED, 0.92 * alpha), 1.8))
-                p.drawEllipse(spot, r + 3, r + 3)
-            bright = n.key in lit or n.state != "idle" or (not n.team and bool(n.project))  # a lone one: its hue
-            fill = mixed(tint, look.GROUND, 0.12 if bright else 0.3)
-            p.setBrush(tinted(fill.name(), alpha))
-            if n.key == self.hovered:
-                p.setPen(QPen(tinted(look.TEXT, 0.9 * alpha), 1.4))
-            elif n.lead:  # a lead: a thin light ring round its own
-                p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.25).name(), 0.8 * alpha), 1.0))
+            if n.live:
+                # Radiant ambient glow behind every open session so live nodes pop immediately
+                glow(p, spot, r * 0.55, r + 9.5, tint, (52 if n.state != "idle" else 42) * n.shade)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                if n.state == "stopped":
+                    p.setPen(QPen(tinted(look.AMBER, 0.9 * alpha), 1.6))
+                    p.drawEllipse(spot, r + 4, r + 4)
+                elif n.state == "needs":  # clearly red when still: the pulse goes out from it
+                    p.setPen(QPen(tinted(look.RED, 0.94 * alpha), 1.9))
+                    p.drawEllipse(spot, r + 3.2, r + 3.2)
+                bright = n.key in lit or n.state != "idle" or (not n.team and bool(n.project))
+                fill = mixed(tint, look.GROUND, 0.08 if bright else 0.22)
+                p.setBrush(tinted(fill.name(), alpha))
+                if n.key == self.hovered:
+                    p.setPen(QPen(tinted(look.TEXT, 0.95 * alpha), 1.6))
+                elif n.lead:  # a lead: a crisp bright ring round its own
+                    p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.35).name(), 0.9 * alpha), 1.3))
+                else:
+                    p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.25).name(), 0.65 * alpha), 1.0))
+                draw_shape(p, n.cli, spot, r)
+                # Crisp emerald "online" badge on live idle/stopped nodes (working/needs already have status rings)
+                if n.state in ("idle", "stopped") and r >= 4.0:
+                    badge = QPointF(spot.x() + r * 0.72, spot.y() - r * 0.72)
+                    br = max(2.1, r * 0.30)
+                    p.setBrush(QColor(look.GROUND))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawEllipse(badge, br + 1.2, br + 1.2)
+                    p.setBrush(tinted(look.GREEN, alpha))
+                    p.drawEllipse(badge, br, br)
             else:
-                p.setPen(Qt.PenStyle.NoPen)
-            draw_shape(p, n.cli, spot, r)
+                # Closed / dormant session: hollow dark-obsidian interior + muted outline, slightly smaller
+                rc = r * 0.84
+                if n.state == "stopped":
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(tinted(look.AMBER, 0.82 * alpha), 1.4, Qt.PenStyle.DashLine))
+                    p.drawEllipse(spot, rc + 3.6, rc + 3.6)
+                is_lit = n.key in lit or n.key == self.chosen
+                if is_lit:
+                    p.setBrush(tinted(mixed(tint, "#0b0d14", 0.78).name(), 0.95 * alpha))
+                    rim = look.TEXT if n.key == self.hovered else tint
+                    p.setPen(QPen(tinted(rim, 0.92 * alpha), 1.6))
+                else:
+                    p.setBrush(QColor(11, 13, 20, int(0.92 * alpha)))
+                    rim = mixed(tint, look.MUTED, 0.32).name()
+                    p.setPen(QPen(tinted(rim, 0.68 * alpha), 1.5))
+                draw_shape(p, n.cli, spot, rc)
             if n.key == self.chosen:
+                ring_r = (r if n.live else r * 0.84) + 7
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(tinted(look.TEXT, alpha), 1.2, Qt.PenStyle.DotLine))
-                p.drawEllipse(spot, r + 7, r + 7)
+                p.drawEllipse(spot, ring_r, ring_r)
         p.resetTransform()
         self.draw_words(p, now, order, lit)
         self.draw_foot(p)
@@ -1177,20 +1215,27 @@ class GraphSpace(QWidget):
         for n in sorted(order, key=lambda n: (self.rank(n, lit), n.key)):
             g = self.grow(n, now)
             on = n.key in lit
-            seen = n.shade * min(1.0, g * 1.4) * (1.0 if n.lead or n.key == YOU or on else 0.85) * (1.0 if on else far)
+            live_boost = 1.0 if (n.live or n.key == YOU or on) else 0.72
+            seen = n.shade * min(1.0, g * 1.4) * (1.0 if n.lead or n.key == YOU or on else 0.88) * live_boost * (1.0 if on else far)
             if seen < 0.02:
                 continue
-            under = self.to_screen(n.x, n.y + n.radius * g)
+            r_vis = n.radius * g * (1.0 if (n.live or n.key == YOU) else 0.84)
+            under = self.to_screen(n.x, n.y + r_vis)
             big = n.lead or n.key == YOU
-            name_colour = look.TEXT if on or n.state != "idle" or big else look.MUTED
             if n.key == YOU:
                 name_colour = mixed(look.TEXT, look.GROUND, 0.25).name()
+            elif on:
+                name_colour = look.TEXT
+            elif not n.live:
+                name_colour = look.MUTED
+            else:
+                name_colour = look.TEXT if (n.state != "idle" or big or not n.team) else mixed(look.TEXT, look.MUTED, 0.22).name()
             size = WORDS[YOU if n.key == YOU else "lead" if n.lead else "member"]
-            name = ((n.name, size, n.key == self.hovered, False, name_colour),)
+            name = ((n.name, size, n.key == self.hovered or (n.live and n.lead), False, name_colour),)
             _, name_spot = self.spot_of(name, QPointF(under.x(), under.y() + 3))
             parts = [(name, name_spot)]
             if n.model:
-                colour = n.colour if on else mixed(n.colour, look.GROUND, 0.3).name()
+                colour = n.colour if on else mixed(n.colour, look.GROUND, 0.25 if n.live else 0.35).name()
                 model = ((n.model, WORDS["model"], False, True, colour),)
                 parts.append((model, self.spot_of(model, QPointF(under.x(), name_spot.bottom() - 2 * HALO + 1))[1]))
             if not on:  # its model line goes first, then its name
@@ -1500,10 +1545,15 @@ def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
         else:
             st = "stopped" if view.tone.startswith("to-continue") else "idle"
             short_st = view.label.lstrip("●▲◐✓‖○×? ").strip()
-            sub = short_st if view.tone.startswith("to-continue") else (VM.model_words(told) or short_st)
-            sub_col = look.AMBER if view.tone.startswith("to-continue") else look.MUTED
+            if view.tone.startswith("to-continue"):
+                sub = short_st
+                sub_col = look.AMBER
+            else:
+                age = VM.ago(session.last_active) if session is not None and session.last_active else ""
+                sub = f"closed · {age}" if age else "closed"
+                sub_col = look.MUTED
             label = clip(view.project or view.title or "(no title yet)", LONE_MOST)
-        member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "")
+        member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "", live=view.open)
         members.append(member)
         if view.open and view.tone.startswith("your-turn"):
             links[pair(member.key, YOU)] = ("you", 0)
@@ -1522,9 +1572,15 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
             if state == "closed":
                 continue
             opened.add(m.name)
+            sess = snap.sessions.get(m.session) if m.session else None
+            live = (sess.exit is Exit.RUNNING) if sess is not None else (state != "stopped")
             words = VM.model_words(m) + (" ↓" if m.fell_back else "")
+            if not live and m.label:
+                short_st = m.label.lstrip("●▲◐✓‖○×? ").strip()
+                words = short_st or words
+            sub_col = look.AMBER if (m.fell_back or (not live and state == "stopped")) else (look.TEXT if live else look.MUTED)
             members.append(Member(view.name, m.name, m.lead and not view.peers, STATES[state], m.cli, words,
-                                  look.AMBER if m.fell_back else look.TEXT, m.session or ""))
+                                  sub_col, m.session or "", live=live))
         for (x, y), count in pairs_of(view).items():
             a, b = key_of(view.name, x, opened), key_of(view.name, y, opened)
             if a is None or b is None or a == b:

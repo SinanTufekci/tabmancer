@@ -161,3 +161,78 @@ def test_canvas_space_list_switch_contextual_preview_and_classic_toggle(qapp, wo
         win.close()
         win.deleteLater()
         qapp.processEvents()
+
+
+def test_graphspace_distinguishes_live_and_closed_nodes(qapp) -> None:
+    """Open sessions carry live=True and closed sessions carry live=False so GraphSpace paints
+    them unmistakably differently (luminous solid vs hollow outline), and All nodes / Live only toggles cleanly."""
+    from tabmancer.desktop.graphspace import GraphSpace, Member
+
+    space = GraphSpace()
+    space.set_motion("off")
+    space.set_canvas_mode(True)
+    space.resize(640, 420)
+    space.set_members([
+        Member("", "live-work", False, "working", "claude", "opus 5.5", session="s1", project="api", live=True),
+        Member("", "live-idle", False, "idle", "agy", "sonnet 5.5", session="s2", project="web", live=True),
+        Member("", "closed-done", False, "idle", "codex", "closed · 2h", session="s3", project="docs", live=False),
+        Member("", "closed-limit", False, "stopped", "claude", "limit · 14:00", session="s4", project="ml", live=False),
+    ])
+    assert space.space.nodes["/s1"].live is True
+    assert space.space.nodes["/s2"].live is True
+    assert space.space.nodes["/s3"].live is False
+    assert space.space.nodes["/s4"].live is False
+
+    # Paint offscreen to exercise both live (glow + solid + badge) and closed (hollow + amber dash) branches
+    img = space.grab().toImage()
+    assert not img.isNull() and img.width() == 640
+
+    # Transitioning a live node to closed updates node.live in place
+    space.set_members([
+        Member("", "live-idle", False, "idle", "agy", "closed · 1m", session="s2", project="web", live=False),
+    ])
+    assert space.space.nodes["/s2"].live is False
+    space.deleteLater()
+    qapp.processEvents()
+
+
+def test_canvas_demo_shows_mixed_live_and_closed_and_zoom_hud(qapp, tmp_path, monkeypatch) -> None:
+    """In the real demo world, All nodes displays both live and closed sessions with clear closed labels,
+    Live only filters to open ones, and ZoomHud (including the Live/Closed legend) fits cleanly."""
+    import time
+
+    from tabmancer.desktop import frame
+    from tabmancer.desktop import main as desktop_main
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    with frame.made_up_world(True):
+        win = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1460, 880)
+            win.show()
+            win.poll()
+            deadline = time.monotonic() + 15.0
+            while win.waiting and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            qapp.processEvents()
+
+            alive = [n for n in win.teams.space.space.alive() if n.key != "you"]
+            live_nodes = [n for n in alive if n.live]
+            closed_nodes = [n for n in alive if not n.live]
+            assert len(live_nodes) >= 5
+            assert len(closed_nodes) >= 5
+            assert any(n.model.startswith("closed") for n in closed_nodes)
+            assert win.canvas.zoom_hud.isVisible()
+
+            # Switch to Live only
+            win.teams.space.set_motion("off")
+            win.canvas.top_hud.scope_btn.click()
+            qapp.processEvents()
+            remaining = [n for n in win.teams.space.space.alive() if n.key != "you"]
+            assert remaining and all(n.live for n in remaining)
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()

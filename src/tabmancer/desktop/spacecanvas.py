@@ -738,47 +738,103 @@ class BottomHud(GlassCard):
 
 
 class CliLegend(QWidget):
-    """Vector-painted CLI shape legend (circle=Claude, rounded square=agy, hexagon=Codex — never font-broken)."""
+    """Vector-painted Live/Closed + CLI shape legend (solid=Live, hollow=Closed; ● Claude ■ agy ⬡ Codex).
+    Supports compact mode (Live/Closed only) on narrower windows so the legend stays visible at 1280px."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(166, 26)
+        self._font = look.ui_font(8.0)
+        self._show_clis = True
+        self._full_w = self._measure_width(show_clis=True)
+        self._compact_w = self._measure_width(show_clis=False)
+        self.setFixedSize(self._full_w, 26)
+
+    def set_show_clis(self, show: bool) -> None:
+        if self._show_clis != show:
+            self._show_clis = show
+            self.setFixedSize(self._full_w if show else self._compact_w, 26)
+            self.update()
+
+    def _measure_width(self, *, show_clis: bool) -> int:
+        fm = QFontMetrics(self._font)
+        w = 4
+        for lbl in ("Live", "Closed"):
+            w += 8 + 4 + fm.horizontalAdvance(lbl) + 7
+        if show_clis:
+            w += 6  # divider
+            for lbl in ("Claude", "agy", "Codex"):
+                w += 8 + 4 + fm.horizontalAdvance(lbl) + 7
+            return max(210, w)
+        return max(92, w)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        f = look.ui_font(8.3)
-        p.setFont(f)
-        fm = QFontMetrics(f)
+        p.setFont(self._font)
+        fm = QFontMetrics(self._font)
         cy = self.height() / 2.0
-        x = 6.0
+        x = 4.0
+        r = 3.6
+
+        # 1. Live (solid glowing green dot)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(95, 208, 147, 55))
+        p.drawEllipse(QPointF(x + r, cy), r + 2.2, r + 2.2)
+        p.setBrush(QColor(look.GREEN))
+        p.drawEllipse(QPointF(x + r, cy), r, r)
+        x += r * 2 + 4.0
+        p.setPen(QColor("#e8ecf5"))
+        tw = fm.horizontalAdvance("Live")
+        p.drawText(QRectF(x, 0, tw + 2, self.height()), int(Qt.AlignmentFlag.AlignVCenter), "Live")
+        x += tw + 7
+
+        # 2. Closed (hollow dark-centered ring)
+        p.setBrush(QColor("#0b0d14"))
+        p.setPen(QPen(QColor("#8c93a6"), 1.4))
+        p.drawEllipse(QPointF(x + r, cy), r - 0.2, r - 0.2)
+        x += r * 2 + 4.0
+        p.setPen(QColor("#8c93a6"))
+        tw = fm.horizontalAdvance("Closed")
+        p.drawText(QRectF(x, 0, tw + 2, self.height()), int(Qt.AlignmentFlag.AlignVCenter), "Closed")
+        x += tw + 5
+
+        if not self._show_clis:
+            p.end()
+            return
+
+        # Vertical hairline divider
+        p.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
+        p.drawLine(QPointF(x, 6.0), QPointF(x, self.height() - 6.0))
+        x += 6
+
+        # 3. CLI shapes
         for kind, label in (("claude", "Claude"), ("agy", "agy"), ("codex", "Codex")):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#b8c0d4"))
-            r = 4.0
             if kind == "claude":
                 p.drawEllipse(QPointF(x + r, cy), r, r)
             elif kind == "agy":
-                p.drawRoundedRect(QRectF(x, cy - r, r * 2, r * 2), 2.0, 2.0)
+                p.drawRoundedRect(QRectF(x, cy - r, r * 2, r * 2), 1.8, 1.8)
             else:
+                hr = r * 1.25
                 poly = QPolygonF([
-                    QPointF(x + r + r * 1.15 * math.cos(math.radians(60 * k - 30)),
-                            cy + r * 1.15 * math.sin(math.radians(60 * k - 30)))
+                    QPointF(x + r + hr * math.cos(math.radians(60 * k - 30)),
+                            cy + hr * math.sin(math.radians(60 * k - 30)))
                     for k in range(6)
                 ])
                 p.drawPolygon(poly)
-            x += r * 2 + 5
+            x += r * 2 + 4.0
             p.setPen(QColor("#a6adc0"))
             tw = fm.horizontalAdvance(label)
             p.drawText(QRectF(x, 0, tw + 2, self.height()), int(Qt.AlignmentFlag.AlignVCenter), label)
-            x += tw + 11
+            x += tw + 7
         p.end()
 
 
 class ZoomHud(GlassCard):
-    """Bottom-right floating canvas zoom/fit controls + vector CLI shape legend (Bit perch!)."""
+    """Bottom-right floating canvas zoom/fit controls + vector Live/Closed & CLI legend (Bit perch!)."""
 
     zoom_in = Signal()
     zoom_out = Signal()
@@ -788,8 +844,8 @@ class ZoomHud(GlassCard):
         super().__init__(radius=20.0, bit_perch=True, parent=parent)
         self.setObjectName("canvas-zoom-hud")
         row = QHBoxLayout(self)
-        row.setContentsMargins(8, 6, 10, 6)
-        row.setSpacing(6)
+        row.setContentsMargins(6, 5, 8, 5)
+        row.setSpacing(5)
 
         trough = QFrame()
         trough.setStyleSheet(
@@ -797,13 +853,13 @@ class ZoomHud(GlassCard):
             " border-radius: 13px; }"
         )
         trow = QHBoxLayout(trough)
-        trow.setContentsMargins(3, 2, 3, 2)
-        trow.setSpacing(2)
+        trow.setContentsMargins(2, 2, 2, 2)
+        trow.setSpacing(1)
 
-        def mini(txt: str, tip: str, slot, w: int = 24) -> QToolButton:
+        def mini(txt: str, tip: str, slot, w: int = 22) -> QToolButton:
             b = QToolButton()
             b.setText(txt)
-            b.setFont(look.font(9.0, bold=True))
+            b.setFont(look.font(8.8, bold=True))
             b.setFixedSize(w, 24)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -817,27 +873,44 @@ class ZoomHud(GlassCard):
 
         self.out_btn = mini("−", "Zoom out", self.zoom_out)
         self.pct_lbl = QLabel("100%")
-        self.pct_lbl.setFont(look.font(8.3, bold=True))
-        self.pct_lbl.setStyleSheet(f"color: {look.TEXT}; background: transparent; min-width: 38px;")
+        self.pct_lbl.setFont(look.font(8.0, bold=True))
+        self.pct_lbl.setStyleSheet(f"color: {look.TEXT}; background: transparent; min-width: 34px;")
         self.pct_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.in_btn = mini("+", "Zoom in", self.zoom_in)
-        self.fit_btn = mini("Fit", "Fit all clusters (double-click canvas)", self.fit_view, w=32)
+        self.fit_btn = mini("Fit", "Fit all clusters (double-click canvas)", self.fit_view, w=28)
 
         trow.addWidget(self.out_btn)
         trow.addWidget(self.pct_lbl)
         trow.addWidget(self.in_btn)
         trow.addWidget(self.fit_btn)
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setStyleSheet(f"background: {PILL_BORDER}; max-width: 1px; border: none;")
+        self.sep = QFrame()
+        self.sep.setFrameShape(QFrame.Shape.VLine)
+        self.sep.setStyleSheet(f"background: {PILL_BORDER}; max-width: 1px; border: none;")
 
         self.legend = CliLegend()
 
         row.addWidget(trough)
-        row.addWidget(sep)
+        row.addWidget(self.sep)
         row.addWidget(self.legend)
         self.adjustSize()
+
+    def fit_budget(self, room: int) -> bool:
+        """Adapt legend detail to available horizontal room beside BottomHud (full -> Live/Closed -> zoom only)."""
+        self.sep.show()
+        self.legend.show()
+        self.legend.set_show_clis(True)
+        self.adjustSize()
+        if self.sizeHint().width() + 6 <= room:
+            return True
+        self.legend.set_show_clis(False)
+        self.adjustSize()
+        if self.sizeHint().width() + 6 <= room:
+            return True
+        self.sep.hide()
+        self.legend.hide()
+        self.adjustSize()
+        return self.sizeHint().width() + 6 <= room
 
     def set_percent(self, pct: int) -> None:
         self.pct_lbl.setText(f"{pct}%")
@@ -985,13 +1058,13 @@ class SpaceCanvas(QWidget):
         bx = max(MARGIN, (w - bw) // 2)
         self.bottom_hud.setGeometry(bx, h - bh - MARGIN, bw, bh)
 
-        # Bottom-right Zoom & Legend capsule (shown when there's room beside BottomHud)
+        # Bottom-right Zoom & Legend capsule (adapts legend detail to room beside BottomHud)
         if self.mode == "space":
-            self.zoom_hud.adjustSize()
-            zw = self.zoom_hud.sizeHint().width() + 6
-            zh = 40
-            zx = w - zw - MARGIN
-            if zx > bx + bw + 12:
+            room = w - (bx + bw + 12) - MARGIN
+            if room > 0 and self.zoom_hud.fit_budget(room):
+                zw = self.zoom_hud.sizeHint().width() + 6
+                zh = 40
+                zx = w - zw - MARGIN
                 self.zoom_hud.show()
                 self.zoom_hud.setGeometry(zx, h - zh - MARGIN - 4, zw, zh)
             else:
