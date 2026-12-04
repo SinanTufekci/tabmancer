@@ -236,3 +236,37 @@ def test_canvas_demo_shows_mixed_live_and_closed_and_zoom_hud(qapp, tmp_path, mo
             win.close()
             win.deleteLater()
             qapp.processEvents()
+
+
+def test_faz1_tool_action_and_context_arc(qapp) -> None:
+    """_tool_action summarizes live tool calls cleanly (skipping keep-warm sleeps) and GraphSpace carries
+    context fullness + live activity onto nodes without crashing across all context thresholds."""
+    from tabmancer import sessions
+    from tabmancer.desktop.graphspace import GraphSpace, Member
+
+    assert sessions._tool_action("Edit", {"file_path": "/repo/src/auth.ts"}) == "Edit auth.ts"
+    assert sessions._tool_action("Read", {"file_path": "C:\\proj\\router.py"}) == "Read router.py"
+    assert sessions._tool_action("Bash", {"command": "pytest -q"}) == "Run pytest -q"
+    assert sessions._tool_action("Bash", {"command": "sleep 3300"}) == ""
+    assert sessions._tool_action("SendMessage", {"to": "shop-api"}) == "Msg → api"
+
+    space = GraphSpace()
+    space.set_motion("off")
+    space.set_canvas_mode(True)
+    space.resize(640, 420)
+    space.set_members([
+        Member("", "low-ctx", False, "idle", "claude", "opus 5.5", session="c1", project="a", live=True, context=0.32),
+        Member("", "mid-ctx", False, "working", "claude", "sonnet 5.5", session="c2", project="b", live=True,
+               context=0.62, activity="Edit auth.ts"),
+        Member("", "warn-ctx", False, "needs", "claude", "sonnet 5.5", session="c3", project="c", live=True,
+               context=0.79),
+        Member("", "crit-ctx", False, "working", "codex", "gpt-5", session="c4", project="d", live=True,
+               context=0.92, activity="Run pytest"),
+    ])
+    assert space.space.nodes["/c2"].activity == "Edit auth.ts"
+    assert space.space.nodes["/c3"].context == 0.79
+    assert space.space.nodes["/c4"].context == 0.92
+    img = space.grab().toImage()
+    assert not img.isNull()
+    space.deleteLater()
+    qapp.processEvents()

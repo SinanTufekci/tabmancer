@@ -155,6 +155,7 @@ class Session:
     # organisation sends the conversation there.
     org: str = ""
     sensitive: list[str] = field(default_factory=list)  # what its tool calls read: "mail", "browser"... (SENSITIVE)
+    last_action: str = ""  # compact label of the latest tool call (e.g. "Edit auth.ts", "Run pytest")
 
     @property
     def project(self) -> str:
@@ -166,6 +167,37 @@ class Session:
 SENSITIVE = {"mcp__claude_ai_Gmail__": "mail", "mcp__claude_ai_Google_Drive__": "files",
              "mcp__claude_ai_Google_Calendar__": "calendar", "mcp__claude-in-chrome__": "browser"}
 NOT_SENSITIVE = ("mcp__claude_ai_Claude_Docs__",)
+
+
+def _tool_action(name: str, inp: dict) -> str:
+    """Compact human label for a tool_use block (e.g. 'Edit auth.ts', 'Run pytest', 'Msg -> api')."""
+    if not name:
+        return ""
+    if name in EDIT_TOOLS:
+        path = str(inp.get("file_path") or inp.get("notebook_path") or "")
+        return f"Edit {Path(path).name}" if path else "Editing"
+    if name == "Read":
+        path = str(inp.get("file_path") or "")
+        return f"Read {Path(path).name}" if path else "Reading"
+    if name == "Bash":
+        cmd = " ".join(str(inp.get("command") or "").split())
+        if not cmd or keep_warm_seconds(cmd) is not None:
+            return ""
+        return _shorten(f"Run {cmd}", 24)
+    if name in ("Grep", "Glob"):
+        pat = str(inp.get("pattern") or "")
+        return _shorten(f"Search {pat}", 24) if pat else "Searching"
+    if name in ("WebFetch", "WebSearch"):
+        q = str(inp.get("query") or inp.get("url") or "")
+        return _shorten(f"Web {q}", 24) if q else "Browsing"
+    if name == "SendMessage":
+        to = str(inp.get("to") or "")
+        short_to = to.rsplit("-", 1)[-1] if "-" in to else to
+        return f"Msg → {short_to}" if short_to else "Messaging"
+    if name.startswith("mcp__"):
+        parts = [p for p in name.split("__") if p]
+        return _shorten(parts[-1].replace("_", " "), 22) if parts else ""
+    return _shorten(name, 20)
 
 
 def sensitive_kind(tool: str) -> str:
@@ -860,17 +892,22 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                 for block in content if isinstance(content, list) else []:
                     if not isinstance(block, dict) or block.get("type") != "tool_use":
                         continue
-                    called = sensitive_kind(str(block.get("name") or ""))
+                    tname = str(block.get("name") or "")
+                    tinp = block.get("input") if isinstance(block.get("input"), dict) else {}
+                    called = sensitive_kind(tname)
                     if called and called not in session.sensitive:
                         session.sensitive = [*session.sensitive, called]
-                    if block.get("name") in EDIT_TOOLS:
-                        target = (block.get("input") or {}).get("file_path") \
-                            or (block.get("input") or {}).get("notebook_path")
+                    act = _tool_action(tname, tinp)
+                    if act:
+                        session.last_action = act
+                    if tname in EDIT_TOOLS:
+                        target = tinp.get("file_path") or tinp.get("notebook_path")
                         if target:
                             tail.files.pop(target, None)
                             tail.files[target] = None
             elif _is_real_prompt(record):
                 session.last_prompt = _shorten(_text(content), 300)
+                session.last_action = ""
     tail.seen += len(records)
 
 

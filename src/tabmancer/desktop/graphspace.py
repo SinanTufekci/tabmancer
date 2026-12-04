@@ -226,6 +226,8 @@ class Member:
     session: str = ""
     project: str = ""  # a lone session's (its hue)
     live: bool = True  # True when its session process is open/running; False for closed/recent history
+    context: float | None = None  # 0..1 context fullness (drawn as outer arc when >= 0.50)
+    activity: str = ""  # compact live tool trace while working (e.g. "Edit auth.ts")
 
     @property
     def key(self) -> str:
@@ -258,19 +260,22 @@ class Node:
     scale: float = 1.0  # the settings' node size
     project: str = ""  # a lone session's (its hue)
     live: bool = True  # True while its session is open; False for closed sessions in "All nodes" mode
+    context: float | None = None  # 0..1 context fullness
+    activity: str = ""  # live tool trace while working
 
     @property
     def radius(self) -> float:
         return (RADIUS[YOU] if self.key == YOU else RADIUS["lead" if self.lead else "member"]) * self.scale
 
     def measure(self) -> None:
-        """Its box at zoom 1: its dot, its name and its model line under it."""
+        """Its box at zoom 1: its dot, its name and its model/activity line under it."""
         if self.key == YOU:
             self.half, self.below = 16.0, 2 * self.radius + 18
             return
+        sub = self.activity if (self.live and self.state == "working" and self.activity) else self.model
         wide = max(QFontMetricsF(ui_px(WORDS["lead" if self.lead else "member"], True)).horizontalAdvance(self.name),
-                   QFontMetricsF(px_font(WORDS["model"])).horizontalAdvance(self.model))
-        self.half, self.below = max(self.radius + 2, wide / 2 + 2), 2 * self.radius + (35 if self.model else 20)
+                   QFontMetricsF(px_font(WORDS["model"])).horizontalAdvance(sub))
+        self.half, self.below = max(self.radius + 2, wide / 2 + 2), 2 * self.radius + (35 if sub else 20)
 
 
 @dataclass
@@ -510,12 +515,14 @@ class GraphSpace(QWidget):
                 self.open(m, node, now)
                 touched.add(m.team)
                 continue
-            if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live) != (
-                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live):
+            if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
+                    node.context, node.activity) != (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity):
                 if node.lead != m.lead:
                     touched.add(m.team)
-                node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live = (
-                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live)
+                (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
+                 node.context, node.activity) = (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity)
                 node.measure()
                 restyled = True
         if wanted and YOU not in nodes:
@@ -560,7 +567,8 @@ class GraphSpace(QWidget):
                 angle = self.rng.uniform(0, 2 * math.pi)
                 at = (reach * math.cos(angle), reach * math.sin(angle))
         node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], now if self.lively() else -math.inf, m.state,
-                    m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project, live=m.live)
+                    m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project, live=m.live,
+                    context=m.context, activity=m.activity)
         node.measure()
         nodes[m.key] = node
         self.tint(m.team)
@@ -1165,6 +1173,22 @@ class GraphSpace(QWidget):
                     p.drawEllipse(badge, br + 1.2, br + 1.2)
                     p.setBrush(tinted(look.GREEN, alpha))
                     p.drawEllipse(badge, br, br)
+                # Context fullness arc for live nodes at >= 50% (subtle 50-74%, amber 75-84%, red 85%+)
+                if n.context is not None and n.context >= 0.50 and r >= 4.0:
+                    pct = clamp(n.context)
+                    arc_r = r + (7.2 if n.state in ("working", "needs", "stopped") else 4.2)
+                    arc_rect = QRectF(spot.x() - arc_r, spot.y() - arc_r, 2 * arc_r, 2 * arc_r)
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(tinted(look.TEXT, 22 * n.shade), 1.3))
+                    p.drawEllipse(arc_rect)
+                    if pct >= 0.85:
+                        arc_col, arc_w, arc_a = look.RED, 2.0, 0.95
+                    elif pct >= 0.75:
+                        arc_col, arc_w, arc_a = look.AMBER, 1.9, 0.90
+                    else:
+                        arc_col, arc_w, arc_a = mixed(tint, look.TEXT, 0.35).name(), 1.5, 0.58
+                    p.setPen(QPen(tinted(arc_col, arc_a * alpha), arc_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                    p.drawArc(arc_rect, 90 * 16, -round(pct * 360 * 16))
             else:
                 # Closed / dormant session: hollow dark-obsidian interior + muted outline, slightly smaller
                 rc = r * 0.84
@@ -1234,10 +1258,19 @@ class GraphSpace(QWidget):
             name = ((n.name, size, n.key == self.hovered or (n.live and n.lead), False, name_colour),)
             _, name_spot = self.spot_of(name, QPointF(under.x(), under.y() + 3))
             parts = [(name, name_spot)]
-            if n.model:
-                colour = n.colour if on else mixed(n.colour, look.GROUND, 0.25 if n.live else 0.35).name()
-                model = ((n.model, WORDS["model"], False, True, colour),)
-                parts.append((model, self.spot_of(model, QPointF(under.x(), name_spot.bottom() - 2 * HALO + 1))[1]))
+            sub_text = n.activity if (n.live and n.state == "working" and n.activity) else n.model
+            if sub_text:
+                if n.live and n.state == "working" and n.activity:
+                    base_col = mixed(look.BLUE, look.TEXT, 0.42).name()
+                else:
+                    base_col = n.colour
+                colour = base_col if on else mixed(base_col, look.GROUND, 0.22 if n.live else 0.35).name()
+                runs_sub: list[tuple[str, int, bool, bool, str]] = [(sub_text, WORDS["model"], False, True, colour)]
+                if n.live and n.context is not None and n.context >= 0.75:
+                    pct_col = look.RED if n.context >= 0.85 else look.AMBER
+                    runs_sub.append((f" · {round(n.context * 100)}%", WORDS["model"], True, True, pct_col))
+                sub_runs = tuple(runs_sub)
+                parts.append((sub_runs, self.spot_of(sub_runs, QPointF(under.x(), name_spot.bottom() - 2 * HALO + 1))[1]))
             if not on:  # its model line goes first, then its name
                 while parts and any(spot.intersects(other) for _, spot in parts for other in taken):
                     parts.pop()
@@ -1549,11 +1582,15 @@ def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
                 sub = short_st
                 sub_col = look.AMBER
             else:
-                age = VM.ago(session.last_active) if session is not None and session.last_active else ""
+                last_at = getattr(session, "last_active", None)
+                age = VM.ago(last_at) if last_at else ""
                 sub = f"closed · {age}" if age else "closed"
                 sub_col = look.MUTED
             label = clip(view.project or view.title or "(no title yet)", LONE_MOST)
-        member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "", live=view.open)
+        act = getattr(session, "last_action", "") if (view.open and st == "working" and session is not None) else ""
+        ctx = getattr(view, "context", None) if view.open else None
+        member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "",
+                        live=view.open, context=ctx, activity=act)
         members.append(member)
         if view.open and view.tone.startswith("your-turn"):
             links[pair(member.key, YOU)] = ("you", 0)
@@ -1579,8 +1616,11 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
                 short_st = m.label.lstrip("●▲◐✓‖○×? ").strip()
                 words = short_st or words
             sub_col = look.AMBER if (m.fell_back or (not live and state == "stopped")) else (look.TEXT if live else look.MUTED)
+            act = getattr(sess, "last_action", "") if (live and STATES[state] == "working" and sess is not None) else ""
+            ctx = getattr(m, "context", None) if live else None
             members.append(Member(view.name, m.name, m.lead and not view.peers, STATES[state], m.cli, words,
-                                  sub_col, m.session or "", live=live))
+                                  sub_col, m.session or "", getattr(view, "project", "") or "", live=live,
+                                  context=ctx, activity=act))
         for (x, y), count in pairs_of(view).items():
             a, b = key_of(view.name, x, opened), key_of(view.name, y, opened)
             if a is None or b is None or a == b:
