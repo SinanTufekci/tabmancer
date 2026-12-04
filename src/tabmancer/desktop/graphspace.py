@@ -320,6 +320,7 @@ class Space:
     calm: int = 0  # frames in a row nothing moved a visible amount: past CALM_FRAMES it stops, cooled or not
     aspect: float = 1.0  # the view's width over its height: the pull to the middle shaped like it
     tuning: Tuning = field(default_factory=Tuning)  # the settings: each force a share of the space's own
+    cluster_projects: bool = True  # softly group lone sessions sharing the same project
 
     def alive(self) -> list[Node]:
         return [n for n in self.nodes.values() if n.gone is None]
@@ -394,6 +395,20 @@ class Space:
                     a.vy -= push
                     b.vy += push
         shape, centre = math.sqrt(min(2.5, max(0.4, self.aspect))), CENTRE * tuning.centre
+        if self.cluster_projects:
+            by_proj: dict[str, list[Node]] = {}
+            for n in nodes:
+                if not n.team and n.key != YOU and n.project:
+                    by_proj.setdefault(n.project.casefold(), []).append(n)
+            for grp in by_proj.values():
+                if len(grp) < 2:
+                    continue
+                gx = sum(n.x for n in grp) / len(grp)
+                gy = sum(n.y for n in grp) / len(grp)
+                pull = 0.048 * alpha
+                for n in grp:
+                    n.vx += (gx - n.x) * pull
+                    n.vy += (gy - n.y) * pull
         for n in nodes:
             n.vx -= n.x * centre / shape * alpha
             n.vy -= n.y * centre * shape * alpha
@@ -439,6 +454,7 @@ class GraphSpace(QWidget):
         self.hovered: str | None = None
         self.chosen: str | None = None
         self.focused: str | None = None  # the team eased onto (focus): the rest dimmed
+        self.spotlight: str | None = None  # project spotlighted from PROJECTS rail (Canvas Mode)
         self.dragging: str | None = None
         self.panning: QPointF | None = None
         self.pressed: QPointF | None = None
@@ -889,11 +905,43 @@ class GraphSpace(QWidget):
         team = self.focused
         return team if team is not None and any(n.team == team for n in self.space.alive()) else None
 
+    def spotlight_project(self, project: str | None) -> None:
+        """Spotlight every node belonging to a project (from the PROJECTS rail) and ease camera onto it."""
+        clean = (project or "").strip() or None
+        if clean == self.spotlight and self.fitting:
+            return
+        self.spotlight = clean
+        if clean is not None:
+            self.focused = None
+        self.fitting = True
+        self.redraw()
+
+    def spotlight_on(self) -> str | None:
+        """The spotlighted project while at least one alive node matches it."""
+        proj = self.spotlight
+        if not proj:
+            return None
+        fold = proj.casefold()
+        return proj if any(n.project.casefold() == fold or n.team.casefold() == fold for n in self.space.alive()) else None
+
+    def set_cluster_projects(self, on: bool) -> None:
+        """Toggle soft spatial clustering of lone sessions sharing the same project."""
+        if self.space.cluster_projects != on:
+            self.space.cluster_projects = on
+            self.changed()
+
     def aim_fit(self) -> None:
         """The boxes in view, and room over them for the teams' names (pixels: the same at any zoom); with a
-        team in focus, its own boxes only, nearer."""
+        team in focus or project spotlighted, its own boxes only, nearer."""
         focus = self.focus_on()
-        nodes = [n for n in self.space.alive() if n.team == focus] if focus is not None else self.space.alive()
+        spot = None if focus is not None else self.spotlight_on()
+        if focus is not None:
+            nodes = [n for n in self.space.alive() if n.team == focus]
+        elif spot is not None:
+            fold = spot.casefold()
+            nodes = [n for n in self.space.alive() if n.project.casefold() == fold or n.team.casefold() == fold]
+        else:
+            nodes = self.space.alive()
         left = min(n.x - n.half for n in nodes) - FIT_PAD
         right = max(n.x + n.half for n in nodes) + FIT_PAD
         top = min(n.y - n.radius for n in nodes) - FIT_PAD
@@ -903,7 +951,7 @@ class GraphSpace(QWidget):
         usable_w = max(240.0, self.width() - (640.0 if self.canvas_mode and self.width() > 1040 else 0.0))
         usable_h = max(200.0, self.view_height() - above - (136.0 if self.canvas_mode and self.height() > 480 else 0.0))
         s = min(usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top))
-        top_s = FOCUS_MOST if focus is not None else (1.55 if self.canvas_mode else FIT_MOST)
+        top_s = FOCUS_MOST if (focus is not None or spot is not None) else (1.55 if self.canvas_mode else FIT_MOST)
         s = max(0.2, min(top_s, s))
         self.aim = Camera((left + right) / 2, (top + bottom) / 2 - above / 2 / s, s)
 
@@ -918,9 +966,19 @@ class GraphSpace(QWidget):
         if self.hovered is not None:
             return 1.0 if node.key in self.neighbours(self.hovered) else FADED
         focus = self.focus_on()
-        if focus is None or node.team == focus:
-            return 1.0
-        return 1.0 if node.key == YOU and any(n.team == focus for n in self.ties_of(node.key)) else DIMMED
+        if focus is not None:
+            if node.team == focus:
+                return 1.0
+            return 1.0 if node.key == YOU and any(n.team == focus for n in self.ties_of(node.key)) else DIMMED
+        spot = self.spotlight_on()
+        if spot is not None:
+            fold = spot.casefold()
+            if node.project.casefold() == fold or node.team.casefold() == fold:
+                return 1.0
+            return 1.0 if node.key == YOU and any(
+                n.project.casefold() == fold or n.team.casefold() == fold for n in self.ties_of(node.key)
+            ) else DIMMED
+        return 1.0
 
     def ties_of(self, key: str) -> list[Node]:
         """The dots tied to this one (kin left out)."""
@@ -1046,6 +1104,21 @@ class GraphSpace(QWidget):
             p.setOpacity(shade)
             p.drawPixmap(QRectF(cx - reach, cy - reach, 2 * reach, 2 * reach), haze(self.tint(team)), HAZE_RECT)
             p.setOpacity(1.0)
+        if self.space.cluster_projects:
+            by_proj: dict[str, list[Node]] = {}
+            for n in nodes.values():
+                if not n.team and n.key != YOU and n.gone is None and n.project:
+                    by_proj.setdefault(n.project.casefold(), []).append(n)
+            for grp in by_proj.values():
+                if len(grp) < 2:
+                    continue
+                cx, cy = sum(n.x for n in grp) / len(grp), sum(n.y for n in grp) / len(grp)
+                reach = max(math.hypot(n.x - cx, n.y - cy) for n in grp) + 28
+                shade = max(n.shade for n in grp) * 0.45
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                p.setOpacity(shade)
+                p.drawPixmap(QRectF(cx - reach, cy - reach, 2 * reach, 2 * reach), haze(self.colour_of(grp[0])), HAZE_RECT)
+                p.setOpacity(1.0)
         lit_calm = self.mode == "calm"
         for link in self.space.links.values():
             a, b = nodes.get(link.a), nodes.get(link.b)
@@ -1424,7 +1497,8 @@ class GraphSpace(QWidget):
                 self.focus(team)
                 self.team_picked.emit(team)
             elif self.node_at(point) is None:
-                if self.focused is not None:  # the ground: back to them all
+                if self.focused is not None or self.spotlight is not None:  # the ground: back to them all
+                    self.spotlight = None
                     self.focus(None)
                 self.chosen = None
                 self.background_clicked.emit()

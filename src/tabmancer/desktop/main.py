@@ -1209,8 +1209,18 @@ class MainWindow(QMainWindow):
             self.fit_accounts()
 
     def set_project(self, key: str) -> None:
-        """A click on the rail: only that project's sessions, or every project again."""
+        """A click on the rail: only that project's sessions, or every project again; in Canvas Space,
+        spotlight that project's nodes and ease the camera onto them."""
         self.project = key or VM.ALL_PROJECTS
+        if self.workspace_mode == "canvas":
+            if self.project == VM.ALL_PROJECTS:
+                self.teams.space.spotlight_project(None)
+            else:
+                name = ""
+                if self.snap is not None:
+                    found = next((p.name for p in self.snap.view.projects if p.folder == self.project), "")
+                    name = found or Path(self.project).name
+                self.teams.space.spotlight_project(name or None)
         self.refilter()
 
     def toggle_card(self, card: str) -> None:
@@ -2669,8 +2679,11 @@ class MainWindow(QMainWindow):
                                              placeholder=f"Reply to {title}…")
 
     def canvas_background_clicked(self) -> None:
-        if self.workspace_mode == "canvas" and self.canvas.preview_open:
-            self.canvas.close_preview()
+        if self.workspace_mode == "canvas":
+            if self.canvas.preview_open:
+                self.canvas.close_preview()
+            if self.project != VM.ALL_PROJECTS:
+                self.set_project(VM.ALL_PROJECTS)
 
     def canvas_background_menu(self, at: QPoint) -> None:
         if self.workspace_mode != "canvas":
@@ -2681,6 +2694,10 @@ class MainWindow(QMainWindow):
         menu.addAction("+ New Team\tT", self.new_team)
         menu.addSeparator()
         menu.addAction("Fit space", self.teams.space.fit)
+        cluster_act = menu.addAction("Cluster by project")
+        cluster_act.setCheckable(True)
+        cluster_act.setChecked(self.teams.space.space.cluster_projects)
+        cluster_act.toggled.connect(self.teams.space.set_cluster_projects)
         menu.addAction("Physics settings", self.open_canvas_physics)
         menu.addAction("Switch to List\tv", self.toggle_canvas_mode)
         menu.popup(at)
@@ -2722,8 +2739,13 @@ class MainWindow(QMainWindow):
         if self.teams.tuner is None:
             from .spacetune import TunePopover
 
-            self.teams.tuner = TunePopover(self.teams, self.teams.space.space.tuning)
+            self.teams.tuner = TunePopover(
+                self.teams,
+                self.teams.space.space.tuning,
+                cluster_projects=self.teams.space.space.cluster_projects,
+            )
             self.teams.tuner.changed.connect(self.teams.space.tune)
+            self.teams.tuner.cluster_changed.connect(self.teams.space.set_cluster_projects)
         self.teams.tuner.open_under(self.canvas.bottom_hud.physics_btn)
 
     def reset_layout(self) -> None:

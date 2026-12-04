@@ -16,7 +16,16 @@ import math
 from dataclasses import asdict, dataclass, replace
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QPushButton, QSlider, QToolButton, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QGridLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QToolButton,
+    QWidget,
+)
 
 from ..config import merge_json, read_json
 from . import look
@@ -109,8 +118,9 @@ class TunePopover(QFrame):
     settings saved, if they changed, SAVE_MS after the last move, when a slider is let go and when it closes."""
 
     changed = Signal(object)  # a Tuning
+    cluster_changed = Signal(bool)  # Cluster by project toggle
 
-    def __init__(self, owner: QWidget, tuning: Tuning) -> None:
+    def __init__(self, owner: QWidget, tuning: Tuning, *, cluster_projects: bool = True) -> None:
         super().__init__(owner, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("spacetune")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -157,6 +167,13 @@ class TunePopover(QFrame):
                 grid.addWidget(words, row, 0)
                 grid.addWidget(made, row, 1)
                 row += 1
+        self.cluster_box = QCheckBox("Cluster by project")
+        self.cluster_box.setFont(look.ui_font(9))
+        self.cluster_box.setStyleSheet(f"QCheckBox {{ color: {look.TEXT}; spacing: 6px; padding-top: 4px; }}")
+        self.cluster_box.setChecked(cluster_projects)
+        self.cluster_box.toggled.connect(self.cluster_changed)
+        grid.addWidget(self.cluster_box, row, 0, 1, 2)
+        row += 1
         self.reset = QPushButton("Reset")
         self.reset.setFont(look.ui_font(9))
         self.reset.setToolTip("The settings as they came")

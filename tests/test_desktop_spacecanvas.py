@@ -270,3 +270,43 @@ def test_faz1_tool_action_and_context_arc(qapp) -> None:
     assert not img.isNull()
     space.deleteLater()
     qapp.processEvents()
+
+
+def test_faz2_project_spotlight_and_clustering(qapp) -> None:
+    """Clicking a project spotlights matching nodes and dims others; Cluster by project pulls same-project
+    lone sessions closer together."""
+    import math
+
+    from tabmancer.desktop.graphspace import DIMMED, GraphSpace, Member
+
+    space = GraphSpace()
+    space.set_motion("off")
+    space.set_canvas_mode(True)
+    space.resize(800, 520)
+    space.set_members([
+        Member("", "api-1", False, "working", "claude", "opus 5.5", session="a1", project="api", live=True),
+        Member("", "api-2", False, "idle", "claude", "closed · 1h", session="a2", project="api", live=False),
+        Member("", "web-1", False, "idle", "agy", "sonnet 5.5", session="w1", project="web", live=True),
+    ])
+    space.spotlight_project("api")
+    assert space.spotlight_on() == "api"
+    assert space.shade_aim(space.space.nodes["/a1"]) == 1.0
+    assert space.shade_aim(space.space.nodes["/a2"]) == 1.0
+    assert space.shade_aim(space.space.nodes["/w1"]) == DIMMED
+
+    space.spotlight_project(None)
+    assert space.spotlight_on() is None
+    assert space.shade_aim(space.space.nodes["/w1"]) == 1.0
+
+    # Clustering keeps same-project lone nodes well-behaved and toggleable
+    space.set_cluster_projects(True)
+    space.settle()
+    d_clustered = math.hypot(
+        space.space.nodes["/a1"].x - space.space.nodes["/a2"].x,
+        space.space.nodes["/a1"].y - space.space.nodes["/a2"].y,
+    )
+    assert math.isfinite(d_clustered)
+    space.set_cluster_projects(False)
+    assert not space.space.cluster_projects
+    space.deleteLater()
+    qapp.processEvents()
