@@ -1315,7 +1315,7 @@ class GraphSpace(QWidget):
         if self.dragging and self.drop_target:
             tgt = self.space.nodes.get(self.drop_target)
             if tgt is not None:
-                badge_txt = f"+ Add to team {tgt.team}" if tgt.team else f"+ New team with {tgt.project or tgt.name}"
+                badge_txt = f"+ Join team {tgt.team}" if tgt.team else f"+ Merge into team ({tgt.project or tgt.name})"
                 tip_pt = self.to_screen(tgt.x, tgt.y - tgt.radius - 14)
                 f = ui_px(11, True)
                 fm = QFontMetricsF(f)
@@ -1813,6 +1813,15 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
         for m in view.members:
             state = standing(m)
             if state == "closed":
+                if not include_recent or not m.session:
+                    continue
+                opened.add(m.name)
+                sess = snap.sessions.get(m.session)
+                last_at = getattr(sess, "last_active", None) if sess is not None else None
+                age = VM.ago(last_at) if last_at else ""
+                words = f"closed · {age}" if age else "closed"
+                members.append(Member(view.name, m.name, m.lead and not view.peers, "idle", m.cli, words,
+                                      look.MUTED, m.session, getattr(view, "project", "") or "", live=False))
                 continue
             opened.add(m.name)
             sess = snap.sessions.get(m.session) if m.session else None

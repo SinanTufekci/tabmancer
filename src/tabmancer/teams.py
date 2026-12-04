@@ -85,6 +85,7 @@ class Member:
     owns: str = ""   # the folders or files that are its own ("src/api, docs/api.md"), written [...] in its line
     advisor: str = ""  # its session's --advisor (picks.ADVISORS): the lead's, picked in the new-team form
     cli: str = "claude"  # which coding CLI runs this member: "claude" or "agy"
+    session_id: str = ""  # optional direct binding to an existing session (e.g. merged by drag-and-drop)
 
     def line(self) -> str:
         """The member as a line of the members box: 'api: endpoints [src/api] @sonnet @high'."""
@@ -275,6 +276,81 @@ def new_team(name: str, cwd: str, goal: str, members: list[Member], decide: int 
                 stamp, decide, background, worktrees, cap)
 
 
+def _member_slug(session: Session, taken: set[str], fallback: str = "member") -> str:
+    """Clean, unique member slug derived from an existing session's project or title."""
+    base = clean(session.project) or clean(session.title) or fallback
+    if base not in taken:
+        return base
+    alt = clean(session.title)
+    if alt and alt not in taken:
+        return alt
+    n = 2
+    while f"{base}-{n}" in taken:
+        n += 1
+    return f"{base}-{n}"
+
+
+def form_from_sessions(existing: list[Session], *, name: str = "", tries: int | None = None) -> Team:
+    """Fuse existing sessions directly into a real saved team (first session leads, rest join it).
+    Each member carries its direct session_id binding so the sessions group immediately without
+    spawning blank tabs or dialogs."""
+    if len(existing) < 2:
+        raise ValueError("Need at least two sessions to form a team")
+    lead_s = existing[0]
+    cwd = lead_s.cwd or next((s.cwd for s in existing if s.cwd), "")
+    goal = " + ".join(s.title or s.project for s in existing if (s.title or s.project))
+    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    with changing(tries) as saved:
+        base = clean(name) or clean(lead_s.project) or clean(lead_s.title) or "team"
+        team_name = base
+        idx = 2
+        while team_name in saved:
+            team_name = f"{base[:20].rstrip('-')}-{idx}"
+            idx += 1
+        taken: set[str] = set()
+        members: list[Member] = []
+        for i, s in enumerate(existing):
+            slug = _member_slug(s, taken, fallback="lead" if i == 0 else f"member-{i + 1}")
+            taken.add(slug)
+            members.append(Member(
+                name=slug,
+                focus=_shorten(s.title or s.project, 120),
+                lead=(i == 0),
+                model=s.model if s.model and not s.model.startswith("<") else "",
+                effort=s.effort if s.effort in picks.EFFORTS else "",
+                cli=s.cli if s.cli in TEAM_CLIS else "claude",
+                session_id=s.session_id,
+            ))
+        team = Team(team_name, cwd, tidy(goal), members, stamp, cap=picks.default_cap())
+        saved[team.name] = team
+    return team
+
+
+def join_session(team_name: str, session: Session, *, tries: int | None = None) -> tuple[Team, Member] | None:
+    """Bind an existing lone session directly into an existing saved team as a new member."""
+    with changing(tries) as saved:
+        team = saved.get(team_name)
+        if team is None:
+            return None
+        for existing in team.members:
+            if existing.session_id and existing.session_id == session.session_id:
+                return team, existing
+        taken = {m.name for m in team.members}
+        slug = _member_slug(session, taken)
+        member = Member(
+            name=slug,
+            focus=_shorten(session.title or session.project, 120),
+            lead=False,
+            model=session.model if session.model and not session.model.startswith("<") else "",
+            effort=session.effort if session.effort in picks.EFFORTS else "",
+            cli=session.cli if session.cli in TEAM_CLIS else "claude",
+            session_id=session.session_id,
+        )
+        team.members.append(member)
+        saved[team.name] = team
+    return team, member
+
+
 def add_members(team: Team, text: str, tries: int | None = None) -> tuple[list[Member], str]:
     """Members from "name: area @model @effort; ..." joined to the team and saved: (who joined, a note on
     who did not). A team whose lead decides takes no more than its limit. Checked against the team as
@@ -429,7 +505,8 @@ def _teams(data: object) -> dict[str, Team]:
                               str(m.get("effort") or "") if m.get("effort") in picks.EFFORTS else "",
                               str(m.get("owns") or ""),
                               str(m.get("advisor") or "") if picks.family(str(m.get("advisor") or "")) else "",
-                              str(m.get("cli") or "claude") if m.get("cli") in TEAM_CLIS else "claude")
+                              str(m.get("cli") or "claude") if m.get("cli") in TEAM_CLIS else "claude",
+                              str(m.get("session_id") or ""))
                        for m in item["members"]]
             teams[item["name"]] = Team(item["name"], item["cwd"], item.get("goal", ""), members,
                                        item.get("created", ""), int(item.get("decide") or 0),
@@ -1529,9 +1606,14 @@ def forget_opening(names: list[str], now: float | None = None) -> None:
 
 
 def member_of(session: Session, saved: dict[str, Team] | None = None) -> tuple[Team, Member] | None:
-    """The team and member a session plays: it bears a member's session name, in the team's folder
-    (or a worktree of it), and began once the team was made."""
-    for team in (load() if saved is None else saved).values():
+    """The team and member a session plays: either directly bound by session_id (e.g. merged on the
+    canvas), or bearing a member's session name in the team's folder since the team was made."""
+    teams_map = load() if saved is None else saved
+    for team in teams_map.values():
+        for member in team.members:
+            if member.session_id and member.session_id == session.session_id:
+                return team, member
+    for team in teams_map.values():
         if not in_team_folder(team, session.cwd) or not since_made(team, session):
             continue
         bindings = teambus.read_bindings(team.name) if session.cli != "claude" else {}
@@ -1628,6 +1710,11 @@ def member_sessions(team: Team, sessions: list[Session], live: dict[str, dict] |
     bindings = teambus.read_bindings(team.name) if team.uses_bus else {}
     out: dict[str, Session | None] = {}
     for member in team.members:
+        if member.session_id:
+            direct = by_id.get(member.session_id)
+            if direct is not None:
+                out[member.name] = direct
+                continue
         name = team.session_name(member)
         if member.cli in ("agy", "codex"):  # found by binding or the tag of its first prompt
             pinfo = presence.get(member.name)

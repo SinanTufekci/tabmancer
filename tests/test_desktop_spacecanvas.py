@@ -440,3 +440,56 @@ def test_faz4_magnetic_drop_target_and_smart_minimap(qapp) -> None:
     canvas.deleteLater()
     space.deleteLater()
     qapp.processEvents()
+
+
+def test_drop_merge_fuses_real_sessions_into_team_without_dialog(qapp, tmp_path, monkeypatch) -> None:
+    """Dropping lone orb A onto lone orb B directly fuses those two existing sessions into a real saved
+    team with a visible wire (no New Team dialog); dropping a lone orb onto an existing team joins it."""
+    import time
+
+    from tabmancer import teams
+    from tabmancer.desktop import frame
+    from tabmancer.desktop import main as desktop_main
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    with frame.made_up_world(True):
+        win = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1460, 880)
+            win.show()
+            win.poll()
+            deadline = time.monotonic() + 15.0
+            while win.waiting and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+
+            # 1. Merge two existing lone sessions directly into a new team
+            win.canvas_drop_merge("cli-tool", "", "api-server")
+            deadline = time.monotonic() + 15.0
+            while win.waiting and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+
+            saved = teams.load()
+            merged = next((t for t in saved.values() if {m.session_id for m in t.members} == {"api-server", "cli-tool"}), None)
+            assert merged is not None
+            sp = win.teams.space
+            team_nodes = [n for n in sp.space.alive() if n.team == merged.name]
+            assert len(team_nodes) == 2
+            assert any(link.kind == "lead" and {link.a, link.b} == {n.key for n in team_nodes}
+                       for link in sp.space.links.values())
+
+            # 2. Drop another lone session directly onto existing team 'shop'
+            win.canvas_drop_merge("nightly", "shop", "shop-lead-id")
+            deadline = time.monotonic() + 15.0
+            while win.waiting and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+
+            shop_members = [n for n in sp.space.alive() if n.team == "shop"]
+            assert any(n.session == "nightly" for n in shop_members)
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()

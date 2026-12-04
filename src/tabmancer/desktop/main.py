@@ -2689,22 +2689,34 @@ class MainWindow(QMainWindow):
             self.canvas.update_minimap(self.teams.space.minimap_data())
 
     def canvas_drop_merge(self, source_sid: str, target_team: str, target_sid: str) -> None:
-        """Dragging a lone node onto a team opens Add-members for that team; onto another lone node
-        opens UnifiedNewDialog in Team mode pre-filled with that project's folder."""
+        """Directly bind the dragged session into the target team, or fuse the two existing lone
+        sessions into a real team immediately on the canvas — no blank dialog popup."""
         snap = self.snap
         if snap is None:
             return
-        if target_team and target_team in snap.team_states:
-            state = snap.team_states[target_team]
-            teamkeysdialogs.ask_add(self, self.accent, self.front.team_keys, state.team,
-                                    self.team_members(state.team.name))
-            return
-        tgt_s = snap.sessions.get(target_sid)
         src_s = snap.sessions.get(source_sid)
-        folder = (tgt_s.cwd if tgt_s and tgt_s.cwd else "") or (src_s.cwd if src_s and src_s.cwd else "")
-        folder = folder or self.team_folder()
-        ticked = {folder_key(folder)} if folder else set()
-        self._open_unified(unifiednew.TEAM_MODE, ticked, initial_folder=folder)
+        if src_s is None:
+            return
+        try:
+            if target_team and target_team in snap.team_states:
+                joined = teams.join_session(target_team, src_s, tries=UI_TRIES)
+                if joined is None:
+                    return
+                team, member = joined
+                self.say(f"{member.name} joined team {team.name}.", 6)
+                self.teams.space.focus(team.name)
+            else:
+                tgt_s = snap.sessions.get(target_sid)
+                if tgt_s is None or tgt_s.session_id == src_s.session_id:
+                    return
+                team = teams.form_from_sessions([tgt_s, src_s], tries=UI_TRIES)
+                names = " + ".join(m.name for m in team.members)
+                self.say(f"Formed team {team.name} ({names}).", 6)
+                self.teams.space.focus(team.name)
+        except Busy as error:
+            self.tell_note(actions.Note(teams.not_saved_words("Could not update team", error), "warning", 8))
+            return
+        self.poll()
 
     def canvas_node_hovered(self, team: str, session_id: str, pos: QPointF, live: bool, context: float) -> None:
         if self.workspace_mode != "canvas" or self.canvas.mode != "space":
