@@ -151,6 +151,19 @@ def test_option_a_renderer_covers_all_slides_shapes_and_gif(qapp):
     gif_bytes = wrappedart.moving(wk, RGB, shape="wide", slide="tokens", frames=4, scale=0.25)
     assert gif_bytes[:6] == b"GIF89a" and len(gif_bytes) > 200
 
+    # Living animation actually updates frames across time t (dancing Bit + drifting ribbons)
+    f0 = wrappedart.render_image(wk, RGB, shape="wide", slide="summary", progress=1.0, t=0.0, scale=0.35)
+    f1 = wrappedart.render_image(wk, RGB, shape="wide", slide="summary", progress=1.0, t=0.35, scale=0.35)
+    assert bytes(f0.constBits()) != bytes(f1.constBits())
+
+    # Live timer inside WrappedDialog runs while shown and stops cleanly on hide
+    dlg = opened(qapp)
+    assert dlg.view._timer.isActive()
+    dlg.hide()
+    qapp.processEvents()
+    assert not dlg.view._timer.isActive()
+    dlg.close()
+
     assert wrappedart._pretty_line("CLAUDE WROTE 1.1M · ~9 NOVELS") == "Claude wrote 1.1M · ~9 novels"
     assert wrappedart._pretty_line("OVER 7 DAYS · 2H 16M A DAY") == "Over 7 days · 2h 16m a day"
     assert wrappedart._pretty_line("OPUS 87% · SONNET 11% · HAIKU 3%") == "Opus 87% · Sonnet 11% · Haiku 3%"

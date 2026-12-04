@@ -8,8 +8,20 @@ image. Counting a period and drawing it moving run off the window's thread (stat
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QGuiApplication, QImage, QKeyEvent, QPainter, QPaintEvent, QResizeEvent, QShowEvent
+import time
+
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QGuiApplication,
+    QHideEvent,
+    QImage,
+    QKeyEvent,
+    QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QResizeEvent,
+    QShowEvent,
+)
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QMenu, QSizePolicy, QVBoxLayout, QWidget
 
 from .. import card, wrapped, wrappedwords
@@ -56,14 +68,16 @@ def pills_html(words: list[str], picked: str, labels: dict[str, str] | None = No
 
 
 class CardView(QWidget):
-    """The card, centred, as many real pixels a design pixel as fit (up to the saved card's); drawn again only
-    when the slide, the shape, the period, the names or the unit change."""
+    """Live animated Wrapped stage: 0.85s Spotify-style entrance reveal on every slide change followed by
+    continuous 30 FPS living Bit dance, twinkling sparkles, and drifting kinetic ribbons."""
 
     def __init__(self, dialog: WrappedDialog) -> None:
         super().__init__()
         self.dialog = dialog
-        self.drawn: tuple | None = None
-        self.image: QImage | None = None
+        self._started = time.monotonic()
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)  # ~30 FPS smooth animation while visible
+        self._timer.timeout.connect(self.update)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumSize(420, 260)
 
@@ -71,28 +85,52 @@ class CardView(QWidget):
         wide, high = wrapped.SHAPES[self.dialog.shape]
         return max(1, min(self.width() // wide, self.height() // high, wrapped.UNIT))
 
+    def restart_motion(self) -> None:
+        self._started = time.monotonic()
+        self.update()
+
     def picture(self) -> QImage:
         d = self.dialog
-        key = (id(d.week), d.shape, d.slide, d.names)
-        if key != self.drawn or self.image is None:
-            self.drawn = key
-            self.image = wrappedart.render_image(d.week, d.rgb, d.shape, d.slide, names=d.names)
-        return self.image
+        elapsed = max(0.0, time.monotonic() - self._started)
+        progress = min(1.0, elapsed / wrappedart.ENTRANCE_SECONDS)
+        return wrappedart.render_image(d.week, d.rgb, d.shape, d.slide, progress=progress, names=d.names, t=elapsed)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._started = time.monotonic()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._timer.stop()
+        super().hideEvent(event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        image = self.picture()
+        d = self.dialog
+        base_w, base_h = wrappedart.WIDE_SIZE if d.shape == "wide" else wrappedart.STORY_SIZE
+        elapsed = max(0.0, time.monotonic() - self._started)
+        progress = min(1.0, elapsed / wrappedart.ENTRANCE_SECONDS)
+
         painter = QPainter(self)
         painter.fillRect(self.rect(), look.qcolor(NIGHT))
-        scale = min(1.0, self.width() / image.width(), self.height() / image.height())
-        if scale < 1.0:
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            image = image.scaled(int(image.width() * scale), int(image.height() * scale),
-                                 Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        painter.drawImage(QPoint((self.width() - image.width()) // 2, (self.height() - image.height()) // 2), image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+        scale = min(self.width() / base_w, self.height() / base_h)
+        draw_w, draw_h = base_w * scale, base_h * scale
+        ox, oy = (self.width() - draw_w) / 2.0, (self.height() - draw_h) / 2.0
+
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(ox, oy, draw_w, draw_h), 12.0, 12.0)
+        painter.setClipPath(clip)
+        painter.translate(ox, oy)
+        painter.scale(scale, scale)
+        wrappedart.paint_card(painter, d.week, d.rgb, d.shape, d.slide, progress=progress, names=d.names, t=elapsed)
         painter.end()
 
 
@@ -149,7 +187,7 @@ class WrappedDialog(QDialog):
                             + look.styled("   f", wrappedwords.MUTED))
         self.about.setText("".join(look.styled(w, s) for w, s in
                                    wrappedwords.about_parts(self.slide, self.names, self.accent)))
-        self.view.update()
+        self.view.restart_motion()
 
     def say(self, note: Note, title: str = "") -> None:
         words = f"{title}: {note.words}" if title else note.words
