@@ -1,0 +1,146 @@
+"""Option B (Infinite Space Canvas + Floating Frosted Glass HUDs) & collapsible left rail tests.
+
+Verifies default Canvas Space startup, collapsible LeftHud (Projects + foldable Tokens), TopHud
+Space <-> List mode switching (v and /), contextual RightHud Preview slide-over + blank-canvas/Esc
+dismissal, Canvas <-> Classic workspace switching in Views, and Classic Projects/Tokens dock folding.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import time
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from tabmancer import demo, shutdowns
+from tabmancer.desktop import frame, look, main
+
+look.fonts_for_offscreen()
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-canvas-tests"])
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    for name in frame.DEMO_ENV:
+        monkeypatch.setenv(name, os.environ.get(name, ""))
+    live = demo.prepare(tmp_path)
+    told: list[str] = []
+    for module, name, value in demo.stand_ins(tmp_path, live, told.append):
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr(shutdowns, "open_at_shutdown", lambda listed, times: set())
+    return told
+
+
+def _open_window(qapp, *, workspace: str | None = None):
+    win = main.MainWindow(start=False, demo=True, workspace=workspace)
+    win.resize(1400, 860)
+    win.show()
+    win.poll()
+    deadline = time.monotonic() + 20.0
+    while win.waiting and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.02)
+    qapp.processEvents()
+    return win
+
+
+def test_canvas_mode_is_default_with_floating_huds_and_collapsible_left_rail(qapp, world):
+    win = _open_window(qapp)
+    try:
+        assert win.workspace_mode == "canvas"
+        assert win.canvas.isVisible() and win.canvas.mode == "space"
+        assert all(dock.isHidden() for dock in win.docks.values())
+        assert not win.canvas.preview_open and win.canvas.right_hud.isHidden()
+        assert win.canvas.left_hud.isVisible() and not win.canvas.left_hud.collapsed
+        assert win.canvas.top_hud.isVisible() and win.canvas.bottom_hud.isVisible()
+
+        # Collapse LeftHud ([ shortcut) and fold Tokens
+        win.toggle_left_rail()
+        qapp.processEvents()
+        assert win.canvas.left_hud.collapsed and win.canvas.left_hud.pill.isVisible()
+        assert "Projects" in win.canvas.left_hud.pill.text()
+
+        win.toggle_left_rail()
+        win.canvas.left_hud.toggle_tokens()
+        qapp.processEvents()
+        assert not win.canvas.left_hud.collapsed and win.canvas.left_hud.tokens_folded
+        assert win.canvas.left_hud.tokens_box.isHidden()
+
+        # Saved prefs persist cleanly in desktop.json
+        assert frame.load_canvas_prefs() == (False, True)
+    finally:
+        win.settle()
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
+
+
+def test_canvas_space_list_switch_contextual_preview_and_classic_toggle(qapp, world):
+    win = _open_window(qapp)
+    try:
+        # Picking a node opens contextual RightHud without un-hiding Classic Sessions dock
+        first_sid = next(iter(win.snap.sessions))
+        win.pick_member("", first_sid)
+        qapp.processEvents()
+        assert win.canvas.preview_open and win.canvas.right_hud.isVisible()
+        assert win.docks["Sessions"].isHidden()
+
+        # Clicking blank canvas space dismisses contextual preview cleanly
+        win.teams.space.background_clicked.emit()
+        qapp.processEvents()
+        assert not win.canvas.preview_open and win.canvas.right_hud.isHidden()
+
+        # Picking again and pressing Esc (back) closes preview without closing window
+        win.pick_member("", first_sid)
+        qapp.processEvents()
+        assert win.canvas.preview_open
+        win.back()
+        qapp.processEvents()
+        assert not win.canvas.preview_open and win.isVisible()
+
+        # v toggles Space <-> List; / auto-switches to List
+        win.toggle_canvas_mode()
+        qapp.processEvents()
+        assert win.canvas.mode == "list"
+        win.toggle_canvas_mode()
+        qapp.processEvents()
+        assert win.canvas.mode == "space"
+        win.find_words()
+        qapp.processEvents()
+        assert win.canvas.mode == "list"
+
+        # Switch to Classic Panels mode & verify collapsible Projects/Tokens docks
+        win.apply_workspace("classic")
+        qapp.processEvents()
+        assert win.workspace_mode == "classic" and win.canvas.isHidden()
+        assert all(dock.isVisible() for dock in win.docks.values())
+        assert frame.load_workspace() == "classic"
+
+        win.toggle_dock_fold("Tokens")
+        assert win.dock_folded["Tokens"] and win.docks["Tokens"].widget().maximumHeight() == 0
+        win.toggle_dock_fold("Tokens")
+        assert not win.dock_folded["Tokens"] and win.docks["Tokens"].widget().maximumHeight() > 0
+
+        # Switch back to Canvas Space cleanly
+        win.apply_workspace("canvas")
+        qapp.processEvents()
+        assert win.workspace_mode == "canvas" and win.canvas.isVisible()
+        assert all(dock.isHidden() for dock in win.docks.values())
+    finally:
+        win.settle()
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()

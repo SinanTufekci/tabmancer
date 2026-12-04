@@ -125,8 +125,8 @@ def world(tmp_path, monkeypatch):
 def window(qapp, world):
     made = []
 
-    def make(width=1500, view="board"):
-        shown = main.MainWindow(start=False, **({} if view is None else {"view": view}))  # None: its own
+    def make(width=1500, view="board", workspace="classic"):
+        shown = main.MainWindow(start=False, workspace=workspace, **({} if view is None else {"view": view}))  # None: its own
         shown.resize(width, 950)
         shown.show()
         QTest.qWaitForWindowActive(shown, 3000)  # its keys are the active window's

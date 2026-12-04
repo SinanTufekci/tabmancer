@@ -150,6 +150,7 @@ from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
 from .rail import Rail, TokensPanel
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
+from .spacecanvas import SpaceCanvas
 from .stats import StatsDialog
 from .summaries import Summarizer
 from .table import Table, drawer_key
@@ -405,8 +406,14 @@ class MainWindow(QMainWindow):
 
     def __init__(self, *, store: Callable[[], DashboardStore] = watching_store, poll_ms: int = POLL_MS,
                  start: bool = True, brand: str = "◆ tabmancer", demo: bool = False,
-                 in_tray: bool = False, monitor: bool = False, view: str = "table") -> None:
+                 in_tray: bool = False, monitor: bool = False, view: str = "table",
+                 workspace: str | None = None) -> None:
         super().__init__()
+        self.workspace_mode = workspace if workspace in ("canvas", "classic") else frame.load_workspace()
+        self.dock_boxes: dict[str, QVBoxLayout] = {}
+        self.dock_folded: dict[str, bool] = {"Projects": False, "Tokens": False}
+        self.fold_buttons: dict[str, QWidget] = {}
+        self._classic_hidden: set[str] = set()
         self.collected = frame.collector().hold(self)  # Python's cycle collector on this thread while it is up
         self.store = store()
         self.demo = demo  # over the made-up sessions: nothing opens, and Bit says what would have
@@ -478,6 +485,8 @@ class MainWindow(QMainWindow):
             dock.visibilityChanged.connect(self.fit_tokens)
             dock.topLevelChanged.connect(self.fit_tokens)
             dock.dockLocationChanged.connect(self.fit_tokens)  # and shown: its height under Projects from the start
+        if self.workspace_mode == "canvas":
+            self.apply_workspace("canvas", save=False)
         self.started = time.monotonic()
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.tick)
@@ -519,7 +528,10 @@ class MainWindow(QMainWindow):
             self.tray.opened.connect(self.come_forward)
             self.tray.quit.connect(self.quit_key)
         self.tick()
-        self.shown_now().setFocus()  # the arrows pick a row (or a card) from the start
+        if self.workspace_mode == "canvas":
+            self.teams.space.setFocus()
+        else:
+            self.shown_now().setFocus()  # the arrows pick a row (or a card) from the start
         if start:
             self.mount()
             self.ticker.start(TICK_MS)
@@ -577,10 +589,9 @@ class MainWindow(QMainWindow):
     # --- building ---------------------------------------------------------------------------------
 
     def build(self) -> None:
-        central = QWidget()  # the panels are all docks: the middle is theirs
-        central.setObjectName("central")
-        central.setMaximumSize(0, 0)
-        self.setCentralWidget(central)
+        self.canvas = SpaceCanvas(self.accent)
+        self.canvas.setMaximumSize(0, 0)  # zero-sized in Classic mode; full-window in Canvas mode
+        self.setCentralWidget(self.canvas)
         self.setDockNestingEnabled(True)
         self.setMenuWidget(self.build_top())  # the menus, and the top bar under them
         self.pet = bitpet.Pet(self.accent, parent=self)  # no panel of its own: it walks the others' heads
@@ -597,7 +608,8 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Projects"])
         self.splitDockWidget(docks["Projects"], docks["Sessions"], Qt.Orientation.Horizontal)
         self.splitDockWidget(docks["Projects"], docks["Tokens"], Qt.Orientation.Vertical)  # its own, at the corner
-        self.pet.set_stage(bitpet.Stage(self, self.bit_area, docks.values()))  # Bit walks the panels' floors
+        self.pet.set_stage(bitpet.Stage(self, self.bit_area, [*docks.values(), self.canvas.left_hud,
+                                                              self.canvas.top_hud, self.canvas.bottom_hud]))
         self.listing = False  # the Table being listed again (refilter): a pick it makes is its own
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
         docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
@@ -615,16 +627,31 @@ class MainWindow(QMainWindow):
         self.teams.space.team_picked.connect(self.pick_team)
         self.teams.space.picked.connect(self.pick_member)
         self.teams.space.menu_asked.connect(self.member_menu)
+        self.teams.space.background_clicked.connect(self.canvas_background_clicked)
+        self.teams.space.background_menu.connect(self.canvas_background_menu)
+        self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
+        self.canvas.top_hud.limit_clicked.connect(self.continue_key)
+        self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
+        self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
+        self.canvas.bottom_hud.new_team.connect(self.new_team)
+        self.canvas.bottom_hud.search.connect(self.find_words)
+        self.canvas.bottom_hud.physics.connect(self.open_canvas_physics)
+        self.canvas.bottom_hud.wrapped.connect(self.wrapped_key)
+        self.canvas.left_hud.layout_changed.connect(self.save_canvas_prefs)
         self.table.picked.connect(self.focus_picked)  # a team's row: the Teams panel eases onto it
         docks["Teams"].titleBarWidget().add_button(NEW_TEAM, NEW_TEAM_TIP, self.new_team)
         self.teams.add_tuning(docks["Teams"].titleBarWidget())  # the space's settings, right of New team
+        for foldable, slot in (("Projects", self.toggle_projects_fold), ("Tokens", self.toggle_tokens_fold)):
+            head = docks[foldable].titleBarWidget()
+            self.fold_buttons[foldable] = head.add_fold(slot)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, docks["Teams"])
         self.splitDockWidget(docks["Teams"], docks["Preview"], Qt.Orientation.Vertical)  # the preview under them
         self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Teams"]], [210, 900, 390],
                          Qt.Orientation.Horizontal)
         teams = round(self.height() * TEAMS_SHARE)
         self.resizeDocks([docks["Teams"], docks["Preview"]], [teams, self.height() - teams], Qt.Orientation.Vertical)
-        self.loading: LoadingCard | None = LoadingCard(docks["Sessions"].widget(), self.accent,
+        loading_host = self.canvas if self.workspace_mode == "canvas" else docks["Sessions"].widget()
+        self.loading: LoadingCard | None = LoadingCard(loading_host, self.accent,
                                                        with_bit=self.pet.way != "away")
         self.loading.retry.connect(self.poll)
         self.build_menus()
@@ -712,6 +739,7 @@ class MainWindow(QMainWindow):
                              f" border-bottom-right-radius:{look.RADIUS}px; }}")
         box = QVBoxLayout(inside)
         box.setContentsMargins(12, 10, 12, 10)
+        self.dock_boxes[title] = box
         if title == "Sessions":
             self.board = Board(self.accent)
             self.table = Table(self.accent)
@@ -797,6 +825,34 @@ class MainWindow(QMainWindow):
             self.view_actions[name] = made
         views.insertSeparator(first)
         self.view_group.triggered.connect(self.view_picked)
+        views.addSeparator()
+        self.workspace_group = QActionGroup(self)
+        self.workspace_actions: dict[str, QAction] = {}
+        for mode_id, mode_label, mode_tip in (
+            ("canvas", "Canvas Space", "Full-screen Session Space with floating frosted-glass HUDs"),
+            ("classic", "Classic Panels", "Classic 5-panel dock layout (Projects, Sessions, Teams, Preview, Tokens)"),
+        ):
+            ws_act = QAction(mode_label, self)
+            ws_act.setCheckable(True)
+            ws_act.setChecked(mode_id == self.workspace_mode)
+            ws_act.setToolTip(mode_tip)
+            ws_act.setStatusTip(mode_tip)
+            ws_act.setData(mode_id)
+            self.workspace_group.addAction(ws_act)
+            views.addAction(ws_act)
+            self.workspace_actions[mode_id] = ws_act
+        self.workspace_group.triggered.connect(self.workspace_picked)
+        # Quick workspace shortcuts: v (Space <-> List in Canvas), [ (collapse left Projects/Tokens)
+        act_toggle_mode = QAction("Toggle Space / List", self)
+        act_toggle_mode.setShortcut(Qt.Key.Key_V)
+        act_toggle_mode.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        act_toggle_mode.triggered.connect(self.toggle_canvas_mode)
+        self.addAction(act_toggle_mode)
+        act_toggle_rail = QAction("Collapse left sidebar", self)
+        act_toggle_rail.setShortcut(Qt.Key.Key_BracketLeft)
+        act_toggle_rail.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        act_toggle_rail.triggered.connect(self.toggle_left_rail)
+        self.addAction(act_toggle_rail)
         views.addSeparator()
         self.motion = teamgraph.MotionMenu(self, views.addMenu("Reduce motion"))
         self.motion.changed.connect(self.motion_changed)
@@ -980,6 +1036,7 @@ class MainWindow(QMainWindow):
         self.docks["Projects"].titleBarWidget().set_count(str(projects) if projects else "")
         self.docks["Tokens"].titleBarWidget().set_count(self.token_panel.count)  # 'today 1.4B'
         self.docks["Teams"].titleBarWidget().set_count(self.teams.count_words())  # '6 teams · 4 lone'
+        self.sync_canvas_hud()
 
     def picked_now(self) -> str:
         """The card or row picked in the view shown, in the drawer's words ('' for none)."""
@@ -1026,9 +1083,12 @@ class MainWindow(QMainWindow):
         self.refilter()
         if picked:
             self.reveal(picked)
-        dock = self.docks["Sessions"]
-        dock.show()
-        dock.raise_()
+        if self.workspace_mode == "canvas":
+            self.canvas.set_mode("list")
+        else:
+            dock = self.docks["Sessions"]
+            dock.show()
+            dock.raise_()
         self.shown_now().setFocus()
 
     def show_pick(self, key: str) -> None:
@@ -1040,6 +1100,8 @@ class MainWindow(QMainWindow):
         why = {button: self.why_not(button) for button, _, _ in (*BUTTONS, *TEAM_BUTTONS)}
         self.drawer.ticked = frozenset(self.selected)  # what its Enter opens
         self.drawer.set(self.snap, key or None, found, why)
+        if self.workspace_mode == "canvas" and self.canvas.preview_open:
+            self._sync_right_hud(key)
 
     def why_not(self, key: str) -> str | None:
         """None when this window does the key on what is picked; else why its button is greyed."""
@@ -1140,6 +1202,8 @@ class MainWindow(QMainWindow):
 
     def find_words(self) -> None:
         """/: the box over the board, its words picked to type over."""
+        if self.workspace_mode == "canvas" and self.canvas.mode != "list":
+            self.canvas.set_mode("list")
         self.filter_box.setFocus()
         self.filter_box.selectAll()
 
@@ -1153,13 +1217,14 @@ class MainWindow(QMainWindow):
         self.shown_now().setFocus()
 
     def back(self) -> None:
-        """Esc: the words cleared, else the Teams panel's focus let go (all the teams again), else a card's
-        narrowing, else the project's; with nothing to clear, the window closes, as Esc quits the terminal
-        dashboard."""
+        """Esc: the words cleared, else Canvas preview closed, else the Teams panel's focus let go, else a card's
+        narrowing, else the project's; with nothing to clear, the window closes."""
         step = VM.back_step(bool(self.words) or self.filter_box.hasFocus(), self.card)
         if step == "search":
             self.filter_box.clear()
             self.back_to_board()
+        elif self.workspace_mode == "canvas" and self.canvas.preview_open:
+            self.canvas.close_preview()
         elif self.teams.space.focused is not None:
             self.teams.space.fit()
         elif step == "card" and self.card is not None:
@@ -1174,9 +1239,12 @@ class MainWindow(QMainWindow):
         if self.rail.projects.hasFocus():
             self.back_to_board()
             return
-        dock = self.docks["Projects"]
-        dock.show()
-        dock.raise_()
+        if self.workspace_mode == "canvas":
+            self.canvas.left_hud.set_collapsed(False)
+        else:
+            dock = self.docks["Projects"]
+            dock.show()
+            dock.raise_()
         self.rail.projects.setFocus()
 
     def clear_filters(self) -> None:
@@ -1405,9 +1473,12 @@ class MainWindow(QMainWindow):
         if team is not None and self.view != "board":
             self.table.fold(team)
             return
-        dock = self.docks["Preview"]
-        dock.show()
-        dock.raise_()
+        if self.workspace_mode == "canvas":
+            self.canvas.open_preview()
+        else:
+            dock = self.docks["Preview"]
+            dock.show()
+            dock.raise_()
 
     def fold_teams(self) -> None:
         """E: every team in the Table unfolded, or every one folded again."""
@@ -1652,9 +1723,10 @@ class MainWindow(QMainWindow):
         if command.kind == "view":
             self.pick_view(command.target)
             return
-        dock = self.docks["Sessions"]
-        dock.show()
-        dock.raise_()
+        if self.workspace_mode != "canvas":
+            dock = self.docks["Sessions"]
+            dock.show()
+            dock.raise_()
         if command.kind == "project":
             self.set_project(command.target)
         else:
@@ -1670,12 +1742,17 @@ class MainWindow(QMainWindow):
         self.new_team_shown = None  # another team picked meanwhile: the one just made is not picked over it
         self.teams.space.focus(name)
         self.run_command(commands.Command("team", name, target=name))
+        if self.workspace_mode == "canvas":
+            self.canvas.open_preview(title=name, can_reply=False)
 
     def pick_member(self, team: str, session: str) -> None:
         """A member in the Teams panel's space: its session picked in the list (the Preview follows; d and H act
         on it); its team's card when it has no session. A lone session (team ''): its session only."""
         self.run_command(commands.Command("session", team, target=session) if session
                          else commands.Command("team", team, target=team))
+        if self.workspace_mode == "canvas":
+            self.canvas.open_preview()
+            self._sync_right_hud(session or (VM.TEAM_CARD + team))
 
     def member_menu(self, team: str, session: str, at: QPoint) -> None:
         """A dot right-clicked in the Teams panel: picked (pick_member), then its menu, as a row's right-click."""
@@ -1727,13 +1804,16 @@ class MainWindow(QMainWindow):
             self.pet.done(at, card, where_now)
 
     def spot_of(self, session_id: str) -> QRect | None:
-        """Where Bit goes for a session, on the screen: its card on the board (its top edge, across its lane; the
-        lane's top while the card is scrolled away or folded), or its row in the Table or Live view (its team's
-        while the team is folded); None while the Sessions panel is not in front in the window, or the session
-        is not in sight there."""
-        dock = self.docks["Sessions"]
-        if not self.sessions_in_front or dock.isFloating() or not self.pet.isVisible():
+        """Where Bit goes for a session, on the screen: in Canvas Space mode, directly onto the node in
+        GraphSpace (jetpack spatial guide!); otherwise its card on the board or its row in the Table."""
+        if not self.pet.isVisible():
             return None
+        if self.workspace_mode == "canvas" and self.canvas.mode == "space":
+            return self.teams.space.node_global_rect(session_id)
+        if self.workspace_mode == "classic":
+            dock = self.docks["Sessions"]
+            if not self.sessions_in_front or dock.isFloating():
+                return None
         if self.view == "board":
             card = self.board.card_of(session_id)
             lane = self.board.place_of(card)
@@ -1767,6 +1847,10 @@ class MainWindow(QMainWindow):
     def show_teams(self) -> None:
         """The Teams panel to the front (back where it was, if it was closed), the keys in it: T, Enter on a
         team's card, a team just made."""
+        if self.workspace_mode == "canvas":
+            self.canvas.set_mode("space")
+            self.teams.space.setFocus()
+            return
         dock = self.docks["Teams"]
         dock.show()
         dock.raise_()
@@ -1774,6 +1858,8 @@ class MainWindow(QMainWindow):
 
     def teams_in_front(self) -> bool:
         """The Teams panel shown with the keys in it (T brought it, or a click)."""
+        if self.workspace_mode == "canvas":
+            return self.canvas.mode == "space" and self.teams.space.hasFocus()
         return self.docks["Teams"].isVisible() and self.teams.space.hasFocus()
 
     def teams_key(self) -> None:
@@ -2326,12 +2412,207 @@ class MainWindow(QMainWindow):
         anywhere else (alone in its column, beside another panel, floating, a tab with Projects) it takes the room
         it is given, its chart with it."""
         tokens, projects = self.docks["Tokens"], self.docks["Projects"]
+        if self.dock_folded.get("Tokens"):
+            tokens.widget().setMinimumHeight(0)
+            tokens.widget().setMaximumHeight(0)
+            return
+        tokens.widget().setMinimumHeight(TOKENS_ROOM)
         under = (not projects.isHidden() and not projects.isFloating() and not tokens.isFloating()
                  and self.dockWidgetArea(projects) == self.dockWidgetArea(tokens)
                  and projects not in self.tabifiedDockWidgets(tokens))
         tokens.widget().setMaximumHeight(TOKENS_ROOM if under else ANY_HEIGHT)
 
+    # --- Canvas Space workspace (Option B) & collapsible left rail --------------------------------
+
+    def apply_workspace(self, mode: str, *, save: bool = True) -> None:
+        """Switch cleanly between Option B Canvas Space (infinite GraphSpace + glass HUDs) and Classic 5 docks."""
+        if mode not in ("canvas", "classic"):
+            return
+        prev = self.workspace_mode
+        if prev == "classic" and mode == "canvas":
+            self._classic_hidden = {name for name, d in self.docks.items() if d.isHidden()}
+        self.workspace_mode = mode
+        if hasattr(self, "workspace_actions") and mode in self.workspace_actions:
+            self.workspace_actions[mode].setChecked(True)
+        if mode == "canvas":
+            for dock in self.docks.values():
+                dock.hide()
+            self.setContentsMargins(0, 0, 0, 0)
+            self.canvas.setMaximumSize(16777215, 16777215)
+            self.canvas.attach(self.teams, self.sessions_shown, self.rail, self.token_panel, self.drawer)
+            left_col, tok_fold = frame.load_canvas_prefs()
+            self.canvas.left_hud.set_collapsed(left_col)
+            self.canvas.left_hud.set_tokens_folded(tok_fold)
+            self.canvas.show()
+            self.canvas.layout_huds()
+            self.sync_canvas_hud()
+            self.teams.space.setFocus()
+        else:
+            self.canvas.hide()
+            self.canvas.setMaximumSize(0, 0)
+            self.setContentsMargins(10, 0, 10, 4)
+            self.dock_boxes["Sessions"].addWidget(self.sessions_shown)
+            self.dock_boxes["Projects"].addWidget(self.rail)
+            self.dock_boxes["Tokens"].addWidget(self.token_panel)
+            self.dock_boxes["Teams"].addWidget(self.teams)
+            self.dock_boxes["Preview"].addWidget(self.drawer)
+            for w in (self.sessions_shown, self.rail, self.token_panel, self.teams, self.drawer):
+                w.show()
+            for name, dock in self.docks.items():
+                if name not in self._classic_hidden:
+                    dock.show()
+            self.fit_tokens()
+            self.shown_now().setFocus()
+        if save and not self.monitor:
+            frame.save_workspace(mode)
+
+    def save_canvas_prefs(self) -> None:
+        if not self.monitor and self.workspace_mode == "canvas":
+            frame.save_canvas_prefs(self.canvas.left_hud.collapsed, self.canvas.left_hud.tokens_folded)
+
+    def toggle_canvas_mode(self) -> None:
+        """v: toggle Space <-> List inside Canvas Mode."""
+        if self.workspace_mode != "canvas":
+            return
+        target = "list" if self.canvas.mode == "space" else "space"
+        self.canvas.set_mode(target)
+        (self.shown_now() if target == "list" else self.teams.space).setFocus()
+
+    def toggle_left_rail(self) -> None:
+        """[: collapse/expand LeftHud in Canvas Mode, or toggle Projects+Tokens in Classic Mode."""
+        if self.workspace_mode == "canvas":
+            self.canvas.left_hud.toggle_collapsed()
+            return
+        projects, tokens = self.docks["Projects"], self.docks["Tokens"]
+        hide_now = projects.isVisible() or tokens.isVisible()
+        projects.setVisible(not hide_now)
+        tokens.setVisible(not hide_now)
+
+    def workspace_picked(self, action: QAction) -> None:
+        self.apply_workspace(str(action.data()))
+
+    def toggle_projects_fold(self) -> None:
+        self.toggle_dock_fold("Projects")
+
+    def toggle_tokens_fold(self) -> None:
+        self.toggle_dock_fold("Tokens")
+
+    def toggle_dock_fold(self, name: str) -> None:
+        """Collapse or expand a Classic dock's content down to its 52 px header strip."""
+        dock = self.docks.get(name)
+        btn = self.fold_buttons.get(name)
+        if dock is None or btn is None:
+            return
+        folded = not self.dock_folded.get(name, False)
+        self.dock_folded[name] = folded
+        dock.titleBarWidget().set_folded(btn, folded)
+        inside = dock.widget()
+        if name == "Tokens":
+            self.fit_tokens()
+        elif inside is not None:
+            inside.setMaximumHeight(0 if folded else ANY_HEIGHT)
+
+    def sync_canvas_hud(self) -> None:
+        """Push live project, token, open, needs-you, and limit counts into Canvas floating HUDs."""
+        if not hasattr(self, "canvas"):
+            return
+        snap = self.snap
+        projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
+        shown = self.shown()
+        waiting = sum(1 for s in shown if s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2)
+        open_now = sum(1 for s in shown if s.exit is Exit.RUNNING)
+        limited = sum(1 for s in shown if VM.at_limit(s) or s.status is Status.LIMIT)
+        self.canvas.left_hud.set_summary(projects, self.token_panel.count, waiting=waiting)
+        self.canvas.top_hud.set_counts(waiting, open_now, limited, len(shown))
+        if snap is not None and self.workspace_mode == "canvas":
+            self.canvas.layout_huds()
+
+    def _sync_right_hud(self, key: str) -> None:
+        snap = self.snap
+        if snap is None or not key:
+            self.canvas.right_hud.set_target("Preview", can_reply=False)
+            return
+        if key.startswith(VM.TEAM_CARD):
+            self.canvas.right_hud.set_target(key[len(VM.TEAM_CARD):], can_reply=False)
+            return
+        session = snap.sessions.get(key)
+        if session is None:
+            self.canvas.right_hud.set_target("Preview", can_reply=False)
+            return
+        title = session.project or session.title or "Session"
+        if session.status is Status.RUNNING:
+            self.canvas.right_hud.set_target(title, can_reply=True,
+                                             placeholder=f"Press Send or Enter to jump to {title}'s tab…")
+        else:
+            self.canvas.right_hud.set_target(title, can_reply=True,
+                                             placeholder=f"Reply to {title}…")
+
+    def canvas_background_clicked(self) -> None:
+        if self.workspace_mode == "canvas" and self.canvas.preview_open:
+            self.canvas.close_preview()
+
+    def canvas_background_menu(self, at: QPoint) -> None:
+        if self.workspace_mode != "canvas":
+            return
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.addAction("+ New Session\tn", self.new_sessions_key)
+        menu.addAction("+ New Team\tT", self.new_team)
+        menu.addSeparator()
+        menu.addAction("Fit space", self.teams.space.fit)
+        menu.addAction("Physics settings", self.open_canvas_physics)
+        menu.addAction("Switch to List\tv", self.toggle_canvas_mode)
+        menu.popup(at)
+
+    def jump_needs_you_canvas(self) -> None:
+        """Click on TopHud's red 'needs you' pill: focus the waiting node in Space and open its Preview."""
+        snap = self.snap
+        if snap is None:
+            return
+        waiting = next((s for s in self.shown()
+                        if s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2), None)
+        if waiting is None:
+            self.next_waiting()
+            return
+        if self.canvas.mode != "space":
+            self.canvas.set_mode("space")
+        self.teams.space.focus_session(waiting.session_id)
+        self.pick_member("", waiting.session_id)
+
+    def canvas_quick_reply(self, words: str) -> None:
+        """Inline Quick Reply inside RightHud: send prompt to closed session or jump to open session's tab."""
+        snap = self.snap
+        session = snap.sessions.get(self.picked_now()) if snap is not None else None
+        if session is None:
+            self.say("Pick a session first to send a prompt.")
+            return
+        if session.status is Status.RUNNING:
+            self.opener.go_to(session)
+            return
+        refused = prompting.refusal(session)
+        if refused:
+            self.say_note(refused, 6, "warning")
+            return
+        self.writing_to = session
+        self.prompt_to("tab", words)
+
+    def open_canvas_physics(self) -> None:
+        """Anchor GraphSpace's TunePopover directly on the floating BottomHud Physics button."""
+        if self.teams.tuner is None:
+            from .spacetune import TunePopover
+
+            self.teams.tuner = TunePopover(self.teams, self.teams.space.space.tuning)
+            self.teams.tuner.changed.connect(self.teams.space.tune)
+        self.teams.tuner.open_under(self.canvas.bottom_hud.physics_btn)
+
     def reset_layout(self) -> None:
+        if self.workspace_mode == "canvas":
+            self.canvas.left_hud.set_collapsed(False)
+            self.canvas.left_hud.set_tokens_folded(False)
+            self.canvas.close_preview()
+            self.canvas.set_mode("space")
+            self.teams.space.fit()
+            return
         self.restoreState(self.default_state, frame.LAYOUT_VERSION)
         for dock in self.docks.values():
             dock.setFloating(False)
@@ -2370,7 +2651,12 @@ class MainWindow(QMainWindow):
             shown.close()
             shown.deleteLater()
         if not self.monitor:  # a monitor's hands, never shown, keep the dashboard's layout as it is
-            frame.save_layout(self, LAYOUT_KEY)
+            frame.save_workspace(self.workspace_mode)
+            if self.workspace_mode == "classic":
+                frame.save_layout(self, LAYOUT_KEY)
+            else:
+                frame.save_geometry(self, LAYOUT_KEY)
+                self.save_canvas_prefs()
         if self.looker is not None:
             self.looker.join(LOOK_WAIT)  # a look under way could take the lock just as it goes
         self.engine.unmount()  # a real quit, never the tray: the actor lock goes, for another dashboard to take
@@ -2389,7 +2675,12 @@ class MainWindow(QMainWindow):
         """X with a tray: the window hides, its layout kept, and the rest goes on: the reading, the actor lock and
         what acting runs, the desktop notes (it is not looked at now), the monitors M opened, the door. The first
         time in a run, the tray says where it went and how to quit, unless the desktop notes are off."""
-        frame.save_layout(self, LAYOUT_KEY)
+        frame.save_workspace(self.workspace_mode)
+        if self.workspace_mode == "classic":
+            frame.save_layout(self, LAYOUT_KEY)
+        else:
+            frame.save_geometry(self, LAYOUT_KEY)
+            self.save_canvas_prefs()
         for aside in self.findChildren(QWidget):  # its windows: Qt hides none of them with it
             if not (aside.isWindow() and aside.isVisible()):
                 continue

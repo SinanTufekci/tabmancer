@@ -35,6 +35,14 @@ def head_icon(kind: str, colour: str) -> QIcon:
             p.setPen(QPen(QColor(colour), 1.4))
             p.drawLine(QPointF(4.5, 4.5), QPointF(11.5, 11.5))
             p.drawLine(QPointF(4.5, 11.5), QPointF(11.5, 4.5))
+        elif kind == "fold":
+            p.setPen(QPen(QColor(colour), 1.4))
+            p.drawLine(QPointF(4.5, 6.2), QPointF(8.0, 10.0))
+            p.drawLine(QPointF(8.0, 10.0), QPointF(11.5, 6.2))
+        elif kind == "unfold":
+            p.setPen(QPen(QColor(colour), 1.4))
+            p.drawLine(QPointF(6.2, 4.5), QPointF(10.0, 8.0))
+            p.drawLine(QPointF(10.0, 8.0), QPointF(6.2, 11.5))
         else:
             p.setPen(QPen(QColor(colour), 1.2))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -107,6 +115,20 @@ class DockHead(QWidget):
         made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         made.clicked.connect(slot)
         return made
+
+    def add_fold(self, slot) -> QToolButton:
+        """A collapse/expand chevron left of float, so Projects or Tokens can fold down to its header strip."""
+        made = self.button("fold", "Collapse panel", slot)
+        made.setObjectName("dockhead-fold")
+        self.row.insertWidget(self.row.indexOf(self.floater), made)
+        self.row.insertSpacing(self.row.indexOf(self.floater), BUTTONS_GAP)
+        self.extras.append(made)
+        self.mark()
+        return made
+
+    def set_folded(self, button: QToolButton, folded: bool) -> None:
+        button.setIcon(head_icon("unfold" if folded else "fold", look.QUIET))
+        button.setToolTip("Expand panel" if folded else "Collapse panel")
 
     def add_button(self, words: str, tip: str, slot) -> QToolButton:
         """A button of the panel's own, in words, left of float (the Teams panel's New team); Bit's room ends

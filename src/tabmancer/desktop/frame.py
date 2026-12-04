@@ -173,6 +173,39 @@ def save_layout(window: QMainWindow, key: str) -> None:
         "docks": sorted(dock.objectName() for dock in window.findChildren(QDockWidget))}})
 
 
+def save_geometry(window: QMainWindow, key: str) -> None:
+    """Save window geometry without clobbering a previously kept Classic dock state."""
+    raw = read_json(LAYOUT_FILE)
+    kept = dict(raw.get(key)) if isinstance(raw, dict) and isinstance(raw.get(key), dict) else {}
+    kept["geometry"] = base64.b64encode(bytes(window.saveGeometry().data())).decode("ascii")
+    merge_json(LAYOUT_FILE, **{key: kept})
+
+
+def load_workspace() -> str:
+    """Saved desktop workspace mode: 'canvas' (Option B Infinite Space, default) or 'classic' (5 docks)."""
+    raw = read_json(LAYOUT_FILE)
+    kept = raw.get("workspace") if isinstance(raw, dict) else None
+    return kept if kept in ("canvas", "classic") else "canvas"
+
+
+def save_workspace(mode: str) -> None:
+    if mode in ("canvas", "classic"):
+        merge_json(LAYOUT_FILE, workspace=mode)
+
+
+def load_canvas_prefs() -> tuple[bool, bool]:
+    """Saved Canvas Mode left HUD collapse & tokens fold flags."""
+    raw = read_json(LAYOUT_FILE)
+    kept = raw.get("canvas_prefs") if isinstance(raw, dict) else None
+    if isinstance(kept, dict):
+        return bool(kept.get("left_collapsed", False)), bool(kept.get("tokens_folded", False))
+    return False, False
+
+
+def save_canvas_prefs(left_collapsed: bool, tokens_folded: bool) -> None:
+    merge_json(LAYOUT_FILE, canvas_prefs={"left_collapsed": left_collapsed, "tokens_folded": tokens_folded})
+
+
 def place_new(window: QMainWindow, known: set[str] | None, dock: QDockWidget, beside: list[QDockWidget],
               area: Qt.DockWidgetArea, over: QDockWidget | None = None) -> None:
     """A panel the kept layout did not know: over the panel named by over when that one is docked (the

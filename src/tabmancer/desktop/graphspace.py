@@ -42,7 +42,7 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
@@ -405,6 +405,8 @@ class GraphSpace(QWidget):
     picked = Signal(str, str)  # a member's team and its session: the Preview follows it
     team_picked = Signal(str)  # a click on a team's name, or on a lead of a team not in focus: the team's card
     menu_asked = Signal(str, str, QPoint)  # a right-click on a dot: its team, its session, where
+    background_clicked = Signal()  # a left-click on blank canvas space (dismiss contextual preview)
+    background_menu = Signal(QPoint)  # a right-click on blank canvas space (canvas actions)
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
@@ -1287,8 +1289,11 @@ class GraphSpace(QWidget):
             if team is not None:
                 self.focus(team)
                 self.team_picked.emit(team)
-            elif self.node_at(point) is None and self.focused is not None:  # the ground: back to them all
-                self.focus(None)
+            elif self.node_at(point) is None:
+                if self.focused is not None:  # the ground: back to them all
+                    self.focus(None)
+                self.chosen = None
+                self.background_clicked.emit()
         self.panning = self.pressed = None
         self.wake(physics=False)
         self.update()
@@ -1312,6 +1317,30 @@ class GraphSpace(QWidget):
             self.chosen = n.key
             self.redraw()
             self.menu_asked.emit(n.team, n.session, event.globalPos())
+        elif n is None:
+            self.background_menu.emit(event.globalPos())
+
+    def node_global_rect(self, session_id: str) -> QRect | None:
+        """Screen rect centered on the node for session_id (for Bit's jetpack flight in Canvas Mode)."""
+        if not self.isVisible() or not session_id:
+            return None
+        found = next((n for n in self.space.alive() if n.session == session_id), None)
+        if found is None:
+            return None
+        pt = self.to_screen(found.x, found.y)
+        r = max(12, round(found.radius * self.camera.s))
+        top_left = self.mapToGlobal(QPoint(round(pt.x() - r), round(pt.y() - r)))
+        return QRect(top_left, QSize(r * 2, r * 2))
+
+    def focus_session(self, session_id: str) -> bool:
+        """Select a node by session_id and gently pan/focus onto its team (or fit for a lone session)."""
+        found = next((n for n in self.space.alive() if n.session == session_id), None)
+        if found is None:
+            return False
+        self.chosen = found.key
+        self.focus(found.team or None)
+        self.redraw()
+        return True
 
     def mouseDoubleClickEvent(self, event) -> None:
         if self.node_at(event.position()) is None:
