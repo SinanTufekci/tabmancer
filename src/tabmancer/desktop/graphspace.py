@@ -441,6 +441,8 @@ class GraphSpace(QWidget):
     background_menu = Signal(QPoint)  # a right-click on blank canvas space (canvas actions)
     zoom_changed = Signal(int)  # zoom percentage for floating ZoomHud
     node_hovered = Signal(str, str, QPointF, bool, float)  # team, session_id, pos, live, context_pct
+    drop_merge = Signal(str, str, str)  # source_session_id, target_team, target_session_id
+    viewport_changed = Signal()  # camera or node layout updated (for smart auto MinimapHud)
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
@@ -457,6 +459,7 @@ class GraphSpace(QWidget):
         self.focused: str | None = None  # the team eased onto (focus): the rest dimmed
         self.spotlight: str | None = None  # project spotlighted from PROJECTS rail (Canvas Mode)
         self.dragging: str | None = None
+        self.drop_target: str | None = None  # magnetic merge target node key while dragging a lone node
         self.panning: QPointF | None = None
         self.pressed: QPointF | None = None
         self.last_frame = now()
@@ -834,6 +837,7 @@ class GraphSpace(QWidget):
                 self.cam.x, self.cam.y, self.cam.s = self.aim.x, self.aim.y, self.aim.s
                 for n in self.space.nodes.values():
                     n.shade = self.shade_aim(n)
+                self.viewport_changed.emit()
             self.wake(physics=False)
 
     def flight_rects(self) -> list:
@@ -1285,8 +1289,39 @@ class GraphSpace(QWidget):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(tinted(look.TEXT, alpha), 1.2, Qt.PenStyle.DotLine))
                 p.drawEllipse(spot, ring_r, ring_r)
+        # Magnetic drag-to-team tether + target ring when dragging a lone node over a merge target
+        if self.dragging and self.drop_target:
+            src = self.space.nodes.get(self.dragging)
+            tgt = self.space.nodes.get(self.drop_target)
+            if src is not None and tgt is not None:
+                mcol = look.GREEN if tgt.team else "#d97757"
+                p.setPen(QPen(tinted(mcol, 210), 2.0, Qt.PenStyle.DashLine))
+                p.drawLine(QPointF(src.x, src.y), QPointF(tgt.x, tgt.y))
+                tr = tgt.radius + 9.0
+                p.setBrush(tinted(mcol, 34))
+                p.setPen(QPen(tinted(mcol, 235), 2.0))
+                p.drawEllipse(QPointF(tgt.x, tgt.y), tr, tr)
         p.resetTransform()
         self.draw_words(p, now, order, lit)
+        if self.dragging and self.drop_target:
+            tgt = self.space.nodes.get(self.drop_target)
+            if tgt is not None:
+                mcol = look.GREEN if tgt.team else "#d97757"
+                badge_txt = f"+ Add to team {tgt.team}" if tgt.team else f"+ New team with {tgt.project or tgt.name}"
+                tip_pt = self.to_screen(tgt.x, tgt.y - tgt.radius - 14)
+                f = ui_px(11, True)
+                fm = QFontMetricsF(f)
+                bw = fm.horizontalAdvance(badge_txt) + 18.0
+                bh = 22.0
+                bx = max(8.0, min(self.width() - bw - 8.0, tip_pt.x() - bw / 2.0))
+                by = max(72.0, tip_pt.y() - bh - 4.0)
+                rect = QRectF(bx, by, bw, bh)
+                p.setBrush(QColor(9, 10, 15, 232))
+                p.setPen(QPen(QColor(mcol), 1.3))
+                p.drawRoundedRect(rect, 11.0, 11.0)
+                p.setFont(f)
+                p.setPen(QColor(mcol))
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, badge_txt)
         self.draw_foot(p)
 
     def rank(self, n: Node, lit: set[str]) -> int:
@@ -1462,12 +1497,31 @@ class GraphSpace(QWidget):
             self._emit_hover(None)
         self.wake(physics=False)
 
+    def _find_drop_target(self, src_key: str, point: QPointF) -> str | None:
+        """Nearest merge target within 34px screen radius when dragging a lone node."""
+        src = self.space.nodes.get(src_key)
+        if src is None or src.team or not src.session:
+            return None
+        best, near = None, 34.0
+        for other in self.space.alive():
+            if other.key in (src_key, YOU):
+                continue
+            sp = self.to_screen(other.x, other.y)
+            d = math.hypot(sp.x() - point.x(), sp.y() - point.y())
+            if d <= near:
+                best, near = other.key, d
+        return best
+
     def mouseMoveEvent(self, event) -> None:
         point = event.position()
         if self.dragging is not None:
             n = self.space.nodes.get(self.dragging)
             if n is not None:
                 n.fx, n.fy = self.to_world(point)
+                target = self._find_drop_target(self.dragging, point)
+                if target != self.drop_target:
+                    self.drop_target = target
+                    self.redraw()
             return
         if self.panning is not None:
             dx, dy = point.x() - self.panning.x(), point.y() - self.panning.y()
@@ -1478,6 +1532,7 @@ class GraphSpace(QWidget):
                 c.y -= dy / self.cam.s
             self.cache = None
             self.update()
+            self.viewport_changed.emit()
             return
         key = self.node_at(point)
         if key != self.hovered:
@@ -1491,13 +1546,19 @@ class GraphSpace(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         point = event.position()
         click = self.pressed is not None and math.hypot(point.x() - self.pressed.x(), point.y() - self.pressed.y()) < 4
+        merged: tuple[str, str, str] | None = None
         if self.dragging is not None:
             n = self.space.nodes.get(self.dragging)
             if n is not None:
                 n.fx = n.fy = None
                 if click:
                     self.clicked(n)
+                elif self.drop_target and not n.team and n.session:
+                    tgt = self.space.nodes.get(self.drop_target)
+                    if tgt is not None:
+                        merged = (n.session, tgt.team, tgt.session)
             self.dragging = None
+            self.drop_target = None
             self.space.target = 0.0
             if not self.lively():
                 self.settle()
@@ -1516,6 +1577,9 @@ class GraphSpace(QWidget):
         self.panning = self.pressed = None
         self.wake(physics=False)
         self.update()
+        self.viewport_changed.emit()
+        if merged is not None:
+            self.drop_merge.emit(*merged)
 
     def clicked(self, n: Node) -> None:
         """A dot clicked: a lead of a team not in focus eases onto its team (its card in the Preview); any
@@ -1578,6 +1642,33 @@ class GraphSpace(QWidget):
         self.wake(physics=False)
         self.update()
         self.zoom_changed.emit(self.zoom_percent())
+        self.viewport_changed.emit()
+
+    def pan_to_world(self, wx: float, wy: float) -> None:
+        """Jump/pan camera centre directly to world coordinates (used by MinimapHud)."""
+        self.fitting = False
+        self.cam = Camera(wx, wy, self.cam.s)
+        self.aim = Camera(wx, wy, self.aim.s)
+        self.cache = None
+        self.wake(physics=False)
+        self.update()
+        self.viewport_changed.emit()
+
+    def minimap_data(self) -> tuple[list[tuple[float, float, str, bool]], QRectF, QRectF] | None:
+        """Snapshot for MinimapHud: (points[(x, y, colour, live)], world_bounds, viewport_world_rect)."""
+        alive = [n for n in self.space.alive() if n.key != YOU]
+        if not alive or self.width() <= 0 or self.view_height() <= 0:
+            return None
+        pts = [(n.x, n.y, self.colour_of(n), n.live) for n in alive]
+        min_x = min(x for x, _, _, _ in pts) - 48.0
+        max_x = max(x for x, _, _, _ in pts) + 48.0
+        min_y = min(y for _, y, _, _ in pts) - 48.0
+        max_y = max(y for _, y, _, _ in pts) + 48.0
+        vw = self.width() / max(0.15, self.cam.s)
+        vh = self.view_height() / max(0.15, self.cam.s)
+        view = QRectF(self.cam.x - vw / 2.0, self.cam.y - vh / 2.0, vw, vh)
+        bounds = QRectF(min_x, min_y, max(1.0, max_x - min_x), max(1.0, max_y - min_y))
+        return pts, bounds, view
 
     def focus_session(self, session_id: str) -> bool:
         """Select a node by session_id and gently pan/focus onto its team (or fit for a lone session)."""
@@ -1609,6 +1700,7 @@ class GraphSpace(QWidget):
         self.wake(physics=False)
         self.update()
         self.zoom_changed.emit(self.zoom_percent())
+        self.viewport_changed.emit()
 
     def fit(self) -> None:
         """Every team in view again (a double click on the ground): any focus or spotlight let go."""
@@ -1617,6 +1709,7 @@ class GraphSpace(QWidget):
         self.fitting = True
         self.redraw()
         self.zoom_changed.emit(self.zoom_percent())
+        self.viewport_changed.emit()
 
 
 # --- the dashboard's teams, told to the space ------------------------------------------------------------

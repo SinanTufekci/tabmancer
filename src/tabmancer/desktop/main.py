@@ -634,7 +634,10 @@ class MainWindow(QMainWindow):
         self.teams.space.background_menu.connect(self.canvas_background_menu)
         self.teams.space.zoom_changed.connect(self.canvas.zoom_hud.set_percent)
         self.teams.space.node_hovered.connect(self.canvas_node_hovered)
+        self.teams.space.drop_merge.connect(self.canvas_drop_merge)
+        self.teams.space.viewport_changed.connect(self.sync_canvas_minimap)
         self.canvas.action_pill.action_triggered.connect(self.canvas_node_action)
+        self.canvas.minimap_hud.navigate_world.connect(self.teams.space.pan_to_world)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
         self.canvas.top_hud.limit_clicked.connect(self.continue_key)
         self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
@@ -2679,6 +2682,28 @@ class MainWindow(QMainWindow):
         else:
             self.canvas.right_hud.set_target(title, can_reply=True,
                                              placeholder=f"Reply to {title}…")
+
+    def sync_canvas_minimap(self) -> None:
+        if self.workspace_mode == "canvas" and self.canvas.mode == "space":
+            self.canvas.update_minimap(self.teams.space.minimap_data())
+
+    def canvas_drop_merge(self, source_sid: str, target_team: str, target_sid: str) -> None:
+        """Dragging a lone node onto a team opens Add-members for that team; onto another lone node
+        opens UnifiedNewDialog in Team mode pre-filled with that project's folder."""
+        snap = self.snap
+        if snap is None:
+            return
+        if target_team and target_team in snap.team_states:
+            state = snap.team_states[target_team]
+            teamkeysdialogs.ask_add(self, self.accent, self.front.team_keys, state.team,
+                                    self.team_members(state.team.name))
+            return
+        tgt_s = snap.sessions.get(target_sid)
+        src_s = snap.sessions.get(source_sid)
+        folder = (tgt_s.cwd if tgt_s and tgt_s.cwd else "") or (src_s.cwd if src_s and src_s.cwd else "")
+        folder = folder or self.team_folder()
+        ticked = {folder_key(folder)} if folder else set()
+        self._open_unified(unifiednew.TEAM_MODE, ticked, initial_folder=folder)
 
     def canvas_node_hovered(self, team: str, session_id: str, pos: QPointF, live: bool, context: float) -> None:
         if self.workspace_mode != "canvas" or self.canvas.mode != "space":

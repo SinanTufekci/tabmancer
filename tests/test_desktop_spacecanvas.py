@@ -353,3 +353,55 @@ def test_faz3_hover_quick_action_pill(qapp) -> None:
     canvas.close()
     canvas.deleteLater()
     qapp.processEvents()
+
+
+def test_faz4_magnetic_drop_target_and_smart_minimap(qapp) -> None:
+    """Dragging a lone node near a team or another lone node detects the magnetic drop target;
+    MinimapHud auto-shows when zoomed/cropped or 16+ nodes and pans camera cleanly."""
+    from tabmancer.desktop.graphspace import GraphSpace, Member
+    from tabmancer.desktop.spacecanvas import SpaceCanvas
+
+    space = GraphSpace()
+    space.set_motion("off")
+    space.set_canvas_mode(True)
+    space.resize(900, 600)
+    space.set_members([
+        Member("shop", "lead", True, "working", "claude", "opus 5.5", session="t1", project="shop", live=True),
+        Member("", "lone-a", False, "idle", "claude", "sonnet 5.5", session="s1", project="api", live=True),
+    ])
+    space.settle()
+    space.fit()
+    space.snap_still()
+
+    # Magnetic target check: hovering lone-a right over shop/lead detects shop/lead
+    lead_pt = space.to_screen(space.space.nodes["shop/lead"].x, space.space.nodes["shop/lead"].y)
+    assert space._find_drop_target("/s1", lead_pt) == "shop/lead"
+    # Team members themselves do not trigger lone-to-team drop targets
+    assert space._find_drop_target("shop/lead", lead_pt) is None
+
+    # Paint magnetic tether + badge cleanly
+    space.dragging = "/s1"
+    space.drop_target = "shop/lead"
+    assert not space.grab().toImage().isNull()
+    space.dragging = space.drop_target = None
+
+    # Smart Minimap: hidden when everything fits comfortably, auto-shows when zoomed/panned off-bounds
+    canvas = SpaceCanvas("#d97757")
+    canvas.resize(1460, 880)
+    canvas.show()
+    qapp.processEvents()
+
+    canvas.update_minimap(space.minimap_data())
+    assert not canvas.minimap_hud.isVisible()
+
+    # Zoom way in & pan off-center -> minimap activates and navigates back on pan_to_world
+    space.zoom_by(3.2)
+    space.pan_to_world(space.cam.x + 280, space.cam.y + 180)
+    canvas.update_minimap(space.minimap_data())
+    assert canvas.minimap_hud.isVisible()
+    assert not canvas.minimap_hud.grab().toImage().isNull()
+
+    canvas.close()
+    canvas.deleteLater()
+    space.deleteLater()
+    qapp.processEvents()
