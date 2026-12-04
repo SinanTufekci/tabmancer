@@ -150,7 +150,7 @@ from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
 from .rail import Rail, TokensPanel
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
-from .spacecanvas import SpaceCanvas
+from .spacecanvas import ActivityItem, SpaceCanvas
 from .stats import StatsDialog
 from .summaries import Summarizer
 from .table import Table, drawer_key
@@ -608,8 +608,10 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, docks["Projects"])
         self.splitDockWidget(docks["Projects"], docks["Sessions"], Qt.Orientation.Horizontal)
         self.splitDockWidget(docks["Projects"], docks["Tokens"], Qt.Orientation.Vertical)  # its own, at the corner
-        self.pet.set_stage(bitpet.Stage(self, self.bit_area, [*docks.values(), self.canvas.left_hud,
-                                                              self.canvas.top_hud, self.canvas.bottom_hud]))
+        self.pet.set_stage(bitpet.Stage(
+            self, self.bit_area, [*docks.values(), *self.canvas.bit_perches()],
+            extra_floors=self.canvas_extra_floors,
+        ))
         self.listing = False  # the Table being listed again (refilter): a pick it makes is its own
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
         docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
@@ -629,14 +631,21 @@ class MainWindow(QMainWindow):
         self.teams.space.menu_asked.connect(self.member_menu)
         self.teams.space.background_clicked.connect(self.canvas_background_clicked)
         self.teams.space.background_menu.connect(self.canvas_background_menu)
+        self.teams.space.zoom_changed.connect(self.canvas.zoom_hud.set_percent)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
         self.canvas.top_hud.limit_clicked.connect(self.continue_key)
+        self.canvas.top_hud.search_changed.connect(self.words_changed)
+        self.canvas.top_hud.search_closed.connect(self.back_to_board)
+        self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
         self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
         self.canvas.bottom_hud.new_team.connect(self.new_team)
         self.canvas.bottom_hud.search.connect(self.find_words)
         self.canvas.bottom_hud.physics.connect(self.open_canvas_physics)
         self.canvas.bottom_hud.wrapped.connect(self.wrapped_key)
+        self.canvas.zoom_hud.zoom_in.connect(self.canvas_zoom_in)
+        self.canvas.zoom_hud.zoom_out.connect(self.canvas_zoom_out)
+        self.canvas.zoom_hud.fit_view.connect(self.teams.space.fit)
         self.canvas.left_hud.layout_changed.connect(self.save_canvas_prefs)
         self.table.picked.connect(self.focus_picked)  # a team's row: the Teams panel eases onto it
         docks["Teams"].titleBarWidget().add_button(NEW_TEAM, NEW_TEAM_TIP, self.new_team)
@@ -692,7 +701,8 @@ class MainWindow(QMainWindow):
         for part in (self.pills, self.account, self.usage, self.live, self.clock):
             row.addWidget(part)
         column.addWidget(self.topbar)
-        column.addWidget(self.build_toolbar())
+        self.toolbar = self.build_toolbar()
+        column.addWidget(self.toolbar)
         return holder
 
     def build_toolbar(self) -> QWidget:
@@ -1201,9 +1211,13 @@ class MainWindow(QMainWindow):
         self.toggle_card("continue")
 
     def find_words(self) -> None:
-        """/: the box over the board, its words picked to type over."""
-        if self.workspace_mode == "canvas" and self.canvas.mode != "list":
-            self.canvas.set_mode("list")
+        """/: open inline TopHud search in Canvas Mode (and switch to List), or focus toolbar filter in Classic."""
+        if self.workspace_mode == "canvas":
+            if self.canvas.mode != "list":
+                self.canvas.set_mode("list")
+            self.canvas.top_hud.open_search(self.words)
+            self.canvas.layout_huds()
+            return
         self.filter_box.setFocus()
         self.filter_box.selectAll()
 
@@ -1219,9 +1233,14 @@ class MainWindow(QMainWindow):
     def back(self) -> None:
         """Esc: the words cleared, else Canvas preview closed, else the Teams panel's focus let go, else a card's
         narrowing, else the project's; with nothing to clear, the window closes."""
-        step = VM.back_step(bool(self.words) or self.filter_box.hasFocus(), self.card)
+        step = VM.back_step(
+            bool(self.words) or self.filter_box.hasFocus() or self.canvas.top_hud.search_input.hasFocus(),
+            self.card,
+        )
         if step == "search":
             self.filter_box.clear()
+            self.canvas.top_hud.close_search(clear=True)
+            self.canvas.layout_huds()
             self.back_to_board()
         elif self.workspace_mode == "canvas" and self.canvas.preview_open:
             self.canvas.close_preview()
@@ -2437,7 +2456,10 @@ class MainWindow(QMainWindow):
         if mode == "canvas":
             for dock in self.docks.values():
                 dock.hide()
+            self.toolbar.hide()
+            self.statusBar().hide()
             self.setContentsMargins(0, 0, 0, 0)
+            self.teams.space.set_canvas_mode(True)
             self.canvas.setMaximumSize(16777215, 16777215)
             self.canvas.attach(self.teams, self.sessions_shown, self.rail, self.token_panel, self.drawer)
             left_col, tok_fold = frame.load_canvas_prefs()
@@ -2450,6 +2472,9 @@ class MainWindow(QMainWindow):
         else:
             self.canvas.hide()
             self.canvas.setMaximumSize(0, 0)
+            self.teams.space.set_canvas_mode(False)
+            self.toolbar.show()
+            self.statusBar().show()
             self.setContentsMargins(10, 0, 10, 4)
             self.dock_boxes["Sessions"].addWidget(self.sessions_shown)
             self.dock_boxes["Projects"].addWidget(self.rail)
@@ -2524,8 +2549,60 @@ class MainWindow(QMainWindow):
         limited = sum(1 for s in shown if VM.at_limit(s) or s.status is Status.LIMIT)
         self.canvas.left_hud.set_summary(projects, self.token_panel.count, waiting=waiting)
         self.canvas.top_hud.set_counts(waiting, open_now, limited, len(shown))
+        self.canvas.zoom_hud.set_percent(self.teams.space.zoom_percent())
+        if snap is not None:
+            items: list[ActivityItem] = []
+            # Priority 1: Teams with open or actionable members
+            for tv in snap.view.teams[:2]:
+                need = sum(1 for m in tv.members if m.needs_you)
+                colour = look.RED if need else (look.GREEN if tv.open else look.AMBER)
+                sub = f"{need} needs you" if need else (f"{tv.open} open" if tv.open else f"{len(tv.members)} to continue")
+                items.append(ActivityItem(tv.name, f"Team {tv.name}", sub, colour, "team", is_team=True))
+            # Priority 2: Actionable / recent sessions (waiting, limit, cut off, then recent)
+            ordered = sorted(
+                shown,
+                key=lambda s: (
+                    0 if (s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2)
+                    else (1 if (VM.at_limit(s) or s.status is Status.LIMIT)
+                          else (2 if s.exit is Exit.RUNNING else 3)),
+                    -s.last_active.timestamp(),
+                ),
+            )
+            for s in ordered:
+                if len(items) >= 4:
+                    break
+                if s.exit is Exit.RUNNING:
+                    st_words, tone = VM.state_of(s)[:2]
+                else:
+                    st_words, tone = VM.STATUS[s.status]
+                col = (look.RED if tone.startswith("your-turn")
+                       else (look.AMBER if tone.startswith("to-continue")
+                             else (look.GREEN if tone in ("open", "working") else look.MUTED)))
+                title = s.project or actions.clip(s.title, 22)
+                sub = actions.clip(f"{st_words} · {s.title}" if s.title else st_words, 36)
+                items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active)))
+            self.canvas.activity_hud.set_items(items)
         if snap is not None and self.workspace_mode == "canvas":
             self.canvas.layout_huds()
+
+    def canvas_extra_floors(self) -> list[tuple[str, QRect, int, tuple[int, int]]]:
+        """Floating spatial cluster perches inside GraphSpace when Canvas Space is active."""
+        if self.workspace_mode != "canvas" or self.canvas.mode != "space":
+            return []
+        return self.teams.space.cluster_ledges(self)
+
+    def canvas_zoom_in(self) -> None:
+        self.teams.space.zoom_by(1.22)
+
+    def canvas_zoom_out(self) -> None:
+        self.teams.space.zoom_by(1.0 / 1.22)
+
+    def activity_picked(self, key: str, is_team: bool) -> None:
+        if is_team:
+            self.pick_team(key)
+        else:
+            self.teams.space.focus_session(key)
+            self.pick_member("", key)
 
     def _sync_right_hud(self, key: str) -> None:
         snap = self.snap

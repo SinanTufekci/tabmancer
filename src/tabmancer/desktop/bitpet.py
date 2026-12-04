@@ -1871,10 +1871,14 @@ class Stage(QObject):
     moved = Signal()
 
     def __init__(self, window: QWidget, area: Callable[[], QRect], watched: Iterable[QWidget] = (),
-                 line: str = FLOOR) -> None:
+                 line: str = FLOOR, extra_floors: Callable[[], list[tuple[str, QRect, int, tuple[int, int]]]] | None = None) -> None:
         super().__init__(window)
         # A window's own method held weakly: nothing here holds the window (closed, it goes at once).
         self.asked = weakref.WeakMethod(area) if inspect.ismethod(area) else (lambda: area)
+        self.extra_asked = (
+            (weakref.WeakMethod(extra_floors) if inspect.ismethod(extra_floors) else (lambda: extra_floors))
+            if extra_floors is not None else None
+        )
         self.bit = BitSprite(window)
         self.card = CardPicture(window)
         self.speech = Speech(window)
@@ -1885,8 +1889,10 @@ class Stage(QObject):
         self.later.setInterval(0)
         self.later.timeout.connect(self.moved.emit)
         watched = tuple(watched)
-        self.docks: list[weakref.ref[QDockWidget]] = [weakref.ref(dock) for dock in watched
-                                                      if isinstance(dock, QDockWidget)]
+        self.docks: list[weakref.ref[QWidget]] = [
+            weakref.ref(widget) for widget in watched
+            if isinstance(widget, QDockWidget) or widget.property(FLOOR_PROPERTY) is not None
+        ]
         for widget in (window, *watched):
             widget.installEventFilter(self)
 
@@ -1911,7 +1917,7 @@ class Stage(QObject):
                 continue
             box = QRect(dock.mapTo(window, QPoint(0, 0)), dock.size())
             said = number(dock.property(FLOOR_PROPERTY))
-            inner = dock.widget()
+            inner = dock.widget() if isinstance(dock, QDockWidget) else None
             if said is not None:
                 feet = box.top() + said
             elif self.line == "content" and inner is not None:
@@ -1924,6 +1930,10 @@ class Stage(QObject):
             span = (box.left(), box.right() + 1) if left is None or right is None else (box.left() + left,
                                                                                          box.left() + right)
             found.append((dock.objectName() or dock.windowTitle(), box, feet, span))
+        if self.extra_asked is not None:
+            fn = self.extra_asked()
+            if fn is not None:
+                found.extend(fn())
         return found
 
     def window(self) -> QWidget:

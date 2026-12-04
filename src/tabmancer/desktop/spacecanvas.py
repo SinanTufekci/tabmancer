@@ -1,17 +1,21 @@
-"""Option B: Infinite Space Canvas + Floating Frosted Glass HUDs (Space-First flagship workspace).
+"""Option B: Infinite Space Canvas + Craft Frosted-Glass HUDs (Space-First flagship workspace).
 
-The entire window becomes an edge-to-edge living Session Space (GraphSpace), surrounded by four minimal,
-collapsible frosted-glass HUDs:
-- LeftHud: collapsible Projects + foldable Tokens glass card (collapses to a compact floating pill via « or [)
-- TopHud: live status pulse pills (needs you / open / limit) + Space | List segmented switcher (v)
-- RightHud: contextual slide-over Preview & Actions drawer hosting the real Drawer + inline Quick Reply bar;
-  opens when a node is picked and dismisses on blank-canvas click or Esc
-- BottomHud: floating Spotlight-style action dock (+ New Session, + Team, / Search, Physics, W Wrapped)
+The window becomes an edge-to-edge living Session Space (GraphSpace) with a camera-tracked dot grid,
+surrounded by elevated frosted-glass HUD surfaces that also act as real perches for Bit:
+- LeftHud: collapsible Projects + foldable Tokens glass card (y=64 runway for Bit; « or [ collapses to pill)
+- TopHud: live pulse badges (needs you / open / limit) + Space | List segmented switcher + inline Search
+- ActivityHud: collapsible top-right Up Next / Recent Activity glass card (y=64 runway; yields to RightHud)
+- RightHud: contextual slide-over Preview & Actions drawer hosting real Drawer + inline Quick Reply bar
+- BottomHud: floating Spotlight action dock (+ New Session, + Team, / Search, Physics, W Wrapped; Bit runway)
+- ZoomHud: bottom-right Zoom (- / 100% / + / Fit) & CLI legend capsule (Bit perch)
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
+from dataclasses import dataclass
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -24,15 +28,76 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import look
+from . import bitpet, look
 
-GLASS_BG = "rgba(16, 18, 26, 232)"
-GLASS_BORDER = "rgba(255, 255, 255, 40)"
-GLASS_HOVER = "rgba(255, 255, 255, 20)"
-PILL_BG = "rgba(255, 255, 255, 16)"
-MARGIN = 14
-LEFT_WIDTH = 242
-RIGHT_WIDTH = 368
+GLASS_HOVER = "rgba(255, 255, 255, 24)"
+PILL_BG = "rgba(255, 255, 255, 14)"
+PILL_BORDER = "rgba(255, 255, 255, 34)"
+SCROLLBAR_CSS = (
+    "QScrollBar:vertical { background: transparent; width: 6px; margin: 4px 1px 4px 1px; }"
+    "QScrollBar::handle:vertical { background: rgba(255,255,255,36); border-radius: 3px; min-height: 24px; }"
+    "QScrollBar::handle:vertical:hover { background: rgba(255,255,255,64); }"
+    "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+    "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
+)
+MARGIN = 16
+SKY_TOP = 76  # headroom above LeftHud / ActivityHud / RightHud so Bit & speech bubble clear topbar cleanly
+LEFT_WIDTH = 248
+ACTIVITY_WIDTH = 286
+RIGHT_WIDTH = 376
+
+
+@dataclass(frozen=True)
+class ActivityItem:
+    key: str
+    title: str
+    subtitle: str
+    colour: str
+    when: str
+    is_team: bool = False
+
+
+class GlassCard(QFrame):
+    """Custom-painted frosted obsidian glass card with specular top rim and Bit perch registration."""
+
+    def __init__(self, radius: float = 16.0, border_colour: QColor | None = None,
+                 bit_perch: bool = True, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._radius = radius
+        self._border_colour = border_colour or QColor(255, 255, 255, 42)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setStyleSheet(f"QFrame {{ background: transparent; border: none; }} {SCROLLBAR_CSS}")
+        if bit_perch:
+            self.setProperty(bitpet.FLOOR_PROPERTY, 0)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.8, 0.8, -0.8, -0.8)
+        rad = min(self._radius, r.height() / 2.0)
+
+        # Layered obsidian glass fill
+        grad = QLinearGradient(r.topLeft(), r.bottomLeft())
+        grad.setColorAt(0.0, QColor(26, 29, 41, 238))
+        grad.setColorAt(0.45, QColor(18, 20, 30, 240))
+        grad.setColorAt(1.0, QColor(13, 15, 22, 244))
+        p.setPen(QPen(self._border_colour, 1.0))
+        p.setBrush(grad)
+        p.drawRoundedRect(r, rad, rad)
+
+        # Crisp top specular highlight line (Linear / macOS frosted edge)
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
+        p.setClipPath(clip)
+        sheen = QLinearGradient(r.left(), r.top(), r.right(), r.top())
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 10))
+        sheen.setColorAt(0.5, QColor(255, 255, 255, 58))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 10))
+        p.setPen(QPen(sheen, 1.2))
+        p.drawLine(QPointF(r.left() + rad * 0.5, r.top() + 0.9), QPointF(r.right() - rad * 0.5, r.top() + 0.9))
+        p.restore()
+        p.end()
 
 
 def _hud_button(text: str, accent: str = "", primary: bool = False, mono: bool = False,
@@ -45,47 +110,43 @@ def _hud_button(text: str, accent: str = "", primary: bool = False, mono: bool =
         btn.setToolTip(tip)
     if primary and accent:
         btn.setStyleSheet(
-            f"QPushButton {{ background: {accent}; color: #0a0b10; border: none; border-radius: 13px;"
-            f" padding: 5px 13px; font-weight: 700; }}"
-            f"QPushButton:hover {{ background: {accent}; opacity: 0.92; }}"
+            f"QPushButton {{ background: {accent}; color: #090a0f; border: none; border-radius: 14px;"
+            f" padding: 6px 14px; font-weight: 700; }}"
+            f"QPushButton:hover {{ background: {accent}; border: 1px solid rgba(255,255,255,90); }}"
         )
     elif accent:
         btn.setStyleSheet(
-            f"QPushButton {{ background: rgba(255,255,255,14); color: {accent};"
-            f" border: 1px solid {accent}; border-radius: 13px; padding: 4px 11px; font-weight: 600; }}"
+            f"QPushButton {{ background: rgba(255,255,255,10); color: {accent};"
+            f" border: 1px solid {accent}; border-radius: 14px; padding: 5px 12px; font-weight: 600; }}"
             f"QPushButton:hover {{ background: {GLASS_HOVER}; }}"
         )
     else:
         btn.setStyleSheet(
             f"QPushButton {{ background: {PILL_BG}; color: {look.TEXT};"
-            f" border: 1px solid {GLASS_BORDER}; border-radius: 13px; padding: 4px 11px; }}"
-            f"QPushButton:hover {{ background: {GLASS_HOVER}; }}"
+            f" border: 1px solid {PILL_BORDER}; border-radius: 14px; padding: 5px 12px; }}"
+            f"QPushButton:hover {{ background: {GLASS_HOVER}; border-color: rgba(255,255,255,68); }}"
         )
     return btn
 
 
-class LeftHud(QFrame):
-    """Top-left floating frosted glass capsule holding Projects + foldable Tokens; collapses to a pill."""
+class LeftHud(GlassCard):
+    """Left floating frosted-glass capsule holding Projects + foldable Tokens; collapses to a pill."""
 
     layout_changed = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(radius=16.0, bit_perch=True, parent=parent)
         self.accent = accent
         self.collapsed = False
         self.tokens_folded = False
         self.setObjectName("canvas-left-hud")
-        self.setStyleSheet(
-            f"QFrame#canvas-left-hud {{ background: {GLASS_BG}; border: 1px solid {GLASS_BORDER};"
-            f" border-radius: 15px; }}"
-        )
 
         self.root = QVBoxLayout(self)
         self.root.setContentsMargins(0, 0, 0, 0)
         self.root.setSpacing(0)
 
-        # Collapsed pill bar
-        self.pill = QPushButton("»   Projects")
+        # Collapsed pill
+        self.pill = QPushButton("»  Projects")
         self.pill.setObjectName("canvas-left-pill")
         self.pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -93,8 +154,8 @@ class LeftHud(QFrame):
         self.pill.setToolTip("Expand Projects & Tokens ([)")
         self.pill.setStyleSheet(
             f"QPushButton#canvas-left-pill {{ background: transparent; color: {look.TEXT};"
-            f" border: none; padding: 8px 14px; text-align: left; }}"
-            f"QPushButton#canvas-left-pill:hover {{ background: {GLASS_HOVER}; border-radius: 14px; }}"
+            f" border: none; padding: 9px 15px; text-align: left; }}"
+            f"QPushButton#canvas-left-pill:hover {{ background: {GLASS_HOVER}; border-radius: 15px; }}"
         )
         self.pill.clicked.connect(self.toggle_collapsed)
         self.pill.hide()
@@ -104,17 +165,19 @@ class LeftHud(QFrame):
         self.expanded = QWidget()
         self.expanded.setStyleSheet("background: transparent;")
         col = QVBoxLayout(self.expanded)
-        col.setContentsMargins(10, 8, 10, 10)
-        col.setSpacing(6)
+        col.setContentsMargins(12, 10, 12, 12)
+        col.setSpacing(8)
 
         head = QHBoxLayout()
-        head.setContentsMargins(4, 0, 0, 0)
-        self.title = QLabel("Projects")
-        self.title.setFont(look.ui_font(9.8, bold=True))
-        self.title.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
+        head.setContentsMargins(2, 0, 0, 0)
+        self.title = QLabel("PROJECTS")
+        self.title.setFont(look.font(8.3, bold=True))
+        self.title.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.8px; background: transparent;")
         self.proj_count = QLabel("")
-        self.proj_count.setFont(look.font(8.5))
-        self.proj_count.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
+        self.proj_count.setFont(look.font(8.2, bold=True))
+        self.proj_count.setStyleSheet(
+            f"color: {look.TEXT}; background: rgba(255,255,255,16); border-radius: 8px; padding: 1px 7px;"
+        )
         self.collapse_btn = QToolButton()
         self.collapse_btn.setObjectName("canvas-left-collapse")
         self.collapse_btn.setText("«")
@@ -124,7 +187,7 @@ class LeftHud(QFrame):
         self.collapse_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.collapse_btn.setToolTip("Collapse sidebar ([)")
         self.collapse_btn.setStyleSheet(
-            f"QToolButton {{ background: {PILL_BG}; color: {look.TEXT}; border: 1px solid {GLASS_BORDER};"
+            f"QToolButton {{ background: {PILL_BG}; color: {look.TEXT}; border: 1px solid {PILL_BORDER};"
             f" border-radius: 8px; }}"
             f"QToolButton:hover {{ background: {GLASS_HOVER}; }}"
         )
@@ -136,47 +199,52 @@ class LeftHud(QFrame):
         head.addWidget(self.collapse_btn)
         col.addLayout(head)
 
-        # Slot for real Rail widget
         self.rail_slot = QVBoxLayout()
         self.rail_slot.setContentsMargins(0, 0, 0, 0)
         self.rail_slot.setSpacing(0)
         col.addLayout(self.rail_slot, 1)
 
-        # Hairline divider + foldable Tokens section
-        div = QFrame()
-        div.setFrameShape(QFrame.Shape.HLine)
-        div.setStyleSheet(f"background: {GLASS_BORDER}; max-height: 1px; border: none;")
-        col.addWidget(div)
+        # Inset glass Tokens card
+        tok_card = QFrame()
+        tok_card.setObjectName("canvas-tokens-card")
+        tok_card.setStyleSheet(
+            "QFrame#canvas-tokens-card { background: rgba(255,255,255,8);"
+            " border: 1px solid rgba(255,255,255,20); border-radius: 11px; }"
+        )
+        tok_col = QVBoxLayout(tok_card)
+        tok_col.setContentsMargins(8, 6, 8, 6)
+        tok_col.setSpacing(4)
 
         tok_head = QHBoxLayout()
-        tok_head.setContentsMargins(2, 2, 2, 0)
+        tok_head.setContentsMargins(0, 0, 0, 0)
         self.tokens_btn = QToolButton()
         self.tokens_btn.setObjectName("canvas-tokens-fold")
-        self.tokens_btn.setText("Tokens  ▾")
-        self.tokens_btn.setFont(look.ui_font(9.2, bold=True))
+        self.tokens_btn.setText("TOKENS  ▾")
+        self.tokens_btn.setFont(look.font(8.2, bold=True))
         self.tokens_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.tokens_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.tokens_btn.setToolTip("Collapse or expand weekly tokens chart")
         self.tokens_btn.setStyleSheet(
-            f"QToolButton {{ background: transparent; color: {look.TEXT}; border: none; padding: 2px 4px; }}"
+            f"QToolButton {{ background: transparent; color: {look.MUTED}; border: none; padding: 2px 2px; }}"
             f"QToolButton:hover {{ color: {accent}; }}"
         )
         self.tokens_btn.clicked.connect(self.toggle_tokens)
         self.tokens_count = QLabel("")
-        self.tokens_count.setFont(look.font(8.3))
+        self.tokens_count.setFont(look.font(8.8, bold=True))
         self.tokens_count.setStyleSheet(f"color: {accent}; background: transparent;")
         tok_head.addWidget(self.tokens_btn)
         tok_head.addStretch(1)
         tok_head.addWidget(self.tokens_count)
-        col.addLayout(tok_head)
+        tok_col.addLayout(tok_head)
 
         self.tokens_box = QWidget()
         self.tokens_box.setStyleSheet("background: transparent;")
         self.tokens_slot = QVBoxLayout(self.tokens_box)
         self.tokens_slot.setContentsMargins(0, 0, 0, 0)
         self.tokens_slot.setSpacing(0)
-        self.tokens_box.setFixedHeight(84)
-        col.addWidget(self.tokens_box)
+        self.tokens_box.setFixedHeight(80)
+        tok_col.addWidget(self.tokens_box)
+        col.addWidget(tok_card)
 
         self.root.addWidget(self.expanded)
         self._rail_widget: QWidget | None = None
@@ -191,7 +259,7 @@ class LeftHud(QFrame):
         tokens_widget.setVisible(not self.tokens_folded)
 
     def set_summary(self, project_count: int, token_words: str, waiting: int = 0) -> None:
-        self.proj_count.setText(str(project_count) if project_count else "")
+        self.proj_count.setText(str(project_count) if project_count else "0")
         short_tok = token_words.replace("today ", "").strip()
         self.tokens_count.setText(short_tok)
         dot = "● " if waiting else ""
@@ -217,7 +285,7 @@ class LeftHud(QFrame):
         if self.tokens_folded == folded:
             return
         self.tokens_folded = folded
-        self.tokens_btn.setText("Tokens  ▸" if folded else "Tokens  ▾")
+        self.tokens_btn.setText("TOKENS  ▸" if folded else "TOKENS  ▾")
         self.tokens_box.setVisible(not folded)
         if self._tokens_widget is not None:
             self._tokens_widget.setVisible(not folded)
@@ -227,22 +295,21 @@ class LeftHud(QFrame):
         self.set_tokens_folded(not self.tokens_folded)
 
 
-class TopHud(QFrame):
-    """Top-center floating live status pill bar + Space | List segmented mode switcher."""
+class TopHud(GlassCard):
+    """Top-center floating live status pill bar + Space | List segmented switcher + inline Search."""
 
     needs_you_clicked = Signal()
     limit_clicked = Signal()
     mode_picked = Signal(str)  # "space" or "list"
+    search_changed = Signal(str)
+    search_closed = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(radius=22.0, bit_perch=False, parent=parent)
         self.accent = accent
         self.mode = "space"
         self.setObjectName("canvas-top-hud")
-        self.setStyleSheet(
-            f"QFrame#canvas-top-hud {{ background: {GLASS_BG}; border: 1px solid {GLASS_BORDER};"
-            f" border-radius: 21px; }}"
-        )
+
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 6, 10, 6)
         row.setSpacing(6)
@@ -255,8 +322,8 @@ class TopHud(QFrame):
         self.open_lbl = QLabel("● 0 open")
         self.open_lbl.setFont(look.ui_font(8.8, bold=True))
         self.open_lbl.setStyleSheet(
-            f"color: {look.GREEN}; background: rgba(63, 185, 80, 26); border: 1px solid rgba(63, 185, 80, 95);"
-            f" border-radius: 12px; padding: 3px 10px;"
+            f"color: {look.GREEN}; background: rgba(63, 185, 80, 22); border: 1px solid rgba(63, 185, 80, 88);"
+            f" border-radius: 13px; padding: 4px 11px;"
         )
 
         self.limit_btn = _hud_button("▲ 0 limit", look.AMBER, primary=False, tip="Continue limited sessions (c)")
@@ -266,7 +333,17 @@ class TopHud(QFrame):
 
         self.sep = QFrame()
         self.sep.setFrameShape(QFrame.Shape.VLine)
-        self.sep.setStyleSheet(f"background: {GLASS_BORDER}; max-width: 1px; border: none;")
+        self.sep.setStyleSheet(f"background: {PILL_BORDER}; max-width: 1px; border: none;")
+
+        # Segmented Space | List trough
+        seg = QFrame()
+        seg.setStyleSheet(
+            "QFrame { background: rgba(255,255,255,10); border: 1px solid rgba(255,255,255,24);"
+            " border-radius: 15px; }"
+        )
+        srow = QHBoxLayout(seg)
+        srow.setContentsMargins(3, 3, 3, 3)
+        srow.setSpacing(3)
 
         self.space_btn = QPushButton("◉ Space")
         self.space_btn.setObjectName("canvas-mode-space")
@@ -281,16 +358,47 @@ class TopHud(QFrame):
         self.list_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list_btn.setToolTip("Sessions List & Search view (v)")
         self.list_btn.clicked.connect(lambda: self.mode_picked.emit("list"))
+        srow.addWidget(self.space_btn)
+        srow.addWidget(self.list_btn)
+
+        # Inline expandable search input (opens on / or / Search)
+        self.search_input = QLineEdit()
+        self.search_input.setObjectName("canvas-top-search")
+        self.search_input.setFont(look.ui_font(9.0))
+        self.search_input.setPlaceholderText("Filter projects, titles, messages…")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.setFixedWidth(220)
+        self.search_input.setStyleSheet(
+            f"QLineEdit {{ background: rgba(8, 9, 14, 220); color: {look.TEXT};"
+            f" border: 1px solid {accent}; border-radius: 13px; padding: 4px 11px; }}"
+        )
+        self.search_input.textChanged.connect(self.search_changed)
+        self.search_input.returnPressed.connect(self.search_closed)
+        self.search_input.hide()
 
         row.addWidget(self.needs_btn)
         row.addWidget(self.open_lbl)
         row.addWidget(self.limit_btn)
-        row.addSpacing(4)
+        row.addSpacing(2)
         row.addWidget(self.sep)
-        row.addSpacing(4)
-        row.addWidget(self.space_btn)
-        row.addWidget(self.list_btn)
+        row.addSpacing(2)
+        row.addWidget(seg)
+        row.addWidget(self.search_input)
         self.set_mode("space")
+
+    def open_search(self, initial: str = "") -> None:
+        self.search_input.setVisible(True)
+        if initial and self.search_input.text() != initial:
+            self.search_input.setText(initial)
+        self.search_input.setFocus()
+        self.search_input.selectAll()
+        self.adjustSize()
+
+    def close_search(self, clear: bool = False) -> None:
+        if clear:
+            self.search_input.clear()
+        self.search_input.hide()
+        self.adjustSize()
 
     def set_counts(self, waiting: int, open_now: int, limited: int, total: int) -> None:
         self.needs_btn.setVisible(waiting > 0)
@@ -306,12 +414,12 @@ class TopHud(QFrame):
     def set_mode(self, mode: str) -> None:
         self.mode = mode
         active = (
-            f"QPushButton {{ background: {self.accent}; color: #0a0b10; border: none; border-radius: 13px;"
+            f"QPushButton {{ background: {self.accent}; color: #090a0f; border: none; border-radius: 12px;"
             f" padding: 4px 12px; font-weight: 700; }}"
         )
         idle = (
-            f"QPushButton {{ background: {PILL_BG}; color: {look.TEXT}; border: 1px solid {GLASS_BORDER};"
-            f" border-radius: 13px; padding: 4px 12px; }}"
+            f"QPushButton {{ background: transparent; color: {look.TEXT}; border: none; border-radius: 12px;"
+            f" padding: 4px 12px; }}"
             f"QPushButton:hover {{ background: {GLASS_HOVER}; }}"
         )
         self.space_btn.setFont(look.ui_font(8.8, bold=(mode == "space")))
@@ -321,28 +429,165 @@ class TopHud(QFrame):
         self.adjustSize()
 
 
-class RightHud(QFrame):
-    """Contextual slide-over glass Preview & Actions drawer with inline Quick Reply bar."""
+class ActivityHud(GlassCard):
+    """Top-right collapsible 'Up Next' glass card showing top actionable/recent sessions (Bit perch!)."""
+
+    item_clicked = Signal(str, bool)  # key, is_team
+    layout_changed = Signal()
+
+    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
+        super().__init__(radius=16.0, bit_perch=True, parent=parent)
+        self.accent = accent
+        self.collapsed = False
+        self._items: list[ActivityItem] = []
+        self.setObjectName("canvas-activity-hud")
+
+        self.root = QVBoxLayout(self)
+        self.root.setContentsMargins(0, 0, 0, 0)
+        self.root.setSpacing(0)
+
+        self.pill = QPushButton("«  Up Next")
+        self.pill.setObjectName("canvas-activity-pill")
+        self.pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.pill.setFont(look.ui_font(9.0, bold=True))
+        self.pill.setToolTip("Expand Up Next queue")
+        self.pill.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {look.TEXT}; border: none; padding: 9px 14px; }}"
+            f"QPushButton:hover {{ background: {GLASS_HOVER}; border-radius: 15px; }}"
+        )
+        self.pill.clicked.connect(self.toggle_collapsed)
+        self.pill.hide()
+        self.root.addWidget(self.pill)
+
+        self.expanded = QWidget()
+        self.expanded.setStyleSheet("background: transparent;")
+        col = QVBoxLayout(self.expanded)
+        col.setContentsMargins(12, 10, 12, 12)
+        col.setSpacing(6)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(2, 0, 0, 2)
+        lbl = QLabel("UP NEXT")
+        lbl.setFont(look.font(8.3, bold=True))
+        lbl.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.8px; background: transparent;")
+        self.badge = QLabel("0")
+        self.badge.setFont(look.font(8.2, bold=True))
+        self.badge.setStyleSheet(
+            f"color: {look.TEXT}; background: rgba(255,255,255,16); border-radius: 8px; padding: 1px 7px;"
+        )
+        self.fold_btn = QToolButton()
+        self.fold_btn.setText("»")
+        self.fold_btn.setFont(look.font(10.0))
+        self.fold_btn.setFixedSize(26, 24)
+        self.fold_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fold_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.fold_btn.setToolTip("Collapse Up Next card")
+        self.fold_btn.setStyleSheet(
+            f"QToolButton {{ background: {PILL_BG}; color: {look.TEXT}; border: 1px solid {PILL_BORDER};"
+            f" border-radius: 8px; }}"
+            f"QToolButton:hover {{ background: {GLASS_HOVER}; }}"
+        )
+        self.fold_btn.clicked.connect(self.toggle_collapsed)
+        head.addWidget(lbl)
+        head.addSpacing(6)
+        head.addWidget(self.badge)
+        head.addStretch(1)
+        head.addWidget(self.fold_btn)
+        col.addLayout(head)
+
+        self.rows_box = QVBoxLayout()
+        self.rows_box.setContentsMargins(0, 0, 0, 0)
+        self.rows_box.setSpacing(5)
+        col.addLayout(self.rows_box)
+
+        self.empty_lbl = QLabel("All quiet — click + New Session")
+        self.empty_lbl.setFont(look.ui_font(8.8))
+        self.empty_lbl.setStyleSheet(f"color: {look.MUTED}; padding: 8px 4px; background: transparent;")
+        col.addWidget(self.empty_lbl)
+
+        self.root.addWidget(self.expanded)
+
+    def set_items(self, items: list[ActivityItem]) -> None:
+        if items == self._items:
+            return
+        self._items = list(items)
+        while self.rows_box.count():
+            child = self.rows_box.takeAt(0)
+            w = child.widget()
+            if w is not None:
+                w.deleteLater()
+        self.empty_lbl.setVisible(not items)
+        self.badge.setText(str(len(items)))
+        self.pill.setText(f"«  Up Next · {len(items)}" if items else "«  Up Next")
+        for item in items[:4]:
+            btn = QPushButton()
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setStyleSheet(
+                "QPushButton { background: rgba(255,255,255,9); border: 1px solid rgba(255,255,255,20);"
+                " border-radius: 10px; padding: 7px 10px; text-align: left; }"
+                f"QPushButton:hover {{ background: {GLASS_HOVER}; border-color: rgba(255,255,255,55); }}"
+            )
+            inner = QVBoxLayout(btn)
+            inner.setContentsMargins(2, 1, 2, 1)
+            inner.setSpacing(2)
+            top = QHBoxLayout()
+            top.setContentsMargins(0, 0, 0, 0)
+            top.setSpacing(6)
+            dot = QLabel("●")
+            dot.setFont(look.ui_font(8.0))
+            dot.setStyleSheet(f"color: {item.colour}; background: transparent;")
+            name = QLabel(item.title)
+            name.setFont(look.ui_font(9.0, bold=True))
+            name.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
+            when = QLabel(item.when)
+            when.setFont(look.font(8.0))
+            when.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
+            top.addWidget(dot)
+            top.addWidget(name, 1)
+            top.addWidget(when)
+            sub = QLabel(item.subtitle)
+            sub.setFont(look.ui_font(8.4))
+            sub.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
+            inner.addLayout(top)
+            inner.addWidget(sub)
+            btn.setFixedHeight(48)
+            btn.clicked.connect(lambda _=False, k=item.key, t=item.is_team: self.item_clicked.emit(k, t))
+            self.rows_box.addWidget(btn)
+        self.layout_changed.emit()
+
+    def set_collapsed(self, collapsed: bool) -> None:
+        if self.collapsed == collapsed:
+            return
+        self.collapsed = collapsed
+        self.expanded.setVisible(not collapsed)
+        self.pill.setVisible(collapsed)
+        self.layout_changed.emit()
+
+    def toggle_collapsed(self) -> None:
+        self.set_collapsed(not self.collapsed)
+
+
+class RightHud(GlassCard):
+    """Contextual slide-over glass Preview & Actions drawer with inline Quick Reply bar (Bit perch!)."""
 
     closed = Signal()
     reply_sent = Signal(str)
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(radius=16.0, border_colour=QColor(217, 119, 87, 125), bit_perch=True, parent=parent)
         self.accent = accent
         self.setObjectName("canvas-right-hud")
-        self.setStyleSheet(
-            f"QFrame#canvas-right-hud {{ background: {GLASS_BG};"
-            f" border: 1px solid rgba(217, 119, 87, 110); border-radius: 16px; }}"
-        )
+
         col = QVBoxLayout(self)
-        col.setContentsMargins(12, 10, 12, 10)
+        col.setContentsMargins(14, 12, 14, 12)
         col.setSpacing(8)
 
         head = QHBoxLayout()
         head.setContentsMargins(2, 0, 0, 0)
         self.title = QLabel("Preview")
-        self.title.setFont(look.ui_font(10.0, bold=True))
+        self.title.setFont(look.ui_font(10.5, bold=True))
         self.title.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
         self.close_btn = QToolButton()
         self.close_btn.setObjectName("canvas-right-close")
@@ -353,7 +598,7 @@ class RightHud(QFrame):
         self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.close_btn.setToolTip("Close preview (Esc or click blank space)")
         self.close_btn.setStyleSheet(
-            f"QToolButton {{ background: {PILL_BG}; color: {look.TEXT}; border: 1px solid {GLASS_BORDER};"
+            f"QToolButton {{ background: {PILL_BG}; color: {look.TEXT}; border: 1px solid {PILL_BORDER};"
             f" border-radius: 13px; }}"
             f"QToolButton:hover {{ background: {GLASS_HOVER}; }}"
         )
@@ -367,15 +612,14 @@ class RightHud(QFrame):
         self.drawer_slot.setSpacing(0)
         col.addLayout(self.drawer_slot, 1)
 
-        # Inline Quick Reply bar
         reply_frame = QFrame()
         reply_frame.setObjectName("canvas-reply-box")
         reply_frame.setStyleSheet(
-            "QFrame#canvas-reply-box { background: rgba(10, 11, 17, 235);"
-            " border: 1px solid rgba(217, 119, 87, 130); border-radius: 11px; }"
+            "QFrame#canvas-reply-box { background: rgba(9, 10, 16, 238);"
+            " border: 1px solid rgba(217, 119, 87, 135); border-radius: 12px; }"
         )
         rrow = QHBoxLayout(reply_frame)
-        rrow.setContentsMargins(8, 4, 5, 4)
+        rrow.setContentsMargins(10, 5, 5, 5)
         rrow.setSpacing(6)
         self.reply_input = QLineEdit()
         self.reply_input.setObjectName("canvas-reply-input")
@@ -411,8 +655,8 @@ class RightHud(QFrame):
         self.reply_sent.emit(words)
 
 
-class BottomHud(QFrame):
-    """Bottom-center floating Spotlight-style action dock."""
+class BottomHud(GlassCard):
+    """Bottom-center floating Spotlight-style action dock (also Bit's wide central runway!)."""
 
     new_session = Signal()
     new_team = Signal()
@@ -421,12 +665,9 @@ class BottomHud(QFrame):
     wrapped = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(radius=24.0, border_colour=QColor(217, 119, 87, 110), bit_perch=True, parent=parent)
         self.setObjectName("canvas-bottom-hud")
-        self.setStyleSheet(
-            f"QFrame#canvas-bottom-hud {{ background: {GLASS_BG};"
-            f" border: 1px solid rgba(217, 119, 87, 105); border-radius: 23px; }}"
-        )
+
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 7, 10, 7)
         row.setSpacing(8)
@@ -453,8 +694,67 @@ class BottomHud(QFrame):
         self.adjustSize()
 
 
+class ZoomHud(GlassCard):
+    """Bottom-right floating canvas zoom/fit controls + CLI shape legend (Bit perch!)."""
+
+    zoom_in = Signal()
+    zoom_out = Signal()
+    fit_view = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(radius=19.0, bit_perch=True, parent=parent)
+        self.setObjectName("canvas-zoom-hud")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 5, 12, 5)
+        row.setSpacing(5)
+
+        def mini(txt: str, tip: str, slot) -> QToolButton:
+            b = QToolButton()
+            b.setText(txt)
+            b.setFont(look.font(9.2, bold=True))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(tip)
+            b.setStyleSheet(
+                f"QToolButton {{ background: {PILL_BG}; color: {look.TEXT}; border: 1px solid {PILL_BORDER};"
+                f" border-radius: 9px; padding: 2px 7px; }}"
+                f"QToolButton:hover {{ background: {GLASS_HOVER}; }}"
+            )
+            b.clicked.connect(slot)
+            return b
+
+        self.out_btn = mini("−", "Zoom out", self.zoom_out)
+        self.pct_lbl = QLabel("100%")
+        self.pct_lbl.setFont(look.font(8.3, bold=True))
+        self.pct_lbl.setStyleSheet(f"color: {look.TEXT}; background: transparent; min-width: 36px;")
+        self.pct_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.in_btn = mini("+", "Zoom in", self.zoom_in)
+        self.fit_btn = mini("Fit", "Fit all clusters (double-click canvas)", self.fit_view)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setStyleSheet(f"background: {PILL_BORDER}; max-width: 1px; border: none;")
+
+        legend = QLabel("● Claude  ■ agy  ⬡ Codex")
+        legend.setFont(look.ui_font(8.2))
+        legend.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
+
+        row.addWidget(self.out_btn)
+        row.addWidget(self.pct_lbl)
+        row.addWidget(self.in_btn)
+        row.addWidget(self.fit_btn)
+        row.addSpacing(3)
+        row.addWidget(sep)
+        row.addSpacing(3)
+        row.addWidget(legend)
+        self.adjustSize()
+
+    def set_percent(self, pct: int) -> None:
+        self.pct_lbl.setText(f"{pct}%")
+
+
 class SpaceCanvas(QWidget):
-    """Full-bleed Option B workspace: infinite Session Space + List toggle + 4 floating frosted glass HUDs."""
+    """Full-bleed Option B workspace: infinite Session Space + List toggle + 6 floating frosted-glass HUDs."""
 
     mode_changed = Signal(str)
 
@@ -478,27 +778,34 @@ class SpaceCanvas(QWidget):
 
         self.list_page = QWidget()
         self.list_layout = QVBoxLayout(self.list_page)
-        self.list_layout.setContentsMargins(16, 68, 16, 74)
+        self.list_layout.setContentsMargins(16, 70, 16, 76)
         self.list_layout.setSpacing(0)
 
         self.stage.addWidget(self.space_page)
         self.stage.addWidget(self.list_page)
         root.addWidget(self.stage)
 
-        # Floating Glass HUD overlays
+        # Floating frosted-glass HUD overlays (with Bit roofs!)
         self.left_hud = LeftHud(accent, self)
         self.top_hud = TopHud(accent, self)
+        self.activity_hud = ActivityHud(accent, self)
         self.right_hud = RightHud(accent, self)
         self.bottom_hud = BottomHud(accent, self)
+        self.zoom_hud = ZoomHud(self)
         self.right_hud.hide()
 
         self.left_hud.layout_changed.connect(self.layout_huds)
+        self.activity_hud.layout_changed.connect(self.layout_huds)
         self.top_hud.mode_picked.connect(self.set_mode)
         self.right_hud.closed.connect(self.close_preview)
 
+    def bit_perches(self) -> tuple[QWidget, ...]:
+        """Floating glass HUD widgets Bit can land, walk, and nap on."""
+        return (self.left_hud, self.activity_hud, self.right_hud, self.bottom_hud, self.zoom_hud)
+
     def attach(self, teams_space: QWidget, sessions_shown: QWidget, rail_widget: QWidget,
                tokens_widget: QWidget, drawer_widget: QWidget) -> None:
-        """Mount the live desktop widgets into Canvas Mode without recreating state."""
+        """Mount live desktop widgets into Canvas Mode without recreating state."""
         self.space_layout.addWidget(teams_space)
         self.list_layout.addWidget(sessions_shown)
         teams_space.show()
@@ -514,6 +821,8 @@ class SpaceCanvas(QWidget):
         self.stage.setCurrentWidget(self.space_page if mode == "space" else self.list_page)
         self.top_hud.set_mode(mode)
         self.bottom_hud.physics_btn.setVisible(mode == "space")
+        self.zoom_hud.setVisible(mode == "space")
+        self.activity_hud.setVisible(mode == "space" and not self.preview_open)
         self.bottom_hud.adjustSize()
         self.layout_huds()
         self.mode_changed.emit(mode)
@@ -522,12 +831,14 @@ class SpaceCanvas(QWidget):
         self.preview_open = True
         if title or placeholder:
             self.right_hud.set_target(title, can_reply=can_reply, placeholder=placeholder)
+        self.activity_hud.hide()
         self.right_hud.show()
         self.layout_huds()
 
     def close_preview(self) -> None:
         self.preview_open = False
         self.right_hud.hide()
+        self.activity_hud.setVisible(self.mode == "space")
         self.layout_huds()
 
     def sizeHint(self) -> QSize:
@@ -537,47 +848,74 @@ class SpaceCanvas(QWidget):
         w, h = self.width(), self.height()
         if w <= 0 or h <= 0:
             return
-        # Left HUD (top-left floating capsule)
+
+        # Top HUD (centered live pulse + Space|List + optional inline search)
+        self.top_hud.adjustSize()
+        tw = min(w - MARGIN * 2, self.top_hud.sizeHint().width() + 10)
+        th = 44
+        self.top_hud.setGeometry(max(MARGIN, (w - tw) // 2), 12, tw, th)
+
+        # Left HUD (starts at SKY_TOP=66 so Bit has a real sky runway above it!)
         if self.left_hud.collapsed:
             self.left_hud.pill.adjustSize()
-            lw = max(142, min(260, self.left_hud.pill.sizeHint().width() + 12))
-            lh = 38
+            lw = max(148, min(268, self.left_hud.pill.sizeHint().width() + 14))
+            lh = 40
         else:
-            lw = min(LEFT_WIDTH, max(190, int(w * 0.22)))
-            max_h = max(200, h - MARGIN * 2 - 92)
-            pref = 440 if not self.left_hud.tokens_folded else 340
+            lw = min(LEFT_WIDTH, max(200, int(w * 0.22)))
+            max_h = max(210, h - SKY_TOP - 88)
+            pref = 456 if not self.left_hud.tokens_folded else 348
             lh = min(max_h, pref)
-        self.left_hud.setGeometry(MARGIN, MARGIN, lw, lh)
+        self.left_hud.setGeometry(MARGIN, SKY_TOP, lw, lh)
 
-        # Top HUD (centered live pulse & Space|List switcher)
-        self.top_hud.adjustSize()
-        tw = min(w - MARGIN * 2, self.top_hud.sizeHint().width() + 8)
-        th = 42
-        tx = max(MARGIN, (w - tw) // 2)
-        # Avoid colliding with expanded LeftHud on narrower windows
-        if tx < MARGIN + lw + 10 and w > lw + tw + MARGIN * 3:
-            tx = MARGIN + lw + 10
-        self.top_hud.setGeometry(tx, MARGIN, tw, th)
+        # Top-Right Up Next Activity HUD (when in Space mode & Preview closed; y=SKY_TOP Bit runway!)
+        if self.mode == "space" and not self.preview_open:
+            self.activity_hud.show()
+            if self.activity_hud.collapsed:
+                self.activity_hud.pill.adjustSize()
+                aw = max(124, min(210, self.activity_hud.pill.sizeHint().width() + 14))
+                ah = 40
+            else:
+                aw = min(ACTIVITY_WIDTH, max(230, int(w * 0.24)))
+                rows_n = max(1, min(4, len(self.activity_hud._items)))
+                ah = min(max(118, h - SKY_TOP - 130), 56 + rows_n * 54)
+            self.activity_hud.setGeometry(w - aw - MARGIN, SKY_TOP, aw, ah)
+        else:
+            self.activity_hud.hide()
 
-        # Right contextual Preview drawer
+        # Right contextual Preview drawer (starts at SKY_TOP=66 for Bit roof!)
         if self.preview_open and self.right_hud.isVisible():
-            rw = min(RIGHT_WIDTH, max(280, int(w * 0.30)))
-            rh = max(240, h - MARGIN * 2 - 64)
-            self.right_hud.setGeometry(w - rw - MARGIN, MARGIN, rw, rh)
+            rw = min(RIGHT_WIDTH, max(290, int(w * 0.30)))
+            rh = max(260, h - SKY_TOP - 84)
+            self.right_hud.setGeometry(w - rw - MARGIN, SKY_TOP, rw, rh)
 
-        # Bottom Spotlight action dock
+        # Bottom Spotlight action dock (wide central Bit runway!)
         self.bottom_hud.adjustSize()
-        bw = min(w - MARGIN * 2, self.bottom_hud.sizeHint().width() + 8)
-        bh = 46
-        self.bottom_hud.setGeometry(max(MARGIN, (w - bw) // 2), h - bh - MARGIN, bw, bh)
+        bw = min(w - MARGIN * 2, self.bottom_hud.sizeHint().width() + 10)
+        bh = 48
+        bx = max(MARGIN, (w - bw) // 2)
+        self.bottom_hud.setGeometry(bx, h - bh - MARGIN, bw, bh)
 
-        # Adjust List page side margins so table doesn't sit under expanded HUDs
+        # Bottom-right Zoom & Legend capsule (shown when there's room beside BottomHud)
+        if self.mode == "space":
+            self.zoom_hud.adjustSize()
+            zw = self.zoom_hud.sizeHint().width() + 6
+            zh = 38
+            zx = w - zw - MARGIN
+            if zx > bx + bw + 12:
+                self.zoom_hud.show()
+                self.zoom_hud.setGeometry(zx, h - zh - MARGIN - 4, zw, zh)
+            else:
+                self.zoom_hud.hide()
+        else:
+            self.zoom_hud.hide()
+
+        # List page padding so table frames cleanly between HUDs
         if self.mode == "list":
             left_pad = (lw + MARGIN * 2) if not self.left_hud.collapsed else MARGIN
             right_pad = (self.right_hud.width() + MARGIN * 2) if self.preview_open else MARGIN
-            self.list_layout.setContentsMargins(left_pad, th + MARGIN * 2, right_pad, bh + MARGIN * 2)
+            self.list_layout.setContentsMargins(left_pad, SKY_TOP, right_pad, bh + MARGIN * 2)
 
-        for hud in (self.left_hud, self.top_hud, self.right_hud, self.bottom_hud):
+        for hud in (self.left_hud, self.top_hud, self.activity_hud, self.right_hud, self.bottom_hud, self.zoom_hud):
             if hud.isVisible():
                 hud.raise_()
 

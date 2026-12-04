@@ -43,7 +43,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
 from .. import clis
@@ -407,6 +417,7 @@ class GraphSpace(QWidget):
     menu_asked = Signal(str, str, QPoint)  # a right-click on a dot: its team, its session, where
     background_clicked = Signal()  # a left-click on blank canvas space (dismiss contextual preview)
     background_menu = Signal(QPoint)  # a right-click on blank canvas space (canvas actions)
+    zoom_changed = Signal(int)  # zoom percentage for floating ZoomHud
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
@@ -414,6 +425,7 @@ class GraphSpace(QWidget):
         self.mode = motion()
         self.space = Space()
         self.cam, self.aim = Camera(), Camera()
+        self.canvas_mode = False  # True in Option B full-bleed Canvas Space (spatial dot grid, no legacy foot)
         self.fitting = True  # the view follows the teams until you zoom, pan or drag
         self.flights: list[Flight] = []
         self.ripples: list[tuple[str, float, str]] = []  # receiver, when, colour
@@ -958,9 +970,47 @@ class GraphSpace(QWidget):
             runs.append((" · " + " · ".join(said), size - 1, False, False, mixed(tint, look.GROUND, 0.2).name()))
         return tuple(runs)
 
+    def set_canvas_mode(self, on: bool) -> None:
+        if self.canvas_mode != on:
+            self.canvas_mode = on
+            self.redraw()
+
+    def _draw_canvas_grid(self, p: QPainter) -> None:
+        """Camera-tracked spatial dot-matrix grid + soft ambient center depth for Option B Canvas Space."""
+        w, h = self.width(), self.height()
+        p.fillRect(self.rect(), QColor("#090a0f"))
+        glow = QRadialGradient(QPointF(w * 0.5, h * 0.46), max(w, h) * 0.58)
+        glow.setColorAt(0.0, QColor(34, 42, 62, 58))
+        glow.setColorAt(0.55, QColor(18, 22, 34, 24))
+        glow.setColorAt(1.0, QColor(9, 10, 15, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(glow)
+        p.fillRect(self.rect(), glow)
+
+        s = max(0.15, self.cam.s)
+        step_world = 42.0
+        while step_world * s < 22.0:
+            step_world *= 2.0
+        while step_world * s > 72.0:
+            step_world *= 0.5
+        step_px = step_world * s
+        ox = (w / 2.0 - self.cam.x * s) % step_px
+        oy = (self.view_height() / 2.0 - self.cam.y * s) % step_px
+        p.setBrush(QColor(255, 255, 255, 20))
+        y = oy
+        while y < h:
+            x = ox
+            while x < w:
+                p.drawEllipse(QPointF(x, y), 1.15, 1.15)
+                x += step_px
+            y += step_px
+
     def draw_under(self, p: QPainter, now: float) -> None:
         """The ground, each team's quiet tint and its name, the links (lit a moment in calm)."""
-        p.fillRect(self.rect(), QColor(look.GROUND))
+        if self.canvas_mode:
+            self._draw_canvas_grid(p)
+        else:
+            p.fillRect(self.rect(), QColor(look.GROUND))
         nodes = self.space.nodes
         self.labels = {}
         if not self.space.alive():
@@ -1162,6 +1212,8 @@ class GraphSpace(QWidget):
 
     def draw_foot(self, p: QPainter) -> None:
         """The key to the shapes on the right; what a click does (or picked) on the left, where it fits."""
+        if self.canvas_mode:
+            return
         top = self.height() - FOOT
         p.fillRect(QRectF(0, top, self.width(), FOOT), tinted(look.GROUND, 235))
         p.setFont(ui_px(10))
@@ -1328,9 +1380,37 @@ class GraphSpace(QWidget):
         if found is None:
             return None
         pt = self.to_screen(found.x, found.y)
-        r = max(12, round(found.radius * self.camera.s))
+        r = max(12, round(found.radius * self.cam.s))
         top_left = self.mapToGlobal(QPoint(round(pt.x() - r), round(pt.y() - r)))
         return QRect(top_left, QSize(r * 2, r * 2))
+
+    def cluster_ledges(self, window: QWidget) -> list[tuple[str, QRect, int, tuple[int, int]]]:
+        """Floating spatial ledges over visible team labels so Bit can jetpack onto clusters in Canvas Mode."""
+        if not self.isVisible() or not self.canvas_mode:
+            return []
+        out: list[tuple[str, QRect, int, tuple[int, int]]] = []
+        for team, rect in self.labels.items():
+            if rect.width() < 28:
+                continue
+            tl = self.mapTo(window, QPoint(round(rect.left()), round(rect.top())))
+            w = max(68, round(rect.width()))
+            cx = tl.x() + round(rect.width() / 2)
+            box = QRect(cx - w // 2, tl.y(), w, max(16, round(rect.height())))
+            if box.top() > 56 and box.bottom() < window.height() - 70:
+                out.append((f"cluster-{team}", box, box.top(), (box.left(), box.right() + 1)))
+        return out
+
+    def zoom_percent(self) -> int:
+        return max(20, min(400, round(self.aim.s * 100)))
+
+    def zoom_by(self, factor: float) -> None:
+        s = max(0.2, min(4.0, self.aim.s * factor))
+        self.fitting = False
+        self.aim = Camera(self.aim.x, self.aim.y, s)
+        self.cache = None
+        self.wake(physics=False)
+        self.update()
+        self.zoom_changed.emit(self.zoom_percent())
 
     def focus_session(self, session_id: str) -> bool:
         """Select a node by session_id and gently pan/focus onto its team (or fit for a lone session)."""
@@ -1360,12 +1440,14 @@ class GraphSpace(QWidget):
         self.cache = None
         self.wake(physics=False)
         self.update()
+        self.zoom_changed.emit(self.zoom_percent())
 
     def fit(self) -> None:
         """Every team in view again (a double click on the ground): any focus let go."""
         self.focused = None
         self.fitting = True
         self.redraw()
+        self.zoom_changed.emit(self.zoom_percent())
 
 
 # --- the dashboard's teams, told to the space ------------------------------------------------------------

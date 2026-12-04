@@ -66,6 +66,21 @@ def test_canvas_mode_is_default_with_floating_huds_and_collapsible_left_rail(qap
         assert not win.canvas.preview_open and win.canvas.right_hud.isHidden()
         assert win.canvas.left_hud.isVisible() and not win.canvas.left_hud.collapsed
         assert win.canvas.top_hud.isVisible() and win.canvas.bottom_hud.isVisible()
+        assert win.canvas.activity_hud.isVisible() and win.canvas.zoom_hud.isVisible()
+        assert win.toolbar.isHidden() and win.statusBar().isHidden()
+
+        # Bit sees elevated glass HUD roofs + floating team cluster perches in Canvas Mode
+        win.teams.space.settle()
+        win.teams.space.fit()
+        qapp.processEvents()
+        floor_names = {name for name, *_ in win.pet.stage.floors()}
+        assert {"canvas-left-hud", "canvas-activity-hud", "canvas-bottom-hud", "canvas-zoom-hud"} <= floor_names
+
+        # ZoomHud controls adjust GraphSpace zoom cleanly
+        before_zoom = win.teams.space.zoom_percent()
+        win.canvas.zoom_hud.in_btn.click()
+        assert win.teams.space.zoom_percent() >= before_zoom
+        win.canvas.zoom_hud.fit_btn.click()
 
         # Collapse LeftHud ([ shortcut) and fold Tokens
         win.toggle_left_rail()
