@@ -52,7 +52,6 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
-    QRadialGradient,
 )
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
@@ -1053,16 +1052,9 @@ class GraphSpace(QWidget):
             self.redraw()
 
     def _draw_canvas_grid(self, p: QPainter) -> None:
-        """Camera-tracked spatial dot-matrix grid + soft ambient center depth for Option B Canvas Space."""
+        """Camera-tracked architectural dot-matrix grid on true Look 2 carbon ground."""
         w, h = self.width(), self.height()
-        p.fillRect(self.rect(), QColor("#090a0f"))
-        glow = QRadialGradient(QPointF(w * 0.5, h * 0.46), max(w, h) * 0.58)
-        glow.setColorAt(0.0, QColor(34, 42, 62, 58))
-        glow.setColorAt(0.55, QColor(18, 22, 34, 24))
-        glow.setColorAt(1.0, QColor(9, 10, 15, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(glow)
-        p.fillRect(self.rect(), glow)
+        p.fillRect(self.rect(), QColor(look.GROUND))
 
         s = max(0.15, self.cam.s)
         step_world = 42.0
@@ -1073,12 +1065,13 @@ class GraphSpace(QWidget):
         step_px = step_world * s
         ox = (w / 2.0 - self.cam.x * s) % step_px
         oy = (self.view_height() / 2.0 - self.cam.y * s) % step_px
-        p.setBrush(QColor(255, 255, 255, 20))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 16))
         y = oy
         while y < h:
             x = ox
             while x < w:
-                p.drawEllipse(QPointF(x, y), 1.15, 1.15)
+                p.drawEllipse(QPointF(x, y), 1.0, 1.0)
                 x += step_px
             y += step_px
 
@@ -1316,9 +1309,9 @@ class GraphSpace(QWidget):
                 bx = max(8.0, min(self.width() - bw - 8.0, tip_pt.x() - bw / 2.0))
                 by = max(72.0, tip_pt.y() - bh - 4.0)
                 rect = QRectF(bx, by, bw, bh)
-                p.setBrush(QColor(9, 10, 15, 232))
-                p.setPen(QPen(QColor(mcol), 1.3))
-                p.drawRoundedRect(rect, 11.0, 11.0)
+                p.setBrush(QColor(20, 20, 23, 242))
+                p.setPen(QPen(QColor(mcol), 1.1))
+                p.drawRoundedRect(rect, float(look.RADIUS_SMALL), float(look.RADIUS_SMALL))
                 p.setFont(f)
                 p.setPen(QColor(mcol))
                 p.drawText(rect, Qt.AlignmentFlag.AlignCenter, badge_txt)

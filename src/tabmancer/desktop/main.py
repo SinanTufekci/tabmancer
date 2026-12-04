@@ -701,9 +701,9 @@ class MainWindow(QMainWindow):
         self.menu_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.menu_btn.setToolTip("Menu (Views, Session, Team, Settings, Help)")
         self.menu_btn.setStyleSheet(
-            f"QToolButton {{ background: rgba(255,255,255,12); color: {look.TEXT};"
-            f" border: 1px solid rgba(255,255,255,28); border-radius: 7px; }}"
-            f"QToolButton:hover {{ background: rgba(255,255,255,26); }}"
+            f"QToolButton {{ background: {look.RAISED}; color: {look.TEXT};"
+            f" border: 1px solid {look.LINE}; border-radius: {look.RADIUS_SMALL}px; }}"
+            f"QToolButton:hover {{ background: {look.LIFTED}; }}"
         )
         self.menu_btn.clicked.connect(self.open_canvas_menu)
         self.menu_btn.hide()
