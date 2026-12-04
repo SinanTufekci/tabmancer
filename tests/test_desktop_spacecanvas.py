@@ -310,3 +310,46 @@ def test_faz2_project_spotlight_and_clustering(qapp) -> None:
     assert not space.space.cluster_projects
     space.deleteLater()
     qapp.processEvents()
+
+
+def test_faz3_hover_quick_action_pill(qapp) -> None:
+    """NodeActionPill adapts buttons to live vs closed sessions, highlights Handover at >=75% context,
+    and emits clean action signals without leaks."""
+    from PySide6.QtCore import QPoint
+
+    from tabmancer.desktop.spacecanvas import SpaceCanvas
+
+    canvas = SpaceCanvas("#d97757")
+    canvas.resize(1200, 760)
+    canvas.show()
+    qapp.processEvents()
+
+    fired: list[tuple[str, str, str]] = []
+    canvas.action_pill.action_triggered.connect(lambda a, t, s: fired.append((a, t, s)))
+
+    # Live high-context node: Focus + Reply + Handover (with %) + Close
+    canvas.show_node_actions("shop", "shop-tests-id", QPoint(600, 380), live=True, context=0.82)
+    qapp.processEvents()
+    pill = canvas.action_pill
+    assert pill.isVisible()
+    assert pill.focus_btn.isVisible() and not pill.resume_btn.isVisible()
+    assert pill.handover_btn.isVisible() and "82%" in pill.handover_btn.text()
+    assert pill.close_btn.isVisible() and not pill.summary_btn.isVisible()
+
+    pill.handover_btn.click()
+    assert fired == [("handover", "shop", "shop-tests-id")]
+    assert not pill.isVisible()
+
+    # Closed node: Resume + Reply + Summary (no Focus/Handover/Close)
+    canvas.show_node_actions("", "closed-sid", QPoint(600, 380), live=False, context=0.0)
+    qapp.processEvents()
+    assert pill.isVisible()
+    assert pill.resume_btn.isVisible() and pill.summary_btn.isVisible()
+    assert not pill.focus_btn.isVisible() and not pill.handover_btn.isVisible()
+
+    pill.resume_btn.click()
+    assert fired[-1] == ("resume", "", "closed-sid")
+
+    canvas.close()
+    canvas.deleteLater()
+    qapp.processEvents()

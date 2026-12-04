@@ -440,6 +440,7 @@ class GraphSpace(QWidget):
     background_clicked = Signal()  # a left-click on blank canvas space (dismiss contextual preview)
     background_menu = Signal(QPoint)  # a right-click on blank canvas space (canvas actions)
     zoom_changed = Signal(int)  # zoom percentage for floating ZoomHud
+    node_hovered = Signal(str, str, QPointF, bool, float)  # team, session_id, pos, live, context_pct
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
@@ -1437,6 +1438,13 @@ class GraphSpace(QWidget):
 
     # --- the pointer -------------------------------------------------------------------------------------
 
+    def _emit_hover(self, key: str | None) -> None:
+        n = self.space.nodes.get(key) if key else None
+        if n is not None and n.key != YOU and n.session:
+            self.node_hovered.emit(n.team, n.session, self.to_screen(n.x, n.y), n.live, float(n.context or 0.0))
+        else:
+            self.node_hovered.emit("", "", QPointF(), False, 0.0)
+
     def mousePressEvent(self, event) -> None:
         point = event.position()
         self.pressed = point
@@ -1444,12 +1452,14 @@ class GraphSpace(QWidget):
         if key is not None and key != YOU and event.button() == Qt.MouseButton.LeftButton:
             self.dragging = key
             self.fitting = False  # the view holds still under the pointer while a dot is dragged
+            self._emit_hover(None)
             n = self.space.nodes[key]
             n.fx, n.fy = n.x, n.y
             self.space.target = WAKE
             self.space.wake()
         else:
             self.panning = point
+            self._emit_hover(None)
         self.wake(physics=False)
 
     def mouseMoveEvent(self, event) -> None:
@@ -1472,6 +1482,7 @@ class GraphSpace(QWidget):
         key = self.node_at(point)
         if key != self.hovered:
             self.hovered = key
+            self._emit_hover(key)
             self.redraw()
         team = self.team_at(point)
         self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team
@@ -1585,6 +1596,7 @@ class GraphSpace(QWidget):
     def leaveEvent(self, event) -> None:
         if self.hovered is not None and self.dragging is None:
             self.hovered = None
+            self._emit_hover(None)
             self.redraw()
 
     def wheelEvent(self, event) -> None:
@@ -1599,8 +1611,9 @@ class GraphSpace(QWidget):
         self.zoom_changed.emit(self.zoom_percent())
 
     def fit(self) -> None:
-        """Every team in view again (a double click on the ground): any focus let go."""
+        """Every team in view again (a double click on the ground): any focus or spotlight let go."""
         self.focused = None
+        self.spotlight = None
         self.fitting = True
         self.redraw()
         self.zoom_changed.emit(self.zoom_percent())

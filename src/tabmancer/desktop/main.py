@@ -65,7 +65,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
@@ -633,6 +633,8 @@ class MainWindow(QMainWindow):
         self.teams.space.background_clicked.connect(self.canvas_background_clicked)
         self.teams.space.background_menu.connect(self.canvas_background_menu)
         self.teams.space.zoom_changed.connect(self.canvas.zoom_hud.set_percent)
+        self.teams.space.node_hovered.connect(self.canvas_node_hovered)
+        self.canvas.action_pill.action_triggered.connect(self.canvas_node_action)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
         self.canvas.top_hud.limit_clicked.connect(self.continue_key)
         self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
@@ -2677,6 +2679,41 @@ class MainWindow(QMainWindow):
         else:
             self.canvas.right_hud.set_target(title, can_reply=True,
                                              placeholder=f"Reply to {title}…")
+
+    def canvas_node_hovered(self, team: str, session_id: str, pos: QPointF, live: bool, context: float) -> None:
+        if self.workspace_mode != "canvas" or self.canvas.mode != "space":
+            return
+        if not session_id:
+            self.canvas.schedule_hide_node_actions()
+            return
+        mapped = self.teams.space.mapTo(self.canvas, QPoint(round(pos.x()), round(pos.y())))
+        self.canvas.show_node_actions(team, session_id, mapped, live=live, context=context)
+
+    def canvas_node_action(self, action: str, team: str, session_id: str) -> None:
+        if not session_id:
+            return
+        if action == "reply":
+            self.pick_member(team, session_id)
+            self.canvas.right_hud.reply_input.setFocus()
+            return
+        if action in ("focus", "resume"):
+            self.pick_member(team, session_id)
+            self.open_key()
+            return
+        if action == "handover":
+            self.pick_member(team, session_id)
+            if team:
+                self.member_handover_key()
+            else:
+                self.handover_key()
+            return
+        if action == "summary":
+            self.pick_member(team, session_id)
+            self.start_key()
+            return
+        if action == "close":
+            self.pick_member(team, session_id)
+            self.hide()
 
     def canvas_background_clicked(self) -> None:
         if self.workspace_mode == "canvas":

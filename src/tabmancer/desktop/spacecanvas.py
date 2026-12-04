@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QFrame,
@@ -916,6 +916,143 @@ class ZoomHud(GlassCard):
         self.pct_lbl.setText(f"{pct}%")
 
 
+class NodeActionPill(GlassCard):
+    """Floating hover quick-action pill over a Space node (zero-menu 1-click Focus/Resume/Reply/Handover/Close)."""
+
+    action_triggered = Signal(str, str, str)  # action_id, team, session_id
+
+    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
+        super().__init__(radius=15.0, border_colour=QColor(255, 255, 255, 42), bit_perch=False, parent=parent)
+        self.accent = accent
+        self.team = ""
+        self.session_id = ""
+        self.live = True
+        self.setObjectName("canvas-node-action-pill")
+
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self.hide)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(6, 4, 6, 4)
+        row.setSpacing(4)
+
+        def pill_btn(label: str, tip: str, slot, *, primary: bool = False, danger: bool = False) -> QPushButton:
+            b = QPushButton(label)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setFont(look.ui_font(8.2, bold=primary))
+            b.setToolTip(tip)
+            b.setFixedHeight(24)
+            if primary:
+                b.setStyleSheet(
+                    f"QPushButton {{ background: {accent}; color: #090a0f; border: none;"
+                    f" border-radius: 10px; padding: 0px 10px; font-weight: 700; }}"
+                    f"QPushButton:hover {{ background: #e88968; }}"
+                )
+            elif danger:
+                b.setStyleSheet(
+                    f"QPushButton {{ background: rgba(255,255,255,10); color: {look.MUTED};"
+                    f" border: 1px solid rgba(255,255,255,22); border-radius: 10px; padding: 0px 8px; }}"
+                    f"QPushButton:hover {{ background: rgba(232,96,96,55); color: #ffb4b4;"
+                    f" border-color: rgba(232,96,96,150); }}"
+                )
+            else:
+                b.setStyleSheet(
+                    f"QPushButton {{ background: rgba(255,255,255,12); color: {look.TEXT};"
+                    f" border: 1px solid rgba(255,255,255,24); border-radius: 10px; padding: 0px 9px; }}"
+                    f"QPushButton:hover {{ background: {GLASS_HOVER}; border-color: rgba(255,255,255,58); }}"
+                )
+            b.clicked.connect(slot)
+            return b
+
+        self.focus_btn = pill_btn("Focus", "Jump to this session's terminal tab (Enter)", self._on_focus, primary=True)
+        self.resume_btn = pill_btn("Resume", "Resume this closed session where it left off (Enter)", self._on_resume, primary=True)
+        self.reply_btn = pill_btn("Reply", "Open Preview and focus Quick Reply", self._on_reply)
+        self.handover_btn = pill_btn("Handover", "Hand this session over to a fresh context (h)", self._on_handover)
+        self.summary_btn = pill_btn("Summary", "Write or view AI summary (s)", self._on_summary)
+        self.close_btn = pill_btn("Close", "Close or hide this session (x)", self._on_close, danger=True)
+
+        for b in (self.focus_btn, self.resume_btn, self.reply_btn, self.handover_btn, self.summary_btn, self.close_btn):
+            row.addWidget(b)
+        self.hide()
+
+    def _emit(self, action: str) -> None:
+        self._hide_timer.stop()
+        self.hide()
+        if self.session_id:
+            self.action_triggered.emit(action, self.team, self.session_id)
+
+    def _on_focus(self) -> None:
+        self._emit("focus")
+
+    def _on_resume(self) -> None:
+        self._emit("resume")
+
+    def _on_reply(self) -> None:
+        self._emit("reply")
+
+    def _on_handover(self) -> None:
+        self._emit("handover")
+
+    def _on_summary(self) -> None:
+        self._emit("summary")
+
+    def _on_close(self) -> None:
+        self._emit("close")
+
+    def show_for(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float, bounds: QRect) -> None:
+        self._hide_timer.stop()
+        self.team = team
+        self.session_id = session_id
+        self.live = live
+        self.focus_btn.setVisible(live)
+        self.resume_btn.setVisible(not live)
+        self.reply_btn.setVisible(True)
+        self.handover_btn.setVisible(live)
+        self.summary_btn.setVisible(not live)
+        self.close_btn.setVisible(live)
+
+        if live and context >= 0.75:
+            col = look.RED if context >= 0.85 else look.AMBER
+            self.handover_btn.setText(f"Handover · {round(context * 100)}%")
+            self.handover_btn.setStyleSheet(
+                f"QPushButton {{ background: rgba(245, 185, 66, 36); color: {col};"
+                f" border: 1px solid {col}; border-radius: 10px; padding: 0px 9px; font-weight: 700; }}"
+                f"QPushButton:hover {{ background: rgba(245, 185, 66, 65); }}"
+            )
+        else:
+            self.handover_btn.setText("Handover")
+            self.handover_btn.setStyleSheet(
+                f"QPushButton {{ background: rgba(255,255,255,12); color: {look.TEXT};"
+                f" border: 1px solid rgba(255,255,255,24); border-radius: 10px; padding: 0px 9px; }}"
+                f"QPushButton:hover {{ background: {GLASS_HOVER}; border-color: rgba(255,255,255,58); }}"
+            )
+
+        self.adjustSize()
+        pw = self.sizeHint().width()
+        ph = 32
+        x = max(bounds.left() + 8, min(bounds.right() - pw - 8, anchor.x() - pw // 2))
+        y = anchor.y() - ph - 20
+        if y < SKY_TOP + 2:
+            y = min(bounds.bottom() - ph - 66, anchor.y() + 26)
+        self.setGeometry(x, y, pw, ph)
+        self.show()
+        self.raise_()
+
+    def schedule_hide(self, ms: int = 280) -> None:
+        if self.isVisible():
+            self._hide_timer.start(ms)
+
+    def enterEvent(self, event) -> None:
+        self._hide_timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.schedule_hide(160)
+        super().leaveEvent(event)
+
+
 class SpaceCanvas(QWidget):
     """Full-bleed Option B workspace: infinite Session Space + List toggle + 6 floating frosted-glass HUDs."""
 
@@ -955,6 +1092,7 @@ class SpaceCanvas(QWidget):
         self.right_hud = RightHud(accent, self)
         self.bottom_hud = BottomHud(accent, self)
         self.zoom_hud = ZoomHud(self)
+        self.action_pill = NodeActionPill(accent, self)
         self.right_hud.hide()
 
         self.left_hud.layout_changed.connect(self.layout_huds)
@@ -987,8 +1125,19 @@ class SpaceCanvas(QWidget):
         self.zoom_hud.setVisible(mode == "space")
         self.activity_hud.setVisible(mode == "space" and not self.preview_open)
         self.bottom_hud.adjustSize()
+        if mode != "space":
+            self.action_pill.hide()
         self.layout_huds()
         self.mode_changed.emit(mode)
+
+    def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float) -> None:
+        if self.mode != "space" or not session_id:
+            self.action_pill.hide()
+            return
+        self.action_pill.show_for(team, session_id, anchor, live=live, context=context, bounds=self.rect())
+
+    def schedule_hide_node_actions(self) -> None:
+        self.action_pill.schedule_hide()
 
     def open_preview(self, title: str = "", can_reply: bool = True, placeholder: str = "") -> None:
         self.preview_open = True
