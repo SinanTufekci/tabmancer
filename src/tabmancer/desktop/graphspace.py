@@ -320,6 +320,7 @@ class Space:
     aspect: float = 1.0  # the view's width over its height: the pull to the middle shaped like it
     tuning: Tuning = field(default_factory=Tuning)  # the settings: each force a share of the space's own
     cluster_projects: bool = True  # softly group lone sessions sharing the same project
+    ghost_key: str | None = None  # dragged lone node: excluded from repulsion/collision so targets stay still
 
     def alive(self) -> list[Node]:
         return [n for n in self.nodes.values() if n.gone is None]
@@ -341,8 +342,13 @@ class Space:
         alpha = self.alpha
         tuning = self.tuning
         charge = CHARGE * tuning.repel
+        ghost = self.ghost_key
         for i, a in enumerate(nodes):  # every dot pushes every other away (not past CHARGE_FAR)
+            if a.key == ghost:
+                continue
             for b in nodes[i + 1:]:
+                if b.key == ghost:
+                    continue
                 dx, dy = b.x - a.x, b.y - a.y
                 d2 = dx * dx + dy * dy
                 if d2 > CHARGE_FAR * CHARGE_FAR:
@@ -375,7 +381,11 @@ class Space:
             a.vx += dx * (1 - bias)
             a.vy += dy * (1 - bias)
         for i, a in enumerate(nodes):  # two boxes overlapping: apart along the way they overlap least
+            if a.key == ghost:
+                continue
             for b in nodes[i + 1:]:
+                if b.key == ghost:
+                    continue
                 dx = b.x + b.vx - a.x - a.vx
                 over_x = a.half + b.half + PAD - abs(dx)
                 if over_x <= 0:
@@ -397,7 +407,7 @@ class Space:
         if self.cluster_projects:
             by_proj: dict[str, list[Node]] = {}
             for n in nodes:
-                if not n.team and n.key != YOU and n.project:
+                if not n.team and n.key not in (YOU, ghost) and n.project:
                     by_proj.setdefault(n.project.casefold(), []).append(n)
             for grp in by_proj.values():
                 if len(grp) < 2:
@@ -820,10 +830,16 @@ class GraphSpace(QWidget):
             n.shade += (self.shade_aim(n) - n.shade) * k
         if self.fitting and self.space.alive():
             self.aim_fit()
+        old_cx, old_cy, old_cs = self.cam.x, self.cam.y, self.cam.s
         k = 1 - math.exp(-dt / 0.11)
         self.cam.x += (self.aim.x - self.cam.x) * k
         self.cam.y += (self.aim.y - self.cam.y) * k
         self.cam.s *= (self.aim.s / self.cam.s) ** k
+        cam_moved = (
+            abs(self.cam.x - old_cx) > 0.25
+            or abs(self.cam.y - old_cy) > 0.25
+            or abs(self.cam.s - old_cs) > 0.002
+        )
         full = self.reshaping(now)
         if full or self.full:
             self.cache = None
@@ -831,6 +847,8 @@ class GraphSpace(QWidget):
         else:  # only messages: the ground under each one's link, and each ripple
             for rect in self.flight_rects():
                 self.update(rect)
+        if cam_moved:
+            self.viewport_changed.emit()
         if full != self.full or not self.moving(now):
             if not full:
                 self.cam.x, self.cam.y, self.cam.s = self.aim.x, self.aim.y, self.aim.s
@@ -1480,25 +1498,32 @@ class GraphSpace(QWidget):
             self._emit_hover(None)
             n = self.space.nodes[key]
             n.fx, n.fy = n.x, n.y
-            self.space.target = WAKE
-            self.space.wake()
+            if not n.team and n.session:
+                # Dragging a lone node: ghost it from physics so target orbs stay rock-steady for drag-to-team
+                self.space.ghost_key = key
+                self.space.target = 0.0
+            else:
+                self.space.ghost_key = None
+                self.space.target = WAKE
+                self.space.wake()
         else:
             self.panning = point
             self._emit_hover(None)
         self.wake(physics=False)
 
     def _find_drop_target(self, src_key: str, point: QPointF) -> str | None:
-        """Nearest merge target within 34px screen radius when dragging a lone node."""
+        """Nearest merge target within 44px screen radius (52px hysteresis while locked) for a lone node."""
         src = self.space.nodes.get(src_key)
         if src is None or src.team or not src.session:
             return None
-        best, near = None, 34.0
+        best, near = None, 44.0
         for other in self.space.alive():
             if other.key in (src_key, YOU):
                 continue
             sp = self.to_screen(other.x, other.y)
             d = math.hypot(sp.x() - point.x(), sp.y() - point.y())
-            if d <= near:
+            limit = 52.0 if other.key == self.drop_target else 44.0
+            if d <= limit and d < near:
                 best, near = other.key, d
         return best
 
@@ -1507,11 +1532,18 @@ class GraphSpace(QWidget):
         if self.dragging is not None:
             n = self.space.nodes.get(self.dragging)
             if n is not None:
-                n.fx, n.fy = self.to_world(point)
-                target = self._find_drop_target(self.dragging, point)
-                if target != self.drop_target:
-                    self.drop_target = target
-                    self.redraw()
+                wx, wy = self.to_world(point)
+                n.fx, n.fy = wx, wy
+                if self.space.ghost_key == self.dragging:
+                    n.x, n.y, n.vx, n.vy = wx, wy, 0.0, 0.0
+                    self.drop_target = self._find_drop_target(self.dragging, point)
+                    self.cache = None
+                    self.update()
+                else:
+                    target = self._find_drop_target(self.dragging, point)
+                    if target != self.drop_target:
+                        self.drop_target = target
+                        self.redraw()
             return
         if self.panning is not None:
             dx, dy = point.x() - self.panning.x(), point.y() - self.panning.y()
@@ -1538,6 +1570,8 @@ class GraphSpace(QWidget):
         click = self.pressed is not None and math.hypot(point.x() - self.pressed.x(), point.y() - self.pressed.y()) < 4
         merged: tuple[str, str, str] | None = None
         if self.dragging is not None:
+            was_ghost = self.space.ghost_key == self.dragging
+            self.space.ghost_key = None
             n = self.space.nodes.get(self.dragging)
             if n is not None:
                 n.fx = n.fy = None
@@ -1547,6 +1581,8 @@ class GraphSpace(QWidget):
                     tgt = self.space.nodes.get(self.drop_target)
                     if tgt is not None:
                         merged = (n.session, tgt.team, tgt.session)
+                elif was_ghost:
+                    self.space.wake(0.22)
             self.dragging = None
             self.drop_target = None
             self.space.target = 0.0

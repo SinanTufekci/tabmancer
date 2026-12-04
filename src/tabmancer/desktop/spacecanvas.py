@@ -1050,8 +1050,8 @@ class NodeActionPill(GlassCard):
 
 
 class MinimapHud(GlassCard):
-    """Smart auto bottom-left spatial radar: appears when zoomed/panned off-bounds or with 16+ nodes;
-    click or drag anywhere inside to teleport the camera."""
+    """Smart auto spatial radar: isotropic 1:1 coordinate mapping with locked drag bounds so clicking
+    or dragging inside the minimap tracks the camera smoothly without jumping or disappearing."""
 
     navigate_world = Signal(float, float)
 
@@ -1059,53 +1059,65 @@ class MinimapHud(GlassCard):
         super().__init__(radius=float(look.RADIUS), border_colour=PANEL_BORDER, bit_perch=False, parent=parent)
         self.accent = accent
         self.setObjectName("canvas-minimap-hud")
-        self.setFixedSize(156, 94)
+        self.setFixedSize(160, 96)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self._points: list[tuple[float, float, str, bool]] = []
-        self._bounds = QRectF(-100, -100, 200, 200)
+        self._world_bounds = QRectF(-100, -100, 200, 200)
+        self._drag_bounds: QRectF | None = None
         self._view = QRectF(-100, -100, 200, 200)
         self._dragging = False
         self.hide()
 
+    def _active_bounds(self) -> QRectF:
+        return self._drag_bounds if (self._dragging and self._drag_bounds is not None) else self._world_bounds
+
+    def _transform(self) -> tuple[float, float, float, QRectF]:
+        """Isotropic world -> minimap transform: (scale, offset_x, offset_y, bounds)."""
+        pad = 8.0
+        b = self._active_bounds()
+        inner_w = max(1.0, self.width() - 2 * pad)
+        inner_h = max(1.0, self.height() - 2 * pad)
+        bw, bh = max(1.0, b.width()), max(1.0, b.height())
+        scale = min(inner_w / bw, inner_h / bh)
+        ox = pad + (inner_w - bw * scale) / 2.0
+        oy = pad + (inner_h - bh * scale) / 2.0
+        return scale, ox, oy, b
+
     def update_state(self, data: tuple[list[tuple[float, float, str, bool]], QRectF, QRectF] | None) -> bool:
-        """Update minimap geometry and return True when it is helpful to display (16+ nodes or cropped view)."""
+        """Update minimap geometry and return True when helpful (dragging, 16+ nodes, or any node cropped)."""
         if data is None:
             self._points = []
             return False
         pts, bounds, view = data
         self._points = pts
-        # Include union of world nodes and current viewport so the camera box always stays legible
-        self._bounds = bounds.united(view).adjusted(-18, -18, 18, 18)
         self._view = view
+        # Keep world bounds anchored to the constellation (never shift mid-drag!)
+        if not self._dragging:
+            self._world_bounds = bounds.adjusted(-28, -28, 28, 28)
         self.update()
-        cropped = (
-            view.left() > bounds.left() + 18
-            or view.right() < bounds.right() - 18
-            or view.top() > bounds.top() + 18
-            or view.bottom() < bounds.bottom() - 18
-        )
+        if self._dragging:
+            return True
+        # Show when 16+ nodes OR any node sits outside the safe visible centre (cropped or behind HUDs)
+        inset_x = view.width() * 0.14
+        inset_y = view.height() * 0.08
+        safe = view.adjusted(inset_x, inset_y, -inset_x, -inset_y)
+        cropped = any(not safe.contains(QPointF(x, y)) for x, y, _, _ in pts)
         return len(pts) >= 16 or cropped
 
     def _world_from_pos(self, pos: QPointF) -> tuple[float, float]:
-        pad = 9.0
-        inner_w = max(1.0, self.width() - 2 * pad)
-        inner_h = max(1.0, self.height() - 2 * pad)
-        nx = max(0.0, min(1.0, (pos.x() - pad) / inner_w))
-        ny = max(0.0, min(1.0, (pos.y() - pad) / inner_h))
-        return (self._bounds.left() + nx * self._bounds.width(),
-                self._bounds.top() + ny * self._bounds.height())
+        scale, ox, oy, b = self._transform()
+        wx = b.left() + (pos.x() - ox) / max(1e-6, scale)
+        wy = b.top() + (pos.y() - oy) / max(1e-6, scale)
+        return (max(b.left(), min(b.right(), wx)), max(b.top(), min(b.bottom(), wy)))
 
     def _to_mini(self, wx: float, wy: float) -> QPointF:
-        pad = 9.0
-        inner_w = max(1.0, self.width() - 2 * pad)
-        inner_h = max(1.0, self.height() - 2 * pad)
-        bx = (wx - self._bounds.left()) / max(1.0, self._bounds.width())
-        by = (wy - self._bounds.top()) / max(1.0, self._bounds.height())
-        return QPointF(pad + bx * inner_w, pad + by * inner_h)
+        scale, ox, oy, b = self._transform()
+        return QPointF(ox + (wx - b.left()) * scale, oy + (wy - b.top()) * scale)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._dragging = True
+            self._drag_bounds = QRectF(self._world_bounds)
             wx, wy = self._world_from_pos(event.position())
             self.navigate_world.emit(wx, wy)
             event.accept()
@@ -1117,22 +1129,26 @@ class MinimapHud(GlassCard):
             event.accept()
 
     def mouseReleaseEvent(self, event) -> None:
-        self._dragging = False
+        if self._dragging:
+            self._dragging = False
+            self._drag_bounds = None
+            self.update()
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # Viewport rectangle
+        p.setClipRect(self.rect().adjusted(2, 2, -2, -2))
+        # Viewport rectangle (clamped visually inside minimap frame)
         tl = self._to_mini(self._view.left(), self._view.top())
         br = self._to_mini(self._view.right(), self._view.bottom())
         vrect = QRectF(tl, br).normalized()
         accent_c = QColor(self.accent)
-        accent_c.setAlpha(30)
+        accent_c.setAlpha(28)
         p.setBrush(accent_c)
         border_c = QColor(self.accent)
-        border_c.setAlpha(175)
+        border_c.setAlpha(185)
         p.setPen(QPen(border_c, 1.0))
         p.drawRoundedRect(vrect, 1.5, 1.5)
         # Nodes (live=solid bright dot, closed=tiny hollow ring)
@@ -1328,15 +1344,25 @@ class SpaceCanvas(QWidget):
         else:
             self.zoom_hud.hide()
 
-        # Bottom-left Smart Auto Minimap (only when helpful & clear of LeftHud and BottomHud)
+        # Smart Auto Minimap: bottom-left below LeftHud, or beside LeftHud / above ZoomHud on shorter screens
         if self.mode == "space" and self._minimap_wanted:
             mw, mh = self.minimap_hud.width(), self.minimap_hud.height()
             my = h - mh - MARGIN - 1
-            if MARGIN + mw + 10 < bx and my > SKY_TOP + lh + 8:
-                self.minimap_hud.show()
+            placed = False
+            if MARGIN + mw + 10 < bx and my > SKY_TOP + lh + 6:
                 self.minimap_hud.setGeometry(MARGIN, my, mw, mh)
-            else:
-                self.minimap_hud.hide()
+                placed = True
+            elif MARGIN + lw + 10 + mw + 10 < bx:
+                self.minimap_hud.setGeometry(MARGIN + lw + 10, my, mw, mh)
+                placed = True
+            elif not self.preview_open:
+                zh_eff = self.zoom_hud.height() + 8 if self.zoom_hud.isVisible() else 0
+                ry = h - mh - MARGIN - zh_eff - 1
+                act_bottom = (SKY_TOP + self.activity_hud.height() + 8) if self.activity_hud.isVisible() else SKY_TOP
+                if ry > act_bottom:
+                    self.minimap_hud.setGeometry(w - mw - MARGIN, ry, mw, mh)
+                    placed = True
+            self.minimap_hud.setVisible(placed)
         else:
             self.minimap_hud.hide()
 

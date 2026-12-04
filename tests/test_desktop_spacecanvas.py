@@ -356,49 +356,84 @@ def test_faz3_hover_quick_action_pill(qapp) -> None:
 
 
 def test_faz4_magnetic_drop_target_and_smart_minimap(qapp) -> None:
-    """Dragging a lone node near a team or another lone node detects the magnetic drop target;
-    MinimapHud auto-shows when zoomed/cropped or 16+ nodes and pans camera cleanly."""
+    """Dragging a lone node onto another node keeps the target still (no runaway repulsion) and emits
+    drop_merge on release; MinimapHud maps coordinates isotropically 1:1, teleports camera accurately,
+    and remains visible on 1280x720 screens when cropped."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
     from tabmancer.desktop.graphspace import GraphSpace, Member
     from tabmancer.desktop.spacecanvas import SpaceCanvas
 
     space = GraphSpace()
-    space.set_motion("off")
+    space.set_motion("full")
     space.set_canvas_mode(True)
     space.resize(900, 600)
     space.set_members([
         Member("shop", "lead", True, "working", "claude", "opus 5.5", session="t1", project="shop", live=True),
         Member("", "lone-a", False, "idle", "claude", "sonnet 5.5", session="s1", project="api", live=True),
+        Member("", "lone-b", False, "idle", "claude", "sonnet 5.5", session="s2", project="web", live=True),
     ])
     space.settle()
     space.fit()
     space.snap_still()
 
-    # Magnetic target check: hovering lone-a right over shop/lead detects shop/lead
-    lead_pt = space.to_screen(space.space.nodes["shop/lead"].x, space.space.nodes["shop/lead"].y)
-    assert space._find_drop_target("/s1", lead_pt) == "shop/lead"
-    # Team members themselves do not trigger lone-to-team drop targets
-    assert space._find_drop_target("shop/lead", lead_pt) is None
+    # Record lone-b's exact position before dragging lone-a directly onto it
+    a = space.space.nodes["/s1"]
+    b = space.space.nodes["/s2"]
+    bx0, by0 = b.x, b.y
+    a_pt = space.to_screen(a.x, a.y)
+    b_pt = space.to_screen(b.x, b.y)
 
-    # Paint magnetic tether + badge cleanly
-    space.dragging = "/s1"
-    space.drop_target = "shop/lead"
+    merges: list[tuple[str, str, str]] = []
+    space.drop_merge.connect(lambda src, team, tgt: merges.append((src, team, tgt)))
+
+    def mouse(kind, pt: QPointF, btn=Qt.MouseButton.LeftButton, btns=Qt.MouseButton.LeftButton):
+        return QMouseEvent(kind, pt, pt, btn, btns, Qt.KeyboardModifier.NoModifier)
+
+    # Drag lone-a across 5 steps right onto lone-b while physics ticks
+    space.mousePressEvent(mouse(QEvent.Type.MouseButtonPress, a_pt))
+    assert space.space.ghost_key == "/s1"
+    for step in range(1, 6):
+        t = step / 5.0
+        cur = QPointF(a_pt.x() + (b_pt.x() - a_pt.x()) * t, a_pt.y() + (b_pt.y() - a_pt.y()) * t)
+        space.mouseMoveEvent(mouse(QEvent.Type.MouseMove, cur, Qt.MouseButton.NoButton))
+        space.space.tick()
+
+    # Target node MUST NOT have fled away from the dragged lone node!
+    assert abs(b.x - bx0) < 0.01 and abs(b.y - by0) < 0.01
+    assert space.drop_target == "/s2"
+
+    # Paint magnetic tether + badge cleanly and release to trigger drop_merge
     assert not space.grab().toImage().isNull()
-    space.dragging = space.drop_target = None
+    space.mouseReleaseEvent(mouse(QEvent.Type.MouseButtonRelease, b_pt, btns=Qt.MouseButton.NoButton))
+    assert merges == [("s1", "", "s2")]
+    assert space.space.ghost_key is None and space.drop_target is None
 
-    # Smart Minimap: hidden when everything fits comfortably, auto-shows when zoomed/panned off-bounds
+    # Smart Minimap: isotropic 1:1 round-trip + works on 1280x720 with LeftHud expanded
     canvas = SpaceCanvas("#d97757")
-    canvas.resize(1460, 880)
+    canvas.resize(1280, 720)
     canvas.show()
     qapp.processEvents()
 
-    canvas.update_minimap(space.minimap_data())
-    assert not canvas.minimap_hud.isVisible()
-
-    # Zoom way in & pan off-center -> minimap activates and navigates back on pan_to_world
-    space.zoom_by(3.2)
-    space.pan_to_world(space.cam.x + 280, space.cam.y + 180)
+    canvas.minimap_hud.navigate_world.connect(space.pan_to_world)
+    space.zoom_by(3.0)
+    space.snap_still()
+    space.pan_to_world(space.cam.x + 260, space.cam.y + 160)
     canvas.update_minimap(space.minimap_data())
     assert canvas.minimap_hud.isVisible()
+
+    # Exact isotropic inverse: clicking on shop/lead's minimap dot teleports camera directly to shop/lead
+    lead = space.space.nodes["shop/lead"]
+    mini_pt = canvas.minimap_hud._to_mini(lead.x, lead.y)
+    wx, wy = canvas.minimap_hud._world_from_pos(mini_pt)
+    assert abs(wx - lead.x) < 0.5 and abs(wy - lead.y) < 0.5
+
+    canvas.minimap_hud.mousePressEvent(mouse(QEvent.Type.MouseButtonPress, mini_pt))
+    assert abs(space.cam.x - lead.x) < 0.5 and abs(space.cam.y - lead.y) < 0.5
+    # Minimap stays visible while dragging even if viewport moves over center
+    assert canvas.minimap_hud.update_state(space.minimap_data()) is True
+    canvas.minimap_hud.mouseReleaseEvent(mouse(QEvent.Type.MouseButtonRelease, mini_pt, btns=Qt.MouseButton.NoButton))
     assert not canvas.minimap_hud.grab().toImage().isNull()
 
     canvas.close()

@@ -2628,6 +2628,7 @@ class MainWindow(QMainWindow):
             self.canvas.activity_hud.set_items(items)
         if snap is not None and self.workspace_mode == "canvas":
             self.canvas.layout_huds()
+            self.sync_canvas_minimap()
 
     def canvas_scope_changed(self, show_all: bool) -> None:
         self.teams.set_include_recent(show_all)
