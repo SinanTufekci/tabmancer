@@ -1216,24 +1216,22 @@ class GraphSpace(QWidget):
                 continue
             tint = self.colour_of(n)
             if n.live:
-                # Radiant ambient glow behind every open session so live nodes pop immediately
-                glow(p, spot, r * 0.55, r + 9.5, tint, (52 if n.state != "idle" else 42) * n.shade)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 if n.state == "stopped":
-                    p.setPen(QPen(tinted(look.AMBER, 0.9 * alpha), 1.6))
+                    p.setPen(QPen(tinted(look.AMBER, 0.9 * alpha), 1.5))
                     p.drawEllipse(spot, r + 4, r + 4)
                 elif n.state == "needs":  # clearly red when still: the pulse goes out from it
-                    p.setPen(QPen(tinted(look.RED, 0.94 * alpha), 1.9))
+                    p.setPen(QPen(tinted(look.RED, 0.92 * alpha), 1.7))
                     p.drawEllipse(spot, r + 3.2, r + 3.2)
                 bright = n.key in lit or n.state != "idle" or (not n.team and bool(n.project))
-                fill = mixed(tint, look.GROUND, 0.08 if bright else 0.22)
+                fill = mixed(tint, look.GROUND, 0.12 if bright else 0.24)
                 p.setBrush(tinted(fill.name(), alpha))
                 if n.key == self.hovered:
-                    p.setPen(QPen(tinted(look.TEXT, 0.95 * alpha), 1.6))
-                elif n.lead:  # a lead: a crisp bright ring round its own
-                    p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.35).name(), 0.9 * alpha), 1.3))
+                    p.setPen(QPen(tinted(look.TEXT, 0.92 * alpha), 1.4))
+                elif n.lead:  # a lead: a crisp subtle edge
+                    p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.25).name(), 0.78 * alpha), 1.1))
                 else:
-                    p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.25).name(), 0.65 * alpha), 1.0))
+                    p.setPen(Qt.PenStyle.NoPen)
                 draw_shape(p, n.cli, spot, r)
                 # Crisp emerald "online" badge on live idle/stopped nodes (working/needs already have status rings)
                 if n.state in ("idle", "stopped") and r >= 4.0:
@@ -1288,18 +1286,17 @@ class GraphSpace(QWidget):
             tgt = self.space.nodes.get(self.drop_target)
             if src is not None and tgt is not None:
                 mcol = look.GREEN if tgt.team else "#d97757"
-                p.setPen(QPen(tinted(mcol, 210), 2.0, Qt.PenStyle.DashLine))
+                p.setPen(QPen(tinted(mcol, 180), 1.4, Qt.PenStyle.DashLine))
                 p.drawLine(QPointF(src.x, src.y), QPointF(tgt.x, tgt.y))
-                tr = tgt.radius + 9.0
-                p.setBrush(tinted(mcol, 34))
-                p.setPen(QPen(tinted(mcol, 235), 2.0))
+                tr = tgt.radius + 8.0
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(tinted(mcol, 210), 1.5, Qt.PenStyle.DashLine))
                 p.drawEllipse(QPointF(tgt.x, tgt.y), tr, tr)
         p.resetTransform()
         self.draw_words(p, now, order, lit)
         if self.dragging and self.drop_target:
             tgt = self.space.nodes.get(self.drop_target)
             if tgt is not None:
-                mcol = look.GREEN if tgt.team else "#d97757"
                 badge_txt = f"+ Add to team {tgt.team}" if tgt.team else f"+ New team with {tgt.project or tgt.name}"
                 tip_pt = self.to_screen(tgt.x, tgt.y - tgt.radius - 14)
                 f = ui_px(11, True)
@@ -1309,11 +1306,11 @@ class GraphSpace(QWidget):
                 bx = max(8.0, min(self.width() - bw - 8.0, tip_pt.x() - bw / 2.0))
                 by = max(72.0, tip_pt.y() - bh - 4.0)
                 rect = QRectF(bx, by, bw, bh)
-                p.setBrush(QColor(20, 20, 23, 242))
-                p.setPen(QPen(QColor(mcol), 1.1))
+                p.setBrush(QColor(look.CARD))
+                p.setPen(QPen(QColor("#2a2a31"), 1.0))
                 p.drawRoundedRect(rect, float(look.RADIUS_SMALL), float(look.RADIUS_SMALL))
                 p.setFont(f)
-                p.setPen(QColor(mcol))
+                p.setPen(QColor(look.TEXT))
                 p.drawText(rect, Qt.AlignmentFlag.AlignCenter, badge_txt)
         self.draw_foot(p)
 

@@ -88,27 +88,27 @@ def _hud_button(text: str, accent: str = "", primary: bool = False, mono: bool =
     btn = QPushButton(text)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
     btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    btn.setFont(look.font(8.6) if mono else look.ui_font(8.8, bold=primary))
+    btn.setFont(look.font(8.6) if mono else look.ui_font(8.7, bold=primary))
     if tip:
         btn.setToolTip(tip)
     r = look.RADIUS_SMALL
     if primary and accent:
         btn.setStyleSheet(
-            f"QPushButton {{ background: {accent}; color: #09090b; border: 1px solid {accent};"
-            f" border-radius: {r}px; padding: 4px 11px; font-weight: 700; }}"
-            f"QPushButton:hover {{ background: #e68767; border-color: #e68767; }}"
+            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid #383842;"
+            f" border-radius: {r}px; padding: 4px 11px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: #32323c; border-color: {accent}; }}"
         )
     elif accent:
         btn.setStyleSheet(
-            f"QPushButton {{ background: {look.RAISED}; color: {accent};"
-            f" border: 1px solid {look.LIFTED}; border-radius: {r}px; padding: 4px 10px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background: {look.LIFTED}; border-color: {accent}; }}"
+            f"QPushButton {{ background: transparent; color: {look.TEXT};"
+            f" border: 1px solid transparent; border-radius: {r}px; padding: 3px 8px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
         )
     else:
         btn.setStyleSheet(
             f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT};"
             f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 4px 10px; }}"
-            f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
+            f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #383842; }}"
         )
     return btn
 
@@ -305,9 +305,9 @@ class TopHud(GlassCard):
         self.needs_btn = _hud_button("● 0 needs you", look.RED, primary=False, tip="Jump to session needing you (j)")
         self.needs_btn.setObjectName("canvas-top-needs")
         self.needs_btn.setStyleSheet(
-            f"QPushButton {{ background: rgba(232, 96, 96, 26); color: #ff8c8c;"
-            f" border: 1px solid rgba(232, 96, 96, 115); border-radius: {r}px; padding: 3px 9px; font-weight: 700; }}"
-            f"QPushButton:hover {{ background: rgba(232, 96, 96, 48); color: #ffd4d4; }}"
+            f"QPushButton {{ background: transparent; color: {look.RED};"
+            f" border: 1px solid transparent; border-radius: {r}px; padding: 3px 8px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
         )
         self.needs_btn.clicked.connect(self.needs_you_clicked)
         self.needs_btn.hide()
@@ -315,16 +315,15 @@ class TopHud(GlassCard):
         self.open_lbl = QLabel("● 0 open")
         self.open_lbl.setFont(look.ui_font(8.5, bold=True))
         self.open_lbl.setStyleSheet(
-            f"color: {look.GREEN}; background: rgba(63, 185, 80, 16); border: 1px solid rgba(63, 185, 80, 62);"
-            f" border-radius: {r}px; padding: 3px 9px;"
+            f"color: {look.GREEN}; background: transparent; border: none; padding: 3px 7px;"
         )
 
         self.limit_btn = _hud_button("▲ 0 limit", look.AMBER, primary=False, tip="Continue limited sessions (c)")
         self.limit_btn.setObjectName("canvas-top-limit")
         self.limit_btn.setStyleSheet(
-            f"QPushButton {{ background: rgba(210, 153, 34, 20); color: {look.AMBER};"
-            f" border: 1px solid rgba(210, 153, 34, 85); border-radius: {r}px; padding: 3px 9px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background: rgba(210, 153, 34, 42); }}"
+            f"QPushButton {{ background: transparent; color: {look.AMBER};"
+            f" border: 1px solid transparent; border-radius: {r}px; padding: 3px 8px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
         )
         self.limit_btn.clicked.connect(self.limit_clicked)
         self.limit_btn.hide()
@@ -434,8 +433,8 @@ class TopHud(GlassCard):
     def set_mode(self, mode: str) -> None:
         self.mode = mode
         active = (
-            f"QPushButton {{ background: {self.accent}; color: #09090b; border: none; border-radius: 2px;"
-            f" padding: 3px 10px; font-weight: 700; }}"
+            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: none; border-radius: 2px;"
+            f" padding: 3px 10px; font-weight: 600; }}"
         )
         idle = (
             f"QPushButton {{ background: transparent; color: {look.MUTED}; border: none; border-radius: 2px;"
@@ -775,10 +774,8 @@ class CliLegend(QWidget):
         x = 4.0
         r = 3.6
 
-        # 1. Live (solid glowing green dot)
+        # 1. Live (clean solid green dot, no neon halo)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(95, 208, 147, 55))
-        p.drawEllipse(QPointF(x + r, cy), r + 2.2, r + 2.2)
         p.setBrush(QColor(look.GREEN))
         p.drawEllipse(QPointF(x + r, cy), r, r)
         x += r * 2 + 4.0
@@ -944,16 +941,16 @@ class NodeActionPill(GlassCard):
             b.setFixedHeight(22)
             if primary:
                 b.setStyleSheet(
-                    f"QPushButton {{ background: {accent}; color: #09090b; border: none;"
-                    f" border-radius: {r}px; padding: 0px 9px; font-weight: 700; }}"
-                    f"QPushButton:hover {{ background: #e68767; }}"
+                    f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid #383842;"
+                    f" border-radius: {r}px; padding: 0px 9px; font-weight: 600; }}"
+                    f"QPushButton:hover {{ background: #34343e; border-color: {accent}; }}"
                 )
             elif danger:
                 b.setStyleSheet(
                     f"QPushButton {{ background: {look.RAISED}; color: {look.MUTED};"
                     f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; }}"
-                    f"QPushButton:hover {{ background: rgba(232,96,96,45); color: #ffb4b4;"
-                    f" border-color: rgba(232,96,96,140); }}"
+                    f"QPushButton:hover {{ background: {look.LIFTED}; color: {look.RED};"
+                    f" border-color: #3a3a44; }}"
                 )
             else:
                 b.setStyleSheet(
@@ -1016,9 +1013,9 @@ class NodeActionPill(GlassCard):
             col = look.RED if context >= 0.85 else look.AMBER
             self.handover_btn.setText(f"Handover · {round(context * 100)}%")
             self.handover_btn.setStyleSheet(
-                f"QPushButton {{ background: rgba(210, 153, 34, 28); color: {col};"
-                f" border: 1px solid {col}; border-radius: {r}px; padding: 0px 8px; font-weight: 700; }}"
-                f"QPushButton:hover {{ background: rgba(210, 153, 34, 54); }}"
+                f"QPushButton {{ background: {look.RAISED}; color: {col};"
+                f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; font-weight: 600; }}"
+                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
             )
         else:
             self.handover_btn.setText("Handover")
