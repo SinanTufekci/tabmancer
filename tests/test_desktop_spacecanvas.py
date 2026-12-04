@@ -68,6 +68,8 @@ def test_canvas_mode_is_default_with_floating_huds_and_collapsible_left_rail(qap
         assert win.canvas.top_hud.isVisible() and win.canvas.bottom_hud.isVisible()
         assert win.canvas.activity_hud.isVisible() and win.canvas.zoom_hud.isVisible()
         assert win.toolbar.isHidden() and win.statusBar().isHidden()
+        assert win.menus.isHidden() and win.menu_btn.isVisible()
+        assert win.teams.include_recent is True
 
         # Bit sees elevated glass HUD roofs + floating team cluster perches in Canvas Mode
         win.teams.space.settle()

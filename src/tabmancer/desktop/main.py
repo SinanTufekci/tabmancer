@@ -79,6 +79,7 @@ from PySide6.QtWidgets import (
     QMenuBar,
     QSizePolicy,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -634,6 +635,7 @@ class MainWindow(QMainWindow):
         self.teams.space.zoom_changed.connect(self.canvas.zoom_hud.set_percent)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
         self.canvas.top_hud.limit_clicked.connect(self.continue_key)
+        self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
         self.canvas.top_hud.search_changed.connect(self.words_changed)
         self.canvas.top_hud.search_closed.connect(self.back_to_board)
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
@@ -677,10 +679,29 @@ class MainWindow(QMainWindow):
         self.menus = QMenuBar()  # its own, not menuBar(): setMenuWidget would drop that one
         column.addWidget(self.menus)
         self.topbar = QWidget()
-        self.topbar.setStyleSheet(f"background:{look.GROUND};")  # on the floor, as the menus
+        self.topbar.setObjectName("topbar")
+        self.topbar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.topbar.setStyleSheet(
+            f"QWidget#topbar {{ background:{look.GROUND}; border-bottom: 1px solid rgba(255,255,255,18); }}"
+        )
         row = QHBoxLayout(self.topbar)
-        row.setContentsMargins(12, 5, 12, 5)
-        row.setSpacing(18)
+        row.setContentsMargins(12, 6, 12, 6)
+        row.setSpacing(14)
+        self.menu_btn = QToolButton()
+        self.menu_btn.setObjectName("canvas-menu-btn")
+        self.menu_btn.setText("☰")
+        self.menu_btn.setFont(look.ui_font(10.5))
+        self.menu_btn.setFixedSize(28, 26)
+        self.menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.menu_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.menu_btn.setToolTip("Menu (Views, Session, Team, Settings, Help)")
+        self.menu_btn.setStyleSheet(
+            f"QToolButton {{ background: rgba(255,255,255,12); color: {look.TEXT};"
+            f" border: 1px solid rgba(255,255,255,28); border-radius: 7px; }}"
+            f"QToolButton:hover {{ background: rgba(255,255,255,26); }}"
+        )
+        self.menu_btn.clicked.connect(self.open_canvas_menu)
+        self.menu_btn.hide()
         self.brand = text_label(self.brand_words, self.accent, 10, bold=True)
         self.info = text_label("Reading your sessions…", look.MUTED, 9.5)
         self.info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # gives way first
@@ -696,6 +717,7 @@ class MainWindow(QMainWindow):
         self.usage.setText("")
         self.live = LiveDot()  # its dot alone drawn again as it breathes
         self.clock = text_label("", look.MUTED, 9.5, mono=True)
+        row.addWidget(self.menu_btn)
         row.addWidget(self.brand)
         row.addWidget(self.info, 1)
         for part in (self.pills, self.account, self.usage, self.live, self.clock):
@@ -2456,10 +2478,13 @@ class MainWindow(QMainWindow):
         if mode == "canvas":
             for dock in self.docks.values():
                 dock.hide()
+            self.menus.hide()
+            self.menu_btn.show()
             self.toolbar.hide()
             self.statusBar().hide()
             self.setContentsMargins(0, 0, 0, 0)
             self.teams.space.set_canvas_mode(True)
+            self.teams.set_include_recent(self.canvas.top_hud.show_all_space)
             self.canvas.setMaximumSize(16777215, 16777215)
             self.canvas.attach(self.teams, self.sessions_shown, self.rail, self.token_panel, self.drawer)
             left_col, tok_fold = frame.load_canvas_prefs()
@@ -2473,6 +2498,9 @@ class MainWindow(QMainWindow):
             self.canvas.hide()
             self.canvas.setMaximumSize(0, 0)
             self.teams.space.set_canvas_mode(False)
+            self.teams.set_include_recent(False)
+            self.menu_btn.hide()
+            self.menus.show()
             self.toolbar.show()
             self.statusBar().show()
             self.setContentsMargins(10, 0, 10, 4)
@@ -2575,15 +2603,31 @@ class MainWindow(QMainWindow):
                     st_words, tone = VM.state_of(s)[:2]
                 else:
                     st_words, tone = VM.STATUS[s.status]
+                clean_st = st_words.lstrip("●▲◐✓‖○×? ").strip()
                 col = (look.RED if tone.startswith("your-turn")
                        else (look.AMBER if tone.startswith("to-continue")
                              else (look.GREEN if tone in ("open", "working") else look.MUTED)))
                 title = s.project or actions.clip(s.title, 22)
-                sub = actions.clip(f"{st_words} · {s.title}" if s.title else st_words, 36)
+                sub = f"{clean_st} · {s.title}" if s.title else clean_st
                 items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active)))
             self.canvas.activity_hud.set_items(items)
         if snap is not None and self.workspace_mode == "canvas":
             self.canvas.layout_huds()
+
+    def canvas_scope_changed(self, show_all: bool) -> None:
+        self.teams.set_include_recent(show_all)
+        self.teams.space.fit()
+        self.canvas.layout_huds()
+
+    def open_canvas_menu(self) -> None:
+        """Unified dropdown menu from top-left ☰ button in Canvas Mode (replaces bulky QMenuBar)."""
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        for act in self.menus.actions():
+            sub = act.menu()
+            if sub is not None:
+                menu.addMenu(sub)
+        menu.popup(self.menu_btn.mapToGlobal(QPoint(0, self.menu_btn.height() + 4)))
 
     def canvas_extra_floors(self) -> list[tuple[str, QRect, int, tuple[int, int]]]:
         """Floating spatial cluster perches inside GraphSpace when Canvas Space is active."""

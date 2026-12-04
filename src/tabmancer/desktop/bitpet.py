@@ -1450,8 +1450,8 @@ class Speech(QWidget):
         self._last: tuple[str, str, QRect, int, bool] | None = None
         self.hide()
 
-    def say(self, words: str, colour: str, over: QRect) -> None:
-        """words, at over (Bit's picture in the window, or where it would stand)."""
+    def say(self, words: str, colour: str, over: QRect, top_bound: int = 0) -> None:
+        """words, at over (Bit's picture in the window, or where it would stand), staying below top_bound."""
         window = self.parentWidget()
         if words != self.words:
             self.words = words
@@ -1461,10 +1461,25 @@ class Speech(QWidget):
         self.colour = colour
         wide, high = self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1] + BUBBLE_TAIL
         most = max(BUBBLE_EDGE, window.width() - wide - BUBBLE_EDGE)
-        x = max(BUBBLE_EDGE, min(over.center().x() - wide // 2, most))
-        self.below = over.top() - BUBBLE_GAP - high < 0
-        y = over.bottom() + 1 + BUBBLE_GAP if self.below else over.top() - BUBBLE_GAP - high
-        self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
+        if over.top() - BUBBLE_GAP - high < 0:
+            x = max(BUBBLE_EDGE, min(over.center().x() - wide // 2, most))
+            self.below = True
+            y = over.bottom() + 1 + BUBBLE_GAP
+            self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
+        elif over.top() - BUBBLE_GAP - high < top_bound:
+            # Beside Bit in the open sky so the bubble never covers the window's top bar or logo
+            self.below = False
+            if over.center().x() < window.width() // 2:
+                x = min(most, over.right() + BUBBLE_GAP + 4)
+            else:
+                x = max(BUBBLE_EDGE, over.left() - wide - BUBBLE_GAP - 4)
+            y = max(top_bound + 4, over.center().y() - high // 2)
+            self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
+        else:
+            x = max(BUBBLE_EDGE, min(over.center().x() - wide // 2, most))
+            self.below = False
+            y = over.top() - BUBBLE_GAP - high
+            self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
         shape = QRect(x, y, wide, high)
         state = (words, colour, shape, self.point, self.below)
         if self.isVisible() and state == self._last:
@@ -1968,7 +1983,7 @@ class Stage(QObject):
         self.card.hide()
 
     def speak(self, words: str, colour: str, over: QRect) -> None:
-        self.speech.say(words, colour, over)
+        self.speech.say(words, colour, over, top_bound=self.area().top())
         self.raise_all()
 
     def hush(self) -> None:

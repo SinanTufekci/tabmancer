@@ -889,8 +889,12 @@ class GraphSpace(QWidget):
         top = min(n.y - n.radius for n in nodes) - FIT_PAD
         bottom = max(n.y - n.radius + n.below for n in nodes) + FIT_PAD
         above = TEAM_ABOVE + 6 if any(n.team for n in nodes) else 0.0
-        s = min(self.width() / max(1.0, right - left), (self.view_height() - above) / max(1.0, bottom - top))
-        s = max(0.2, min(FOCUS_MOST if focus is not None else FIT_MOST, s))
+        # In full-bleed Canvas Mode, frame safely inside the open centre sky between floating side HUDs
+        usable_w = max(240.0, self.width() - (640.0 if self.canvas_mode and self.width() > 1040 else 0.0))
+        usable_h = max(200.0, self.view_height() - above - (136.0 if self.canvas_mode and self.height() > 480 else 0.0))
+        s = min(usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top))
+        top_s = FOCUS_MOST if focus is not None else (1.55 if self.canvas_mode else FIT_MOST)
+        s = max(0.2, min(top_s, s))
         self.aim = Camera((left + right) / 2, (top + bottom) / 2 - above / 2 / s, s)
 
     def neighbours(self, key: str) -> set[str]:
@@ -1468,32 +1472,47 @@ def clip(words: str, most: int) -> str:
     return words if len(words) <= most else words[:most - 1].rstrip() + "…"
 
 
-def lone_of(snap: DashSnapshot) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
-    """The open sessions in no team (the table's OPEN NOW, hidden ones left out), each a dot of its own: its
-    title and its model as the table says them; tied to you while it waits for you or needs you."""
+def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
+            recent_limit: int = 12) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
+    """Lone sessions (no team, not hidden) as space nodes. Classic dock shows open ones alone; Canvas Space
+    can also display actionable & recent sessions so the spatial universe stays rich and navigable."""
     members: list[Member] = []
     links: dict[tuple[str, str], tuple[str, int]] = {}
+    recent_added = 0
     for view in snap.view.sessions:
-        if not view.open or view.team is not None or view.hidden:
+        if view.team is not None or view.hidden:
             continue
+        if not view.open:
+            if not include_recent or recent_added >= recent_limit:
+                continue
+            recent_added += 1
         session = snap.sessions.get(view.id)
         model = session.model if session is not None and session.model and not session.model.startswith("<") else ""
         fell = session is not None and bool(session.fell_back) and session.exit is Exit.RUNNING
         effort = VM.effort_of(session, False) if session is not None else ""
         told = VM.MemberView("", False, "", view.id, view.state, view.label, view.tone, cli=view.cli, model=model,
                              effort=effort)
-        member = Member("", clip(view.title or view.project or "(no title yet)", LONE_MOST), False,
-                        lone_state(view.tone), view.cli, VM.model_words(told) + (" ↓" if fell else ""),
-                        look.AMBER if fell else look.TEXT, view.id, view.project or "")
+        if view.open:
+            st = lone_state(view.tone)
+            sub = VM.model_words(told) + (" ↓" if fell else "")
+            sub_col = look.AMBER if fell else look.TEXT
+            label = clip(view.title or view.project or "(no title yet)", LONE_MOST)
+        else:
+            st = "stopped" if view.tone.startswith("to-continue") else "idle"
+            short_st = view.label.lstrip("●▲◐✓‖○×? ").strip()
+            sub = short_st if view.tone.startswith("to-continue") else (VM.model_words(told) or short_st)
+            sub_col = look.AMBER if view.tone.startswith("to-continue") else look.MUTED
+            label = clip(view.project or view.title or "(no title yet)", LONE_MOST)
+        member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "")
         members.append(member)
-        if view.tone.startswith("your-turn"):
+        if view.open and view.tone.startswith("your-turn"):
             links[pair(member.key, YOU)] = ("you", 0)
     return members, links
 
 
-def members_of(snap: DashSnapshot) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
+def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
     """Each open member of every team (as the table says its model), and the wires: two members who
-    talked (bus), a member and you; then the open lone sessions (lone_of)."""
+    talked (bus), a member and you; then the lone sessions (lone_of)."""
     members: list[Member] = []
     links: dict[tuple[str, str], tuple[str, int]] = {}
     for view in snap.view.teams:
@@ -1511,7 +1530,7 @@ def members_of(snap: DashSnapshot) -> tuple[list[Member], dict[tuple[str, str], 
             if a is None or b is None or a == b:
                 continue
             links[pair(a, b)] = ("you" if YOU in (a, b) else "bus", count)
-    lone, ties = lone_of(snap)
+    lone, ties = lone_of(snap, include_recent=include_recent)
     return members + lone, links | ties
 
 
@@ -1564,6 +1583,7 @@ class TeamsSpace(QWidget):
         self.cards = TeamsPanel(accent)
         self.teams, self.none = self.cards.teams, self.cards.none
         self.narrow = NARROW
+        self.include_recent = False
         self.messages = Messages()
         self.snap: DashSnapshot | None = None
         self.fed: DashSnapshot | None = None  # the snapshot the cards were set with last (fed while shown)
@@ -1600,9 +1620,15 @@ class TeamsSpace(QWidget):
             return str(teams) if teams else ""
         return f"{teams} {'team' if teams == 1 else 'teams'} · {lone} lone" if teams else f"{lone} lone"
 
+    def set_include_recent(self, on: bool) -> None:
+        if self.include_recent != on:
+            self.include_recent = on
+            if self.snap is not None:
+                self.set(self.snap)
+
     def set(self, snap: DashSnapshot) -> None:
         self.snap = snap
-        members, links = members_of(snap)
+        members, links = members_of(snap, include_recent=self.include_recent)
         self.space.set_members(members, links, len(snap.view.teams))
         for a, b in self.messages.new(snap, members):
             self.space.send(a, b)
