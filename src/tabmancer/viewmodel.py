@@ -726,31 +726,57 @@ def live_words(sessions: list[Session], every: float) -> str:
 BAR_GAP = ("   ", "")
 
 
-def usage_parts(limits: list, agy_parts: list[tuple[str, str]] | tuple = (), agy_first: bool = False,
+def _limit_bar(limit, label: str, now: datetime | None = None) -> list[tuple[str, str]]:
+    """Render one usage.Limit as an 8-cell bar with used % and optional reset countdown."""
+    tone = "ok" if limit.percent < 60 else "low" if limit.percent < 85 else "out"
+    filled = round(limit.percent / 100 * 8)
+    out = [(f"{label} ", "muted"), ("▰" * filled, tone), ("▱" * (8 - filled), "empty"),
+           (f" {limit.percent}%", f"bold {tone}")]
+    left = until(limit.resets, now)
+    if left:
+        # No ↻: some fonts draw it two cells wide, right over the time.
+        out.append((f" · {left}", "muted"))
+    return out
+
+
+def agy_bar_items(bar: dict | None) -> list:
+    """What usage_parts renders for Antigravity: its unified Limit bars when fresh, else fallback status parts."""
+    if not bar:
+        return []
+    return list(bar.get("limits") or bar.get("parts") or [])
+
+
+def usage_parts(limits: list, agy_parts: list | tuple = (), agy_first: bool = False,
                 now: datetime | None = None) -> list[tuple[str, str]]:
     """The plan limits (usage.Limit) as small bars of 8: green, then amber from 60 %, red from 85 %,
     each with the time it lifts. Per-model weekly limits only once they are half full. agy_parts:
-    where agy's chain stands (agy.bar_view), 'agy Neon 54% left · Hydrogen 31% left', after the
-    plan limits, or before them with agy the main CLI (agy_first)."""
+    Antigravity's unified Limit bars (same 8-cell bar style as Claude Code & Codex) or fallback status
+    tuples ('Antigravity quota not read', 'unknown'), shown after the plan limits or first when
+    Antigravity is the main CLI (agy_first)."""
     plan: list[tuple[str, str]] = []
     for limit in limits:
         if limit.label not in ("session", "week") and not limit.label.startswith("codex ") and limit.percent < 50:
             continue  # per-model weekly limits only matter once they fill up
-        tone = "ok" if limit.percent < 60 else "low" if limit.percent < 85 else "out"
-        filled = round(limit.percent / 100 * 8)
         if plan:
             plan.append(BAR_GAP)
-        plan += [(f"{limit.label} ", "muted"), ("▰" * filled, tone), ("▱" * (8 - filled), "empty"),
-                 (f" {limit.percent}%", f"bold {tone}")]
-        left = until(limit.resets, now)
-        if left:
-            # No ↻: some fonts draw it two cells wide, right over the time.
-            plan.append((f" · {left}", "muted"))
+        plan += _limit_bar(limit, limit.label, now)
     chain: list[tuple[str, str]] = []
-    for i, (words, tone) in enumerate(agy_parts):
-        named = words.startswith(f"{agy.NAME} ")  # "Antigravity quota read 14:59" names it itself: not twice
-        chain += [(" · " if i else "" if named else f"{agy.NAME} ", "muted"),
-                  (words, {"ok": "ok", "low": "low", "out": "bold out"}.get(tone, "muted"))]
+    prefix = f"{agy.NAME} "
+    shown_agy_bar = False
+    for i, item in enumerate(agy_parts):
+        if hasattr(item, "percent") and hasattr(item, "label"):
+            if chain:
+                chain.append(BAR_GAP)
+            label = item.label
+            if shown_agy_bar and label.startswith(prefix):
+                label = label[len(prefix):]
+            chain += _limit_bar(item, label, now)
+            shown_agy_bar = True
+        else:
+            words, tone = item
+            named = words.startswith(prefix)  # "Antigravity quota read 14:59" names it itself: not twice
+            chain += [(" · " if i else "" if named else prefix, "muted"),
+                      (words, {"ok": "ok", "low": "low", "out": "bold out"}.get(tone, "muted"))]
     if plan and chain:
         return [*chain, BAR_GAP, *plan] if agy_first else [*plan, BAR_GAP, *chain]
     return plan or chain

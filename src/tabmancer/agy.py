@@ -290,24 +290,27 @@ _CONVERSATION_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{7,63}")
 STEP_AT_WORK = (2, 8)  # running (a tool, a command), generating (the model writing)
 
 
+_DB_LOCKED = -1  # transient SQLite read contention during checkpoint/write: preserve previous live_state
+
+
 def _newest_step(session_id: str) -> int | None:
     """The status of the agy conversation's newest step that has been reached, from its own db, read
-    only; None when there is none or it cannot be read."""
+    only; None when there is none, _DB_LOCKED on transient SQLite lock/error."""
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
         return None  # "agy:<member>" before its conversation is known, or anything odd
     path = home() / "conversations" / f"{session_id}.db"
     if not path.is_file():
         return None
     try:
-        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=1)
+        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
     except sqlite3.Error:
-        return None
+        return _DB_LOCKED
     try:
         marks = ",".join("?" * len(STEP_NOT_REACHED))
         row = con.execute(f"SELECT status FROM steps WHERE status NOT IN ({marks}) ORDER BY idx DESC LIMIT 1",
                           STEP_NOT_REACHED).fetchone()
     except sqlite3.Error:
-        return None
+        return _DB_LOCKED
     finally:
         con.close()
     return row[0] if row is not None and isinstance(row[0], int) else None
@@ -326,6 +329,8 @@ def step_state(session_id: str) -> str:
     read-only query: the caller keeps it to recently active conversations, as a step left running
     by a killed agy stays "busy" in its db."""
     status = _newest_step(session_id)
+    if status == _DB_LOCKED:
+        return ""
     return "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else ""
 
 
@@ -491,15 +496,43 @@ TASK_SLACK = 5  # seconds: a command begun as agy came up is its own, whatever t
 
 
 WAL_MAX_AGE = timedelta(hours=24)  # fallback age bound when a fresh agy's process start time is unreadable
+SHM_MAX_AGE = timedelta(hours=2)  # active SQLite WAL shared-memory index (.db-shm): deleted on clean close
 WAL_SLACK = timedelta(minutes=2)
 
 
-def _active_wal(session_id: str, since: datetime | None = None, now: datetime | None = None) -> bool:
-    """Whether this conversation holds an uncheckpointed SQLite WAL (size > 0): agy keeps a non-empty
-    WAL while a conversation is open in a running agy.exe — even when idle at the prompt with
-    not_fully_idle=0 — and checkpoints it to 0 bytes on clean exit."""
+def _active_shm(session_id: str, since: datetime | None = None, now: datetime | None = None) -> bool:
+    """Whether this conversation holds an active SQLite WAL shared-memory file (.db-shm, size > 0).
+    In WAL mode SQLite keeps .db-shm on disk for the entire lifetime of an open connection — even when
+    a checkpoint truncates .db-wal to 0 bytes — and removes both .db-shm and .db-wal on clean exit."""
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
         return False
+    conv = home() / "conversations"
+    shm = conv / f"{session_id}.db-shm"
+    try:
+        st = shm.stat()
+    except OSError:
+        return False
+    if st.st_size <= 0:
+        return False
+    times = [st.st_mtime]
+    for suffix in (".db-wal", ".db"):
+        try:
+            times.append((conv / f"{session_id}{suffix}").stat().st_mtime)
+        except OSError:
+            pass
+    mtime = datetime.fromtimestamp(max(times))
+    if since is not None:
+        return mtime >= since - WAL_SLACK
+    return (now or datetime.now()) - mtime <= SHM_MAX_AGE
+
+
+def _active_wal(session_id: str, since: datetime | None = None, now: datetime | None = None) -> bool:
+    """Whether this conversation holds an active SQLite WAL: either an open .db-shm index (survives
+    mid-session checkpoints that truncate .db-wal to 0 bytes) or an uncheckpointed non-empty .db-wal."""
+    if not _CONVERSATION_ID.fullmatch(session_id or ""):
+        return False
+    if _active_shm(session_id, since=since, now=now):
+        return True
     wal = home() / "conversations" / f"{session_id}.db-wal"
     try:
         st = wal.stat()
@@ -518,9 +551,40 @@ def _loaded(rows: list[dict]) -> set[str]:
     return {str(row.get("conversation_id") or "") for row in rows if row.get("not_fully_idle")} - {""}
 
 
+def _shm_open(rows: list[dict] | None = None, now: datetime | None = None, *,
+              require_loaded: bool = False) -> set[str]:
+    """Top-level, non-killed conversations currently holding a live SQLite .db-shm file.
+    Catches conversations open in any Antigravity host (or switched via /new or /resume inside agy.exe)
+    so they stay steadily online between turns instead of flickering offline when step_state pauses.
+    When no agy.exe process is running (require_loaded=True), also requires the index row to be marked
+    not_fully_idle so stale/read-only SHM leftovers after agy.exe exits are never treated as open."""
+    conv = home() / "conversations"
+    if not conv.is_dir():
+        return set()
+    by_id = {str(r.get("conversation_id") or ""): r for r in (rows or []) if r.get("conversation_id")}
+    now = now or datetime.now()
+    found: set[str] = set()
+    try:
+        entries = list(conv.glob("*.db-shm"))
+    except OSError:
+        return set()
+    for path in entries:
+        sid = path.name.removesuffix(".db-shm")
+        if not _CONVERSATION_ID.fullmatch(sid):
+            continue
+        row = by_id.get(sid)
+        if row is not None and (row.get("nesting_depth") or row.get("killed")):
+            continue
+        if require_loaded and not (row is not None and row.get("not_fully_idle")):
+            continue
+        if _active_shm(sid, now=now):
+            found.add(sid)
+    return found
+
+
 def _loaded_live(rows: list[dict], processes: list[tuple[int, str]] | None = None) -> set[str]:
     """Conversations currently loaded in an unnamed agy.exe: rows marked not_fully_idle plus top-level,
-    non-killed conversations that hold an active non-empty SQLite WAL (so an idle fresh agy waiting at
+    non-killed conversations that hold an active SQLite WAL/SHM (so an idle fresh agy waiting at
     its prompt stays open instead of dropping to done)."""
     found = _loaded(rows)
     since: datetime | None = None
@@ -539,16 +603,20 @@ def _loaded_live(rows: list[dict], processes: list[tuple[int, str]] | None = Non
 
 
 def open_conversations(rows: list[dict] | None = None) -> set[str] | None:
-    """The agy conversations open now: those a running agy resumed by id and, while an agy runs that
-    names none, those the index marks loaded or holding an active WAL (rows: the index as just read,
-    else it is read). None when processes are not listed here."""
+    """The agy conversations open now: those a running agy resumed by id, any conversation actively
+    holding a live SQLite .db-shm handle (e.g. switched inside agy or hosted by Antigravity), and while
+    an unnamed agy runs, those the index marks loaded or holding an active WAL. None when processes are
+    not listed here."""
     agys = _running_agys()
     if agys is None:
         return None
     named = {sid for sid in agys if sid}
+    need_rows = "" in agys or not agys
+    loaded_rows = rows if rows is not None else (_rows() if need_rows else None)
+    live_shm = _shm_open(loaded_rows, require_loaded=not agys)
     if "" not in agys:
-        return named
-    return named | _loaded_live(_rows() if rows is None else rows, _agy_processes())
+        return named | live_shm
+    return named | live_shm | _loaded_live(loaded_rows or [], _agy_processes())
 
 
 def live_state(session_id: str, now: datetime | None = None) -> str:
@@ -569,7 +637,10 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
     if session.cli != "agy":
         return session
     if opened is not None and session.session_id in opened:
-        state = step_state(session.session_id) or "idle"
+        status = _newest_step(session.session_id)
+        if status == _DB_LOCKED and session.exit is Exit.RUNNING and session.live_state:
+            return session  # transient SQLite checkpoint lock: hold current state instead of flickering
+        state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else "idle"
         work = background_work(session.session_id) if state == "idle" else []  # its turn over: what it left running
         if work:
             state = "aside"
@@ -582,6 +653,8 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
         if (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, state):
             return session
         return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
+    if session.exit is Exit.RUNNING and _newest_step(session.session_id) == _DB_LOCKED:
+        return session  # transient SQLite lock while active: do not drop offline
     closed = (opened is not None and _CONVERSATION_ID.fullmatch(session.session_id or "") is not None
               and session.live_state in ("idle", "resting", "aside"))
     if session.exit is Exit.RUNNING and (session.live_state in LIVE_STATES or closed):
@@ -1282,8 +1355,13 @@ def model_flags(model: str, options: tuple[str, ...] | list[str] = (), session_i
 # Read from the saved quota only (load_quota): showing it never runs agy.
 
 def _local(moment: datetime | None) -> datetime | None:
-    """A moment as local time without a zone, as the dashboard's other times are."""
-    return moment.astimezone().replace(tzinfo=None) if moment is not None else None
+    """A moment as local time without a zone, as the dashboard's other times are (Unix epoch 1970 -> None)."""
+    if moment is None or moment.year <= 1970:
+        return None
+    try:
+        return moment.astimezone().replace(tzinfo=None)
+    except OSError:
+        return None
 
 
 def standing(model: str, usage: dict | None = None, now: datetime | None = None) -> dict:
@@ -1416,33 +1494,80 @@ def all_out(usage: dict | None = None, now: datetime | None = None) -> datetime 
     return None if any(back is None for back in backs) else min(b for b in backs if b is not None)
 
 
-def bar_view(usage: dict | None = None, now: datetime | None = None) -> dict:
-    """agy's chain as the dashboard's top bar and Bit say it, with no UI in it (a Qt front end reads
-    it too). From the saved quota only: it never runs agy. {} when agy is not installed; else
+def bar_limits(usage: dict | None = None, now: datetime | None = None) -> list:
+    """Shared Antigravity quota rows for the chain's models as usage.Limit objects (used %, 5h before week),
+    matching Claude Code and Codex in the top bar. Never duplicates models that share a family bucket, and
+    returns [] when the saved quota is missing or stale (unless every chain model is noted out locally)."""
+    from .usage import Limit
 
-    - 'parts': [(words, tone)] for each model of the chain, tone 'ok' | 'low' | 'out' | 'unknown':
-      ('Neon 54% left', 'ok'), ('Neon out till 14:00', 'out'), ('Neon ?', 'unknown'); or one part
-      ('agy quota not read', 'unknown') / ('agy quota read 09:12', 'unknown') when nothing is known now.
+    now = now or datetime.now(timezone.utc)
+    local_now = _local(now)
+    quota = _quota(usage)
+    back = all_out(quota, now)
+    out: list[tuple[int, str, object]] = []
+    if _fresh(quota, now) is not None:
+        rows = quota.get("rows") or []
+        families: set[str] = set()
+        for model in chain():
+            families.update(_families(model, rows))
+        multi = len(families) > 1
+        seen: dict[tuple[str, str], Limit] = {}
+        for family, limit, remaining, *rest in rows:
+            fam = str(family).strip()
+            if fam not in families:
+                continue
+            left = _percent(remaining)
+            if left is None:
+                continue
+            text = str(limit).lower()
+            span = "5h" if "five" in text else "week" if "week" in text else "limit"
+            used = round(max(0.0, min(100.0, 100.0 - left)))
+            resets = _local(_utc(str(rest[0] if rest else "")))
+            if resets is not None and local_now is not None and resets <= local_now:
+                used, resets = 0, None
+            label = f"{NAME} {fam.replace('Models', 'models')} {span}" if multi else f"{NAME} {span}"
+            key = (fam, span)
+            prev = seen.get(key)
+            if prev is None or used > prev.percent:
+                seen[key] = Limit(label, used, resets, f"{resets:%b %d, %H:%M}" if resets else "")
+        rank = {"5h": 0, "week": 1}
+        for (_fam, span), lim in seen.items():
+            out.append((rank.get(span, 2), lim.label, lim))
+    limits = [lim for _, _, lim in sorted(out, key=lambda item: (item[0], item[1]))]
+    if back is not None:
+        local_back = _local(back)
+        if limits:
+            if all(lim.percent < 100 for lim in limits):
+                first = limits[0]
+                limits[0] = Limit(first.label, 100, local_back or first.resets, first.resets_text)
+        else:
+            limits = [Limit(f"{NAME} 5h", 100, local_back, f"{local_back:%b %d, %H:%M}" if local_back else "")]
+    return limits
+
+
+def bar_view(usage: dict | None = None, now: datetime | None = None) -> dict:
+    """Antigravity's quota as the dashboard's top bar, monitor, and Bit show it, with no UI in it.
+    From the saved quota only: it never runs agy. {} when agy is not installed; else
+
+    - 'limits': [usage.Limit] for the chain's shared Gemini quota windows (5h, week; used % + reset time),
+      rendered in the exact same 8-cell bar style as Claude Code and Codex; [] when not read or stale.
+    - 'parts': [(words, tone)] compact summary for pills or stale/unread fallback
+      ('Antigravity 5h 52%', 'ok') or ('Antigravity quota not read', 'unknown').
     - 'all_out': when the first model is back (local time) while every model is out; else None.
-    - 'said': what Bit says while all are out ('agy: Neon and Hydrogen out until …'); else ''.
+    - 'said': what Bit says while all are out ('Antigravity: Neon and Hydrogen out until …'); else ''.
     """
     now = now or datetime.now(timezone.utc)
     usage = usage if usage is not None else load_quota()  # read once for all of it
     view = quota_view(usage, now)
     if not view:
         return {}
-    here = _local(now)
-    parts: list[tuple[str, str]] = []
-    for model in view["chain"]:
-        back, left = model["back"], model["left"]
-        if back is not None:
-            when = f"{back:%H:%M}" if back.date() == here.date() else f"{back:%a %H:%M}"
-            parts.append((f"{model['name']} out till {when}", "out"))
-        elif left is None:
-            parts.append((f"{model['name']} ?", "unknown"))
-        else:
-            parts.append((f"{model['name']} {left:.0f}% left", "low" if left < LOW_LEFT else "ok"))
-    if all(tone == "unknown" for _, tone in parts):
+    limits = bar_limits(usage, now)
+    if limits:
+        parts = [
+            (f"{lim.label} {lim.percent}%", "ok" if lim.percent < 60 else "low" if lim.percent < 85 else "out")
+            for lim in limits
+        ]
+    else:
         read_at = view["read_at"]
         parts = [(f"{NAME} quota not read" if read_at is None else f"{NAME} quota read {read_when(read_at)}", "unknown")]
     back = all_out(usage, now)
@@ -1450,7 +1575,7 @@ def bar_view(usage: dict | None = None, now: datetime | None = None) -> dict:
     if back is not None:
         quota = _quota(usage)
         said = f"{NAME}: " + out_words([(m, b) for m in chain() if (b := _out_until(m, quota, now)) is not None])
-    return {"parts": parts, "all_out": _local(back), "said": said}
+    return {"limits": limits, "parts": parts, "all_out": _local(back), "said": said}
 
 
 # --- a run that failed on quota ----------------------------------------------------------------

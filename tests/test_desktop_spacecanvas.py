@@ -603,3 +603,64 @@ def test_canvas_scope_persists_across_restarts(qapp, tmp_path, monkeypatch) -> N
             qapp.processEvents()
 
 
+def test_cli_legend_displays_antigravity_and_node_pill_supports_pin(qapp) -> None:
+    """CliLegend paints 'Antigravity' (never 'agy') and NodeActionPill toggles Pin/Unpin."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QPainter
+
+    from tabmancer.desktop import spacecanvas as SC
+
+    legend = SC.CliLegend()
+    legend.resize(280, 24)
+    drawn: list[str] = []
+    orig_draw_text = QPainter.drawText
+
+    class RecordingPainter(QPainter):
+        def drawText(self, *args):
+            if args and isinstance(args[-1], str):
+                drawn.append(args[-1])
+            return orig_draw_text(self, *args)
+
+    orig_qpainter = SC.QPainter
+    SC.QPainter = RecordingPainter
+    try:
+        legend.grab()
+    finally:
+        SC.QPainter = orig_qpainter
+    assert "Antigravity" in drawn
+    assert "agy" not in drawn
+    legend.deleteLater()
+
+    canvas = SC.SpaceCanvas("#d97757")
+    canvas.resize(1200, 760)
+    canvas.show()
+    qapp.processEvents()
+    fired: list[tuple[str, str, str]] = []
+    canvas.action_pill.action_triggered.connect(lambda a, t, s: fired.append((a, t, s)))
+
+    canvas.show_node_actions("", "s-pin", QPoint(600, 380), live=True, context=0.2, pinned=False)
+    assert canvas.action_pill.pin_btn.isVisible() and canvas.action_pill.pin_btn.text() == "Pin"
+    canvas.action_pill.pin_btn.click()
+    assert fired == [("pin", "", "s-pin")]
+
+    canvas.show_node_actions("", "s-pin", QPoint(600, 380), live=True, context=0.2, pinned=True)
+    assert canvas.action_pill.pin_btn.text() == "Unpin"
+
+    canvas.close()
+    canvas.deleteLater()
+    qapp.processEvents()
+
+
+def test_canvas_node_pins_persist_in_frame(tmp_path, monkeypatch) -> None:
+    """frame.save_canvas_pins / load_canvas_pins round-trips pinned world coordinates cleanly."""
+    from tabmancer.desktop import frame
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    assert frame.load_canvas_pins() == {}
+    frame.save_canvas_pins({"sess-a": (42.5, -18.2), "sess-b": (120.0, 95.0)})
+    assert frame.load_canvas_pins() == {"sess-a": (42.5, -18.2), "sess-b": (120.0, 95.0)}
+    frame.save_canvas_pins({})
+    assert frame.load_canvas_pins() == {}
+
+
+

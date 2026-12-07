@@ -240,6 +240,25 @@ def save_canvas_links(links: list[tuple[str, str]] | set[tuple[str, str]]) -> No
     merge_json(LAYOUT_FILE, canvas_links=[[a, b] for a, b in clean])
 
 
+def load_canvas_pins() -> dict[str, tuple[float, float]]:
+    """Saved pinned world coordinates for sessions on the Canvas Space ({session_id: (x, y)})."""
+    raw = read_json(LAYOUT_FILE)
+    kept = raw.get("canvas_pins") if isinstance(raw, dict) else None
+    out: dict[str, tuple[float, float]] = {}
+    if isinstance(kept, dict):
+        for sid, pos in kept.items():
+            if (isinstance(sid, str) and sid and isinstance(pos, list | tuple) and len(pos) == 2
+                    and isinstance(pos[0], int | float) and isinstance(pos[1], int | float)
+                    and not isinstance(pos[0], bool) and not isinstance(pos[1], bool)):
+                out[sid] = (float(pos[0]), float(pos[1]))
+    return out
+
+
+def save_canvas_pins(pins: dict[str, tuple[float, float]]) -> None:
+    clean = {sid: [round(float(x), 1), round(float(y), 1)] for sid, (x, y) in pins.items() if sid}
+    merge_json(LAYOUT_FILE, canvas_pins=clean)
+
+
 def place_new(window: QMainWindow, known: set[str] | None, dock: QDockWidget, beside: list[QDockWidget],
               area: Qt.DockWidgetArea, over: QDockWidget | None = None) -> None:
     """A panel the kept layout did not know: over the panel named by over when that one is docked (the

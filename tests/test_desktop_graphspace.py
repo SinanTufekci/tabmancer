@@ -783,3 +783,164 @@ def test_before_the_first_reading_it_says_it_is_reading_not_that_there_are_no_te
     space.set_members([], {}, 0)
     space.grab()
     assert space.read and G.NO_TEAMS in said and G.READING not in said
+
+
+def test_pinning_locks_node_in_place_and_drag_does_not_auto_pin(qapp):
+    space, clock = made(qapp, members())
+    space.set_canvas_mode(True)
+    run(space, clock)
+
+    pin_events = []
+    space.pins_changed.connect(pin_events.append)
+
+    # Explicit pin_session locks position against layout forces
+    assert space.pin_session("shop-api-id") is True
+    assert space.is_pinned("shop-api-id") is True
+    api = space.space.nodes["shop/api"]
+    px, py = api.x, api.y
+    space.space.wake(1.0)
+    for _ in range(15):
+        space.space.tick()
+    assert api.x == pytest.approx(px) and api.y == pytest.approx(py)
+    assert not space.grab().isNull()  # amber pin badge renders cleanly
+
+    # Dragging an unpinned node in Canvas Space does NOT auto-pin it
+    start = screen(space, "shop/ui").toPoint()
+    dest = start + QPoint(55, 25)
+    QTest.mousePress(space, Qt.MouseButton.LeftButton, pos=start)
+    space.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(dest), QPointF(),
+                                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    for _ in range(8):
+        clock.at += 0.016
+        space.on_frame()
+    QTest.mouseRelease(space, Qt.MouseButton.LeftButton, pos=dest)
+    assert space.is_pinned("shop-ui-id") is False
+    assert "shop-ui-id" not in space.pinned_positions
+
+    # Dragging an already-pinned node keeps it pinned and updates its saved coordinates
+    api_start = screen(space, "shop/api").toPoint()
+    api_dest = api_start + QPoint(35, -20)
+    QTest.mousePress(space, Qt.MouseButton.LeftButton, pos=api_start)
+    space.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(api_dest), QPointF(),
+                                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    for _ in range(8):
+        clock.at += 0.016
+        space.on_frame()
+    QTest.mouseRelease(space, Qt.MouseButton.LeftButton, pos=api_dest)
+    assert space.is_pinned("shop-api-id") is True
+    assert space.pinned_positions["shop-api-id"][0] != pytest.approx(px, abs=1.0)
+
+    # Restoring pins in a fresh GraphSpace spawns the node right at its saved coordinates
+    saved = dict(space.pinned_positions)
+    fresh, fresh_clock = made(qapp)
+    fresh.set_canvas_mode(True)
+    fresh.set_pinned_positions(saved)
+    fresh.set_members(members())
+    run(fresh, fresh_clock)
+    assert fresh.space.nodes["shop/api"].pinned is True
+    assert fresh.space.nodes["shop/api"].x == pytest.approx(saved["shop-api-id"][0], abs=0.2)
+    assert fresh.space.nodes["shop/api"].y == pytest.approx(saved["shop-api-id"][1], abs=0.2)
+
+    # Unpin single and unpin_all release nodes back to physics
+    assert fresh.unpin_session("shop-api-id") is True
+    assert not fresh.is_pinned("shop-api-id") and not fresh.space.nodes["shop/api"].pinned
+    assert fresh.pin_session("shop-ui-id") is True
+    assert fresh.unpin_all() == 1
+    assert fresh.pinned_positions == {} and all(not n.pinned for n in fresh.space.nodes.values())
+
+
+def test_activity_msg_triggers_live_packet_pulse(qapp):
+    space, clock = made(qapp, members(states={"api": "working"}))
+    run(space, clock)
+    assert space.flights == []
+
+    updated = [
+        G.Member("shop", "lead", True, "idle", "claude", "opus", session="shop-lead-id"),
+        G.Member("shop", "api", False, "working", "claude", "opus", session="shop-api-id", activity="Msg → ui"),
+        G.Member("shop", "ui", False, "idle", "claude", "opus", session="shop-ui-id"),
+        G.Member("shop", "tests", False, "idle", "claude", "opus", session="shop-tests-id"),
+    ]
+    space.set_members(updated)
+    assert len(space.flights) == 1
+    assert space.flights[0].a == "shop/api" and space.flights[0].b == "shop/ui"
+    clock.at += 0.1
+    space.on_frame()
+    assert not space.grab().isNull()
+
+
+def test_user_smoke_wave_projectile_shot_emits_puffs_ripples_and_respects_motion(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    space.grab()
+
+    # Firing a user shot launches a UserShot with muzzle smoke puffs
+    assert space.shoot_to_session("shop-api-id", "#d97757") is True
+    assert len(space.user_shots) == 1 and len(space.smoke) >= 4
+    assert space.frames.isActive()
+    shot = space.user_shots[0]
+
+    # Mid-flight: generates randomized billowing smoke wave puffs and paints cleanly
+    for _ in range(10):
+        clock.at += 0.03
+        space.on_frame()
+    assert len(space.smoke) > 8
+    assert space.flight_rects()
+    assert not space.grab().isNull()
+
+    # Impact: creates staggered double shock ripples, radial splash burst, and lights the wire
+    clock.at = shot.lands + 0.02
+    space.on_frame()
+    assert shot.landed is True
+    api_ripples = [r for r in space.ripples if r[0] == "shop/api"]
+    assert len(api_ripples) == 2
+    assert space.space.links[G.pair(G.YOU, "shop/api")].lit_at == shot.lands
+    assert not space.grab().isNull()
+
+    # Runs to complete rest once glow, smoke waves, and ripples expire
+    run(space, clock)
+    assert space.user_shots == [] and space.smoke == [] and space.ripples == []
+    assert not space.frames.isActive()
+
+    # send(YOU, b) also routes through UserShot
+    space.send(G.YOU, "shop/ui")
+    assert len(space.user_shots) == 1 and space.flights == []
+
+    # Calm mode clears particles and lights wire quietly; off mode does nothing
+    space.set_motion("calm")
+    assert space.user_shots == [] and space.smoke == []
+    assert space.shoot_to_session("shop-tests-id", "#d97757") is True
+    assert space.user_shots == [] and space.space.links[G.pair(G.YOU, "shop/tests")].lit_at == clock.at
+
+    space.set_motion("off")
+    assert space.shoot_to_session("shop-api-id", "#d97757") is False
+
+
+def test_large_dense_team_spreads_cleanly_and_header_clears_top_node(qapp):
+    """A 9-member team with dense bus links automatically scales spacing so nodes & labels breathe
+    and the team header sits cleanly above the highest node without overlapping it."""
+    names = ("lead", "api", "ui", "tests", "docs", "infra", "data", "ops", "qa")
+    shown = [
+        G.Member("big", n, n == "lead", "working" if n == "api" else "idle", "claude", "opus 5.5 · high",
+                 session=f"big-{n}")
+        for n in names
+    ]
+    links = {G.pair(f"big/{a}", f"big/{b}"): ("bus", 3)
+             for i, a in enumerate(names[1:]) for b in names[i + 2:i + 5]}
+    space, clock = made(qapp, shown, links, size=(1100, 720))
+    space.set_canvas_mode(True)
+    run(space, clock)
+
+    nodes = [n for n in space.space.alive() if n.team == "big"]
+    lead = space.space.nodes["big/lead"]
+    mates = [n for n in nodes if not n.lead]
+    avg_dist = sum(math.hypot(n.x - lead.x, n.y - lead.y) for n in mates) / len(mates)
+    assert avg_dist >= 70.0
+    min_pair = min(math.hypot(a.x - b.x, a.y - b.y) for i, a in enumerate(nodes) for b in nodes[i + 1:])
+    assert min_pair >= 38.0
+
+    space.grab()
+    hdr = space.labels["big"]
+    top_y = min(space.to_screen(n.x, n.y - n.radius).y() for n in nodes)
+    assert hdr.bottom() < top_y - 6.0
+
+

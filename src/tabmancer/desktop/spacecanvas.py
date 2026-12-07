@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import clis
 from . import bitpet, look
 
 GLASS_HOVER = look.LIFTED
@@ -759,9 +760,9 @@ class CliLegend(QWidget):
             w += 8 + 4 + fm.horizontalAdvance(lbl) + 7
         if show_clis:
             w += 6  # divider
-            for lbl in ("Claude", "agy", "Codex"):
+            for lbl in (clis.short("claude"), clis.short("agy"), clis.short("codex")):
                 w += 8 + 4 + fm.horizontalAdvance(lbl) + 7
-            return max(210, w)
+            return max(240, w)
         return max(92, w)
 
     def paintEvent(self, event) -> None:
@@ -804,7 +805,8 @@ class CliLegend(QWidget):
         x += 6
 
         # 3. CLI shapes
-        for kind, label in (("claude", "Claude"), ("agy", "agy"), ("codex", "Codex")):
+        for kind in ("claude", "agy", "codex"):
+            label = clis.short(kind)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#b8c0d4"))
             if kind == "claude":
@@ -967,11 +969,12 @@ class NodeActionPill(GlassCard):
         self.handover_btn = pill_btn("Handover", "Hand this session over to a fresh context (h)", self._on_handover)
         self.summary_btn = pill_btn("Summary", "Write or view AI summary (s)", self._on_summary)
         self.introduce_btn = pill_btn("Introduce", "Introduce open team members over the team bus so they can talk live", self._on_introduce)
+        self.pin_btn = pill_btn("Pin", "Pin or unpin this node's position in Canvas Space", self._on_pin)
         self.unlink_btn = pill_btn("Unlink", "Detach from team or remove visual relation link", self._on_unlink)
         self.close_btn = pill_btn("Close", "Close or hide this session (x)", self._on_close, danger=True)
 
         for b in (self.focus_btn, self.resume_btn, self.reply_btn, self.handover_btn,
-                  self.summary_btn, self.introduce_btn, self.unlink_btn, self.close_btn):
+                  self.summary_btn, self.introduce_btn, self.pin_btn, self.unlink_btn, self.close_btn):
             row.addWidget(b)
         self.hide()
 
@@ -999,6 +1002,9 @@ class NodeActionPill(GlassCard):
     def _on_introduce(self) -> None:
         self._emit("introduce")
 
+    def _on_pin(self) -> None:
+        self._emit("pin")
+
     def _on_unlink(self) -> None:
         self._emit("unlink")
 
@@ -1006,7 +1012,8 @@ class NodeActionPill(GlassCard):
         self._emit("close")
 
     def show_for(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
-                 can_unlink: bool = False, can_introduce: bool = False, bounds: QRect) -> None:
+                 can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
+                 bounds: QRect) -> None:
         self._hide_timer.stop()
         self.team = team
         self.session_id = session_id
@@ -1017,10 +1024,24 @@ class NodeActionPill(GlassCard):
         self.handover_btn.setVisible(live)
         self.summary_btn.setVisible(not live)
         self.introduce_btn.setVisible(can_introduce)
+        self.pin_btn.setVisible(True)
+        self.pin_btn.setText("Unpin" if pinned else "Pin")
+        r = look.RADIUS_SMALL
+        if pinned:
+            self.pin_btn.setStyleSheet(
+                f"QPushButton {{ background: {look.RAISED}; color: {look.AMBER};"
+                f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; font-weight: 600; }}"
+                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
+            )
+        else:
+            self.pin_btn.setStyleSheet(
+                f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT};"
+                f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; }}"
+                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
+            )
         self.unlink_btn.setVisible(can_unlink)
         self.close_btn.setVisible(live)
 
-        r = look.RADIUS_SMALL
         if live and context >= 0.75:
             col = look.RED if context >= 0.85 else look.AMBER
             self.handover_btn.setText(f"Handover · {round(context * 100)}%")
@@ -1266,12 +1287,13 @@ class SpaceCanvas(QWidget):
             self.layout_huds()
 
     def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
-                          can_unlink: bool = False, can_introduce: bool = False) -> None:
+                          can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False) -> None:
         if self.mode != "space" or not session_id:
             self.action_pill.hide()
             return
         self.action_pill.show_for(team, session_id, anchor, live=live, context=context,
-                                  can_unlink=can_unlink, can_introduce=can_introduce, bounds=self.rect())
+                                  can_unlink=can_unlink, can_introduce=can_introduce, pinned=pinned,
+                                  bounds=self.rect())
 
     def schedule_hide_node_actions(self) -> None:
         self.action_pill.schedule_hide()

@@ -925,8 +925,8 @@ def limits_widgets(readings: list[usage.Reading], accent: str, now: datetime | N
         shown = [reading for reading in away if reading.at == newest]
         told = f"{newest:%a %H:%M}" if newest.date() == now.date() else f"{newest:%a %d %b %H:%M}"  # not today: its date
         out += [note_label(f"{clis.label('agy').upper()} · how full its quota is", look.MUTED, 9.5),
-                note_label(f"Told {told}. Antigravity says it only when a session opens, the router asks "
-                           "or a run fails: each ring is as old as that read. A ring is how much is used, as above.",
+                note_label(f"Last read {told}. Refreshed every five minutes alongside plan limits while Antigravity "
+                           "is enabled. A ring is how much is used, as above.",
                            look.DIM, 9),
                 cards_row([limit_card(reading, away, now) for reading in shown])]
         week = now - timedelta(days=7)

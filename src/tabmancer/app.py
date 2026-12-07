@@ -2459,7 +2459,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
     def show_usage(self, limits: list[usage.Limit]) -> None:
         self.limits = limits
         bar = self.agy_bar
-        self.topbar.show_usage(limits, bar.get("parts", []), agy_first=bar != {} and clis.main_cli() == "agy")
+        self.topbar.show_usage(limits, VM.agy_bar_items(bar), agy_first=bar != {} and clis.main_cli() == "agy")
         self.engine.usage(limits, bar)  # Bit: a limit at 85% or more; every agy model out, once
 
     def place_mascot(self) -> None:

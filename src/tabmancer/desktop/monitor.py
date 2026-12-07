@@ -599,8 +599,16 @@ class MonitorWindow(QMainWindow):
             lifts = f"lifts {limit.resets:%a %H:%M}" if limit.resets else limit.resets_text or ""
             pills.append((f"{'' if i else 'Claude '}{limit.label} {limit.percent}%", colour,
                           GROUND.get(colour, "#1c1c1c"), lifts))
-        for words, tone in self.bar.get("parts") or []:
-            pills.append((words, AGY_TONE.get(tone, look.MUTED), "#0f2326", ""))
+        if self.bar.get("limits"):
+            for i, limit in enumerate(self.bar["limits"]):
+                colour = look.percent_colour(limit.percent)
+                lifts = f"lifts {limit.resets:%a %H:%M}" if limit.resets else limit.resets_text or ""
+                prefix = f"{agy.NAME} "
+                label = limit.label[len(prefix):] if (i and limit.label.startswith(prefix)) else limit.label
+                pills.append((f"{label} {limit.percent}%", colour, GROUND.get(colour, "#1c1c1c"), lifts))
+        else:
+            for words, tone in self.bar.get("parts") or []:
+                pills.append((words, AGY_TONE.get(tone, look.MUTED), "#0f2326", ""))
         if pills == self.shown_pills:
             return
         self.shown_pills = pills

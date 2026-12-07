@@ -43,9 +43,9 @@ def recent_shutdowns(limit: int = 30) -> list[datetime]:
     try:
         out = subprocess.run(
             ["wevtutil", "qe", "System", f"/q:{_QUERY}", f"/c:{limit}", "/rd:true", "/f:xml"],
-            capture_output=True, text=True, timeout=10, check=False,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        ).stdout
+        ).stdout or ""
     except (OSError, subprocess.SubprocessError):
         return []
     times = []

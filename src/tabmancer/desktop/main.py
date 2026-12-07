@@ -635,10 +635,11 @@ class MainWindow(QMainWindow):
         self.teams.space.zoom_changed.connect(self.canvas.zoom_hud.set_percent)
         self.teams.space.node_hovered.connect(self.canvas_node_hovered)
         self.teams.space.drop_merge.connect(self.canvas_drop_merge)
-        self.teams.space.detach_asked.connect(self.canvas_unlink_node)
         self.teams.space.viewport_changed.connect(self.sync_canvas_minimap)
         self.canvas_links: set[tuple[str, str]] = set(frame.load_canvas_links())
         self.teams.space.set_related_links(self.canvas_links)
+        self.teams.space.set_pinned_positions(frame.load_canvas_pins())
+        self.teams.space.pins_changed.connect(self.save_canvas_pins)
         self.canvas.action_pill.action_triggered.connect(self.canvas_node_action)
         self.canvas.minimap_hud.navigate_world.connect(self.teams.space.pan_to_world)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
@@ -1344,7 +1345,7 @@ class MainWindow(QMainWindow):
         self.info.setText(info)
         self.info.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
         self.info.setToolTip(info)
-        self.usage.setText(parts_html(VM.usage_parts(snap.limits, snap.agy_bar.get("parts", []), self.agy_first)))
+        self.usage.setText(parts_html(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first)))
         self.fit_accounts()
 
     def fit_accounts(self) -> None:
@@ -1815,13 +1816,16 @@ class MainWindow(QMainWindow):
 
     def member_menu(self, team: str, session: str, at: QPoint) -> None:
         """A dot right-clicked in the Teams panel: picked (pick_member), then its menu, with Canvas Space
-        Unlink / Introduce actions appended when relevant."""
+        Pin / Unlink / Introduce actions appended when relevant."""
         self.pick_member(team, session)
         self.pick_menu(at)
         if self.workspace_mode == "canvas" and self.popup is not None and session:
             has_rel = any(session in p for p in self.canvas_links)
+            self.popup.addSeparator()
+            pinned = self.teams.space.is_pinned(session)
+            pin_act = self.popup.addAction("Unpin position" if pinned else "Pin position")
+            pin_act.triggered.connect(partial(self.canvas_toggle_pin, session))
             if team or has_rel:
-                self.popup.addSeparator()
                 if team:
                     intro_act = self.popup.addAction(f"Introduce team {team} (connect live)")
                     intro_act.triggered.connect(partial(self.introduce_team, team))
@@ -2277,6 +2281,7 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if session is None or snap is None:
             return
+        self.teams.space.shoot_to_session(session.session_id, self.accent)
         self.opener.write(snap.sessions.get(session.session_id, session), how, prompt, snap.background)
 
     def prompt_sent(self, sent: prompting.Sent) -> None:
@@ -2348,6 +2353,7 @@ class MainWindow(QMainWindow):
             self.say_note(saved.words, 4 if saved.kept else 8, "" if saved.kept else "warning")
         if saved.changed:
             self.store.relist()
+            self.store.limits_again = True
             self.poll()
 
     def continue_key(self) -> None:
@@ -2555,6 +2561,19 @@ class MainWindow(QMainWindow):
             frame.save_canvas_prefs(self.canvas.left_hud.collapsed, self.canvas.left_hud.tokens_folded)
             frame.save_canvas_scope(self.canvas.top_hud.show_all_space)
 
+    def save_canvas_pins(self, pins: dict[str, tuple[float, float]]) -> None:
+        if not self.monitor:
+            frame.save_canvas_pins(pins)
+
+    def canvas_toggle_pin(self, session_id: str) -> None:
+        pinned = self.teams.space.toggle_pin_session(session_id)
+        self.say("Node pinned in place." if pinned else "Node unpinned.", 3)
+
+    def canvas_unpin_all(self) -> None:
+        n = self.teams.space.unpin_all()
+        if n:
+            self.say(f"Unpinned {n} {'node' if n == 1 else 'nodes'}.", 3)
+
     def toggle_canvas_mode(self) -> None:
         """v: toggle Space <-> List inside Canvas Mode."""
         if self.workspace_mode != "canvas":
@@ -2757,6 +2776,7 @@ class MainWindow(QMainWindow):
         queue = self.front.notes()
         for m, sess, msg in open_targets:
             queue[sess.session_id] = (team.session_name(m), msg)
+            self.teams.space.shoot_to_session(sess.session_id, self.accent)
         self.front.deliver_notes()
         self.say(f"Introduced {len(open_targets)} open members in team {team_name} over the team bus.", 6)
         return len(open_targets)
@@ -2878,7 +2898,8 @@ class MainWindow(QMainWindow):
             return
         mapped = self.teams.space.mapTo(self.canvas, QPoint(round(pos.x()), round(pos.y())))
         self.canvas.show_node_actions(team, session_id, mapped, live=live, context=context,
-                                      can_unlink=can_unlink, can_introduce=can_introduce)
+                                      can_unlink=can_unlink, can_introduce=can_introduce,
+                                      pinned=self.teams.space.is_pinned(session_id))
 
     def canvas_node_action(self, action: str, team: str, session_id: str) -> None:
         if not session_id:
@@ -2906,6 +2927,9 @@ class MainWindow(QMainWindow):
             if team:
                 self.introduce_team(team)
             return
+        if action == "pin":
+            self.canvas_toggle_pin(session_id)
+            return
         if action == "unlink":
             self.canvas_unlink_node(team, session_id)
             return
@@ -2929,6 +2953,9 @@ class MainWindow(QMainWindow):
         menu.addAction("+ New Team\tT", self.new_team)
         menu.addSeparator()
         menu.addAction("Fit space", self.teams.space.fit)
+        pinned_n = len(self.teams.space.pinned_positions)
+        if pinned_n:
+            menu.addAction(f"Unpin all nodes ({pinned_n})", self.canvas_unpin_all)
         cluster_act = menu.addAction("Cluster by project")
         cluster_act.setCheckable(True)
         cluster_act.setChecked(self.teams.space.space.cluster_projects)

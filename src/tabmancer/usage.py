@@ -441,8 +441,8 @@ def split_label(label: str) -> tuple[str, str]:
 
 
 def short_window(label: str) -> bool:
-    """A limit that resets within hours (Claude's session, Codex's 5h): charted over a day, not a week."""
-    return label == "session" or (label.startswith("codex ") and label.endswith("h"))
+    """A limit that resets within hours (Claude's session, Codex's 5h, Antigravity's 5h): charted over a day."""
+    return label == "session" or (label.startswith(("codex ", "agy ")) and label.endswith("h"))
 
 
 def until(moment: datetime | None, now: datetime | None = None) -> str:

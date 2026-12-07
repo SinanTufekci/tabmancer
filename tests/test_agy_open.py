@@ -264,3 +264,36 @@ def test_tool_calls_are_listed_only_with_all_sessions(agy_home, tmp_path, monkey
     monkeypatch.setattr(store, "other_clis", lambda: ["agy"])
     assert [s.session_id for s in store.listed_others(2, include_all=False)] == [SID]
     assert {s.session_id for s in store.listed_others(2, include_all=True)} == {SID, OTHER}
+
+
+def test_checkpointed_wal_with_active_shm_stays_open_and_closes_when_shm_removed(agy_home, tmp_path, monkeypatch):
+    """In SQLite WAL mode a mid-session checkpoint truncates .db-wal to 0 bytes while .db-shm stays open;
+    the session must remain online (never flicker offline) until .db-shm is removed on clean close."""
+    index(agy_home, (SID, [tmp_path], 0), (OTHER, [tmp_path], 0))
+    steps(agy_home, SID, [3, 2, 3])
+    conv = agy_home / "conversations"
+    wal = conv / f"{SID}.db-wal"
+    shm = conv / f"{SID}.db-shm"
+    wal.write_bytes(b"")  # checkpointed 0-byte WAL
+    shm.write_bytes(b"\x00" * 32768)  # live SQLite WAL shared-memory index
+
+    # Even when another agy.exe names OTHER ("" not in agys), SID stays steadily online via its live .db-shm
+    running(monkeypatch, OTHER)
+    assert agy.open_conversations() == {OTHER, SID}
+    session = found(SID)
+    assert (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, "idle")
+
+    # On clean exit SQLite deletes .db-shm -> SID drops cleanly offline
+    shm.unlink()
+    assert agy.open_conversations() == {OTHER}
+    assert found(SID).exit is Exit.UNKNOWN
+
+
+def test_transient_sqlite_lock_preserves_live_state_without_flickering(agy_home, monkeypatch):
+    """When SQLite hits brief checkpoint contention (_DB_LOCKED), an open session keeps its current live_state."""
+    steps(agy_home, SID, [3, 2])
+    monkeypatch.setattr(agy, "_newest_step", lambda _sid: agy._DB_LOCKED)
+    busy = open_session("busy")
+    assert agy.with_live_state(busy, opened={SID}) is busy
+    assert agy.with_live_state(busy, opened=set()) is busy
+

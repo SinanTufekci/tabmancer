@@ -210,8 +210,9 @@ def watched_limits(account: accounts.Account | None, ask: bool = True) -> list[u
 
 
 def uses_agy(sessions: Iterable[Session], team_states: dict[str, teams.TeamState]) -> bool:
-    """Whether agy is in use: an agy session in the list, or an agy member in a team."""
-    return (any(s.cli == "agy" for s in sessions)
+    """Whether Antigravity is in use: enabled in CLI settings, an agy session in the list, or an agy member in a team."""
+    return ("agy" in clis.enabled()
+            or any(s.cli == "agy" for s in sessions)
             or any(m.cli == "agy" for state in team_states.values() for m in state.team.members))
 
 
@@ -596,7 +597,10 @@ class DashboardStore(Polled):
         if limits is not None:
             self.limits = limits
             self.limits_read += 1
-        self.agy_bar = agy.bar_view() if uses_agy(self.sessions.values(), self.team_states) else {}
+        in_use = uses_agy(self.sessions.values(), self.team_states)
+        if self.acts and in_use and agy.installed():
+            agy.refresh_quota(timeout=15)
+        self.agy_bar = agy.bar_view() if in_use else {}
 
     def read_accounts(self) -> None:
         self.accounts = accounts.signed_in()
@@ -644,6 +648,8 @@ class DashboardStore(Polled):
             self.read_git()
         if not quick and self.is_due("limits", USAGE_SECONDS):
             self.read_limits()
+        elif quick and not self.agy_bar and uses_agy(self.sessions.values(), self.team_states):
+            self.agy_bar = agy.bar_view()
         if self.is_due("accounts", ACCOUNTS_SECONDS):
             self.read_accounts()
         if self.is_due("actor", ACTOR_SECONDS):
