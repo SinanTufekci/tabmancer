@@ -966,9 +966,12 @@ class NodeActionPill(GlassCard):
         self.reply_btn = pill_btn("Reply", "Open Preview and focus Quick Reply", self._on_reply)
         self.handover_btn = pill_btn("Handover", "Hand this session over to a fresh context (h)", self._on_handover)
         self.summary_btn = pill_btn("Summary", "Write or view AI summary (s)", self._on_summary)
+        self.introduce_btn = pill_btn("Introduce", "Introduce open team members over the team bus so they can talk live", self._on_introduce)
+        self.unlink_btn = pill_btn("Unlink", "Detach from team or remove visual relation link", self._on_unlink)
         self.close_btn = pill_btn("Close", "Close or hide this session (x)", self._on_close, danger=True)
 
-        for b in (self.focus_btn, self.resume_btn, self.reply_btn, self.handover_btn, self.summary_btn, self.close_btn):
+        for b in (self.focus_btn, self.resume_btn, self.reply_btn, self.handover_btn,
+                  self.summary_btn, self.introduce_btn, self.unlink_btn, self.close_btn):
             row.addWidget(b)
         self.hide()
 
@@ -993,10 +996,17 @@ class NodeActionPill(GlassCard):
     def _on_summary(self) -> None:
         self._emit("summary")
 
+    def _on_introduce(self) -> None:
+        self._emit("introduce")
+
+    def _on_unlink(self) -> None:
+        self._emit("unlink")
+
     def _on_close(self) -> None:
         self._emit("close")
 
-    def show_for(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float, bounds: QRect) -> None:
+    def show_for(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
+                 can_unlink: bool = False, can_introduce: bool = False, bounds: QRect) -> None:
         self._hide_timer.stop()
         self.team = team
         self.session_id = session_id
@@ -1006,6 +1016,8 @@ class NodeActionPill(GlassCard):
         self.reply_btn.setVisible(True)
         self.handover_btn.setVisible(live)
         self.summary_btn.setVisible(not live)
+        self.introduce_btn.setVisible(can_introduce)
+        self.unlink_btn.setVisible(can_unlink)
         self.close_btn.setVisible(live)
 
         r = look.RADIUS_SMALL
@@ -1253,11 +1265,13 @@ class SpaceCanvas(QWidget):
             self._minimap_wanted = wanted
             self.layout_huds()
 
-    def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float) -> None:
+    def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
+                          can_unlink: bool = False, can_introduce: bool = False) -> None:
         if self.mode != "space" or not session_id:
             self.action_pill.hide()
             return
-        self.action_pill.show_for(team, session_id, anchor, live=live, context=context, bounds=self.rect())
+        self.action_pill.show_for(team, session_id, anchor, live=live, context=context,
+                                  can_unlink=can_unlink, can_introduce=can_introduce, bounds=self.rect())
 
     def schedule_hide_node_actions(self) -> None:
         self.action_pill.schedule_hide()

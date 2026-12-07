@@ -635,7 +635,10 @@ class MainWindow(QMainWindow):
         self.teams.space.zoom_changed.connect(self.canvas.zoom_hud.set_percent)
         self.teams.space.node_hovered.connect(self.canvas_node_hovered)
         self.teams.space.drop_merge.connect(self.canvas_drop_merge)
+        self.teams.space.detach_asked.connect(self.canvas_unlink_node)
         self.teams.space.viewport_changed.connect(self.sync_canvas_minimap)
+        self.canvas_links: set[tuple[str, str]] = set(frame.load_canvas_links())
+        self.teams.space.set_related_links(self.canvas_links)
         self.canvas.action_pill.action_triggered.connect(self.canvas_node_action)
         self.canvas.minimap_hud.navigate_world.connect(self.teams.space.pan_to_world)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
@@ -1811,9 +1814,20 @@ class MainWindow(QMainWindow):
             self._sync_right_hud(session or (VM.TEAM_CARD + team))
 
     def member_menu(self, team: str, session: str, at: QPoint) -> None:
-        """A dot right-clicked in the Teams panel: picked (pick_member), then its menu, as a row's right-click."""
+        """A dot right-clicked in the Teams panel: picked (pick_member), then its menu, with Canvas Space
+        Unlink / Introduce actions appended when relevant."""
         self.pick_member(team, session)
         self.pick_menu(at)
+        if self.workspace_mode == "canvas" and self.popup is not None and session:
+            has_rel = any(session in p for p in self.canvas_links)
+            if team or has_rel:
+                self.popup.addSeparator()
+                if team:
+                    intro_act = self.popup.addAction(f"Introduce team {team} (connect live)")
+                    intro_act.triggered.connect(partial(self.introduce_team, team))
+                lbl = f"Unlink from team {team}" if team else "Remove visual link"
+                unlink_act = self.popup.addAction(lbl)
+                unlink_act.triggered.connect(partial(self.canvas_unlink_node, team, session))
 
     def focus_picked(self, key: str) -> None:
         """A team's row picked in the Table by you (a click, the arrows): the Teams panel eases onto that team. The
@@ -2688,44 +2702,180 @@ class MainWindow(QMainWindow):
         if self.workspace_mode == "canvas" and self.canvas.mode == "space":
             self.canvas.update_minimap(self.teams.space.minimap_data())
 
-    def canvas_drop_merge(self, source_sid: str, target_team: str, target_sid: str) -> None:
-        """Directly bind the dragged session into the target team, or fuse the two existing lone
-        sessions into a real team immediately on the canvas — no blank dialog popup."""
+    def link_related_sessions(self, sid_a: str, sid_b: str) -> None:
+        """Create a lightweight visual-only relation link between two sessions (saved in desktop.json,
+        never modifying teams.json)."""
+        if not sid_a or not sid_b or sid_a == sid_b:
+            return
+        key = (sid_a, sid_b) if sid_a <= sid_b else (sid_b, sid_a)
+        self.canvas_links.add(key)
+        frame.save_canvas_links(self.canvas_links)
+        self.teams.space.set_related_links(self.canvas_links)
+        self.say("Linked visually as related (dashed line). Hover → Unlink to remove.", 5)
+
+    def unlink_related_sessions(self, sid: str) -> bool:
+        """Remove all visual-only relation links touching sid."""
+        before = len(self.canvas_links)
+        self.canvas_links = {p for p in self.canvas_links if sid not in p}
+        if len(self.canvas_links) == before:
+            return False
+        frame.save_canvas_links(self.canvas_links)
+        self.teams.space.set_related_links(self.canvas_links)
+        self.say("Visual link removed.", 4)
+        return True
+
+    def introduce_team(self, team_name: str) -> int:
+        """Install the team bus and deliver concise introduction prompts to every open member of team_name
+        so already-running sessions can genuinely message each other without restarting."""
+        snap = self.snap
+        if snap is None or not team_name:
+            return 0
+        team = teams.load().get(team_name)
+        if team is None:
+            return 0
+        notes = teams.introduce_notes(team)
+        state = snap.team_states.get(team_name)
+        members_now = self.members_now(state) if state is not None else {}
+        open_targets: list[tuple[teams.Member, Session, str]] = []
+        for m in team.members:
+            msg = notes.get(m.name)
+            sess = members_now.get(m.name) or (snap.sessions.get(m.session_id) if m.session_id else None)
+            if msg and sess is not None and sess.exit is Exit.RUNNING:
+                open_targets.append((m, sess, msg))
+        if not open_targets:
+            self.say(f"No open members in {team_name} to introduce right now. Resume them with s to connect.", 6)
+            return 0
+        can_type = self.front.types_in([s for _, s, _ in open_targets], open_targets[0][2])
+        if not can_type:
+            joined = "\n\n".join(f"[{team.session_name(m)}]\n{msg}" for m, _, msg in open_targets)
+            self.front.put_on_clipboard(joined)
+            self.say(f"Team bus ready for {team_name}. Intro notes copied to clipboard for {len(open_targets)} open sessions.", 8)
+            return len(open_targets)
+        queue = self.front.notes()
+        for m, sess, msg in open_targets:
+            queue[sess.session_id] = (team.session_name(m), msg)
+        self.front.deliver_notes()
+        self.say(f"Introduced {len(open_targets)} open members in team {team_name} over the team bus.", 6)
+        return len(open_targets)
+
+    def merge_into_team(self, source_sid: str, target_team: str, target_sid: str, *, introduce: bool = False) -> str:
+        """Bind existing session(s) into a real team in teams.json, optionally introducing open members."""
         snap = self.snap
         if snap is None:
-            return
+            return ""
         src_s = snap.sessions.get(source_sid)
         if src_s is None:
-            return
+            return ""
         try:
             if target_team and target_team in snap.team_states:
                 joined = teams.join_session(target_team, src_s, tries=UI_TRIES)
                 if joined is None:
-                    return
+                    return ""
                 team, member = joined
+                # Remove redundant visual link if they were previously visually linked
+                self.canvas_links = {p for p in self.canvas_links if not ({source_sid, target_sid} <= set(p))}
+                frame.save_canvas_links(self.canvas_links)
+                self.teams.space.set_related_links(self.canvas_links)
                 self.say(f"{member.name} joined team {team.name}.", 6)
-                self.teams.space.focus(team.name)
+                team_name = team.name
             else:
                 tgt_s = snap.sessions.get(target_sid)
                 if tgt_s is None or tgt_s.session_id == src_s.session_id:
-                    return
+                    return ""
                 team = teams.form_from_sessions([tgt_s, src_s], tries=UI_TRIES)
+                self.canvas_links = {p for p in self.canvas_links if not ({source_sid, target_sid} <= set(p))}
+                frame.save_canvas_links(self.canvas_links)
+                self.teams.space.set_related_links(self.canvas_links)
                 names = " + ".join(m.name for m in team.members)
                 self.say(f"Formed team {team.name} ({names}).", 6)
-                self.teams.space.focus(team.name)
+                team_name = team.name
         except Busy as error:
             self.tell_note(actions.Note(teams.not_saved_words("Could not update team", error), "warning", 8))
-            return
+            return ""
+        self.teams.space.focus(team_name)
+        if introduce:
+            self.introduce_team(team_name)
         self.poll()
+        return team_name
 
-    def canvas_node_hovered(self, team: str, session_id: str, pos: QPointF, live: bool, context: float) -> None:
+    def canvas_unlink_node(self, team: str, session_id: str) -> None:
+        """Detach a node from its team (dissolving 1-member leftovers) or remove its visual relation link."""
+        snap = self.snap
+        if not session_id:
+            return
+        if team and snap is not None:
+            state = snap.team_states.get(team)
+            member_name = ""
+            if state is not None:
+                member_name = next((name for name, s in state.sessions.items()
+                                    if s is not None and s.session_id == session_id), "")
+                if not member_name:
+                    member_name = next((m.name for m in state.team.members if m.session_id == session_id), "")
+            if member_name:
+                try:
+                    _, dissolved = teams.unlink_member(team, member_name, tries=UI_TRIES)
+                except Busy as error:
+                    self.tell_note(actions.Note(teams.not_saved_words("Could not unlink", error), "warning", 8))
+                    return
+                if dissolved:
+                    self.say(f"Dissolved team {team} — sessions are standalone again.", 6)
+                else:
+                    self.say(f"Unlinked {member_name} from team {team}.", 5)
+                self.teams.space.focus(None)
+                self.poll()
+                return
+        self.unlink_related_sessions(session_id)
+
+    def canvas_drop_merge(self, source_sid: str, target_team: str, target_sid: str, at: QPoint) -> None:
+        """Show a compact Look 2 choice menu right at the drop point: lightweight visual link vs real team
+        (with optional live Introduce)."""
+        snap = self.snap
+        if snap is None:
+            return
+        src_s = snap.sessions.get(source_sid)
+        tgt_s = snap.sessions.get(target_sid) if target_sid else None
+        if src_s is None:
+            return
+        if self.popup is not None:
+            self.popup.close()
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.popup = menu
+
+        rel_act = menu.addAction("Link as related  (visual dashed line)")
+        rel_act.triggered.connect(partial(self.link_related_sessions, source_sid, target_sid))
+
+        menu.addSeparator()
+        both_live = src_s.exit is Exit.RUNNING and (
+            (tgt_s is not None and tgt_s.exit is Exit.RUNNING)
+            or (bool(target_team) and target_team in snap.team_states
+                and any(s is not None and s.exit is Exit.RUNNING
+                        for s in snap.team_states[target_team].sessions.values()))
+        )
+        if target_team and target_team in snap.team_states:
+            join_act = menu.addAction(f"Join team {target_team}")
+            join_act.triggered.connect(partial(self.merge_into_team, source_sid, target_team, target_sid, introduce=False))
+            if both_live:
+                intro_act = menu.addAction(f"Join team {target_team} && introduce live")
+                intro_act.triggered.connect(partial(self.merge_into_team, source_sid, target_team, target_sid, introduce=True))
+        else:
+            make_act = menu.addAction("Make real team")
+            make_act.triggered.connect(partial(self.merge_into_team, source_sid, "", target_sid, introduce=False))
+            if both_live:
+                intro_act = menu.addAction("Make real team && introduce live")
+                intro_act.triggered.connect(partial(self.merge_into_team, source_sid, "", target_sid, introduce=True))
+        menu.popup(at)
+
+    def canvas_node_hovered(self, team: str, session_id: str, pos: QPointF, live: bool, context: float,
+                            can_unlink: bool, can_introduce: bool) -> None:
         if self.workspace_mode != "canvas" or self.canvas.mode != "space":
             return
         if not session_id:
             self.canvas.schedule_hide_node_actions()
             return
         mapped = self.teams.space.mapTo(self.canvas, QPoint(round(pos.x()), round(pos.y())))
-        self.canvas.show_node_actions(team, session_id, mapped, live=live, context=context)
+        self.canvas.show_node_actions(team, session_id, mapped, live=live, context=context,
+                                      can_unlink=can_unlink, can_introduce=can_introduce)
 
     def canvas_node_action(self, action: str, team: str, session_id: str) -> None:
         if not session_id:
@@ -2748,6 +2898,13 @@ class MainWindow(QMainWindow):
         if action == "summary":
             self.pick_member(team, session_id)
             self.start_key()
+            return
+        if action == "introduce":
+            if team:
+                self.introduce_team(team)
+            return
+        if action == "unlink":
+            self.canvas_unlink_node(team, session_id)
             return
         if action == "close":
             self.pick_member(team, session_id)

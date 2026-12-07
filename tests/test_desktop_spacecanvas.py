@@ -386,7 +386,7 @@ def test_faz4_magnetic_drop_target_and_smart_minimap(qapp) -> None:
     b_pt = space.to_screen(b.x, b.y)
 
     merges: list[tuple[str, str, str]] = []
-    space.drop_merge.connect(lambda src, team, tgt: merges.append((src, team, tgt)))
+    space.drop_merge.connect(lambda src, team, tgt, _pt: merges.append((src, team, tgt)))
 
     def mouse(kind, pt: QPointF, btn=Qt.MouseButton.LeftButton, btns=Qt.MouseButton.LeftButton):
         return QMouseEvent(kind, pt, pt, btn, btns, Qt.KeyboardModifier.NoModifier)
@@ -443,8 +443,10 @@ def test_faz4_magnetic_drop_target_and_smart_minimap(qapp) -> None:
 
 
 def test_drop_merge_fuses_real_sessions_into_team_without_dialog(qapp, tmp_path, monkeypatch) -> None:
-    """Dropping lone orb A onto lone orb B directly fuses those two existing sessions into a real saved
-    team with a visible wire (no New Team dialog); dropping a lone orb onto an existing team joins it."""
+    """Two linking modes work cleanly end-to-end:
+    1) Visual-only relation link (dashed line, persisted in desktop.json, never touching teams.json) + Unlink;
+    2) Real team merge + live Introduce (installs teambus & builds/delivers intro notes) + Unlink with
+       automatic dissolve when a 2-member team drops below 2 members."""
     import time
 
     from tabmancer import teams
@@ -463,31 +465,66 @@ def test_drop_merge_fuses_real_sessions_into_team_without_dialog(qapp, tmp_path,
                 qapp.processEvents()
                 time.sleep(0.01)
 
-            # 1. Merge two existing lone sessions directly into a new team
-            win.canvas_drop_merge("cli-tool", "", "api-server")
+            sp = win.teams.space
+            teams_before = set(teams.load())
+
+            # 1. Visual-only relation link: dashed 'rel' wire, teams.json untouched, persisted in desktop.json
+            win.link_related_sessions("cli-tool", "api-server")
+            assert set(teams.load()) == teams_before
+            assert ("api-server", "cli-tool") in frame.load_canvas_links()
+            assert any(link.kind == "rel" for link in sp.space.links.values())
+
+            # Hovering a visually linked node exposes Unlink (not Introduce)
+            win.canvas_node_hovered("", "cli-tool", sp.to_screen(0, 0), True, 0.0, True, False)
+            assert win.canvas.action_pill.unlink_btn.isVisible()
+            assert not win.canvas.action_pill.introduce_btn.isVisible()
+
+            # Unlink removes the visual link cleanly
+            win.canvas_unlink_node("", "cli-tool")
+            assert not frame.load_canvas_links()
+            assert not any(link.kind == "rel" for link in sp.space.links.values())
+
+            # 2. Real team merge + Introduce live
+            team_name = win.merge_into_team("cli-tool", "", "api-server", introduce=True)
+            assert team_name
             deadline = time.monotonic() + 15.0
             while win.waiting and time.monotonic() < deadline:
                 qapp.processEvents()
                 time.sleep(0.01)
 
             saved = teams.load()
-            merged = next((t for t in saved.values() if {m.session_id for m in t.members} == {"api-server", "cli-tool"}), None)
+            merged = saved.get(team_name)
             assert merged is not None
-            sp = win.teams.space
-            team_nodes = [n for n in sp.space.alive() if n.team == merged.name]
+            assert {m.session_id for m in merged.members} == {"api-server", "cli-tool"}
+            team_nodes = [n for n in sp.space.alive() if n.team == team_name]
             assert len(team_nodes) == 2
             assert any(link.kind == "lead" and {link.a, link.b} == {n.key for n in team_nodes}
                        for link in sp.space.links.values())
 
-            # 2. Drop another lone session directly onto existing team 'shop'
-            win.canvas_drop_merge("nightly", "shop", "shop-lead-id")
+            # 3. Unlinking one member from a 2-member team dissolves it cleanly back into lone sessions
+            win.canvas_unlink_node(team_name, "cli-tool")
             deadline = time.monotonic() + 15.0
             while win.waiting and time.monotonic() < deadline:
                 qapp.processEvents()
                 time.sleep(0.01)
+            assert team_name not in teams.load()
 
-            shop_members = [n for n in sp.space.alive() if n.team == "shop"]
-            assert any(n.session == "nightly" for n in shop_members)
+            # 4. Joining an existing team ('shop') and unlinking back keeps 'shop' intact
+            joined_name = win.merge_into_team("nightly", "shop", "shop-lead-id", introduce=False)
+            assert joined_name == "shop"
+            deadline = time.monotonic() + 15.0
+            while win.waiting and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            assert any(n.session == "nightly" and n.team == "shop" for n in sp.space.alive())
+
+            win.canvas_unlink_node("shop", "nightly")
+            deadline = time.monotonic() + 15.0
+            while win.waiting and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            assert "shop" in teams.load()
+            assert not any(n.session == "nightly" and n.team == "shop" for n in sp.space.alive())
         finally:
             win.settle()
             win.close()

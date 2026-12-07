@@ -206,6 +206,29 @@ def save_canvas_prefs(left_collapsed: bool, tokens_folded: bool) -> None:
     merge_json(LAYOUT_FILE, canvas_prefs={"left_collapsed": left_collapsed, "tokens_folded": tokens_folded})
 
 
+def load_canvas_links() -> list[tuple[str, str]]:
+    """Saved visual-only relation links between sessions on the Canvas Space (not teams)."""
+    raw = read_json(LAYOUT_FILE)
+    kept = raw.get("canvas_links") if isinstance(raw, dict) else None
+    out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    if isinstance(kept, list):
+        for item in kept:
+            if isinstance(item, list | tuple) and len(item) == 2:
+                a, b = str(item[0] or "").strip(), str(item[1] or "").strip()
+                if a and b and a != b:
+                    pair = (a, b) if a <= b else (b, a)
+                    if pair not in seen:
+                        seen.add(pair)
+                        out.append(pair)
+    return out
+
+
+def save_canvas_links(links: list[tuple[str, str]] | set[tuple[str, str]]) -> None:
+    clean = sorted({(a, b) if a <= b else (b, a) for a, b in links if a and b and a != b})
+    merge_json(LAYOUT_FILE, canvas_links=[[a, b] for a, b in clean])
+
+
 def place_new(window: QMainWindow, known: set[str] | None, dock: QDockWidget, beside: list[QDockWidget],
               area: Qt.DockWidgetArea, over: QDockWidget | None = None) -> None:
     """A panel the kept layout did not know: over the panel named by over when that one is docked (the

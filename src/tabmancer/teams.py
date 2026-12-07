@@ -388,6 +388,49 @@ def remove_member(name: str, member: str, tries: int | None = None) -> Team | No
     return team
 
 
+def unlink_member(name: str, member: str, tries: int | None = None) -> tuple[Team | None, bool]:
+    """Detach any member (including lead) from a team on the canvas. If fewer than 2 members remain,
+    dissolve the leftover 1-person team automatically so every session returns cleanly to lone status.
+    Returns (remaining_team_or_None, dissolved)."""
+    with changing(tries) as saved:
+        team = saved.get(name)
+        if team is None:
+            return None, False
+        was_peers = team.peers
+        kept = [m for m in team.members if m.name != member]
+        if len(kept) < 2:
+            del saved[name]
+            return None, True
+        if not was_peers and not any(m.lead for m in kept):
+            kept[0] = replace(kept[0], lead=True)
+        team.members = kept
+        saved[name] = team
+        return team, False
+
+
+def introduce_notes(team: Team) -> dict[str, str]:
+    """Prepare the team bus and build concise introduction messages so already-running sessions can
+    actually message each other without restarting or losing their context cache."""
+    try:
+        teambus.install(team.name, created=team.created, members=[m.name for m in team.members])
+    except OSError:
+        pass
+    notes: dict[str, str] = {}
+    for member in team.members:
+        others = [m for m in team.members if m.name != member.name]
+        if not others:
+            continue
+        roster_bits = ", ".join(f"{o.name} ({cut(o.focus, 60)})" if o.focus else o.name for o in others)
+        first = others[0].name
+        notes[member.name] = (
+            f"Team update: you are now linked as '{member.name}' in team '{team.name}' with {roster_bits}. "
+            f"To coordinate directly without restarting, run `{BUS_CMD} send {team.name} {first} \"...\" "
+            f"--from {member.name}` and listen for replies in the background with "
+            f"`{BUS_CMD} listen {team.name} {member.name}`."
+        )
+    return notes
+
+
 def set_goal(name: str, goal: str, tries: int | None = None) -> Team | None:
     """A team's goal, changed and saved. Members started from now on get it in their role. Under the lock
     (changing: config.Busy)."""

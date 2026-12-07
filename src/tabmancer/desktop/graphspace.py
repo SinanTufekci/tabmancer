@@ -104,7 +104,7 @@ FADED = 0.16  # what is left of a dot hover leaves out
 # the forces (d3-force's shape: alpha cooling to nothing, velocities damped)
 CHARGE = -200.0
 CHARGE_FAR = 500.0  # no push past this far (two teams across the space do not matter)
-LINK = {"lead": (44.0, 0.8), "bus": (56.0, 0.25), "kin": (60.0, 0.15), "you": (180.0, 0.0)}  # rest, strength
+LINK = {"lead": (44.0, 0.8), "bus": (56.0, 0.25), "kin": (60.0, 0.15), "you": (180.0, 0.0), "rel": (86.0, 0.16)}  # rest, strength
 CENTRE = 0.06  # the pull to the middle; more across a tall panel, more down a wide one (Space.aspect)
 COLLIDE = 0.35  # a share of two boxes' overlap undone each frame (not cooled: words must come apart)
 PAD = 4.0  # between two boxes
@@ -449,8 +449,9 @@ class GraphSpace(QWidget):
     background_clicked = Signal()  # a left-click on blank canvas space (dismiss contextual preview)
     background_menu = Signal(QPoint)  # a right-click on blank canvas space (canvas actions)
     zoom_changed = Signal(int)  # zoom percentage for floating ZoomHud
-    node_hovered = Signal(str, str, QPointF, bool, float)  # team, session_id, pos, live, context_pct
-    drop_merge = Signal(str, str, str)  # source_session_id, target_team, target_session_id
+    node_hovered = Signal(str, str, QPointF, bool, float, bool, bool)  # team, sid, pos, live, ctx, can_unlink, can_intro
+    drop_merge = Signal(str, str, str, QPoint)  # source_sid, target_team, target_sid, global_pos
+    detach_asked = Signal(str, str)  # team, session_id (dragged far from team cluster)
     viewport_changed = Signal()  # camera or node layout updated (for smart auto MinimapHud)
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
@@ -469,6 +470,8 @@ class GraphSpace(QWidget):
         self.spotlight: str | None = None  # project spotlighted from PROJECTS rail (Canvas Mode)
         self.dragging: str | None = None
         self.drop_target: str | None = None  # magnetic merge target node key while dragging a lone node
+        self.detaching: bool = False  # True while dragging a team member far outside its cluster to unlink
+        self.related_links: set[tuple[str, str]] = set()  # visual-only session relation pairs (sid_a, sid_b)
         self.panning: QPointF | None = None
         self.pressed: QPointF | None = None
         self.last_frame = now()
@@ -568,6 +571,8 @@ class GraphSpace(QWidget):
         for team in touched:
             self.relink(team, now)
         born = self.wires(links or {}, now)
+        if self._sync_related(now):
+            born = True
         if set(self.teams()) != before:
             self.fitting = True
         if not self.shown_once and wanted:  # the first teams: laid out at once, nothing growing in
@@ -642,6 +647,36 @@ class GraphSpace(QWidget):
                 self.space.links[k] = Link(k[0], k[1], kind, now if self.lively() else -math.inf)
             elif link.kind != kind:
                 link.kind = kind
+
+    def set_related_links(self, pairs: list[tuple[str, str]] | set[tuple[str, str]]) -> None:
+        """Update visual-only relation links between sessions (never stored as teams)."""
+        clean = {(a, b) if a <= b else (b, a) for a, b in pairs if a and b and a != b}
+        if clean == self.related_links:
+            return
+        self.related_links = clean
+        if self._sync_related(self.now()):
+            self.changed()
+        else:
+            self.redraw()
+
+    def _sync_related(self, now: float) -> bool:
+        """Synchronize 'rel' links in space.links with self.related_links for currently alive nodes."""
+        by_sid = {n.session: n.key for n in self.space.alive() if n.session}
+        wanted: set[tuple[str, str]] = set()
+        for sa, sb in self.related_links:
+            ka, kb = by_sid.get(sa), by_sid.get(sb)
+            if ka and kb and ka != kb:
+                wanted.add(pair(ka, kb))
+        changed = False
+        for k, link in list(self.space.links.items()):
+            if link.kind == "rel" and k not in wanted:
+                del self.space.links[k]
+                changed = True
+        for k in wanted:
+            if k not in self.space.links:
+                self.space.links[k] = Link(k[0], k[1], "rel", now if self.lively() else -math.inf)
+                changed = True
+        return changed
 
     def wires(self, links: dict[tuple[str, str], tuple[str, int]], now: float) -> bool:
         """The bus wires and those to you, with their counts; True when one is new."""
@@ -1147,6 +1182,13 @@ class GraphSpace(QWidget):
             if lit_calm and 0 <= now - link.lit_at < LIT_SECONDS:
                 colour, on = link.lit, True
             both_closed = a.key != YOU and b.key != YOU and not a.live and not b.live
+            if link.kind == "rel":
+                rel_col = "#c8d0de" if on else "#768094"
+                pen = QPen(tinted(rel_col, 230 * grown * (1.0 if on else shade)), 1.25 + (0.45 if on else 0.0))
+                pen.setStyle(Qt.PenStyle.DashLine)
+                p.setPen(pen)
+                p.drawLine(QPointF(a.x, a.y), QPointF(b.x, b.y))
+                continue
             base = mixed(colour, look.GROUND, 0.55) if link.kind != "you" else QColor("#3a3a44")
             pen = QPen(QColor(colour) if on else base, self.width_of(link) + (0.6 if on else 0))
             seen = min(1.0, self.space.tuning.thickness) * (0.55 if both_closed and not on else 1.0)
@@ -1310,12 +1352,19 @@ class GraphSpace(QWidget):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(tinted(mcol, 210), 1.5, Qt.PenStyle.DashLine))
                 p.drawEllipse(QPointF(tgt.x, tgt.y), tr, tr)
+        # Drag-to-detach severance indicator when pulling a team member far outside its cluster
+        if self.dragging and self.detaching:
+            src = self.space.nodes.get(self.dragging)
+            if src is not None and src.team:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(tinted(look.RED, 210), 1.5, Qt.PenStyle.DashLine))
+                p.drawEllipse(QPointF(src.x, src.y), src.radius + 7.0, src.radius + 7.0)
         p.resetTransform()
         self.draw_words(p, now, order, lit)
         if self.dragging and self.drop_target:
             tgt = self.space.nodes.get(self.drop_target)
             if tgt is not None:
-                badge_txt = f"+ Join team {tgt.team}" if tgt.team else f"+ Merge into team ({tgt.project or tgt.name})"
+                badge_txt = f"+ Link / Join {tgt.team}" if tgt.team else f"+ Link / Team ({tgt.project or tgt.name})"
                 tip_pt = self.to_screen(tgt.x, tgt.y - tgt.radius - 14)
                 f = ui_px(11, True)
                 fm = QFontMetricsF(f)
@@ -1329,6 +1378,24 @@ class GraphSpace(QWidget):
                 p.drawRoundedRect(rect, float(look.RADIUS_SMALL), float(look.RADIUS_SMALL))
                 p.setFont(f)
                 p.setPen(QColor(look.TEXT))
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, badge_txt)
+        elif self.dragging and self.detaching:
+            src = self.space.nodes.get(self.dragging)
+            if src is not None and src.team:
+                badge_txt = f"× Detach from {src.team}"
+                tip_pt = self.to_screen(src.x, src.y - src.radius - 14)
+                f = ui_px(11, True)
+                fm = QFontMetricsF(f)
+                bw = fm.horizontalAdvance(badge_txt) + 18.0
+                bh = 22.0
+                bx = max(8.0, min(self.width() - bw - 8.0, tip_pt.x() - bw / 2.0))
+                by = max(72.0, tip_pt.y() - bh - 4.0)
+                rect = QRectF(bx, by, bw, bh)
+                p.setBrush(QColor(look.CARD))
+                p.setPen(QPen(QColor("#3a282c"), 1.0))
+                p.drawRoundedRect(rect, float(look.RADIUS_SMALL), float(look.RADIUS_SMALL))
+                p.setFont(f)
+                p.setPen(QColor(look.RED))
                 p.drawText(rect, Qt.AlignmentFlag.AlignCenter, badge_txt)
         self.draw_foot(p)
 
@@ -1484,9 +1551,14 @@ class GraphSpace(QWidget):
     def _emit_hover(self, key: str | None) -> None:
         n = self.space.nodes.get(key) if key else None
         if n is not None and n.key != YOU and n.session:
-            self.node_hovered.emit(n.team, n.session, self.to_screen(n.x, n.y), n.live, float(n.context or 0.0))
+            has_rel = any(n.session in p for p in self.related_links)
+            can_unlink = bool(n.team) or has_rel
+            team_live = sum(1 for m in self.space.alive() if n.team and m.team == n.team and m.live)
+            can_intro = bool(n.team) and team_live >= 2
+            self.node_hovered.emit(n.team, n.session, self.to_screen(n.x, n.y), n.live,
+                                   float(n.context or 0.0), can_unlink, can_intro)
         else:
-            self.node_hovered.emit("", "", QPointF(), False, 0.0)
+            self.node_hovered.emit("", "", QPointF(), False, 0.0, False, False)
 
     def mousePressEvent(self, event) -> None:
         point = event.position()
@@ -1527,6 +1599,18 @@ class GraphSpace(QWidget):
                 best, near = other.key, d
         return best
 
+    def _far_from_team(self, node: Node, point: QPointF) -> bool:
+        """True when a team member is dragged >165px away from its teammates' centroid (drag-to-detach)."""
+        if not node.team:
+            return False
+        mates = [m for m in self.space.alive() if m.team == node.team and m.key != node.key]
+        if not mates:
+            return False
+        cx = sum(m.x for m in mates) / len(mates)
+        cy = sum(m.y for m in mates) / len(mates)
+        cp = self.to_screen(cx, cy)
+        return math.hypot(point.x() - cp.x(), point.y() - cp.y()) > 165.0
+
     def mouseMoveEvent(self, event) -> None:
         point = event.position()
         if self.dragging is not None:
@@ -1537,12 +1621,15 @@ class GraphSpace(QWidget):
                 if self.space.ghost_key == self.dragging:
                     n.x, n.y, n.vx, n.vy = wx, wy, 0.0, 0.0
                     self.drop_target = self._find_drop_target(self.dragging, point)
+                    self.detaching = False
                     self.cache = None
                     self.update()
                 else:
                     target = self._find_drop_target(self.dragging, point)
-                    if target != self.drop_target:
+                    detach = self._far_from_team(n, point)
+                    if target != self.drop_target or detach != self.detaching:
                         self.drop_target = target
+                        self.detaching = detach
                         self.redraw()
             return
         if self.panning is not None:
@@ -1568,23 +1655,28 @@ class GraphSpace(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         point = event.position()
         click = self.pressed is not None and math.hypot(point.x() - self.pressed.x(), point.y() - self.pressed.y()) < 4
-        merged: tuple[str, str, str] | None = None
+        merged: tuple[str, str, str, QPoint] | None = None
+        detached: tuple[str, str] | None = None
         if self.dragging is not None:
             was_ghost = self.space.ghost_key == self.dragging
+            was_detaching = self.detaching
             self.space.ghost_key = None
             n = self.space.nodes.get(self.dragging)
             if n is not None:
                 n.fx = n.fy = None
                 if click:
                     self.clicked(n)
+                elif was_detaching and n.team and n.session:
+                    detached = (n.team, n.session)
                 elif self.drop_target and not n.team and n.session:
                     tgt = self.space.nodes.get(self.drop_target)
                     if tgt is not None:
-                        merged = (n.session, tgt.team, tgt.session)
+                        merged = (n.session, tgt.team, tgt.session, self.mapToGlobal(point.toPoint()))
                 elif was_ghost:
                     self.space.wake(0.22)
             self.dragging = None
             self.drop_target = None
+            self.detaching = False
             self.space.target = 0.0
             if not self.lively():
                 self.settle()
@@ -1604,7 +1696,9 @@ class GraphSpace(QWidget):
         self.wake(physics=False)
         self.update()
         self.viewport_changed.emit()
-        if merged is not None:
+        if detached is not None:
+            self.detach_asked.emit(*detached)
+        elif merged is not None:
             self.drop_merge.emit(*merged)
 
     def clicked(self, n: Node) -> None:
