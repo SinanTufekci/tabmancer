@@ -206,6 +206,17 @@ def save_canvas_prefs(left_collapsed: bool, tokens_folded: bool) -> None:
     merge_json(LAYOUT_FILE, canvas_prefs={"left_collapsed": left_collapsed, "tokens_folded": tokens_folded})
 
 
+def load_canvas_scope() -> bool:
+    """Saved Canvas Space node scope: True for 'All nodes' (default), False for 'Live only'."""
+    raw = read_json(LAYOUT_FILE)
+    kept = raw.get("canvas_show_all") if isinstance(raw, dict) else None
+    return kept if isinstance(kept, bool) else True
+
+
+def save_canvas_scope(show_all: bool) -> None:
+    merge_json(LAYOUT_FILE, canvas_show_all=bool(show_all))
+
+
 def load_canvas_links() -> list[tuple[str, str]]:
     """Saved visual-only relation links between sessions on the Canvas Space (not teams)."""
     raw = read_json(LAYOUT_FILE)

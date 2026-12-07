@@ -2513,7 +2513,9 @@ class MainWindow(QMainWindow):
             self.statusBar().hide()
             self.setContentsMargins(0, 0, 0, 0)
             self.teams.space.set_canvas_mode(True)
-            self.teams.set_include_recent(self.canvas.top_hud.show_all_space)
+            show_all = frame.load_canvas_scope()
+            self.canvas.top_hud.set_scope(show_all)
+            self.teams.set_include_recent(show_all)
             self.canvas.setMaximumSize(16777215, 16777215)
             self.canvas.attach(self.teams, self.sessions_shown, self.rail, self.token_panel, self.drawer)
             left_col, tok_fold = frame.load_canvas_prefs()
@@ -2551,6 +2553,7 @@ class MainWindow(QMainWindow):
     def save_canvas_prefs(self) -> None:
         if not self.monitor and self.workspace_mode == "canvas":
             frame.save_canvas_prefs(self.canvas.left_hud.collapsed, self.canvas.left_hud.tokens_folded)
+            frame.save_canvas_scope(self.canvas.top_hud.show_all_space)
 
     def toggle_canvas_mode(self) -> None:
         """v: toggle Space <-> List inside Canvas Mode."""
@@ -2645,6 +2648,8 @@ class MainWindow(QMainWindow):
             self.sync_canvas_minimap()
 
     def canvas_scope_changed(self, show_all: bool) -> None:
+        if not self.monitor:
+            frame.save_canvas_scope(show_all)
         self.teams.set_include_recent(show_all)
         self.teams.space.fit()
         self.canvas.layout_huds()
@@ -2660,10 +2665,8 @@ class MainWindow(QMainWindow):
         menu.popup(self.menu_btn.mapToGlobal(QPoint(0, self.menu_btn.height() + 4)))
 
     def canvas_extra_floors(self) -> list[tuple[str, QRect, int, tuple[int, int]]]:
-        """Floating spatial cluster perches inside GraphSpace when Canvas Space is active."""
-        if self.workspace_mode != "canvas" or self.canvas.mode != "space":
-            return []
-        return self.teams.space.cluster_ledges(self)
+        """Extra canvas perches (team cluster headers are intentionally excluded so Bit never blocks them)."""
+        return []
 
     def canvas_zoom_in(self) -> None:
         self.teams.space.zoom_by(1.22)
@@ -2967,7 +2970,7 @@ class MainWindow(QMainWindow):
         self.prompt_to("tab", words)
 
     def open_canvas_physics(self) -> None:
-        """Anchor GraphSpace's TunePopover directly on the floating BottomHud Physics button."""
+        """Anchor GraphSpace's TunePopover upward above the floating BottomHud Physics button."""
         if self.teams.tuner is None:
             from .spacetune import TunePopover
 
@@ -2978,7 +2981,7 @@ class MainWindow(QMainWindow):
             )
             self.teams.tuner.changed.connect(self.teams.space.tune)
             self.teams.tuner.cluster_changed.connect(self.teams.space.set_cluster_projects)
-        self.teams.tuner.open_under(self.canvas.bottom_hud.physics_btn)
+        self.teams.tuner.open_under(self.canvas.bottom_hud.physics_btn, prefer_above=True)
 
     def reset_layout(self) -> None:
         if self.workspace_mode == "canvas":

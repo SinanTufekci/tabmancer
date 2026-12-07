@@ -310,3 +310,27 @@ def test_the_gear_in_the_teams_head_opens_the_sliders_and_the_space_follows_them
     button.click()
     assert panel.tuner is pop and pop.isVisible()  # the same popover, as it was left
     pop.hide()
+
+
+def test_popover_opens_above_button_when_at_bottom_or_prefer_above(qapp):
+    owner = QWidget()
+    owner.resize(640, 480)
+    owner.move(40, 40)
+    button = QToolButton(owner)
+    button.setGeometry(260, 430, 80, 28)
+    owner.show()
+    qapp.processEvents()
+    pop = spacetune.TunePopover(owner, DEFAULT)
+
+    btn_top = button.mapToGlobal(button.rect().topLeft()).y()
+    # Explicit prefer_above (used by Canvas BottomHud Physics button)
+    pop.open_under(button, prefer_above=True)
+    assert pop.isVisible() and pop.geometry().bottom() < btn_top
+    pop.hide()
+
+    # Automatic flip above when button sits near the bottom of its window
+    pop.open_under(button)
+    assert pop.isVisible() and pop.geometry().bottom() < btn_top
+    pop.hide()
+    owner.close()
+

@@ -197,13 +197,28 @@ class TunePopover(QFrame):
             self.changed.emit(self.tuning)
             self.saving.start()
 
-    def open_under(self, button: QWidget) -> None:
-        """Shown under the button, its right edge on the button's (inside the screen)."""
+    def open_under(self, button: QWidget, *, prefer_above: bool = False) -> None:
+        """Shown anchored to the button: above it when prefer_above or when there is not enough room below
+        inside the screen or window, clamped cleanly within the available screen bounds."""
         self.adjustSize()
-        at = button.mapToGlobal(QPoint(button.width() - self.width(), button.height() + 2))
+        w, h = self.width(), self.height()
         screen = button.screen().availableGeometry()
-        at.setX(max(screen.left(), min(at.x(), screen.right() - self.width())))
-        self.move(at)
+        top_left = button.mapToGlobal(QPoint(0, 0))
+        below_y = top_left.y() + button.height() + 4
+        above_y = top_left.y() - h - 6
+        if prefer_above:
+            x = top_left.x() + (button.width() - w) // 2
+            y = above_y if above_y >= screen.top() else below_y
+        else:
+            x = top_left.x() + button.width() - w
+            win = button.window()
+            win_bottom = (win.mapToGlobal(QPoint(0, win.height())).y()
+                          if win is not None and win.isVisible() else screen.bottom())
+            limit_y = min(screen.bottom(), win_bottom)
+            y = above_y if (below_y + h > limit_y and above_y >= screen.top()) else below_y
+        x = max(screen.left(), min(x, screen.right() - w))
+        y = max(screen.top(), min(y, screen.bottom() - h))
+        self.move(QPoint(x, y))
         self.show()
 
     def keep(self) -> None:

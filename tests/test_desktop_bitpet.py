@@ -1549,3 +1549,332 @@ def test_bit_sprites_reuse_base_across_flame_phases_and_glow_uses_tight_dirty_bo
     assert bounds.width() * bounds.height() < host.width() * host.height() // 20
     glow.clear_puffs()
     assert glow._puffs_bounds().isNull() and not glow.isVisible()
+
+
+def test_extended_jetpack_hover_suspends_mid_air_tracks_cursor_and_lands_cleanly(qapp, stage):
+    bit = on(BOTTOM, 60.0)
+    assert bit.start_hover(WIDE, HIGH, hold_frames=120)
+    assert bit.action == "hover" and bit.jetpack is True and bit.on is None
+    airborne_frames = 0
+    hover_thrusts = []
+    for _ in range(260):
+        bit.advance(WIDE, HIGH)
+        if bit.action == "hover":
+            if bit.y < HIGH - 10.0:
+                airborne_frames += 1
+            st = bit.jetpack_state()
+            assert st is not None
+            hover_thrusts.append(st[0])
+            pm = bitpet.sprite(bit.picture(ACCENT), jetpack=st)
+            assert pm.devicePixelRatio() == float(bitpet.RENDER_SCALE)
+        else:
+            break
+    assert airborne_frames >= 100  # stays suspended mid-air for several seconds
+    assert any(t <= 0.78 for t in hover_thrusts)  # uses calm plasma hover thrust
+    assert bit.on is not None and bit.jetpack is False and bit.land_bounce > 0
+
+    # Clicking while hovering triggers a joyful spin; double-clicking smoothly lands without stranding Bit
+    spin_bit = on(BOTTOM, 60.0)
+    assert spin_bit.start_hover(WIDE, HIGH, hold_frames=140)
+    for _ in range(45):
+        spin_bit.advance(WIDE, HIGH)
+    spin_bit.click(10.0)
+    assert spin_bit.action == "hover" and spin_bit.hover_spin > 0
+    spin_bit.click(10.2)
+    live_out(spin_bit)
+    assert spin_bit.on is not None and spin_bit.resting()
+
+    # Cursor gaze stays interactive while hovering mid-air on stage
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    assert pet.life.start_hover(*pet.room(), hold_frames=110)
+    for _ in range(38):
+        pet.step()
+        pet.ticker.stop()
+    far = host.mapToGlobal(QPoint(pet.at.center().x() + 240, pet.at.top() + 140))
+    pet.look_at(far)
+    assert pet.life.gaze[0] > 0.4 and pet.life.gaze[1] > 0.3
+    pet.go()
+    settle(qapp, pet)
+    assert pet.life.on is not None and "frames" not in running(pet)
+
+    calm = on(BOTTOM, 60.0)
+    calm.calm = True
+    assert calm.start_hover(WIDE, HIGH) is False
+
+
+def test_mouse_fling_bounces_off_walls_and_floors_and_upward_toss_catches_with_jetpack(qapp, stage):
+    # Hard sideways throw bounces off the right wall and settles onto a floor
+    bit = on(BOTTOM, 80.0)
+    bit.y = 30.0
+    bit.fling(6.5, -2.5)
+    assert bit.action == "fling" and bit.on is None
+    saw_wall = False
+    for _ in range(260):
+        bit.advance(WIDE, HIGH)
+        bit.picture(ACCENT)
+        if any(ev[0] == "wall" for ev in bit.fx_events):
+            saw_wall = True
+            bit.fx_events.clear()
+        if bit.action != "fling":
+            break
+    assert saw_wall and bit.on is not None and bit.landed_place is not None and bit.land_bounce > 0
+
+    # Mostly-vertical upward toss catches itself at the apex into a mid-air jetpack hover!
+    toss = on(BOTTOM, 60.0)
+    toss.y = HIGH - 8.0
+    toss.fling(0.4, -4.5)
+    caught = False
+    for _ in range(80):
+        toss.advance(WIDE, HIGH)
+        if toss.action == "hover" and toss.jetpack:
+            caught = True
+            break
+    assert caught
+    live_out(toss)
+    assert toss.on is not None and toss.resting()
+
+    # End-to-end mouse flick on Pet launches a fling and saves its final floor; pausing still drops gently
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    bit_w = pet.stage.bit
+    own = own_pixel(bit_w)
+    start = bit_w.mapTo(host, own)
+    handle = host.windowHandle()
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=start)
+    for step_i in range(1, 5):
+        QTest.qWait(12)
+        QTest.mouseMove(handle, start + QPoint(step_i * 45, -step_i * 18))
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=start + QPoint(180, -72))
+    assert pet.life.action == "fling"
+    settle(qapp, pet)
+    assert pet.life.on is not None and pet.life.resting() and read_json("config.json")["bit_on"][0] == pet.life.on
+
+    # Dragging and holding still longer than FLING_STALE_S drops gently instead of throwing
+    start2 = bit_w.mapTo(host, own_pixel(bit_w))
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=start2)
+    for step_i in range(1, 4):
+        QTest.qWait(10)
+        QTest.mouseMove(handle, QPoint(host.width() // 2 + step_i * 12, host.height() // 3))
+    QTest.qWait(100)
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=QPoint(host.width() // 2 + 36, host.height() // 3))
+    assert pet.life.action in ("fall", "hop")
+    settle(qapp, pet)
+
+
+def test_grab_spring_pendulum_shake_dizzy_air_shadow_and_drop_guide(qapp, stage):
+    bit = on(B, 80.0)
+    bit.lift()
+    for dx in (5.0, -5.0, 5.0, -5.0):
+        bit.pull(dx, -2.0)
+    assert bit.drag_shake >= 2.0
+    shaken_pose = bit.picture(ACCENT).pose
+    assert shaken_pose.eyes == "dizzy" and shaken_pose.blush is True
+
+    # Airborne sprites hide the floating ground shadow while keeping cache separation clean
+    sprites = bitpet.Sprites()
+    frame = on(B, 80.0).picture(ACCENT)
+    k_ground, pm_ground = sprites.get(frame, airborne=False)
+    k_air, pm_air = sprites.get(frame, airborne=True)
+    assert k_ground != k_air and pm_ground.toImage() != pm_air.toImage()
+
+    # Clicking Bit mid-fall never leaves it stranded in mid-air
+    falling = drop_from(80.0, 15.0)
+    falling.click(5.0)
+    assert falling.action == "fall"
+    live_out(falling)
+    assert falling.on is not None and falling.resting()
+
+    # Held drop guide highlights cleanly down to the target floor and clears after fade-out
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    handle, _own = lift(host, pet)
+    assert not pet.stage.glow.drop_from.isNull()
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=host.rect().center())
+    for _ in range(100):
+        if not pet.stage.glow.isVisible():
+            break
+        QTest.qWait(10)
+    settle(qapp, pet)
+    assert pet.stage.glow.drop_from.isNull()
+
+
+def test_head_petting_triggers_hearts_blush_and_works_while_hovering(qapp, stage):
+    _host, pet, _ = stage()
+    settle(qapp, pet)
+    # Stroking below Bit's helmet does not pet it
+    for nx in (0.3, 0.7, 0.3, 0.7):
+        pet.on_pet_move(nx, 0.85)
+    assert pet.life.resting()
+
+    # Back-and-forth gentle strokes across Bit's helmet trigger petting with heart eyes, blush, and quip
+    for nx in (0.25, 0.75, 0.25, 0.75):
+        pet.on_pet_move(nx, 0.25)
+    assert pet.life.action == "petted"
+    pic = pet.life.picture(ACCENT)
+    assert pic.pose.eyes in ("heart", "happy") and pic.pose.blush is True
+    pet.step()
+    assert pet.speech is not None and pet.stage.glow.puffs  # rose sparkles + short quip
+    settle(qapp, pet)
+    assert pet.life.resting()
+
+    # Existing important speech is never overwritten by a reaction quip
+    pet.say("Important alert", look.AMBER)
+    pet._pet_cooldown_t = 0.0
+    assert pet.life.petted()
+    pet.step()
+    assert pet.speech == ("Important alert", look.AMBER)
+    settle(qapp, pet)
+
+    # Petting while hovering adds mid-air heart reaction without dropping out of hover
+    assert pet.life.start_hover(*pet.room(), hold_frames=100)
+    for _ in range(36):
+        pet.step()
+        pet.ticker.stop()
+    assert pet.life.petted()
+    assert pet.life.action == "hover" and pet.life.hover_heart > 0
+    hover_pic = pet.life.picture(ACCENT)
+    assert hover_pic.pose.eyes in ("heart", "happy") and hover_pic.pose.blush is True
+    pet.go()
+    settle(qapp, pet)
+    assert pet.life.on is not None
+
+
+def test_right_click_command_menu_and_follow_cursor_and_tricks(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+
+    menu = pet.build_menu()
+    labels = [act.text() for act in menu.actions() if not act.isSeparator()]
+    assert "Jetpack ile havalan" in labels and "İmleci takip et" in labels and "Jetpack akrobasi" in labels
+    assert "Dans et" in labels and "Kenarda otur" in labels
+    menu.deleteLater()
+
+    # Edge-dangle sitting swings legs and breathes gently while staying on its floor
+    assert pet.command("dangle")
+    assert pet.life.action == "dangle"
+    for _ in range(10):
+        pet.step()
+        pet.ticker.stop()
+    d_pose = pet.life.picture(ACCENT).pose
+    assert d_pose.sitting is True
+    pet.go()
+    settle(qapp, pet)
+    assert pet.life.resting()
+
+    # Aerobatic jetpack trick runs figure-8/barrel show and lands cleanly with zero leftover fx
+    assert pet.command("trick")
+    assert pet.life.action == "hover" and pet.life.hover_trick in ("figure8", "barrel")
+    settle(qapp, pet)
+    assert pet.life.on is not None and not pet.stage.glow.has_fx() and "frames" not in running(pet)
+
+    # Follow-cursor mode steers toward a moved target and stops cleanly on toggle
+    target_pt = host.mapToGlobal(QPoint(host.width() // 2, host.height() // 3))
+    assert pet.command("follow", target_pt)
+    assert pet.life.action == "hover" and pet.life.hover_follow is True
+    for _ in range(35):
+        pet.step()
+        pet.ticker.stop()
+    pet.life.follow_target = (pet.life.x + 25.0, max(5.0, pet.life.y - 10.0))
+    start_x = pet.life.x
+    for _ in range(12):
+        pet.step()
+        pet.ticker.stop()
+    assert pet.life.x > start_x + 2.0  # actively steering toward cursor target
+    assert pet.command("follow")  # toggles off -> graceful descent
+    assert pet.life.hover_follow is False
+    pet.go()
+    settle(qapp, pet)
+    assert pet.life.on is not None and pet.life.resting()
+
+    # fly_to sends Bit straight to a screen spot to hover
+    assert pet.fly_to(target_pt)
+    assert pet.life.action == "hover" and pet.life.jetpack is True
+    settle(qapp, pet)
+    assert pet.life.on is not None
+
+
+def test_wall_impact_squash_motion_trails_rings_and_floor_skid(qapp, stage):
+    # Side wall bonk produces vertical stretch squash + bang effect
+    bit = on(BOTTOM, WIDE - 2.0)
+    bit.y = 30.0
+    bit.fling(6.5, -1.0)
+    bit.advance(WIDE, HIGH)
+    assert bit.wall_squash == bitpet.WALL_SQUASH_FRAMES and bit.wall_dir == (-1, 0)
+    bonk = bit.picture(ACCENT)
+    assert bonk.pose.squash > 1.10 and any(e.kind == "bang" for e in bonk.effects)
+
+    # Ceiling bonk produces flat downward squash
+    ceil_bit = on(BOTTOM, 50.0)
+    ceil_bit.y = 1.0
+    ceil_bit.fling(1.0, -5.0)
+    ceil_bit.advance(WIDE, HIGH)
+    assert ceil_bit.wall_squash == bitpet.WALL_SQUASH_FRAMES and ceil_bit.wall_dir == (0, 1)
+    assert ceil_bit.picture(ACCENT).pose.squash < 0.88
+
+    # Motion trails & shock rings paint and clear cleanly on stage during a fast throw
+    _host, pet, _ = stage()
+    settle(qapp, pet)
+    pet.life.y = 24.0
+    pet.life.fling(6.8, -1.5)
+    saw_trail = False
+    saw_ring = False
+    for _ in range(90):
+        pet.step()
+        pet.ticker.stop()
+        if pet.stage.glow.trails:
+            saw_trail = True
+        if pet.stage.glow.rings:
+            saw_ring = True
+        if pet.life.resting() and not pet.stage.glow.has_fx():
+            break
+    assert saw_trail and saw_ring
+    pet.go()
+    settle(qapp, pet)
+    assert not pet.stage.glow.has_fx() and "frames" not in running(pet)
+
+    # Idle breathing animates squash smoothly while resting stays strictly identical frame-to-frame
+    breather = on(B, 80.0)
+    breather.start("idle", 40)
+    squashes = set()
+    for _ in range(18):
+        breather.advance(WIDE, HIGH)
+        squashes.add(breather.picture(ACCENT).pose.squash)
+    assert len(squashes) >= 2
+
+
+def test_jetpack_speed_stays_smooth_and_readable_across_wide_windows():
+    import math
+
+    wide_w, wide_h = 480.0, 260.0
+    left_floor = bitpet.Ledge("left", 40.0, 0.0, 140.0)
+    right_floor = bitpet.Ledge("right", 220.0, 320.0, 480.0)
+    bottom = bitpet.Ledge(bitpet.WINDOW_FLOOR, wide_h, 0.0, wide_w)
+    floors = (left_floor, right_floor, bottom)
+
+    # Cross-window jetpack hop
+    bit = on(left_floor, 10.0, floors=floors)
+    bit.hop_to((460.0, right_floor.y), right_floor.name, jetpack=True, style="arc")
+    max_step = 0.0
+    for _ in range(300):
+        px, py = bit.x, bit.y
+        bit.advance(wide_w, wide_h)
+        if bit.action != "hop":
+            break
+        max_step = max(max_step, math.hypot(bit.x - px, bit.y - py))
+    assert bit.on == right_floor.name and max_step <= 4.0
+
+    # Wide-window hover takeoff + drift + landing
+    bit2 = on(left_floor, 10.0, floors=floors)
+    assert bit2.start_hover(wide_w, wide_h, dest=((450.0, right_floor.y), right_floor.name), hold_frames=40)
+    max_hover_step = 0.0
+    for _ in range(400):
+        px, py = bit2.x, bit2.y
+        bit2.advance(wide_w, wide_h)
+        if bit2.action != "hover":
+            break
+        max_hover_step = max(max_hover_step, math.hypot(bit2.x - px, bit2.y - py))
+    assert bit2.on == right_floor.name and max_hover_step <= 4.0
+
+
+

@@ -530,3 +530,76 @@ def test_drop_merge_fuses_real_sessions_into_team_without_dialog(qapp, tmp_path,
             win.close()
             win.deleteLater()
             qapp.processEvents()
+
+
+def test_canvas_bit_never_perches_on_team_headers(qapp, tmp_path, monkeypatch) -> None:
+    """In Canvas Space mode, team cluster title headers are excluded so Bit never stands on top of them."""
+    import time
+
+    from tabmancer.desktop import frame
+    from tabmancer.desktop import main as desktop_main
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    with frame.made_up_world(True):
+        win = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1360, 820)
+            win.show()
+            win.poll()
+            deadline = time.monotonic() + 15.0
+            while win.waiting and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            qapp.processEvents()
+            win.teams.space.grab()  # populate team cluster label rects
+            assert win.teams.space.labels  # team headers exist on the canvas
+            assert win.canvas_extra_floors() == []
+            ledge_names = {ledge.name for ledge in win.pet.ledges()}
+            assert not any(name.startswith("cluster-") for name in ledge_names)
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()
+
+
+def test_canvas_scope_persists_across_restarts(qapp, tmp_path, monkeypatch) -> None:
+    """Toggling All nodes <-> Live only saves to desktop.json and restores on the next window launch."""
+    from tabmancer.desktop import frame
+    from tabmancer.desktop import main as desktop_main
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    assert frame.load_canvas_scope() is True  # default: All nodes
+
+    with frame.made_up_world(True):
+        win1 = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            assert win1.canvas.top_hud.show_all_space is True
+            assert win1.canvas.top_hud.scope_btn.text() == "All nodes"
+            win1.canvas.top_hud.scope_btn.click()
+            qapp.processEvents()
+            assert win1.canvas.top_hud.show_all_space is False
+            assert win1.canvas.top_hud.scope_btn.text() == "Live only"
+            assert frame.load_canvas_scope() is False
+        finally:
+            win1.settle()
+            win1.close()
+            win1.deleteLater()
+            qapp.processEvents()
+
+        # Reopen a fresh window -> must remember "Live only"
+        win2 = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            assert win2.canvas.top_hud.show_all_space is False
+            assert win2.canvas.top_hud.scope_btn.text() == "Live only"
+            assert win2.teams.include_recent is False
+            win2.canvas.top_hud.scope_btn.click()
+            qapp.processEvents()
+            assert frame.load_canvas_scope() is True
+        finally:
+            win2.settle()
+            win2.close()
+            win2.deleteLater()
+            qapp.processEvents()
+
+

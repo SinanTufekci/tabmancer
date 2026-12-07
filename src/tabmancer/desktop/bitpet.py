@@ -66,6 +66,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QFontMetrics,
     QHideEvent,
     QHoverEvent,
@@ -82,7 +83,7 @@ from PySide6.QtGui import (
     QShowEvent,
     qRgba,
 )
-from PySide6.QtWidgets import QApplication, QDockWidget, QWidget
+from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QWidget
 
 from .. import bitart, bitmoves
 from ..config import merge_json, read_json
@@ -126,7 +127,17 @@ TRIP = {"hurry": 2.4, "walk": 1.2, "carry": 1.6}  # octant pixels a frame on a r
 RUN = 10 ** 6  # a run's frames: it ends where it goes, not by count
 CATCH = 10  # frames a card's picture takes to come up into Bit's hands...
 DROP = 8  # ...and to go down into its card's place
-DRAWN = {"catch": "carry", "drop": "carry", "held": "jump", "hop": "jump", "fall": "jump"}  # the window's own
+DRAWN = {
+    "catch": "carry",
+    "drop": "carry",
+    "held": "jump",
+    "hop": "jump",
+    "hover": "jump",
+    "fall": "jump",
+    "fling": "jump",
+    "petted": "idle",
+    "dangle": "sit",
+}  # the window's own
 HELD = (40, 22)  # the most a carried card's picture is across and down
 SAME = 4.0  # octant pixels: a card's place this near where it was is the same place (no carry)
 RISE = 36  # pixels a card's picture comes up from below Bit into its hands, and goes down at the next place
@@ -142,7 +153,7 @@ SLIM = frozenset(("idle", "look", "tap", "coffee", "sit", "walk", "carry", "work
                   "worried", "nod", "sleep"))  # the moves that stay in those columns: the others reach out past them
 SLIM_INSTEAD = {"yawn": "nod", "wake": "look", "jump": "look", "dizzy": "worried", "stretch": "idle",
                 "whistle": "idle", "wave": "look", "skip": "walk", "hurry": "walk", "idea": "look", "alarm": "look",
-                "dance": "spin", "cheer": "spin", "call": "look"}  # what a slim floor does instead of a wide move
+                "dance": "spin", "cheer": "spin", "call": "look", "petted": "idle", "dangle": "sit"}  # what a slim floor does instead of a wide move
 HOP_REACH = 24.0  # octant pixels: a floor whose end is this near the end Bit strolls to is one it may hop onto...
 HOP_UP_MOST = 32.0  # ...if it is no higher than this above
 HOP_CHANCE = 0.5
@@ -150,17 +161,46 @@ HOP_ARC = 8.0  # octant pixels a hop rises over the straight way, and more for a
 HOP_CLIMB = 0.35
 HOP_PACE = 2.5  # octant pixels a frame on a hop, between HOP_FRAMES
 HOP_FRAMES = (8, 30)
-JET_DIST = 26.0  # octant pixels: a cross-panel hop this far (or climbing up) fires the jetpack (not in calm)
-JET_CLIMB = 10.0
-JET_ARC = 18.0
-JET_PACE = 0.80  # graceful cruise speed (~1.6 to 3.2 s at 30 fps)
-JET_FRAMES = (48, 96)
-JET_CHANCE = 0.28  # lively idle chance to take a varied jetpack flight across the window
+JET_DIST = 22.0  # octant pixels: a cross-panel hop this far (or climbing up) fires the jetpack (not in calm)
+JET_CLIMB = 8.0
+JET_ARC = 20.0
+JET_PACE = 0.85  # graceful cruise speed (~75-120 px/s even across wide windows)
+JET_FRAMES = (54, 240)
+JET_CHANCE = 0.30  # lively idle chance to take a varied jetpack flight across the window
 JET_STYLES = ("arc", "swoop", "hover", "loop")
+HOVER_CHANCE = 0.28  # lively idle chance to lift off and hover suspended in mid-air
+HOVER_PACE = 1.25  # smooth buoyant climb/descent speed in octant px/frame (~112 px/s)
+HOVER_ASCENT = (26, 240)  # min/max frames to climb from floor to mid-air hover spot
+HOVER_HOLD = (105, 195)  # 3.5 to 6.5 s suspended mid-air on steady thrusters
+HOVER_DESCENT = (28, 240)  # min/max frames to cruise from hover spot down to landing floor
+FOLLOW_FRAMES = 320  # ~10.5 s of interactive jetpack follow-cursor flight
+TRICK_HOLD = 108  # ~3.6 s sweeping aerobatic jetpack show
+PET_FRAMES = 46  # ~1.5 s happy head-petting reaction
+DANGLE_FRAMES = (95, 165)  # ~3.2 to 5.5 s sitting & dangling legs off an elevated ledge
+DANGLE_CHANCE = 0.14  # lively idle chance on an elevated floor to dangle legs off the edge
+WALL_SQUASH_FRAMES = 6  # frames of cartoon wall/ceiling impact squash during a fling
 GRAVITY = 0.18  # octant pixels a frame, a frame: a drop falls slow at first and faster on (no faster than FALL_MOST)
 FALL_MOST = 4.0
 FALL_SLIDE = 1.5  # octant pixels a frame it drifts across while falling, onto its floor's span
-AIR = ("held", "hop", "fall")  # off its floor
+FLING_MIN = 1.35  # octant px/frame release speed to launch a throw instead of a gentle drop
+FLING_MAX = 8.2  # cap throw speed per frame so Bit stays lively and readable
+FLING_GRAVITY = 0.20
+FLING_DRAG = 0.992
+FLING_WALL_BOUNCE = 0.62
+FLING_FLOOR_BOUNCE = 0.42
+FLING_FLOOR_MIN = 2.6  # downward impact speed needed to skip-bounce once off a floor
+FLING_WINDOW_S = 0.12  # rolling time window for estimating mouse throw velocity
+FLING_MIN_SPAN_S = 0.010  # minimum real drag span so instant synthetic jumps drop cleanly
+FLING_STALE_S = 0.08  # pausing still longer than this before releasing drops gently
+QUIPS: dict[str, tuple[str, ...]] = {
+    "pet": ("♡", "hehe!", "♪"),
+    "bonk": ("boing!", "whoa!", "oof!"),
+    "catch": ("woohoo!", "liftoff!"),
+    "trick": ("wee!", "zoom!"),
+    "follow": ("on it!", "zoom!"),
+    "wake": ("yawn...", "awake!"),
+}
+AIR = ("held", "hop", "hover", "fall", "fling")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
 DROWSY = ("yawn", "nod", "sleep")
@@ -300,7 +340,38 @@ class Life:
         self.fall_to: str | None = None  # the floor a drop falls onto
         self.fall_speed = 0.0
         self.land_bounce = 0  # frames left of landing squash & dust after a drop or hop
-        self.drag_swing = 0.0  # smoothed horizontal pendulum swing while dragged
+        self.land_impact = 1.0  # scales landing squash & dust intensity (drops, throws, landings)
+        self.drag_swing = 0.0  # spring-damper horizontal pendulum angle while dragged
+        self.drag_swing_vel = 0.0  # angular velocity for natural overshoot & settle
+        self.drag_lift = 0.0  # vertical drag inertia (moving up stretches, down floats arms)
+        self.drag_lift_vel = 0.0
+        self.drag_shake = 0.0  # rapid back-and-forth shake meter -> cute dizzy/giggly reaction
+        self._last_pull_dir = 0
+        self.fling_vx = 0.0  # ballistic throw velocity in octant px/frame
+        self.fling_vy = 0.0
+        self.fling_angle = 0.0  # tumble rotation angle in degrees
+        self.fling_spin = 0.0  # angular velocity in degrees/frame
+        self.fling_bounces = 0
+        self.fling_caught = False  # upward toss eligible to ignite jetpack into mid-air hover
+        self.hover_start: Spot = (0.0, 0.0)
+        self.hover_spot: Spot = (0.0, 0.0)  # mid-air suspended hover anchor
+        self.hover_end: tuple[Spot, str] | None = None  # (landing_spot, ledge_name) after hover
+        self.hover_phase: tuple[int, int, int] = (26, 140, 34)  # (ascent, hold, descent) frames
+        self.hover_drift: tuple[float, float] = (8.0, 3.0)  # gentle sky-patrol figure-8 amplitude
+        self.hover_from_air = False
+        self.hover_spin = 0  # playful click-triggered mid-air twirl frames
+        self.hover_trick = ""  # "", "figure8", or "barrel" aerobatic jetpack show
+        self.hover_follow = False  # true while steering alongside the mouse cursor
+        self.follow_target: Spot | None = None  # live cursor anchor in octant coords
+        self.hover_heart = 0  # frames of happy heart reaction if petted while hovering
+        self.wall_squash = 0  # frames of directional squash right after a wall/ceiling bonk
+        self.wall_dir: tuple[int, int] = (0, 0)
+        self.skid_vx = 0.0  # brief floor slide after landing from a fast sideways throw
+        self.vel_x = 0.0  # last frame motion in octant px (aligns lean & exhaust)
+        self.vel_y = 0.0
+        self.fx_events: list[tuple[str, float, float, float, float]] = []  # world-space bursts for Pet.step()
+        self.quip_event = ""  # short optional reaction bubble cue consumed by Pet.step()
+        self.landed_place: tuple[str, float] | None = None  # set when a throw settles so Pet persists bit_on
         self.walk_turn = 0.0  # smooth 3/4 walk pivot (-24..+24 deg) so turn-arounds never snap
         self.gaze: tuple[float, float] = (0.0, 0.0)  # whole-window 2D cursor gaze (-1..1, -1..1)
 
@@ -382,7 +453,7 @@ class Life:
         if use_jet:
             chosen = style if style in JET_STYLES else JET_STYLES[self.flights % len(JET_STYLES)]
             self.flights += 1
-            extra = 16 if chosen == "hover" else (10 if chosen == "loop" else 0)
+            extra = 24 if chosen == "hover" else (12 if chosen == "loop" else 0)
             frames = round(dist / JET_PACE) + extra
             count = max(JET_FRAMES[0], min(JET_FRAMES[1], frames))
         else:
@@ -395,6 +466,195 @@ class Life:
         self.hop, self.hop_for, self.jetpack, self.jet_style, self.on = (start, to, name), self.left, use_jet, chosen, None
         if use_jet and origin:
             self.last_flight_from = origin
+
+    def start_hover(
+        self,
+        wide: float,
+        high: float,
+        air_spot: Spot | None = None,
+        dest: tuple[Spot, str] | None = None,
+        hold_frames: int | None = None,
+        from_air: bool = False,
+    ) -> bool:
+        """Blast off with the jetpack and suspend in mid-air for several seconds before smoothly landing."""
+        if self.calm or high < 18.0:
+            return False
+        roomy = [ledge for ledge in self.ledges if not ledge.slim]
+        if not roomy:
+            return False
+        origin = self.on or ""
+        if air_spot is None:
+            min_x = min(wide * 0.14, max(0.0, wide - 1.0))
+            max_x = max(min_x, wide * 0.86)
+            min_y = max(3.0, high * 0.16)
+            max_y = max(min_y + 2.0, min(high - 16.0, high * 0.56))
+            # Pick a comfortable scenic radius around Bit so takeoff feels floaty instead of sprinting across the monitor
+            reach = min(max(32.0, wide * 0.32), 110.0)
+            span_lo = max(min_x, self.x - reach)
+            span_hi = min(max_x, self.x + reach)
+            hx = self.rng.uniform(span_lo, span_hi) if span_hi > span_lo else (min_x + max_x) * 0.5
+            hy = self.rng.uniform(min_y, max_y)
+            air_spot = (clamp(hx, wide), clamp(hy, high))
+        if dest is None:
+            others = [ledge for ledge in roomy if ledge.name != origin]
+            pool = others if (others and self.rng.random() < 0.70) else roomy
+            weights = [
+                max(12.0, l.right - l.left) * (0.3 if l.name == self.last_flight_from and len(pool) > 1 else 1.0)
+                for l in pool
+            ]
+            pick_w = self.rng.uniform(0.0, sum(weights))
+            target_ledge = pool[-1]
+            acc = 0.0
+            for ledge, weight in zip(pool, weights):
+                acc += weight
+                if pick_w <= acc:
+                    target_ledge = ledge
+                    break
+            if target_ledge.name == origin and target_ledge.right - target_ledge.left >= 24.0:
+                on_left = target_ledge.along(self.x) < 0.5
+                tx = target_ledge.at(self.rng.uniform(0.60, 0.88) if on_left else self.rng.uniform(0.12, 0.40))
+            else:
+                tx = target_ledge.at(self.rng.uniform(0.15, 0.85))
+            dest = ((tx, target_ledge.y), target_ledge.name)
+        asc_dist = math.dist((self.x, self.y), air_spot)
+        desc_dist = math.dist(air_spot, dest[0])
+        asc = (max(14, min(HOVER_ASCENT[1], round(asc_dist / HOVER_PACE)))
+               if from_air else max(HOVER_ASCENT[0], min(HOVER_ASCENT[1], 8 + round(asc_dist / HOVER_PACE))))
+        hold = hold_frames if hold_frames is not None else self.rng.randint(*HOVER_HOLD)
+        desc = max(HOVER_DESCENT[0], min(HOVER_DESCENT[1], round(desc_dist / HOVER_PACE)))
+        self.start("hover", asc + hold + desc)
+        self.jetpack = True
+        self.on = None
+        self.hover_start = (self.x, self.y)
+        self.hover_spot = air_spot
+        self.hover_end = dest
+        self.hover_phase = (asc, hold, desc)
+        self.hover_from_air = from_air
+        self.hover_spin = 0
+        self.hover_trick = ""
+        self.hover_follow = False
+        self.follow_target = None
+        self.hover_heart = 0
+        amp_x = min(self.rng.uniform(6.0, 14.0), max(2.0, min(air_spot[0], max(0.0, wide - air_spot[0])) * 0.75))
+        amp_y = min(self.rng.uniform(2.0, 4.5), max(1.0, min(air_spot[1], max(0.0, high - air_spot[1])) * 0.5))
+        self.hover_drift = (amp_x, amp_y)
+        self.face(air_spot[0] - self.x)
+        if not from_air:
+            self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
+        if origin:
+            self.last_flight_from = origin
+        return True
+
+    def start_trick(self, wide: float, high: float) -> bool:
+        """Sweeping aerobatic jetpack show: figure-8 sky patrol + 360-degree barrel roll with sparkles."""
+        if self.calm or high < 18.0:
+            return False
+        cx = clamp(self.x + max(-70.0, min(70.0, wide * 0.5 - self.x)), wide)
+        cy = clamp(max(6.0, high * 0.34), high)
+        if not self.start_hover(wide, high, air_spot=(cx, cy), hold_frames=TRICK_HOLD,
+                                from_air=self.action == "hover"):
+            return False
+        self.hover_trick = self.rng.choice(("figure8", "barrel"))
+        amp_x = max(10.0, min(wide * 0.24, 28.0))
+        amp_y = max(4.0, min(high * 0.12, 10.0))
+        self.hover_drift = (amp_x, amp_y)
+        self.quip_event = "trick"
+        return True
+
+    def start_follow(self, wide: float, high: float, target: Spot) -> bool:
+        """Interactive jetpack follow-cursor mode: smoothly flies beside the user's pointer and hovers."""
+        if self.calm or high < 16.0:
+            return False
+        safe_spot = (clamp(target[0], wide), clamp(target[1], high))
+        lift_spot = (clamp(self.x, wide), clamp(max(4.0, self.y - 16.0), high))
+        asc = 10 if self.action == "hover" else 18
+        desc = HOVER_DESCENT[0]
+        hold = max(60, FOLLOW_FRAMES - asc - desc)
+        if not self.start_hover(wide, high, air_spot=lift_spot, hold_frames=hold,
+                                from_air=self.action == "hover"):
+            return False
+        self.hover_phase = (asc, hold, desc)
+        self.left = asc + hold + desc
+        self.hover_follow = True
+        self.follow_target = safe_spot
+        self.quip_event = "follow"
+        return True
+
+    def _begin_hover_descent(self) -> None:
+        """Transition smoothly from mid-air hover into distance-paced landing descent."""
+        asc, hold, _old_desc = self.hover_phase
+        self.hover_spot = (self.x, self.y)
+        target_ledge = next((l for l in self.ledges if self.hover_end is not None and l.name == self.hover_end[1]), None)
+        if target_ledge is None:
+            target_ledge = self.under(self.x, self.y)
+        if target_ledge is not None:
+            tx = target_ledge.holds(self.hover_end[0][0] if self.hover_end is not None else self.x)
+            self.hover_end = ((tx, target_ledge.y), target_ledge.name)
+            dist = math.dist(self.hover_spot, (tx, target_ledge.y))
+        else:
+            dist = 30.0
+        desc = max(HOVER_DESCENT[0], min(HOVER_DESCENT[1], round(dist / HOVER_PACE)))
+        self.hover_phase = (asc, hold, desc)
+        self.beat = asc + hold
+        self.left = desc
+
+    def stop_follow(self) -> None:
+        """Gracefully end follow-cursor mode and fly down to the nearest roomy floor."""
+        if self.action == "hover" and self.hover_follow:
+            self.hover_follow = False
+            asc, hold, _desc = self.hover_phase
+            if self.beat < asc + hold:
+                self._begin_hover_descent()
+
+    def fly_to_spot(self, wide: float, high: float, spot: Spot, hold_frames: int = 135) -> bool:
+        """Jetpack directly to a chosen mid-air spot in the window and hover there before landing."""
+        if self.calm or high < 16.0:
+            return False
+        safe_spot = (clamp(spot[0], wide), clamp(spot[1], high))
+        return self.start_hover(wide, high, air_spot=safe_spot, hold_frames=hold_frames,
+                                from_air=self.action == "hover")
+
+    def petted(self) -> bool:
+        """Gentle head-petting reaction: heart eyes, blush, cozy tilt & floating hearts (even while hovering!)."""
+        if self.calm:
+            return False
+        if self.action == "hover":
+            self.hover_heart = PET_FRAMES
+            self.fx_events.append(("heart", self.x, self.y, 0.0, -1.0))
+            self.quip_event = "pet"
+            return True
+        if self.action in AIR:
+            return False
+        self.start("petted", PET_FRAMES)
+        self.look("heart", PET_FRAMES)
+        self.fx_events.append(("heart", self.x, self.y, 0.0, -1.0))
+        self.quip_event = "pet"
+        return True
+
+    def dangle(self) -> None:
+        """Sit casually and swing both feet off the ledge edge."""
+        self.start("dangle", self.rng.randint(*DANGLE_FRAMES))
+        self.look("happy", 30)
+
+    def fling(self, vx: float, vy: float) -> None:
+        """Thrown with the mouse: ballistic arc with wall/ceiling/floor bounces and upward-toss jetpack catch."""
+        if self.calm:
+            self.drop_down()
+            return
+        speed = math.hypot(vx, vy)
+        if speed > FLING_MAX:
+            scale = FLING_MAX / speed
+            vx, vy = vx * scale, vy * scale
+        self.start("fling", RUN)
+        self.on = None
+        self.fling_vx = vx
+        self.fling_vy = vy
+        self.fling_angle = 0.0
+        self.fling_spin = max(-22.0, min(22.0, vx * 3.8))
+        self.fling_bounces = 0
+        self.fling_caught = (vy <= -2.8 and abs(vx) <= 2.4)
+        self.face(vx)
+        self.look("surprised" if speed >= 3.2 else "wide", 30)
 
     def landed(self) -> None:
         """A hop down where it went: on that floor (gone meanwhile: falling to the one under it); a run past the
@@ -452,9 +712,9 @@ class Life:
 
     def moving(self) -> bool:
         """Whether the next frame can differ: a move under way, on its way out of the last one's pose, off the
-        ground, a blink, landing bounce, or the antenna still swinging."""
+        ground, a blink, landing bounce, floor skid, or the antenna still swinging."""
         return (self.action not in STILL or self.blending() or self.height > 0 or self.velocity != 0
-                or self.eyes_left > 0 or self.land_bounce > 0
+                or self.eyes_left > 0 or self.land_bounce > 0 or abs(self.skid_vx) > 0.05
                 or abs(self.antenna) > 0.5 or abs(self.antenna_speed) > 0.5)
 
     def holding(self) -> bool:
@@ -484,10 +744,32 @@ class Life:
             self.carrying = False  # ...and a card's picture it held let go
         if action != "hop":
             self.hop = None
+        if action not in ("hop", "hover"):
             self.jetpack = False
+        if action != "hover":
+            self.hover_end = None
+            self.hover_spin = 0
+            self.hover_trick = ""
+            self.hover_follow = False
+            self.follow_target = None
+            self.hover_heart = 0
+        if action != "fling":
+            self.fling_vx = self.fling_vy = self.fling_spin = self.fling_angle = 0.0
+            self.fling_bounces = 0
+            self.fling_caught = False
+            self.wall_squash = 0
+            self.wall_dir = (0, 0)
+        if action != REST:
+            self.skid_vx = 0.0
+        if action != "held":
+            self.drag_swing = self.drag_swing_vel = 0.0
+            self.drag_lift = self.drag_lift_vel = 0.0
+            self.drag_shake = 0.0
+            self._last_pull_dir = 0
         self.action, self.left, self.beat = action, frames, 0
         self.land_bounce = 0
-        self.gaze = (0.0, 0.0)
+        if action != "hover":
+            self.gaze = (0.0, 0.0)
         self.blend_from, self.blend_for = self.posed, None
 
     def rest(self) -> None:
@@ -535,9 +817,20 @@ class Life:
                     then)
         return True
 
+    def _air_land_then(self, then: str) -> bool:
+        """If Bit is currently off-floor (e.g. hovering mid-air) when asked to call or cheer, fly straight down
+        onto the nearest roomy floor first instead of doing a ground move in thin air."""
+        if self.on is not None or not self.ledges:
+            return False
+        roomy = [ledge for ledge in self.ledges if not ledge.slim] or list(self.ledges)
+        here = (self.x, self.y)
+        best = min(roomy, key=lambda ledge: math.dist((ledge.holds(self.x), ledge.y), here))
+        self.run_to((best.holds(self.x), best.y), then)
+        return True
+
     def call(self) -> None:
         """A call: its arms up, waved (pointing, bouncing: each call another way) and down, eyes wide."""
-        if self.go_wide("call"):
+        if self.go_wide("call") or self._air_land_then("call"):
             return
         self.start("call", CALL_FOR)
         self.look("alarm", CALL_FOR)
@@ -557,11 +850,17 @@ class Life:
         else:
             choices = bitmoves.WORK_CHOICES if self.working else bitmoves.IDLE_CHOICES
         here = self.floor_for(wide, high)
-        # Occasional joyful jetpack patrol flight to a varied floor/spot (weighted by roomy width, avoiding corners)
+        # Joyful jetpack moves: extended mid-air hovering, aerobatics, or cross-panel flights (gated by HOP_CHANCE > 0)
         if not self.calm and HOP_CHANCE > 0 and here is not None and here.name and not self.slim():
+            roll = self.rng.random()
+            if high >= 20.0 and roll < HOVER_CHANCE:
+                if self.rng.random() < 0.22 and self.start_trick(wide, high):
+                    return
+                if self.start_hover(wide, high):
+                    return
             others = [ledge for ledge in self.ledges if ledge.name != here.name and not ledge.slim]
             same_wide = bool(others) and (here.right - here.left >= 55.0)
-            if others and self.rng.random() < JET_CHANCE:
+            if others and roll < HOVER_CHANCE + JET_CHANCE:
                 candidates: list[tuple[Ledge, float]] = []
                 for ledge in others:
                     weight = max(12.0, ledge.right - ledge.left)
@@ -588,6 +887,11 @@ class Life:
                 if math.dist((self.x, self.y), (target_x, dest.y)) >= 20.0:
                     self.hop_to((target_x, dest.y), dest.name, jetpack=True)
                     return
+        # On an elevated roomy floor while idle, occasionally sit & dangle legs over the edge
+        if (not self.calm and not self.working and here is not None and here.name and not self.slim()
+                and here.y < high - 12.0 and self.rng.random() < DANGLE_CHANCE):
+            self.dangle()
+            return
         action = self.rng.choice(choices)
         way = (self.rng.uniform(here.left, here.right) - self.x) if here is not None else 0.0
         if bitmoves.TRAITS[action].speed and abs(way) < LEAST_ROOM:
@@ -606,11 +910,15 @@ class Life:
     def run_to(self, goal: Spot, then: str, pace: str = "hurry") -> None:
         """Off to goal at a run's pace (calm: walking), with the card's picture if it holds one; there, what then
         says (arrive). A goal on another floor: along this one to where that one is nearest, a hop onto it, and on
-        along it."""
+        along it. Starting from mid-air (hover/flight): fly directly to goal with the jetpack."""
         if self.drowsy():
             self.eyes, self.eyes_left = "normal", 0
         here, there = self.ledge(), self.ledge_at(goal)
         ahead = None
+        if here is None and there is not None:
+            self.goal, self.then, self.ahead, self.pace = None, then, goal, pace
+            self.hop_to(goal, there.name, jetpack=not self.calm)
+            return
         if here is not None and there is not None and here.name != there.name:
             if here.slim:  # no room to run along a slim floor: a hop from where it stands
                 self.goal, self.then, self.ahead, self.pace = None, then, goal, pace
@@ -649,7 +957,7 @@ class Life:
 
     def cheer(self) -> None:
         """A session done: a cheer (two hops), a dance or a spin, as the terminal's Bit (calm: a wave)."""
-        if self.go_wide("cheer"):
+        if self.go_wide("cheer") or self._air_land_then("cheer"):
             return
         if self.drowsy():
             self.eyes, self.eyes_left = "normal", 0
@@ -671,22 +979,38 @@ class Life:
         self.on = None
         self.height = self.velocity = 0.0
         self.jumps_left = 0
-        self.drag_swing = 0.0
+        self.drag_swing = self.drag_swing_vel = 0.0
+        self.drag_lift = self.drag_lift_vel = 0.0
+        self.drag_shake = 0.0
+        self._last_pull_dir = 0
         self.look("happy", 0)
 
-    def pull(self, dx: float) -> None:
-        """Horizontal drag motion in octant pixels: feeds the pendulum dangle while held."""
+    def pull(self, dx: float, dy: float = 0.0) -> None:
+        """2D drag motion in octant pixels: feeds the spring-damper pendulum dangle, vertical inertia, and
+        playful shake detection while held."""
         if self.action == "held" and not self.calm:
-            target = max(-18.0, min(18.0, -dx * 2.4))
-            self.drag_swing = self.drag_swing * 0.55 + target * 0.45
+            impulse = max(-24.0, min(24.0, -dx * 2.5))
+            self.drag_swing_vel += (impulse - self.drag_swing) * 0.42
+            self.drag_swing = max(-24.0, min(24.0, self.drag_swing + self.drag_swing_vel * 0.55))
+            v_imp = max(-14.0, min(14.0, dy * 1.8))
+            self.drag_lift_vel += (v_imp - self.drag_lift) * 0.40
+            self.drag_lift = max(-14.0, min(14.0, self.drag_lift + self.drag_lift_vel * 0.50))
+            if abs(dx) >= 2.2:
+                sign = 1 if dx > 0 else -1
+                if self._last_pull_dir and sign != self._last_pull_dir:
+                    self.drag_shake = min(3.5, self.drag_shake + 1.0)
+                self._last_pull_dir = sign
 
-    def land(self) -> None:
+    def land(self, impact: float = 1.0) -> None:
         """Down on its floor: standing, landing squash & antenna wobble, eyes open."""
         self.rest()
         self.eyes, self.eyes_left = "normal", 0
-        self.drag_swing = 0.0
+        self.drag_swing = self.drag_swing_vel = 0.0
+        self.drag_lift = self.drag_lift_vel = 0.0
+        self.drag_shake = 0.0
+        self.land_impact = max(0.6, min(1.6, impact))
         self.land_bounce = 0 if self.calm else LAND_FRAMES
-        self.antenna_speed += 6 * self.rng.choice((-1, 1))
+        self.antenna_speed += round(6 * self.land_impact) * self.rng.choice((-1, 1))
 
     def doze(self) -> None:
         self.start("yawn", bitmoves.TRAITS["yawn"].frames[0])
@@ -698,9 +1022,26 @@ class Life:
         self.look("alarm", 8)
 
     def click(self, now: float) -> None:
-        """Clicked: awake if drowsy, else a hop, or dizzy after a few quick clicks."""
+        """Clicked: awake if drowsy, cheerful mid-air twirl/descent if hovering, else a hop or dizzy."""
         if self.drowsy():
             self.rouse()
+            return
+        if self.action == "hover":
+            self.clicks = [t for t in self.clicks if now - t < CLICK_S] + [now]
+            asc, hold, _desc = self.hover_phase
+            if len(self.clicks) >= 2:
+                self.clicks = []
+                if self.beat < asc + hold:
+                    self._begin_hover_descent()
+                self.look("happy", 24)
+            else:
+                self.hover_spin = 18
+                self.look("star", 20)
+                self.fx_events.append(("spark", self.x, self.y, 0.0, 0.0))
+            return
+        if self.action in ("hop", "fall", "fling"):
+            self.look("happy", 16)
+            self.antenna_speed += 6 * self.rng.choice((-1, 1))
             return
         self.clicks = [t for t in self.clicks if now - t < CLICK_S] + [now]
         if len(self.clicks) >= DIZZY_CLICKS:
@@ -712,6 +1053,18 @@ class Life:
         self.look("happy", 20)
 
     # --- a frame ---------------------------------------------------------------------------------
+
+    def _hover_landed(self) -> None:
+        """End of an extended jetpack hover: settle onto the chosen floor (or fall if it vanished)."""
+        dest, self.hover_end, self.jetpack = self.hover_end, None, False
+        if dest is not None:
+            (tx, _ty), name = dest
+            ledge = next((l for l in self.ledges if l.name == name), None)
+            if ledge is not None:
+                self.x, self.y, self.on = ledge.holds(tx), ledge.y, ledge.name
+                self.land(impact=0.9)
+                return
+        self.drop_down()
 
     def ended(self) -> None:
         """A move done: a yawn nods off, a nod falls asleep; anything else stands still again."""
@@ -728,20 +1081,214 @@ class Life:
             self.cheer()  # the picture let go at its card
         elif self.action == "hop":
             self.landed()
+        elif self.action == "hover":
+            self._hover_landed()
         else:
             if self.action == "call":
                 self.calls += 1  # the next call goes another way (bitmoves.CALLS)
             self.rest()
 
+    def _step_hover(self, wide: float, high: float) -> None:
+        """One frame of extended mid-air jetpack hovering: smooth climb, multi-second buoyant drift, follow-cursor
+        steering, or aerobatic figure-8 show, followed by a soft retro-braked landing."""
+        asc, hold, desc = self.hover_phase
+        prev_x, prev_y = self.x, self.y
+        if self.hover_heart > 0:
+            self.hover_heart -= 1
+        if self.beat <= asc:
+            x0, y0 = self.hover_start
+            x1, y1 = self.hover_spot
+            if not self.hover_from_air and self.beat <= 6:
+                u = 0.0
+            else:
+                start_b = 0 if self.hover_from_air else 6
+                u = bitmoves.ease(min(1.0, (self.beat - start_b) / max(1, asc - start_b)))
+            arc = 0.0 if self.hover_from_air else math.sin(math.pi * u) * 7.0
+            self.x = clamp(x0 + (x1 - x0) * u, wide)
+            self.y = clamp(y0 + (y1 - y0) * u - arc, high)
+        elif self.beat <= asc + hold:
+            elapsed = self.beat - asc
+            if self.hover_follow and self.follow_target is not None:
+                tx = clamp(self.follow_target[0], wide)
+                ty = clamp(self.follow_target[1], high)
+                bob_y = math.sin(elapsed * 0.16) * 1.15
+                dx, dy = tx - self.x, (ty + bob_y) - self.y
+                dist = math.hypot(dx, dy)
+                if dist > 0.25:
+                    pull = min(1.55, dist * 0.09)
+                    self.x = clamp(self.x + dx / dist * pull, wide)
+                    self.y = clamp(self.y + dy / dist * pull, high)
+                if self.beat == asc + hold:
+                    self._begin_hover_descent()
+            elif self.hover_trick:
+                fade_in = min(1.0, elapsed / 16.0)
+                fade_out = min(1.0, (asc + hold - self.beat) / 16.0)
+                env = min(fade_in, fade_out)
+                phase = elapsed * 0.055
+                drift_x = math.sin(phase) * self.hover_drift[0] * env
+                drift_y = math.sin(phase * 2.0) * self.hover_drift[1] * env
+                self.x = clamp(self.hover_spot[0] + drift_x, wide)
+                self.y = clamp(self.hover_spot[1] + drift_y, high)
+                if self.hover_trick == "barrel" and elapsed in (26, 68) and self.hover_spin == 0:
+                    self.hover_spin = 20
+                    self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
+                if self.beat == asc + hold:
+                    self._begin_hover_descent()
+            else:
+                fade_in = min(1.0, elapsed / 18.0)
+                fade_out = min(1.0, (asc + hold - self.beat) / 18.0)
+                env = min(fade_in, fade_out)
+                phase = elapsed * 0.045
+                drift_x = math.sin(phase) * self.hover_drift[0] * env
+                drift_y = math.sin(phase * 2.0) * self.hover_drift[1] * env + math.sin(elapsed * 0.16) * 1.1
+                self.x = clamp(self.hover_spot[0] + drift_x, wide)
+                self.y = clamp(self.hover_spot[1] + drift_y, high)
+            if self.hover_spin > 0:
+                self.hover_spin -= 1
+        else:
+            dest = self.hover_end
+            target_ledge = next((l for l in self.ledges if dest is not None and l.name == dest[1]), None)
+            if target_ledge is None:
+                target_ledge = self.under(self.x, self.y)
+                if target_ledge is not None:
+                    self.hover_end = ((target_ledge.holds(self.x), target_ledge.y), target_ledge.name)
+            if target_ledge is not None and self.hover_end is not None:
+                tx, ty = target_ledge.holds(self.hover_end[0][0]), target_ledge.y
+                self.hover_end = ((tx, ty), target_ledge.name)
+                du = min(1.0, (self.beat - asc - hold) / max(1, desc))
+                prog = bitmoves.ease(du)
+                lift_curve = math.sin(math.pi * du) * 5.0
+                self.x = clamp(self.hover_spot[0] + (tx - self.hover_spot[0]) * prog, wide)
+                self.y = clamp(self.hover_spot[1] + (ty - self.hover_spot[1]) * prog - lift_curve, high)
+        self.vel_x, self.vel_y = self.x - prev_x, self.y - prev_y
+        if abs(self.vel_x) > 0.12:
+            self.face(self.vel_x)
+
+    def _step_fling(self, wide: float, high: float) -> None:
+        """One frame of ballistic mouse throw: gravity, drag, wall/ceiling bonks, playful floor skip & landing."""
+        prev_y = self.y
+        self.fling_vy += FLING_GRAVITY
+        self.fling_vx *= FLING_DRAG
+        self.fling_vy *= FLING_DRAG
+        self.x += self.fling_vx
+        self.y += self.fling_vy
+        self.vel_x, self.vel_y = self.fling_vx, self.fling_vy
+        self.fling_angle = (self.fling_angle + self.fling_spin) % 360.0
+        self.fling_spin *= 0.985
+        self.face(self.fling_vx)
+
+        # Upward toss apex -> playful jetpack catch right into a mid-air hover!
+        if (self.fling_caught and self.fling_vy >= -0.25 and self.y <= high - 18.0
+                and not self.calm and self.ledges):
+            self.fling_caught = False
+            self.fx_events.append(("burst", self.x, self.y, 0.0, 0.0))
+            self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
+            if self.start_hover(wide, high, air_spot=(clamp(self.x, wide), max(4.0, self.y)), from_air=True):
+                self.look("star", 24)
+                self.quip_event = "catch"
+                return
+
+        if self.x <= 0.0 and self.fling_vx < 0.0:
+            impact_v = abs(self.fling_vx)
+            self.x = 0.0
+            self.fling_vx = -self.fling_vx * FLING_WALL_BOUNCE
+            self.fling_spin = -self.fling_spin * 0.7
+            self.fling_bounces += 1
+            self.wall_squash = WALL_SQUASH_FRAMES
+            self.wall_dir = (1, 0)
+            self.face(self.fling_vx)
+            self.antenna_speed += 9.0
+            self.look("dizzy" if self.fling_bounces >= 2 else "surprised", 18)
+            self.fx_events.append(("wall", self.x, self.y, 1.0, 0.0))
+            if self.fling_bounces == 1 and impact_v >= 2.2:
+                self.quip_event = "bonk"
+        elif self.x >= wide and self.fling_vx > 0.0:
+            impact_v = abs(self.fling_vx)
+            self.x = wide
+            self.fling_vx = -self.fling_vx * FLING_WALL_BOUNCE
+            self.fling_spin = -self.fling_spin * 0.7
+            self.fling_bounces += 1
+            self.wall_squash = WALL_SQUASH_FRAMES
+            self.wall_dir = (-1, 0)
+            self.face(self.fling_vx)
+            self.antenna_speed -= 9.0
+            self.look("dizzy" if self.fling_bounces >= 2 else "surprised", 18)
+            self.fx_events.append(("wall", self.x, self.y, -1.0, 0.0))
+            if self.fling_bounces == 1 and impact_v >= 2.2:
+                self.quip_event = "bonk"
+
+        if self.y <= 0.0 and self.fling_vy < 0.0:
+            self.y = 0.0
+            self.fling_vy = -self.fling_vy * 0.50
+            self.fling_vx *= 0.85
+            self.fling_bounces += 1
+            self.fling_caught = False
+            self.wall_squash = WALL_SQUASH_FRAMES
+            self.wall_dir = (0, 1)
+            self.look("dizzy" if self.fling_bounces >= 2 else "surprised", 18)
+            self.fx_events.append(("wall", self.x, self.y, 0.0, 1.0))
+            if self.fling_bounces == 1:
+                self.quip_event = "bonk"
+
+        if self.fling_vy > 0.0:
+            reach = SPRITE_W / 2 / OCTANT
+            crossed = [
+                ledge for ledge in self.ledges
+                if prev_y <= ledge.y + 1e-6 and self.y >= ledge.y
+                and ledge.left - reach <= self.x <= ledge.right + reach
+            ]
+            hit = min(crossed, key=lambda ledge: ledge.y) if crossed else None
+            if hit is None and self.y >= high:
+                hit = next((l for l in self.ledges if l.name == WINDOW_FLOOR), None) or self.under(self.x, high)
+                if hit is None:
+                    self.y = high
+                    self.land(impact=min(1.6, max(0.8, self.fling_vy / 2.5)))
+                    return
+            if hit is not None:
+                if self.fling_vy >= FLING_FLOOR_MIN and self.fling_bounces < 2 and hit.left <= self.x <= hit.right:
+                    self.y = hit.y
+                    self.fling_vy = -self.fling_vy * FLING_FLOOR_BOUNCE
+                    self.fling_vx *= 0.65
+                    self.fling_spin = max(-14.0, min(14.0, self.fling_vx * 2.5))
+                    self.fling_bounces += 1
+                    self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
+                    return
+                impact = min(1.6, max(0.85, self.fling_vy / 2.4))
+                bounces = self.fling_bounces
+                skid = self.fling_vx * 0.50 if abs(self.fling_vx) >= 1.2 else 0.0
+                self.x, self.y, self.on = hit.holds(self.x), hit.y, hit.name
+                if hit.name:
+                    self.landed_place = (hit.name, hit.along(self.x))
+                self.land(impact=impact)
+                if skid:
+                    self.skid_vx = max(-2.0, min(2.0, skid))
+                if bounces >= 2 and not self.slim():
+                    self.look("dizzy", 24)
+                elif bounces == 1:
+                    self.look("happy", 18)
+                self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
+
     def advance(self, wide: float, high: float = 0.0) -> None:
         """One frame in an area of wide by high octant pixels (for Bit's top left), on its floor (the area's bottom
         while it knows of none): a run goes along it to its place, a stroll its way, turning back at its ends or
-        hopping onto a floor going on past one; a hop arcs, a drop falls onto its floor."""
+        hopping onto a floor going on past one; a hop arcs, a hover suspends, a fling bounces, a drop falls."""
         self.frame += 1
         self.beat += 1
+        self.vel_x = self.vel_y = 0.0
         if self.land_bounce:
             self.land_bounce -= 1
+        if self.wall_squash:
+            self.wall_squash -= 1
         here = self.floor_for(wide, high) if self.action not in AIR else None
+        if abs(self.skid_vx) > 0.08 and here is not None and self.action == REST:
+            self.x = here.holds(self.x + self.skid_vx)
+            self.skid_vx *= 0.62
+            if abs(self.skid_vx) <= 0.08:
+                self.skid_vx = 0.0
+                if here.name:
+                    self.landed_place = (here.name, here.along(self.x))
+            elif abs(self.skid_vx) > 0.45:
+                self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
         if self.action not in STILL:
             self.left -= 1
             if self.left <= 0:
@@ -749,40 +1296,46 @@ class Life:
         speed = self.speed()
         if self.action == "hop" and self.hop is not None:
             (x0, y0), (x1, y1), _ = self.hop
+            prev_x, prev_y = self.x, self.y
             raw = min(1.0, self.beat / max(1, self.hop_for))
             if self.jetpack:
-                # 0..0.14: ignition on pad; 0.14..0.90: styled flight curve; 0.90..1.0: soft retro touchdown
-                if raw < 0.14:
+                # 0..0.12: ignition on pad; 0.12..1.0: styled flight curve & soft retro touchdown
+                if raw < 0.12:
                     u = 0.0
                 else:
-                    u = min(1.0, (raw - 0.14) / 0.86)
+                    u = min(1.0, (raw - 0.12) / 0.88)
                 if self.jet_style == "hover":
-                    # Smoothly fly halfway (0..0.38), pause & hover (0.38..0.62), then zoom to target (0.62..1.0)
-                    if u < 0.38:
-                        prog = 0.5 * bitmoves.ease(u / 0.38)
-                    elif u < 0.62:
-                        prog = 0.5
+                    # Fly smoothly to midpoint (0..0.28), hover suspended longer (0.28..0.72), cruise down (0.72..1.0)
+                    if u < 0.28:
+                        prog = 0.5 * bitmoves.ease(u / 0.28)
+                    elif u < 0.72:
+                        prog = 0.5 + math.sin((u - 0.28) / 0.44 * 2 * math.pi) * 0.035
                     else:
-                        prog = 0.5 + 0.5 * bitmoves.ease((u - 0.62) / 0.38)
-                    hover_bob = math.sin((u - 0.38) * 18.0) * 1.4 if 0.38 <= u <= 0.62 else 0.0
-                    rise = JET_ARC + max(0.0, y0 - y1) * HOP_CLIMB
+                        prog = 0.5 + 0.5 * bitmoves.ease((u - 0.72) / 0.28)
+                    hover_bob = math.sin((u - 0.28) * 24.0) * 1.6 if 0.28 <= u <= 0.72 else 0.0
+                    rise = JET_ARC * 1.08 + max(0.0, y0 - y1) * HOP_CLIMB
                     self.x = x0 + (x1 - x0) * prog
                     self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise + hover_bob
                 elif self.jet_style == "swoop":
                     prog = bitmoves.ease(u)
-                    rise = JET_ARC * 0.85 + max(0.0, y0 - y1) * HOP_CLIMB
-                    wave = math.sin(2 * math.pi * u) * 5.5 * math.sin(math.pi * u)
+                    rise = JET_ARC * 0.9 + max(0.0, y0 - y1) * HOP_CLIMB
+                    wave = math.sin(2 * math.pi * u) * 5.8 * math.sin(math.pi * u)
                     self.x = x0 + (x1 - x0) * prog
                     self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise - wave
                 else:  # "arc" or "loop"
                     prog = bitmoves.ease(u)
-                    rise = (JET_ARC * 1.15 if self.jet_style == "loop" else JET_ARC) + max(0.0, y0 - y1) * HOP_CLIMB
+                    rise = (JET_ARC * 1.18 if self.jet_style == "loop" else JET_ARC) + max(0.0, y0 - y1) * HOP_CLIMB
                     self.x = x0 + (x1 - x0) * prog
                     self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise
             else:
                 rise = HOP_ARC * (0.5 if self.calm else 1.0) + max(0.0, y0 - y1) * HOP_CLIMB
                 self.x = x0 + (x1 - x0) * raw
                 self.y = y0 + (y1 - y0) * raw - 4 * rise * raw * (1 - raw)
+            self.vel_x, self.vel_y = self.x - prev_x, self.y - prev_y
+        elif self.action == "hover":
+            self._step_hover(wide, high)
+        elif self.action == "fling":
+            self._step_fling(wide, high)
         elif self.action == "fall":
             self.fall()
         elif speed and self.goal is not None:
@@ -841,9 +1394,15 @@ class Life:
             if not self.eyes_left:
                 self.eyes = "normal"
         if self.action == "held":
-            self.drag_swing *= 0.84
-            if abs(self.drag_swing) < 0.2:
-                self.drag_swing = 0.0
+            self.drag_swing_vel = (self.drag_swing_vel - self.drag_swing * 0.22) * 0.72
+            self.drag_swing = max(-26.0, min(26.0, self.drag_swing + self.drag_swing_vel))
+            if abs(self.drag_swing) < 0.18 and abs(self.drag_swing_vel) < 0.18:
+                self.drag_swing = self.drag_swing_vel = 0.0
+            self.drag_lift_vel = (self.drag_lift_vel - self.drag_lift * 0.25) * 0.72
+            self.drag_lift = max(-14.0, min(14.0, self.drag_lift + self.drag_lift_vel))
+            if abs(self.drag_lift) < 0.15 and abs(self.drag_lift_vel) < 0.15:
+                self.drag_lift = self.drag_lift_vel = 0.0
+            self.drag_shake = max(0.0, self.drag_shake - 0.045)
         target_turn = (
             self.direction * (18.0 if self.action == "carry" else 24.0)
             if self.action in ("walk", "hurry", "skip", "carry") and not self.calm else 0.0
@@ -865,26 +1424,53 @@ class Life:
             self.fall_to = target.name
         self.fall_speed = min(FALL_MOST, self.fall_speed + GRAVITY)
         across = target.holds(self.x) - self.x
-        self.x += max(-FALL_SLIDE, min(FALL_SLIDE, across))
+        step_x = max(-FALL_SLIDE, min(FALL_SLIDE, across))
+        self.x += step_x
         self.y += self.fall_speed
+        self.vel_x, self.vel_y = step_x, self.fall_speed
         if self.y >= target.y:
+            impact = min(1.5, max(0.85, self.fall_speed / 2.6))
             self.x, self.y, self.on = target.holds(self.x), target.y, target.name
             self.fall_to, self.fall_speed = None, 0.0
-            self.land()
+            self.land(impact=impact)
 
     def jetpack_state(self) -> tuple[float, int, int] | None:
-        """(thrust, flame_phase_bucket, direction) while flying with the jetpack, else None."""
-        if self.action != "hop" or not self.jetpack:
+        """(thrust, flame_phase_bucket, direction) while flying or hovering with the jetpack, else None."""
+        if not self.jetpack:
+            return None
+        if self.action == "hover":
+            asc, hold, desc = self.hover_phase
+            if self.beat <= asc:
+                thrust = 0.72 if (not self.hover_from_air and self.beat <= 6) else 1.15
+            elif self.beat <= asc + hold:
+                zooming = self.hover_trick or (self.hover_follow and math.hypot(self.vel_x, self.vel_y) > 0.85)
+                if self.hover_spin > 0 or zooming:
+                    thrust = 1.08
+                else:
+                    thrust = 0.66 if (self.beat // 4) % 2 == 0 else 0.74
+            else:
+                du = (self.beat - asc - hold) / max(1, desc)
+                thrust = 0.95 if du < 0.72 else 1.08
+            return (thrust, self.beat % 4, self.direction)
+        if self.action != "hop":
             return None
         done = min(1.0, self.beat / max(1, self.hop_for))
-        thrust = 0.7 if done < 0.14 else (1.1 if done < 0.80 else 0.9)
+        u = 0.0 if done < 0.12 else min(1.0, (done - 0.12) / 0.88)
+        if done < 0.12:
+            thrust = 0.72
+        elif self.jet_style == "hover" and 0.28 <= u <= 0.72:
+            thrust = 0.68
+        elif done < 0.84:
+            thrust = 1.12
+        else:
+            thrust = 1.02
         return (thrust, self.beat % 4, self.direction)
 
     def picture(self, accent: bitart.Colour) -> bitart.Frame:
         """Bit this frame: the action's pose with what the life knows, out of the last move's pose."""
         red = bool(self.waiting)
         still = self.resting()
-        height = 0.4 if self.action in AIR else self.height  # held up, hopping, falling: legs tucked
+        height = 0.4 if self.action in AIR else self.height  # held up, hopping, hovering, falling: legs tucked
         context = bitmoves.Context(
             beat=0 if still else self.beat, frame=0 if still else self.frame, direction=self.direction,
             distance=self.distance, gait=self.gait, height=height,
@@ -896,43 +1482,326 @@ class Life:
         pose, effects = bitart.themed(made.pose, accent), list(made.effects)
         if self.action == "held" and not self.calm:
             swing = self.drag_swing
-            kick = math.sin(self.beat * 0.55)
-            moving_fast = abs(swing) > 3.5
+            v_pull = self.drag_lift
+            kick = math.sin(self.beat * 0.52)
+            idle_sway = math.sin(self.beat * 0.14)
+            moving_fast = abs(swing) > 3.2 or abs(v_pull) > 3.2
+            shaken = self.drag_shake >= 2.0
+            squash = max(0.95, min(1.13, 1.07 - v_pull * 0.008))
+            arm_lift = -14.0 + kick * (14.0 if moving_fast or shaken else 5.0) + max(-8.0, min(14.0, v_pull * 1.4))
+            eyes = "dizzy" if shaken else ("surprised" if moving_fast else "wide")
             pose = bitmoves.steady(dataclasses.replace(
                 pose,
-                lift=4.0,
-                squash=1.07,
-                lean=swing * 0.72,
-                tilt=swing * 0.6,
-                turn=swing * 0.75,
-                tucked=not moving_fast,
-                left_foot=2.5 + kick * 2.4 if moving_fast else 0.0,
-                right_foot=2.5 - kick * 2.4 if moving_fast else 0.0,
-                left=bitart.Arm("raise", -16 + kick * 10 + swing * 0.45),
-                right=bitart.Arm("raise", 16 + kick * 10 + swing * 0.45),
-                eyes="surprised" if moving_fast else "wide",
-                look=(max(-3.0, min(3.0, -swing * 0.18)), 1.5),
-                antenna=max(-28.0, min(28.0, swing * 1.25 + self.antenna)),
-                beacon=0.9,
+                lift=4.5,
+                squash=squash,
+                lean=swing * 0.78 + idle_sway * 1.2,
+                tilt=swing * 0.65,
+                turn=swing * 0.8 + idle_sway * 3.0,
+                tucked=not (moving_fast or shaken),
+                left_foot=2.6 + kick * 2.5 if (moving_fast or shaken) else 0.8 + idle_sway * 0.7,
+                right_foot=2.6 - kick * 2.5 if (moving_fast or shaken) else 0.8 - idle_sway * 0.7,
+                left=bitart.Arm("raise", arm_lift + swing * 0.45),
+                right=bitart.Arm("raise", -arm_lift + swing * 0.45),
+                eyes=eyes,
+                blush=shaken,
+                look=(max(-3.0, min(3.0, -swing * 0.18)), 1.8 if not moving_fast else 0.6),
+                antenna=max(-28.0, min(28.0, swing * 1.25 - v_pull * 0.6 + self.antenna)),
+                beacon=0.95,
+            ))
+            if shaken and self.beat % 6 < 3:
+                effects.append(bitart.Effect("star", 55 + idle_sway * 20, 12, size=0.8))
+        elif self.action == "fall" and not self.calm:
+            flail = math.sin(self.beat * 0.7)
+            fast = min(1.0, self.fall_speed / max(0.1, FALL_MOST))
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                lift=3.5,
+                squash=1.02 + fast * 0.08,
+                lean=max(-10.0, min(10.0, self.vel_x * 4.0)),
+                tilt=flail * 4.0,
+                turn=flail * 10.0,
+                tucked=False,
+                left_foot=2.4 + flail * 1.8,
+                right_foot=2.4 - flail * 1.8,
+                left=bitart.Arm("raise", -10 + flail * 18),
+                right=bitart.Arm("raise", 10 + flail * 18),
+                eyes="surprised" if fast > 0.6 else "wide",
+                look=(0.0, 2.8),
+                antenna=max(-26.0, min(26.0, -flail * 8.0 - self.vel_x * 4.0)),
+                beacon=0.95,
+            ))
+        elif self.action == "fling" and not self.calm:
+            flail = math.sin(self.beat * 0.85)
+            speed = math.hypot(self.fling_vx, self.fling_vy)
+            tumble = round(self.fling_angle / 15.0) * 15.0
+            lean_v = max(-24.0, min(24.0, self.fling_vx * 4.2))
+            eyes = self.eyes if self.eyes in ("dizzy", "star", "surprised", "happy") else (
+                "surprised" if speed > 2.8 else "wide"
+            )
+            squash_v = 1.06 if speed > 2.5 else 1.02
+            head_y_v = 0.0
+            if self.wall_squash > 0:
+                wt = self.wall_squash / float(WALL_SQUASH_FRAMES)
+                wx, wy = self.wall_dir
+                if wx != 0:
+                    # Compressed sideways against wall -> stretches vertically & rebounds!
+                    squash_v = 1.0 + 0.17 * wt
+                    lean_v = -wx * 16.0 * wt
+                    head_y_v = -1.2 * wt
+                elif wy > 0:
+                    # Bonked ceiling -> squashes flat downward!
+                    squash_v = 1.0 - 0.20 * wt
+                    head_y_v = 2.8 * wt
+                effects.append(bitart.Effect("bang", 55 - wx * 22, 16, size=0.9))
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                lift=6.0,
+                squash=squash_v,
+                head_y=head_y_v,
+                turn=tumble,
+                lean=lean_v,
+                tilt=max(-14.0, min(14.0, self.fling_vy * 2.5)),
+                tucked=speed > 3.8 and self.wall_squash == 0,
+                left_foot=3.0 + flail * 2.0,
+                right_foot=3.0 - flail * 2.0,
+                left=bitart.Arm("raise", -24 + flail * 16),
+                right=bitart.Arm("raise", 24 - flail * 16),
+                eyes=eyes,
+                blush=self.fling_bounces >= 2,
+                look=(max(-3.0, min(3.0, self.fling_vx * 0.7)), max(-2.5, min(2.5, self.fling_vy * 0.6))),
+                antenna=max(-28.0, min(28.0, -self.fling_vx * 5.0)),
+                beacon=1.0,
+                chest=0.95,
+            ))
+            if self.fling_bounces >= 1 and self.beat % 5 < 2:
+                effects.append(bitart.Effect("star", 55 - self.direction * 18, 18, size=0.85))
+        elif self.action == "petted" and not self.calm:
+            sway = math.sin(self.beat * 0.28)
+            purr = math.sin(self.beat * 0.56)
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                squash=0.97 + purr * 0.025,
+                head_y=1.2 - purr * 0.4,
+                tilt=sway * 8.0,
+                turn=sway * 10.0,
+                left=bitart.Arm("hang", 18 + purr * 6),
+                right=bitart.Arm("hang", 18 - purr * 6),
+                eyes="heart" if (self.beat // 10) % 2 == 0 else "happy",
+                blush=True,
+                antenna=sway * 14.0,
+                beacon=1.0,
+                beacon_colour=bitart.PINK,
+                chest=0.95,
+            ))
+            if self.beat % 9 < 5 and not self.slim():
+                rise_h = (self.beat % 9) * 2.2
+                effects.append(bitart.Effect("heart", 55 + sway * 14, 14 - rise_h, size=0.9))
+        elif self.action == "dangle" and not self.calm:
+            swing = math.sin(self.beat * 0.16)
+            breath = math.sin(self.beat * 0.10)
+            glance = round(math.sin(self.beat * 0.05) * 4) / 4
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                sitting=True,
+                lift=-1.8,
+                squash=1.0 + breath * 0.015,
+                head_y=-breath * 0.35,
+                lean=-4.0,
+                tilt=glance * 4.5,
+                turn=glance * 14.0,
+                left_foot=max(0.0, 2.2 + swing * 2.4),
+                right_foot=max(0.0, 2.2 - swing * 2.4),
+                left=bitart.Arm("hang", 14),
+                right=bitart.Arm("hang", 14),
+                eyes="happy" if (self.beat // 30) % 2 == 0 else "open",
+                look=(glance * 2.8, 1.8),
+                antenna=glance * 6.0 + breath * 3.0,
+                chest=0.65 + breath * 0.18,
             ))
         elif still and self.land_bounce > 0:
             step = LAND_FRAMES - self.land_bounce
             t = step / max(1, LAND_FRAMES - 1)
-            sq = 0.84 + 0.20 * bitmoves.ease(t / 0.55) if t < 0.55 else 1.04 - 0.04 * bitmoves.ease((t - 0.55) / 0.45)
-            dip = 2.2 * max(0.0, 1.0 - t * 2.2)
+            imp = self.land_impact
+            depth = 0.16 * imp
+            sq = (1.0 - depth) + (depth + 0.04 * imp) * bitmoves.ease(t / 0.55) if t < 0.55 else (
+                (1.0 + 0.04 * imp) - (0.04 * imp) * bitmoves.ease((t - 0.55) / 0.45)
+            )
+            dip = 2.2 * imp * max(0.0, 1.0 - t * 2.2)
             pose = bitmoves.steady(dataclasses.replace(pose, squash=sq, head_y=dip))
             if step < 3 and not self.slim():
-                spread = 11.0 + step * 2.5
+                spread = 11.0 + step * (2.5 + 0.8 * imp)
                 effects.extend((
-                    bitart.Effect("dust", 55 - spread, 76, size=0.85 - step * 0.2, alpha=0.85 - step * 0.25),
-                    bitart.Effect("dust", 55 + spread, 76, size=0.85 - step * 0.2, alpha=0.85 - step * 0.25),
+                    bitart.Effect("dust", 55 - spread, 76, size=min(1.2, (0.85 - step * 0.2) * imp),
+                                  alpha=0.88 - step * 0.25),
+                    bitart.Effect("dust", 55 + spread, 76, size=min(1.2, (0.85 - step * 0.2) * imp),
+                                  alpha=0.88 - step * 0.25),
                 ))
+        elif self.action == "hover" and self.jetpack and not self.calm:
+            asc, hold, desc = self.hover_phase
+            direc = self.direction
+            bob = math.sin((self.beat % 12) * (math.pi / 6.0))
+            if self.beat <= asc and not self.hover_from_air and self.beat <= 6:
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=1.5,
+                    squash=0.86,
+                    head_y=1.8,
+                    turn=direc * 12.0,
+                    lean=direc * 5.0,
+                    tucked=False,
+                    left=bitart.Arm("hang", 26),
+                    right=bitart.Arm("hang", 26),
+                    eyes="focused",
+                    look=(direc * 2.0, -1.5),
+                    antenna=-direc * 10.0,
+                    beacon=1.0,
+                    chest=1.0,
+                ))
+                effects.extend((
+                    bitart.Effect("dust", 43, 76, 0.85, 0.85),
+                    bitart.Effect("dust", 67, 76, 0.85, 0.85),
+                ))
+            elif self.beat <= asc:
+                # Smooth buoyant ascent into open sky
+                lean_v = max(-18.0, min(18.0, self.vel_x * 9.0))
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=9.5 + bob * 1.0,
+                    squash=1.05,
+                    turn=max(-26.0, min(26.0, lean_v * 1.4)),
+                    lean=lean_v,
+                    tilt=-lean_v * 0.25,
+                    tucked=False,
+                    left_foot=2.5 + bob * 0.8,
+                    right_foot=1.8 - bob * 0.8,
+                    left=bitart.Arm("hang", 30),
+                    right=bitart.Arm("hang", 30),
+                    eyes="heart" if self.hover_heart > 0 else "happy",
+                    blush=self.hover_heart > 0,
+                    look=(direc * 2.0, -1.5),
+                    antenna=-lean_v * 0.9,
+                    beacon=1.0,
+                    beacon_colour=bitart.PINK if self.hover_heart > 0 else pose.beacon_colour,
+                    chest=0.95,
+                ))
+            elif self.beat <= asc + hold:
+                # Extended suspended mid-air hover: watches mouse cursor, bobs gently, spins on click!
+                if self.hover_spin > 0:
+                    spin_t = 1.0 - self.hover_spin / 18.0
+                    spin_deg = round(360.0 * bitmoves.ease(spin_t) / 20.0) * 20.0
+                    pose = bitmoves.steady(dataclasses.replace(
+                        pose,
+                        lift=10.5,
+                        squash=1.05,
+                        turn=(direc * spin_deg) % 360.0,
+                        lean=direc * 8.0,
+                        tucked=True,
+                        left=bitart.Arm("hang", 52),
+                        right=bitart.Arm("hang", 52),
+                        eyes="star",
+                        antenna=-direc * 14.0,
+                        beacon=1.0,
+                        chest=1.0,
+                    ))
+                    if self.beat % 3 == 0:
+                        effects.append(bitart.Effect("spark", 55 - direc * 20, 24, size=0.9))
+                else:
+                    elapsed = self.beat - asc
+                    has_gaze = abs(self.gaze[0]) > 0.05 or abs(self.gaze[1]) > 0.05
+                    if has_gaze:
+                        gx, gy = max(-1.0, min(1.0, self.gaze[0])), max(-1.0, min(1.0, self.gaze[1]))
+                    else:
+                        gx = round(math.sin(elapsed * 0.055) * 4) / 4
+                        gy = 0.25
+                    zooming = bool(self.hover_trick) or (
+                        self.hover_follow and math.hypot(self.vel_x, self.vel_y) > 0.85
+                    )
+                    drift_lean = max(-22.0 if zooming else -10.0,
+                                     min(22.0 if zooming else 10.0, self.vel_x * (11.0 if zooming else 12.0)))
+                    waving = (not has_gaze and not zooming and self.hover_heart == 0) and (54 <= elapsed % 110 <= 78)
+                    right_arm = (bitart.Arm("raise", 18 + math.sin(elapsed * 0.5) * 16)
+                                 if waving else bitart.Arm("hang", 28 if zooming else 22 - bob * 5))
+                    if self.hover_heart > 0:
+                        eyes = "heart" if (self.beat // 8) % 2 == 0 else "happy"
+                    elif self.hover_trick:
+                        eyes = "star" if (self.beat // 8) % 2 == 0 else "happy"
+                    elif waving or self.hover_follow:
+                        eyes = "happy"
+                    else:
+                        eyes = self.eyes if self.eyes != "normal" else "open"
+                    pose = bitmoves.steady(dataclasses.replace(
+                        pose,
+                        lift=9.5 + bob * 1.4,
+                        squash=1.04 if zooming else 1.02 + bob * 0.015,
+                        turn=max(-26.0, min(26.0, drift_lean * 1.2)) if zooming else gx * 22.0,
+                        lean=drift_lean + (0.0 if zooming else gx * 3.0),
+                        tilt=-drift_lean * 0.25 if zooming else gx * 5.0,
+                        tucked=False,
+                        left_foot=2.6 + bob * 0.9 if zooming else 1.8 + bob * 0.9,
+                        right_foot=1.6 - bob * 0.9 if zooming else 1.8 - bob * 0.9,
+                        left=bitart.Arm("hang", 28 if zooming else 22 + bob * 5),
+                        right=right_arm,
+                        eyes=eyes,
+                        blush=self.hover_heart > 0,
+                        look=(direc * 2.8, -0.4) if zooming else (gx * 3.2, gy * 2.2),
+                        antenna=max(-24.0, min(24.0, -drift_lean * 0.9 + gx * 5.0)),
+                        beacon=1.0 if (zooming or self.hover_heart > 0) else 0.95,
+                        beacon_colour=bitart.PINK if self.hover_heart > 0 else pose.beacon_colour,
+                        chest=0.95 if zooming else 0.9,
+                    ))
+                    if self.hover_heart > 0 and self.beat % 8 < 4:
+                        effects.append(bitart.Effect("heart", 55 + bob * 10, 14, size=0.85))
+                    elif self.hover_trick and self.beat % 5 < 2:
+                        effects.append(bitart.Effect("spark", 55 - direc * 20, 26, size=0.85))
+            else:
+                # Smooth cruise & retro-braking touchdown
+                du = min(1.0, (self.beat - asc - hold) / max(1, desc))
+                if du < 0.72:
+                    lean_v = max(-20.0, min(20.0, self.vel_x * 10.0))
+                    pose = bitmoves.steady(dataclasses.replace(
+                        pose,
+                        lift=9.5 - du * 2.5 + bob * 0.8,
+                        squash=1.04,
+                        turn=max(-26.0, min(26.0, lean_v * 1.3)),
+                        lean=lean_v,
+                        tilt=-lean_v * 0.25,
+                        tucked=False,
+                        left_foot=2.5 + bob * 0.7,
+                        right_foot=1.5 - bob * 0.7,
+                        left=bitart.Arm("hang", 30),
+                        right=bitart.Arm("hang", 30),
+                        eyes="happy",
+                        look=(direc * 2.5, 1.0),
+                        antenna=-lean_v * 0.9,
+                        beacon=1.0,
+                        chest=0.95,
+                    ))
+                else:
+                    bt = (du - 0.72) / 0.28
+                    pose = bitmoves.steady(dataclasses.replace(
+                        pose,
+                        lift=max(1.5, 6.0 * (1.0 - bt * 0.65)),
+                        squash=1.03,
+                        turn=direc * (14.0 * (1.0 - bt * 0.5)),
+                        lean=-direc * (10.0 * (1.0 - bt * 0.4)),
+                        tilt=direc * 4.0,
+                        tucked=False,
+                        left_foot=1.4 * (1.0 - bt),
+                        right_foot=0.6 * (1.0 - bt),
+                        left=bitart.Arm("hang", 34),
+                        right=bitart.Arm("hang", 34),
+                        eyes="wide",
+                        look=(direc * 1.5, 2.2),
+                        antenna=direc * 12.0,
+                        beacon=1.0,
+                        chest=1.0,
+                    ))
         elif self.action == "hop" and self.jetpack and not self.calm:
             raw = min(1.0, self.beat / max(1, self.hop_for))
-            u = 0.0 if raw < 0.14 else min(1.0, (raw - 0.14) / 0.86)
+            u = 0.0 if raw < 0.12 else min(1.0, (raw - 0.12) / 0.88)
             direc = self.direction
             bob = math.sin((self.beat % 8) * (math.pi / 4.0))
-            if raw < 0.14:
+            if raw < 0.12:
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=1.5,
@@ -953,17 +1822,19 @@ class Life:
                     bitart.Effect("dust", 43, 76, 0.8, 0.8),
                     bitart.Effect("dust", 67, 76, 0.8, 0.8),
                 ))
-            elif self.jet_style == "hover" and 0.36 <= u <= 0.64:
-                # Mid-air scout hover: gentle bob, curious glance left & right!
-                glance = round(math.sin((u - 0.36) / 0.28 * 2 * math.pi) * 4) / 4
+            elif self.jet_style == "hover" and 0.28 <= u <= 0.72:
+                # Extended mid-air scout hover: gentle bob, curious glance left & right!
+                glance = round(math.sin((u - 0.28) / 0.44 * 2 * math.pi) * 4) / 4
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=9.5 + bob * 1.3,
                     squash=1.02,
-                    turn=glance * 20.0,
-                    lean=glance * 4.0,
+                    turn=glance * 22.0,
+                    lean=glance * 4.5,
                     tilt=glance * 5.0,
-                    tucked=True,
+                    tucked=False,
+                    left_foot=1.8 + bob * 0.9,
+                    right_foot=1.8 - bob * 0.9,
                     left=bitart.Arm("hang", 24 + bob * 6),
                     right=bitart.Arm("hang", 24 - bob * 6),
                     eyes="open",
@@ -972,9 +1843,9 @@ class Life:
                     beacon=0.95,
                     chest=0.9,
                 ))
-            elif self.jet_style == "loop" and 0.32 <= u <= 0.68:
+            elif self.jet_style == "loop" and 0.30 <= u <= 0.70:
                 # Joyful 360-degree mid-air spin with star eyes!
-                spin_t = (u - 0.32) / 0.36
+                spin_t = (u - 0.30) / 0.40
                 spin_deg = round(360.0 * bitmoves.ease(spin_t) / 20.0) * 20.0
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
@@ -992,15 +1863,16 @@ class Life:
                 ))
                 if self.beat % 4 < 2:
                     effects.append(bitart.Effect("spark", 55 - direc * 22, 26, size=0.9))
-            elif raw < 0.86:
+            elif raw < 0.84:
                 wave_pitch = round(math.cos(2 * math.pi * u) * 2) * 2.5 if self.jet_style == "swoop" else 0.0
+                vel_lean = max(-22.0, min(22.0, self.vel_x * 9.5)) if abs(self.vel_x) > 0.2 else direc * 18.0
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=10.0 + bob * 1.2,
                     squash=1.05,
-                    turn=direc * 28.0,
-                    lean=direc * (18.0 + wave_pitch),
-                    tilt=-direc * 6.0,
+                    turn=direc * 26.0,
+                    lean=vel_lean + direc * wave_pitch,
+                    tilt=-direc * 5.5,
                     tucked=False,
                     left_foot=3.2 + bob * 0.8,
                     right_foot=1.8 - bob * 0.8,
@@ -1013,15 +1885,16 @@ class Life:
                     chest=0.95,
                 ))
             else:
+                bt = (raw - 0.84) / 0.16
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
-                    lift=5.5,
+                    lift=max(2.0, 6.0 * (1.0 - bt * 0.55)),
                     squash=1.03,
-                    turn=direc * 12.0,
-                    lean=-direc * 10.0,
+                    turn=direc * (14.0 * (1.0 - bt * 0.4)),
+                    lean=-direc * (10.0 * (1.0 - bt * 0.35)),
                     tilt=direc * 4.0,
                     tucked=False,
-                    left_foot=1.5,
+                    left_foot=1.5 * (1.0 - bt * 0.7),
                     right_foot=0.5,
                     left=bitart.Arm("hang", 36),
                     right=bitart.Arm("hang", 36),
@@ -1047,15 +1920,35 @@ class Life:
               and not self.calm and self.eyes == "normal"):
             gx = max(-1.0, min(1.0, self.gaze[0]))
             gy = max(-1.0, min(1.0, self.gaze[1]))
+            breath = 0.0 if still else math.sin(self.beat * 0.12)
             pose = bitmoves.steady(dataclasses.replace(
                 pose,
+                squash=pose.squash + breath * 0.015,
                 tilt=gx * 5.0,
                 turn=gx * 16.0,
                 look=(gx * 3.5, gy * 2.5),
-                head_y=-0.5 if gy < -0.2 else (0.5 if gy > 0.35 else 0.0),
+                head_y=(-0.5 if gy < -0.2 else (0.5 if gy > 0.35 else 0.0)) - breath * 0.3,
                 antenna=pose.antenna + gx * 4.5,
                 beacon=0.85,
+                chest=max(0.4, min(1.0, pose.chest + breath * 0.16)),
             ))
+        elif not still and self.action in ("idle", "sit") and not self.calm:
+            breath = math.sin(self.beat * 0.12)
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                squash=pose.squash + breath * 0.018,
+                head_y=pose.head_y - breath * 0.35,
+                chest=max(0.4, min(1.0, 0.62 + breath * 0.22)),
+            ))
+        elif self.action == "sleep" and not self.calm:
+            breath = math.sin(self.frame * 0.09)
+            pose = bitmoves.steady(dataclasses.replace(
+                pose,
+                squash=pose.squash + breath * 0.022,
+                chest=max(0.2, 0.35 + breath * 0.18),
+            ))
+        elif self.action == "wake" and not self.calm and self.beat < 8 and not self.slim():
+            effects.append(bitart.Effect("bang", 78, 12, size=0.9))
         if self.holding():
             pose = dataclasses.replace(pose, prop=None)  # the card's picture in its hands, not the box
         if self.blend_from is not None:
@@ -1087,13 +1980,19 @@ class Sprites:
         self.masks: dict[tuple, QRegion] = {}
         self.bases: dict[tuple, tuple[QImage, QRegion]] = {}
 
-    def get(self, frame: bitart.Frame, jetpack: tuple[float, int, int] | None = None) -> tuple[tuple, QPixmap]:
+    def get(
+        self,
+        frame: bitart.Frame,
+        jetpack: tuple[float, int, int] | None = None,
+        *,
+        airborne: bool = False,
+    ) -> tuple[tuple, QPixmap]:
         ekey = effects_key(frame)
-        key = (frame.pose, ekey, jetpack)
+        hide_shadow = airborne or (jetpack is not None and frame.pose.lift >= 5.0)
+        key = (frame.pose, ekey, jetpack, hide_shadow)
         pixmap = self.kept.get(key)
         if pixmap is not None:
             return key, pixmap
-        hide_shadow = jetpack is not None and frame.pose.lift >= 5.0
         bkey = (frame.pose, ekey, hide_shadow)
         base = self.bases.get(bkey)
         if base is None:
@@ -1241,25 +2140,32 @@ def _logical_mask(pixmap: QPixmap) -> QRegion:
 
 
 def _paint_jetpack(image: QImage, pose: bitart.Pose, jetpack: tuple[float, int, int]) -> None:
-    """Draw Bit's twin-nozzle metallic jetpack and flickering orange/yellow/white-hot flame cones behind Bit."""
-    thrust, phase_i, direction = jetpack
+    """Draw Bit's twin-nozzle metallic jetpack with smooth 3D-projected pods and thrust-reactive plasma/fire plumes."""
+    thrust, phase_i, _direction = jetpack
     phase = phase_i * 1.4
     space = bitart._Space(pose, RENDER_CELL)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOver)
 
     lean_rad = math.radians(pose.lean)
     down_x, down_y = -math.sin(lean_rad), math.cos(lean_rad)
     right_x, right_y = math.cos(lean_rad), math.sin(lean_rad)
-    bx_off, _ = space.turned(0.0, -18.0)
-    pack_cx, pack_cy = _inv_affine(space._body, 55.0 + bx_off, 64.5)
-
-    pod_offsets = (-15.0, 15.0) if abs(pose.turn) < 10 else (-13.5 * direction, -3.5 * direction)
     accent = pose.chest_colour
-    nozzles: list[tuple[float, float]] = []
-    for off in pod_offsets:
-        px, py = pack_cx + right_x * off, pack_cy + right_y * off
+    hover_mode = thrust <= 0.78
+
+    # Project both pods smoothly in 3D behind Bit's torso so turns and 360-degree spins never pop
+    pods: list[tuple[float, float, float]] = []
+    for pod_x in (-12.5, 12.5):
+        tx, tz = space.turned(pod_x, -14.5)
+        px, py = _inv_affine(space._body, 55.0 + tx, 64.5)
+        pods.append((tz, px, py))
+    pods.sort(key=lambda item: item[0])  # draw farther pod first
+
+    nozzles: list[tuple[float, float, float]] = []
+    for tz, px, py in pods:
+        mode = (QPainter.CompositionMode.CompositionMode_SourceOver
+                if tz > 2.5 else QPainter.CompositionMode.CompositionMode_DestinationOver)
+        painter.setCompositionMode(mode)
         painter.save()
         painter.translate(px, py)
         painter.rotate(pose.lean)
@@ -1276,21 +2182,29 @@ def _paint_jetpack(image: QImage, pose: bitart.Pose, jetpack: tuple[float, int, 
         bell = QPolygonF([QPointF(-2.8, 5.8), QPointF(2.8, 5.8), QPointF(4.2, 9.2), QPointF(-4.2, 9.2)])
         painter.drawPolygon(bell)
         painter.restore()
-        nozzles.append((px + down_x * 9.2, py + down_y * 9.2))
+        nozzles.append((tz, px + down_x * 9.2, py + down_y * 9.2))
 
     if thrust > 0.05:
-        for idx, (nx, ny) in enumerate(nozzles):
-            flicker = 0.84 + 0.24 * math.sin(phase * 3.1 + idx * 2.1)
-            flame_len = (10.5 + 12.5 * thrust) * flicker
-            flame_w = (3.6 + 2.2 * thrust) * (0.92 + 0.1 * math.cos(phase * 2.3 + idx))
+        for idx, (tz, nx, ny) in enumerate(nozzles):
+            mode = (QPainter.CompositionMode.CompositionMode_SourceOver
+                    if tz > 2.5 else QPainter.CompositionMode.CompositionMode_DestinationOver)
+            painter.setCompositionMode(mode)
+            flicker = 0.86 + 0.22 * math.sin(phase * 3.1 + idx * 2.1)
+            flame_len = (9.0 + 13.0 * thrust) * flicker
+            flame_w = (3.4 + 2.3 * thrust) * (0.92 + 0.1 * math.cos(phase * 2.3 + idx))
             tip_x, tip_y = nx + down_x * flame_len, ny + down_y * flame_len
             mid_x, mid_y = nx + down_x * (flame_len * 0.45), ny + down_y * (flame_len * 0.45)
 
-            rad = 10.5 + 8.5 * thrust
+            rad = 9.5 + 8.5 * thrust
             glow = QRadialGradient(QPointF(mid_x, mid_y), rad)
-            glow.setColorAt(0.0, QColor(255, 165, 85, round(155 * min(1.0, thrust))))
-            glow.setColorAt(0.5, QColor(235, 105, 55, round(75 * min(1.0, thrust))))
-            glow.setColorAt(1.0, QColor(90, 195, 255, 0))
+            if hover_mode:
+                glow.setColorAt(0.0, QColor(125, 220, 255, round(155 * min(1.0, thrust))))
+                glow.setColorAt(0.5, QColor(255, 165, 85, round(65 * min(1.0, thrust))))
+                glow.setColorAt(1.0, QColor(90, 195, 255, 0))
+            else:
+                glow.setColorAt(0.0, QColor(255, 165, 85, round(160 * min(1.0, thrust))))
+                glow.setColorAt(0.5, QColor(235, 105, 55, round(78 * min(1.0, thrust))))
+                glow.setColorAt(1.0, QColor(90, 195, 255, 0))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(glow)
             painter.drawEllipse(QPointF(mid_x, mid_y), rad, rad)
@@ -1301,25 +2215,25 @@ def _paint_jetpack(image: QImage, pose: bitart.Pose, jetpack: tuple[float, int, 
                 QPointF(tip_x + right_x * math.sin(phase * 4 + idx) * 1.4,
                         tip_y + right_y * math.sin(phase * 4 + idx) * 1.4),
             ])
-            painter.setBrush(QColor(255, 128, 56, 240))
+            painter.setBrush(QColor(255, 148, 72, 230) if hover_mode else QColor(255, 124, 52, 242))
             painter.drawPolygon(outer)
 
-            iw = flame_w * 0.64
+            iw = flame_w * 0.65
             mid_poly = QPolygonF([
                 QPointF(nx - right_x * iw, ny - right_y * iw),
                 QPointF(nx + right_x * iw, ny + right_y * iw),
                 QPointF(nx + down_x * (flame_len * 0.68), ny + down_y * (flame_len * 0.68)),
             ])
-            painter.setBrush(QColor(255, 224, 118, 250))
+            painter.setBrush(QColor(150, 232, 255, 245) if hover_mode else QColor(255, 224, 118, 250))
             painter.drawPolygon(mid_poly)
 
-            cw = flame_w * 0.36
+            cw = flame_w * 0.38
             core_poly = QPolygonF([
                 QPointF(nx - right_x * cw, ny - right_y * cw),
                 QPointF(nx + right_x * cw, ny + right_y * cw),
-                QPointF(nx + down_x * (flame_len * 0.36), ny + down_y * (flame_len * 0.36)),
+                QPointF(nx + down_x * (flame_len * 0.40), ny + down_y * (flame_len * 0.40)),
             ])
-            painter.setBrush(QColor(230, 250, 255, 255))
+            painter.setBrush(QColor(238, 252, 255, 255))
             painter.drawPolygon(core_poly)
     painter.end()
 
@@ -1344,7 +2258,21 @@ def _rows_mask(out_rows: list[bytearray], shadow_idx: int, w: int, h: int, y0: i
             if ((p0 and p0 != shadow_idx) or (p1 and p1 != shadow_idx)
                     or (p2 and p2 != shadow_idx) or (p3 and p3 != shadow_idx)):
                 mask_data[row_off + lx] = 1
-    mask_img = QImage(bytes(mask_data), lw, lh, lw, QImage.Format.Format_Indexed8)
+    # 1px 4-neighbor dilation around Bit's silhouette makes grabbing while flying/moving much more forgiving
+    dilated = bytearray(mask_data)
+    for ly in range(ly0, ly1):
+        row_off = ly * lw
+        for lx in range(lw):
+            if mask_data[row_off + lx]:
+                if lx > 0:
+                    dilated[row_off + lx - 1] = 1
+                if lx + 1 < lw:
+                    dilated[row_off + lx + 1] = 1
+                if ly > 0:
+                    dilated[row_off - lw + lx] = 1
+                if ly + 1 < lh:
+                    dilated[row_off + lw + lx] = 1
+    mask_img = QImage(bytes(dilated), lw, lh, lw, QImage.Format.Format_Indexed8)
     mask_img.setColorTable([qRgba(0, 0, 0, 0), qRgba(255, 255, 255, 255)])
     return QRegion(QPixmap.fromImage(mask_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)).mask())
 
@@ -1546,6 +2474,8 @@ class BitSprite(QWidget):
     dragged = Signal(QPoint)
     released = Signal(QPoint)
     hovered = Signal(float)
+    petted = Signal(float, float)
+    menu_asked = Signal(QPoint)
     unhovered = Signal()
 
     def __init__(self, window: QWidget) -> None:
@@ -1582,9 +2512,15 @@ class BitSprite(QWidget):
         if event.buttons() & Qt.MouseButton.LeftButton:
             self.dragged.emit(event.globalPosition().toPoint())
         else:
-            offset = (event.position().x() / max(1, self.width()) - 0.5) * 2.0
-            self.hovered.emit(max(-1.0, min(1.0, offset)))
+            nx = max(0.0, min(1.0, event.position().x() / max(1, self.width())))
+            ny = max(0.0, min(1.0, event.position().y() / max(1, self.height())))
+            self.hovered.emit(max(-1.0, min(1.0, (nx - 0.5) * 2.0)))
+            self.petted.emit(nx, ny)
             event.ignore()
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        self.menu_asked.emit(event.globalPos())
+        event.accept()
 
     def leaveEvent(self, event: QEvent) -> None:
         self.unhovered.emit()
@@ -1654,9 +2590,12 @@ class Glow(QWidget):
         self.lights: tuple[Light, ...] = ()
         self.target = ""  # the floor it would land on
         self.landing = QRect()  # where its feet would go: Bit's picture's width, on the line
+        self.drop_from = QPoint()  # Bit's feet in the window while held (for subtle vertical drop guide)
         self.colour = QColor(look.ACCENT)
         self.level = 0.0
-        self.puffs: list[list[float]] = []  # world-space jetpack smoke & sparks: [x, y, r, alpha, vx, vy, spark]
+        self.puffs: list[list[float]] = []  # world-space smoke/sparks: [x, y, r, alpha, vx, vy, kind]
+        self.trails: list[list[float]] = []  # speed streaks: [x0, y0, x1, y1, alpha, width, kind]
+        self.rings: list[list[float]] = []  # expanding shock-rings: [x, y, rad, max_rad, alpha, kind]
         self._puff_rect = QRect()
         self._lights_rect = QRect()
         self.fader = QVariantAnimation(self)
@@ -1693,45 +2632,129 @@ class Glow(QWidget):
                                    landing.width() + 2 * side, GLOW_REACH + 6))
         return box
 
-    def _dirty_target(self, target: str, landing: QRect) -> QRect:
+    def _dirty_target(self, target: str, landing: QRect, drop_from: QPoint | None = None) -> QRect:
         for light in self.lights:
             if light.name == target:
-                return self._light_box(light, landing)
+                box = self._light_box(light, landing)
+                if drop_from is not None and not drop_from.isNull() and not landing.isNull():
+                    cx = landing.center().x()
+                    top = min(drop_from.y(), light.feet) - 4
+                    bot = max(drop_from.y(), light.feet) + 4
+                    box = box.united(QRect(cx - 4, top, 9, max(4, bot - top)))
+                return box
         return QRect()
 
-    def puff(self, x: float, y: float, vx: float, vy: float, spark: bool = False) -> None:
-        """Spawn a world-space exhaust smoke puff or glowing orange spark behind Bit's jetpack."""
+    def has_fx(self) -> bool:
+        return bool(self.puffs or self.trails or self.rings)
+
+    def _fx_bounds(self) -> QRect:
+        box = self._puffs_bounds()
+        if self.trails:
+            x0 = min(min(t[0], t[2]) - t[5] for t in self.trails)
+            y0 = min(min(t[1], t[3]) - t[5] for t in self.trails)
+            x1 = max(max(t[0], t[2]) + t[5] for t in self.trails)
+            y1 = max(max(t[1], t[3]) + t[5] for t in self.trails)
+            tbox = QRect(math.floor(x0) - 3, math.floor(y0) - 3,
+                         max(1, math.ceil(x1) - math.floor(x0) + 7),
+                         max(1, math.ceil(y1) - math.floor(y0) + 7))
+            box = tbox if box.isNull() else box.united(tbox)
+        if self.rings:
+            x0 = min(r[0] - r[2] for r in self.rings)
+            y0 = min(r[1] - r[2] for r in self.rings)
+            x1 = max(r[0] + r[2] for r in self.rings)
+            y1 = max(r[1] + r[2] for r in self.rings)
+            rbox = QRect(math.floor(x0) - 4, math.floor(y0) - 4,
+                         max(1, math.ceil(x1) - math.floor(x0) + 9),
+                         max(1, math.ceil(y1) - math.floor(y0) + 9))
+            box = rbox if box.isNull() else box.united(rbox)
+        return box
+
+    def _ensure_canvas(self) -> None:
         window = self.parentWidget()
         if window is not None and self.geometry() != window.rect():
             self.setGeometry(window.rect())
-        if len(self.puffs) >= 36:
+
+    def puff(self, x: float, y: float, vx: float, vy: float, spark: bool = False, *,
+             plasma: bool = False, rose: bool = False) -> None:
+        """Spawn a world-space smoke puff, orange spark, cyan plasma sparkle, or pink heart sparkle."""
+        self._ensure_canvas()
+        if len(self.puffs) >= 48:
             del self.puffs[0]
-        rad = 2.0 if spark else 3.2
-        self.puffs.append([x, y, rad, 210.0 if spark else 120.0, vx, vy, 1.0 if spark else 0.0])
+        kind = 3.0 if rose else (2.0 if plasma else (1.0 if spark else 0.0))
+        bright = spark or plasma or rose
+        rad = 2.3 if rose else (2.1 if bright else 3.2)
+        alpha = 225.0 if bright else 118.0
+        self.puffs.append([x, y, rad, alpha, vx, vy, kind])
         box = self._puff_box(x, y, rad)
         self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
         if not self.isVisible():
             self.show()
         self.update(box)
 
+    def trail(self, x0: float, y0: float, x1: float, y1: float, *, plasma: bool = False) -> None:
+        """Spawn a sleek tapered motion streak behind Bit during fast throws or jetpack boosts."""
+        self._ensure_canvas()
+        if len(self.trails) >= 18:
+            del self.trails[0]
+        width = 3.2 if plasma else 4.0
+        self.trails.append([x0, y0, x1, y1, 155.0 if plasma else 145.0, width, 1.0 if plasma else 0.0])
+        left = math.floor(min(x0, x1) - width) - 3
+        top = math.floor(min(y0, y1) - width) - 3
+        right = math.ceil(max(x0, x1) + width) + 3
+        bottom = math.ceil(max(y0, y1) + width) + 3
+        box = QRect(left, top, max(1, right - left + 1), max(1, bottom - top + 1))
+        self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
+        if not self.isVisible():
+            self.show()
+        self.update(box)
+
+    def ring(self, x: float, y: float, max_rad: float = 24.0, *, plasma: bool = True) -> None:
+        """Spawn an expanding translucent shock-ring on jetpack ignition, barrel rolls, or bonks."""
+        self._ensure_canvas()
+        if len(self.rings) >= 8:
+            del self.rings[0]
+        self.rings.append([x, y, 5.0, max_rad, 175.0, 1.0 if plasma else 0.0])
+        box = self._puff_box(x, y, 7.0)
+        self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
+        if not self.isVisible():
+            self.show()
+        self.update(box)
+
     def tick_puffs(self) -> bool:
-        """Advance and fade exhaust puffs one frame; hides the overlay once empty & unlit."""
-        if not self.puffs:
+        """Advance and fade puffs, motion trails, and shock-rings one frame; hides overlay once empty & unlit."""
+        if not self.has_fx():
             return False
-        alive: list[list[float]] = []
+        alive_puffs: list[list[float]] = []
         for puff in self.puffs:
             puff[0] += puff[4]
             puff[1] += puff[5]
-            spark = puff[6] > 0.5
-            puff[2] += -0.05 if spark else 0.16
-            puff[3] -= 13.0 if spark else 5.2
+            bright = puff[6] > 0.5
+            puff[2] += -0.05 if bright else 0.16
+            puff[3] -= 13.0 if bright else 5.2
             if puff[3] > 6.0 and puff[2] > 0.5:
-                alive.append(puff)
-        self.puffs = alive
-        now_box = self._puffs_bounds()
+                alive_puffs.append(puff)
+        self.puffs = alive_puffs
+
+        alive_trails: list[list[float]] = []
+        for tr in self.trails:
+            tr[4] -= 20.0
+            tr[5] = max(0.8, tr[5] * 0.88)
+            if tr[4] > 10.0:
+                alive_trails.append(tr)
+        self.trails = alive_trails
+
+        alive_rings: list[list[float]] = []
+        for rg in self.rings:
+            rg[2] += (rg[3] - rg[2]) * 0.28 + 1.2
+            rg[4] -= 18.0
+            if rg[4] > 10.0 and rg[2] <= rg[3] + 2.0:
+                alive_rings.append(rg)
+        self.rings = alive_rings
+
+        now_box = self._fx_bounds()
         dirty = now_box if self._puff_rect.isNull() else (self._puff_rect if now_box.isNull() else self._puff_rect.united(now_box))
         self._puff_rect = now_box
-        if self.puffs:
+        if self.has_fx():
             if not dirty.isNull():
                 self.update(dirty)
             return True
@@ -1742,8 +2765,10 @@ class Glow(QWidget):
         return False
 
     def clear_puffs(self) -> None:
-        if self.puffs:
+        if self.has_fx():
             self.puffs.clear()
+            self.trails.clear()
+            self.rings.clear()
             dirty, self._puff_rect = self._puff_rect, QRect()
             if self.level <= 0.0 and not self.lights:
                 self.hide()
@@ -1764,14 +2789,16 @@ class Glow(QWidget):
         self.show()
         self.fade(1.0, ms)
 
-    def aim(self, target: str, landing: QRect) -> None:
-        """The floor it would land on now, and where on it."""
-        if (target, landing) != (self.target, self.landing):
-            old_box = self._dirty_target(self.target, self.landing)
-            self.target, self.landing = target, landing
-            new_box = self._dirty_target(target, landing)
+    def aim(self, target: str, landing: QRect, drop_from: QPoint | None = None) -> None:
+        """The floor it would land on now, where on it, and optionally Bit's feet for the drop guide."""
+        origin = drop_from if drop_from is not None else QPoint()
+        if (target, landing, origin) != (self.target, self.landing, self.drop_from):
+            old_box = self._dirty_target(self.target, self.landing, self.drop_from)
+            self.target, self.landing, self.drop_from = target, landing, origin
+            new_box = self._dirty_target(target, landing, origin)
             dirty = new_box if old_box.isNull() else (old_box if new_box.isNull() else old_box.united(new_box))
             if not dirty.isNull():
+                self._lights_rect = dirty if self._lights_rect.isNull() else self._lights_rect.united(dirty)
                 self.update(dirty)
             else:
                 self.update()
@@ -1801,25 +2828,51 @@ class Glow(QWidget):
 
     def faded(self) -> None:
         if self.level <= 0.0:
-            self.lights, self.target, self.landing, self._lights_rect = (), "", QRect(), QRect()
-            if not self.puffs:
+            self.lights, self.target, self.landing, self.drop_from, self._lights_rect = (), "", QRect(), QPoint(), QRect()
+            if not self.has_fx():
                 self.hide()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         has_lights = bool(self.lights and self.level > 0.0)
-        if not has_lights and not self.puffs:
+        if not has_lights and not self.has_fx():
             return
         clip = event.rect()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c_left, c_top, c_right, c_bottom = clip.left(), clip.top(), clip.right(), clip.bottom()
+        if self.trails:
+            for x0, y0, x1, y1, alpha, width, kind in self.trails:
+                if max(x0, x1) + width + 2 < c_left or min(x0, x1) - width - 2 > c_right:
+                    continue
+                if max(y0, y1) + width + 2 < c_top or min(y0, y1) - width - 2 > c_bottom:
+                    continue
+                a = max(0, min(255, round(alpha)))
+                col = QColor(128, 224, 255, a) if kind > 0.5 else QColor(self.colour.red(), self.colour.green(),
+                                                                         self.colour.blue(), a)
+                pen = QPen(col, width)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+        if self.rings:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for rx, ry, rad, _max_r, alpha, kind in self.rings:
+                if rx + rad + 3 < c_left or rx - rad - 3 > c_right or ry + rad + 3 < c_top or ry - rad - 3 > c_bottom:
+                    continue
+                a = max(0, min(255, round(alpha)))
+                col = QColor(140, 230, 255, a) if kind > 0.5 else QColor(255, 186, 98, a)
+                painter.setPen(QPen(col, 1.6))
+                painter.drawEllipse(QPointF(rx, ry), rad, rad)
         if self.puffs:
             painter.setPen(Qt.PenStyle.NoPen)
-            c_left, c_top, c_right, c_bottom = clip.left(), clip.top(), clip.right(), clip.bottom()
-            for px, py, rad, alpha, _vx, _vy, spark in self.puffs:
+            for px, py, rad, alpha, _vx, _vy, kind in self.puffs:
                 if px + rad + 2 < c_left or px - rad - 2 > c_right or py + rad + 2 < c_top or py - rad - 2 > c_bottom:
                     continue
                 a = max(0, min(255, round(alpha)))
-                if spark > 0.5:
+                if kind > 2.5:
+                    painter.setBrush(QColor(246, 118, 156, a))
+                elif kind > 1.5:
+                    painter.setBrush(QColor(135, 228, 255, a))
+                elif kind > 0.5:
                     painter.setBrush(QColor(255, 192, 92, a))
                 else:
                     painter.setBrush(QColor(186, 198, 214, a))
@@ -1875,6 +2928,13 @@ class Glow(QWidget):
         painter.setPen(pen)
         painter.drawLine(QPointF(self.landing.left() + 1, light.feet - 1.0),
                          QPointF(self.landing.right(), light.feet - 1.0))
+        if not self.drop_from.isNull() and light.feet - self.drop_from.y() > 16:
+            guide = QColor(self.colour)
+            guide.setAlpha(95)
+            dash = QPen(guide, 1.2, Qt.PenStyle.DashLine)
+            dash.setDashPattern([3.0, 4.0])
+            painter.setPen(dash)
+            painter.drawLine(QPointF(centre, self.drop_from.y() + 4.0), QPointF(centre, light.feet - 4.0))
 
 
 class Stage(QObject):
@@ -2026,7 +3086,15 @@ class Pet(QWidget):
         self.hand: QPoint | None = None  # pressed: where on Bit the mouse took it...
         self.pressed_at = QPoint()  # ...and where on the screen
         self.dragging = False
+        self._air_grabbed = False  # pressed while airborne: pauses flight until drag or click
+        self._drag_samples: list[tuple[float, float, float]] = []  # (monotonic_s, x_oct, y_oct) for mouse throws
         self._last_gaze_t = 0.0
+        self._pet_last_x: float | None = None
+        self._pet_last_dir = 0
+        self._pet_strokes = 0
+        self._pet_last_t = 0.0
+        self._pet_cooldown_t = 0.0
+        self._prev_center: QPointF | None = None  # last drawn sprite center for smooth motion trails
         self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
         self.speech: tuple[str, str] | None = None  # what it says now: words, and the colour they come in
         self.hush_timer = single(self, self.hush)
@@ -2091,12 +3159,14 @@ class Pet(QWidget):
         self.changed()
 
     def set_stage(self, stage: Stage) -> None:
-        """The window Bit lives on, drawn again as it changes; a click or a drag on Bit there."""
+        """The window Bit lives on, drawn again as it changes; clicks, drags, petting, and context menu there."""
         self.stage = stage
         stage.moved.connect(self.refloor)
         stage.bit.pressed.connect(self.press)
         stage.bit.dragged.connect(self.drag)
         stage.bit.released.connect(self.release)
+        stage.bit.petted.connect(self.on_pet_move)
+        stage.bit.menu_asked.connect(self.open_menu)
         self.draw()
         self.resume()
 
@@ -2196,9 +3266,9 @@ class Pet(QWidget):
         life.land_bounce, life.drag_swing, life.gaze = 0, 0.0, (0.0, 0.0)
 
     def hover(self, offset_x: float, offset_y: float = 0.0) -> None:
-        """Whole-window 2D cursor gaze: gently turn and look toward the mouse anywhere in the window (zero timers)."""
+        """Whole-window 2D cursor gaze: gently turn and look toward the mouse while standing, sitting, or hovering."""
         if not (self.lively() and not self.life.calm and not self.dragging
-                and (self.life.resting() or self.life.action in ("idle", "sit"))
+                and (self.life.resting() or self.life.action in ("idle", "sit", "hover"))
                 and self.life.land_bounce == 0):
             return
         snapped = (round(max(-1.0, min(1.0, offset_x)) * 4) / 4,
@@ -2231,6 +3301,177 @@ class Pet(QWidget):
         self.draw()
         self.go()
 
+    def on_pet_move(self, nx: float, ny: float) -> None:
+        """Gentle mouse movement back-and-forth across Bit's helmet pets Bit (heart eyes, blush, sparkles)."""
+        if not (self.lively() and not self.life.calm and not self.dragging):
+            return
+        now = time.monotonic()
+        if ny > 0.58 or now - self._pet_cooldown_t < 1.8:
+            self._pet_last_x, self._pet_last_dir, self._pet_strokes = None, 0, 0
+            return
+        if now - self._pet_last_t > 0.85:
+            self._pet_strokes = 0
+            self._pet_last_dir = 0
+        self._pet_last_t = now
+        if self._pet_last_x is not None:
+            dx = nx - self._pet_last_x
+            if abs(dx) >= 0.08:
+                sign = 1 if dx > 0 else -1
+                if self._pet_last_dir and sign != self._pet_last_dir:
+                    self._pet_strokes += 1
+                self._pet_last_dir = sign
+                self._pet_last_x = nx
+                if self._pet_strokes >= 2:
+                    self._pet_strokes = 0
+                    self._pet_last_dir = 0
+                    self._pet_cooldown_t = now
+                    if self.life.petted():
+                        self.dozer.stop()
+                        self.draw()
+                        self.go()
+        else:
+            self._pet_last_x = nx
+
+    def _cursor_air_spot(self, global_pos: QPoint) -> Spot | None:
+        """Convert a global pointer pos to a comfy mid-air hover spot slightly beside the cursor."""
+        if self.stage is None:
+            return None
+        area = self.stage.area()
+        if area.isNull():
+            return None
+        wide, high = self.room()
+        local = self.stage.local(global_pos) - area.topLeft()
+        side = -SPRITE_W - 14 if local.x() > area.width() * 0.65 else 24
+        tx = clamp((local.x() + side) / OCTANT, wide)
+        ty = clamp((local.y() - SPRITE_H * 0.65) / OCTANT, max(0.0, high - 6.0))
+        return tx, ty
+
+    def fly_to(self, global_pos: QPoint) -> bool:
+        """Send Bit flying with its jetpack to hover near global_pos in the window."""
+        if not self.lively() or self.life.calm or self.dragging:
+            return False
+        spot = self._cursor_air_spot(global_pos)
+        if spot is None:
+            return False
+        self.awaited = None
+        if self.life.fly_to_spot(*self.room(), spot):
+            self.dozer.stop()
+            self.draw()
+            self.go()
+            return True
+        return False
+
+    def command(self, name: str, at: QPoint | None = None) -> bool:
+        """Run a quick interaction command (from the right-click menu or programmatically)."""
+        if name in ("pixels", "calm"):
+            self.set_way(name)
+            save_way(name)
+            return True
+        if not self.lively() or self.dragging:
+            return False
+        life = self.life
+        wide, high = self.room()
+        self.awaited = None
+        if name == "hover":
+            ok = life.start_hover(wide, high)
+        elif name == "follow":
+            if life.action == "hover" and life.hover_follow:
+                life.stop_follow()
+                ok = True
+            else:
+                target = self._cursor_air_spot(at) if at is not None else (clamp(wide * 0.5, wide), clamp(high * 0.35, high))
+                ok = target is not None and life.start_follow(wide, high, target)
+        elif name == "trick":
+            ok = life.start_trick(wide, high)
+        elif name == "dance":
+            if life.on is None:
+                life._air_land_then("cheer")
+            else:
+                life.start("dance", bitmoves.TRAITS["dance"].frames[0])
+                life.look("happy", bitmoves.TRAITS["dance"].frames[0])
+            ok = True
+        elif name == "coffee":
+            if life.on is not None:
+                life.start("coffee", bitmoves.TRAITS["coffee"].frames[0])
+                ok = True
+            else:
+                ok = False
+        elif name == "dangle":
+            if life.on is not None:
+                life.dangle()
+                ok = True
+            else:
+                ok = False
+        elif name == "sleep":
+            if life.action == "sleep":
+                life.rouse()
+            elif life.on is not None:
+                life.doze()
+            ok = True
+        elif name == "wake":
+            if life.drowsy():
+                life.rouse()
+                ok = True
+            else:
+                ok = False
+        elif name == "pet":
+            ok = life.petted()
+        else:
+            return False
+        if ok:
+            self.dozer.stop()
+            self.draw()
+            self.go()
+        return ok
+
+    def build_menu(self, at: QPoint | None = None) -> QMenu:
+        """Sleek dark quick-command menu shown on right-clicking Bit."""
+        menu = QMenu(self.stage.window() if self.stage is not None else self)
+        menu.setStyleSheet(
+            f"QMenu {{ background: {look.PANEL}; color: {look.TEXT}; border: 1px solid {look.LIFTED}; "
+            f"border-radius: {look.RADIUS}px; padding: 4px; }}"
+            f"QMenu::item {{ padding: 5px 14px; border-radius: 3px; }}"
+            f"QMenu::item:selected {{ background: {look.LIFTED}; color: {look.ACCENT}; }}"
+            f"QMenu::separator {{ height: 1px; background: {look.LIFTED}; margin: 4px 8px; }}"
+        )
+        following = self.life.action == "hover" and self.life.hover_follow
+        lively_on = self.lively() and not self.life.calm
+        if lively_on:
+            menu.addAction("Jetpack ile havalan").triggered.connect(lambda: self.command("hover"))
+            menu.addAction("Takibi bırak" if following else "İmleci takip et").triggered.connect(
+                lambda: self.command("follow", at)
+            )
+            menu.addAction("Jetpack akrobasi").triggered.connect(lambda: self.command("trick"))
+            menu.addSeparator()
+        if self.lively():
+            menu.addAction("Dans et").triggered.connect(lambda: self.command("dance"))
+            menu.addAction("Kahve molası").triggered.connect(lambda: self.command("coffee"))
+            menu.addAction("Kenarda otur").triggered.connect(lambda: self.command("dangle"))
+            menu.addAction("Uyandır" if self.life.drowsy() else "Uyut").triggered.connect(
+                lambda: self.command("sleep")
+            )
+            menu.addSeparator()
+        next_mode = "calm" if self.way != "calm" else "pixels"
+        menu.addAction("Sakin moda geç" if next_mode == "calm" else "Canlı moda geç").triggered.connect(
+            lambda: self.command(next_mode)
+        )
+        return menu
+
+    def open_menu(self, global_pos: QPoint) -> None:
+        if self.way == "away" or self.stage is None:
+            return
+        menu = self.build_menu(global_pos)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(global_pos)
+
+    def _say_quip(self, cue: str) -> None:
+        """Show a tiny, non-intrusive reaction bubble only when Bit has nothing important to say."""
+        if self.speech is not None or self.life.waiting or not self.lively():
+            return
+        words = QUIPS.get(cue)
+        if words:
+            self.say(self.life.rng.choice(words), look.ACCENT if cue in ("pet", "trick", "catch") else look.TEXT, 1.8)
+
     # --- picked up and put down ------------------------------------------------------------------
 
     def press(self, where: QPoint) -> None:
@@ -2240,6 +3481,10 @@ class Pet(QWidget):
         self.hand = self.stage.local(where) - self.at.topLeft()
         self.pressed_at = where
         self.dragging = False
+        self._drag_samples.clear()
+        self._air_grabbed = self.life.action in AIR and self.life.action != "held"
+        if self._air_grabbed:
+            self.ticker.stop()
 
     def drag(self, where: QPoint) -> None:
         """The mouse moved with Bit in hand: past the drag distance, Bit is lifted and goes with it, anywhere in
@@ -2251,6 +3496,7 @@ class Pet(QWidget):
             if (where - self.pressed_at).manhattanLength() < QApplication.startDragDistance():
                 return
             self.dragging = True
+            self._air_grabbed = False
             self.pause()
             self.carried = None
             self.life.lift()
@@ -2258,12 +3504,57 @@ class Pet(QWidget):
         area = self.stage.area()
         wide, high = self.room()
         spot = self.stage.local(where) - self.hand - area.topLeft()
-        old_x = self.life.x
+        old_x, old_y = self.life.x, self.life.y
         self.life.x, self.life.y = clamp(spot.x() / OCTANT, wide), clamp(spot.y() / OCTANT, high)
-        self.life.pull(self.life.x - old_x)
+        self.life.pull(self.life.x - old_x, self.life.y - old_y)
+        now = time.monotonic()
+        if (not self._drag_samples
+                or abs(self.life.x - self._drag_samples[-1][1]) > 1e-4
+                or abs(self.life.y - self._drag_samples[-1][2]) > 1e-4):
+            self._drag_samples.append((now, self.life.x, self.life.y))
+        cutoff = now - FLING_WINDOW_S
+        while len(self._drag_samples) > 3 and self._drag_samples[0][0] < cutoff:
+            self._drag_samples.pop(0)
         self.aim_floors()
         self.draw()
         self.go()
+
+    def _fling_velocity(self, now: float) -> tuple[float, float]:
+        """Estimate release throw velocity (octant px/frame) from recent drag samples; (0, 0) for gentle drops."""
+        samples = self._drag_samples
+        if len(samples) < 3 or now - samples[-1][0] > FLING_STALE_S:
+            return 0.0, 0.0
+        cutoff = now - FLING_WINDOW_S
+        recent = [s for s in samples if s[0] >= cutoff]
+        if len(recent) < 3:
+            recent = samples[-3:]
+        t0, x0, y0 = recent[0]
+        t1, x1, y1 = recent[-1]
+        span = t1 - t0
+        if span < FLING_MIN_SPAN_S:
+            return 0.0, 0.0
+        # Require a coherent throw stroke: the final two segments must move in the same general direction
+        # (prevents reversal jitter or single-frame teleports from triggering an accidental fling).
+        p0, p1, p2 = recent[-3], recent[-2], recent[-1]
+        d1x, d1y = p1[1] - p0[1], p1[2] - p0[2]
+        d2x, d2y = p2[1] - p1[1], p2[2] - p1[2]
+        if d1x * d2x + d1y * d2y <= 0.0:
+            return 0.0, 0.0
+        if p2[0] - p1[0] < 0.002 and math.hypot(d2x, d2y) > 20.0:
+            return 0.0, 0.0
+        vx_all = (x1 - x0) / span
+        vy_all = (y1 - y0) / span
+        mid = len(recent) // 2
+        tail_dt = t1 - recent[mid][0]
+        if tail_dt >= 0.005:
+            vx_tail = (x1 - recent[mid][1]) / tail_dt
+            vy_tail = (y1 - recent[mid][2]) / tail_dt
+            vx_s = vx_all * 0.40 + vx_tail * 0.60
+            vy_s = vy_all * 0.40 + vy_tail * 0.60
+        else:
+            vx_s, vy_s = vx_all, vy_all
+        scale = FRAME_MS / 1000.0
+        return vx_s * scale, vy_s * scale
 
     def light_floors(self) -> None:
         """Bit lifted: every floor it can stand on lit (each panel's title strip in sight, the window's bottom), the
@@ -2292,30 +3583,39 @@ class Pet(QWidget):
             stage.glow.aim("", QRect())
             return
         area = stage.area()
-        stage.glow.aim(onto.name, QRect(area.x() + round(onto.holds(life.x) * OCTANT), 0, SPRITE_W, 1))
+        drop_from = QPoint(area.x() + round(life.x * OCTANT) + SPRITE_W // 2,
+                           area.y() + round(life.y * OCTANT) + SPRITE_H - 6)
+        stage.glow.aim(onto.name, QRect(area.x() + round(onto.holds(life.x) * OCTANT), 0, SPRITE_W, 1), drop_from)
 
     def release(self, where: QPoint) -> None:
-        """The button let go: a drag lets Bit fall from there onto the floor under it (motion off: on it at once),
-        wandering on from there, that floor and how far along it kept for the next window (save_place); no drag,
-        a click."""
+        """The button let go: a quick flick flings Bit across the window with wall/floor bounces; a gentle drag
+        lets Bit fall onto the floor under it (motion off: on it at once), kept in config.json; no drag, a click."""
         if self.hand is None:
             return
         self.drag(where)
         self.hand = None
         if not self.dragging:
+            self._air_grabbed = False
+            self._drag_samples.clear()
             self.poke()
             return
+        vx, vy = self._fling_velocity(time.monotonic())
+        self._drag_samples.clear()
+        self._air_grabbed = False
         self.dragging = False
         self.stage.glow.dim(GLOW_MS.get(self.motion, 0))
         life = self.life
         life.set_ledges(self.ledges())
-        onto = life.under(life.x, life.y)
-        if onto is not None and onto.name:
-            save_place(onto.name, onto.along(life.x))
-        if self.motion == "off" or self.way == "away":
-            life.fall_now()
+        if self.motion != "off" and self.way != "away" and not life.calm and math.hypot(vx, vy) >= FLING_MIN:
+            life.fling(vx, vy)
         else:
-            life.drop_down()
+            onto = life.under(life.x, life.y)
+            if onto is not None and onto.name:
+                save_place(onto.name, onto.along(life.x))
+            if self.motion == "off" or self.way == "away":
+                life.fall_now()
+            else:
+                life.drop_down()
         self.hold_still()
         self.draw()
         self.go()
@@ -2329,12 +3629,12 @@ class Pet(QWidget):
                 and not (window is not None and window.isMinimized()))
 
     def go(self) -> None:
-        """The frame timer while Bit moves (or jetpack smoke finishes fading); still, the single-shot timers."""
+        """The frame timer while Bit moves (or world-space fx finish fading); still, the single-shot timers."""
         if not self.lively():
             self.ticker.stop()
             return
-        has_puffs = self.stage is not None and bool(self.stage.glow.puffs)
-        if self.life.moving() or has_puffs:
+        has_fx = self.stage is not None and self.stage.glow.has_fx()
+        if self.life.moving() or has_fx:
             if not self.ticker.isActive():
                 self.ticker.start()
             return
@@ -2374,21 +3674,69 @@ class Pet(QWidget):
             self.go()
 
     def step(self) -> None:
+        prev_center = QPointF(self.at.center()) if not self.at.isNull() else None
         self.life.advance(*self.room())
+        if self.life.landed_place is not None:
+            name, along = self.life.landed_place
+            self.life.landed_place = None
+            save_place(name, along)
+        quip, self.life.quip_event = self.life.quip_event, ""
+        if quip:
+            self._say_quip(quip)
         self.draw()
         if self.stage is not None:
-            self.stage.glow.tick_puffs()
+            glow = self.stage.glow
+            glow.tick_puffs()
+            area = self.stage.area()
+            if self.life.fx_events:
+                events, self.life.fx_events = self.life.fx_events, []
+                for kind, ox, oy, nx_dir, ny_dir in events:
+                    px = area.x() + ox * OCTANT + SPRITE_W / 2.0
+                    py = area.y() + oy * OCTANT + SPRITE_H * (0.85 if kind == "floor" else 0.50)
+                    if kind == "wall":
+                        glow.ring(px, py, max_rad=20.0, plasma=False)
+                        for k in (-1, 0, 1):
+                            glow.puff(px, py + k * 4.0, nx_dir * 1.5 + self.life.rng.uniform(-0.4, 0.4),
+                                      ny_dir * 1.2 + k * 0.7, spark=True)
+                    elif kind == "floor":
+                        for sx in (-1.3, 1.3):
+                            glow.puff(px + sx * 6.0, py, sx * 1.1, -0.5, spark=False)
+                    elif kind == "ring":
+                        glow.ring(px, py + 12.0, max_rad=26.0, plasma=True)
+                    elif kind == "heart":
+                        for k in (-1, 0, 1):
+                            glow.puff(px + k * 8.0, py - 10.0, k * 0.45, -1.05 - abs(k) * 0.15, rose=True)
+                    elif kind in ("burst", "spark"):
+                        for ang in (0.0, 1.57, 3.14, 4.71):
+                            glow.puff(px, py, math.cos(ang) * 1.4, math.sin(ang) * 1.4, plasma=True)
             jet = self.life.jetpack_state()
             if jet is not None and not self.at.isNull():
-                _thrust, phase, direc = jet
+                thrust, phase, direc = jet
+                lean_rad = math.radians(self.life.posed.lean if self.life.posed is not None else 0.0)
+                ex_x, ex_y = -math.sin(lean_rad), math.cos(lean_rad)
+                hovering = thrust <= 0.78
                 if phase % 2 == 0:
-                    nx = self.at.center().x() - direc * 9.0
+                    nx = self.at.center().x() + ex_x * 10.0 - (0.0 if hovering else direc * 4.0)
                     ny = self.at.bottom() - 7.0
-                    self.stage.glow.puff(nx, ny, -direc * 0.9, 0.55, spark=False)
+                    glow.puff(nx + self.life.rng.uniform(-4.0, 4.0), ny,
+                              ex_x * 1.1 + self.life.rng.uniform(-0.25, 0.25),
+                              ex_y * (0.95 if hovering else 0.75), spark=False)
                 if phase == 1:
-                    nx = self.at.center().x() - direc * 7.0 + self.life.rng.uniform(-3.0, 3.0)
+                    nx = self.at.center().x() + ex_x * 9.0 + self.life.rng.uniform(-4.0, 4.0)
                     ny = self.at.bottom() - 8.0
-                    self.stage.glow.puff(nx, ny, -direc * 1.4, 1.1, spark=True)
+                    glow.puff(nx, ny, ex_x * 1.5, ex_y * 1.35, spark=not hovering, plasma=hovering)
+                if (not hovering and prev_center is not None
+                        and math.hypot(self.life.vel_x, self.life.vel_y) >= 1.15):
+                    now_c = QPointF(self.at.center())
+                    glow.trail(prev_center.x(), prev_center.y(), now_c.x(), now_c.y(), plasma=True)
+            elif self.life.action == "fling" and not self.at.isNull():
+                speed = math.hypot(self.life.fling_vx, self.life.fling_vy)
+                if prev_center is not None and speed >= 2.4:
+                    now_c = QPointF(self.at.center())
+                    glow.trail(prev_center.x(), prev_center.y(), now_c.x(), now_c.y(), plasma=False)
+                if self.life.beat % 2 == 0 and speed >= 2.2:
+                    glow.puff(self.at.center().x(), self.at.center().y(),
+                              -self.life.fling_vx * 0.25, -self.life.fling_vy * 0.25, spark=False)
         self.go()
 
     def blink(self) -> None:
@@ -2523,7 +3871,11 @@ class Pet(QWidget):
         key, pixmap, at, held = None, None, QRect(), None
         stage = self.stage
         if stage is not None and self.way != "away" and self.isVisible() and self.settle_in() is not None:
-            key, pixmap = self.sprites.get(self.life.picture(self.accent), jetpack=self.life.jetpack_state())
+            key, pixmap = self.sprites.get(
+                self.life.picture(self.accent),
+                jetpack=self.life.jetpack_state(),
+                airborne=self.life.action in AIR,
+            )
             area = stage.area()
             at = QRect(area.x() + round(self.life.x * OCTANT), area.y() + round(self.life.y * OCTANT),
                        SPRITE_W, SPRITE_H)
@@ -2578,7 +3930,8 @@ class Pet(QWidget):
         if app is not None:
             app.removeEventFilter(self)
         self.pause()
-        self.hand, self.dragging = None, False
+        self.hand, self.dragging, self._air_grabbed = None, False, False
+        self._drag_samples.clear()
         if self.stage is not None:
             self.stage.glow.clear_puffs()
             self.stage.glow.dim(0)
@@ -2588,23 +3941,33 @@ class Pet(QWidget):
         etype = event.type()
         if etype == QEvent.Type.MouseMove:
             if (self.way != "away" and self.motion != "off" and not self.life.calm and not self.dragging
-                    and self.life.land_bounce == 0 and (self.life.resting() or self.life.action in ("idle", "sit"))
                     and isinstance(event, QMouseEvent) and event.buttons() == Qt.MouseButton.NoButton
                     and isinstance(watched, QWidget) and watched.window() is self.window()):
-                now = time.monotonic()
-                if now - self._last_gaze_t >= 0.05:
-                    self._last_gaze_t = now
-                    self.look_at(event.globalPosition().toPoint())
+                gpos = event.globalPosition().toPoint()
+                if self.life.action == "hover" and self.life.hover_follow:
+                    spot = self._cursor_air_spot(gpos)
+                    if spot is not None:
+                        self.life.follow_target = spot
+                if self.life.land_bounce == 0 and (self.life.resting() or self.life.action in ("idle", "sit", "hover")):
+                    now = time.monotonic()
+                    if now - self._last_gaze_t >= 0.05:
+                        self._last_gaze_t = now
+                        self.look_at(gpos)
             return False
         if etype == QEvent.Type.HoverMove:
             if (self.way != "away" and self.motion != "off" and not self.life.calm and not self.dragging
-                    and self.life.land_bounce == 0 and (self.life.resting() or self.life.action in ("idle", "sit"))
                     and isinstance(event, QHoverEvent) and QApplication.mouseButtons() == Qt.MouseButton.NoButton
                     and isinstance(watched, QWidget) and watched.window() is self.window()):
-                now = time.monotonic()
-                if now - self._last_gaze_t >= 0.05:
-                    self._last_gaze_t = now
-                    self.look_at(watched.mapToGlobal(event.position().toPoint()))
+                gpos = watched.mapToGlobal(event.position().toPoint())
+                if self.life.action == "hover" and self.life.hover_follow:
+                    spot = self._cursor_air_spot(gpos)
+                    if spot is not None:
+                        self.life.follow_target = spot
+                if self.life.land_bounce == 0 and (self.life.resting() or self.life.action in ("idle", "sit", "hover")):
+                    now = time.monotonic()
+                    if now - self._last_gaze_t >= 0.05:
+                        self._last_gaze_t = now
+                        self.look_at(gpos)
             return False
         if etype == QEvent.Type.WindowStateChange and watched is self.window():
             if self.lively():
