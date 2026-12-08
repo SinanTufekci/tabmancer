@@ -314,6 +314,50 @@ def _draw_tapered_trail(p: QPainter, pts: list[tuple[float, float]], max_w: floa
     p.drawPolygon(QPolygonF(left_pts + list(reversed(right_pts))))
 
 
+@functools.lru_cache(maxsize=64)
+def _nebula_sprite(colour_hex: str, size: int = 64) -> QPixmap:
+    """Feathered multi-lobe vapor cloud sprite for silky M3-B nebula mist (zero hard circle edges)."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    c = size / 2.0
+    p.setPen(Qt.PenStyle.NoPen)
+    for lx, ly, lr, peak in (
+        (c, c, c * 0.96, 118),
+        (c - size * 0.14, c - size * 0.08, c * 0.66, 84),
+        (c + size * 0.14, c + size * 0.09, c * 0.58, 76),
+    ):
+        g = QRadialGradient(QPointF(lx, ly), lr)
+        g.setColorAt(0.0, tinted(colour_hex, peak))
+        g.setColorAt(0.42, tinted(colour_hex, peak * 0.48))
+        g.setColorAt(0.76, tinted(colour_hex, peak * 0.12))
+        g.setColorAt(1.0, tinted(colour_hex, 0))
+        p.setBrush(g)
+        p.drawEllipse(QPointF(lx, ly), lr, lr)
+    p.end()
+    return pm
+
+
+def _draw_tapered_ribbon(p: QPainter, pts: list[tuple[float, float, float, float]],
+                         max_hw: float, colour: str, alpha: float) -> None:
+    """Variable-width tapered ribbon polygon along (px, py, tx, ty) samples."""
+    n = len(pts)
+    if n < 2 or alpha <= 1:
+        return
+    left_pts: list[QPointF] = []
+    right_pts: list[QPointF] = []
+    for i, (px, py, tx, ty) in enumerate(pts):
+        f = i / (n - 1)
+        hw = max_hw * (f ** 1.35) * (1.0 - 0.16 * (f ** 6))
+        nx, ny = -ty, tx
+        left_pts.append(QPointF(px + nx * hw, py + ny * hw))
+        right_pts.append(QPointF(px - nx * hw, py - ny * hw))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(tinted(colour, alpha))
+    p.drawPolygon(QPolygonF(left_pts + list(reversed(right_pts))))
+
+
 def _draw_star(p: QPainter, spot: QPointF, arm: float, colour: str, alpha: float, rot: float = 0.0) -> None:
     if alpha <= 2 or arm <= 0.4:
         return
@@ -348,6 +392,24 @@ class StreamMote:
 
 
 @dataclass
+class StarMote:
+    """One 3D-depth orbiting tapered stardust comet in a user-sent M3-B stream."""
+
+    delay: float
+    dur: float
+    orbit_r: float
+    orbit_freq: float
+    orbit_phase: float
+    colour: str
+    size: float
+    twinkle_freq: float
+    twinkle_phase: float
+    star_head: bool = False
+    depth: float = 0.0  # -1 (back) .. +1 (front) for true 3D depth sorting
+    trail: list[tuple[float, float]] = field(default_factory=list)
+
+
+@dataclass
 class Flight:
     a: str
     b: str
@@ -363,7 +425,7 @@ class Flight:
 
 @dataclass
 class UserShot:
-    """User-sent U5-C animation: 3D-banked luminous origami paper plane with braided contrails & starlight."""
+    """User-sent M3-B animation: luminous N5 lead orb + 24 orbiting 3D-depth stardust comets + nebula mist."""
 
     a: str
     b: str
@@ -373,14 +435,12 @@ class UserShot:
     arc: float  # primary S-curve perpendicular offset in world units
     wave_freq: float
     wave_phase: float
-    arc2: float = 0.0  # secondary S-curve offset (opposite sign for banking swoop)
+    arc2: float = 0.0  # secondary S-curve offset
     ox: float = 0.0  # fallback launch origin if node `a` is absent
     oy: float = 0.0
     last_emit: float = -math.inf
     landed: bool = False
-    trail_l: list[tuple[float, float]] = field(default_factory=list)
-    trail_r: list[tuple[float, float]] = field(default_factory=list)
-    trail_c: list[tuple[float, float]] = field(default_factory=list)
+    motes: list[StarMote] = field(default_factory=list)
 
     @property
     def lands(self) -> float:
@@ -389,7 +449,7 @@ class UserShot:
 
 @dataclass
 class SmokePuff:
-    """Starlight glint or airy impact wisp emitted by a UserShot."""
+    """Silky curling nebula mist cloud or twinkling impact star emitted by an M3-B UserShot."""
 
     x: float
     y: float
@@ -403,6 +463,10 @@ class SmokePuff:
     ember: bool = False
     wisp_dx: float = 0.0
     wisp_dy: float = 0.0
+    cool_colour: str = "#a69ed8"
+    angle: float = 0.0
+    spin: float = 0.0
+    turb: float = 0.0
 
 
 @dataclass
@@ -943,7 +1007,7 @@ class GraphSpace(QWidget):
         self.wake(physics=False)
 
     def shoot_to_session(self, session_id: str, colour: str = "") -> bool:
-        """Fire a distinctive user-sent 3D origami glider (U5-C) from YOU to the node for session_id."""
+        """Fire a distinctive user-sent M3-B luminous core + orbiting stardust stream from YOU to session_id."""
         if not session_id or self.mode == "off":
             return False
         target = next((n for n in self.space.alive() if n.session == session_id), None)
@@ -974,15 +1038,31 @@ class GraphSpace(QWidget):
         dx, dy = target.x - ox, target.y - oy
         dist_w = math.hypot(dx, dy)
         dist_px = dist_w * self.cam.s
-        seconds = max(0.82, min(1.30, 0.68 + dist_px / 580.0))
+        seconds = max(0.78, min(1.22, 0.64 + dist_px / 600.0))
         sgn = self.rng.choice((-1.0, 1.0))
-        arc1 = sgn * max(26.0, min(84.0, dist_w * 0.34)) * self.rng.uniform(0.85, 1.18)
-        arc2 = -sgn * max(16.0, min(54.0, dist_w * 0.22)) * self.rng.uniform(0.82, 1.15)
+        arc1 = sgn * max(24.0, min(74.0, dist_w * 0.30)) * self.rng.uniform(0.85, 1.18)
+        arc2 = -sgn * max(14.0, min(46.0, dist_w * 0.19)) * self.rng.uniform(0.82, 1.15)
+        palette = ("#f4b962", "#ffe6b0", colour, "#ffffff", "#c084fc", "#f08ab8")
+        motes: list[StarMote] = []
+        for i in range(24):
+            delay = min(seconds * 0.34, 0.02 + (i ** 1.12) * 0.010 + self.rng.uniform(0.0, 0.012))
+            dur = max(0.42, (seconds - delay) * self.rng.uniform(0.82, 1.0))
+            motes.append(StarMote(
+                delay=delay, dur=dur,
+                orbit_r=self.rng.uniform(4.5, 16.0),
+                orbit_freq=self.rng.uniform(9.5, 15.0),
+                orbit_phase=self.rng.uniform(0.0, 2.0 * math.pi),
+                colour=palette[i % len(palette)],
+                size=self.rng.uniform(0.95, 2.0),
+                twinkle_freq=self.rng.uniform(12.0, 20.0),
+                twinkle_phase=self.rng.uniform(0.0, 2.0 * math.pi),
+                star_head=(i % 4 == 0),
+            ))
         shot = UserShot(
             YOU, target.key, colour, now, seconds, arc1,
             wave_freq=self.rng.uniform(10.0, 15.0),
             wave_phase=self.rng.uniform(0.0, 2.0 * math.pi),
-            arc2=arc2, ox=ox, oy=oy, last_emit=now,
+            arc2=arc2, ox=ox, oy=oy, last_emit=now, motes=motes,
         )
         self.user_shots.append(shot)
         self._spawn_muzzle_puffs(shot, ox, oy, target.x, target.y, now)
@@ -1000,104 +1080,86 @@ class GraphSpace(QWidget):
 
     @staticmethod
     def _shot_curve(shot: UserShot, ax: float, ay: float, bx: float, by: float,
-                    u: float) -> tuple[float, float, float, float, float]:
-        """Position (px, py), unit tangent (tx, ty), and 3D banking roll [-0.78..0.78] along the cubic S-curve."""
+                    u: float) -> tuple[float, float, float, float]:
+        """Position (px, py) and unit tangent (tx, ty) along the graceful cubic S-curve spine."""
         dx, dy = bx - ax, by - ay
         dist = max(1e-4, math.hypot(dx, dy))
         nx, ny = -dy / dist, dx / dist
-        c1x, c1y = ax + dx * 0.28 + nx * shot.arc, ay + dy * 0.28 + ny * shot.arc
-        c2x, c2y = ax + dx * 0.74 + nx * shot.arc2, ay + dy * 0.74 + ny * shot.arc2
-
-        def pt_tan(s: float) -> tuple[float, float, float, float]:
-            om = 1.0 - s
-            px = om**3 * ax + 3 * om**2 * s * c1x + 3 * om * s**2 * c2x + s**3 * bx
-            py = om**3 * ay + 3 * om**2 * s * c1y + 3 * om * s**2 * c2y + s**3 * by
-            dpx = 3 * om**2 * (c1x - ax) + 6 * om * s * (c2x - c1x) + 3 * s**2 * (bx - c2x)
-            dpy = 3 * om**2 * (c1y - ay) + 6 * om * s * (c2y - c1y) + 3 * s**2 * (by - c2y)
-            tl = max(1e-4, math.hypot(dpx, dpy))
-            return px, py, dpx / tl, dpy / tl
-
-        px, py, tx, ty = pt_tan(u)
-        _, _, tx0, ty0 = pt_tan(max(0.0, u - 0.04))
-        _, _, tx1, ty1 = pt_tan(min(1.0, u + 0.04))
-        bank = max(-0.78, min(0.78, (tx0 * ty1 - ty0 * tx1) * 5.2))
-        return px, py, tx, ty, bank
-
-    @staticmethod
-    def _glider_wings(px: float, py: float, tx: float, ty: float,
-                      bank: float, sc: float) -> tuple[QPointF, QPointF, QPointF, QPointF, QPointF]:
-        """3D-banked origami vertices: (nose, wing_l, wing_r, keel, tail_c)."""
-        nx, ny = -ty, tx
-        wl = 7.8 * (1.0 - 0.42 * bank) * sc
-        wr = 7.8 * (1.0 + 0.42 * bank) * sc
-        keel_off = 2.5 * bank * sc
-        nose = QPointF(px + tx * 10.8 * sc, py + ty * 10.8 * sc)
-        wing_l = QPointF(px - tx * 7.2 * sc + nx * wl, py - ty * 7.2 * sc + ny * wl)
-        wing_r = QPointF(px - tx * 7.2 * sc - nx * wr, py - ty * 7.2 * sc - ny * wr)
-        keel = QPointF(px - tx * 6.0 * sc + nx * keel_off, py - ty * 6.0 * sc + ny * keel_off)
-        tail_c = QPointF(px - tx * 3.8 * sc, py - ty * 3.8 * sc)
-        return nose, wing_l, wing_r, keel, tail_c
+        c1x, c1y = ax + dx * 0.30 + nx * shot.arc, ay + dy * 0.30 + ny * shot.arc
+        c2x, c2y = ax + dx * 0.72 + nx * shot.arc2, ay + dy * 0.72 + ny * shot.arc2
+        om = 1.0 - u
+        px = om**3 * ax + 3 * om**2 * u * c1x + 3 * om * u**2 * c2x + u**3 * bx
+        py = om**3 * ay + 3 * om**2 * u * c1y + 3 * om * u**2 * c2y + u**3 * by
+        dpx = 3 * om**2 * (c1x - ax) + 6 * om * u * (c2x - c1x) + 3 * u**2 * (bx - c2x)
+        dpy = 3 * om**2 * (c1y - ay) + 6 * om * u * (c2y - c1y) + 3 * u**2 * (by - c2y)
+        tl = max(1e-4, math.hypot(dpx, dpy))
+        return px, py, dpx / tl, dpy / tl
 
     @staticmethod
     def _shot_progress(t: float) -> float:
-        """Crisp hand-toss launch blending into an airy S-curve glide toward the target."""
         t = clamp(t)
-        return 0.30 * ease_out(t) + 0.70 * in_out(t)
-
-    def _smoke_tint(self, colour: str) -> str:
-        return mixed(colour, "#e6f0ff", self.rng.uniform(0.52, 0.82)).name()
+        return 0.35 * ease_out(t) + 0.65 * in_out(t)
 
     def _spawn_muzzle_puffs(self, shot: UserShot, ax: float, ay: float, bx: float, by: float, now: float) -> None:
-        _, _, tx, ty, _ = self._shot_curve(shot, ax, ay, bx, by, 0.0)
+        _, _, tx, ty = self._shot_curve(shot, ax, ay, bx, by, 0.0)
         nx, ny = -ty, tx
+        warm = mixed(shot.colour, "#ffe6be", 0.45).name()
+        cool = mixed("#c084fc", "#92a2c8", 0.45).name()
         for _ in range(4):
-            spread = self.rng.uniform(-16.0, 16.0)
-            kick = self.rng.uniform(8.0, 22.0)
+            spread = self.rng.uniform(-14.0, 14.0)
+            kick = self.rng.uniform(6.0, 18.0)
             self.smoke.append(SmokePuff(
-                ax + tx * 3.0 + nx * self.rng.uniform(-2.0, 2.0),
-                ay + ty * 3.0 + ny * self.rng.uniform(-2.0, 2.0),
+                ax + tx * 3.0 + nx * self.rng.uniform(-3.0, 3.0),
+                ay + ty * 3.0 + ny * self.rng.uniform(-3.0, 3.0),
                 tx * kick + nx * spread, ty * kick + ny * spread,
-                r=self.rng.uniform(1.1, 1.9), grow=-0.35,
-                born=now, life=self.rng.uniform(0.32, 0.56),
-                colour=shot.colour if self.rng.random() < 0.5 else "#4fc3f7", ember=True,
+                r=self.rng.uniform(5.5, 9.5), grow=self.rng.uniform(12.0, 20.0),
+                born=now, life=self.rng.uniform(0.58, 0.96),
+                colour=warm, cool_colour=cool,
+                angle=self.rng.uniform(0.0, 360.0), spin=self.rng.uniform(-24.0, 24.0),
+                turb=self.rng.uniform(0.0, 2.0 * math.pi),
             ))
 
     def _spawn_trail_puffs(self, shot: UserShot, ax: float, ay: float, bx: float, by: float,
-                           u: float, now: float, *, t: float = 0.5) -> None:
-        px, py, tx, ty, bank = self._shot_curve(shot, ax, ay, bx, by, u)
+                           u: float, now: float) -> None:
+        px, py, tx, ty = self._shot_curve(shot, ax, ay, bx, by, u)
         nx, ny = -ty, tx
-        vis_sc = min(1.0, t / 0.14) * (1.0 - 0.25 * max(0.0, (t - 0.88) / 0.12))
-        _, wl, wr, _, _ = self._glider_wings(px, py, tx, ty, bank, max(0.25, vis_sc))
-        tip = wl if self.rng.random() < 0.5 else wr
+        off = self.rng.uniform(-9.0, 9.0)
+        warm = mixed(shot.colour, "#ffe6be", 0.45).name()
+        cool = mixed("#c084fc", "#92a2c8", 0.45).name()
         self.smoke.append(SmokePuff(
-            tip.x() + self.rng.uniform(-1.5, 1.5), tip.y() + self.rng.uniform(-1.5, 1.5),
-            -tx * self.rng.uniform(5.0, 13.0) + nx * self.rng.uniform(-12.0, 12.0),
-            -ty * self.rng.uniform(5.0, 13.0) + ny * self.rng.uniform(-12.0, 12.0),
-            r=self.rng.uniform(1.1, 1.9), grow=-0.3,
-            born=now, life=self.rng.uniform(0.42, 0.76),
-            colour="#4fc3f7" if self.rng.random() < 0.5 else shot.colour, ember=True,
+            px - tx * 4.0 + nx * off, py - ty * 4.0 + ny * off,
+            -tx * self.rng.uniform(5.0, 12.0) + nx * self.rng.uniform(-8.0, 8.0),
+            -ty * self.rng.uniform(5.0, 12.0) + ny * self.rng.uniform(-8.0, 8.0),
+            r=self.rng.uniform(6.5, 11.5), grow=self.rng.uniform(13.0, 22.0),
+            born=now, life=self.rng.uniform(0.72, 1.18),
+            colour=warm, cool_colour=cool,
+            angle=self.rng.uniform(0.0, 360.0), spin=self.rng.uniform(-24.0, 24.0),
+            turb=self.rng.uniform(0.0, 2.0 * math.pi),
         ))
 
     def _spawn_impact_burst(self, shot: UserShot, bx: float, by: float, now: float) -> None:
-        for i in range(5):
-            ang = (2.0 * math.pi * i / 5.0) + self.rng.uniform(-0.32, 0.32)
-            spd = self.rng.uniform(15.0, 32.0)
+        warm = mixed(shot.colour, "#ffe6be", 0.45).name()
+        cool = mixed("#c084fc", "#92a2c8", 0.45).name()
+        for i in range(4):
+            ang = (2.0 * math.pi * i / 4.0) + self.rng.uniform(-0.35, 0.35)
+            spd = self.rng.uniform(12.0, 26.0)
             self.smoke.append(SmokePuff(
                 bx + math.cos(ang) * 3.0, by + math.sin(ang) * 3.0,
                 math.cos(ang) * spd, math.sin(ang) * spd,
-                r=self.rng.uniform(2.8, 4.4), grow=self.rng.uniform(8.5, 14.0),
-                born=now, life=self.rng.uniform(0.42, 0.68),
-                colour=self._smoke_tint(shot.colour),
-                wisp_dx=self.rng.uniform(-0.32, 0.32), wisp_dy=self.rng.uniform(-0.32, 0.32),
+                r=self.rng.uniform(6.0, 10.0), grow=self.rng.uniform(12.0, 20.0),
+                born=now, life=self.rng.uniform(0.55, 0.90),
+                colour=warm, cool_colour=cool,
+                angle=self.rng.uniform(0.0, 360.0), spin=self.rng.uniform(-24.0, 24.0),
+                turb=self.rng.uniform(0.0, 2.0 * math.pi),
             ))
         for _ in range(7):
             ang = self.rng.uniform(0.0, 2.0 * math.pi)
-            spd = self.rng.uniform(22.0, 52.0)
+            spd = self.rng.uniform(18.0, 44.0)
             self.smoke.append(SmokePuff(
                 bx, by, math.cos(ang) * spd, math.sin(ang) * spd,
-                r=self.rng.uniform(1.2, 2.1), grow=-0.45,
-                born=now, life=self.rng.uniform(0.30, 0.56),
-                colour="#4fc3f7" if self.rng.random() < 0.45 else shot.colour, ember=True,
+                r=self.rng.uniform(1.1, 2.0), grow=-0.35,
+                born=now, life=self.rng.uniform(0.32, 0.58),
+                colour=self.rng.choice(("#f4b962", shot.colour, "#c084fc")), ember=True,
             ))
 
     def changed(self) -> None:
@@ -1265,30 +1327,41 @@ class GraphSpace(QWidget):
             if shot.start <= now < shot.lands:
                 t = (now - shot.start) / shot.seconds
                 u = self._shot_progress(t)
-                px, py, tx, ty, bank = self._shot_curve(shot, ax, ay, bx, by, u)
-                vis_sc = max(0.25, min(1.0, t / 0.14) * (1.0 - 0.25 * max(0.0, (t - 0.88) / 0.12)))
-                _, wl, wr, _, tc = self._glider_wings(px, py, tx, ty, bank, vis_sc)
-                shot.trail_l.append((wl.x(), wl.y()))
-                shot.trail_r.append((wr.x(), wr.y()))
-                shot.trail_c.append((tc.x(), tc.y()))
-                for tr in (shot.trail_l, shot.trail_r, shot.trail_c):
-                    if len(tr) > 24:
-                        tr.pop(0)
-                if now - shot.last_emit >= 0.018:
+                if now - shot.last_emit >= 0.022:
                     shot.last_emit = now
-                    self._spawn_trail_puffs(shot, ax, ay, bx, by, u, now, t=t)
+                    self._spawn_trail_puffs(shot, ax, ay, bx, by, u, now)
             elif now >= shot.lands and not shot.landed:
                 shot.landed = True
-                self.ripples.append((shot.b, shot.lands, "#ffffff"))
-                self.ripples.append((shot.b, shot.lands + 0.09, shot.colour))
+                self.ripples.append((shot.b, shot.lands, "#f4b962"))
+                self.ripples.append((shot.b, shot.lands + 0.10, "#ffffff"))
                 link = self.space.links.get(pair(shot.a, shot.b))
                 if link is not None:
                     link.lit_at, link.lit = shot.lands, shot.colour
                 self._spawn_impact_burst(shot, bx, by, now)
-        drag = math.exp(-dt * 2.4)
+            for m in shot.motes:
+                mt = (now - (shot.start + m.delay)) / max(1e-4, m.dur)
+                if 0.0 <= mt < 1.0:
+                    mu = 0.25 * ease_out(mt) + 0.75 * in_out(mt)
+                    spx, spy, stx, sty = self._shot_curve(shot, ax, ay, bx, by, mu)
+                    snx, sny = -sty, stx
+                    env = math.sin(mu * math.pi) ** 0.72
+                    ang_o = mu * m.orbit_freq + m.orbit_phase
+                    lat = math.sin(ang_o) * m.orbit_r * env
+                    m.depth = math.cos(ang_o)
+                    m.trail.append((spx + snx * lat, spy + sny * lat))
+                    if len(m.trail) > 11:
+                        m.trail.pop(0)
+        drag = math.exp(-dt * 2.1)
         for sp in self.smoke:
-            sp.x += sp.vx * dt
-            sp.y += sp.vy * dt
+            age = now - sp.born
+            if not sp.ember:
+                curl = math.sin(age * 3.8 + sp.turb) * 10.0
+                sp.x += (sp.vx + curl * 0.4) * dt
+                sp.y += (sp.vy - 5.5 + math.cos(age * 3.2 + sp.turb) * 5.5) * dt
+                sp.angle += sp.spin * dt
+            else:
+                sp.x += sp.vx * dt
+                sp.y += sp.vy * dt
             sp.vx *= drag
             sp.vy *= drag
         self.flights = [f for f in self.flights if f.lands + GLOW_SECONDS > now]
@@ -1344,13 +1417,13 @@ class GraphSpace(QWidget):
                 ax, ay, bx, by = ends
                 pts = [self.to_screen(ax, ay), self.to_screen(bx, by)]
                 for sample_u in (0.25, 0.5, 0.75):
-                    sx, sy, _, _, _ = self._shot_curve(shot, ax, ay, bx, by, sample_u)
+                    sx, sy, _, _ = self._shot_curve(shot, ax, ay, bx, by, sample_u)
                     pts.append(self.to_screen(sx, sy))
                 min_x = min(pt.x() for pt in pts)
                 max_x = max(pt.x() for pt in pts)
                 min_y = min(pt.y() for pt in pts)
                 max_y = max(pt.y() for pt in pts)
-                reach = 26 * s + 8
+                reach = 30 * s + 10
                 out.append(QRectF(min_x - reach, min_y - reach,
                                   (max_x - min_x) + 2 * reach, (max_y - min_y) + 2 * reach).toAlignedRect())
         for sp in self.smoke:
@@ -2067,65 +2140,87 @@ class GraphSpace(QWidget):
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor("#ffffff"))
                     p.drawEllipse(QPointF(hx, hy), m.size * 0.68, m.size * 0.68)
-        # 2. Starlight glints & airy impact wisps emitted by U5-C Origami Gliders
+        # 2. Silky curling nebula mist & twinkling impact stars emitted by M3-B UserShots
         p.setPen(Qt.PenStyle.NoPen)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         for sp in self.smoke:
             age = now - sp.born
             if age < 0.0 or age >= sp.life:
                 continue
             frac = age / sp.life
             vis = min(1.0, frac / 0.08) * ((1.0 - frac) ** 1.45)
-            rad = max(0.6, sp.r + sp.grow * age)
+            rad = max(0.8, sp.r + sp.grow * age)
             spot = QPointF(sp.x, sp.y)
             if sp.ember:
-                glow(p, spot, 0.3, rad * 3.1, sp.colour, 160 * vis)
+                glow(p, spot, 0.3, rad * 3.0, sp.colour, 160 * vis)
                 _draw_star(p, spot, rad * 2.5, "#ffffff", 230 * vis, rot=age * 110.0)
             else:
-                p.setBrush(tinted(sp.colour, 52 * vis))
-                p.drawEllipse(spot, rad * 1.22, rad * 1.22)
-                wisp = QPointF(sp.x + sp.wisp_dx * rad, sp.y + sp.wisp_dy * rad)
-                p.setBrush(tinted(mixed(sp.colour, "#ffffff", 0.32).name(), 84 * vis))
-                p.drawEllipse(wisp, rad * 0.74, rad * 0.74)
-        # 3. User-sent U5-C 3D-banked Luminous Origami Paper Plane + braided contrails
+                col = sp.colour if frac < 0.30 else sp.cool_colour
+                spr = _nebula_sprite(col)
+                p.save()
+                p.translate(sp.x, sp.y)
+                p.rotate(sp.angle)
+                p.setOpacity(clamp(vis * 0.44))
+                p.drawPixmap(QRectF(-rad, -rad, 2 * rad, 2 * rad), spr, QRectF(0, 0, spr.width(), spr.height()))
+                p.restore()
+        # 3. User-sent M3-B Luminous N5 Core + 24 Orbiting 3D-Depth Tapered Stardust Comets
         for shot in self.user_shots:
-            after = max(0.0, now - shot.lands)
-            trail_fade = 1.0 if after == 0.0 else clamp(1.0 - after / 0.32)
-            if trail_fade > 0.02:
-                _draw_tapered_trail(p, shot.trail_l, 1.3, "#dceaff", 120 * trail_fade)
-                _draw_tapered_trail(p, shot.trail_r, 1.3, "#dceaff", 120 * trail_fade)
-                _draw_tapered_trail(p, shot.trail_c, 3.2, shot.colour, 92 * trail_fade)
-                _draw_tapered_trail(p, shot.trail_c, 1.3, "#ffffff", 185 * trail_fade)
-            if not shot.start <= now < shot.lands:
-                continue
             ends = self._shot_ends(shot)
-            if ends is None:
-                continue
-            ax, ay, bx, by = ends
-            t = (now - shot.start) / shot.seconds
-            u = self._shot_progress(t)
-            px, py, tx, ty, bank = self._shot_curve(shot, ax, ay, bx, by, u)
-            vis_sc = max(0.25, min(1.0, t / 0.14) * (1.0 - 0.25 * max(0.0, (t - 0.88) / 0.12)))
-            alpha_g = 255.0 * min(1.0, t / 0.10) * clamp((1.0 - t) / 0.10)
-            nose, wing_l, wing_r, keel, tail_c = self._glider_wings(px, py, tx, ty, bank, vis_sc)
-            glow(p, QPointF(px, py), 1.4, 14.5 * vis_sc, shot.colour, 145 * (alpha_g / 255.0))
-            lit_l = max(0.15, min(0.92, 0.55 - bank * 0.35))
-            lit_r = max(0.15, min(0.92, 0.55 + bank * 0.35))
-            col_l = mixed(shot.colour, "#f6f9ff", lit_l)
-            col_r = mixed(shot.colour, "#f6f9ff", lit_r)
-            col_keel = mixed(shot.colour, look.GROUND, 0.42)
-            col_l.setAlpha(round(alpha_g))
-            col_r.setAlpha(round(alpha_g))
-            col_keel.setAlpha(round(alpha_g))
-            edge_pen = QPen(tinted("#ffffff", alpha_g * 0.82), 0.9,
-                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(col_keel)
-            p.drawPolygon(QPolygonF([nose, keel, tail_c]))
-            p.setPen(edge_pen)
-            p.setBrush(col_l)
-            p.drawPolygon(QPolygonF([nose, wing_l, tail_c]))
-            p.setBrush(col_r)
-            p.drawPolygon(QPolygonF([nose, wing_r, tail_c]))
+            # Layer A: back-hemisphere stardust motes (depth < 0)
+            for m in shot.motes:
+                if m.depth < 0.0:
+                    self._draw_star_mote(p, shot, m, now)
+            # Layer B: luminous tapered spine ribbon & N5 incandescent lead orb
+            if ends is not None and shot.start <= now < shot.lands:
+                ax, ay, bx, by = ends
+                t = (now - shot.start) / shot.seconds
+                u = self._shot_progress(t)
+                s0 = max(0.0, u - 0.34)
+                pts = [self._shot_curve(shot, ax, ay, bx, by, s0 + (u - s0) * (i / 18)) for i in range(19)]
+                _draw_tapered_ribbon(p, pts, 4.0, shot.colour, 92)
+                _draw_tapered_ribbon(p, pts, 1.75, "#ffffff", 225)
+                px, py, _, _ = pts[-1]
+                head = QPointF(px, py)
+                glow(p, head, 1.6, 15.5, "#f4b962", 195)
+                orb = QRadialGradient(head, 5.4)
+                orb.setColorAt(0.0, QColor("#ffffff"))
+                orb.setColorAt(0.55, mixed("#f4b962", "#ffffff", 0.30))
+                orb.setColorAt(1.0, tinted(shot.colour, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(orb)
+                p.drawEllipse(head, 5.4, 5.4)
+            # Layer C: front-hemisphere stardust motes (depth >= 0) passing OVER the core
+            for m in shot.motes:
+                if m.depth >= 0.0:
+                    self._draw_star_mote(p, shot, m, now)
+
+    @staticmethod
+    def _draw_star_mote(p: QPainter, shot: UserShot, m: StarMote, now: float) -> None:
+        if not m.trail:
+            return
+        after = max(0.0, now - (shot.start + m.delay + m.dur))
+        if after >= 0.24:
+            return
+        fade = 1.0 if after == 0.0 else clamp(1.0 - after / 0.24)
+        depth_01 = m.depth * 0.5 + 0.5
+        d_scale = 0.72 + 0.38 * depth_01
+        d_alpha = 0.55 + 0.45 * depth_01
+        twinkle = 0.65 + 0.35 * math.sin(now * m.twinkle_freq + m.twinkle_phase)
+        vis = fade * d_alpha * twinkle
+        sz = m.size * d_scale
+        if len(m.trail) >= 2:
+            _draw_tapered_trail(p, m.trail, sz * 1.08, m.colour, 145 * vis)
+            _draw_tapered_trail(p, m.trail[-5:], sz * 0.45, "#ffffff", 220 * vis)
+        if after == 0.0:
+            hx, hy = m.trail[-1]
+            spot = QPointF(hx, hy)
+            glow(p, spot, 0.35, sz * 4.0, m.colour, 165 * vis)
+            if m.star_head:
+                _draw_star(p, spot, sz * 2.6, "#ffffff", 240 * vis, rot=now * 90.0 + m.orbit_phase * 50.0)
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(tinted("#ffffff", 240 * vis))
+                p.drawEllipse(spot, sz * 0.65, sz * 0.65)
 
     def layer(self, draw, now: float) -> QPixmap:
         ratio = self.devicePixelRatioF()
