@@ -565,9 +565,17 @@ def _cap(saved: object) -> str:
     return word if word == picks.NO_CAP or picks.cap_tokens(word) else ""
 
 
+def _team_dict(team: Team) -> dict:
+    raw = asdict(team)
+    for member in raw.get("members", ()):
+        if not member.get("session_id"):
+            member.pop("session_id", None)
+    return raw
+
+
 def save(teams: dict[str, Team]) -> None:
     """All the teams written as they are: a change to the saved ones goes through changing, under the lock."""
-    write_json(FILE, {"teams": [asdict(t) for t in teams.values()]}, indent=2)
+    write_json(FILE, {"teams": [_team_dict(t) for t in teams.values()]}, indent=2)
 
 
 class Unreadable(Busy):

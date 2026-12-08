@@ -59,15 +59,15 @@ class Shared:
 
 def _draw_card(week: wrapped.Week, accent: Colour, shape: str, slide: str, names: bool) -> card.Canvas:
     """Use the Hi-Res Qt renderer when running inside the desktop window; pure-Python canvas otherwise."""
-    try:
-        from PySide6.QtGui import QGuiApplication
-
-        if QGuiApplication.instance() is not None:
+    if "PySide6.QtGui" in sys.modules or "tabmancer.desktop.wrappedart" in sys.modules:
+        try:
             from .desktop import wrappedart
 
-            return wrappedart.draw_canvas(week, accent, shape=shape, slide=slide, names=names)
-    except ImportError:
-        return wrapped.draw(week, accent, shape=shape, slide=slide, names=names)
+            rendered = wrappedart.draw_canvas_if_active(week, accent, shape=shape, slide=slide, names=names)
+            if rendered is not None:
+                return rendered
+        except ImportError:
+            pass
     return wrapped.draw(week, accent, shape=shape, slide=slide, names=names)
 
 

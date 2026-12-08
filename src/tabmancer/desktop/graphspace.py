@@ -107,7 +107,8 @@ CHARGE_FAR = 500.0  # no push past this far (two teams across the space do not m
 LINK = {"lead": (44.0, 0.8), "bus": (56.0, 0.25), "kin": (60.0, 0.15), "you": (180.0, 0.0), "rel": (86.0, 0.16)}  # rest, strength
 CENTRE = 0.06  # the pull to the middle; more across a tall panel, more down a wide one (Space.aspect)
 COLLIDE = 0.35  # a share of two boxes' overlap undone each frame (not cooled: words must come apart)
-PAD = 9.0  # between two boxes (gives breathing room for bioluminescent auras & context bars)
+PAD = 4.0  # between two boxes in the compact classic Teams dock
+CANVAS_PAD = 9.0  # between two boxes in Canvas Space (breathing room for bioluminescent auras & context bars)
 ALPHA_MIN, ALPHA_DECAY, VELOCITY_KEEP = 0.002, 1 - 0.002 ** (1 / 220), 0.58
 STILL_SPEED = 0.03  # world units a frame: slower than this is no move anyone sees
 CALM_FRAMES = 10
@@ -489,6 +490,7 @@ class Space:
     tuning: Tuning = field(default_factory=Tuning)  # the settings: each force a share of the space's own
     cluster_projects: bool = True  # softly group lone sessions sharing the same project
     ghost_key: str | None = None  # dragged lone node: excluded from repulsion/collision so targets stay still
+    canvas_mode: bool = False  # True in full-bleed Canvas Space (extra aura/context-bar clearance)
 
     def alive(self) -> list[Node]:
         return [n for n in self.nodes.values() if n.gone is None]
@@ -561,6 +563,8 @@ class Space:
             b.vy -= dy * bias
             a.vx += dx * (1 - bias)
             a.vy += dy * (1 - bias)
+        pad = CANVAS_PAD if self.canvas_mode else PAD
+        top_pad = 8.0 if self.canvas_mode else 0.0
         for i, a in enumerate(nodes):  # two boxes overlapping: apart along the way they overlap least
             if a.key == ghost:
                 continue
@@ -568,12 +572,12 @@ class Space:
                 if b.key == ghost:
                     continue
                 dx = b.x + b.vx - a.x - a.vx
-                over_x = a.half + b.half + PAD - abs(dx)
+                over_x = a.half + b.half + pad - abs(dx)
                 if over_x <= 0:
                     continue
-                top_a, top_b = a.y + a.vy - a.radius - 8.0, b.y + b.vy - b.radius - 8.0
-                dy = (top_b + (b.below + 8.0) / 2) - (top_a + (a.below + 8.0) / 2)
-                over_y = (a.below + b.below + 16.0) / 2 + PAD - abs(dy)
+                top_a, top_b = a.y + a.vy - a.radius - top_pad, b.y + b.vy - b.radius - top_pad
+                dy = (top_b + (b.below + top_pad) / 2) - (top_a + (a.below + top_pad) / 2)
+                over_y = (a.below + b.below + 2.0 * top_pad) / 2 + pad - abs(dy)
                 if over_y <= 0:
                     continue
                 if over_x * 0.6 < over_y:  # sideways is the shorter way (words are wide: a little favoured)
@@ -1634,6 +1638,7 @@ class GraphSpace(QWidget):
     def set_canvas_mode(self, on: bool) -> None:
         if self.canvas_mode != on:
             self.canvas_mode = on
+            self.space.canvas_mode = on
             self.redraw()
 
     def _draw_canvas_grid(self, p: QPainter) -> None:

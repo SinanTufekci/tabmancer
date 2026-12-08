@@ -24,6 +24,7 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetricsF,
+    QGuiApplication,
     QImage,
     QLinearGradient,
     QPainter,
@@ -1330,6 +1331,13 @@ class RenderedCanvas(card.Canvas):
 def draw_canvas(week: wrapped.Week, accent: Colour, shape: str = "wide", slide: str = "summary",
                 progress: float = 1.0, names: bool = False, t: float = 0.12) -> RenderedCanvas:
     return RenderedCanvas(render_image(week, accent, shape, slide, progress, names, t=t))
+
+
+def draw_canvas_if_active(week: wrapped.Week, accent: Colour, shape: str = "wide", slide: str = "summary",
+                          progress: float = 1.0, names: bool = False, t: float = 0.12) -> RenderedCanvas | None:
+    if QGuiApplication.instance() is None:
+        return None
+    return draw_canvas(week, accent, shape=shape, slide=slide, progress=progress, names=names, t=t)
 
 
 def render_frames(week: wrapped.Week, accent: Colour, shape: str = "wide", slide: str = "summary",

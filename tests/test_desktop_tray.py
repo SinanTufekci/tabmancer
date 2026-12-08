@@ -56,7 +56,7 @@ def window(qapp, world):  # noqa: F811
     made = []
 
     def make(start: bool = True):
-        shown = main.MainWindow(start=start, poll_ms=HOUR, in_tray=True)
+        shown = main.MainWindow(start=start, poll_ms=HOUR, in_tray=True, workspace="classic")
         shown.resize(1500, 950)
         shown.show()
         QTest.qWaitForWindowActive(shown, 3000)
