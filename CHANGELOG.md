@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.1
+
+- **Faster Canvas Space rendering and smoother animations.** Replaced the per-frame dot-grid
+  ellipse loop in `_draw_canvas_grid` with an opaque cached 6×6 `QPixmap` super-tile (`~13×`
+  faster), pre-rendered soft radial glow and N5 bioluminescent core sprites to eliminate dozens of
+  per-frame CPU `QRadialGradient` fills across nodes, working auras, and flying T8-B/M3-B message
+  particles, added world-space clip-rect culling to `draw_auras`, skipped empty `draw_flights`
+  passes, kept the dual-layer pixmap cache hot when sending messages along existing links, and
+  precomputed per-team lead lookups outside the link loop.
+- **Eliminated periodic 2-second UI and background polling spikes.** While in Canvas Space mode,
+  hidden List (`Table`/`Board`) and closed `Preview` drawer rebuilds are now deferred until opened
+  (`~6.5×` faster `refilter()`), `shown()` is computed once per poll instead of three times,
+  `SpaceCanvas.layout_huds()` avoids redundant `setGeometry()` and 8-widget `raise_()` calls when
+  nothing moved, `TokensPanel` skips recomputation when the token report is unchanged, minimap
+  updates throttle to ~15 Hz during active panning/zooming, and Bit's global `eventFilter` exits
+  immediately for unrelated Qt events. In `DashboardStore`, mixed-CLI teams no longer trigger a
+  full 14-day `agy.find()` SQLite/transcript scan on every 2-second poll — running it only on
+  startup, the 60-second refresh, or when team-bus presence reports a newly started session.
+- **Updated README and 0.3.x Canvas Space visuals.** Added a full-window Canvas Space hero
+  screenshot (`docs/canvas-space.png`) and refreshed the animated `docs/session-space.webp`
+  capture to showcase bioluminescent nodes, distinct lead/peer links, context bars, and the new
+  message animations.
+
 ## 0.3.0
 
 - **Infinite Canvas Space workspace.** The desktop window now opens into a full-bleed interactive
