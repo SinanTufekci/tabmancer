@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.3.0
+
+- **Infinite Canvas Space workspace.** The desktop window now opens into a full-bleed interactive
+  constellation of your sessions and teams over a spatial dot grid, framed by floating matte carbon
+  HUDs: a collapsible Projects & Tokens rail (with project spotlight and clustering), a top status
+  and `All nodes` / `Live only` scope bar, an Up Next queue, a right-hand session/team inspector
+  with quick reply, a bottom action bar, zoom & fit controls, a floating hover quick-action pill,
+  and a smart auto-hiding minimap. Switch between **Space** and **List** (the classic 5-dock
+  workspace) at any time; `All nodes` / `Live only` scope and left-rail preferences persist across
+  restarts.
+- **Bioluminescent nodes, distinct team links, and large-team auto-spacing.** Canvas Space draws
+  session nodes with soft glowing auras, a non-red horizontal context fullness bar above each node
+  (amber at 75–84%, magenta at 85%+), a red ring and `!` badge reserved strictly for `needs you`,
+  live working tool activity traces, and clear visual separation between live and closed sessions.
+  Member-to-lead connections render as straight glowing spokes while peer-to-peer messages render
+  as outward-curved dashed arcs, and teams with more than four members automatically widen their
+  rest length and intra-team repulsion so dense clusters stay clean and readable.
+- **Drag-to-team fusion, visual relation links, and persistent pinning.** Drag a session onto
+  another session or team on the Canvas Space to either link them visually or fuse them directly
+  into a real team (with an **Introduce** option), and unlink or remove members cleanly. Pin or
+  unpin individual nodes from the hover pill or right-click menu (`Unpin all nodes` from the canvas
+  background menu); both manual pins and visual links persist across restarts.
+- **Living message animations.** Agent-to-agent messages travel along team edges as tapered
+  micro-comet particle rivers with a wire glow wave, while messages you send from tabmancer launch
+  to the target session as a luminous core surrounded by 3D-depth orbiting stardust comets and
+  curling nebula mist.
+- **Upgraded Bit physics, jetpack hover, petting, and command menu.** Dragging Bit drives a 2D
+  spring pendulum with shake reactions and a drop guide; flinging Bit adds wall and ceiling squash,
+  bounces, motion trails, shock rings, floor skids, and upward-toss jetpack recovery. Bit also gains
+  extended mid-air jetpack hover, cursor-follow mode, aerobatic tricks, head petting, edge-dangle
+  sitting, distance-paced jetpack speeds, and a right-click command menu (while keeping clear of
+  Canvas team headers). The **Physics** tuning popover now flips upward inside screen bounds.
+- **Obsidian bento Claude Code Wrapped cards.** Wrapped cards and the interactive desktop dialog
+  now render with a high-resolution Qt obsidian bento layout, kinetic colour ribbons and badges,
+  larger readable wide and story typography, and an animated Bit — while keeping the core package
+  strictly Qt-free for headless CLI environments.
+- **Unified Antigravity top-bar quota bars and live session stability.** Antigravity quotas in the
+  top bar now match Claude Code and Codex's 8-cell bar format (`Antigravity 5h ... week ...`),
+  deduplicating shared model buckets, refreshing automatically alongside plan limits in the acting
+  dashboard, and displaying `Antigravity` consistently in the Canvas legend. Live Antigravity
+  session detection now tracks SQLite `.db-shm` presence and handles transient locks so open
+  sessions no longer flicker offline during mid-session WAL checkpoints, and Windows shutdown
+  log reading handles non-UTF-8 `wevtutil` output cleanly.
+
 ## 0.2.0
 
 - **Smooth desktop animations with zero full-window repaint stalls.** Bit's jetpack exhaust overlay
