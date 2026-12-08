@@ -57,7 +57,7 @@ def side_by_side(qapp, tmp_path, monkeypatch):
     made = []
 
     def window(width: int = 1500):
-        shown = main.MainWindow(start=False, view="board")  # on the board (the window's own view is the Table)
+        shown = main.MainWindow(start=False, view="board", workspace="classic")  # on the board (the window's own view is the Table)
         shown.resize(width, 950)
         shown.show()
         assert active(shown), "the window never became the active one: its keys would do nothing"
