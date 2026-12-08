@@ -17,6 +17,8 @@ import argparse
 import os
 import sys
 import time
+from dataclasses import replace
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -34,8 +36,9 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QRect
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tabmancer import commands
+from tabmancer import commands, usage
 from tabmancer.desktop import frame, look, main
+from tabmancer.desktop.graphspace import YOU
 
 look.fonts_for_offscreen()
 APP = QApplication.instance() or QApplication(["tabmancer-media"])
@@ -124,8 +127,54 @@ def frame_of(picture: Image.Image, caption: str) -> None:
 
 # --- the scenes: each gets the window, shoots what it is about, leaves the window as it found it ----------
 
+def scene_canvas(shown) -> None:
+    """Full-window 0.3.0 Infinite Canvas Space hero over the demo world (with unified Claude + Antigravity bars)."""
+    shown.apply_workspace("canvas", save=False)
+    shown.canvas_scope_changed(True)  # All nodes: live bioluminescent constellation + closed history
+    # Add a synthetic demo Antigravity quota bar alongside Claude's so the top bar shows the unified 8-cell format
+    now = datetime.now()
+    agy_limits = [
+        usage.Limit("Antigravity 5h", 18, now + timedelta(hours=3, minutes=40), "3h40m"),
+        usage.Limit("Antigravity week", 26, now + timedelta(days=5), "5d"),
+    ]
+    if shown.snap is not None:
+        shown.take(
+            shown.store,
+            replace(shown.snap, agy_bar={"limits": agy_limits, "parts": [], "all_out": None, "said": ""}),
+            False,
+            "",
+        )
+    space = shown.teams.space
+    space.set_motion("full")
+    space.settle()
+    space.fit()
+    space.snap_still()
+    # Keep Bit standing cleanly on the bottom action bar without covering nodes
+    settle(0.15)
+    shown.rest_put_away = True
+    shown.pet.hush()
+    if shown.pet.stage is not None:
+        shown.pet.life.set_ledges(shown.pet.ledges())
+        shown.pet.life.put_on("canvas-bottom-hud", 0.50)
+        shown.pet.place()
+        shown.pet.draw()
+        shown.pet.pause()
+    # Fire one T8-B team comet river and one M3-B user stardust shot (toward the rightmost live lone node)
+    lead_key = next((k for k, n in space.space.nodes.items() if n.team and n.lead), "")
+    member_key = next((k for k, n in space.space.nodes.items() if n.team and not n.lead), "")
+    live_lones = [k for k, n in space.space.nodes.items() if not n.team and k != YOU and n.live]
+    lone_key = max(live_lones, key=lambda k: space.space.nodes[k].x) if live_lones else ""
+    if lead_key and member_key:
+        space.send(lead_key, member_key)
+    if lone_key:
+        space.send(YOU, lone_key)
+    settle(0.45)
+    still("canvas-space", grab(shown))
+
+
 def scene_picker(shown) -> None:
     """The table with a session picked, and its Preview (README: the dashboard with an AI summary)."""
+    shown.apply_workspace("classic", save=False)
     shown.view_actions["table"].trigger()
     settle()
     first = next(k for k in shown.table.keys if not k.startswith(main.rowwords.TEAM_ROW))
@@ -181,8 +230,8 @@ def scene_stats(shown) -> None:
     settle(0.3)
 
 
-SCENES = {"picker": scene_picker, "team-rows": scene_team_rows, "team": scene_team, "live": scene_live,
-          "stats": scene_stats}
+SCENES = {"canvas": scene_canvas, "picker": scene_picker, "team-rows": scene_team_rows,
+          "team": scene_team, "live": scene_live, "stats": scene_stats}
 
 
 def movie() -> None:
@@ -204,7 +253,7 @@ def movie() -> None:
 def run() -> int:
     wanted = [name for name in OPTS.only.split(",") if name] or list(SCENES)
     with frame.made_up_world(True):  # the demo's own home; nothing of this machine's is read
-        shown = main.MainWindow(start=False, demo=True, brand="◆ tabmancer demo")
+        shown = main.MainWindow(start=False, demo=True, brand="◆ tabmancer", workspace="classic")
         shown.resize(WIDTH, HEIGHT)
         shown.show()
         QTest.qWaitForWindowActive(shown, 3000)

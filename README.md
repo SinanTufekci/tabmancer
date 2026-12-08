@@ -25,7 +25,7 @@ Antigravity if you use them.
 > and every session back where it left off, all of them at once. *Sinan Tüfekci*
 
 <p align="center">
-  <img src="docs/picker.png" alt="tabmancer desktop window: live counters, projects, recent sessions, interactive teams graph, Bit on the title strip, and a preview with an AI summary" width="100%">
+  <img src="docs/canvas-space.png" alt="tabmancer 0.3.0 Canvas Space desktop window: bioluminescent session nodes, team lead spokes and dashed peer links, live stardust and particle-river message animations, unified Claude and Antigravity quota bars, floating matte carbon HUDs, and Bit on the bottom action bar" width="100%">
 </p>
 
 ## Try it
@@ -69,11 +69,20 @@ installed (`tabmancer doctor` says when).
 
 ## What it does
 
+- **Infinite Canvas Space — plus Table, Kanban Board, and Live views.** The desktop window opens
+  into a full-bleed interactive constellation of your sessions and teams over a spatial dot grid,
+  framed by floating matte carbon HUDs (collapsible Projects & Tokens rail, top status/scope bar,
+  Up Next queue, session/team inspector with quick reply, zoom & fit controls, hover action pill,
+  and smart auto-hiding minimap). Each node renders with a soft bioluminescent aura, a non-red
+  context fullness bar above it (amber at 75–84%, magenta at 85%+), a red ring and `!` badge
+  reserved strictly for `needs you`, and live working tool traces. Drag sessions onto each other to
+  link them visually or fuse them directly into a team, pin nodes in place, spotlight a project
+  from the rail, or press `v` to switch between **Space** and **List** (Table, Kanban Board, or
+  Live views).
 - **Shows what each one is doing.** Every open session, whichever terminal it is in: working,
-  waiting for you or needing you, the model and effort it runs on, and how full its context is;
-  your Claude Code, Codex and Antigravity plan limits in the top bar. Switch between Table, Board
-  (Kanban lanes) and Live views; `j` goes to the next session that needs you, and `Enter` on an
-  open one goes to its tab.
+  waiting for you or needing you, the model and effort it runs on, and how full its context is —
+  with unified 8-cell quota bars for Claude Code, Codex and Antigravity side by side in the top
+  bar. `j` goes to the next session that needs you, and `Enter` on an open one goes to its tab.
 - **Brings your sessions back.** Closed before they were done, by you, a reboot or a crash,
   they say how they ended (cut off, unanswered, at a usage limit, done) and wait under TO
   CONTINUE. `Enter` opens them again where they left off, each in its own tab and folder (teams in
@@ -90,17 +99,23 @@ installed (`tabmancer doctor` says when).
 
 ![Unified New session and New team dialog with cross-CLI router](docs/new-dialog.png)
 
-- **Runs teams with a live graph.** Several sessions on one project with an orchestrator, or as
-  peers on related topics side by side, talking through tabmancer's team bus: one folded row in
-  Sessions, an interactive Teams graph with live message lanes, and a dedicated Monitor window.
+- **Runs teams with a live graph and living message animations.** Several sessions on one project
+  with an orchestrator, or as peers on related topics side by side, talking through tabmancer's
+  team bus: member-to-lead links draw as straight glowing spokes while peer-to-peer messages draw
+  as outward-curved dashed arcs, large teams (>4 members) automatically expand to stay readable,
+  agent-to-agent messages stream as tapered micro-comet particle rivers, and prompts you send
+  launch as a luminous stardust core trailed by orbiting comets and nebula mist. Also available as
+  one folded row in **List** view and in a dedicated Monitor window.
 
-![Interactive Session Space: mixed-CLI teams (Claude Code, Antigravity, Codex) with live working auras, needs-you alerts, flying message comets, and smooth team focus](docs/session-space.webp)
+![Interactive Canvas Space: mixed-CLI teams (Claude Code, Antigravity, Codex) with bioluminescent nodes, context bars, straight lead spokes vs dashed peer arcs, particle-river team messages, luminous stardust user prompts, and smooth team focus](docs/session-space.webp)
 
-![Teams graph, folded team row, and live team preview with message lanes](docs/team.png)
+![Classic List workspace: Teams graph, folded team row, and live team preview with message lanes](docs/team.png)
 
-- **Board view & Bit, your desktop companion.** View sessions as Kanban lanes (**NEED YOU**,
-  **OPEN NOW**, **TO CONTINUE**, **DONE**) while Bit walks your panel title strips, follows your
-  cursor, alerts you when a session needs you, and fires a twin-nozzle jetpack to fly across panels.
+- **Kanban Board & Bit, your desktop companion.** Switch to Board view (**NEED YOU**, **OPEN NOW**,
+  **TO CONTINUE**, **DONE**) anytime, while Bit walks your panels and HUDs, follows your cursor,
+  reacts to head petting, swings like a 2D spring pendulum when grabbed, bounces off walls and
+  catches itself with its twin-nozzle jetpack when flung, hovers mid-air, performs aerobatics, and
+  opens a right-click command menu.
 
 ![Kanban Board view with Bit flying across panels](docs/live.png)
 
@@ -163,6 +178,7 @@ tabmancer wrapped --period month --gif   # the last 30 days, moving
 | `m` | how it opens: resume → auto-continue → fork → new |
 | `p` | write a prompt to a session (an open one: go to its tab) |
 | `j` | the next open session that needs you, else the next one waiting for you |
+| `v` | toggle between **Canvas Space** and **List** workspace (`[` collapses/expands the left rail) |
 | `/` | find by project, title, or anything said in a session |
 | `n` | unified New session / New team dialog: pick projects, improve prompt (`Ctrl+E`), or let the cross-CLI router (`Ctrl+R`) choose Session or Team, CLI and models |
 | `T` | the teams: in the window the Teams panel, and `T` again (or its New team button) opens the unified dialog in Team mode; in the terminal dashboard their list |
