@@ -463,14 +463,21 @@ class TokensPanel(QWidget):
         self.week = WeekChart(accent)
         column.addWidget(self.week)
         self.count = COUNTING
+        self._last_key: tuple | None = None
         self.setToolTip(f"Tokens a day, the last {WEEK_DAYS}")
 
     def set(self, snap: DashSnapshot, project: str, where: str = "") -> None:
         report = snap.report
         if report is None:
-            self.week.set([])
-            self.count = COUNTING
+            if self._last_key != (None, "", ""):
+                self._last_key = (None, "", "")
+                self.week.set([])
+                self.count = COUNTING
             return
+        key = (id(report), project, where, len(snap.sessions))
+        if key == self._last_key:
+            return
+        self._last_key = key
         days = VM.week_tokens(report, VM.token_ids(report, snap.sessions, project), WEEK_DAYS)
         self.week.set(days, where)
         self.count = f"today {tokens.human(days[-1].total if days else 0)}" + (f" · {where}" if where else "")

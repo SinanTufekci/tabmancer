@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from datetime import time as clock_time
 
-from . import accounts, actions, actor, agy, clis, gitstate, marks, shutdowns, teams, tokens, usage
+from . import accounts, actions, actor, agy, clis, gitstate, marks, shutdowns, teambus, teams, tokens, usage
 from . import viewmodel as VM
 from .config import read_json
 from .sessions import (
@@ -160,16 +160,35 @@ def take_others(sessions: dict[str, Session], fresh: list[Session]) -> set[str]:
     return {sid for sid in wanted if current.get(sid) != wanted[sid]} | gone
 
 
-def read_team_states(listed: list[Session], days: float) -> tuple[dict[str, teams.TeamState], dict[str, Session]]:
+def _bus_needs_agy_scan(saved: dict[str, teams.Team], known_ids: set[str]) -> bool:
+    """Whether any mixed/bus team has an agy member whose live presence names a session not yet listed."""
+    for name, team in saved.items():
+        if not team.uses_bus:
+            continue
+        if not any(m.cli == "agy" for m in team.members):
+            continue
+        for member in team.members:
+            if member.cli != "agy":
+                continue
+            pres = teambus.read_presence(name, member.name)
+            sid = str(pres.get("session_id") or "") if isinstance(pres, dict) else ""
+            if sid and sid not in known_ids:
+                return True
+    return False
+
+
+def read_team_states(listed: list[Session], days: float, *,
+                     refresh_agy: bool = True) -> tuple[dict[str, teams.TeamState], dict[str, Session]]:
     """(the teams with a member in the list, open or not, each member's session and what was said;
     the agy members' sessions as their team found them, to put in the list). Only what the
     transcripts gained since is read; a team whose sessions are all older than the list is left out."""
     saved = teams.load()
     if any(team.uses_bus for team in saved.values()):
         by_id = {s.session_id: s for s in listed}
-        for found_agy in agy.find(days=min(days, 14)):
-            by_id[found_agy.session_id] = found_agy
-        listed = list(by_id.values())
+        if refresh_agy or _bus_needs_agy_scan(saved, set(by_id)):
+            for found_agy in agy.find(days=min(days, 14)):
+                by_id[found_agy.session_id] = found_agy
+            listed = list(by_id.values())
     live = teams.live_names()
     states: dict[str, teams.TeamState] = {}
     agy_updates: dict[str, Session] = {}
@@ -555,8 +574,9 @@ class DashboardStore(Polled):
         rest(updates.values(), resting_ids(self.team_states))
         self.sessions.update(updates)
 
-    def read_teams(self) -> None:
-        self.team_states, agy_updates = read_team_states(list(self.sessions.values()), self.days)
+    def read_teams(self, *, refresh_agy: bool = True) -> None:
+        self.team_states, agy_updates = read_team_states(list(self.sessions.values()), self.days,
+                                                         refresh_agy=refresh_agy)
         self.sessions.update(agy_updates)
 
     def read_others(self) -> None:
@@ -619,25 +639,29 @@ class DashboardStore(Polled):
             self.limits_again = False
             self.due.pop("limits", None)  # due now
         quick = self.quick_first and self.polls == 0  # the list and its teams now, the rest at the next reading
+        refreshed_others = False
         if self.polls == 0:
             self.read_listed()
             self.tell(TEAMS_STEP)
-            self.read_teams()  # who rests, before the first live read: the dashboard reads its teams with its list
+            self.read_teams(refresh_agy=True)  # who rests, before the first live read: the dashboard reads its teams with its list
             self.due["others"] = self.clock() + OTHERS_SECONDS  # find_sessions has just read them
+            refreshed_others = True
         elif relisting:
             self.list_sessions()
-            self.read_teams()
+            self.read_teams(refresh_agy=True)
             self.due["others"] = self.clock() + OTHERS_SECONDS
             self.due.pop("tokens", None)  # due now
+            refreshed_others = True
         elif self.is_due("others", OTHERS_SECONDS):
             self.read_others()
+            refreshed_others = True
         while self.given:
             taken = self.given.pop(0)
             if taken.session_id in self.sessions:
                 self.sessions[taken.session_id] = taken
         self.read_live(full=relisting or self.polls % FULL_EVERY == 0)  # the first asks `claude agents --json`
         self.polls += 1
-        self.read_teams()
+        self.read_teams(refresh_agy=refreshed_others)
         if quick:
             pass  # the tokens, and the days kept back, at the next reading
         elif self.is_due("tokens", TOKENS_SECONDS):

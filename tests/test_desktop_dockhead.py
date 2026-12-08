@@ -185,7 +185,7 @@ def world(tmp_path, monkeypatch):
 
 @pytest.fixture
 def window(qapp, world):
-    shown = main.MainWindow(start=False, view="table")
+    shown = main.MainWindow(start=False, view="table", workspace="classic")
     shown.resize(1500, 950)
     shown.show()
     QTest.qWaitForWindowExposed(shown, 3000)

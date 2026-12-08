@@ -1319,16 +1319,27 @@ class SpaceCanvas(QWidget):
         w, h = self.width(), self.height()
         if w <= 0 or h <= 0:
             return
+        changed = False
+
+        def place(widget: QWidget, rect: QRect) -> None:
+            nonlocal changed
+            if widget.geometry() != rect:
+                widget.setGeometry(rect)
+                changed = True
+
+        def show_if(widget: QWidget, visible: bool) -> None:
+            nonlocal changed
+            if widget.isVisibleTo(self) != visible:
+                widget.setVisible(visible)
+                changed = True
 
         # Top HUD (centered live pulse + Space|List + optional inline search)
-        self.top_hud.adjustSize()
         tw = min(w - MARGIN * 2, self.top_hud.sizeHint().width() + 6)
         th = 36
-        self.top_hud.setGeometry(max(MARGIN, (w - tw) // 2), 10, tw, th)
+        place(self.top_hud, QRect(max(MARGIN, (w - tw) // 2), 10, tw, th))
 
         # Left HUD (starts at SKY_TOP so Bit has a real sky runway above it!)
         if self.left_hud.collapsed:
-            self.left_hud.pill.adjustSize()
             lw = max(144, min(260, self.left_hud.pill.sizeHint().width() + 12))
             lh = 34
         else:
@@ -1336,35 +1347,33 @@ class SpaceCanvas(QWidget):
             max_h = max(240, h - SKY_TOP - 76)
             pref = 532 if not self.left_hud.tokens_folded else 412
             lh = min(max_h, pref)
-        self.left_hud.setGeometry(MARGIN, SKY_TOP, lw, lh)
+        place(self.left_hud, QRect(MARGIN, SKY_TOP, lw, lh))
 
         # Top-Right Up Next Activity HUD (when in Space mode & Preview closed; y=SKY_TOP Bit runway!)
         if self.mode == "space" and not self.preview_open:
-            self.activity_hud.show()
+            show_if(self.activity_hud, True)
             if self.activity_hud.collapsed:
-                self.activity_hud.pill.adjustSize()
                 aw = max(126, min(210, self.activity_hud.pill.sizeHint().width() + 12))
                 ah = 34
             else:
                 aw = min(ACTIVITY_WIDTH, max(244, int(w * 0.24)))
                 rows_n = max(1, min(4, len(self.activity_hud._items)))
                 ah = min(max(126, h - SKY_TOP - 110), 54 + rows_n * 57)
-            self.activity_hud.setGeometry(w - aw - MARGIN, SKY_TOP, aw, ah)
+            place(self.activity_hud, QRect(w - aw - MARGIN, SKY_TOP, aw, ah))
         else:
-            self.activity_hud.hide()
+            show_if(self.activity_hud, False)
 
         # Right contextual Preview drawer (starts at SKY_TOP for Bit roof!)
         if self.preview_open and self.right_hud.isVisible():
             rw = min(RIGHT_WIDTH, max(296, int(w * 0.30)))
             rh = max(260, h - SKY_TOP - 76)
-            self.right_hud.setGeometry(w - rw - MARGIN, SKY_TOP, rw, rh)
+            place(self.right_hud, QRect(w - rw - MARGIN, SKY_TOP, rw, rh))
 
         # Bottom action bar (wide central Bit runway!)
-        self.bottom_hud.adjustSize()
         bw = min(w - MARGIN * 2, self.bottom_hud.sizeHint().width() + 6)
         bh = 38
         bx = max(MARGIN, (w - bw) // 2)
-        self.bottom_hud.setGeometry(bx, h - bh - MARGIN, bw, bh)
+        place(self.bottom_hud, QRect(bx, h - bh - MARGIN, bw, bh))
 
         # Bottom-right Zoom & Legend bar (adapts legend detail to room beside BottomHud)
         if self.mode == "space":
@@ -1373,12 +1382,12 @@ class SpaceCanvas(QWidget):
                 zw = self.zoom_hud.sizeHint().width() + 6
                 zh = 36
                 zx = w - zw - MARGIN
-                self.zoom_hud.show()
-                self.zoom_hud.setGeometry(zx, h - zh - MARGIN - 1, zw, zh)
+                show_if(self.zoom_hud, True)
+                place(self.zoom_hud, QRect(zx, h - zh - MARGIN - 1, zw, zh))
             else:
-                self.zoom_hud.hide()
+                show_if(self.zoom_hud, False)
         else:
-            self.zoom_hud.hide()
+            show_if(self.zoom_hud, False)
 
         # Smart Auto Minimap: bottom-left below LeftHud, or beside LeftHud / above ZoomHud on shorter screens
         if self.mode == "space" and self._minimap_wanted:
@@ -1386,32 +1395,36 @@ class SpaceCanvas(QWidget):
             my = h - mh - MARGIN - 1
             placed = False
             if MARGIN + mw + 10 < bx and my > SKY_TOP + lh + 6:
-                self.minimap_hud.setGeometry(MARGIN, my, mw, mh)
+                place(self.minimap_hud, QRect(MARGIN, my, mw, mh))
                 placed = True
             elif MARGIN + lw + 10 + mw + 10 < bx:
-                self.minimap_hud.setGeometry(MARGIN + lw + 10, my, mw, mh)
+                place(self.minimap_hud, QRect(MARGIN + lw + 10, my, mw, mh))
                 placed = True
             elif not self.preview_open:
                 zh_eff = self.zoom_hud.height() + 8 if self.zoom_hud.isVisible() else 0
                 ry = h - mh - MARGIN - zh_eff - 1
                 act_bottom = (SKY_TOP + self.activity_hud.height() + 8) if self.activity_hud.isVisible() else SKY_TOP
                 if ry > act_bottom:
-                    self.minimap_hud.setGeometry(w - mw - MARGIN, ry, mw, mh)
+                    place(self.minimap_hud, QRect(w - mw - MARGIN, ry, mw, mh))
                     placed = True
-            self.minimap_hud.setVisible(placed)
+            show_if(self.minimap_hud, placed)
         else:
-            self.minimap_hud.hide()
+            show_if(self.minimap_hud, False)
 
         # List page padding so table frames cleanly between HUDs
         if self.mode == "list":
             left_pad = (lw + MARGIN * 2) if not self.left_hud.collapsed else MARGIN
             right_pad = (self.right_hud.width() + MARGIN * 2) if self.preview_open else MARGIN
-            self.list_layout.setContentsMargins(left_pad, SKY_TOP, right_pad, bh + MARGIN * 2)
+            cur_m = self.list_layout.contentsMargins()
+            if (cur_m.left(), cur_m.top(), cur_m.right(), cur_m.bottom()) != (left_pad, SKY_TOP, right_pad, bh + MARGIN * 2):
+                self.list_layout.setContentsMargins(left_pad, SKY_TOP, right_pad, bh + MARGIN * 2)
+                changed = True
 
-        for hud in (self.left_hud, self.top_hud, self.activity_hud, self.right_hud, self.bottom_hud,
-                    self.zoom_hud, self.minimap_hud, self.action_pill):
-            if hud.isVisible():
-                hud.raise_()
+        if changed:
+            for hud in (self.left_hud, self.top_hud, self.activity_hud, self.right_hud, self.bottom_hud,
+                        self.zoom_hud, self.minimap_hud, self.action_pill):
+                if hud.isVisible():
+                    hud.raise_()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

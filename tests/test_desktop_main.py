@@ -1823,7 +1823,7 @@ def test_the_demo_window_says_what_would_have_opened(qapp, monkeypatch):
         monkeypatch.setenv(name, os.environ.get(name, ""))
     told = main.Told()
     with frame.made_up_world(True, told.said.emit):
-        shown = main.MainWindow(start=False, demo=True, view="board")  # on the board (the window's own view is the Table)
+        shown = main.MainWindow(start=False, demo=True, view="board", workspace="classic")  # on the board (the window's own view is the Table)
         told.said.connect(shown.demo_told)
         try:
             shown.show()

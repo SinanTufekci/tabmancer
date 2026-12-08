@@ -3937,8 +3937,17 @@ class Pet(QWidget):
             self.stage.glow.dim(0)
         self.draw()  # its panel closed: no Bit anywhere
 
+    _PET_EVENTS = frozenset({
+        QEvent.Type.MouseMove,
+        QEvent.Type.HoverMove,
+        QEvent.Type.WindowStateChange,
+        QEvent.Type.Leave,
+    })
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         etype = event.type()
+        if etype not in self._PET_EVENTS:
+            return False
         if etype == QEvent.Type.MouseMove:
             if (self.way != "away" and self.motion != "off" and not self.life.calm and not self.dragging
                     and isinstance(event, QMouseEvent) and event.buttons() == Qt.MouseButton.NoButton

@@ -315,6 +315,91 @@ def _draw_tapered_trail(p: QPainter, pts: list[tuple[float, float]], max_w: floa
     p.drawPolygon(QPolygonF(left_pts + list(reversed(right_pts))))
 
 
+_GLOW_SIZE = 64
+_GLOW_RECT = QRectF(0, 0, _GLOW_SIZE, _GLOW_SIZE)
+
+
+@functools.lru_cache(maxsize=256)
+def _glow_sprite(colour: str, inner_tenths: int = 3) -> QPixmap:
+    """Pre-rendered soft radial glow disc (avoids per-frame CPU QRadialGradient rasterization)."""
+    pm = QPixmap(_GLOW_SIZE, _GLOW_SIZE)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    c = _GLOW_SIZE / 2.0
+    g = QRadialGradient(QPointF(c, c), c)
+    inner = max(0.0, min(0.85, inner_tenths / 10.0))
+    g.setColorAt(0.0, tinted(colour, 255))
+    if inner > 0.02:
+        g.setColorAt(inner, tinted(colour, 255))
+    g.setColorAt(1.0, tinted(colour, 0))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(g)
+    p.drawEllipse(QPointF(c, c), c, c)
+    p.end()
+    return pm
+
+
+def _draw_glow(p: QPainter, spot: QPointF, inner: float, outer: float, colour: str, alpha: float) -> None:
+    if alpha <= 1.0 or outer <= 0.2:
+        return
+    ratio = max(0, min(8, round((inner / max(0.01, outer)) * 10)))
+    spr = _glow_sprite(colour, ratio)
+    prev = p.opacity()
+    p.setOpacity(prev * clamp(alpha / 255.0))
+    p.drawPixmap(QRectF(spot.x() - outer, spot.y() - outer, 2.0 * outer, 2.0 * outer), spr, _GLOW_RECT)
+    p.setOpacity(prev)
+
+
+@functools.lru_cache(maxsize=256)
+def _n5_core_sprite(cli: str, tint: str, r_half: int) -> QPixmap:
+    """Pre-rendered 2x supersampled N5 bioluminescent core shape (eliminates per-node radial gradients)."""
+    r = max(2.0, r_half * 0.5)
+    pad = 2.0
+    side = math.ceil((r + pad) * 2.0)
+    scale = 2.0
+    pm = QPixmap(int(side * scale), int(side * scale))
+    pm.setDevicePixelRatio(scale)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    spot = QPointF(side / 2.0, side / 2.0)
+    grad = QRadialGradient(spot, r * 1.15)
+    grad.setColorAt(0.0, QColor("#ffffff"))
+    grad.setColorAt(0.38, mixed(tint, "#ffffff", 0.35))
+    grad.setColorAt(0.85, QColor(tint))
+    grad.setColorAt(1.0, mixed(tint, look.GROUND, 0.35))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(grad)
+    draw_shape(p, cli, spot, r)
+    p.end()
+    return pm
+
+
+_GRID_CELLS = 6
+
+
+@functools.lru_cache(maxsize=64)
+def _grid_tile(step_px: int, dpr_q: int) -> QPixmap:
+    """Pre-rendered 6x6 spatial dot-grid super-tile for fast opaque drawTiledPixmap fill."""
+    dpr = max(1.0, dpr_q / 4.0)
+    span = step_px * _GRID_CELLS
+    pm = QPixmap(max(1, round(span * dpr)), max(1, round(span * dpr)))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(QColor(look.GROUND))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(255, 255, 255, 16))
+    half = step_px / 2.0
+    for iy in range(_GRID_CELLS):
+        cy = half + iy * step_px
+        for ix in range(_GRID_CELLS):
+            p.drawEllipse(QPointF(half + ix * step_px, cy), 1.0, 1.0)
+    p.end()
+    return pm
+
+
 @functools.lru_cache(maxsize=64)
 def _nebula_sprite(colour_hex: str, size: int = 64) -> QPixmap:
     """Feathered multi-lobe vapor cloud sprite for silky M3-B nebula mist (zero hard circle edges)."""
@@ -981,7 +1066,8 @@ class GraphSpace(QWidget):
             self._launch_user_shot(nodes[b], look.accent(), now)
             return
         k = pair(a, b)
-        if k not in self.space.links:
+        new_link = k not in self.space.links
+        if new_link:
             kind = "you" if YOU in k else "lead" if nodes[a].lead or nodes[b].lead else "bus"
             self.space.links[k] = Link(k[0], k[1], kind, now if self.lively() else -math.inf)
             self.space.wake(0.15)
@@ -1007,7 +1093,8 @@ class GraphSpace(QWidget):
                 wobble_phase=self.rng.uniform(0.0, 2.0 * math.pi),
             ))
         self.flights.append(Flight(a, b, colour, now, seconds, motes))
-        self.cache = None
+        if new_link:
+            self.cache = None
         self.wake(physics=False)
 
     def shoot_to_session(self, session_id: str, colour: str = "") -> bool:
@@ -1023,12 +1110,14 @@ class GraphSpace(QWidget):
     def _launch_user_shot(self, target: Node, colour: str, now: float) -> None:
         nodes = self.space.nodes
         you = nodes.get(YOU)
+        new_link = False
         if you is not None and you.gone is None:
             ox, oy = you.x, you.y
             k = pair(YOU, target.key)
             if k not in self.space.links:
                 self.space.links[k] = Link(k[0], k[1], "you", now if self.lively() else -math.inf)
                 self.space.wake(0.12)
+                new_link = True
             link = self.space.links[k]
         else:
             ox, oy = self.to_world(QPointF(self.width() / 2.0, max(24.0, self.view_height() - 28.0)))
@@ -1070,7 +1159,8 @@ class GraphSpace(QWidget):
         )
         self.user_shots.append(shot)
         self._spawn_muzzle_puffs(shot, ox, oy, target.x, target.y, now)
-        self.cache = None
+        if new_link:
+            self.cache = None
         self.wake(physics=False)
 
     def _shot_ends(self, shot: UserShot) -> tuple[float, float, float, float] | None:
@@ -1642,28 +1732,28 @@ class GraphSpace(QWidget):
             self.redraw()
 
     def _draw_canvas_grid(self, p: QPainter) -> None:
-        """Camera-tracked architectural dot-matrix grid on true Look 2 carbon ground."""
-        w, h = self.width(), self.height()
-        p.fillRect(self.rect(), QColor(look.GROUND))
-
+        """Camera-tracked architectural dot-matrix grid via opaque 6x6 cached QPixmap super-tiling."""
+        w = self.width()
         s = max(0.15, self.cam.s)
         step_world = 42.0
         while step_world * s < 22.0:
             step_world *= 2.0
         while step_world * s > 72.0:
             step_world *= 0.5
-        step_px = step_world * s
-        ox = (w / 2.0 - self.cam.x * s) % step_px
-        oy = (self.view_height() / 2.0 - self.cam.y * s) % step_px
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 16))
-        y = oy
-        while y < h:
-            x = ox
-            while x < w:
-                p.drawEllipse(QPointF(x, y), 1.0, 1.0)
-                x += step_px
-            y += step_px
+        step_int = max(8, round(step_world * s))
+        dev = p.device()
+        dpr = dev.devicePixelRatioF() if dev is not None else self.devicePixelRatioF()
+        dpr_q = max(4, round(dpr * 4))
+        tile = _grid_tile(step_int, dpr_q)
+        half = step_int / 2.0
+        ox = (w / 2.0 - self.cam.x * s) % step_int
+        oy = (self.view_height() / 2.0 - self.cam.y * s) % step_int
+        px = (half - ox) % step_int
+        py = (half - oy) % step_int
+        prev_mode = p.compositionMode()
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+        p.drawTiledPixmap(QRectF(self.rect()), tile, QPointF(px, py))
+        p.setCompositionMode(prev_mode)
 
     def draw_under(self, p: QPainter, now: float) -> None:
         """The ground, each team's quiet tint and its name, the links (lit a moment in calm)."""
@@ -1708,6 +1798,7 @@ class GraphSpace(QWidget):
                 p.drawPixmap(QRectF(cx - reach, cy - reach, 2 * reach, 2 * reach), haze(self.colour_of(grp[0])), HAZE_RECT)
                 p.setOpacity(1.0)
         lit_calm = self.mode == "calm"
+        leads = {n.team: n for n in nodes.values() if n.team and n.lead and n.gone is None}
         for link in self.space.links.values():
             a, b = nodes.get(link.a), nodes.get(link.b)
             if a is None or b is None or link.kind == "kin":
@@ -1727,7 +1818,7 @@ class GraphSpace(QWidget):
                 p.drawLine(QPointF(a.x, a.y), QPointF(b.x, b.y))
                 continue
             seen = min(1.0, self.space.tuning.thickness) * (0.55 if both_closed and not on else 1.0)
-            link_path = self._link_path(link, a, b)
+            link_path = self._link_path(link, a, b, leads)
             p.setBrush(Qt.BrushStyle.NoBrush)
             if link.kind == "lead":
                 # Member <-> Lead: crisp solid straight structural spoke with subtle halo glow
@@ -1770,7 +1861,7 @@ class GraphSpace(QWidget):
             shade = max(n.shade for n in alive)
             self.labels[team] = self.put(p, self.team_runs(team, alive), top, 0.85 * shade)
 
-    def _link_path(self, link: Link, a: Node, b: Node) -> QPainterPath:
+    def _link_path(self, link: Link, a: Node, b: Node, leads: dict[str, Node] | None = None) -> QPainterPath:
         """Lead/you/rel links are straight; peer-to-peer bus links bow gently outward away from the team lead
         so member-to-member links never clutter the central hub-and-spoke skeleton."""
         path = QPainterPath(QPointF(a.x, a.y))
@@ -1780,7 +1871,8 @@ class GraphSpace(QWidget):
             if dist > 4.0:
                 nx, ny = -dy / dist, dx / dist
                 mx, my = (a.x + b.x) * 0.5, (a.y + b.y) * 0.5
-                lead = next((n for n in self.space.alive() if n.team == a.team and n.lead), None)
+                lead = (leads.get(a.team) if leads is not None
+                        else next((n for n in self.space.alive() if n.team == a.team and n.lead), None))
                 if lead is not None and nx * (mx - lead.x) + ny * (my - lead.y) < 0.0:
                     nx, ny = -nx, -ny
                 bow = min(26.0, dist * 0.16)
@@ -1793,24 +1885,42 @@ class GraphSpace(QWidget):
         built = (1.6 if link.kind == "lead" else 1.0) + min(1.2, 0.25 * math.sqrt(link.count))
         return built * self.space.tuning.thickness
 
-    def draw_auras(self, p: QPainter, now: float) -> None:
+    def draw_auras(self, p: QPainter, now: float, clip_world: QRectF | None = None) -> None:
         """What moves round a member: the working arc and its glow, the needs-you pulse, a message's ripple.
         Calm and no motion: the arc stands still, no pulse (the needs-you ring is in draw_over)."""
         self.world(p)
         nodes = self.space.nodes
         lively = self.lively()
+        leads: dict[str, Node] | None = None
         for link in self.space.links.values():  # a link a message just went along: glowing, fading
-            since, a, b = now - link.lit_at, nodes.get(link.a), nodes.get(link.b)
-            if lively and 0 <= since < GLOW_SECONDS and a is not None and b is not None:
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(tinted(link.lit, 200 * (1 - ease_out(since / GLOW_SECONDS))), self.width_of(link) + 1.6))
-                p.drawPath(self._link_path(link, a, b))
+            since = now - link.lit_at
+            if not (lively and 0 <= since < GLOW_SECONDS):
+                continue
+            a, b = nodes.get(link.a), nodes.get(link.b)
+            if a is None or b is None:
+                continue
+            if clip_world is not None:
+                lbox = QRectF(QPointF(a.x, a.y), QPointF(b.x, b.y)).normalized().adjusted(-32, -32, 32, 32)
+                if not clip_world.intersects(lbox):
+                    continue
+            if leads is None:
+                leads = {n.team: n for n in nodes.values() if n.team and n.lead and n.gone is None}
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(tinted(link.lit, 200 * (1 - ease_out(since / GLOW_SECONDS))), self.width_of(link) + 1.6))
+            p.drawPath(self._link_path(link, a, b, leads))
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         for n in self.space.alive():
+            if n.state not in ("working", "needs"):
+                continue
             r = n.radius * self.grow(n, now)
+            if clip_world is not None:
+                pad = r + 20.0
+                if not clip_world.intersects(QRectF(n.x - pad, n.y - pad, 2.0 * pad, 2.0 * pad)):
+                    continue
             spot = QPointF(n.x, n.y)
             if n.state == "working":
                 b = 0.5 - 0.5 * math.cos(2 * math.pi * now / 3.2) if lively else 0.5
-                glow(p, spot, r * 0.6, r + 10 + 5 * b, look.BLUE, (34 + 34 * b) * n.shade)
+                _draw_glow(p, spot, r * 0.6, r + 10 + 5 * b, look.BLUE, (34 + 34 * b) * n.shade)
                 ring = QRectF(spot.x() - r - 4, spot.y() - r - 4, 2 * r + 8, 2 * r + 8)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(tinted(look.BLUE, 70 * n.shade), 1.6))
@@ -1821,13 +1931,16 @@ class GraphSpace(QWidget):
             elif n.state == "needs" and lively:
                 share = (now / NEEDS_PERIOD) % 1
                 reach = r + 3 + ease_out(share) * 12
-                glow(p, spot, r * 0.6, r + 12, look.RED, 42 * n.shade)
+                _draw_glow(p, spot, r * 0.6, r + 12, look.RED, 42 * n.shade)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(tinted(look.RED, 210 * (1 - share) ** 1.4 * n.shade), 1.6))
                 p.drawEllipse(spot, reach, reach)
         for key, at, colour in self.ripples:
             n = self.space.nodes.get(key)
             if n is None or now < at:
+                continue
+            rad = n.radius + 16.0
+            if clip_world is not None and not clip_world.intersects(QRectF(n.x - rad, n.y - rad, 2 * rad, 2 * rad)):
                 continue
             e = ease_out(clamp((now - at) / RIPPLE_SECONDS))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1839,6 +1952,7 @@ class GraphSpace(QWidget):
         Live (open) sessions draw as luminous solid shapes with an ambient glow (and emerald live indicator
         when idle); closed sessions draw as hollow dark-centered outlines so open vs closed reads instantly."""
         self.world(p)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         lit = self.neighbours(self.hovered) if self.hovered else set()
         order = sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.live, n.lead))
         for n in order:
@@ -1849,7 +1963,7 @@ class GraphSpace(QWidget):
             spot = QPointF(n.x, n.y)
             alpha = 255 * n.shade * min(1.0, g * 1.4)
             if n.key == YOU:  # the middle: bioluminescent anchor ring with glowing white nucleus
-                glow(p, spot, r * 0.5, r + (16 if self.canvas_mode else 12), "#ffffff", (42 if self.canvas_mode else 22) * n.shade)
+                _draw_glow(p, spot, r * 0.5, r + (16 if self.canvas_mode else 12), "#ffffff", (42 if self.canvas_mode else 22) * n.shade)
                 p.setBrush(QColor("#161a27" if self.canvas_mode else look.GROUND))
                 p.setPen(QPen(tinted("#ffffff" if self.canvas_mode else look.TEXT, (0.92 if self.canvas_mode else 0.8) * alpha), 1.8))
                 p.drawEllipse(spot, r, r)
@@ -1863,7 +1977,7 @@ class GraphSpace(QWidget):
                     aura_col = (look.BLUE if n.state == "working" else look.RED if n.state == "needs"
                                 else look.AMBER if n.state == "stopped" else tint)
                     aura_a = (62 if n.state != "idle" else 46) * n.shade * min(1.0, g * 1.4)
-                    glow(p, spot, r * 0.55, r + 12.5, aura_col, aura_a)
+                    _draw_glow(p, spot, r * 0.55, r + 12.5, aura_col, aura_a)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 if n.state == "stopped":
                     p.setPen(QPen(tinted(look.AMBER, 0.9 * alpha), 1.5))
@@ -1872,24 +1986,33 @@ class GraphSpace(QWidget):
                     p.setPen(QPen(tinted(look.RED, 0.92 * alpha), 1.7))
                     p.drawEllipse(spot, r + 3.2, r + 3.2)
                 if self.canvas_mode:
-                    # N5 Bioluminescent Soft Aura core: incandescent inner nucleus radiating into team/project hue
-                    grad = QRadialGradient(spot, r * 1.15)
-                    grad.setColorAt(0.0, tinted("#ffffff", alpha))
-                    grad.setColorAt(0.38, tinted(mixed(tint, "#ffffff", 0.35).name(), alpha))
-                    grad.setColorAt(0.85, tinted(tint, alpha))
-                    grad.setColorAt(1.0, tinted(mixed(tint, look.GROUND, 0.35).name(), alpha))
-                    p.setBrush(grad)
+                    # N5 Bioluminescent Soft Aura core: pre-rendered supersampled sprite + crisp stroke
+                    core = _n5_core_sprite(n.cli, tint, max(4, round(r * 2.0)))
+                    half_w = core.deviceIndependentSize().width() / 2.0
+                    prev_op = p.opacity()
+                    p.setOpacity(prev_op * clamp(alpha / 255.0))
+                    p.drawPixmap(QRectF(spot.x() - half_w, spot.y() - half_w, half_w * 2.0, half_w * 2.0),
+                                 core, QRectF(0, 0, core.width(), core.height()))
+                    p.setOpacity(prev_op)
+                    if n.key == self.hovered:
+                        p.setBrush(Qt.BrushStyle.NoBrush)
+                        p.setPen(QPen(tinted("#ffffff", 0.95 * alpha), 1.5))
+                        draw_shape(p, n.cli, spot, r)
+                    elif n.lead:
+                        p.setBrush(Qt.BrushStyle.NoBrush)
+                        p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.35).name(), 0.80 * alpha), 1.1))
+                        draw_shape(p, n.cli, spot, r)
                 else:
                     bright = n.key in lit or n.state != "idle" or (not n.team and bool(n.project))
                     fill = mixed(tint, look.GROUND, 0.12 if bright else 0.24)
                     p.setBrush(tinted(fill.name(), alpha))
-                if n.key == self.hovered:
-                    p.setPen(QPen(tinted("#ffffff" if self.canvas_mode else look.TEXT, 0.95 * alpha), 1.5))
-                elif n.lead:  # a lead: a crisp subtle edge
-                    p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.35).name(), 0.80 * alpha), 1.1))
-                else:
-                    p.setPen(Qt.PenStyle.NoPen)
-                draw_shape(p, n.cli, spot, r)
+                    if n.key == self.hovered:
+                        p.setPen(QPen(tinted(look.TEXT, 0.95 * alpha), 1.5))
+                    elif n.lead:  # a lead: a crisp subtle edge
+                        p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.35).name(), 0.80 * alpha), 1.1))
+                    else:
+                        p.setPen(Qt.PenStyle.NoPen)
+                    draw_shape(p, n.cli, spot, r)
                 # Crisp emerald "online" badge on live idle/stopped nodes, and crisp red "!" badge on needs-you
                 if n.state in ("idle", "stopped") and r >= 4.0:
                     badge = QPointF(spot.x() + r * 0.72, spot.y() - r * 0.72)
@@ -2113,6 +2236,7 @@ class GraphSpace(QWidget):
 
     def draw_flights(self, p: QPainter, now: float) -> None:
         self.world(p)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         # 1. Agent-to-agent T8-B Pulsing Micro-Comet Particle River
         for f in self.flights:
             a, b = self.space.nodes.get(f.a), self.space.nodes.get(f.b)
@@ -2141,7 +2265,7 @@ class GraphSpace(QWidget):
                     _draw_tapered_trail(p, m.trail[-5:], m.size * 0.45, "#ffffff", 215 * m_fade)
                 if after == 0.0:
                     hx, hy = m.trail[-1]
-                    glow(p, QPointF(hx, hy), 0.35, m.size * 3.6, m.colour, 160)
+                    _draw_glow(p, QPointF(hx, hy), 0.35, m.size * 3.6, m.colour, 160)
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QColor("#ffffff"))
                     p.drawEllipse(QPointF(hx, hy), m.size * 0.68, m.size * 0.68)
@@ -2157,7 +2281,7 @@ class GraphSpace(QWidget):
             rad = max(0.8, sp.r + sp.grow * age)
             spot = QPointF(sp.x, sp.y)
             if sp.ember:
-                glow(p, spot, 0.3, rad * 3.0, sp.colour, 160 * vis)
+                _draw_glow(p, spot, 0.3, rad * 3.0, sp.colour, 160 * vis)
                 _draw_star(p, spot, rad * 2.5, "#ffffff", 230 * vis, rot=age * 110.0)
             else:
                 col = sp.colour if frac < 0.30 else sp.cool_colour
@@ -2186,14 +2310,8 @@ class GraphSpace(QWidget):
                 _draw_tapered_ribbon(p, pts, 1.75, "#ffffff", 225)
                 px, py, _, _ = pts[-1]
                 head = QPointF(px, py)
-                glow(p, head, 1.6, 15.5, "#f4b962", 195)
-                orb = QRadialGradient(head, 5.4)
-                orb.setColorAt(0.0, QColor("#ffffff"))
-                orb.setColorAt(0.55, mixed("#f4b962", "#ffffff", 0.30))
-                orb.setColorAt(1.0, tinted(shot.colour, 0))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(orb)
-                p.drawEllipse(head, 5.4, 5.4)
+                _draw_glow(p, head, 1.6, 15.5, "#f4b962", 195)
+                _draw_glow(p, head, 2.2, 5.4, "#ffffff", 255)
             # Layer C: front-hemisphere stardust motes (depth >= 0) passing OVER the core
             for m in shot.motes:
                 if m.depth >= 0.0:
@@ -2219,7 +2337,7 @@ class GraphSpace(QWidget):
         if after == 0.0:
             hx, hy = m.trail[-1]
             spot = QPointF(hx, hy)
-            glow(p, spot, 0.35, sz * 4.0, m.colour, 165 * vis)
+            _draw_glow(p, spot, 0.35, sz * 4.0, m.colour, 165 * vis)
             if m.star_head:
                 _draw_star(p, spot, sz * 2.6, "#ffffff", 240 * vis, rot=now * 90.0 + m.orbit_phase * 50.0)
             else:
@@ -2245,11 +2363,13 @@ class GraphSpace(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        has_flights = bool(self.flights or self.user_shots or self.smoke)
         if self.full:  # reshaping: all of it, each frame
             self.draw_under(p, now)
             self.draw_auras(p, now)
             self.draw_over(p, now)
-            self.draw_flights(p, now)
+            if has_flights:
+                self.draw_flights(p, now)
             return
         if self.cache is None:  # still (messages may fly over it): the picture once, then only where asked
             self.cache = (self.layer(self.draw_under, now), self.layer(self.draw_over, now))
@@ -2257,10 +2377,14 @@ class GraphSpace(QWidget):
         ratio = self.devicePixelRatioF()
         source = QRectF(area.x() * ratio, area.y() * ratio, area.width() * ratio, area.height() * ratio)
         p.drawPixmap(area, self.cache[0], source)
-        self.draw_auras(p, now)
+        wx0, wy0 = self.to_world(area.topLeft())
+        wx1, wy1 = self.to_world(area.bottomRight())
+        clip_world = QRectF(QPointF(wx0, wy0), QPointF(wx1, wy1)).normalized()
+        self.draw_auras(p, now, clip_world)
         p.resetTransform()
         p.drawPixmap(area, self.cache[1], source)
-        self.draw_flights(p, now)
+        if has_flights:
+            self.draw_flights(p, now)
 
     # --- the pointer -------------------------------------------------------------------------------------
 

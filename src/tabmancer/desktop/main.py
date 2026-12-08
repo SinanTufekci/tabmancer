@@ -415,6 +415,9 @@ class MainWindow(QMainWindow):
         self.dock_folded: dict[str, bool] = {"Projects": False, "Tokens": False}
         self.fold_buttons: dict[str, QWidget] = {}
         self._classic_hidden: set[str] = set()
+        self._drawer_dirty = False
+        self._list_dirty = False
+        self._last_minimap_t = 0.0
         self.collected = frame.collector().hold(self)  # Python's cycle collector on this thread while it is up
         self.store = store()
         self.demo = demo  # over the made-up sessions: nothing opens, and Bit says what would have
@@ -658,6 +661,7 @@ class MainWindow(QMainWindow):
         self.canvas.zoom_hud.zoom_out.connect(self.canvas_zoom_out)
         self.canvas.zoom_hud.fit_view.connect(self.teams.space.fit)
         self.canvas.left_hud.layout_changed.connect(self.save_canvas_prefs)
+        self.canvas.mode_changed.connect(self._on_canvas_mode_changed)
         self.table.picked.connect(self.focus_picked)  # a team's row: the Teams panel eases onto it
         docks["Teams"].titleBarWidget().add_button(NEW_TEAM, NEW_TEAM_TIP, self.new_team)
         self.teams.add_tuning(docks["Teams"].titleBarWidget())  # the space's settings, right of New team
@@ -1049,44 +1053,69 @@ class MainWindow(QMainWindow):
     def narrowed(self) -> bool:
         return self.project != VM.ALL_PROJECTS or self.card is not None or bool(self.words.strip())
 
+    def _sync_list_widget(self, shown: list[Session] | None = None) -> None:
+        snap = self.snap
+        if snap is None:
+            return
+        self._list_dirty = False
+        rows = self.shown() if shown is None else shown
+        if self.view == "board":
+            self.board.set(snap, rows, self.card, self.selected)
+        else:
+            self.listing = True  # the Table's own pick, if it changes, is not yours (focus_picked)
+            try:
+                self.table.set(snap, rows, self.selected)
+            finally:
+                self.listing = False
+
+    def _on_canvas_mode_changed(self, mode: str) -> None:
+        if mode == "list" and self._list_dirty:
+            self._sync_list_widget()
+
     def refilter(self) -> None:
         snap = self.snap
         if snap is None:
             return
-        if self.view == "board":
-            self.board.set(snap, self.shown(), self.card, self.selected)
+        shown = self.shown()
+        if self.workspace_mode == "canvas" and self.canvas.mode == "space":
+            self._list_dirty = True
         else:
-            self.listing = True  # the Table's own pick, if it changes, is not yours (focus_picked)
-            try:
-                self.table.set(snap, self.shown(), self.selected)
-            finally:
-                self.listing = False
+            self._sync_list_widget(shown)
         self.rail.set(snap, self.project, self.show_hidden)
         self.token_panel.set(snap, self.project, self.rail.project_name(self.project))
         self.teams.set(snap)
-        self.count_heads()
-        self.show_pick(self.picked_now())
+        self.count_heads(shown)
+        if self.workspace_mode == "canvas" and not self.canvas.preview_open:
+            self._drawer_dirty = True
+        else:
+            self._drawer_dirty = False
+            self.show_pick(self.picked_now())
         self.show_pills()
 
-    def count_heads(self) -> None:
+    def count_heads(self, shown: list[Session] | None = None) -> None:
         """The counts in the panels' heads: the sessions listed (how many of them are open), the projects."""
-        shown = self.shown()
-        running = sum(1 for session in shown if session.exit is Exit.RUNNING)
-        self.docks["Sessions"].titleBarWidget().set_count(f"{running} open · {len(shown)}" if shown else "")
-        projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
-        self.docks["Projects"].titleBarWidget().set_count(str(projects) if projects else "")
-        self.docks["Tokens"].titleBarWidget().set_count(self.token_panel.count)  # 'today 1.4B'
-        self.docks["Teams"].titleBarWidget().set_count(self.teams.count_words())  # '6 teams · 4 lone'
-        self.sync_canvas_hud()
+        shown = self.shown() if shown is None else shown
+        if self.workspace_mode != "canvas":
+            running = sum(1 for session in shown if session.exit is Exit.RUNNING)
+            self.docks["Sessions"].titleBarWidget().set_count(f"{running} open · {len(shown)}" if shown else "")
+            projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
+            self.docks["Projects"].titleBarWidget().set_count(str(projects) if projects else "")
+            self.docks["Tokens"].titleBarWidget().set_count(self.token_panel.count)  # 'today 1.4B'
+            self.docks["Teams"].titleBarWidget().set_count(self.teams.count_words())  # '6 teams · 4 lone'
+        self.sync_canvas_hud(shown)
 
     def picked_now(self) -> str:
         """The card or row picked in the view shown, in the drawer's words ('' for none)."""
+        if self._list_dirty:
+            self._sync_list_widget()
         if self.view == "board":
             return self.board.pick or ""
         return drawer_key(self.table.pick or "")
 
     def reveal(self, key: str) -> bool:
         """A session's card or row (or its team's) picked and in view, in the view shown."""
+        if self._list_dirty:
+            self._sync_list_widget()
         return self.board.reveal(key) if self.view == "board" else self.table.show_key(key)
 
     def shown_now(self) -> QWidget:
@@ -1534,6 +1563,9 @@ class MainWindow(QMainWindow):
             self.table.fold(team)
             return
         if self.workspace_mode == "canvas":
+            if self._drawer_dirty:
+                self._drawer_dirty = False
+                self.show_pick(self.picked_now())
             self.canvas.open_preview()
         else:
             dock = self.docks["Preview"]
@@ -1803,6 +1835,9 @@ class MainWindow(QMainWindow):
         self.teams.space.focus(name)
         self.run_command(commands.Command("team", name, target=name))
         if self.workspace_mode == "canvas":
+            if self._drawer_dirty:
+                self._drawer_dirty = False
+                self.show_pick(self.picked_now())
             self.canvas.open_preview(title=name, can_reply=False)
 
     def pick_member(self, team: str, session: str) -> None:
@@ -1811,6 +1846,9 @@ class MainWindow(QMainWindow):
         self.run_command(commands.Command("session", team, target=session) if session
                          else commands.Command("team", team, target=team))
         if self.workspace_mode == "canvas":
+            if self._drawer_dirty:
+                self._drawer_dirty = False
+                self.show_pick(self.picked_now())
             self.canvas.open_preview()
             self._sync_right_hud(session or (VM.TEAM_CARD + team))
 
@@ -2552,6 +2590,13 @@ class MainWindow(QMainWindow):
                 if name not in self._classic_hidden:
                     dock.show()
             self.fit_tokens()
+            if self.snap is not None:
+                if self._list_dirty:
+                    self._sync_list_widget()
+                self.count_heads()
+                if self._drawer_dirty:
+                    self._drawer_dirty = False
+                    self.show_pick(self.picked_now())
             self.shown_now().setFocus()
         if save and not self.monitor:
             frame.save_workspace(mode)
@@ -2616,13 +2661,13 @@ class MainWindow(QMainWindow):
         elif inside is not None:
             inside.setMaximumHeight(0 if folded else ANY_HEIGHT)
 
-    def sync_canvas_hud(self) -> None:
+    def sync_canvas_hud(self, shown: list[Session] | None = None) -> None:
         """Push live project, token, open, needs-you, and limit counts into Canvas floating HUDs."""
         if not hasattr(self, "canvas"):
             return
         snap = self.snap
         projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
-        shown = self.shown()
+        shown = self.shown() if shown is None else shown
         waiting = sum(1 for s in shown if s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2)
         open_now = sum(1 for s in shown if s.exit is Exit.RUNNING)
         limited = sum(1 for s in shown if VM.at_limit(s) or s.status is Status.LIMIT)
@@ -2664,7 +2709,7 @@ class MainWindow(QMainWindow):
             self.canvas.activity_hud.set_items(items)
         if snap is not None and self.workspace_mode == "canvas":
             self.canvas.layout_huds()
-            self.sync_canvas_minimap()
+            self.sync_canvas_minimap(force=True)
 
     def canvas_scope_changed(self, show_all: bool) -> None:
         if not self.monitor:
@@ -2720,8 +2765,12 @@ class MainWindow(QMainWindow):
             self.canvas.right_hud.set_target(title, can_reply=True,
                                              placeholder=f"Reply to {title}…")
 
-    def sync_canvas_minimap(self) -> None:
+    def sync_canvas_minimap(self, force: bool = False) -> None:
         if self.workspace_mode == "canvas" and self.canvas.mode == "space":
+            now = time.monotonic()
+            if not force and self.teams.space.full and now - self._last_minimap_t < 0.065:
+                return
+            self._last_minimap_t = now
             self.canvas.update_minimap(self.teams.space.minimap_data())
 
     def link_related_sessions(self, sid_a: str, sid_b: str) -> None:
