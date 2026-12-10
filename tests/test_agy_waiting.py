@@ -133,3 +133,21 @@ def test_agy_conversation_reads_transcript_when_session_path_is_db(agy_home, tmp
                         cwd=str(tmp_path), cli="agy")
     said = teams.conversation(team, {"lead": lead_sess}, live={})
     assert any(m.sender == teams.YOU and m.receiver == "lead" and "hello lead" in m.text for m in said)
+
+
+def test_busy_agy_member_carries_live_action(agy_home, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from tabmancer import teambus
+
+    conversation(agy_home, [3, 2])
+    monkeypatch.setattr(agy, "live_action", lambda sid: "Edit agy.py" if sid == SID else "", raising=False)
+    team = teams.new_team("act", str(tmp_path), "Work", teams.parse_members("worker: edits @agy"))
+    team.created = (datetime.now().astimezone() - timedelta(hours=1)).isoformat(timespec="seconds")
+    found = Session(session_id=SID, path=None, cwd=str(tmp_path), cli="agy",
+                    started=datetime.now(), last_active=datetime.now())
+    monkeypatch.setattr(teambus, "read_presence", lambda name: {
+        "worker": {"member": "worker", "runner_alive": True, "listening": False, "session_id": SID}})
+    monkeypatch.setattr(teambus, "read_bindings", lambda name: {})
+    member = teams.member_sessions(team, [found], live={})["worker"]
+    assert member is not None and member.live_state == "busy" and member.last_action == "Edit agy.py"

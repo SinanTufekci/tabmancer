@@ -272,7 +272,7 @@ class Node:
         if self.key == YOU:
             self.half, self.below = 16.0, 2 * self.radius + 18
             return
-        sub = self.activity if (self.live and self.state == "working" and self.activity) else self.model
+        sub = self.activity if (self.live and self.state in ("working", "aside") and self.activity) else self.model
         wide = max(QFontMetricsF(ui_px(WORDS["lead" if self.lead else "member"], True)).horizontalAdvance(self.name),
                    QFontMetricsF(px_font(WORDS["model"])).horizontalAdvance(sub))
         self.half, self.below = max(self.radius + 2, wide / 2 + 2), 2 * self.radius + (35 if sub else 20)
@@ -3030,7 +3030,8 @@ def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
         if view.open and st == "aside":
             act = _aside_activity(session)
         elif view.open and st == "working" and session is not None:
-            act = getattr(session, "last_action", "")
+            raw_act = str(getattr(session, "last_action", "") or "").strip()
+            act = clip(raw_act, 28) if raw_act else ""
         else:
             act = ""
         ctx = getattr(view, "context", None) if view.open else None
@@ -3078,7 +3079,8 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
             if live and node_state == "aside":
                 act = _aside_activity(sess)
             elif live and node_state == "working" and sess is not None:
-                act = getattr(sess, "last_action", "")
+                raw_act = str(getattr(sess, "last_action", "") or "").strip()
+                act = clip(raw_act, 28) if raw_act else ""
             else:
                 act = ""
             ctx = getattr(m, "context", None) if live else None
@@ -3102,10 +3104,11 @@ def key_of(team: str, name: str, opened: set[str]) -> str | None:
 
 class Messages:
     """What each team said, seen once: the messages new since the last look fly (the first look only
-    takes note), between two open members or a member and you."""
+    takes note), between two open members or a member and you; plus lone sessions receiving a new prompt."""
 
     def __init__(self) -> None:
         self.seen: dict[str, set] = {}
+        self.seen_lone: dict[str, str] = {}
 
     def new(self, snap: DashSnapshot, members: list[Member]) -> list[tuple[str, str]]:
         opened: dict[str, set[str]] = {}
@@ -3138,6 +3141,23 @@ class Messages:
             self.seen[name] = keys
         for gone in set(self.seen) - set(snap.team_states):
             del self.seen[gone]
+        active_lone: set[str] = set()
+        sessions = getattr(snap, "sessions", None) or {}
+        for m in members:
+            if not (m.key.startswith("/") and m.live and m.session):
+                continue
+            active_lone.add(m.session)
+            sess = sessions.get(m.session)
+            prompt = str(getattr(sess, "last_prompt", "") or "").strip() if sess is not None else ""
+            if m.session not in self.seen_lone:
+                self.seen_lone[m.session] = prompt
+                continue
+            prev = self.seen_lone[m.session]
+            self.seen_lone[m.session] = prompt
+            if prompt and prompt != prev:
+                out.append((YOU, m.key))
+        for gone in set(self.seen_lone) - active_lone:
+            del self.seen_lone[gone]
         return out
 
 

@@ -62,6 +62,14 @@ def _whole(value: object) -> int | None:
     return int(number) if number is not None and number >= 0 else None
 
 
+def _pick(mapping: dict, *keys: str) -> object:
+    """First present non-None value across snake_case / camelCase key aliases."""
+    for key in keys:
+        if key in mapping and mapping[key] is not None:
+            return mapping[key]
+    return None
+
+
 def conversation_of(data: dict) -> str:
     """The conversation a status line's JSON belongs to: an id it names, else the one in its transcript path.
     '' when it names neither."""
@@ -69,7 +77,7 @@ def conversation_of(data: dict) -> str:
         found = _text(data.get(key), 64)
         if re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z-]{7,63}", found):
             return found
-    path = data.get("transcript_path")
+    path = _pick(data, "transcript_path", "transcriptPath")
     found = TRANSCRIPT.search(path) if isinstance(path, str) else None
     return found.group(1) if found else ""
 
@@ -78,22 +86,29 @@ def keep(data: object) -> dict:
     """The fields of a status line's JSON worth keeping, each only when it is there and of the type it should
     be: {'model': {'id', 'display_name', 'effort'}, 'context_window': {'used_percentage', 'context_window_size',
     'total_input_tokens'}, 'quota': {bucket: {'remaining_fraction', 'reset_time' | 'reset_in_seconds',
-    'disabled'}}, 'plan_tier', 'task_count', 'artifact_count'}. {} for anything that is no object."""
+    'disabled'}}, 'plan_tier', 'task_count', 'artifact_count'}. Accepts both snake_case and camelCase keys.
+    {} for anything that is no object."""
     if not isinstance(data, dict):
         return {}
     kept: dict = {}
     model = data.get("model")
     if isinstance(model, dict):
-        fields = {key: _text(model.get(key)) for key in ("id", "display_name", "effort")}
+        fields = {
+            "id": _text(_pick(model, "id")),
+            "display_name": _text(_pick(model, "display_name", "displayName")),
+            "effort": _text(_pick(model, "effort")),
+        }
         fields = {key: text for key, text in fields.items() if text}
         if fields:
             kept["model"] = fields
-    window = data.get("context_window")
+    window = _pick(data, "context_window", "contextWindow")
     if isinstance(window, dict):
-        used = _number(window.get("used_percentage"))
-        fields = {"used_percentage": round(used, 1) if used is not None and 0 <= used <= 100 else None,
-                  "context_window_size": _whole(window.get("context_window_size")),
-                  "total_input_tokens": _whole(window.get("total_input_tokens"))}
+        used = _number(_pick(window, "used_percentage", "usedPercentage"))
+        fields = {
+            "used_percentage": round(used, 1) if used is not None and 0 <= used <= 100 else None,
+            "context_window_size": _whole(_pick(window, "context_window_size", "contextWindowSize")),
+            "total_input_tokens": _whole(_pick(window, "total_input_tokens", "totalInputTokens")),
+        }
         fields = {key: number for key, number in fields.items() if number is not None}
         if fields:
             kept["context_window"] = fields
@@ -103,23 +118,27 @@ def keep(data: object) -> dict:
         for name, bucket in list(quota.items())[:QUOTA_BUCKETS]:
             if not isinstance(bucket, dict) or not _text(name):
                 continue
-            left = _number(bucket.get("remaining_fraction"))
-            seconds = _number(bucket.get("reset_in_seconds"))
-            fields = {"remaining_fraction": round(left, 4) if left is not None and 0 <= left <= 1 else None,
-                      "reset_time": _text(bucket.get("reset_time"), 40) or None,
-                      "reset_in_seconds": seconds if seconds is not None and seconds >= 0 else None,
-                      "disabled": bucket.get("disabled") if isinstance(bucket.get("disabled"), bool) else None}
+            left = _number(_pick(bucket, "remaining_fraction", "remainingFraction"))
+            seconds = _number(_pick(bucket, "reset_in_seconds", "resetInSeconds"))
+            disabled = bucket.get("disabled")
+            fields = {
+                "remaining_fraction": round(left, 4) if left is not None and 0 <= left <= 1 else None,
+                "reset_time": _text(_pick(bucket, "reset_time", "resetTime"), 40) or None,
+                "reset_in_seconds": seconds if seconds is not None and seconds >= 0 else None,
+                "disabled": disabled if isinstance(disabled, bool) else None,
+            }
             fields = {key: value for key, value in fields.items() if value is not None}
             if fields:
                 buckets[_text(name, 60)] = fields
         if buckets:
             kept["quota"] = buckets
-    for key in ("plan_tier",):
-        if _text(data.get(key)):
-            kept[key] = _text(data.get(key))
-    for key in ("task_count", "artifact_count"):
-        if _whole(data.get(key)) is not None:
-            kept[key] = _whole(data.get(key))
+    plan_tier = _text(_pick(data, "plan_tier", "planTier"))
+    if plan_tier:
+        kept["plan_tier"] = plan_tier
+    for canonical, alias in (("task_count", "taskCount"), ("artifact_count", "artifactCount")):
+        whole = _whole(_pick(data, canonical, alias))
+        if whole is not None:
+            kept[canonical] = whole
     return kept
 
 

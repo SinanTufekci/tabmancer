@@ -1,0 +1,220 @@
+"""Antigravity live telemetry: protobuf tool-action decoding from conversations/<id>.db,
+agy.live_action(), and fast 2s transcript + agystatus refresh inside agy.with_live_state()."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from tabmancer import agy, agystatus
+from tabmancer.sessions import Exit, Session, Status
+
+SID = "11223344-5566-4777-8888-99aabbccddee"
+
+
+def _varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def _pb_field(num: int, text: str) -> bytes:
+    raw = text.encode("utf-8")
+    return _varint((num << 3) | 2) + _varint(len(raw)) + raw
+
+
+def _tool_blob(name: str, args: dict | str = "", *, prefix: bytes = b"") -> bytes:
+    args_str = json.dumps(args) if isinstance(args, dict) else args
+    parts = [prefix, _pb_field(2, name)]
+    if args_str:
+        parts.append(_pb_field(3, args_str))
+    return b"".join(parts)
+
+
+def _make_db(home: Path, rows: list[tuple[int, int, int, bytes | None]], *, sid: str = SID,
+             minutes_ago: float = 0) -> Path:
+    (home / "conversations").mkdir(parents=True, exist_ok=True)
+    path = home / "conversations" / f"{sid}.db"
+    con = sqlite3.connect(path)
+    con.execute("DROP TABLE IF EXISTS steps")
+    con.execute(
+        "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, "
+        "status integer NOT NULL DEFAULT 0, metadata blob, PRIMARY KEY (idx))"
+    )
+    con.executemany("INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)", rows)
+    con.commit()
+    con.close()
+    if minutes_ago:
+        then = time.time() - minutes_ago * 60
+        os.utime(path, (then, then))
+    return path
+
+
+def _session(sid: str = SID, **changes) -> Session:
+    base = Session(
+        session_id=sid,
+        path=None,
+        cwd="C:/work/demo",
+        cli="agy",
+        status=Status.RUNNING,
+        exit=Exit.RUNNING,
+        live_state="idle",
+        last_active=datetime.now() - timedelta(minutes=5),
+    )
+    for k, v in changes.items():
+        setattr(base, k, v)
+    return base
+
+
+# --- protobuf decoding & _step_action ---------------------------------------------------------------
+
+def test_pb_strings_handles_varints_long_payloads_and_corrupt_blobs():
+    # Leading varint field 1 + field 2 tool name + >128-byte JSON args in field 3
+    long_args = json.dumps({"Path": "C:/work/demo/" + "a" * 160 + "/app.py"})
+    blob = _varint((1 << 3) | 0) + _varint(42) + _pb_field(2, "edit_file") + _pb_field(3, long_args)
+    parsed = agy._pb_strings(blob)
+    assert parsed == {2: "edit_file", 3: long_args}
+    # Corrupt / truncated / empty blobs never raise
+    for bad in (b"", b"\x80\x80", b"\x12\x7fshort", b"\xff\xff\xff\xff\xff", b"\x00\x00"):
+        assert isinstance(agy._pb_strings(bad), dict)
+
+
+def test_step_action_decodes_nested_field4_step_metadata():
+    """Real agy conversations/<id>.db stores ToolCall nested inside StepMetadata field 4."""
+    inner = _pb_field(1, "call_12345") + _pb_field(2, "edit_file") + _pb_field(
+        3, json.dumps({"Path": "C:/work/demo/src/app.py"})
+    )
+    nested_blob = (
+        _varint((1 << 3) | 2) + _varint(4) + b"\x08\x01\x10\x02"  # field 1: timestamp
+        + _varint((3 << 3) | 0) + _varint(2)                      # field 3: source varint
+        + _varint((4 << 3) | 2) + _varint(len(inner)) + inner     # field 4: ToolCall submessage
+    )
+    assert agy._step_action(agy.STEP_TOOL_CALL, 2, nested_blob) == "Edit app.py"
+
+
+@pytest.mark.parametrize(("tool", "args", "expected"), [
+    ("edit_file", {"Path": "C:/work/demo/src/auth.py"}, "Edit auth.py"),
+    ("replace_file_content", {"TargetFile": "C:/work/demo/main.py"}, "Edit main.py"),
+    ("multi_replace_file_content", {"TargetFile": "C:/work/demo/router.py"}, "Edit router.py"),
+    ("write_file", {"Path": "C:/work/demo/notes.md"}, "Write notes.md"),
+    ("write_to_file", {"TargetFile": "C:/work/demo/schema.sql"}, "Write schema.sql"),
+    ("read_file", {"Path": "C:/work/demo/config.json"}, "Read config.json"),
+    ("view_file", {"AbsolutePath": "C:/work/demo/README.md"}, "Read README.md"),
+    ("run_command", {"CommandLine": "uv run pytest", "toolSummary": "Run unit tests"}, "Run unit tests"),
+    ("run_command", {"CommandLine": "git status --short"}, "Run git status --short"),
+    ("run_command", {"CommandLine": "python -I C:/tmp/teambus_cli.py listen demo worker"}, ""),
+    ("run_command", {"CommandLine": "sleep 60"}, ""),
+    ("call_mcp_tool", {"ToolName": "team_send", "Arguments": {"to": "demo-lead", "message": "done"}}, "Msg → lead"),
+    ("call_mcp_tool", {"ToolName": "team_inbox", "Arguments": {"ack": True}}, "team inbox"),
+    ("search_web", {"query": "sqlite wal shm"}, "Web sqlite wal shm"),
+    ("grep_search", {"Query": "with_live_state"}, "Search with_live_state"),
+    ("find_by_name", {"Pattern": "*.py"}, "Search *.py"),
+    ("invoke_subagent", {"Role": "Codebase Researcher"}, "Agent Codebase Research…"),
+])
+def test_step_action_formats_all_tool_types_concisely(tool, args, expected):
+    label = agy._step_action(agy.STEP_TOOL_CALL, 2, _tool_blob(tool, args))
+    assert label == expected
+    assert len(label) <= 24
+
+
+def test_step_action_replying_when_generating_without_tool():
+    assert agy._step_action(50, agy.STEP_GENERATING, None) == "Replying"
+    assert agy._step_action(50, 3, None) == ""
+
+
+# --- live_action & _newest_step_info ----------------------------------------------------------------
+
+def test_live_action_reads_active_tool_skips_bus_listen_and_clears_when_done(tmp_path, monkeypatch):
+    monkeypatch.setattr(agy, "home", lambda: tmp_path)
+    _make_db(tmp_path, [
+        (0, agy.STEP_TOOL_CALL, 3, _tool_blob("read_file", {"Path": "C:/work/demo/old.py"})),
+        (1, agy.STEP_TOOL_CALL, 2, _tool_blob("edit_file", {"Path": "C:/work/demo/app.py"})),
+        (2, agy.STEP_TOOL_CALL, 2, _tool_blob("run_command", {"CommandLine": "python teambus_cli.py listen demo a"})),
+    ])
+    # Skips the teambus listen command on idx 2 and reports active edit_file on idx 1
+    assert agy.live_action(SID) == "Edit app.py"
+
+    # Done newest step -> no active action
+    _make_db(tmp_path, [
+        (0, agy.STEP_TOOL_CALL, 3, _tool_blob("edit_file", {"Path": "C:/work/demo/app.py"})),
+    ])
+    assert agy.live_action(SID) == ""
+
+    # Stale DB outside LIVE_WITHIN -> no active action
+    _make_db(tmp_path, [
+        (0, agy.STEP_TOOL_CALL, 2, _tool_blob("edit_file", {"Path": "C:/work/demo/app.py"})),
+    ], minutes_ago=30)
+    assert agy.live_action(SID) == ""
+
+
+# --- with_live_state fast 2s transcript + agystatus refresh -----------------------------------------
+
+def test_with_live_state_refreshes_transcript_action_and_statusline_quickly(tmp_path, monkeypatch):
+    monkeypatch.setattr(agy, "home", lambda: tmp_path)
+    _make_db(tmp_path, [
+        (0, agy.STEP_TOOL_CALL, 2, _tool_blob("edit_file", {"Path": "C:/work/demo/panel.py"})),
+    ])
+    tpath = agy.transcript_path(SID)
+    tpath.parent.mkdir(parents=True, exist_ok=True)
+    records = [
+        {"type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": "2026-12-10T12:00:00Z",
+         "content": "<USER_REQUEST>Fix the panel layout</USER_REQUEST>"},
+        {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-4-neon-high",
+         "input_tokens": 12000, "cache_read_tokens": 3000, "content": "Updating panel.py now."},
+    ]
+    tpath.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+    agystatus.save({
+        "conversationId": SID,
+        "model": {"id": "gemini-4-neon-high", "displayName": "Gemini 4 Neon (High)", "effort": "high"},
+        "contextWindow": {"contextWindowSize": 1_000_000, "usedPercentage": 15.0},
+    }, now=1000.0)
+
+    old = _session(path=tmp_path / "conversations" / f"{SID}.db", size=0)
+    fresh = agy.with_live_state(old, opened={SID})
+    assert fresh is not old
+    assert fresh.live_state == "busy"
+    assert fresh.last_action == "Edit panel.py"
+    assert fresh.path == tpath
+    assert fresh.size == tpath.stat().st_size
+    assert fresh.last_prompt == "Fix the panel layout"
+    assert fresh.last_reply == "Updating panel.py now."
+    assert fresh.model == "gemini-4-neon-high"
+    assert fresh.context == 15000
+    assert fresh.context_size == 1_000_000
+    assert fresh.effort == "high"
+
+    # Polling again with nothing changed returns the exact same Session object
+    assert agy.with_live_state(fresh, opened={SID}) is fresh
+
+    # New user message appended to transcript -> picked up immediately on next 2s poll
+    with tpath.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({
+            "type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": "2026-12-10T12:01:00Z",
+            "content": "<USER_REQUEST>Now add unit tests</USER_REQUEST>",
+        }) + "\n")
+    updated = agy.with_live_state(fresh, opened={SID})
+    assert updated is not fresh
+    assert updated.last_prompt == "Now add unit tests"
+    assert updated.size == tpath.stat().st_size
+
+    # When conversation finishes (step status = 3) and stays open -> idle with empty last_action
+    _make_db(tmp_path, [(0, agy.STEP_TOOL_CALL, 3, _tool_blob("edit_file", {"Path": "C:/work/demo/panel.py"}))])
+    idle = agy.with_live_state(updated, opened={SID})
+    assert idle.live_state == "idle" and idle.last_action == ""
+
+    # When closed -> DONE with empty last_action
+    closed = agy.with_live_state(updated, opened=set(), now=datetime.now() + timedelta(hours=1))
+    assert closed.status is Status.DONE and closed.live_state == "" and closed.last_action == ""

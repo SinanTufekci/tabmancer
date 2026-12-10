@@ -27,7 +27,7 @@ from urllib.parse import unquote, urlparse
 
 from . import agystatus, clis, teambus
 from .config import read_json, write_json
-from .sessions import Exit, Session, Status, _shorten
+from .sessions import Exit, Session, Status, _shorten, keep_warm_seconds
 
 INDEX = "conversation_summaries.db"
 USER_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
@@ -283,6 +283,8 @@ def _read_transcript(path: Path) -> dict:
 # descriptor; the data fits it (a denied permission is 7, a done step 3), and the one step ever seen at
 # 9 was an MCP tool call held for an OK in the member's tab that nobody gave (2026-11-20).
 STEP_WAITING = 9
+STEP_GENERATING = 8
+STEP_TOOL_CALL = 132
 STEP_NOT_REACHED = (0, 1, 10)  # unspecified, pending, queued: behind the one held, not yet run
 _CONVERSATION_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{7,63}")
 
@@ -291,29 +293,235 @@ STEP_AT_WORK = (2, 8)  # running (a tool, a command), generating (the model writ
 
 
 _DB_LOCKED = -1  # transient SQLite read contention during checkpoint/write: preserve previous live_state
+_EDIT_ACTION_TOOLS = {"edit_file", "replace_file_content", "multi_replace_file_content"}
+_WRITE_ACTION_TOOLS = {"write_file", "write_to_file"}
+_READ_ACTION_TOOLS = {"read_file", "view_file"}
+_ACTION_LIMIT = 24
+
+
+def _pb_raw(blob: bytes, wanted: tuple[int, ...]) -> dict[int, bytes]:
+    """Defensively decode top-level length-delimited fields as raw bytes from a protobuf wire blob."""
+    out: dict[int, bytes] = {}
+    i, end = 0, len(blob)
+    want = set(wanted)
+    while i < end and len(out) < len(want):
+        # Read varint tag
+        tag = 0
+        shift = 0
+        while i < end and shift < 64:
+            b = blob[i]
+            i += 1
+            tag |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                break
+            shift += 7
+        else:
+            break
+        field_num, wire_type = tag >> 3, tag & 7
+        if field_num == 0:
+            break
+        if wire_type == 0:  # varint
+            shift = 0
+            while i < end and shift < 70:
+                b = blob[i]
+                i += 1
+                if not (b & 0x80):
+                    break
+                shift += 7
+        elif wire_type == 1:  # 64-bit
+            i += 8
+        elif wire_type == 2:  # length-delimited
+            length = 0
+            shift = 0
+            while i < end and shift < 35:
+                b = blob[i]
+                i += 1
+                length |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+            else:
+                break
+            if length < 0 or i + length > end:
+                break
+            if field_num in want and field_num not in out:
+                out[field_num] = blob[i:i + length]
+            i += length
+        elif wire_type == 5:  # 32-bit
+            i += 4
+        else:
+            break
+    return out
+
+
+def _pb_strings(blob: bytes, wanted: tuple[int, ...] = (2, 3)) -> dict[int, str]:
+    """Defensively decode length-delimited UTF-8 fields from a protobuf wire blob."""
+    return {k: v.decode("utf-8", errors="replace") for k, v in _pb_raw(blob, wanted).items()}
+
+
+def _pb_tool_call(blob: bytes) -> dict[int, str]:
+    """Extract (2: tool_name, 3: json_args) from either a StepMetadata blob (nested in field 4)
+    or a flat ToolCall blob."""
+    top = _pb_raw(blob, (2, 3, 4))
+    inner = top.get(4)
+    if inner:
+        nested = _pb_strings(inner, (2, 3))
+        if nested.get(2):
+            return nested
+    return {k: top[k].decode("utf-8", errors="replace") for k in (2, 3) if k in top}
+
+
+def _arg_str(args: dict, *keys: str) -> str:
+    for key in keys:
+        val = args.get(key)
+        if val is None:
+            continue
+        text = _parse_arg_string(val) if isinstance(val, str) else ""
+        if text.strip():
+            return text.strip()
+    return ""
+
+
+def _is_bus_listen(cmd: str) -> bool:
+    low = cmd.lower()
+    return ("teambus_cli.py" in low and "listen" in low) or ("tabmancer" in low and " team listen " in low)
+
+
+def _step_action(step_type: int, status: int, metadata: bytes | None) -> str:
+    """Concise live action label (<=24 chars) decoded from a conversation DB step row."""
+    if step_type == STEP_TOOL_CALL and isinstance(metadata, (bytes, bytearray, memoryview)) and metadata:
+        fields = _pb_tool_call(bytes(metadata))
+        tool = (fields.get(2) or "").strip()
+        raw_args = fields.get(3) or ""
+        args: dict = {}
+        if raw_args:
+            try:
+                parsed = json.loads(raw_args)
+                if isinstance(parsed, dict):
+                    args = parsed
+            except ValueError:
+                pass
+        if not tool:
+            return "Replying" if status == STEP_GENERATING else ""
+        if tool in _EDIT_ACTION_TOOLS:
+            path = _arg_str(args, "Path", "TargetFile", "path", "file_path")
+            return _shorten(f"Edit {Path(path).name}", _ACTION_LIMIT) if path else "Editing"
+        if tool in _WRITE_ACTION_TOOLS:
+            path = _arg_str(args, "Path", "TargetFile", "path", "file_path")
+            return _shorten(f"Write {Path(path).name}", _ACTION_LIMIT) if path else "Writing"
+        if tool in _READ_ACTION_TOOLS:
+            path = _arg_str(args, "Path", "AbsolutePath", "path", "file_path")
+            return _shorten(f"Read {Path(path).name}", _ACTION_LIMIT) if path else "Reading"
+        if tool == "run_command":
+            cmd = " ".join(_arg_str(args, "CommandLine", "command").split())
+            if cmd and (_is_bus_listen(cmd) or keep_warm_seconds(cmd) is not None):
+                return ""
+            summary = " ".join(_arg_str(args, "toolSummary", "summary").split())
+            if summary:
+                return _shorten(summary, _ACTION_LIMIT)
+            return _shorten(f"Run {cmd}", _ACTION_LIMIT) if cmd else "Running"
+        if tool == "call_mcp_tool":
+            mcp_tool = _arg_str(args, "ToolName", "tool_name")
+            raw_mcp_args = args.get("Arguments")
+            mcp_args: dict = {}
+            if isinstance(raw_mcp_args, dict):
+                mcp_args = raw_mcp_args
+            elif isinstance(raw_mcp_args, str):
+                try:
+                    decoded = json.loads(raw_mcp_args)
+                    if isinstance(decoded, dict):
+                        mcp_args = decoded
+                except ValueError:
+                    pass
+            if mcp_tool == "team_send":
+                to = str(mcp_args.get("to") or "").strip()
+                short_to = to.rsplit("-", 1)[-1] if "-" in to else to
+                return _shorten(f"Msg → {short_to}", _ACTION_LIMIT) if short_to else "Messaging"
+            return _shorten(mcp_tool.replace("_", " "), _ACTION_LIMIT) if mcp_tool else "MCP tool"
+        if tool in ("search_web", "read_url_content"):
+            q = " ".join(_arg_str(args, "query", "Url", "url").split())
+            return _shorten(f"Web {q}", _ACTION_LIMIT) if q else "Browsing"
+        if tool in ("grep_search", "find_by_name"):
+            pat = " ".join(_arg_str(args, "Query", "Pattern", "pattern", "query").split())
+            return _shorten(f"Search {pat}", _ACTION_LIMIT) if pat else "Searching"
+        if tool == "invoke_subagent":
+            role = " ".join(_arg_str(args, "Role", "role", "TypeName").split())
+            return _shorten(f"Agent {role}", _ACTION_LIMIT) if role else "Subagent"
+        return _shorten(tool.replace("_", " "), _ACTION_LIMIT)
+    if status == STEP_GENERATING:
+        return "Replying"
+    return ""
+
+
+def _newest_step_info(session_id: str) -> tuple[int | None, str]:
+    """The newest reached step's (status, live_action) from the conversation's own db, read-only.
+
+    Returns (None, '') when there is no db/step, or (_DB_LOCKED, '') on transient SQLite lock/error.
+    """
+    if not _CONVERSATION_ID.fullmatch(session_id or ""):
+        return None, ""  # "agy:<member>" before its conversation is known, or anything odd
+    path = home() / "conversations" / f"{session_id}.db"
+    if not path.is_file():
+        return None, ""
+    try:
+        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return _DB_LOCKED, ""
+    try:
+        marks = ",".join("?" * len(STEP_NOT_REACHED))
+        try:
+            rows = con.execute(
+                f"SELECT step_type, status, metadata FROM steps WHERE status NOT IN ({marks}) ORDER BY idx DESC LIMIT 4",
+                STEP_NOT_REACHED,
+            ).fetchall()
+        except sqlite3.OperationalError as err:
+            if "metadata" not in str(err).lower():
+                return _DB_LOCKED, ""
+            rows = con.execute(
+                f"SELECT step_type, status, NULL FROM steps WHERE status NOT IN ({marks}) ORDER BY idx DESC LIMIT 4",
+                STEP_NOT_REACHED,
+            ).fetchall()
+    except sqlite3.Error:
+        return _DB_LOCKED, ""
+    finally:
+        con.close()
+    if not rows or not isinstance(rows[0][1], int):
+        return None, ""
+    newest_status = rows[0][1]
+    if newest_status not in (*STEP_AT_WORK, STEP_WAITING):
+        return newest_status, ""
+    action = ""
+    for step_type, st, meta in rows:
+        if not isinstance(st, int) or st not in (*STEP_AT_WORK, STEP_WAITING):
+            continue
+        if isinstance(step_type, int) and step_type == STEP_TOOL_CALL:
+            label = _step_action(step_type, st, meta)
+            if label:
+                action = label
+                break
+    if not action and newest_status == STEP_GENERATING:
+        action = "Replying"
+    return newest_status, action
 
 
 def _newest_step(session_id: str) -> int | None:
     """The status of the agy conversation's newest step that has been reached, from its own db, read
     only; None when there is none, _DB_LOCKED on transient SQLite lock/error."""
-    if not _CONVERSATION_ID.fullmatch(session_id or ""):
-        return None  # "agy:<member>" before its conversation is known, or anything odd
-    path = home() / "conversations" / f"{session_id}.db"
-    if not path.is_file():
-        return None
-    try:
-        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
-    except sqlite3.Error:
-        return _DB_LOCKED
-    try:
-        marks = ",".join("?" * len(STEP_NOT_REACHED))
-        row = con.execute(f"SELECT status FROM steps WHERE status NOT IN ({marks}) ORDER BY idx DESC LIMIT 1",
-                          STEP_NOT_REACHED).fetchone()
-    except sqlite3.Error:
-        return _DB_LOCKED
-    finally:
-        con.close()
-    return row[0] if row is not None and isinstance(row[0], int) else None
+    return _newest_step_info(session_id)[0]
+
+
+_REAL_NEWEST_STEP = _newest_step
+
+
+def live_action(session_id: str, now: datetime | None = None) -> str:
+    """Compact label of the active tool/action in an agy conversation, or '' if not active/unreadable."""
+    touched = _db_touched(session_id)
+    if touched is None or (now or datetime.now()) - touched > LIVE_WITHIN:
+        return ""
+    status, action = _newest_step_info(session_id)
+    if status in (*STEP_AT_WORK, STEP_WAITING):
+        return action
+    return ""
 
 
 def waiting_for_you(session_id: str) -> bool:
@@ -627,6 +835,65 @@ def live_state(session_id: str, now: datetime | None = None) -> str:
     return step_state(session_id)
 
 
+def _step_info(session_id: str) -> tuple[int | None, str]:
+    """Fetch (status, action), honoring any monkeypatch on `_newest_step` in tests."""
+    if _newest_step is not _REAL_NEWEST_STEP:
+        return _newest_step(session_id), ""
+    return _newest_step_info(session_id)
+
+
+def _refresh_live_fields(session: Session) -> dict:
+    """Fast 2s telemetry refresh for active/open agy sessions: transcript tail + agystatus metadata.
+
+    Only returns keys whose value differs from `session` so callers preserve object identity when
+    nothing changed.
+    """
+    updates: dict = {}
+    sid = session.session_id
+    if not _CONVERSATION_ID.fullmatch(sid or ""):
+        return updates
+    tpath = transcript_path(sid)
+    try:
+        st = tpath.stat()
+    except OSError:
+        st = None
+    if st is not None and (session.path is None or session.path.suffix != ".jsonl" or st.st_size != session.size):
+        meta = _read_transcript(tpath)
+        if meta:
+            if session.path != tpath:
+                updates["path"] = tpath
+            size = int(meta.get("size") or st.st_size)
+            if size != session.size:
+                updates["size"] = size
+            first_prompt = _shorten(str(meta.get("first_prompt") or ""), 300)
+            if first_prompt and not session.first_prompt:
+                updates["first_prompt"] = first_prompt
+            last_prompt = _shorten(str(meta.get("last_prompt") or ""), 300)
+            if last_prompt and last_prompt != session.last_prompt:
+                updates["last_prompt"] = last_prompt
+            last_reply = _shorten(str(meta.get("last_reply") or ""), 400)
+            if last_reply and last_reply != session.last_reply:
+                updates["last_reply"] = last_reply
+            model = str(meta.get("model") or "")
+            if model and model != session.model:
+                updates["model"] = model
+            ctx = int(meta.get("context") or 0)
+            if ctx > 0 and ctx != session.context:
+                updates["context"] = ctx
+            mtime = datetime.fromtimestamp(st.st_mtime)
+            if session.last_active is None or mtime > session.last_active:
+                updates["last_active"] = mtime
+    entry = agystatus.read(sid)
+    if entry:
+        ctx_size = int((entry.get("context_window") or {}).get("context_window_size") or 0)
+        if ctx_size > 0 and ctx_size != session.context_size:
+            updates["context_size"] = ctx_size
+        eff = str((entry.get("model") or {}).get("effort") or "").strip().lower()
+        if eff and eff != session.effort:
+            updates["effort"] = eff
+    return updates
+
+
 def with_live_state(session: Session, now: datetime | None = None, opened: set[str] | None = None) -> Session:
     """The agy session with what it is doing now put on it, as a Claude session's live state is.
     Open in an agy (opened: open_conversations()), it is open: at work, waiting for your OK, or at its
@@ -637,28 +904,41 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
     if session.cli != "agy":
         return session
     if opened is not None and session.session_id in opened:
-        status = _newest_step(session.session_id)
+        status, action = _step_info(session.session_id)
         if status == _DB_LOCKED and session.exit is Exit.RUNNING and session.live_state:
             return session  # transient SQLite checkpoint lock: hold current state instead of flickering
         state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else "idle"
         work = background_work(session.session_id) if state == "idle" else []  # its turn over: what it left running
         if work:
             state = "aside"
+        last_action = action if state in LIVE_STATES else ""
+        kept_state = session.live_state if (state, session.live_state) == ("idle", "resting") else state
+        extra = _refresh_live_fields(session)
         if ((session.exit, session.status) == (Exit.RUNNING, Status.RUNNING) and session.aside == work
-                and (session.live_state == state or (state, session.live_state) == ("idle", "resting"))):
+                and session.live_state == kept_state and session.last_action == last_action and not extra):
             return session  # resting: store.rest's word for a team member's idle
-        return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state, aside=work)
-    state = live_state(session.session_id, now)
-    if state:
-        if (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, state):
-            return session
-        return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
-    if session.exit is Exit.RUNNING and _newest_step(session.session_id) == _DB_LOCKED:
+        return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=kept_state, aside=work,
+                       last_action=last_action, **extra)
+    touched = _db_touched(session.session_id)
+    if touched is not None and (now or datetime.now()) - touched <= LIVE_WITHIN:
+        status, action = _step_info(session.session_id)
+        if status == _DB_LOCKED and session.exit is Exit.RUNNING:
+            return session  # transient SQLite lock while active: do not drop offline
+        state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else ""
+        if state:
+            last_action = action if state in LIVE_STATES else ""
+            extra = _refresh_live_fields(session)
+            if ((session.exit, session.status, session.live_state, session.last_action)
+                    == (Exit.RUNNING, Status.RUNNING, state, last_action) and not extra):
+                return session
+            return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
+                           last_action=last_action, **extra)
+    elif session.exit is Exit.RUNNING and _step_info(session.session_id)[0] == _DB_LOCKED:
         return session  # transient SQLite lock while active: do not drop offline
     closed = (opened is not None and _CONVERSATION_ID.fullmatch(session.session_id or "") is not None
               and session.live_state in ("idle", "resting", "aside"))
     if session.exit is Exit.RUNNING and (session.live_state in LIVE_STATES or closed):
-        return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="", aside=[])
+        return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="", aside=[], last_action="")
     return session
 
 

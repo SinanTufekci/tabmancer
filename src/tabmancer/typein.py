@@ -24,9 +24,13 @@ ENTER_AFTER = 0.5  # seconds between the words and Enter: arriving together, the
 HELPER_SECONDS = 15
 
 
-def session_pid(session_id: str) -> int | None:
-    """The process of an open Claude session: from its pid file, and only while the process that
-    wrote it is still the one running under that pid (the start time matches)."""
+def session_pid(session_id: str, *, cli: str = "claude") -> int | None:
+    """The process of an open Claude or Antigravity session: from its pid file (Claude) or
+    unambiguous running process match (agy), returning None if not open or ambiguous."""
+    if cli == "agy":
+        from . import agy
+
+        return agy.pid_for(session_id)
     for info in _registry_sessions():
         if info.get("sessionId") == session_id:
             try:
@@ -41,12 +45,12 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def type_into(session_id: str, text: str) -> bool:
+def type_into(session_id: str, text: str, *, cli: str = "claude") -> bool:
     """Type the prompt into the open session and press Enter. False if it could not be done:
     not on Windows, the session is not open, or its console would not take the keys."""
     if sys.platform != "win32" or not one_line(text):
         return False
-    pid = session_pid(session_id)
+    pid = session_pid(session_id, cli=cli)
     if pid is None:
         return False
     return write_keys(pid, one_line(text))

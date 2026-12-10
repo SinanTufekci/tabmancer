@@ -478,3 +478,34 @@ def test_a_file_changed_to_the_same_size_is_read_again_by_its_time():
     assert path.stat().st_size == before.st_size
     os.utime(path, ns=(before.st_mtime_ns + 5_000_000_000, before.st_mtime_ns + 5_000_000_000))
     assert agystatus.read("conv-0001-aaaa")["task_count"] == 2
+
+
+def test_camelcase_and_mixed_keys_are_accepted_defensively():
+    camel = {
+        "model": {"id": "gemini-4-neon-high", "displayName": "Gemini 4 Neon (High)", "effort": "high"},
+        "contextWindow": {"usedPercentage": 24.56, "contextWindowSize": 1_000_000, "totalInputTokens": 245600},
+        "quota": {
+            "gemini": {"remainingFraction": 0.625, "resetTime": "2026-12-10T18:00:00Z"},
+            "extra": {"remainingFraction": 0.5, "resetInSeconds": 1800, "disabled": False},
+        },
+        "planTier": "Ultra",
+        "taskCount": 3,
+        "artifactCount": 5,
+        "transcriptPath": f"C:/Users/demo/.gemini/antigravity-cli/brain/{CONVERSATION}/transcript.jsonl",
+    }
+    assert agystatus.conversation_of(camel) == CONVERSATION
+    kept = agystatus.keep(camel)
+    assert kept == {
+        "model": {"id": "gemini-4-neon-high", "display_name": "Gemini 4 Neon (High)", "effort": "high"},
+        "context_window": {"used_percentage": 24.6, "context_window_size": 1_000_000, "total_input_tokens": 245600},
+        "quota": {
+            "gemini": {"remaining_fraction": 0.625, "reset_time": "2026-12-10T18:00:00Z"},
+            "extra": {"remaining_fraction": 0.5, "reset_in_seconds": 1800, "disabled": False},
+        },
+        "plan_tier": "Ultra",
+        "task_count": 3,
+        "artifact_count": 5,
+    }
+    # Invalid camelCase types are dropped cleanly without breaking valid sibling fields
+    bad = {"contextWindow": {"usedPercentage": "bad", "contextWindowSize": 500_000}, "taskCount": -2, "planTier": 9}
+    assert agystatus.keep(bad) == {"context_window": {"context_window_size": 500_000}}

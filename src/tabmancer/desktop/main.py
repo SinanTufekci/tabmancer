@@ -107,9 +107,11 @@ from .. import (
     search,
     sessionwords,
     shortcuts,
+    teambus,
     teamkeys,
     teams,
     toast,
+    typein,
     updates,
     workspaces,
     workspacewords,
@@ -379,6 +381,7 @@ class Relay(QObject):
     progress = Signal(str, int, int)  # the first reading's step, the transcripts read and of how many (loading card)
     early = Signal(object, object)  # the store asked, its first reading's quick part (no tokens or limits yet)
     update_checked = Signal(object, object, bool)  # (latest_version, command, is_newer) from Help ▸ Check for updates
+    quick_typed = Signal(object, str, bool)  # (Session, words, sent_ok) from non-blocking Canvas Quick Reply typein
 
 
 class Told(QObject):
@@ -439,6 +442,7 @@ class MainWindow(QMainWindow):
         self.relay.indexed.connect(self.take_index)
         self.relay.shortcut_made.connect(self.shortcut_made)
         self.relay.update_checked.connect(self._update_check_done)
+        self.relay.quick_typed.connect(self._quick_reply_typed)
         self.shortcutter: threading.Thread | None = None  # Settings ▸ Desktop shortcut being made
         self._update_checker: threading.Thread | None = None
         self._tour: tour.TourOverlay | None = None
@@ -2900,6 +2904,19 @@ class MainWindow(QMainWindow):
             self.teams.space.focus_session(key)
             self.pick_member("", key)
 
+    def _bus_member(self, session_id: str) -> tuple[str, str] | None:
+        """(team_name, member_name) if session_id belongs to a member of a team-bus team, else None."""
+        snap = self.snap
+        if snap is None or not session_id:
+            return None
+        for name, state in snap.team_states.items():
+            if not state.team.uses_bus:
+                continue
+            for member_name, sess in state.sessions.items():
+                if sess is not None and sess.session_id == session_id:
+                    return name, member_name
+        return None
+
     def _sync_right_hud(self, key: str) -> None:
         snap = self.snap
         if snap is None or not key:
@@ -2914,11 +2931,17 @@ class MainWindow(QMainWindow):
             return
         title = session.project or session.title or "Session"
         if session.status is Status.RUNNING:
-            self.canvas.right_hud.set_target(title, can_reply=True,
-                                             placeholder=f"Press Send or Enter to jump to {title}'s tab…")
+            bus = self._bus_member(session.session_id)
+            if bus is not None:
+                placeholder = f"Send to {bus[1]} over team bus…"
+            elif self.front.types() and sys.platform == "win32" and session.cli in ("claude", "agy"):
+                placeholder = f"Send to {title} (or focus tab)…"
+            else:
+                placeholder = f"Write prompt (copies & focuses {title}'s tab)…"
+            self.canvas.right_hud.set_target(title, can_reply=True, placeholder=placeholder)
         else:
             self.canvas.right_hud.set_target(title, can_reply=True,
-                                             placeholder=f"Reply to {title}…")
+                                             placeholder=f"Reply to {title} (opens in new tab)…")
 
     def sync_canvas_minimap(self, force: bool = False) -> None:
         if self.workspace_mode == "canvas" and self.canvas.mode == "space":
@@ -3184,14 +3207,42 @@ class MainWindow(QMainWindow):
         self.pick_member("", waiting.session_id)
 
     def canvas_quick_reply(self, words: str) -> None:
-        """Inline Quick Reply inside RightHud: send prompt to closed session or jump to open session's tab."""
+        """Inline Quick Reply inside RightHud: deliver directly over team bus (bus members), type into
+        running Claude/Antigravity console (or copy + focus tab without losing text), or resume closed session."""
         snap = self.snap
         session = snap.sessions.get(self.picked_now()) if snap is not None else None
         if session is None:
             self.say("Pick a session first to send a prompt.")
             return
         if session.status is Status.RUNNING:
+            bus = self._bus_member(session.session_id)
+            if bus is not None:
+                team_name, member_name = bus
+                if not self.demo:
+                    teambus.send(team_name, teams.YOU, member_name, words)
+                self.teams.space.shoot_to_session(session.session_id, self.accent)
+                self.say(f"Sent to {member_name} over the team bus." if not self.demo
+                         else f"In real mode this would send to {member_name} over the team bus.", 4)
+                return
+            if not self.demo and self.front.types() and sys.platform == "win32" and session.cli in ("claude", "agy"):
+                relay = self.relay
+                target = session
+
+                def _send_live() -> None:
+                    ok = typein.type_into(target.session_id, words, cli=target.cli)
+                    try:
+                        relay.quick_typed.emit(target, words, ok)
+                    except RuntimeError:
+                        pass
+
+                threading.Thread(target=_send_live, daemon=True, name="tabmancer-quick-reply").start()
+                self.say(f"Sending prompt to {session.project}…", 3)
+                return
+            QApplication.clipboard().setText(words)
+            if self.demo:
+                self.teams.space.shoot_to_session(session.session_id, self.accent)
             self.opener.go_to(session)
+            self.say(f"Copied prompt and focused {session.project} — press Ctrl+V, Enter.", 5)
             return
         refused = prompting.refusal(session)
         if refused:
@@ -3199,6 +3250,17 @@ class MainWindow(QMainWindow):
             return
         self.writing_to = session
         self.prompt_to("tab", words)
+
+    def _quick_reply_typed(self, session: Session, words: str, ok: bool) -> None:
+        if self.closed:
+            return
+        if ok:
+            self.teams.space.shoot_to_session(session.session_id, self.accent)
+            self.say(f"Sent prompt to {session.project}.", 4)
+            return
+        QApplication.clipboard().setText(words)
+        self.opener.go_to(session)
+        self.say(f"Copied prompt and focused {session.project} — press Ctrl+V, Enter.", 5)
 
     def open_canvas_physics(self) -> None:
         """Anchor GraphSpace's TunePopover upward above the floating BottomHud Physics button."""

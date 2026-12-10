@@ -596,11 +596,13 @@ def snapshot(*views, said=None, lone=()):
 
 
 def lone_row(sid, title="Fix the login form", tone="working", *, open=True, team=None, hidden=False, cli="claude",
-             model="claude-sonnet-5-5", effort="high", fell_back="", project="web-app"):
+             model="claude-sonnet-5-5", effort="high", fell_back="", project="web-app",
+             last_prompt="", last_action=""):
     """A row of the list (SessionView's fields the space reads) and its session."""
     row = SimpleNamespace(id=sid, open=open, team=team, hidden=hidden, title=title, project=project, cli=cli,
                           state=tone, label=tone, tone=tone)
     return row, SimpleNamespace(model=model, fell_back=fell_back, effort=effort,
+                                last_prompt=last_prompt, last_action=last_action,
                                 exit=Exit.RUNNING if open else Exit.CLEAN)
 
 
@@ -1178,6 +1180,74 @@ def test_link_lit_glow_renders_dynamically_over_static_cache(qapp):
 
     run(space, clock)
     assert not space.frames.isActive() and space.flying(clock()) is False
+
+
+def test_lone_session_prompt_fires_user_shot_without_cold_load_spam_and_dedups(qapp):
+    """Lone session last_prompt records silently on first sight, fires YOU -> /sid on subsequent prompt
+    changes, prunes gone/closed sessions, and respects Quick Reply 3s dedup."""
+    panel = G.TeamsSpace(look.ACCENT if hasattr(look, "ACCENT") else "#d97757")
+    clock = Clock()
+    panel.space.now = clock
+    panel.resize(640, 420)
+    panel.show()
+    qapp.processEvents()
+
+    # Cold load with an existing prompt does NOT fire a UserShot
+    rows = [lone_row("s1", "API work", "working", cli="agy", model="gemini-4-neon-high", last_prompt="initial prompt")]
+    panel.set(snapshot(lone=rows))
+    assert panel.messages.seen_lone == {"s1": "initial prompt"}
+    assert panel.space.user_shots == []
+
+    # Subsequent poll with a new terminal prompt fires a UserShot to /s1
+    rows[0] = lone_row("s1", "API work", "working", cli="agy", model="gemini-4-neon-high", last_prompt="add tests")
+    panel.set(snapshot(lone=rows))
+    assert len(panel.space.user_shots) == 1
+    assert panel.space.user_shots[0].a == G.YOU and panel.space.user_shots[0].b == "/s1"
+    run(panel.space, clock)
+
+    # Quick Reply shoot_to_session + subsequent poll prompt update within 3s deduplicates cleanly
+    assert panel.space.shoot_to_session("s1", "#d97757") is True
+    assert len(panel.space.user_shots) == 1
+    clock.at += 0.6
+    rows[0] = lone_row("s1", "API work", "working", cli="agy", model="gemini-4-neon-high", last_prompt="quick reply")
+    panel.set(snapshot(lone=rows))
+    assert len(panel.space.user_shots) == 1
+    run(panel.space, clock)
+
+    # Closing/removing the lone session prunes it from seen_lone
+    panel.set(snapshot(lone=[lone_row("s1", "API work", "done", open=False, last_prompt="quick reply")]))
+    assert panel.messages.seen_lone == {}
+
+
+def test_working_lone_and_team_nodes_show_live_activity_without_clipping(qapp):
+    """Both lone working sessions and team working members carry last_action into Member.activity,
+    measure accurately, and render the live activity label cleanly under working nodes."""
+    rows = [
+        lone_row("w1", "Auth work", "working", cli="agy", model="gemini-4-neon-high", last_action="Edit agy.py"),
+        lone_row("i1", "Idle task", "done", cli="claude", last_action="Read stale.py"),
+    ]
+    view = team_view("shop", member_view("lead", tone="working"))
+    snap = snapshot(view, lone=rows)
+    # Give team lead a live last_action in snap.sessions
+    snap.sessions["id-lead"] = SimpleNamespace(last_action="Run pytest", exit=Exit.RUNNING)
+    told, links = G.members_of(snap)
+    by = {m.key: m for m in told}
+    assert by["/w1"].activity == "Edit agy.py"
+    assert by["/i1"].activity == ""  # idle node does not display stale last_action
+    assert by["shop/lead"].activity == "Run pytest"
+
+    space, clock = made(qapp, told, links, size=(800, 520))
+    run(space, clock)
+    w1_node = space.space.nodes["/w1"]
+    assert w1_node.half > w1_node.radius + 2
+    spots = space.word_spots(clock(), list(space.space.nodes.values()), set())
+    texts_by_key = {}
+    for n, runs, _spot, _seen in spots:
+        texts_by_key.setdefault(n.key, []).append("".join(r[0] for r in runs))
+    assert "Edit agy.py" in texts_by_key["/w1"]
+    assert "Run pytest" in texts_by_key["shop/lead"]
+    assert not space.grab().isNull()
+
 
 
 

@@ -73,3 +73,15 @@ def test_only_the_process_that_wrote_the_pid_file_is_typed_into(console, tmp_pat
     assert typein.type_into("mine", "Continue.\nFirst check the state.") is True
     child.wait(timeout=10)
     assert out.read_text(encoding="utf-8") == "Continue. First check the state.\n"
+
+
+def test_type_into_agy_uses_unambiguous_agy_pid(monkeypatch):
+    from tabmancer import agy
+
+    written = []
+    monkeypatch.setattr(typein.sys, "platform", "win32")
+    monkeypatch.setattr(agy, "pid_for", lambda sid: 4242 if sid == "agy-1" else None)
+    monkeypatch.setattr(typein, "write_keys", lambda pid, text: written.append((pid, text)) or True)
+    assert typein.type_into("agy-1", "check status", cli="agy") is True
+    assert written == [(4242, "check status")]
+    assert typein.type_into("agy-unknown", "check status", cli="agy") is False
