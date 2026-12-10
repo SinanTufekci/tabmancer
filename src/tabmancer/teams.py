@@ -1798,14 +1798,21 @@ def member_sessions(team: Team, sessions: list[Session], live: dict[str, dict] |
                 state = (_agy_live_state(found, pinfo) if member.cli == "agy"  # codex.read gives no live state yet
                          else (found.live_state if found is not None and found.live_state else "idle"))
                 action = ""
-                if member.cli == "agy" and state == "busy" and found is not None:
+                resets = found.resets if found is not None else None
+                if member.cli == "agy" and found is not None:
                     from . import agy
 
-                    live_act = getattr(agy, "live_action", None)
-                    action = (live_act(found.session_id) if callable(live_act) else "") or found.last_action
+                    live_lim = getattr(agy, "live_limit", None)
+                    resets = live_lim(found.session_id) if callable(live_lim) else found.resets
+                    if resets is not None and state == "busy":
+                        state = "idle"
+                    if state == "busy":
+                        live_act = getattr(agy, "live_action", None)
+                        action = (live_act(found.session_id) if callable(live_act) else "") or found.last_action
                 if found is not None:
                     found = replace(found, title=name, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
-                                    last_action=action if member.cli == "agy" else found.last_action)
+                                    last_action=action if member.cli == "agy" else found.last_action,
+                                    resets=resets if member.cli == "agy" else found.resets)
                 else:
                     found = Session(session_id=str(pinfo.get("session_id") or f"{member.cli}:{name}"), path=None,
                                     cwd=team.cwd, title=name, cli=member.cli, exit=Exit.RUNNING,

@@ -284,9 +284,12 @@ def _read_transcript(path: Path) -> dict:
 # 9 was an MCP tool call held for an OK in the member's tab that nobody gave (2026-11-20).
 STEP_WAITING = 9
 STEP_GENERATING = 8
+STEP_ERROR = 17  # CORTEX_STEP_TYPE_ERROR_MESSAGE (carries 429 RESOURCE_EXHAUSTED / QUOTA_EXHAUSTED in step_payload)
 STEP_TOOL_CALL = 132
 STEP_NOT_REACHED = (0, 1, 10)  # unspecified, pending, queued: behind the one held, not yet run
 _CONVERSATION_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{7,63}")
+_QUOTA_RESET_TS = re.compile(rb'"quotaResetTimeStamp"\s*:\s*"([^"]+)"')
+_QUOTA_MODEL = re.compile(rb'"model"\s*:\s*"([^"]+)"')
 
 
 STEP_AT_WORK = (2, 8)  # running (a tool, a command), generating (the model writing)
@@ -453,8 +456,9 @@ def _step_action(step_type: int, status: int, metadata: bytes | None) -> str:
     return ""
 
 
-_step_info_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int | None, str]]] = {}
+_step_info_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int | None, str, datetime | None, str]]] = {}
 _user_events_cache: dict[str, tuple[tuple[int, int], list[dict]]] = {}
+_noted_limits: set[tuple[str, str]] = set()
 
 
 def _db_sig(path: Path) -> tuple[int, int, int, int] | None:
@@ -470,17 +474,56 @@ def _db_sig(path: Path) -> tuple[int, int, int, int] | None:
         return (st.st_mtime_ns, st.st_size, 0, 0)
 
 
-def _newest_step_info(session_id: str) -> tuple[int | None, str]:
-    """The newest reached step's (status, live_action) from the conversation's own db, read-only.
+def _quota_from_payload(payload: bytes | bytearray | memoryview | None,
+                        now: datetime | None = None) -> tuple[bool, datetime | None, str]:
+    """Extract (is_quota_error, local_reset_datetime, model_id) from a step_type=17 step_payload blob."""
+    if not isinstance(payload, (bytes, bytearray, memoryview)) or not payload:
+        return False, None, ""
+    raw = bytes(payload)
+    text = raw.decode("utf-8", errors="ignore")
+    if not QUOTA_ERROR.search(text):
+        return False, None, ""
+    reset_local: datetime | None = None
+    ts_match = _QUOTA_RESET_TS.search(raw)
+    if ts_match is not None:
+        utc_dt = _utc(ts_match.group(1).decode("ascii", errors="ignore"))
+        reset_local = _local(utc_dt)
+    if reset_local is None:
+        delta = resets_in(text)
+        if delta is not None:
+            reset_local = (now or datetime.now()) + delta
+    model_match = _QUOTA_MODEL.search(raw)
+    model = model_match.group(1).decode("ascii", errors="ignore").strip() if model_match is not None else ""
+    return True, reset_local, model
 
-    Returns (None, '') when there is no db/step, or (_DB_LOCKED, '') on transient SQLite lock/error.
-    """
+
+def _note_limit_once(model: str, reset_local: datetime) -> None:
+    """Record a newly observed individual model quota exhaustion in agy_quota.json once per (model, reset)."""
+    if not model:
+        return
+    stamp = reset_local.isoformat(timespec="seconds")
+    key = (model, stamp)
+    if key in _noted_limits:
+        return
+    if len(_noted_limits) >= 64:
+        _noted_limits.clear()
+    _noted_limits.add(key)
+    try:
+        note_out_of_quota(model, reset_local.astimezone(timezone.utc))
+    except (OSError, ValueError):
+        return
+
+
+def _newest_step_detail(session_id: str) -> tuple[int | None, str, datetime | None, str]:
+    """The newest reached step's (status, live_action, limit_reset_local, limit_model) from the
+    conversation's own db, read-only. Returns (None, '', None, '') when there is no db/step, or
+    (_DB_LOCKED, '', None, '') on transient SQLite lock/error."""
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
-        return None, ""  # "agy:<member>" before its conversation is known, or anything odd
+        return None, "", None, ""  # "agy:<member>" before its conversation is known, or anything odd
     path = home() / "conversations" / f"{session_id}.db"
     sig = _db_sig(path)
     if sig is None:
-        return None, ""
+        return None, "", None, ""
     cache_key = str(path)
     hit = _step_info_cache.get(cache_key)
     if hit is not None and hit[0] == sig:
@@ -488,34 +531,49 @@ def _newest_step_info(session_id: str) -> tuple[int | None, str]:
     try:
         con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
     except sqlite3.Error:
-        return _DB_LOCKED, ""
+        return _DB_LOCKED, "", None, ""
     try:
         marks = ",".join("?" * len(STEP_NOT_REACHED))
         try:
             rows = con.execute(
-                f"SELECT step_type, status, metadata FROM steps WHERE status NOT IN ({marks}) ORDER BY idx DESC LIMIT 4",
+                f"SELECT step_type, status, metadata, CASE WHEN step_type = {STEP_ERROR} THEN step_payload ELSE NULL END "
+                f"FROM steps WHERE status NOT IN ({marks}) ORDER BY idx DESC LIMIT 4",
                 STEP_NOT_REACHED,
             ).fetchall()
         except sqlite3.OperationalError as err:
-            if "metadata" not in str(err).lower():
-                return _DB_LOCKED, ""
-            rows = con.execute(
-                f"SELECT step_type, status, NULL FROM steps WHERE status NOT IN ({marks}) ORDER BY idx DESC LIMIT 4",
-                STEP_NOT_REACHED,
-            ).fetchall()
+            low = str(err).lower()
+            if "metadata" not in low and "step_payload" not in low:
+                return _DB_LOCKED, "", None, ""
+            try:
+                rows = con.execute(
+                    f"SELECT step_type, status, metadata, NULL FROM steps WHERE status NOT IN ({marks}) "
+                    "ORDER BY idx DESC LIMIT 4",
+                    STEP_NOT_REACHED,
+                ).fetchall()
+            except sqlite3.OperationalError as err2:
+                if "metadata" not in str(err2).lower():
+                    return _DB_LOCKED, "", None, ""
+                rows = con.execute(
+                    f"SELECT step_type, status, NULL, NULL FROM steps WHERE status NOT IN ({marks}) "
+                    "ORDER BY idx DESC LIMIT 4",
+                    STEP_NOT_REACHED,
+                ).fetchall()
     except sqlite3.Error:
-        return _DB_LOCKED, ""
+        return _DB_LOCKED, "", None, ""
     finally:
         con.close()
     if not rows or not isinstance(rows[0][1], int):
-        res: tuple[int | None, str] = (None, "")
+        res: tuple[int | None, str, datetime | None, str] = (None, "", None, "")
     else:
-        newest_status = rows[0][1]
-        if newest_status not in (*STEP_AT_WORK, STEP_WAITING):
-            res = (newest_status, "")
+        newest_type, newest_status = rows[0][0], rows[0][1]
+        if newest_type == STEP_ERROR:
+            is_quota, reset_local, limit_model = _quota_from_payload(rows[0][3])
+            res = (newest_status, "", reset_local, limit_model) if is_quota else (newest_status, "", None, "")
+        elif newest_status not in (*STEP_AT_WORK, STEP_WAITING):
+            res = (newest_status, "", None, "")
         else:
             action = ""
-            for step_type, st, meta in rows:
+            for step_type, st, meta, _pl in rows:
                 if not isinstance(st, int) or st not in (*STEP_AT_WORK, STEP_WAITING):
                     continue
                 if isinstance(step_type, int) and step_type == STEP_TOOL_CALL:
@@ -525,11 +583,17 @@ def _newest_step_info(session_id: str) -> tuple[int | None, str]:
                         break
             if not action and newest_status == STEP_GENERATING:
                 action = "Replying"
-            res = (newest_status, action)
+            res = (newest_status, action, None, "")
     if len(_step_info_cache) >= 128:
         _step_info_cache.clear()
     _step_info_cache[cache_key] = (sig, res)
     return res
+
+
+def _newest_step_info(session_id: str) -> tuple[int | None, str]:
+    """The newest reached step's (status, live_action) from the conversation's own db, read-only."""
+    status, action, _, _ = _newest_step_detail(session_id)
+    return status, action
 
 
 def _newest_step(session_id: str) -> int | None:
@@ -882,11 +946,22 @@ def live_state(session_id: str, now: datetime | None = None) -> str:
 _REAL_LIVE_STATE = live_state
 
 
+def _step_detail(session_id: str) -> tuple[int | None, str, datetime | None, str]:
+    """Fetch (status, action, limit_reset, limit_model), honoring any monkeypatch on `_newest_step`."""
+    if _newest_step is not _REAL_NEWEST_STEP:
+        return _newest_step(session_id), "", None, ""
+    return _newest_step_detail(session_id)
+
+
 def _step_info(session_id: str) -> tuple[int | None, str]:
     """Fetch (status, action), honoring any monkeypatch on `_newest_step` in tests."""
-    if _newest_step is not _REAL_NEWEST_STEP:
-        return _newest_step(session_id), ""
-    return _newest_step_info(session_id)
+    status, action, _, _ = _step_detail(session_id)
+    return status, action
+
+
+def live_limit(session_id: str) -> datetime | None:
+    """Local reset datetime if this agy conversation's newest step stopped on a quota limit, else None."""
+    return _step_detail(session_id)[2]
 
 
 def _refresh_live_fields(session: Session) -> dict:
@@ -952,22 +1027,25 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
     if session.cli != "agy":
         return session
     if opened is not None and session.session_id in opened:
-        status, action = _step_info(session.session_id)
+        status, action, limit_reset, limit_model = _step_detail(session.session_id)
         if status == _DB_LOCKED and session.exit is Exit.RUNNING and session.live_state:
             return session  # transient SQLite checkpoint lock: hold current state instead of flickering
+        if limit_reset is not None and limit_model and limit_reset > (now or datetime.now()):
+            _note_limit_once(limit_model, limit_reset)
         state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else "idle"
         work = (background_work(session.session_id) if processes is None
-                else background_work(session.session_id, processes=processes)) if state == "idle" else []
+                else background_work(session.session_id, processes=processes)) if state == "idle" and limit_reset is None else []
         if work:
             state = "aside"
         last_action = action if state in LIVE_STATES else ""
         kept_state = session.live_state if (state, session.live_state) == ("idle", "resting") else state
         extra = _refresh_live_fields(session)
         if ((session.exit, session.status) == (Exit.RUNNING, Status.RUNNING) and session.aside == work
-                and session.live_state == kept_state and session.last_action == last_action and not extra):
+                and session.live_state == kept_state and session.last_action == last_action
+                and session.resets == limit_reset and not extra):
             return session  # resting: store.rest's word for a team member's idle
         return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=kept_state, aside=work,
-                       last_action=last_action, **extra)
+                       last_action=last_action, resets=limit_reset, **extra)
     if live_state is not _REAL_LIVE_STATE:
         state = live_state(session.session_id, now)
         if state:
@@ -975,26 +1053,36 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
                 return session
             return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
     else:
+        status, action, limit_reset, limit_model = _step_detail(session.session_id)
+        if limit_reset is not None:
+            if limit_model and limit_reset > (now or datetime.now()):
+                _note_limit_once(limit_model, limit_reset)
+            if (session.exit, session.status, session.resets, session.live_state) == (
+                Exit.UNKNOWN, Status.LIMIT, limit_reset, ""
+            ):
+                return session
+            return replace(session, exit=Exit.UNKNOWN, status=Status.LIMIT, live_state="", aside=[],
+                           last_action="", resets=limit_reset)
         touched = _db_touched(session.session_id)
         if touched is not None and (now or datetime.now()) - touched <= LIVE_WITHIN:
-            status, action = _step_info(session.session_id)
             if status == _DB_LOCKED and session.exit is Exit.RUNNING:
                 return session  # transient SQLite lock while active: do not drop offline
             state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else ""
             if state:
                 last_action = action if state in LIVE_STATES else ""
                 extra = _refresh_live_fields(session)
-                if ((session.exit, session.status, session.live_state, session.last_action)
-                        == (Exit.RUNNING, Status.RUNNING, state, last_action) and not extra):
+                if ((session.exit, session.status, session.live_state, session.last_action, session.resets)
+                        == (Exit.RUNNING, Status.RUNNING, state, last_action, None) and not extra):
                     return session
                 return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
-                               last_action=last_action, **extra)
-        elif session.exit is Exit.RUNNING and _step_info(session.session_id)[0] == _DB_LOCKED:
+                               last_action=last_action, resets=None, **extra)
+        elif session.exit is Exit.RUNNING and status == _DB_LOCKED:
             return session  # transient SQLite lock while active: do not drop offline
     closed = (opened is not None and _CONVERSATION_ID.fullmatch(session.session_id or "") is not None
               and session.live_state in ("idle", "resting", "aside"))
     if session.exit is Exit.RUNNING and (session.live_state in LIVE_STATES or closed):
-        return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="", aside=[], last_action="")
+        return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="", aside=[], last_action="",
+                       resets=None)
     return session
 
 

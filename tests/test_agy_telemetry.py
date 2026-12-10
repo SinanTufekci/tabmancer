@@ -241,3 +241,60 @@ def test_live_updates_discovers_newly_opened_lone_agy_session(tmp_path, monkeypa
     assert SID in changed
     assert changed[SID].live_state == "busy"
     assert changed[SID].last_action == "Read app.py"
+
+
+def test_step_type_17_quota_exhausted_sets_limit_reset_and_notes_quota(tmp_path, monkeypatch):
+    """Real agy 429 quota error (step_type=17, status=3, step_payload JSON) triggers viewmodel.at_limit()
+    for both open and closed sessions, records the individual model in agy_quota.json, and clears once resumed."""
+    from tabmancer import viewmodel
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(agy, "home", lambda: tmp_path)
+    agy._step_info_cache.clear()
+    agy._noted_limits.clear()
+
+    future_utc = (datetime.now().astimezone() + timedelta(hours=4)).astimezone(
+        __import__("datetime").timezone.utc
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = (
+        b'\x12RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4h0m0s. '
+        + json.dumps({
+            "error": {
+                "code": 429,
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [{
+                    "reason": "QUOTA_EXHAUSTED",
+                    "metadata": {"model": "gemini-4-neon-high", "quotaResetTimeStamp": future_utc},
+                }],
+            }
+        }).encode("utf-8")
+    )
+    (tmp_path / "conversations").mkdir(parents=True, exist_ok=True)
+    db_path = tmp_path / "conversations" / f"{SID}.db"
+    con = sqlite3.connect(db_path)
+    con.execute(
+        "CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, status integer, metadata blob, step_payload blob)"
+    )
+    con.execute("INSERT INTO steps VALUES (0, 17, 3, NULL, ?)", (payload,))
+    con.commit()
+    con.close()
+
+    # Open session stopped at quota limit -> viewmodel.at_limit() is True with exact reset time
+    open_sess = agy.with_live_state(_session(), opened={SID})
+    assert open_sess.resets is not None
+    assert viewmodel.at_limit(open_sess) is True
+    assert "gemini-4-neon-high" in agy.load_quota()["out"]
+
+    # Closed session stopped at quota limit -> Status.LIMIT + resets
+    closed_sess = agy.with_live_state(_session(exit=Exit.UNKNOWN, status=Status.DONE, live_state=""), opened=set())
+    assert closed_sess.status is Status.LIMIT and closed_sess.resets is not None
+    assert viewmodel.at_limit(closed_sess) is True
+
+    # Once a newer non-error step runs, resets clears cleanly
+    con = sqlite3.connect(db_path)
+    con.execute("INSERT INTO steps VALUES (1, 132, 2, ?, NULL)", (_tool_blob("edit_file", {"Path": "C:/work/demo/a.py"}),))
+    con.commit()
+    con.close()
+    agy._step_info_cache.clear()
+    resumed = agy.with_live_state(open_sess, opened={SID})
+    assert resumed.resets is None and resumed.live_state == "busy" and resumed.last_action == "Edit a.py"
