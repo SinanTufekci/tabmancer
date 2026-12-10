@@ -218,3 +218,26 @@ def test_with_live_state_refreshes_transcript_action_and_statusline_quickly(tmp_
     # When closed -> DONE with empty last_action
     closed = agy.with_live_state(updated, opened=set(), now=datetime.now() + timedelta(hours=1))
     assert closed.status is Status.DONE and closed.live_state == "" and closed.last_action == ""
+
+
+def test_live_updates_discovers_newly_opened_lone_agy_session(tmp_path, monkeypatch):
+    """A brand-new lone agy session opened after poll0 appears in live_updates() immediately (2s, not 60s)."""
+    monkeypatch.setattr(agy, "home", lambda: tmp_path)
+    _make_db(tmp_path, [(0, agy.STEP_TOOL_CALL, 2, _tool_blob("read_file", {"Path": "C:/work/demo/app.py"}))])
+    monkeypatch.setattr(agy, "open_conversations", lambda rows=None, processes=None: {SID})
+    monkeypatch.setattr(agy, "_rows", lambda: [{
+        "conversation_id": SID,
+        "title": "Fresh agy session",
+        "preview": "Fresh agy session",
+        "workspace_uris": ["file:///C:/work/demo"],
+        "last_modified_time": datetime.now().isoformat(),
+        "status": "RUNNING",
+        "step_count": 1,
+    }])
+    from tabmancer import clis
+
+    monkeypatch.setattr(clis, "enabled", lambda: {"claude", "agy"})
+    changed = agy.live_updates({})
+    assert SID in changed
+    assert changed[SID].live_state == "busy"
+    assert changed[SID].last_action == "Read app.py"

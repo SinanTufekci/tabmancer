@@ -453,6 +453,23 @@ def _step_action(step_type: int, status: int, metadata: bytes | None) -> str:
     return ""
 
 
+_step_info_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int | None, str]]] = {}
+_user_events_cache: dict[str, tuple[tuple[int, int], list[dict]]] = {}
+
+
+def _db_sig(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    wal = path.with_name(path.name + "-wal")
+    try:
+        wst = wal.stat()
+        return (st.st_mtime_ns, st.st_size, wst.st_mtime_ns, wst.st_size)
+    except OSError:
+        return (st.st_mtime_ns, st.st_size, 0, 0)
+
+
 def _newest_step_info(session_id: str) -> tuple[int | None, str]:
     """The newest reached step's (status, live_action) from the conversation's own db, read-only.
 
@@ -461,8 +478,13 @@ def _newest_step_info(session_id: str) -> tuple[int | None, str]:
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
         return None, ""  # "agy:<member>" before its conversation is known, or anything odd
     path = home() / "conversations" / f"{session_id}.db"
-    if not path.is_file():
+    sig = _db_sig(path)
+    if sig is None:
         return None, ""
+    cache_key = str(path)
+    hit = _step_info_cache.get(cache_key)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
     try:
         con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
     except sqlite3.Error:
@@ -486,22 +508,28 @@ def _newest_step_info(session_id: str) -> tuple[int | None, str]:
     finally:
         con.close()
     if not rows or not isinstance(rows[0][1], int):
-        return None, ""
-    newest_status = rows[0][1]
-    if newest_status not in (*STEP_AT_WORK, STEP_WAITING):
-        return newest_status, ""
-    action = ""
-    for step_type, st, meta in rows:
-        if not isinstance(st, int) or st not in (*STEP_AT_WORK, STEP_WAITING):
-            continue
-        if isinstance(step_type, int) and step_type == STEP_TOOL_CALL:
-            label = _step_action(step_type, st, meta)
-            if label:
-                action = label
-                break
-    if not action and newest_status == STEP_GENERATING:
-        action = "Replying"
-    return newest_status, action
+        res: tuple[int | None, str] = (None, "")
+    else:
+        newest_status = rows[0][1]
+        if newest_status not in (*STEP_AT_WORK, STEP_WAITING):
+            res = (newest_status, "")
+        else:
+            action = ""
+            for step_type, st, meta in rows:
+                if not isinstance(st, int) or st not in (*STEP_AT_WORK, STEP_WAITING):
+                    continue
+                if isinstance(step_type, int) and step_type == STEP_TOOL_CALL:
+                    label = _step_action(step_type, st, meta)
+                    if label:
+                        action = label
+                        break
+            if not action and newest_status == STEP_GENERATING:
+                action = "Replying"
+            res = (newest_status, action)
+    if len(_step_info_cache) >= 128:
+        _step_info_cache.clear()
+    _step_info_cache[cache_key] = (sig, res)
+    return res
 
 
 def _newest_step(session_id: str) -> int | None:
@@ -644,6 +672,9 @@ def _running_agys() -> list[str] | None:
     return None if found is None else [sid for _, sid in found]
 
 
+_REAL_RUNNING_AGYS = _running_agys
+
+
 def choose_pid(processes: list[tuple[int, str]], session_id: str, loaded: set[str]) -> int | None:
     """The pid of the agy that holds this conversation, or None where that is not certain. One that
     resumed it names it on its command line: it is that one, unless two name it. One started fresh names
@@ -661,13 +692,21 @@ def choose_pid(processes: list[tuple[int, str]], session_id: str, loaded: set[st
     return fresh[0] if unnamed == {session_id} else None
 
 
-def pid_for(session_id: str) -> int | None:
+def pid_for(session_id: str, processes: list[tuple[int, str]] | None = None,
+            loaded: set[str] | None = None) -> int | None:
     """The pid of the agy running this conversation (choose_pid), None where it is not certain or
     processes are not listed here."""
-    processes = _agy_processes()
-    if not processes:
+    procs = _agy_processes() if processes is None else processes
+    if not procs:
         return None
-    return choose_pid(processes, session_id, _loaded_live(_rows(), processes))
+    if loaded is None:
+        named = [pid for pid, sid in procs if sid == session_id]
+        if named:
+            return named[0] if len(named) == 1 else None
+        if sum(1 for _, sid in procs if not sid) != 1:
+            return None
+        loaded = _loaded_live(_rows(), procs)
+    return choose_pid(procs, session_id, loaded)
 
 
 def _started(pid: int) -> datetime | None:
@@ -684,7 +723,7 @@ def _started(pid: int) -> datetime | None:
         return None
 
 
-def background_work(session_id: str) -> list[str]:
+def background_work(session_id: str, processes: list[tuple[int, str]] | None = None) -> list[str]:
     """The commands this conversation's agy still runs in the background, in a few words each. Only
     those begun since that agy started count: a command left running by an agy that has since gone, and
     never reported ended, is not running. Nothing where its agy is not known for certain (pid_for) or its
@@ -692,7 +731,7 @@ def background_work(session_id: str) -> list[str]:
     tasks = _read_transcript(transcript_path(session_id)).get("tasks")
     if not tasks:
         return []
-    pid = pid_for(session_id)
+    pid = pid_for(session_id) if processes is None else pid_for(session_id, processes=processes)
     started = _started(pid) if pid else None
     if started is None:
         return []
@@ -810,12 +849,16 @@ def _loaded_live(rows: list[dict], processes: list[tuple[int, str]] | None = Non
     return found
 
 
-def open_conversations(rows: list[dict] | None = None) -> set[str] | None:
+def open_conversations(rows: list[dict] | None = None,
+                       processes: list[tuple[int, str]] | None = None) -> set[str] | None:
     """The agy conversations open now: those a running agy resumed by id, any conversation actively
     holding a live SQLite .db-shm handle (e.g. switched inside agy or hosted by Antigravity), and while
     an unnamed agy runs, those the index marks loaded or holding an active WAL. None when processes are
     not listed here."""
-    agys = _running_agys()
+    if processes is not None and _running_agys is _REAL_RUNNING_AGYS:
+        agys: list[str] | None = [sid for _, sid in processes]
+    else:
+        agys = _running_agys()
     if agys is None:
         return None
     named = {sid for sid in agys if sid}
@@ -824,7 +867,8 @@ def open_conversations(rows: list[dict] | None = None) -> set[str] | None:
     live_shm = _shm_open(loaded_rows, require_loaded=not agys)
     if "" not in agys:
         return named | live_shm
-    return named | live_shm | _loaded_live(loaded_rows or [], _agy_processes())
+    procs = processes if processes is not None else _agy_processes()
+    return named | live_shm | _loaded_live(loaded_rows or [], procs)
 
 
 def live_state(session_id: str, now: datetime | None = None) -> str:
@@ -833,6 +877,9 @@ def live_state(session_id: str, now: datetime | None = None) -> str:
     if touched is None or (now or datetime.now()) - touched > LIVE_WITHIN:
         return ""
     return step_state(session_id)
+
+
+_REAL_LIVE_STATE = live_state
 
 
 def _step_info(session_id: str) -> tuple[int | None, str]:
@@ -894,7 +941,8 @@ def _refresh_live_fields(session: Session) -> dict:
     return updates
 
 
-def with_live_state(session: Session, now: datetime | None = None, opened: set[str] | None = None) -> Session:
+def with_live_state(session: Session, now: datetime | None = None, opened: set[str] | None = None, *,
+                    processes: list[tuple[int, str]] | None = None) -> Session:
     """The agy session with what it is doing now put on it, as a Claude session's live state is.
     Open in an agy (opened: open_conversations()), it is open: at work, waiting for your OK, or at its
     prompt ("idle": waiting for you). Not known to be open, it is open only while its db says it is at
@@ -908,7 +956,8 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
         if status == _DB_LOCKED and session.exit is Exit.RUNNING and session.live_state:
             return session  # transient SQLite checkpoint lock: hold current state instead of flickering
         state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else "idle"
-        work = background_work(session.session_id) if state == "idle" else []  # its turn over: what it left running
+        work = (background_work(session.session_id) if processes is None
+                else background_work(session.session_id, processes=processes)) if state == "idle" else []
         if work:
             state = "aside"
         last_action = action if state in LIVE_STATES else ""
@@ -919,22 +968,29 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
             return session  # resting: store.rest's word for a team member's idle
         return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=kept_state, aside=work,
                        last_action=last_action, **extra)
-    touched = _db_touched(session.session_id)
-    if touched is not None and (now or datetime.now()) - touched <= LIVE_WITHIN:
-        status, action = _step_info(session.session_id)
-        if status == _DB_LOCKED and session.exit is Exit.RUNNING:
-            return session  # transient SQLite lock while active: do not drop offline
-        state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else ""
+    if live_state is not _REAL_LIVE_STATE:
+        state = live_state(session.session_id, now)
         if state:
-            last_action = action if state in LIVE_STATES else ""
-            extra = _refresh_live_fields(session)
-            if ((session.exit, session.status, session.live_state, session.last_action)
-                    == (Exit.RUNNING, Status.RUNNING, state, last_action) and not extra):
+            if (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, state):
                 return session
-            return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
-                           last_action=last_action, **extra)
-    elif session.exit is Exit.RUNNING and _step_info(session.session_id)[0] == _DB_LOCKED:
-        return session  # transient SQLite lock while active: do not drop offline
+            return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
+    else:
+        touched = _db_touched(session.session_id)
+        if touched is not None and (now or datetime.now()) - touched <= LIVE_WITHIN:
+            status, action = _step_info(session.session_id)
+            if status == _DB_LOCKED and session.exit is Exit.RUNNING:
+                return session  # transient SQLite lock while active: do not drop offline
+            state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else ""
+            if state:
+                last_action = action if state in LIVE_STATES else ""
+                extra = _refresh_live_fields(session)
+                if ((session.exit, session.status, session.live_state, session.last_action)
+                        == (Exit.RUNNING, Status.RUNNING, state, last_action) and not extra):
+                    return session
+                return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
+                               last_action=last_action, **extra)
+        elif session.exit is Exit.RUNNING and _step_info(session.session_id)[0] == _DB_LOCKED:
+            return session  # transient SQLite lock while active: do not drop offline
     closed = (opened is not None and _CONVERSATION_ID.fullmatch(session.session_id or "") is not None
               and session.live_state in ("idle", "resting", "aside"))
     if session.exit is Exit.RUNNING and (session.live_state in LIVE_STATES or closed):
@@ -944,23 +1000,46 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
 
 def live_updates(known: dict[str, Session], now: datetime | None = None) -> dict[str, Session]:
     """For a live poll (the dashboard's, the desktop store's): session id -> the agy sessions among
-    `known` whose live state changed (with_live_state), and only those. The processes are listed
-    once, and only with an agy session among them."""
+    `known` whose live state changed (with_live_state), plus any newly opened agy sessions not yet
+    in `known`. Processes are listed once per poll."""
     changed: dict[str, Session] = {}
     if not any(s.cli == "agy" for s in known.values()):
-        return changed
-    opened = open_conversations()
+        from . import clis
+
+        if "agy" not in clis.enabled():
+            return changed
+    procs = _agy_processes() if _running_agys is _REAL_RUNNING_AGYS else None
+    opened = open_conversations(processes=procs)
     for sid, old in known.items():
-        fresh = with_live_state(old, now, opened)
+        fresh = with_live_state(old, now, opened, processes=procs)
         if fresh is not old:
             changed[sid] = fresh
+    if opened:
+        missing = {sid for sid in opened if sid not in known and _CONVERSATION_ID.fullmatch(sid)}
+        if missing:
+            for row in _rows():
+                sid = str(row.get("conversation_id") or "")
+                if sid not in missing:
+                    continue
+                built = _session_from_row(row, opened=opened, processes=procs)
+                if built is not None and built.entrypoint in ("", "cli"):
+                    changed[sid] = built
     return changed
 
 
 def user_events(path: Path) -> list[dict]:
-    """User prompts from an agy transcript.jsonl, for team conversation logs."""
-    if path.suffix != ".jsonl" or not path.is_file():
+    """User prompts from an agy transcript.jsonl, cached by (mtime_ns, size), for team conversation logs."""
+    if path.suffix != ".jsonl":
         return []
+    try:
+        st = path.stat()
+    except OSError:
+        return []
+    sig = (st.st_mtime_ns, st.st_size)
+    key = str(path)
+    hit = _user_events_cache.get(key)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
     out: list[dict] = []
     try:
         with path.open("r", encoding="utf-8", errors="replace") as f:
@@ -980,6 +1059,9 @@ def user_events(path: Path) -> list[dict]:
                     out.append({"kind": "you", "at": _when(record.get("created_at")) or datetime.now(), "text": text})
     except OSError:
         return out
+    if len(_user_events_cache) >= 128:
+        _user_events_cache.clear()
+    _user_events_cache[key] = (sig, out)
     return out
 
 
@@ -1080,50 +1162,61 @@ def _is_background(folder: str) -> bool:
         return False
 
 
+def _session_from_row(row: dict, *, opened: set[str] | None = None,
+                      processes: list[tuple[int, str]] | None = None) -> Session | None:
+    sid = str(row.get("conversation_id") or "")
+    last = _when(row.get("last_modified_time"))
+    if not sid or last is None or row.get("nesting_depth"):
+        return None
+    folder = _folder(row.get("workspace_uris"))
+    if _is_background(folder):
+        return None
+    title = str(row.get("title") or row.get("preview") or "").strip()
+    preview = str(row.get("preview") or "").strip()
+    status = str(row.get("status") or "")
+    tpath = transcript_path(sid)
+    meta = _read_transcript(tpath) if tpath.is_file() else {}
+    tag = meta.get("tag") or team_tag(preview) or team_tag(title)
+    first_prompt = meta.get("first_prompt") or preview or title
+    session = Session(
+        session_id=sid,
+        path=tpath if tpath.is_file() else home() / "conversations" / f"{sid}.db",
+        cli="agy",
+        cwd=folder,
+        title=tag or _shorten(title or "(untitled)", 80),
+        first_prompt=_shorten(first_prompt, 300),
+        last_prompt=_shorten(meta.get("last_prompt") or "", 300),
+        last_reply=_shorten(meta.get("last_reply") or "", 400),
+        entrypoint="tool-call" if _is_tool_call(folder) else "cli",
+        started=meta.get("started"),
+        last_active=last,
+        exit=Exit.UNKNOWN,
+        size=int(meta.get("size") or row.get("step_count") or 0),
+        model=str(meta.get("model") or ""),
+        context=int(meta.get("context") or 0),
+        files=list(meta.get("files") or ()),
+        context_size=agystatus.context_size(sid),  # the window agy told its status line, when tabmancer keeps that
+    )
+    if row.get("killed") or row.get("not_fully_idle"):
+        session.status = Status.CUT_OFF  # stopped while still working, unless an agy has it open (below)
+    elif status.endswith("IDLE"):
+        session.status = Status.DONE
+    return with_live_state(session, opened=opened, processes=processes)
+
+
 def find(days: float = 14) -> list[Session]:
     since = datetime.now() - timedelta(days=days)
     sessions = []
     rows = _rows()
-    opened = open_conversations(rows) if rows else None
+    procs = _agy_processes() if rows and _running_agys is _REAL_RUNNING_AGYS else None
+    opened = open_conversations(rows, processes=procs) if rows else None
     for row in rows:
-        sid = str(row.get("conversation_id") or "")
         last = _when(row.get("last_modified_time"))
-        if not sid or last is None or last < since or row.get("nesting_depth"):
-            continue  # nested ones are subagents of another conversation
-        folder = _folder(row.get("workspace_uris"))
-        if _is_background(folder):
-            continue  # tabmancer's own call (a summary, the router), not a conversation of yours
-        title = str(row.get("title") or row.get("preview") or "").strip()
-        preview = str(row.get("preview") or "").strip()
-        status = str(row.get("status") or "")
-        tpath = transcript_path(sid)
-        meta = _read_transcript(tpath) if tpath.is_file() else {}
-        tag = meta.get("tag") or team_tag(preview) or team_tag(title)
-        first_prompt = meta.get("first_prompt") or preview or title
-        session = Session(
-            session_id=sid,
-            path=tpath if tpath.is_file() else home() / "conversations" / f"{sid}.db",
-            cli="agy",
-            cwd=folder,
-            title=tag or _shorten(title or "(untitled)", 80),
-            first_prompt=_shorten(first_prompt, 300),
-            last_prompt=_shorten(meta.get("last_prompt") or "", 300),
-            last_reply=_shorten(meta.get("last_reply") or "", 400),
-            entrypoint="tool-call" if _is_tool_call(folder) else "cli",
-            started=meta.get("started"),
-            last_active=last,
-            exit=Exit.UNKNOWN,
-            size=int(meta.get("size") or row.get("step_count") or 0),
-            model=str(meta.get("model") or ""),
-            context=int(meta.get("context") or 0),
-            files=list(meta.get("files") or ()),
-            context_size=agystatus.context_size(sid),  # the window agy told its status line, when tabmancer keeps that
-        )
-        if row.get("killed") or row.get("not_fully_idle"):
-            session.status = Status.CUT_OFF  # stopped while still working, unless an agy has it open (below)
-        elif status.endswith("IDLE"):
-            session.status = Status.DONE
-        sessions.append(with_live_state(session, opened=opened))
+        if last is None or last < since:
+            continue
+        built = _session_from_row(row, opened=opened, processes=procs)
+        if built is not None:
+            sessions.append(built)
     return sessions
 
 

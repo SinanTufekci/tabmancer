@@ -260,6 +260,18 @@ def test_a_team_without_agy_has_no_agy_quota(fake_home, tmp_path, monkeypatch, q
     assert TeamStore("shop").poll().agy_quota == {}
 
 
+def test_bus_needs_agy_scan_reads_team_presence_with_single_arg(tmp_path, monkeypatch):
+    """Regression: _bus_needs_agy_scan must call teambus.read_presence(team_name), not (team_name, member)."""
+    from tabmancer import teambus, teams
+
+    team = teams.new_team("buscheck", str(tmp_path), "Goal", teams.parse_members("worker: tasks @agy"))
+    monkeypatch.setattr(teambus, "read_presence", lambda name: {
+        "worker": {"session_id": "11111111-1111-1111-1111-111111111111", "runner_alive": True}
+    } if name == "buscheck" else {})
+    assert store._bus_needs_agy_scan({"buscheck": team}, set()) is True
+    assert store._bus_needs_agy_scan({"buscheck": team}, {"11111111-1111-1111-1111-111111111111"}) is False
+
+
 def test_team_hours_counts_the_teams_sessions_today_only():
     now = datetime(2026, 11, 23, 15, 30)
 

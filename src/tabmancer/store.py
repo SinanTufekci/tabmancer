@@ -167,10 +167,11 @@ def _bus_needs_agy_scan(saved: dict[str, teams.Team], known_ids: set[str]) -> bo
             continue
         if not any(m.cli == "agy" for m in team.members):
             continue
+        presence = teambus.read_presence(name)
         for member in team.members:
             if member.cli != "agy":
                 continue
-            pres = teambus.read_presence(name, member.name)
+            pres = presence.get(member.name)
             sid = str(pres.get("session_id") or "") if isinstance(pres, dict) else ""
             if sid and sid not in known_ids:
                 return True
