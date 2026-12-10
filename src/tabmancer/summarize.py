@@ -174,6 +174,19 @@ def backend() -> str:
     return "claude"
 
 
+def asker_label(claude_model: str = "") -> str:
+    """Human label of the CLI/model that will handle a background ask() right now.
+    Reflects clis.main_cli() dynamically instead of hardcoding 'sonnet'/'haiku'/'Claude'."""
+    if backend() == "agy":
+        from . import agy
+
+        model, _ = agy.resolve("")
+        if model:
+            return f"{agy.NAME} · {agy.label(model)}"
+        return agy.NAME
+    return claude_model or "Claude"
+
+
 def ask(prompt: str, model: str, timeout: float = 180, effort: str = "") -> str:
     """One answer to a prompt, from the CLI backend() names. model and effort are Claude Code's and
     go to claude only: agy always runs the chain's model (agy.resolve), and none when the chain is

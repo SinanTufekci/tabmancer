@@ -94,10 +94,11 @@ def pills(words: list[str], picked: str) -> str:
 
 def member_words(member: teams.Member) -> str:
     """What a member runs, as its line in the drawing says it: an agy member the model agy will run (its chain,
-    never a Claude model), a Claude Code one its pick."""
+    never a Claude model, with its effort), a Claude Code one its pick."""
     if member.cli == "agy":
         model, why = agy.resolve(member.model)
-        return f"{agy.NAME} · {agy.name(model)}" if model else f"{agy.NAME} · no model now: {why}"
+        shown = agy.label(model) or agy.name(model)
+        return f"{agy.NAME} · {shown}" if model else f"{agy.NAME} · no model now: {why}"
     return member.pick.words() or "default"
 
 
@@ -186,7 +187,9 @@ class NewTeamDialog(QDialog):
         self.answered = False
         self.asking = False  # Ctrl+R: Claude is being asked for a line-up
         self.improving: str | None = None  # Ctrl+E: the goal being rewritten, as it was sent
-        self.improve_note = Improving(teamforms.GOAL_NOTE, f"improving the goal with {improve.MODEL}", clock)
+        self.improve_note = Improving(
+            teamforms.GOAL_NOTE, lambda: f"improving the goal with {summarize.asker_label(improve.MODEL)}", clock,
+        )
         self.clock = clock
         self.setWindowTitle(teamforms.TITLE)
         self.setWindowModality(Qt.WindowModality.WindowModal)

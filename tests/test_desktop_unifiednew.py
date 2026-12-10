@@ -209,7 +209,7 @@ def test_router_can_switch_from_session_to_mixed_team_with_auto_name(qapp, world
     assert dialog.mode == unifiednew.TEAM_MODE
     assert dialog.team_name.text() == "checkout-flow"
     drawn = text_of(dialog.team_drawn)
-    assert "Antigravity · Neon" in drawn and "Codex · gpt-5.4" in drawn and "Claude · opus" in drawn
+    assert "Antigravity · Neon (High)" in drawn and "Codex · gpt-5.4" in drawn and "Claude · opus" in drawn
     assert "Router → New team" in text_of(dialog.route_banner)
     key(dialog.team_name, Qt.Key.Key_S, CTRL)
     assert len(opened.teams) == 1 and isinstance(opened.teams[0], teams.Team)
@@ -309,3 +309,163 @@ def test_team_features_preserved_presets_lead_decides_background_and_role_dialog
     qapp.processEvents()
     key(dialog.team_name, Qt.Key.Key_S, CTRL)
     assert len(opened.teams) == 1 and opened.teams[0].decide == 3 and opened.teams[0].background
+
+
+def test_agy_model_discovery_and_effort_selector_in_unified_dialog(qapp, world, opened, monkeypatch):
+    monkeypatch.setattr(agy, "_last_models_read", None)
+    monkeypatch.setattr(agy, "_run_models", lambda timeout: (
+        "Fetching available models...\n"
+        "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+        "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n"
+        "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+        "gemini-4-neon-low\tGemini 4 Neon (Low)\n"
+        "gemini-4-carbon-high\tGemini 4 Carbon (High)\n"
+        "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n"
+        "gemini-4-carbon-low\tGemini 4 Carbon (Low)\n"
+        "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+        "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+        "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n"
+    ))
+    monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: (model or NEON, ""))
+    assert agy.refresh_models()
+
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.cli_picked("agy")
+    qapp.processEvents()
+    assert dialog.row_widgets["agy-model"].isVisible()
+    assert dialog.row_widgets["agy-effort"].isVisible()
+    assert dialog.rows["agy-model"].words == ["chain", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"]
+    assert not any(agy.is_claude(w) for w in dialog.rows["agy-model"].words)
+    assert "auto (High)" in dialog.rows["agy-effort"].labels.values()
+    assert "Antigravity · Neon (High)" in text_of(dialog.opens_card.title)
+
+    # Picking Carbon switches effort row to Carbon's own tiers (no XHigh)
+    dialog.rows["agy-model"].pick("gemini-4-carbon")
+    qapp.processEvents()
+    assert dialog.rows["agy-effort"].words == ["low", "medium", "high"]
+    dialog.rows["agy-effort"].pick("medium")
+    qapp.processEvents()
+    assert dialog.session_pick() == picks.Pick("gemini-4-carbon-medium")
+    assert "Antigravity · Carbon (Medium)" in text_of(dialog.opens_card.title)
+    assert "Carbon (Medium)" in text_of(dialog.pick_words)
+
+    # Picking chain + xhigh uses Neon XHigh
+    dialog.rows["agy-model"].pick("chain")
+    qapp.processEvents()
+    dialog.rows["agy-effort"].pick("xhigh")
+    qapp.processEvents()
+    assert dialog.session_pick() == picks.Pick("gemini-4-neon-xhigh")
+    assert "Antigravity · Neon (XHigh)" in text_of(dialog.opens_card.title)
+
+
+def test_stale_route_discarded_when_prompt_changes_and_fallback_banner_shown(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText("Build Stripe checkout with backend, frontend and review")
+    world.gate = threading.Event()
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: world.routed)
+    # User edits prompt while router is in flight -> cancels pending route
+    dialog.prompt.setPlainText("Fix one small typo in docs")
+    assert not dialog.routing and not dialog.route_banner.isVisible()
+    world.gate.set()
+    opened.asker.settle()
+    qapp.processEvents()
+    assert dialog.mode == unifiednew.SESSION_MODE  # stale NEW_TEAM plan was NOT applied
+
+    # Fallback (guessed) plan displays clearly in amber and resets stale Claude pills
+    dialog.rows["model"].pick("opus")
+    dialog.rows["effort"].pick("max")
+    world.plan = unirouter.Plan(
+        kind=unirouter.SINGLE,
+        why="Fallback (timed out): focused task fits a single Claude Code session",
+        cli="claude",
+        pick=picks.Pick("haiku", "", "200k"),
+        guessed=True,
+    )
+    world.gate = None
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: not dialog.routing and dialog.last_plan is not None)
+    assert dialog.rows["model"].value == "haiku"
+    assert dialog.rows["effort"].value == picks.DEFAULT  # reset, not stuck at 'max'
+    assert "Fallback → Session" in text_of(dialog.route_banner)
+
+
+def test_unified_dialog_layout_has_no_overlaps_or_clipping_in_team_mode(qapp, world, opened):
+    shop_team = teams.new_team("shop", world.shop, "Storefront",
+                               teams.parse_members("lead: lead\napi: api", lead_ok=True))
+    dialog = opened.make(
+        mode=unifiednew.TEAM_MODE,
+        ticked={folder_key(world.shop)},
+        working=[(shop_team, {"lead", "api"})],
+    )
+    dialog.prompt.setPlainText("Line 1\nLine 2\nLine 3\nLine 4\nLine 5")
+    dialog.improve_note.outcome = ("✓ improved (132 → 149 words) · Ctrl+Z puts yours back", "#22c55e")
+    dialog.improve_note.about = dialog.prompt.toPlainText()
+    dialog.apply_plan(unirouter.Plan(
+        kind=unirouter.NEW_TEAM,
+        why="Backend, frontend, panels, wrapped, and space can run cleanly in parallel",
+        team_name="demo-upgrade",
+        lines=(
+            "lead: coordinates upgrade @opus @high\n"
+            "api: backend endpoints [src/api] @sonnet @medium\n"
+            "ui: desktop panels [src/ui] @agy\n"
+            "tests: automated test suite [tests] @codex @gpt-5.4\n"
+            "docs: user guides [docs] @haiku @low"
+        ),
+        count=4,
+        lead=True,
+    ))
+    dialog.resize(1140, 740)
+    qapp.processEvents()
+
+    # 1. Zero overlap inside Goal card: prompt -> prompt_bar_holder -> at_work -> route_banner
+    prompt_rect = dialog.prompt.geometry()
+    bar_rect = dialog.prompt_bar_holder.geometry()
+    at_work_rect = dialog.at_work.geometry()
+    banner_rect = dialog.route_banner.geometry()
+    assert dialog.at_work.isVisible() and dialog.route_banner.isVisible()
+    assert prompt_rect.bottom() < bar_rect.top()
+    assert bar_rect.bottom() < at_work_rect.top()
+    assert at_work_rect.bottom() < banner_rect.top()
+    assert not prompt_rect.intersects(bar_rect)
+
+    # 2. Banners are tall enough for their wrapped label content (not vertically clipped)
+    assert dialog.at_work.height() >= dialog.at_work.label.sizeHint().height()
+    assert dialog.route_banner.height() >= dialog.route_banner.label.sizeHint().height()
+
+    # 3. Project list disables horizontal scrollbar and fits Antigravity without clipping
+    assert dialog.folders.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    api_row = dialog.folders.item(1).text()
+    assert "Antigravity" in api_row
+
+    # 4. Preview card uses a QScrollArea, right column fits horizontally without clipping, and cards do not overlap
+    assert dialog.team_drawn_scroll.widget() is dialog.team_drawn
+    assert dialog.folders_card.width() >= 400
+    assert dialog.right_scroll.width() >= 560
+    assert dialog.right_pane.width() <= dialog.right_scroll.viewport().width()
+    assert dialog.prompt_card.geometry().bottom() < dialog.team_card.geometry().top()
+    assert dialog.team_card.geometry().bottom() < dialog.team_preview_card.geometry().top()
+    assert "Antigravity · Neon (High)" in text_of(dialog.team_drawn)
+
+
+def test_improve_and_route_labels_reflect_active_backend_dynamically(qapp, world, opened, monkeypatch):
+    from tabmancer import summarize
+
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText("Refactor the session parser cleanly")
+
+    monkeypatch.setattr(summarize, "backend", lambda: "claude")
+    dialog.improve_note.since = dialog.clock()
+    dialog.show_improving()
+    assert f"improving with {improve.MODEL}" in text_of(dialog.improve_line)
+
+    # Switching main CLI / backend after dialog opened updates both improve and route labels dynamically
+    monkeypatch.setattr(summarize, "backend", lambda: "agy")
+    dialog.show_improving()
+    assert "improving with Antigravity · Neon (High)" in text_of(dialog.improve_line)
+    dialog.improve_note.since = None
+
+    dialog.routing = True
+    dialog.route_since = dialog.clock()
+    dialog.show_route_banner()
+    assert "Routing with Antigravity · Neon (High)" in text_of(dialog.route_banner)

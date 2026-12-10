@@ -459,7 +459,13 @@ class TeamForm:
     def preview(self, fields: Fields, asking: bool = False) -> Preview:
         """What opens and how, or what is still needed (asking: Ctrl+R's answer is awaited)."""
         if asking:
-            return Preview("Asking Claude…", asking=True, head=[(ASKING, "muted")])
+            from . import summarize
+
+            who = summarize.asker_label("Claude")
+            head_text = ASKING if who == "Claude" else (
+                f"Asking {who} for a line-up for the goal: your plan, your default model, about half a minute…"
+            )
+            return Preview(f"Asking {who}…", asking=True, head=[(head_text, "muted")])
         missing = self.missing(fields)
         if missing:
             return Preview("Will open", missing=missing, loud=self.tried)

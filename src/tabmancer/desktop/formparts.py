@@ -67,19 +67,42 @@ class Choice(QWidget):
         self.accent = accent
         self.value = value if value in self.words else self.words[0]
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(0, 0, 0, 0)
+        self._row.setSpacing(6)
         self.group = QButtonGroup(self)
+        self.group.idClicked.connect(self.picked)
+        self._build_buttons()
+        self.draw()
+
+    def _build_buttons(self) -> None:
+        for btn in list(self.group.buttons()):
+            self.group.removeButton(btn)
+            btn.deleteLater()
+        while self._row.count():
+            self._row.takeAt(0)
         for index in range(len(self.words)):
             pill = QPushButton()
             pill.setFont(look.font(9))
             pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the Choice has the focus, its words the mark
             pill.setCursor(Qt.CursorShape.PointingHandCursor)
             self.group.addButton(pill, index)
-            row.addWidget(pill)
-        row.addStretch(1)
-        self.group.idClicked.connect(self.picked)
+            self._row.addWidget(pill)
+        self._row.addStretch(1)
+
+    def set_options(self, words: Iterable[str], value: str, labels: dict[str, str] | None = None) -> None:
+        """Replace the choice's words, labels, and active value in place without emitting `changed`."""
+        new_words = picks.choices(words, value)
+        new_labels = dict(labels or {})
+        new_value = value if value in new_words else new_words[0]
+        if new_words == self.words and new_labels == self.labels and new_value == self.value:
+            return
+        rebuild = new_words != self.words
+        self.words = new_words
+        self.labels = new_labels
+        self.value = new_value
+        if rebuild:
+            self._build_buttons()
         self.draw()
 
     def pick(self, value: str) -> None:

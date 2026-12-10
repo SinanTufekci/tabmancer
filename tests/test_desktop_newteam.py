@@ -212,7 +212,7 @@ def test_ctrl_r_suggests_a_line_up_off_the_thread(qapp, world, opened):
     ctrl(dialog.name, Qt.Key.Key_R)
     until(qapp, lambda: world.asked)
     assert world.asked[0][1] is not MAIN
-    assert "Asking Claude" in text_of(dialog.preview)
+    assert f"Asking {summarize.asker_label('Claude')}" in text_of(dialog.preview)
     ctrl(dialog.name, Qt.Key.Key_R)  # asked once at a time
     world.gate.set()
     until(qapp, lambda: not dialog.asking)

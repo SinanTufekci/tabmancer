@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import agy, clis, errorlog, improve, newforms, picks, router
+from .. import agy, clis, errorlog, improve, newforms, picks, router, summarize
 from ..newforms import Project
 from . import look
 from .formparts import Card, Choice, keys_html
@@ -70,11 +70,18 @@ def improve_now(text: str, folders: list[str]) -> tuple[str, str, str]:
 
 
 def quota_now() -> bool:
-    """agy's quota read (a few seconds, no quota spent): whether it was."""
+    """agy's quota and available models read (a few seconds, no quota spent): whether either updated."""
+    got_quota = False
+    got_models = False
     try:
-        return agy.refresh_quota()
+        got_quota = agy.refresh_quota()
     except Exception:  # noqa: BLE001 - not read: the chain's line says what it knew
-        return False
+        got_quota = False
+    try:
+        got_models = agy.refresh_models()
+    except Exception:  # noqa: BLE001 - not read: falls back to cached models or chain
+        got_models = False
+    return got_quota or got_models
 
 
 class Asker(QObject):
@@ -132,10 +139,10 @@ def put_improved(box: QPlainTextEdit, sent: str, better: str, why: str) -> tuple
 
 
 class Improving:
-    """Ctrl+E's line under its box: what the key does; while Claude rewrites, that it is at it and for how long
-    (the box takes no typing meanwhile); then how it went, kept until the text changes."""
+    """Ctrl+E's line under its box: what the key does; while the model rewrites, that it is at it and for how
+    long (the box takes no typing meanwhile); then how it went, kept until the text changes."""
 
-    def __init__(self, idle: str, doing: str, clock: Callable[[], float]) -> None:
+    def __init__(self, idle: str, doing: str | Callable[[], str], clock: Callable[[], float]) -> None:
         self.idle, self.doing, self.clock = idle, doing, clock
         self.since: float | None = None
         self.outcome: tuple[str, str] | None = None  # words, colour
@@ -144,7 +151,8 @@ class Improving:
     def html(self, text: str) -> str:
         if self.since is not None:
             now = self.clock()
-            return look.span(f"{SPIN[int(now * 8) % len(SPIN)]} {self.doing} · {int(now - self.since)}s",
+            doing = self.doing() if callable(self.doing) else self.doing
+            return look.span(f"{SPIN[int(now * 8) % len(SPIN)]} {doing} · {int(now - self.since)}s",
                              f"bold {look.AMBER}")
         if self.outcome is not None and text == self.about:
             return look.span(self.outcome[0], f"bold {self.outcome[1]}")
@@ -212,7 +220,9 @@ class NewSessionDialog(QDialog):
         self.clock = clock
         self.answered = False
         self.improving: str | None = None  # Ctrl+E: the first message being rewritten, as it was sent
-        self.improve_note = Improving(newforms.MESSAGE_NOTE, f"improving with {improve.MODEL}", clock)
+        self.improve_note = Improving(
+            newforms.MESSAGE_NOTE, lambda: f"improving with {summarize.asker_label(improve.MODEL)}", clock,
+        )
         self.setWindowTitle(newforms.TITLE)
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumSize(1000, 600)
@@ -552,6 +562,9 @@ class NewSessionDialog(QDialog):
         elif what == IMPROVE:
             self.improved(*answer)
         elif what == QUOTA and answer:
+            spec = newforms.agy_row_spec()
+            cur = self.rows["agy-model"].value
+            self.rows["agy-model"].set_options(spec.values, cur if cur in spec.values else spec.value, spec.labels)
             self.show_pick()
 
     # --- a note, Enter, Esc -----------------------------------------------------------------------------

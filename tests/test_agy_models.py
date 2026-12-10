@@ -326,3 +326,50 @@ def test_a_command_that_outlives_its_time_is_cut_off_with_its_children():
     assert time.monotonic() - started < 10
     done = agy._captured([sys.executable, "-c", "print('1.5.13')"], timeout=20)
     assert done is not None and done[0] == 0 and done[1].strip() == "1.5.13"
+
+
+MODELS_STDOUT = (
+    "Fetching available models...\n"
+    "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+    "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n"
+    "gemini-4-neon-medium\tGemini 4 Neon (Medium)\n"
+    "gemini-4-neon-low\tGemini 4 Neon (Low)\n"
+    "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n"
+    "gemini-4-carbon-high\tGemini 4 Carbon (High)\n"
+    "gemini-4-carbon-low\tGemini 4 Carbon (Low)\n"
+    "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+    "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n"
+    "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n"
+    "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+    "gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n"
+    "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n"
+    "gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n"
+)
+
+
+def test_parse_models_discovers_gemini_efforts_and_filters_barred_and_orchestrators():
+    parsed = agy.parse_models(MODELS_STDOUT)
+    ids = [mid for mid, _ in parsed]
+    assert "gemini-4-neon-high" in ids and "gemini-4-neon-xhigh" in ids
+    assert "gemini-4-carbon-medium" in ids and "gemini-4-hydrogen-low" in ids
+    assert not any(agy.barred(mid) for mid in ids)
+    assert not any("orchestrator" in mid for mid in ids)
+    assert len(ids) == 11
+
+
+def test_refresh_models_caches_and_groups_families_with_sorted_efforts(monkeypatch):
+    monkeypatch.setattr(agy, "_last_models_read", None)
+    monkeypatch.setattr(agy, "_run_models", lambda timeout: MODELS_STDOUT)
+    assert agy.refresh_models(now=NOW) is True
+    assert len(agy.load_models()) == 11
+    families = agy.model_families()
+    assert [fam["name"] for fam in families] == ["Neon", "Hydrogen", "Carbon"]  # chain families first
+    by_name = {fam["name"]: fam for fam in families}
+    assert [eff for eff, _ in by_name["Neon"]["efforts"]] == ["low", "medium", "high", "xhigh"]
+    assert [eff for eff, _ in by_name["Carbon"]["efforts"]] == ["low", "medium", "high"]
+    assert by_name["Carbon"]["default"] == "gemini-4-carbon-high"
+    assert agy.label("gemini-4-neon-xhigh") == "Neon (XHigh)"
+    assert agy.effort("gemini-4-carbon-medium") == "medium"
+    assert agy.base_model("gemini-4-carbon-medium") == "gemini-4-carbon"
+    assert agy.with_effort("gemini-4-neon-high", "xhigh", strict=True) == "gemini-4-neon-xhigh"
+    assert agy.with_effort("gemini-4-carbon-high", "xhigh", strict=True) == ""

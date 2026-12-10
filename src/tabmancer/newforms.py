@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import agy, clis, improve, picks, router, teams, workspaces
+from . import agy, clis, improve, picks, router, summarize, teams, workspaces
 from .actions import Note
 from .launch import Launch, Mode
 from .sessions import Session, folder_key
@@ -128,7 +128,7 @@ SHORT = {picks.DEFAULT: "default"}  # "your default" as the Model and Effort row
 CAP_SHORT = {picks.NO_CAP: "Claude's own"}  # no cap, as the Context row shows it
 ADVISOR_SHORT = {picks.NO_ADVISOR: "no advisor"}  # as the Advisor row shows it
 AGY_CHAIN = "chain"  # agy's Model row: the chain decides by quota (agy.pick_model)
-AGY_SHORT = {AGY_CHAIN: "chain", **{model: agy.name(model).lower() for model in agy.DEFAULT_CHAIN}}
+AGY_SHORT = {AGY_CHAIN: "chain", **{model: (agy.label(model) or agy.name(model)) for model in agy.DEFAULT_CHAIN}}
 
 ROWS = ("model", "agy-model", "effort", "cap", "advisor")
 
@@ -143,12 +143,18 @@ class Row:
     value: str
 
 
+def agy_row_spec() -> Row:
+    """The Antigravity model row: `chain` followed by selectable non-barred models with effort labels."""
+    models = agy.selectable_models()
+    labels = {AGY_CHAIN: "chain", **{m: (agy.label(m) or agy.name(m)) for m in models}}
+    return Row("agy-model", [AGY_CHAIN, *models], labels, AGY_CHAIN)
+
+
 def choices() -> list[Row]:
-    """The rows: the model above, agy's own in its place (its chain, no Claude model: agy.resolve), the
-    effort, the context cap and the advisor."""
-    chain = agy.chain()
+    """The rows: the model above, agy's own in its place (its chain + discovered non-barred models,
+    never a Claude model: agy.resolve), the effort, the context cap and the advisor."""
     return [Row("model", [picks.DEFAULT, *picks.MODELS], SHORT, picks.DEFAULT),
-            Row("agy-model", [AGY_CHAIN, *chain], {**AGY_SHORT, **{m: agy.name(m).lower() for m in chain}}, AGY_CHAIN),
+            agy_row_spec(),
             Row("effort", [picks.DEFAULT, *picks.EFFORTS], SHORT, picks.DEFAULT),
             Row("cap", [*picks.CAPS, picks.NO_CAP], CAP_SHORT, picks.default_cap()),
             Row("advisor", [picks.NO_ADVISOR, *picks.ADVISORS], ADVISOR_SHORT, picks.NO_ADVISOR)]
@@ -181,8 +187,9 @@ def pick_of(cli: str, values: dict[str, str]) -> picks.Pick:
 
 
 def pick_parts(pick: picks.Pick) -> list[str]:
-    """The pick as the card of what opens says it: 'sonnet · high', '300k context'."""
-    return [part for part in (pick.words(), f"{pick.cap} context" if picks.cap_tokens(pick.cap) else "",
+    """The pick as the card of what opens says it: 'sonnet · high', 'Neon (High)', '300k context'."""
+    model_words = agy.label(pick.model) if pick.model and agy.label(pick.model) else pick.words()
+    return [part for part in (model_words, f"{pick.cap} context" if picks.cap_tokens(pick.cap) else "",
                               f"{pick.advisor} advisor" if pick.advisor else "") if part]
 
 
@@ -192,8 +199,10 @@ def pick_words(cli: str, values: dict[str, str], focused: str | None = None) -> 
     if cli == "agy":
         chosen = values["agy-model"]
         model, why = agy_model(chosen)
-        about = agy.chain_line() if chosen == AGY_CHAIN else f"{agy.name(chosen).lower()}, {agy.chain_words(chosen)}"
-        now = f"Now: {agy.name(model)}" + (f" ({why})" if why else "") if model else f"Now: none, {why}"
+        chosen_shown = agy.label(chosen) or agy.name(chosen)
+        resolved_shown = agy.label(model) or agy.name(model)
+        about = agy.chain_line() if chosen == AGY_CHAIN else f"{chosen_shown}, {agy.chain_words(chosen)}"
+        now = f"Now: {resolved_shown}" + (f" ({why})" if why else "") if model else f"Now: none, {why}"
         return f"{about}. {now}."
     if cli != "claude":
         return f"Model and effort are for Claude Code sessions; {clis.label(cli)} uses its own settings."
@@ -329,7 +338,7 @@ def route_take(route: router.Route) -> dict[str, str]:
     row (Claude Code's stay as they were): as the chain when it is what the chain picks now, so the
     sessions still follow the quota when they open; another CLI's pick is only said."""
     if route.cli == "agy":
-        if route.pick.model in agy.chain():
+        if route.pick.model in agy.selectable_models():
             return {"agy-model": AGY_CHAIN if route.pick.model == agy.resolve("")[0] else route.pick.model}
         return {}
     if route.cli != "claude":
@@ -356,7 +365,8 @@ def route_line(cli: str, message: str, asking: bool, found: router.Route | str |
         return [("Router: ", "muted"), ("Ctrl+R", "muted-bold"), (" suggests a pick once there is a ", "muted"),
                 ("first message", "warn-bold"), (" (3 words or more).", "muted")]
     if asking:
-        doing = f"reading {agy.NAME}'s quota…" if cli == "agy" else f"asking {router.MODEL} what this needs…"
+        doing = (f"reading {agy.NAME}'s quota…" if cli == "agy"
+                 else f"asking {summarize.asker_label(router.MODEL)} what this needs…")
         return [("Router: ", "muted"), (doing, "muted"), ("  it goes in when it comes" if take_route else "", "muted")]
     if isinstance(found, router.Route):
         why = f" — {found.why}" if found.why else ""

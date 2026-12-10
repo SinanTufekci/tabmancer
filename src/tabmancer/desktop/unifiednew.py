@@ -21,24 +21,26 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QIntValidator, QKeyEvent, QKeySequence, QShortcut, QShowEvent
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIntValidator, QKeyEvent, QKeySequence, QResizeEvent, QShortcut, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QDialog,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import agy, clis, improve, newforms, picks, teamforms, teams, unirouter
+from .. import agy, clis, improve, newforms, picks, summarize, teamforms, teams, unirouter
 from ..actions import Note
 from ..launch import Launch, Mode
 from ..newforms import ADVISOR_SHORT, CAP_SHORT, Project, home_as_tilde
@@ -49,7 +51,6 @@ from .formparts import Card, Choice, keys_html
 from .handover import label
 from .naming import NameDialog
 from .newsession import (
-    HEADING,
     IMPROVE,
     QUOTA,
     ROUTE,
@@ -60,10 +61,21 @@ from .newsession import (
     FilterLine,
     FolderList,
     Improving,
-    folder_row,
     put_improved,
     quota_now,
 )
+
+PROJECT_NAME_WIDTH = 20
+PROJECT_HEADING = "  " + "PROJECT".ljust(PROJECT_NAME_WIDTH) + "SESSIONS".rjust(8) + "LAST".rjust(9) + "  CLI"
+
+
+def project_row(project: Project, ticked: bool) -> str:
+    """Compact folder row sized for the unified dialog's left column so CLI names fit without clipping."""
+    count = f"{project.sessions}" if project.sessions else "none"
+    last = newforms.ago(project.last) if project.last else ""
+    used = ", ".join(clis.short(cli) for cli in sorted(project.used - {"claude"}))
+    return (f"{'✓' if ticked else '·'} {newforms.fit(project.name, PROJECT_NAME_WIDTH).ljust(PROJECT_NAME_WIDTH)}"
+            f"{count.rjust(8)}{last.rjust(9)}" + (f"  {used}" if used else ""))
 from .newteam import RoleDialog, row, still_needed, toned
 
 SESSION_MODE, TEAM_MODE = "session", "team"
@@ -111,7 +123,7 @@ def build_launches(request: SessionRequest) -> list[Launch]:
     for cwd in request.folders:
         title = f"{Path(cwd).name or cwd}: {about or 'new'}"
         base = Launch(title=title, cwd=cwd, mode=Mode.NEW, session_id="", prompt=prompt, cli=request.cli)
-        if request.cli == "claude":
+        if request.cli in ("claude", "agy"):
             out.append(picks.fresh(base, request.pick))
         else:
             out.append(Launch(title=title, cwd=cwd, mode=Mode.NEW, session_id="", prompt=prompt, cli=request.cli,
@@ -121,13 +133,13 @@ def build_launches(request: SessionRequest) -> list[Launch]:
 
 # --- background workers ----------------------------------------------------------------------------------
 
-def route_plan_now(goal: str, folders: list[str], working: list[tuple[teams.Team, set[str]]],
-                   taken: set[str]) -> tuple[unirouter.Plan | None, str]:
-    """Run the unified router off the UI thread: (Plan, '') or (None, error)."""
+def route_plan_now(seq: int, goal: str, folders: list[str], working: list[tuple[teams.Team, set[str]]],
+                   taken: set[str]) -> tuple[int, str, unirouter.Plan | None, str]:
+    """Run the unified router off the UI thread: (seq, goal, Plan, '') or (seq, goal, None, error)."""
     try:
-        return unirouter.suggest_plan(goal, folders, working=working, taken=taken, refresh_agy=True), ""
+        return seq, goal, unirouter.suggest_plan(goal, folders, working=working, taken=taken, refresh_agy=True), ""
     except Exception as problem:  # noqa: BLE001 - any failure surfaces on the router banner
-        return None, str(problem) or type(problem).__name__
+        return seq, goal, None, str(problem) or type(problem).__name__
 
 
 def improve_prompt_now(text: str, folder: str) -> tuple[str, str, str]:
@@ -155,10 +167,11 @@ def _cli_badge(cli: str, detail: str) -> str:
 
 
 def member_words(member: teams.Member, mixed: bool = False) -> str:
-    """Format a team member's resolved CLI + model for the preview card."""
+    """Format a team member's resolved CLI + model (including effort) for the preview card."""
     if member.cli == "agy":
         model, why = agy.resolve(member.model)
-        return f"{agy.NAME} · {agy.name(model)}" if model else f"{agy.NAME} · no model now: {why}"
+        shown = agy.label(model) or agy.name(model)
+        return f"{agy.NAME} · {shown}" if model else f"{agy.NAME} · no model now: {why}"
     if member.cli == "codex":
         model = member.model if teams.CODEX_MODEL.match(member.model or "") else "default"
         return f"{clis.short('codex')} · {model}"
@@ -175,7 +188,7 @@ def draw_team(team: teams.Team) -> str:
         colour = look.AMBER if member.lead else look.CYAN
         if member.cli == "agy":
             model, why = agy.resolve(member.model)
-            detail = agy.name(model) if model else f"no model now: {why}"
+            detail = (agy.label(model) or agy.name(model)) if model else f"no model now: {why}"
             badge = _cli_badge("agy", detail)
         elif member.cli == "codex":
             model = member.model if teams.CODEX_MODEL.match(member.model or "") else "default"
@@ -282,27 +295,106 @@ class ModeSwitch(QFrame):
                 )
 
 
+class WrapLabel(QLabel):
+    """Word-wrapping RichText QLabel whose minimumSizeHint tracks its real width instead of inflating
+    height to single-word width (which otherwise forces parent QVBoxLayouts into panic-shrink overlaps)."""
+
+    def __init__(self, html: str = "", size: float = 9.5) -> None:
+        super().__init__(html)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setFont(look.ui_font(size))
+        self.setWordWrap(True)
+        self.setStyleSheet("background:transparent;")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self._last_width = 0
+
+    def _effective_width(self) -> int:
+        return self.width() if self.width() > 60 else 480
+
+    def sizeHint(self) -> QSize:
+        w = self._effective_width()
+        h = self.heightForWidth(w)
+        return QSize(w, max(h, self.fontMetrics().height() + 2))
+
+    def minimumSizeHint(self) -> QSize:
+        if self.width() > 60:
+            h = self.heightForWidth(self.width())
+            return QSize(0, max(h, self.fontMetrics().height() + 2))
+        return QSize(0, self.fontMetrics().height() + 2)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.updateGeometry()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != self._last_width:
+            self._last_width = event.size().width()
+            self.updateGeometry()
+
+
 class Callout(QFrame):
     """Subtle tinted strip with a 3px left accent bar for active-team alerts and router verdicts."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("callout")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         box = QVBoxLayout(self)
-        box.setContentsMargins(10, 6, 10, 6)
+        box.setContentsMargins(10, 5, 10, 5)
         box.setSpacing(0)
-        self.label = label("", wrap=True)
+        self.label = WrapLabel("", size=9)
         box.addWidget(self.label)
         self.hide()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        inner = max(80, width - 24)
+        return max(self.label.heightForWidth(inner), self.label.fontMetrics().height() + 2) + 10
+
+    def sizeHint(self) -> QSize:
+        w = self.width() if self.width() > 80 else 500
+        return QSize(w, self.heightForWidth(w))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, self.heightForWidth(self.width() if self.width() > 80 else 500))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.updateGeometry()
 
     def show_tone(self, html: str, accent: str, bg: str) -> None:
         self.setStyleSheet(f"QFrame#callout {{ background:{bg}; border:none;"
                            f" border-left:3px solid {accent}; border-radius:{look.RADIUS_SMALL}px; }}")
         self.label.setText(html)
         self.show()
+        self.updateGeometry()
 
     def text(self) -> str:
         return self.label.text()
+
+
+def _scroll_area(widget: QWidget, min_height: int = 92) -> QScrollArea:
+    """Frameless vertical scroll container so preview lists stay readable without clipping."""
+    area = QScrollArea()
+    area.setWidget(widget)
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    area.setMinimumHeight(min_height)
+    area.setStyleSheet(
+        "QScrollArea { background:transparent; border:none; }"
+        "QScrollArea > QWidget > QWidget { background:transparent; }"
+        "QScrollBar:vertical { background:transparent; width:6px; margin:2px 0; }"
+        f"QScrollBar::handle:vertical {{ background:{look.LINE}; border-radius:3px; min-height:24px; }}"
+        f"QScrollBar::handle:vertical:hover {{ background:{look.MUTED}; }}"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:none; }"
+    )
+    return area
 
 
 def _divider() -> QFrame:
@@ -336,9 +428,12 @@ class UnifiedNewDialog(QDialog):
         self.route_since: float | None = None
         self.last_plan: unirouter.Plan | None = None
         self.route_error = ""
+        self._route_seq = 0
+        self._routed_prompt = ""
         self.improving: str | None = None
         self.user_named = False
         self._setting_name = False
+        self._agy_families: list[dict] = []
 
         projects = list(found)
         known_keys = {folder_key(p.cwd) for p in projects}
@@ -362,11 +457,16 @@ class UnifiedNewDialog(QDialog):
 
         self.session_form = newforms.NewForm(found=projects, ticked=init_ticked)
         self.team_form = teamforms.TeamForm(set(taken), list(working))
-        self.improve_note = Improving("Ctrl+E improves · Enter adds a line", f"improving with {improve.MODEL}", clock)
+        self.improve_note = Improving(
+            "Ctrl+E improves · Enter adds a line",
+            lambda: f"improving with {summarize.asker_label(improve.MODEL)}",
+            clock,
+        )
 
         self.setWindowTitle("New session or team")
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumSize(1100, 680)
+        self.setMinimumSize(1140, 760)
+        self.resize(1200, 800)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 14, 20, 14)
@@ -397,16 +497,19 @@ class UnifiedNewDialog(QDialog):
         body.addLayout(left, 5)
 
         self.folders_card = Card("Projects")
+        self.folders_card.setMinimumWidth(420)
         self.filter = FilterLine()
         self.filter.setPlaceholderText(newforms.FILTER_PLACEHOLDER)
         self.filter.setFont(look.ui_font(10))
         self.folders_card.add(self.filter)
-        heading = label(look.span(HEADING, f"bold {look.DIM}", mono=True))
+        heading = label(look.span(PROJECT_HEADING, f"bold {look.DIM}", mono=True))
         heading.setFont(look.font(9))
         self.folders_card.add(heading)
         self.folders_card.add(_divider())
         self.folders = FolderList()
-        self.folders.setFont(look.font(9.5))
+        self.folders.setFont(look.font(9))
+        self.folders.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.folders.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.folders_card.add(self.folders, 1)
         self.folders_card.add(_divider())
         self.where_path = label("")
@@ -442,30 +545,43 @@ class UnifiedNewDialog(QDialog):
         self.runs_card.add(_row("Advisor", self.team_advisor))
         left.addWidget(self.runs_card)
 
-        # Right column: Prompt/Goal + Callouts + Mode-specific cards
-        right = QVBoxLayout()
+        # Right column: Prompt/Goal + Callouts + Mode-specific cards inside a frameless vertical scroll
+        # area so cards always keep their full unclipped height without overlapping even at smaller sizes.
+        self.right_pane = QWidget()
+        self.right_pane.setStyleSheet("background:transparent;")
+        right = QVBoxLayout(self.right_pane)
+        right.setContentsMargins(0, 0, 2, 0)
         right.setSpacing(10)
-        body.addLayout(right, 7)
+        self.right_scroll = _scroll_area(self.right_pane, min_height=200)
+        self.right_scroll.setMinimumWidth(560)
+        body.addWidget(self.right_scroll, 7)
 
         self.prompt_card = Card("Prompt")
+        self.prompt_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.prompt = QPlainTextEdit()
         self.prompt.setPlaceholderText("Describe what you want done (multi-line OK; leave empty for a clean session)")
         self.prompt.setFont(look.ui_font(10))
         self.prompt.setTabChangesFocus(True)
-        self.prompt.setMinimumHeight(98)
-        self.prompt.setMaximumHeight(108)
-        self.prompt.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.prompt.setFixedHeight(84)
+        self.prompt.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.prompt_card.add(self.prompt)
-        prompt_bar = QHBoxLayout()
-        prompt_bar.setContentsMargins(0, 2, 0, 2)
+        self.prompt_bar_holder = QWidget()
+        self.prompt_bar_holder.setStyleSheet("background:transparent;")
+        self.prompt_bar_holder.setFixedHeight(32)
+        self.prompt_bar_holder.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        prompt_bar = QHBoxLayout(self.prompt_bar_holder)
+        prompt_bar.setContentsMargins(0, 2, 0, 0)
         prompt_bar.setSpacing(8)
-        self.improve_line = label("", wrap=True)
+        self.improve_line = label("")
+        self.improve_line.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.improve_btn = _button("Improve  Ctrl+E", accent, kind="subtle")
         self.route_btn = _button("✦ Route  Ctrl+R", accent, kind="accent")
-        prompt_bar.addWidget(self.improve_line, 1)
-        prompt_bar.addWidget(self.improve_btn)
-        prompt_bar.addWidget(self.route_btn)
-        self.prompt_card.box.addLayout(prompt_bar)
+        self.improve_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.route_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        prompt_bar.addWidget(self.improve_line, 1, Qt.AlignmentFlag.AlignVCenter)
+        prompt_bar.addWidget(self.improve_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        prompt_bar.addWidget(self.route_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.prompt_card.add(self.prompt_bar_holder)
         self.at_work = Callout()
         self.prompt_card.add(self.at_work)
         self.route_banner = Callout()
@@ -481,9 +597,23 @@ class UnifiedNewDialog(QDialog):
         self.session_card.add(self.cli_row)
         self.rows: dict[str, Choice] = {}
         self.row_widgets: dict[str, QWidget] = {}
-        row_labels = {"model": "Model", "agy-model": "Model", "codex-model": "Model",
+        row_labels = {"model": "Model", "agy-model": "Model", "agy-effort": "Effort", "codex-model": "Model",
                       "effort": "Effort", "cap": "Context", "advisor": "Advisor"}
         for spec in newforms.choices():
+            if spec.name == "agy-model":
+                choice = Choice([newforms.AGY_CHAIN], newforms.AGY_CHAIN, accent, {newforms.AGY_CHAIN: "chain"})
+                choice.changed.connect(self._agy_model_changed)
+                self.rows["agy-model"] = choice
+                holder = _row("Model", choice)
+                self.row_widgets["agy-model"] = holder
+                self.session_card.add(holder)
+                agy_effort = Choice([newforms.AGY_CHAIN], newforms.AGY_CHAIN, accent, {newforms.AGY_CHAIN: "auto"})
+                agy_effort.changed.connect(self.show_session_pick)
+                self.rows["agy-effort"] = agy_effort
+                eff_holder = _row("Effort", agy_effort)
+                self.row_widgets["agy-effort"] = eff_holder
+                self.session_card.add(eff_holder)
+                continue
             choice = Choice(spec.values, spec.value, accent, spec.labels)
             choice.changed.connect(self.show_session_pick)
             self.rows[spec.name] = choice
@@ -496,6 +626,7 @@ class UnifiedNewDialog(QDialog):
         codex_holder = _row("Model", codex_choice)
         self.row_widgets["codex-model"] = codex_holder
         self.session_card.add(codex_holder)
+        self._refresh_agy_choices()
         self.pick_words = label("", wrap=True)
         self.session_card.add(self.pick_words)
         right.addWidget(self.session_card)
@@ -503,7 +634,8 @@ class UnifiedNewDialog(QDialog):
         self.opens_card = Card("Opens")
         self.opens = label("", wrap=True)
         self.opens.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.opens_card.add(self.opens, 1)
+        self.opens_scroll = _scroll_area(self.opens, min_height=88)
+        self.opens_card.add(self.opens_scroll, 1)
         self.opens_card.add(label(look.span(newforms.CLEAN, look.DIM), wrap=True))
         right.addWidget(self.opens_card, 1)
 
@@ -516,16 +648,17 @@ class UnifiedNewDialog(QDialog):
         self.team_card.add(self.name_row)
         self.preset_bar = QHBoxLayout()
         self.preset_bar.setContentsMargins(0, 2, 0, 2)
-        self.preset_bar.setSpacing(6)
+        self.preset_bar.setSpacing(4)
         self.preset_holder = QWidget()
         self.preset_holder.setStyleSheet("background:transparent;")
         self.preset_holder.setLayout(self.preset_bar)
+        self.preset_holder.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.preset_buttons: dict[str, QPushButton] = {}
         self.team_card.add(self.preset_holder)
         self.members = QPlainTextEdit(teamforms.first_lineup())
         self.members.setFont(look.font(9.5))
         self.members.setTabChangesFocus(True)
-        self.members.setMinimumHeight(102)
+        self.members.setMinimumHeight(72)
         self.team_card.add(self.members, 1)
         self.most = QLineEdit(str(teams.DECIDE_MOST))
         self.most.setValidator(QIntValidator(0, 9, self.most))
@@ -536,11 +669,12 @@ class UnifiedNewDialog(QDialog):
         right.addWidget(self.team_card, 1)
 
         self.team_preview_card = Card("Team preview")
-        self.team_preview_head = label("", wrap=True)
+        self.team_preview_head = WrapLabel("")
         self.team_preview_card.add(self.team_preview_head)
         self.team_drawn = label("", wrap=True)
         self.team_drawn.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.team_preview_card.add(self.team_drawn, 1)
+        self.team_drawn_scroll = _scroll_area(self.team_drawn, min_height=88)
+        self.team_preview_card.add(self.team_drawn_scroll, 1)
         right.addWidget(self.team_preview_card, 1)
 
         # --- Bottom footer: help/note/keys on the left, Cancel + Primary CTA on the right ---
@@ -548,10 +682,11 @@ class UnifiedNewDialog(QDialog):
         foot = QHBoxLayout()
         foot.setSpacing(12)
         foot_left = QVBoxLayout()
-        foot_left.setSpacing(3)
-        self.help = label("", wrap=True)
-        self.note = label("", wrap=True)
-        self.keys = label("", wrap=True)
+        foot_left.setSpacing(2)
+        self.help = WrapLabel("", size=8.5)
+        self.note = WrapLabel("", size=8.5)
+        self.note.hide()
+        self.keys = WrapLabel("", size=8.5)
         foot_left.addWidget(self.help)
         foot_left.addWidget(self.note)
         foot_left.addWidget(self.keys)
@@ -710,8 +845,9 @@ class UnifiedNewDialog(QDialog):
         self.session_form.listed(typed)
         self.folders.clear()
         for key, project in self.session_form.shown.items():
-            item = QListWidgetItem(folder_row(project, key in self.session_form.ticked))
+            item = QListWidgetItem(project_row(project, key in self.session_form.ticked))
             item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setToolTip(home_as_tilde(project.cwd))
             self._paint_folder(item, key)
             self.folders.addItem(item)
         if self.session_form.shown:
@@ -733,7 +869,7 @@ class UnifiedNewDialog(QDialog):
     def _paint_folder(self, item: QListWidgetItem, key: str) -> None:
         ticked = key in self.session_form.ticked
         item.setForeground(look.qcolor(look.CYAN if ticked else look.TEXT))
-        item.setFont(look.font(9.5, bold=ticked))
+        item.setFont(look.font(9, bold=ticked))
 
     def show_where_path(self) -> None:
         project = self.session_form.shown.get(self.current_key() or "")
@@ -758,7 +894,7 @@ class UnifiedNewDialog(QDialog):
                 item = self.folders.item(at)
                 k = item.data(Qt.ItemDataRole.UserRole)
                 if k in self.session_form.shown:
-                    item.setText(folder_row(self.session_form.shown[k], k in self.session_form.ticked))
+                    item.setText(project_row(self.session_form.shown[k], k in self.session_form.ticked))
                     self._paint_folder(item, k)
         else:
             if not self.session_form.toggle(key):
@@ -766,7 +902,7 @@ class UnifiedNewDialog(QDialog):
             for at in range(self.folders.count()):
                 item = self.folders.item(at)
                 if item.data(Qt.ItemDataRole.UserRole) == key:
-                    item.setText(folder_row(self.session_form.shown[key], key in self.session_form.ticked))
+                    item.setText(project_row(self.session_form.shown[key], key in self.session_form.ticked))
                     self._paint_folder(item, key)
         self.refresh_view()
 
@@ -794,28 +930,111 @@ class UnifiedNewDialog(QDialog):
             self.cli_choice.pick(cli)
         self.row_widgets["model"].setVisible(cli == "claude")
         self.row_widgets["agy-model"].setVisible(cli == "agy")
+        self.row_widgets["agy-effort"].setVisible(cli == "agy")
         self.row_widgets["codex-model"].setVisible(cli == "codex")
         for name in ("effort", "cap", "advisor"):
             self.row_widgets[name].setVisible(cli == "claude")
+        if cli == "agy":
+            self._sync_agy_efforts()
         if self.session_form.wants_quota():
             self.asker.ask(self, QUOTA, quota_now)
         self.show_session_pick()
+
+    def _refresh_agy_choices(self) -> None:
+        """Populate Antigravity model family pills and effort pills from discovered/chain models."""
+        self._agy_families = agy.model_families()
+        words = [newforms.AGY_CHAIN, *(fam["base"] for fam in self._agy_families)]
+        labels = {newforms.AGY_CHAIN: "chain", **{fam["base"]: fam["name"] for fam in self._agy_families}}
+        cur = self.rows["agy-model"].value
+        keep = cur if cur in words else newforms.AGY_CHAIN
+        self.rows["agy-model"].set_options(words, keep, labels)
+        self._sync_agy_efforts()
+
+    def _agy_family(self, base: str) -> dict | None:
+        return next((fam for fam in self._agy_families if fam["base"] == base), None)
+
+    def _sync_agy_efforts(self, preferred_effort: str | None = None) -> None:
+        """Update the Antigravity Effort pills for the currently picked model family (or active chain model)."""
+        chosen = self.rows["agy-model"].value
+        cur_eff = self.rows["agy-effort"].value if preferred_effort is None else preferred_effort
+        if chosen == newforms.AGY_CHAIN:
+            resolved, _ = agy.resolve("")
+            chain_eff = agy.effort(resolved) if resolved else ""
+            fam = self._agy_family(agy.base_model(resolved)) if resolved else None
+            effs = [eff for eff, _ in fam["efforts"]] if fam else []
+            auto_label = f"auto ({agy.effort_label(chain_eff)})" if chain_eff else "auto"
+            if len(effs) > 1:
+                words = [newforms.AGY_CHAIN, *effs]
+                labels = {newforms.AGY_CHAIN: auto_label, **{e: agy.effort_label(e) for e in effs}}
+            else:
+                words = [newforms.AGY_CHAIN]
+                labels = {newforms.AGY_CHAIN: auto_label}
+            keep = cur_eff if cur_eff in words else newforms.AGY_CHAIN
+            self.rows["agy-effort"].set_options(words, keep, labels)
+            return
+        fam = self._agy_family(chosen)
+        if fam and fam["efforts"]:
+            words = [eff for eff, _ in fam["efforts"]]
+            labels = {e: agy.effort_label(e) for e in words}
+            default_eff = agy.effort(fam["default"]) or words[0]
+            keep = cur_eff if cur_eff in words else (default_eff if default_eff in words else words[0])
+            self.rows["agy-effort"].set_options(words, keep, labels)
+            return
+        eff = agy.effort(chosen)
+        if eff:
+            self.rows["agy-effort"].set_options([eff], eff, {eff: agy.effort_label(eff)})
+        else:
+            self.rows["agy-effort"].set_options([picks.DEFAULT], picks.DEFAULT, {picks.DEFAULT: "default"})
+
+    def _agy_model_changed(self, *_value: str) -> None:
+        self._sync_agy_efforts()
+        self.show_session_pick()
+
+    def _resolve_agy_selection(self) -> tuple[str, str]:
+        """Resolve the current Antigravity Model + Effort selection to (model_id, why)."""
+        chosen = self.rows["agy-model"].value
+        eff = self.rows["agy-effort"].value
+        if chosen == newforms.AGY_CHAIN:
+            resolved, why = agy.resolve("")
+            if resolved and eff not in (newforms.AGY_CHAIN, picks.DEFAULT, ""):
+                variant = agy.with_effort(resolved, eff, strict=True)
+                if variant:
+                    return variant, why
+            return resolved, why
+        fam = self._agy_family(chosen)
+        if fam:
+            target = next((mid for e, mid in fam["efforts"] if e == eff), fam["default"])
+            return agy.resolve(target)
+        return agy.resolve(chosen)
+
+    def _select_agy_model(self, model_id: str) -> None:
+        """Select an Antigravity model (and its effort) in the Model + Effort rows."""
+        self._refresh_agy_choices()
+        if not model_id or agy.barred(model_id):
+            self.rows["agy-model"].pick(newforms.AGY_CHAIN)
+            self._sync_agy_efforts(newforms.AGY_CHAIN)
+            return
+        chain_now = agy.resolve("")[0]
+        if model_id == chain_now:
+            self.rows["agy-model"].pick(newforms.AGY_CHAIN)
+            self._sync_agy_efforts(newforms.AGY_CHAIN)
+            return
+        base = agy.base_model(model_id)
+        eff = agy.effort(model_id)
+        if base in self.rows["agy-model"].words:
+            self.rows["agy-model"].pick(base)
+            self._sync_agy_efforts(eff or None)
+        else:
+            words = [*self.rows["agy-model"].words, model_id]
+            labels = {**self.rows["agy-model"].labels, model_id: agy.label(model_id) or agy.name(model_id)}
+            self.rows["agy-model"].set_options(words, model_id, labels)
+            self._sync_agy_efforts(eff or None)
 
     def set_codex_model(self, model: str) -> None:
         wanted = model if model and teams.CODEX_MODEL.match(model) else picks.DEFAULT
         choice = self.rows["codex-model"]
         if wanted not in choice.words:
-            idx = self.session_card.box.indexOf(self.row_widgets["codex-model"])
-            old = self.row_widgets["codex-model"]
-            self.session_card.box.removeWidget(old)
-            old.deleteLater()
-            fresh = Choice([picks.DEFAULT, wanted], wanted, self.accent, {picks.DEFAULT: "default"})
-            fresh.changed.connect(self.show_session_pick)
-            self.rows["codex-model"] = fresh
-            holder = _row("Model", fresh)
-            self.row_widgets["codex-model"] = holder
-            self.session_card.box.insertWidget(idx, holder)
-            holder.setVisible(self.session_form.cli == "codex")
+            choice.set_options([picks.DEFAULT, wanted], wanted, {picks.DEFAULT: "default"})
         else:
             choice.pick(wanted)
 
@@ -827,6 +1046,9 @@ class UnifiedNewDialog(QDialog):
         if cli == "codex":
             val = self.rows["codex-model"].value
             return picks.Pick("" if val == picks.DEFAULT else val)
+        if cli == "agy":
+            model, _ = self._resolve_agy_selection()
+            return picks.Pick(model)
         return newforms.pick_of(cli, self.session_values())
 
     def focused_row(self) -> str | None:
@@ -838,6 +1060,20 @@ class UnifiedNewDialog(QDialog):
             model = self.rows["codex-model"].value
             words = (f"Codex runs {model} (-m {model})." if model != picks.DEFAULT
                      else "default: Codex uses its own configured model.")
+        elif cli == "agy":
+            chosen = self.rows["agy-model"].value
+            model, why = self._resolve_agy_selection()
+            resolved_shown = agy.label(model) or agy.name(model)
+            if chosen == newforms.AGY_CHAIN:
+                about = agy.chain_line()
+            else:
+                fam = self._agy_family(chosen)
+                target = next((mid for e, mid in (fam["efforts"] if fam else []) if e == self.rows["agy-effort"].value),
+                              fam["default"] if fam else chosen)
+                target_shown = agy.label(target) or agy.name(target)
+                about = f"{target_shown}, {agy.chain_words(target)}"
+            now = f"Now: {resolved_shown}" + (f" ({why})" if why else "") if model else f"Now: none, {why}"
+            words = f"{about}. {now}."
         else:
             words = newforms.pick_words(cli, self.session_values(), self.focused_row())
         self.pick_words.setText(look.span(words, look.MUTED))
@@ -963,15 +1199,17 @@ class UnifiedNewDialog(QDialog):
             self.preset_bar.addStretch(1)
         for name, btn in self.preset_buttons.items():
             picked = name == current
+            btn.setMinimumWidth(0)
+            btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
             if picked:
                 btn.setStyleSheet(
                     f"QPushButton {{ color:{look.TEXT}; background:{look.LIFTED}; border:none;"
-                    f" border-radius:{look.RADIUS_SMALL}px; padding:2px 9px; font-weight:600; }}"
+                    f" border-radius:{look.RADIUS_SMALL}px; padding:2px 7px; font-weight:600; }}"
                 )
             else:
                 btn.setStyleSheet(
                     f"QPushButton {{ color:{look.MUTED}; background:{look.RAISED}; border:none;"
-                    f" border-radius:{look.RADIUS_SMALL}px; padding:2px 9px; }}"
+                    f" border-radius:{look.RADIUS_SMALL}px; padding:2px 7px; }}"
                     f"QPushButton:hover {{ color:{look.TEXT}; background:{look.LIFTED}; }}"
                 )
 
@@ -1072,7 +1310,7 @@ class UnifiedNewDialog(QDialog):
         if self.session_form.cli == "claude":
             parts = newforms.pick_parts(pick)
         elif self.session_form.cli == "agy":
-            parts = [agy.name(pick.model)] if pick.model else ["no model now"]
+            parts = [agy.label(pick.model) or agy.name(pick.model)] if pick.model else ["no model now"]
         else:
             parts = [pick.model] if pick.model else ["default"]
         badge = _cli_badge(self.session_form.cli, " · ".join(parts))
@@ -1138,7 +1376,8 @@ class UnifiedNewDialog(QDialog):
         if self.routing and self.route_since is not None:
             now = self.clock()
             frame = SPIN[int(now * 8) % len(SPIN)]
-            html = look.span(f"{frame} Routing across enabled CLIs and live quotas · "
+            asker = summarize.asker_label(unirouter.MODEL)
+            html = look.span(f"{frame} Routing with {asker} across enabled CLIs and live quotas · "
                              f"{int(now - self.route_since)}s…", f"bold {look.AMBER}")
             self.route_banner.show_tone(html, look.AMBER, "#1f1910")
             return
@@ -1151,22 +1390,27 @@ class UnifiedNewDialog(QDialog):
         if self.last_plan is not None:
             plan = self.last_plan
             why = f" — {plan.why}" if plan.why else ""
+            retry = look.span("  Ctrl+R retries.", look.MUTED) if plan.guessed else ""
+            tone_accent = look.AMBER if plan.guessed else look.GREEN
+            tone_bg = "#1f1910" if plan.guessed else "#101e18"
+            prefix = "⚠ Fallback → " if plan.guessed else "✓ Router → "
             if plan.kind == unirouter.SINGLE:
                 pick_str = (newforms.pick_parts(plan.pick) if plan.cli == "claude"
-                            else ([agy.name(plan.pick.model)] if plan.cli == "agy" and plan.pick.model
+                            else ([agy.label(plan.pick.model) or agy.name(plan.pick.model)]
+                                  if plan.cli == "agy" and plan.pick.model
                                   else [plan.pick.model or "default"]))
                 summary = " · ".join([clis.label(plan.cli), *pick_str])
-                html = (look.span("✓ Router → Session ", f"bold {look.GREEN}")
+                html = (look.span(f"{prefix}Session ", f"bold {tone_accent}")
                         + look.span(f"({summary})", f"bold {look.CYAN}", mono=True)
-                        + look.span(why, look.TEXT))
-                self.route_banner.show_tone(html, look.GREEN, "#101e18")
+                        + look.span(why, look.TEXT) + retry)
+                self.route_banner.show_tone(html, tone_accent, tone_bg)
                 return
             if plan.kind == unirouter.NEW_TEAM:
                 lead_word = "with lead" if plan.lead else "as peers"
-                html = (look.span("✓ Router → New team ", f"bold {look.GREEN}")
+                html = (look.span(f"{prefix}New team ", f"bold {tone_accent}")
                         + look.span(f"({plan.team_name} · {plan.count} {lead_word})", f"bold {look.CYAN}", mono=True)
-                        + look.span(why, look.TEXT))
-                self.route_banner.show_tone(html, look.GREEN, "#101e18")
+                        + look.span(why, look.TEXT) + retry)
+                self.route_banner.show_tone(html, tone_accent, tone_bg)
                 return
             if plan.kind in (unirouter.ADD_TO, unirouter.HAS_IT):
                 verb = f"Add to {plan.team}" if plan.kind == unirouter.ADD_TO else f"Send to {plan.team}"
@@ -1204,10 +1448,23 @@ class UnifiedNewDialog(QDialog):
         else:
             words, sev = note, severity
         self.note.setText(look.span(words, SEVERITY.get(sev, look.MUTED)))
+        self.note.setVisible(bool(words))
 
     # --- Ctrl+R (Unified Router) & Ctrl+E (Improve) ------------------------------------------------------
 
     def prompt_changed(self) -> None:
+        current = self.prompt.toPlainText()
+        if current != self._routed_prompt:
+            if self.routing:
+                self._route_seq += 1
+                self.routing = False
+                self.route_since = None
+                self.route_btn.setEnabled(True)
+                if self.improving is None:
+                    self.spinner.stop()
+            if self.last_plan is not None or self.route_error:
+                self.last_plan = None
+                self.route_error = ""
         self.show_improving()
         self.refresh_view()
 
@@ -1224,15 +1481,20 @@ class UnifiedNewDialog(QDialog):
             self.members.setPlainText(self.team_form.leave_toward(self.members.toPlainText()))
         primary = folders[0] if folders else ""
         here = self.team_form.teams_here(primary) if primary else []
+        self._route_seq += 1
+        seq = self._route_seq
+        self._routed_prompt = text
         self.routing = True
         self.route_since = self.clock()
         self.route_error = ""
         self.route_btn.setEnabled(False)
         self.spinner.start()
         self.refresh_view()
-        self.asker.ask(self, ROUTE, route_plan_now, text, folders, here, set(self.team_form.taken))
+        self.asker.ask(self, ROUTE, route_plan_now, seq, text, folders, here, set(self.team_form.taken))
 
-    def routed(self, plan: unirouter.Plan | None, error: str) -> None:
+    def routed(self, seq: int, sent_text: str, plan: unirouter.Plan | None, error: str) -> None:
+        if seq != self._route_seq or self.prompt.toPlainText() != sent_text:
+            return  # prompt changed or superseded by a newer route request
         self.routing = False
         self.route_since = None
         self.route_btn.setEnabled(True)
@@ -1258,34 +1520,38 @@ class UnifiedNewDialog(QDialog):
                 self.cli_choice.pick(plan.cli)
             self.show_cli_rows()
             if plan.cli == "claude":
-                if plan.pick.model in picks.MODELS:
-                    self.rows["model"].pick(plan.pick.model)
-                if plan.pick.effort in picks.EFFORTS:
-                    self.rows["effort"].pick(plan.pick.effort)
-                if plan.pick.cap:
-                    self.rows["cap"].pick(plan.pick.cap)
+                self.rows["model"].pick(plan.pick.model if plan.pick.model in picks.MODELS else picks.DEFAULT)
+                self.rows["effort"].pick(plan.pick.effort if plan.pick.effort in picks.EFFORTS else picks.DEFAULT)
+                self.rows["cap"].pick(plan.pick.cap or picks.default_cap())
                 self.rows["advisor"].pick(plan.pick.advisor or picks.NO_ADVISOR)
             elif plan.cli == "agy":
-                if plan.pick.model in agy.chain():
-                    val = newforms.AGY_CHAIN if plan.pick.model == agy.resolve("")[0] else plan.pick.model
-                    self.rows["agy-model"].pick(val)
+                self._select_agy_model(plan.pick.model)
             elif plan.cli == "codex":
                 self.set_codex_model(plan.pick.model)
             self.show_session_pick()
-            self.say(Note(f"Router recommends a single {clis.label(plan.cli)} session.", "done", 6))
+            if plan.guessed:
+                self.say(Note(f"Fallback suggests a single {clis.label(plan.cli)} session (Ctrl+R retries).", "warning", 8))
+            else:
+                self.say(Note(f"Router recommends a single {clis.label(plan.cli)} session.", "done", 6))
             self.refresh_view()
             return
 
         self.set_mode(TEAM_MODE)
         if plan.kind == unirouter.NEW_TEAM:
             if self.team_form.toward is not None:
-                self.team_form.leave_toward(self.members.toPlainText())
+                restored = self.team_form.leave_toward(self.members.toPlainText())
+                if not plan.lines:
+                    self.members.setPlainText(restored)
             if plan.team_name and not self.user_named:
                 self.set_team_name(plan.team_name, auto=True)
             if plan.lines:
                 self.members.setPlainText(plan.lines)
-            self.say(Note(f"Router recommends a team ({plan.count} members) — edit anything or Ctrl+S to start.",
-                          "done", 8))
+            if plan.guessed:
+                self.say(Note(f"Fallback suggests a team ({plan.count} members) — Ctrl+R retries or edit freely.",
+                              "warning", 8))
+            else:
+                self.say(Note(f"Router recommends a team ({plan.count} members) — edit anything or Ctrl+S to start.",
+                              "done", 8))
             self.refresh_view()
             return
 
@@ -1347,6 +1613,7 @@ class UnifiedNewDialog(QDialog):
         elif what == IMPROVE:
             self.improved(*answer)
         elif what == QUOTA and answer:
+            self._refresh_agy_choices()
             self.show_session_pick()
 
     # --- Enter & Ctrl+S submission -----------------------------------------------------------------------

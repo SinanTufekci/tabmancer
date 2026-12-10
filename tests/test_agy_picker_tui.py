@@ -47,7 +47,7 @@ async def test_the_agy_model_row_holds_the_chain_and_no_claude(fake_home, usage)
         assert dialog.pick() == Pick(HYDROGEN)
         launch, = newforms.launches(["C:/work/demo"], "agy", None, dialog.pick())
         assert launch.argv[:3] == ["agy", "--model", HYDROGEN]
-        await until(pilot, lambda: "hydrogen, when Neon is out of quota" in str(dialog.query_one("#new-pick-words").render()))
+        await until(pilot, lambda: "Hydrogen (High), when Neon is out of quota" in str(dialog.query_one("#new-pick-words").render()))
 
         dialog.take(router.Route(Pick(HYDROGEN), "Neon out: Hydrogen next", cli="agy"))
         assert agy_row.value == newforms.AGY_CHAIN  # what the chain picks now: it keeps following the quota

@@ -171,3 +171,95 @@ def test_standalone_codex_launch_passes_valid_model_flag():
     bad = launch.Launch(title="shop: refactor", cwd="C:/work/shop", mode=launch.Mode.NEW, session_id="",
                         prompt="Refactor parser", cli="codex", model="opus")
     assert bad.argv == ["codex", "Refactor parser"]
+
+
+def test_parse_plan_handles_annotated_decisions_separate_fields_and_bold_members(cfg):
+    quotas = unirouter.read_quotas(refresh_agy=False)
+    # Annotated single decision with separate Model/Effort lines must NEVER fall through into a fake team
+    single = unirouter.parse_plan(
+        "Decision: Format A — single (focused fix)\n"
+        "CLI: claude (Claude Code)\n"
+        "Model: sonnet\n"
+        "Effort: medium\n"
+        "Context: 300k\n"
+        "Why: Single-file change does not need a team",
+        quotas,
+    )
+    assert single is not None and single.kind == unirouter.SINGLE and single.cli == "claude"
+    assert single.pick == picks.Pick("sonnet", "medium", "300k")
+
+    # Echoed template in Pick line is ignored rather than parsed as 'low' / '200k'
+    echoed = unirouter.parse_plan(
+        "Decision: single\nCLI: claude\nPick: <model|default> [low|medium|high] [200k|300k]\nWhy: test",
+        quotas,
+    )
+    assert echoed is not None and echoed.kind == unirouter.SINGLE
+    assert echoed.pick.model == "" and echoed.pick.effort == ""
+
+    # Markdown bold member names in team responses parse cleanly
+    bold_team = unirouter.parse_plan(
+        "Decision: new team (3 workers)\n"
+        "Team name: demo-upgrade\n"
+        "Why: Independent panels and routing work\n"
+        "- **lead**: coordinates work @opus @high\n"
+        "- **panels**: sidebar panels [src/ui] @sonnet @medium\n"
+        "- **router**: routing fixes [src/router] @agy\n",
+        quotas,
+        goal="Upgrade panels and routing",
+    )
+    assert bold_team is not None and bold_team.kind == unirouter.NEW_TEAM
+    assert bold_team.lead and bold_team.count == 2
+    assert "panels:" in bold_team.lines and "router:" in bold_team.lines
+
+    # A lone lead with zero workers is rejected as unreadable
+    lone_lead = unirouter.parse_plan("Decision: new team\nTeam name: bad\nlead: only lead @opus", quotas)
+    assert lone_lead is None
+
+
+def test_parse_plan_matches_discovered_agy_models_and_effort_variants(cfg, monkeypatch):
+    monkeypatch.setattr(agy, "_last_models_read", None)
+    monkeypatch.setattr(agy, "_run_models", lambda timeout: (
+        "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+        "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n"
+        "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n"
+        "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+    ))
+    assert agy.refresh_models()
+    quotas = unirouter.read_quotas(refresh_agy=False)
+    plan = unirouter.parse_plan(
+        "Decision: single\nCLI: antigravity\nPick: carbon medium\nWhy: Routine task fits Carbon Medium",
+        quotas,
+    )
+    assert plan is not None and plan.cli == "agy" and plan.pick == picks.Pick("gemini-4-carbon-medium")
+
+    plan_xhigh = unirouter.parse_plan(
+        "Decision: single\nCLI: agy\nPick: neon xhigh\nWhy: Deep debugging on Neon XHigh",
+        quotas,
+    )
+    assert plan_xhigh is not None and plan_xhigh.cli == "agy" and plan_xhigh.pick == picks.Pick("gemini-4-neon-xhigh")
+
+
+def test_suggest_plan_falls_back_to_guess_plan_for_single_and_team_on_failure(cfg, monkeypatch):
+    def broken(prompt, model, timeout=180, effort=""):
+        raise summarize.SummaryError("claude timed out")
+
+    monkeypatch.setattr(summarize, "ask", broken)
+    single_plan = unirouter.suggest_plan("Fix typo in README header", ["C:/work/demo"], refresh_agy=False)
+    assert single_plan.guessed and single_plan.kind == unirouter.SINGLE
+    assert single_plan.cli == "claude" and single_plan.pick.model == "haiku"
+    assert "Fallback" in single_plan.why
+
+    multi_goal = (
+        "- Build new backend API endpoints for orders\n"
+        "- Redesign frontend UI screens and animations\n"
+        "- Add comprehensive pytest and e2e test suite\n"
+        "- Update README documentation and migration guide\n"
+    )
+    team_plan = unirouter.suggest_plan(multi_goal, ["C:/work/demo"], refresh_agy=False)
+    assert team_plan.guessed and team_plan.kind == unirouter.NEW_TEAM
+    assert team_plan.count >= 2 and team_plan.team_name
+
+    # Unreadable answers twice also fall back cleanly rather than crashing
+    monkeypatch.setattr(summarize, "ask", lambda prompt, model, timeout=180, effort="": "I am not sure.")
+    fallback = unirouter.suggest_plan("Refactor the session parser safely", ["C:/work/demo"], refresh_agy=False)
+    assert fallback.guessed and fallback.kind == unirouter.SINGLE and fallback.pick.model == "opus"

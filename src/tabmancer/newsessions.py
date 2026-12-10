@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import time
+from collections.abc import Callable
 from typing import ClassVar
 
 from rich.text import Text
@@ -21,7 +22,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Label, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
-from . import agy, clis, improve, newforms, picks, router
+from . import agy, clis, improve, newforms, picks, router, summarize
 from .dialogs import Choice, cards, frame, light_rows, pill, title
 from .newforms import (  # noqa: F401  (re-exported: the dashboard, cli and the tests use them from here)
     ADVISOR_SHORT,
@@ -114,7 +115,9 @@ class NewSessions(ModalScreen[Request | None]):
         # are newforms.NewForm's, this draws them.
         self.form = newforms.NewForm(found=found, ticked=set(ticked or ()))
         self.improving: str | None = None  # Ctrl+E: the first message being rewritten, as it was sent
-        self.improve_note = Improving(self.MESSAGE_NOTE, f"improving with {improve.MODEL}")
+        self.improve_note = Improving(
+            self.MESSAGE_NOTE, lambda: f"improving with {summarize.asker_label(improve.MODEL)}",
+        )
 
     # The form's state by the names the dashboard's tests know it by.
     found = property(lambda self: self.form.found)
@@ -342,9 +345,22 @@ class NewSessions(ModalScreen[Request | None]):
         self.show_pick()
 
     def read_quota(self) -> None:
-        """In a thread: agy's quota (a few seconds, no quota spent), then the line says it."""
-        if agy.refresh_quota() and self.is_mounted:
-            self.app.call_from_thread(self.show_pick)
+        """In a thread: agy's quota and available models (a few seconds, no quota spent), then refresh."""
+        got_quota = agy.refresh_quota()
+        got_models = agy.refresh_models()
+        if (got_quota or got_models) and self.is_mounted:
+            self.app.call_from_thread(self._agy_refreshed, got_models)
+
+    def _agy_refreshed(self, got_models: bool) -> None:
+        if got_models:
+            spec = newforms.agy_row_spec()
+            row = self.query_one("#new-agy-model", Choice)
+            keep = row.value if row.value in spec.values else spec.value
+            row.words = picks.choices(spec.values, keep)
+            row.labels = spec.labels
+            row.value = keep
+            row.refresh()
+        self.show_pick()
 
     def agy_model(self) -> tuple[str, str]:
         """The model agy's sessions get from its row, and why (newforms.agy_model: never a Claude one)."""
@@ -568,7 +584,7 @@ class Improving:
     until the text changes. The frame used to go back to what it said before Ctrl+E, and the toast
     that said it was done came and went, so a rewrite done looked like one never started."""
 
-    def __init__(self, idle: str, doing: str) -> None:
+    def __init__(self, idle: str, doing: str | Callable[[], str]) -> None:
         self.idle, self.doing = idle, doing
         self.since: float | None = None  # when the rewrite was asked for
         self.outcome: Text | None = None
@@ -600,7 +616,8 @@ class Improving:
     def note(self, text: str) -> Text | str:
         if self.since is not None:
             now = time.monotonic()
-            return Text(f"{SPIN[int(now * 8) % len(SPIN)]} {self.doing} · {int(now - self.since)}s",
+            doing = self.doing() if callable(self.doing) else self.doing
+            return Text(f"{SPIN[int(now * 8) % len(SPIN)]} {doing} · {int(now - self.since)}s",
                         style=f"bold {AMBER}")
         if self.outcome is not None and text == self.about:
             return self.outcome

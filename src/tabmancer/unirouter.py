@@ -41,8 +41,37 @@ CLI_LINE = re.compile(r"^[\s*_#>-]*cli[\s*_]*:[\s*_]*(.*?)[\s*_.]*$", re.IGNOREC
 PICK_LINE = re.compile(r"^[\s*_#>-]*pick[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
 TEAM_NAME_LINE = re.compile(r"^[\s*_#>-]*team\s*name[\s*_]*:[\s*_]*(.*?)[\s*_.]*$", re.IGNORECASE)
 WHY_LINE = re.compile(r"^[\s*_#>-]*why[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
+MODEL_LINE = re.compile(r"^[\s*_#>-]*model[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
+EFFORT_LINE = re.compile(r"^[\s*_#>-]*effort[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
+CONTEXT_LINE = re.compile(r"^[\s*_#>-]*(?:context|cap)[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
+ADVISOR_LINE = re.compile(r"^[\s*_#>-]*advisor[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
+NON_MEMBER_LINE = re.compile(
+    r"^[\s*_#>-]*(?:decision|cli|pick|team\s*name|team\s*size|why|model|effort|context|cap|advisor|format|note|summary)[\s*_]*:",
+    re.IGNORECASE,
+)
+BOLD_MEMBER_PREFIX = re.compile(r"^(\s*(?:[-*•]|\d+[.)])?\s*)[`*_]+([^\W\d_][\w-]*)[`*_]+(\s*:\s*)", re.UNICODE)
+FORMAT_PREFIX = re.compile(r"^format\s+[a-d]\s*[—–:-]\s*", re.IGNORECASE)
+CLI_WORD = re.compile(r"\b(claude(?:\s+code)?|agy|antigravity|codex)\b", re.IGNORECASE)
 ADVISOR_TAG = re.compile(r"\badvisor\s*:\s*([a-z0-9._-]+)", re.IGNORECASE)
 CODEX_WORD = re.compile(r"\b((?:gpt-|o\d|codex-)[\w.\-]*)\b", re.IGNORECASE)
+BULLET_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+\S")
+TEAM_HINT = re.compile(
+    r"\b(team|parallel|multi[- ]?agent|subagent|workstreams?|takım|ekip|paralel|eşzamanlı)\b", re.IGNORECASE
+)
+AREA_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    ("api", "backend, data models, and API endpoints",
+     re.compile(r"\b(backend|api|server|endpoint|database|schema|migration|sql|graphql|rest|arka\s*uç|sunucu|veritabanı)\b", re.IGNORECASE)),
+    ("ui", "UI screens, components, and user interactions",
+     re.compile(r"\b(frontend|ui|ux|screen|component|css|layout|dialog|panel|widget|animation|canvas|arayüz|ekran|animasyon|görsel)\b", re.IGNORECASE)),
+    ("tests", "automated tests and end-to-end verification",
+     re.compile(r"\b(tests?|testing|pytest|e2e|qa|spec|coverage|verify|testler|doğrulama)\b", re.IGNORECASE)),
+    ("docs", "documentation, guides, and README updates",
+     re.compile(r"\b(docs?|documentation|readme|changelog|guide|doküman|belge)\b", re.IGNORECASE)),
+    ("review", "code audit, edge cases, and quality review",
+     re.compile(r"\b(review|audit|security|refactor|cleanup|issue|incele|gözden\s*geçir|denetim)\b", re.IGNORECASE)),
+    ("ops", "CI, build tooling, packaging, and deployment",
+     re.compile(r"\b(ci|cd|deploy|docker|build|release|packaging|pipeline|workflow)\b", re.IGNORECASE)),
+)
 STOP_WORDS = {"a", "an", "the", "to", "for", "of", "in", "on", "with", "and", "or", "add", "fix", "make", "update",
               "create", "build", "implement", "bir", "ve", "ile", "icin", "için", "bu", "su", "şu"}
 RETRY = ("\n\nYour last answer could not be read. Start with `Decision: single` or `Decision: new team` "
@@ -121,8 +150,10 @@ def read_quotas(enabled_clis: list[str] | tuple[str, ...] | None = None, refresh
 
     if "agy" in enabled:
         if refresh_agy:
-            with contextlib.suppress(Exception):  # fall back to whatever quota was already saved
+            with contextlib.suppress(Exception):  # fall back to whatever quota/models were already saved
                 agy.refresh_quota(timeout=router.AGY_QUOTA_TIMEOUT)
+            with contextlib.suppress(Exception):
+                agy.refresh_models(timeout=router.AGY_QUOTA_TIMEOUT)
         agy_now = now.astimezone(timezone.utc) if now.tzinfo is not None else now.astimezone().astimezone(timezone.utc)
         model, why = agy.pick_model(now=agy_now)
         if model and not agy.barred(model):
@@ -138,8 +169,8 @@ def read_quotas(enabled_clis: list[str] | tuple[str, ...] | None = None, refresh
                     parts.append(f"{item['name']} {item['left']:.0f}% left")
                 else:
                     parts.append(f"{item['name']} unknown")
-            allowed = ", ".join(agy.chain())
-            detail = ", ".join(parts) if parts else agy.name(model)
+            allowed = ", ".join(agy.selectable_models())
+            detail = ", ".join(parts) if parts else (agy.label(model) or agy.name(model))
             lines.append(f"- agy (Antigravity): {detail}; active pick {model} (allowed models ONLY: {allowed}; "
                          "never Claude models, never Argon)")
         else:
@@ -215,6 +246,7 @@ def build_prompt(goal: str, folders: list[str], working: list[tuple[teams.Team, 
             "Only pick an existing team when the task is genuinely part of its active work.\n"
         )
     quota_block = "\n".join(quotas.lines) if quotas.lines else "- claude (Claude Code): available"
+    usable_clis = [c for c in quotas.enabled if c != "agy" or quotas.agy_available] or list(quotas.enabled) or ["claude"]
     return (
         f"{PROMPT_START} in tabmancer: decide whether the task is best done by ONE coding session or by a TEAM "
         "of parallel sessions, and pick the best CLI and model(s) given the user's enabled CLIs and live quotas.\n\n"
@@ -226,8 +258,10 @@ def build_prompt(goal: str, folders: list[str], working: list[tuple[teams.Team, 
         "- Pick `single` when the task is focused, sequential, small/medium, or tightly coupled so coordinating "
         "multiple sessions would waste tokens or cause merge conflicts.\n"
         "- Pick `new team` (2 to "
-        f"{MAX_MEMBERS} members besides an optional lead) ONLY when the work splits cleanly into independent parallel "
-        "parts with non-overlapping files/areas. Keep teams as small as the work needs (often 2–3 members).\n"
+        f"{MAX_MEMBERS} members besides an optional lead) when the work splits cleanly into independent parallel "
+        "parts with non-overlapping files/areas (for example: multi-item checklists across distinct modules, "
+        "frontend + backend + tests, or independent feature/panel upgrades). Keep teams as small as the work needs "
+        "(often 2–4 members).\n"
         "- Put a `lead:` line only when parts depend on each other and need coordination/review; omit `lead:` for "
         "independent peers.\n"
         "- Choose CLIs wisely across enabled CLIs using live quotas and task fit: avoid any CLI that is AT LIMIT or "
@@ -237,8 +271,9 @@ def build_prompt(goal: str, folders: list[str], working: list[tuple[teams.Team, 
         f"- {router.CAP_GUIDE}\n"
         "- For `claude`: you may optionally add `advisor:opus` or `advisor:fable` (only stronger than or equal to the "
         "session's model) when high-stakes planning pays off.\n"
-        "- For `agy`: ONLY use models listed in its allowed chain above (never Claude models, never Argon). In team "
-        "lines tag `@agy` (optionally with an allowed chain model).\n"
+        "- For `agy`: ONLY use models listed in its allowed list above (never Claude models, never Argon). Choose "
+        "the right effort variant for task complexity (e.g. `-low`/`-medium` for light tasks, `-high`/`-xhigh` for "
+        "harder work). In team lines tag `@agy` (optionally with an allowed model id).\n"
         "- For `codex`: use `default` or an OpenAI model (e.g. `gpt-5.4`, `o3`). In team lines tag `@codex` "
         "(optionally with an OpenAI model).\n"
         "- Name specialist team members `review`, `tests`, `docs`, or `research` when they play those roles.\n\n"
@@ -246,7 +281,7 @@ def build_prompt(goal: str, folders: list[str], working: list[tuple[teams.Team, 
         "language of the task):\n\n"
         "Format A — Single session:\n"
         "Decision: single\n"
-        f"CLI: <{'|'.join(quotas.enabled)}>\n"
+        f"CLI: <{'|'.join(usable_clis)}>\n"
         f"Pick: <model|default> [{'|'.join(picks.EFFORTS)}] [{'|'.join(picks.CAPS)}] [advisor:opus|advisor:fable]\n"
         "Why: <one short sentence>\n\n"
         "Format B — New team:\n"
@@ -296,13 +331,43 @@ def _unique_name(name: str, taken: set[str] | None) -> str:
     return next(cand for cand in (teams.clean(f"{base}-{n}") for n in range(2, 100)) if cand not in taken)
 
 
+def _match_agy_model(text: str, effort_hint: str = "", default_model: str = "") -> str:
+    """Match a non-barred Antigravity model (and optional effort) from free-form router text."""
+    selectable = agy.selectable_models()
+    low_text = text.lower()
+    # 1. Exact id match (longest first so gemini-4-neon-xhigh wins over gemini-4-neon-high)
+    for mid in sorted(selectable, key=len, reverse=True):
+        if mid.lower() in low_text:
+            return mid
+    # 2. Extract any effort word mentioned in text or hint
+    norm = router.XHIGH.sub("xhigh", f"{text} {effort_hint}")
+    eff_found = next((e for e in agy.EFFORT_ORDER if re.search(rf"\b{re.escape(e)}\b", norm, re.IGNORECASE)), "")
+    # 3. Match a discovered/chain family name (e.g. neon, carbon, hydrogen)
+    for fam in agy.model_families():
+        short = fam["name"].split()[0].lower()
+        if short and re.search(rf"\b{re.escape(short)}\b", low_text):
+            if eff_found:
+                variant = agy.with_effort(fam["default"], eff_found, strict=True)
+                if variant:
+                    return variant
+            return fam["default"]
+    # 4. No family named, but effort requested: apply to the active chain pick when that variant exists
+    if eff_found and default_model:
+        variant = agy.with_effort(default_model, eff_found, strict=True)
+        if variant:
+            return variant
+    return ""
+
+
 def _sanitize_member(member: teams.Member, quotas: QuotaSnapshot) -> teams.Member:
     """Enforce enabled CLIs, agy chain/quota rules, and Codex model rules on one suggested member."""
     cli = member.cli if member.cli in quotas.enabled else _fallback_cli(quotas)
     if cli == "agy" and not quotas.agy_available:
         cli = _fallback_cli(quotas, avoid={"agy"}) or "agy"
     if cli == "agy":
-        model, _ = agy.resolve(member.model)
+        raw_model = "" if agy.barred(member.model) else (member.model or "")
+        matched = _match_agy_model(raw_model, member.effort, quotas.agy_model) if (raw_model or member.effort) else ""
+        model, _ = agy.resolve(matched or raw_model)
         # Keep empty model when it matches the chain's current pick so @agy follows quota dynamically.
         chosen = model if model and model != quotas.agy_model else ""
         return replace(member, cli="agy", model=chosen, effort="")
@@ -315,22 +380,33 @@ def _sanitize_member(member: teams.Member, quotas: QuotaSnapshot) -> teams.Membe
     return replace(member, cli="claude", model=model, effort=effort)
 
 
+def _parse_cli(cli_raw: str) -> str:
+    """Parse a CLI line value, tolerating parentheticals like 'claude (Claude Code)' or 'Antigravity (agy)'."""
+    low = cli_raw.strip(" `'\"*_").lower()
+    cli_map = {"claude": "claude", "claude code": "claude", "agy": "agy", "antigravity": "agy", "codex": "codex"}
+    if low in cli_map:
+        return cli_map[low]
+    found = CLI_WORD.search(low)
+    return cli_map.get(found.group(1).lower(), "") if found else ""
+
+
 def _parse_single_pick(pick_text: str, cli: str, quotas: QuotaSnapshot) -> tuple[str, picks.Pick]:
     """Parse and sanitize the Pick line for a single-session decision."""
+    if router.TEMPLATE.search(pick_text or ""):
+        pick_text = ""
     if cli not in quotas.enabled or (cli == "agy" and not quotas.agy_available):
         cli = _fallback_cli(quotas, avoid={"agy"} if not quotas.agy_available else set())
         if not cli:
             raise summarize.SummaryError(quotas.agy_why or "No enabled CLI is available right now.")
     if cli == "agy":
-        chain_match = next((m for m in agy.chain() if m.lower() in pick_text.lower()), "")
-        if not chain_match:
-            for m in agy.chain():
-                short = agy.name(m).split()[0].lower()
-                if re.search(rf"\b{re.escape(short)}\b", pick_text, re.IGNORECASE):
-                    chain_match = m
-                    break
-        resolved, why = agy.resolve(chain_match)
+        matched = _match_agy_model(pick_text, default_model=quotas.agy_model)
+        resolved, why = agy.resolve(matched)
+        if not resolved and quotas.agy_model:
+            resolved, why = agy.resolve(quotas.agy_model)
         if not resolved:
+            alt = _fallback_cli(quotas, avoid={"agy"})
+            if alt:
+                return _parse_single_pick("", alt, quotas)
             raise summarize.SummaryError(str(agy.no_model(why)))
         return "agy", picks.Pick(resolved)
     if cli == "codex":
@@ -352,89 +428,205 @@ def _clean_why(raw: str) -> str:
     return said if len(said) <= MAX_WHY else said[:MAX_WHY - 1].rstrip() + "…"
 
 
+def _normalize_member_row(row: str) -> str:
+    """Strip markdown emphasis around member names ('- **api**: ...' -> '- api: ...')."""
+    return BOLD_MEMBER_PREFIX.sub(r"\1\2\3", row)
+
+
+def _parse_decision(decided: str, at: dict[str, teams.Team]) -> tuple[str, teams.Team | None]:
+    """Classify the Decision line into (SINGLE | NEW_TEAM | ADD_TO | HAS_IT | '', matched_team)."""
+    cleaned = FORMAT_PREFIX.sub("", decided.strip(" `'\"*_"))
+    said = cleaned.casefold()
+    if not said:
+        return "", None
+    if said.startswith("add to "):
+        rest = cleaned[len("add to "):].strip(" `'\"*_")
+        target = at.get(teams.clean(rest))
+        if target is None:
+            head = re.split(r"[\s(\[—–:,]", rest, maxsplit=1)[0]
+            target = at.get(teams.clean(head))
+        if target is None:
+            target = next((t for name, t in at.items() if re.search(rf"\b{re.escape(name)}\b", rest, re.IGNORECASE)),
+                          None)
+        return (ADD_TO, target) if target is not None else ("", None)
+    if " has it" in said:
+        before = cleaned[:said.index(" has it")].strip(" `'\"*_")
+        target = at.get(teams.clean(before))
+        if target is None:
+            target = next((t for name, t in at.items() if re.search(rf"\b{re.escape(name)}\b", before, re.IGNORECASE)),
+                          None)
+        return (HAS_IT, target) if target is not None else ("", None)
+    if re.match(r"^(?:single(?:\s+session)?|session)(?:$|\s|[(\[—–:,.-])", said):
+        return SINGLE, None
+    if re.match(r"^(?:new\s+team|team)(?:$|\s|[(\[—–:,.-])", said):
+        return NEW_TEAM, None
+    return "", None
+
+
+def _extract_single_pick_text(rows: list[str]) -> str:
+    """Read the Pick line, or synthesize one from standalone Model/Effort/Context/Advisor lines."""
+    for row in rows:
+        match = PICK_LINE.match(row)
+        if match and not router.TEMPLATE.search(match.group(1)):
+            return match.group(1).strip()
+    parts: list[str] = []
+    for pattern, prefix in ((MODEL_LINE, ""), (EFFORT_LINE, ""), (CONTEXT_LINE, ""), (ADVISOR_LINE, "advisor:")):
+        match = next((m for m in map(pattern.match, rows) if m and not router.TEMPLATE.search(m.group(1))), None)
+        if match:
+            val = match.group(1).strip(" `'\"*_")
+            if val and not (prefix == "advisor:" and val.lower() in ("none", "no", "n/a")):
+                parts.append(f"{prefix}{val}" if prefix and not val.lower().startswith("advisor:") else val)
+    return " ".join(parts)
+
+
 def parse_plan(answer: str, quotas: QuotaSnapshot, working: list[teams.Team] | None = None,
                taken: set[str] | None = None, goal: str = "") -> Plan | None:
     """Parse the unified router's response into a sanitized Plan, or None if unreadable."""
     rows = [row for row in answer.splitlines() if not row.strip().startswith("```")]
     decided = next((m.group(1).strip(" `'\"*_") for m in map(DECISION_LINE.match, rows) if m), "")
-    said = decided.casefold()
     why_raw = next((m.group(1) for m in map(WHY_LINE.match, rows) if m), "")
     why = _clean_why(why_raw)
     at = {t.name: t for t in (working or [])}
+    kind, target = _parse_decision(decided, at)
 
     # 1. Existing team: add to <team> / <team> has it
-    if said.startswith("add to ") or said.endswith(" has it"):
-        is_add = said.startswith("add to ")
-        raw_name = decided[len("add to "):] if is_add else decided[:-len(" has it")]
-        target = at.get(teams.clean(raw_name.strip(" `'\"*_")))
-        if target is not None:
-            told = next((i for i, row in enumerate(rows) if teams.TO_LINE.match(row)), None)
-            body = rows if told is None else rows[:told]
-            raw_members = [row for row in body if teams.MEMBER_LINE.match(row)
-                           and not any(p.match(row) for p in (DECISION_LINE, CLI_LINE, PICK_LINE, TEAM_NAME_LINE,
-                                                              WHY_LINE))]
-            members = [_sanitize_member(m, quotas) for m in teams.parse_members("\n".join(raw_members))]
-            to, message = "", ""
-            if told is not None:
-                match = teams.TO_LINE.match(rows[told])
-                assert match is not None
-                to = match.group(1)
-                message = match.group(2).strip()
-            member = next((m for m in target.members
-                           if to.casefold() in (target.session_name(m).casefold(), m.name.casefold())), None)
-            member = member or target.lead or (target.members[0] if target.members else None)
-            to_name = target.session_name(member) if member is not None else ""
-            if is_add and members:
-                lines = "\n".join(m.line() for m in members)
-                if not message:
-                    joined = ", ".join(m.name for m in members)
-                    message = f"Adding to the team's work: {teams.sentence(goal)} Joining: {joined}."
-                return Plan(kind=ADD_TO, why=why, lines=lines, count=len(members), team=target.name,
-                            to=to_name, message=message)
+    if kind in (ADD_TO, HAS_IT) and target is not None:
+        is_add = kind == ADD_TO
+        told = next((i for i, row in enumerate(rows) if teams.TO_LINE.match(row)), None)
+        body = rows if told is None else rows[:told]
+        norm_body = [_normalize_member_row(row) for row in body]
+        raw_members = [row for row in norm_body if teams.MEMBER_LINE.match(row) and not NON_MEMBER_LINE.match(row)]
+        members = [_sanitize_member(m, quotas) for m in teams.parse_members("\n".join(raw_members))]
+        to, message = "", ""
+        if told is not None:
+            match = teams.TO_LINE.match(rows[told])
+            assert match is not None
+            to = match.group(1)
+            message = match.group(2).strip()
+        member = next((m for m in target.members
+                       if to.casefold() in (target.session_name(m).casefold(), m.name.casefold())), None)
+        member = member or target.lead or (target.members[0] if target.members else None)
+        to_name = target.session_name(member) if member is not None else ""
+        if is_add and members:
+            lines = "\n".join(m.line() for m in members)
             if not message:
-                message = f"A request from the user for the team: {goal}"
-            return Plan(kind=HAS_IT, why=why, team=target.name, to=to_name, message=message)
+                joined = ", ".join(m.name for m in members)
+                message = f"Adding to the team's work: {teams.sentence(goal)} Joining: {joined}."
+            return Plan(kind=ADD_TO, why=why, lines=lines, count=len(members), team=target.name,
+                        to=to_name, message=message)
+        if not message:
+            message = f"A request from the user for the team: {goal}"
+        return Plan(kind=HAS_IT, why=why, team=target.name, to=to_name, message=message)
 
-    # 2. Single session
-    cli_raw = next((m.group(1).strip(" `'\"*_").lower() for m in map(CLI_LINE.match, rows) if m), "")
-    pick_raw = next((m.group(1).strip() for m in map(PICK_LINE.match, rows) if m), "")
-    if said in ("single", "single session", "session") or (not said and pick_raw):
-        cli_map = {"claude": "claude", "claude code": "claude", "agy": "agy", "antigravity": "agy", "codex": "codex"}
-        cli = cli_map.get(cli_raw, "") or newforms.default_cli()
+    # 2. Single session (never falls through to team parsing if Decision explicitly said single)
+    cli_raw = next((m.group(1).strip() for m in map(CLI_LINE.match, rows) if m), "")
+    pick_raw = _extract_single_pick_text(rows)
+    if kind == SINGLE or (not kind and pick_raw):
+        cli = _parse_cli(cli_raw) or newforms.default_cli()
         cli, pick = _parse_single_pick(pick_raw, cli, quotas)
         return Plan(kind=SINGLE, why=why, cli=cli, pick=pick)
 
     # 3. New team
-    raw_members = [row for row in rows if teams.MEMBER_LINE.match(row)
-                   and not any(p.match(row) for p in (DECISION_LINE, CLI_LINE, PICK_LINE, TEAM_NAME_LINE, WHY_LINE,
-                                                      teams.TO_LINE, teams.SIZE_LINE))]
+    norm_rows = [_normalize_member_row(row) for row in rows]
+    raw_members = [row for row in norm_rows if teams.MEMBER_LINE.match(row)
+                   and not NON_MEMBER_LINE.match(row)
+                   and not any(p.match(row) for p in (teams.TO_LINE, teams.SIZE_LINE))]
     parsed = teams.parse_members("\n".join(raw_members), lead_ok=True)
-    if said in ("new team", "team") or parsed:
+    if kind == NEW_TEAM or parsed:
         if not parsed:
             return None
         members = [_sanitize_member(m, quotas) for m in parsed]
-        name_raw = next((m.group(1).strip(" `'\"*_") for m in map(TEAM_NAME_LINE.match, rows) if m), "")
-        team_name = _unique_name(name_raw, taken) if teams.clean(name_raw) else suggest_slug(goal, taken)
         lead = any(m.lead for m in members)
         count = sum(1 for m in members if not m.lead)
+        if count == 0:
+            return None  # a lone lead with no workers is not a valid team
+        name_raw = next((m.group(1).strip(" `'\"*_") for m in map(TEAM_NAME_LINE.match, rows) if m), "")
+        team_name = _unique_name(name_raw, taken) if teams.clean(name_raw) else suggest_slug(goal, taken)
         return Plan(kind=NEW_TEAM, why=why, team_name=team_name, lines="\n".join(m.line() for m in members),
                     count=count, lead=lead)
 
     return None
 
 
+def guess_plan(goal: str, folders: list[str], quotas: QuotaSnapshot, taken: set[str] | None = None,
+               reason: str = "") -> Plan:
+    """Heuristic single-vs-team fallback when the router model cannot be reached or answered unreadably.
+
+    Always honors enabled CLIs and live quota constraints, and sets `guessed=True` so the UI displays
+    it as a fallback and lets the user retry with Ctrl+R.
+    """
+    clean_folders = [f for f in folders if f]
+    bullets = [line.strip() for line in goal.splitlines() if BULLET_ITEM.match(line) and len(line.split()) >= 3]
+    areas = [(slug, desc) for slug, desc, pat in AREA_PATTERNS if pat.search(goal)]
+    wants_team = bool(TEAM_HINT.search(goal))
+    words = len(goal.split())
+    prefix = f"Fallback ({reason}): " if reason else "Fallback: "
+
+    should_team = len(clean_folders) <= 1 and (
+        (wants_team and (len(areas) >= 2 or len(bullets) >= 2))
+        or len(bullets) >= 3
+        or (len(areas) >= 3 and words >= 15)
+    )
+    if should_team:
+        chosen_areas = areas[:MAX_MEMBERS]
+        if len(chosen_areas) < 2:
+            chosen_areas = [(f"part-{i + 1}", teams.cut(b.lstrip("-*•0123456789.) "), 70))
+                            for i, b in enumerate(bullets[:4])]
+        worker_cli = _fallback_cli(quotas)
+        lead_cli = "claude" if ("claude" in quotas.enabled and not quotas.claude_full) else worker_cli
+        members: list[teams.Member] = []
+        if len(chosen_areas) >= 3:
+            lead_model = "opus" if lead_cli == "claude" else ""
+            lead_effort = "high" if lead_cli == "claude" else ""
+            members.append(_sanitize_member(
+                teams.Member(teams.LEAD, teams.LEAD_FOCUS, lead=True, model=lead_model, effort=lead_effort,
+                             cli=lead_cli),
+                quotas,
+            ))
+        for slug, desc in chosen_areas:
+            w_model = "sonnet" if worker_cli == "claude" else ""
+            w_effort = "medium" if worker_cli == "claude" else ""
+            members.append(_sanitize_member(
+                teams.Member(slug, desc, model=w_model, effort=w_effort, cli=worker_cli),
+                quotas,
+            ))
+        lead = any(m.lead for m in members)
+        count = sum(1 for m in members if not m.lead)
+        why = _clean_why(f"{prefix}multiple parallel workstreams fit a team")
+        return Plan(kind=NEW_TEAM, why=why, team_name=suggest_slug(goal, taken),
+                    lines="\n".join(m.line() for m in members), count=count, lead=lead, guessed=True)
+
+    cli = _fallback_cli(quotas)
+    if not cli:
+        raise summarize.SummaryError(quotas.agy_why or "No enabled CLI has quota right now.")
+    guessed_route = router.guess(goal)
+    if cli == "claude":
+        pick = guessed_route.pick
+    elif cli == "agy":
+        preferred = agy.with_effort(quotas.agy_model, guessed_route.pick.effort, strict=True) if quotas.agy_model else ""
+        resolved, _ = agy.resolve(preferred or quotas.agy_model)
+        pick = picks.Pick(resolved or quotas.agy_model)
+    else:
+        pick = picks.Pick("")
+    why = _clean_why(f"{prefix}focused task fits a single {clis.label(cli)} session")
+    return Plan(kind=SINGLE, why=why, cli=cli, pick=pick, guessed=True)
+
+
 def suggest_plan(goal: str, folders: list[str], working: list[tuple[teams.Team, set[str]]] | None = None,
                  taken: set[str] | None = None, enabled_clis: list[str] | tuple[str, ...] | None = None,
                  refresh_agy: bool = True) -> Plan:
-    """Run the unified router off the UI thread and return a sanitized Plan."""
+    """Run the unified router off the UI thread and return a sanitized Plan (falling back to guess_plan)."""
     quotas = read_quotas(enabled_clis=enabled_clis, refresh_agy=refresh_agy)
     if not _fallback_cli(quotas):
         raise summarize.SummaryError(quotas.agy_why or "No enabled CLI has quota right now.")
     prompt = build_prompt(goal, folders, working, quotas)
     active = [t for t, _ in (working or [])]
-    for again in (False, True):
-        answer = summarize.ask(prompt + (RETRY if again else ""), MODEL, timeout=TIMEOUT, effort=EFFORT)
-        plan = parse_plan(answer, quotas, working=active, taken=taken, goal=goal)
-        if plan is not None:
-            return plan
-    raise summarize.SummaryError("The router's answer could not be read. Try Ctrl+R again.")
+    try:
+        for again in (False, True):
+            answer = summarize.ask(prompt + (RETRY if again else ""), MODEL, timeout=TIMEOUT, effort=EFFORT)
+            plan = parse_plan(answer, quotas, working=active, taken=taken, goal=goal)
+            if plan is not None:
+                return plan
+    except (summarize.SummaryError, OSError) as problem:
+        return guess_plan(goal, folders, quotas, taken=taken, reason=router._short(str(problem) or type(problem).__name__))
+    return guess_plan(goal, folders, quotas, taken=taken, reason="router answer unreadable")

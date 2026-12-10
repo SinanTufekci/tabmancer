@@ -871,8 +871,21 @@ CHAIN_SETTING = "agy_models"
 # row of its own as of agy 1.5.15, 2026-11-23). That family has a five-hour and a weekly window:
 # either at 0% is out.
 SHARED_FAMILY = "Gemini Models"
-MODEL_NAME = re.compile(r"^gemini-[\d.]+-([a-z]+)-(?:minimal|low|medium|high|xhigh)$")
+MODEL_NAME = re.compile(r"^gemini-[\d.]+-([a-z]+)-(none|minimal|low|medium|high|xhigh|max)$")
+EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+EFFORT_LABELS = {
+    "none": "None",
+    "minimal": "Minimal",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "XHigh",
+    "max": "Max",
+}
 QUOTA_FILE = "agy_quota.json"
+MODELS_FILE = "agy_models.json"
+MODELS_REREAD_AFTER = 60.0  # seconds: a model list read this recent serves the next caller too
+MODEL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,}$")
 STALE = timedelta(hours=2)  # a /usage read older than this says nothing about now
 SHOWN = timedelta(days=30)  # the stats still show a saved table this old, with its age: older says nothing
 NOTED_FOR = timedelta(hours=5)  # a quota failure noted with no reset time holds this long
@@ -888,6 +901,8 @@ LOW_LEFT = 15  # percent left of a model's quota from which the top bar shows it
 _version: tuple[int, ...] | None = None  # agy's version once read; a failed read is tried again
 _reading = threading.Lock()  # one `agy -p /usage` at a time; the others wait for its answer
 _last_read: tuple[float, bool] | None = None  # (time.monotonic() of the last read, whether it worked)
+_reading_models = threading.Lock()  # one `agy models` at a time; the others wait for its answer
+_last_models_read: tuple[float, bool] | None = None  # (time.monotonic() of the last read, whether it worked)
 
 
 def is_claude(model: str) -> bool:
@@ -929,20 +944,224 @@ def chain_id(model: str) -> str:
     return plain if plain in chain() else ""
 
 
+def effort(model: str) -> str:
+    """An agy model's effort tier: 'gemini-4-neon-high' -> 'high', 'Gemini 4 Neon (XHigh)' -> 'xhigh'; '' if none."""
+    found = MODEL_NAME.match(model_id(model))
+    return found[2] if found else ""
+
+
+def effort_label(level: str) -> str:
+    """Display label for an agy effort tier: 'xhigh' -> 'XHigh', 'high' -> 'High'."""
+    low = (level or "").strip().lower()
+    return EFFORT_LABELS.get(low, low.capitalize() if low else "")
+
+
+def base_model(model: str) -> str:
+    """An agy model id without its trailing effort tier: 'gemini-4-neon-high' -> 'gemini-4-neon'."""
+    plain = model_id(model)
+    return plain.rsplit("-", 1)[0] if MODEL_NAME.match(plain) else plain
+
+
 def name(model: str) -> str:
     """A model's short name: 'gemini-4-neon-high' -> 'Neon', 'gemini-3.8-flash-high' -> 'Flash'; any
     other model as written."""
-    found = MODEL_NAME.match(model_id(model))
-    return found[1].capitalize() if found else (model or "").strip()
+    plain = model_id(model)
+    found = MODEL_NAME.match(plain)
+    if found:
+        return found[1].capitalize()
+    base_match = re.match(r"^gemini-[\d.]+-([a-z]+)$", plain)
+    return base_match[1].capitalize() if base_match else (model or "").strip()
 
 
 def label(model: str) -> str:
     """An agy model as a list names it: 'gemini-4-neon-high' or 'Gemini 4 Neon (High)' -> 'Neon (High)';
-    '' for a model that is not agy's (a Claude one, say)."""
+    'gemini-4-neon-xhigh' -> 'Neon (XHigh)'; '' for a model that is not agy's (a Claude one, say)."""
     plain = model_id(model)
-    if not MODEL_NAME.match(plain):
+    found = MODEL_NAME.match(plain)
+    if not found:
         return ""
-    return f"{name(plain)} ({plain.rsplit('-', 1)[1].capitalize()})"
+    return f"{found[1].capitalize()} ({effort_label(found[2])})"
+
+
+def parse_models(stdout: str) -> list[tuple[str, str]]:
+    """Parse `agy models` output into [(model_id, display_name)] for non-barred Gemini models.
+
+    Skips status headers ('Fetching available models...'), Claude/GPT models (barred), and internal
+    orchestrator profiles.
+    """
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for line in (stdout or "").splitlines():
+        fields = _fields(line)
+        if len(fields) < 2:
+            continue
+        mid = fields[0].strip().lower()
+        display = fields[1].strip()
+        if not mid or not display or not MODEL_ID_RE.fullmatch(mid):
+            continue
+        if barred(mid) or barred(display):
+            continue
+        if "orchestrator" in mid or "orchestrator" in display.lower():
+            continue
+        if mid not in seen:
+            seen.add(mid)
+            out.append((mid, display))
+    return out
+
+
+def _run_models(timeout: float) -> str | None:
+    """stdout of `agy models`, or None when agy is missing or the command fails."""
+    exe = shutil.which("agy")
+    if not exe:
+        return None
+    done = _captured([exe, "models"], timeout)
+    return done[1] if done and done[0] == 0 else None
+
+
+def load_models() -> list[tuple[str, str]]:
+    """Cached non-barred Antigravity models from agy_models.json as [(model_id, display_name)]."""
+    saved = read_json(MODELS_FILE)
+    raw = saved.get("models") if isinstance(saved, dict) else None
+    if not isinstance(raw, list):
+        return []
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        mid = str(item[0] or "").strip().lower()
+        display = str(item[1] or "").strip()
+        if not mid or not display or barred(mid) or barred(display):
+            continue
+        if "orchestrator" in mid or "orchestrator" in display.lower():
+            continue
+        if mid not in seen:
+            seen.add(mid)
+            out.append((mid, display))
+    return out
+
+
+def refresh_models(timeout: float = 20, now: datetime | None = None) -> bool:
+    """Refresh available Antigravity models via `agy models` and cache them in agy_models.json.
+
+    Blocking: call off the UI thread. Concurrent callers share one read; reads within
+    MODELS_REREAD_AFTER seconds reuse the last outcome. Never overwrites a good cache on failure.
+    """
+    global _last_models_read
+    if not _reading_models.acquire(timeout=max(timeout, 0)):
+        return bool(_last_models_read and _last_models_read[1])
+    try:
+        if _last_models_read is not None and time.monotonic() - _last_models_read[0] < MODELS_REREAD_AFTER:
+            return _last_models_read[1]
+        said = _run_models(timeout) or ""
+        parsed = parse_models(said)
+        if not parsed:
+            _last_models_read = (time.monotonic(), False)
+            return False
+        now = now or datetime.now(timezone.utc)
+        try:
+            write_json(MODELS_FILE, {"read_at": now.isoformat(timespec="seconds"),
+                                     "models": [[m, d] for m, d in parsed]}, indent=1)
+        except OSError:
+            pass
+        _last_models_read = (time.monotonic(), True)
+        return True
+    finally:
+        _reading_models.release()
+
+
+def _effort_rank(level: str) -> tuple[int, str]:
+    low = level.lower()
+    return (EFFORT_ORDER.index(low) if low in EFFORT_ORDER else len(EFFORT_ORDER), low)
+
+
+def available_models() -> list[tuple[str, str]]:
+    """All selectable non-barred Antigravity models as [(model_id, display_name)].
+
+    Uses cached `agy models` discovery when available (merged with `chain()` so chain models always
+    appear first in chain family order); falls back to `chain()` when no discovery cache exists yet.
+    """
+    chain_models = chain()
+    cached = load_models()
+    if not cached:
+        return [(m, label(m) or name(m)) for m in chain_models]
+    by_id: dict[str, str] = {m: d for m, d in cached}
+    for m in chain_models:
+        by_id.setdefault(m, label(m) or name(m))
+    # Order by family: chain families first in chain order, then other discovered families in discovery order.
+    family_order: list[str] = []
+    for m in (*chain_models, *(mid for mid, _ in cached)):
+        base = base_model(m)
+        if base not in family_order:
+            family_order.append(base)
+    grouped: dict[str, list[tuple[str, str]]] = {base: [] for base in family_order}
+    for mid, disp in by_id.items():
+        grouped.setdefault(base_model(mid), []).append((mid, disp))
+    ordered: list[tuple[str, str]] = []
+    for base in family_order:
+        items = grouped.get(base, [])
+        items.sort(key=lambda pair: (_effort_rank(effort(pair[0])), pair[0]))
+        ordered.extend(items)
+    return ordered
+
+
+def selectable_models() -> list[str]:
+    """Model ids available for selection in New Session pickers (chain + discovered non-barred models)."""
+    return [mid for mid, _ in available_models()]
+
+
+def model_families(models: list[tuple[str, str]] | None = None) -> list[dict]:
+    """Group available Antigravity models by base family with their supported effort tiers.
+
+    Each item is {'base': str, 'name': str, 'default': str, 'efforts': [(effort, model_id)],
+    'displays': {model_id: display_name}}. Chain families appear first.
+    """
+    items = available_models() if models is None else models
+    chain_set = set(chain())
+    families: dict[str, dict] = {}
+    order: list[str] = []
+    for mid, disp in items:
+        base = base_model(mid)
+        eff = effort(mid)
+        if base not in families:
+            order.append(base)
+            families[base] = {"base": base, "name": name(mid), "default": "", "efforts": [], "displays": {}}
+        entry = families[base]
+        entry["displays"][mid] = disp
+        if eff and not any(e == eff for e, _ in entry["efforts"]):
+            entry["efforts"].append((eff, mid))
+        if not entry["default"] or mid in chain_set:
+            entry["default"] = mid
+    result: list[dict] = []
+    for base in order:
+        entry = families[base]
+        entry["efforts"].sort(key=lambda pair: _effort_rank(pair[0]))
+        if entry["default"] not in chain_set:
+            high = next((mid for eff, mid in entry["efforts"] if eff == "high"), "")
+            if high:
+                entry["default"] = high
+        result.append(entry)
+    return result
+
+
+def with_effort(model: str, level: str, models: list[tuple[str, str]] | None = None, *, strict: bool = False) -> str:
+    """Resolve `model` (full id or base id) to its variant at effort `level`.
+
+    Prefers an exact match from `available_models()` (or `models`). When `strict` is False and the
+    family is a standard Gemini model without a cached match, constructs `<base>-<level>`.
+    """
+    lvl = (level or "").strip().lower()
+    if not model or not lvl:
+        return model
+    base = base_model(model)
+    pool = available_models() if models is None else models
+    for mid, _ in pool:
+        if base_model(mid) == base and effort(mid) == lvl:
+            return mid
+    if strict:
+        return ""
+    candidate = f"{base}-{lvl}"
+    return candidate if MODEL_NAME.match(candidate) else model
 
 
 def chain_words(model: str, models: tuple[str, ...] | None = None) -> str:
