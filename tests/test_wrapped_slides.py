@@ -61,10 +61,11 @@ def test_every_slide_is_drawn_in_both_shapes_for_every_period(in_demo):
 def test_the_project_name_is_on_the_card_only_when_asked(in_demo):
     week = periods()["week"]
     assert week.top_project is not None
-    without = wrapped.draw(week, ACCENT, slide="tools").png()
-    named = wrapped.draw(week, ACCENT, slide="tools", names=True).png()
-    assert without != named
-    assert wrapped.draw(week, ACCENT, slide="tools").png() == without  # names are off by default
+    for slide in ("tools", "projects"):
+        without = wrapped.draw(week, ACCENT, slide=slide).png()
+        named = wrapped.draw(week, ACCENT, slide=slide, names=True).png()
+        assert without != named
+        assert wrapped.draw(week, ACCENT, slide=slide).png() == without  # names are off by default
 
 
 def test_the_numbers_count_up_into_a_gif_that_loops(in_demo):

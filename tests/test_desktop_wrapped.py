@@ -168,3 +168,111 @@ def test_option_a_renderer_covers_all_slides_shapes_and_gif(qapp):
     assert wrappedart._pretty_line("OVER 7 DAYS · 2H 16M A DAY") == "Over 7 days · 2h 16m a day"
     assert wrappedart._pretty_line("OPUS 87% · SONNET 11% · HAIKU 3%") == "Opus 87% · Sonnet 11% · Haiku 3%"
     assert wrappedart._pretty_line("BUSIEST DAY 2 DEC · 16.5M") == "Busiest day 2 Dec · 16.5M"
+
+
+def test_wrapped_v2_distinct_slides_story_poster_and_story_reel(qapp, faked, monkeypatch, tmp_path):
+    from tabmancer.desktop import wrappedart
+
+    wk = wrapped.week(empty(14), {})
+
+    # Every one of the 6 slides renders a visually distinct layout/palette
+    rendered = {
+        slide: bytes(wrappedart.render_image(wk, RGB, shape="wide", slide=slide, scale=0.25).constBits())
+        for slide in wrapped.SLIDES
+    }
+    assert len(set(rendered.values())) == len(wrapped.SLIDES)
+
+    # Story Reel renders all 6 slides with crossfades and exports cleanly via zero-dep GIF fallback
+    frames = wrappedart.render_reel_frames(wk, RGB, shape="story", fps=10, per_slide_frames=3, scale=0.15)
+    assert len(frames) >= len(wrapped.SLIDES) * 3
+    monkeypatch.setattr(wrappedart.shutil, "which", lambda _cmd: None)
+    reel_path, fmt = wrappedart.export_story_reel(frames, wk, RGB, shape="story", fps=10, folder=tmp_path)
+    assert reel_path.is_file() and reel_path.read_bytes()[:6] == b"GIF89a"
+    assert "GIF" in fmt
+
+    # Dialog 'a' shortcut saves & copies the 1080x1920 All-in-One Story Poster and reveals its folder
+    revealed: list = []
+    monkeypatch.setattr(share, "reveal", lambda p: revealed.append(p))
+    monkeypatch.setattr(card, "save", lambda canvas, name, folder=None: tmp_path / name)
+    dialog = opened(qapp)
+    QApplication.clipboard().clear()
+    QTest.keyClick(dialog, "a")
+    assert "Story Poster" in dialog.note.text()
+    assert QApplication.clipboard().image().size().toTuple() == wrappedart.STORY_SIZE
+    assert revealed and revealed[-1].name.endswith(".png")
+
+    # Dialog 'v' shortcut runs whole-story reel export off-thread, copies caption, and reveals file
+    monkeypatch.setattr(wrappedart, "render_reel_frames", lambda *a, **kw: frames[:4])
+    monkeypatch.setattr(wrappedart, "export_story_reel",
+                        lambda *a, **kw: (tmp_path / "story-reel.mp4", "MP4 Story Video"))
+    QApplication.clipboard().clear()
+    QTest.keyClick(dialog, "v")
+    settle(qapp, dialog)
+    assert "MP4 Story Video" in dialog.note.text()
+    assert QApplication.clipboard().text() == wrapped.words(dialog.week)
+    assert revealed[-1].name == "story-reel.mp4"
+    assert dialog.reel_btn.isEnabled()
+
+    # Share menu advertises both whole-story options while preserving data keys
+    menu = dialog.share_menu()
+    texts = " ".join(action.text() for action in menu.actions())
+    assert "Story Video" in texts and "Story Poster" in texts
+    menu.deleteLater()
+    dialog.close()
+
+
+def test_wrapped_new_slides_full_period_series_and_clickable_controls(qapp, faked):
+    from tabmancer import tokens as T
+    from tabmancer.desktop import wrappedart
+
+    # Full-period token series never truncates 30-day or 120-day histories to 10 days
+    month_wk = wrapped.week(empty(60), {}, days=30)
+    title_m, vals_m, _lbls_m = wrappedart._token_series(month_wk)
+    assert "30-DAY" in title_m and len(vals_m) == 30
+
+    long_wk = wrapped.week(empty(120, whole=True), {}, days=None)
+    title_l, vals_l, _lbls_l = wrappedart._token_series(long_wk)
+    assert "MONTHLY" in title_l and 1 <= len(vals_l) <= 16
+
+    # Populated report with multiple projects, extensions, and CLIs renders distinct privacy-toggled cards
+    today_ord = date.today().toordinal()
+    now_ts = int(W.time.time()) if hasattr(W.time, "time") else 1_796_891_365
+    rep = empty(14)
+    rep.clis = {"s1": "claude", "s2": "agy"}
+    rep.folders = {"s1": "/demo/falcon", "s2": "/demo/nebula"}
+    rep.cells = {
+        ("s1", today_ord): T.Tokens(input=400, cache_write=1_000, cache_read=80_000, output=120_000),
+        ("s2", today_ord): T.Tokens(input=200, cache_write=500, cache_read=10_000, output=15_000),
+    }
+    rep.events = [
+        T.Event("s1", now_ts - 600, "claude-opus-4-6",
+                T.Tokens(input=400, cache_write=1_000, cache_read=80_000, output=120_000),
+                ["Bash", "Edit"], ["/demo/falcon/core.py"]),
+        T.Event("s2", now_ts - 300, "gemini-4-hydrogen-high",
+                T.Tokens(input=200, cache_write=500, cache_read=10_000, output=15_000),
+                ["run_command"], ["/demo/nebula/view.ts"]),
+    ]
+    rich_wk = wrapped.week(rep, {}, opened=[])
+    for shape in ("wide", "story"):
+        imgs = {s: bytes(wrappedart.render_image(rich_wk, RGB, shape=shape, slide=s, scale=0.2).constBits())
+                for s in wrapped.SLIDES}
+        assert len(set(imgs.values())) == len(wrapped.SLIDES)
+    anon = bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=False, scale=0.25).constBits())
+    named = bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=True, scale=0.25).constBits())
+    assert anon != named
+
+    # Dialog slide tabs, names button, and clickable heading/shape links all work cleanly
+    dialog = opened(qapp)
+    assert set(dialog.slide_btns) == set(wrapped.SLIDES)
+    dialog.slide_btns["projects"].click()
+    assert dialog.slide == "projects"
+    dialog.slide_btns["highlights"].click()
+    assert dialog.slide == "highlights"
+    dialog.names_btn.click()
+    assert dialog.names and "On" in dialog.names_btn.text()
+    dialog._on_link("shape:story")
+    assert dialog.shape == "story"
+    dialog._on_link("period:30")
+    settle(qapp, dialog)
+    assert dialog.period == 30
+    dialog.close()

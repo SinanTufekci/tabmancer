@@ -9,6 +9,7 @@ image. Counting a period and drawing it moving run off the window's thread (stat
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import (
@@ -22,9 +23,9 @@ from PySide6.QtGui import (
     QResizeEvent,
     QShowEvent,
 )
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QMenu, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from .. import card, wrapped, wrappedwords
+from .. import card, share, wrapped, wrappedwords
 from ..actions import Note
 from ..bitart import Colour
 from ..sessions import Session
@@ -56,14 +57,18 @@ def image_of(canvas: card.Canvas) -> QImage:
     return image.copy()  # its own pixels: data goes when this returns
 
 
-def pills_html(words: list[str], picked: str, labels: dict[str, str] | None = None) -> str:
+def pills_html(words: list[str], picked: str, labels: dict[str, str] | None = None,
+               links: dict[str, str] | None = None) -> str:
     """Words side by side, the one picked marked, as the terminal's pills: ' ● word ' on a ground of its own,
-    '○ word' in grey."""
+    '○ word' in grey. When links is given, each pill is clickable."""
     out = []
     for word in words:
         shown = (labels or {}).get(word, word)
-        out.append(look.styled(f" ● {shown} ", f"bold {look.TEXT} on {PICKED}") if word == picked
-                   else look.styled(f"○ {shown}", wrappedwords.MUTED))
+        pill = (look.styled(f" ● {shown} ", f"bold {look.TEXT} on {PICKED}") if word == picked
+                else look.styled(f"○ {shown}", wrappedwords.MUTED))
+        if links and word in links:
+            pill = f'<a href="{links[word]}" style="text-decoration:none;">{pill}</a>'
+        out.append(pill)
     return look.styled("  ").join(out)
 
 
@@ -134,6 +139,18 @@ class CardView(QWidget):
         painter.end()
 
 
+SLIDE_TAB_LABELS = {
+    "you": "You",
+    "tokens": "Tokens",
+    "time": "Time",
+    "sessions": "Sessions",
+    "tools": "Tools",
+    "projects": "Projects",
+    "highlights": "Milestones",
+    "summary": "Summary",
+}
+
+
 class WrappedDialog(QDialog):
     """The week's card, to share, save or copy. Esc (or W) closes it. Window-modal, never waited on."""
 
@@ -145,32 +162,121 @@ class WrappedDialog(QDialog):
         self.shape = "wide"
         self.slide = wrapped.SLIDES[0]
         self.period = 0 if self.week.whole else self.week.days
-        self.names = False  # the top project's name on the tools slide
+        self.names = False  # the top project's name on the tools/projects slides
         self.counting = False
+        self._exporting = False
         self.worker = worker or Worker(self)
         self.setWindowTitle("tabmancer: Claude Code Wrapped")
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.resize(1000, 720)
+        self.resize(1080, 800)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         box = QVBoxLayout(self)
         box.setContentsMargins(18, 14, 18, 12)
         box.setSpacing(8)
         top = QHBoxLayout()
         self.heading = label("")
+        self.heading.setOpenExternalLinks(False)
+        self.heading.linkActivated.connect(self._on_link)
         self.shapes = label("")
+        self.shapes.setOpenExternalLinks(False)
+        self.shapes.linkActivated.connect(self._on_link)
         top.addWidget(self.heading, 1)
         top.addWidget(self.shapes)
         box.addLayout(top)
+
+        slide_bar = QHBoxLayout()
+        slide_bar.setSpacing(6)
+        self.slide_btns: dict[str, QPushButton] = {}
+        for s_key in wrapped.SLIDES:
+            btn = self._pill_btn(SLIDE_TAB_LABELS.get(s_key, s_key.title()),
+                                 lambda _=False, k=s_key: self._jump(k))
+            btn.setProperty("slideTab", "true")
+            self.slide_btns[s_key] = btn
+            slide_bar.addWidget(btn)
+        slide_bar.addStretch(1)
+        box.addLayout(slide_bar)
+
         self.view = CardView(self)
         box.addWidget(self.view, 1)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self.prev_btn = self._pill_btn("← Prev", lambda: self._step(-1))
+        self.slide_badge = label("")
+        self.next_btn = self._pill_btn("Next →", lambda: self._step(1))
+        self.names_btn = self._pill_btn("Names: Off (n)", self._toggle_names)
+        self.copy_btn = self._pill_btn("Copy (c)", self.copy)
+        self.reel_btn = self._pill_btn("▶ Story Video (v)", self.save_story_reel, primary=True)
+        self.poster_btn = self._pill_btn("★ Story Poster (a)", self.save_story_poster)
+        self.share_btn = self._pill_btn("Share… (p)", self._open_share_menu)
+        bar.addWidget(self.prev_btn)
+        bar.addWidget(self.slide_badge)
+        bar.addWidget(self.next_btn)
+        bar.addStretch(1)
+        bar.addWidget(self.names_btn)
+        bar.addWidget(self.copy_btn)
+        bar.addWidget(self.reel_btn)
+        bar.addWidget(self.poster_btn)
+        bar.addWidget(self.share_btn)
+        box.addLayout(bar)
         self.about = label("", wrap=True)
         box.addWidget(self.about)
         self.note = label("", wrap=True)
         box.addWidget(self.note)
-        box.addWidget(label(keys_html(wrappedwords.KEY_PAIRS)))
-        self.setStyleSheet(f"QDialog {{ background:{NIGHT}; border:1px solid {FRAME}; }} QLabel {{ color:{look.TEXT}; }}")
+        key_pairs = (*wrappedwords.KEY_PAIRS, ("v", "story video"), ("a", "story poster"))
+        box.addWidget(label(keys_html(key_pairs)))
+        self.setStyleSheet(
+            f"QDialog {{ background:{NIGHT}; border:1px solid {FRAME}; }} "
+            f"QLabel {{ color:{look.TEXT}; }} "
+            f"QPushButton {{ background:{PICKED}; color:{look.TEXT}; border:1px solid {FRAME}; "
+            f"border-radius:11px; padding:4px 12px; font-weight:600; }} "
+            f"QPushButton:hover {{ border-color:{self.accent}; color:#ffffff; }} "
+            f"QPushButton:disabled {{ color:{wrappedwords.MUTED}; border-color:#1e2130; }} "
+            f"QPushButton[slideTab='true'] {{ background:transparent; color:{wrappedwords.MUTED}; "
+            f"border:1px solid #1e2130; border-radius:9px; padding:3px 10px; font-size:12px; }} "
+            f"QPushButton[slideTab='true']:hover {{ border-color:{FRAME}; color:{look.TEXT}; }} "
+            f"QPushButton[activeTab='true'] {{ background:{PICKED}; color:#ffffff; "
+            f"border:1px solid {self.accent}; font-weight:700; }} "
+            f"QPushButton[primary='true'] {{ background:{self.accent}; color:#0a0b0f; "
+            f"border:1px solid {self.accent}; font-weight:700; }} "
+            f"QPushButton[primary='true']:hover {{ background:#f0906c; border-color:#f0906c; }}"
+        )
         self.finished.connect(self.deleteLater)
         self.show_words()
+
+    def _pill_btn(self, text: str, slot, *, primary: bool = False) -> QPushButton:
+        btn = QPushButton(text, self)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        if primary:
+            btn.setProperty("primary", "true")
+        btn.clicked.connect(slot)
+        return btn
+
+    def _step(self, delta: int) -> None:
+        self.slide = wrappedwords.stepped(self.slide, delta)
+        self.show_words()
+
+    def _jump(self, slide: str) -> None:
+        if slide in wrapped.SLIDES and slide != self.slide:
+            self.slide = slide
+            self.show_words()
+
+    def _toggle_names(self) -> None:
+        self.names = not self.names
+        self.show_words()
+
+    def _on_link(self, target: str) -> None:
+        if target.startswith("period:"):
+            self.recount(int(target.split(":", 1)[1]))
+        elif target.startswith("shape:"):
+            picked = target.split(":", 1)[1]
+            if picked in wrappedwords.SHAPES and picked != self.shape:
+                self.shape = picked
+                self.show_words()
+
+    def _open_share_menu(self) -> None:
+        pos = self.share_btn.mapToGlobal(self.share_btn.rect().topLeft())
+        self.share_menu().popup(pos)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -179,12 +285,22 @@ class WrappedDialog(QDialog):
     def show_words(self) -> None:
         """The heading, the shapes and the line under the card as they are now; the card drawn again."""
         heading = "".join(look.styled(w, s) for w, s in wrappedwords.title_parts(self.week, self.accent))
-        heading += pills_html(list(wrappedwords.PERIODS.values()), wrappedwords.PERIODS.get(self.period, "week"))
+        period_links = {word: f"period:{days}" for days, word in wrappedwords.PERIODS.items()}
+        heading += pills_html(list(wrappedwords.PERIODS.values()), wrappedwords.PERIODS.get(self.period, "week"),
+                              links=period_links)
         if self.counting:
             heading += look.styled(*wrappedwords.COUNTING)
         self.heading.setText(heading)
-        self.shapes.setText(pills_html(list(wrappedwords.SHAPES), self.shape, wrappedwords.SHAPES)
+        shape_links = {key: f"shape:{key}" for key in wrappedwords.SHAPES}
+        self.shapes.setText(pills_html(list(wrappedwords.SHAPES), self.shape, wrappedwords.SHAPES, links=shape_links)
                             + look.styled("   f", wrappedwords.MUTED))
+        idx = wrapped.SLIDES.index(self.slide) + 1 if self.slide in wrapped.SLIDES else 1
+        self.slide_badge.setText(look.styled(f" {idx} / {len(wrapped.SLIDES)} ", wrappedwords.MUTED))
+        self.names_btn.setText("Names: On (n)" if self.names else "Names: Off (n)")
+        for s_key, btn in self.slide_btns.items():
+            btn.setProperty("activeTab", "true" if s_key == self.slide else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
         self.about.setText("".join(look.styled(w, s) for w, s in
                                    wrappedwords.about_parts(self.slide, self.names, self.accent)))
         self.view.restart_motion()
@@ -219,6 +335,10 @@ class WrappedDialog(QDialog):
             self.save_moving()
         elif text == "c":
             self.copy()
+        elif text == "v":
+            self.save_story_reel()
+        elif text == "a":
+            self.save_story_poster()
         elif text == "p":
             self.share_menu().popup(self.view.mapToGlobal(self.view.rect().center()))
         elif text in ("W", "q"):
@@ -261,6 +381,50 @@ class WrappedDialog(QDialog):
         QGuiApplication.clipboard().setImage(image)
         self.say(wrappedwords.COPIED if not image.isNull() else wrappedwords.NOT_COPIED)
 
+    def save_story_poster(self) -> None:
+        """Save and copy a single 1080x1920 vertical All-in-One Story Poster combining every highlight."""
+        canvas = wrappedart.draw_canvas(self.week, self.rgb, shape="story", slide="summary", names=self.names)
+        try:
+            path = card.save(canvas, wrapped.filename(self.week, "story", "poster"))
+        except OSError as error:
+            self.say(Note(f"The Story Poster was not saved: {error}", "error", 10))
+            return
+        QGuiApplication.clipboard().setImage(canvas.image)
+        share.reveal(path)
+        self.say(Note(f"Saved All-in-One Story Poster as {path.name} (copied & folder opened — ready for Stories!).",
+                      seconds=12))
+
+    def save_story_reel(self) -> None:
+        """Stitch all slides into one vertical Instagram-ready Story Video (.mp4 or animated .gif)."""
+        if self._exporting:
+            return
+        self._exporting = True
+        self.reel_btn.setEnabled(False)
+        self.say(Note(f"Rendering all {len(wrapped.SLIDES)} slides into a vertical Story Video…", seconds=30))
+        week, names = self.week, self.names
+        images = wrappedart.render_reel_frames(week, self.rgb, "story", names, fps=15, per_slide_frames=22)
+
+        def _export() -> tuple[Path | None, str, str]:
+            try:
+                path, fmt = wrappedart.export_story_reel(images, week, self.rgb, "story", fps=15)
+                return path, fmt, ""
+            except OSError as error:
+                return None, "", str(error)
+
+        self.worker.run(_export, self._story_reel_done)
+
+    def _story_reel_done(self, result: tuple[Path | None, str, str]) -> None:
+        self._exporting = False
+        self.reel_btn.setEnabled(True)
+        path, fmt, err = result
+        if err or path is None:
+            self.say(Note(f"Story Video was not saved: {err}", "error", 10))
+            return
+        QGuiApplication.clipboard().setText(wrapped.words(self.week))
+        share.reveal(path)
+        self.say(Note(f"Saved {fmt} as {path.name} (caption copied & folder opened — ready for Stories / Reels!).",
+                      seconds=12))
+
     def share_menu(self) -> QMenu:
         """Where to take the card: a place (its key picks it), or the post's words alone; what the post says
         under them."""
@@ -271,6 +435,12 @@ class WrappedDialog(QDialog):
                            f"QMenu::item:disabled {{ color:{wrappedwords.MUTED}; }}")
         title = menu.addAction(f"{wrappedwords.SHARE_TITLE[0]}: {wrappedwords.SHARE_TITLE[1]}")
         title.setEnabled(False)
+        menu.addSeparator()
+        reel_act = menu.addAction(
+            f"&v   Story Video  all {len(wrapped.SLIDES)} slides stitched into one vertical video (MP4 / GIF)")
+        reel_act.triggered.connect(lambda _=False: self.save_story_reel())
+        poster_act = menu.addAction("&a   Story Poster one 1080×1920 All-in-One poster with every highlight")
+        poster_act.triggered.connect(lambda _=False: self.save_story_poster())
         menu.addSeparator()
         for key, name, how in wrappedwords.share_choices():
             action = menu.addAction(f"&{key}   {name:<11} {how}")

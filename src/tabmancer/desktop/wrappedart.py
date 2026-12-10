@@ -1,23 +1,27 @@
-"""Hi-Res Spotify-Wrapped-inspired Obsidian Glass Bento renderer for Claude Code Wrapped.
+"""Wrapped v2: Spotify-Wrapped / Arcade-Poster Hi-Res renderer with HiDPI SDF Bit animations
+and unified Story Reel (.mp4 / animated GIF) + All-in-One Story Poster (.png) export.
 
-Renders all six Wrapped slides (you, tokens, time, sessions, tools, summary) in both wide (1200x675) and
-story (1080x1920) shapes with:
-- Bold per-slide kinetic colour ribbons, radar rings, and diagonal capsule stripes that gently drift over time
-- High-contrast poster typography readable at both full resolution and compact preview/phone sizes
-- Living animated Bit v2 (12-frame cached hop, squash-stretch, 3D turn, wave, blink/star-eyes, floating effects)
-- Staggered Spotify Wrapped entrance choreography (counting figures, rippling bars, popping pills) + continuous idle
-- Zero-dependency adaptive 256-colour GIF export (render_frames + encode_moving)
+Eight distinct, themed slide compositions (in both 1200x675 wide and 1080x1920 vertical story):
+  1. you        - Holographic Collector Persona Card with giant HiDPI Bit, Chronotype & RPG badges
+  2. tokens     - Cosmic Fuel, Token Anatomy (cache/input/output), Novel Scale & Jetpack Bit
+  3. time       - 24-Hour Chronotype Radar Dial + Weekday Rhythm & Day/Night themed Bit
+  4. sessions   - Multitasking Orbit Constellation, Session Depth & Daily Pulse
+  5. tools      - RPG Builder Skill Sheet with Top 5 XP bars, Model Affinity & File Types
+  6. projects   - Top Projects Distribution (privacy-safe with `n` reveal), Stack & Multi-CLI Mix
+  7. highlights - Earned Milestones, Cache Efficiency & Weekday Intensity Heatmap
+  8. summary    - All-in-One Shareable Poster uniting Persona, Victory Bit, 6 KPIs & 24h wave
 
 Pure-Python wrapped.py (card.Canvas) stays intact for headless CLI environments without Qt.
 """
 
 from __future__ import annotations
 
-import functools
 import math
 import re
-from dataclasses import replace
+import shutil
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import (
@@ -30,36 +34,35 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPolygonF,
     QRadialGradient,
-    qBlue,
-    qGreen,
-    qRed,
     qRgb,
-    qRgba,
 )
 
-from .. import bitart, card, wrapped, wrapped_poses
+from .. import bitart, bitmoves, card, wrapped
 from ..bitart import Colour
-from . import look
+from ..tokens import duration, human
+from . import bitpet, look
 
 WIDE_SIZE = (wrapped.SHAPES["wide"][0] * wrapped.UNIT, wrapped.SHAPES["wide"][1] * wrapped.UNIT)    # 1200x675
 STORY_SIZE = (wrapped.SHAPES["story"][0] * wrapped.UNIT, wrapped.SHAPES["story"][1] * wrapped.UNIT)  # 1080x1920
-BIT_CYCLE_STEPS = 12
-BIT_CYCLE_HZ = 1.15  # full dance/wave loop every ~0.87s
+BIT_FPS = 20
+BIT_BLEND_FRAMES = 6
 ENTRANCE_SECONDS = 0.85
 
-BG_TOP = QColor("#08090e")
-BG_MID = QColor("#0d0e16")
-BG_FOOT = QColor("#12111d")
-CARD_BG = QColor(13, 14, 22, 228)
-CARD_SUB_BG = QColor(21, 23, 34, 218)
-CARD_BORDER = QColor(255, 255, 255, 38)
-INK_DARK = QColor("#090a0f")
-TEXT_BRIGHT = QColor("#f7f8fa")
-TEXT_BODY = QColor("#e2e6f0")
-TEXT_MUTED = QColor("#a6adc0")
-TEXT_DIM = QColor("#7c8499")
-GREEN = QColor("#1ed760")   # iconic Spotify Wrapped vibrant green
+BG_TOP = QColor("#07080e")
+BG_MID = QColor("#0d0f1a")
+BG_FOOT = QColor("#141224")
+CARD_BG = QColor(14, 16, 26, 232)
+CARD_SUB_BG = QColor(22, 25, 38, 224)
+CARD_BORDER = QColor(255, 255, 255, 42)
+INK_DARK = QColor("#08090e")
+TEXT_BRIGHT = QColor("#f8f9fc")
+TEXT_BODY = QColor("#e3e7f2")
+TEXT_MUTED = QColor("#a5aec4")
+TEXT_DIM = QColor("#78819a")
+
+GREEN = QColor("#1ed760")
 RED = QColor("#ff5c77")
 CYAN = QColor("#18e0d0")
 VIOLET = QColor("#a26bff")
@@ -68,8 +71,6 @@ PINK = QColor("#ff4d9e")
 SKY = QColor("#54b6ff")
 
 TILE_HUES = (CYAN, VIOLET, GREEN, AMBER, PINK, SKY)
-# Story summary showcases the 6 most iconic stats HUGE (readable on phones & thumbnails):
-# Tokens, At Work, Sessions, Side by Side, Models, Top Tool
 STORY_SUMMARY_TILES = (0, 1, 2, 3, 6, 9)
 
 
@@ -77,22 +78,8 @@ def _qcol(c: Colour, alpha: int = 255) -> QColor:
     return QColor(c[0], c[1], c[2], alpha)
 
 
-def _slide_palette(slide: str, accent: Colour) -> tuple[QColor, QColor, QColor]:
-    """Spotify Wrapped-inspired 3-colour kinetic world (primary, secondary, pop) per slide."""
-    acc = _qcol(accent)
-    if slide in ("you", "tokens"):
-        return acc, PINK, AMBER
-    if slide == "time":
-        return CYAN, SKY, VIOLET
-    if slide == "sessions":
-        return VIOLET, PINK, SKY
-    if slide == "tools":
-        return GREEN, CYAN, AMBER
-    return acc, PINK, GREEN
-
-
-def _slide_qcol(slide: str, accent: Colour) -> QColor:
-    return _slide_palette(slide, accent)[0]
+def _alpha(c: QColor, a: int) -> QColor:
+    return QColor(c.red(), c.green(), c.blue(), max(0, min(255, a)))
 
 
 def _clamp01(v: float) -> float:
@@ -103,6 +90,30 @@ def _ease_out_back(v: float) -> float:
     t = _clamp01(v)
     c1, c3 = 1.70158, 2.70158
     return 1.0 + c3 * ((t - 1.0) ** 3) + c1 * ((t - 1.0) ** 2)
+
+
+def _slide_palette(slide: str, accent: Colour) -> tuple[QColor, QColor, QColor]:
+    """Distinct 3-colour poster world (primary, secondary, pop) per slide."""
+    acc = _qcol(accent)
+    if slide == "you":
+        return acc, PINK, AMBER
+    if slide == "tokens":
+        return AMBER, acc, PINK
+    if slide == "time":
+        return CYAN, SKY, VIOLET
+    if slide == "sessions":
+        return VIOLET, PINK, SKY
+    if slide == "tools":
+        return GREEN, CYAN, AMBER
+    if slide == "projects":
+        return SKY, CYAN, VIOLET
+    if slide == "highlights":
+        return AMBER, GREEN, PINK
+    return acc, CYAN, GREEN
+
+
+def _slide_qcol(slide: str, accent: Colour) -> QColor:
+    return _slide_palette(slide, accent)[0]
 
 
 def _font_sans(pt: float, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
@@ -122,7 +133,6 @@ def _font_mono(pt: float, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
 
 def _fit_font(text: str, max_w: float, start_pt: float, min_pt: float,
               weight: QFont.Weight = QFont.Weight.Bold, mono: bool = False) -> QFont:
-    """Pick the largest font size in [min_pt, start_pt] whose horizontalAdvance fits max_w."""
     maker = _font_mono if mono else _font_sans
     pt = start_pt
     while pt > min_pt:
@@ -137,1018 +147,2025 @@ def _elide(text: str, font: QFont, max_w: float) -> str:
     return QFontMetricsF(font).elidedText(text, Qt.TextElideMode.ElideRight, max(10.0, max_w))
 
 
-def _animate_arm(arm: bitart.Arm, delta: float) -> bitart.Arm:
-    if arm.kind in ("raise", "hang"):
-        return replace(arm, angle=arm.angle + delta)
-    return arm
+# --- Copy & playful badges ------------------------------------------------------------------------
 
 
-def _animated_frame(persona_name: str, accent: Colour, step: int) -> bitart.Frame:
-    """Build one lively frame of Bit's 12-step celebration dance / breathing cycle."""
-    base_pose, base_effects = wrapped_poses.POSES.get(persona_name, wrapped_poses.GLAD)
-    ang = 2.0 * math.pi * (step % BIT_CYCLE_STEPS) / BIT_CYCLE_STEPS
-    s, c = math.sin(ang), math.cos(ang)
-
-    if base_pose.sitting:
-        # Resting persona: gentle rhythmic breathing + bobbing Z's
-        pose = replace(
-            base_pose,
-            squash=1.0 + 0.035 * s,
-            tilt=base_pose.tilt + 3.0 * s,
-            antenna=base_pose.antenna + 7.0 * c,
-            beacon=max(0.25, min(1.0, base_pose.beacon + 0.25 * (0.5 + 0.5 * s))),
-            chest=max(0.25, min(1.0, base_pose.chest + 0.22 * (0.5 + 0.5 * s))),
-        )
-    else:
-        hop = max(0.0, s)
-        land = max(0.0, -s)
-        eyes = base_pose.eyes
-        if step == 10 and eyes not in ("closed", "blink"):
-            eyes = "blink"
-        elif step in (3, 4) and eyes == "happy":
-            eyes = "star"
-        elif step == 7 and eyes == "happy":
-            eyes = "wink"
-        pose = replace(
-            base_pose,
-            lift=base_pose.lift + hop * 6.5,
-            squash=1.0 + 0.055 * hop - 0.045 * land,
-            turn=base_pose.turn + 11.0 * math.sin(ang + 0.35),
-            tilt=base_pose.tilt + 6.0 * c,
-            head_y=base_pose.head_y - 1.6 * hop,
-            antenna=base_pose.antenna + 14.0 * math.sin(ang - 0.6),
-            left_foot=base_pose.left_foot + max(0.0, s) * 3.8,
-            right_foot=base_pose.right_foot + max(0.0, -s) * 3.8,
-            right=_animate_arm(base_pose.right, 22.0 * s),
-            left=_animate_arm(base_pose.left, -16.0 * s),
-            eyes=eyes,
-            beacon=max(0.45, min(1.0, base_pose.beacon * (0.76 + 0.24 * abs(s)))),
-            chest=max(0.45, min(1.0, base_pose.chest * (0.76 + 0.24 * abs(c)))),
-        )
-
-    effects = [
-        bitart.Effect(
-            ef.kind,
-            ef.x + 2.6 * math.sin(ang + idx * 1.15),
-            ef.y + 3.8 * math.cos(ang + idx * 0.9),
-            ef.size * (0.88 + 0.22 * (0.5 + 0.5 * math.sin(ang + idx))),
-            ef.alpha,
-            ef.colour,
-        )
-        for idx, ef in enumerate(base_effects)
-    ]
-    return bitart.Frame(bitart.themed(pose, accent), effects)
-
-
-@functools.lru_cache(maxsize=256)
-def _bit_image(persona_name: str, accent: Colour, cell_w: int, step: int = 0) -> QImage:
-    """Crisp pixel-art Bit v2 with dark silhouette rim and soft ground shadow, cached per animation step."""
-    frame = _animated_frame(persona_name, accent, step)
-    palette, rows = bitart.indexed(frame, (cell_w, cell_w * 2))
-    h, w = len(rows), len(rows[0])
-    shadow_idx = next((i for i, c in enumerate(palette) if c == bitart.SHADOW), -1)
-    rim_idx = len(palette)
-    blank = bytes(w)
-    out = [bytearray(r) for r in rows]
-    for y in range(h):
-        row = rows[y]
-        pr = rows[y - 1] if y > 0 else None
-        nr = rows[y + 1] if y + 1 < h else None
-        if row == blank and (pr is None or pr == blank) and (nr is None or nr == blank):
+def _pretty_line(line: str) -> str:
+    """Convert wrapped.py's ALL-CAPS detail strings into crisp readable mixed-case copy."""
+    raw = line.strip()
+    if not raw:
+        return ""
+    parts = [p.strip() for p in raw.split("·")]
+    out = []
+    for idx, part in enumerate(parts):
+        if not part:
             continue
-        out_y = out[y]
-        for x in range(w):
-            if row[x] == 0 and (
-                (x > 0 and (nb := row[x - 1]) != 0 and nb != shadow_idx)
-                or (x + 1 < w and (nb := row[x + 1]) != 0 and nb != shadow_idx)
-                or (pr is not None and (nb := pr[x]) != 0 and nb != shadow_idx)
-                or (nr is not None and (nb := nr[x]) != 0 and nb != shadow_idx)
-            ):
-                out_y[x] = rim_idx
-    table = [
-        qRgba(0, 0, 0, 0) if c is None else (qRgba(4, 6, 10, 110) if i == shadow_idx else qRgba(*c, 255))
-        for i, c in enumerate(palette)
-    ]
-    table.append(qRgba(12, 15, 22, 195))
-    idx_img = QImage(b"".join(out), w, h, w, QImage.Format.Format_Indexed8)
-    idx_img.setColorTable(table)
-    return idx_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        low = part.lower()
+        low = re.sub(r"\bclaude\b", "Claude", low)
+        low = re.sub(r"\bopus\b", "Opus", low)
+        low = re.sub(r"\bsonnet\b", "Sonnet", low)
+        low = re.sub(r"\bhaiku\b", "Haiku", low)
+        low = re.sub(r"\bfable\b", "Fable", low)
+        low = re.sub(r"\bmythos\b", "Mythos", low)
+        low = re.sub(r"\bcodex\b", "Codex", low)
+        low = re.sub(r"\bantigravity\b", "Antigravity", low)
+        low = re.sub(r"\b(\d+(?:\.\d+)?)([kmb])\b", lambda m: m.group(1) + m.group(2).upper(), low)
+        low = re.sub(r"\b(\d+h\s+\d+)M\b", r"\1m", low)
+        low = re.sub(r"\b(\d+)M(\s+(?:a day|each|long|in a|avg))\b", r"\1m\2", low)
+        low = re.sub(
+            r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|"
+            r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+            lambda m: m.group(1).capitalize(),
+            low,
+        )
+        if idx == 0:
+            low = low[0].upper() + low[1:]
+        out.append(low)
+    return " · ".join(out)
 
 
-def _draw_ribbon(p: QPainter, pts: list[tuple[float, float]], thickness: float,
-                 c0: QColor, c1: QColor, alpha: int = 215) -> None:
-    """Draw a bold Spotify Wrapped curved graphic ribbon along cubic control points."""
-    path = QPainterPath()
-    path.moveTo(pts[0][0], pts[0][1])
-    path.cubicTo(pts[1][0], pts[1][1], pts[2][0], pts[2][1], pts[3][0], pts[3][1])
-    grad = QLinearGradient(pts[0][0], pts[0][1], pts[3][0], pts[3][1])
-    grad.setColorAt(0.0, QColor(c0.red(), c0.green(), c0.blue(), alpha))
-    grad.setColorAt(1.0, QColor(c1.red(), c1.green(), c1.blue(), alpha))
-    pen = QPen(grad, thickness, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(pen)
-    p.drawPath(path)
+def _chronotype(hours: list[float]) -> tuple[str, str, bool]:
+    """(badge, tagline, is_night) derived from 24-hour work distribution."""
+    total = sum(hours)
+    if total <= 0:
+        return "QUIET RHYTHM", "Waiting for your next burst of focus", False
+    peak_h = max(range(24), key=lambda h: hours[h])
+    night_share = sum(hours[h] for h in wrapped.NIGHT) / total
+    early_share = sum(hours[h] for h in wrapped.EARLY) / total
+    if night_share >= 0.35 or peak_h in wrapped.NIGHT:
+        return "NIGHT OWL", f"Peak energy strikes at {peak_h:02d}:00 after dark", True
+    if early_share >= 0.35 or peak_h in wrapped.EARLY:
+        return "EARLY BIRD", f"Shipping clean code at {peak_h:02d}:00 before the world wakes", False
+    if 12 <= peak_h <= 17:
+        return "AFTERNOON SURGE", f"Unstoppable flow peaking right at {peak_h:02d}:00", False
+    if 18 <= peak_h <= 21:
+        return "EVENING BUILDER", f"Golden-hour momentum peaking at {peak_h:02d}:00", True
+    return "MORNING ENGINE", f"Locked in and shipping at {peak_h:02d}:00", False
+
+
+def _rpg_class(tool_name: str) -> tuple[str, str]:
+    """Playful RPG class title derived from top tool."""
+    low = (tool_name or "").lower()
+    if "bash" in low or "command" in low or "shell" in low:
+        return "SHELL ALCHEMIST", "Turning terminal spells into shipping code"
+    if "edit" in low or "replace" in low or "write" in low:
+        return "CODE ARCHITECT", "Sculpting diffs with surgical precision"
+    if "read" in low or "view" in low or "grep" in low or "glob" in low or "search" in low:
+        return "DEEP EXPLORER", "Mapping every corner of the codebase first"
+    if "agent" in low or "task" in low or "team" in low:
+        return "SWARM COMMANDER", "Orchestrating parallel agent squads"
+    if "web" in low or "fetch" in low:
+        return "SIGNAL HUNTER", "Pulling fresh intel straight into the build"
+    return "POLYGLOT BUILDER", "Mastering every tool in the belt"
+
+
+def _token_comparison(week: wrapped.Week) -> str:
+    """Fun real-world scale comparison for tokens / output."""
+    if week.output >= wrapped.TOKENS_A_NOVEL:
+        novels = max(1, round(week.output / wrapped.TOKENS_A_NOVEL))
+        return f"≈ {novels} {'NOVEL' if novels == 1 else 'NOVELS'} WRITTEN BY CLAUDE"
+    if week.tokens >= wrapped.TOKENS_A_NOVEL:
+        novels = max(1, round(week.tokens / wrapped.TOKENS_A_NOVEL))
+        return f"≈ {novels} {'NOVEL' if novels == 1 else 'NOVELS'} OF CONTEXT PROCESSED"
+    if week.tokens > 0:
+        pages = max(1, round(week.tokens / wrapped.TOKENS_A_PAGE))
+        return f"≈ {pages} PAGES OF CODE & CONVERSATION"
+    return "FRESH TANK · READY TO LAUNCH"
+
+
+def _delta_pill(now_val: float, prev_val: float | None) -> tuple[str, QColor] | None:
+    if prev_val is None or prev_val <= 0 or now_val <= 0:
+        return None
+    pct = round(((now_val - prev_val) / prev_val) * 100)
+    if pct > 0:
+        return f"▲ +{pct}% vs prior period", GREEN
+    if pct < 0:
+        return f"▼ {pct}% vs prior period", AMBER
+    return "• Same pace as prior period", TEXT_MUTED
+
+
+# --- Crisp 2x HiDPI SDF Bit renderer using real bitmoves + bitpet choreography --------------------
+
+_PERSONA_ROUTINES: dict[str, tuple[tuple[str, int], ...]] = {
+    "THE NIGHT OWL": (("coffee", 56), ("idle", 38), ("look", 30), ("idle", 30)),
+    "THE EARLY BIRD": (("coffee", 52), ("stretch", 40), ("wave", 36), ("idle", 34)),
+    "THE CONDUCTOR": (("whistle", 56), ("wave", 36), ("idle", 34), ("spin", 30)),
+    "THE TOOLSMITH": (("fix", 48), ("think", 46), ("idle", 34)),
+    "THE BUILDER": (("work", 56), ("idea", 32), ("wave", 36), ("idle", 34)),
+    "THE STEADY HAND": (("read", 60), ("idle", 38), ("wave", 36)),
+    "THE WEEKEND WARRIOR": (("wave", 36), ("spin", 30), ("cheer", 34), ("idle", 38)),
+    "THE MARATHONER": (("stretch", 40), ("wave", 36), ("idle", 38)),
+    "THE WELL RESTED": (("sleep", 96), ("nod", 45)),
+}
+_DEFAULT_YOU_ROUTINE: tuple[tuple[str, int], ...] = (("wave", 38), ("idle", 42), ("spin", 30), ("idle", 40))
+
+
+def _slide_routine(slide: str, persona_name: str, night: bool) -> tuple[tuple[str, int], ...]:
+    if slide == "time":
+        if night:
+            return (("coffee", 56), ("idle", 38), ("whistle", 48), ("idle", 34))
+        return (("idea", 34), ("whistle", 48), ("wave", 36), ("idle", 36))
+    if slide == "sessions":
+        return (("think", 52), ("idea", 32), ("wave", 36), ("idle", 38))
+    if slide == "tools":
+        return (("work", 68), ("fix", 42), ("work", 56), ("idea", 30))
+    if slide == "projects":
+        return (("read", 58), ("think", 44), ("idea", 34), ("idle", 34))
+    if slide == "highlights":
+        return (("cheer", 40), ("wave", 36), ("dance", 48), ("idle", 32))
+    if slide == "summary":
+        return (("wave", 36), ("idle", 28), ("dance", 48), ("idle", 34), ("spin", 30))
+    return _PERSONA_ROUTINES.get(persona_name, _DEFAULT_YOU_ROUTINE)
+
+
+def _bitmoves_ctx(action: str, beat: int, tick: int) -> bitmoves.Context:
+    """Build a natural bitmoves.Context with occasional blinks (never rapid jitter)."""
+    eyes = "blink" if (tick % 78) in (62, 63, 64) else "normal"
+    if action == "look":
+        eyes = "left" if (beat // 15) % 2 == 0 else "right"
+    height = 0.0
+    if action == "cheer":
+        # Gentle celebratory hop on beats 6..16 and 22..32
+        sub = beat % 16
+        if 4 <= sub <= 12:
+            height = 0.7 * math.sin(math.pi * (sub - 4) / 8.0)
+    return bitmoves.Context(beat=beat, frame=tick, height=height, eyes=eyes, beacon=0.85, chest=0.85)
+
+
+def _jetpack_hover_frame(accent: Colour, tick: int) -> tuple[bitart.Frame, tuple[float, int, int], bool]:
+    """Authentic weightless desktop Bit jetpack hover (matches bitpet.py lines 1714-1751)."""
+    bob = math.sin(tick * 0.14)  # calm ~0.45 Hz gentle hover, never frantic shaking
+    gx = round(math.sin(tick * 0.055) * 4) / 4
+    waving = 54 <= (tick % 110) <= 78
+    blink = (tick % 78) in (62, 63, 64)
+    right_arm = (bitart.Arm("raise", 18.0 + math.sin(tick * 0.45) * 14.0)
+                 if waving else bitart.Arm("hang", 22.0 - bob * 4.0))
+    eyes = "blink" if blink else ("happy" if waving else "open")
+    pose = bitmoves.steady(bitart.Pose(
+        lift=9.5 + bob * 1.4,
+        squash=1.02 + bob * 0.015,
+        turn=gx * 18.0,
+        lean=gx * 3.0,
+        tilt=gx * 4.0,
+        tucked=False,
+        left_foot=1.8 + bob * 0.8,
+        right_foot=1.8 - bob * 0.8,
+        left=bitart.Arm("hang", 22.0 + bob * 4.0),
+        right=right_arm,
+        eyes=eyes,
+        look=(gx * 2.8, 0.2),
+        antenna=gx * 5.0,
+        beacon=0.95,
+        chest=0.9,
+    ))
+    return bitart.Frame(bitart.themed(pose, accent), []), (1.0, tick % 4, -1), True
+
+
+def _slide_bit_frame(slide: str, persona_name: str, accent: Colour, tick: int,
+                     *, night: bool = False) -> tuple[bitart.Frame, tuple[float, int, int] | None, bool]:
+    """Advance real bitmoves choreography with smooth pose blending between actions."""
+    if slide == "tokens":
+        return _jetpack_hover_frame(accent, tick)
+
+    routine = _slide_routine(slide, persona_name, night)
+    total = sum(dur for _, dur in routine)
+    pos = tick % max(1, total)
+    acc_frames = 0
+    idx = 0
+    beat = 0
+    for i, (_act, dur) in enumerate(routine):
+        if pos < acc_frames + dur:
+            idx = i
+            beat = pos - acc_frames
+            break
+        acc_frames += dur
+
+    action, _dur = routine[idx]
+    cur = bitmoves.frame(action, _bitmoves_ctx(action, beat, tick))
+    pose = cur.pose
+    effects = cur.effects
+
+    # Smooth pose blend across the first BIT_BLEND_FRAMES of each move transition (zero snapping)
+    if tick >= BIT_BLEND_FRAMES and beat < BIT_BLEND_FRAMES and len(routine) > 1:
+        prev_action, prev_dur = routine[(idx - 1) % len(routine)]
+        prev = bitmoves.frame(prev_action, _bitmoves_ctx(prev_action, max(0, prev_dur - 1), tick - beat - 1))
+        k = bitmoves.ease((beat + 1) / (BIT_BLEND_FRAMES + 1))
+        pose = bitmoves.steady(bitart.between(prev.pose, pose, k))
+
+    return bitart.Frame(bitart.themed(pose, accent), effects), None, False
+
+
+_BIT_CACHE: dict[tuple, QImage] = {}
+_BIT_CACHE_MAX = 512
+
+
+def _hidpi_bit_image(slide: str, persona_name: str, accent: Colour, tick: int, night: bool = False) -> QImage:
+    """Render Bit using the crisp 2x HiDPI desktop SDF engine (rim, eye catchlights, glows & jetpack)."""
+    frame, jetpack, airborne = _slide_bit_frame(slide, persona_name, accent, tick, night=night)
+    key = (frame.pose, bitpet.effects_key(frame), jetpack, airborne)
+    cached = _BIT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    base_img, _ = bitpet._base_sprite(frame, airborne)
+    if jetpack is not None:
+        img = base_img.copy()
+        bitpet._paint_jetpack(img, frame.pose, jetpack)
+    else:
+        img = base_img
+    if len(_BIT_CACHE) >= _BIT_CACHE_MAX:
+        _BIT_CACHE.pop(next(iter(_BIT_CACHE)))
+    _BIT_CACHE[key] = img
+    return img
+
+
+def _draw_hidpi_bit(p: QPainter, cx: float, cy: float, radius: float, slide: str, persona_name: str,
+                    accent: Colour, ring_col: QColor, *, t: float = 0.0, progress: float = 1.0,
+                    night: bool = False, show_ring: bool = True) -> None:
+    """Draw grounded HiDPI animated Bit inside a glowing neon stage medallion (zero artificial wobble)."""
+    tick = int(max(0.0, t) * BIT_FPS)
+    img = _hidpi_bit_image(slide, persona_name, accent, tick, night=night)
+    # Gentle one-time settle on slide entrance; rock-steady 1.0 afterwards
+    pop = 0.84 + 0.16 * _ease_out_back(_clamp01(progress / 0.45)) if progress < 0.45 else 1.0
+
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+
+    # Ambient radiant glow behind Bit
+    glow = QRadialGradient(QPointF(cx, cy), radius * 1.38)
+    glow.setColorAt(0.0, _alpha(ring_col, 108))
+    glow.setColorAt(0.55, _alpha(ring_col, 32))
+    glow.setColorAt(1.0, _alpha(ring_col, 0))
+    p.setBrush(glow)
+    p.drawEllipse(QPointF(cx, cy), radius * 1.38, radius * 1.38)
+
+    if show_ring:
+        # Dark glossy medallion with crisp neon rim
+        p.setBrush(QColor(13, 15, 24, 232))
+        p.setPen(QPen(_alpha(ring_col, 180), 2.4))
+        p.drawEllipse(QPointF(cx, cy), radius * 0.96, radius * 0.96)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(_alpha(ring_col, 52), 1.4, Qt.PenStyle.DashLine))
+        p.drawEllipse(QPointF(cx, cy), radius * 1.08, radius * 1.08)
+
+    # Draw 2x HiDPI SDF Bit anchored cleanly inside the medallion (all motion comes from bitmoves!)
+    aspect = img.width() / max(1.0, float(img.height()))
+    target_h = radius * 1.56 * pop
+    target_w = target_h * aspect
+    if target_w > radius * 1.72 * pop:
+        target_w = radius * 1.72 * pop
+        target_h = target_w / aspect
+    dst = QRectF(cx - target_w / 2.0, cy - target_h / 2.0, target_w, target_h)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    p.drawImage(dst, img)
+
+    # Slow ambient sparkles around the medallion rim
+    for k, (ang0, dist_f, sz_f, col) in enumerate((
+        (0.55, 1.06, 0.09, AMBER),
+        (2.35, 1.02, 0.075, TEXT_BRIGHT),
+        (4.15, 1.08, 0.085, ring_col),
+    )):
+        a = ang0 + t * 0.35 * (1 if k % 2 == 0 else -1)
+        sx = cx + math.cos(a) * radius * dist_f
+        sy = cy + math.sin(a) * radius * dist_f
+        tw = 0.6 + 0.4 * math.sin(t * 2.8 + k * 2.1)
+        _draw_sparkle(p, QPointF(sx, sy), radius * sz_f * tw, _alpha(col, int(230 * tw)))
+
+    p.restore()
+
+
+def _draw_sparkle(p: QPainter, pt: QPointF, arm: float, colour: QColor) -> None:
+    if arm <= 0.6:
+        return
+    thin = arm * 0.24
+    poly = QPolygonF([
+        QPointF(pt.x(), pt.y() - arm), QPointF(pt.x() + thin, pt.y() - thin),
+        QPointF(pt.x() + arm, pt.y()), QPointF(pt.x() + thin, pt.y() + thin),
+        QPointF(pt.x(), pt.y() + arm), QPointF(pt.x() - thin, pt.y() + thin),
+        QPointF(pt.x() - arm, pt.y()), QPointF(pt.x() - thin, pt.y() - thin),
+    ])
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(colour)
+    p.drawPolygon(poly)
+
+
+# --- Shared poster chrome, backgrounds & cards ----------------------------------------------------
 
 
 def _draw_bg(p: QPainter, w: float, h: float, slide: str, accent: Colour, t: float = 0.0) -> None:
-    """Animated Spotify Wrapped kinetic colour-ribbon poster backdrop with subtle halftone dots."""
     c1, c2, c3 = _slide_palette(slide, accent)
-    s1 = math.sin(t * 2.1)
-    c1_t = math.cos(t * 1.65)
-    dy1 = h * 0.032 * s1
-    dy2 = h * 0.028 * c1_t
-    dx1 = w * 0.025 * c1_t
-
-    bg = QLinearGradient(0, 0, w, h)
+    bg = QLinearGradient(0, 0, w * 0.35, h)
     bg.setColorAt(0.0, BG_TOP)
-    bg.setColorAt(0.5, QColor(
-        round(BG_MID.red() * 0.90 + c1.red() * 0.10),
-        round(BG_MID.green() * 0.90 + c1.green() * 0.10),
-        round(BG_MID.blue() * 0.90 + c1.blue() * 0.10),
-    ))
-    bg.setColorAt(1.0, QColor(
-        round(BG_FOOT.red() * 0.84 + c2.red() * 0.16),
-        round(BG_FOOT.green() * 0.84 + c2.green() * 0.16),
-        round(BG_FOOT.blue() * 0.84 + c2.blue() * 0.16),
-    ))
+    bg.setColorAt(0.55, BG_MID)
+    bg.setColorAt(1.0, BG_FOOT)
     p.fillRect(QRectF(0, 0, w, h), bg)
 
-    # Breathing ambient colour pools
+    # Drifting neon mesh blobs
+    drift_x = math.sin(t * 0.7) * 32.0
+    drift_y = math.cos(t * 0.6) * 24.0
     p.setPen(Qt.PenStyle.NoPen)
-    pools = [
-        (w * 0.14 + dx1, h * 0.16 + dy1, min(w, h) * 0.62, c1, 88),
-        (w * 0.88 - dx1, h * 0.22 + dy2, min(w, h) * 0.56, c2, 72),
-        (w * 0.78 + dx1 * 0.7, h * 0.86 - dy1, min(w, h) * 0.58, c3, 64),
-        (w * 0.18 - dx1 * 0.7, h * 0.88 - dy2, min(w, h) * 0.48, c2, 48),
-    ]
-    for cx, cy, rad, col, alpha in pools:
+    for cx, cy, rad, col, alpha in (
+        (w * 0.16 + drift_x, h * 0.14 + drift_y, max(w, h) * 0.56, c1, 84),
+        (w * 0.86 - drift_x, h * 0.26 - drift_y, max(w, h) * 0.50, c2, 72),
+        (w * 0.52 + drift_y, h * 0.88 - drift_x * 0.5, max(w, h) * 0.52, c3, 62),
+    ):
         g = QRadialGradient(QPointF(cx, cy), rad)
-        g.setColorAt(0.0, QColor(col.red(), col.green(), col.blue(), alpha))
-        g.setColorAt(1.0, QColor(col.red(), col.green(), col.blue(), 0))
+        g.setColorAt(0.0, _alpha(col, alpha))
+        g.setColorAt(0.5, _alpha(col, alpha // 4))
+        g.setColorAt(1.0, _alpha(col, 0))
         p.setBrush(g)
         p.drawEllipse(QPointF(cx, cy), rad, rad)
 
-    # Animated per-slide Spotify Wrapped bold graphic waves / stripes / soundwave rings
-    thick = min(w, h) * 0.16
+    # Slide-specific geometric backdrop accents
+    p.save()
     if slide == "you":
-        _draw_ribbon(p, [(-w * 0.08, h * 0.88 + dy1), (w * 0.22, h * 0.52 - dy2),
-                         (w * 0.56, h * 0.98 + dy2), (w * 1.08, h * 0.36 - dy1)],
-                     thick * 1.15, c1, c2, 190)
-        _draw_ribbon(p, [(-w * 0.06, h * 0.18 - dy2), (w * 0.34, -h * 0.04 + dy1),
-                         (w * 0.72, h * 0.24 - dy1), (w * 1.08, h * 0.04 + dy2)],
-                     thick * 0.82, c3, c1, 160)
-        _draw_ribbon(p, [(-w * 0.05, h * 0.92 + dy1), (w * 0.26, h * 0.58 - dy2),
-                         (w * 0.60, h * 1.02 + dy2), (w * 1.08, h * 0.42 - dy1)],
-                     2.5, TEXT_BRIGHT, c3, 100)
+        # Diagonal holographic foil ribbons
+        for i in range(5):
+            shift = ((t * 48.0 + i * 240.0) % (w + h)) - h * 0.4
+            ribbon = QLinearGradient(shift, 0, shift + 140, h)
+            col = (c1, c2, c3, CYAN, VIOLET)[i % 5]
+            ribbon.setColorAt(0.0, _alpha(col, 0))
+            ribbon.setColorAt(0.5, _alpha(col, 24))
+            ribbon.setColorAt(1.0, _alpha(col, 0))
+            p.setBrush(ribbon)
+            poly = QPolygonF([
+                QPointF(shift, 0), QPointF(shift + 90, 0),
+                QPointF(shift - h * 0.25 + 90, h), QPointF(shift - h * 0.25, h),
+            ])
+            p.drawPolygon(poly)
     elif slide == "tokens":
-        _draw_ribbon(p, [(-w * 0.10, h * 0.12 + dy1), (w * 0.28, h * 0.48 - dy2),
-                         (w * 0.66, -h * 0.06 + dy2), (w * 1.08, h * 0.32 - dy1)],
-                     thick * 1.2, c1, c2, 198)
-        _draw_ribbon(p, [(-w * 0.08, h * 0.94 - dy2), (w * 0.36, h * 0.68 + dy1),
-                         (w * 0.74, h * 0.98 - dy1), (w * 1.08, h * 0.62 + dy2)],
-                     thick * 0.95, c3, c1, 170)
-        _draw_ribbon(p, [(-w * 0.08, h * 0.16 + dy1), (w * 0.30, h * 0.52 - dy2),
-                         (w * 0.68, -h * 0.02 + dy2), (w * 1.08, h * 0.36 - dy1)],
-                     2.4, TEXT_BRIGHT, c3, 95)
+        # Speed lines sweeping upward-right like rocket velocity streaks
+        p.setPen(QPen(_alpha(c1, 26), 1.6))
+        for i in range(10):
+            off = ((t * 90.0 + i * 165.0) % (w + 300)) - 150
+            p.drawLine(QPointF(off, h), QPointF(off + 240, 0))
     elif slide == "time":
-        _draw_ribbon(p, [(-w * 0.08, h * 0.78 + dy1), (w * 0.26, h * 0.98 - dy2),
-                         (w * 0.72, h * 0.26 + dy2), (w * 1.08, h * 0.10 - dy1)],
-                     thick * 1.1, c1, c3, 185)
+        # Concentric subtle radar grid rings
         p.setBrush(Qt.BrushStyle.NoBrush)
-        pulse = (t * 0.22) % 0.12
-        for k, base_frac in enumerate((0.20, 0.32, 0.44, 0.56)):
-            frac = base_frac + pulse
-            col = c1 if k % 2 == 0 else c2
-            alpha = max(18, round(125 - (frac - 0.20) * 210))
-            p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), alpha), 6.0 - k))
-            rad = min(w, h) * frac
-            p.drawEllipse(QPointF(w * 0.88, h * 0.22), rad, rad)
-        _draw_ribbon(p, [(-w * 0.06, h * 0.16 - dy2), (w * 0.24, h * 0.02 + dy1),
-                         (w * 0.52, h * 0.18 - dy1), (w * 0.88, -h * 0.06 + dy2)],
-                     thick * 0.65, c2, c1, 145)
+        p.setPen(QPen(_alpha(c1, 20), 1.2))
+        rcx, rcy = w * 0.5, h * 0.52
+        for mult in (0.28, 0.44, 0.62, 0.80):
+            rr = min(w, h) * mult
+            p.drawEllipse(QPointF(rcx, rcy), rr, rr)
     elif slide == "sessions":
-        p.save()
-        p.translate(w * 0.5, h * 0.5)
-        p.rotate(-22.0 + 1.4 * s1)
-        shift = 28.0 * s1
-        stripes = [
-            (-w * 0.75 + shift, -h * 0.56, w * 1.5, thick * 0.72, c1, c2, 180),
-            (-w * 0.75 - shift, -h * 0.36, w * 1.5, thick * 0.44, c3, c1, 150),
-            (-w * 0.75 + shift, h * 0.34, w * 1.5, thick * 0.78, c2, c3, 185),
-            (-w * 0.75 - shift, h * 0.54, w * 1.5, thick * 0.42, c1, c3, 135),
-        ]
-        p.setPen(Qt.PenStyle.NoPen)
-        for sx, sy, sw, sh, sc0, sc1, al in stripes:
-            g = QLinearGradient(sx, sy, sx + sw, sy)
-            g.setColorAt(0.0, QColor(sc0.red(), sc0.green(), sc0.blue(), al))
-            g.setColorAt(1.0, QColor(sc1.red(), sc1.green(), sc1.blue(), al))
-            p.setBrush(g)
-            p.drawRoundedRect(QRectF(sx, sy, sw, sh), sh / 2.0, sh / 2.0)
-        p.restore()
+        # Subtle starfield dot grid
+        p.setBrush(QColor(255, 255, 255, 28))
+        for i in range(36):
+            sx = ((i * 197 + 41) % 997) / 997.0 * w
+            sy = ((i * 313 + 73) % 991) / 991.0 * h
+            r = 1.2 + (i % 3) * 0.6
+            p.drawEllipse(QPointF(sx, sy), r, r)
     elif slide == "tools":
-        _draw_ribbon(p, [(-w * 0.08, h * 0.22 + dy1), (w * 0.32, -h * 0.06 - dy2),
-                         (w * 0.68, h * 0.44 + dy2), (w * 1.08, h * 0.12 - dy1)],
-                     thick * 1.25, c1, c2, 198)
-        _draw_ribbon(p, [(-w * 0.08, h * 0.90 - dy2), (w * 0.28, h * 0.66 + dy1),
-                         (w * 0.72, h * 0.98 - dy1), (w * 1.08, h * 0.72 + dy2)],
-                     thick * 0.9, c3, c1, 165)
-        _draw_ribbon(p, [(-w * 0.06, h * 0.28 + dy1), (w * 0.34, -dy2),
-                         (w * 0.70, h * 0.48 + dy2), (w * 1.08, h * 0.18 - dy1)],
-                     2.5, TEXT_BRIGHT, c1, 100)
+        # Crisp arcade grid floor lines
+        p.setPen(QPen(_alpha(c1, 18), 1.0))
+        step = 64.0
+        x = (t * 14.0) % step
+        while x < w:
+            p.drawLine(QPointF(x, 0), QPointF(x, h))
+            x += step
+        y = 0.0
+        while y < h:
+            p.drawLine(QPointF(0, y), QPointF(w, y))
+            y += step
+    elif slide == "projects":
+        # Architectural blueprint isometric diagonals
+        p.setPen(QPen(_alpha(c1, 20), 1.2))
+        step = 96.0
+        off = (t * 18.0) % step
+        x = -h + off
+        while x < w + h:
+            p.drawLine(QPointF(x, 0), QPointF(x + h * 0.55, h))
+            x += step
+    elif slide == "highlights":
+        # Celebratory radial rays from upper center + floating stars
+        rcx, rcy = w * 0.5, h * 0.34
+        p.setPen(QPen(_alpha(c1, 18), 2.0))
+        for k in range(16):
+            ang = math.radians(k * 22.5 + t * 5.0)
+            p.drawLine(QPointF(rcx + math.cos(ang) * 70, rcy + math.sin(ang) * 70),
+                       QPointF(rcx + math.cos(ang) * max(w, h), rcy + math.sin(ang) * max(w, h)))
+        for i in range(14):
+            sx = ((i * 211 + 67) % 997) / 997.0 * w
+            sy = ((i * 349 + 43) % 991) / 991.0 * h
+            tw = 0.55 + 0.45 * math.sin(t * 2.4 + i)
+            _draw_sparkle(p, QPointF(sx, sy), (5.0 + (i % 3) * 2.0) * tw, _alpha(c1 if i % 2 == 0 else c3, int(110 * tw)))
     else:
-        _draw_ribbon(p, [(-w * 0.10, h * 0.18 + dy1), (w * 0.22, -h * 0.06 - dy2),
-                         (w * 0.74, h * 0.22 + dy2), (w * 1.08, -h * 0.02 - dy1)],
-                     thick * 1.15, c1, c2, 208)
-        _draw_ribbon(p, [(-w * 0.10, h * 0.88 - dy2), (w * 0.26, h * 0.66 + dy1),
-                         (w * 0.68, h * 1.04 - dy1), (w * 1.10, h * 0.74 + dy2)],
-                     thick * 1.25, VIOLET, c3, 198)
-        _draw_ribbon(p, [(w * 0.84 + dx1, -h * 0.08), (w * 1.06 - dx1, h * 0.30),
-                         (w * 0.82 + dx1, h * 0.64), (w * 1.08 - dx1, h * 1.02)],
-                     thick * 0.78, c2, AMBER, 168)
-        _draw_ribbon(p, [(-w * 0.06, h * 0.22 + dy1), (w * 0.26, -h * 0.02 - dy2),
-                         (w * 0.76, h * 0.26 + dy2), (w * 1.08, h * 0.02 - dy1)],
-                     2.4, TEXT_BRIGHT, AMBER, 110)
-
-    # Subtle halftone dot texture
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(255, 255, 255, 12))
-    step = 30 if w >= 1000 else 28
-    for gx in range(20, int(w), step):
-        for gy in range(20, int(h), step):
-            p.drawEllipse(QPointF(gx, gy), 0.95, 0.95)
+        # Summary: celebratory subtle confetti motes
+        for i in range(28):
+            col = (c1, c2, c3, AMBER, PINK, VIOLET)[i % 6]
+            sx = ((i * 233 + 53) % 997) / 997.0 * w
+            sy = (((i * 389 + 29) % 991) / 991.0 * h + t * (16 + (i % 5) * 6)) % h
+            p.setBrush(_alpha(col, 68))
+            p.drawRoundedRect(QRectF(sx, sy, 6 + (i % 3) * 2, 3), 1.5, 1.5)
+    p.restore()
 
 
-def _draw_card(p: QPainter, rect: QRectF, tint: QColor | None = None, radius: float = 18.0,
-               sub: bool = False, stripe_col: QColor | None = None, stripe_h: float = 4.5) -> None:
-    border_col = QColor(tint.red(), tint.green(), tint.blue(), 125) if tint is not None else CARD_BORDER
-    p.setPen(QPen(border_col, 1.5 if tint is not None else 1.0))
-    p.setBrush(CARD_SUB_BG if sub else CARD_BG)
-    p.drawRoundedRect(rect, radius, radius)
-    if tint is not None or stripe_col is not None:
-        p.save()
-        clip = QPainterPath()
-        clip.addRoundedRect(rect, radius, radius)
-        p.setClipPath(clip)
-        if tint is not None:
-            g = QRadialGradient(QPointF(rect.center().x(), rect.top() + rect.height() * 0.08), rect.width() * 0.78)
-            g.setColorAt(0.0, QColor(tint.red(), tint.green(), tint.blue(), 58))
-            g.setColorAt(1.0, QColor(tint.red(), tint.green(), tint.blue(), 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(g)
-            p.drawRect(rect)
-        if stripe_col is not None:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(stripe_col)
-            p.drawRect(QRectF(rect.left(), rect.top(), rect.width(), stripe_h))
-        p.restore()
-
-
-def _draw_spotlight_bit(p: QPainter, cx: float, cy: float, radius: float, glow_col: QColor,
-                        persona_name: str, accent: Colour, cell_w: int,
-                        t: float = 0.0, progress: float = 1.0) -> None:
-    """Living animated Bit v2 inside a spinning dashed orbit with twinkling editorial sparkles."""
-    pulse = 0.88 + 0.16 * math.sin(t * 3.8)
-    sp = QRadialGradient(QPointF(cx, cy), radius * pulse)
-    sp.setColorAt(0.0, QColor(glow_col.red(), glow_col.green(), glow_col.blue(), 128))
-    sp.setColorAt(0.52, QColor(PINK.red(), PINK.green(), PINK.blue(), 46))
-    sp.setColorAt(1.0, QColor(glow_col.red(), glow_col.green(), glow_col.blue(), 0))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(sp)
-    p.drawEllipse(QPointF(cx, cy), radius * pulse, radius * pulse)
-
-    # Rotating dashed orbit ring
+def _draw_card(p: QPainter, rect: QRectF, border: QColor | None = None, *,
+               radius: float = 18.0, fill: QColor | None = None,
+               stripe_col: QColor | None = None, stripe_h: float = 4.0) -> None:
     p.save()
-    p.translate(cx, cy)
-    p.rotate(t * 42.0)
+    path = QPainterPath()
+    path.addRoundedRect(rect, radius, radius)
+    p.fillPath(path, fill or CARD_BG)
+    if stripe_col is not None:
+        p.setClipPath(path)
+        p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), stripe_h), stripe_col)
+    p.setClipping(False)
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(QColor(glow_col.red(), glow_col.green(), glow_col.blue(), 110), 1.8, Qt.PenStyle.DashLine))
-    p.drawEllipse(QPointF(0, 0), radius * 0.74, radius * 0.74)
+    p.setPen(QPen(_alpha(border, 120) if border is not None else CARD_BORDER, 1.5))
+    p.drawPath(path)
     p.restore()
 
-    # Twinkling & floating diamond sparkles
-    p.setPen(Qt.PenStyle.NoPen)
-    sparkles = (
-        (-radius * 0.68, -radius * 0.44, 6.2, AMBER, 0.0),
-        (radius * 0.66, -radius * 0.48, 5.2, CYAN, 1.5),
-        (radius * 0.70, radius * 0.38, 5.8, PINK, 3.1),
-        (-radius * 0.64, radius * 0.46, 4.8, GREEN, 4.4),
-    )
-    for dx, dy, sz, scol, ph in sparkles:
-        twinkle = 0.65 + 0.48 * (0.5 + 0.5 * math.sin(t * 5.2 + ph))
-        sx = cx + dx + 3.0 * math.cos(t * 2.4 + ph)
-        sy = cy + dy + 4.0 * math.sin(t * 2.8 + ph)
-        cur = sz * twinkle
-        dm = QPainterPath()
-        dm.moveTo(sx, sy - cur)
-        dm.lineTo(sx + cur * 0.7, sy)
-        dm.lineTo(sx, sy + cur)
-        dm.lineTo(sx - cur * 0.7, sy)
-        dm.closeSubpath()
-        p.setBrush(scol)
-        p.drawPath(dm)
 
-    # Living cached Bit v2 frame with entrance spring-pop + gentle hover bob
-    step = int(((t * BIT_CYCLE_HZ) % 1.0) * BIT_CYCLE_STEPS)
-    bit_img = _bit_image(persona_name, accent, cell_w, step)
-    pop = (0.72 + 0.28 * _ease_out_back(min(1.0, progress * 1.45))) if progress < 1.0 else 1.0
-    bob_y = -4.0 * math.sin(t * 2.0 * math.pi * BIT_CYCLE_HZ)
+def _draw_badge_icon(p: QPainter, kind: str, cx: float, cy: float, r: float, col: QColor) -> None:
+    """Crisp cross-platform vector icons inside pills/badges (zero font-glyph tofu)."""
     p.save()
-    p.translate(cx, cy + bob_y)
-    if abs(pop - 1.0) > 1e-3:
-        p.scale(pop, pop)
-    p.drawImage(QPointF(-bit_img.width() / 2.0, -bit_img.height() / 2.0), bit_img)
-    p.restore()
-
-
-def _draw_pill(p: QPainter, x: float, y: float, text: str, fg: QColor, bg: QColor, border: QColor,
-               pt: float = 12.0, height: float = 34.0, max_w: float = 460.0, bold: bool = True) -> float:
-    f = _font_mono(pt, QFont.Weight.Bold if bold else QFont.Weight.DemiBold)
-    p.setFont(f)
-    shown = _elide(text, f, max_w - 22)
-    w = min(max_w, QFontMetricsF(f).horizontalAdvance(shown) + 28)
-    p.setPen(QPen(border, 1.0))
-    p.setBrush(bg)
-    p.drawRoundedRect(QRectF(x, y, w, height), height / 2.0, height / 2.0)
-    p.setPen(fg)
-    p.drawText(QRectF(x, y, w, height), int(Qt.AlignmentFlag.AlignCenter), shown)
-    return w
-
-
-def _pill_style(line: str, slide_col: QColor) -> tuple[QColor, QColor, QColor]:
-    """High-contrast Spotify Wrapped pill badges: solid vibrant fill + dark ink for key callouts."""
-    if line.startswith("+"):
-        return INK_DARK, GREEN, GREEN
-    if line.startswith("-"):
-        return INK_DARK, RED, RED
-    if "busiest" in line.lower() or "most" in line.lower() or "brought back" in line.lower():
-        return INK_DARK, slide_col, slide_col
-    return TEXT_BRIGHT, QColor(255, 255, 255, 28), QColor(255, 255, 255, 68)
-
-
-_PROPER_WORDS = {
-    "jan": "Jan", "feb": "Feb", "mar": "Mar", "apr": "Apr", "may": "May", "jun": "Jun",
-    "jul": "Jul", "aug": "Aug", "sep": "Sep", "oct": "Oct", "nov": "Nov", "dec": "Dec",
-    "opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku", "claude": "Claude",
-    "codex": "Codex", "gemini": "Gemini", "mcp": "MCP", "bit": "Bit",
-}
-_WORD_RE = re.compile(r"\b(" + "|".join(_PROPER_WORDS) + r")\b")
-_UNIT_RE = re.compile(r"(\d+\.\d+)(k|m|b)\b|(\d+)(k|b)\b")
-
-
-def _pretty_line(raw: str) -> str:
-    """Turn wrapped.py's uppercase subtitle into clean sentence case with proper nouns & token units."""
-    text = raw.strip()
-    if not text:
-        return ""
-    out = text[0].upper() + text[1:].lower() if text[0].isalpha() else text.lower()
-    out = _WORD_RE.sub(lambda m: _PROPER_WORDS[m.group(1)], out)
-    out = _UNIT_RE.sub(lambda m: (m.group(1) + m.group(2).upper()) if m.group(1) else (m.group(3) + m.group(4).upper()), out)
-    return out
-
-
-def _draw_pills_wrap(p: QPainter, left: float, top: float, max_right: float, lines: list[str],
-                     slide_col: QColor, pt: float = 12.0, height: float = 34.0, max_rows: int = 2,
-                     progress: float = 1.0) -> None:
-    x, y, row = left, top, 0
-    for idx, raw in enumerate(lines):
-        text = raw.strip()
-        if not text:
-            continue
-        pretty = _pretty_line(text)
-        fg, bg, bd = _pill_style(text, slide_col)
-        f = _font_mono(pt, QFont.Weight.Bold)
-        est_w = QFontMetricsF(f).horizontalAdvance(pretty) + 30
-        if x > left and x + est_w > max_right:
-            row += 1
-            if row >= max_rows:
-                break
-            x = left
-            y += height + 10
-        pill_p = _clamp01((progress * 1.45 - idx * 0.12) / 0.55) if progress < 1.0 else 1.0
-        dy = (1.0 - wrapped.ease(pill_p)) * 12.0
-        p.save()
-        p.setOpacity(max(0.05, pill_p))
-        w = _draw_pill(p, x, y + dy, pretty, fg, bg, bd, pt=pt, height=height, max_w=max_right - x)
-        p.restore()
-        x += w + 10
-
-
-def _draw_bars(p: QPainter, rect: QRectF, values: list[float], labels: list[str],
-               c0: QColor, c1: QColor, peak_idx: int | None = None, top_val: float | None = None,
-               show_grid: bool = True, progress: float = 1.0, t: float = 0.0,
-               label_pt: float = 12.0) -> None:
-    if not values:
-        return
-    top = top_val or max(values) or 1.0
-    n = len(values)
-    label_h = max(24.0, label_pt * 2.0) if labels else 0.0
-    plot = QRectF(rect.left(), rect.top() + 6, rect.width(), max(16.0, rect.height() - label_h - 6))
-    if show_grid:
-        p.setPen(QPen(QColor(255, 255, 255, 20), 1.0, Qt.PenStyle.DashLine))
-        for frac in (0.33, 0.66):
-            gy = plot.bottom() - plot.height() * frac
-            p.drawLine(QPointF(plot.left(), gy), QPointF(plot.right(), gy))
-    p.setPen(QPen(QColor(255, 255, 255, 34), 1.2))
-    p.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()))
-
-    gap = 12.0 if n <= 7 else (6.0 if n <= 16 else 4.5)
-    bw = max(5.0, (plot.width() - gap * (n - 1)) / n)
-    lit = (n - 1) if peak_idx is None else peak_idx
-    pulse = 0.72 + 0.28 * math.sin(t * 4.2)
-
-    for k, val in enumerate(values):
-        bx = plot.left() + k * (bw + gap)
-        # Staggered left-to-right Spotify Wrapped ripple during entrance
-        bar_e = wrapped.ease(_clamp01((progress * 1.38 - (k / max(1, n)) * 0.34) / 0.66)) if progress < 1.0 else 1.0
-        cur_val = val * bar_e
-        bh = max(5.0, min(plot.height() - 4, (cur_val / top) * (plot.height() - 8))) if cur_val > 0 else 4.0
-        by = plot.bottom() - bh
-        is_lit = k == lit and val > 0
-        bar_rect = QRectF(bx, by, bw, bh)
-        p.setPen(Qt.PenStyle.NoPen)
-        if cur_val <= 0:
-            p.setBrush(QColor(255, 255, 255, 26))
-            p.drawRoundedRect(bar_rect, 2, 2)
-        else:
-            grad = QLinearGradient(bx, by, bx, plot.bottom())
-            if is_lit:
-                grad.setColorAt(0.0, c1.lighter(120))
-                grad.setColorAt(1.0, c1)
-                glow_a = round(38 + 38 * pulse)
-                p.setBrush(QColor(c1.red(), c1.green(), c1.blue(), glow_a))
-                p.drawRoundedRect(bar_rect.adjusted(-4, -4, 4, 0), 9, 9)
-            else:
-                frac = k / max(1, n - 1)
-                col = QColor(
-                    round(c0.red() + (c1.red() - c0.red()) * frac * 0.72),
-                    round(c0.green() + (c1.green() - c0.green()) * frac * 0.72),
-                    round(c0.blue() + (c1.blue() - c0.blue()) * frac * 0.72),
-                    235,
-                )
-                grad.setColorAt(0.0, col.lighter(114))
-                grad.setColorAt(1.0, col.darker(112))
-            p.setBrush(grad)
-            p.drawRoundedRect(bar_rect, min(7.0, bw / 2.4), min(7.0, bw / 2.4))
-            if is_lit and bh > 16:
-                p.setBrush(QColor(255, 255, 255, round(150 + 80 * pulse)))
-                p.drawRoundedRect(QRectF(bx + bw * 0.22, by + 4, bw * 0.56, 3.5), 1.8, 1.8)
-        if labels and k < len(labels) and labels[k]:
-            p.setFont(_font_mono(label_pt, QFont.Weight.Bold if is_lit else QFont.Weight.DemiBold))
-            p.setPen(c1.lighter(115) if is_lit else TEXT_BODY)
-            p.drawText(QRectF(bx - 16, plot.bottom() + 4, bw + 32, label_h),
-                       int(Qt.AlignmentFlag.AlignCenter), labels[k])
-
-
-def _draw_dots(p: QPainter, x_right: float, y: float, slide: str, accent_col: QColor,
-               centred: bool = False, big: bool = False) -> None:
-    dot_h = 10.0 if big else 7.0
-    widths = [(34.0 if big else 26.0) if name == slide else (10.0 if big else 8.0) for name in wrapped.SLIDES]
-    gap = 10.0 if big else 8.0
-    total = sum(widths) + gap * (len(widths) - 1)
-    left = x_right - total / 2.0 if centred else x_right - total
-    pad_x, pad_y = (16.0, 8.0) if big else (12.0, 6.0)
-    p.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
-    p.setBrush(QColor(10, 11, 17, 212))
-    p.drawRoundedRect(QRectF(left - pad_x, y - pad_y, total + pad_x * 2, dot_h + pad_y * 2),
-                      (dot_h + pad_y * 2) / 2.0, (dot_h + pad_y * 2) / 2.0)
-    p.setPen(Qt.PenStyle.NoPen)
-    for name, w in zip(wrapped.SLIDES, widths, strict=True):
-        p.setBrush(accent_col if name == slide else QColor(255, 255, 255, 100))
-        p.drawRoundedRect(QRectF(left, y, w, dot_h), dot_h / 2.0, dot_h / 2.0)
-        left += w + gap
-
-
-def _draw_chrome(p: QPainter, w: float, h: float, wk: wrapped.Week, accent_col: QColor,
-                 slide: str, wide: bool) -> None:
-    slide_col, _, _ = _slide_palette(slide, (accent_col.red(), accent_col.green(), accent_col.blue()))
-    if wide:
-        f_hd = _font_sans(13.5, QFont.Weight.Black)
-        fm = QFontMetricsF(f_hd)
-        p1, p2 = "◆  CLAUDE CODE ", "WRAPPED"
-        bw = fm.horizontalAdvance(p1 + p2) + 32
-        p.setPen(QPen(QColor(255, 255, 255, 48), 1.0))
-        p.setBrush(QColor(10, 11, 17, 222))
-        p.drawRoundedRect(QRectF(42, 18, bw, 38), 19, 19)
-        p.setFont(f_hd)
-        p.setPen(slide_col)
-        p.drawText(QPointF(58, 42), "◆")
-        p.setPen(TEXT_BRIGHT)
-        p.drawText(QPointF(58 + fm.horizontalAdvance("◆  "), 42), "CLAUDE CODE ")
-        p.setPen(slide_col)
-        p.drawText(QPointF(58 + fm.horizontalAdvance(p1), 42), p2)
-
-        span_txt = wrapped.span(wk).upper()
-        f_sp = _font_mono(11.5, QFont.Weight.Bold)
-        sw = QFontMetricsF(f_sp).horizontalAdvance(span_txt) + 30
-        p.setPen(QPen(QColor(slide_col.red(), slide_col.green(), slide_col.blue(), 145), 1.2))
-        p.setBrush(QColor(10, 11, 17, 222))
-        p.drawRoundedRect(QRectF(w - 42 - sw, 19, sw, 36), 18, 18)
-        p.setFont(f_sp)
-        p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(w - 42 - sw, 19, sw, 36), int(Qt.AlignmentFlag.AlignCenter), span_txt)
-
-        f_ft = _font_mono(11.0, QFont.Weight.Bold)
-        f_fm = _font_mono(11.0)
-        tw = QFontMetricsF(f_ft).horizontalAdvance("tabmancer")
-        rw = QFontMetricsF(f_fm).horizontalAdvance("  ·  " + wrapped.REPO.lower())
-        fw_pill = tw + rw + 30
-        p.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
-        p.setBrush(QColor(10, 11, 17, 212))
-        p.drawRoundedRect(QRectF(42, h - 46, fw_pill, 30), 15, 15)
-        p.setFont(f_ft)
-        p.setPen(slide_col)
-        p.drawText(QPointF(57, h - 26), "tabmancer")
-        p.setFont(f_fm)
-        p.setPen(TEXT_BODY)
-        p.drawText(QPointF(57 + tw, h - 26), "  ·  " + wrapped.REPO.lower())
-        _draw_dots(p, w - 42, h - 34, slide, slide_col, centred=False, big=False)
-    else:
-        # Story header poster stamps (BIG & crystal clear at phone or thumbnail sizes!)
-        f_hd = _font_sans(27.0, QFont.Weight.Black)
-        p.setFont(f_hd)
-        fm = QFontMetricsF(f_hd)
-        part1, part2 = "◆  CLAUDE CODE ", "WRAPPED"
-        tot = fm.horizontalAdvance(part1 + part2)
-        bw = tot + 56
-        p.setPen(QPen(QColor(255, 255, 255, 56), 1.5))
-        p.setBrush(QColor(10, 11, 17, 228))
-        p.drawRoundedRect(QRectF((w - bw) / 2.0, 32, bw, 66), 33, 33)
-        x0 = (w - tot) / 2.0
-        p.setPen(slide_col)
-        p.drawText(QPointF(x0, 76), "◆")
-        p.setPen(TEXT_BRIGHT)
-        p.drawText(QPointF(x0 + fm.horizontalAdvance("◆  "), 76), "CLAUDE CODE ")
-        p.setPen(slide_col)
-        p.drawText(QPointF(x0 + fm.horizontalAdvance(part1), 76), part2)
-
-        span_txt = wrapped.span(wk).upper()
-        f_sp = _font_mono(17.5, QFont.Weight.Bold)
-        sw = QFontMetricsF(f_sp).horizontalAdvance(span_txt) + 42
-        p.setPen(QPen(QColor(slide_col.red(), slide_col.green(), slide_col.blue(), 155), 1.4))
-        p.setBrush(QColor(10, 11, 17, 222))
-        p.drawRoundedRect(QRectF((w - sw) / 2.0, 108, sw, 42), 21, 21)
-        p.setFont(f_sp)
-        p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF((w - sw) / 2.0, 108, sw, 42), int(Qt.AlignmentFlag.AlignCenter), span_txt)
-
-        # Story footer (BIG & readable!)
-        _draw_dots(p, w / 2.0, h - 144, slide, slide_col, centred=True, big=True)
-        tag_w = QFontMetricsF(_font_mono(19.0, QFont.Weight.Bold)).horizontalAdvance(wrapped.TAG) + 44
-        _draw_pill(p, (w - tag_w) / 2.0, h - 114, wrapped.TAG, INK_DARK, slide_col, slide_col,
-                   pt=19.0, height=46.0, max_w=w - 84)
-        f_ft = _font_mono(15.0, QFont.Weight.Bold)
-        f_fm = _font_mono(15.0)
-        left_w = QFontMetricsF(f_ft).horizontalAdvance("tabmancer")
-        right_s = "  ·  " + wrapped.REPO.lower()
-        right_w = QFontMetricsF(f_fm).horizontalAdvance(right_s)
-        pill_w = left_w + right_w + 38
-        p.setPen(QPen(QColor(255, 255, 255, 38), 1.0))
-        p.setBrush(QColor(10, 11, 17, 218))
-        p.drawRoundedRect(QRectF((w - pill_w) / 2.0, h - 56, pill_w, 38), 19, 19)
-        fx = (w - (left_w + right_w)) / 2.0
-        p.setFont(f_ft)
-        p.setPen(slide_col)
-        p.drawText(QPointF(fx, h - 31), "tabmancer")
-        p.setFont(f_fm)
-        p.setPen(TEXT_BODY)
-        p.drawText(QPointF(fx + left_w, h - 31), right_s)
-
-
-def _format_figure(what: str, figure: str) -> str:
-    """Format wrapped figure cleanly for modern display typography (e.g. '14H 14M' -> '14h 14m')."""
-    if what in ("AT WORK", "LONGEST SESSION"):
-        return figure.lower()
-    if what in ("MODELS", "TOP TOOL", "BUSIEST DAY", "STREAK"):
-        return figure.title()
-    return figure
-
-
-def _draw_kpi_card(p: QPainter, rect: QRectF, tile: tuple[str, str, str], col: QColor,
-                   tint_card: bool = False, big_pt: float = 46.0, story: bool = False) -> None:
-    _draw_card(p, rect, col if tint_card else None, radius=20.0 if story else 18.0,
-               stripe_col=col, stripe_h=6.0 if story else 4.5)
-    what, raw_fig, raw_note = tile
-    fig = _format_figure(what, raw_fig)
-    note = raw_note.strip()
-    pad_x = 28.0 if story else 24.0
-
-    # Accent pip + bold uppercase mono label
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(col)
-    pip_y = rect.top() + (40 if story else 30)
-    p.drawEllipse(QPointF(rect.left() + pad_x + 5, pip_y), 6.0 if story else 4.5, 6.0 if story else 4.5)
-    p.setFont(_font_mono(17.5 if story else 12.5, QFont.Weight.Bold))
-    p.setPen(col)
-    p.drawText(QPointF(rect.left() + pad_x + (22 if story else 18), pip_y + (7 if story else 5)), what)
+    if kind == "star":
+        pts = []
+        for i in range(10):
+            ang = math.radians(-90.0 + i * 36.0)
+            rad = r if i % 2 == 0 else r * 0.44
+            pts.append(QPointF(cx + math.cos(ang) * rad, cy + math.sin(ang) * rad))
+        p.drawPolygon(QPolygonF(pts))
+    elif kind == "spark":
+        _draw_sparkle(p, QPointF(cx, cy), r, col)
+    elif kind == "moon":
+        outer = QPainterPath()
+        outer.addEllipse(QPointF(cx, cy), r * 0.92, r * 0.92)
+        cut = QPainterPath()
+        cut.addEllipse(QPointF(cx + r * 0.42, cy - r * 0.25), r * 0.78, r * 0.78)
+        p.drawPath(outer.subtracted(cut))
+    elif kind == "sun":
+        p.drawEllipse(QPointF(cx, cy), r * 0.48, r * 0.48)
+        p.setPen(QPen(col, max(1.4, r * 0.2), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for k in range(8):
+            a = math.radians(k * 45.0)
+            p.drawLine(QPointF(cx + math.cos(a) * r * 0.68, cy + math.sin(a) * r * 0.68),
+                       QPointF(cx + math.cos(a) * r * 1.0, cy + math.sin(a) * r * 1.0))
+    elif kind == "bolt":
+        poly = QPolygonF([
+            QPointF(cx + r * 0.15, cy - r),
+            QPointF(cx - r * 0.55, cy + r * 0.08),
+            QPointF(cx - r * 0.02, cy + r * 0.08),
+            QPointF(cx - r * 0.22, cy + r),
+            QPointF(cx + r * 0.58, cy - r * 0.12),
+            QPointF(cx + r * 0.04, cy - r * 0.12),
+        ])
+        p.drawPolygon(poly)
+    elif kind == "sword":
+        p.setPen(QPen(col, max(1.6, r * 0.24), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(cx - r * 0.7, cy + r * 0.7), QPointF(cx + r * 0.75, cy - r * 0.75))
+        p.drawLine(QPointF(cx - r * 0.55, cy + r * 0.1), QPointF(cx - r * 0.1, cy + r * 0.55))
+    elif kind == "layers":
+        for dy in (-r * 0.48, 0.0, r * 0.48):
+            p.drawRoundedRect(QRectF(cx - r * 0.85, cy + dy - r * 0.16, r * 1.7, r * 0.32), 1.5, 1.5)
+    elif kind == "trophy":
+        cup = QPolygonF([
+            QPointF(cx - r * 0.68, cy - r * 0.72),
+            QPointF(cx + r * 0.68, cy - r * 0.72),
+            QPointF(cx + r * 0.38, cy + r * 0.18),
+            QPointF(cx - r * 0.38, cy + r * 0.18),
+        ])
+        p.drawPolygon(cup)
+        p.drawRect(QRectF(cx - r * 0.16, cy + r * 0.18, r * 0.32, r * 0.42))
+        p.drawRoundedRect(QRectF(cx - r * 0.52, cy + r * 0.58, r * 1.04, r * 0.24), 1.5, 1.5)
+    p.restore()
 
-    # Big chunky Spotify-style display number
-    f_big = _fit_font(fig, rect.width() - pad_x * 2, big_pt, 30.0 if story else 24.0, QFont.Weight.Black)
-    p.setFont(f_big)
-    p.setPen(TEXT_BRIGHT)
-    fig_y = rect.top() + (136 if story else 104)
-    p.drawText(QPointF(rect.left() + pad_x - 2, fig_y), _elide(fig, f_big, rect.width() - pad_x * 2))
 
-    # Subtitle or bold solid Spotify-style growth pill
-    if note:
-        pretty = _pretty_line(note)
-        if note.startswith(("+", "-")):
-            fg, bg, bd = _pill_style(note, col)
-            pill_h = 42.0 if story else 31.0
-            _draw_pill(p, rect.left() + pad_x - 2, rect.bottom() - (pill_h + 18 if story else pill_h + 12),
-                       pretty, fg, bg, bd, pt=16.5 if story else 11.5, height=pill_h,
-                       max_w=rect.width() - pad_x * 2)
-        else:
-            f_sub = _font_sans(19.0 if story else 13.5, QFont.Weight.Medium)
-            p.setFont(f_sub)
-            p.setPen(TEXT_BODY)
-            p.drawText(QPointF(rect.left() + pad_x, rect.bottom() - (28 if story else 20)),
-                       _elide(pretty, f_sub, rect.width() - pad_x * 2))
+def _draw_pill(p: QPainter, x: float, y: float, text: str, fg: QColor, bg: QColor, bd: QColor, *,
+               pt: float = 12.0, height: float = 34.0, max_w: float = 600.0, icon: str | None = None) -> float:
+    f = _font_mono(pt, QFont.Weight.Bold)
+    fm = QFontMetricsF(f)
+    pad_x = max(14.0, height * 0.40)
+    icon_room = (height * 0.58) if icon else 0.0
+    shown = _elide(text, f, max(40.0, max_w - pad_x * 2.0 - icon_room))
+    pw = min(max_w, fm.horizontalAdvance(shown) + pad_x * 2.0 + icon_room)
+    rect = QRectF(x, y, pw, height)
+    p.save()
+    p.setBrush(bg)
+    p.setPen(QPen(bd, 1.3))
+    p.drawRoundedRect(rect, height / 2.0, height / 2.0)
+    if icon:
+        _draw_badge_icon(p, icon, x + pad_x + height * 0.20, rect.center().y(), height * 0.24, fg)
+    p.setFont(f)
+    p.setPen(fg)
+    text_rect = rect.adjusted(icon_room, 0, 0, 0) if icon else rect
+    p.drawText(text_rect, int(Qt.AlignmentFlag.AlignCenter), shown)
+    p.restore()
+    return pw
 
 
-def _draw_tools_viz(p: QPainter, rect: QRectF, shown: wrapped.Week, full: wrapped.Week,
-                    slide_col: QColor, accent_col: QColor, progress: float, wide: bool) -> None:
-    """Segmented rounded model share bar + Spotify 'Top Songs' numbered tool bars."""
-    _draw_card(p, rect, radius=22.0 if not wide else 18.0)
-    pad = 30.0 if wide else 36.0
-    x, w, y = rect.left() + pad, rect.width() - pad * 2, rect.top() + (34 if wide else 46)
+def _period_label(week: wrapped.Week) -> str:
+    if week.whole:
+        return f"ALL TIME · {week.first.strftime('%b %Y').upper()} – {week.last.strftime('%b %Y').upper()}"
+    if week.days >= 28:
+        return f"LAST {week.days} DAYS · {week.first.strftime('%d %b').upper()} – {week.last.strftime('%d %b').upper()}"
+    return f"WEEK OF {week.first.strftime('%d %b').upper()} – {week.last.strftime('%d %b').upper()}"
 
-    p.setFont(_font_mono(12.5 if wide else 18.0, QFont.Weight.Bold))
-    p.setPen(TEXT_MUTED)
-    p.drawText(QPointF(x, y), "MODELS")
 
-    bar_y = y + (14 if wide else 22)
-    bar_h = 22.0 if wide else 34.0
+def _draw_chrome(p: QPainter, w: float, h: float, week: wrapped.Week, accent_col: QColor,
+                 slide: str, wide: bool) -> None:
+    """Crisp top brand/period header, slide progress dots, and subtle footer watermark."""
+    pad = 42.0 if wide else 46.0
+    top_y = 26.0 if wide else 52.0
+    slide_col = _slide_qcol(slide, (accent_col.red(), accent_col.green(), accent_col.blue()))
+
+    # Brand mark + title
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(255, 255, 255, 20))
-    p.drawRoundedRect(QRectF(x, bar_y, w, bar_h), bar_h / 2.0, bar_h / 2.0)
+    p.setBrush(accent_col)
+    p.drawEllipse(QPointF(pad + 6, top_y + 12), 5.5 if wide else 8.0, 5.5 if wide else 8.0)
 
-    hues = (slide_col, CYAN, VIOLET, accent_col, AMBER, PINK)
-    left = x
-    legend_x = x
-    legend_y = bar_y + bar_h + (24 if wide else 36)
-    total_w = w * max(0.02, min(1.0, progress))
-    for k, (mname, share) in enumerate(full.models):
-        seg_w = total_w * share
-        if seg_w < 3.0:
-            continue
-        hue = hues[k % len(hues)]
-        p.setBrush(hue)
-        gap = 3.0 if k < len(full.models) - 1 and seg_w > 8 else 0.0
-        p.drawRoundedRect(QRectF(left, bar_y, max(2.0, seg_w - gap), bar_h),
-                          min(bar_h / 2.0, (seg_w - gap) / 2.0), bar_h / 2.0)
-        left += seg_w
-        lbl = f"{mname.title()} {round(share * 100)}%"
-        f_leg = _font_mono(12.0 if wide else 17.5, QFont.Weight.Bold)
-        lw = QFontMetricsF(f_leg).horizontalAdvance(lbl)
-        if legend_x + lw + 32 <= x + w:
-            p.setBrush(hue)
-            p.drawEllipse(QPointF(legend_x + 6, legend_y - (5 if wide else 7)), 5.0 if wide else 7.0,
-                          5.0 if wide else 7.0)
-            p.setFont(f_leg)
-            p.setPen(hue)
-            p.drawText(QPointF(legend_x + (18 if wide else 24), legend_y), lbl)
-            legend_x += lw + (34 if wide else 46)
+    p.setFont(_font_mono(13.0 if wide else 18.5, QFont.Weight.Bold))
+    p.setPen(TEXT_BRIGHT)
+    p.drawText(QPointF(pad + (22 if wide else 28), top_y + (17 if wide else 19)), "TABMANCER WRAPPED")
 
-    tools_y = legend_y + (32 if wide else 64)
-    p.setFont(_font_mono(12.5 if wide else 18.0, QFont.Weight.Bold))
+    # Right period badge
+    period_txt = _period_label(week)
+    f_per = _font_mono(11.5 if wide else 16.0, QFont.Weight.Bold)
+    p.setFont(f_per)
     p.setPen(TEXT_MUTED)
-    p.drawText(QPointF(x, tools_y), "TOP TOOLS")
+    p.drawText(QRectF(pad, top_y, w - pad * 2.0, 26 if wide else 34),
+               int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), period_txt)
 
-    top_calls = max((n for _, n in full.top_tools), default=0) or 1
-    row_h = 34.0 if wide else 74.0
-    rank_w = 42.0 if wide else 68.0
-    label_w = 136.0 if wide else 196.0
-    count_w = 88.0 if wide else 128.0
-    track_w = max(80.0, w - rank_w - label_w - count_w - 30)
-    for k, ((tname, _full_n), (_, cur_n)) in enumerate(zip(full.top_tools[:3], shown.top_tools[:3], strict=False)):
-        ry = tools_y + (16 if wide else 28) + k * row_h
-        if ry + 26 > rect.bottom() - 10:
-            break
-        col = hues[k % len(hues)]
-        row_h_box = 26 if wide else 42
-        p.setFont(_font_mono(14.5 if wide else 23.0, QFont.Weight.Black))
-        p.setPen(col)
-        p.drawText(QRectF(x, ry, rank_w, row_h_box), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-                   f"{k + 1:02d}")
-        clean = tname.replace(" (MCP)", "")
-        f_tn = _font_sans(14.5 if wide else 23.0, QFont.Weight.Bold)
-        p.setFont(f_tn)
-        p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(x + rank_w, ry, label_w, row_h_box),
-                   int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-                   _elide(clean, f_tn, label_w - 6))
-        tx = x + rank_w + label_w + 10
-        th = 12.0 if wide else 20.0
-        ty = ry + (row_h_box - th) / 2.0
+    # Top slide progress segments (Instagram Story style!)
+    if not wide:
+        seg_y = 24.0
+        seg_gap = 10.0
+        n = len(wrapped.SLIDES)
+        seg_w = (w - pad * 2.0 - seg_gap * (n - 1)) / n
+        cur_idx = wrapped.SLIDES.index(slide) if slide in wrapped.SLIDES else 0
+        for idx in range(n):
+            sx = pad + idx * (seg_w + seg_gap)
+            col = slide_col if idx == cur_idx else (_alpha(TEXT_BRIGHT, 145) if idx < cur_idx else _alpha(TEXT_BRIGHT, 42))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(sx, seg_y, seg_w, 5.0), 2.5, 2.5)
+
+    # Bottom footer (plus crisp wide slide indicator dots centered)
+    foot_y = h - (24.0 if wide else 52.0)
+    p.setFont(_font_mono(11.0 if wide else 16.0))
+    p.setPen(TEXT_DIM)
+    p.drawText(QPointF(pad, foot_y), wrapped.TAG)
+    if wide:
+        n = len(wrapped.SLIDES)
+        cur_idx = wrapped.SLIDES.index(slide) if slide in wrapped.SLIDES else 0
+        total_w = sum(20.0 if i == cur_idx else 8.0 for i in range(n)) + 6.0 * (n - 1)
+        dx = w / 2.0 - total_w / 2.0
+        dy = foot_y - 7.0
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 24))
-        p.drawRoundedRect(QRectF(tx, ty, track_w, th), th / 2.0, th / 2.0)
-        fill_w = max(th, track_w * (cur_n / top_calls)) if cur_n > 0 else 0.0
-        if fill_w > 0:
-            grad = QLinearGradient(tx, ty, tx + fill_w, ty)
-            grad.setColorAt(0.0, col)
-            grad.setColorAt(1.0, col.lighter(118))
-            p.setBrush(grad)
-            p.drawRoundedRect(QRectF(tx, ty, fill_w, th), th / 2.0, th / 2.0)
-        p.setFont(_font_mono(13.0 if wide else 20.0, QFont.Weight.Bold))
-        p.setPen(TEXT_BODY)
-        p.drawText(QRectF(tx + track_w + 10, ry, count_w, row_h_box),
-                   int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight), f"{cur_n:,}")
+        for i in range(n):
+            dw = 20.0 if i == cur_idx else 8.0
+            p.setBrush(slide_col if i == cur_idx else _alpha(TEXT_BRIGHT, 52))
+            p.drawRoundedRect(QRectF(dx, dy, dw, 5.0), 2.5, 2.5)
+            dx += dw + 6.0
+    p.setPen(TEXT_DIM)
+    p.drawText(QRectF(pad, foot_y - (18 if wide else 26), w - pad * 2.0, 24 if wide else 32),
+               int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), wrapped.REPO)
 
 
-def _draw_slide_chart(p: QPainter, rect: QRectF, shown: wrapped.Week, full: wrapped.Week,
-                      slide: str, slide_col: QColor, accent_col: QColor, progress: float,
-                      wide: bool, t: float = 0.0) -> None:
-    if slide == "tools":
-        _draw_tools_viz(p, rect, shown, full, slide_col, accent_col, progress, wide)
-        return
-    _draw_card(p, rect, radius=22.0 if not wide else 18.0)
-    pad = 30.0 if wide else 36.0
-    x, y, w, h = rect.left() + pad, rect.top() + (34 if wide else 46), rect.width() - pad * 2, rect.height() - (54 if wide else 72)
-    if slide == "tokens":
-        what, values, labels, top = wrapped.trend(full, full)
-        peak_i = max(range(len(values)), key=lambda i: full.daily[i] if i < len(full.daily) else values[i]) if values else None
-        c0, c1 = VIOLET, accent_col
-    elif slide == "time":
-        what = "when i worked"
-        values = list(full.hours)
-        labels = [f"{hr:02d}" if hr % 6 == 0 else "" for hr in range(24)]
-        peak_i = max(range(24), key=lambda hr: full.hours[hr]) if any(full.hours) else None
-        top = full.hours[peak_i] if peak_i is not None else 1.0
-        c0, c1 = VIOLET, slide_col
-    else:  # sessions
-        values = list(full.day_sessions)
-        top = max(full.day_sessions, default=0) or 1
-        if full.days <= 31:
-            labels = ["MTWTFSS"[(full.first + timedelta(days=k)).weekday()] if full.days <= 7 else
-                      (str((full.first + timedelta(days=k)).day) if k % 7 == 0 else "") for k in range(full.days)]
-            what = "sessions a day"
-        else:
-            months: dict[tuple[int, int], int] = {}
-            for k, val in enumerate(full.day_sessions):
-                day = full.first + timedelta(days=k)
-                months[(day.year, day.month)] = max(months.get((day.year, day.month), 0), val)
-            values, labels = list(months.values()), ["JFMAMJJASOND"[m - 1] for _, m in months]
-            what = "most sessions in a day, by month"
-        peak_i = max(range(len(values)), key=lambda i: values[i]) if values else None
-        c0, c1 = SKY, slide_col
-
-    p.setFont(_font_mono(12.5 if wide else 18.0, QFont.Weight.Bold))
-    p.setPen(TEXT_MUTED)
-    p.drawText(QPointF(x, y), what.upper())
-    _draw_bars(p, QRectF(x, y + (16 if wide else 24), w, h - (18 if wide else 26)),
-               values, labels, c0, c1, peak_idx=peak_i, top_val=top,
-               progress=progress, t=t, label_pt=12.0 if wide else 17.5)
+# --- Slide 1: YOU — Holographic Collector Persona Card --------------------------------------------
 
 
 def _draw_you_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
-                    accent: Colour, wide: bool, progress: float = 1.0, t: float = 0.0) -> None:
-    accent_col = _qcol(accent)
+                    accent: Colour, wide: bool, progress: float, t: float) -> None:
     name, why = wrapped.persona(full)
-    opening = (f"SINCE {wrapped.MONTHS[full.first.month - 1].upper()} {full.first.year} I'VE BEEN"
-               if full.whole else f"THIS {wrapped.period(full).upper()} I WAS")
-    facts = [
-        ("DAYS", f"{shown.days_worked}", f"of {full.days} days", accent_col),
-        ("SESSIONS", f"{shown.sessions:,}", "active runs", VIOLET),
-        ("PROJECTS", f"{shown.projects}", "workspaces", CYAN),
+    c1, c2, c3 = _slide_palette("you", accent)
+    rarity = "ALL-TIME LEGEND" if full.whole else ("MONTHLY ARCHETYPE" if full.days >= 28 else "WEEKLY ARCHETYPE")
+    chrono_badge, _, is_night = _chronotype(full.hours)
+    top_tool_name = full.tool[0] if full.tool else "Claude"
+    rpg_title, _ = _rpg_class(top_tool_name)
+    earned = wrapped.milestones(full)
+
+    vitals = [
+        ("TOKENS", human(shown.tokens), c1),
+        ("AT WORK", duration(shown.seconds), CYAN),
+        ("SESSIONS", f"{shown.sessions:,}", VIOLET),
+        ("BEST STREAK" if full.best_streak >= 2 else "PROJECTS",
+         f"{full.best_streak}d" if full.best_streak >= 2 else str(full.projects), GREEN),
     ]
+
     if wide:
-        left_card = QRectF(42, 72, 424, 540)
-        _draw_card(p, left_card, accent_col, stripe_col=accent_col)
-        _draw_spotlight_bit(p, left_card.center().x(), left_card.center().y() - 12, 168,
-                            accent_col, name, accent, 27, t=t, progress=progress)
-        p.setFont(_font_mono(11.5, QFont.Weight.Bold))
-        p.setPen(TEXT_BODY)
-        p.drawText(QRectF(left_card.left() + 20, left_card.bottom() - 48, left_card.width() - 40, 26),
-                   int(Qt.AlignmentFlag.AlignCenter), "BIT · YOUR CODING COMPANION")
+        card_r = QRectF(42, 68, w - 84, h - 116)
+        _draw_card(p, card_r, c1, radius=24.0, stripe_col=c1, stripe_h=6.0)
 
-        right_card = QRectF(486, 72, w - 42 - 486, 540)
-        _draw_card(p, right_card)
-        _draw_pill(p, right_card.left() + 36, 106, opening, INK_DARK, accent_col, accent_col,
-                   pt=12.0, height=34.0, max_w=right_card.width() - 72)
+        # Holographic inner foil glow strip
+        holo = QLinearGradient(card_r.left(), card_r.top(), card_r.right(), card_r.bottom())
+        holo.setColorAt(0.0, _alpha(c1, 24))
+        holo.setColorAt(0.5, _alpha(c2, 18))
+        holo.setColorAt(1.0, _alpha(c3, 22))
+        p.save()
+        hp = QPainterPath()
+        hp.addRoundedRect(card_r.adjusted(2, 6, -2, -2), 22.0, 22.0)
+        p.fillPath(hp, holo)
+        p.restore()
 
-        title = name.title()
-        f_title = _fit_font(title, right_card.width() - 72, 54.0, 32.0, QFont.Weight.Black)
+        # Left side: Giant HiDPI Bit on glowing pedestal
+        _draw_hidpi_bit(p, 248, card_r.center().y() - 6, 146, "you", name, accent, c1, t=t, progress=progress)
+        p.setFont(_font_mono(11.0, QFont.Weight.Bold))
+        p.setPen(TEXT_DIM)
+        p.drawText(QRectF(72, card_r.bottom() - 56, 352, 26), int(Qt.AlignmentFlag.AlignCenter),
+                   f"COLLECTOR CARD · {full.days_worked} ACTIVE DAYS")
+
+        # Right side: Rarity + Chronotype pills, persona title, tagline, RPG + milestone badges, 4 vitals
+        tx = 446.0
+        tw = card_r.right() - tx - 38.0
+        pw = _draw_pill(p, tx, card_r.top() + 38, rarity, INK_DARK, c3, c3, pt=11.5, height=32.0, icon="star")
+        _draw_pill(p, tx + pw + 10.0, card_r.top() + 38, chrono_badge, TEXT_BRIGHT, _alpha(CYAN, 36),
+                   _alpha(CYAN, 150), pt=11.5, height=32.0, icon="moon" if is_night else "sun")
+
+        f_title = _fit_font(name.upper(), tw, 64.0, 36.0, QFont.Weight.Black)
         p.setFont(f_title)
         p.setPen(TEXT_BRIGHT)
-        p.drawText(QPointF(right_card.left() + 34, 218), title)
+        p.drawText(QRectF(tx, card_r.top() + 82, tw, 118),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap),
+                   name.upper())
 
-        p.setFont(_font_sans(18.5, QFont.Weight.Medium))
+        p.setFont(_font_sans(18.0, QFont.Weight.Medium))
         p.setPen(TEXT_BODY)
-        p.drawText(QRectF(right_card.left() + 36, 242, right_card.width() - 72, 64),
-                   int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
+        p.drawText(QRectF(tx, card_r.top() + 206, tw, 62),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap),
                    why.capitalize())
 
-        p.setPen(QPen(QColor(255, 255, 255, 24), 1.0))
-        p.drawLine(QPointF(right_card.left() + 36, 352), QPointF(right_card.right() - 36, 352))
+        # Sub-identity + earned badge row
+        bx = tx
+        by = card_r.top() + 280
+        bw = _draw_pill(p, bx, by, rpg_title, TEXT_BRIGHT, _alpha(c2, 38), _alpha(c2, 160),
+                        pt=11.0, height=32.0, max_w=240.0, icon="sword")
+        bx += bw + 10.0
+        for m_title, _ in earned[:2]:
+            if bx + 130 > card_r.right() - 36:
+                break
+            mw = _draw_pill(p, bx, by, m_title, AMBER, _alpha(AMBER, 26), _alpha(AMBER, 130),
+                            pt=10.5, height=32.0, max_w=card_r.right() - 36 - bx, icon="trophy")
+            bx += mw + 10.0
 
-        fw = (right_card.width() - 72 - 32) / 3.0
-        for idx, (lbl, fig, sub, col) in enumerate(facts):
-            fr = QRectF(right_card.left() + 36 + idx * (fw + 16), 378, fw, 200)
-            _draw_card(p, fr, col if idx == 0 else None, radius=16.0, sub=True, stripe_col=col)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(col)
-            p.drawEllipse(QPointF(fr.left() + 22, fr.top() + 30), 4.5, 4.5)
-            p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+        # Divider + 4-column vital stat strip
+        p.setPen(QPen(_alpha(TEXT_BRIGHT, 28), 1.0))
+        p.drawLine(QPointF(tx, card_r.top() + 334), QPointF(card_r.right() - 38, card_r.top() + 334))
+
+        vw = (tw - 36.0) / 4.0
+        vy = card_r.top() + 356.0
+        vh = card_r.bottom() - vy - 34.0
+        for idx, (lbl, val, col) in enumerate(vitals):
+            vr = QRectF(tx + idx * (vw + 12.0), vy, vw, vh)
+            _draw_card(p, vr, radius=14.0, fill=CARD_SUB_BG, stripe_col=col, stripe_h=3.5)
+            p.setFont(_font_mono(10.5, QFont.Weight.Bold))
             p.setPen(col)
-            p.drawText(QPointF(fr.left() + 34, fr.top() + 35), lbl)
-            f_num = _fit_font(fig, fr.width() - 36, 46.0, 26.0, QFont.Weight.Black)
-            p.setFont(f_num)
+            p.drawText(QPointF(vr.left() + 14, vr.top() + 28), lbl)
+            f_v = _fit_font(val, vw - 24, 30.0, 17.0, QFont.Weight.Black)
+            p.setFont(f_v)
             p.setPen(TEXT_BRIGHT)
-            p.drawText(QPointF(fr.left() + 18, fr.top() + 122), fig)
-            p.setFont(_font_sans(13.5, QFont.Weight.Medium))
-            p.setPen(TEXT_BODY)
-            p.drawText(QPointF(fr.left() + 20, fr.bottom() - 22), sub)
+            p.drawText(QRectF(vr.left() + 14, vr.top() + 44, vw - 24, vh - 56),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       _elide(val, f_v, vw - 24))
     else:
-        hero = QRectF(42, 174, w - 84, 1080)
-        _draw_card(p, hero, accent_col, radius=24.0, stripe_col=accent_col, stripe_h=6.0)
-        _draw_spotlight_bit(p, hero.center().x(), 490, 250, accent_col, name, accent, 40, t=t, progress=progress)
-        op_w = QFontMetricsF(_font_mono(18.0, QFont.Weight.Bold)).horizontalAdvance(opening) + 42
-        _draw_pill(p, hero.center().x() - op_w / 2.0, 778, opening, INK_DARK, accent_col, accent_col,
-                   pt=18.0, height=44.0, max_w=hero.width() - 80)
-        title = name.title()
-        f_title = _fit_font(title, hero.width() - 80, 68.0, 38.0, QFont.Weight.Black)
+        card_r = QRectF(46, 124, w - 92, h - 224)
+        _draw_card(p, card_r, c1, radius=30.0, stripe_col=c1, stripe_h=8.0)
+
+        # Centered rarity pill
+        f_r = _font_mono(18.0, QFont.Weight.Bold)
+        rw = QFontMetricsF(f_r).horizontalAdvance(rarity) + 48.0 + 28.0
+        _draw_pill(p, w / 2.0 - rw / 2.0, card_r.top() + 50, rarity, INK_DARK, c3, c3,
+                   pt=18.0, height=48.0, icon="star")
+
+        # Giant HiDPI Bit centerpiece
+        _draw_hidpi_bit(p, w / 2.0, card_r.top() + 340, 210, "you", name, accent, c1, t=t, progress=progress)
+
+        # Giant persona title
+        f_title = _fit_font(name.upper(), card_r.width() - 72, 88.0, 46.0, QFont.Weight.Black)
         p.setFont(f_title)
         p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(hero.left() + 40, 846, hero.width() - 80, 110), int(Qt.AlignmentFlag.AlignCenter), title)
-        p.setFont(_font_sans(25.0, QFont.Weight.Medium))
+        p.drawText(QRectF(card_r.left() + 36, card_r.top() + 576, card_r.width() - 72, 180),
+                   int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
+                   name.upper())
+
+        # Playful explanation
+        p.setFont(_font_sans(26.0, QFont.Weight.Medium))
         p.setPen(TEXT_BODY)
-        p.drawText(QRectF(hero.left() + 60, 976, hero.width() - 120, 100),
-                   int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
+        p.drawText(QRectF(card_r.left() + 52, card_r.top() + 772, card_r.width() - 104, 120),
+                   int(Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap),
                    why.capitalize())
 
-        fw = (w - 84 - 36) / 3.0
-        for idx, (lbl, fig, sub, col) in enumerate(facts):
-            fr = QRectF(42 + idx * (fw + 18), 1286, fw, 456)
-            _draw_card(p, fr, col if idx == 0 else None, radius=22.0, stripe_col=col, stripe_h=6.0)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(col)
-            p.drawEllipse(QPointF(fr.center().x(), fr.top() + 58), 8.0, 8.0)
-            p.setFont(_font_mono(18.5, QFont.Weight.Bold))
+        # Sub-identity pills (Chronotype + RPG Class)
+        fm_sub = QFontMetricsF(_font_mono(16.5, QFont.Weight.Bold))
+        w1 = min(380.0, fm_sub.horizontalAdvance(chrono_badge) + 64.0)
+        w2 = min(380.0, fm_sub.horizontalAdvance(rpg_title) + 64.0)
+        sx = w / 2.0 - (w1 + w2 + 16.0) / 2.0
+        _draw_pill(p, sx, card_r.top() + 920, chrono_badge, TEXT_BRIGHT, _alpha(CYAN, 38), _alpha(CYAN, 160),
+                   pt=16.5, height=46.0, max_w=380.0, icon="moon" if is_night else "sun")
+        _draw_pill(p, sx + w1 + 16.0, card_r.top() + 920, rpg_title, TEXT_BRIGHT, _alpha(c2, 38), _alpha(c2, 160),
+                   pt=16.5, height=46.0, max_w=380.0, icon="sword")
+
+        # 2x2 vital stat cards
+        cell_w = (card_r.width() - 124) / 2.0
+        base_y = card_r.top() + 1018
+        for idx, (lbl, val, col) in enumerate(vitals):
+            row, cc = divmod(idx, 2)
+            vr = QRectF(card_r.left() + 52 + cc * (cell_w + 20), base_y + row * 196, cell_w, 174)
+            _draw_card(p, vr, radius=20.0, fill=CARD_SUB_BG, stripe_col=col, stripe_h=5.0)
+            p.setFont(_font_mono(16.5, QFont.Weight.Bold))
             p.setPen(col)
-            p.drawText(QRectF(fr.left() + 14, fr.top() + 86, fr.width() - 28, 38),
-                       int(Qt.AlignmentFlag.AlignCenter), lbl)
-            f_num = _fit_font(fig, fr.width() - 32, 74.0, 36.0, QFont.Weight.Black)
-            p.setFont(f_num)
+            p.drawText(QPointF(vr.left() + 24, vr.top() + 44), lbl)
+            f_v = _fit_font(val, cell_w - 48, 52.0, 28.0, QFont.Weight.Black)
+            p.setFont(f_v)
             p.setPen(TEXT_BRIGHT)
-            p.drawText(QRectF(fr.left() + 14, fr.top() + 178, fr.width() - 28, 120),
-                       int(Qt.AlignmentFlag.AlignCenter), fig)
-            p.setFont(_font_sans(20.0, QFont.Weight.Medium))
-            p.setPen(TEXT_BODY)
-            p.drawText(QRectF(fr.left() + 14, fr.bottom() - 82, fr.width() - 28, 40),
-                       int(Qt.AlignmentFlag.AlignCenter), sub)
+            p.drawText(QRectF(vr.left() + 24, vr.top() + 66, cell_w - 48, 88),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       _elide(val, f_v, cell_w - 48))
+
+        # Earned milestone badges footer
+        p.setFont(_font_mono(16.0, QFont.Weight.Bold))
+        p.setPen(TEXT_MUTED)
+        foot_txt = ("  ·  ".join(title for title, _ in earned[:3]) if earned
+                    else f"{full.days_worked} ACTIVE DAYS")
+        p.drawText(QRectF(card_r.left() + 48, card_r.bottom() - 104, card_r.width() - 96, 44),
+                   int(Qt.AlignmentFlag.AlignCenter),
+                   _elide(foot_txt, _font_mono(16.0, QFont.Weight.Bold), card_r.width() - 96))
+
+
+# --- Slide 2: TOKENS — Cosmic Fuel, Novel Scale & Jetpack Bit -------------------------------------
+
+
+def _draw_power_bars(p: QPainter, rect: QRectF, values: list[float], labels: list[str],
+                     c_base: QColor, c_peak: QColor, *, progress: float, t: float,
+                     label_pt: float = 11.0, show_crown: bool = True) -> None:
+    n = len(values)
+    if n == 0:
+        return
+    peak_i = max(range(n), key=lambda i: values[i]) if any(values) else None
+    top = max(values) if any(values) else 1.0
+    gap = max(6.0, min(14.0, rect.width() / max(1, n * 4.5)))
+    bw = max(6.0, (rect.width() - gap * (n - 1)) / n)
+    foot_h = label_pt * 1.9 + 8.0
+    head_h = (label_pt * 1.6 + 8.0) if show_crown else 4.0
+    max_bh = max(16.0, rect.height() - foot_h - head_h)
+
+    for i, val in enumerate(values):
+        x = rect.left() + i * (bw + gap)
+        wave = _clamp01((progress * 1.4 - (i / max(1, n)) * 0.35) / 0.65) if progress < 1.0 else 1.0
+        frac = (val / top) * wrapped.ease(wave) if top > 0 else 0.0
+        bh = max(4.0, max_bh * frac) if val > 0 else 3.0
+        y = rect.bottom() - foot_h - bh
+        is_peak = i == peak_i and val > 0
+
+        # Background slot track
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 12))
+        p.drawRoundedRect(QRectF(x, rect.top() + head_h, bw, max_bh), 6.0, 6.0)
+
+        # Glowing bar fill
+        grad = QLinearGradient(x, y, x, y + bh)
+        col = c_peak if is_peak else c_base
+        grad.setColorAt(0.0, col)
+        grad.setColorAt(1.0, _alpha(col, 130))
+        p.setBrush(grad)
+        p.drawRoundedRect(QRectF(x, y, bw, bh), 6.0, 6.0)
+
+        if is_peak and show_crown:
+            pulse = 0.78 + 0.22 * math.sin(t * 4.0)
+            p.setFont(_font_mono(label_pt, QFont.Weight.Bold))
+            p.setPen(_alpha(c_peak, int(255 * pulse)))
+            p.drawText(QRectF(x - 24, y - head_h, bw + 48, head_h),
+                       int(Qt.AlignmentFlag.AlignCenter), f"★ {human(int(val))}")
+
+        if labels[i]:
+            p.setFont(_font_mono(label_pt, QFont.Weight.Bold if is_peak else QFont.Weight.Normal))
+            p.setPen(TEXT_BRIGHT if is_peak else TEXT_MUTED)
+            p.drawText(QRectF(x - 10, rect.bottom() - foot_h + 4, bw + 20, foot_h),
+                       int(Qt.AlignmentFlag.AlignCenter), labels[i])
+
+
+def _token_series(full: wrapped.Week) -> tuple[str, list[float], list[str]]:
+    """Full-period token series without truncating Month or All-Time windows."""
+    n = len(full.daily)
+    if n <= 7:
+        labels = [(full.first + timedelta(days=i)).strftime("%a")[:2] for i in range(n)]
+        return "DAILY FUEL BURN", [float(v) for v in full.daily], labels
+    if n <= 31:
+        step = 5 if n > 14 else 2
+        labels = [str((full.first + timedelta(days=i)).day) if (i % step == 0 or i == n - 1) else ""
+                  for i in range(n)]
+        return f"{n}-DAY FUEL BURN", [float(v) for v in full.daily], labels
+    if n <= 112:
+        vals: list[float] = []
+        labels = []
+        for idx in range(0, n, 7):
+            vals.append(float(sum(full.daily[idx:idx + 7])))
+            d = full.first + timedelta(days=idx)
+            labels.append(f"{d.day} {wrapped.MONTHS[d.month - 1]}" if (idx // 7) % 2 == 0 else "")
+        return "WEEKLY FUEL BURN", vals, labels
+    months: dict[tuple[int, int], float] = {}
+    for k, val in enumerate(full.daily):
+        d = full.first + timedelta(days=k)
+        months[(d.year, d.month)] = months.get((d.year, d.month), 0.0) + val
+    items = list(months.items())[-16:]
+    return "MONTHLY FUEL BURN", [v for _, v in items], [wrapped.MONTHS[m - 1] for (_, m), _ in items]
+
+
+def _draw_token_anatomy(p: QPainter, rect: QRectF, full: wrapped.Week, *,
+                        progress: float, legend_pt: float) -> None:
+    """Stacked breakdown of Cache Read, Cache Write, Fresh Input, and Output."""
+    parts = [
+        ("Cache read", full.cache_read, CYAN),
+        ("Cache write", full.cache_write, AMBER),
+        ("Input", full.input_tokens, SKY),
+        ("Output", full.output, GREEN),
+    ]
+    split_sum = sum(v for _, v, _ in parts)
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(255, 255, 255, 16))
+    p.drawRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0)
+
+    if split_sum <= 0:
+        p.setFont(_font_mono(legend_pt))
+        p.setPen(TEXT_MUTED)
+        p.drawText(QPointF(rect.left(), rect.bottom() + legend_pt * 1.7),
+                   "All-time unsplit history tokens")
+        p.restore()
+        return
+
+    clip = QPainterPath()
+    clip.addRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0)
+    p.setClipPath(clip)
+    x = rect.left()
+    total_w = rect.width() * wrapped.ease(progress)
+    for _lbl, val, col in parts:
+        if val <= 0:
+            continue
+        sw = max(3.0, total_w * (val / split_sum))
+        p.setBrush(col)
+        p.drawRect(QRectF(x, rect.top(), sw, rect.height()))
+        x += sw
+    p.setClipping(False)
+
+    lx = rect.left()
+    ly = rect.bottom() + legend_pt * 1.6 + 3.0
+    f = _font_mono(legend_pt, QFont.Weight.Bold)
+    fm = QFontMetricsF(f)
+    p.setFont(f)
+    for lbl, val, col in parts:
+        if val <= 0:
+            continue
+        txt = f"{lbl} {human(val)}"
+        tw = fm.horizontalAdvance(txt)
+        if lx + tw + 22 > rect.right():
+            break
+        p.setBrush(col)
+        p.drawEllipse(QPointF(lx + 4.5, ly - legend_pt * 0.35), 4.0, 4.0)
+        p.setPen(TEXT_BODY)
+        p.drawText(QPointF(lx + 14, ly), txt)
+        lx += tw + 26
+    p.restore()
+
+
+def _draw_tokens_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
+                       accent: Colour, wide: bool, progress: float, t: float) -> None:
+    c1, c2, c3 = _slide_palette("tokens", accent)
+    persona_name, _ = wrapped.persona(full)
+    comp = _token_comparison(full)
+    delta = _delta_pill(full.tokens, full.before)
+    big_num = human(shown.tokens)
+    rate = wrapped.cache_hit_rate(full)
+    avg_day = full.tokens / max(1, full.days_worked or full.days)
+
+    chart_title, series_vals, series_labels = _token_series(full)
+    # Keep chart bar width readable for 30-day series
+    show_crown = len(series_vals) <= 16
+
+    if wide:
+        hero = QRectF(42, 68, w - 84, 294)
+        _draw_card(p, hero, c1, radius=22.0, stripe_col=c1, stripe_h=5.0)
+        _draw_pill(p, 74, 90, comp, INK_DARK, c1, c1, pt=11.5, height=32.0, max_w=560.0, icon="bolt")
+
+        f_big = _fit_font(f"{big_num} TOKENS", 760.0, 76.0, 42.0, QFont.Weight.Black)
+        p.setFont(f_big)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QPointF(72, 206), f"{big_num} TOKENS")
+
+        px = 74.0
+        if delta is not None:
+            pw = _draw_pill(p, px, 224, delta[0], delta[1], _alpha(delta[1], 32), _alpha(delta[1], 150),
+                            pt=11.5, height=34.0)
+            px += pw + 10.0
+        if full.output > 0:
+            pw = _draw_pill(p, px, 224, f"Claude wrote {human(shown.output)}", TEXT_BRIGHT,
+                            _alpha(c3, 36), _alpha(c3, 150), pt=11.5, height=34.0)
+            px += pw + 10.0
+        if rate is not None:
+            _draw_pill(p, px, 224, f"{round(rate * 100)}% cache hit", CYAN,
+                       _alpha(CYAN, 28), _alpha(CYAN, 140), pt=11.5, height=34.0)
+
+        _draw_token_anatomy(p, QRectF(74, 280, 760, 14), full, progress=progress, legend_pt=11.0)
+
+        # Flying Jetpack Bit soaring on the right!
+        _draw_hidpi_bit(p, 1002, 214, 114, "tokens", persona_name, accent, c1, t=t, progress=progress)
+
+        chart_card = QRectF(42, 378, w - 84, 244)
+        _draw_card(p, chart_card, radius=22.0)
+        p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+        p.setPen(TEXT_MUTED)
+        p.drawText(QPointF(72, 410), f"{chart_title} · AVG {human(avg_day)}/DAY")
+        if full.peak is not None:
+            p.setPen(c1)
+            p.drawText(QRectF(72, 390, chart_card.width() - 60, 28),
+                       int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                       f"PEAK DAY · {full.peak[0].strftime('%d %b').upper()} ({human(full.peak[1])})")
+        _draw_power_bars(p, chart_card.adjusted(34, 48, -34, -14), series_vals, series_labels,
+                         c2, c1, progress=progress, t=t, label_pt=11.5, show_crown=show_crown)
+    else:
+        hero = QRectF(46, 124, w - 92, 870)
+        _draw_card(p, hero, c1, radius=28.0, stripe_col=c1, stripe_h=7.0)
+        _draw_hidpi_bit(p, w / 2.0, hero.top() + 196, 164, "tokens", persona_name, accent, c1, t=t, progress=progress)
+
+        f_c = _font_mono(17.0, QFont.Weight.Bold)
+        cw = min(hero.width() - 80, QFontMetricsF(f_c).horizontalAdvance(comp) + 74.0)
+        _draw_pill(p, w / 2.0 - cw / 2.0, hero.top() + 388, comp, INK_DARK, c1, c1,
+                   pt=17.0, height=48.0, max_w=hero.width() - 80, icon="bolt")
+
+        f_big = _fit_font(f"{big_num}", hero.width() - 80, 120.0, 60.0, QFont.Weight.Black)
+        p.setFont(f_big)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(hero.left() + 40, hero.top() + 452, hero.width() - 80, 140),
+                   int(Qt.AlignmentFlag.AlignCenter), big_num)
+
+        p.setFont(_font_mono(21.0, QFont.Weight.Bold))
+        p.setPen(TEXT_MUTED)
+        sub_tok = f"TOTAL TOKENS · AVG {human(avg_day)}/DAY"
+        p.drawText(QRectF(hero.left() + 40, hero.top() + 586, hero.width() - 80, 40),
+                   int(Qt.AlignmentFlag.AlignCenter), sub_tok)
+
+        py = hero.top() + 650
+        pills_row = []
+        if delta is not None:
+            pills_row.append((delta[0], delta[1]))
+        if rate is not None:
+            pills_row.append((f"{round(rate * 100)}% cache hit", CYAN))
+        elif full.output > 0:
+            pills_row.append((f"Wrote {human(shown.output)}", c3))
+        if pills_row:
+            fm_p = QFontMetricsF(_font_mono(17.0, QFont.Weight.Bold))
+            widths_p = [min(420.0, fm_p.horizontalAdvance(t_) + 44.0) for t_, _ in pills_row]
+            px = w / 2.0 - (sum(widths_p) + 14.0 * (len(widths_p) - 1)) / 2.0
+            for (ptxt, pcol), pw_ in zip(pills_row, widths_p):
+                _draw_pill(p, px, py, ptxt, pcol, _alpha(pcol, 34), _alpha(pcol, 160),
+                           pt=17.0, height=48.0, max_w=420.0)
+                px += pw_ + 14.0
+
+        _draw_token_anatomy(p, QRectF(hero.left() + 48, hero.top() + 748, hero.width() - 96, 22),
+                            full, progress=progress, legend_pt=16.0)
+
+        chart_card = QRectF(46, 1020, w - 92, 774)
+        _draw_card(p, chart_card, radius=28.0)
+        p.setFont(_font_mono(18.5, QFont.Weight.Bold))
+        p.setPen(TEXT_MUTED)
+        p.drawText(QPointF(84, 1070), chart_title)
+        if full.peak is not None:
+            p.setPen(c1)
+            p.drawText(QRectF(84, 1044, chart_card.width() - 76, 36),
+                       int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                       f"PEAK {full.peak[0].strftime('%d %b').upper()} · {human(full.peak[1])}")
+        _draw_power_bars(p, chart_card.adjusted(40, 82, -40, -30), series_vals, series_labels,
+                         c2, c1, progress=progress, t=t, label_pt=16.5, show_crown=show_crown)
+
+
+# --- Slide 3: TIME — 24-Hour Chronotype Radar Dial ------------------------------------------------
+
+
+def _draw_radial_clock(p: QPainter, cx: float, cy: float, outer_r: float, hours: list[float],
+                       c1: QColor, c2: QColor, c3: QColor, *, progress: float, t: float,
+                       label_pt: float = 11.5) -> None:
+    """24-hour glowing circular chronotype dial (00 at top, clockwise)."""
+    inner_r = outer_r * 0.36
+    top_v = max(hours) if any(hours) else 1.0
+    peak_h = max(range(24), key=lambda h: hours[h]) if any(hours) else None
+
+    # Guide rings
+    p.save()
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for frac, alpha in ((0.36, 48), (0.64, 24), (0.92, 34)):
+        p.setPen(QPen(_alpha(c1, alpha), 1.3))
+        rr = outer_r * frac
+        p.drawEllipse(QPointF(cx, cy), rr, rr)
+
+    # 24 radial petal bars
+    for hr in range(24):
+        ang = math.radians(-90.0 + hr * 15.0)
+        wave = _clamp01((progress * 1.4 - (hr / 24.0) * 0.35) / 0.65) if progress < 1.0 else 1.0
+        val = hours[hr] if hr < len(hours) else 0.0
+        frac = (val / top_v) * wrapped.ease(wave) if top_v > 0 else 0.0
+        bar_len = (outer_r * 0.90 - inner_r) * max(0.06, frac) if val > 0 else 4.0
+        is_peak = hr == peak_h and val > 0
+        is_night = hr in wrapped.NIGHT
+        col = AMBER if is_peak else (c3 if is_night else c1)
+        x0, y0 = cx + math.cos(ang) * inner_r, cy + math.sin(ang) * inner_r
+        x1, y1 = cx + math.cos(ang) * (inner_r + bar_len), cy + math.sin(ang) * (inner_r + bar_len)
+
+        pen_w = max(5.0, outer_r * (0.075 if is_peak else 0.055))
+        if is_peak:
+            p.setPen(QPen(_alpha(col, 90), pen_w + 6.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+        p.setPen(QPen(_alpha(col, 245 if val > 0 else 45), pen_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+
+    # Sweeping subtle radar hand
+    sweep_a = math.radians(-90.0 + ((t * 28.0) % 360.0))
+    p.setPen(QPen(_alpha(TEXT_BRIGHT, 55), 1.6))
+    p.drawLine(QPointF(cx, cy), QPointF(cx + math.cos(sweep_a) * outer_r * 0.90, cy + math.sin(sweep_a) * outer_r * 0.90))
+
+    # Center hub with peak hour callout
+    p.setPen(QPen(_alpha(c1, 140), 1.6))
+    p.setBrush(QColor(11, 13, 22, 242))
+    p.drawEllipse(QPointF(cx, cy), inner_r * 0.88, inner_r * 0.88)
+    p.setFont(_font_mono(label_pt * 1.45, QFont.Weight.Black))
+    p.setPen(TEXT_BRIGHT)
+    mid_txt = f"{peak_h:02d}:00" if peak_h is not None else "--:--"
+    p.drawText(QRectF(cx - inner_r, cy - inner_r * 0.55, inner_r * 2, inner_r * 0.7),
+               int(Qt.AlignmentFlag.AlignCenter), mid_txt)
+    p.setFont(_font_mono(label_pt * 0.82, QFont.Weight.Bold))
+    p.setPen(AMBER)
+    p.drawText(QRectF(cx - inner_r, cy + inner_r * 0.08, inner_r * 2, inner_r * 0.45),
+               int(Qt.AlignmentFlag.AlignCenter), "PEAK")
+
+    # Cardinal 24h clock labels (00, 06, 12, 18)
+    p.setFont(_font_mono(label_pt, QFont.Weight.Bold))
+    p.setPen(TEXT_MUTED)
+    lbl_r = outer_r * 1.07
+    for hr, txt in ((0, "00"), (6, "06"), (12, "12"), (18, "18")):
+        a = math.radians(-90.0 + hr * 15.0)
+        lx, ly = cx + math.cos(a) * lbl_r, cy + math.sin(a) * lbl_r
+        p.drawText(QRectF(lx - 26, ly - 14, 52, 28), int(Qt.AlignmentFlag.AlignCenter), txt)
+    p.restore()
+
+
+def _draw_time_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
+                     accent: Colour, wide: bool, progress: float, t: float) -> None:
+    c1, c2, c3 = _slide_palette("time", accent)
+    persona_name, _ = wrapped.persona(full)
+    chrono_badge, chrono_line, is_night = _chronotype(full.hours)
+    delta = _delta_pill(full.seconds, full.before_seconds)
+    avg_s = full.seconds / max(1, full.days_worked)
+    consistency = round(full.days_worked / max(1, full.days) * 100)
+    busiest = (f"{wrapped.WEEKDAYS[full.busiest[0]].capitalize()} · {duration(full.busiest[1])}"
+               if full.busiest else f"{full.days_worked} active days")
+    wd_labels = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    wd_vals = [v / 3600.0 for v in full.weekdays]
+
+    if wide:
+        left_card = QRectF(42, 68, 536, h - 116)
+        right_card = QRectF(598, 68, w - 640, h - 116)
+        _draw_card(p, left_card, c1, radius=24.0, stripe_col=c1, stripe_h=5.0)
+        _draw_card(p, right_card, c3, radius=24.0, stripe_col=c3, stripe_h=5.0)
+
+        p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+        p.setPen(c1)
+        p.drawText(QPointF(left_card.left() + 28, left_card.top() + 36), "24-HOUR CHRONOTYPE DIAL")
+        _draw_radial_clock(p, left_card.center().x(), left_card.top() + 226, 158.0,
+                           full.hours, c1, c2, c3, progress=progress, t=t, label_pt=11.5)
+
+        p.setFont(_font_mono(10.5, QFont.Weight.Bold))
+        p.setPen(TEXT_MUTED)
+        p.drawText(QPointF(left_card.left() + 28, left_card.bottom() - 122), "WEEKDAY RHYTHM")
+        _draw_power_bars(p, QRectF(left_card.left() + 28, left_card.bottom() - 112, left_card.width() - 56, 96),
+                         wd_vals, wd_labels, c3, c1, progress=progress, t=t, label_pt=10.0, show_crown=False)
+
+        # Right card: Chronotype badge, delta pill, huge time figure, Bit, 4 metric rows
+        rx = right_card.left() + 34
+        rw = right_card.width() - 68
+        bw = _draw_pill(p, rx, right_card.top() + 30, chrono_badge, INK_DARK, c1, c1,
+                        pt=11.5, height=32.0, icon="moon" if is_night else "sun")
+        if delta is not None:
+            _draw_pill(p, rx + bw + 10.0, right_card.top() + 30, delta[0], delta[1],
+                       _alpha(delta[1], 32), _alpha(delta[1], 145), pt=10.5, height=32.0, max_w=rw - bw - 10.0)
+
+        f_big = _fit_font(duration(shown.seconds), rw - 170, 70.0, 40.0, QFont.Weight.Black)
+        p.setFont(f_big)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QPointF(rx, right_card.top() + 148), duration(shown.seconds))
+
+        p.setFont(_font_sans(15.5, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        p.drawText(QRectF(rx, right_card.top() + 166, rw - 178, 66),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap), chrono_line)
+
+        _draw_hidpi_bit(p, right_card.right() - 102, right_card.top() + 144, 84, "time", persona_name,
+                        accent, c1, t=t, progress=progress, night=is_night)
+
+        # 2x2 crisp metric cards at bottom of right card
+        tiles = [
+            ("ACTIVE DAYS", f"{full.days_worked}/{full.days} ({consistency}%)", c1),
+            ("DAILY PACE", f"{duration(avg_s)} / day", c2),
+            ("BUSIEST DAY", busiest, AMBER),
+            ("STREAK · LONGEST",
+             f"{full.best_streak}d streak · {duration(full.longest)}" if full.best_streak >= 2 else
+             f"{duration(full.longest)} longest" if full.longest > 0 else "—", VIOLET),
+        ]
+        tw_ = (rw - 14.0) / 2.0
+        for idx, (lbl, val, col) in enumerate(tiles):
+            tr = QRectF(rx + (idx % 2) * (tw_ + 14.0), right_card.top() + 266 + (idx // 2) * 124.0, tw_, 108.0)
+            _draw_card(p, tr, radius=14.0, fill=CARD_SUB_BG, stripe_col=col, stripe_h=3.5)
+            p.setFont(_font_mono(10.5, QFont.Weight.Bold))
+            p.setPen(col)
+            p.drawText(QPointF(tr.left() + 16, tr.top() + 30), lbl)
+            f_val = _fit_font(val, tw_ - 30, 22.0, 14.0, QFont.Weight.Bold)
+            p.setFont(f_val)
+            p.setPen(TEXT_BRIGHT)
+            p.drawText(QRectF(tr.left() + 16, tr.top() + 44, tw_ - 30, 52),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       _elide(val, f_val, tw_ - 30))
+    else:
+        top_card = QRectF(46, 124, w - 92, 650)
+        dial_card = QRectF(46, 800, w - 92, 996)
+        _draw_card(p, top_card, c1, radius=28.0, stripe_col=c1, stripe_h=7.0)
+        _draw_card(p, dial_card, c3, radius=28.0, stripe_col=c3, stripe_h=7.0)
+
+        _draw_hidpi_bit(p, w / 2.0, top_card.top() + 172, 134, "time", persona_name, accent, c1,
+                        t=t, progress=progress, night=is_night)
+        bw = QFontMetricsF(_font_mono(17.5, QFont.Weight.Bold)).horizontalAdvance(chrono_badge) + 74.0
+        _draw_pill(p, w / 2.0 - bw / 2.0, top_card.top() + 330, chrono_badge, INK_DARK, c1, c1,
+                   pt=17.5, height=46.0, icon="moon" if is_night else "sun")
+
+        f_big = _fit_font(duration(shown.seconds), top_card.width() - 80, 100.0, 54.0, QFont.Weight.Black)
+        p.setFont(f_big)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(top_card.left() + 40, top_card.top() + 390, top_card.width() - 80, 118),
+                   int(Qt.AlignmentFlag.AlignCenter), duration(shown.seconds))
+
+        p.setFont(_font_sans(22.0, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        p.drawText(QRectF(top_card.left() + 48, top_card.top() + 514, top_card.width() - 96, 56),
+                   int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), chrono_line)
+
+        if delta is not None:
+            dw = QFontMetricsF(_font_mono(16.0, QFont.Weight.Bold)).horizontalAdvance(delta[0]) + 48.0
+            _draw_pill(p, w / 2.0 - dw / 2.0, top_card.top() + 578, delta[0], delta[1],
+                       _alpha(delta[1], 32), _alpha(delta[1], 145), pt=16.0, height=42.0)
+
+        p.setFont(_font_mono(18.5, QFont.Weight.Bold))
+        p.setPen(c1)
+        p.drawText(QRectF(dial_card.left(), dial_card.top() + 30, dial_card.width(), 40),
+                   int(Qt.AlignmentFlag.AlignCenter), "24-HOUR CHRONOTYPE DIAL")
+        _draw_radial_clock(p, dial_card.center().x(), dial_card.top() + 370, 266.0,
+                           full.hours, c1, c2, c3, progress=progress, t=t, label_pt=17.0)
+
+        p.setFont(_font_mono(16.0, QFont.Weight.Bold))
+        p.setPen(TEXT_MUTED)
+        p.drawText(QPointF(dial_card.left() + 56, dial_card.bottom() - 282), "WEEKDAY RHYTHM")
+        _draw_power_bars(p, QRectF(dial_card.left() + 56, dial_card.bottom() - 266, dial_card.width() - 112, 160),
+                         wd_vals, wd_labels, c3, c1, progress=progress, t=t, label_pt=15.0, show_crown=False)
+
+        p.setFont(_font_mono(17.5, QFont.Weight.Bold))
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(dial_card.left() + 40, dial_card.bottom() - 88, dial_card.width() - 80, 62),
+                   int(Qt.AlignmentFlag.AlignCenter),
+                   f"{full.days_worked}/{full.days} days ({consistency}%) · Busiest: {busiest}")
+
+
+# --- Slide 4: SESSIONS — Multitasking Orbit Constellation -----------------------------------------
+
+
+def _draw_orbit_constellation(p: QPainter, cx: float, cy: float, max_r: float, at_once: int,
+                              c1: QColor, c2: QColor, c3: QColor, *, progress: float, t: float) -> None:
+    """Glowing Canvas-Space-style orbital diagram showing peak parallel sessions."""
+    n_orbits = max(1, min(6, at_once))
+    p.save()
+    # Ambient core glow
+    g = QRadialGradient(QPointF(cx, cy), max_r * 0.65)
+    g.setColorAt(0.0, _alpha(c1, 90))
+    g.setColorAt(1.0, _alpha(c1, 0))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(g)
+    p.drawEllipse(QPointF(cx, cy), max_r * 0.65, max_r * 0.65)
+
+    # Orbit rings + glowing parallel session nodes
+    ring_colors = (c1, c2, c3, CYAN, AMBER, GREEN)
+    for idx in range(n_orbits):
+        ring_r = max_r * (0.34 + 0.62 * (idx / max(1, n_orbits - 1))) if n_orbits > 1 else max_r * 0.56
+        col = ring_colors[idx % len(ring_colors)]
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(_alpha(col, 72), 1.6, Qt.PenStyle.DashLine))
+        p.drawEllipse(QPointF(cx, cy), ring_r, ring_r)
+
+        speed = (0.65 - idx * 0.08) * (1 if idx % 2 == 0 else -1)
+        ang = idx * 1.35 + t * speed
+        nx = cx + math.cos(ang) * ring_r * wrapped.ease(progress)
+        ny = cy + math.sin(ang) * ring_r * wrapped.ease(progress)
+
+        # Glowing spoke to center
+        p.setPen(QPen(_alpha(col, 110), 1.6))
+        p.drawLine(QPointF(cx, cy), QPointF(nx, ny))
+
+        # Bioluminescent planet node
+        nr = max(8.0, max_r * 0.075)
+        ng = QRadialGradient(QPointF(nx, ny), nr * 2.6)
+        ng.setColorAt(0.0, _alpha(col, 170))
+        ng.setColorAt(1.0, _alpha(col, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(ng)
+        p.drawEllipse(QPointF(nx, ny), nr * 2.6, nr * 2.6)
+
+        cg = QRadialGradient(QPointF(nx, ny), nr)
+        cg.setColorAt(0.0, TEXT_BRIGHT)
+        cg.setColorAt(0.55, col)
+        cg.setColorAt(1.0, _alpha(col, 210))
+        p.setBrush(cg)
+        p.drawEllipse(QPointF(nx, ny), nr, nr)
+
+    # Central YOU nucleus
+    cr = max(14.0, max_r * 0.12)
+    p.setBrush(QColor("#141724"))
+    p.setPen(QPen(TEXT_BRIGHT, 2.6))
+    p.drawEllipse(QPointF(cx, cy), cr, cr)
+    p.setBrush(TEXT_BRIGHT)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(QPointF(cx, cy), cr * 0.42, cr * 0.42)
+    p.restore()
+
+
+def _session_pulse_series(full: wrapped.Week) -> tuple[list[float], list[str]]:
+    n = len(full.day_sessions)
+    if n <= 7:
+        return [float(v) for v in full.day_sessions], [(full.first + timedelta(days=i)).strftime("%a")[:2] for i in range(n)]
+    if n <= 31:
+        vals = [float(v) for v in full.day_sessions[-14:]]
+        start = full.last - timedelta(days=max(0, len(vals) - 1))
+        return vals, [str((start + timedelta(days=i)).day) if i % 3 == 0 or i == len(vals) - 1 else ""
+                      for i in range(len(vals))]
+    months: dict[tuple[int, int], int] = {}
+    for k, val in enumerate(full.day_sessions):
+        d = full.first + timedelta(days=k)
+        months[(d.year, d.month)] = max(months.get((d.year, d.month), 0), val)
+    items = list(months.items())[-12:]
+    return [float(v) for _, v in items], [wrapped.MONTHS[m - 1] for (_, m), _ in items]
+
+
+def _draw_sessions_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
+                         accent: Colour, wide: bool, progress: float, t: float) -> None:
+    c1, c2, c3 = _slide_palette("sessions", accent)
+    persona_name, _ = wrapped.persona(full)
+    delta = _delta_pill(full.sessions, full.before_sessions)
+    longest = duration(full.longest) if full.longest > 0 else "—"
+    avg_dur = duration(full.avg_session) if full.avg_session > 0 else "—"
+    reopened = (f"{full.brought_back} back ({full.carried_on} auto)" if full.carried_on
+                else f"{full.brought_back} resumed" if full.brought_back > 0
+                else f"{full.projects} active projects")
+    multi_pct = round(full.parallel_seconds / full.seconds * 100) if full.seconds > 0 and full.parallel_seconds > 0 else 0
+    pulse_vals, pulse_labels = _session_pulse_series(full)
+
+    if wide:
+        left_card = QRectF(42, 68, 592, h - 116)
+        right_card = QRectF(654, 68, w - 696, h - 116)
+        _draw_card(p, left_card, c1, radius=24.0, stripe_col=c1, stripe_h=5.0)
+        _draw_card(p, right_card, c2, radius=24.0, stripe_col=c2, stripe_h=5.0)
+
+        lx = left_card.left() + 34
+        pw = _draw_pill(p, lx, left_card.top() + 30, f"UP TO {full.at_once} AT ONCE",
+                        INK_DARK, c1, c1, pt=11.5, height=32.0, icon="layers")
+        if delta is not None:
+            _draw_pill(p, lx + pw + 10.0, left_card.top() + 30, delta[0], delta[1],
+                       _alpha(delta[1], 32), _alpha(delta[1], 145), pt=10.5, height=32.0,
+                       max_w=left_card.width() - 68 - pw - 10)
+
+        f_big = _fit_font(f"{shown.sessions} SESSIONS", 354.0, 68.0, 40.0, QFont.Weight.Black)
+        p.setFont(f_big)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QPointF(lx, left_card.top() + 148), f"{shown.sessions} SESSIONS")
+
+        p.setFont(_font_sans(15.0, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        depth_txt = (f"{full.turns:,} turns · avg {avg_dur}/session" if full.turns
+                     else f"{full.projects} {'project' if full.projects == 1 else 'projects'}")
+        p.drawText(QRectF(lx, left_card.top() + 166, left_card.width() - 246, 54),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap), depth_txt)
+
+        _draw_hidpi_bit(p, left_card.right() - 102, left_card.top() + 144, 84, "sessions", persona_name,
+                        accent, c1, t=t, progress=progress)
+
+        # 2x2 highlight cards with deeper metrics
+        team_lbl = f"{full.teams_used} {'team' if full.teams_used == 1 else 'teams'}"
+        tiles = [
+            ("PEAK PARALLEL", f"{full.at_once} at once" + (f" ({multi_pct}%)" if multi_pct else ""), c2),
+            ("LONGEST · DEEP", f"{longest} · {full.deep_sessions} deep" if full.deep_sessions else longest, AMBER),
+            ("PROJECTS" + (" · TEAMS" if full.teams_used else ""),
+             f"{full.projects} proj · {team_lbl}" if full.teams_used else str(full.projects), c3),
+            ("BROUGHT BACK", reopened if full.brought_back else "Fresh runs", GREEN),
+        ]
+        tw = (left_card.width() - 84) / 2.0
+        for idx, (lbl, val, col) in enumerate(tiles):
+            tr = QRectF(lx + (idx % 2) * (tw + 16), left_card.top() + 264 + (idx // 2) * 124, tw, 108)
+            _draw_card(p, tr, radius=16.0, fill=CARD_SUB_BG, stripe_col=col, stripe_h=3.5)
+            p.setFont(_font_mono(10.5, QFont.Weight.Bold))
+            p.setPen(col)
+            p.drawText(QPointF(tr.left() + 16, tr.top() + 30), lbl)
+            f_v = _fit_font(val, tw - 32, 26.0, 15.0, QFont.Weight.Black)
+            p.setFont(f_v)
+            p.setPen(TEXT_BRIGHT)
+            p.drawText(QRectF(tr.left() + 16, tr.top() + 46, tw - 32, 50),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       _elide(val, f_v, tw - 32))
+
+        # Right card: Orbit Constellation + Daily Sessions Pulse strip
+        p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+        p.setPen(c2)
+        p.drawText(QRectF(right_card.left(), right_card.top() + 24, right_card.width(), 28),
+                   int(Qt.AlignmentFlag.AlignCenter), "PARALLEL ORBIT CONSTELLATION")
+        orbit_count = full.at_once if full.at_once >= 2 else max(1, min(4, full.projects))
+        _draw_orbit_constellation(p, right_card.center().x(), right_card.top() + 228, 156.0,
+                                  orbit_count, c1, c2, c3, progress=progress, t=t)
+
+        p.setFont(_font_mono(10.5, QFont.Weight.Bold))
+        p.setPen(TEXT_MUTED)
+        p.drawText(QPointF(right_card.left() + 28, right_card.bottom() - 122), "SESSIONS PULSE")
+        _draw_power_bars(p, QRectF(right_card.left() + 28, right_card.bottom() - 110, right_card.width() - 56, 94),
+                         pulse_vals, pulse_labels, c1, c2, progress=progress, t=t, label_pt=10.0, show_crown=False)
+    else:
+        hero = QRectF(46, 124, w - 92, 720)
+        orbit_card = QRectF(46, 870, w - 92, 926)
+        _draw_card(p, hero, c1, radius=28.0, stripe_col=c1, stripe_h=7.0)
+        _draw_card(p, orbit_card, c2, radius=28.0, stripe_col=c2, stripe_h=7.0)
+
+        _draw_hidpi_bit(p, w / 2.0, hero.top() + 178, 142, "sessions", persona_name, accent, c1, t=t, progress=progress)
+
+        f_big = _fit_font(f"{shown.sessions} SESSIONS", hero.width() - 80, 92.0, 50.0, QFont.Weight.Black)
+        p.setFont(f_big)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(hero.left() + 40, hero.top() + 344, hero.width() - 80, 114),
+                   int(Qt.AlignmentFlag.AlignCenter), f"{shown.sessions} SESSIONS")
+
+        badge_txt = f"UP TO {full.at_once} AT ONCE · LONGEST {longest}"
+        bw = min(hero.width() - 80, QFontMetricsF(_font_mono(17.0, QFont.Weight.Bold)).horizontalAdvance(badge_txt) + 74)
+        _draw_pill(p, w / 2.0 - bw / 2.0, hero.top() + 478, badge_txt, INK_DARK, c1, c1,
+                   pt=17.0, height=48.0, max_w=hero.width() - 80, icon="layers")
+
+        p.setFont(_font_sans(21.0, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        p.drawText(QRectF(hero.left() + 48, hero.top() + 550, hero.width() - 96, 52),
+                   int(Qt.AlignmentFlag.AlignCenter),
+                   f"{full.turns:,} turns · avg {avg_dur}/session · {reopened}")
+
+        if delta is not None:
+            dw = QFontMetricsF(_font_mono(16.0, QFont.Weight.Bold)).horizontalAdvance(delta[0]) + 48.0
+            _draw_pill(p, w / 2.0 - dw / 2.0, hero.top() + 616, delta[0], delta[1],
+                       _alpha(delta[1], 32), _alpha(delta[1], 145), pt=16.0, height=42.0)
+
+        p.setFont(_font_mono(18.5, QFont.Weight.Bold))
+        p.setPen(c2)
+        p.drawText(QRectF(orbit_card.left(), orbit_card.top() + 32, orbit_card.width(), 40),
+                   int(Qt.AlignmentFlag.AlignCenter), "PARALLEL ORBIT CONSTELLATION")
+        orbit_count = full.at_once if full.at_once >= 2 else max(1, min(4, full.projects))
+        _draw_orbit_constellation(p, orbit_card.center().x(), orbit_card.top() + 348, 250.0,
+                                  orbit_count, c1, c2, c3, progress=progress, t=t)
+
+        p.setFont(_font_mono(16.0, QFont.Weight.Bold))
+        p.setPen(TEXT_MUTED)
+        p.drawText(QPointF(orbit_card.left() + 56, orbit_card.bottom() - 250), "SESSIONS PULSE")
+        _draw_power_bars(p, QRectF(orbit_card.left() + 56, orbit_card.bottom() - 232, orbit_card.width() - 112, 180),
+                         pulse_vals, pulse_labels, c1, c2, progress=progress, t=t, label_pt=15.0, show_crown=False)
+
+
+# --- Slide 5: TOOLS — RPG Builder Skill Sheet -----------------------------------------------------
+
+
+def _draw_tools_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
+                      accent: Colour, names: bool, wide: bool, progress: float, t: float) -> None:
+    c1, c2, c3 = _slide_palette("tools", accent)
+    persona_name, _ = wrapped.persona(full)
+    top_tool_name = full.tool[0] if full.tool else "Claude"
+    rpg_title, rpg_sub = _rpg_class(top_tool_name)
+    tools_list = list(full.top_tools[:5]) or ([full.tool] if full.tool else [])
+    max_calls = max((cnt for _, cnt in tools_list), default=1)
+    total_tool_calls = sum(cnt for _, cnt in tools_list) or full.calls or 1
+    bar_cols = (c1, c2, c3, VIOLET, PINK)
+
+    if wide:
+        left_card = QRectF(42, 68, 444, h - 116)
+        right_card = QRectF(506, 68, w - 548, h - 116)
+        _draw_card(p, left_card, c1, radius=24.0, stripe_col=c1, stripe_h=5.0)
+        _draw_card(p, right_card, c2, radius=24.0, stripe_col=c2, stripe_h=5.0)
+
+        # Left RPG character sheet card
+        _draw_pill(p, left_card.left() + 28, left_card.top() + 30, "RPG CLASS", INK_DARK, c1, c1,
+                   pt=11.5, height=32.0, icon="sword")
+        _draw_hidpi_bit(p, left_card.center().x(), left_card.top() + 190, 112, "tools", persona_name,
+                        accent, c1, t=t, progress=progress)
+
+        f_cls = _fit_font(rpg_title, left_card.width() - 56, 32.0, 22.0, QFont.Weight.Black)
+        p.setFont(f_cls)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(left_card.left() + 28, left_card.top() + 322, left_card.width() - 56, 48),
+                   int(Qt.AlignmentFlag.AlignCenter), rpg_title)
+
+        p.setFont(_font_sans(14.5, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        p.drawText(QRectF(left_card.left() + 30, left_card.top() + 372, left_card.width() - 60, 52),
+                   int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), rpg_sub)
+
+        # File extensions pills if present
+        if full.top_extensions:
+            ex = left_card.left() + 28
+            ey = left_card.top() + 434
+            for ext, cnt in full.top_extensions[:3]:
+                txt = f"{ext} {cnt}"
+                if ex + 100 > left_card.right() - 24:
+                    break
+                pw = _draw_pill(p, ex, ey, txt, TEXT_BRIGHT, _alpha(c2, 30), _alpha(c2, 130),
+                                pt=10.5, height=28.0, max_w=132.0)
+                ex += pw + 8.0
+
+        stat_txt = f"{full.calls:,} calls · {full.files:,} files edited"
+        if names and full.top_project is not None:
+            stat_txt = f"Top project: {full.top_project[0]} ({round(full.top_project[1] * 100)}%)"
+        p.setFont(_font_mono(11.5, QFont.Weight.Bold))
+        p.setPen(c3)
+        p.drawText(QRectF(left_card.left() + 24, left_card.bottom() - 56, left_card.width() - 48, 32),
+                   int(Qt.AlignmentFlag.AlignCenter),
+                   _elide(stat_txt, _font_mono(11.5, QFont.Weight.Bold), left_card.width() - 48))
+
+        # Right card: Top 5 XP Skill Bars + Model Affinity Power Bar
+        rx = right_card.left() + 32
+        rw = right_card.width() - 64
+        p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+        p.setPen(c1)
+        p.drawText(QPointF(rx, right_card.top() + 36), "TOP TOOL XP BARS")
+
+        sy = right_card.top() + 56
+        for idx, (tname, cnt) in enumerate(tools_list):
+            col = bar_cols[idx % len(bar_cols)]
+            wave = _clamp01((progress * 1.4 - idx * 0.10) / 0.6) if progress < 1.0 else 1.0
+            frac = (cnt / max(1, max_calls)) * wrapped.ease(wave)
+            share_pct = round(cnt / total_tool_calls * 100)
+            p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+            p.setPen(TEXT_BRIGHT)
+            p.drawText(QPointF(rx, sy + 15), _elide(tname, _font_mono(12.0, QFont.Weight.Bold), rw - 120))
+            p.setPen(col)
+            p.drawText(QRectF(rx, sy, rw, 20), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                       f"{cnt:,}× · {share_pct}%")
+            track = QRectF(rx, sy + 24, rw, 14)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 18))
+            p.drawRoundedRect(track, 7.0, 7.0)
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(rx, sy + 24, max(12.0, rw * frac), 14), 7.0, 7.0)
+            sy += 56
+
+        # Model Affinity stacked bar
+        my = right_card.bottom() - 114
+        p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+        p.setPen(c2)
+        p.drawText(QPointF(rx, my), "MODEL AFFINITY")
+        _draw_model_bar(p, QRectF(rx, my + 14, rw, 24), full.models, progress=progress, legend_pt=11.5)
+    else:
+        top_card = QRectF(46, 124, w - 92, 620)
+        skill_card = QRectF(46, 774, w - 92, 1020)
+        _draw_card(p, top_card, c1, radius=28.0, stripe_col=c1, stripe_h=7.0)
+        _draw_card(p, skill_card, c2, radius=28.0, stripe_col=c2, stripe_h=7.0)
+
+        _draw_hidpi_bit(p, w / 2.0, top_card.top() + 184, 146, "tools", persona_name, accent, c1, t=t, progress=progress)
+
+        bw = QFontMetricsF(_font_mono(17.5, QFont.Weight.Bold)).horizontalAdvance("RPG BUILDER CLASS") + 74
+        _draw_pill(p, w / 2.0 - bw / 2.0, top_card.top() + 356, "RPG BUILDER CLASS", INK_DARK, c1, c1,
+                   pt=17.5, height=46.0, icon="sword")
+
+        f_cls = _fit_font(rpg_title, top_card.width() - 80, 68.0, 38.0, QFont.Weight.Black)
+        p.setFont(f_cls)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(top_card.left() + 40, top_card.top() + 420, top_card.width() - 80, 96),
+                   int(Qt.AlignmentFlag.AlignCenter), rpg_title)
+
+        p.setFont(_font_sans(23.0, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        p.drawText(QRectF(top_card.left() + 48, top_card.top() + 528, top_card.width() - 96, 68),
+                   int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), rpg_sub)
+
+        rx = skill_card.left() + 48
+        rw = skill_card.width() - 96
+        p.setFont(_font_mono(19.0, QFont.Weight.Bold))
+        p.setPen(c1)
+        p.drawText(QPointF(rx, skill_card.top() + 56), "TOP TOOL XP BARS")
+
+        sy = skill_card.top() + 98
+        for idx, (tname, cnt) in enumerate(tools_list):
+            col = bar_cols[idx % len(bar_cols)]
+            wave = _clamp01((progress * 1.4 - idx * 0.10) / 0.6) if progress < 1.0 else 1.0
+            frac = (cnt / max(1, max_calls)) * wrapped.ease(wave)
+            share_pct = round(cnt / total_tool_calls * 100)
+            p.setFont(_font_mono(19.0, QFont.Weight.Bold))
+            p.setPen(TEXT_BRIGHT)
+            p.drawText(QPointF(rx, sy + 24), _elide(tname, _font_mono(19.0, QFont.Weight.Bold), rw - 170))
+            p.setPen(col)
+            p.drawText(QRectF(rx, sy, rw, 32), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                       f"{cnt:,}× · {share_pct}%")
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 18))
+            p.drawRoundedRect(QRectF(rx, sy + 40, rw, 24), 12.0, 12.0)
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(rx, sy + 40, max(20.0, rw * frac), 24), 12.0, 12.0)
+            sy += 106
+
+        my = skill_card.bottom() - 220
+        p.setFont(_font_mono(19.0, QFont.Weight.Bold))
+        p.setPen(c2)
+        p.drawText(QPointF(rx, my), "MODEL AFFINITY")
+        _draw_model_bar(p, QRectF(rx, my + 28, rw, 38), full.models, progress=progress, legend_pt=17.5)
+
+
+def _draw_model_bar(p: QPainter, rect: QRectF, models: list[tuple[str, float]], *,
+                    progress: float, legend_pt: float) -> None:
+    cols = (VIOLET, CYAN, AMBER, PINK, GREEN)
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(255, 255, 255, 16))
+    p.drawRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0)
+
+    if not models:
+        p.setFont(_font_mono(legend_pt))
+        p.setPen(TEXT_MUTED)
+        p.drawText(QPointF(rect.left(), rect.bottom() + legend_pt * 1.8), "No model breakdown yet")
+        p.restore()
+        return
+
+    clip = QPainterPath()
+    clip.addRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0)
+    p.setClipPath(clip)
+    x = rect.left()
+    total_w = rect.width() * wrapped.ease(progress)
+    for idx, (_fam, share) in enumerate(models[:5]):
+        sw = max(4.0, total_w * max(0.0, share))
+        p.setBrush(cols[idx % len(cols)])
+        p.drawRect(QRectF(x, rect.top(), sw, rect.height()))
+        x += sw
+    p.setClipping(False)
+
+    # Crisp model legend underneath
+    lx = rect.left()
+    ly = rect.bottom() + legend_pt * 1.7 + 4.0
+    f = _font_mono(legend_pt, QFont.Weight.Bold)
+    fm = QFontMetricsF(f)
+    p.setFont(f)
+    for idx, (fam, share) in enumerate(models[:4]):
+        col = cols[idx % len(cols)]
+        txt = f"{fam.capitalize()} {round(share * 100)}%"
+        tw = fm.horizontalAdvance(txt)
+        if lx + tw + 24 > rect.right():
+            break
+        p.setBrush(col)
+        p.drawEllipse(QPointF(lx + 5, ly - legend_pt * 0.35), 4.5, 4.5)
+        p.setPen(TEXT_BODY)
+        p.drawText(QPointF(lx + 15, ly), txt)
+        lx += tw + 30
+    p.restore()
+
+
+# --- Slide 6: PROJECTS — Workspace, File Types & Multi-CLI Mix -------------------------------------
+
+
+def _cli_label(cli_id: str) -> str:
+    return {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}.get(cli_id, cli_id.capitalize())
+
+
+def _draw_projects_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
+                         accent: Colour, names: bool, wide: bool, progress: float, t: float) -> None:
+    c1, c2, c3 = _slide_palette("projects", accent)
+    persona_name, _ = wrapped.persona(full)
+    projects = list(full.top_projects[:5])
+    max_tok = max((tok for _, _, tok in projects), default=1) or 1
+    cli_rows = list(full.clis[:3])
+    cli_total = sum(tok for _, tok, _, _ in cli_rows) or 1
+    bar_cols = (c1, c2, c3, AMBER, PINK)
+    privacy_txt = "NAMES SHOWN · n" if names else "PRIVACY MODE · press n"
+
+    if wide:
+        left_card = QRectF(42, 68, 434, h - 116)
+        right_card = QRectF(496, 68, w - 538, h - 116)
+        _draw_card(p, left_card, c1, radius=24.0, stripe_col=c1, stripe_h=5.0)
+        _draw_card(p, right_card, c2, radius=24.0, stripe_col=c2, stripe_h=5.0)
+
+        lx = left_card.left() + 30
+        _draw_pill(p, lx, left_card.top() + 30, "WORKSPACE & STACK", INK_DARK, c1, c1,
+                   pt=11.5, height=32.0, icon="layers")
+        _draw_hidpi_bit(p, left_card.center().x(), left_card.top() + 178, 96, "projects", persona_name,
+                        accent, c1, t=t, progress=progress)
+
+        f_big = _fit_font(f"{shown.projects} PROJECTS", left_card.width() - 60, 44.0, 26.0, QFont.Weight.Black)
+        p.setFont(f_big)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(lx, left_card.top() + 286, left_card.width() - 60, 56),
+                   int(Qt.AlignmentFlag.AlignCenter), f"{shown.projects} PROJECTS")
+
+        team_txt = f" · {full.teams_used} {'team' if full.teams_used == 1 else 'teams'}" if full.teams_used else ""
+        p.setFont(_font_sans(14.5, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        p.drawText(QRectF(lx, left_card.top() + 344, left_card.width() - 60, 32),
+                   int(Qt.AlignmentFlag.AlignCenter),
+                   f"{full.files:,} files edited{team_txt}")
+
+        # Multi-CLI Mix breakdown at bottom of left card
+        p.setFont(_font_mono(11.0, QFont.Weight.Bold))
+        p.setPen(c2)
+        p.drawText(QPointF(lx, left_card.top() + 408), "CLI MIX")
+        cy = left_card.top() + 426
+        if not cli_rows:
+            p.setFont(_font_mono(11.5))
+            p.setPen(TEXT_MUTED)
+            p.drawText(QPointF(lx, cy + 20), "No active CLI sessions yet")
+        else:
+            for idx, (cid, tok, sess, _sec) in enumerate(cli_rows):
+                col = bar_cols[idx % len(bar_cols)]
+                pct = round(tok / cli_total * 100) if cli_total else round(100 / len(cli_rows))
+                p.setFont(_font_mono(11.5, QFont.Weight.Bold))
+                p.setPen(TEXT_BRIGHT)
+                p.drawText(QPointF(lx, cy + 16), f"{_cli_label(cid)} ({sess})")
+                p.setPen(col)
+                p.drawText(QRectF(lx, cy, left_card.width() - 60, 20),
+                           int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), f"{pct}%")
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(255, 255, 255, 16))
+                p.drawRoundedRect(QRectF(lx, cy + 24, left_card.width() - 60, 10), 5.0, 5.0)
+                p.setBrush(col)
+                p.drawRoundedRect(QRectF(lx, cy + 24, max(8.0, (left_card.width() - 60) * (pct / 100.0) * wrapped.ease(progress)), 10),
+                                  5.0, 5.0)
+                cy += 44
+
+        # Right card: Top Projects + File Types
+        rx = right_card.left() + 32
+        rw = right_card.width() - 64
+        p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+        p.setPen(c1)
+        p.drawText(QPointF(rx, right_card.top() + 40), "TOP PROJECTS BY TOKENS")
+        fm_p = QFontMetricsF(_font_mono(10.5, QFont.Weight.Bold))
+        pw_priv = min(240.0, fm_p.horizontalAdvance(privacy_txt) + 32.0)
+        _draw_pill(p, right_card.right() - 32 - pw_priv, right_card.top() + 20, privacy_txt,
+                   c1 if names else TEXT_MUTED, _alpha(c1 if names else TEXT_MUTED, 26),
+                   _alpha(c1 if names else TEXT_MUTED, 120), pt=10.5, height=28.0, max_w=240.0)
+
+        py = right_card.top() + 68
+        if not projects:
+            p.setFont(_font_sans(17.0))
+            p.setPen(TEXT_MUTED)
+            p.drawText(QRectF(rx, py + 60, rw, 60), int(Qt.AlignmentFlag.AlignCenter), "No project activity in this window")
+        else:
+            for idx, (pname, share, tok) in enumerate(projects):
+                col = bar_cols[idx % len(bar_cols)]
+                label = pname if names else f"Project #{idx + 1}"
+                wave = _clamp01((progress * 1.4 - idx * 0.10) / 0.6) if progress < 1.0 else 1.0
+                frac = (tok / max_tok) * wrapped.ease(wave)
+                p.setFont(_font_mono(13.0, QFont.Weight.Bold))
+                p.setPen(TEXT_BRIGHT)
+                p.drawText(QPointF(rx, py + 16), _elide(label, _font_mono(13.0, QFont.Weight.Bold), rw - 170))
+                p.setPen(col)
+                p.drawText(QRectF(rx, py, rw, 22), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                           f"{human(tok)} · {round(share * 100)}%")
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(255, 255, 255, 18))
+                p.drawRoundedRect(QRectF(rx, py + 26, rw, 15), 7.5, 7.5)
+                p.setBrush(col)
+                p.drawRoundedRect(QRectF(rx, py + 26, max(12.0, rw * frac), 15), 7.5, 7.5)
+                py += 60
+
+        # File extensions strip at bottom
+        ey = right_card.bottom() - 104
+        p.setFont(_font_mono(11.5, QFont.Weight.Bold))
+        p.setPen(c3)
+        p.drawText(QPointF(rx, ey), "LANGUAGES & FILE TYPES")
+        ex = rx
+        for idx, (ext, cnt) in enumerate(full.top_extensions[:5]):
+            col = bar_cols[idx % len(bar_cols)]
+            txt = f"{ext} · {cnt}"
+            if ex + 120 > right_card.right() - 28:
+                break
+            ew = _draw_pill(p, ex, ey + 14, txt, TEXT_BRIGHT, _alpha(col, 32), _alpha(col, 150),
+                            pt=11.5, height=34.0, max_w=160.0)
+            ex += ew + 10.0
+        if not full.top_extensions:
+            p.setFont(_font_mono(11.5))
+            p.setPen(TEXT_MUTED)
+            p.drawText(QPointF(rx, ey + 34), "No file edits recorded in this window")
+    else:
+        top_card = QRectF(46, 124, w - 92, 660)
+        proj_card = QRectF(46, 810, w - 92, 986)
+        _draw_card(p, top_card, c1, radius=28.0, stripe_col=c1, stripe_h=7.0)
+        _draw_card(p, proj_card, c2, radius=28.0, stripe_col=c2, stripe_h=7.0)
+
+        _draw_hidpi_bit(p, w / 2.0, top_card.top() + 168, 134, "projects", persona_name, accent, c1, t=t, progress=progress)
+        f_big = _fit_font(f"{shown.projects} PROJECTS", top_card.width() - 80, 86.0, 48.0, QFont.Weight.Black)
+        p.setFont(f_big)
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QRectF(top_card.left() + 40, top_card.top() + 318, top_card.width() - 80, 108),
+                   int(Qt.AlignmentFlag.AlignCenter), f"{shown.projects} PROJECTS")
+
+        team_txt = f" · {full.teams_used} {'team' if full.teams_used == 1 else 'teams'}" if full.teams_used else ""
+        p.setFont(_font_sans(22.0, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        p.drawText(QRectF(top_card.left() + 48, top_card.top() + 432, top_card.width() - 96, 48),
+                   int(Qt.AlignmentFlag.AlignCenter),
+                   f"{full.files:,} files edited{team_txt}")
+
+        # CLI mix centered pills
+        if cli_rows:
+            fm_cli = QFontMetricsF(_font_mono(16.5, QFont.Weight.Bold))
+            cli_items = []
+            for idx, (cid, tok, sess, _sec) in enumerate(cli_rows):
+                pct = round(tok / cli_total * 100) if cli_total else round(100 / len(cli_rows))
+                txt = f"{_cli_label(cid)} {pct}% ({sess})"
+                pw_est = min(320.0, fm_cli.horizontalAdvance(txt) + 48.0 * 0.80)
+                cli_items.append((idx, txt, pw_est))
+            cx = w / 2.0 - (sum(item[2] for item in cli_items) + 12.0 * (len(cli_items) - 1)) / 2.0
+            cy = top_card.top() + 520
+            for idx, txt, _ in cli_items:
+                col = bar_cols[idx % len(bar_cols)]
+                pw = _draw_pill(p, cx, cy, txt, TEXT_BRIGHT, _alpha(col, 38), _alpha(col, 160),
+                                pt=16.5, height=48.0, max_w=320.0)
+                cx += pw + 12.0
+
+        rx = proj_card.left() + 48
+        rw = proj_card.width() - 96
+        p.setFont(_font_mono(18.5, QFont.Weight.Bold))
+        p.setPen(c1)
+        p.drawText(QPointF(rx, proj_card.top() + 56), "TOP PROJECTS")
+        p.setFont(_font_mono(14.5, QFont.Weight.Bold))
+        p.setPen(c1 if names else TEXT_MUTED)
+        p.drawText(QRectF(rx, proj_card.top() + 28, rw, 36),
+                   int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), privacy_txt)
+
+        py = proj_card.top() + 104
+        for idx, (pname, share, tok) in enumerate(projects):
+            col = bar_cols[idx % len(bar_cols)]
+            label = pname if names else f"Project #{idx + 1}"
+            wave = _clamp01((progress * 1.4 - idx * 0.10) / 0.6) if progress < 1.0 else 1.0
+            frac = (tok / max_tok) * wrapped.ease(wave)
+            p.setFont(_font_mono(19.0, QFont.Weight.Bold))
+            p.setPen(TEXT_BRIGHT)
+            p.drawText(QPointF(rx, py + 24), _elide(label, _font_mono(19.0, QFont.Weight.Bold), rw - 220))
+            p.setPen(col)
+            p.drawText(QRectF(rx, py, rw, 32), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                       f"{human(tok)} · {round(share * 100)}%")
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 18))
+            p.drawRoundedRect(QRectF(rx, py + 42, rw, 24), 12.0, 12.0)
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(rx, py + 42, max(20.0, rw * frac), 24), 12.0, 12.0)
+            py += 112
+
+        ey = proj_card.bottom() - 180
+        p.setFont(_font_mono(18.0, QFont.Weight.Bold))
+        p.setPen(c3)
+        p.drawText(QPointF(rx, ey), "LANGUAGES & FILE TYPES")
+        ex = rx
+        for idx, (ext, cnt) in enumerate(full.top_extensions[:4]):
+            col = bar_cols[idx % len(bar_cols)]
+            ew = _draw_pill(p, ex, ey + 24, f"{ext} · {cnt}", TEXT_BRIGHT,
+                            _alpha(col, 34), _alpha(col, 155), pt=17.0, height=48.0, max_w=240.0)
+            ex += ew + 14.0
+
+
+# --- Slide 7: HIGHLIGHTS — Milestones, Cache Efficiency & Weekday Rhythm -------------------------
+
+
+def _draw_highlights_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
+                           accent: Colour, wide: bool, progress: float, t: float) -> None:
+    c1, c2, c3 = _slide_palette("highlights", accent)
+    persona_name, _ = wrapped.persona(full)
+    earned = wrapped.milestones(full)
+    rate = wrapped.cache_hit_rate(full)
+    wd_labels = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    wd_vals = [v / 3600.0 for v in full.weekdays]
+    badge_cols = (c1, CYAN, c2, VIOLET, c3, SKY)
+
+    if wide:
+        left_card = QRectF(42, 68, 636, h - 116)
+        right_card = QRectF(698, 68, w - 740, h - 116)
+        _draw_card(p, left_card, c1, radius=24.0, stripe_col=c1, stripe_h=5.0)
+        _draw_card(p, right_card, c2, radius=24.0, stripe_col=c2, stripe_h=5.0)
+
+        lx = left_card.left() + 30
+        _draw_pill(p, lx, left_card.top() + 30, f"{len(earned)} MILESTONES UNLOCKED",
+                   INK_DARK, c1, c1, pt=11.5, height=32.0, icon="trophy")
+
+        if not earned:
+            p.setFont(_font_sans(18.0, QFont.Weight.Medium))
+            p.setPen(TEXT_MUTED)
+            p.drawText(QRectF(lx, left_card.top() + 180, left_card.width() - 60, 120),
+                       int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
+                       "Run your first sessions in this period to unlock achievements and rhythm milestones.")
+        else:
+            gw = (left_card.width() - 76) / 2.0
+            gh = 128.0
+            for idx, (m_title, m_val) in enumerate(earned[:6]):
+                col = badge_cols[idx % len(badge_cols)]
+                mr = QRectF(lx + (idx % 2) * (gw + 16), left_card.top() + 88 + (idx // 2) * (gh + 14), gw, gh)
+                _draw_card(p, mr, radius=16.0, fill=CARD_SUB_BG, stripe_col=col, stripe_h=3.5)
+                _draw_badge_icon(p, "star" if idx % 2 == 0 else "bolt", mr.left() + 24, mr.top() + 34, 8.5, col)
+                p.setFont(_font_mono(12.0, QFont.Weight.Bold))
+                p.setPen(col)
+                p.drawText(QPointF(mr.left() + 42, mr.top() + 39), _elide(m_title, _font_mono(12.0, QFont.Weight.Bold), gw - 58))
+                f_v = _fit_font(m_val, gw - 34, 24.0, 14.0, QFont.Weight.Black)
+                p.setFont(f_v)
+                p.setPen(TEXT_BRIGHT)
+                p.drawText(QRectF(mr.left() + 18, mr.top() + 56, gw - 34, 54),
+                           int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                           _elide(m_val, f_v, gw - 34))
+
+        # Right card: Celebration Bit + Weekday Intensity + Cache/Streak footer
+        _draw_hidpi_bit(p, right_card.center().x(), right_card.top() + 140, 86, "highlights", persona_name,
+                        accent, c1, t=t, progress=progress)
+        rx = right_card.left() + 28
+        rw = right_card.width() - 56
+        p.setFont(_font_mono(11.5, QFont.Weight.Bold))
+        p.setPen(c2)
+        p.drawText(QPointF(rx, right_card.top() + 258), "WEEKDAY INTENSITY (HOURS)")
+        _draw_power_bars(p, QRectF(rx, right_card.top() + 274, rw, 152), wd_vals, wd_labels,
+                         VIOLET, c1, progress=progress, t=t, label_pt=10.5, show_crown=False)
+
+        # Bottom 2-stat efficiency strip
+        sr1 = QRectF(rx, right_card.bottom() - 102, (rw - 12) / 2.0, 74)
+        sr2 = QRectF(sr1.right() + 12, right_card.bottom() - 102, (rw - 12) / 2.0, 74)
+        _draw_card(p, sr1, radius=14.0, fill=CARD_SUB_BG, stripe_col=CYAN, stripe_h=3.0)
+        _draw_card(p, sr2, radius=14.0, fill=CARD_SUB_BG, stripe_col=AMBER, stripe_h=3.0)
+        p.setFont(_font_mono(10.0, QFont.Weight.Bold))
+        p.setPen(CYAN)
+        p.drawText(QPointF(sr1.left() + 14, sr1.top() + 26), "CACHE HIT RATE")
+        p.setPen(AMBER)
+        p.drawText(QPointF(sr2.left() + 14, sr2.top() + 26), "BEST STREAK")
+        p.setFont(_font_sans(20.0, QFont.Weight.Black))
+        p.setPen(TEXT_BRIGHT)
+        p.drawText(QPointF(sr1.left() + 14, sr1.top() + 56), f"{round(rate * 100)}%" if rate is not None else "—")
+        p.drawText(QPointF(sr2.left() + 14, sr2.top() + 56), f"{full.best_streak} days")
+    else:
+        top_card = QRectF(46, 124, w - 92, 470)
+        mid_card = QRectF(46, 620, w - 92, 700)
+        bot_card = QRectF(46, 1346, w - 92, 450)
+        _draw_card(p, top_card, c1, radius=28.0, stripe_col=c1, stripe_h=7.0)
+        _draw_card(p, mid_card, c2, radius=28.0, stripe_col=c2, stripe_h=7.0)
+        _draw_card(p, bot_card, c3, radius=28.0, stripe_col=c3, stripe_h=7.0)
+
+        _draw_hidpi_bit(p, w / 2.0, top_card.top() + 156, 128, "highlights", persona_name, accent, c1, t=t, progress=progress)
+        bw = QFontMetricsF(_font_mono(18.0, QFont.Weight.Bold)).horizontalAdvance(f"{len(earned)} MILESTONES UNLOCKED") + 74
+        _draw_pill(p, w / 2.0 - bw / 2.0, top_card.top() + 308, f"{len(earned)} MILESTONES UNLOCKED",
+                   INK_DARK, c1, c1, pt=18.0, height=48.0, icon="trophy")
+
+        p.setFont(_font_mono(18.0, QFont.Weight.Bold))
+        p.setPen(TEXT_BODY)
+        cache_txt = f"{round(rate * 100)}% cache hit" if rate is not None else f"{full.turns:,} replies"
+        p.drawText(QRectF(top_card.left() + 40, top_card.top() + 380, top_card.width() - 80, 56),
+                   int(Qt.AlignmentFlag.AlignCenter), f"{cache_txt}  ·  Best streak {full.best_streak}d")
+
+        # 2x3 Milestone cards
+        gw = (mid_card.width() - 104) / 2.0
+        gh = 178.0
+        for idx, (m_title, m_val) in enumerate(earned[:6]):
+            col = badge_cols[idx % len(badge_cols)]
+            mr = QRectF(mid_card.left() + 42 + (idx % 2) * (gw + 20), mid_card.top() + 46 + (idx // 2) * (gh + 20), gw, gh)
+            _draw_card(p, mr, radius=20.0, fill=CARD_SUB_BG, stripe_col=col, stripe_h=5.0)
+            _draw_badge_icon(p, "star" if idx % 2 == 0 else "bolt", mr.left() + 32, mr.top() + 46, 11.0, col)
+            p.setFont(_font_mono(16.5, QFont.Weight.Bold))
+            p.setPen(col)
+            p.drawText(QPointF(mr.left() + 56, mr.top() + 52), _elide(m_title, _font_mono(16.5, QFont.Weight.Bold), gw - 74))
+            f_v = _fit_font(m_val, gw - 44, 34.0, 20.0, QFont.Weight.Black)
+            p.setFont(f_v)
+            p.setPen(TEXT_BRIGHT)
+            p.drawText(QRectF(mr.left() + 24, mr.top() + 76, gw - 44, 80),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       _elide(m_val, f_v, gw - 44))
+
+        p.setFont(_font_mono(18.0, QFont.Weight.Bold))
+        p.setPen(c3)
+        p.drawText(QPointF(bot_card.left() + 44, bot_card.top() + 50), "WEEKDAY INTENSITY (HOURS)")
+        _draw_power_bars(p, bot_card.adjusted(44, 76, -44, -24), wd_vals, wd_labels,
+                         VIOLET, c1, progress=progress, t=t, label_pt=16.5, show_crown=False)
+
+
+# --- Slide 8: SUMMARY — All-in-One Shareable Poster (Wide & 1080x1920 Vertical Story!) -----------
 
 
 def _draw_summary_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
-                        accent: Colour, wide: bool, progress: float = 1.0, t: float = 0.0) -> None:
-    accent_col = _qcol(accent)
+                        accent: Colour, wide: bool, progress: float, t: float) -> None:
+    c1, c2, _c3 = _slide_palette("summary", accent)
     name, why = wrapped.persona(full)
-    every = wrapped.tiles(shown, full)
-    colours = (accent_col, *TILE_HUES)
+    chrono_badge, _, is_night = _chronotype(full.hours)
+    top_model = f"{full.models[0][0].capitalize()} {round(full.models[0][1] * 100)}%" if full.models else "—"
+    top_tool = full.tool[0] if full.tool else "—"
+
+    kpis = [
+        ("TOKENS", human(shown.tokens), c1),
+        ("AT WORK", duration(shown.seconds), CYAN),
+        ("SESSIONS", str(shown.sessions), VIOLET),
+        ("PEAK PARALLEL", f"{full.at_once} at once", PINK),
+        ("TOP MODEL", top_model, AMBER),
+        ("TOP TOOL", top_tool, GREEN),
+    ]
 
     if wide:
-        hero = QRectF(42, 72, 396, 540)
-        _draw_card(p, hero, accent_col, stripe_col=accent_col)
-        _draw_spotlight_bit(p, hero.center().x(), 196, 126, accent_col, name, accent, 20, t=t, progress=progress)
+        # Left column: Hero Persona + HiDPI Victory Bit
+        left = QRectF(42, 68, 396, h - 116)
+        _draw_card(p, left, c1, radius=24.0, stripe_col=c1, stripe_h=6.0)
+        _draw_hidpi_bit(p, left.center().x(), left.top() + 178, 122, "summary", name, accent, c1,
+                        t=t, progress=progress)
 
-        tag_txt = "THIS WEEK I WAS" if not full.whole else "ALL-TIME PERSONA"
-        tag_w = QFontMetricsF(_font_mono(11.0, QFont.Weight.Bold)).horizontalAdvance(tag_txt) + 26
-        _draw_pill(p, hero.center().x() - tag_w / 2.0, 296, tag_txt, INK_DARK, accent_col, accent_col,
-                   pt=11.0, height=26.0, max_w=hero.width() - 40)
-        title = name.title()
-        f_title = _fit_font(title, hero.width() - 36, 29.0, 18.0, QFont.Weight.Black)
-        p.setFont(f_title)
+        f_n = _fit_font(name.upper(), left.width() - 48, 36.0, 22.0, QFont.Weight.Black)
+        p.setFont(f_n)
         p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(hero.left() + 18, 326, hero.width() - 36, 46), int(Qt.AlignmentFlag.AlignCenter), title)
-        f_why = _font_sans(13.5, QFont.Weight.Medium)
-        p.setFont(f_why)
-        p.setPen(TEXT_BODY)
-        p.drawText(QRectF(hero.left() + 20, 372, hero.width() - 40, 28), int(Qt.AlignmentFlag.AlignCenter),
-                   _elide(why.capitalize(), f_why, hero.width() - 40))
+        p.drawText(QRectF(left.left() + 24, left.top() + 318, left.width() - 48, 76),
+                   int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), name.upper())
 
-        what_t, vals, lbls, top = wrapped.trend(full, full)
-        p.setFont(_font_mono(11.0, QFont.Weight.Bold))
+        p.setFont(_font_sans(14.0, QFont.Weight.Medium))
+        p.setPen(TEXT_BODY)
+        p.drawText(QRectF(left.left() + 26, left.top() + 402, left.width() - 52, 72),
+                   int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), why.capitalize())
+
+        bw = QFontMetricsF(_font_mono(11.0, QFont.Weight.Bold)).horizontalAdvance(chrono_badge) + 52
+        _draw_pill(p, left.center().x() - bw / 2.0, left.bottom() - 56, chrono_badge,
+                   INK_DARK, c2, c2, pt=11.0, height=32.0, icon="moon" if is_night else "sun")
+
+        # Right column: 3x2 vibrant KPI Bento + bottom 24h mini equalizer
+        rx = 456.0
+        rw = w - rx - 42.0
+        gw = (rw - 24.0) / 3.0
+        gh = 154.0
+        for idx, (lbl, val, col) in enumerate(kpis):
+            tr = QRectF(rx + (idx % 3) * (gw + 12.0), 68.0 + (idx // 3) * (gh + 14.0), gw, gh)
+            _draw_card(p, tr, col if idx == 0 else None, radius=18.0,
+                       fill=_alpha(col, 32) if idx == 0 else CARD_BG, stripe_col=col, stripe_h=4.0)
+            p.setFont(_font_mono(11.0, QFont.Weight.Bold))
+            p.setPen(col)
+            p.drawText(QPointF(tr.left() + 18, tr.top() + 34), lbl)
+            f_v = _fit_font(val, gw - 32, 38.0, 20.0, QFont.Weight.Black)
+            p.setFont(f_v)
+            p.setPen(TEXT_BRIGHT)
+            p.drawText(QRectF(tr.left() + 16, tr.top() + 56, gw - 32, 82),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), _elide(val, f_v, gw - 32))
+
+        eq_r = QRectF(rx, 404.0, rw, h - 452.0)
+        _draw_card(p, eq_r, radius=18.0)
+        p.setFont(_font_mono(11.5, QFont.Weight.Bold))
         p.setPen(TEXT_MUTED)
-        p.drawText(QPointF(hero.left() + 24, 430), what_t.upper())
-        peak_i = max(range(len(vals)), key=lambda i: full.daily[i] if i < len(full.daily) else vals[i]) if vals else None
-        _draw_bars(p, QRectF(hero.left() + 24, 440, hero.width() - 48, 152), vals, lbls,
-                   VIOLET, accent_col, peak_idx=peak_i, top_val=top, progress=progress, t=t, label_pt=11.0)
-
-        gx0 = 456.0
-        gw = (w - 42 - gx0 - 16) / 2.0
-        gh = (540 - 32) / 3.0
-        for idx, tile_idx in enumerate(wrapped.WIDE_TILES):
-            r = QRectF(gx0 + (idx % 2) * (gw + 16), 72 + (idx // 2) * (gh + 16), gw, gh)
-            _draw_kpi_card(p, r, every[tile_idx], colours[idx % len(colours)],
-                           tint_card=(idx == 0), big_pt=46.0, story=False)
+        p.drawText(QPointF(eq_r.left() + 20, eq_r.top() + 30), "24-HOUR ACTIVITY WAVE")
+        p.setPen(AMBER)
+        p.drawText(QRectF(eq_r.left() + 20, eq_r.top() + 14, eq_r.width() - 40, 24),
+                   int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                   _elide(_token_comparison(full), _font_mono(10.5, QFont.Weight.Bold), eq_r.width() * 0.54))
+        _draw_power_bars(p, eq_r.adjusted(20, 40, -20, -10), list(full.hours),
+                         [f"{hr:02d}" if hr % 6 == 0 else "" for hr in range(24)],
+                         VIOLET, c1, progress=progress, t=t, label_pt=10.5, show_crown=False)
     else:
-        # Story Summary: Bold Spotify Wrapped poster — Giant Hero + 6 HUGE Readable KPI Cards + 24h Equalizer!
-        hero = QRectF(42, 174, w - 84, 460)
-        _draw_card(p, hero, accent_col, radius=24.0, stripe_col=accent_col, stripe_h=6.0)
-        _draw_spotlight_bit(p, hero.center().x(), 322, 176, accent_col, name, accent, 30, t=t, progress=progress)
-        tag_txt = "THIS WEEK I WAS" if not full.whole else "ALL-TIME PERSONA"
-        tag_w = QFontMetricsF(_font_mono(16.5, QFont.Weight.Bold)).horizontalAdvance(tag_txt) + 38
-        _draw_pill(p, hero.center().x() - tag_w / 2.0, 456, tag_txt, INK_DARK, accent_col, accent_col,
-                   pt=16.5, height=38.0, max_w=hero.width() - 80)
-        title = name.title()
-        f_title = _fit_font(title, hero.width() - 60, 56.0, 32.0, QFont.Weight.Black)
-        p.setFont(f_title)
+        # Vertical 1080x1920 All-in-One Shareable Story Poster!
+        hero = QRectF(46, 120, w - 92, 474)
+        _draw_card(p, hero, c1, radius=28.0, stripe_col=c1, stripe_h=7.0)
+        _draw_hidpi_bit(p, hero.left() + 188, hero.center().y() + 8, 150, "summary", name, accent, c1,
+                        t=t, progress=progress)
+
+        tx = hero.left() + 370
+        tw = hero.right() - tx - 36
+        _draw_pill(p, tx, hero.top() + 48, chrono_badge, INK_DARK, c2, c2, pt=15.5, height=40.0,
+                   icon="moon" if is_night else "sun")
+
+        f_n = _fit_font(name.upper(), tw, 64.0, 34.0, QFont.Weight.Black)
+        p.setFont(f_n)
         p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(hero.left() + 30, 502, hero.width() - 60, 74), int(Qt.AlignmentFlag.AlignCenter), title)
-        p.setFont(_font_sans(21.5, QFont.Weight.Medium))
+        p.drawText(QRectF(tx, hero.top() + 106, tw, 176),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap),
+                   name.upper())
+
+        p.setFont(_font_sans(22.0, QFont.Weight.Medium))
         p.setPen(TEXT_BODY)
-        p.drawText(QRectF(hero.left() + 30, 576, hero.width() - 60, 38), int(Qt.AlignmentFlag.AlignCenter),
-                   why.capitalize())
+        p.drawText(QRectF(tx, hero.top() + 294, tw, 146),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap), why.capitalize())
 
-        # 2x3 HUGE Spotify-poster KPI Bento Grid (every label, figure & pill readable even at 20% thumbnail!)
-        grid_top = 656.0
-        gw = (w - 84 - 20) / 2.0
-        gh = 230.0
-        gap_y = 20.0
-        for idx, tile_idx in enumerate(STORY_SUMMARY_TILES):
-            r = QRectF(42 + (idx % 2) * (gw + 20), grid_top + (idx // 2) * (gh + gap_y), gw, gh)
-            _draw_kpi_card(p, r, every[tile_idx], colours[idx % len(colours)],
-                           tint_card=(idx == 0), big_pt=62.0, story=True)
+        # 2x3 HUGE high-contrast KPI Bento Grid (readable even at phone thumbnail size!)
+        grid_top = 622.0
+        gw = (w - 92 - 22) / 2.0
+        gh = 248.0
+        for idx, (lbl, val, col) in enumerate(kpis):
+            tr = QRectF(46 + (idx % 2) * (gw + 22), grid_top + (idx // 2) * (gh + 20), gw, gh)
+            _draw_card(p, tr, col if idx == 0 else None, radius=24.0,
+                       fill=_alpha(col, 36) if idx == 0 else CARD_BG, stripe_col=col, stripe_h=6.0)
+            p.setFont(_font_mono(18.0, QFont.Weight.Bold))
+            p.setPen(col)
+            p.drawText(QPointF(tr.left() + 28, tr.top() + 54), lbl)
+            f_v = _fit_font(val, gw - 52, 62.0, 32.0, QFont.Weight.Black)
+            p.setFont(f_v)
+            p.setPen(TEXT_BRIGHT)
+            p.drawText(QRectF(tr.left() + 26, tr.top() + 88, gw - 52, 128),
+                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), _elide(val, f_v, gw - 52))
 
-        # Bottom 24h Activity equalizer chart
-        chart_y = grid_top + 3 * (gh + gap_y) + 2
-        chart_card = QRectF(42, chart_y, w - 84, (h - 166) - chart_y)
-        _draw_card(p, chart_card, radius=22.0)
+        # Bottom 24h Chronotype Equalizer + Novel comparison strip
+        eq_top = grid_top + 3 * (gh + 20) + 4
+        eq_card = QRectF(46, eq_top, w - 92, (h - 110) - eq_top)
+        _draw_card(p, eq_card, c2, radius=24.0)
         p.setFont(_font_mono(17.5, QFont.Weight.Bold))
         p.setPen(TEXT_MUTED)
-        p.drawText(QPointF(chart_card.left() + 32, chart_card.top() + 44), "WHEN I WORKED")
-        peak_h = max(range(24), key=lambda hr: full.hours[hr]) if any(full.hours) else None
-        top_h = full.hours[peak_h] if peak_h is not None else 1.0
-        _draw_bars(p, chart_card.adjusted(32, 62, -32, -18), list(full.hours),
-                   [f"{hr:02d}" if hr % 6 == 0 else "" for hr in range(24)],
-                   VIOLET, accent_col, peak_idx=peak_h, top_val=top_h,
-                   progress=progress, t=t, label_pt=17.0)
+        p.drawText(QPointF(eq_card.left() + 34, eq_card.top() + 44), "24-HOUR RHYTHM")
+        p.setPen(AMBER)
+        p.drawText(QRectF(eq_card.left() + 34, eq_card.top() + 18, eq_card.width() - 68, 36),
+                   int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                   _elide(_token_comparison(full), _font_mono(15.0, QFont.Weight.Bold), eq_card.width() * 0.56))
+        _draw_power_bars(p, eq_card.adjusted(34, 62, -34, -18), list(full.hours),
+                         [f"{hr:02d}" if hr % 6 == 0 else "" for hr in range(24)],
+                         VIOLET, c1, progress=progress, t=t, label_pt=16.5, show_crown=False)
 
 
-def _draw_metric_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: wrapped.Week,
-                       accent: Colour, slide: str, names: bool, progress: float,
-                       wide: bool, t: float = 0.0) -> None:
-    accent_col = _qcol(accent)
-    slide_col, _, _ = _slide_palette(slide, accent)
-    name, _ = wrapped.persona(full)
-    what, raw_fig, lines = wrapped._slide_words(shown, full, slide, names)
-    fig = _format_figure(what, raw_fig)
-    lines = [ln for ln in lines if ln]
-
-    if wide:
-        top_card = QRectF(42, 72, w - 84, 266)
-        _draw_card(p, top_card, slide_col, stripe_col=slide_col)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(slide_col)
-        p.drawEllipse(QPointF(76, 110), 6.0, 6.0)
-        p.setFont(_font_mono(13.5, QFont.Weight.Bold))
-        p.setPen(slide_col)
-        p.drawText(QPointF(94, 116), what)
-
-        f_big = _fit_font(fig, 760.0, 82.0, 44.0, QFont.Weight.Black)
-        p.setFont(f_big)
-        p.setPen(TEXT_BRIGHT)
-        p.drawText(QPointF(70, 214), _elide(fig, f_big, 760.0))
-
-        _draw_pills_wrap(p, 74.0, 238.0, 868.0, lines, slide_col, pt=12.0, height=34.0,
-                         max_rows=2, progress=progress)
-        _draw_spotlight_bit(p, 1018, 206, 118, slide_col, name, accent, 19, t=t, progress=progress)
-
-        chart_card = QRectF(42, 354, w - 84, 258)
-        _draw_slide_chart(p, chart_card, shown, full, slide, slide_col, accent_col, progress, wide=True, t=t)
-    else:
-        hero = QRectF(42, 174, w - 84, 830)
-        _draw_card(p, hero, slide_col, radius=24.0, stripe_col=slide_col, stripe_h=6.0)
-        _draw_spotlight_bit(p, hero.center().x(), 350, 186, slide_col, name, accent, 31, t=t, progress=progress)
-
-        p.setFont(_font_mono(20.0, QFont.Weight.Bold))
-        p.setPen(slide_col)
-        p.drawText(QRectF(hero.left() + 40, 520, hero.width() - 80, 38), int(Qt.AlignmentFlag.AlignCenter), what)
-
-        f_big = _fit_font(fig, hero.width() - 80, 118.0, 56.0, QFont.Weight.Black)
-        p.setFont(f_big)
-        p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(hero.left() + 40, 566, hero.width() - 80, 156), int(Qt.AlignmentFlag.AlignCenter),
-                   _elide(fig, f_big, hero.width() - 80))
-
-        # Big centered stacked pills (readable on phones & thumbnails!)
-        pill_y = 746.0
-        for idx, raw in enumerate(lines[:3]):
-            pretty = _pretty_line(raw)
-            fg, bg, bd = _pill_style(raw, slide_col)
-            f = _font_mono(19.0, QFont.Weight.Bold)
-            pw = min(hero.width() - 80, QFontMetricsF(f).horizontalAdvance(pretty) + 44)
-            pill_p = _clamp01((progress * 1.45 - idx * 0.14) / 0.55) if progress < 1.0 else 1.0
-            dy = (1.0 - wrapped.ease(pill_p)) * 16.0
-            p.save()
-            p.setOpacity(max(0.05, pill_p))
-            _draw_pill(p, hero.center().x() - pw / 2.0, pill_y + dy, pretty, fg, bg, bd,
-                       pt=19.0, height=52.0, max_w=hero.width() - 80)
-            p.restore()
-            pill_y += 66.0
-
-        chart_card = QRectF(42, 1028, w - 84, 718)
-        _draw_slide_chart(p, chart_card, shown, full, slide, slide_col, accent_col, progress, wide=False, t=t)
+# --- Public painting & image / GIF / Story Reel export API ----------------------------------------
 
 
 def paint_card(p: QPainter, week: wrapped.Week, accent: Colour, shape: str = "wide", slide: str = "summary",
@@ -1164,14 +2181,24 @@ def paint_card(p: QPainter, week: wrapped.Week, accent: Colour, shape: str = "wi
     _draw_chrome(p, base_w, base_h, week, accent_col, slide, wide)
     if slide == "you":
         _draw_you_slide(p, base_w, base_h, shown, week, accent, wide, progress=progress, t=t)
-    elif slide == "summary":
-        _draw_summary_slide(p, base_w, base_h, shown, week, accent, wide, progress=progress, t=t)
+    elif slide == "tokens":
+        _draw_tokens_slide(p, base_w, base_h, shown, week, accent, wide, progress=progress, t=t)
+    elif slide == "time":
+        _draw_time_slide(p, base_w, base_h, shown, week, accent, wide, progress=progress, t=t)
+    elif slide == "sessions":
+        _draw_sessions_slide(p, base_w, base_h, shown, week, accent, wide, progress=progress, t=t)
+    elif slide == "tools":
+        _draw_tools_slide(p, base_w, base_h, shown, week, accent, names, wide, progress=progress, t=t)
+    elif slide == "projects":
+        _draw_projects_slide(p, base_w, base_h, shown, week, accent, names, wide, progress=progress, t=t)
+    elif slide == "highlights":
+        _draw_highlights_slide(p, base_w, base_h, shown, week, accent, wide, progress=progress, t=t)
     else:
-        _draw_metric_slide(p, base_w, base_h, shown, week, accent, slide, names, progress, wide, t=t)
+        _draw_summary_slide(p, base_w, base_h, shown, week, accent, wide, progress=progress, t=t)
 
 
 def render_image(week: wrapped.Week, accent: Colour, shape: str = "wide", slide: str = "summary",
-                 progress: float = 1.0, names: bool = False, scale: float = 1.0, t: float = 0.12) -> QImage:
+                 progress: float = 1.0, names: bool = False, scale: float = 1.0, t: float = 0.35) -> QImage:
     """Render one Wrapped slide to a crisp 24-bit QImage at native size * scale."""
     base_w, base_h = WIDE_SIZE if shape == "wide" else STORY_SIZE
     w, h = max(1, round(base_w * scale)), max(1, round(base_h * scale))
@@ -1179,8 +2206,8 @@ def render_image(week: wrapped.Week, accent: Colour, shape: str = "wide", slide:
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-    if abs(scale - 1.0) > 1e-4:
-        p.scale(scale, scale)
+    if abs(scale - 1.0) > 1e-4 or (w, h) != (base_w, base_h):
+        p.scale(w / base_w, h / base_h)
     paint_card(p, week, accent, shape, slide, progress=progress, names=names, t=t)
     p.end()
     return img
@@ -1194,113 +2221,77 @@ def png_bytes(image: QImage) -> bytes:
 
 
 def _median_cut(buckets: list[tuple[int, int, int, int]], target: int) -> list[Colour]:
-    """Split weighted RGB buckets into up to target representative colours."""
     if not buckets or target <= 0:
         return []
     boxes = [buckets]
     while len(boxes) < target:
-        best_idx = -1
-        best_score = 0
-        for idx, box in enumerate(boxes):
-            if len(box) < 2:
-                continue
-            r_span = max(c[0] for c in box) - min(c[0] for c in box)
-            g_span = max(c[1] for c in box) - min(c[1] for c in box)
-            b_span = max(c[2] for c in box) - min(c[2] for c in box)
-            span = max(r_span, g_span, b_span)
-            if span == 0:
-                continue
-            score = span * sum(c[3] for c in box)
-            if score > best_score:
-                best_score, best_idx = score, idx
-        if best_idx < 0:
+        splittable = [b for b in boxes if len(b) > 1]
+        if not splittable:
             break
-        box = boxes.pop(best_idx)
-        r_span = max(c[0] for c in box) - min(c[0] for c in box)
-        g_span = max(c[1] for c in box) - min(c[1] for c in box)
-        b_span = max(c[2] for c in box) - min(c[2] for c in box)
-        chan = 0 if r_span >= g_span and r_span >= b_span else (1 if g_span >= b_span else 2)
-        box.sort(key=lambda c: c[chan])
-        half = sum(c[3] for c in box) / 2.0
-        acc = 0
-        cut = 1
-        for i, item in enumerate(box[:-1], start=1):
-            acc += item[3]
-            cut = i
-            if acc >= half:
-                break
-        boxes.append(box[:cut])
-        boxes.append(box[cut:])
-    colours: list[Colour] = []
-    for box in boxes:
-        total = sum(c[3] for c in box) or 1
-        colours.append((
-            round(sum(c[0] * c[3] for c in box) / total),
-            round(sum(c[1] * c[3] for c in box) / total),
-            round(sum(c[2] * c[3] for c in box) / total),
+        box = max(splittable, key=lambda b: (
+            max(max(x[c] for x in b) - min(x[c] for x in b) for c in range(3)),
+            sum(x[3] for x in b),
         ))
-    return colours
+        boxes.remove(box)
+        ch = max(range(3), key=lambda c: max(x[c] for x in box) - min(x[c] for x in box))
+        box.sort(key=lambda x: x[ch])
+        mid = len(box) // 2
+        boxes.extend((box[:mid], box[mid:]))
+    out: list[Colour] = []
+    for box in boxes:
+        total = sum(x[3] for x in box) or 1
+        out.append((
+            round(sum(x[0] * x[3] for x in box) / total),
+            round(sum(x[1] * x[3] for x in box) / total),
+            round(sum(x[2] * x[3] for x in box) / total),
+        ))
+    return out
 
 
-def _build_palette(image: QImage, pinned: list[Colour] | None = None) -> list[int]:
-    """Build an adaptive 256-colour table tailored to a dark obsidian Wrapped card."""
-    thumb = image.scaled(160, 160, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
-    thumb = thumb.convertToFormat(QImage.Format.Format_RGB32)
-    raw = bytes(thumb.constBits())
-    w, h, stride = thumb.width(), thumb.height(), thumb.bytesPerLine()
-    counts: dict[int, int] = {}
-    for y in range(h):
-        row = raw[y * stride:y * stride + w * 4]
-        for x in range(0, w * 4, 4):
-            key = ((row[x + 2] >> 2) << 12) | ((row[x + 1] >> 2) << 6) | (row[x] >> 2)
-            counts[key] = counts.get(key, 0) + 1
-    buckets = [
-        (((k >> 12) & 63) * 4 + 2, ((k >> 6) & 63) * 4 + 2, (k & 63) * 4 + 2, n)
-        for k, n in counts.items()
-    ]
-    seeds: list[Colour] = [
-        (8, 9, 14), (13, 14, 22), (21, 23, 34), (9, 10, 15),
-        (247, 248, 250), (226, 230, 240), (166, 173, 192), (124, 132, 153),
-        (30, 215, 96), (255, 92, 119), (24, 224, 208), (162, 107, 255),
-        (255, 200, 61), (255, 77, 158), (84, 182, 255),
-    ]
-    if pinned:
-        seeds.extend(pinned)
-    unique: list[Colour] = []
+def _build_palette(image: QImage, pinned: list[Colour] | None = None, limit: int = 256) -> list[Colour]:
+    rgb_img = image.convertToFormat(QImage.Format.Format_RGB888)
+    w, h, stride = rgb_img.width(), rgb_img.height(), rgb_img.bytesPerLine()
+    raw = bytes(rgb_img.constBits())
+    hist: dict[tuple[int, int, int], int] = {}
+    step = 2 if w * h > 300_000 else 1
+    for y in range(0, h, step):
+        row_off = y * stride
+        for x in range(0, w, step):
+            i = row_off + x * 3
+            key = (raw[i] >> 3, raw[i + 1] >> 3, raw[i + 2] >> 3)
+            hist[key] = hist.get(key, 0) + 1
+    buckets = [(r * 8 + 4, g * 8 + 4, b * 8 + 4, cnt) for (r, g, b), cnt in hist.items()]
+    fixed = list(pinned or []) + [(8, 9, 14), (248, 249, 252)]
+    cut = _median_cut(buckets, max(2, limit - len(fixed)))
     seen: set[Colour] = set()
-    for col in seeds:
-        if col not in seen:
+    palette: list[Colour] = []
+    for col in fixed + cut:
+        if col not in seen and len(palette) < limit:
             seen.add(col)
-            unique.append(col)
-    for col in _median_cut(buckets, max(1, 256 - len(unique))):
-        if col not in seen and len(unique) < 256:
-            seen.add(col)
-            unique.append(col)
-    return [qRgb(r, g, b) for r, g, b in unique]
+            palette.append(col)
+    return palette
 
 
-def to_canvas(image: QImage, color_table: list[int] | None = None, dither: bool = False) -> card.Canvas:
-    """Quantize a 24-bit QImage into a 256-colour card.Canvas using an adaptive palette."""
-    table = color_table or _build_palette(image)
-    flags = Qt.ImageConversionFlag.OrderedDither if dither else Qt.ImageConversionFlag.ThresholdDither
-    idx = image.convertToFormat(QImage.Format.Format_Indexed8, table, flags)
+def to_canvas(image: QImage, color_table: list[Colour] | None = None, dither: bool = False) -> card.Canvas:
+    pal = color_table if color_table is not None else _build_palette(image)
+    flags = Qt.ImageConversionFlag.DiffuseDither if dither else Qt.ImageConversionFlag.ThresholdDither
+    idx = image.convertToFormat(QImage.Format.Format_Indexed8, [qRgb(r, g, b) for r, g, b in pal], flags)
     w, h, stride = idx.width(), idx.height(), idx.bytesPerLine()
-    actual = idx.colorTable()
-    palette = [(qRed(c), qGreen(c), qBlue(c)) for c in actual] or [(10, 11, 15)]
     raw = bytes(idx.constBits())
-    canvas = card.Canvas(w, h, palette[0])
-    canvas.palette = palette
-    canvas.index = {c: i for i, c in enumerate(palette)}
+    canvas = card.Canvas(w, h, pal[0])
+    canvas.palette = list(pal)
+    canvas.index = {c: i for i, c in enumerate(pal)}
     canvas.rows = [bytearray(raw[y * stride:y * stride + w]) for y in range(h)]
     return canvas
 
 
 class RenderedCanvas(card.Canvas):
-    """A card.Canvas backed by a full 24-bit QImage: card.save() writes lossless 24-bit PNG bytes directly."""
+    """card.Canvas backed by a full 24-bit QImage: crisp PNG export + indexed fallback for GIF."""
 
     def __init__(self, image: QImage) -> None:
-        self.width, self.height = image.width(), image.height()
         self.image = image
+        self.width = image.width()
+        self.height = image.height()
         self._quantized: card.Canvas | None = None
 
     def _as_quantized(self) -> card.Canvas:
@@ -1311,10 +2302,6 @@ class RenderedCanvas(card.Canvas):
     @property
     def palette(self) -> list[Colour]:
         return self._as_quantized().palette
-
-    @property
-    def index(self) -> dict[Colour, int]:
-        return self._as_quantized().index
 
     @property
     def rows(self) -> list[bytearray]:
@@ -1342,7 +2329,7 @@ def draw_canvas_if_active(week: wrapped.Week, accent: Colour, shape: str = "wide
 
 def render_frames(week: wrapped.Week, accent: Colour, shape: str = "wide", slide: str = "summary",
                   names: bool = False, frames: int = 30, scale: float | None = None) -> list[QImage]:
-    """Render a living animated slide: rapid count-up entrance followed by non-stop Bit dance & motion."""
+    """Render one animated slide: rapid count-up entrance followed by living HiDPI Bit motion."""
     actual_scale = (2.0 / 3.0 if shape == "wide" else 0.5) if scale is None else scale
     reveal_n = max(2, round(frames * 0.44))
     out: list[QImage] = []
@@ -1354,20 +2341,116 @@ def render_frames(week: wrapped.Week, accent: Colour, shape: str = "wide", slide
     return out
 
 
-def encode_moving(images: list[QImage], accent: Colour, slide: str = "summary") -> bytes:
-    """Quantize rendered QImage frames into one adaptive 256-colour palette and encode as a lively looping GIF."""
+def encode_moving(images: list[QImage], accent: Colour, slide: str = "summary",
+                  delays: list[int] | None = None) -> bytes:
+    """Quantize rendered QImage frames into one adaptive 256-colour palette and encode as a looping GIF."""
     slide_col = _slide_qcol(slide, accent)
-    pinned = [accent, (slide_col.red(), slide_col.green(), slide_col.blue())]
+    pinned = [accent, (slide_col.red(), slide_col.green(), slide_col.blue()),
+              (24, 224, 208), (162, 107, 255), (30, 215, 96), (255, 200, 61), (255, 77, 158)]
     table = _build_palette(images[-1], pinned=pinned)
     canvases = [to_canvas(img, color_table=table, dither=False) for img in images]
-    n = len(canvases)
-    reveal_n = max(2, round(n * 0.44))
-    delays = [6 if k < reveal_n else 9 for k in range(n)]
+    if delays is None:
+        n = len(canvases)
+        reveal_n = max(2, round(n * 0.44))
+        delays = [6 if k < reveal_n else 9 for k in range(n)]
     return card.gif(canvases, delays)
 
 
 def moving(week: wrapped.Week, accent: Colour, shape: str = "wide", slide: str = "summary",
            names: bool = False, frames: int = 30, scale: float | None = None) -> bytes:
-    """Animated slide as a lively looping GIF (zero external dependencies: adaptive Qt palette + card.gif)."""
+    """Single animated slide as a looping GIF (zero external dependencies)."""
     images = render_frames(week, accent, shape, slide, names, frames, scale)
     return encode_moving(images, accent, slide)
+
+
+# --- Whole-Story Reel Export (all slides stitched into 1 vertical Story MP4 or animated GIF) ----
+
+
+def _blend_images(a: QImage, b: QImage, alpha: float) -> QImage:
+    out = a.copy()
+    p = QPainter(out)
+    p.setOpacity(_clamp01(alpha))
+    p.drawImage(0, 0, b)
+    p.end()
+    return out
+
+
+def render_reel_frames(week: wrapped.Week, accent: Colour, shape: str = "story",
+                       names: bool = False, *, fps: int = 15,
+                       per_slide_frames: int = 30, scale: float | None = None) -> list[QImage]:
+    """Render all Wrapped slides in sequence with smooth crossfade transitions."""
+    actual_scale = (2.0 / 3.0 if shape == "story" else 0.75) if scale is None else scale
+    dt = 1.0 / max(1, fps)
+    reveal_n = max(2, round(per_slide_frames * 0.36))
+    fade_n = min(4, max(2, per_slide_frames // 8))
+    all_frames: list[QImage] = []
+    prev_tail: QImage | None = None
+
+    for s_idx, slide in enumerate(wrapped.SLIDES):
+        count = per_slide_frames + (12 if slide == "summary" else 0)
+        slide_frames: list[QImage] = []
+        for k in range(count):
+            prog = min(1.0, k / max(1, reveal_n - 1))
+            slide_frames.append(render_image(week, accent, shape, slide, progress=prog,
+                                             names=names, scale=actual_scale, t=k * dt))
+        if prev_tail is not None and slide_frames:
+            for fi in range(fade_n):
+                frac = (fi + 1) / (fade_n + 1)
+                all_frames.append(_blend_images(prev_tail, slide_frames[min(fi, len(slide_frames) - 1)], frac))
+        all_frames.extend(slide_frames)
+        prev_tail = slide_frames[-1] if slide_frames else None
+        if s_idx == len(wrapped.SLIDES) - 1:
+            break
+    return all_frames
+
+
+def export_story_reel(images: list[QImage], week: wrapped.Week, accent: Colour,
+                      shape: str = "story", *, fps: int = 15,
+                      folder: Path | None = None) -> tuple[Path, str]:
+    """Save the full 6-slide Wrapped Story Reel as an Instagram-ready H.264 .mp4 when ffmpeg is
+    available, or as a multi-slide animated .gif fallback otherwise. Returns (path, format_label)."""
+    if not images:
+        raise OSError("No frames to export")
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        name = wrapped.filename(week, shape, "reel", "mp4")
+        dest_dir = folder or card.downloads()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        out_path = dest_dir / name
+        w, h = images[0].width(), images[0].height()
+        cmd = [
+            ffmpeg, "-y", "-f", "rawvideo", "-vcodec", "rawvideo",
+            "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "20",
+            "-movflags", "+faststart", str(out_path),
+        ]
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        assert proc.stdin is not None
+        try:
+            for img in images:
+                rgb = img.convertToFormat(QImage.Format.Format_RGB888)
+                stride = rgb.bytesPerLine()
+                raw = bytes(rgb.constBits())
+                row_bytes = w * 3
+                if stride == row_bytes:
+                    proc.stdin.write(raw[:row_bytes * h])
+                else:
+                    for y in range(h):
+                        proc.stdin.write(raw[y * stride:y * stride + row_bytes])
+            proc.stdin.close()
+            proc.communicate(timeout=90)
+            if proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0:
+                return out_path, "MP4 Story Video"
+        except (OSError, subprocess.SubprocessError):
+            proc.kill()
+            proc.wait()
+
+    # Zero-dependency fallback: multi-slide animated GIF
+    delay_cs = max(4, round(100 / max(1, fps)))
+    gif_data = encode_moving(images, accent, "summary", delays=[delay_cs] * len(images))
+    path = card.save_data(gif_data, wrapped.filename(week, shape, "reel", "gif"), folder)
+    return path, "Animated Story GIF"

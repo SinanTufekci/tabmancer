@@ -32,17 +32,19 @@ GAP = 18  # between the slides on the sheet
 
 
 def sheet(week: wrapped.Week) -> Image.Image:
-    """The six slides, wide, three a row, crisp 24-bit RGB PNG (no 256-colour gradient banding)."""
+    """All Wrapped slides, wide, four a row, crisp 24-bit RGB PNG (no 256-colour gradient banding)."""
     slides = [
         Image.open(io.BytesIO(wrappedart.png_bytes(
             wrappedart.render_image(week, ACCENT, "wide", slide, scale=2.0 / 3.0)
         ))).convert("RGB")
         for slide in wrapped.SLIDES
     ]
+    cols = 4 if len(slides) > 6 else 3
+    rows = (len(slides) + cols - 1) // cols
     w, h = slides[0].size
-    out = Image.new("RGB", (3 * w + 2 * GAP, 2 * h + GAP), SHEET_BG)
+    out = Image.new("RGB", (cols * w + (cols - 1) * GAP, rows * h + (rows - 1) * GAP), SHEET_BG)
     for k, slide in enumerate(slides):
-        out.paste(slide, ((k % 3) * (w + GAP), (k // 3) * (h + GAP)))
+        out.paste(slide, ((k % cols) * (w + GAP), (k // cols) * (h + GAP)))
     return out
 
 

@@ -47,6 +47,7 @@ TOKENS_A_NOVEL = 120_000  # a novel of about 90,000 words, at about three words 
 TOKENS_A_PAGE = 400       # a page of about 300 words
 NIGHT, EARLY = (22, 23, 0, 1, 2, 3, 4), (5, 6, 7, 8)  # hours of the day
 FAMILY = re.compile(r"(fable|mythos|opus|sonnet|haiku)")
+GPT_MODEL = re.compile(r"(gpt-\d+(?:\.\d+)?|o[134](?:-mini|-pro)?)")
 TAG = "#ClaudeCodeWrapped"
 REPO = "github.com/SinanTufekci/tabmancer"
 
@@ -97,13 +98,47 @@ class Week:
     best_streak: int = 0        # the longest run of days at work in the period
     day_sessions: list[int] = field(default_factory=list)  # sessions at work each day, oldest first
     top_tools: list[tuple[str, int]] = field(default_factory=list)  # the tools called most, and how often
+    input_tokens: int = 0
+    cache_write: int = 0
+    cache_read: int = 0
+    turns: int = 0                                  # assistant replies/steps in the period
+    median_session: float = 0.0                     # median active duration across sessions
+    avg_session: float = 0.0                        # mean active duration across sessions
+    deep_sessions: int = 0                          # sessions >= 30 minutes at work
+    parallel_seconds: float = 0.0                   # seconds with >= 2 sessions active at once
+    weekdays: list[float] = field(default_factory=lambda: [0.0] * 7)  # seconds at work Mon..Sun
+    top_projects: list[tuple[str, float, int]] = field(default_factory=list)  # (name, share, tokens)
+    top_extensions: list[tuple[str, int]] = field(default_factory=list)       # (ext e.g. ".py", edits)
+    clis: list[tuple[str, int, int, float]] = field(default_factory=list)     # (cli, tokens, sessions, seconds)
+    teams_used: int = 0                             # distinct teams active in the period
+    before_output: int | None = None
+    before_calls: int | None = None
+
+
+def _model_family(name: str) -> str | None:
+    """Group a raw model string into a concise family label across Claude, Codex, and Antigravity."""
+    low = (name or "").lower()
+    if not low or low == "?":
+        return None
+    found = FAMILY.search(low)
+    if found:
+        return found[1]
+    for family in ("neon", "hydrogen", "argon", "gemini"):
+        if family in low:
+            return family
+    gpt = GPT_MODEL.search(low)
+    if gpt:
+        return gpt[1]
+    if "codex" in low:
+        return "codex"
+    return None
 
 
 def week(report: Report, sessions: dict[str, Session], today: date | None = None,
          opened: list[dict] | None = None, days: int | None = 7) -> Week:
-    """The days to today, seven of them, or thirty, or (None) all the report counts; Claude Code's
-    sessions only (the card is named for it), and the days the history keeps where their files are
-    gone (history.attach). The period before as long is set against it where the report reaches."""
+    """The days to today, seven of them, or thirty, or (None) all the report counts, across active
+    CLIs and the days the history keeps where their files are gone (history.attach). The period
+    before as long is set against it where the report reaches."""
     today = today or date.today()
     whole = days is None
     first = report.first if whole else today - timedelta(days=days - 1)
@@ -113,13 +148,9 @@ def week(report: Report, sessions: dict[str, Session], today: date | None = None
     earlier = first - timedelta(days=days)
     reaches = not whole and report.first <= earlier
 
-    def claude(sid: str) -> bool:
-        return report.clis.get(sid, "claude") == "claude"
-
     by_day: Counter[int] = Counter()
-    for (sid, day), use in report.cells.items():
-        if claude(sid):
-            by_day[day] += use.total
+    for (_sid, day), use in report.cells.items():
+        by_day[day] += use.total
     for day, kept in report.archive.items():
         by_day[day] += kept.use.total
 
@@ -129,7 +160,7 @@ def week(report: Report, sessions: dict[str, Session], today: date | None = None
     def inside(a: date, b: date) -> dict[int, Day]:
         return {o: k for o, k in report.archive.items() if a.toordinal() <= o <= b.toordinal()}
 
-    events = [e for e in report.events if start <= e.at < end and claude(e.session)]
+    events = [e for e in report.events if start <= e.at < end]
     kept = inside(first, today)
     activity = report.activity
 
@@ -138,33 +169,61 @@ def week(report: Report, sessions: dict[str, Session], today: date | None = None
         return [activity.day_seconds[offset + k] if 0 <= offset + k < report.days else 0.0 for k in range(n)]
 
     day_seconds = seconds_from(first, days)
+    weekdays = [0.0] * 7
+    for k, sec in enumerate(day_seconds):
+        weekdays[(first + timedelta(days=k)).weekday()] += sec
     worked = [k for k in range(days) if day_seconds[k] > 0]
     busiest = max(worked, key=lambda k: day_seconds[k], default=None)
     ids = {e.session for e in events}
     tools: Counter[str] = Counter(stats.tool_group(name) for e in events for name in e.tools)
+    extensions: Counter[str] = Counter()
+    for e in events:
+        for path in e.files:
+            ext = Path(path).suffix.lower()
+            if ext and len(ext) <= 12:
+                extensions[ext] += 1
     for day in kept.values():
         for name, count in day.tools.items():
             tools[stats.tool_group(name)] += count
     back = [e for e in (opened if opened is not None else opened_sessions()) if start <= e.get("at", 0) < end]
     spans = work_spans(events)
     hours, weekend, longest = at_work(spans)
+    session_durs = sorted(dur for own in spans.values() if (dur := sum(stop - begin for begin, stop in own)) > 0)
+    avg_session = sum(session_durs) / len(session_durs) if session_durs else 0.0
+    if session_durs:
+        mid = len(session_durs) // 2
+        median_session = (session_durs[mid] if len(session_durs) % 2
+                          else (session_durs[mid - 1] + session_durs[mid]) / 2.0)
+    else:
+        median_session = 0.0
+    deep_sessions = sum(1 for d in session_durs if d >= 1800)
+    parallel_secs = parallel_time(spans)
+
     families: Counter[str] = Counter()
     for event in events:
-        found = FAMILY.search(event.model or "")
-        if found:
-            families[found[1]] += event.use.total
+        fam = _model_family(event.model)
+        if fam:
+            families[fam] += event.use.total
     folders: Counter[str] = Counter()
+    cli_tokens: Counter[str] = Counter()
+    cli_sessions: dict[str, set[str]] = {}
     for (sid, day), use in report.cells.items():
-        if first.toordinal() <= day <= today.toordinal() and claude(sid):
+        if first.toordinal() <= day <= today.toordinal():
             folders[report.folders.get(sid, "")] += use.total
+            cli = report.clis.get(sid, "claude")
+            cli_tokens[cli] += use.total
+            cli_sessions.setdefault(cli, set()).add(sid)
+    for event in events:
+        cli = report.clis.get(event.session, "claude")
+        cli_sessions.setdefault(cli, set()).add(event.session)
     for ordinal, day in kept.items():
         hours = [h + more for h, more in zip(hours, day.hours)]
         if date.fromordinal(ordinal).weekday() >= 5:
             weekend += day.seconds
         for model, use in day.models.items():
-            found = FAMILY.search(model)
-            if found:
-                families[found[1]] += use.total
+            fam = _model_family(model)
+            if fam:
+                families[fam] += use.total
         for folder, (use, _, _) in day.projects.items():
             folders[folder] += use.total
     counted = sum(families.values())
@@ -177,15 +236,44 @@ def week(report: Report, sessions: dict[str, Session], today: date | None = None
     day_sessions = [len(per_day.get(first.toordinal() + k, ())) + (kept[first.toordinal() + k].sessions
                                                                   if first.toordinal() + k in kept else 0)
                     for k in range(days)]
-    before_seconds = before_sessions = None
+    before_seconds = before_sessions = before_output = before_calls = None
     if reaches:
         earlier_kept = inside(earlier, first - timedelta(days=1))
         if all(day.source != "claude" for day in earlier_kept.values()):  # Claude Code's record keeps no time
             before_seconds = sum(seconds_from(earlier, days))
         begin = datetime.combine(earlier, time.min).timestamp()
-        before_sessions = len({e.session for e in report.events if begin <= e.at < start and claude(e.session)}) \
-            + sum(day.sessions for day in earlier_kept.values())
+        earlier_events = [e for e in report.events if begin <= e.at < start]
+        before_sessions = len({e.session for e in earlier_events}) + sum(day.sessions for day in earlier_kept.values())
+        before_output = sum(e.use.output for e in earlier_events) + sum(day.use.output for day in earlier_kept.values())
+        before_calls = sum(len(e.tools) for e in earlier_events) + sum(
+            sum(day.tools.values()) + day.calls for day in earlier_kept.values())
     total = tokens_between(first, today)
+    top_projects = [
+        (Path(folder).name or folder, tok / total if total else 0.0, tok)
+        for folder, tok in folders.most_common(5)
+    ]
+    cli_rows: list[tuple[str, int, int, float]] = []
+    for cli in set(cli_tokens) | set(cli_sessions):
+        sids = cli_sessions.get(cli, set())
+        cli_spans = {sid: spans[sid] for sid in sids if sid in spans}
+        cli_sec = sum(stop - b for own in cli_spans.values() for b, stop in own) if cli_spans else 0.0
+        cli_rows.append((cli, cli_tokens.get(cli, 0), len(sids), cli_sec))
+    cli_rows.sort(key=lambda r: (r[1], r[2]), reverse=True)
+    teams_used = 0
+    if sessions and ids:
+        from . import teams
+
+        saved_teams = teams.load()
+        if saved_teams:
+            active_teams: set[str] = set()
+            for sid in ids:
+                sess = sessions.get(sid)
+                if sess is not None:
+                    found_team = teams.member_of(sess, saved_teams)
+                    if found_team is not None:
+                        active_teams.add(found_team[0].name)
+            teams_used = len(active_teams)
+
     return Week(
         first=first, last=today, tokens=total,
         before=tokens_between(earlier, first - timedelta(days=1)) if reaches else None,
@@ -205,10 +293,17 @@ def week(report: Report, sessions: dict[str, Session], today: date | None = None
         hours=hours, weekend=weekend, longest=longest,
         streak=in_a_row(activity.day_seconds, (today - report.first).days),
         days=days, whole=whole, before_seconds=before_seconds, before_sessions=before_sessions,
-        top_project=(Path(folders.most_common(1)[0][0]).name or folders.most_common(1)[0][0],
-                     folders.most_common(1)[0][1] / total) if folders and total else None,
+        top_project=(top_projects[0][0], top_projects[0][1]) if top_projects else None,
         peak=None if top is None else (first + timedelta(days=top), daily[top]),
-        best_streak=best_run(day_seconds), day_sessions=day_sessions, top_tools=tools.most_common(3))
+        best_streak=best_run(day_seconds), day_sessions=day_sessions, top_tools=tools.most_common(5),
+        input_tokens=sum(e.use.input for e in events) + sum(day.use.input for day in kept.values()),
+        cache_write=sum(e.use.cache_write for e in events) + sum(day.use.cache_write for day in kept.values()),
+        cache_read=sum(e.use.cache_read for e in events) + sum(day.use.cache_read for day in kept.values()),
+        turns=len(events), median_session=median_session, avg_session=avg_session,
+        deep_sessions=deep_sessions, parallel_seconds=parallel_secs, weekdays=weekdays,
+        top_projects=top_projects, top_extensions=extensions.most_common(5),
+        clis=cli_rows, teams_used=teams_used,
+        before_output=before_output, before_calls=before_calls)
 
 
 def best_run(day_seconds: list[float]) -> int:
@@ -247,7 +342,14 @@ def scaled(week: Week, part: float) -> Week:
                    tool=None if week.tool is None else (week.tool[0], r(week.tool[1])),
                    top_tools=[(name, r(n)) for name, n in week.top_tools],
                    busiest=None if week.busiest is None else (week.busiest[0], week.busiest[1] * part),
-                   peak=None if week.peak is None else (week.peak[0], r(week.peak[1])))
+                   peak=None if week.peak is None else (week.peak[0], r(week.peak[1])),
+                   input_tokens=r(week.input_tokens), cache_write=r(week.cache_write),
+                   cache_read=r(week.cache_read), turns=r(week.turns),
+                   deep_sessions=r(week.deep_sessions), parallel_seconds=week.parallel_seconds * part,
+                   weekdays=[d * part for d in week.weekdays],
+                   top_projects=[(name, share, r(tok)) for name, share, tok in week.top_projects],
+                   top_extensions=[(ext, r(cnt)) for ext, cnt in week.top_extensions],
+                   clis=[(cli, r(tok), r(sess), sec * part) for cli, tok, sess, sec in week.clis])
 
 
 def work_spans(events) -> dict[str, list[list[float]]]:
@@ -271,6 +373,57 @@ def work_spans(events) -> dict[str, list[list[float]]]:
             previous = moment
         out[session] = spans
     return out
+
+
+def parallel_time(spans: dict[str, list[list[float]]]) -> float:
+    """Total wall seconds where two or more sessions were at work simultaneously."""
+    edges = sorted(edge for own in spans.values() for begin, end in own for edge in ((begin, 1), (end, -1)))
+    total = 0.0
+    now = 0
+    prev: float | None = None
+    for at, step in edges:
+        if prev is not None and now >= 2 and at > prev:
+            total += at - prev
+        now += step
+        prev = at
+    return total
+
+
+def cache_hit_rate(week: Week) -> float | None:
+    """Share of prompt tokens served from cache (0..1), or None when split counts are unavailable."""
+    prompt_total = week.input_tokens + week.cache_write + week.cache_read
+    if prompt_total <= 0 or week.cache_read <= 0:
+        return None
+    return week.cache_read / prompt_total
+
+
+def milestones(week: Week) -> list[tuple[str, str]]:
+    """Earned achievements derived strictly from the period's computed metrics."""
+    out: list[tuple[str, str]] = []
+    rate = cache_hit_rate(week)
+    if rate is not None and rate >= 0.75:
+        out.append(("CACHE WIZARD", f"{_pct(rate)}% CACHE REUSE"))
+    if week.at_once >= 3:
+        out.append(("PARALLEL CONDUCTOR", f"{week.at_once} AT ONCE"))
+    if week.longest >= 2 * 3600:
+        out.append(("DEEP MARATHON", f"{_time(week.longest)} LONGEST"))
+    elif week.deep_sessions >= 2:
+        out.append(("DEEP FOCUS", f"{week.deep_sessions} SESSIONS 30M+"))
+    if week.best_streak >= 3:
+        out.append(("STREAK KEEPER", f"{week.best_streak} DAYS IN A ROW"))
+    if len(week.clis) >= 2:
+        out.append(("MULTI-CLI", f"{len(week.clis)} CLIS ACTIVE"))
+    if len(week.top_extensions) >= 3:
+        out.append(("POLYGLOT", " ".join(ext.upper() for ext, _ in week.top_extensions[:3])))
+    if week.output >= TOKENS_A_NOVEL:
+        out.append(("PROLIFIC", worth(week.output).lstrip("~")))
+    if week.calls >= 500:
+        out.append(("TOOL MASTER", f"{week.calls:,} CALLS"))
+    if week.brought_back >= 2:
+        out.append(("COMEBACK", f"{week.brought_back} RESUMED"))
+    if not out and week.sessions > 0:
+        out.append(("FIRST SPARK", _count(week.sessions, "SESSION")))
+    return out[:6]
 
 
 def most_at_once(spans: dict[str, list[list[float]]]) -> int:
@@ -528,12 +681,28 @@ def _fit(text: str, room: int, size: int) -> str:
 
 # --- the card ---------------------------------------------------------------------------------
 
-SLIDES = ("you", "tokens", "time", "sessions", "tools", "summary")
-SLIDE_NAMES = {"you": "who you were", "tokens": "the tokens", "time": "the time", "sessions": "the sessions",
-               "tools": "tools and models", "summary": "all of it"}
+SLIDES = ("you", "tokens", "time", "sessions", "tools", "projects", "highlights", "summary")
+SLIDE_NAMES = {
+    "you": "who you were",
+    "tokens": "the tokens",
+    "time": "the time",
+    "sessions": "the sessions",
+    "tools": "tools and models",
+    "projects": "projects and stack",
+    "highlights": "rhythm and milestones",
+    "summary": "all of it",
+}
+
+
 def slide_colour(slide: str, accent: Colour) -> Colour:
     """The slide's own colour: its sky is tinted with it (the card that sums it up keeps the night)."""
-    return {"time": HUES[0], "sessions": HUES[1], "tools": HUES[2]}.get(slide, accent)
+    return {
+        "time": HUES[0],
+        "sessions": HUES[1],
+        "tools": HUES[2],
+        "projects": HUES[5],
+        "highlights": HUES[3],
+    }.get(slide, accent)
 
 
 def ease(part: float) -> float:
@@ -582,6 +751,8 @@ ICONS = {
     "BUSIEST DAY": "1111111 1000001 1111111 1000001 1010101 1000001 1111111",
     "LONGEST SESSION": "1111111 0100010 0010100 0001000 0010100 0100010 1111111",
     "TOP TOOL": "0000110 0001100 0001101 0011111 0111000 1110000 1100000",
+    "PROJECTS": "1110000 1001111 1000001 1111111 1000001 1000001 1111111",
+    "MILESTONES": "0001000 0011100 1111111 0111110 0011100 0110110 1100011",
 }
 
 
@@ -858,6 +1029,35 @@ def _slide_words(week: Week, full: Week, slide: str, names: bool) -> tuple[str, 
         if full.brought_back:
             lines.append(f"{full.brought_back} BROUGHT BACK BY TABMANCER")
         return "SESSIONS", f"{week.sessions:,}", lines
+    if slide == "projects":
+        lines = []
+        if len(full.clis) > 1:
+            total_cli = sum(tok for _, tok, _, _ in full.clis) or 1
+            lines.append(" · ".join(f"{cli.upper()} {_pct(tok / total_cli)}%" for cli, tok, _, _ in full.clis[:3]))
+        if full.top_projects:
+            if names:
+                lines.append(" · ".join(f"{n.upper()} {_pct(s)}%" for n, s, _ in full.top_projects[:3]))
+            else:
+                lines.append("TOP SHARES: " + " · ".join(
+                    f"#{k + 1} {_pct(s)}%" for k, (_, s, _) in enumerate(full.top_projects[:3])))
+        if full.top_extensions:
+            lines.append("FILES: " + " · ".join(f"{ext.upper()} {cnt}" for ext, cnt in full.top_extensions[:4]))
+        if full.teams_used:
+            lines.append(f"{_count(full.teams_used, 'TEAM')} ACTIVE")
+        return "PROJECTS", f"{week.projects:,}", lines
+    if slide == "highlights":
+        earned = milestones(full)
+        lines = []
+        rate = cache_hit_rate(full)
+        if rate is not None:
+            lines.append(f"{_pct(rate)}% CACHE HIT · {full.turns:,} REPLIES")
+        if full.avg_session:
+            lines.append(f"AVG SESSION {_time(full.avg_session)} · MEDIAN {_time(full.median_session)}")
+        if earned:
+            lines.append(" · ".join(title for title, _ in earned[:3]))
+        if full.best_streak >= 2:
+            lines.append(f"BEST STREAK {full.best_streak} DAYS")
+        return "MILESTONES", f"{len(earned)}", lines
     # tools and models
     lines = [f"{full.calls:,} TOOL CALLS · {full.files:,} FILES EDITED"]
     if full.models:
@@ -871,7 +1071,7 @@ def _slide_words(week: Week, full: Week, slide: str, names: bool) -> tuple[str, 
 
 
 def _slide_chart(pen: _Pen, week: Week, full: Week, slide: str, colour: Colour, x: int, y: int, width: int,
-                 height: int) -> None:
+                 height: int, names: bool = False) -> None:
     """The slide's chart, its name over it."""
     if slide == "tokens":
         what, values, labels, top = trend(week, full)
@@ -897,6 +1097,28 @@ def _slide_chart(pen: _Pen, week: Week, full: Week, slide: str, colour: Colour, 
             what = "the most sessions in a day, by month"
         pen.text(x, y - 12, what, MUTED)
         pen.bars(x, y, values, width, height, colour, labels, top=top)
+    elif slide == "projects":
+        pen.text(x, y - 12, "top projects", MUTED)
+        if not full.top_projects:
+            pen.text(x, y + 6, "no project breakdown yet", MUTED)
+            return
+        rows = list(zip(full.top_projects, week.top_projects))[:4]
+        top_tok = max((tok for (_, _, tok), _ in rows), default=1) or 1
+        step = 10 if height < 50 else 16
+        for k, ((pname, share, _), (_, _, shown_tok)) in enumerate(rows):
+            row = y + k * step
+            if row + 8 > y + height + 40:
+                break
+            shown_name = pname.lower() if names else f"project #{k + 1}"
+            pen.text(x, row, _fit(shown_name, 96, 1), TEXT)
+            pen.box(x + 102, row + 1, max(1, round((width - 150) * shown_tok / top_tok)), 5, 1,
+                    bitart._mix(colour, TEXT, 0.14 * k))
+            pen.right(x + width, row, f"{_pct(share)}%", MUTED)
+    elif slide == "highlights":
+        pen.text(x, y - 12, "weekdays", MUTED)
+        peak = max(range(7), key=lambda d: full.weekdays[d]) if any(full.weekdays) else None
+        pen.bars(x, y, week.weekdays, width, height, colour, list("MTWTFSS"),
+                 peak=peak, top=max(full.weekdays, default=0))
     else:  # the models' shares, a bar split between them, and the tools called most under it
         pen.text(x, y - 12, "models", MUTED)
         left = x
@@ -989,7 +1211,7 @@ def _slide(pen: _Pen, week: Week, full: Week, accent: Colour, slide: str, shape:
         for k, line in enumerate(lines[:4]):
             pen.text(16, 96 + k * 10, _fit(line.lower(), 368, 1),
                      GREEN if line.startswith("+") else (240, 120, 120) if line.startswith("-") else MUTED)
-        _slide_chart(pen, week, full, slide, colour, 16, 152, 368, 34)
+        _slide_chart(pen, week, full, slide, colour, 16, 152, 368, 34, names=names)
         return
     pen.keep_clear(0, 50, 360, 470)
     pen.stars(90, 9)
@@ -1005,7 +1227,7 @@ def _slide(pen: _Pen, week: Week, full: Week, accent: Colour, slide: str, shape:
             if written < 6:
                 pen.centred(300 + written * 18, part, tone, 2, room=340)
             written += 1
-    _slide_chart(pen, week, full, slide, colour, 26, 446, 308, 56)
+    _slide_chart(pen, week, full, slide, colour, 26, 446, 308, 56, names=names)
 
 
 def span(week: Week) -> str:

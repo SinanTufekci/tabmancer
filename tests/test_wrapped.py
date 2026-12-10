@@ -251,3 +251,59 @@ def test_the_folder_shown_picks_the_card_even_with_a_space_in_its_path(monkeypat
     card = Path("C:/Users/John Smith/Downloads/card.png")
     shipped.reveal(card)
     assert started == [f'explorer /select,"{card}"']  # the switch outside the quotes, the path inside
+
+
+def test_enriched_week_metrics_multi_cli_milestones_and_font_coverage():
+    now = datetime.combine(date.today(), datetime.min.time()).timestamp() + 12 * 3600
+    report = T.Report(date.today() - timedelta(days=13), 14)
+    report.clis = {"s-claude": "claude", "s-codex": "codex", "s-agy": "agy"}
+    report.folders = {
+        "s-claude": "/demo/alpha",
+        "s-codex": "/demo/beta",
+        "s-agy": "/demo/gamma",
+    }
+    today_ord = date.today().toordinal()
+    report.cells = {
+        ("s-claude", today_ord): T.Tokens(input=1_000, cache_write=2_000, cache_read=90_000, output=150_000),
+        ("s-codex", today_ord): T.Tokens(input=500, cache_write=0, cache_read=5_000, output=20_000),
+        ("s-agy", today_ord): T.Tokens(input=200, cache_write=0, cache_read=4_000, output=10_000),
+    }
+    report.events = [
+        T.Event("s-claude", int(now - 3600), "claude-opus-4-6",
+                T.Tokens(input=1_000, cache_write=2_000, cache_read=90_000, output=150_000),
+                ["Bash", "Edit", "Read"], ["/demo/alpha/main.py", "/demo/alpha/util.py"]),
+        T.Event("s-claude", int(now), "claude-opus-4-6",
+                T.Tokens(input=0, cache_write=0, cache_read=0, output=0),
+                ["Grep", "Write"], ["/demo/alpha/app.ts"]),
+        T.Event("s-codex", int(now - 1800), "gpt-5.4",
+                T.Tokens(input=500, cache_write=0, cache_read=5_000, output=20_000),
+                ["shell_command"], ["/demo/beta/README.md"]),
+        T.Event("s-agy", int(now - 1770), "gemini-4-neon-high",
+                T.Tokens(input=200, cache_write=0, cache_read=4_000, output=10_000),
+                ["run_command"], []),
+    ]
+    wk = wrapped.week(report, {}, opened=[])
+    assert wk.turns == 4
+    assert wk.input_tokens == 1_700 and wk.cache_write == 2_000 and wk.cache_read == 99_000
+    assert wrapped.cache_hit_rate(wk) == pytest.approx(99_000 / (1_700 + 2_000 + 99_000))
+    assert [cli for cli, *_ in wk.clis] == ["claude", "codex", "agy"]
+    assert [name for name, _, _ in wk.top_projects] == ["alpha", "beta", "gamma"]
+    assert wk.top_extensions == [(".py", 2), (".ts", 1), (".md", 1)]
+    assert [fam for fam, _ in wk.models] == ["opus", "gpt-5.4", "neon"]
+    assert len(wk.top_tools) == 5
+    assert wk.parallel_seconds > 0
+    assert wk.avg_session > 0 and wk.median_session > 0
+
+    earned = dict(wrapped.milestones(wk))
+    assert "CACHE WIZARD" in earned and "MULTI-CLI" in earned and "POLYGLOT" in earned and "PROLIFIC" in earned
+
+    # Every word written on the new pure-Python slides fits card.FONT
+    for slide in ("projects", "highlights"):
+        for use_names in (False, True):
+            what, figure, lines = wrapped._slide_words(wk, wk, slide, use_names)
+            for words in (what, figure, *lines):
+                missing = {ch for ch in words.upper() + words.lower()} - set(card.FONT)
+                assert not missing, (slide, words, missing)
+    for title, desc in wrapped.milestones(wk):
+        for words in (title, desc):
+            assert not ({ch for ch in words.upper() + words.lower()} - set(card.FONT))
