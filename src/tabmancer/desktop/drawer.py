@@ -49,7 +49,7 @@ NOTHING = "Pick a card: how it stands, what was said in it, and its facts."
 # on a session the terminal's Summary.
 BUTTONS = (("Enter", "open", "Open"), ("s", "summarize", "Summary"), ("p", "prompt", "Tell it…"),
            ("h", "handover", "Hand over"),
-           ("c", "continue_at_reset", "Continue"), ("M", "monitor", "Monitor"), ("f", "pin", "Pin"),
+           ("c", "continue_at_reset", "Continue"), ("f", "pin", "Pin"),
            ("x", "hide", "Hide"))
 # A team card's own, after the footer's: the saved teams to delete one (d twice; main.delete_team_key).
 TEAM_BUTTONS = (("Del", "delete_team", teamkeys.DELETE_BUTTON),)
@@ -59,7 +59,7 @@ PER_ROW = 3  # at most
 # The buttons' pictures, left of their words: Segoe Fluent Icons' glyphs (Windows 11; Segoe MDL2 Assets, Windows
 # 10's, has the same codes), by key. Where neither font is installed (Linux, macOS) a button is its words alone.
 ICON_FAMILIES = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
-ICONS = {"Enter": "", "s": "", "p": "", "h": "", "c": "", "M": "",
+ICONS = {"Enter": "", "s": "", "p": "", "h": "", "c": "",
          "f": "", "x": "", "Del": ""}
 UNPIN = ""  # f's picture while the card is pinned
 GLYPH = 16  # a picture's size in pixels

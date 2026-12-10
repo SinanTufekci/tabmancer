@@ -310,11 +310,8 @@ def test_tabmancer_desktop_runs_the_window_with_its_tabs_window(monkeypatch):
             cli.main(argv)
         assert out.value.code == 0
     assert named[-2:] == [(True, None), (True, "mine")]
-    watching = types.ModuleType("tabmancer.desktop.monitor")  # --monitor: the team's window, with the same window
-    watching.run = lambda team, demo=False, tabs_window="": named.append((team, demo, tabs_window)) or 0
-    monkeypatch.setitem(sys.modules, "tabmancer.desktop.monitor", watching)
     for argv in (["desktop", "--monitor", "--demo"], ["--tabs-window", "mine", "desktop", "--monitor", "--demo"]):
         with pytest.raises(SystemExit) as out:
             cli.main(argv)
         assert out.value.code == 0
-    assert named[-2:] == [("", True, ""), ("", True, "mine")]
+    assert named[-2:] == [(True, None), (True, "mine")]

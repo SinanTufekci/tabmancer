@@ -58,7 +58,6 @@ import math
 import sys
 import threading
 import time
-import weakref
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -66,7 +65,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
@@ -77,6 +76,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMenuBar,
+    QMessageBox,
     QSizePolicy,
     QStackedWidget,
     QToolButton,
@@ -86,6 +86,7 @@ from PySide6.QtWidgets import (
 
 from .. import (
     __version__,
+    accounts,
     accountwords,
     actions,
     actor,
@@ -109,6 +110,7 @@ from .. import (
     teamkeys,
     teams,
     toast,
+    updates,
     workspaces,
     workspacewords,
 )
@@ -126,11 +128,11 @@ from . import (
     icon,
     limit,
     look,
-    monitor,
     newsession,
     peek,
     teamgraph,
     teamkeysdialogs,
+    tour,
     tray,
     unifiednew,
 )
@@ -141,17 +143,16 @@ from .clisettings import CliSettingsDialog
 from .closing import CloseDialog
 from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer
-from .frame import KeysDialog, made_up_world
+from .frame import KeysDialog, made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
 from .livedot import LiveDot
 from .loading import LoadingCard, transcripts_words
-from .monitor import MonitorWindow, sequences
 from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
 from .rail import Rail, TokensPanel
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
-from .spacecanvas import ActivityItem, SpaceCanvas
+from .spacecanvas import ActivityItem, SpaceCanvas, session_project_name
 from .stats import StatsDialog
 from .summaries import Summarizer
 from .table import Table, drawer_key
@@ -170,11 +171,11 @@ ELSEWHERE = "Not in the window yet."
 # Keys the window does without, in their own words: V lays out the terminal's list and preview, where the window's
 # panels drag, split and float.
 TERMINALS = {"V": "Not needed in the window: its panels drag, split and float (Panels)."}
-# The keys the window leaves out altogether: t, the next colour theme (one look here: look.accent).
-LEFT_OUT = {"t"}
+# The keys the window leaves out altogether: t (one theme here), M (teams live in Canvas Space now).
+LEFT_OUT = {"t", "M"}
 # The dashboard's keys that work here (KEYS names them all); the rest are greyed, saying why (done_where).
 HERE = {"?", "q", "T", "/", "1", "2", "3", "l", "Space", "a", "e", "E", "x", "X", "f", "Tab", "Esc", "Enter", "m",
-        "j", "M", "h", "r", "p", "B", ",", "A", "w", "o", "n", "s", "g", "d", "H", "c", "u", "W", "b", "Del"}
+        "j", "h", "r", "p", "B", ",", "A", "w", "o", "n", "s", "g", "d", "H", "c", "u", "W", "b", "Del"}
 # The window's own words for a key it does its own way: b, Bit here has no pixels or blocks to pick between; T, the
 # Teams panel holds the teams (the terminal's list of them), and T again there makes a new one.
 OWN_WORDS = {"b": "Bit lively, calm, or away (remembered, for the terminal's Bit too)",
@@ -244,7 +245,7 @@ SEVERITY = {"warning": look.AMBER, "error": look.RED}  # how loud what Bit says 
 MENUS = {"Pick and open": "&Open", "Keep the list tidy": "&Tidy", "Work with a session": "&Session",
          TEAM_GROUP: "Te&am",
          "Views": "&Views", "Workspaces": "&Workspaces", "Settings and the rest": "Se&ttings"}
-KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "teams"), ("h", "hand over"), ("c", "continue"), ("M", "monitor"),
+KEY_BAR = [("Enter", "open"), ("n", "new"), ("T", "teams"), ("h", "hand over"), ("c", "continue"),
            ("j", "needs you"), ("/", "filter"), ("A", "accounts"), (commandbar.KEY, "commands"), ("?", "all keys"),
            ("q", "quit")]
 # The top bar's tones (viewmodel.usage_parts, account_parts) as colours.
@@ -377,6 +378,7 @@ class Relay(QObject):
     shortcut_made = Signal(str, str)  # what came of Settings ▸ Desktop shortcut, and how loud ('' all well)
     progress = Signal(str, int, int)  # the first reading's step, the transcripts read and of how many (loading card)
     early = Signal(object, object)  # the store asked, its first reading's quick part (no tokens or limits yet)
+    update_checked = Signal(object, object, bool)  # (latest_version, command, is_newer) from Help ▸ Check for updates
 
 
 class Told(QObject):
@@ -407,7 +409,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self, *, store: Callable[[], DashboardStore] = watching_store, poll_ms: int = POLL_MS,
                  start: bool = True, brand: str = "◆ tabmancer", demo: bool = False,
-                 in_tray: bool = False, monitor: bool = False, view: str = "table",
+                 in_tray: bool = False, view: str = "table",
                  workspace: str | None = None) -> None:
         super().__init__()
         self.workspace_mode = workspace if workspace in ("canvas", "classic") else frame.load_workspace()
@@ -421,9 +423,6 @@ class MainWindow(QMainWindow):
         self.collected = frame.collector().hold(self)  # Python's cycle collector on this thread while it is up
         self.store = store()
         self.demo = demo  # over the made-up sessions: nothing opens, and Bit says what would have
-        # A team monitor's hands (monitor.run: its keys act through this window, as the terminal monitor's through
-        # the dashboard under it): never shown, never acts (Engine.mount), no door for `tabmancer` to knock at.
-        self.monitor = monitor
         self.peek: peek.Peek | None = None  # Bit by the clock while the window is away (peek_now)
         self.hidden_in_tray = False  # X put it in the tray (to_tray), till it comes forward
         self.snap: DashSnapshot | None = None
@@ -439,7 +438,11 @@ class MainWindow(QMainWindow):
         self.store.progress = self.relay.progress.emit  # from the reading's thread, queued to this one
         self.relay.indexed.connect(self.take_index)
         self.relay.shortcut_made.connect(self.shortcut_made)
+        self.relay.update_checked.connect(self._update_check_done)
         self.shortcutter: threading.Thread | None = None  # Settings ▸ Desktop shortcut being made
+        self._update_checker: threading.Thread | None = None
+        self._tour: tour.TourOverlay | None = None
+        self._update_bubble: tour.UpdateBubble | None = None
         self.opener = Opener(self, update=not demo)  # Enter, j and m: what they keep, and their threads
         self.opener.said.connect(self.say_note)
         self.opener.opened.connect(self.took_open)
@@ -474,8 +477,7 @@ class MainWindow(QMainWindow):
         self.door = QLocalServer(self)  # `tabmancer desktop` again knocks here instead of opening a second window
         self.door.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         self.door.newConnection.connect(self.answer_door)
-        if not monitor:
-            frame.listen(self.door, door())
+        frame.listen(self.door, door())
         self.setStyleSheet(look.sheet(self.accent))
         self.setWindowTitle("tabmancer")
         self.resize(1500, 950)
@@ -520,7 +522,6 @@ class MainWindow(QMainWindow):
         self.signin.read.connect(self.accounts_read)
         self.signin.said.connect(self.say_note)
         self.reading_accounts = False  # A pressed, its accounts not read yet
-        self.monitors: dict[str, MonitorWindow] = {}  # M: each team's monitor opened from here
         self.popup: QMenu | None = None  # a card's or a row's menu, while it is shown
         self.leaving = False  # closing anyway: the handovers queued here dropped (CloseDialog), or the app quit
         self.close_after = False  # closed while a handover was written: closes once it is (finish_closing)
@@ -541,14 +542,14 @@ class MainWindow(QMainWindow):
             self.ticker.start(TICK_MS)
             self.timer.start(poll_ms)
             self.poll()
+            if not demo and not frame.load_tutorial_seen():
+                QTimer.singleShot(900, self.start_tour)
 
     def mount(self) -> None:
         """At its start, as the terminal dashboard's: the actor lock taken when it is free (Engine.mount), and then
         what acting runs starts; else the sessions to continue as saved, and Bit says who acts (or that this one
         could not read its own start time: it never acts then). The lock looked at every ACTOR_MS from now."""
         self.engine.mount()
-        if self.monitor:
-            return  # a monitor's hands: Engine.mount claimed nothing, and no look takes the lock over later
         if self.engine.state.acts:
             self.front.start_acting()
         else:
@@ -661,6 +662,7 @@ class MainWindow(QMainWindow):
         self.canvas.zoom_hud.zoom_out.connect(self.canvas_zoom_out)
         self.canvas.zoom_hud.fit_view.connect(self.teams.space.fit)
         self.canvas.left_hud.layout_changed.connect(self.save_canvas_prefs)
+        self.canvas.left_hud.stats_requested.connect(self.stats_key)
         self.canvas.mode_changed.connect(self._on_canvas_mode_changed)
         self.table.picked.connect(self.focus_picked)  # a team's row: the Teams panel eases onto it
         docks["Teams"].titleBarWidget().add_button(NEW_TEAM, NEW_TEAM_TIP, self.new_team)
@@ -828,7 +830,7 @@ class MainWindow(QMainWindow):
                  "1": self.only_open, "2": self.only_waiting, "3": self.only_continue, "l": self.toggle_live,
                  "Space": self.toggle, "a": self.toggle_all, "e": self.expand, "E": self.fold_teams, "x": self.hide,
                  "X": self.toggle_hidden, "f": self.pin, "Tab": self.switch_focus, "Esc": self.back,
-                 "Enter": self.open_key, "m": self.cycle_mode, "j": self.next_waiting, "M": self.monitor_key,
+                 "Enter": self.open_key, "m": self.cycle_mode, "j": self.next_waiting,
                  "h": self.handover_key, "r": self.rename_key, "p": self.prompt_key,
                  "B": self.background_key, ",": self.settings_key,
                  "A": self.accounts_key, "w": self.save_workspace_key, "o": self.open_workspace_key,
@@ -936,6 +938,15 @@ class MainWindow(QMainWindow):
         keys = QAction("All keys…", self)
         keys.triggered.connect(self.show_keys)
         helping.addAction(keys)
+        quick_tour = QAction("Quick Tour…", self)
+        quick_tour.setToolTip("Interactive 5-step tour of Canvas Space, teams, shortcuts, and Bit")
+        quick_tour.triggered.connect(self.start_tour)
+        helping.addAction(quick_tour)
+        check_upd = QAction("Check for updates…", self)
+        check_upd.setToolTip("Ask PyPI right now whether a newer tabmancer release is available")
+        check_upd.triggered.connect(self.check_updates_now)
+        helping.addAction(check_upd)
+        helping.addSeparator()
         about = QAction(f"tabmancer {__version__}", self)
         about.setEnabled(False)
         helping.addAction(about)
@@ -968,8 +979,6 @@ class MainWindow(QMainWindow):
         deadline = time.monotonic() + seconds  # s's summaries, written into the config folder: all in seconds
         for thread in list(self.summarizer.workers):
             thread.join(max(0.0, deadline - time.monotonic()))
-        for shown in self.monitors.values():
-            shown.settle(seconds)  # a read of its own (Python's: there after the window is deleted too)
 
     def take_early(self, store: DashboardStore, snap: DashSnapshot) -> None:
         """The first reading's quick part (the list and its teams): shown, the tokens and limits still being read."""
@@ -1206,6 +1215,21 @@ class MainWindow(QMainWindow):
             why = self.why_not(key)
             item.setEnabled(why is None)
             item.setToolTip(why or "")
+        snap = self.snap
+        picked = self.picked_now()
+        session = snap.sessions.get(picked) if snap is not None and picked else None
+        if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
+            profiles = accounts.claude_profiles()
+            if len(profiles) >= 2:
+                menu.addSeparator()
+                acct_menu = menu.addMenu("Resume on account")
+                for prof in profiles:
+                    mark = "✓ " if session.account and session.account.casefold() == prof.name.casefold() else ""
+                    act = acct_menu.addAction(f"{mark}{prof.name.replace('&', '&&')}")
+                    warn = actions.resume_account_warning(session, prof)
+                    if warn:
+                        act.setToolTip(warn)
+                    act.triggered.connect(partial(self.resume_on_account, session, prof))
         menu.triggered.connect(self.menu_chose)
         menu.aboutToHide.connect(self.popup_gone)  # at once, not when it is deleted later
         self.popup = menu
@@ -1467,29 +1491,23 @@ class MainWindow(QMainWindow):
         return next((name for name, state in snap.team_states.items()
                      if any(s is not None and s.session_id == key for s in state.sessions.values())), None)
 
-    def monitor_key(self) -> None:
-        """M: the picked team's monitor (a member's: its team's) in a window of its own, on another screen
-        when there is one, as the terminal dashboard's M opens it; open already (from here, or from a
-        terminal), it comes to the front. What changes the team acts through this window, its hands."""
-        team = self.team_of_pick()
-        if team is None:
-            self.say("M opens a team's monitor: pick a team, or one of its members.")
+    def resume_on_account(self, session: Session, profile: accounts.ClaudeProfile) -> None:
+        """Resume/open a closed Claude session on a specific configured Claude account profile."""
+        snap = self.snap
+        if snap is None:
             return
-        shown = self.monitors.get(team)
-        if shown is not None and shown.isVisible():
-            shown.come_forward()
-            self.say(f"The monitor of {team} is in front.")
-            return
-        if monitor.knock(team):  # one a terminal opened (tabmancer desktop --monitor): it comes forward
-            self.say(f"The monitor of {team} is in front.")
-            return
-        if shown is None:
-            shown = self.monitors[team] = MonitorWindow(team, hands=weakref.ref(self))  # its keys act through this one
-            shown.show()
-            elsewhere(shown, self)
-        else:  # closed since: the same window again, where it was (none is deleted while this one lives)
-            shown.reopen()
-        self.say(f"The monitor of {team} opened in a window of its own.")
+        warn = actions.resume_account_warning(session, profile)
+        if warn:
+            answer = QMessageBox.warning(
+                self, f"Open on {profile.name}?",
+                f"{warn}\n\nOpen this session with {profile.name} anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.opener.open_on_account(session, profile, snap)
+        self.say(f"Opening on {profile.name}…", 4)
 
     def chosen(self) -> list[Session]:
         """The ticked sessions, or else the one picked (none for a team's card)."""
@@ -2126,6 +2144,11 @@ class MainWindow(QMainWindow):
         elif not self.selected and chosen[0].status is Status.RUNNING:
             self.opener.go_to(chosen[0])
         else:
+            for item in chosen:
+                warn = actions.resume_account_warning(item)
+                if warn:
+                    self.say_note(warn, 8, "warning")
+                    break
             self.opener.open(chosen, snap)
 
     def took_open(self, opened) -> None:
@@ -2499,9 +2522,7 @@ class MainWindow(QMainWindow):
 
     def peek_now(self) -> None:
         """Bit by the clock (desktop.peek) while the window is away, minimised or in the tray (b away: it knows,
-        and shows none); none while the window is in sight. A monitor's hands never peek."""
-        if self.monitor:
-            return
+        and shows none); none while the window is in sight."""
         away = (self.isMinimized() and self.isVisible()) or self.hidden_in_tray
         if away and self.peek is None:
             self.peek = peek.Peek(self.accent)
@@ -2515,6 +2536,111 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.fit_accounts()
+        if self._tour is not None and self._tour.isVisible():
+            self._tour.reposition()
+        if self._update_bubble is not None and self._update_bubble.isVisible():
+            self._update_bubble.anchor_over(self.pet.at if not self.pet.at.isNull() else None)
+
+    def start_tour(self) -> None:
+        """Open (or reopen) the interactive 5-step Quick Tour over the window."""
+        if self.closed:
+            return
+        if self._tour is not None:
+            self._tour.dismiss()
+        overlay = tour.TourOverlay(self, self.accent)
+        overlay.finished.connect(self._tour_finished)
+        self._tour = overlay
+        overlay.show()
+        overlay.reposition()
+        overlay.raise_()
+        overlay.setFocus()
+
+    def _tour_finished(self) -> None:
+        self._tour = None
+        if not self.demo:
+            frame.save_tutorial_seen(True)
+
+    def check_updates_now(self) -> None:
+        """Help ▸ Check for updates…: ask PyPI on a worker thread and let Bit announce any newer release."""
+        if self._update_checker is not None and self._update_checker.is_alive():
+            self.say("Already checking PyPI for updates…", 3)
+            return
+        self.say("Checking PyPI for a newer tabmancer…", 4)
+        relay = self.relay
+
+        def worker() -> None:
+            found, cmd, is_newer = updates.check_now()
+            try:
+                relay.update_checked.emit(found, cmd, is_newer)
+            except RuntimeError:
+                pass
+
+        self._update_checker = threading.Thread(target=worker, daemon=True, name="tabmancer-update-check")
+        self._update_checker.start()
+
+    def _update_check_done(self, found: str | None, cmd: str | None, is_newer: bool) -> None:
+        if found is None:
+            self.say("Could not reach PyPI to check for updates.", 5, look.AMBER)
+            return
+        if is_newer:
+            self.front.show_newer(found)
+            self.show_update_bubble(found, cmd or "uv tool upgrade tabmancer")
+            return
+        self.say(f"You're on the latest tabmancer ({__version__}).", 5, look.GREEN)
+
+    def show_update_bubble(self, version: str, command: str) -> None:
+        """Fly Bit right up to the screen (growing big as it approaches!), then pop open the
+        interactive speech-bubble card right above giant Bit."""
+        if self.closed:
+            return
+        if self._update_bubble is not None:
+            self._update_bubble.dismiss()
+        if getattr(self, "_update_wait", None) is not None:
+            self._update_wait.stop()
+            self._update_wait = None
+        # Fly Bit in from deep space (0.14x -> 2.65x perspective rush!) right up to the screen!
+        self.pet.hush()
+        zoom = 2.65
+        target_local = QPoint(self.width() // 2, max(265, int(self.height() * 0.69)))
+        target_global = self.mapToGlobal(target_local)
+        flew = self.pet.fly_to(target_global, exact=True, quick=True, hold_frames=460,
+                               zoom_to=zoom, from_space=True)
+        sw, sh = round(bitpet.SPRITE_W * zoom), round(bitpet.SPRITE_H * zoom)
+        anchor_rect = (QRect(target_local.x() - sw // 2, target_local.y() - sh // 2 + 6, sw, sh)
+                       if flew else (self.pet.at if not self.pet.at.isNull() else None))
+        bubble = tour.UpdateBubble(self, self.accent, version, command)
+        bubble.closed.connect(self._update_bubble_closed)
+        self._update_bubble = bubble
+        bubble.anchor_over(anchor_rect)
+        if not flew:
+            bubble.show()
+            bubble.raise_()
+            return
+        # Wait until Bit finishes zooming up close to the glass, then pop/grow the speech bubble open!
+        wait = QTimer(self)
+        wait.setInterval(25)
+
+        def _check_arrival() -> None:
+            if self._update_bubble is not bubble or self.closed:
+                wait.stop()
+                return
+            if self.pet.life.arrived_at_hover() or self.pet.life.action != "hover":
+                wait.stop()
+                self._update_wait = None
+                if not self.pet.at.isNull():
+                    bubble.anchor_over(self.pet.at)
+                bubble.pop_in()
+
+        wait.timeout.connect(_check_arrival)
+        self._update_wait = wait
+        wait.start()
+
+    def _update_bubble_closed(self) -> None:
+        if getattr(self, "_update_wait", None) is not None:
+            self._update_wait.stop()
+            self._update_wait = None
+        self._update_bubble = None
+        self.pet.end_closeup()
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
@@ -2598,17 +2724,16 @@ class MainWindow(QMainWindow):
                     self._drawer_dirty = False
                     self.show_pick(self.picked_now())
             self.shown_now().setFocus()
-        if save and not self.monitor:
+        if save:
             frame.save_workspace(mode)
 
     def save_canvas_prefs(self) -> None:
-        if not self.monitor and self.workspace_mode == "canvas":
+        if self.workspace_mode == "canvas":
             frame.save_canvas_prefs(self.canvas.left_hud.collapsed, self.canvas.left_hud.tokens_folded)
             frame.save_canvas_scope(self.canvas.top_hud.show_all_space)
 
     def save_canvas_pins(self, pins: dict[str, tuple[float, float]]) -> None:
-        if not self.monitor:
-            frame.save_canvas_pins(pins)
+        frame.save_canvas_pins(pins)
 
     def canvas_toggle_pin(self, session_id: str) -> None:
         pinned = self.teams.space.toggle_pin_session(session_id)
@@ -2671,17 +2796,42 @@ class MainWindow(QMainWindow):
         waiting = sum(1 for s in shown if s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2)
         open_now = sum(1 for s in shown if s.exit is Exit.RUNNING)
         limited = sum(1 for s in shown if VM.at_limit(s) or s.status is Status.LIMIT)
-        self.canvas.left_hud.set_summary(projects, self.token_panel.count, waiting=waiting)
+        self.canvas.left_hud.set_summary(projects, self.token_panel.count, waiting=waiting,
+                                         summary=self.token_panel.summary)
         self.canvas.top_hud.set_counts(waiting, open_now, limited, len(shown))
         self.canvas.zoom_hud.set_percent(self.teams.space.zoom_percent())
         if snap is not None:
             items: list[ActivityItem] = []
-            # Priority 1: Teams with open or actionable members
-            for tv in snap.view.teams[:2]:
+            # Priority 1: Teams sorted by urgency (needs you -> open -> to continue), filtered by project
+            team_by_sid = {m.session: tv for tv in snap.view.teams for m in tv.members if m.session}
+            proj_teams = [
+                tv for tv in snap.view.teams
+                if self.project == VM.ALL_PROJECTS or not tv.folder or folder_key(tv.folder) == self.project
+            ]
+            ranked_teams = sorted(
+                proj_teams,
+                key=lambda tv: (
+                    0 if any(m.needs_you for m in tv.members) else (1 if tv.open else 2),
+                    -tv.open,
+                    tv.name.casefold(),
+                ),
+            )
+            active_teams = [
+                tv for tv in ranked_teams
+                if tv.open or any(m.needs_you or m.tone.startswith("to-continue") for m in tv.members)
+            ]
+            picked_teams = active_teams[:2] if active_teams else (ranked_teams[:2] if not shown else [])
+            shown_team_sids: set[str] = set()
+            for tv in picked_teams:
                 need = sum(1 for m in tv.members if m.needs_you)
                 colour = look.RED if need else (look.GREEN if tv.open else look.AMBER)
-                sub = f"{need} needs you" if need else (f"{tv.open} open" if tv.open else f"{len(tv.members)} to continue")
-                items.append(ActivityItem(tv.name, f"Team {tv.name}", sub, colour, "team", is_team=True))
+                status_part = (f"{need} needs you" if need
+                               else (f"{tv.open} open" if tv.open else f"{len(tv.members)} to continue"))
+                sub = f"{tv.project} · {status_part}" if tv.project else status_part
+                head_tip = f"Team {tv.name}" + (f" · {tv.project}" if tv.project else "")
+                tip = "\n".join(p for p in (head_tip, tv.goal, status_part) if p)
+                items.append(ActivityItem(tv.name, f"Team {tv.name}", sub, colour, "team", is_team=True, tooltip=tip))
+                shown_team_sids.update(m.session for m in tv.members if m.session)
             # Priority 2: Actionable / recent sessions (waiting, limit, cut off, then recent)
             ordered = sorted(
                 shown,
@@ -2695,6 +2845,8 @@ class MainWindow(QMainWindow):
             for s in ordered:
                 if len(items) >= 4:
                     break
+                if s.session_id in shown_team_sids:
+                    continue
                 if s.exit is Exit.RUNNING:
                     st_words, tone = VM.state_of(s)[:2]
                 else:
@@ -2703,17 +2855,20 @@ class MainWindow(QMainWindow):
                 col = (look.RED if tone.startswith("your-turn")
                        else (look.AMBER if tone.startswith("to-continue")
                              else (look.GREEN if tone in ("open", "working") else look.MUTED)))
-                title = s.project or actions.clip(s.title, 22)
-                sub = f"{clean_st} · {s.title}" if s.title else clean_st
-                items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active)))
+                tv = team_by_sid.get(s.session_id)
+                proj = session_project_name(s.cwd, team_project=tv.project if tv else "",
+                                            fallback_title=actions.clip(s.title, 22))
+                title = proj or actions.clip(s.title, 22)
+                sub = f"{clean_st} · {s.title}" if s.title and s.title != title else clean_st
+                tip = "\n".join(p for p in (f"{title} · {clean_st}", s.title, s.cwd) if p)
+                items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active), tooltip=tip))
             self.canvas.activity_hud.set_items(items)
         if snap is not None and self.workspace_mode == "canvas":
             self.canvas.layout_huds()
             self.sync_canvas_minimap(force=True)
 
     def canvas_scope_changed(self, show_all: bool) -> None:
-        if not self.monitor:
-            frame.save_canvas_scope(show_all)
+        frame.save_canvas_scope(show_all)
         self.teams.set_include_recent(show_all)
         self.teams.space.fit()
         self.canvas.layout_huds()
@@ -3101,16 +3256,12 @@ class MainWindow(QMainWindow):
         self.stop_every()
         if self.popup is not None:
             self.popup.close()
-        for shown in self.monitors.values():  # the monitors M opened go with the window
-            shown.close()
-            shown.deleteLater()
-        if not self.monitor:  # a monitor's hands, never shown, keep the dashboard's layout as it is
-            frame.save_workspace(self.workspace_mode)
-            if self.workspace_mode == "classic":
-                frame.save_layout(self, LAYOUT_KEY)
-            else:
-                frame.save_geometry(self, LAYOUT_KEY)
-                self.save_canvas_prefs()
+        frame.save_workspace(self.workspace_mode)
+        if self.workspace_mode == "classic":
+            frame.save_layout(self, LAYOUT_KEY)
+        else:
+            frame.save_geometry(self, LAYOUT_KEY)
+            self.save_canvas_prefs()
         if self.looker is not None:
             self.looker.join(LOOK_WAIT)  # a look under way could take the lock just as it goes
         self.engine.unmount()  # a real quit, never the tray: the actor lock goes, for another dashboard to take
@@ -3187,18 +3338,6 @@ class MainWindow(QMainWindow):
         another is still written, or the fresh session still waits for the update (closeEvent decides)."""
         if self.close_after:
             self.close()
-
-
-def elsewhere(shown: QMainWindow, beside: QMainWindow) -> None:
-    """A window on another screen than beside's when there is one and it opened on the same (a monitor
-    placed on another screen before stays where it was put)."""
-    here = beside.screen()
-    other = next((screen for screen in QGuiApplication.screens() if screen is not here), None)
-    if other is None or shown.screen() is not here:
-        return
-    room = other.availableGeometry()
-    shown.move(room.left() + max(0, (room.width() - shown.width()) // 2),
-               room.top() + max(0, (room.height() - shown.height()) // 2))
 
 
 def door() -> str:

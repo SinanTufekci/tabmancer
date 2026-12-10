@@ -23,11 +23,12 @@ its height as the list grows, and moves and closes as the other panels do.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from .. import teams, teamwords, tokens
 from .. import viewmodel as VM
@@ -357,6 +358,47 @@ class TeamsPanel(QScrollArea):
         self.none.setVisible(not self.teams.cards)
 
 
+@dataclass(frozen=True)
+class TokenSummary:
+    """7-day token summary computed from the active report and project scope."""
+
+    today: int = 0
+    week: int = 0
+    avg: int = 0
+    delta_pct: int | None = None
+    output: int = 0
+    cache_pct: int | None = None
+    peak_day: date | None = None
+    peak_total: int = 0
+    where: str = ""
+    counting: bool = True
+
+
+def _build_summary(days: list[VM.DayTokens], details: list[tokens.Tokens], where: str) -> TokenSummary:
+    today_total = days[-1].total if days else 0
+    week_total = sum(d.total for d in days)
+    avg_total = round(week_total / len(days)) if days else 0
+    prior = [d.total for d in days[:-1]]
+    prior_avg = (sum(prior) / len(prior)) if prior else 0.0
+    delta_pct = round(((today_total - prior_avg) / prior_avg) * 100) if prior_avg > 0 else None
+    output_total = sum(det.output for det in details)
+    cache_read = sum(det.cache_read for det in details)
+    cache_pct = round(100 * cache_read / week_total) if week_total > 0 and cache_read > 0 else None
+    peak = max(days, key=lambda d: d.total) if days else None
+    return TokenSummary(
+        today=today_total,
+        week=week_total,
+        avg=avg_total,
+        delta_pct=delta_pct,
+        output=output_total,
+        cache_pct=cache_pct,
+        peak_day=peak.day if peak and peak.total > 0 else None,
+        peak_total=peak.total if peak else 0,
+        where=where,
+        counting=False,
+    )
+
+
 class WeekChart(QWidget):
     """Tokens a day over the week, a bar a day, today's in the accent, the day's letters under them."""
 
@@ -364,13 +406,19 @@ class WeekChart(QWidget):
         super().__init__()
         self.accent = accent
         self.days: list[VM.DayTokens] = []
+        self._details: list[tokens.Tokens] = []
         self.where = ""  # the project counted, when one is picked
+        self._hovered: int | None = None
         self.setMinimumHeight(64)  # taller in a taller Tokens panel
         self.setMouseTracking(True)
 
-    def set(self, days: list[VM.DayTokens], where: str = "") -> None:
-        if (days, where) != (self.days, self.where):
-            self.days, self.where = days, where
+    def set(self, days: list[VM.DayTokens], where: str = "",
+            details: list[tokens.Tokens] | None = None) -> None:
+        next_details = list(details) if details is not None else []
+        if (days, where, next_details) != (self.days, self.where, self._details):
+            self.days, self.where, self._details = days, where, next_details
+            if self._hovered is not None and not (0 <= self._hovered < len(days)):
+                self._hovered = None
             self.update()
 
     def bar_at(self, x: float) -> int | None:
@@ -379,11 +427,35 @@ class WeekChart(QWidget):
         index = int(x / (self.width() / len(self.days)))
         return index if 0 <= index < len(self.days) else None
 
+    def mouseMoveEvent(self, event) -> None:
+        hovered = self.bar_at(event.position().x())
+        if hovered != self._hovered:
+            self._hovered = hovered
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self._hovered is not None:
+            self._hovered = None
+            self.update()
+        super().leaveEvent(event)
+
     def tip(self, index: int) -> str:
         entry = self.days[index]
         when = "today" if entry.day == date.today() else f"{entry.day:%a} {entry.day.day} {entry.day:%b}"
         where = f" in {self.where}" if self.where else ""
-        return f"{when}: {tokens.human(entry.total)} tokens{where}"
+        week_total = sum(d.total for d in self.days)
+        extras: list[str] = []
+        if week_total > 0 and entry.total > 0:
+            extras.append(f"{round(100 * entry.total / week_total)}% of 7d")
+        if index < len(self._details):
+            det = self._details[index]
+            if det.output > 0:
+                extras.append(f"{tokens.human(det.output)} out")
+            if det.cache_read > 0 and det.total > 0:
+                extras.append(f"{round(100 * det.cache_read / det.total)}% cache")
+        detail = f" ({' · '.join(extras)})" if extras else ""
+        return f"{when}{detail}: {tokens.human(entry.total)} tokens{where}"
 
     def event(self, event) -> bool:
         if event.type() == QEvent.Type.ToolTip:
@@ -400,19 +472,68 @@ class WeekChart(QWidget):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setFont(look.font(7))
+        w = float(self.width())
+        h = float(self.height())
         most = max(entry.total for entry in self.days)
-        step = self.width() / len(self.days)
-        room = self.height() - 16
+        avg_val = sum(entry.total for entry in self.days) / len(self.days)
+        top_pad = 14.0 if h >= 64 else 2.0
+        room = h - 16.0
+        bar_area = max(8.0, room - top_pad)
+
+        # Compact top readout: hovered day & count, or 7d daily avg + peak
+        if top_pad >= 12.0:
+            small = look.font(7.0)
+            p.setFont(small)
+            fm_s = QFontMetricsF(small)
+            left_txt = ""
+            left_col = look.MUTED
+            if self._hovered is not None and 0 <= self._hovered < len(self.days):
+                hovered = self.days[self._hovered]
+                day_lbl = "today" if hovered.day == date.today() else f"{hovered.day:%a}"
+                left_txt = f"{day_lbl} · {tokens.human(hovered.total)}"
+                left_col = self.accent if self._hovered == len(self.days) - 1 else look.TEXT
+            elif avg_val > 0:
+                left_txt = f"avg {tokens.human(round(avg_val))}/d"
+            right_txt = f"peak {tokens.human(most)}" if most > 0 else ""
+            left_w = fm_s.horizontalAdvance(left_txt) if left_txt else 0.0
+            right_w = fm_s.horizontalAdvance(right_txt) if right_txt else 0.0
+            if left_txt:
+                p.setPen(QColor(left_col))
+                p.drawText(QRectF(2.0, 0.0, w - 4.0, top_pad), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, left_txt)
+            if right_txt and (not left_txt or left_w + right_w + 10.0 < w):
+                p.setPen(QColor(look.MUTED))
+                p.drawText(QRectF(2.0, 0.0, w - 4.0, top_pad), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, right_txt)
+
+        # Subtle baseline and 7-day average guide
+        p.fillRect(QRectF(2.0, room, max(0.0, w - 4.0), 1.0), QColor(look.LINE))
+        if most > 0 and avg_val > 0 and bar_area >= 22.0:
+            avg_y = room - (bar_area * avg_val / most)
+            p.setPen(QPen(QColor("#383842"), 1.0, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(2.0, avg_y), QPointF(max(2.0, w - 2.0), avg_y))
+
+        p.setFont(look.font(7))
+        step = w / len(self.days)
         for index, entry in enumerate(self.days):
             last = index == len(self.days) - 1
-            high = room * entry.total / most if most else 0.0
-            if entry.total:
-                high = max(high, 2.0)  # any tokens show
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(self.accent if last else PAST_BAR))
-            p.drawRoundedRect(QRectF(index * step + step * 0.22, room - high, step * 0.56, max(high, 1.0)), 2, 2)
-            p.setPen(QColor(look.TEXT if last else look.MUTED))
+            hovered = index == self._hovered
+            bar_x = index * step + step * 0.22
+            bar_w = max(3.0, step * 0.56)
+            if entry.total > 0 and most > 0:
+                high = max(bar_area * entry.total / most, 2.0)
+                fill = (
+                    QColor(self.accent).lighter(115) if (last and hovered)
+                    else QColor(self.accent) if last
+                    else QColor("#5c5c6a") if hovered
+                    else QColor(PAST_BAR)
+                )
+                p.setPen(QPen(QColor(look.TEXT if not last else self.accent), 1.0) if hovered else Qt.PenStyle.NoPen)
+                p.setBrush(fill)
+                p.drawRoundedRect(QRectF(bar_x, room - high, bar_w, high), 2, 2)
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(look.MUTED if hovered else look.LINE))
+                p.drawRoundedRect(QRectF(bar_x, room - 1.5, bar_w, 1.5), 0.75, 0.75)
+            p.setPen(QColor(look.TEXT if (last or hovered) else look.MUTED))
             p.drawText(QRectF(index * step, room + 2, step, 14), Qt.AlignmentFlag.AlignCenter, f"{entry.day:%a}"[:2])
         p.end()
 
@@ -452,19 +573,55 @@ class Rail(QScrollArea):
 
 
 class TokensPanel(QWidget):
-    """The Tokens panel's inside: the week's chart. Its head's count (count) is today's tokens, of the project
-    picked when one is; 'counting…' till the first count is in."""
+    """The Tokens panel's inside: the week's chart and a compact 7-day summary strip when height allows.
+    Its head's count (count) is today's tokens, of the project picked when one is; 'counting…' till the
+    first count is in."""
+
+    stats_requested = Signal()
 
     def __init__(self, accent: str) -> None:
         super().__init__()
         self.setObjectName("tokenspanel")
         column = QVBoxLayout(self)
         column.setContentsMargins(4, 6, 6, 2)
+        column.setSpacing(3)
         self.week = WeekChart(accent)
-        column.addWidget(self.week)
+        column.addWidget(self.week, 1)
+        self.summary_lbl = text_label("", look.MUTED, 7.6)
+        self.summary_lbl.setObjectName("tokens-summary")
+        self.summary_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.summary_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.summary_lbl.hide()
+        column.addWidget(self.summary_lbl)
         self.count = COUNTING
+        self.summary = TokenSummary()
+        self._summary_full = ""
         self._last_key: tuple | None = None
         self.setToolTip(f"Tokens a day, the last {WEEK_DAYS}")
+
+    def _sync_footer_visibility(self) -> None:
+        show = bool(self._summary_full) and self.height() >= 86
+        if self.summary_lbl.isVisible() != show:
+            self.summary_lbl.setVisible(show)
+        if show:
+            avail = max(40.0, float(self.width() - 12))
+            elided = QFontMetricsF(self.summary_lbl.font()).elidedText(
+                self._summary_full, Qt.TextElideMode.ElideRight, avail,
+            )
+            if elided != self.summary_lbl.text():
+                self.summary_lbl.setText(elided)
+
+    def minimumSizeHint(self) -> QSize:
+        base = super().minimumSizeHint()
+        return QSize(base.width(), self.week.minimumHeight() + 8)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_footer_visibility()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        self.stats_requested.emit()
+        super().mouseDoubleClickEvent(event)
 
     def set(self, snap: DashSnapshot, project: str, where: str = "") -> None:
         report = snap.report
@@ -473,12 +630,45 @@ class TokensPanel(QWidget):
                 self._last_key = (None, "", "")
                 self.week.set([])
                 self.count = COUNTING
+                self.summary = TokenSummary(where=where, counting=True)
+                self._summary_full = ""
+                self.summary_lbl.setText("")
+                self._sync_footer_visibility()
+                self.setToolTip(f"Tokens a day, the last {WEEK_DAYS}")
             return
         key = (id(report), project, where, len(snap.sessions))
         if key == self._last_key:
             return
         self._last_key = key
-        days = VM.week_tokens(report, VM.token_ids(report, snap.sessions, project), WEEK_DAYS)
-        self.week.set(days, where)
-        self.count = f"today {tokens.human(days[-1].total if days else 0)}" + (f" · {where}" if where else "")
-        self.setToolTip(f"Tokens a day, the last {WEEK_DAYS}" + (f", in {where}" if where else ""))
+        ids = VM.token_ids(report, snap.sessions, project)
+        daily_uses = report.daily(ids)[-WEEK_DAYS:]
+        days = VM.week_tokens(report, ids, WEEK_DAYS)
+        self.week.set(days, where, daily_uses)
+        summary = _build_summary(days, daily_uses, where)
+        self.summary = summary
+        self.count = f"today {tokens.human(summary.today)}" + (f" · {where}" if where else "")
+        parts = [f"7d {tokens.human(summary.week)}", f"avg {tokens.human(summary.avg)}/d"]
+        if summary.cache_pct is not None:
+            parts.append(f"{summary.cache_pct}% cache")
+        elif summary.output > 0:
+            parts.append(f"{tokens.human(summary.output)} out")
+        if where:
+            parts.append(where)
+        self._summary_full = " · ".join(parts)
+        self._sync_footer_visibility()
+        tip_lines = [
+            f"Today: {tokens.human(summary.today)} tokens" + (f" in {where}" if where else " across all projects"),
+            f"Last {WEEK_DAYS} days: {tokens.human(summary.week)} · avg {tokens.human(summary.avg)}/d",
+        ]
+        if summary.delta_pct is not None:
+            sign = "+" if summary.delta_pct >= 0 else ""
+            tip_lines.append(f"Vs prior 6d avg: {sign}{summary.delta_pct}%")
+        if summary.output > 0 or summary.cache_pct is not None:
+            extra = []
+            if summary.output > 0:
+                extra.append(f"output {tokens.human(summary.output)}")
+            if summary.cache_pct is not None:
+                extra.append(f"cache read {summary.cache_pct}%")
+            tip_lines.append(" · ".join(extra))
+        tip_lines.append("Double-click or press u for full stats")
+        self.setToolTip("\n".join(tip_lines))

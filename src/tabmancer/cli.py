@@ -695,20 +695,22 @@ def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 1
         with launch.gui_tabs(tabs_window or shortcuts.DASHBOARD_WINDOW, chosen=bool(tabs_window)):
             return run_dashboard(demo=demo, days=days, include_all=include_all, **({"view": view} if view else {}))
     if not monitor:  # a team named, not --monitor
-        print(f"A team's monitor: {PROG} desktop --monitor {name}", file=sys.stderr)
+        print(f"Teams live inside Canvas Space now: run `{PROG} desktop` (or `{PROG} --terminal team watch {name}`).",
+              file=sys.stderr)
         return 2
-    team = name
-    if not demo:  # the demo's teams are made up when it starts
-        team, problem = watched_team(name)
+    if not demo and name:
+        _team, problem = watched_team(name)
         if problem:
             print(problem, file=sys.stderr)
             return 1
     started = on_its_own()
     if started is not None:
         return started
-    from .desktop.monitor import run
+    from . import launch
+    from .desktop.main import run as run_dashboard
 
-    return run(team, demo=demo, tabs_window=tabs_window)  # "": it asks which, with the list of teams
+    with launch.gui_tabs(tabs_window or shortcuts.DASHBOARD_WINDOW, chosen=bool(tabs_window)):
+        return run_dashboard(demo=demo, days=days, include_all=include_all, **({"view": view} if view else {}))
 
 
 def on_its_own() -> int | None:

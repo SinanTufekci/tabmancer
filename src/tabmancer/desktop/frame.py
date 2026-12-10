@@ -17,6 +17,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QKeySequence
 from PySide6.QtNetwork import QAbstractSocket, QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication,
@@ -257,6 +258,27 @@ def load_canvas_pins() -> dict[str, tuple[float, float]]:
 def save_canvas_pins(pins: dict[str, tuple[float, float]]) -> None:
     clean = {sid: [round(float(x), 1), round(float(y), 1)] for sid, (x, y) in pins.items() if sid}
     merge_json(LAYOUT_FILE, canvas_pins=clean)
+
+
+def load_tutorial_seen() -> bool:
+    """Whether the user has already completed or dismissed the first-run Quick Tour."""
+    raw = read_json(LAYOUT_FILE)
+    return bool(isinstance(raw, dict) and raw.get("tutorial_seen") is True)
+
+
+def save_tutorial_seen(seen: bool = True) -> None:
+    merge_json(LAYOUT_FILE, tutorial_seen=bool(seen))
+
+
+def sequences(key: str) -> list[QKeySequence]:
+    """The shortcuts of a key as keys.KEYS writes it: 'j', 'T' (Shift+T), 'Enter', 'Esc', '?'."""
+    named = {"Enter": ["Return", "Enter"], "Esc": ["Escape"], "?": ["?", "Shift+?"], "← →": [], "Space": ["Space"],
+             "Tab": ["Tab"], "Del": ["Delete"]}
+    if key in named:
+        return [QKeySequence(k) for k in named[key]]
+    if len(key) == 1 and key.isalpha() and key.isupper():
+        return [QKeySequence(f"Shift+{key}")]
+    return [QKeySequence(key.upper())]
 
 
 def place_new(window: QMainWindow, known: set[str] | None, dock: QDockWidget, beside: list[QDockWidget],

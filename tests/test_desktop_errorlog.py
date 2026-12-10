@@ -19,7 +19,7 @@ from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import backgroundwords, diskclean, engine, errorlog, rename, search
-from tabmancer.desktop import backgrounds, cleanup, front, main, monitor, naming, newsession, opening, signin
+from tabmancer.desktop import backgrounds, cleanup, front, main, naming, newsession, opening, signin
 from tabmancer.desktop.summaries import Summarizer
 
 
@@ -238,16 +238,3 @@ def test_a_summary_that_raises_what_it_does_not_catch_is_said_and_can_be_asked_a
     drained(qapp, writer)
     assert "s1" not in writer.summarizing and said and "bad transcript" in said[0].words
     assert "in desktop.summaries.write" in logged()
-
-
-def test_the_monitors_reads_and_tab_switch_log_what_fails(logged):
-    class Broken:
-        def poll(self):
-            raise ValueError("team file torn")
-
-    stand_in, sent = relay("polled", "said")
-    monitor.read_team(Broken(), stand_in)
-    assert sent["polled"][0][3] == "ValueError: team file torn" and "in desktop.monitor.read_team" in logged()
-    monitor.switch_failed(stand_in, OSError("no tab"), errorlog.config_dir() / errorlog.LOG)
-    [(words, colour)] = sent["said"]
-    assert "(switch): no tab" in words and colour == monitor.look.RED

@@ -88,3 +88,15 @@ def test_the_updates_command_and_doctor_say_where_it_stands(monkeypatch, capsys)
     cli.manage_updates("off")
     assert "The update check is off" in capsys.readouterr().out and not updates.enabled()
     assert "the update check is off" in doctor.update_check()[1]
+
+
+def test_update_security_validation_release_url_and_allowlisted_argv(monkeypatch):
+    assert not updates.newer("0.3.1; rm -rf /", "0.3.0")
+    assert updates.release_url("0.3.2") == "https://github.com/SinanTufekci/tabmancer/releases/tag/v0.3.2"
+    assert updates.release_url("bad/../../x") == "https://github.com/SinanTufekci/tabmancer/releases"
+    monkeypatch.setattr(updates, "upgrade_command", lambda: "uv tool upgrade tabmancer")
+    assert updates.upgrade_argv() == ["uv", "tool", "upgrade", "tabmancer"]
+    monkeypatch.setattr(updates, "upgrade_command", lambda: "uvx tabmancer@latest")
+    assert updates.upgrade_argv() is None
+    found, cmd, is_newer = updates.check_now(ask=lambda: "9.9.9")
+    assert (found, cmd, is_newer) == ("9.9.9", "uvx tabmancer@latest", True)

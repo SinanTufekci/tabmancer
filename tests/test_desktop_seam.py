@@ -25,9 +25,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from tabmancer import actor, demo, marks
-from tabmancer import viewmodel as VM
-from tabmancer.desktop import frame, look, main, monitor
+from tabmancer import actor, demo
+from tabmancer.desktop import frame, look, main
 
 look.fonts_for_offscreen()
 
@@ -90,32 +89,3 @@ def read(qapp, shown, seconds: float = WAIT_SECONDS) -> None:
 def press(shown, key: str) -> None:
     QTest.keySequence(shown, main.sequences(key)[0])
     QApplication.instance().processEvents()
-
-
-def test_after_ms_monitor_took_the_keys_the_window_has_them_again_when_clicked_back(qapp, side_by_side):
-    window, _claims = side_by_side
-    shown = window()
-    read(qapp, shown)
-    shown.selected = set()  # the ones ticked at the start aside: f takes the one picked
-    shown.show_ticked()
-    team = next(iter(shown.snap.team_states))
-    assert shown.board.reveal(VM.TEAM_CARD + team)
-    press(shown, "M")
-    watching = shown.monitors[team]
-    assert isinstance(watching, monitor.MonitorWindow)
-    active(watching)
-    assert QApplication.activeWindow() is watching  # it took the keys, as a window opened in front does
-    login = next(s.session_id for s in shown.snap.sessions.values() if s.title == "Fix the login redirect loop")
-    assert shown.board.reveal(login)
-    press(shown, "f")  # the keys are the monitor's now: the window's do nothing
-    assert login not in shown.snap.pinned and marks.Marks.load().pinned == set()
-    # Clicked back: the window manager makes a clicked window the active one (offscreen there is none, so
-    # the test asks for what the click does), and the window's keys are its own again.
-    shown.activateWindow()
-    active(shown)
-    assert QApplication.activeWindow() is shown
-    press(shown, "f")
-    assert login in shown.snap.pinned and marks.Marks.load().pinned == {login}
-    assert shown.board.reveal(VM.TEAM_CARD + team)
-    press(shown, "M")  # and M brings the monitor in front again
-    assert shown.bit_line.text() == f"The monitor of {team} is in front." and shown.monitors == {team: watching}

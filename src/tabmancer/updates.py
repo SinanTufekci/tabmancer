@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.request
 from collections.abc import Callable
@@ -18,6 +19,9 @@ from . import __version__
 from .config import read_json, write_json
 
 PYPI = "https://pypi.org/pypi/tabmancer/json"
+RELEASE_URL = "https://github.com/SinanTufekci/tabmancer/releases/tag/v{version}"
+MAX_BYTES = 262_144  # 256 KB response ceiling against corrupt/malicious proxies
+_VERSION_RE = re.compile(r"^\d+(?:\.\d+){1,3}$")
 EVERY = timedelta(days=1)  # PyPI is asked this seldom; in between, its last answer stands
 STATE = "updates.json"     # when PyPI last answered, and what it said
 
@@ -38,10 +42,9 @@ def set_enabled(on: bool) -> None:
 
 def _parts(version: str) -> tuple[int, ...] | None:
     """1.2.3 as (1, 2, 3); None for a pre-release or anything else, which is never offered."""
-    try:
-        return tuple(int(part) for part in version.split("."))
-    except (AttributeError, ValueError):
+    if not isinstance(version, str) or not _VERSION_RE.fullmatch(version.strip()):
         return None
+    return tuple(int(part) for part in version.strip().split("."))
 
 
 def newer(latest: str, current: str = __version__) -> bool:
@@ -49,13 +52,27 @@ def newer(latest: str, current: str = __version__) -> bool:
     return found is not None and have is not None and found > have
 
 
+def release_url(version: str) -> str:
+    """GitHub Release URL for a validated numeric version string."""
+    clean = version.strip()
+    if not _VERSION_RE.fullmatch(clean):
+        return "https://github.com/SinanTufekci/tabmancer/releases"
+    return RELEASE_URL.format(version=clean)
+
+
 def ask_pypi(timeout: float = 5) -> str | None:
     """The latest version on PyPI, or None when it cannot be asked (offline, a proxy...)."""
+    if not PYPI.startswith("https://"):
+        return None
     request = urllib.request.Request(PYPI, headers={"Accept": "application/json", "User-Agent": "tabmancer"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as reply:
-            return str(json.load(reply)["info"]["version"])
-    except (OSError, ValueError, KeyError, TypeError):
+            raw = reply.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                return None
+            found = str(json.loads(raw.decode("utf-8"))["info"]["version"]).strip()
+            return found if _VERSION_RE.fullmatch(found) else None
+    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError):
         return None
 
 
@@ -101,6 +118,29 @@ def upgrade_command() -> str | None:
         named = extras.requirement()
         return f'uvx --from "tabmancer[{named}]@latest" tabmancer' if named else "uvx tabmancer@latest"
     return "pip install --upgrade tabmancer"
+
+
+def upgrade_argv() -> list[str] | None:
+    """Strict, shell-free argv for an explicit user-confirmed upgrade; None for editable or uvx installs."""
+    cmd = upgrade_command()
+    if cmd == "uv tool upgrade tabmancer":
+        return ["uv", "tool", "upgrade", "tabmancer"]
+    if cmd == "pipx upgrade tabmancer":
+        return ["pipx", "upgrade", "tabmancer"]
+    if cmd == "pip install --upgrade tabmancer":
+        return [sys.executable, "-m", "pip", "install", "--upgrade", "tabmancer"]
+    return None
+
+
+def check_now(now: datetime | None = None,
+              ask: Callable[[], str | None] | None = None) -> tuple[str | None, str | None, bool]:
+    """Explicitly ask PyPI right now (bypassing the 1-day cache): returns (latest, command, is_newer)."""
+    now = now or datetime.now()
+    found = (ask or ask_pypi)()
+    if found:
+        write_json(STATE, {"answered": now.isoformat(timespec="seconds"), "latest": found}, indent=2)
+    cmd = upgrade_command()
+    return found, cmd, bool(found and newer(found))
 
 
 def news(now: datetime | None = None, ask: Callable[[], str | None] | None = None) -> tuple[str, str] | None:

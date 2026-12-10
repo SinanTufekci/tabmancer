@@ -7,10 +7,6 @@ The dashboard's window, `tabmancer desktop` (desktop.main; bare `tabmancer` open
 sessions through store.DashboardStore on a thread of its own and acts as the terminal dashboard does
 while it holds the actor lock; another dashboard holding it, it watches and takes over when that one
 is gone. Its keys, menus, key bar and palette are the dashboard's keys.
-
-The team monitor, `tabmancer desktop --monitor [team]` (M in the window, and `tabmancer team watch`),
-reads one team through store.TeamStore; what changes the team acts through a dashboard window, its
-hands (monitor.py).
 """
 
 from __future__ import annotations

@@ -192,11 +192,9 @@ class Stop(Exception):
     pass
 
 
-@pytest.mark.parametrize("which", ["dashboard", "monitor"])
-def test_both_windows_runs_call_it_once_the_application_is_made(qapp, later, monkeypatch, which):  # noqa: F811
-    """The dashboard's run and the monitor's (a process of its own with `desktop --monitor`) each give the
-    application its icon and id before any window: stopped there, no window is made."""
-    from tabmancer.desktop import main, monitor
+def test_the_windows_run_calls_it_once_the_application_is_made(qapp, later, monkeypatch):  # noqa: F811
+    """The dashboard's run gives the application its icon and id before any window."""
+    from tabmancer.desktop import main
 
     seen = []
 
@@ -207,7 +205,7 @@ def test_both_windows_runs_call_it_once_the_application_is_made(qapp, later, mon
     monkeypatch.setattr(icon, "use", spy)
     later(4000, qapp.quit)  # a run that went on without calling it ends here, never hangs the suite
     with pytest.raises(Stop):
-        main.run(demo=True) if which == "dashboard" else monitor.run("", demo=True)
+        main.run(demo=True)
     assert seen == [QApplication.instance()]
 
 

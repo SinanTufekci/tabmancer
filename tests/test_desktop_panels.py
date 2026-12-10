@@ -1,0 +1,245 @@
+"""Tests for the left Tokens panel (rail.TokensPanel + spacecanvas.LeftHud) and right Up Next panel
+(spacecanvas.ActivityHud + main.sync_canvas_hud project resolution)."""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib
+import os
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QApplication
+
+from tabmancer import demo, shutdowns, tokens
+from tabmancer import viewmodel as VM
+from tabmancer.desktop import frame, look, main, rail
+from tabmancer.desktop import spacecanvas as SC
+from tabmancer.sessions import Exit, Session, Status, folder_key
+from tabmancer.store import DashSnapshot
+
+look.fonts_for_offscreen()
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-panels-tests"])
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    for name in frame.DEMO_ENV:
+        monkeypatch.setenv(name, os.environ.get(name, ""))
+    live = demo.prepare(tmp_path)
+    told: list[str] = []
+    for module, name, value in demo.stand_ins(tmp_path, live, told.append):
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr(shutdowns, "open_at_shutdown", lambda listed, times: set())
+    return told
+
+
+def _open_window(qapp, *, workspace: str = "canvas"):
+    win = main.MainWindow(start=False, demo=True, workspace=workspace)
+    win.resize(1400, 860)
+    win.show()
+    win.poll()
+    deadline = time.monotonic() + 20.0
+    while win.waiting and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.02)
+    qapp.processEvents()
+    return win
+
+
+def _sample_report(today: date) -> tuple[tokens.Report, dict[str, Session]]:
+    first = today - timedelta(days=6)
+    cells = {}
+    for offset, amt in enumerate((100_000, 200_000, 0, 300_000, 150_000, 250_000, 400_000)):
+        day_ord = (first + timedelta(days=offset)).toordinal()
+        if amt:
+            cells[("s1", day_ord)] = tokens.Tokens(
+                input=amt // 10,
+                cache_write=amt // 10,
+                cache_read=(amt * 7) // 10,
+                output=amt // 10,
+            )
+    report = tokens.Report(
+        first=first,
+        days=7,
+        cells=cells,
+        folders={"s1": "C:/repos/shop"},
+    )
+    sess = {
+        "s1": Session(
+            session_id="s1",
+            path=Path("s1.jsonl"),
+            cwd="C:/repos/shop",
+            title="Checkout tests",
+            exit=Exit.RUNNING,
+            status=Status.RUNNING,
+            live_state="idle",
+            turn_over=True,
+            last_active=datetime.now(),
+        )
+    }
+    return report, sess
+
+
+def test_tokens_panel_summary_hover_and_footer_visibility(qapp) -> None:
+    today = date.today()
+    report, sess = _sample_report(today)
+    snap = DashSnapshot(
+        at=datetime.now(),
+        view=VM.build(sess, hidden=set(), pinned=set(), git={}, team_states={}, tokens={}, limits=[], armed={}, queued={}),
+        sessions=sess,
+        team_states={},
+        hidden=set(),
+        pinned=set(),
+        report=report,
+    )
+
+    panel = rail.TokensPanel("#d97757")
+    panel.resize(220, 118)
+    panel.show()
+    panel.set(snap, VM.ALL_PROJECTS, "")
+    qapp.processEvents()
+
+    assert panel.count == "today 400k"
+    assert not panel.summary.counting
+    assert panel.summary.today == 400_000
+    assert panel.summary.week == 1_400_000
+    assert panel.summary.avg == 200_000
+    assert panel.summary.cache_pct == 70
+    assert panel.summary.delta_pct is not None and panel.summary.delta_pct > 0
+    assert panel.summary_lbl.isVisible()
+    assert "7d 1.4M" in panel._summary_full and "70% cache" in panel._summary_full
+
+    # Hovering a bar updates _hovered and produces a rich tooltip ending with tokens in <where>
+    panel.set(snap, folder_key("C:/repos/shop"), "shop")
+    assert panel.week.tip(len(panel.week.days) - 1).endswith("tokens in shop")
+    assert "% of 7d" in panel.week.tip(len(panel.week.days) - 1)
+    assert "cache" in panel.week.tip(len(panel.week.days) - 1)
+
+    panel.week.resize(200, 80)
+    pt = QPointF(185.0, 40.0)
+    panel.week.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, pt, pt, Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+    assert panel.week._hovered == 6
+    assert not panel.week.grab().isNull()
+    panel.week.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert panel.week._hovered is None
+
+    # Compact height (Classic TOKENS_ROOM = 76) hides footer cleanly so chart keeps >= 64px
+    panel.setFixedHeight(76)
+    qapp.processEvents()
+    assert not panel.summary_lbl.isVisible()
+    assert panel.week.height() >= 64
+
+    # Double-click emits stats_requested
+    asked: list[bool] = []
+    panel.stats_requested.connect(lambda: asked.append(True))
+    panel.mouseDoubleClickEvent(QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(20, 20), QPointF(20, 20), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    assert asked == [True]
+
+    # Resetting report to None returns to counting state
+    panel.set(dataclasses.replace(snap, report=None), VM.ALL_PROJECTS, "")
+    assert panel.count == rail.COUNTING and panel.summary.counting and not panel.summary_lbl.isVisible()
+
+    panel.close()
+    panel.deleteLater()
+    qapp.processEvents()
+
+
+def test_left_hud_tokens_header_and_stats_button(qapp, world) -> None:
+    win = _open_window(qapp)
+    try:
+        hud = win.canvas.left_hud
+        assert not win.token_panel.summary.counting
+        assert hud.tokens_count.text().startswith("today ")
+        assert hud.tokens_stats_btn.isVisible()
+        assert win.token_panel.summary_lbl.isVisible()
+
+        clicked: list[bool] = []
+        hud.stats_requested.connect(lambda: clicked.append(True))
+        hud.tokens_stats_btn.click()
+        assert clicked == [True]
+
+        # Narrowing to a project updates both TokensPanel and LeftHud
+        shop = next(row for row in win.rail.projects.rows if row.name == "shop")
+        win.set_project(shop.key)
+        qapp.processEvents()
+        assert win.token_panel.summary.where == "shop"
+        assert "shop" in hud.tokens_count.toolTip()
+    finally:
+        win.settle()
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
+
+
+def test_session_project_name_strips_worktree_bus_and_root() -> None:
+    assert SC.session_project_name(r"C:\repos\alpha") == "alpha"
+    assert SC.session_project_name(r"C:\repos\alpha\.claude\worktrees\worker-1") == "alpha"
+    assert SC.session_project_name(r"C:\Temp\tabmancer-bus\shop-ui", team_project="shop") == "shop"
+    assert SC.session_project_name(r"C:\Temp\tabmancer-bus\shop-ui", fallback_title="ui build") == "ui build"
+    assert SC.session_project_name("C:\\", fallback_title="root task") == "root task"
+    assert SC.session_project_name("", fallback_title="untitled") == "untitled"
+
+
+def test_up_next_resolves_project_and_deduplicates_team_members(qapp, world) -> None:
+    win = _open_window(qapp)
+    try:
+        items = win.canvas.activity_hud._items
+        assert items, "demo mode should populate Up Next"
+        team_items = [it for it in items if it.is_team]
+        session_items = [it for it in items if not it.is_team]
+        assert team_items
+        # Team rows include project name in subtitle and non-empty tooltip
+        assert any("shop" in it.subtitle for it in team_items)
+        assert all(it.tooltip for it in items)
+
+        # Sessions belonging to a shown team must not appear again as standalone Up Next rows
+        shown_team_sids = {
+            m.session
+            for tv in win.snap.view.teams
+            if any(it.key == tv.name for it in team_items)
+            for m in tv.members
+            if m.session
+        }
+        assert not ({it.key for it in session_items} & shown_team_sids)
+
+        # Simulate a worktree session in shown -> Up Next must display parent project ('alpha'), not 'worker-2'
+        wt_session = Session(
+            session_id="wt-sess-1",
+            path=Path("wt.jsonl"),
+            cwd=r"C:\repos\alpha\.claude\worktrees\worker-2",
+            title="Fix queue sorting",
+            exit=Exit.RUNNING,
+            status=Status.RUNNING,
+            live_state="idle",
+            turn_over=True,
+            last_active=datetime.now() + timedelta(minutes=5),
+        )
+        win.snap.sessions["wt-sess-1"] = wt_session
+        win.sync_canvas_hud([wt_session])
+        qapp.processEvents()
+        wt_items = [it for it in win.canvas.activity_hud._items if it.key == "wt-sess-1"]
+        assert len(wt_items) == 1
+        assert wt_items[0].title == "alpha"
+        assert "Fix queue sorting" in wt_items[0].subtitle
+        assert "worker-2" in wt_items[0].tooltip
+    finally:
+        win.settle()
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()

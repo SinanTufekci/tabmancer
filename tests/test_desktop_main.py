@@ -73,7 +73,6 @@ from tabmancer.desktop import (
     loading,
     look,
     main,
-    monitor,
     opening,
     peek,
     rail,
@@ -1071,7 +1070,7 @@ def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp,
     assert f"TEAM {view.name}" in said and all(member.name in said for member in view.members)
     needing = [member.name for member in view.members if member.needs_you]
     assert needing and f"needs you: {', '.join(needing)}" in said
-    assert {"Enter": drawer.TEAM_ENTER_BUTTON, "h": "Hand team over", "M": "Monitor", "x": "Close team"}.items() \
+    assert {"Enter": drawer.TEAM_ENTER_BUTTON, "h": "Hand team over", "x": "Close team"}.items() \
         <= dict(side.offered).items()
     assert side.rows == ([], []) and not side.facts_heading.isVisible()
     told = snap.team_states[view.name].said
@@ -1716,38 +1715,6 @@ def test_x_twice_in_the_demo_says_which_tabs_would_have_closed_and_looks_for_non
                                       "/exit; the sessions stay.") and asked == []
 
 
-def test_m_opens_the_picked_teams_monitor_and_again_brings_it_to_the_front(qapp, window):
-    shown = window()
-    read(qapp, shown)
-    login = titled(shown.snap, "Fix the login redirect loop").session_id  # in no team
-    assert shown.board.reveal(login)
-    press(shown, "M")
-    assert shown.bit_line.text().startswith("M opens a team's monitor: pick a team") and shown.monitors == {}
-    team, state = next(iter(shown.snap.team_states.items()))
-    assert shown.board.reveal(VM.TEAM_CARD + team)
-    press(shown, "M")
-    watching = shown.monitors[team]
-    assert isinstance(watching, monitor.MonitorWindow) and watching.isVisible() and watching.team == team
-    assert shown.bit_line.text() == f"The monitor of {team} opened in a window of its own."
-    shown.activateWindow()  # the monitor took the keys: back to the dashboard's
-    assert QTest.qWaitForWindowActive(shown, 3000)
-    shown.set_view("table")
-    press(shown, "E")  # every team unfolded in the Table
-    member = next(s.session_id for s in state.sessions.values() if s is not None)
-    assert shown.table.show_key(member)
-    press(shown, "M")  # a member's row: its team's monitor, the one open
-    assert shown.monitors == {team: watching} and shown.bit_line.text() == f"The monitor of {team} is in front."
-    watching.close()
-    assert not watching.timer.isActive()
-    shown.activateWindow()
-    assert QTest.qWaitForWindowActive(shown, 3000)
-    press(shown, "M")  # closed since: the same one again, reading again
-    assert shown.monitors == {team: watching} and watching.isVisible() and watching.timer.isActive()
-    shown.settle()
-    shown.close()  # the monitors M opened go with the window
-    assert not watching.isVisible()
-
-
 def menu_items(shown) -> list[tuple[str, bool, str]]:
     """The right-click menu shown: each item's words (its key after a tab), whether it can be picked, and a
     greyed key's tip (why not)."""
@@ -1788,10 +1755,10 @@ def test_a_right_click_on_a_card_or_a_row_picks_it_and_offers_the_drawers_button
     shown.popup.close()
     assert shown.popup is None
     team = next(iter(snap.team_states))
-    right_click(*card_spot(VM.TEAM_CARD + team))  # a team's card: its menu, M in it
+    right_click(*card_spot(VM.TEAM_CARD + team))  # a team's card: its menu
     items = menu_items(shown)
     assert board.pick == VM.TEAM_CARD + team and items[0] == (f"Team {team}", False, "")
-    assert any(words.endswith("\tM") and enabled for words, enabled, _ in items)
+    assert any(words.endswith("\th") and enabled for words, enabled, _ in items)
     shown.set_view("table")
     table = shown.table
     open_one = next(key for key in table.keys if key in snap.sessions and snap.sessions[key].exit is sessions.Exit.RUNNING)

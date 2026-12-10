@@ -663,4 +663,65 @@ def test_canvas_node_pins_persist_in_frame(tmp_path, monkeypatch) -> None:
     assert frame.load_canvas_pins() == {}
 
 
+def test_quick_tour_and_update_bubble_lifecycle(qapp, tmp_path, monkeypatch) -> None:
+    """Quick Tour steps cleanly through all cards and persists tutorial_seen; UpdateBubble opens and dismisses."""
+    from tabmancer.desktop import frame, tour
+    from tabmancer.desktop import main as desktop_main
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    assert frame.load_tutorial_seen() is False
+    with frame.made_up_world(True):
+        win = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1360, 820)
+            win.show()
+            qapp.processEvents()
+            win.start_tour()
+            assert win._tour is not None and win._tour.isVisible() and win._tour.step == 0
+            win._tour.next_step()
+            assert win._tour.step == 1
+            win._tour.prev_step()
+            assert win._tour.step == 0
+            for _ in range(len(tour.TOUR_STEPS)):
+                if win._tour is not None:
+                    win._tour.next_step()
+            qapp.processEvents()
+            assert win._tour is None
+
+            win.show_update_bubble("9.9.9", "uv tool upgrade tabmancer")
+            assert win._update_bubble is not None and win._update_bubble.isVisible()
+            assert "9.9.9" in win._update_bubble.title_lbl.text()
+            win._update_bubble.dismiss()
+            qapp.processEvents()
+            assert win._update_bubble is None
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()
+    frame.save_tutorial_seen(True)
+    assert frame.load_tutorial_seen() is True
+
+
+def test_aside_background_command_node_draws_and_breathes(qapp) -> None:
+    """Nodes running a background command ('aside') breathe and render cyan rings/badges without error."""
+    from tabmancer.desktop.graphspace import GraphSpace, Member
+
+    space = GraphSpace(now=lambda: 20.0)
+    space.set_canvas_mode(True)
+    space.set_motion("full")
+    space.resize(640, 400)
+    space.set_members([
+        Member("", "dev-server", state="aside", cli="claude", model="sonnet 5.5",
+               session="s-bg", project="web-app", live=True, activity="bg: npm run dev"),
+    ], {}, teams_known=0)
+    space.settle()
+    assert space.breathing() is True
+    pm = space.grab()
+    assert pm.width() == 640 and pm.height() == 400
+    space.deleteLater()
+    qapp.processEvents()
+
+
+
 

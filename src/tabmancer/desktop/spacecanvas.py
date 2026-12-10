@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
@@ -58,6 +59,28 @@ class ActivityItem:
     colour: str
     when: str
     is_team: bool = False
+    tooltip: str = ""
+
+
+def session_project_name(cwd: str, *, team_project: str = "", fallback_title: str = "") -> str:
+    """Resolve a human project name for a session, preferring its team's project and stripping
+    git worktree (.claude/worktrees/<name>) or team-bus directory segments."""
+    if team_project:
+        return team_project
+    if not cwd:
+        return fallback_title
+    parts = Path(cwd).parts
+    for idx in range(len(parts) - 1):
+        if parts[idx].casefold() == ".claude" and parts[idx + 1].casefold() == "worktrees":
+            parent_name = Path(*parts[:idx]).name if idx > 0 else ""
+            if parent_name:
+                return parent_name
+    if any(p.casefold().startswith("tabmancer-bus") for p in parts) and fallback_title:
+        return fallback_title
+    leaf = Path(cwd).name
+    if leaf:
+        return leaf
+    return fallback_title or Path(cwd).drive or cwd
 
 
 class GlassCard(QFrame):
@@ -118,6 +141,7 @@ class LeftHud(GlassCard):
     """Left floating frosted-glass capsule holding Projects + foldable Tokens; collapses to a pill."""
 
     layout_changed = Signal()
+    stats_requested = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(radius=float(look.RADIUS), bit_perch=True, parent=parent)
@@ -203,6 +227,7 @@ class LeftHud(GlassCard):
 
         tok_head = QHBoxLayout()
         tok_head.setContentsMargins(0, 0, 0, 0)
+        tok_head.setSpacing(4)
         self.tokens_btn = QToolButton()
         self.tokens_btn.setObjectName("canvas-tokens-fold")
         self.tokens_btn.setText("TOKENS  ▾")
@@ -215,20 +240,44 @@ class LeftHud(GlassCard):
             f"QToolButton:hover {{ color: {accent}; }}"
         )
         self.tokens_btn.clicked.connect(self.toggle_tokens)
+        self.tokens_delta = QLabel("")
+        self.tokens_delta.setObjectName("canvas-tokens-delta")
+        self.tokens_delta.setFont(look.font(7.4, bold=True))
+        self.tokens_delta.setStyleSheet(
+            f"color: {look.MUTED}; background: {look.RAISED}; border: 1px solid {look.LINE};"
+            f" border-radius: 2px; padding: 0px 4px;"
+        )
+        self.tokens_delta.hide()
         self.tokens_count = QLabel("")
-        self.tokens_count.setFont(look.font(8.8, bold=True))
+        self.tokens_count.setFont(look.font(8.3, bold=True))
         self.tokens_count.setStyleSheet(f"color: {accent}; background: transparent;")
+        self.tokens_stats_btn = QToolButton()
+        self.tokens_stats_btn.setObjectName("canvas-tokens-stats")
+        self.tokens_stats_btn.setText("↗")
+        self.tokens_stats_btn.setFont(look.font(8.4, bold=True))
+        self.tokens_stats_btn.setFixedSize(18, 18)
+        self.tokens_stats_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tokens_stats_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.tokens_stats_btn.setToolTip("Open detailed token & usage stats (u)")
+        self.tokens_stats_btn.setStyleSheet(
+            f"QToolButton {{ background: {look.RAISED}; color: {look.MUTED}; border: 1px solid {look.LINE};"
+            f" border-radius: {look.RADIUS_SMALL}px; }}"
+            f"QToolButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; border-color: {accent}; }}"
+        )
+        self.tokens_stats_btn.clicked.connect(self.stats_requested)
         tok_head.addWidget(self.tokens_btn)
         tok_head.addStretch(1)
+        tok_head.addWidget(self.tokens_delta)
         tok_head.addWidget(self.tokens_count)
+        tok_head.addWidget(self.tokens_stats_btn)
         tok_col.addLayout(tok_head)
 
         self.tokens_box = QWidget()
         self.tokens_box.setStyleSheet("background: transparent;")
         self.tokens_slot = QVBoxLayout(self.tokens_box)
-        self.tokens_slot.setContentsMargins(2, 2, 2, 6)
+        self.tokens_slot.setContentsMargins(2, 2, 2, 4)
         self.tokens_slot.setSpacing(0)
-        self.tokens_box.setFixedHeight(96)
+        self.tokens_box.setFixedHeight(118)
         tok_col.addWidget(self.tokens_box)
         col.addWidget(tok_card)
 
@@ -241,13 +290,38 @@ class LeftHud(GlassCard):
         self._tokens_widget = tokens_widget
         self.rail_slot.addWidget(rail_widget)
         self.tokens_slot.addWidget(tokens_widget)
+        if hasattr(tokens_widget, "stats_requested"):
+            tokens_widget.stats_requested.connect(self.stats_requested)
         rail_widget.show()
         tokens_widget.setVisible(not self.tokens_folded)
 
-    def set_summary(self, project_count: int, token_words: str, waiting: int = 0) -> None:
+    def set_summary(self, project_count: int, token_words: str, waiting: int = 0,
+                    summary: object | None = None) -> None:
         self.proj_count.setText(str(project_count) if project_count else "0")
+        head_tok = token_words.split(" · ", 1)[0].strip()
         short_tok = token_words.replace("today ", "").strip()
-        self.tokens_count.setText(short_tok)
+        if head_tok == "counting…":
+            self.tokens_count.setText("counting…")
+            self.tokens_count.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
+            self.tokens_delta.hide()
+        else:
+            self.tokens_count.setText(head_tok)
+            self.tokens_count.setStyleSheet(f"color: {self.accent}; background: transparent;")
+            delta = getattr(summary, "delta_pct", None)
+            if delta is not None:
+                sign = "+" if delta >= 0 else ""
+                self.tokens_delta.setText(f"{sign}{delta}%")
+                d_col = look.GREEN if delta > 0 else look.MUTED
+                self.tokens_delta.setStyleSheet(
+                    f"color: {d_col}; background: {look.RAISED}; border: 1px solid {look.LINE};"
+                    f" border-radius: 2px; padding: 0px 4px;"
+                )
+                self.tokens_delta.setToolTip("Today vs prior 6-day daily average")
+                self.tokens_delta.show()
+            else:
+                self.tokens_delta.hide()
+        where = getattr(summary, "where", "") if summary is not None else ""
+        self.tokens_count.setToolTip(f"Today's tokens in {where}" if where else "Today's tokens across all projects")
         dot = "● " if waiting else ""
         parts = [f"»  {dot}Projects"]
         if project_count:
@@ -544,11 +618,13 @@ class ActivityHud(GlassCard):
         self.empty_lbl.setVisible(not items)
         self.badge.setText(str(len(items)))
         self.pill.setText(f"«  Up Next · {len(items)}" if items else "«  Up Next")
-        fm_sub = QFontMetrics(look.ui_font(8.5))
+        fm_title = QFontMetrics(look.ui_font(9.0, bold=True))
+        fm_sub = QFontMetrics(look.ui_font(8.3))
         for item in items[:4]:
             btn = QPushButton()
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setToolTip(item.tooltip or f"{item.title}\n{item.subtitle}")
             btn.setStyleSheet(
                 f"QPushButton {{ background: {look.HOVER}; border: 1px solid {look.LINE};"
                 f" border-radius: {look.RADIUS_SMALL}px; padding: 0px; text-align: left; }}"
@@ -571,15 +647,17 @@ class ActivityHud(GlassCard):
             top = QHBoxLayout()
             top.setContentsMargins(0, 0, 0, 0)
             top.setSpacing(6)
-            name = QLabel(item.title)
-            name.setFont(look.ui_font(9.0, bold=True))
-            name.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
             when = QLabel(item.when)
             when.setFont(look.font(7.6, bold=True))
             when.setStyleSheet(
                 f"color: {look.MUTED}; background: {look.RAISED}; border: 1px solid {look.LINE};"
                 f" border-radius: 2px; padding: 1px 5px;"
             )
+            when_w = when.sizeHint().width()
+            title_txt = fm_title.elidedText(item.title, Qt.TextElideMode.ElideRight, max(80, ACTIVITY_WIDTH - 56 - when_w))
+            name = QLabel(title_txt)
+            name.setFont(look.ui_font(9.0, bold=True))
+            name.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
             top.addWidget(name, 1)
             top.addWidget(when)
             sub_txt = fm_sub.elidedText(item.subtitle, Qt.TextElideMode.ElideRight, ACTIVITY_WIDTH - 58)
@@ -1345,7 +1423,7 @@ class SpaceCanvas(QWidget):
         else:
             lw = min(LEFT_WIDTH, max(206, int(w * 0.22)))
             max_h = max(240, h - SKY_TOP - 76)
-            pref = 532 if not self.left_hud.tokens_folded else 412
+            pref = 554 if not self.left_hud.tokens_folded else 412
             lh = min(max_h, pref)
         place(self.left_hud, QRect(MARGIN, SKY_TOP, lw, lh))
 

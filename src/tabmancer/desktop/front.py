@@ -188,8 +188,8 @@ class WindowFront(QObject):
         return teams.cap_of(session.session_id, state.team if state is not None else None)
 
     def monitoring(self) -> bool:
-        """A team monitor's hands (MainWindow.monitor): it never acts, and its tabs go where the window's go."""
-        return self.window().monitor
+        """The desktop window always acts on its own behalf (the legacy team monitor window was removed)."""
+        return False
 
     def live_ids(self) -> set[str]:
         """The sessions a Claude process has open now, asked just before tabs open (opening.live_ids)."""
@@ -239,14 +239,11 @@ class WindowFront(QObject):
 
     def looked_at(self) -> bool:
         """Whether you are looking at the window: it, or a dialog of its, is the active window and it is not
-        minimised or in the tray (toast.show looks at Windows Terminal's tabs alone); or a team's monitor M
-        opened from it (or a dialog of one) is, wherever the window itself is: the team is in front of you."""
+        minimised or in the tray (toast.show looks at Windows Terminal's tabs alone)."""
         window = self.window()
         active = QApplication.activeWindow()
         if active is None:
             return False
-        if any(active is shown or active.parent() is shown for shown in window.monitors.values()):
-            return True
         return window.isVisible() and not window.isMinimized() and (active is window or active.parent() is window)
 
     # --- what it draws ----------------------------------------------------------------------------
@@ -294,15 +291,8 @@ class WindowFront(QObject):
         HandoverDialog(self.over(), session, then, window.accent).open()
 
     def over(self) -> QWidget:
-        """What a dialog asked for from here shows over: a team's monitor in front whose keys act through this window
-        (H, h twice there), or the monitor of a window that is its hands (never shown); else the window."""
-        window = self.window()
-        mine = [shown for shown in QApplication.topLevelWidgets()
-                if shown.isVisible() and getattr(shown, "hands_ref", lambda: None)() is window]
-        active = QApplication.activeWindow()
-        if any(active is shown for shown in mine):
-            return active
-        return mine[0] if window.monitor and mine else window
+        """What a dialog asked for from here shows over: this window."""
+        return self.window()
 
     def hand_over(self, session: Session, how: str | AskHow = ASK_HOW) -> None:
         """The handover written on a thread of its own (actions.write_handover: a minute or more, the old
@@ -492,7 +482,10 @@ class WindowFront(QObject):
             self.emit("newer", *found)
 
     def found_newer(self, version: str, command: str) -> None:
-        self.window().engine.newer(version, command)
+        window = self.window()
+        window.engine.newer(version, command)
+        if not window.demo:
+            window.show_update_bubble(version, command)
 
     def show_newer(self, version: str) -> None:
         """Beside the name in the top bar while the window is open, as the terminal's top bar has it."""

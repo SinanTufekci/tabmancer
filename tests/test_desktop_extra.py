@@ -31,7 +31,7 @@ def test_only_the_desktop_package_imports_qt():
                if "desktop" not in path.relative_to(SOURCE).parts}
     assert len(outside) > 30  # the whole package was read
     assert {name: found for name, found in outside.items() if found} == {}
-    assert qt_imports(SOURCE / "desktop" / "monitor.py")  # and the scan finds Qt where it is
+    assert qt_imports(SOURCE / "desktop" / "main.py")  # and the scan finds Qt where it is
     assert qt_imports(SOURCE / "desktop" / "main.py")
 
 
@@ -211,39 +211,39 @@ def test_desktop_opens_the_dashboards_window(monkeypatch, capsys):
     with pytest.raises(SystemExit) as out:
         cli.main(["desktop", "shop"])  # a team, without --monitor
     assert out.value.code == 2
-    assert "desktop --monitor shop" in capsys.readouterr().err
+    assert "tabmancer desktop" in capsys.readouterr().err
     assert opened == shown
 
 
 def test_desktop_monitor_of_no_team_says_so_before_any_window(monkeypatch, capsys):
     monkeypatch.setattr(desktop, "available", lambda: True)
-    window = types.ModuleType("tabmancer.desktop.monitor")
+    window = types.ModuleType("tabmancer.desktop.main")
 
-    def run(team, demo=False):
+    def run(**kwargs):
         raise AssertionError("no window for a team that is not there")
 
     window.run = run
-    monkeypatch.setitem(sys.modules, "tabmancer.desktop.monitor", window)
+    monkeypatch.setitem(sys.modules, "tabmancer.desktop.main", window)
     with pytest.raises(SystemExit) as out:
         cli.main(["desktop", "--monitor", "nope"])
     assert out.value.code == 1
     assert "There is no team yet" in capsys.readouterr().err
 
 
-def test_desktop_monitor_hands_the_team_to_the_window(monkeypatch):
+def test_desktop_monitor_opens_the_dashboard_window(monkeypatch):
     from tabmancer import teams
 
     monkeypatch.setattr(desktop, "available", lambda: True)
     teams.save({"shop": teams.new_team("shop", "C:/work/shop", "Add a checkout", teams.parse_members("api: endpoints"))})
     opened = []
-    window = types.ModuleType("tabmancer.desktop.monitor")
-    window.run = lambda team, demo=False, tabs_window="": opened.append((team, demo, tabs_window)) or 0
-    monkeypatch.setitem(sys.modules, "tabmancer.desktop.monitor", window)
-    for argv, team in ((["desktop", "--monitor", "SHOP"], "shop"), (["desktop", "--monitor", "--demo"], "")):
+    window = types.ModuleType("tabmancer.desktop.main")
+    window.run = lambda demo=False, days=14, include_all=False, **kw: opened.append((demo, days, include_all)) or 0
+    monkeypatch.setitem(sys.modules, "tabmancer.desktop.main", window)
+    for argv, is_demo in ((["desktop", "--monitor", "SHOP"], False), (["desktop", "--monitor", "--demo"], True)):
         with pytest.raises(SystemExit) as out:
             cli.main(argv)
         assert out.value.code == 0
-        assert opened.pop() == (team, argv[-1] == "--demo", "")  # the demo's team is made up when it starts
+        assert opened.pop() == (is_demo, 14, False)
 
 
 def m_pressed(monkeypatch, choice, qt):
@@ -316,7 +316,7 @@ def test_the_cli_says_what_m_opens(monkeypatch, capsys):
     monkeypatch.setattr(desktop, "available", lambda: True)
     with pytest.raises(SystemExit) as out:
         cli.main(["desktop", "shop"])  # a team, without --monitor
-    assert out.value.code == 2 and "tabmancer desktop --monitor shop" in capsys.readouterr().err
+    assert out.value.code == 2 and "tabmancer desktop" in capsys.readouterr().err
 
 
 def test_the_extra_is_qt_essentials_alone():
