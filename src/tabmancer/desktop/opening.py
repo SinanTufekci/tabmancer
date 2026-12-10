@@ -108,6 +108,18 @@ class Opener(QObject):
             return
         self.start(self.open_now, self.openings.launches(chosen, self.mode, snap.background), dict(snap.background))
 
+    def open_on_account(self, session: Session, profile, snap: DashSnapshot) -> None:
+        """Resume/open a Claude session on a specific configured Claude account profile."""
+        chosen = self.openings.choose([session])
+        if not chosen:
+            self.say(ALREADY)
+            return
+        launch_one = actions.launch_for(chosen[0], self.mode(chosen[0]),
+                                        snap.background.get(chosen[0].session_id)
+                                        if chosen[0].status is Status.BACKGROUND else None,
+                                        account=profile)
+        self.start(self.open_now, [launch_one], dict(snap.background))
+
     def open_now(self, launches: list[Launch], background: dict[str, dict]) -> None:
         """On a thread of its own: today's claude update first, when it is due and one is Claude Code's;
         then the tabs, leaving out what a Claude process has open now (actions.open_launches)."""

@@ -215,6 +215,12 @@ def fact_rows(session: Session, *, member: tuple[str, str] | None, effort: str, 
     lines, tokens and context, how its process ended and how it opens (with the command line).
     member: (team, member) for a team member's session; launch: how it would open (asked when closed)."""
     rows: list[Row] = [("Folder", [(home_short(session.cwd) or "(none recorded)", TEXT)])]
+    if session.account:
+        from . import accounts
+
+        prof = accounts.profile_for_name(session.account)
+        acct_colour = prof.color if prof is not None and prof.color else accent
+        rows.append(("Account", [(session.account, f"bold {acct_colour}")]))
     if member is not None:
         rows.append(("Team", [(member[0], f"bold {accent}"), (f" · {member[1]}", TEXT)]))
     if session.cli != "claude":

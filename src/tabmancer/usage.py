@@ -68,17 +68,20 @@ def parse(output: str, now: datetime | None = None) -> list[Limit]:
     return limits
 
 
-def read_usage(timeout: float = 45) -> list[Limit]:
+def read_usage(timeout: float = 45, config_dir_override: os.PathLike[str] | str | None = None) -> list[Limit]:
     """Current plan limits, or [] when unavailable (API key use, older CLI, offline)."""
     claude = shutil.which("claude")
     if not claude:
         return []
+    env = None
+    if config_dir_override is not None:
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config_dir_override)}
     try:
         # Cheap safety flags in case a CLI without /usage takes it for a prompt.
         result = subprocess.run(
             [claude, "-p", "/usage", "--model", "haiku", "--tools", "", "--no-session-persistence"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-            check=False, cwd=tempfile.gettempdir(),
+            check=False, cwd=tempfile.gettempdir(), env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return []
@@ -86,11 +89,22 @@ def read_usage(timeout: float = 45) -> list[Limit]:
 
 
 def read_all() -> list[Limit]:
-    """Claude's plan limits, and Codex's too when its sessions are listed (turned on with , or
-    `tabmancer clis enable codex`): a Claude-only setup reads nothing more."""
-    from . import clis
+    """Claude's plan limits (per configured profile when claude_accounts is set), and Codex's too when
+    its sessions are listed (turned on with , or `tabmancer clis enable codex`): a Claude-only setup
+    reads nothing more."""
+    from . import accounts, clis
 
-    return read_usage() + (read_codex() if "codex" in clis.enabled() else [])
+    profiles = accounts.claude_profiles()
+    if len(profiles) > 1:
+        limits: list[Limit] = []
+        for prof in profiles:
+            for item in read_usage(config_dir_override=prof.dir):
+                limits.append(Limit(f"{prof.name} {item.label}", item.percent, item.resets, item.resets_text))
+    elif len(profiles) == 1:
+        limits = read_usage(config_dir_override=profiles[0].dir)
+    else:
+        limits = read_usage()
+    return limits + (read_codex() if "codex" in clis.enabled() else [])
 
 
 # --- Codex ---------------------------------------------------------------------------------

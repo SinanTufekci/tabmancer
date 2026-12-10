@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from . import (
+    accounts,
     actor,
     clis,
     context,
@@ -243,19 +244,54 @@ def resumes(launch: Launch) -> bool:
     return launch.cli == "claude" and launch.mode in (Mode.RESUME, Mode.AUTO) and bool(launch.session_id)
 
 
+def resume_account_warning(session: Session, account: accounts.ClaudeProfile | None = None) -> str:
+    """Warning if resuming/opening session on account (or its own configured Claude profile) violates
+    allowed_folders, else ''."""
+    if session.cli != "claude":
+        return ""
+    profile = account
+    if profile is None and session.account:
+        profile = accounts.profile_for_name(session.account)
+    if profile is None and session.account_dir:
+        profile = accounts.profile_for_dir(session.account_dir)
+    if profile is None:
+        return ""
+    return accounts.folder_warning(profile, session.cwd)
+
+
 def launch_for(session: Session, mode: Mode, job: dict | None = None,
-               saved: dict[str, teams.Team] | None = None) -> Launch:
+               saved: dict[str, teams.Team] | None = None, *,
+               account: accounts.ClaudeProfile | None = None) -> Launch:
     """How a closed session opens, in `mode` (the front end's pick for it): a team member's as that
     member (teams.as_member), one tabmancer opened with an effort at that effort again (picks.resumed).
     One running in the background (`job`, its entry in `claude agents`) is attached to, as its preview
-    says: resumed, it was dropped as open already, and nothing opened; a member's in its team's window."""
+    says: resumed, it was dropped as open already, and nothing opened; a member's in its team's window.
+
+    When `account` is passed (or `session.account_dir` is set from config.json `claude_accounts`),
+    sets CLAUDE_CONFIG_DIR on Launch.env; resuming on a different Claude account copies the transcript
+    into the target profile's projects dir first unless already shared.
+    """
     title = clip(f"{session.project}: {session.title}", 48)
+    env: tuple[tuple[str, str], ...] = ()
+    if session.cli == "claude":
+        target_dir = ""
+        if account is not None:
+            target_dir = str(account.dir)
+            if (mode in (Mode.RESUME, Mode.AUTO, Mode.FORK)
+                    and session.path is not None and session.path.is_file()):
+                src_profile = accounts.profile_for_dir(session.path)
+                if src_profile is None or src_profile.dir != account.dir:
+                    accounts.copy_transcript_to_profile(session.path, account)
+        elif session.account_dir:
+            target_dir = session.account_dir
+        if target_dir:
+            env = (("CLAUDE_CONFIG_DIR", target_dir),)
     if session.status is Status.BACKGROUND and job and job.get("id"):
         return Launch(title=title, cwd=session.cwd, mode=Mode.ATTACH, session_id=str(job["id"]), cli=session.cli,
-                      window=teams.window_of(session, saved))
+                      env=env, window=teams.window_of(session, saved))
     return picks.resumed(teams.as_member(session, Launch(
         title=title, cwd=session.cwd, mode=mode, session_id=session.session_id, cli=session.cli,
-        prompt=continue_prompt(session.status) if mode is Mode.AUTO else None), saved),
+        prompt=continue_prompt(session.status) if mode is Mode.AUTO else None, env=env), saved),
         context=session.context or 0)
 
 

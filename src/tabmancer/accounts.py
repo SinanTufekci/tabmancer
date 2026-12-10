@@ -16,11 +16,22 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import codex
+
+
+@dataclass(frozen=True)
+class ClaudeProfile:
+    """A configured Claude Code account profile (config.json 'claude_accounts')."""
+
+    name: str
+    dir: Path
+    color: str = ""
+    allowed_folders: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -33,6 +44,8 @@ class Account:
     org_id: str = ""      # organizationUuid
     org_name: str = ""    # organizationName
     org_type: str = ""    # organizationType: "claude_max", "claude_team"...
+    profile: str = ""     # configured profile name from claude_accounts (e.g. "Personal", "Work")
+    color: str = ""       # optional hex accent color for the profile
 
     @property
     def key(self) -> str:
@@ -54,11 +67,160 @@ PLANS = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claud
 ORGANISATIONS = {"claude_team", "claude_enterprise"}  # seats in an organisation's plan, not your own
 
 
+def _norm_path(path: str | Path) -> str:
+    expanded = os.path.expanduser(os.path.expandvars(str(path)))
+    return os.path.normcase(os.path.normpath(os.path.abspath(expanded)))
+
+
+def claude_profiles() -> list[ClaudeProfile]:
+    """Configured Claude Code account profiles from config.json 'claude_accounts' (issue #1).
+
+    Each entry has 'name', 'dir', optional 'color' (or 'colour'), and optional 'allowed_folders'.
+    Returns [] when not configured so single-account setups behave identically to before.
+    """
+    from .config import read_json
+
+    saved = read_json("config.json")
+    raw = saved.get("claude_accounts") if isinstance(saved, dict) else None
+    if not isinstance(raw, list):
+        return []
+    out: list[ClaudeProfile] = []
+    seen_dirs: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        raw_dir = str(entry.get("dir") or "").strip()
+        if not raw_dir:
+            continue
+        folder = Path(os.path.expanduser(os.path.expandvars(raw_dir)))
+        norm = _norm_path(folder)
+        if norm in seen_dirs:
+            continue
+        seen_dirs.add(norm)
+        name = str(entry.get("name") or "").strip() or folder.name or "Claude"
+        color = str(entry.get("color") or entry.get("colour") or "").strip()
+        allowed_raw = entry.get("allowed_folders")
+        allowed = tuple(str(p).strip() for p in allowed_raw if isinstance(p, str) and p.strip()) \
+            if isinstance(allowed_raw, list) else ()
+        out.append(ClaudeProfile(name=name, dir=folder, color=color, allowed_folders=allowed))
+    return out
+
+
+def save_claude_profiles(profiles: list[ClaudeProfile]) -> None:
+    """Persist configured Claude Code account profiles to config.json 'claude_accounts'."""
+    from .config import merge_json
+
+    items = []
+    for p in profiles:
+        row: dict[str, object] = {"name": p.name, "dir": str(p.dir)}
+        if p.color:
+            row["color"] = p.color
+        if p.allowed_folders:
+            row["allowed_folders"] = list(p.allowed_folders)
+        items.append(row)
+    merge_json("config.json", claude_accounts=items)
+
+
+def profile_for_name(name: str, profiles: list[ClaudeProfile] | None = None) -> ClaudeProfile | None:
+    """Look up a configured Claude profile by name (case-insensitive)."""
+    if not name:
+        return None
+    wanted = name.strip().casefold()
+    for p in (claude_profiles() if profiles is None else profiles):
+        if p.name.casefold() == wanted:
+            return p
+    return None
+
+
+def profile_for_dir(path: str | Path | None, profiles: list[ClaudeProfile] | None = None) -> ClaudeProfile | None:
+    """Match a config folder or any file beneath it (e.g. a transcript path) to its ClaudeProfile."""
+    if not path:
+        return None
+    target = _norm_path(path)
+    best: tuple[int, ClaudeProfile] | None = None
+    for p in (claude_profiles() if profiles is None else profiles):
+        base = _norm_path(p.dir)
+        if (target == base or target.startswith(base + os.sep)) and (best is None or len(base) > best[0]):
+            best = (len(base), p)
+    return best[1] if best is not None else None
+
+
+def folder_allowed(profile: ClaudeProfile, cwd: str) -> bool:
+    """Whether cwd is permitted by profile.allowed_folders (always True when none are configured)."""
+    if not profile.allowed_folders or not cwd:
+        return True
+    target = _norm_path(cwd)
+    for allowed in profile.allowed_folders:
+        base = _norm_path(allowed)
+        if target == base or target.startswith(base + os.sep):
+            return True
+    return False
+
+
+def folder_warning(profile: ClaudeProfile, cwd: str) -> str:
+    """Warning message if cwd is outside profile.allowed_folders, else ''."""
+    if folder_allowed(profile, cwd):
+        return ""
+    roots = ", ".join(profile.allowed_folders)
+    return f"'{cwd}' is outside {profile.name}'s allowed folders ({roots})."
+
+
+def copy_transcript_to_profile(session_path: Path, target_profile: ClaudeProfile) -> Path:
+    """Copy a Claude session transcript (and subagents dir if present) into target_profile's projects dir
+    so `claude --resume <id>` can run under CLAUDE_CONFIG_DIR=<target_profile.dir>.
+
+    If source and destination already point to the same file (e.g. shared via NTFS junction or symlink),
+    no copy is performed.
+    """
+    project_slug = session_path.parent.name
+    dest_dir = target_profile.dir / "projects" / project_slug
+    dest = dest_dir / session_path.name
+    if dest.exists():
+        try:
+            if os.path.samefile(session_path, dest):
+                return dest
+        except OSError:
+            pass
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(session_path, dest)
+    src_sub = session_path.with_suffix("") / "subagents"
+    if src_sub.is_dir():
+        dst_sub = dest.with_suffix("") / "subagents"
+        shutil.copytree(src_sub, dst_sub, dirs_exist_ok=True)
+    return dest
+
+
+def claude_file_for(folder: Path) -> Path:
+    """Where a Claude config folder keeps .claude.json: inside the folder when present or for non-default
+    CLAUDE_CONFIG_DIR folders, else in the home folder for the default ~/.claude."""
+    inside = folder / ".claude.json"
+    if inside.is_file():
+        return inside
+    if _norm_path(folder) == _norm_path(Path.home() / ".claude"):
+        return Path.home() / ".claude.json"
+    return inside
+
+
 def claude_file() -> Path:
     """Where Claude Code keeps its settings and account: in CLAUDE_CONFIG_DIR when set (a second
     account's folder, say), and then only there; in the home folder otherwise."""
     folder = os.environ.get("CLAUDE_CONFIG_DIR")
     return Path(folder) / ".claude.json" if folder else Path.home() / ".claude.json"
+
+
+def claude_for_dir(folder: Path, *, profile_name: str = "", color: str = "") -> Account | None:
+    account = _read(claude_file_for(folder)).get("oauthAccount")
+    if not isinstance(account, dict) or not account.get("emailAddress"):
+        return None
+    plan = PLANS.get(str(account.get("organizationType") or ""), "")
+    tier = str(account.get("organizationRateLimitTier") or "")
+    for size in ("20x", "5x"):  # Max comes in two sizes, said only by the rate limit tier
+        if plan == "Max" and tier.endswith(size):
+            plan = f"Max {size}"
+    return Account("claude", str(account["emailAddress"]), plan,
+                   *(str(account.get(name) or "") for name in
+                     ("accountUuid", "organizationUuid", "organizationName", "organizationType")),
+                   profile=profile_name, color=color)
 
 
 _read_before: dict[Path, tuple[tuple[int, int], dict]] = {}
@@ -141,10 +303,18 @@ def codex_account() -> Account | None:
 
 
 def signed_in() -> list[Account]:
-    """Claude Code's account, then Codex's when its sessions are listed (turned on with ,)."""
+    """Claude Code's account(s), then Codex's when its sessions are listed (turned on with ,)."""
     from . import clis
 
-    found = [claude()]
+    profiles = claude_profiles()
+    if profiles:
+        found: list[Account | None] = [
+            claude_for_dir(p.dir, profile_name=p.name, color=p.color) for p in profiles
+        ]
+        if not any(found):
+            found = [claude()]
+    else:
+        found = [claude()]
     if "codex" in clis.enabled():
         found.append(codex_account())
     return [account for account in found if account is not None]

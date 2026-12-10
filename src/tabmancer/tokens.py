@@ -29,7 +29,7 @@ from functools import cached_property
 from pathlib import Path
 
 from .config import config_dir, read_json, write_json
-from .sessions import EDIT_TOOLS, _glob, claude_dir
+from .sessions import EDIT_TOOLS, _glob, claude_dirs
 
 CACHE_FILE = "tokens.json"
 CACHE_FORMAT = 2  # bump when the row layout changes
@@ -578,9 +578,19 @@ def _files(cutoff: float) -> list[tuple[Path, str, str]]:
     on = clis.enabled()
     found: list[tuple[Path, str, str]] = []
     if "claude" in on:
-        projects = claude_dir() / "projects"
-        found += [(p, p.stem, "claude") for p in _glob(projects, "*/*.jsonl")]
-        found += [(p, p.parent.parent.name, "claude") for p in _glob(projects, "*/*/subagents/*.jsonl")]
+        seen_real: set[str] = set()
+        for folder, _profile in claude_dirs():
+            projects = folder / "projects"
+            for p, sid in ([(p, p.stem) for p in _glob(projects, "*/*.jsonl")]
+                           + [(p, p.parent.parent.name) for p in _glob(projects, "*/*/subagents/*.jsonl")]):
+                try:
+                    real = os.path.normcase(str(p.resolve()))
+                except OSError:
+                    continue
+                if real in seen_real:
+                    continue
+                seen_real.add(real)
+                found.append((p, sid, "claude"))
     if "codex" in on:
         from . import codex
 

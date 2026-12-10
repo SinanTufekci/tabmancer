@@ -27,7 +27,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 
 CACHE_FILE = "index.json"
 Progress = Callable[[int, int], None]  # told (read, of) as files are read
-CACHE_FORMAT = 11  # bump when Session or the parser changes shape (11: the context size; 10: the organisation, the sensitive tools)
+CACHE_FORMAT = 12  # bump when Session or the parser changes shape (12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -156,6 +156,8 @@ class Session:
     org: str = ""
     sensitive: list[str] = field(default_factory=list)  # what its tool calls read: "mail", "browser"... (SENSITIVE)
     last_action: str = ""  # compact label of the latest tool call (e.g. "Edit auth.ts", "Run pytest")
+    account: str = ""  # configured Claude account profile name (e.g. "Personal", "Work"), "" for default single-dir
+    account_dir: str = ""  # CLAUDE_CONFIG_DIR folder this session came from when configured in claude_accounts
 
     @property
     def project(self) -> str:
@@ -262,16 +264,42 @@ def claude_dir() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
+def claude_dirs() -> list[tuple[Path, str]]:
+    """Every Claude Code config folder to scan: [(dir, profile_name), ...].
+    Uses config.json 'claude_accounts' when configured, else [(claude_dir(), '')]."""
+    from . import accounts
+
+    profiles = accounts.claude_profiles()
+    if profiles:
+        return [(p.dir, p.name) for p in profiles]
+    return [(claude_dir(), "")]
+
+
+def _tag_account(session: Session) -> None:
+    """Attach configured Claude profile name & dir to a Claude session when claude_accounts is set."""
+    if session.cli != "claude" or not session.path:
+        return
+    from . import accounts
+
+    prof = accounts.profile_for_dir(session.path)
+    if prof is not None:
+        session.account = prof.name
+        session.account_dir = str(prof.dir)
+
+
 MOST_DAYS = 36500  # how far back --days may look: a hundred years
 
 
 def nothing_found(days: float, include_all: bool, dashboard: bool = False) -> str:
     """Why the list is empty and what to do: a first run should not just show nothing."""
-    where = claude_dir() / "projects"
-    if not where.is_dir():
+    dirs = [folder / "projects" for folder, _ in claude_dirs()]
+    existing = [where for where in dirs if where.is_dir()]
+    if not existing:
+        where = dirs[0]
         start = "press n" if dashboard else "run `tabmancer --demo` to see made-up ones"
         return (f"No Claude Code sessions yet: there is no {where}. Start one with `claude` in a project "
                 f"folder, or {start}.")
+    where = existing[0]
     more = [f"--days {min(MOST_DAYS, max(60, round(days * 2)))} looks further back"]
     if not include_all:
         more.append("--all adds claude -p, desktop app and IDE sessions")
@@ -530,6 +558,7 @@ def read_session(path: Path, strict: bool = False, follow: bool = False) -> Sess
     except Exception as error:  # noqa: BLE001 - a shape this version cannot read: this transcript goes, never the list
         unreadable(error)
         return None
+    _tag_account(session)
     if follow:
         _follow(key, _Followed(read, stat.st_ino, replace(session), tail, real))
     return session
@@ -988,7 +1017,7 @@ def _relative(paths: list[str], cwd: str) -> list[str]:
 
 # --- live sessions ----------------------------------------------------------------
 
-def _agents_json(include_finished: bool = False) -> list[dict] | None:
+def _agents_json(include_finished: bool = False, config_dir_override: Path | None = None) -> list[dict] | None:
     """Open sessions from `claude agents --json`, or None if that is unavailable.
 
     include_finished adds background sessions whose process has ended (`--all`).
@@ -996,11 +1025,14 @@ def _agents_json(include_finished: bool = False) -> list[dict] | None:
     claude = shutil.which("claude")
     if not claude:
         return None
+    env = None
+    if config_dir_override is not None:
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config_dir_override)}
     try:
         result = subprocess.run(
             [claude, "agents", "--json", *(["--all"] if include_finished else [])],
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=15, check=False,
+            errors="replace", timeout=15, check=False, env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         data = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -1010,10 +1042,9 @@ def _agents_json(include_finished: bool = False) -> list[dict] | None:
     return [entry for entry in data if isinstance(entry, dict) and entry.get("sessionId")]
 
 
-def _registry_sessions() -> list[dict]:
-    """Fallback: Claude Code's own pid files in ~/.claude/sessions (internal format)."""
+def _registry_sessions_in(folder: Path) -> list[dict]:
     found = []
-    for path in _glob(claude_dir() / "sessions", "*.json"):
+    for path in _glob(folder / "sessions", "*.json"):
         try:
             info = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1023,16 +1054,41 @@ def _registry_sessions() -> list[dict]:
     return found
 
 
+def _registry_sessions() -> list[dict]:
+    """Fallback: Claude Code's own pid files in each configured Claude folder's sessions/."""
+    found: list[dict] = []
+    seen_ids: set[str] = set()
+    for folder, _name in claude_dirs():
+        for info in _registry_sessions_in(folder):
+            sid = str(info["sessionId"])
+            if sid not in seen_ids:
+                seen_ids.add(sid)
+                found.append(info)
+    return found
+
+
 def live_sessions() -> dict[str, dict]:
     """session id -> record, for every session a Claude process has open right now.
 
     Prefers the CLI's own `claude agents --json`, which also lists background
     sessions; falls back to the internal pid files if the CLI is missing or too old.
     """
-    entries = _agents_json()
-    if entries is None:
-        entries = _registry_sessions()
-    return {entry["sessionId"]: entry for entry in entries}
+    from . import accounts
+
+    profiles = accounts.claude_profiles()
+    if not profiles:
+        entries = _agents_json()
+        if entries is None:
+            entries = _registry_sessions()
+        return {entry["sessionId"]: entry for entry in entries}
+    merged: dict[str, dict] = {}
+    for prof in profiles:
+        entries = _agents_json(config_dir_override=prof.dir)
+        if entries is None:
+            entries = _registry_sessions_in(prof.dir)
+        for entry in entries:
+            merged[entry["sessionId"]] = entry
+    return merged
 
 
 def mark_live(session: Session, info: dict | None) -> None:
@@ -1063,7 +1119,11 @@ def mark_live(session: Session, info: dict | None) -> None:
 
 
 def transcript_path(session_id: str) -> Path | None:
-    return next(iter(_glob(claude_dir() / "projects", f"*/{session_id}.jsonl")), None)
+    for folder, _name in claude_dirs():
+        found = next(iter(_glob(folder / "projects", f"*/{session_id}.jsonl")), None)
+        if found is not None:
+            return found
+    return None
 
 
 # --- discovery --------------------------------------------------------------------
@@ -1153,13 +1213,23 @@ def find_sessions(days: float = 14, include_all: bool = False, quick: bool = Fal
     progress: how many of Claude Code's transcripts are read, of how many (_read_cached).
     """
     cutoff = (datetime.now() - timedelta(days=days)).timestamp()
-    paths = []
-    for path in _glob(claude_dir() / "projects", "*/*.jsonl"):
-        try:
-            if path.stat().st_mtime >= cutoff:
-                paths.append(path)
-        except OSError:
-            continue
+    paths: list[Path] = []
+    path_account: dict[str, tuple[str, str]] = {}
+    seen_real: set[str] = set()
+    for folder, profile_name in claude_dirs():
+        for path in _glob(folder / "projects", "*/*.jsonl"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    continue
+                real = os.path.normcase(str(path.resolve()))
+            except OSError:
+                continue
+            if real in seen_real:
+                continue  # shared across profiles (e.g. NTFS junction): list once
+            seen_real.add(real)
+            paths.append(path)
+            if profile_name:
+                path_account[str(path)] = (profile_name, str(folder))
     from . import clis, teams
 
     on = clis.enabled()
@@ -1174,6 +1244,18 @@ def find_sessions(days: float = 14, include_all: bool = False, quick: bool = Fal
                 live_query = pool.submit(live_sessions)  # spawns the CLI; overlap it with parsing
                 sessions = _read_cached(paths, progress=progress)
                 live = live_query.result()
+        if path_account:
+            # Stamp profile metadata (even for cached sessions) and deduplicate identical session IDs
+            # that were copied between two Claude accounts, keeping the newest copy.
+            by_sid: dict[str, Session] = {}
+            for s in sessions:
+                acct = path_account.get(str(s.path))
+                if acct is not None:
+                    s.account, s.account_dir = acct
+                prev = by_sid.get(s.session_id)
+                if prev is None or s.last_active >= prev.last_active:
+                    by_sid[s.session_id] = s
+            sessions = list(by_sid.values())
     others = [name for name in on if name != "claude"]
     if "agy" not in others and teams.has_cli("agy"):
         others.append("agy")
