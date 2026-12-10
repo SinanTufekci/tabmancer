@@ -1737,19 +1737,29 @@ def live_names() -> dict[str, dict]:
 def _agy_live_state(session: Session | None, presence: dict) -> str:
     """Live state for a running agy team member: needs your OK when a step waits for it (a permission
     prompt in its tab: it looks busy otherwise, and its turn never ends), resting when listening, busy
-    when active, else idle."""
+    when its conversation db or transcript says it is working, aside with background work, else idle."""
     from . import agy
 
-    if session is not None and agy.waiting_for_you(session.session_id):
+    status = agy._newest_step(session.session_id) if session is not None else None
+    if status == agy.STEP_WAITING:
         return "permission"
     if presence.get("listening"):
         return "resting"
-    if session is not None and session.path is not None and session.path.suffix == ".jsonl":
-        meta = agy._read_transcript(session.path)
-        if meta.get("busy"):
-            return "busy"
-    if session is not None and session.status is Status.CUT_OFF:
+    if status in agy.STEP_AT_WORK:
         return "busy"
+    if status == agy._DB_LOCKED and session is not None and session.live_state:
+        return session.live_state
+    if session is not None:
+        tpath = (session.path if session.path is not None and session.path.suffix == ".jsonl"
+                 else agy.transcript_path(session.session_id))
+        if tpath is not None and tpath.is_file():
+            meta = agy._read_transcript(tpath)
+            if meta.get("busy"):
+                return "busy"
+        if session.status is Status.CUT_OFF:
+            return "busy"
+        if session.aside or agy.background_work(session.session_id):
+            return "aside"
     return "idle"
 
 
@@ -1899,16 +1909,21 @@ def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str
     received: list[Message] = []
     sent: list[Message] = []
     for member, session in sessions.items():
-        if session is None or session.path is None:
+        if session is None:
             continue
         if session.cli == "codex":
             continue  # not a Claude transcript: what it was sent is on the bus, read below
         if session.cli == "agy":
             from . import agy
 
-            for event in agy.user_events(session.path):
-                sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
-                received.append(Message(event["at"], sender, member, _shorten(_strip_team_tag(event["text"]), 400)))
+            tpath = (session.path if session.path is not None and session.path.suffix == ".jsonl"
+                     else agy.transcript_path(session.session_id))
+            if tpath is not None:
+                for event in agy.user_events(tpath):
+                    sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
+                    received.append(Message(event["at"], sender, member, _shorten(_strip_team_tag(event["text"]), 400)))
+            continue
+        if session.path is None:
             continue
         for event in _events(session.path):
             if event["kind"] == "in":

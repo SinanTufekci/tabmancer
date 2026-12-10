@@ -1069,6 +1069,12 @@ def main(argv: list[str] | None = None, standalone: bool = False) -> int:
     folder is the one it lies in unless TABMANCER_BUS_DIR says otherwise."""
     import argparse
 
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
     if standalone and not os.environ.get(BUS_ENV):
         os.environ[BUS_ENV] = str(Path(__file__).resolve().parent.parent)
     parser = argparse.ArgumentParser(prog=CLI_FILE)

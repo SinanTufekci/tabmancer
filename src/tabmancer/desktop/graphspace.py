@@ -74,7 +74,6 @@ from .teamgraph import (
     clamp,
     ease,
     ease_out,
-    flight_seconds,
     glow,
     in_out,
     mixed,
@@ -119,7 +118,7 @@ NAMES_FROM = 0.45  # farther out than this the dots' words fade out (the hovered
 NAMES_FADE = 0.07  # over this much zoom under NAMES_FROM
 # Two dots' words never sit on each other: the lower one of these goes (its model line first), the hovered dot
 # and its neighbours always kept.
-RANKS = {"needs": 1, "lead": 2, "working": 3}  # 0: lit; the rest 4
+RANKS = {"needs": 1, "lead": 2, "working": 3, "aside": 3}  # 0: lit; the rest 4
 LABEL_FROM = 0.6  # a team's name says only who needs you ('1 !') when the view is farther out than this
 HALO = 1.5  # the ground round each word: a link passing under it stays under it
 FOOT = 20.0
@@ -131,8 +130,8 @@ TEAM_PX = 12  # a team's name, the same size at any zoom
 TEAM_ABOVE = 36.0  # pixels from its highest dot's top to its name's (clears aura + context bar)
 NARROW = QSize(160, 150)  # under this the Teams cards stand in for the space
 CLIS = {cli: clis.short(cli) for cli in ("claude", "agy", "codex")}  # the foot's key to the shapes
-STATES = {"needs": "needs", "working": "working", "stopped": "stopped", "resting": "idle"}  # teamgraph.standing's
-TEAM_WORDS = (("needs", "needs you"), ("working", "working"), ("stopped", "stopped"))  # two at most, in this order
+STATES = {"needs": "needs", "working": "working", "aside": "aside", "stopped": "stopped", "resting": "idle"}  # teamgraph.standing's
+TEAM_WORDS = (("needs", "needs you"), ("working", "working"), ("aside", "bg"), ("stopped", "stopped"))  # two at most, in this order
 
 HAZE = 96  # a team's tint: one soft disc made once and drawn at each size (a gradient each frame cost 1.4 ms)
 HAZE_RECT = QRectF(0, 0, HAZE, HAZE)
@@ -556,6 +555,24 @@ class SmokePuff:
 
 
 @dataclass
+class SpaceRing:
+    """Time-bounded expanding or contracting luminous halo ring in world coordinates."""
+
+    x: float
+    y: float
+    r0: float
+    r1: float
+    born: float
+    life: float
+    colour: str
+    width: float = 1.6
+    alpha: float = 210.0
+    glow_alpha: float = 0.0
+    dashed: bool = False
+    key: str = ""  # if non-empty, tracks the live node's (x, y) while layout settles
+
+
+@dataclass
 class Camera:
     x: float = 0.0
     y: float = 0.0
@@ -736,6 +753,8 @@ class GraphSpace(QWidget):
         self.user_shots: list[UserShot] = []  # user-sent smoke-wave projectile shots
         self.smoke: list[SmokePuff] = []  # billowing smoke waves & embers behind UserShots
         self.ripples: list[tuple[str, float, str]] = []  # receiver, when, colour
+        self.space_rings: list[SpaceRing] = []  # lifecycle halo rings (spawn, leave, needs ping, team join)
+        self._last_user_shot: dict[str, float] = {}  # target key -> last shoot_to_session timestamp (dedup poll)
         self._last_flight_rects: list[QRect] = []  # previous frame's dirty rects to avoid particle smears
         self.pinned_positions: dict[str, tuple[float, float]] = {}  # session_id -> pinned world (x, y)
         self.hovered: str | None = None
@@ -801,27 +820,51 @@ class GraphSpace(QWidget):
              teams_known: int | None = None) -> None:
         """The open members now, and the wires between them (pair: (kind, messages)): members come, go and
         change; a wire new since the last call is born; nothing moves when nothing changed."""
+        was_read = self.read
         if not self.read:  # read once: the words before it go (drawn again, even with nothing to show)
             self.read = True
             self.redraw()
         now, nodes = self.now(), self.space.nodes
         self.teams_known = len({m.team for m in members}) if teams_known is None else teams_known
         wanted = {m.key: m for m in members}
+        animate = self.lively() and (self.shown_once or (was_read and bool(wanted)))
         before = set(self.teams())
         touched: set[str] = set()  # the teams whose links are made again
         activity_pulses: list[tuple[str, str]] = []
         restyled = False
+        # Detect sessions migrating across keys (e.g. lone '/sid' -> team 'shop/api') so they glide smoothly
+        wanted_by_sid = {m.session: m.key for m in members if m.session}
+        migrated: dict[str, tuple[float, float, str]] = {}
         for key, node in list(nodes.items()):
             if key != YOU and node.gone is None and key not in wanted:
-                self.leave(node, now)
-                touched.add(node.team)
+                new_key = wanted_by_sid.get(node.session) if node.session else None
+                if new_key and new_key not in nodes:
+                    migrated[new_key] = (node.x, node.y, node.team)
+                    if self.hovered == key:
+                        self.hovered = new_key
+                    if self.chosen == key:
+                        self.chosen = new_key
+                    self.drop(key)
+                    touched.add(node.team)
+                else:
+                    self.leave(node, now, animate=animate)
+                    touched.add(node.team)
         for key, m in wanted.items():
             node = nodes.get(key)
             if node is None or node.gone is not None:
-                self.open(m, node, now)
+                mig = migrated.get(key)
+                self.open(m, node, now, from_pos=(mig[0], mig[1]) if mig is not None else None)
                 touched.add(m.team)
+                created = nodes[key]
+                if animate and created.live:
+                    if mig is not None and m.team:
+                        self._spawn_team_join_fx(created, now)
+                    elif mig is None:
+                        self._spawn_arrival_fx(created, now)
                 continue
             prev_activity = node.activity
+            prev_state = node.state
+            prev_live = node.live
             if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
                     node.context, node.activity) != (
                     m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity):
@@ -832,10 +875,23 @@ class GraphSpace(QWidget):
                     m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity)
                 node.measure()
                 restyled = True
+                if animate:
+                    if not prev_live and m.live:
+                        self._spawn_arrival_fx(node, now, resumed=True)
+                    elif prev_live and not m.live:
+                        self._spawn_departure_fx(node, now, dormant_only=True)
+                    elif m.live and prev_state != "needs" and m.state == "needs":
+                        self._spawn_needs_ping(node, now)
+                    elif m.live and prev_state not in ("working", "aside") and m.state in ("working", "aside"):
+                        self._spawn_active_pulse(node, m.state, now)
                 if (m.team and m.live and m.activity and m.activity != prev_activity
                         and m.activity.startswith("Msg → ")):
                     peer = m.activity[len("Msg → "):].strip()
-                    if peer:
+                    if peer == "all":
+                        for other in wanted.values():
+                            if other.team == m.team and other.key != key:
+                                activity_pulses.append((key, other.key))
+                    elif peer:
                         activity_pulses.append((key, f"{m.team}/{peer}"))
         if wanted and YOU not in nodes:
             nodes[YOU] = Node(YOU, "", YOU, False, 0.0, 0.0, -math.inf, scale=self.space.tuning.size)
@@ -849,13 +905,13 @@ class GraphSpace(QWidget):
                 del self.space.links[k]
                 restyled = True
         for team in touched:
-            self.relink(team, now)
-        born = self.wires(links or {}, now)
-        if self._sync_related(now):
+            self.relink(team, now, animate=animate)
+        born = self.wires(links or {}, now, animate=animate)
+        if self._sync_related(now, animate=animate):
             born = True
         if set(self.teams()) != before:
             self.fitting = True
-        if not self.shown_once and wanted:  # the first teams: laid out at once, nothing growing in
+        if not self.shown_once and not was_read and wanted:  # the first cold load: laid out at once, nothing growing in
             self.shown_once = True
             for n in nodes.values():
                 n.born = -math.inf
@@ -864,6 +920,8 @@ class GraphSpace(QWidget):
             self.settle()
             self.redraw()
         elif touched or born:
+            if wanted:
+                self.shown_once = True
             self.changed()
         elif restyled:
             self.redraw()
@@ -871,11 +929,14 @@ class GraphSpace(QWidget):
             if dst_k in nodes and nodes[dst_k].gone is None:
                 self.send(src_k, dst_k)
 
-    def open(self, m: Member, old: Node | None, now: float) -> None:
+    def open(self, m: Member, old: Node | None, now: float, *,
+             from_pos: tuple[float, float] | None = None) -> None:
         nodes = self.space.nodes
         pinned_at = self.pinned_positions.get(m.session) if m.session else None
         if pinned_at is not None:
             at = pinned_at
+        elif from_pos is not None:
+            at = from_pos
         elif old is not None:  # coming back while it shrank away: from where it was
             at = (old.x, old.y)
         else:  # by its team's (a lone session: by itself)
@@ -886,7 +947,8 @@ class GraphSpace(QWidget):
                 reach = max((math.hypot(n.x, n.y) for n in nodes.values()), default=0.0) + 90
                 angle = self.rng.uniform(0, 2 * math.pi)
                 at = (reach * math.cos(angle), reach * math.sin(angle))
-        node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], now if self.lively() else -math.inf, m.state,
+        born = -math.inf if (from_pos is not None or not self.lively()) else now
+        node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], born, m.state,
                     m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project, live=m.live,
                     context=m.context, activity=m.activity, pinned=pinned_at is not None)
         node.measure()
@@ -960,7 +1022,7 @@ class GraphSpace(QWidget):
         self.changed()
         return count
 
-    def leave(self, node: Node, now: float) -> None:
+    def leave(self, node: Node, now: float, *, animate: bool = False) -> None:
         node.fx = node.fy = None
         if self.hovered == node.key:
             self.hovered = None
@@ -968,6 +1030,8 @@ class GraphSpace(QWidget):
             self.chosen = None
         if self.lively():
             node.gone = now
+            if animate and node.live:
+                self._spawn_departure_fx(node, now, dormant_only=False)
         else:
             self.drop(node.key)
 
@@ -975,7 +1039,7 @@ class GraphSpace(QWidget):
         self.space.nodes.pop(key, None)
         self.space.links = {k: v for k, v in self.space.links.items() if key not in k}
 
-    def relink(self, team: str, now: float) -> None:
+    def relink(self, team: str, now: float, *, animate: bool = False) -> None:
         """A team's own links: its lead to each member; nobody leading, every two members (drawn not). Lone
         sessions are no team: none."""
         if not team:
@@ -997,7 +1061,11 @@ class GraphSpace(QWidget):
         for k, kind in wanted.items():
             link = self.space.links.get(k)
             if link is None:
-                self.space.links[k] = Link(k[0], k[1], kind, now if self.lively() else -math.inf)
+                born_link = Link(k[0], k[1], kind, now if self.lively() else -math.inf)
+                if animate and kind == "lead":
+                    born_link.lit_at = now
+                    born_link.lit = self.tint(team)
+                self.space.links[k] = born_link
             elif link.kind != kind:
                 link.kind = kind
 
@@ -1007,12 +1075,12 @@ class GraphSpace(QWidget):
         if clean == self.related_links:
             return
         self.related_links = clean
-        if self._sync_related(self.now()):
+        if self._sync_related(self.now(), animate=self.lively() and self.shown_once):
             self.changed()
         else:
             self.redraw()
 
-    def _sync_related(self, now: float) -> bool:
+    def _sync_related(self, now: float, *, animate: bool = False) -> bool:
         """Synchronize 'rel' links in space.links with self.related_links for currently alive nodes."""
         by_sid = {n.session: n.key for n in self.space.alive() if n.session}
         wanted: set[tuple[str, str]] = set()
@@ -1027,11 +1095,15 @@ class GraphSpace(QWidget):
                 changed = True
         for k in wanted:
             if k not in self.space.links:
-                self.space.links[k] = Link(k[0], k[1], "rel", now if self.lively() else -math.inf)
+                born_link = Link(k[0], k[1], "rel", now if self.lively() else -math.inf)
+                if animate:
+                    born_link.lit_at = now
+                    born_link.lit = "#c8d0de"
+                self.space.links[k] = born_link
                 changed = True
         return changed
 
-    def wires(self, links: dict[tuple[str, str], tuple[str, int]], now: float) -> bool:
+    def wires(self, links: dict[tuple[str, str], tuple[str, int]], now: float, *, animate: bool = False) -> bool:
         """The bus wires and those to you, with their counts; True when one is new."""
         born = False
         for (a, b), (kind, count) in links.items():
@@ -1041,7 +1113,12 @@ class GraphSpace(QWidget):
                 continue
             link = self.space.links.get(k)
             if link is None:
-                self.space.links[k] = Link(k[0], k[1], kind, now if self.lively() else -math.inf, count)
+                born_link = Link(k[0], k[1], kind, now if self.lively() else -math.inf, count)
+                if animate and kind in ("bus", "you"):
+                    src = ends[0] if ends[0] is not None and ends[0].key != YOU else ends[1]
+                    born_link.lit_at = now
+                    born_link.lit = self.colour_of(src) if src is not None else look.accent()
+                self.space.links[k] = born_link
                 born = True
             elif link.count != count:
                 link.count = count
@@ -1058,12 +1135,16 @@ class GraphSpace(QWidget):
         """A message from a to b: agent-to-agent messages send a crisp packet pulse along their link;
         messages from YOU launch a curved smoke-wave projectile shot."""
         nodes, now = self.space.nodes, self.now()
-        if a == b or a not in nodes or b not in nodes or nodes[a].gone is not None or nodes[b].gone is not None:
+        if a == b or b not in nodes or nodes[b].gone is not None:
             return
         if self.mode == "off":
             return
         if a == YOU:
+            if now - self._last_user_shot.get(b, -math.inf) < 3.0:
+                return
             self._launch_user_shot(nodes[b], look.accent(), now)
+            return
+        if a not in nodes or nodes[a].gone is not None:
             return
         k = pair(a, b)
         new_link = k not in self.space.links
@@ -1079,16 +1160,16 @@ class GraphSpace(QWidget):
             self.redraw()
             return
         length = math.hypot(nodes[a].x - nodes[b].x, nodes[a].y - nodes[b].y) * self.cam.s
-        seconds = max(0.58, flight_seconds(length))
+        seconds = max(0.75, min(1.35, 0.56 + length / 760.0))
         motes: list[StreamMote] = []
-        for i in range(14):
-            delay = min(seconds * 0.34, (i ** 1.15) * 0.018 + self.rng.uniform(0.0, 0.012))
-            dur = max(0.32, (seconds - delay) * self.rng.uniform(0.84, 1.0))
-            lane = self.rng.uniform(-9.5, 9.5)
+        for i in range(16):
+            delay = min(seconds * 0.34, (i ** 1.15) * 0.016 + self.rng.uniform(0.0, 0.012))
+            dur = max(0.38, (seconds - delay) * self.rng.uniform(0.84, 1.0))
+            lane = self.rng.uniform(-10.5, 10.5)
             motes.append(StreamMote(
                 delay=delay, dur=dur, lane=lane, lane2=lane * 0.35,
-                colour=mixed(colour, "#ffffff", 0.55 if i < 4 else self.rng.uniform(0.12, 0.48)).name(),
-                size=self.rng.uniform(1.2, 2.1) if i < 5 else self.rng.uniform(0.85, 1.5),
+                colour=mixed(colour, "#ffffff", 0.58 if i < 5 else self.rng.uniform(0.15, 0.50)).name(),
+                size=self.rng.uniform(1.35, 2.35) if i < 6 else self.rng.uniform(0.95, 1.65),
                 wobble_amp=self.rng.uniform(0.9, 2.2), wobble_freq=self.rng.uniform(9.0, 13.0),
                 wobble_phase=self.rng.uniform(0.0, 2.0 * math.pi),
             ))
@@ -1104,7 +1185,9 @@ class GraphSpace(QWidget):
         target = next((n for n in self.space.alive() if n.session == session_id), None)
         if target is None:
             return False
-        self._launch_user_shot(target, colour or look.accent(), self.now())
+        now = self.now()
+        self._last_user_shot[target.key] = now
+        self._launch_user_shot(target, colour or look.accent(), now)
         return True
 
     def _launch_user_shot(self, target: Node, colour: str, now: float) -> None:
@@ -1256,6 +1339,127 @@ class GraphSpace(QWidget):
                 colour=self.rng.choice(("#f4b962", shot.colour, "#c084fc")), ember=True,
             ))
 
+    def _add_ring(self, ring: SpaceRing) -> None:
+        if len(self.space_rings) < 48:
+            self.space_rings.append(ring)
+
+    def _add_smoke(self, puff: SmokePuff) -> None:
+        if len(self.smoke) < 160:
+            self.smoke.append(puff)
+
+    def _emit_burst_particles(self, x: float, y: float, now: float, colours: tuple[str, ...], *,
+                              embers: int, puffs: int, speed: tuple[float, float],
+                              ember_life: tuple[float, float], mist_cool: str,
+                              upward_vy: float = 0.0) -> None:
+        for i in range(embers):
+            ang = (2.0 * math.pi * i / max(1, embers)) + self.rng.uniform(-0.35, 0.35)
+            spd = self.rng.uniform(*speed)
+            self._add_smoke(SmokePuff(
+                x + math.cos(ang) * 2.0, y + math.sin(ang) * 2.0,
+                math.cos(ang) * spd, math.sin(ang) * spd + upward_vy,
+                r=self.rng.uniform(0.95, 1.55), grow=-0.35,
+                born=now, life=self.rng.uniform(*ember_life),
+                colour=colours[i % len(colours)], ember=True,
+            ))
+        for i in range(puffs):
+            ang = self.rng.uniform(0.0, 2.0 * math.pi)
+            spd = self.rng.uniform(5.0, 12.0)
+            self._add_smoke(SmokePuff(
+                x + math.cos(ang) * 2.5, y + math.sin(ang) * 2.5,
+                math.cos(ang) * spd, math.sin(ang) * spd + upward_vy * 0.6,
+                r=self.rng.uniform(4.2, 6.8), grow=self.rng.uniform(8.0, 13.5),
+                born=now, life=self.rng.uniform(0.45, 0.64),
+                colour=colours[i % len(colours)], cool_colour=mist_cool,
+                angle=self.rng.uniform(0.0, 360.0), spin=self.rng.uniform(-22.0, 22.0),
+                turb=self.rng.uniform(0.0, 2.0 * math.pi),
+            ))
+
+    def _spawn_arrival_fx(self, node: Node, now: float, *, resumed: bool = False) -> None:
+        """Luminous warp-in bloom + stardust burst when a live session opens or resumes."""
+        col = self.colour_of(node)
+        bright = mixed(col, "#ffffff", 0.52).name()
+        r = node.radius
+        self._add_ring(SpaceRing(
+            node.x, node.y, r * 0.35, r + 22.0, now, 0.62,
+            col, width=1.8, alpha=215.0, glow_alpha=68.0, key=node.key,
+        ))
+        self._add_ring(SpaceRing(
+            node.x, node.y, r * 0.55, r + 14.0, now + 0.08, 0.46,
+            bright, width=1.3, alpha=210.0, key=node.key,
+        ))
+        self._emit_burst_particles(
+            node.x, node.y, now, (bright, col, "#f4b962"),
+            embers=5 if resumed else 6, puffs=2,
+            speed=(16.0, 34.0), ember_life=(0.36, 0.56), mist_cool=col,
+        )
+
+    def _spawn_departure_fx(self, node: Node, now: float, *, dormant_only: bool = False) -> None:
+        """Graceful stardust dissolve when a live session closes or leaves the space."""
+        col = self.colour_of(node)
+        muted = mixed(col, look.MUTED, 0.48).name()
+        r = node.radius
+        if dormant_only:
+            self._add_ring(SpaceRing(
+                node.x, node.y, r + 1.0, r + 15.0, now, 0.52,
+                muted, width=1.3, alpha=160.0, dashed=True, key=node.key,
+            ))
+        else:
+            self._add_ring(SpaceRing(
+                node.x, node.y, r + 10.0, max(1.5, r * 0.2), now, 0.48,
+                muted, width=1.4, alpha=165.0, glow_alpha=32.0, key="",
+            ))
+        self._emit_burst_particles(
+            node.x, node.y, now, (muted, col, look.MUTED),
+            embers=4, puffs=2,
+            speed=(8.0, 18.0), ember_life=(0.34, 0.52), mist_cool=look.MUTED, upward_vy=-6.0,
+        )
+
+    def _spawn_needs_ping(self, node: Node, now: float) -> None:
+        """Dual-wave red radar beckon when a live session transitions to needs-you."""
+        r = node.radius
+        bright_red = mixed(look.RED, "#ffffff", 0.38).name()
+        self._add_ring(SpaceRing(
+            node.x, node.y, r + 1.5, r + 25.0, now, 0.72,
+            look.RED, width=1.9, alpha=230.0, glow_alpha=64.0, key=node.key,
+        ))
+        self._add_ring(SpaceRing(
+            node.x, node.y, r + 1.5, r + 17.0, now + 0.16, 0.52,
+            bright_red, width=1.3, alpha=205.0, key=node.key,
+        ))
+        self._emit_burst_particles(
+            node.x, node.y, now, (bright_red, look.RED),
+            embers=4, puffs=0,
+            speed=(18.0, 32.0), ember_life=(0.30, 0.44), mist_cool=look.RED,
+        )
+
+    def _spawn_active_pulse(self, node: Node, state: str, now: float) -> None:
+        """Crisp blue/cyan ignition ring when a session starts working or a background command."""
+        col = look.CYAN if state == "aside" else look.BLUE
+        r = node.radius
+        self._add_ring(SpaceRing(
+            node.x, node.y, r + 1.0, r + 16.0, now, 0.50,
+            col, width=1.6, alpha=190.0, glow_alpha=42.0, dashed=(state == "aside"), key=node.key,
+        ))
+
+    def _spawn_team_join_fx(self, node: Node, now: float) -> None:
+        """Cohesive convergence + expansion fusion ring when a session joins or forms a team."""
+        col = self.tint(node.team)
+        bright = mixed(col, "#ffffff", 0.45).name()
+        r = node.radius
+        self._add_ring(SpaceRing(
+            node.x, node.y, r + 16.0, r + 2.0, now, 0.32,
+            bright, width=1.4, alpha=185.0, key=node.key,
+        ))
+        self._add_ring(SpaceRing(
+            node.x, node.y, r + 2.0, r + 21.0, now + 0.14, 0.54,
+            col, width=1.8, alpha=215.0, glow_alpha=56.0, key=node.key,
+        ))
+        self._emit_burst_particles(
+            node.x, node.y, now, (bright, col),
+            embers=5, puffs=0,
+            speed=(14.0, 28.0), ember_life=(0.34, 0.52), mist_cool=col,
+        )
+
     def changed(self) -> None:
         self.cache = None
         if self.lively():
@@ -1303,7 +1507,7 @@ class GraphSpace(QWidget):
             return
         self.mode = mode
         if not self.lively():
-            self.flights, self.user_shots, self.smoke, self.ripples = [], [], [], []
+            self.flights, self.user_shots, self.smoke, self.ripples, self.space_rings = [], [], [], [], []
             self._last_flight_rects = []
             for n in [n for n in self.space.nodes.values() if n.gone is not None]:
                 self.drop(n.key)
@@ -1327,6 +1531,8 @@ class GraphSpace(QWidget):
             or any(s.lands + GLOW_SECONDS > now for s in self.user_shots)
             or any(now - sp.born < sp.life for sp in self.smoke)
             or any(now - t < RIPPLE_SECONDS for _, t, _ in self.ripples)
+            or any(sr.born + sr.life > now for sr in self.space_rings)
+            or (self.lively() and any(0.0 <= now - link.lit_at < GLOW_SECONDS for link in self.space.links.values()))
         )
 
     def reshaping(self, now: float) -> bool:
@@ -1346,7 +1552,7 @@ class GraphSpace(QWidget):
         return abs(c.x - a.x) * c.s > 0.3 or abs(c.y - a.y) * c.s > 0.3 or abs(c.s - a.s) / a.s > 0.002
 
     def breathing(self) -> bool:
-        return self.lively() and any(n.state in ("working", "needs") for n in self.space.alive())
+        return self.lively() and any(n.state in ("working", "needs", "aside") for n in self.space.alive())
 
     def can_move(self) -> bool:
         return self.isVisible() and not self.window().isMinimized()
@@ -1409,6 +1615,12 @@ class GraphSpace(QWidget):
                             m.trail.pop(0)
             if f.lands <= now and not any(r[0] == f.b and r[1] == f.lands for r in self.ripples):
                 self.ripples.append((f.b, f.lands, f.colour))
+                if b_node is not None:
+                    self._add_ring(SpaceRing(
+                        b_node.x, b_node.y, b_node.radius + 1.5, b_node.radius + 14.0,
+                        f.lands + 0.06, 0.44, mixed(f.colour, "#ffffff", 0.55).name(),
+                        width=1.3, alpha=210.0, glow_alpha=45.0, key=f.b,
+                    ))
                 link = self.space.links.get(pair(f.a, f.b))
                 if link is not None:
                     link.lit_at, link.lit = f.lands, f.colour
@@ -1458,10 +1670,16 @@ class GraphSpace(QWidget):
                 sp.y += sp.vy * dt
             sp.vx *= drag
             sp.vy *= drag
+        for sr in self.space_rings:
+            if sr.key:
+                n = self.space.nodes.get(sr.key)
+                if n is not None:
+                    sr.x, sr.y = n.x, n.y
         self.flights = [f for f in self.flights if f.lands + GLOW_SECONDS > now]
         self.user_shots = [s for s in self.user_shots if s.lands + GLOW_SECONDS > now]
         self.smoke = [sp for sp in self.smoke if now - sp.born < sp.life]
         self.ripples = [r for r in self.ripples if now - r[1] < RIPPLE_SECONDS]
+        self.space_rings = [sr for sr in self.space_rings if sr.born + sr.life > now]
         k = 1 - math.exp(-dt / (FADE_SECONDS / 3))
         for n in self.space.nodes.values():
             n.shade += (self.shade_aim(n) - n.shade) * k
@@ -1503,7 +1721,7 @@ class GraphSpace(QWidget):
             a, b = self.space.nodes.get(f.a), self.space.nodes.get(f.b)
             if a is not None and b is not None:
                 pa, pb = self.to_screen(a.x, a.y), self.to_screen(b.x, b.y)
-                reach = 22 * s + 6
+                reach = 28 * s + 8
                 out.append(QRectF(pa, pb).normalized().adjusted(-reach, -reach, reach, reach).toAlignedRect())
         for shot in self.user_shots:
             ends = self._shot_ends(shot)
@@ -1530,6 +1748,22 @@ class GraphSpace(QWidget):
             n = self.space.nodes.get(key)
             if n is not None:
                 out.append(self.aura_rect(n))
+        for sr in self.space_rings:
+            if now < sr.born or now - sr.born >= sr.life:
+                continue
+            n = self.space.nodes.get(sr.key) if sr.key else None
+            cx, cy = (n.x, n.y) if n is not None else (sr.x, sr.y)
+            spot = self.to_screen(cx, cy)
+            reach = (max(sr.r0, sr.r1) + sr.width + 6.0) * s + 4.0
+            out.append(QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect())
+        if self.lively():
+            for link in self.space.links.values():
+                if 0.0 <= now - link.lit_at < GLOW_SECONDS:
+                    a, b = self.space.nodes.get(link.a), self.space.nodes.get(link.b)
+                    if a is not None and b is not None:
+                        pa, pb = self.to_screen(a.x, a.y), self.to_screen(b.x, b.y)
+                        reach = 32.0 * s + 8.0
+                        out.append(QRectF(pa, pb).normalized().adjusted(-reach, -reach, reach, reach).toAlignedRect())
         return out
 
     def aura_rect(self, n: Node):
@@ -1542,7 +1776,7 @@ class GraphSpace(QWidget):
             self.wake(physics=False)
             return
         for n in self.space.alive():
-            if n.state in ("working", "needs"):
+            if n.state in ("working", "needs", "aside"):
                 self.update(self.aura_rect(n))
 
     def showEvent(self, event) -> None:
@@ -1905,12 +2139,17 @@ class GraphSpace(QWidget):
                     continue
             if leads is None:
                 leads = {n.team: n for n in nodes.values() if n.team and n.lead and n.gone is None}
+            fade = 1.0 - ease_out(since / GLOW_SECONDS)
+            w = self.width_of(link)
+            path = self._link_path(link, a, b, leads)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(tinted(link.lit, 200 * (1 - ease_out(since / GLOW_SECONDS))), self.width_of(link) + 1.6))
-            p.drawPath(self._link_path(link, a, b, leads))
+            p.setPen(QPen(tinted(link.lit, 95 * fade), w + 4.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawPath(path)
+            p.setPen(QPen(tinted(link.lit, 235 * fade), w + 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawPath(path)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         for n in self.space.alive():
-            if n.state not in ("working", "needs"):
+            if n.state not in ("working", "needs", "aside"):
                 continue
             r = n.radius * self.grow(n, now)
             if clip_world is not None:
@@ -1928,6 +2167,16 @@ class GraphSpace(QWidget):
                 p.setPen(QPen(tinted(look.BLUE, 255 * n.shade), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 turn = signs.phase_at(now) if lively else 0.0
                 p.drawArc(ring, int((90 - turn) * 16), -110 * 16)
+            elif n.state == "aside":
+                b = 0.5 - 0.5 * math.cos(2 * math.pi * now / 4.2) if lively else 0.5
+                _draw_glow(p, spot, r * 0.55, r + 9 + 4 * b, look.CYAN, (28 + 26 * b) * n.shade)
+                ring = QRectF(spot.x() - r - 4, spot.y() - r - 4, 2 * r + 8, 2 * r + 8)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                pen = QPen(tinted(look.CYAN, 215 * n.shade), 1.8, Qt.PenStyle.DashLine, Qt.PenCapStyle.RoundCap)
+                pen.setDashPattern([3.2, 4.0])
+                p.setPen(pen)
+                turn = (signs.phase_at(now) * 0.45) if lively else 0.0
+                p.drawArc(ring, int((90 - turn) * 16), -360 * 16)
             elif n.state == "needs" and lively:
                 share = (now / NEEDS_PERIOD) % 1
                 reach = r + 3 + ease_out(share) * 12
@@ -1946,6 +2195,33 @@ class GraphSpace(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(tinted(colour, 200 * (1 - e)), 1.5))
             p.drawEllipse(QPointF(n.x, n.y), n.radius + 2 + e * 14, n.radius + 2 + e * 14)
+        for sr in self.space_rings:
+            if now < sr.born or now - sr.born >= sr.life:
+                continue
+            n = nodes.get(sr.key) if sr.key else None
+            cx, cy = (n.x, n.y) if n is not None else (sr.x, sr.y)
+            frac = (now - sr.born) / max(1e-4, sr.life)
+            e = ease_out(frac)
+            rad = sr.r0 + (sr.r1 - sr.r0) * e
+            if rad <= 0.2:
+                continue
+            reach = max(sr.r0, sr.r1) + sr.width + 6.0
+            if clip_world is not None and not clip_world.intersects(QRectF(cx - reach, cy - reach, 2 * reach, 2 * reach)):
+                continue
+            fade = (1.0 - frac) ** 1.35
+            alpha = sr.alpha * fade
+            if alpha <= 1.0:
+                continue
+            spot = QPointF(cx, cy)
+            if sr.glow_alpha > 0.0:
+                _draw_glow(p, spot, rad * 0.45, rad + 5.5, sr.colour, sr.glow_alpha * fade)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            pen = QPen(tinted(sr.colour, alpha), sr.width,
+                       Qt.PenStyle.DashLine if sr.dashed else Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            if sr.dashed:
+                pen.setDashPattern([3.2, 3.8])
+            p.setPen(pen)
+            p.drawEllipse(spot, rad, rad)
 
     def draw_over(self, p: QPainter, now: float) -> None:
         """The dots and their words (and the foot): nothing here moves while the space is still.
@@ -1975,6 +2251,7 @@ class GraphSpace(QWidget):
             if n.live:
                 if self.canvas_mode:
                     aura_col = (look.BLUE if n.state == "working" else look.RED if n.state == "needs"
+                                else look.CYAN if n.state == "aside"
                                 else look.AMBER if n.state == "stopped" else tint)
                     aura_a = (62 if n.state != "idle" else 46) * n.shade * min(1.0, g * 1.4)
                     _draw_glow(p, spot, r * 0.55, r + 12.5, aura_col, aura_a)
@@ -1985,6 +2262,11 @@ class GraphSpace(QWidget):
                 elif n.state == "needs":  # clearly red when still: the pulse goes out from it
                     p.setPen(QPen(tinted(look.RED, 0.92 * alpha), 1.7))
                     p.drawEllipse(spot, r + 3.2, r + 3.2)
+                elif n.state == "aside" and not self.lively():  # crisp static cyan dashed ring when calm/off
+                    pen_bg = QPen(tinted(look.CYAN, 0.88 * alpha), 1.5, Qt.PenStyle.DashLine)
+                    pen_bg.setDashPattern([3.0, 3.6])
+                    p.setPen(pen_bg)
+                    p.drawEllipse(spot, r + 3.8, r + 3.8)
                 if self.canvas_mode:
                     # N5 Bioluminescent Soft Aura core: pre-rendered supersampled sprite + crisp stroke
                     core = _n5_core_sprite(n.cli, tint, max(4, round(r * 2.0)))
@@ -2022,6 +2304,22 @@ class GraphSpace(QWidget):
                     p.drawEllipse(badge, br + 1.2, br + 1.2)
                     p.setBrush(tinted(look.GREEN, alpha))
                     p.drawEllipse(badge, br, br)
+                elif n.state == "aside" and r >= 4.0:
+                    # Crisp cyan background-command badge (dark halo + cyan pill + play triangle)
+                    badge = QPointF(spot.x() + r * 0.78, spot.y() - r * 0.78)
+                    br = max(3.5, r * 0.42)
+                    p.setBrush(QColor(look.GROUND))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawEllipse(badge, br + 1.2, br + 1.2)
+                    p.setBrush(tinted(look.CYAN, alpha))
+                    p.drawEllipse(badge, br, br)
+                    tri = QPolygonF([
+                        QPointF(badge.x() - br * 0.28, badge.y() - br * 0.42),
+                        QPointF(badge.x() + br * 0.48, badge.y()),
+                        QPointF(badge.x() - br * 0.28, badge.y() + br * 0.42),
+                    ])
+                    p.setBrush(QColor(look.GROUND))
+                    p.drawPolygon(tri)
                 elif n.state == "needs" and r >= 4.0:
                     badge = QPointF(spot.x() + r * 0.78, spot.y() - r * 0.78)
                     br = max(3.6, r * 0.44)
@@ -2039,7 +2337,7 @@ class GraphSpace(QWidget):
                     pct = clamp(n.context)
                     bar_w = max(18.0, r * 2.5)
                     bar_h = 3.0
-                    gap = 8.5 if n.state in ("working", "needs", "stopped") else 5.5
+                    gap = 8.5 if n.state in ("working", "needs", "stopped", "aside") else 5.5
                     bar_rect = QRectF(spot.x() - bar_w / 2.0, spot.y() - r - gap - bar_h, bar_w, bar_h)
                     p.setPen(QPen(tinted(look.TEXT, 32 * n.shade), 0.7))
                     p.setBrush(QColor(11, 13, 20, int(0.88 * alpha)))
@@ -2175,10 +2473,12 @@ class GraphSpace(QWidget):
             name = ((n.name, size, n.key == self.hovered or (n.live and n.lead), False, name_colour),)
             _, name_spot = self.spot_of(name, QPointF(under.x(), under.y() + 3))
             parts = [(name, name_spot)]
-            sub_text = n.activity if (n.live and n.state == "working" and n.activity) else n.model
+            sub_text = n.activity if (n.live and n.state in ("working", "aside") and n.activity) else n.model
             if sub_text:
                 if n.live and n.state == "working" and n.activity:
                     base_col = mixed(look.BLUE, look.TEXT, 0.42).name()
+                elif n.live and n.state == "aside" and n.activity:
+                    base_col = mixed(look.CYAN, look.TEXT, 0.35).name()
                 else:
                     base_col = n.colour
                 colour = base_col if on else mixed(base_col, look.GROUND, 0.22 if n.live else 0.35).name()
@@ -2245,14 +2545,17 @@ class GraphSpace(QWidget):
             wf = (now - f.start) / max(1e-4, f.seconds)
             if 0.0 <= wf <= 1.25:
                 u1 = clamp(wf)
-                u0 = max(0.0, u1 - 0.45)
-                fade = min(1.0, wf / 0.15) * clamp(1.0 - max(0.0, wf - 0.85) / 0.40)
+                u0 = max(0.0, u1 - 0.48)
+                fade = min(1.0, wf / 0.14) * clamp(1.0 - max(0.0, wf - 0.85) / 0.40)
                 p0 = QPointF(a.x + (b.x - a.x) * u0, a.y + (b.y - a.y) * u0)
                 p1 = QPointF(a.x + (b.x - a.x) * u1, a.y + (b.y - a.y) * u1)
-                p.setPen(QPen(tinted(f.colour, 75 * fade), 3.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.setPen(QPen(tinted(f.colour, 95 * fade), 4.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 p.drawLine(p0, p1)
-                p.setPen(QPen(tinted(f.colour, 145 * fade), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.setPen(QPen(tinted(f.colour, 195 * fade), 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 p.drawLine(p0, p1)
+                if wf <= 1.02:
+                    _draw_glow(p, p1, 0.8, 7.5, f.colour, 175 * fade)
+                    _draw_glow(p, p1, 1.0, 3.2, "#ffffff", 220 * fade)
             for m in f.motes:
                 if not m.trail:
                     continue
@@ -2662,13 +2965,25 @@ class GraphSpace(QWidget):
 
 def lone_state(tone: str) -> str:
     """A lone session's state in the space, by its row's tone: needs you (a prompt, a permission) rings; one
-    that waits for you after its turn does not (it is tied to you instead); a background command is idle,
-    as a member's is."""
+    that waits for you after its turn does not (it is tied to you instead); a background command or
+    background session shows as cyan 'aside' so it stands out clearly from idle nodes."""
     if tone.startswith("your-turn!"):
         return "needs"
     if tone == "working":
         return "working"
+    if tone == "aside":
+        return "aside"
     return "stopped" if tone.startswith("to-continue") else "idle"
+
+
+def _aside_activity(session) -> str:
+    """Compact cyan subtitle for a node running a background command."""
+    aside = getattr(session, "aside", None) if session is not None else None
+    if aside:
+        first = str(aside[0]).strip()
+        if first:
+            return f"bg: {clip(first, 22)}"
+    return "bg command"
 
 
 def clip(words: str, most: int) -> str:
@@ -2712,7 +3027,12 @@ def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
                 sub = f"closed · {age}" if age else "closed"
                 sub_col = look.MUTED
             label = clip(view.project or view.title or "(no title yet)", LONE_MOST)
-        act = getattr(session, "last_action", "") if (view.open and st == "working" and session is not None) else ""
+        if view.open and st == "aside":
+            act = _aside_activity(session)
+        elif view.open and st == "working" and session is not None:
+            act = getattr(session, "last_action", "")
+        else:
+            act = ""
         ctx = getattr(view, "context", None) if view.open else None
         member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "",
                         live=view.open, context=ctx, activity=act)
@@ -2750,9 +3070,19 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
                 short_st = m.label.lstrip("●▲◐✓‖○×? ").strip()
                 words = short_st or words
             sub_col = look.AMBER if (m.fell_back or (not live and state == "stopped")) else (look.TEXT if live else look.MUTED)
-            act = getattr(sess, "last_action", "") if (live and STATES[state] == "working" and sess is not None) else ""
+            node_state = STATES[state]
+            if live and node_state == "idle" and (
+                m.tone == "aside" or m.state == "shell" or bool(getattr(sess, "aside", None))
+            ):
+                node_state = "aside"
+            if live and node_state == "aside":
+                act = _aside_activity(sess)
+            elif live and node_state == "working" and sess is not None:
+                act = getattr(sess, "last_action", "")
+            else:
+                act = ""
             ctx = getattr(m, "context", None) if live else None
-            members.append(Member(view.name, m.name, m.lead and not view.peers, STATES[state], m.cli, words,
+            members.append(Member(view.name, m.name, m.lead and not view.peers, node_state, m.cli, words,
                                   sub_col, m.session or "", getattr(view, "project", "") or "", live=live,
                                   context=ctx, activity=act))
         for (x, y), count in pairs_of(view).items():
@@ -2794,8 +3124,16 @@ class Messages:
                 if key in seen:
                     continue
                 a = key_of(name, message.sender, opened.get(name, set()))
+                if a is None:
+                    continue
+                if message.receiver == "all":
+                    for target in sorted(opened.get(name, set())):
+                        b = key_of(name, target, opened.get(name, set()))
+                        if b is not None and a != b:
+                            out.append((a, b))
+                    continue
                 b = key_of(name, message.receiver, opened.get(name, set()))
-                if a is not None and b is not None and a != b:
+                if b is not None and a != b:
                     out.append((a, b))
             self.seen[name] = keys
         for gone in set(self.seen) - set(snap.team_states):

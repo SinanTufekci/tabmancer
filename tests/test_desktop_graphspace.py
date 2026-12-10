@@ -645,7 +645,8 @@ def test_open_lone_sessions_are_dots_of_their_own_tied_to_you_while_they_wait(qa
     by = {m.session: m for m in told}
     assert set(by) == {"a", "b", "c", "d", "e", "f"}  # open, in no team, not hidden
     assert all(m.team == "" and not m.lead and m.key == f"/{m.session}" for m in told)
-    assert [by[k].state for k in "abcdef"] == ["needs", "idle", "working", "stopped", "idle", "idle"]
+    assert [by[k].state for k in "abcdef"] == ["needs", "idle", "working", "stopped", "aside", "idle"]
+    assert by["e"].activity == "bg command"
     assert by["a"].name == "Fix the login form on…" and len(by["a"].name) == G.LONE_MOST
     assert by["f"].name == "web-app"  # no title yet: its project
     assert by["b"].model == "sonnet 5.5 · high" and by["c"].model == "Neon (High)" and by["c"].cli == "agy"
@@ -942,5 +943,242 @@ def test_large_dense_team_spreads_cleanly_and_header_clears_top_node(qapp):
     hdr = space.labels["big"]
     top_y = min(space.to_screen(n.x, n.y - n.radius).y() for n in nodes)
     assert hdr.bottom() < top_y - 6.0
+
+
+def test_lifecycle_spawn_and_departure_animations_respect_cold_load_and_live_state(qapp):
+    """Cold load suppresses spawn bursts; subsequent live spawns (including first session after an empty
+    startup, or resuming a closed node) emit warp-in rings and stardust, while closed history nodes stay
+    quiet. Live departures emit dissolving puffs and settle cleanly to rest."""
+    # Cold load with existing sessions emits zero spawn rings/smoke
+    space, clock = made(qapp, members())
+    assert space.space_rings == [] and space.smoke == []
+    run(space, clock)
+
+    # Adding a closed (dormant) node stays quiet
+    space.set_members([
+        *members(),
+        G.Member("", "old-task", False, "idle", "claude", "closed · 2h", session="old-1", project="web-app", live=False),
+    ])
+    assert space.space_rings == [] and space.smoke == []
+    run(space, clock)
+
+    # Resuming that dormant node (live: False -> True) emits arrival warp-in FX
+    space.set_members([
+        *members(),
+        G.Member("", "old-task", False, "idle", "claude", "sonnet 5.5", session="old-1", project="web-app", live=True),
+    ])
+    assert len(space.space_rings) == 2 and len(space.smoke) >= 5 and space.frames.isActive()
+    clock.at += 0.12
+    space.on_frame()
+    assert space.flight_rects()
+    assert not space.grab().isNull()
+    run(space, clock)
+    assert space.space_rings == [] and space.smoke == []
+
+    # Live -> closed in All-nodes mode emits a dashed departure ring without dropping the node
+    space.set_members([
+        *members(),
+        G.Member("", "old-task", False, "idle", "claude", "closed · now", session="old-1", project="web-app", live=False),
+    ])
+    assert "/old-1" in space.space.nodes and space.space.nodes["/old-1"].live is False
+    assert len(space.space_rings) == 1 and space.space_rings[0].dashed is True
+    assert len(space.smoke) >= 4
+    run(space, clock)
+
+    # Removing a live node emits dissolving departure FX and drops it after VANISH
+    space.set_members(members(names=("lead", "api", "ui")))
+    assert len(space.space_rings) == 1 and not space.space_rings[0].dashed
+    assert len(space.smoke) >= 4
+    clock.at += 0.10
+    space.on_frame()
+    assert not space.grab().isNull()
+    run(space, clock)
+    assert "shop/tests" not in space.space.nodes
+    assert space.space_rings == [] and space.smoke == [] and not space.frames.isActive()
+
+    # Empty startup followed by first live session animates its arrival
+    empty, eclock = made(qapp)
+    empty.set_members([], {}, 0)
+    assert empty.read is True and empty.space_rings == []
+    empty.set_members([G.Member("", "first-run", False, "working", "agy", "Neon (High)", session="s-first", live=True)])
+    assert len(empty.space_rings) == 2 and len(empty.smoke) >= 6 and empty.frames.isActive()
+    run(empty, eclock)
+    assert empty.space_rings == [] and empty.smoke == []
+
+
+def test_lifecycle_state_pings_and_active_pulses(qapp):
+    """Transitioning into working, aside, or needs emits bounded state-tinted rings that clear cleanly."""
+    space, clock = made(qapp, members())
+    space.set_canvas_mode(True)
+    run(space, clock)
+    space.grab()
+
+    # idle -> working: blue active ignition ring
+    space.set_members(members(states={"api": "working"}))
+    assert len(space.space_rings) == 1 and space.space_rings[0].colour == look.BLUE
+    assert space.frames.isActive()
+    clock.at += 0.08
+    space.on_frame()
+    assert not space.grab().isNull()
+    run(space, clock)
+
+    # idle -> aside: dashed cyan pulse
+    space.set_members(members(states={"api": "working", "ui": "aside"}))
+    assert len(space.space_rings) == 1
+    assert space.space_rings[0].colour == look.CYAN and space.space_rings[0].dashed is True
+    run(space, clock)
+
+    # working -> needs: dual red radar beckon rings + glint sparks
+    space.set_members(members(states={"api": "needs", "ui": "aside"}))
+    assert len(space.space_rings) == 2 and space.space_rings[0].colour == look.RED
+    assert len(space.smoke) >= 4
+    clock.at += 0.20
+    space.on_frame()
+    assert space.flight_rects()
+    assert not space.grab().isNull()
+    run(space, clock)
+    assert space.space_rings == [] and space.smoke == []
+
+
+def test_lone_to_team_migration_glides_and_emits_fusion_fx(qapp):
+    """Moving a lone session into a team preserves its world coordinates without a shrinking duplicate,
+    emits team-tinted fusion rings, lights the new lead link, and respects calm/off motion modes."""
+    lone = G.Member("", "worker", False, "idle", "claude", "sonnet 5.5", session="lone-1", project="shop", live=True)
+    space, clock = made(qapp, [G.Member("shop", "lead", True, "idle", "claude", "opus 5.5", session="lead-1"), lone])
+    space.set_canvas_mode(True)
+    run(space, clock)
+    x0, y0 = space.space.nodes["/lone-1"].x, space.space.nodes["/lone-1"].y
+
+    # Migrate lone-1 into shop/api
+    space.set_members([
+        G.Member("shop", "lead", True, "idle", "claude", "opus 5.5", session="lead-1"),
+        G.Member("shop", "api", False, "idle", "claude", "sonnet 5.5", session="lone-1", project="shop", live=True),
+    ])
+    assert "/lone-1" not in space.space.nodes
+    joined = space.space.nodes["shop/api"]
+    assert joined.x == pytest.approx(x0) and joined.y == pytest.approx(y0)
+    assert joined.born == -math.inf  # no shrink/regrow pop
+    assert len(space.space_rings) == 2 and len(space.smoke) >= 4
+    lead_link = space.space.links[G.pair("shop/lead", "shop/api")]
+    assert lead_link.lit_at == clock.at
+    clock.at += 0.16
+    space.on_frame()
+    assert not space.grab().isNull()
+    run(space, clock)
+    assert space.space_rings == [] and space.smoke == []
+
+    # Calm and off modes suppress lifecycle rings/particles completely
+    space.set_motion("calm")
+    space.set_members([
+        G.Member("shop", "lead", True, "needs", "claude", "opus 5.5", session="lead-1"),
+        G.Member("shop", "api", False, "working", "claude", "sonnet 5.5", session="lone-1", project="shop", live=True),
+        G.Member("", "extra", False, "idle", "claude", "sonnet 5.5", session="extra-1", live=True),
+    ])
+    assert space.space_rings == [] and space.smoke == []
+    space.set_motion("off")
+    space.set_members([G.Member("shop", "lead", True, "idle", "claude", "opus 5.5", session="lead-1")])
+    assert space.space_rings == [] and space.smoke == []
+
+
+def test_send_from_you_fires_without_you_node_and_dedups_recent_shot(qapp):
+    """YOU -> member shots fire via bottom-center fallback even when YOU is absent from space.nodes,
+    and poll-driven send(YOU, b) skips duplicating an immediate shoot_to_session() within 3s."""
+    space, clock = made(qapp, members())
+    run(space, clock)
+
+    # Remove YOU node explicitly (as when no YOU anchor is present) and send YOU -> shop/lead
+    space.space.nodes.pop(G.YOU, None)
+    space.space.links = {k: v for k, v in space.space.links.items() if G.YOU not in k}
+    space.send(G.YOU, "shop/lead")
+    assert len(space.user_shots) == 1 and space.frames.isActive()
+    clock.at += 0.25
+    space.on_frame()
+    assert not space.grab().isNull()
+    run(space, clock)
+    assert space.user_shots == [] and space.smoke == []
+
+    # Quick-reply shoot_to_session followed shortly by Messages.new() send(YOU, ...) must not double-fire
+    assert space.shoot_to_session("shop-api-id", "#d97757") is True
+    assert len(space.user_shots) == 1
+    clock.at += 0.5
+    space.send(G.YOU, "shop/api")
+    assert len(space.user_shots) == 1  # deduplicated
+    run(space, clock)
+
+    # After cooldown expires, send(YOU, shop/api) fires normally
+    clock.at += 3.1
+    space.send(G.YOU, "shop/api")
+    assert len(space.user_shots) == 1
+    run(space, clock)
+
+
+def test_messages_broadcast_to_all_fans_out_to_every_open_member(qapp):
+    """Broadcasts to 'all' in Messages.new() and 'Msg → all' activity fan out to every open peer."""
+    view = team_view("shop", member_view("lead"), member_view("api"), member_view("ui"), member_view("tests"))
+    seen = G.Messages()
+    told, _ = G.members_of(snapshot(view))
+    assert seen.new(snapshot(view, said={"shop": []}), told) == []
+
+    said = [teams.Message(T0, "lead", "all", "sync up")]
+    emitted = seen.new(snapshot(view, said={"shop": said}), told)
+    assert emitted == [
+        ("shop/lead", "shop/api"),
+        ("shop/lead", "shop/tests"),
+        ("shop/lead", "shop/ui"),
+    ]
+
+    # Live 'Msg -> all' activity pulse also fans out to all teammates
+    space, clock = made(qapp, members())
+    run(space, clock)
+    space.set_members([
+        G.Member("shop", "lead", True, "working", "agy", "Neon (High)", session="shop-lead-id", activity="Msg → all"),
+        G.Member("shop", "api", False, "idle", "agy", "Neon (High)", session="shop-api-id"),
+        G.Member("shop", "ui", False, "idle", "agy", "Neon (High)", session="shop-ui-id"),
+        G.Member("shop", "tests", False, "idle", "agy", "Neon (High)", session="shop-tests-id"),
+    ])
+    assert {(f.a, f.b) for f in space.flights} == {
+        ("shop/lead", "shop/api"),
+        ("shop/lead", "shop/ui"),
+        ("shop/lead", "shop/tests"),
+    }
+    run(space, clock)
+
+
+def test_link_lit_glow_renders_dynamically_over_static_cache(qapp):
+    """Glowing links (link.lit_at) render in the dynamic draw_auras pass over cached draw_under,
+    keep flying() active until GLOW_SECONDS elapses, and expose dirty rects in flight_rects()."""
+    space, clock = made(qapp, members())
+    run(space, clock)
+    before_img = space.grab().toImage()  # populates static self.cache
+    assert space.cache is not None and not space.full
+
+    # Send message and advance past flight landing + ripples, while link glow is still active
+    space.send("shop/lead", "shop/api")
+    flight = space.flights[0]
+    link = space.space.links[G.pair("shop/lead", "shop/api")]
+    clock.at = flight.lands + 0.05
+    space.on_frame()
+    assert link.lit_at == flight.lands
+    assert space.cache is not None and not space.full
+    assert space.flying(clock()) is True
+    assert space.flight_rects()
+
+    # Dynamic aura pass draws visibly brighter pixels along the lit lead-to-api link over cached ground
+    during_img = space.grab().toImage()
+    pa = space.to_screen(space.space.nodes["shop/lead"].x, space.space.nodes["shop/lead"].y)
+    pb = space.to_screen(space.space.nodes["shop/api"].x, space.space.nodes["shop/api"].y)
+    mid_x = round((pa.x() + pb.x()) * 0.5 * during_img.devicePixelRatio())
+    mid_y = round((pa.y() + pb.y()) * 0.5 * during_img.devicePixelRatio())
+    diff = sum(
+        abs(during_img.pixelColor(mid_x + dx, mid_y + dy).getRgb()[c]
+            - before_img.pixelColor(mid_x + dx, mid_y + dy).getRgb()[c])
+        for dx in (-1, 0, 1) for dy in (-1, 0, 1) for c in range(3)
+    )
+    assert diff > 30
+
+    run(space, clock)
+    assert not space.frames.isActive() and space.flying(clock()) is False
+
+
 
 

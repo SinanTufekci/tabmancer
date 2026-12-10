@@ -99,3 +99,37 @@ def test_the_team_row_and_the_view_say_it_needs_you(agy_home, tmp_path, monkeypa
     view = viewmodel.team_view(teams.TeamState(team, {"worker": member}, []), {}, {}, bus=({}, {}))
     worker = next(m for m in view.members if m.name == "worker")  # a lead comes with the team
     assert worker.needs_you and worker.state == "needs-you"
+
+
+@pytest.mark.parametrize("statuses", [[3, 2], [3, 8], [3, 2, 1]])
+def test_an_active_agy_member_shows_busy_not_idle(agy_home, statuses):
+    """A running/generating agy step in conversations/<id>.db marks the member busy, not idle/needs-you."""
+    conversation(agy_home, statuses)
+    session = Session(session_id=SID, path=None, cwd="", cli="agy")
+    assert teams._agy_live_state(session, {"listening": False}) == "busy"
+    assert teams._agy_live_state(session, {"listening": True}) == "resting"
+
+
+def test_locked_db_preserves_previous_agy_member_state(agy_home, monkeypatch):
+    monkeypatch.setattr(agy, "_newest_step", lambda _sid: agy._DB_LOCKED)
+    session = Session(session_id=SID, path=None, cwd="", cli="agy", live_state="busy")
+    assert teams._agy_live_state(session, {"listening": False}) == "busy"
+
+
+def test_agy_conversation_reads_transcript_when_session_path_is_db(agy_home, tmp_path):
+    """Even if session.path still points to conversations/<id>.db, conversation() finds transcript.jsonl."""
+    from datetime import datetime, timedelta
+
+    tpath = agy.transcript_path(SID)
+    tpath.parent.mkdir(parents=True, exist_ok=True)
+    tpath.write_text(
+        '{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-10T14:29:00+03:00",'
+        '"content":"<USER_REQUEST>\\nhello lead\\n</USER_REQUEST>"}\n',
+        encoding="utf-8",
+    )
+    team = teams.new_team("dbpath", str(tmp_path), "Ping", teams.parse_members("worker: pings @agy"))
+    team.created = (datetime.now().astimezone() - timedelta(hours=1)).isoformat(timespec="seconds")
+    lead_sess = Session(session_id=SID, path=agy_home / "conversations" / f"{SID}.db",
+                        cwd=str(tmp_path), cli="agy")
+    said = teams.conversation(team, {"lead": lead_sess}, live={})
+    assert any(m.sender == teams.YOU and m.receiver == "lead" and "hello lead" in m.text for m in said)
