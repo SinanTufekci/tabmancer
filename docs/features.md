@@ -4,19 +4,24 @@
 
 ![The dashboard: live counters, projects, recent sessions, how each one ended, and a preview with an AI summary](picker.png)
 
-- **A dashboard in a window of its own, or in your terminal.** Your sessions as cards in lanes
-  (needs you, open now, to continue, done), as a table, or live; panels for your projects, your
-  teams and the week's tokens, each one you can move, float and close. Each lane is a filter too:
-  `1` `2` `3`, or a click on its heading, shows only what it counts. The terminal dashboard (the
-  `terminal` extra, kept as it is) has live counters over one list, a project sidebar with a
-  14-day token chart, and colour themes (`t` cycles them).
+- **A dashboard in a window of its own, or in your terminal.** Canvas Space shows your sessions
+  and teams on an interactive spatial canvas with lifecycle halo rings (spawn, leave, `needs you`,
+  team join), inline Quick Reply, an Up Next queue grouped by canonical project name, and a
+  left-rail Tokens panel with a 7-day summary strip and per-day hover breakdown. Switch to List
+  view (`v`) for Kanban lanes (needs you, open now, to continue, done), a table, or live view;
+  panels for your projects, your teams and the week's tokens float or dock where you leave them.
+  First-time users (and `Help ▸ Quick Tour…`) get a 5-step interactive tour. The terminal
+  dashboard (the `terminal` extra, kept as it is) has live counters over one list, a project
+  sidebar with a 14-day token chart, and colour themes (`t` cycles them).
 - **Your plan limits at a glance.** The top bar shows how full the current session and
   weekly limits are and when they reset. It reads Claude Code's own `/usage` every five
   minutes; that is a local command, not a model call. With Codex on, its limits show too.
   Beside them, the account each is signed in with and its plan (`you@example.com · Max 5x`),
   read from the CLIs' own files: after a `/login` with another account, the bar says so
-  within seconds. `A` switches to another of your accounts through Claude Code's own sign-in,
-  its page opening in the browser profile signed in to that account, or a private window.
+  within seconds. `A` switches to another of your accounts (or configured `claude_accounts`
+  profiles in `config.json`, with optional `color` and `allowed_folders` guardrails), showing
+  per-account quota bars and supporting cross-account resume without signing out. When a project
+  is outside a profile's `allowed_folders`, tabmancer warns before launching.
   An account is one email in one organisation (personal and a Team seat are two), and each
   keeps its own limits: `A` shows how the others stood when last read, and at a limit Bit
   says whether another account has room.
@@ -27,11 +32,13 @@
   Counted from the session files on disk; no model call.
 - **A report to share.** Claude writes up what got done and what is open in each
   project over the week, with the numbers, as Markdown you can paste anywhere.
-- **Claude Code Wrapped.** Your week as a card to post: who it made you (the Conductor, the
-  Night Owl, the Marathoner...), the tokens against last week, the time at work, sessions side
-  by side, what Claude wrote in novels' worth, the models, the hours you worked; wide for posts,
-  tall for stories. `p` opens a new post on X, Bluesky or Threads with the words in it and the
-  card on your clipboard, or saves the story card for Instagram.
+- **Claude Code Wrapped.** Your week, month or all time across Claude Code, Codex and Antigravity
+  as **8 animated slides**: collector persona (with Chronotype & RPG Class badges), tokens (with
+  cache/input/output anatomy), 24-hour chronotype dial + weekday rhythm, parallel sessions orbit +
+  depth, top 5 tool XP bars + models, top projects & file types (`n` reveals project names),
+  unlocked milestones, and an all-in-one summary poster; wide for posts, tall for stories. Click
+  slide tabs or use `←` `→`; `a` saves a 1080×1920 Story Poster, `v` exports an 8-slide Story Video
+  (MP4 or GIF), and `p` shares to X, Bluesky, Threads or Instagram.
 - **Find any conversation.** `/` finds a session by anything you or Claude said in it,
   and the preview shows where.
 - **Where each project stands in git.** `±` on the Projects rail when a project's folder has
@@ -53,12 +60,14 @@
   there, and what its tools read in it; a handover sends only a digest.
 - **Resume, fork or start fresh.** Choose per session.
 - **Fresh sessions in several projects at once.** `n` lists the projects you worked in
-  lately: tick a few, add a first message if you like, pick a model and an effort if your
-  default is not what the work needs, and each opens a clean session in its own tab. A line
-  for each topic opens a session for each, and `Ctrl+L` links them as a team of peers.
-- **A router for the first message.** Once you stop typing it, a quick call to Haiku suggests
-  the model, the effort and the context cap the work needs, at the least cost to your plan, and
-  why; `Ctrl+R` takes the pick, and nothing changes without it.
+  lately: tick a few, add a first message if you like, pick a model and an effort across Claude Code,
+  Codex and Antigravity (Antigravity models and efforts are discovered dynamically from `agy`), and
+  each opens a clean session in its own tab. A line for each topic opens a session for each, and
+  `Ctrl+L` links them as a team of peers.
+- **A unified router for the first message (`Ctrl+R`).** Given a prompt, a single cross-CLI router
+  weighs the project, active teams, enabled CLIs and live quotas to choose between a single session
+  and a team (new or existing), along with the best CLI, model, effort and context cap, and why;
+  nothing is sent automatically and every pick stays yours to edit.
 - **A context cap.** Every reply reads the whole conversation again, so long sessions are where a
   plan's limit goes. The sessions tabmancer starts keep to 300k (Claude Code compacts the rest
   into a summary), or the cap you pick in `n`, the new-team form or a team's handover; it is given
@@ -95,7 +104,8 @@
   Recycle Bin.
 - **Codex and Antigravity too, if you use them.** Turn them on with `,` and their
   sessions join the list and open in tabs the same way. Only Claude Code is on at first.
-  An open `agy` conversation shows as open, waiting for you once its turn is over;
+  Antigravity sessions refresh every two seconds with live open/working state, tool traces
+  (`last_action`), tokens, and quota limit reset detection from `step_type=17` errors;
   one-shot `agy` calls made from a Claude Code session show only with `--all`.
 - **Hands off your setup.** No hooks and no background service. It writes under
   `~/.claude` only when you ask `tabmancer cleanup` to remove sessions. Its own files

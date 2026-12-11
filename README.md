@@ -73,27 +73,33 @@ installed (`tabmancer doctor` says when).
   into a full-bleed interactive constellation of your sessions and teams over a spatial dot grid,
   framed by floating matte carbon HUDs (collapsible Projects & Tokens rail, top status/scope bar,
   Up Next queue, session/team inspector with quick reply, zoom & fit controls, hover action pill,
-  and smart auto-hiding minimap). Each node renders with a soft bioluminescent aura, a non-red
-  context fullness bar above it (amber at 75–84%, magenta at 85%+), a red ring and `!` badge
-  reserved strictly for `needs you`, and live working tool traces. Drag sessions onto each other to
-  link them visually or fuse them directly into a team, pin nodes in place, spotlight a project
-  from the rail, or press `v` to switch between **Space** and **List** (Table, Kanban Board, or
-  Live views).
+  and smart auto-hiding minimap). Each node renders with a soft bioluminescent aura, lifecycle halo
+  rings (spawn, close, `needs you`, team join), a non-red context fullness bar above it (amber at
+  75–84%, magenta at 85%+), a red ring and `!` badge reserved strictly for `needs you`, and live
+  working tool traces. Drag sessions onto each other to link them visually or fuse them directly into
+  a team, pin nodes in place, spotlight a project from the rail (whose **Tokens** panel shows a 7-day
+  summary and per-day hover breakdown, while **Up Next** groups actionable items by project), reply
+  inline from the inspector, or press `v` to switch between **Space** and **List** (Table, Kanban
+  Board, or Live views). First-time users (and `Help ▸ Quick Tour…`) get a 5-step interactive tour.
 - **Shows what each one is doing.** Every open session, whichever terminal it is in: working,
   waiting for you or needing you, the model and effort it runs on, and how full its context is —
   with unified 8-cell quota bars for Claude Code, Codex and Antigravity side by side in the top
   bar. `j` goes to the next session that needs you, and `Enter` on an open one goes to its tab.
-- **Brings your sessions back.** Closed before they were done, by you, a reboot or a crash,
-  they say how they ended (cut off, unanswered, at a usage limit, done) and wait under TO
-  CONTINUE. `Enter` opens them again where they left off, each in its own tab and folder (teams in
-  their own Windows Terminal window, lone sessions in their project's), and the ones cut off
-  mid-task are told to carry on. After a reboot the ones that were open start out ticked: one
-  `Enter` brings them all back. Resume, fork or start fresh, per session.
-- **Gets past a usage limit.** Sessions stopped at a limit say when it lifts; `c` continues
-  them all then, or right away once you have signed in with another account.
+- **Brings your sessions back — across accounts too.** Closed before they were done, by you, a
+  reboot or a crash, they say how they ended (cut off, unanswered, at a usage limit, done) and wait
+  under TO CONTINUE. `Enter` opens them again where they left off, each in its own tab and folder
+  (teams in their own Windows Terminal window, lone sessions in their project's), and the ones cut
+  off mid-task are told to carry on. After a reboot the ones that were open start out ticked: one
+  `Enter` brings them all back. Configure multiple Claude Code profiles under `claude_accounts` in
+  `config.json` (or manage them in `A`) for per-account quota bars, cross-account resume, and
+  `allowed_folders` guardrails. Resume, fork or start fresh, per session.
+- **Gets past a usage limit.** Sessions stopped at a limit say when it lifts (including Antigravity
+  quota resets detected from session errors); `c` continues them all then, or right away once you
+  have switched to another account.
 - **One dialog for new sessions and mixed-CLI teams.** Press `n` (Session mode) or `T` / **New
-  team** (Team mode): describe what you want done, `Ctrl+E` improves the prompt, and `Ctrl+R` asks
-  a single cross-CLI router (reading the project, active teams, enabled CLIs and live quotas)
+  team** (Team mode): describe what you want done, pick models and effort levels (including
+  dynamically discovered Antigravity models and efforts), `Ctrl+E` improves the prompt, and `Ctrl+R`
+  asks a single cross-CLI router (reading the project, active teams, enabled CLIs and live quotas)
   whether a single session or a team fits best — mixing Claude Code, Antigravity and Codex in the
   same team when appropriate.
 
@@ -104,8 +110,9 @@ installed (`tabmancer doctor` says when).
   team bus: member-to-lead links draw as straight glowing spokes while peer-to-peer messages draw
   as outward-curved dashed arcs, large teams (>4 members) automatically expand to stay readable,
   agent-to-agent messages stream as tapered micro-comet particle rivers, and prompts you send
-  launch as a luminous stardust core trailed by orbiting comets and nebula mist. Also available as
-  one folded row in **List** view and in a dedicated Monitor window.
+  (including inline Quick Replies from the inspector) launch as a luminous stardust core trailed by
+  orbiting comets and nebula mist. Also available as one folded row in **List** view (or
+  `tabmancer --terminal team watch` in the terminal).
 
 ![Interactive Canvas Space: mixed-CLI teams (Claude Code, Antigravity, Codex) with bioluminescent nodes, context bars, straight lead spokes vs dashed peer arcs, particle-river team messages, luminous stardust user prompts, and smooth team focus](docs/session-space.webp)
 
@@ -152,17 +159,19 @@ status means, every key, writing to a session, background sessions, workspaces) 
   <img src="docs/wrapped-story.png" alt="The same week as a story card: every number, the models used, the longest session, the top tool and the hours of the day the work was done in" width="20%">
 </p>
 
-Your week with Claude Code as slides worth posting, with Bit in a pose of its own. On Fridays Bit
-says it is ready, and `W` shows it any day: who the week made you (the Conductor, the Night
-Owl, the Marathoner, the Comeback Kid and more, each with the number behind it and Bit in a pose
-of its own), then a slide each for the tokens against the period before, the time at work and
-the hours you worked, the sessions side by side, the tools and models, and a card that sums it
-all up. `←` `→` go through them; `2` makes it your month and `3` all of your time. `f` turns a
-slide into a story card. `p` shares the slide shown: X, Bluesky or Threads open a new post with
-the words already written and the card on your clipboard to paste in; for Instagram the story
-card is saved and its folder opened, to send to your phone. `g` saves it as a GIF, its numbers
-counting up. Nothing is posted until you post it, and the cards hold counts only: no project
-names (unless `n` puts the top one on), nothing said in a session.
+Your week, month or all time across Claude Code, Codex and Antigravity as **8 animated slides**
+worth posting, with Bit in a pose of its own. On Fridays Bit says it is ready, and `W` shows it any
+day: who the week made you (the Conductor, the Night Owl, the Marathoner, the Comeback Kid and
+more, with Chronotype & RPG Class badges), then slides for **tokens** (full-period bars and cache /
+input / output anatomy), **time** (24-hour chronotype dial and weekday rhythm), **sessions**
+(parallel orbit constellation and depth), **tools & models** (top 5 XP bars and model affinity),
+**projects & stack** (top projects, file extensions and multi-CLI mix), **milestones** (earned
+achievements and weekday intensity), and an all-in-one **summary** poster. Click any slide pill
+or use `←` `→`; `2` makes it your month and `3` all of your time. `f` turns a slide into a 1080×1920
+story card, `a` saves an all-in-one Story Poster, `v` stitches all 8 slides into a vertical Story
+Video (MP4 via `ffmpeg` or animated GIF fallback), and `g` saves a single slide as a counting-up
+GIF. `p` shares on X, Bluesky, Threads or Instagram. Nothing is posted until you post it, and the
+cards keep project names hidden unless `n` turns them on.
 
 ```sh
 tabmancer wrapped --share x    # or bluesky, threads, instagram; --story saves the tall card
@@ -185,7 +194,7 @@ tabmancer wrapped --period month --gif   # the last 30 days, moving
 | `h` | hand a session over to a fresh one; on a team, the whole team (twice) |
 | `c` | continue the sessions stopped at a usage limit |
 | `u` | stats; `5` all time, `p` one project |
-| `W` | Claude Code Wrapped: your week as slides; `←` `→` go through them, `p` shares one, `f` makes it a story |
+| `W` | Wrapped: 8 slides across week/month/all time; `←` `→` or click tabs, `v` Story Video, `a` Story Poster, `p` share |
 | `?` | every key, explained; `Enter` runs the one picked (in the window `Ctrl+K` finds one by a few words) |
 
 In the window the menus name every key too, and `Ctrl+K` finds and runs any of them by a few

@@ -98,13 +98,14 @@ tabmancer tokens                # only the tokens
 
 The chart at the foot of the Projects rail counts what every session used over the last seven
 days, for the project you pick there: a bar a day, today's in the accent, with today's tokens
-over it. The Preview panel shows each session's total. In the terminal dashboard the
+over it, a 7-day summary strip (total, daily average, and output when present), and per-day hover
+tooltips. The Preview panel shows each session's total. In the terminal dashboard the
 **TOKENS TODAY** card counts what every session used today, with a bar for each hour beside the
 number (the hour now in white), and the chart under the project list shows the last 14 days: a
 bar a day, in real pixels where the terminal draws Bit in them, in block characters elsewhere.
 
 The counts come from the usage figures Claude Code writes into each transcript with
-every reply, subagents included (and from Codex's running totals, if Codex is on). A
+every reply, subagents included (and from Codex's and Antigravity's transcripts when enabled). A
 reply that a forked session copied from its parent is counted once. They cover all four
 kinds of tokens:
 
@@ -122,14 +123,18 @@ count stays current every minute at next to no cost.
 
 ## Claude Code Wrapped
 
-Your week, your month or all of your time with Claude Code as slides to share, drawn in pixels
-like Bit. `1` shows the last seven days, `2` the last thirty, `3` all the days kept (see
-[all time](#all-time)); `←` `→` go through the slides: **who you were** (the name, its number
-and Bit in a pose of its own), **the tokens** (a bar a day, against the period before), **the
-time** at work (the hours of the day you worked, the most days in a row), **the sessions**
-(side by side at most, a bar a day), **tools and models**, and the card that sums it all up. Each
-slide is in a sky of its own colour (the card that sums it up keeps the night) and is saved,
-copied or shared as it is shown.
+Your week, your month or all of your time across Claude Code, Codex and Antigravity as **8
+animated slides** to share (drawn in 24-bit HiDPI in the desktop window, and in pixels in the
+terminal). `1` shows the last seven days, `2` the last thirty, `3` all the days kept (see
+[all time](#all-time)); click any slide tab or period/shape pill, or use `←` `→` to step through
+the slides: **who you were** (persona, Chronotype & RPG Class badges, and Bit in its pose), **the
+tokens** (full-period bars, prior-period delta, and cache / input / output token anatomy), **the
+time** at work (24-hour chronotype dial and weekday rhythm), **the sessions** (parallel orbit
+constellation, session depth, and daily pulse), **tools and models** (top 5 tool XP bars and model
+affinity across CLIs), **projects and stack** (top projects, file extensions, and multi-CLI mix),
+**rhythm and milestones** (unlocked achievements from your real metrics, cache hit rate, and
+weekday intensity), and the all-in-one **summary** poster. Each slide has a theme of its own and
+is saved, copied or shared as it is shown.
 
 **Who the week made you.** Across the top, a name and the number behind it, the strongest of
 these, each against the bar it has to clear: *the Conductor* (4 or more sessions at work at
@@ -159,11 +164,12 @@ breath, the Steady Hand with a clipboard, the Toolsmith with a wrench, the Build
 
 On Fridays from noon, or the first time the dashboard is open over the weekend after, Bit
 says your week is ready, once a week. `W` shows the slides at any time: `s` saves the one shown
-as a PNG in your Downloads, `g` as a GIF with its numbers counting up (for a post that takes
-one), `c` copies it. The cards hold counts only; `n` puts the top project's name on the tools
-slide, and it is off again the next time. In the terminal dashboard, in a terminal that draws no
-pictures (or a window too small for the story card), the numbers are shown in words; `s` still
-saves the picture.
+as a PNG in your Downloads, `g` as a GIF with its numbers counting up, `a` saves a 1080×1920
+all-in-one Story Poster, `v` exports all 8 slides as a vertical Story Video (MP4 via `ffmpeg`, or
+animated GIF fallback), and `c` copies the slide shown. The cards hold counts only; `n` (or the
+Names button) reveals project names on the tools and projects slides, and it is off again the next
+time. In the terminal dashboard, in a terminal that draws no pictures (or a window too small for
+the story card), the numbers are shown in words; `s` still saves the picture.
 
 ```sh
 tabmancer wrapped                                  # the week's card, in your Downloads

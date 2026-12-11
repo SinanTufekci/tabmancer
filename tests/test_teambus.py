@@ -40,11 +40,22 @@ def _in_thread(fn):
     return thread, box
 
 
-def _until(check, seconds: float = 5.0) -> None:
+def _until(check, seconds: float = 10.0) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if check():
             return
+        time.sleep(0.02)
+    raise AssertionError("condition never became true")
+
+
+def _until_value(check, seconds: float = 10.0):
+    """Wait until check() returns a truthy value and return it (avoids a second racy read)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
         time.sleep(0.02)
     raise AssertionError("condition never became true")
 
@@ -90,21 +101,34 @@ def test_the_listen_output_is_what_the_prompts_expect(tmp_path, capsys):
 # --- (2) one listener per member ---------------------------------------------------------------
 
 def test_a_second_listener_takes_over_and_the_first_leaves_without_marking():
-    first, first_box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=10, poll=0.02))
-    _until(lambda: teambus.listener("shop", "ui") is not None)
-    owner = teambus.listener("shop", "ui")
-    second, second_box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=10, poll=0.02))
-    _until(lambda: teambus.listener("shop", "ui") not in (None, owner))
-    first.join(5)
-    assert not first.is_alive() and isinstance(first_box.get("error"), teambus.Superseded)
-    # The first one left the second's claim and presence alone.
-    assert teambus.listener("shop", "ui") is not None
-    assert teambus.read_presence("shop")["ui"]["listening"]
-    sent = teambus.send("shop", "lead", "ui", "build the form")
-    second.join(5)
-    assert [m["id"] for m in second_box["value"]] == [sent["id"]]
-    assert teambus.listener("shop", "ui") is None  # gone with the listener
-    assert teambus.unread("shop", "ui") == []
+    stop = threading.Event()
+    second_report: dict = {}
+    first, first_box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=30, poll=0.02, stop=stop.is_set))
+    second = None
+    try:
+        owner = _until_value(lambda: teambus.listener("shop", "ui"))
+        owner_token = owner["token"]
+        second, second_box = _in_thread(lambda: teambus.listen(
+            "shop", "ui", timeout=30, poll=0.02, stop=stop.is_set, report=second_report))
+        taken = _until_value(lambda: (c := teambus.listener("shop", "ui")) and c.get("token") != owner_token and c)
+        assert taken["token"] != owner_token and second_report.get("claimed") is True
+        first.join(10)
+        assert not first.is_alive() and isinstance(first_box.get("error"), teambus.Superseded)
+        # The first one left the second's claim and presence alone.
+        current = teambus.listener("shop", "ui")
+        assert current is not None and current["token"] == taken["token"]
+        assert teambus.read_presence("shop")["ui"]["listening"]
+        sent = teambus.send("shop", "lead", "ui", "build the form")
+        second.join(10)
+        assert not second.is_alive() and "error" not in second_box
+        assert [m["id"] for m in second_box["value"]] == [sent["id"]]
+        assert teambus.listener("shop", "ui") is None  # gone with the listener
+        assert teambus.unread("shop", "ui") == []
+    finally:
+        stop.set()
+        first.join(5)
+        if second is not None:
+            second.join(5)
 
 
 def test_a_claim_written_while_another_listener_reads_it_goes_in_a_moment_later(monkeypatch):
@@ -140,8 +164,15 @@ def test_a_claim_that_could_not_be_read_is_neither_taken_back_nor_delivered_on(m
     path.write_text("not json", encoding="utf-8")
     assert teambus._claim_now("shop", "ui") == {}  # not a claim
     real = teambus._claim_now
-    blind = {"on": True}
-    monkeypatch.setattr(teambus, "_claim_now", lambda team, member: None if blind["on"] else real(team, member))
+    blind = {"on": True, "reads": 0}
+
+    def maybe_blind(team, member):
+        if blind["on"]:
+            blind["reads"] += 1
+            return None
+        return real(team, member)
+
+    monkeypatch.setattr(teambus, "_claim_now", maybe_blind)
     sent = teambus.send("shop", "lead", "ui", "build the form")
     assert teambus.listen("shop", "ui", timeout=0.3, poll=0.02) == []  # not sure it is its own: kept
     assert [m["id"] for m in teambus.unread("shop", "ui")] == [sent["id"]]
@@ -149,14 +180,22 @@ def test_a_claim_that_could_not_be_read_is_neither_taken_back_nor_delivered_on(m
     assert left.get("pid") == os.getpid()  # it could not tell the claim was its own: left, not removed blind
     path.unlink()
     teambus.ack("shop", "ui", [sent["id"]])
-    first, box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=10, poll=0.02))
-    _until(lambda: teambus._read_claim("shop", "ui").get("token") not in (None, "newer"))
-    teambus._write_claim("shop", "ui", {**teambus._pid_info(os.getpid()), "token": "newer"})  # another takes over
-    time.sleep(0.2)
-    assert teambus._read_claim("shop", "ui")["token"] == "newer"  # not taken back while unreadable
-    blind["on"] = False
-    first.join(5)
-    assert isinstance(box.get("error"), teambus.Superseded) and teambus._read_claim("shop", "ui")["token"] == "newer"
+    stop = threading.Event()
+    first, box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=30, poll=0.02, stop=stop.is_set))
+    try:
+        _until(lambda: teambus._read_claim("shop", "ui").get("token") not in (None, "newer"))
+        teambus._write_claim("shop", "ui", {**teambus._pid_info(os.getpid()), "token": "newer"})  # another takes over
+        before = blind["reads"]
+        _until(lambda: blind["reads"] >= before + 3)  # polled several times while blind
+        assert teambus._read_claim("shop", "ui")["token"] == "newer"  # not taken back while unreadable
+        blind["on"] = False
+        first.join(10)
+        assert not first.is_alive()
+        assert isinstance(box.get("error"), teambus.Superseded) and teambus._read_claim("shop", "ui")["token"] == "newer"
+    finally:
+        blind["on"] = False
+        stop.set()
+        first.join(5)
     read = Path.read_text
     failed = []
 
@@ -192,12 +231,38 @@ def test_a_dead_listeners_claim_is_no_listener():
 
 def test_the_listener_claim_is_its_own_file_beside_the_runners_presence():
     teambus.write_presence("shop", "ui", cli="agy", session_id="conv-1")
-    _, box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=0.4, poll=0.02))
-    _until(lambda: teambus.listener("shop", "ui") is not None)
-    teambus.write_presence("shop", "ui", cli="agy", session_id="conv-1", state="working")  # the runner writes on
-    assert teambus.read_presence("shop")["ui"]["listening"]  # the runner's write did not drop the listener
-    _until(lambda: "value" in box)
+    stop = threading.Event()
+    thread, box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=30, poll=0.02, stop=stop.is_set))
+    try:
+        _until(lambda: teambus.listener("shop", "ui") is not None)
+        teambus.write_presence("shop", "ui", cli="agy", session_id="conv-1", state="working")  # the runner writes on
+        assert teambus.read_presence("shop")["ui"]["listening"]  # the runner's write did not drop the listener
+    finally:
+        stop.set()
+        thread.join(10)
+    assert not thread.is_alive() and box.get("value") == []
     assert not teambus.read_presence("shop")["ui"]["listening"]
+
+
+def test_listener_and_presence_retry_transient_read_permission_error(monkeypatch):
+    """On Windows, reading a claim or presence file while another listener replaces it raises a
+    transient PermissionError; listener() and read_presence() retry instead of falsely dropping it."""
+    teambus.write_presence("shop", "ui", cli="agy", session_id="conv-1")
+    teambus._write_claim("shop", "ui", {**teambus._pid_info(os.getpid()), "token": "live"})
+    real_read = Path.read_text
+    attempts = {"count": 0}
+
+    def flaky_read(self, *args, **kwargs):
+        if self.name == "ui.listen" and attempts["count"] < 2:
+            attempts["count"] += 1
+            raise PermissionError(13, "The process cannot access the file")
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read)
+    found = teambus.listener("shop", "ui")
+    assert found is not None and found["token"] == "live" and attempts["count"] == 2
+    attempts["count"] = 0
+    assert teambus.read_presence("shop")["ui"]["listening"] and attempts["count"] == 2
 
 
 # --- (3) the agent, not the shell --------------------------------------------------------------
@@ -568,12 +633,18 @@ def _agent(monkeypatch, answers: list) -> list:
 def test_a_listen_whose_agent_it_may_not_ask_about_keeps_waiting(monkeypatch):
     # The 2026-11-23 Stop-hook run: in agy's sandbox every listen said [timeout] within seconds.
     asked = _agent(monkeypatch, [(teambus.UNKNOWN, None)])
-    _, box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=30, poll=0.01, watch_pid=4242))
-    _until(lambda: len(asked) >= 4)  # the agent asked about several times over
-    assert "value" not in box
-    teambus.send("shop", "lead", "ui", "TASK-2")
-    _until(lambda: "value" in box)
-    assert [m["text"] for m in box["value"]] == ["TASK-2"]
+    stop = threading.Event()
+    thread, box = _in_thread(lambda: teambus.listen("shop", "ui", timeout=30, poll=0.01,
+                                                    watch_pid=4242, stop=stop.is_set))
+    try:
+        _until(lambda: len(asked) >= 4)  # the agent asked about several times over
+        assert "value" not in box
+        teambus.send("shop", "lead", "ui", "TASK-2")
+        thread.join(10)
+        assert not thread.is_alive() and [m["text"] for m in box["value"]] == ["TASK-2"]
+    finally:
+        stop.set()
+        thread.join(5)
 
 
 @pytest.mark.parametrize("later", [(teambus.GONE, None), (teambus.RUNNING, 8)], ids=["gone", "pid reused"])

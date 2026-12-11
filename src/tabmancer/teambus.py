@@ -710,11 +710,19 @@ def listen(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEOUT,
 # --- presence and session bindings -----------------------------------------------------
 
 def _read_json_file(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    for k in range(BUSY_TRIES):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except PermissionError:
+            # Windows: file is being atomically replaced by another listener or runner; retry briefly.
+            if k + 1 < BUSY_TRIES:
+                time.sleep(0.005 * (k + 1))
+                continue
+            return {}
+        except (OSError, ValueError):
+            return {}
+    return {}
 
 
 def write_presence(team: str, member: str, cli: str = "agy", session_id: str = "",

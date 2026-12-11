@@ -40,12 +40,11 @@ is made again by the next tab that goes there. `--tabs-window` puts every tab in
 names instead. A sign-in tab goes to the window named `tabmancer`. Enter, `x` and `h` find a
 session's tab in any of these windows. The terminal dashboard (frozen) puts its tabs where it did:
 in the window used last when typed in a Windows Terminal tab, else in its named one. The terminal
-dashboard knows its window by name when
-tabmancer started it (a shortcut from before the window, `D` in a team's monitor without the
-`desktop` extra).
+dashboard knows its window by name when tabmancer started it (a shortcut from before the window,
+`D` in the terminal monitor).
 Started by hand, it does not know it, and never brings its own tab to the front for this (what you
 type meanwhile would reach the dashboard): such a tab goes to the window used last, as any other,
-unless a team's monitor is open (that may be the window used last): then to a window of its own
+unless a terminal team monitor is open (that may be the window used last): then to a window of its own
 named `tabmancer`, where the next ones join it.
 
 With two dashboards open at once, one of them does what happens by itself: it continues sessions
@@ -53,15 +52,31 @@ when their limit lifts, sends the desktop notes, runs `claude update`, looks for
 and keeps the limits for the stats. The other says so when it starts, shows the same, and does
 what you ask of it; `c` there continues sessions now but leaves "when the limit lifts" to the
 first. When the first closes, the other takes over within seconds. A handover waiting for its
-session to finish, asked for in both (or in a team's monitor too), is handed over once.
+session to finish, asked for in both, is handed over once.
 
 ### Another account
 
 `A` (or a click on the account in the top bar) lists the Claude accounts you have used, with
-their plans: Enter on one opens Claude Code's own sign-in in a new tab (`claude auth login
---email`). Its page signs in whichever claude.ai account the browser is signed in to (the
-email is only filled in), so under each account `A` says where its page opens, and `←`/`→`
-picks another place:
+their plans, and lets you configure or switch between multiple **Claude Code account profiles**
+(`claude_accounts` in `config.json`):
+
+```json
+{
+  "claude_accounts": [
+    {"name": "Personal", "dir": "~/.claude", "color": "#d97757"},
+    {"name": "Work", "dir": "~/.claude-work", "color": "#58a6ff", "allowed_folders": ["~/work"]}
+  ]
+}
+```
+
+Each profile can define `name`, `dir` (passed as `CLAUDE_CONFIG_DIR`), optional `color`, and
+optional `allowed_folders` guardrails: if you open or resume a session whose folder is outside a
+profile's `allowed_folders`, tabmancer warns you before launching. Each profile tracks its own
+live quota bars (`session` / `week`), and sessions can be resumed directly under another profile
+(cross-account resume) without signing out. Enter on an unconfigured account opens Claude Code's
+own sign-in in a new tab (`claude auth login --email`). Its page signs in whichever claude.ai
+account the browser is signed in to (the email is only filled in), so under each account `A` says
+where its page opens, and `←`/`→` picks another place:
 
 - **A browser profile** (Chrome, Edge, Brave, Chromium) that is signed in to that account:
   one click on Authorize finishes it. An account opens in the profile that syncs with the
@@ -162,7 +177,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `p` | write a prompt to the highlighted session |
 | `n` | start fresh sessions in several projects at once |
 | `T` | teams: several sessions on one project with an orchestrator, talking to each other: the Team panel to the front, and `T` again there (or its New team button) a new team |
-| `M` | on a team's row or a member's: the team's monitor in a window of its own, on the second screen if there is one (see [Teams](teams.md#the-teams-monitor-m)) |
+| `M` | in the terminal dashboard: open the team's monitor in a terminal window of its own ([Teams](teams.md#in-the-terminal-dashboard)) |
 | `h` | hand a session over to a fresh one; an open one is closed |
 | `c` | the sessions stopped at a usage limit: continue them now (signed in with another account) or when the limit lifts |
 | `r` | rename the highlighted session (see below) |
@@ -170,7 +185,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `X` | show the hidden ones too (`x` on one brings it back) |
 | `f` | pin the ticked sessions, or the highlighted one, above the rest; again unpins |
 | `u` | stats: an overview, tokens, when you work, tools and files, plan limits, a written report; `5` all time, `p` one project |
-| `W` | Claude Code Wrapped: your week, month (`2`) or all time (`3`) as slides to share, `←` `→` between them ([stats](stats.md#claude-code-wrapped)) |
+| `W` | Wrapped: 8 slides across week (`1`), month (`2`) or all time (`3`), `←` `→` or click tabs, `v` Story Video, `a` Story Poster ([stats](stats.md#claude-code-wrapped)) |
 | `B` | background sessions: attach, stop, remove, clean up |
 | `,` | which CLIs to list: Claude Code, Codex, Antigravity |
 | `t` | in the terminal dashboard: next colour theme (remembered) |
@@ -228,7 +243,9 @@ without moving.
 
 ## Write to a session
 
-Press `p` on a session and type what Claude should do next.
+Press `p` on a session and type what Claude should do next (or use the inline **Quick Reply**
+bar in the Canvas Space inspector, which delivers over the team bus for bus members, types into a
+running Claude or Antigravity tab, or resumes a closed session).
 
 - **Enter** opens the session in a new tab with your prompt already sent
   (`claude --resume <id> "<prompt>"`).
@@ -307,11 +324,11 @@ often the better move. Press `n`:
 - `Ctrl+S` (or `Enter` outside the message box) opens a fresh session in each ticked folder,
   each in its own tab.
 - With more than one CLI on, `Ctrl+O` picks which one to start.
-- **Model** and **Effort** pick Claude Code's `--model` (opus, sonnet, haiku, fable) and
-  `--effort` (low to max) for these sessions: `Tab` to the row, `←`/`→` to change it, and a line
-  under them says what the pick is good for. Left at *your default*, nothing is passed and your
-  own Claude Code settings decide. **Context** is the context cap they start with, 300k unless you
-  pick another (see [the context cap](handover.md#the-context-cap)).
+- **Model** and **Effort** pick the model and effort (`low` to `max` on Claude Code, or
+  dynamically discovered Antigravity models and their effort levels) for these sessions: `Tab` to
+  the row, `←`/`→` to change it, and a line under them says what the pick is good for. Left at
+  *your default*, nothing is passed and your own CLI settings decide. **Context** is the context cap
+  they start with, 300k unless you pick another (see [the context cap](handover.md#the-context-cap)).
 - **Advisor** gives these sessions Claude Code's advisor (`--advisor opus` or `fable`): a stronger
   model each one asks at the turns that matter, before it settles on an approach, when an error
   keeps coming back, before it says it is done. Given as a flag, it holds for these sessions only
@@ -319,13 +336,13 @@ often the better move. Press `n`:
   resumed. Only a model as strong as the session's or stronger can advise it (a Fable session takes
   only Fable): the row says so when the pick cannot. Each time it is asked, the advisor reads the
   whole conversation again, uncached, so it costs most on a long session.
-- **The router** picks the three for the first message, so it needs one: write what the session
-  is to do (three words or more), then press `Ctrl+R`. One quick call to Haiku (at a low effort,
-  with no tools) reads the message and the folders' names, and its pick goes into the rows with
-  why: `✓ the router's pick — well-defined tests`. It is never asked by itself, so nothing is sent
-  while you are still writing; the pick stays yours to change after. It weighs the cost to your
-  plan: the cheapest model and effort that will still do the work well, and a wider cap only where
-  the work needs much of a codebase in view at once.
+- **The router (`Ctrl+R`)** picks single session vs. team, CLI, models, effort and context cap
+  from your prompt: write what you want done (three words or more), then press `Ctrl+R`. One quick
+  call (reading the message, project folders, active teams, enabled CLIs and live quotas) fills in
+  whether a lone session or a team fits best — and why (`✓ the router's pick — ...`). It is never
+  asked by itself, so nothing is sent while you are still writing; the pick stays yours to change
+  after. It weighs the cost to your plan: the cheapest CLI, model and effort that will still do the
+  work well, and a wider cap only where the work needs much of a codebase in view at once.
 
 Claude Code resumes a session on the model it ran on, but at your default effort. So a session
 opened here with an effort gets its id from tabmancer (`--session-id`), and whenever tabmancer

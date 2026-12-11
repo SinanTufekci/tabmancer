@@ -110,8 +110,9 @@ def test_antigravitys_quota_is_rings_of_its_own_named_for_it_and_old_reads_say_s
     box = column_of(S.limits_widgets(mine, ACCENT, NOW, agy_readings=away))
     shown = texts(box)
     assert [r.percent for r in box.findChildren(S.Ring)] == [40, 20, 23, 7]  # the newest read of agy's quota only
-    for words in ("ANTIGRAVITY · how full its quota is", "Told Mon 23 Nov 17:00", "Gemini models 5h", "Gemini models week",
-                  "Antigravity", "read 9d ago", "Its reset time has passed", "Claude", "PLAN LIMITS"):
+    for words in ("ANTIGRAVITY · how full its quota is", "Last read Mon 23 Nov 17:00", "Gemini models 5h",
+                  "Gemini models week", "Antigravity", "read 9d ago", "Its reset time has passed", "Claude",
+                  "PLAN LIMITS"):
         assert words in shown, words
     assert "agy " not in shown  # the label's prefix is not shown: Antigravity is the word
     assert len(box.findChildren(S.LimitHistory)) == 2 and "Antigravity · 7 days" not in shown  # no read in the week
@@ -125,7 +126,7 @@ def test_a_recent_antigravity_read_gives_no_age_and_a_forecast_where_it_has_a_pa
     away = [reading("agy Gemini models week", 10, now - timedelta(hours=5), now + timedelta(days=5)),
             reading("agy Gemini models week", 20, now - timedelta(minutes=30), now + timedelta(days=5))]
     shown = texts(column_of(S.limits_widgets([], ACCENT, now, agy_readings=away)))
-    assert " ago" not in shown and "Last read" not in shown  # no Claude readings: no Claude part
+    assert " ago" not in shown and "Readings come every five minutes" not in shown  # no Claude readings: no Claude part
     assert "PLAN LIMITS" in shown and "Antigravity" in shown and "At 2" in shown  # the pace of its two reads
     assert "Antigravity · 7 days" in shown  # its reads in the last week: charted
 
@@ -173,3 +174,39 @@ def test_codexs_limits_are_named_by_their_window_with_codex_beside_them(qapp):
     shown = texts(box)
     assert "5h" in shown and "codex 5h" not in shown and shown.count("Codex") >= 2  # a ring and its history
     assert shown.count("Claude") == 1  # the session ring only: its history says '24 h' alone
+
+
+def test_ring_and_limit_ring_100_percent_fit_inside_inner_diameter(qapp):
+    from PySide6.QtGui import QFontMetricsF
+
+    from tabmancer.desktop import look, widgets
+
+    ring = S.Ring(100)
+    inset = S.Ring.THICK / 2 + 1
+    box_w = S.Ring.SIZE - 2 * inset
+    inner_diameter = box_w - S.Ring.THICK
+    room = inner_diameter * 0.86
+    chosen = S.ring_font("100%", room)
+    fm = QFontMetricsF(chosen)
+    assert fm.horizontalAdvance("100%") <= inner_diameter
+    assert fm.tightBoundingRect("100%").width() <= inner_diameter
+    ring_img = ring.grab().toImage()
+    assert not ring_img.isNull()
+    # Center strip inside the inner diameter has painted "100%" pixels
+    cx = ring.width() // 2
+    cy = ring.height() // 2
+    bg = ring_img.pixel(0, 0)
+    assert any(ring_img.pixel(x, y) != bg for x in range(cx - 28, cx + 29) for y in range(cy - 8, cy + 9))
+
+    limit_ring = widgets.LimitRing()
+    limit_ring.set("Claude session", 1.0, "100%", "lifts 16:00", look.RED)
+    limit_inner = (limit_ring.width() - 24) - 9
+    fm_limit = QFontMetricsF(look.font(12, True))
+    assert fm_limit.horizontalAdvance("100%") <= limit_inner
+    assert fm_limit.tightBoundingRect("100%").width() <= limit_inner
+    limit_img = limit_ring.grab().toImage()
+    assert not limit_img.isNull()
+    l_bg = limit_img.pixel(0, 0)
+    l_cx = limit_ring.width() // 2
+    l_cy = 6 + (limit_ring.width() - 24) // 2
+    assert any(limit_img.pixel(x, y) != l_bg for x in range(l_cx - 24, l_cx + 25) for y in range(l_cy - 8, l_cy + 9))

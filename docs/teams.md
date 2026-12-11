@@ -145,41 +145,12 @@ other), and its preview says how many messages it got and sent. On the team's ro
 starts every member that is not open, `a` adds members (each opens and introduces itself to
 the lead) and `x` twice closes the members' tabs.
 
-### The team's monitor (`M`)
+### Watching a team live
 
-`M` on a team's card, one of its members' or in the Team panel opens the team's monitor: the
-team in a window of its own, made for a second screen, where it opens when there is one; `M`
-again brings it to the front rather than open a second. `tabmancer team watch [team]` or
-`tabmancer desktop --monitor [team]` opens it too (with no name: the one team with members open,
-else the list of teams to pick from). It needs Qt, from the `desktop` extra:
-`uv tool install "tabmancer[desktop]"` (or `pipx install "tabmancer[desktop]"`); with only the
-`terminal` extra, `tabmancer team watch` opens the terminal dashboard's monitor
-([below](#in-the-terminal-dashboard)).
-
-The monitor only shows the team and does what you ask of it. Everything the dashboard does by
-itself stays the dashboard's, however many monitors are open: continuing sessions at a limit,
-desktop notifications, updates, Wrapped, the readings behind the stats. It shows the plan limits
-the dashboard read last (up to 15 minutes old) rather than ask Claude Code a second time.
-
-It is the dashboard's black with its colours: a card for each member (what it does, its state,
-model, how full its context is, its tokens and git, its newest message), the conversation as
-lanes, the messages newest first, and the team's tokens an hour today beside the plan limits
-and agy's chain (Neon, then Hydrogen) as rings. Each of those is a panel you can drag, dock
-elsewhere, float or close; View puts them back, and the window keeps where you left them. The
-menus name every key of the monitor, and the key bar stays under the window.
-
-It reads the team every two seconds. `← →`, `j` and `Esc` pick members, `Enter` brings the picked
-member's tab to the front (and opens a closed one), `T` watches another team, `D` brings the
-dashboard to the front (or opens it), `Ctrl+K` finds a command or a member by name, `?` lists the
-keys and `q` closes the window. The keys that change the team (`s`, `a`, `d`, `g`, `h`, `H`, `x`,
-`p`) act through a dashboard window: the one `M` was pressed in, or, opened on its own, one that
-is never shown. What runs by itself (continuing when a limit lifts, desktop notes) stays with the
-dashboard that acts. `tabmancer desktop --monitor --demo` shows it over the made-up team of
-`tabmancer --demo`.
-
-A team's monitor opens once: `M` again, or the command again, brings the open one to the front.
-If the window `M` started does not show, what it said on its way out is in `desktop.log` in
-tabmancer's folder.
+In the desktop window, teams live directly in **Canvas Space** and the **Team panel** (no
+separate monitor window is needed): Canvas Space shows bioluminescent member nodes, straight lead
+spokes vs dashed peer arcs, live tool traces, particle-river team messages, and inline Quick
+Replies from the inspector.
 
 #### In the terminal dashboard
 
@@ -198,11 +169,9 @@ maximized there). Elsewhere it opens in a tmux window, or says what to run:
 team view it shows the plan limits beside the team's name (and agy's quota, for a team with agy
 members), a line naming whoever needs you, and the picked member in two lines under the cards;
 from 180 columns every member stands in a table beside the conversation instead. Its keys are the
-team view's, and `j`, `p`, `T`, `D` (the dashboard to the front: the window, if it is installed),
-`?`, `Esc` and `q` as in the desktop monitor (`q` twice while a handover asked for there is on
-its way, or one is being written). A tab it opens joins the dashboard's window, not its own.
-`tabmancer desktop --m-opens desktop` makes `M` there open the desktop monitor instead (and
-`--m-opens terminal` back); it is deprecated.
+team view's, and `j`, `p`, `T`, `D` (the dashboard to the front), `?`, `Esc` and `q` (`q` twice
+while a handover asked for there is on its way, or one is being written). A tab it opens joins
+the dashboard's window, not its own.
 
 A team whose members are all closed, after a restart say, stays a team: its row sits among
 the closed sessions where it last worked, with a box to tick the whole team. `s` on it
@@ -277,7 +246,11 @@ A pure Claude Code team keeps using Claude Code's own `SendMessage`/`ListAgents`
 - `tabmancer team listen <team> <me>` runs as a background command (`run_in_background` in Claude Code, `WaitMsBeforeAsync` in `agy`) and exits the instant a message arrives, automatically waking the idle session with no polling;
 - `tabmancer team who <team>` shows every member's CLI and whether it is open, listening or closed.
 
-Each `@agy` member opens in its own tab with `agy --mode auto --add-dir <bus>`, tracks live open/idle/working state, reads its `transcript.jsonl` for models and tokens, supports `Ctrl+O` git worktrees, resumes with `agy --conversation <id>`, and supports team handovers (`h`).
+Each `@agy` member opens in its own tab with `agy --mode auto --add-dir <bus>`, discovers new
+sessions and refreshes transcripts every two seconds, tracks live open/idle/working state and tool
+actions (`last_action`), detects quota resets from `step_type=17` errors, reads `transcript.jsonl`
+for models and tokens, supports `Ctrl+O` git worktrees, resumes with `agy --conversation <id>`, and
+supports team handovers (`h`).
 
 `agy` runs its shell commands in a sandbox that cannot reach the installed tabmancer, so an `@agy` member doesn't run `tabmancer team …`. When it starts, tabmancer copies the bus into the team's bus folder (the one `--add-dir` opens), and the member's role names the command that runs it: `<python> -I <bus>/<team>/teambus_cli.py listen|send|who …`. It takes the same arguments and prints the same lines as `tabmancer team`.
 

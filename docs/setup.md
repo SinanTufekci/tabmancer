@@ -82,7 +82,7 @@ tabmancer doctor         # check that everything tabmancer relies on still works
 tabmancer updates        # whether a newer tabmancer is out (off: never ask PyPI)
 tabmancer claude-updates # claude update once a day before sessions open (on, off, now)
 tabmancer --demo         # the dashboard over made-up sessions: nothing of yours is touched
-tabmancer desktop --monitor [team]  # a team's monitor in a desktop window (--demo); tabmancer team watch opens it too
+tabmancer --terminal team watch [team]  # a team's monitor in the terminal dashboard
 ```
 
 ### The window and the terminal dashboard
@@ -103,13 +103,10 @@ The dashboard in the terminal, as it was before the window, comes with the `term
 is kept as it is: it gets fixes, not new features
 ([how it differs from the window](using.md#the-terminal-dashboard)). With it alone, `tabmancer`,
 `tabmancer --demo`, `tabmancer live` and `tabmancer team watch [team]` open the dashboard, its
-demo, its Live view and its team monitor in the terminal. With the window there too, those open
-the window's and `--terminal` the terminal's: `tabmancer --terminal`, `tabmancer --terminal live`,
-and so on.
-
-`tabmancer team watch` opens the team's monitor in a desktop window
-([teams](teams.md#the-teams-monitor-m)) when the window is installed. `tabmancer desktop
---m-opens` is deprecated: it only sets what `M` opens in the terminal dashboard.
+demo, its Live view and its team monitor in the terminal. With the window there too, `--terminal`
+opens the terminal ones: `tabmancer --terminal`, `tabmancer --terminal live`, and
+`tabmancer --terminal team watch [team]`. In the desktop window, teams live directly in Canvas
+Space and the Team panel ([teams](teams.md)).
 
 Run `tabmancer doctor` after a Claude Code update if something looks off. It checks the
 CLI (its version against the one tabmancer was last checked with, and that every flag and
@@ -140,7 +137,7 @@ dashboard. Several at once come as one notification.
 On Windows a Windows toast shows it (it says it comes from Windows PowerShell, whose app id
 it borrows so that nothing has to be installed); macOS uses `osascript` and Linux
 `notify-send`. You are looking when the window, or one of its dialogs, is the active window and
-it is not minimised or in the tray, or when a team's monitor opened from it is. For the terminal
+it is not minimised or in the tray. For the terminal
 dashboard it is asked of Windows itself: the window in front is Windows Terminal with the
 dashboard's tab selected; on macOS and Linux, the terminal reports that the dashboard is focused.
 
@@ -189,12 +186,12 @@ differs:
 
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| How it ended, last prompt and reply | ✓ | ✓ | title only |
+| How it ended, last prompt and reply | ✓ | ✓ | titles, folders & transcripts |
 | Resume, auto-continue, new | ✓ | ✓ | ✓ |
 | Fork | ✓ | ✓ | |
-| Open right now, background sessions | ✓ | | |
-| Tokens, time at work, tools in the stats | ✓ | ✓ | |
-| AI summary | ✓ | ✓ | |
+| Open right now, background sessions | ✓ | | live state & tool traces |
+| Tokens, time at work, tools in the stats | ✓ | ✓ | ✓ |
+| AI summary | ✓ | ✓ | ✓ |
 
 ### Antigravity as the main CLI
 
@@ -207,12 +204,13 @@ tabmancer clis main agy      # or: tabmancer clis main claude, the default
 
 With agy as the main CLI, **new** starts agy, and a team member with no `@cli` tag runs on
 agy (a member tagged with a Claude model, `@sonnet` say, still runs on Claude Code).
-tabmancer's own calls go to agy too: the router, AI summaries, improving a first message,
-the team line-up, transcript handovers and the report. They run as `agy -p` on the agy
-model chain (Neon, then Hydrogen), never on a Claude model, from a folder of their own
-that is left out of the list. Each takes some 10 seconds and about 1% of the 5-hour
-Gemini quota. With every model of the chain out of quota, nothing runs, and you are told
-until when.
+Available Antigravity models and their effort variants are discovered dynamically from `agy`, so
+`n` and `T` offer what your plan supports. tabmancer's own background calls go to agy too: the
+router, AI summaries, improving a first message, the team line-up, transcript handovers and the
+report. They run on the agy model chain (Neon, then Hydrogen, or `agy_models` in `config.json`),
+never on a Claude model, from a folder of their own that is left out of the list. Each takes some
+10 seconds and about 1% of the 5-hour Gemini quota. Quota exhaustion (including `step_type=17`
+errors) records the exact reset timestamp and skips that model until it lifts.
 
 They go to agy as well when Claude Code is not installed or not signed in, whatever the
 main CLI. For a Claude Code session, the router still picks among Claude's models,
