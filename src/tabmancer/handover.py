@@ -38,7 +38,7 @@ from pathlib import Path
 
 from . import clis, focus, gitstate, picks, router, summarize, teams
 from .launch import Launch, Mode, clean_env
-from .sessions import Session, _registry_sessions, _shorten, folder_key, sanitize
+from .sessions import Session, Status, _registry_sessions, _shorten, folder_key, sanitize
 
 MODEL = os.environ.get("TABMANCER_HANDOVER_MODEL", "sonnet")
 WRITE_SECONDS = 900  # a crowded session reads its whole context back before it writes
@@ -64,7 +64,13 @@ preamble. Do not use any tools.
 """
 
 
-def opening(session: Session) -> str:
+def opening(session: Session, *, target_cli: str = "") -> str:
+    if target_cli and target_cli != session.cli:
+        reason = ("which stopped at a usage limit" if session.status is Status.LIMIT
+                  else f"handed over from {clis.label(session.cli)}")
+        return (f"You are taking over from an earlier {clis.label(session.cli)} session in this folder "
+                f"({session.last_active:%d %b %H:%M}, “{_shorten(session.title, 60)}”), {reason}. "
+                "Its handover follows. Read it, check the current state of the files, then carry on.")
     return (f"You are taking over from an earlier session in this folder ({session.last_active:%d %b %H:%M}, "
             f"“{_shorten(session.title, 60)}”), which had grown too long. Its handover follows. Read it, check "
             "the current state of the files, then carry on.")
@@ -273,14 +279,44 @@ def _resume_command(session: Session, last: Path, request: str) -> tuple[list[st
     return [claude, "-p", "--resume", session.session_id, *model], session.model, request
 
 
-def fresh(session: Session, handover: str) -> Launch:
-    """The fresh session: same folder and CLI, the handover as its first message, the model and
-    effort tabmancer opened the old one with (picks), and for a team member the same name and role."""
+def _format_prompt(session: Session, handover: str, *, target_cli: str = "") -> str:
     if len(handover) > MAX_CHARS:
         handover = (handover[:MAX_CHARS].rsplit("\n", 1)[0]
                     + "\n\n(The handover was cut here: it was too long to send. Ask for the rest if you need it.)")
-    prompt = f"{opening(session)}\n\n{handover}"
-    role = teams.member_of(session)
+    return f"{opening(session, target_cli=target_cli)}\n\n{handover}"
+
+
+def fresh(session: Session, handover: str, saved: dict[str, teams.Team] | None = None, *,
+          target_cli: str = "") -> Launch:
+    """The fresh session: same folder and CLI (or target_cli when given, e.g. 'agy' or 'claude'),
+    the handover as its first message, the model and effort tabmancer opened the old one with
+    (picks) on same-CLI handovers, and for a same-CLI team member the same name and role."""
+    explicit = target_cli.strip().lower() if target_cli else ""
+    if explicit and explicit not in clis.CLIS:
+        raise HandoverError(f"unsupported handover CLI: {target_cli}")
+    cli = explicit or session.cli
+    prompt = _format_prompt(session, handover, target_cli=cli)
+    if explicit == "agy":
+        from . import agy
+
+        if not agy.installed():
+            raise HandoverError(f"{agy.NAME} is not installed")
+        resolved, why = agy.resolve("")
+        if not resolved:
+            raise HandoverError(why or agy.NO_MODEL)
+        if cli == session.cli:
+            role = teams.member_of(session, saved)
+            if role is not None:
+                team, member = role
+                return teams.launch(team, member, prompt=prompt)
+        return Launch(title=f"{session.project}: handed over", cwd=session.cwd, mode=Mode.NEW,
+                      session_id="", prompt=prompt, cli="agy", model=resolved,
+                      window=teams.window_of(session, saved))
+    if cli != session.cli:
+        launch = Launch(title=f"{session.project}: handed over", cwd=session.cwd, mode=Mode.NEW,
+                        session_id="", prompt=prompt, cli=cli, window=teams.window_of(session, saved))
+        return picks.fresh(launch, picks.Pick()) if cli == "claude" else launch
+    role = teams.member_of(session, saved)
     if role is not None:
         team, member = role
         return teams.launch(team, member, prompt=prompt)

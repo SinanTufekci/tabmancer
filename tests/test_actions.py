@@ -107,6 +107,77 @@ def test_a_failure_after_the_close_says_it_is_closed(calls, monkeypatch):
         actions.write_handover(session, "transcript", lambda: (session, [session]))
 
 
+def test_handover_launch_defaults_to_same_cli(tmp_path):
+    from tabmancer import picks
+
+    old = Session(session_id="c-same", path=None, cwd=str(tmp_path), title="Checkout", cli="claude")
+    picks.remember("c-same", picks.Pick(model="opus", effort="high", cap="400k"))
+    launch = actions.handover_launch(old, "## Goal\nShip it.")
+    assert launch.cli == "claude" and launch.mode is Mode.NEW and launch.cwd == str(tmp_path)
+    assert launch.model == "opus" and launch.effort == "high" and launch.cap == "400k"
+    assert launch.prompt.startswith("You are taking over") and launch.prompt.endswith("## Goal\nShip it.")
+
+
+def test_handover_launch_claude_to_antigravity_success_and_errors(tmp_path, monkeypatch):
+    from tabmancer import agy, picks
+
+    neon, hydrogen = agy.DEFAULT_CHAIN
+    limited = Session(session_id="c-lim", path=None, cwd=str(tmp_path), title="Checkout",
+                      cli="claude", status=Status.LIMIT, exit=Exit.CLEAN)
+    picks.remember("c-lim", picks.Pick(model="opus", effort="xhigh", cap="600k"))
+
+    monkeypatch.setattr(agy, "installed", lambda: True)
+    monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: (neon, ""))
+    launch = actions.handover_launch(limited, "## Goal\nFinish checkout.", target_cli="agy")
+    assert launch.cli == "agy" and launch.mode is Mode.NEW and launch.cwd == str(tmp_path)
+    assert launch.model == neon and launch.effort == "" and launch.cap == ""
+    assert "usage limit" in launch.prompt and launch.prompt.endswith("## Goal\nFinish checkout.")
+    assert launch.argv[:4] == ["agy", "--model", neon, "-i"]
+    assert launch.argv[-1] == launch.prompt
+
+    # Falls through to the second chain model when Neon is out of quota.
+    monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: (hydrogen, "Neon out"))
+    fallback = actions.handover_launch(limited, "## Goal\nFinish checkout.", target_cli="agy")
+    assert fallback.cli == "agy" and fallback.model == hydrogen
+
+    # Every chain model out of quota raises ActionError cleanly.
+    monkeypatch.setattr(agy, "resolve",
+                        lambda model="", usage=None, now=None: ("", "Neon and Hydrogen out until Nov 25 12:00"))
+    with pytest.raises(actions.ActionError, match="Neon and Hydrogen out until Nov 25 12:00"):
+        actions.handover_launch(limited, "## Goal\nFinish checkout.", target_cli="agy")
+
+    # Antigravity not installed raises ActionError cleanly.
+    monkeypatch.setattr(agy, "installed", lambda: False)
+    with pytest.raises(actions.ActionError, match="Antigravity is not installed"):
+        actions.handover_launch(limited, "## Goal\nFinish checkout.", target_cli="agy")
+
+
+def test_handover_launch_antigravity_to_claude_and_cross_cli_team_member(tmp_path, monkeypatch):
+    from tabmancer import agy
+
+    agy_session = Session(session_id="agy-1", path=None, cwd=str(tmp_path), title="Dashboard",
+                          cli="agy", model=agy.DEFAULT_CHAIN[0], exit=Exit.CLEAN)
+    launch = actions.handover_launch(agy_session, "## Goal\nContinue on Claude.", target_cli="claude")
+    assert launch.cli == "claude" and launch.mode is Mode.NEW and launch.cwd == str(tmp_path)
+    assert launch.model == "" and launch.effort == ""
+    assert "Antigravity" in launch.prompt and launch.prompt.endswith("## Goal\nContinue on Claude.")
+    assert launch.argv[0] == "claude" and not any("gemini" in arg for arg in launch.argv)
+
+    # Cross-CLI handover of a team member does not leak Claude-only member flags to agy,
+    # while still targeting the team's Windows Terminal window.
+    team = teams.new_team("shop", str(tmp_path), "Checkout", teams.parse_members("api: endpoints"))
+    member_session = Session(session_id="m1", path=None, cwd=str(tmp_path), title="shop-api",
+                             cli="claude", status=Status.LIMIT, exit=Exit.CLEAN)
+    monkeypatch.setattr(agy, "installed", lambda: True)
+    monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: (agy.DEFAULT_CHAIN[0], ""))
+    crossed = actions.handover_launch(member_session, "## Goal\nKeep going.", {"shop": team}, target_cli="agy")
+    assert crossed.cli == "agy" and crossed.mode is Mode.NEW and crossed.options == ()
+    assert crossed.window == teams.team_window("shop")
+
+    with pytest.raises(actions.ActionError, match="unsupported handover CLI"):
+        actions.handover_launch(agy_session, "## Goal\nNope.", target_cli="unknown")
+
+
 # --- a whole team's handover ------------------------------------------------------------------------
 
 def shop_team():

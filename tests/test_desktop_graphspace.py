@@ -1249,6 +1249,94 @@ def test_working_lone_and_team_nodes_show_live_activity_without_clipping(qapp):
     assert not space.grab().isNull()
 
 
+def test_multi_account_badges_populate_measure_update_and_paint_cleanly(qapp, tmp_path, monkeypatch):
+    """Single-account sessions (account == '') leave measurements and labels unchanged; multi-account
+    sessions carry account + profile color into Member and Node, invalidate cache on change, widen
+    Node.measure() accurately, and paint crisp colored badges on both live and closed nodes offscreen."""
+    from tabmancer.config import write_json
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    write_json("config.json", {
+        "claude_accounts": [
+            {"name": "Personal", "dir": str(tmp_path / "claude-personal"), "color": "#8B5CF6"},
+            {"name": "Work", "dir": str(tmp_path / "claude-work"), "color": "#F97316"},
+        ]
+    })
+
+    # Single-account baseline measurement
+    plain = G.Node("/plain", "", "task", False, 0, 0, 0, model="sonnet 5.5")
+    plain.measure()
+    tagged = G.Node("/tagged", "", "task", False, 0, 0, 0, model="sonnet 5.5",
+                    account="Work", account_color="#F97316")
+    tagged.measure()
+    assert plain.account == "" and plain.account_color == ""
+    assert tagged.half > plain.half  # box widens to accommodate " · Work"
+
+    # members_of() and lone_of() resolve account & configured profile color for team + lone + closed nodes
+    r_work, s_work = lone_row("s-work", "Backend API", "working", model="claude-sonnet-5-5", project="api")
+    s_work.account = "Work"
+    r_pers, s_pers = lone_row("s-pers", "Side tool", "done", open=False, model="claude-sonnet-5-5", project="app")
+    s_pers.account = "Personal"
+    r_plain, _s_plain = lone_row("s-plain", "Default", "done", model="claude-sonnet-5-5", project="misc")
+
+    view = team_view("shop", member_view("lead", tone="working"), member_view("old", state="ended"))
+    snap = snapshot(view, lone=[(r_work, s_work), (r_pers, s_pers), (r_plain, _s_plain)])
+    snap.sessions["id-lead"] = SimpleNamespace(last_action="Edit app.py", account="Work", exit=Exit.RUNNING)
+    snap.sessions["id-old"] = SimpleNamespace(last_active=T0, account="Personal", exit=Exit.CLEAN)
+
+    told, links = G.members_of(snap, include_recent=True)
+    by = {m.key: m for m in told}
+    assert by["/s-work"].account == "Work" and by["/s-work"].account_color == "#F97316"
+    assert by["/s-pers"].account == "Personal" and by["/s-pers"].account_color == "#8B5CF6"
+    assert by["/s-plain"].account == "" and by["/s-plain"].account_color == ""
+    assert by["shop/lead"].account == "Work" and by["shop/lead"].account_color == "#F97316"
+    assert by["shop/old"].account == "Personal" and by["shop/old"].account_color == "#8B5CF6"
+
+    space, clock = made(qapp, told, links, size=(840, 540))
+    space.set_canvas_mode(True)
+    run(space, clock)
+    assert space.space.nodes["/s-work"].account == "Work"
+    assert space.space.nodes["/s-work"].account_color == "#F97316"
+
+    spots = space.word_spots(clock(), list(space.space.nodes.values()), set())
+    subs = {n.key: ["".join(r[0] for r in runs) for runs in [r for _n, r, _, _ in spots if _n.key == n.key]]
+            for n in space.space.alive() if n.key != G.YOU}
+    assert any(" · Work" in line for line in subs["/s-work"])
+    assert any(" · Personal" in line for line in subs["/s-pers"])
+    assert not any("Work" in line or "Personal" in line for line in subs["/s-plain"])
+
+    img = space.grab().toImage()
+    assert not img.isNull() and space.cache is not None
+
+    # Verify the orange account pip renders on bottom-left of /s-work
+    node_w = space.space.nodes["/s-work"]
+    center = space.to_screen(node_w.x, node_w.y)
+    pip_x = (center.x() - node_w.radius * 0.74) * img.devicePixelRatio()
+    pip_y = (center.y() + node_w.radius * 0.74) * img.devicePixelRatio()
+    orange = QColor("#F97316")
+    found_pip = any(
+        abs(img.pixelColor(round(pip_x) + dx, round(pip_y) + dy).red() - orange.red()) < 45
+        and abs(img.pixelColor(round(pip_x) + dx, round(pip_y) + dy).green() - orange.green()) < 45
+        for dx in range(-2, 3) for dy in range(-2, 3)
+    )
+    assert found_pip
+
+    # Updating account/color in set_members invalidates cache and updates the node cleanly
+    updated = [
+        G.Member(m.team, m.name, m.lead, m.state, m.cli, m.model, m.colour, m.session, m.project,
+                 live=m.live, context=m.context, activity=m.activity,
+                 account=("Personal" if m.key == "/s-work" else m.account),
+                 account_color=("#8B5CF6" if m.key == "/s-work" else m.account_color))
+        for m in told
+    ]
+    space.set_members(updated, links)
+    assert space.cache is None
+    assert space.space.nodes["/s-work"].account == "Personal"
+    assert space.space.nodes["/s-work"].account_color == "#8B5CF6"
+    assert not space.grab().isNull()
+
+
+
 
 
 

@@ -620,3 +620,32 @@ def actions_message(sender, receiver, text):
     from tabmancer import teams
 
     return teams.Message(NOW, sender, receiver, text)
+
+
+def test_cross_cli_handover_launches_target_cli_and_prechecks_availability(monkeypatch):
+    from tabmancer import agy
+
+    session = lim("l1")
+    front = Front()
+    eng = made(front, sessions={"l1": session})
+    monkeypatch.setattr(actions, "read_queued", lambda others=False: {})
+    monkeypatch.setattr(agy, "installed", lambda: False)
+
+    eng.handover(session, "transcript", target_cli="agy")
+    assert "l1" not in eng.state.handover_targets
+    assert front.names() == ["say_note"] and front.calls[0][1].severity == "error"
+
+    front.calls.clear()
+    monkeypatch.setattr(agy, "installed", lambda: True)
+    monkeypatch.setattr(agy, "resolve", lambda _m: ("gemini-4-neon-high", ""))
+    eng.handover(session, target_cli="agy")
+    assert eng.state.handover_targets["l1"] == "agy"
+    assert ("hand_over", session, "transcript") in front.calls
+
+    front.calls.clear()
+    eng.handover_ready(session, "Goal: continue work")
+    assert "l1" not in eng.state.handover_targets
+    opened = [call[1] for call in front.calls if call[0] == "open_tabs"]
+    assert len(opened) == 1 and len(opened[0]) == 1
+    assert opened[0][0].cli == "agy" and opened[0][0].model == "gemini-4-neon-high"
+

@@ -119,6 +119,20 @@ def write_handover(session: Session, how: str, now: Callable[[], tuple[Session, 
     return Handed(written, left_open)
 
 
+def handover_launch(session: Session, written: str, saved: dict[str, teams.Team] | None = None, *,
+                    target_cli: str = "") -> Launch:
+    """Build the fresh session Launch for a written handover. Defaults to keeping session.cli
+    (same-CLI handover); pass target_cli='agy' or 'claude' for a cross-CLI handover (e.g. moving
+    a limit-stopped Claude session to Antigravity). Raises ActionError if the target CLI is not
+    installed, unsupported, or has no available model quota."""
+    try:
+        return handover.fresh(session, written, saved, target_cli=target_cli)
+    except handover.HandoverError as error:
+        target = target_cli.strip().lower()
+        dest = f" to {clis.label(target)}" if target in clis.CLIS else ""
+        raise ActionError(f"{session.project} cannot be handed over{dest}: {str(error).rstrip('.')}.") from error
+
+
 # --- a whole team's handover ----------------------------------------------------------------------
 
 def open_members(team: teams.Team, sessions: dict[str, Session | None]) -> dict[str, Session]:

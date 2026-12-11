@@ -56,7 +56,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
-from .. import clis
+from .. import accounts, clis
 from .. import viewmodel as VM
 from ..sessions import Exit
 from ..store import DashSnapshot
@@ -95,6 +95,7 @@ LONE_TINT = "#a3a3ad"  # a lone session of no project: a quiet grey
 # a lone session's project's (by its name: the same each time): brighter than the teams', none of theirs, none
 # near look.RED (needs you)
 LONE_TINTS = ["#ffb38a", "#4fc3f7", "#b57cf2", "#5ed6a0", "#e9c46a", "#e879c0"]
+_ACCOUNT_FALLBACKS = ("#8b5cf6", "#f97316", "#06b6d4", "#10b981", "#ec4899", "#eab308")
 LONE_MOST = 22  # a lone session's title, in characters (its name under the dot)
 RADIUS = {"lead": 10.0, "member": 7.0, YOU: 9.5}  # 20 and 14 pixels across at 1.0: a shape reads as its shape
 APPEAR, VANISH = 0.6, 0.5  # seconds a member takes to grow in, to shrink away
@@ -227,6 +228,8 @@ class Member:
     live: bool = True  # True when its session process is open/running; False for closed/recent history
     context: float | None = None  # 0..1 context fullness (drawn as outer arc when >= 0.50)
     activity: str = ""  # compact live tool trace while working (e.g. "Edit auth.ts")
+    account: str = ""  # configured multi-account profile name (e.g. "Work"), "" for default single-dir
+    account_color: str = ""  # profile hex accent color when configured
 
     @property
     def key(self) -> str:
@@ -262,6 +265,8 @@ class Node:
     context: float | None = None  # 0..1 context fullness
     activity: str = ""  # live tool trace while working
     pinned: bool = False  # user-pinned position in Canvas Space: physics leaves it locked in place
+    account: str = ""  # configured multi-account profile name (e.g. "Work"), "" for single-dir
+    account_color: str = ""  # configured profile hex accent color
 
     @property
     def radius(self) -> float:
@@ -273,6 +278,9 @@ class Node:
             self.half, self.below = 16.0, 2 * self.radius + 18
             return
         sub = self.activity if (self.live and self.state in ("working", "aside") and self.activity) else self.model
+        if self.account:
+            acct_tag = clip(self.account, 12)
+            sub = f"{sub} · {acct_tag}" if sub else acct_tag
         wide = max(QFontMetricsF(ui_px(WORDS["lead" if self.lead else "member"], True)).horizontalAdvance(self.name),
                    QFontMetricsF(px_font(WORDS["model"])).horizontalAdvance(sub))
         self.half, self.below = max(self.radius + 2, wide / 2 + 2), 2 * self.radius + (35 if sub else 20)
@@ -866,13 +874,15 @@ class GraphSpace(QWidget):
             prev_state = node.state
             prev_live = node.live
             if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
-                    node.context, node.activity) != (
-                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity):
+                    node.context, node.activity, node.account, node.account_color) != (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity,
+                    m.account, m.account_color):
                 if node.lead != m.lead:
                     touched.add(m.team)
                 (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
-                 node.context, node.activity) = (
-                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity)
+                 node.context, node.activity, node.account, node.account_color) = (
+                    m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity,
+                    m.account, m.account_color)
                 node.measure()
                 restyled = True
                 if animate:
@@ -950,7 +960,8 @@ class GraphSpace(QWidget):
         born = -math.inf if (from_pos is not None or not self.lively()) else now
         node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], born, m.state,
                     m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project, live=m.live,
-                    context=m.context, activity=m.activity, pinned=pinned_at is not None)
+                    context=m.context, activity=m.activity, pinned=pinned_at is not None,
+                    account=m.account, account_color=m.account_color)
         node.measure()
         nodes[m.key] = node
         self.tint(m.team)
@@ -2391,6 +2402,15 @@ class GraphSpace(QWidget):
                 p.drawPolygon(halo_poly)
                 p.setBrush(tinted(look.AMBER, alpha))
                 p.drawPolygon(pin_poly)
+            if n.account and r >= 4.0:
+                acct_r = r if n.live else r * 0.84
+                acct_pt = QPointF(spot.x() - acct_r * 0.74, spot.y() + acct_r * 0.74)
+                ar = max(2.2, acct_r * 0.28)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(look.GROUND))
+                p.drawEllipse(acct_pt, ar + 1.1, ar + 1.1)
+                p.setBrush(tinted(self._account_colour(n), alpha * (0.95 if n.live else 0.78)))
+                p.drawEllipse(acct_pt, ar, ar)
             if n.key == self.chosen:
                 ring_r = (r if n.live else r * 0.84) + 7
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -2443,6 +2463,13 @@ class GraphSpace(QWidget):
             return RANKS["lead"] + after
         return RANKS.get(n.state, 4) + after
 
+    @staticmethod
+    def _account_colour(n: Node) -> str:
+        col = n.account_color.strip()
+        if col and QColor(col).isValid():
+            return col
+        return _ACCOUNT_FALLBACKS[zlib.crc32(n.account.casefold().encode("utf-8")) % len(_ACCOUNT_FALLBACKS)]
+
     def word_spots(self, now: float, order: list[Node], lit: set[str]) -> list[tuple[Node, tuple, QRectF, float]]:
         """Each dot's words to draw (runs, where, how seen): its name, then its model line, at their own size at
         any zoom; by rank, those that would sit on words already placed (or on a team's name) left out, the
@@ -2474,15 +2501,25 @@ class GraphSpace(QWidget):
             _, name_spot = self.spot_of(name, QPointF(under.x(), under.y() + 3))
             parts = [(name, name_spot)]
             sub_text = n.activity if (n.live and n.state in ("working", "aside") and n.activity) else n.model
-            if sub_text:
-                if n.live and n.state == "working" and n.activity:
-                    base_col = mixed(look.BLUE, look.TEXT, 0.42).name()
-                elif n.live and n.state == "aside" and n.activity:
-                    base_col = mixed(look.CYAN, look.TEXT, 0.35).name()
-                else:
-                    base_col = n.colour
-                colour = base_col if on else mixed(base_col, look.GROUND, 0.22 if n.live else 0.35).name()
-                runs_sub: list[tuple[str, int, bool, bool, str]] = [(sub_text, WORDS["model"], False, True, colour)]
+            if sub_text or n.account:
+                runs_sub: list[tuple[str, int, bool, bool, str]] = []
+                if sub_text:
+                    if n.live and n.state == "working" and n.activity:
+                        base_col = mixed(look.BLUE, look.TEXT, 0.42).name()
+                    elif n.live and n.state == "aside" and n.activity:
+                        base_col = mixed(look.CYAN, look.TEXT, 0.35).name()
+                    else:
+                        base_col = n.colour
+                    colour = base_col if on else mixed(base_col, look.GROUND, 0.22 if n.live else 0.35).name()
+                    runs_sub.append((sub_text, WORDS["model"], False, True, colour))
+                if n.account:
+                    acct_tag = clip(n.account, 12)
+                    tag_col = mixed(
+                        self._account_colour(n),
+                        look.TEXT if (n.live or on) else look.MUTED,
+                        0.22 if (n.live or on) else 0.45,
+                    ).name()
+                    runs_sub.append((f" · {acct_tag}" if runs_sub else acct_tag, WORDS["model"], False, True, tag_col))
                 if n.live and n.context is not None and n.context >= 0.75:
                     pct_col = "#e879c0" if n.context >= 0.85 else look.AMBER
                     runs_sub.append((f" · {round(n.context * 100)}%", WORDS["model"], True, True, pct_col))
@@ -2990,8 +3027,23 @@ def clip(words: str, most: int) -> str:
     return words if len(words) <= most else words[:most - 1].rstrip() + "…"
 
 
+def _account_info(
+    session, profiles: list[accounts.ClaudeProfile] | None,
+) -> tuple[str, str, list[accounts.ClaudeProfile] | None]:
+    """Resolve (account_name, account_color, cached_profiles) for a session, lazy-loading profiles once."""
+    acct = str(getattr(session, "account", "") or "").strip() if session is not None else ""
+    if not acct:
+        return "", "", profiles
+    if profiles is None:
+        profiles = accounts.claude_profiles()
+    prof = accounts.profile_for_name(acct, profiles)
+    col = prof.color if prof is not None and prof.color else ""
+    return acct, col, profiles
+
+
 def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
-            recent_limit: int = 12) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
+            recent_limit: int = 12,
+            profiles: list[accounts.ClaudeProfile] | None = None) -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
     """Lone sessions (no team, not hidden) as space nodes. Classic dock shows open ones alone; Canvas Space
     can also display actionable & recent sessions so the spatial universe stays rich and navigable."""
     members: list[Member] = []
@@ -3035,8 +3087,9 @@ def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
         else:
             act = ""
         ctx = getattr(view, "context", None) if view.open else None
+        acct, acct_col, profiles = _account_info(session, profiles)
         member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "",
-                        live=view.open, context=ctx, activity=act)
+                        live=view.open, context=ctx, activity=act, account=acct, account_color=acct_col)
         members.append(member)
         if view.open and view.tone.startswith("your-turn"):
             links[pair(member.key, YOU)] = ("you", 0)
@@ -3048,6 +3101,7 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
     talked (bus), a member and you; then the lone sessions (lone_of)."""
     members: list[Member] = []
     links: dict[tuple[str, str], tuple[str, int]] = {}
+    profiles: list[accounts.ClaudeProfile] | None = None
     for view in snap.view.teams:
         opened: set[str] = set()
         for m in view.members:
@@ -3060,8 +3114,10 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
                 last_at = getattr(sess, "last_active", None) if sess is not None else None
                 age = VM.ago(last_at) if last_at else ""
                 words = f"closed · {age}" if age else "closed"
+                acct, acct_col, profiles = _account_info(sess, profiles)
                 members.append(Member(view.name, m.name, m.lead and not view.peers, "idle", m.cli, words,
-                                      look.MUTED, m.session, getattr(view, "project", "") or "", live=False))
+                                      look.MUTED, m.session, getattr(view, "project", "") or "", live=False,
+                                      account=acct, account_color=acct_col))
                 continue
             opened.add(m.name)
             sess = snap.sessions.get(m.session) if m.session else None
@@ -3084,15 +3140,16 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
             else:
                 act = ""
             ctx = getattr(m, "context", None) if live else None
+            acct, acct_col, profiles = _account_info(sess, profiles)
             members.append(Member(view.name, m.name, m.lead and not view.peers, node_state, m.cli, words,
                                   sub_col, m.session or "", getattr(view, "project", "") or "", live=live,
-                                  context=ctx, activity=act))
+                                  context=ctx, activity=act, account=acct, account_color=acct_col))
         for (x, y), count in pairs_of(view).items():
             a, b = key_of(view.name, x, opened), key_of(view.name, y, opened)
             if a is None or b is None or a == b:
                 continue
             links[pair(a, b)] = ("you" if YOU in (a, b) else "bus", count)
-    lone, ties = lone_of(snap, include_recent=include_recent)
+    lone, ties = lone_of(snap, include_recent=include_recent, profiles=profiles)
     return members + lone, links | ties
 
 

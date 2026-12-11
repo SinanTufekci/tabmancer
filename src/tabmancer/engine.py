@@ -289,6 +289,7 @@ class EngineState:
     # shown in the list as queued; theirs to hand over, not this one's
     queued_elsewhere: dict[str, str] = field(default_factory=dict)
     unasked: set[str] = field(default_factory=set)  # queued handovers being written: their fresh one opens unasked
+    handover_targets: dict[str, str] = field(default_factory=dict)  # cross-CLI handover: session_id -> target_cli
     notes: dict[str, tuple[str, str]] = field(default_factory=dict)  # messages for members: id -> (name, message)
     told_crowded: set[str] = field(default_factory=set)  # sessions already said to be crowded
     told_idle: bool = False  # Bit pointed out idle background sessions
@@ -515,10 +516,11 @@ class Engine:
     def open_ones(self) -> list[Session]:
         return [s for s in self.state.sessions.values() if s.exit is Exit.RUNNING]
 
-    def handover(self, session: Session | None, how: str | None = None) -> None:
+    def handover(self, session: Session | None, how: str | None = None, *, target_cli: str = "") -> None:
         """h on a session: how its handover should be written (Front.ask_handover). Given how ("self" or
-        "transcript", as the act API may), it starts straight away, after the same checks. h on one
-        queued to hand over once it finishes: not after all."""
+        "transcript", as the act API may), it starts straight away, after the same checks. Given
+        target_cli ("agy" or "claude"), hands over into that CLI after pre-checking availability/quota.
+        h on one queued to hand over once it finishes: not after all."""
         state, front = self.state, self.front
         if session is None:
             return
@@ -531,9 +533,22 @@ class Engine:
             return
         if session.session_id in state.queued:  # h again: not after all
             del state.queued[session.session_id]
+            state.handover_targets.pop(session.session_id, None)
             front.say_note(actions.queue_note(actions.unqueued_note(session), actions.save_queued(state.queued, UI_TRIES)))
             front.update_row(session)
             return
+        target = target_cli.strip().lower() if target_cli else ""
+        if target and target != session.cli:
+            try:
+                actions.handover_launch(session, "", target_cli=target)
+            except actions.ActionError as error:
+                front.say_note(Note(error.words, "error", 10))
+                return
+            state.handover_targets[session.session_id] = target
+            if how is None:
+                how = "transcript"
+        else:
+            state.handover_targets.pop(session.session_id, None)
         if how is not None:
             self.start_handover(session, how)
             return
@@ -561,7 +576,15 @@ class Engine:
     def handover_ready(self, session: Session, written: str, left_open: str = "") -> None:
         """Its handover written: the fresh session opens (unasked for a queued one: it finished while you
         were elsewhere), and it is said."""
-        fresh = [handover.fresh(session, written)]
+        target_cli = self.state.handover_targets.pop(session.session_id, "")
+        if target_cli:
+            try:
+                fresh = [actions.handover_launch(session, written, target_cli=target_cli)]
+            except actions.ActionError as error:
+                self.front.say_note(Note(error.words, "error", 10))
+                return
+        else:
+            fresh = [handover.fresh(session, written)]
         if session.session_id in self.state.unasked:
             self.state.unasked.discard(session.session_id)
             self.front.open_unasked(fresh)

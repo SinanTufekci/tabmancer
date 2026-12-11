@@ -1234,6 +1234,16 @@ class MainWindow(QMainWindow):
                     if warn:
                         act.setToolTip(warn)
                     act.triggered.connect(partial(self.resume_on_account, session, prof))
+        if session is not None:
+            cross_target = "agy" if session.cli == "claude" else "claude" if session.cli == "agy" else ""
+            if cross_target and cross_target in clis.enabled() and clis.installed(cross_target):
+                label = clis.CLIS[cross_target].label
+                menu.addSeparator()
+                item = menu.addAction(f"Hand over to {label}")
+                why = self.why_not("h")
+                item.setEnabled(why is None)
+                item.setToolTip(why or f"Write a handover from the transcript and continue in {label}")
+                item.triggered.connect(partial(self.handover_to_cli, session, cross_target))
         menu.triggered.connect(self.menu_chose)
         menu.aboutToHide.connect(self.popup_gone)  # at once, not when it is deleted later
         self.popup = menu
@@ -1512,6 +1522,10 @@ class MainWindow(QMainWindow):
                 return
         self.opener.open_on_account(session, profile, snap)
         self.say(f"Opening on {profile.name}…", 4)
+
+    def handover_to_cli(self, session: Session, target_cli: str) -> None:
+        """One-click cross-CLI handover (e.g. Claude -> Antigravity or Antigravity -> Claude)."""
+        self.engine.handover(session, "transcript", target_cli=target_cli)
 
     def chosen(self) -> list[Session]:
         """The ticked sessions, or else the one picked (none for a team's card)."""
@@ -2476,7 +2490,15 @@ class MainWindow(QMainWindow):
         stopped = sum(1 for s in snap.sessions.values() if VM.at_limit(s)) if snap is not None and "c" in HERE else 0
         asked = AccountsDialog(self, shown, stopped, self.accent)
         asked.chosen.connect(self.signin.sign_in)
+        asked.profiles_changed.connect(self.profiles_changed)
         asked.open()
+
+    def profiles_changed(self) -> None:
+        """Claude config-dir profiles changed in AccountsDialog: relist sessions & re-read quotas."""
+        self.store.relist()
+        self.store.read_limits_again()
+        self.poll()
+        self.say("Updated Claude account profiles — refreshing sessions and quotas.", 4)
 
     def next_waiting(self) -> None:
         """j: the next open session that needs you, else the next one waiting for you: picked in the list
