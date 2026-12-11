@@ -166,6 +166,16 @@ def test_a_conversation_with_no_transcript_runs_nothing(home, monkeypatch):
     assert agy.background_work(SID) == []
 
 
+def test_teambus_listener_background_task_is_not_counted_as_aside_work(home, monkeypatch):
+    """Team members keep teambus_cli.py listen running in the background while resting; it must not
+    turn resting nodes into cyan 'bg: C:\\Users\\...\\python.exe' cards."""
+    listener = (r"C:\Users\USER\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\python.exe "
+                r"-X utf8 -I C:\Temp\tabmancer-bus\demo\teambus_cli.py listen demo worker")
+    write(home, start(1, listener), start(2, "npm run dev"))
+    listed(monkeypatch, (10, SID))
+    assert agy.background_work(SID) == ["npm run dev"]
+
+
 def test_the_start_of_a_process_is_its_filetime_in_local_time(monkeypatch):
     from tabmancer import actor
 

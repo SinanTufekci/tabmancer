@@ -1736,17 +1736,18 @@ def live_names() -> dict[str, dict]:
 
 def _agy_live_state(session: Session | None, presence: dict) -> str:
     """Live state for a running agy team member: needs your OK when a step waits for it (a permission
-    prompt in its tab: it looks busy otherwise, and its turn never ends), resting when listening, busy
-    when its conversation db or transcript says it is working, aside with background work, else idle."""
+    prompt in its tab: it looks busy otherwise, and its turn never ends), busy when actively executing
+    a non-listener tool or generating a reply even if a background teambus listener stays alive,
+    resting when listening without active work, aside with background work, else idle."""
     from . import agy
 
-    status = agy._newest_step(session.session_id) if session is not None else None
+    status, action = agy._step_info(session.session_id) if session is not None else (None, "")
     if status == agy.STEP_WAITING:
         return "permission"
+    if status in agy.STEP_AT_WORK and (not presence.get("listening") or bool(action)):
+        return "busy"
     if presence.get("listening"):
         return "resting"
-    if status in agy.STEP_AT_WORK:
-        return "busy"
     if status == agy._DB_LOCKED and session is not None and session.live_state:
         return session.live_state
     if session is not None:

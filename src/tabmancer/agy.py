@@ -184,7 +184,10 @@ def _note_task(tasks: dict[str, tuple[datetime | None, str]], rtype: str, conten
         return
     started = TASK_START.search(content)
     if started:
-        tasks[started.group(1)] = (when, _shorten(started.group(2).strip(), 60))
+        desc = started.group(2).strip()
+        if _is_bus_listen(desc) or keep_warm_seconds(desc) is not None:
+            return
+        tasks[started.group(1)] = (when, _shorten(desc, 60))
         return
     for found in TASK_CANCELLED.finditer(content):
         tasks.pop(found.group(1), None)

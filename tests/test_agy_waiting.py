@@ -101,13 +101,23 @@ def test_the_team_row_and_the_view_say_it_needs_you(agy_home, tmp_path, monkeypa
     assert worker.needs_you and worker.state == "needs-you"
 
 
-@pytest.mark.parametrize("statuses", [[3, 2], [3, 8], [3, 2, 1]])
+@pytest.mark.parametrize("statuses", [[3, 2], [3, 2, 1]])
 def test_an_active_agy_member_shows_busy_not_idle(agy_home, statuses):
-    """A running/generating agy step in conversations/<id>.db marks the member busy, not idle/needs-you."""
+    """A running agy step in conversations/<id>.db marks the member busy when not listening, and
+    resting when listening with no non-listener tool action (e.g. a blocking bus listener)."""
     conversation(agy_home, statuses)
     session = Session(session_id=SID, path=None, cwd="", cli="agy")
     assert teams._agy_live_state(session, {"listening": False}) == "busy"
     assert teams._agy_live_state(session, {"listening": True}) == "resting"
+
+
+def test_generating_or_tool_working_agy_member_stays_busy_even_while_listening(agy_home):
+    """A member keeping teambus_cli.py listen in the background while actively generating a reply
+    (status 8) must still show as busy, not resting."""
+    conversation(agy_home, [3, 8])
+    session = Session(session_id=SID, path=None, cwd="", cli="agy")
+    assert teams._agy_live_state(session, {"listening": False}) == "busy"
+    assert teams._agy_live_state(session, {"listening": True}) == "busy"
 
 
 def test_locked_db_preserves_previous_agy_member_state(agy_home, monkeypatch):
