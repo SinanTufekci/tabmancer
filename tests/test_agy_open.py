@@ -7,9 +7,10 @@ made-up list of what the running agys resume in its place."""
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -296,4 +297,53 @@ def test_transient_sqlite_lock_preserves_live_state_without_flickering(agy_home,
     busy = open_session("busy")
     assert agy.with_live_state(busy, opened={SID}) is busy
     assert agy.with_live_state(busy, opened=set()) is busy
+
+
+def test_stale_closed_db_with_fresh_shm_and_empty_wal_is_not_open(agy_home, tmp_path, monkeypatch):
+    """A read-only SQLite open on an old WAL-mode db can leave a fresh .db-shm and 0-byte .db-wal
+    behind; neither _active_shm nor _db_touched may treat that old conversation as open."""
+    index(agy_home, (SID, [tmp_path], 0), (OTHER, [tmp_path], 0))
+    steps(agy_home, SID, [3])
+    conv = agy_home / "conversations"
+    db = conv / f"{SID}.db"
+    old_ts = (datetime.now() - timedelta(days=2)).timestamp()
+    os.utime(db, (old_ts, old_ts))
+    (conv / f"{SID}.db-wal").write_bytes(b"")  # empty 0-byte WAL touched NOW
+    (conv / f"{SID}.db-shm").write_bytes(b"\x00" * 32768)  # SHM touched NOW
+
+    running(monkeypatch, OTHER)
+    assert agy._active_shm(SID) is False
+    assert agy.open_conversations() == {OTHER}
+    touched = agy._db_touched(SID)
+    assert touched is not None and datetime.now() - touched > timedelta(days=1)
+    assert found(SID).exit is Exit.UNKNOWN
+
+
+def test_with_live_state_on_closed_wal_db_never_creates_shm_sidecar(agy_home, tmp_path, monkeypatch):
+    """Inspecting closed WAL-mode conversations (both >5h old and within the 5h quota window)
+    must not create .db-shm or .db-wal sidecar files on disk."""
+    conv = agy_home / "conversations"
+    for sid, age in ((SID, timedelta(days=3)), (OTHER, timedelta(hours=1))):
+        db = conv / f"{sid}.db"
+        con = sqlite3.connect(db)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE steps (idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB)")
+        con.execute("INSERT INTO steps VALUES (1, 132, 3, NULL, NULL)")
+        con.commit()
+        con.close()
+        # Clean close deletes -wal/-shm; ensure they are absent and age the db
+        for suffix in ("-wal", "-shm"):
+            side = conv / f"{sid}.db{suffix}"
+            if side.exists():
+                side.unlink()
+        ts = (datetime.now() - age).timestamp()
+        os.utime(db, (ts, ts))
+
+    index(agy_home, (SID, [tmp_path], 0), (OTHER, [tmp_path], 0))
+    running(monkeypatch)
+    agy.find(14)
+    for sid in (SID, OTHER):
+        assert not (conv / f"{sid}.db-shm").exists()
+        assert not (conv / f"{sid}.db-wal").exists()
+
 

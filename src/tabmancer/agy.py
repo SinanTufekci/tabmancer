@@ -514,10 +514,12 @@ def _note_limit_once(model: str, reset_local: datetime) -> None:
         return
 
 
-def _newest_step_detail(session_id: str) -> tuple[int | None, str, datetime | None, str]:
+def _newest_step_detail(session_id: str, *, immutable: bool = False) -> tuple[int | None, str, datetime | None, str]:
     """The newest reached step's (status, live_action, limit_reset_local, limit_model) from the
     conversation's own db, read-only. Returns (None, '', None, '') when there is no db/step, or
-    (_DB_LOCKED, '', None, '') on transient SQLite lock/error."""
+    (_DB_LOCKED, '', None, '') on transient SQLite lock/error.
+    With immutable=True (used for closed/non-open dbs with no active WAL), opens with ?mode=ro&immutable=1
+    so SQLite never creates or touches a .db-shm file."""
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
         return None, "", None, ""  # "agy:<member>" before its conversation is known, or anything odd
     path = home() / "conversations" / f"{session_id}.db"
@@ -528,8 +530,9 @@ def _newest_step_detail(session_id: str) -> tuple[int | None, str, datetime | No
     hit = _step_info_cache.get(cache_key)
     if hit is not None and hit[0] == sig:
         return hit[1]
+    uri = f"file:{path.as_posix()}?mode=ro&immutable=1" if immutable else f"file:{path.as_posix()}?mode=ro"
     try:
-        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
+        con = sqlite3.connect(uri, uri=True, timeout=2)
     except sqlite3.Error:
         return _DB_LOCKED, "", None, ""
     try:
@@ -644,16 +647,21 @@ LIVE_STATES = ("busy", "permission")
 
 
 def _db_touched(session_id: str) -> datetime | None:
-    """When the conversation's db (or its write-ahead log) was last written, or None."""
+    """When the conversation's db (or its non-empty write-ahead log) was last written, or None."""
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
         return None
     base = home() / "conversations" / f"{session_id}.db"
     times = []
-    for path in (base, base.with_name(base.name + "-wal")):
-        try:
-            times.append(path.stat().st_mtime)
-        except OSError:
-            continue
+    try:
+        times.append(base.stat().st_mtime)
+    except OSError:
+        pass
+    try:
+        wst = base.with_name(base.name + "-wal").stat()
+        if wst.st_size > 0:
+            times.append(wst.st_mtime)
+    except OSError:
+        pass
     return datetime.fromtimestamp(max(times)) if times else None
 
 
@@ -825,12 +833,23 @@ def _active_shm(session_id: str, since: datetime | None = None, now: datetime | 
         return False
     if st.st_size <= 0:
         return False
-    times = [st.st_mtime]
-    for suffix in (".db-wal", ".db"):
-        try:
-            times.append((conv / f"{session_id}{suffix}").stat().st_mtime)
-        except OSError:
-            pass
+    # Measure recency from actual writes (.db and non-empty .db-wal), ignoring .db-shm and empty
+    # 0-byte .db-wal files because a read-only SQLite open on an old closed database creates both
+    # with fresh mtimes without writing anything. A real checkpoint that truncates .db-wal to 0
+    # updates .db's mtime at the same time.
+    times = []
+    try:
+        times.append((conv / f"{session_id}.db").stat().st_mtime)
+    except OSError:
+        pass
+    try:
+        wst = (conv / f"{session_id}.db-wal").stat()
+        if wst.st_size > 0:
+            times.append(wst.st_mtime)
+    except OSError:
+        pass
+    if not times:
+        times.append(st.st_mtime)
     mtime = datetime.fromtimestamp(max(times))
     if since is not None:
         return mtime >= since - WAL_SLACK
@@ -946,11 +965,11 @@ def live_state(session_id: str, now: datetime | None = None) -> str:
 _REAL_LIVE_STATE = live_state
 
 
-def _step_detail(session_id: str) -> tuple[int | None, str, datetime | None, str]:
+def _step_detail(session_id: str, *, immutable: bool = False) -> tuple[int | None, str, datetime | None, str]:
     """Fetch (status, action, limit_reset, limit_model), honoring any monkeypatch on `_newest_step`."""
     if _newest_step is not _REAL_NEWEST_STEP:
         return _newest_step(session_id), "", None, ""
-    return _newest_step_detail(session_id)
+    return _newest_step_detail(session_id, immutable=immutable)
 
 
 def _step_info(session_id: str) -> tuple[int | None, str]:
@@ -1053,18 +1072,19 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
                 return session
             return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state)
     else:
-        status, action, limit_reset, limit_model = _step_detail(session.session_id)
-        if limit_reset is not None:
-            if limit_model and limit_reset > (now or datetime.now()):
-                _note_limit_once(limit_model, limit_reset)
-            if (session.exit, session.status, session.resets, session.live_state) == (
-                Exit.UNKNOWN, Status.LIMIT, limit_reset, ""
-            ):
-                return session
-            return replace(session, exit=Exit.UNKNOWN, status=Status.LIMIT, live_state="", aside=[],
-                           last_action="", resets=limit_reset)
         touched = _db_touched(session.session_id)
-        if touched is not None and (now or datetime.now()) - touched <= LIVE_WITHIN:
+        now_dt = now or datetime.now()
+        if touched is not None and now_dt - touched <= LIVE_WITHIN:
+            status, action, limit_reset, limit_model = _step_detail(session.session_id)
+            if limit_reset is not None:
+                if limit_model and limit_reset > now_dt:
+                    _note_limit_once(limit_model, limit_reset)
+                if (session.exit, session.status, session.resets, session.live_state) == (
+                    Exit.UNKNOWN, Status.LIMIT, limit_reset, ""
+                ):
+                    return session
+                return replace(session, exit=Exit.UNKNOWN, status=Status.LIMIT, live_state="", aside=[],
+                               last_action="", resets=limit_reset)
             if status == _DB_LOCKED and session.exit is Exit.RUNNING:
                 return session  # transient SQLite lock while active: do not drop offline
             state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else ""
@@ -1076,7 +1096,21 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
                     return session
                 return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
                                last_action=last_action, resets=None, **extra)
-        elif session.exit is Exit.RUNNING and status == _DB_LOCKED:
+        elif touched is not None and now_dt - touched <= NOTED_FOR:
+            # Recently closed (within 5h quota window): check for step_type=17 quota limit without creating .db-shm
+            wal = home() / "conversations" / f"{session.session_id}.db-wal"
+            use_imm = not (wal.is_file() and wal.stat().st_size > 0)
+            _, _, limit_reset, limit_model = _step_detail(session.session_id, immutable=use_imm)
+            if limit_reset is not None:
+                if limit_model and limit_reset > now_dt:
+                    _note_limit_once(limit_model, limit_reset)
+                if (session.exit, session.status, session.resets, session.live_state) == (
+                    Exit.UNKNOWN, Status.LIMIT, limit_reset, ""
+                ):
+                    return session
+                return replace(session, exit=Exit.UNKNOWN, status=Status.LIMIT, live_state="", aside=[],
+                               last_action="", resets=limit_reset)
+        elif session.exit is Exit.RUNNING and _step_detail(session.session_id)[0] == _DB_LOCKED:
             return session  # transient SQLite lock while active: do not drop offline
     closed = (opened is not None and _CONVERSATION_ID.fullmatch(session.session_id or "") is not None
               and session.live_state in ("idle", "resting", "aside"))
