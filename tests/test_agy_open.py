@@ -269,7 +269,8 @@ def test_tool_calls_are_listed_only_with_all_sessions(agy_home, tmp_path, monkey
 
 def test_checkpointed_wal_with_active_shm_stays_open_and_closes_when_shm_removed(agy_home, tmp_path, monkeypatch):
     """In SQLite WAL mode a mid-session checkpoint truncates .db-wal to 0 bytes while .db-shm stays open;
-    the session must remain online (never flicker offline) until .db-shm is removed on clean close."""
+    with experimental telemetry enabled, the session stays online until .db-shm is removed; in default
+    safe mode, .db-shm sidecar scanning is disabled."""
     index(agy_home, (SID, [tmp_path], 0), (OTHER, [tmp_path], 0))
     steps(agy_home, SID, [3, 2, 3])
     conv = agy_home / "conversations"
@@ -278,8 +279,12 @@ def test_checkpointed_wal_with_active_shm_stays_open_and_closes_when_shm_removed
     wal.write_bytes(b"")  # checkpointed 0-byte WAL
     shm.write_bytes(b"\x00" * 32768)  # live SQLite WAL shared-memory index
 
-    # Even when another agy.exe names OTHER ("" not in agys), SID stays steadily online via its live .db-shm
+    # Default safe mode: .db-shm sidecar scanning is off -> only explicitly named OTHER is open
     running(monkeypatch, OTHER)
+    assert agy.open_conversations() == {OTHER}
+
+    # Opt-in experimental telemetry: SID stays online via its live .db-shm
+    monkeypatch.setattr(agy, "_experimental_telemetry", lambda: True)
     assert agy.open_conversations() == {OTHER, SID}
     session = found(SID)
     assert (session.exit, session.status, session.live_state) == (Exit.RUNNING, Status.RUNNING, "idle")

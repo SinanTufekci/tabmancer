@@ -102,11 +102,13 @@
   at a usage limit, and you are not looking at the dashboard, a notification says so.
 - **Disk cleanup.** See which sessions take the most space, and move old ones to the
   Recycle Bin.
-- **Codex and Antigravity too, if you use them.** Turn them on with `,` and their
+- **Codex and Antigravity (experimental) too, if you use them.** Turn them on with `,` and their
   sessions join the list and open in tabs the same way. Only Claude Code is on at first.
-  Antigravity sessions refresh every two seconds with live open/working state, tool traces
-  (`last_action`), tokens, and quota limit reset detection from `step_type=17` errors;
-  one-shot `agy` calls made from a Claude Code session show only with `--all`.
+  Antigravity support is experimental because `agy` lacks official lifecycle hooks: safe mode
+  (default) reads official transcripts, models, quotas, status line, and process state; opt-in
+  `"agy_experimental_telemetry": true` enables undocumented SQLite/protobuf probes (`last_action`,
+  `step_type=17` quota resets, and `.db-shm` open-session detection). One-shot `agy` calls made from
+  a Claude Code session show only with `--all`.
 - **Hands off your setup.** No hooks and no background service. It writes under
   `~/.claude` only when you ask `tabmancer cleanup` to remove sessions. Its own files
   (workspaces, caches) live in `%APPDATA%\tabmancer`, or in `~/.config/tabmancer` on macOS

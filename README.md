@@ -142,7 +142,9 @@ installed (`tabmancer doctor` says when).
 - **Wraps your week up.** [Claude Code Wrapped](#claude-code-wrapped): your week, month or all
   time as slides to post on X, Bluesky, Threads or your Instagram story, still or moving.
 - **Finds.** `/` finds a session by anything you or the agent said in it.
-- **Codex and Antigravity too**, alongside Claude Code.
+- **Codex and Antigravity (experimental) too**, alongside Claude Code. Antigravity support is
+  marked experimental because `agy` does not yet expose official lifecycle hooks; internal
+  SQLite/protobuf live probes are off by default and opt-in from CLI settings (`,`).
 
 [Everything it does](docs/features.md), and the details: [using it](docs/using.md) (what each
 status means, every key, writing to a session, background sessions, workspaces) ·

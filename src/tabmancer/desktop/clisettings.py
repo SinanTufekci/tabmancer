@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QMargins, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QDialog, QFrame, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QDialog, QFrame, QLabel, QVBoxLayout, QWidget
 
 from .. import clis
 from . import look
@@ -110,6 +110,17 @@ class CliSettingsDialog(QDialog):
         box.addWidget(listed)
         self.main = label("", wrap=True)
         box.addWidget(self.main)
+        self.agy_exp = QCheckBox("Experimental Antigravity live telemetry (SQLite/protobuf probes — off by default)")
+        self.agy_exp.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.agy_exp.setFont(look.ui_font(9.0))
+        self.agy_exp.setStyleSheet(f"QCheckBox {{ color:{look.MUTED}; padding:2px 0; }}")
+        self.agy_exp.setToolTip(
+            "Reads Antigravity's undocumented internal SQLite WAL/SHM and protobuf step metadata "
+            "for live tool labels and individual model quota resets. May break across agy updates."
+        )
+        self._agy_exp_initial = clis.agy_experimental()
+        self.agy_exp.setChecked(self._agy_exp_initial)
+        box.addWidget(self.agy_exp)
         self.keys = label(keys_html(clis.SETTINGS_KEYS))
         box.addWidget(self.keys)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
@@ -125,6 +136,7 @@ class CliSettingsDialog(QDialog):
             edge, ground = (self.accent, look.PANEL) if at == self.at else ("transparent", "transparent")
             row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge};")
         self.main.setText(parts_html(clis.main_parts(self.picked.main)))
+        self.agy_exp.setVisible("agy" in self.picked.on)
 
     def click(self, at: int) -> None:
         self.at = at
@@ -147,6 +159,8 @@ class CliSettingsDialog(QDialog):
             return
         self.answered = True
         saved = self.picked.save()
+        if self.agy_exp.isChecked() != self._agy_exp_initial:
+            clis.set_agy_experimental(self.agy_exp.isChecked())
         self.accept()
         self.saved.emit(saved)
 

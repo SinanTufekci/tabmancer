@@ -137,6 +137,7 @@ def test_step_action_replying_when_generating_without_tool():
 # --- live_action & _newest_step_info ----------------------------------------------------------------
 
 def test_live_action_reads_active_tool_skips_bus_listen_and_clears_when_done(tmp_path, monkeypatch):
+    monkeypatch.setattr(agy, "_experimental_telemetry", lambda: True)
     monkeypatch.setattr(agy, "home", lambda: tmp_path)
     _make_db(tmp_path, [
         (0, agy.STEP_TOOL_CALL, 3, _tool_blob("read_file", {"Path": "C:/work/demo/old.py"})),
@@ -162,6 +163,7 @@ def test_live_action_reads_active_tool_skips_bus_listen_and_clears_when_done(tmp
 # --- with_live_state fast 2s transcript + agystatus refresh -----------------------------------------
 
 def test_with_live_state_refreshes_transcript_action_and_statusline_quickly(tmp_path, monkeypatch):
+    monkeypatch.setattr(agy, "_experimental_telemetry", lambda: True)
     monkeypatch.setattr(agy, "home", lambda: tmp_path)
     _make_db(tmp_path, [
         (0, agy.STEP_TOOL_CALL, 2, _tool_blob("edit_file", {"Path": "C:/work/demo/panel.py"})),
@@ -222,6 +224,7 @@ def test_with_live_state_refreshes_transcript_action_and_statusline_quickly(tmp_
 
 def test_live_updates_discovers_newly_opened_lone_agy_session(tmp_path, monkeypatch):
     """A brand-new lone agy session opened after poll0 appears in live_updates() immediately (2s, not 60s)."""
+    monkeypatch.setattr(agy, "_experimental_telemetry", lambda: True)
     monkeypatch.setattr(agy, "home", lambda: tmp_path)
     _make_db(tmp_path, [(0, agy.STEP_TOOL_CALL, 2, _tool_blob("read_file", {"Path": "C:/work/demo/app.py"}))])
     monkeypatch.setattr(agy, "open_conversations", lambda rows=None, processes=None: {SID})
@@ -248,6 +251,7 @@ def test_step_type_17_quota_exhausted_sets_limit_reset_and_notes_quota(tmp_path,
     for both open and closed sessions, records the individual model in agy_quota.json, and clears once resumed."""
     from tabmancer import viewmodel
 
+    monkeypatch.setattr(agy, "_experimental_telemetry", lambda: True)
     monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
     monkeypatch.setattr(agy, "home", lambda: tmp_path)
     agy._step_info_cache.clear()
@@ -298,3 +302,26 @@ def test_step_type_17_quota_exhausted_sets_limit_reset_and_notes_quota(tmp_path,
     agy._step_info_cache.clear()
     resumed = agy.with_live_state(open_sess, opened={SID})
     assert resumed.resets is None and resumed.live_state == "busy" and resumed.last_action == "Edit a.py"
+
+
+def test_default_safe_mode_disables_protobuf_and_step17_probes(tmp_path, monkeypatch):
+    """By default (agy_experimental_telemetry=False), tabmancer only reads the integer step status
+    and never decodes undocumented protobuf metadata or scrapes step_type=17 quota payloads."""
+    from tabmancer import clis
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(agy, "home", lambda: tmp_path)
+    agy._step_info_cache.clear()
+    assert clis.agy_experimental() is False
+
+    _make_db(tmp_path, [(0, agy.STEP_TOOL_CALL, 2, _tool_blob("edit_file", {"Path": "C:/work/demo/app.py"}))])
+    fresh = agy.with_live_state(_session(), opened={SID})
+    assert fresh.live_state == "busy"
+    assert fresh.last_action == ""  # protobuf metadata not decoded in safe mode
+
+    # Opting in persists via config.json and enables protobuf tool labels
+    assert clis.set_agy_experimental(True) is True
+    assert clis.agy_experimental() is True
+    exp = agy.with_live_state(_session(), opened={SID})
+    assert exp.last_action == "Edit app.py"
+

@@ -193,7 +193,10 @@ differs:
 | Tokens, time at work, tools in the stats | ✓ | ✓ | ✓ |
 | AI summary | ✓ | ✓ | ✓ |
 
-### Antigravity as the main CLI
+### Antigravity as the main CLI *(experimental)*
+
+Antigravity CLI (`agy`) support is **experimental**: unlike Claude Code, `agy` does not yet expose
+official lifecycle hooks, an active-session JSON endpoint, or per-model quota reset APIs.
 
 tabmancer also runs without a Claude account, on Antigravity alone (with a Google AI plan,
 say). Press `m` in the `,` dialog, or run:
@@ -209,8 +212,13 @@ Available Antigravity models and their effort variants are discovered dynamicall
 router, AI summaries, improving a first message, the team line-up, transcript handovers and the
 report. They run on the agy model chain (Neon, then Hydrogen, or `agy_models` in `config.json`),
 never on a Claude model, from a folder of their own that is left out of the list. Each takes some
-10 seconds and about 1% of the 5-hour Gemini quota. Quota exhaustion (including `step_type=17`
-errors) records the exact reset timestamp and skips that model until it lifts.
+10 seconds and about 1% of the 5-hour Gemini quota.
+
+**Experimental live telemetry (off by default):** Undocumented internal probes — protobuf tool-action
+labels, `step_type=17` per-model quota scraping on closed conversation DBs, and `.db-shm` WAL sidecar
+scanning — are disabled by default so future `agy` schema changes cannot cause ghost sessions or
+broken status. You can opt in from the CLI settings dialog (`,`) or by setting
+`"agy_experimental_telemetry": true` in `config.json`.
 
 They go to agy as well when Claude Code is not installed or not signed in, whatever the
 main CLI. For a Claude Code session, the router still picks among Claude's models,

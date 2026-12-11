@@ -517,10 +517,21 @@ def _note_limit_once(model: str, reset_local: datetime) -> None:
         return
 
 
+def _experimental_telemetry() -> bool:
+    """Opt-in flag (config.json 'agy_experimental_telemetry', default False) gating undocumented
+    Antigravity internal probes: protobuf metadata tool actions, step_type=17 quota payload scraping,
+    and global .db-shm sidecar scanning."""
+    from . import clis
+
+    return clis.agy_experimental()
+
+
 def _newest_step_detail(session_id: str, *, immutable: bool = False) -> tuple[int | None, str, datetime | None, str]:
     """The newest reached step's (status, live_action, limit_reset_local, limit_model) from the
     conversation's own db, read-only. Returns (None, '', None, '') when there is no db/step, or
     (_DB_LOCKED, '', None, '') on transient SQLite lock/error.
+    In default safe mode (_experimental_telemetry() is False), only reads the integer step status
+    without decoding undocumented protobuf metadata or scraping step_type=17 payloads.
     With immutable=True (used for closed/non-open dbs with no active WAL), opens with ?mode=ro&immutable=1
     so SQLite never creates or touches a .db-shm file."""
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
@@ -529,7 +540,8 @@ def _newest_step_detail(session_id: str, *, immutable: bool = False) -> tuple[in
     sig = _db_sig(path)
     if sig is None:
         return None, "", None, ""
-    cache_key = str(path)
+    experimental = _experimental_telemetry()
+    cache_key = f"{path}|exp={int(experimental)}"
     hit = _step_info_cache.get(cache_key)
     if hit is not None and hit[0] == sig:
         return hit[1]
@@ -540,6 +552,19 @@ def _newest_step_detail(session_id: str, *, immutable: bool = False) -> tuple[in
         return _DB_LOCKED, "", None, ""
     try:
         marks = ",".join("?" * len(STEP_NOT_REACHED))
+        if not experimental:
+            try:
+                row = con.execute(
+                    f"SELECT status FROM steps WHERE status NOT IN ({marks}) ORDER BY idx DESC LIMIT 1",
+                    STEP_NOT_REACHED,
+                ).fetchone()
+            except sqlite3.Error:
+                return _DB_LOCKED, "", None, ""
+            res = (int(row[0]), "", None, "") if row else (None, "", None, "")
+            if len(_step_info_cache) >= 128:
+                _step_info_cache.clear()
+            _step_info_cache[cache_key] = (sig, res)
+            return res
         try:
             rows = con.execute(
                 f"SELECT step_type, status, metadata, CASE WHEN step_type = {STEP_ERROR} THEN step_payload ELSE NULL END "
@@ -860,11 +885,11 @@ def _active_shm(session_id: str, since: datetime | None = None, now: datetime | 
 
 
 def _active_wal(session_id: str, since: datetime | None = None, now: datetime | None = None) -> bool:
-    """Whether this conversation holds an active SQLite WAL: either an open .db-shm index (survives
-    mid-session checkpoints that truncate .db-wal to 0 bytes) or an uncheckpointed non-empty .db-wal."""
+    """Whether this conversation holds an active SQLite WAL: an uncheckpointed non-empty .db-wal,
+    plus (when experimental telemetry is enabled) an open .db-shm index."""
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
         return False
-    if _active_shm(session_id, since=since, now=now):
+    if _experimental_telemetry() and _active_shm(session_id, since=since, now=now):
         return True
     wal = home() / "conversations" / f"{session_id}.db-wal"
     try:
@@ -948,9 +973,10 @@ def open_conversations(rows: list[dict] | None = None,
     if agys is None:
         return None
     named = {sid for sid in agys if sid}
-    need_rows = "" in agys or not agys
+    experimental = _experimental_telemetry()
+    need_rows = "" in agys or (experimental and not agys)
     loaded_rows = rows if rows is not None else (_rows() if need_rows else None)
-    live_shm = _shm_open(loaded_rows, require_loaded=not agys)
+    live_shm = _shm_open(loaded_rows, require_loaded=not agys) if experimental else set()
     if "" not in agys:
         return named | live_shm
     procs = processes if processes is not None else _agy_processes()
@@ -1099,8 +1125,8 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
                     return session
                 return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
                                last_action=last_action, resets=None, **extra)
-        elif touched is not None and now_dt - touched <= NOTED_FOR:
-            # Recently closed (within 5h quota window): check for step_type=17 quota limit without creating .db-shm
+        elif _experimental_telemetry() and touched is not None and now_dt - touched <= NOTED_FOR:
+            # Opt-in experimental: check recently closed DBs (within 5h quota window) for step_type=17 quota limit
             wal = home() / "conversations" / f"{session.session_id}.db-wal"
             use_imm = not (wal.is_file() and wal.stat().st_size > 0)
             _, _, limit_reset, limit_model = _step_detail(session.session_id, immutable=use_imm)

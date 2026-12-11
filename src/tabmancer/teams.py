@@ -1744,7 +1744,7 @@ def _agy_live_state(session: Session | None, presence: dict) -> str:
     status, action = agy._step_info(session.session_id) if session is not None else (None, "")
     if status == agy.STEP_WAITING:
         return "permission"
-    if status in agy.STEP_AT_WORK and (not presence.get("listening") or bool(action)):
+    if status == agy.STEP_GENERATING or (status in agy.STEP_AT_WORK and (not presence.get("listening") or bool(action))):
         return "busy"
     if presence.get("listening"):
         return "resting"

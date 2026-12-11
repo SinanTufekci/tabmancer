@@ -35,8 +35,23 @@ CLIS: dict[str, Cli] = {cli.name: cli for cli in (
     Cli("codex", "Codex", "Codex", "codex", can_fork=True, can_background=False,
         reads="endings, last prompt and reply, edited files, tokens, summaries"),
     Cli("agy", "Antigravity", "Antigravity", "agy", can_fork=False, can_background=False,
-        reads="titles, folders, times, transcripts, models, tokens and mixed teams"),
+        reads="experimental (no official hooks yet): titles, folders, transcripts, models, tokens and mixed teams"),
 )}
+
+AGY_EXPERIMENTAL_KEY = "agy_experimental_telemetry"
+
+
+def agy_experimental() -> bool:
+    """Whether opt-in experimental Antigravity SQLite/protobuf telemetry probes are enabled.
+    Off by default because agy has no official lifecycle hooks and internal DB schemas can change."""
+    saved = read_json("config.json")
+    return bool(saved.get(AGY_EXPERIMENTAL_KEY)) if isinstance(saved, dict) else False
+
+
+def set_agy_experimental(flag: bool) -> bool:
+    """Save the experimental Antigravity telemetry toggle in config.json without overwriting other keys."""
+    merge_json("config.json", **{AGY_EXPERIMENTAL_KEY: bool(flag)})
+    return agy_experimental()
 
 
 def enabled() -> list[str]:
