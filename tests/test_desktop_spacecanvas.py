@@ -68,7 +68,7 @@ def test_canvas_mode_is_default_with_floating_huds_and_collapsible_left_rail(qap
         assert win.canvas.top_hud.isVisible() and win.canvas.bottom_hud.isVisible()
         assert win.canvas.activity_hud.isVisible() and win.canvas.zoom_hud.isVisible()
         assert win.toolbar.isHidden() and win.statusBar().isHidden()
-        assert win.menus.isHidden() and win.menu_btn.isVisible()
+        assert win.menus.isHidden() and win.topbar.isHidden() and win.canvas.top_hud.menu_btn.isVisible()
         assert win.teams.include_recent is True
 
         # Bit sees elevated glass HUD roofs + floating team cluster perches in Canvas Mode
@@ -128,7 +128,7 @@ def test_canvas_space_list_switch_contextual_preview_and_classic_toggle(qapp, wo
         qapp.processEvents()
         assert not win.canvas.preview_open and win.isVisible()
 
-        # v toggles Space <-> List; / auto-switches to List
+        # v toggles Space <-> List; / opens inline spotlight search in Space without kicking to List
         win.toggle_canvas_mode()
         qapp.processEvents()
         assert win.canvas.mode == "list"
@@ -137,7 +137,7 @@ def test_canvas_space_list_switch_contextual_preview_and_classic_toggle(qapp, wo
         assert win.canvas.mode == "space"
         win.find_words()
         qapp.processEvents()
-        assert win.canvas.mode == "list"
+        assert win.canvas.mode == "space" and win.canvas.top_hud.search_input.isVisible()
 
         # Switch to Classic Panels mode & verify collapsible Projects/Tokens docks
         win.apply_workspace("classic")
@@ -895,6 +895,81 @@ def test_node_action_pill_unstarted_compact_width_and_top_hud_bit_clearance(qapp
     canvas.deleteLater()
     space.deleteLater()
     qapp.processEvents()
+
+
+def test_unified_top_chrome_signals_html_chips_and_node_pill_status_peek(qapp) -> None:
+    """Unified TopHud exposes menu, filter pill, account & usage chips cleanly inside narrow budgets;
+    NodeActionPill renders optional live micro-peek status_text cleanly."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    from tabmancer.desktop.spacecanvas import SpaceCanvas
+
+    canvas = SpaceCanvas("#d97757")
+    canvas.resize(1200, 720)
+    canvas.show()
+    qapp.processEvents()
+
+    menus: list[bool] = []
+    clears: list[bool] = []
+    accts: list[bool] = []
+    stats: list[bool] = []
+    canvas.menu_requested.connect(lambda: menus.append(True))
+    canvas.clear_filters_requested.connect(lambda: clears.append(True))
+    canvas.accounts_requested.connect(lambda: accts.append(True))
+    canvas.stats_requested.connect(lambda: stats.append(True))
+
+    canvas.top_hud.menu_btn.click()
+    assert menus == [True]
+
+    canvas.set_filter_pill("project:api")
+    assert canvas.top_hud.filter_pill.isVisible() and canvas.top_hud.filter_pill.text() == "project:api ×"
+    canvas.top_hud.filter_pill.click()
+    assert clears == [True]
+    canvas.set_filter_pill("")
+    assert not canvas.top_hud.filter_pill.isVisible()
+
+    canvas.set_account_html("<span>Work</span>", "Account profile")
+    canvas.set_usage_html("<span>42%</span>", "Plan usage")
+    qapp.processEvents()
+    assert canvas.top_hud.account_lbl.isVisible() and canvas.top_hud.usage_lbl.isVisible()
+    assert canvas.top_hud.right_sep.isVisible()
+
+    def left_click(w):
+        pt = QPointF(w.width() / 2.0, w.height() / 2.0)
+        w.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress, pt, pt,
+                                      Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+
+    left_click(canvas.top_hud.account_lbl)
+    left_click(canvas.top_hud.usage_lbl)
+    assert accts == [True] and stats == [True]
+
+    # Responsive narrow layout clamps TopHud within canvas margins
+    canvas.top_hud.open_search("tabmancer")
+    canvas.resize(680, 560)
+    qapp.processEvents()
+    assert canvas.top_hud.geometry().left() >= 12
+    assert canvas.top_hud.geometry().right() <= canvas.width() - 12
+    assert canvas.top_hud.menu_btn.isVisible() and canvas.top_hud.space_btn.isVisible()
+
+    # Live micro-peek chip on NodeActionPill
+    canvas.resize(1200, 720)
+    canvas.show_node_actions("shop", "sid-1", QPoint(600, 380), live=True, context=0.82,
+                             status_text="Edit app.py · 82%")
+    qapp.processEvents()
+    assert canvas.action_pill.status_lbl.isVisible()
+    assert canvas.action_pill.status_lbl.text() == "Edit app.py · 82%"
+    canvas.show_node_actions("shop", "sid-1", QPoint(600, 380), live=True, context=0.82)
+    assert not canvas.action_pill.status_lbl.isVisible()
+
+    canvas.set_account_html("")
+    canvas.set_usage_html("")
+    assert not canvas.top_hud.right_sep.isVisible()
+
+    canvas.close()
+    canvas.deleteLater()
+    qapp.processEvents()
+
 
 
 

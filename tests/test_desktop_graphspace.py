@@ -1452,6 +1452,50 @@ def test_unstarted_hover_click_pill_lock_and_live_refresh(qapp):
     assert hovers[-1] == ("shop", "id-api", False)
 
 
+def test_constellation_nebula_directional_ticks_and_high_context_halo(qapp):
+    """Multi-member teams render nebula gradients & lead->member energy ticks; >=85% live context breathes."""
+    view = team_view("shop", member_view("lead", tone="idle"), member_view("api", tone="idle"))
+    snap = snapshot(view)
+    told, links = G.members_of(snap, include_recent=False)
+    boosted = [
+        G.Member(m.team, m.name, m.lead, m.state, m.cli, m.model, m.colour, m.session, m.project,
+                 live=True, context=0.88 if m.key == "shop/api" else 0.20)
+        for m in told
+    ]
+    space, clock = made(qapp, boosted, links, size=(840, 560))
+    space.set_canvas_mode(True)
+    run(space, clock)
+
+    assert space.breathing() is True
+    assert not space.grab().isNull()
+
+    space.set_motion("calm")
+    assert space.breathing() is False
+    assert not space.grab().isNull()
+
+
+def test_search_matches_spotlight_dims_non_matches_and_rings_matches(qapp):
+    """set_search_matches dims non-matching nodes/links to ~20%, keeps matched nodes bright & ringed, and clears."""
+    ts = G.TeamsSpace("#d97757")
+    ts.resize(840, 560)
+    view = team_view("shop", member_view("lead", tone="idle"), member_view("api", tone="working"))
+    ts.set(snapshot(view))
+    ts.space.set_motion("full")
+    ts.space.settle()
+
+    ts.set_search_matches({"id-api"})
+    assert ts.space.shade_aim(ts.space.space.nodes["shop/api"]) == 1.0
+    assert ts.space.shade_aim(ts.space.space.nodes["shop/lead"]) == pytest.approx(0.20)
+    assert ts.space.rank(ts.space.space.nodes["shop/api"], set()) == 0
+    assert not ts.space.grab().isNull()
+
+    ts.set_search_matches(None)
+    assert ts.space.shade_aim(ts.space.space.nodes["shop/lead"]) == 1.0
+    ts.deleteLater()
+    qapp.processEvents()
+
+
+
 
 
 

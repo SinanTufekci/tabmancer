@@ -658,6 +658,9 @@ class MainWindow(QMainWindow):
         self.canvas.open_clicked.connect(self.only_open)
         self.canvas.list_view_requested.connect(self.pick_view)
         self.canvas.team_start_requested.connect(self._start_team_by_name)
+        self.canvas.menu_requested.connect(self.open_canvas_menu)
+        self.canvas.clear_filters_requested.connect(self.clear_filters)
+        self.canvas.accounts_requested.connect(self.accounts_key)
         self.canvas.top_hud.limit_clicked.connect(self.continue_key)
         self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
         self.canvas.top_hud.search_changed.connect(self.words_changed)
@@ -1114,6 +1117,7 @@ class MainWindow(QMainWindow):
         self.rail.set(snap, self.project, self.show_hidden)
         self.token_panel.set(snap, self.project, self.rail.project_name(self.project))
         self.teams.set(snap)
+        self.teams.space.set_search_matches({s.session_id for s in shown} if self.words.strip() else None)
         self.count_heads(shown)
         if self.workspace_mode == "canvas" and not self.canvas.preview_open:
             self._drawer_dirty = True
@@ -1376,6 +1380,8 @@ class MainWindow(QMainWindow):
         shown = "  ·  ".join(parts)
         if shown != self.pills.text():
             self.pills.setText(shown)
+            if hasattr(self, "canvas"):
+                self.canvas.set_filter_pill(shown)
             self.fit_accounts()
 
     def set_project(self, key: str) -> None:
@@ -1413,10 +1419,9 @@ class MainWindow(QMainWindow):
         self.toggle_card("continue")
 
     def find_words(self) -> None:
-        """/: open inline TopHud search in Canvas Mode (and switch to List), or focus toolbar filter in Classic."""
+        """/: open inline TopHud search in Canvas Mode (staying in Space with live spotlight dimming,
+        or filtering List), or focus toolbar filter in Classic."""
         if self.workspace_mode == "canvas":
-            if self.canvas.mode != "list":
-                self.canvas.set_mode("list")
             self.canvas.top_hud.open_search(self.words)
             self.canvas.layout_huds()
             return
@@ -1528,7 +1533,10 @@ class MainWindow(QMainWindow):
         self.info.setText(info)
         self.info.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
         self.info.setToolTip(info)
-        self.usage.setText(parts_html(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first)))
+        usage_html = parts_html(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first))
+        self.usage.setText(usage_html)
+        if hasattr(self, "canvas"):
+            self.canvas.set_usage_html(usage_html, "Click to open Stats (u)")
         self.fit_accounts()
 
     def fit_accounts(self) -> None:
@@ -1543,7 +1551,8 @@ class MainWindow(QMainWindow):
         taken = (sum(part.sizeHint().width() for part in (self.brand, self.pills, self.usage, self.live, self.clock))
                  + row.spacing() * 6 + margins.left() + margins.right())
         cell = max(1, self.account.fontMetrics().horizontalAdvance("0"))
-        room = (self.topbar.width() - taken) // cell
+        bar_w = self.width() if self.topbar.isHidden() else self.topbar.width()
+        room = (bar_w - taken) // cell
         parts: list[tuple[str, str]] = []
         for least in (INFO_LEAST, 0):
             parts, claude_shown = VM.account_parts(snap.accounts, snap.shared_emails, room - least)
@@ -1552,6 +1561,8 @@ class MainWindow(QMainWindow):
         shown = parts_html(parts, mono=look.an_email)  # its email an id: mono
         if shown != self.account.text():
             self.account.setText(shown)
+        if hasattr(self, "canvas"):
+            self.canvas.set_account_html(shown, "Click to manage accounts (A)")
 
     def show_bit(self) -> None:
         """Bit's words at rest: who acts. This window once it holds the lock; else another dashboard when the last
@@ -2863,7 +2874,8 @@ class MainWindow(QMainWindow):
             for dock in self.docks.values():
                 dock.hide()
             self.menus.hide()
-            self.menu_btn.show()
+            self.topbar.hide()
+            self.menu_btn.hide()
             self.toolbar.hide()
             self.statusBar().hide()
             self.setContentsMargins(0, 0, 0, 0)
@@ -2876,6 +2888,9 @@ class MainWindow(QMainWindow):
             left_col, tok_fold = frame.load_canvas_prefs()
             self.canvas.left_hud.set_collapsed(left_col)
             self.canvas.left_hud.set_tokens_folded(tok_fold)
+            self.canvas.set_filter_pill(self.pills.text())
+            self.canvas.set_usage_html(self.usage.text(), "Click to open Stats (u)")
+            self.canvas.set_account_html(self.account.text(), "Click to manage accounts (A)")
             self.canvas.show()
             self.canvas.layout_huds()
             self.sync_canvas_hud()
@@ -2886,6 +2901,7 @@ class MainWindow(QMainWindow):
             self.teams.space.set_canvas_mode(False)
             self.teams.set_include_recent(False)
             self.menu_btn.hide()
+            self.topbar.show()
             self.menus.show()
             self.toolbar.show()
             self.statusBar().show()
@@ -3080,7 +3096,8 @@ class MainWindow(QMainWindow):
             sub = act.menu()
             if sub is not None:
                 menu.addMenu(sub)
-        menu.popup(self.menu_btn.mapToGlobal(QPoint(0, self.menu_btn.height() + 4)))
+        anchor = self.canvas.top_hud.menu_btn if self.workspace_mode == "canvas" else self.menu_btn
+        menu.popup(anchor.mapToGlobal(QPoint(0, anchor.height() + 4)))
 
     def canvas_extra_floors(self) -> list[tuple[str, QRect, int, tuple[int, int]]]:
         """Extra canvas perches (team cluster headers are intentionally excluded so Bit never blocks them)."""
@@ -3346,10 +3363,23 @@ class MainWindow(QMainWindow):
             if not team_has_closed and self.snap is not None and team in self.snap.team_states:
                 st = self.snap.team_states[team]
                 team_has_closed = bool(actions.start_team(st.team, self.members_now(st), self.front.recent()).launches)
+        status_text = ""
+        if session_id and self.snap is not None:
+            sess = self.snap.sessions.get(session_id)
+            if sess is not None:
+                if live and sess.last_action:
+                    status_text = sess.last_action
+                else:
+                    words = VM.state_of(sess)[0] if live else VM.STATUS[sess.status][0]
+                    clean = words.lstrip("●▲◐✓‖○×? ").strip()
+                    pct = f" · {round(context * 100)}%" if live and context > 0 else ""
+                    status_text = f"{clean}{pct}" if clean else ""
+        elif team:
+            status_text = f"Team {team} · not started"
         self.canvas.show_node_actions(team, session_id, mapped, live=live, context=context,
                                       can_unlink=can_unlink, can_introduce=can_introduce,
                                       pinned=bool(session_id) and self.teams.space.is_pinned(session_id),
-                                      team_has_closed=team_has_closed)
+                                      team_has_closed=team_has_closed, status_text=status_text)
 
     def canvas_node_action(self, action: str, team: str, session_id: str) -> None:
         if action == "start_team":

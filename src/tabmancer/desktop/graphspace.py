@@ -778,6 +778,7 @@ class GraphSpace(QWidget):
         self.chosen: str | None = None
         self.focused: str | None = None  # the team eased onto (focus): the rest dimmed
         self.spotlight: str | None = None  # project spotlighted from PROJECTS rail (Canvas Mode)
+        self.search_matches: set[str] | None = None  # session IDs matching live search spotlight (None = off)
         self.dragging: str | None = None
         self.drop_target: str | None = None  # magnetic merge target node key while dragging a lone node
         self.related_links: set[tuple[str, str]] = set()  # visual-only session relation pairs (sid_a, sid_b)
@@ -1589,7 +1590,11 @@ class GraphSpace(QWidget):
         return abs(c.x - a.x) * c.s > 0.3 or abs(c.y - a.y) * c.s > 0.3 or abs(c.s - a.s) / a.s > 0.002
 
     def breathing(self) -> bool:
-        return self.lively() and any(n.state in ("working", "needs", "aside") for n in self.space.alive())
+        return self.lively() and any(
+            n.state in ("working", "needs", "aside")
+            or (n.live and n.context is not None and n.context >= 0.85)
+            for n in self.space.alive()
+        )
 
     def can_move(self) -> bool:
         return self.isVisible() and not self.window().isMinimized()
@@ -1813,7 +1818,8 @@ class GraphSpace(QWidget):
             self.wake(physics=False)
             return
         for n in self.space.alive():
-            if n.state in ("working", "needs", "aside"):
+            if (n.state in ("working", "needs", "aside")
+                    or (n.live and n.context is not None and n.context >= 0.85)):
                 self.update(self.aura_rect(n))
 
     def showEvent(self, event) -> None:
@@ -1882,6 +1888,17 @@ class GraphSpace(QWidget):
         fold = proj.casefold()
         return proj if any(n.project.casefold() == fold or n.team.casefold() == fold for n in self.space.alive()) else None
 
+    def set_search_matches(self, matched: set[str] | None) -> None:
+        """Spotlight sessions matching the active search filter (dim non-matches and ring matches; None clears)."""
+        clean = None if matched is None else {str(s) for s in matched if s}
+        if clean == self.search_matches:
+            return
+        self.search_matches = clean
+        self.redraw()
+
+    def _is_search_match(self, node: Node) -> bool:
+        return self.search_matches is not None and bool(node.session) and node.session in self.search_matches
+
     def set_cluster_projects(self, on: bool) -> None:
         """Toggle soft spatial clustering of lone sessions sharing the same project."""
         if self.space.cluster_projects != on:
@@ -1939,6 +1956,12 @@ class GraphSpace(QWidget):
     def shade_aim(self, node: Node) -> float:
         if self.hovered is not None:
             return 1.0 if node.key in self.neighbours(self.hovered) else FADED
+        if self.search_matches is not None:
+            if self._is_search_match(node):
+                return 1.0
+            if node.key == YOU and any(self._is_search_match(n) for n in self.ties_of(node.key)):
+                return 1.0
+            return 0.20
         focus = self.focus_on()
         if focus is not None:
             if node.team == focus:
@@ -2069,9 +2092,27 @@ class GraphSpace(QWidget):
             reach = max(math.hypot(n.x - cx, n.y - cy) for n in alive) + 34
             any_live = any(n.live for n in alive)
             shade = max(n.shade for n in alive) * (1.0 if any_live else 0.42)
+            tint = self.tint(team)
+            if len(alive) >= 2:
+                neb_r = reach + 26.0
+                neb = QRadialGradient(QPointF(cx, cy), neb_r)
+                neb.setColorAt(0.0, tinted(tint, 28 * shade))
+                neb.setColorAt(0.45, tinted(tint, 15 * shade))
+                neb.setColorAt(0.78, tinted(tint, 5 * shade))
+                neb.setColorAt(1.0, QColor(0, 0, 0, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(neb)
+                p.drawEllipse(QPointF(cx, cy), neb_r, neb_r)
+                if self.canvas_mode:
+                    orbit_pen = QPen(tinted(tint, (42 if any_live else 22) * shade), 0.9, Qt.PenStyle.DashLine)
+                    orbit_pen.setDashPattern([2.5, 5.5])
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(orbit_pen)
+                    orbit_r = max(12.0, reach - 8.0)
+                    p.drawEllipse(QPointF(cx, cy), orbit_r, orbit_r)
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.setOpacity(shade)
-            p.drawPixmap(QRectF(cx - reach, cy - reach, 2 * reach, 2 * reach), haze(self.tint(team)), HAZE_RECT)
+            p.drawPixmap(QRectF(cx - reach, cy - reach, 2 * reach, 2 * reach), haze(tint), HAZE_RECT)
             p.setOpacity(1.0)
         if self.space.cluster_projects:
             by_proj: dict[str, list[Node]] = {}
@@ -2112,7 +2153,7 @@ class GraphSpace(QWidget):
             link_path = self._link_path(link, a, b, leads)
             p.setBrush(Qt.BrushStyle.NoBrush)
             if link.kind == "lead":
-                # Member <-> Lead: crisp solid straight structural spoke with subtle halo glow
+                # Member <-> Lead: crisp solid straight structural spoke with subtle halo glow & directional ticks
                 base = mixed(colour, look.GROUND, 0.36)
                 width = self.width_of(link) + (0.65 if on else 0.0)
                 alpha_l = 255 * grown * (shade if not on else 1.0) * seen
@@ -2124,6 +2165,27 @@ class GraphSpace(QWidget):
                            Qt.PenStyle.DashLine if both_closed else Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
                 p.setPen(pen)
                 p.drawPath(link_path)
+                if not both_closed and grown > 0.25:
+                    src, dst = (a, b) if a.lead else (b, a) if b.lead else (a, b)
+                    dx, dy = dst.x - src.x, dst.y - src.y
+                    dist = math.hypot(dx, dy)
+                    if dist >= 18.0:
+                        ux, uy = dx / dist, dy / dist
+                        nx, ny = -uy, ux
+                        tick_col = mixed(colour, "#ffffff", 0.38 if on else 0.22).name()
+                        p.setPen(QPen(tinted(tick_col, alpha_l * (0.88 if on else 0.50)),
+                                      max(1.0, width * 0.85), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                        tick_t = (0.44, 0.68) if dist >= 44.0 else (0.56,)
+                        arm = 3.2 if on else 2.6
+                        for t in tick_t:
+                            tx, ty = src.x + dx * t, src.y + dy * t
+                            bx, by = tx - ux * arm, ty - uy * arm
+                            chev = QPolygonF([
+                                QPointF(bx + nx * (arm * 0.72), by + ny * (arm * 0.72)),
+                                QPointF(tx, ty),
+                                QPointF(bx - nx * (arm * 0.72), by - ny * (arm * 0.72)),
+                            ])
+                            p.drawPolyline(chev)
             elif link.kind == "bus":
                 # Member <-> Member: outward-curved soft dashed peer link (brightens cleanly on hover)
                 base = mixed(colour, "#8d93a8", 0.45)
@@ -2206,7 +2268,8 @@ class GraphSpace(QWidget):
             p.drawPath(path)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         for n in self.space.alive():
-            if n.state not in ("working", "needs", "aside"):
+            high_ctx = n.live and n.context is not None and n.context >= 0.85
+            if n.state not in ("working", "needs", "aside") and not high_ctx:
                 continue
             r = n.radius * self.grow(n, now)
             if clip_world is not None:
@@ -2214,6 +2277,17 @@ class GraphSpace(QWidget):
                 if not clip_world.intersects(QRectF(n.x - pad, n.y - pad, 2.0 * pad, 2.0 * pad)):
                     continue
             spot = QPointF(n.x, n.y)
+            if high_ctx and n.state != "needs":
+                c_pulse = 0.5 - 0.5 * math.cos(2 * math.pi * now / 2.6) if lively else 0.5
+                _draw_glow(p, spot, r * 0.52, r + 9.5 + (4.2 * c_pulse if lively else 1.2),
+                           "#e879c0", (26 + 26 * c_pulse) * n.shade)
+                warn_r = r + 2.6 + (1.7 * c_pulse if lively else 0.8)
+                warn_col = "#e879c0" if c_pulse >= 0.35 else look.AMBER
+                warn_pen = QPen(tinted(warn_col, (145 + 75 * c_pulse) * n.shade), 1.35)
+                warn_pen.setDashPattern([4.0, 2.6])
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(warn_pen)
+                p.drawEllipse(spot, warn_r, warn_r)
             if n.state == "working":
                 b = 0.5 - 0.5 * math.cos(2 * math.pi * now / 3.2) if lively else 0.5
                 _draw_glow(p, spot, r * 0.6, r + 10 + 5 * b, look.BLUE, (34 + 34 * b) * n.shade)
@@ -2324,6 +2398,12 @@ class GraphSpace(QWidget):
                     pen_bg.setDashPattern([3.0, 3.6])
                     p.setPen(pen_bg)
                     p.drawEllipse(spot, r + 3.8, r + 3.8)
+                elif (not self.lively() and n.state != "needs"
+                      and n.context is not None and n.context >= 0.85):
+                    pen_ctx = QPen(tinted("#e879c0", 0.82 * alpha), 1.35)
+                    pen_ctx.setDashPattern([4.0, 2.6])
+                    p.setPen(pen_ctx)
+                    p.drawEllipse(spot, r + 3.0, r + 3.0)
                 if self.canvas_mode:
                     # N5 Bioluminescent Soft Aura core: pre-rendered supersampled sprite + crisp stroke
                     core = _n5_core_sprite(n.cli, tint, max(4, round(r * 2.0)))
@@ -2457,6 +2537,11 @@ class GraphSpace(QWidget):
                 p.drawEllipse(acct_pt, ar + 1.1, ar + 1.1)
                 p.setBrush(tinted(self._account_colour(n), alpha * (0.95 if n.live else 0.78)))
                 p.drawEllipse(acct_pt, ar, ar)
+            if self._is_search_match(n):
+                s_ring = (r if n.live else r * 0.84) + 5.2
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(tinted(look.ACCENT, 225 * clamp(alpha / 255.0)), 1.6))
+                p.drawEllipse(spot, s_ring, s_ring)
             if n.key == self.chosen:
                 ring_r = (r if n.live else r * 0.84) + 7
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -2497,10 +2582,12 @@ class GraphSpace(QWidget):
         self.draw_foot(p)
 
     def rank(self, n: Node, lit: set[str]) -> int:
-        """Whose words stay where two would sit on each other: lit (the hovered one first), needs you, a lead
-        (and you), working, the rest."""
+        """Whose words stay where two would sit on each other: lit (the hovered one first), search matches,
+        needs you, a lead (and you), working, the rest."""
         if n.key in lit:
             return -1 if n.key == self.hovered else 0
+        if self._is_search_match(n):
+            return 0
         focus = self.focus_on()
         after = 10 if focus is not None and n.team != focus and n.key != YOU else 0  # the team in focus first
         if n.state == "needs":
@@ -2526,7 +2613,7 @@ class GraphSpace(QWidget):
         out = []
         for n in sorted(order, key=lambda n: (self.rank(n, lit), n.key)):
             g = self.grow(n, now)
-            on = n.key in lit
+            on = n.key in lit or self._is_search_match(n)
             live_boost = 1.0 if (n.live or n.key == YOU or on) else 0.72
             seen = n.shade * min(1.0, g * 1.4) * (1.0 if n.lead or n.key == YOU or on else 0.88) * live_boost * (1.0 if on else far)
             if seen < 0.02:
@@ -3396,3 +3483,6 @@ class TeamsSpace(QWidget):
     def set_motion(self, mode: str) -> None:
         self.teams.set_motion(mode)
         self.space.set_motion(mode)
+
+    def set_search_matches(self, matched: set[str] | None) -> None:
+        self.space.set_search_matches(matched)

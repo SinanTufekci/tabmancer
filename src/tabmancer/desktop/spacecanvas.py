@@ -356,12 +356,68 @@ class LeftHud(GlassCard):
         self.set_tokens_folded(not self.tokens_folded)
 
 
+class _ClickableHtmlLabel(QLabel):
+    """Compact clickable rich-text HTML chip for floating TopHud status metadata."""
+
+    clicked = Signal()
+
+    def __init__(self, obj_name: str, tip: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName(obj_name)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setOpenExternalLinks(False)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFont(look.ui_font(8.3))
+        if tip:
+            self.setToolTip(tip)
+        self.setStyleSheet(
+            f"QLabel {{ background: transparent; color: {look.MUTED};"
+            f" border-radius: {look.RADIUS_SMALL}px; padding: 2px 6px; }}"
+            f"QLabel:hover {{ background: {look.RAISED}; }}"
+        )
+        self.hide()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            self.clicked.emit()
+            return
+        super().mousePressEvent(event)
+
+
+class _TopLiveDot(QWidget):
+    """Subtle emerald live-monitoring indicator dot on the right edge of TopHud."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("canvas-top-live-dot")
+        self.setFixedSize(12, 18)
+        self.setToolTip("Live session watcher active")
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = QPointF(self.width() / 2.0, self.height() / 2.0)
+        halo = QColor(look.GREEN)
+        halo.setAlpha(48)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(c, 4.6, 4.6)
+        p.setBrush(QColor(look.GREEN))
+        p.drawEllipse(c, 2.7, 2.7)
+        p.end()
+
+
 class TopHud(GlassCard):
-    """Top-center floating live status pill bar + Space | List segmented switcher + inline Search."""
+    """Unified floating top glass chrome: Menu + filter pill | live status + Space|List + Search | Accounts/Usage."""
 
     needs_you_clicked = Signal()
     open_clicked = Signal()
     limit_clicked = Signal()
+    menu_clicked = Signal()
+    filter_clear_clicked = Signal()
+    accounts_clicked = Signal()
+    usage_clicked = Signal()
     mode_picked = Signal(str)  # "space" or "list"
     list_view_picked = Signal(str)  # "table", "board", or "live"
     scope_toggled = Signal(bool)  # True = show all recent sessions in Space, False = live open only
@@ -375,12 +431,50 @@ class TopHud(GlassCard):
         self.mode = "space"
         self.list_view = "table"
         self.show_all_space = True
+        self._total_count = 0
+        self._filter_text = ""
+        self._account_html = ""
+        self._usage_html = ""
         self.setObjectName("canvas-top-hud")
 
         row = QHBoxLayout(self)
         row.setContentsMargins(6, 4, 6, 4)
         row.setSpacing(5)
         r = look.RADIUS_SMALL
+
+        # Left flank: Menu trigger + active filter pill
+        self.menu_btn = QToolButton()
+        self.menu_btn.setObjectName("canvas-top-menu")
+        self.menu_btn.setText("☰")
+        self.menu_btn.setFont(look.ui_font(9.5, bold=True))
+        self.menu_btn.setFixedSize(24, 24)
+        self.menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.menu_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.menu_btn.setToolTip("Menu (Views, Session, Team, Settings, Help)")
+        self.menu_btn.setStyleSheet(
+            f"QToolButton {{ background: {look.RAISED}; color: {look.TEXT};"
+            f" border: 1px solid {look.LINE}; border-radius: {r}px; }}"
+            f"QToolButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
+        )
+        self.menu_btn.clicked.connect(self.menu_clicked)
+
+        self.filter_pill = QPushButton("")
+        self.filter_pill.setObjectName("canvas-top-filter")
+        self.filter_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.filter_pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.filter_pill.setFont(look.ui_font(8.2, bold=True))
+        self.filter_pill.setToolTip("Click to clear active filter")
+        self.filter_pill.setStyleSheet(
+            f"QPushButton {{ background: {look.RAISED}; color: {accent};"
+            f" border: 1px solid #383842; border-radius: {r}px; padding: 2px 7px; }}"
+            f"QPushButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; }}"
+        )
+        self.filter_pill.clicked.connect(self.filter_clear_clicked)
+        self.filter_pill.hide()
+
+        self.left_sep = QFrame()
+        self.left_sep.setFrameShape(QFrame.Shape.VLine)
+        self.left_sep.setStyleSheet(f"background: {look.LIFTED}; max-width: 1px; border: none;")
 
         self.needs_btn = _hud_button("● 0 needs you", look.RED, primary=False, tip="Jump to session needing you (j)")
         self.needs_btn.setObjectName("canvas-top-needs")
@@ -496,6 +590,22 @@ class TopHud(GlassCard):
         self.board_btn = sub_btn("board", "Board", "Board cards view")
         self.live_btn = sub_btn("live", "Live", "Live sessions view (l)")
 
+        self.right_sep = QFrame()
+        self.right_sep.setFrameShape(QFrame.Shape.VLine)
+        self.right_sep.setStyleSheet(f"background: {look.LIFTED}; max-width: 1px; border: none;")
+        self.right_sep.hide()
+
+        self.account_lbl = _ClickableHtmlLabel("canvas-top-account", "Accounts (A)")
+        self.account_lbl.clicked.connect(self.accounts_clicked)
+
+        self.usage_lbl = _ClickableHtmlLabel("canvas-top-usage", "Usage & Stats (u)")
+        self.usage_lbl.clicked.connect(self.usage_clicked)
+
+        self.live_dot = _TopLiveDot()
+
+        row.addWidget(self.menu_btn)
+        row.addWidget(self.filter_pill)
+        row.addWidget(self.left_sep)
         row.addWidget(self.needs_btn)
         row.addWidget(self.open_lbl)
         row.addWidget(self.limit_btn)
@@ -506,6 +616,10 @@ class TopHud(GlassCard):
         row.addWidget(self.scope_btn)
         row.addWidget(self.list_views_seg)
         row.addWidget(self.search_input)
+        row.addWidget(self.right_sep)
+        row.addWidget(self.account_lbl)
+        row.addWidget(self.usage_lbl)
+        row.addWidget(self.live_dot)
         self.set_list_view(self.list_view)
         self.set_mode("space")
 
@@ -535,7 +649,83 @@ class TopHud(GlassCard):
         self.adjustSize()
         self.layout_changed.emit()
 
+    def _sync_right_flank(self) -> None:
+        self.right_sep.setVisible(self.account_lbl.isVisibleTo(self) or self.usage_lbl.isVisibleTo(self))
+
+    def set_filter_pill(self, text: str) -> None:
+        clean = " ".join((text or "").split())
+        self._filter_text = clean
+        if clean:
+            label = clean if clean.endswith("×") else f"{clean} ×"
+            self.filter_pill.setText(label)
+            self.filter_pill.show()
+        else:
+            self.filter_pill.setText("")
+            self.filter_pill.hide()
+        self.adjustSize()
+        self.layout_changed.emit()
+
+    def set_account_html(self, html: str, tip: str = "") -> None:
+        clean = (html or "").strip()
+        self._account_html = clean
+        self.account_lbl.setText(clean)
+        self.account_lbl.setToolTip(tip or "Accounts (A)")
+        self.account_lbl.setVisible(bool(clean))
+        self._sync_right_flank()
+        self.adjustSize()
+        self.layout_changed.emit()
+
+    def set_usage_html(self, html: str, tip: str = "") -> None:
+        clean = (html or "").strip()
+        self._usage_html = clean
+        self.usage_lbl.setText(clean)
+        self.usage_lbl.setToolTip(tip or "Click to open Stats (u)")
+        self.usage_lbl.setVisible(bool(clean))
+        self._sync_right_flank()
+        self.adjustSize()
+        self.layout_changed.emit()
+
+    def fit_budget(self, max_w: int) -> None:
+        """Compact secondary flanks smoothly when available width tightens so primary chrome never clips."""
+        self.search_input.setFixedWidth(200)
+        self.list_btn.setText(f"☰ List ({self._total_count})" if self._total_count else "☰ List")
+        if self._filter_text:
+            clean = self._filter_text
+            self.filter_pill.setText(clean if clean.endswith("×") else f"{clean} ×")
+            self.filter_pill.show()
+        else:
+            self.filter_pill.hide()
+        self.account_lbl.setVisible(bool(self._account_html))
+        self.usage_lbl.setVisible(bool(self._usage_html))
+        self.live_dot.show()
+        self._sync_right_flank()
+        self.adjustSize()
+        if self.sizeHint().width() <= max_w:
+            return
+        if self.search_input.isVisibleTo(self):
+            self.search_input.setFixedWidth(148)
+            self.adjustSize()
+        if self.sizeHint().width() > max_w:
+            self.live_dot.hide()
+            self.list_btn.setText("☰ List")
+            self.adjustSize()
+        if self.sizeHint().width() > max_w and self.account_lbl.isVisibleTo(self):
+            self.account_lbl.hide()
+            self._sync_right_flank()
+            self.adjustSize()
+        if self.sizeHint().width() > max_w and self.usage_lbl.isVisibleTo(self):
+            self.usage_lbl.hide()
+            self._sync_right_flank()
+            self.adjustSize()
+        if self.sizeHint().width() > max_w and self.search_input.isVisibleTo(self):
+            self.search_input.setFixedWidth(116)
+            self.adjustSize()
+        if self.sizeHint().width() > max_w and self.filter_pill.isVisibleTo(self):
+            self.filter_pill.hide()
+            self.adjustSize()
+
     def set_counts(self, waiting: int, open_now: int, limited: int, total: int) -> None:
+        self._total_count = max(0, int(total))
         self.needs_btn.setVisible(waiting > 0)
         if waiting > 0:
             self.needs_btn.setText(f"● {waiting} needs you")
@@ -543,7 +733,7 @@ class TopHud(GlassCard):
         self.limit_btn.setVisible(limited > 0)
         if limited > 0:
             self.limit_btn.setText(f"▲ {limited} limit")
-        self.list_btn.setText(f"☰ List ({total})" if total else "☰ List")
+        self.list_btn.setText(f"☰ List ({self._total_count})" if self._total_count else "☰ List")
         self.adjustSize()
         self.layout_changed.emit()
 
@@ -1135,6 +1325,16 @@ class NodeActionPill(GlassCard):
             b.clicked.connect(slot)
             return b
 
+        self.status_lbl = QLabel("")
+        self.status_lbl.setObjectName("canvas-pill-status")
+        self.status_lbl.setFont(look.ui_font(8.0))
+        self.status_lbl.setFixedHeight(20)
+        self.status_lbl.setStyleSheet(
+            f"QLabel {{ background: #101014; color: {look.MUTED}; border: 1px solid {look.LINE};"
+            f" border-radius: {r}px; padding: 0px 6px; }}"
+        )
+        self.status_lbl.hide()
+
         self.focus_btn = pill_btn("Focus", "Jump to this session's terminal tab (Enter)", self._on_focus, primary=True)
         self.resume_btn = pill_btn("Resume", "Resume this closed session where it left off (Enter)", self._on_resume, primary=True)
         self.start_team_btn = pill_btn("Resume team", "Start or resume closed members of this team (s)", self._on_start_team)
@@ -1146,6 +1346,7 @@ class NodeActionPill(GlassCard):
         self.unlink_btn = pill_btn("Unlink", "Detach from team or remove visual relation link", self._on_unlink)
         self.close_btn = pill_btn("Close", "Close or hide this session (x)", self._on_close, danger=True)
 
+        row.addWidget(self.status_lbl)
         for b in (self.focus_btn, self.resume_btn, self.start_team_btn, self.reply_btn, self.handover_btn,
                   self.summary_btn, self.introduce_btn, self.pin_btn, self.unlink_btn, self.close_btn):
             row.addWidget(b)
@@ -1189,12 +1390,21 @@ class NodeActionPill(GlassCard):
 
     def show_for(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
                  can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
-                 team_has_closed: bool = False, bounds: QRect) -> None:
+                 team_has_closed: bool = False, bounds: QRect, status_text: str = "") -> None:
         self._hide_timer.stop()
         self.team = team
         self.session_id = session_id
         self.live = live
         has_sess = bool(session_id)
+        clean_status = " ".join((status_text or "").split())
+        if clean_status:
+            full_st = clean_status if len(clean_status) <= 28 else f"{clean_status[:27]}…"
+            self.status_lbl.setText(full_st)
+            self.status_lbl.setToolTip(clean_status)
+            self.status_lbl.show()
+        else:
+            self.status_lbl.setText("")
+            self.status_lbl.hide()
         self.focus_btn.setVisible(has_sess and live)
         self.resume_btn.setVisible(has_sess and not live)
         self.start_team_btn.setVisible(bool(team) and team_has_closed)
@@ -1248,6 +1458,8 @@ class NodeActionPill(GlassCard):
         max_w = max(80, bounds.width() - 16)
         if self.sizeHint().width() > max_w:
             self._row.setSpacing(2)
+            if clean_status and len(clean_status) > 16:
+                self.status_lbl.setText(f"{clean_status[:15]}…")
             self.start_team_btn.setText("Team")
             self.summary_btn.setText("Sum")
             self.introduce_btn.setText("Intro")
@@ -1258,7 +1470,8 @@ class NodeActionPill(GlassCard):
                 self.handover_btn.setText("HO")
             self.adjustSize()
             if self.sizeHint().width() > max_w:
-                for sec in (self.introduce_btn, self.unlink_btn, self.summary_btn, self.pin_btn, self.reply_btn):
+                for sec in (self.status_lbl, self.introduce_btn, self.unlink_btn, self.summary_btn,
+                            self.pin_btn, self.reply_btn):
                     if sec.isVisibleTo(self):
                         sec.hide()
                         self.adjustSize()
@@ -1455,6 +1668,9 @@ class SpaceCanvas(QWidget):
     open_clicked = Signal()
     stats_requested = Signal()
     team_start_requested = Signal(str)
+    menu_requested = Signal()
+    clear_filters_requested = Signal()
+    accounts_requested = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1503,6 +1719,10 @@ class SpaceCanvas(QWidget):
         self.top_hud.mode_picked.connect(self.set_mode)
         self.top_hud.list_view_picked.connect(self.list_view_requested)
         self.top_hud.open_clicked.connect(self.open_clicked)
+        self.top_hud.menu_clicked.connect(self.menu_requested)
+        self.top_hud.filter_clear_clicked.connect(self.clear_filters_requested)
+        self.top_hud.accounts_clicked.connect(self.accounts_requested)
+        self.top_hud.usage_clicked.connect(self.stats_requested)
         self.top_hud.layout_changed.connect(self.layout_huds)
         self.bottom_hud.stats.connect(self.stats_requested)
         self.right_hud.closed.connect(self.close_preview)
@@ -1555,15 +1775,24 @@ class SpaceCanvas(QWidget):
             self._minimap_wanted = wanted
             self.layout_huds()
 
+    def set_filter_pill(self, text: str) -> None:
+        self.top_hud.set_filter_pill(text)
+
+    def set_account_html(self, html: str, tip: str = "") -> None:
+        self.top_hud.set_account_html(html, tip=tip)
+
+    def set_usage_html(self, html: str, tip: str = "") -> None:
+        self.top_hud.set_usage_html(html, tip=tip)
+
     def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
                           can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
-                          team_has_closed: bool = False) -> None:
+                          team_has_closed: bool = False, status_text: str = "") -> None:
         if self.mode != "space" or (not session_id and not (team and team_has_closed)):
             self.action_pill.hide()
             return
         self.action_pill.show_for(team, session_id, anchor, live=live, context=context,
                                   can_unlink=can_unlink, can_introduce=can_introduce, pinned=pinned,
-                                  team_has_closed=team_has_closed, bounds=self.rect())
+                                  team_has_closed=team_has_closed, bounds=self.rect(), status_text=status_text)
 
     def schedule_hide_node_actions(self) -> None:
         self.action_pill.schedule_hide()
@@ -1603,7 +1832,8 @@ class SpaceCanvas(QWidget):
                 widget.setVisible(visible)
                 changed = True
 
-        # Top HUD (centered live pulse + Space|List + optional inline search)
+        # Top HUD (unified chrome: Menu + filter pill | live status + Space|List + Search | Accounts/Usage)
+        self.top_hud.fit_budget(max(240, w - MARGIN * 2))
         tw = min(w - MARGIN * 2, self.top_hud.sizeHint().width() + 6)
         th = 36
         top_rect = QRect(max(MARGIN, (w - tw) // 2), 10, tw, th)
