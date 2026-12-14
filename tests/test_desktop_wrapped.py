@@ -295,6 +295,23 @@ def test_wrapped_new_slides_full_period_series_and_clickable_controls(qapp, fake
     assert dialog.slide == "highlights"
     dialog.names_btn.click()
     assert dialog.names and "On" in dialog.names_btn.text()
+
+    # Live vertical 1080x1920 Story Poster preview toggle & Cache Shield / Multi-CLI summary badges
+    assert dialog.preview_poster_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    dialog.preview_poster_btn.click()
+    assert dialog.poster_preview is True
+    assert dialog.active_view() == ("story", "summary")
+    assert "1080×1920" in dialog.about.text()
+    poster_img = dialog.view.picture()
+    assert poster_img.size().toTuple() == wrappedart.STORY_SIZE
+    dialog.slide_btns["you"].click()
+    assert dialog.poster_preview is False and dialog.slide == "you"
+
+    rich_summary = _img_bytes(wrappedart.render_image(rich_wk, RGB, "wide", "summary", scale=0.3))
+    plain_wk = wrapped.week(empty(14), {}, opened=[])
+    plain_summary = _img_bytes(wrappedart.render_image(plain_wk, RGB, "wide", "summary", scale=0.3))
+    assert rich_summary != plain_summary  # Cache Shield & multi-CLI summary badges render distinctly
+
     dialog._on_link("shape:story")
     assert dialog.shape == "story"
     dialog._on_link("period:30")

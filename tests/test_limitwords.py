@@ -101,3 +101,14 @@ def test_where_the_window_does_not_type_into_tabs_now_says_the_clipboard():
     assert limitwords.NOW_OPEN_TYPED in now(True)
     assert limitwords.NOW_OPEN_CLIPBOARD in now(False) and "in its tab," not in now(False)
     assert limitwords.ways("at 16:00", True, False, False) == limitwords.ways("at 16:00", True, False, False, types=True)
+
+
+def test_plan_parts_preserves_exact_text_and_colors_percent_severity():
+    from tabmancer.palette import GREEN, RED
+
+    raw = "Your plan now: session 100% · week 70%\ndev@demo.example: 12%"
+    lines = limitwords.plan_parts(raw)
+    assert "\n".join(said(line) for line in lines) == raw
+    styles = dict(part for line in lines for part in line)
+    assert RED in styles["100%"] and AMBER in styles["70%"] and GREEN in styles["12%"]
+    assert limitwords.plan_parts("") == []

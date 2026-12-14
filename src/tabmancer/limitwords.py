@@ -8,13 +8,14 @@ dialog's rules (first_way, pick_refusal) are here too, one copy."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
 from . import accountwords, actions
 from .accounts import Account
 from .actions import Note, clip
-from .palette import AMBER, MUTED, TEXT
+from .palette import AMBER, GREEN, MUTED, RED, TEXT
 from .sessions import Session
 from .teamwords import Part
 from .tokens import human
@@ -149,3 +150,42 @@ def away_parts(ticked: list[str], away: dict[str, list[str]], where: str) -> lis
             f"{'it goes' if one else 'they go'} on")
     return [(said, AMBER), (f" ({' / '.join(held)} content in {'it' if one else 'them'})" if held else "",
                             f"bold {AMBER}"), (".", AMBER)]
+
+
+PERCENT = re.compile(r"(\d+%)")
+
+
+def _percent_style(token: str) -> str:
+    value = int(token[:-1])
+    if value >= 85:
+        return f"bold {RED}"
+    if value >= 60:
+        return f"bold {AMBER}"
+    if value <= 35:
+        return f"bold {GREEN}"
+    return f"bold {TEXT}"
+
+
+def plan_parts(plan: str) -> list[list[Part]]:
+    """Format Ask.plan into per-line styled Parts while preserving the exact plain text:
+    percentages are color-coded by severity (red >= 85%, amber >= 60%, green <= 35%) for quick scanning."""
+    if not plan:
+        return []
+    lines: list[list[Part]] = []
+    for line in plan.splitlines():
+        parts: list[Part] = []
+        cursor = 0
+        prefix = "Your plan now: "
+        if line.startswith(prefix):
+            parts.append((prefix, MUTED))
+            cursor = len(prefix)
+        for match in PERCENT.finditer(line, cursor):
+            if match.start() > cursor:
+                chunk = line[cursor:match.start()]
+                parts.append((chunk, MUTED if chunk.strip() == "·" else TEXT))
+            parts.append((match.group(1), _percent_style(match.group(1))))
+            cursor = match.end()
+        if cursor < len(line):
+            parts.append((line[cursor:], MUTED if not parts else TEXT))
+        lines.append(parts)
+    return lines

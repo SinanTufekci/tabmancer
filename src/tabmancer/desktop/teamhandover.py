@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut, QShowEvent
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from .. import handoverwords, picks, teams
 from ..newforms import CAP_SHORT
@@ -24,13 +24,34 @@ HINT = (("Ctrl+S", "start the new team"), ("Tab", "next box"), ("←→", "the c
 CAPS = (*picks.CAPS, picks.NO_CAP)
 
 
-def text_box(text: str, read_only: bool) -> QPlainTextEdit:
+def _divider() -> QFrame:
+    line = QFrame()
+    line.setFixedHeight(1)
+    line.setStyleSheet(f"background:{look.LINE}; border:none;")
+    return line
+
+
+def _hairline_card(title: str, about: str = "") -> Card:
+    card = Card(title, about)
+    card.setStyleSheet(
+        f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};"
+        f" border-radius:{look.RADIUS}px; }}"
+    )
+    return card
+
+
+def text_box(text: str, read_only: bool, accent: str = look.ACCENT) -> QPlainTextEdit:
     """Plain text, never markup (the lead's words); Tab goes to the next box, as in the terminal."""
     box = QPlainTextEdit(text)
     box.setReadOnly(read_only)
     box.setTabChangesFocus(True)
     box.setFont(look.ui_font(9.5))
-    box.setStyleSheet(f"QPlainTextEdit {{ background:{look.BLACK}; color:{look.TEXT}; border:none; }}")
+    focus_css = "" if read_only else f"QPlainTextEdit:focus {{ border-color:{accent}; }}"
+    box.setStyleSheet(
+        f"QPlainTextEdit {{ background:{look.GROUND}; color:{look.TEXT};"
+        f" border:1px solid {look.LINE}; border-radius:{look.RADIUS_SMALL}px; padding:4px 6px; }}"
+        + focus_css
+    )
     return box
 
 
@@ -56,16 +77,16 @@ class TeamHandoverDialog(QDialog):
         body = QHBoxLayout()
         body.setSpacing(10)
         box.addLayout(body, 1)
-        handed = Card("Handover")
-        self.text = handed.add(text_box(written, read_only=True), 1)
+        handed = _hairline_card("Handover")
+        self.text = handed.add(text_box(written, read_only=True, accent=accent), 1)
         body.addWidget(handed, 11)
         side = QVBoxLayout()
         side.setSpacing(10)
         body.addLayout(side, 9)
-        lined = Card("Line-up", "the lead's suggestion" if suggested else "as it was: the lead suggested none")
-        self.lineup = lined.add(text_box(lineup, read_only=False), 1)
+        lined = _hairline_card("Line-up", "the lead's suggestion" if suggested else "as it was: the lead suggested none")
+        self.lineup = lined.add(text_box(lineup, read_only=False, accent=accent), 1)
         side.addWidget(lined, 1)
-        capped = Card("Context")
+        capped = _hairline_card("Context")
         self.cap = capped.add(Choice(CAPS, team.cap or picks.default_cap(), accent, CAP_SHORT))
         self.cap_words = capped.add(label("", wrap=True))
         side.addWidget(capped)
@@ -74,6 +95,7 @@ class TeamHandoverDialog(QDialog):
         self.warning = label("", wrap=True)
         self.warning.hide()
         box.addWidget(self.warning)
+        box.addWidget(_divider())
         foot = QHBoxLayout()
         foot.setContentsMargins(0, 4, 0, 0)
         foot.setSpacing(8)
@@ -104,14 +126,14 @@ class TeamHandoverDialog(QDialog):
         if primary:
             btn.setStyleSheet(
                 f"QPushButton {{ color:{look.GROUND}; background:{accent}; border:1px solid {accent};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 12px; font-weight:600; }}"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 14px; font-weight:600; }}"
                 f"QPushButton:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; }}"
             )
         else:
             btn.setStyleSheet(
                 f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 11px; }}"
-                f"QPushButton:hover {{ background:{look.LIFTED}; }}"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 12px; }}"
+                f"QPushButton:hover {{ background:{look.LIFTED}; border-color:{look.MUTED}; }}"
             )
         return btn
 

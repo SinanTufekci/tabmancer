@@ -25,6 +25,22 @@ TICKED, UNTICKED = "[x] ", "[ ] "
 SESSIONS, WAYS = "sessions", "ways"  # where ↑↓ and Space go: Tab moves between them
 
 
+def _divider() -> QFrame:
+    line = QFrame()
+    line.setFixedHeight(1)
+    line.setStyleSheet(f"background:{look.LINE}; border:none;")
+    return line
+
+
+def _plan_html(plan: str) -> str:
+    """Render limitwords.plan_parts as crisp RichText HTML preserving exact text & line breaks."""
+    return "<br>".join(
+        "".join(look.span(words, style, mono=(look.an_email(words) or words.endswith("%")))
+                for words, style in line)
+        for line in limitwords.plan_parts(plan)
+    )
+
+
 def title_html(count: int, when: str) -> str:
     """'Stopped at a usage limit  2 sessions · it lifts at 16:00', as the terminal's title() sets it."""
     words, *about = limitwords.title_words(count, when)
@@ -58,9 +74,20 @@ class LimitDialog(QDialog):
         box.setContentsMargins(18, 14, 18, 12)
         box.setSpacing(8)
         box.addWidget(label(title_html(len(asked.stopped), asked.when), wrap=True))
-        self.plan = label(look.styled(asked.plan, look.MUTED), wrap=True)  # escaped; one account a line
-        self.plan.setVisible(bool(asked.plan))
-        box.addWidget(self.plan)
+        self.plan_card = QFrame()
+        self.plan_card.setObjectName("planCard")
+        plan_accent = look.GREEN if asked.room else look.AMBER
+        self.plan_card.setStyleSheet(
+            f"QFrame#planCard {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-left:3px solid {plan_accent}; border-radius:{look.RADIUS}px; }}"
+        )
+        plan_box = QVBoxLayout(self.plan_card)
+        plan_box.setContentsMargins(10, 6, 10, 6)
+        plan_box.setSpacing(0)
+        self.plan = label(_plan_html(asked.plan), wrap=True)
+        plan_box.addWidget(self.plan)
+        self.plan_card.setVisible(bool(asked.plan))
+        box.addWidget(self.plan_card)
         self.session_rows = self.rows(box, len(self.sessions), self.click_session)
         self.cost = label("", wrap=True)
         box.addWidget(self.cost)
@@ -72,6 +99,7 @@ class LimitDialog(QDialog):
         box.addWidget(self.not_here)
         self.note = label("", wrap=True)
         box.addWidget(self.note)
+        box.addWidget(_divider())
         foot = QHBoxLayout()
         foot.setContentsMargins(0, 4, 0, 0)
         foot.setSpacing(8)
@@ -84,8 +112,11 @@ class LimitDialog(QDialog):
         foot.addWidget(self.cancel_btn)
         foot.addWidget(self.confirm_btn)
         box.addLayout(foot)
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
-                           f"QFrame#listed {{ background:{look.BLACK}; border:none; }}")
+        self.setStyleSheet(
+            f"QDialog {{ background:{look.GROUND}; }}"
+            f"QFrame#listed {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS}px; }}"
+        )
         self.finished.connect(self.deleteLater)
         fit_height(self)  # its picked row's lines whole at its smallest
         self.draw()
@@ -98,14 +129,14 @@ class LimitDialog(QDialog):
         if primary:
             btn.setStyleSheet(
                 f"QPushButton {{ color:{look.GROUND}; background:{self.accent}; border:1px solid {self.accent};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 12px; font-weight:600; }}"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 14px; font-weight:600; }}"
                 f"QPushButton:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; }}"
             )
         else:
             btn.setStyleSheet(
                 f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 11px; }}"
-                f"QPushButton:hover {{ background:{look.LIFTED}; }}"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 12px; }}"
+                f"QPushButton:hover {{ background:{look.LIFTED}; border-color:{look.MUTED}; }}"
             )
         return btn
 

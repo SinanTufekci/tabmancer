@@ -2063,6 +2063,14 @@ def _draw_summary_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, fu
         ("TOP TOOL", top_tool, GREEN),
     ]
 
+    cache_rate = wrapped.cache_hit_rate(full)
+    cli_names = " + ".join(_cli_label(c) for c, _, _, _ in full.clis[:3])
+    summary_badges: list[tuple[str, QColor, str]] = []
+    if cache_rate is not None and cache_rate >= 50:
+        summary_badges.append((f"CACHE SHIELD · {round(cache_rate)}%", CYAN, "star"))
+    if len(full.clis) > 1:
+        summary_badges.append((f"{len(full.clis)} CLIs · {cli_names}", VIOLET, "layers"))
+
     if wide:
         # Left column: Hero Persona + HiDPI Victory Bit
         left = QRectF(42, 68, 396, h - 116)
@@ -2073,17 +2081,31 @@ def _draw_summary_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, fu
         f_n = _fit_font(name.upper(), left.width() - 48, 36.0, 22.0, QFont.Weight.Black)
         p.setFont(f_n)
         p.setPen(TEXT_BRIGHT)
-        p.drawText(QRectF(left.left() + 24, left.top() + 318, left.width() - 48, 76),
+        p.drawText(QRectF(left.left() + 24, left.top() + 318, left.width() - 48, 72),
                    int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), name.upper())
 
         p.setFont(_font_sans(14.0, QFont.Weight.Medium))
         p.setPen(TEXT_BODY)
-        p.drawText(QRectF(left.left() + 26, left.top() + 402, left.width() - 52, 72),
+        p.drawText(QRectF(left.left() + 26, left.top() + 394, left.width() - 52, 54),
                    int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), why.capitalize())
 
         bw = QFontMetricsF(_font_mono(11.0, QFont.Weight.Bold)).horizontalAdvance(chrono_badge) + 52
-        _draw_pill(p, left.center().x() - bw / 2.0, left.bottom() - 56, chrono_badge,
+        chrono_y = left.bottom() - (88 if summary_badges else 56)
+        _draw_pill(p, left.center().x() - bw / 2.0, chrono_y, chrono_badge,
                    INK_DARK, c2, c2, pt=11.0, height=32.0, icon="moon" if is_night else "sun")
+        if summary_badges:
+            fm_b = QFontMetricsF(_font_mono(9.5, QFont.Weight.Bold))
+            widths = [min(190.0, fm_b.horizontalAdvance(lbl) + 42.0) for lbl, _, _ in summary_badges]
+            row_w = sum(widths) + 8.0 * (len(widths) - 1)
+            if row_w > left.width() - 32.0:
+                summary_badges = summary_badges[:1]
+                widths = widths[:1]
+                row_w = widths[0]
+            bx = left.center().x() - row_w / 2.0
+            for idx, (lbl, col, ic) in enumerate(summary_badges):
+                pw = _draw_pill(p, bx, left.bottom() - 46, lbl, TEXT_BRIGHT, _alpha(col, 34), _alpha(col, 155),
+                                pt=9.5, height=28.0, max_w=widths[idx], icon=ic)
+                bx += pw + 8.0
 
         # Right column: 3x2 vibrant KPI Bento + bottom 24h mini equalizer
         rx = 456.0
@@ -2124,8 +2146,16 @@ def _draw_summary_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, fu
 
         tx = hero.left() + 370
         tw = hero.right() - tx - 36
-        _draw_pill(p, tx, hero.top() + 48, chrono_badge, INK_DARK, c2, c2, pt=15.5, height=40.0,
-                   icon="moon" if is_night else "sun")
+        cw = _draw_pill(p, tx, hero.top() + 48, chrono_badge, INK_DARK, c2, c2, pt=15.5, height=40.0,
+                        icon="moon" if is_night else "sun")
+        bx = tx + cw + 10
+        for lbl, col, ic in summary_badges:
+            avail = hero.right() - 28 - bx
+            if avail < 150:
+                break
+            pw = _draw_pill(p, bx, hero.top() + 48, lbl, TEXT_BRIGHT, _alpha(col, 34), _alpha(col, 155),
+                            pt=13.0, height=40.0, max_w=avail, icon=ic)
+            bx += pw + 10
 
         f_n = _fit_font(name.upper(), tw, 64.0, 34.0, QFont.Weight.Black)
         p.setFont(f_n)

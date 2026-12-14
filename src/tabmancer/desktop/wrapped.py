@@ -97,9 +97,11 @@ class CardView(QWidget):
 
     def picture(self) -> QImage:
         d = self.dialog
+        view_shape, view_slide = d.active_view()
         elapsed = max(0.0, time.monotonic() - self._started)
         progress = min(1.0, elapsed / wrappedart.ENTRANCE_SECONDS)
-        return wrappedart.render_image(d.week, d.rgb, d.shape, d.slide, progress=progress, names=d.names, t=elapsed)
+        return wrappedart.render_image(d.week, d.rgb, view_shape, view_slide, progress=progress, names=d.names,
+                                       t=elapsed)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -117,7 +119,8 @@ class CardView(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         d = self.dialog
-        base_w, base_h = wrappedart.WIDE_SIZE if d.shape == "wide" else wrappedart.STORY_SIZE
+        view_shape, view_slide = d.active_view()
+        base_w, base_h = wrappedart.WIDE_SIZE if view_shape == "wide" else wrappedart.STORY_SIZE
         elapsed = max(0.0, time.monotonic() - self._started)
         progress = min(1.0, elapsed / wrappedart.ENTRANCE_SECONDS)
 
@@ -136,7 +139,8 @@ class CardView(QWidget):
         painter.setClipPath(clip)
         painter.translate(ox, oy)
         painter.scale(scale, scale)
-        wrappedart.paint_card(painter, d.week, d.rgb, d.shape, d.slide, progress=progress, names=d.names, t=elapsed)
+        wrappedart.paint_card(painter, d.week, d.rgb, view_shape, view_slide, progress=progress, names=d.names,
+                              t=elapsed)
         painter.end()
 
 
@@ -162,6 +166,7 @@ class WrappedDialog(QDialog):
         self.accent, self.rgb = accent, rgb(accent)
         self.shape = "wide"
         self.slide = wrapped.SLIDES[0]
+        self.poster_preview = False
         self.period = 0 if self.week.whole else self.week.days
         self.names = False  # the top project's name on the tools/projects slides
         self.counting = False
@@ -195,6 +200,10 @@ class WrappedDialog(QDialog):
             self.slide_btns[s_key] = btn
             slide_bar.addWidget(btn)
         slide_bar.addStretch(1)
+        self.preview_poster_btn = self._pill_btn("★ Poster Preview", self._toggle_poster_preview)
+        self.preview_poster_btn.setProperty("slideTab", "true")
+        self.preview_poster_btn.setToolTip("Live-preview the vertical 1080×1920 All-in-One Story Poster")
+        slide_bar.addWidget(self.preview_poster_btn)
         box.addLayout(slide_bar)
 
         self.view = CardView(self)
@@ -254,12 +263,22 @@ class WrappedDialog(QDialog):
         btn.clicked.connect(slot)
         return btn
 
+    def active_view(self) -> tuple[str, str]:
+        """The (shape, slide) currently live-rendered in CardView."""
+        return ("story", "summary") if self.poster_preview else (self.shape, self.slide)
+
+    def _toggle_poster_preview(self) -> None:
+        self.poster_preview = not self.poster_preview
+        self.show_words()
+
     def _step(self, delta: int) -> None:
+        self.poster_preview = False
         self.slide = wrappedwords.stepped(self.slide, delta)
         self.show_words()
 
     def _jump(self, slide: str) -> None:
-        if slide in wrapped.SLIDES and slide != self.slide:
+        if slide in wrapped.SLIDES and (slide != self.slide or self.poster_preview):
+            self.poster_preview = False
             self.slide = slide
             self.show_words()
 
@@ -272,7 +291,8 @@ class WrappedDialog(QDialog):
             self.recount(int(target.split(":", 1)[1]))
         elif target.startswith("shape:"):
             picked = target.split(":", 1)[1]
-            if picked in wrappedwords.SHAPES and picked != self.shape:
+            if picked in wrappedwords.SHAPES and (picked != self.shape or self.poster_preview):
+                self.poster_preview = False
                 self.shape = picked
                 self.show_words()
 
@@ -300,11 +320,21 @@ class WrappedDialog(QDialog):
         self.slide_badge.setText(look.styled(f" {idx} / {len(wrapped.SLIDES)} ", wrappedwords.MUTED))
         self.names_btn.setText("Names: On (n)" if self.names else "Names: Off (n)")
         for s_key, btn in self.slide_btns.items():
-            btn.setProperty("activeTab", "true" if s_key == self.slide else "false")
+            btn.setProperty("activeTab", "true" if (s_key == self.slide and not self.poster_preview) else "false")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
-        self.about.setText("".join(look.styled(w, s) for w, s in
-                                   wrappedwords.about_parts(self.slide, self.names, self.accent)))
+        self.preview_poster_btn.setProperty("activeTab", "true" if self.poster_preview else "false")
+        self.preview_poster_btn.style().unpolish(self.preview_poster_btn)
+        self.preview_poster_btn.style().polish(self.preview_poster_btn)
+        if self.poster_preview:
+            self.about.setText(
+                look.styled("●  Story Poster (1080×1920)   ", f"bold {self.accent}")
+                + look.styled("Live vertical poster preview — click ★ Story Poster (a) to save & copy, "
+                              "or pick a slide to return.", wrappedwords.MUTED)
+            )
+        else:
+            self.about.setText("".join(look.styled(w, s) for w, s in
+                                       wrappedwords.about_parts(self.slide, self.names, self.accent)))
         self.view.restart_motion()
 
     def say(self, note: Note, title: str = "") -> None:
@@ -321,11 +351,11 @@ class WrappedDialog(QDialog):
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key, text = event.key(), event.text()
         if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
-            self.slide = wrappedwords.stepped(self.slide, 1 if key == Qt.Key.Key_Right else -1)
-            self.show_words()
+            self._step(1 if key == Qt.Key.Key_Right else -1)
         elif text and text in "123":
             self.recount(list(wrappedwords.PERIODS)[int(text) - 1])
         elif text == "f":
+            self.poster_preview = False
             self.shape = wrappedwords.turned(self.shape)
             self.show_words()
         elif text == "n":

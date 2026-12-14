@@ -18,7 +18,8 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
 from rich.table import Table
 from rich.text import Text
@@ -544,3 +545,53 @@ def test_donut_slices_never_exceed_full_circle_and_long_names_elide(qapp):
     d_widget = S.donut_part(BarChart("", [Text(long_proj)], [10.0], [("100%", "10M")]), ACCENT)
     assert any(e.text() == long_proj for e in of(r_widget, S.Elided))
     assert any(e.text() == long_proj for e in of(d_widget, S.Elided))
+
+
+def test_charts_track_hover_crosshairs_and_overview_shows_cache_efficiency_and_sparklines(qapp):
+    # DailyChart hover crosshair & tooltip
+    daily = S.DailyChart(
+        Trend([1000, 5000, 10000], FIRST, FIRST + timedelta(days=2), ACCENT),
+        Trend([60.0, 600.0, 1800.0], FIRST, FIRST + timedelta(days=2), ACCENT),
+        ACCENT,
+    )
+    daily.resize(400, 240)
+    assert daily.hasMouseTracking()
+    area = daily.plot()
+    mid_pt = QPointF(area.left() + area.width() * 0.5, area.center().y())
+    ev = QMouseEvent(QEvent.Type.MouseMove, mid_pt, daily.mapToGlobal(mid_pt), Qt.MouseButton.NoButton,
+                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+    daily.mouseMoveEvent(ev)
+    assert daily._hover == 1
+    tip = daily.hover_tip(1)
+    assert "Tokens: 5k" in tip and "At work: 10m" in tip
+    assert not daily.grab().isNull()
+    daily.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert daily._hover is None
+
+    # LimitHistory hover crosshair & tooltip
+    lim = S.LimitHistory([usage.Reading(NOW - timedelta(hours=1), "session", 42, None)], "session", NOW)
+    lim.resize(300, 120)
+    assert lim.hasMouseTracking()
+    lim_pt = QPointF(150.0, 40.0)
+    lim.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, lim_pt, lim.mapToGlobal(lim_pt), Qt.MouseButton.NoButton,
+                                   Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+    assert lim._hover is not None
+    assert "session:" in lim.hover_tip(lim._hover)
+    assert not lim.grab().isNull()
+    lim.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert lim._hover is None
+
+    # Overview CachePill + Sparkline widgets without changing KpiCard (4) or Meter (2) counts
+    made = S.overview_widgets(parts(), ACCENT)
+    box = QWidget()
+    col = QVBoxLayout(box)
+    for w in made:
+        col.addWidget(w)
+    assert len(of(box, S.KpiCard)) == 4 and len(of(box, S.Meter)) == 2
+    assert len(of(box, S.CachePill)) == 1 and "Cache saved" in texts(of(box, S.CachePill)[0])
+    assert len(of(box, S.Sparkline)) == 2
+    assert not box.grab().isNull()
+    assert S._cache_efficiency(Card("WHERE THE TOKENS GO", [
+        BarChart("", [Text("cache reads"), Text("fresh input")], [95.0, 5.0], [("95%", "95"), ("5%", "5")])
+    ])) == (95, 95.0)
+    assert QPoint(0, 0) is not None

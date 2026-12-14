@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import agy, clis, improve, newforms, picks, summarize, teamforms, teams, unirouter
+from .. import agy, clis, improve, newforms, picks, summarize, teamforms, teams, unirouter, usage
 from ..actions import Note
 from ..launch import Launch, Mode
 from ..newforms import ADVISOR_SHORT, CAP_SHORT, Project, home_as_tilde
@@ -166,6 +166,97 @@ def _cli_badge(cli: str, detail: str) -> str:
             f' font-weight:600;">&nbsp;{escape(label_txt)}&nbsp;</span>')
 
 
+def _headroom_tone(left_pct: float) -> tuple[str, str]:
+    """(foreground, tinted background) for remaining quota percentage."""
+    if left_pct <= 15:
+        return look.RED, "#2a1215"
+    if left_pct < 40:
+        return look.AMBER, "#241b10"
+    return look.GREEN, "#102218"
+
+
+def _headroom_pill(text: str, fg: str, bg: str) -> str:
+    return (f'<span style="background:{bg}; color:{fg}; font-family:\'{look.mono_family()}\';'
+            f' font-weight:600;">&nbsp;{escape(text)}&nbsp;</span>')
+
+
+def quota_headroom_html(cli: str) -> str:
+    """Compact live quota headroom pill from cached local data only (zero blocking I/O)."""
+    if cli == "agy":
+        try:
+            view = agy.quota_view()
+        except Exception:  # noqa: BLE001 - never let malformed cache break dialog rendering
+            return ""
+        chain = view.get("chain") if isinstance(view, dict) else None
+        if not isinstance(chain, list) or not chain:
+            return ""
+        usable = [item for item in chain if item.get("back") is None and item.get("left") is not None]
+        if usable:
+            best = usable[0]
+            left = float(best["left"])
+            fg, bg = _headroom_tone(left)
+            return _headroom_pill(f"● {best['name']} {left:.0f}% left", fg, bg)
+        if all(item.get("back") is not None for item in chain):
+            return _headroom_pill("▲ chain out", look.AMBER, "#241b10")
+        return ""
+    if cli in ("claude", "codex"):
+        try:
+            cached = usage.latest(max_age=unirouter.QUOTA_MAX_AGE) or []
+        except Exception:  # noqa: BLE001 - never let malformed cache break dialog rendering
+            return ""
+        lims = [lim for lim in cached if usage.split_label(lim.label)[0] == cli]
+        if not lims:
+            return ""
+        parts: list[str] = []
+        worst_left = 100.0
+        for lim in lims:
+            _, kind = usage.split_label(lim.label)
+            if kind not in ("session", "week"):
+                continue
+            left = max(0.0, 100.0 - float(lim.percent))
+            worst_left = min(worst_left, left)
+            parts.append(f"{kind} {left:.0f}% left")
+        if not parts:
+            return ""
+        fg, bg = _headroom_tone(worst_left)
+        dot = "▲" if worst_left <= 15 else "●"
+        return _headroom_pill(f"{dot} {' · '.join(parts)}", fg, bg)
+    return ""
+
+
+class _HairlineCard(Card):
+    """Look 2 Card with a crisp 1px hairline border (radius <= look.RADIUS)."""
+
+    def __init__(self, title: str, about: str = "") -> None:
+        super().__init__(title, about)
+        self.setStyleSheet(
+            f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS}px; }}"
+        )
+
+
+class _PillChoice(Choice):
+    """Choice pills with crisp 1px borders and hover/selected feedback cohesive with Look 2."""
+
+    def draw(self) -> None:
+        for index, word in enumerate(self.words):
+            pill = self.group.button(index)
+            pill.setText(self.shown(word))
+            if word == self.value:
+                edge = self.accent if self.hasFocus() else look.MUTED
+                pill.setStyleSheet(
+                    f"QPushButton {{ color:{look.TEXT}; background:{look.LIFTED}; border:1px solid {edge};"
+                    f" border-radius:{look.RADIUS_SMALL}px; padding:3px 10px; font-weight:600; }}"
+                    f"QPushButton:hover {{ border-color:{self.accent}; }}"
+                )
+            else:
+                pill.setStyleSheet(
+                    f"QPushButton {{ color:{look.MUTED}; background:{look.RAISED}; border:1px solid {look.LINE};"
+                    f" border-radius:{look.RADIUS_SMALL}px; padding:3px 10px; }}"
+                    f"QPushButton:hover {{ color:{look.TEXT}; background:{look.HOVER}; border-color:{look.MUTED}; }}"
+                )
+
+
 def member_words(member: teams.Member, mixed: bool = False) -> str:
     """Format a team member's resolved CLI + model (including effort) for the preview card."""
     if member.cli == "agy":
@@ -232,14 +323,14 @@ def _button(text: str, accent: str, kind: str = "subtle") -> QPushButton:
         btn.setStyleSheet(
             f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {accent};"
             f" border-radius:{look.RADIUS_SMALL}px; padding:4px 12px; }}"
-            f"QPushButton:hover {{ background:{look.LIFTED}; }}"
+            f"QPushButton:hover {{ background:{look.LIFTED}; border-color:{look.TEXT}; }}"
             f"QPushButton:disabled {{ color:{look.MUTED}; border-color:{look.LINE}; }}"
         )
     else:
         btn.setStyleSheet(
             f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
             f" border-radius:{look.RADIUS_SMALL}px; padding:4px 11px; }}"
-            f"QPushButton:hover {{ background:{look.LIFTED}; }}"
+            f"QPushButton:hover {{ background:{look.LIFTED}; border-color:{look.MUTED}; }}"
             f"QPushButton:disabled {{ color:{look.MUTED}; }}"
         )
     return btn
@@ -284,12 +375,12 @@ class ModeSwitch(QFrame):
             if key == self.value:
                 btn.setStyleSheet(
                     f"QPushButton {{ color:{look.TEXT}; background:{look.LIFTED};"
-                    f" border:none; border-bottom:2px solid {self.accent};"
-                    f" border-radius:{look.RADIUS_SMALL}px; padding:4px 14px; }}"
+                    f" border:1px solid {self.accent};"
+                    f" border-radius:{look.RADIUS_SMALL}px; padding:4px 14px; font-weight:600; }}"
                 )
             else:
                 btn.setStyleSheet(
-                    f"QPushButton {{ color:{look.MUTED}; background:transparent; border:none;"
+                    f"QPushButton {{ color:{look.MUTED}; background:transparent; border:1px solid transparent;"
                     f" border-radius:{look.RADIUS_SMALL}px; padding:4px 14px; }}"
                     f"QPushButton:hover {{ color:{look.TEXT}; background:{look.HOVER}; }}"
                 )
@@ -501,7 +592,7 @@ class UnifiedNewDialog(QDialog):
         left.setSpacing(10)
         body.addLayout(left, 5)
 
-        self.folders_card = Card("Projects")
+        self.folders_card = _HairlineCard("Projects")
         self.folders_card.setMinimumWidth(420)
         self.filter = FilterLine()
         self.filter.setPlaceholderText(newforms.FILTER_PLACEHOLDER)
@@ -522,7 +613,7 @@ class UnifiedNewDialog(QDialog):
         self.folders_card.add(self.where_path)
         left.addWidget(self.folders_card, 1)
 
-        self.runs_card = Card("Runs")
+        self.runs_card = _HairlineCard("Runs")
         runs_btns = QHBoxLayout()
         runs_btns.setContentsMargins(0, 0, 0, 0)
         runs_btns.setSpacing(6)
@@ -544,8 +635,8 @@ class UnifiedNewDialog(QDialog):
         wt_row.addWidget(self.where_runs, 1)
         self.runs_card.box.addLayout(wt_row)
         self.runs_card.add(_divider())
-        self.team_cap = Choice(teamforms.CAPS, picks.default_cap(), accent, CAP_SHORT)
-        self.team_advisor = Choice(teamforms.ADVISOR_CHOICES, picks.NO_ADVISOR, accent, ADVISOR_SHORT)
+        self.team_cap = _PillChoice(teamforms.CAPS, picks.default_cap(), accent, CAP_SHORT)
+        self.team_advisor = _PillChoice(teamforms.ADVISOR_CHOICES, picks.NO_ADVISOR, accent, ADVISOR_SHORT)
         self.runs_card.add(_row("Context", self.team_cap))
         self.runs_card.add(_row("Advisor", self.team_advisor))
         left.addWidget(self.runs_card)
@@ -561,7 +652,7 @@ class UnifiedNewDialog(QDialog):
         self.right_scroll.setMinimumWidth(560)
         body.addWidget(self.right_scroll, 7)
 
-        self.prompt_card = Card("Prompt")
+        self.prompt_card = _HairlineCard("Prompt")
         self.prompt_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.prompt = QPlainTextEdit()
         self.prompt.setPlaceholderText("Describe what you want done (multi-line OK; leave empty for a clean session)")
@@ -594,9 +685,20 @@ class UnifiedNewDialog(QDialog):
         right.addWidget(self.prompt_card)
 
         # Session-mode cards
-        self.session_card = Card("Session settings")
+        self.session_card = _HairlineCard("Session settings")
+        self.quota_headroom = label("")
+        self.quota_headroom.setFont(look.font(8.5))
+        head_item = self.session_card.box.takeAt(0)
+        head_row = QHBoxLayout()
+        head_row.setContentsMargins(0, 0, 0, 0)
+        head_row.setSpacing(8)
+        if head_item is not None and head_item.widget() is not None:
+            head_row.addWidget(head_item.widget())
+        head_row.addStretch(1)
+        head_row.addWidget(self.quota_headroom)
+        self.session_card.box.insertLayout(0, head_row)
         enabled = clis.enabled()
-        self.cli_choice = Choice(enabled, self.session_form.cli, accent, {c: clis.label(c) for c in enabled})
+        self.cli_choice = _PillChoice(enabled, self.session_form.cli, accent, {c: clis.label(c) for c in enabled})
         self.cli_choice.changed.connect(self.cli_picked)
         self.cli_row = _row("CLI", self.cli_choice)
         self.session_card.add(self.cli_row)
@@ -606,26 +708,26 @@ class UnifiedNewDialog(QDialog):
                       "effort": "Effort", "cap": "Context", "advisor": "Advisor"}
         for spec in newforms.choices():
             if spec.name == "agy-model":
-                choice = Choice([newforms.AGY_CHAIN], newforms.AGY_CHAIN, accent, {newforms.AGY_CHAIN: "chain"})
+                choice = _PillChoice([newforms.AGY_CHAIN], newforms.AGY_CHAIN, accent, {newforms.AGY_CHAIN: "chain"})
                 choice.changed.connect(self._agy_model_changed)
                 self.rows["agy-model"] = choice
                 holder = _row("Model", choice)
                 self.row_widgets["agy-model"] = holder
                 self.session_card.add(holder)
-                agy_effort = Choice([newforms.AGY_CHAIN], newforms.AGY_CHAIN, accent, {newforms.AGY_CHAIN: "auto"})
+                agy_effort = _PillChoice([newforms.AGY_CHAIN], newforms.AGY_CHAIN, accent, {newforms.AGY_CHAIN: "auto"})
                 agy_effort.changed.connect(self.show_session_pick)
                 self.rows["agy-effort"] = agy_effort
                 eff_holder = _row("Effort", agy_effort)
                 self.row_widgets["agy-effort"] = eff_holder
                 self.session_card.add(eff_holder)
                 continue
-            choice = Choice(spec.values, spec.value, accent, spec.labels)
+            choice = _PillChoice(spec.values, spec.value, accent, spec.labels)
             choice.changed.connect(self.show_session_pick)
             self.rows[spec.name] = choice
             holder = _row(row_labels[spec.name], choice)
             self.row_widgets[spec.name] = holder
             self.session_card.add(holder)
-        codex_choice = Choice([picks.DEFAULT], picks.DEFAULT, accent, {picks.DEFAULT: "default"})
+        codex_choice = _PillChoice([picks.DEFAULT], picks.DEFAULT, accent, {picks.DEFAULT: "default"})
         codex_choice.changed.connect(self.show_session_pick)
         self.rows["codex-model"] = codex_choice
         codex_holder = _row("Model", codex_choice)
@@ -636,7 +738,7 @@ class UnifiedNewDialog(QDialog):
         self.session_card.add(self.pick_words)
         right.addWidget(self.session_card)
 
-        self.opens_card = Card("Opens")
+        self.opens_card = _HairlineCard("Opens")
         self.opens = label("", wrap=True)
         self.opens.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.opens_scroll = _scroll_area(self.opens, min_height=88)
@@ -645,7 +747,7 @@ class UnifiedNewDialog(QDialog):
         right.addWidget(self.opens_card, 1)
 
         # Team-mode cards
-        self.team_card = Card("Team & Line-up")
+        self.team_card = _HairlineCard("Team & Line-up")
         self.team_name = QLineEdit()
         self.team_name.setPlaceholderText("e.g. checkout (auto-suggested by Ctrl+R)")
         self.team_name.setFont(look.ui_font(10))
@@ -673,7 +775,7 @@ class UnifiedNewDialog(QDialog):
         self.team_card.add(self.most_row)
         right.addWidget(self.team_card, 1)
 
-        self.team_preview_card = Card("Team preview")
+        self.team_preview_card = _HairlineCard("Team preview")
         self.team_preview_head = WrapLabel("")
         self.team_preview_card.add(self.team_preview_head)
         self.team_drawn = label("", wrap=True)
@@ -1082,6 +1184,9 @@ class UnifiedNewDialog(QDialog):
         else:
             words = newforms.pick_words(cli, self.session_values(), self.focused_row())
         self.pick_words.setText(look.span(words, look.MUTED))
+        headroom = quota_headroom_html(cli)
+        self.quota_headroom.setText(headroom)
+        self.quota_headroom.setVisible(bool(headroom))
         self.show_opens()
 
     # --- Team fields, clickable presets & runs -----------------------------------------------------------

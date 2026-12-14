@@ -531,3 +531,34 @@ def test_quota_answer_updates_ready_indicator_and_relative_initial_folder_ticks(
     monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: ("gemini-4-neon-high", "40% left"))
     dialog.answered_by(dialog, "quota", True)
     assert "ready" in text_of(dialog.ready)
+
+
+def test_quota_headroom_badge_shows_cached_claude_and_agy_headroom(qapp, world, opened, monkeypatch):
+    from tabmancer import usage
+
+    # Cached Claude limits show remaining session/week % left in the Session settings header.
+    monkeypatch.setattr(
+        usage, "latest",
+        lambda max_age=None, now=None, account=None: [
+            usage.Limit("session", 35, None, "4pm"),
+            usage.Limit("week", 72, None, "Mon"),
+        ],
+    )
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    assert "session 65% left" in text_of(dialog.quota_headroom)
+    assert "week 28% left" in text_of(dialog.quota_headroom)
+
+    # Switching to Antigravity surfaces cached chain model headroom (or out-of-quota pill).
+    monkeypatch.setattr(
+        agy, "quota_view",
+        lambda quota=None, now=None: {"chain": [{"name": "Neon", "left": 74.0, "back": None}]},
+    )
+    dialog.cli_picked("agy")
+    assert "Neon 74% left" in text_of(dialog.quota_headroom)
+
+    monkeypatch.setattr(
+        agy, "quota_view",
+        lambda quota=None, now=None: {"chain": [{"name": "Neon", "left": 0.0, "back": "18:00"}]},
+    )
+    dialog.show_session_pick()
+    assert "chain out" in text_of(dialog.quota_headroom)

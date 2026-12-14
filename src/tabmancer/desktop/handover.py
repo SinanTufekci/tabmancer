@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -36,6 +37,13 @@ def parts_html(parts: list[tuple[str, str]]) -> str:
 def way_html(way: handoverwords.Way) -> str:
     return (look.span(way.title, f"bold {look.TEXT}") + look.span(f"  {way.why}", look.MUTED) + "<br>"
             + look.span(f"  {way.how}", look.MUTED))
+
+
+def _divider() -> QFrame:
+    line = QFrame()
+    line.setFixedHeight(1)
+    line.setStyleSheet(f"background:{look.LINE}; border:none;")
+    return line
 
 
 def label(html: str, wrap: bool = False, mono: bool = False) -> QLabel:
@@ -79,9 +87,10 @@ class HandoverDialog(QDialog):
             self.ways.addItem(item)
             self.ways.setItemWidget(item, shown)
         self.ways.setCurrentRow(0)
-        self.ways.setFixedHeight(sum(self.ways.sizeHintForRow(row) for row in range(self.ways.count())) + 6)
+        self.ways.setFixedHeight(sum(self.ways.sizeHintForRow(row) for row in range(self.ways.count())) + 10)
         self.ways.itemActivated.connect(self.choose)  # Enter, or a double click
         box.addWidget(self.ways)
+        box.addWidget(_divider())
         foot = QHBoxLayout()
         foot.setContentsMargins(0, 4, 0, 0)
         foot.setSpacing(8)
@@ -96,9 +105,14 @@ class HandoverDialog(QDialog):
         foot.addWidget(self.cancel_btn)
         foot.addWidget(self.confirm_btn)
         box.addLayout(foot)
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
-                           f"QListWidget {{ background:{look.BLACK}; border:none; outline:none; }}"
-                           f"QListWidget::item:selected {{ background:{look.PANEL}; border-left:2px solid {accent}; }}")
+        self.setStyleSheet(
+            f"QDialog {{ background:{look.GROUND}; }}"
+            f"QListWidget {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS}px; outline:none; padding:2px; }}"
+            f"QListWidget::item {{ border-radius:{look.RADIUS_SMALL}px; }}"
+            f"QListWidget::item:hover {{ background:{look.HOVER}; }}"
+            f"QListWidget::item:selected {{ background:{look.RAISED}; border-left:2px solid {accent}; }}"
+        )
         self.finished.connect(self.deleteLater)
 
     def _button(self, text: str, accent: str, *, primary: bool) -> QPushButton:
@@ -109,14 +123,14 @@ class HandoverDialog(QDialog):
         if primary:
             btn.setStyleSheet(
                 f"QPushButton {{ color:{look.GROUND}; background:{accent}; border:1px solid {accent};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 12px; font-weight:600; }}"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 14px; font-weight:600; }}"
                 f"QPushButton:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; }}"
             )
         else:
             btn.setStyleSheet(
                 f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 11px; }}"
-                f"QPushButton:hover {{ background:{look.LIFTED}; }}"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 12px; }}"
+                f"QPushButton:hover {{ background:{look.LIFTED}; border-color:{look.MUTED}; }}"
             )
         return btn
 

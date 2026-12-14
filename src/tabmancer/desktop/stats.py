@@ -16,12 +16,14 @@ from datetime import date, datetime, timedelta
 from html import escape
 from typing import Any
 
-from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
+    QColor,
     QFont,
     QFontMetricsF,
     QGuiApplication,
     QKeyEvent,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPaintEvent,
@@ -38,6 +40,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QTabWidget,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -307,6 +310,8 @@ class DailyChart(QWidget):
     def __init__(self, tokens: Trend, work: Trend, accent: str) -> None:
         super().__init__()
         self.tokens, self.work, self.accent = tokens, work, accent
+        self._hover: int | None = None
+        self.setMouseTracking(True)
         self.setMinimumHeight(230)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -316,6 +321,38 @@ class DailyChart(QWidget):
     def plot(self) -> QRectF:
         return QRectF(self.LEFT, self.TOP, max(1, self.width() - self.LEFT - self.RIGHT),
                       max(1, self.height() - self.TOP - self.BOTTOM))
+
+    def hover_tip(self, index: int) -> str:
+        """Exact day, token total, and active duration for hovered bar index."""
+        values = self.tokens.values
+        if not (0 <= index < len(values)):
+            return ""
+        day = self.tokens.first + timedelta(days=index)
+        secs = self.work.values[index] if index < len(self.work.values) else 0.0
+        return f"{day:%a %d %b %Y}\nTokens: {human(values[index])}\nAt work: {duration(secs)}"
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        area = self.plot()
+        values = self.tokens.values
+        pos = event.position()
+        if values and area.left() <= pos.x() <= area.right() and 0 <= pos.y() <= area.bottom() + 18:
+            idx = min(len(values) - 1, max(0, int((pos.x() - area.left()) / area.width() * len(values))))
+            if idx != self._hover:
+                self._hover = idx
+                self.update()
+            QToolTip.showText(event.globalPosition().toPoint(), self.hover_tip(idx), self)
+        elif self._hover is not None:
+            self._hover = None
+            QToolTip.hideText()
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._hover is not None:
+            self._hover = None
+            self.update()
+        QToolTip.hideText()
+        super().leaveEvent(event)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
@@ -346,6 +383,15 @@ class DailyChart(QWidget):
             painter.setPen(look.qcolor(look.BLUE))
             painter.drawText(QRectF(area.right() + 8, y - 9, self.RIGHT - 8, 18), left_side,
                              duration(top * (3 - step) / 3))
+        if values and self._hover is not None and 0 <= self._hover < len(values):
+            each = area.width() / len(values)
+            cx = area.left() + (self._hover + 0.5) * each
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(255, 255, 255, 16))
+            painter.drawRect(QRectF(area.left() + self._hover * each, area.top(), each, area.height()))
+            cross = QPen(QColor(255, 255, 255, 72), 1, Qt.PenStyle.DashLine)
+            painter.setPen(cross)
+            painter.drawLine(QPointF(cx, area.top()), QPointF(cx, area.bottom()))
         painter.setPen(Qt.PenStyle.NoPen)
         if values:
             each = area.width() / len(values)
@@ -357,8 +403,13 @@ class DailyChart(QWidget):
                     painter.drawRect(QRectF(left, area.bottom() - 1.5, max(1.0, each - gap), 1.5))
                     continue
                 tall = max(3.0, value / peak * area.height())
-                painter.setBrush(look.qcolor(self.accent if at == len(values) - 1
-                                             else palette.mix(self.accent, look.GROUND, 0.12)))
+                if at == self._hover:
+                    col = palette.mix(self.accent, "#ffffff", 0.22)
+                elif at == len(values) - 1:
+                    col = self.accent
+                else:
+                    col = palette.mix(self.accent, look.GROUND, 0.12)
+                painter.setBrush(look.qcolor(col))
                 painter.drawRoundedRect(QRectF(left, area.bottom() - tall, max(1.0, each - gap), tall), 2, 2)
             if each >= 14:
                 painter.setPen(look.qcolor(look.MUTED))
@@ -383,6 +434,10 @@ class DailyChart(QWidget):
                 for point, value in zip(points, worked, strict=True):
                     if value > 0:
                         painter.drawEllipse(point, 2.8, 2.8)
+            if self._hover is not None and 0 <= self._hover < len(points):
+                painter.setPen(QPen(look.qcolor(look.TEXT), 1.5))
+                painter.setBrush(look.qcolor(look.BLUE))
+                painter.drawEllipse(points[self._hover], 4.2, 4.2)
         shape = date_shape(self.tokens.first, self.tokens.last)
         painter.setFont(look.ui_font(8))
         painter.setPen(look.qcolor(look.MUTED))
@@ -495,11 +550,45 @@ class LimitHistory(QWidget):
 
     def __init__(self, readings: list[usage.Reading], label: str, now: datetime) -> None:
         super().__init__()
-        span = timedelta(hours=24) if usage.short_window(label) else timedelta(days=7)
-        self.start = now - span
+        self.label = label
+        self.span = timedelta(hours=24) if usage.short_window(label) else timedelta(days=7)
+        self.start = now - self.span
         self.slices = history_slices(readings, self.start, now, CHART)
+        self._hover: int | None = None
+        self.setMouseTracking(True)
         self.setMinimumHeight(110)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def hover_tip(self, index: int) -> str:
+        """Bucket timestamp and reading percentage for hovered LimitHistory slice."""
+        if not (0 <= index < len(self.slices)):
+            return ""
+        moment = self.start + self.span * ((index + 0.5) / len(self.slices))
+        value = self.slices[index]
+        pct = "no reading" if value is None else f"{value}%"
+        return f"{moment:%a %H:%M}\n{self.label}: {pct}"
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        tall, wide = self.height() - 20, self.width()
+        pos = event.position()
+        if wide > 0 and self.slices and 0 <= pos.x() <= wide and 0 <= pos.y() <= tall:
+            idx = min(len(self.slices) - 1, max(0, int(pos.x() / wide * len(self.slices))))
+            if idx != self._hover:
+                self._hover = idx
+                self.update()
+            QToolTip.showText(event.globalPosition().toPoint(), self.hover_tip(idx), self)
+        elif self._hover is not None:
+            self._hover = None
+            QToolTip.hideText()
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._hover is not None:
+            self._hover = None
+            self.update()
+        QToolTip.hideText()
+        super().leaveEvent(event)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
@@ -512,12 +601,22 @@ class LimitHistory(QWidget):
         painter.setPen(look.qcolor(look.DIM))
         painter.drawLine(QPointF(0, tall), QPointF(wide, tall))
         each = wide / len(self.slices)
+        if self._hover is not None and 0 <= self._hover < len(self.slices):
+            cx = (self._hover + 0.5) * each
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(255, 255, 255, 16))
+            painter.drawRect(QRectF(self._hover * each, 0, each, tall))
+            painter.setPen(QPen(QColor(255, 255, 255, 80), 1, Qt.PenStyle.DashLine))
+            painter.drawLine(QPointF(cx, 0), QPointF(cx, tall))
         painter.setPen(Qt.PenStyle.NoPen)
         for at, value in enumerate(self.slices):
             if value is None:
                 continue
             high = max(1.0, value / 100 * tall)
-            painter.setBrush(look.qcolor(level_colour(value)))
+            colour = level_colour(value)
+            if at == self._hover:
+                colour = palette.mix(colour, "#ffffff", 0.25)
+            painter.setBrush(look.qcolor(colour))
             painter.drawRect(QRectF(at * each, tall - high, max(1.0, each - 0.6), high))
         painter.setFont(look.ui_font(8))
         painter.setPen(look.qcolor(look.MUTED))
@@ -569,11 +668,88 @@ def framed(title: str, name: str = "card") -> tuple[QFrame, QVBoxLayout]:
     return frame, box
 
 
+class Sparkline(QWidget):
+    """Crisp mini trend polyline + soft fill tucked inside overview KPI cards."""
+
+    def __init__(self, values: list[float], colour: str) -> None:
+        super().__init__()
+        self.values = [float(v) for v in values]
+        self.colour = colour
+        self.setFixedHeight(16)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if not self.values or max(self.values, default=0.0) <= 0.0:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        peak = max(self.values) or 1.0
+        n = len(self.values)
+        pad = 2.0
+        pts = [
+            QPointF(
+                pad + (i / max(1, n - 1)) * max(1.0, w - 2 * pad) if n > 1 else w / 2.0,
+                h - pad - (v / peak) * max(1.0, h - 2 * pad),
+            )
+            for i, v in enumerate(self.values)
+        ]
+        if len(pts) > 1:
+            fill = QPainterPath(QPointF(pts[0].x(), h))
+            for pt in pts:
+                fill.lineTo(pt)
+            fill.lineTo(QPointF(pts[-1].x(), h))
+            fill.closeSubpath()
+            tint = look.qcolor(self.colour)
+            tint.setAlpha(42)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(tint)
+            painter.drawPath(fill)
+            line = QPainterPath(pts[0])
+            for pt in pts[1:]:
+                line.lineTo(pt)
+            painter.setPen(QPen(look.qcolor(self.colour), 1.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(line)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(look.qcolor(self.colour))
+        painter.drawEllipse(pts[-1], 2.2, 2.2)
+        painter.end()
+
+
+class CachePill(QFrame):
+    """Compact Overview pill surfacing prompt-cache efficiency (% of input served from cache)."""
+
+    def __init__(self, saved_pct: int, cached_tokens: float, accent: str) -> None:
+        super().__init__()
+        self.saved_pct = saved_pct
+        self.cached_tokens = cached_tokens
+        self.setObjectName("cache-pill")
+        self.setStyleSheet(
+            f"QFrame#cache-pill {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS}px; }}"
+        )
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 6, 10, 6)
+        row.setSpacing(8)
+        dot = QLabel("●")
+        dot.setFont(look.ui_font(8.5, bold=True))
+        dot.setStyleSheet(f"color:{look.GREEN}; background:transparent; border:none;")
+        row.addWidget(dot)
+        text = Elided(f"Cache saved {saved_pct}% · {human(cached_tokens)} read from cache", look.TEXT, 8.8, bold=True)
+        row.addWidget(text, 1)
+        badge = QLabel(f"{saved_pct}%")
+        badge.setFont(look.font(8.5, bold=True))
+        badge.setStyleSheet(f"color:{accent}; background:transparent; border:none;")
+        row.addWidget(badge)
+
+
 class KpiCard(QFrame):
     """One of the overview's big numbers: what it counts, the number large in the accent, its unit and the
     change beside it, a line under it."""
 
-    def __init__(self, kpi: Kpi, accent: str) -> None:
+    def __init__(self, kpi: Kpi, accent: str, spark: list[float] | None = None,
+                 spark_colour: str | None = None) -> None:
         super().__init__()
         self.setObjectName("card")
         box = QVBoxLayout(self)
@@ -592,6 +768,9 @@ class KpiCard(QFrame):
         caption = label(look.span(kpi.caption, look.MUTED), wrap=True)
         caption.setToolTip(kpi.caption)
         box.addWidget(caption)
+        if spark and any(v > 0 for v in spark):
+            box.addSpacing(2)
+            box.addWidget(Sparkline(spark, spark_colour or accent))
         self.kpi = kpi
 
 
@@ -814,6 +993,21 @@ def project_card(first: Card, then: Card | None, accent: str) -> QFrame:
     return frame
 
 
+def _cache_efficiency(flow: Card | None) -> tuple[int, float] | None:
+    """Return (saved_pct, cache_read_tokens) from WHERE THE TOKENS GO when cache reads exist."""
+    if flow is None:
+        return None
+    chart = next((item for item in flow.body if isinstance(item, BarChart)), None)
+    if chart is None:
+        return None
+    totals = {str(lbl).strip().lower(): float(val) for lbl, val in zip(chart.labels, chart.values, strict=False)}
+    cached = totals.get("cache reads", 0.0)
+    fresh = totals.get("fresh input", totals.get("input", 0.0))
+    if cached <= 0 or cached + fresh <= 0:
+        return None
+    return round(100.0 * cached / (cached + fresh)), cached
+
+
 def overview_widgets(parts: list, accent: str) -> list[QWidget] | None:
     """The overview as the dashboard: the big numbers in a block beside one chart of every day (tokens as
     bars, time at work as a line), then the top projects, the models and where the tokens go as rings, and
@@ -839,10 +1033,20 @@ def overview_widgets(parts: list, accent: str) -> list[QWidget] | None:
     tiles = QGridLayout(block)
     tiles.setContentsMargins(0, 0, 0, 0)
     tiles.setSpacing(10)
+    spark_for = {
+        "TOKENS": (trends[0].values, accent),
+        "AT WORK": (trends[1].values, look.BLUE),
+    }
     for at, kpi in enumerate(kpis.cards):
-        tiles.addWidget(KpiCard(kpi, accent), at // 2, at % 2)
+        spark_vals, spark_col = spark_for.get(kpi.title, (None, None))
+        tiles.addWidget(KpiCard(kpi, accent, spark=spark_vals, spark_colour=spark_col), at // 2, at % 2)
+    extra_row = 2
+    efficiency = _cache_efficiency(cards.get("WHERE THE TOKENS GO"))
+    if efficiency is not None:
+        tiles.addWidget(CachePill(*efficiency, accent), extra_row, 0, 1, 2)
+        extra_row += 1
     for at, item in enumerate(between):
-        tiles.addWidget(note_label(str(item), size=8.5), 2 + at, 0, 1, 2)
+        tiles.addWidget(note_label(str(item), size=8.5), extra_row + at, 0, 1, 2)
     line.addWidget(block)
     chart_card = titled("EVERY DAY", [DailyChart(trends[0], trends[1], accent)])
     line.addWidget(chart_card, 1)
