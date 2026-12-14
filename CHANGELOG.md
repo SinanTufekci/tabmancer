@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.3.2
+
+- **Multiple Claude Code account profiles and cross-CLI handover (#1).** Configure multiple
+  `CLAUDE_CONFIG_DIR` profiles with custom colors and `allowed_folders` guardrails directly from
+  the **Accounts (`A`)** dialog (with Add/Edit/Remove UI and scrollable list) or `config.json`.
+  Sessions display colored account badges across List, Board, Drawer, and Canvas Space nodes, can
+  be resumed onto another profile with transcript copy and folder warnings, preserve
+  `CLAUDE_CONFIG_DIR` across handovers, prompts, and workspaces, and offer one-click cross-CLI
+  handover (**Hand over to Antigravity** / **Hand over to Claude Code**) from the right-click menu
+  and Drawer.
+- **Unified Canvas Space chrome, direct team resume, and visual polish.** Canvas mode now folds
+  menu (`☰`), active filter pill, account, and quota bars into a single floating glass `TopHud`
+  (freeing ~42 px of canvas height), adds radial constellation nebulae, directional lead spokes,
+  a breathing high-context (`≥85%`) halo, hover micro-peek status chips, and in-Space `/`
+  spotlight search dimming without switching to List. Unfinished and closed teams can now be
+  resumed directly from Canvas Space (team header right-click, `Enter`, Up Next `▶ Resume`,
+  hover pill `Resume team`, and Drawer primary CTA); fixed the shutdown `preselect` bug that could
+  open team workers while skipping `lead`, preserved manual pan/zoom on resize, docked
+  `MinimapHud` cleanly beside Preview, and added a `Table | Board | Live` sub-switcher plus
+  double-click-to-open on Board cards and Table rows.
+- **Animated Bit loading screen and Look 2 `StatsDialog` redesign.** Replaced the static startup
+  card with a Look 2 obsidian stage featuring an animated jetpack-hovering Bit, stardust motes,
+  illuminated progress bar, and step chips (respecting `Reduce motion`). Redesigned `StatsDialog`
+  to match the rest of the desktop window with 1 px hairline cards, semantic KPI rims, a unified
+  top period + project filter bar, accent-underlined tabs, interactive hover crosshairs and
+  tooltips on `DailyChart` and `LimitHistory`, a **Cache Saved (ROI)** pill and mini sparklines,
+  and accurate project-filtered history and reports.
+- **8-slide multi-CLI `tabmancer Wrapped` with live Story Poster preview.** Upgraded Wrapped to
+  8 animated slides covering Claude Code, Codex, and Antigravity with token anatomy, projects,
+  milestones, Cache Shield / multi-CLI badges, interactive desktop navigation and clickable
+  `Save (s)` / `GIF (g)` buttons, an in-dialog `★ Poster Preview` toggle for the 1080×1920 vertical
+  poster, and export concurrency guards.
+- **Dynamic Antigravity models, experimental safe-mode gating, and newer Claude `/usage` support.**
+  Discovers Antigravity models and effort levels dynamically in `New session or team` (with cached
+  quota headroom badges, out-of-quota submit protection, and hardened `Ctrl+R` unified routing).
+  Marked Antigravity CLI support explicitly as experimental and gated undocumented SQLite/protobuf
+  probes behind opt-in `"agy_experimental_telemetry": true` (default off) while fixing `.db-shm` /
+  0-byte `.db-wal` ghost-session bugs, teambus listener background filtering, and Windows `teambus`
+  concurrent read retries. Updated Claude `/usage` parsing to handle newer elapsed-window segments
+  (`· 1h 23m of 5h`, `· day 3 of 7`) and pass `DEVNULL` stdin (~3 s faster per read).
+- **Broader reliability, search, and UX fixes.** Added full-text `/` search indexing for Codex and
+  Antigravity transcripts, Turkish `İ`/`I` router folding, team folder cleanup on delete, quota
+  forecast ±2 min jitter clustering, Look 2 global dark styling for `QDialog` / `QMessageBox` /
+  buttons, clickable action buttons across `Limit`, `Handover`, `TeamHandover`, `Accounts`, and
+  `CLI settings` dialogs, **Help ▸ Quick Tour…** and **Check for updates…**, and removed the
+  legacy desktop monitor window (keeping `tabmancer --terminal team watch` intact).
+
 ## 0.3.1
 
 - **Faster Canvas Space rendering and smoother animations.** Replaced the per-frame dot-grid
