@@ -311,3 +311,40 @@ def test_legend_wraps_when_narrow_and_tour_bubbles_clamp_to_narrow_parent(qapp) 
     host.close()
     host.deleteLater()
     qapp.processEvents()
+
+
+def test_keybar_reflows_trailing_pairs_when_narrow_and_projectlist_tracks_hover(qapp) -> None:
+    from tabmancer.desktop.widgets import KeyBar
+
+    bar = KeyBar([("Enter", "open"), ("j", "needs you"), ("/", "find"), ("u", "stats"), ("?", "keys")],
+                 note="greyed: not yet")
+    bar.resize(900, 32)
+    bar.show()
+    qapp.processEvents()
+    assert all(p.isVisible() for p in bar._pairs)
+    assert bar._note_lbl is not None and bar._note_lbl.isVisible()
+
+    bar.resize(210, 32)
+    qapp.processEvents()
+    assert bar._pairs[0].isVisible()
+    assert any(not p.isVisible() for p in bar._pairs[1:])
+    assert not bar._note_lbl.isVisible()
+    bar.close()
+    bar.deleteLater()
+
+    plist = rail.ProjectList(look.ACCENT)
+    plist.set([
+        VM.ProjectRow(VM.ALL_PROJECTS, "All projects", 2, "", ()),
+        VM.ProjectRow("p-alpha", "alpha", 1, "open", ()),
+    ], VM.ALL_PROJECTS)
+    plist.resize(200, int(plist.top_of(2)))
+    plist.show()
+    pt = QPointF(40.0, plist.top_of(1) + 10.0)
+    plist.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, pt, pt, Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+    assert plist._hovered == 1
+    assert not plist.grab().isNull()
+    plist.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert plist._hovered is None
+    plist.close()
+    plist.deleteLater()
+    qapp.processEvents()

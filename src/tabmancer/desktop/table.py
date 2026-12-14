@@ -38,6 +38,7 @@ from PySide6.QtGui import (
     QFont,
     QFontMetricsF,
     QPainter,
+    QPen,
     QStandardItem,
     QStandardItemModel,
 )
@@ -60,7 +61,7 @@ FIRST = 5  # the first column's own room: its sign clear of the picked row's acc
 RULED = 2  # the first column with a line at its left: Title (the tick box and Project go together)
 BAND_IN = 6  # the picked (or hovered) row's band: in this far from the panel's sides
 PILL_PAD, PILL_V, CHIP_PAD = 8, 3, 5  # a Status pill's room beside and over its words; a badge's beside them
-BAR_CELL, BAR_HIGH, BAR_EMPTY = 0.75, 4.0, "#34343b"  # a context bar: a ▰'s share of a sign, its height, the empty
+BAR_CELL, BAR_HIGH, BAR_EMPTY = 0.75, 4.0, look.TRACK  # a context bar: a ▰'s share of a sign, its height, the empty
 MONO_COLUMNS = frozenset({"sel", "model", "exit", "active"})  # models and numbers: mono; the rest the window's font
 SAMPLE = "Rate limiting for the public API, abcdefghijklmnopqrstuvwxyz"  # a title's letters: how wide one is
 COLUMN = {name: index for index, name in enumerate(rowwords.COLUMNS)}
@@ -262,8 +263,13 @@ class Cells(QStyledItemDelegate):
                     painter.setPen(QColor(colour))
                     painter.drawText(QPointF(x + CHIP_PAD, baseline), value)
                 elif piece == "text":
+                    avail = rect.right() - PAD - x
+                    if avail <= 0:
+                        break
                     painter.setPen(QColor(colour))
-                    painter.drawText(QPointF(x, baseline), value)
+                    shown_text = (metrics.elidedText(value, Qt.TextElideMode.ElideRight, avail)
+                                  if x + room > rect.right() - PAD else value)
+                    painter.drawText(QPointF(x, baseline), shown_text)
                 x += room
             if background:
                 x += CHIP_PAD
@@ -305,11 +311,13 @@ def main_colour(drawn: list) -> str:
 def band(painter: QPainter, whole: QRectF, picked: bool, accent: str) -> None:
     """A picked (or hovered) row: a band with small corners across the whole row, the picked one raised with a
     thin accent bar at its left."""
-    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setPen(Qt.PenStyle.NoPen if picked else QPen(QColor(look.LINE), 1.0))
     painter.setBrush(QColor(look.RAISED if picked else look.HOVER))
-    painter.drawRoundedRect(whole, look.RADIUS_SMALL, look.RADIUS_SMALL)
+    painter.drawRoundedRect(whole if picked else whole.adjusted(0.5, 0.5, -0.5, -0.5),
+                            look.RADIUS_SMALL, look.RADIUS_SMALL)
     if picked:
         high = whole.height() - 14
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(accent))
         painter.drawRoundedRect(QRectF(whole.left() + 3, whole.center().y() - high / 2, 3, high), 1.5, 1.5)
 

@@ -256,3 +256,20 @@ def test_pinned_ticked_card_paints_cleanly_in_narrow_lane(qapp, shown_board):
     col.resize(150, 300)
     qapp.processEvents()
     assert not col.grab().isNull()
+
+
+def test_hovering_non_picked_card_lights_card_with_lifted_fill(qapp, shown_board):
+    snap = world()
+    shown = shown_board(snap)
+    col = shown.views["waiting"].column
+    spot = col.rect_of("waits").center()
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QColor, QMouseEvent
+    col.mouseMoveEvent(QMouseEvent(
+        QEvent.Type.MouseMove, spot, spot, Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+    ))
+    assert col.hovered == "waits"
+    img = col.grab().toImage()
+    assert img.pixelColor(int(spot.x()), int(col.rect_of("waits").top()) + 6).name() == QColor(look.LIFTED).name()
+    col.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert col.hovered is None

@@ -46,7 +46,7 @@ LEGEND = (("waiting", "your turn"), ("open", "open")), (("continue", "to continu
 TEAM_HINT = "a click: its card on the board"
 NO_TEAMS = "No teams yet: T makes one."
 WEEK_DAYS = 7
-PAST_BAR = "#3a3a3a"  # the days before today; today's is the accent
+PAST_BAR = look.BAR_MUTED  # the days before today; today's is the accent
 COUNTING = "counting…"  # the Tokens panel's count till the first count is in
 
 
@@ -79,8 +79,10 @@ class ProjectList(QWidget):
         self.accent = accent
         self.rows: list[VM.ProjectRow] = []
         self.pick = VM.ALL_PROJECTS
+        self._hovered: int | None = None
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # Tab comes here as the window's key, never by itself
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
 
     def set(self, rows: list[VM.ProjectRow], pick: str) -> None:
         if (rows, pick) == (self.rows, self.pick):
@@ -104,6 +106,19 @@ class ProjectList(QWidget):
             key = self.rows[index].key
             self.picked.emit(VM.ALL_PROJECTS if key == self.pick else key)
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        nxt = self.row_at(event.position().y())
+        if nxt != self._hovered:
+            self._hovered = nxt
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self._hovered is not None:
+            self._hovered = None
+            self.update()
+        super().leaveEvent(event)
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
@@ -159,15 +174,20 @@ class ProjectList(QWidget):
             top = self.top_of(index)
             box = QRectF(0, top, width, ROW)
             if row.key == self.pick:
-                p.setPen(Qt.PenStyle.NoPen)
+                p.setPen(QPen(QColor(look.LINE), 1.0))
                 p.setBrush(QColor(look.RAISED))
-                p.drawRoundedRect(box.adjusted(0, 1, -2, -1), look.RADIUS_SMALL, look.RADIUS_SMALL)
+                p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
+                p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(self.accent))
-                p.drawRoundedRect(QRectF(4, top + 7, 3, ROW - 14), 1.5, 1.5)
+                p.drawRoundedRect(QRectF(4, top + 7, 2.5, ROW - 14), 1.25, 1.25)
                 if self.hasFocus():  # the keys are here: the line they move, outlined
                     p.setPen(QColor(self.accent))
                     p.setBrush(Qt.BrushStyle.NoBrush)
                     p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
+            elif index == self._hovered:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(look.HOVER))
+                p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
             right = box.right() - 10
             p.setFont(mono)
             p.setPen(QColor(look.QUIET))
@@ -545,7 +565,7 @@ class WeekChart(QWidget):
         p.fillRect(QRectF(2.0, room, max(0.0, w - 4.0), 1.0), QColor(look.LINE))
         if most > 0 and avg_val > 0 and bar_area >= 22.0:
             avg_y = room - (bar_area * avg_val / most)
-            p.setPen(QPen(QColor("#383842"), 1.0, Qt.PenStyle.DashLine))
+            p.setPen(QPen(QColor(look.TRACK), 1.0, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(2.0, avg_y), QPointF(max(2.0, w - 2.0), avg_y))
 
         p.setFont(look.font(7))
@@ -560,7 +580,7 @@ class WeekChart(QWidget):
                 fill = (
                     QColor(self.accent).lighter(115) if (last and hovered)
                     else QColor(self.accent) if last
-                    else QColor("#5c5c6a") if hovered
+                    else QColor(look.QUIET) if hovered
                     else QColor(PAST_BAR)
                 )
                 p.setPen(QPen(QColor(look.TEXT if not last else self.accent), 1.0) if hovered else Qt.PenStyle.NoPen)

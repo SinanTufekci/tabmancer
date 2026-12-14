@@ -165,8 +165,10 @@ class Column(QWidget):
         self.cards: list[Card] = []
         self.placed: list[Placed] = []
         self.picked: str | None = None
+        self.hovered: str | None = None
         self.laid_for = -1
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the board keeps the keys
+        self.setMouseTracking(True)
 
     def set(self, cards: list[Card], picked: str | None) -> None:
         self.cards, self.picked = cards, picked
@@ -177,6 +179,20 @@ class Column(QWidget):
         if picked != self.picked:
             self.picked = picked
             self.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        card = self.at(event.position())
+        nxt = card.key if card is not None else None
+        if nxt != self.hovered:
+            self.hovered = nxt
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self.hovered is not None:
+            self.hovered = None
+            self.update()
+        super().leaveEvent(event)
 
     def lay_out(self) -> None:
         width = self.width()
@@ -258,14 +274,16 @@ class Column(QWidget):
             if not box.intersects(QRectF(seen)):
                 continue
             picked = card.key == self.picked
+            hovered = card.key == self.hovered and not picked
             shape = QPainterPath()
             shape.addRoundedRect(box, look.RADIUS, look.RADIUS)
-            p.fillPath(shape, QColor(GROUND))
+            p.fillPath(shape, QColor(look.LIFTED if hovered else GROUND))
             p.save()
             p.setClipPath(shape)
-            p.fillRect(QRectF(box.left(), box.top(), 3, box.height()), QColor(card.edge))
+            p.fillRect(QRectF(box.left(), box.top(), 2.5, box.height()), QColor(card.edge))
             p.restore()
-            p.setPen(QPen(QColor(self.accent if picked else EDGE), 1.6 if picked else 1))
+            p.setPen(QPen(QColor(self.accent if picked else look.MUTED if hovered else EDGE),
+                          1.6 if picked else 1.2 if hovered else 1))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(shape)
             left, right = box.left() + PAD_X + 3, box.right() - PAD_X
@@ -348,7 +366,7 @@ class Column(QWidget):
             p.setFont(chip)
             for (words, colour), spot in zip(card.chips, one.chips, strict=True):
                 p.setPen(QPen(QColor(colour).darker(170), 1))
-                p.setBrush(QColor("#1b1b1b"))
+                p.setBrush(QColor(look.CARD))
                 p.drawRoundedRect(spot, spot.height() / 2, spot.height() / 2)
                 p.setPen(QColor(colour))
                 p.drawText(spot, Qt.AlignmentFlag.AlignCenter, fm_chip.elidedText(words, Qt.TextElideMode.ElideRight,

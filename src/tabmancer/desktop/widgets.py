@@ -57,15 +57,15 @@ class Dot(QWidget):
 class Pill(QLabel):
     """A few words on a rounded patch: a state, a CLI, a limit."""
 
-    def __init__(self, words: str = "", colour: str = look.TEXT, ground: str = "#1a1a1a", size: float = 8.5) -> None:
+    def __init__(self, words: str = "", colour: str = look.TEXT, ground: str = look.HOVER, size: float = 8.5) -> None:
         super().__init__()
         self.setFont(look.ui_font(size))
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.set(words, colour, ground)
 
-    def set(self, words: str, colour: str, ground: str = "#1a1a1a") -> None:
+    def set(self, words: str, colour: str, ground: str = look.HOVER) -> None:
         self.setText(words)
-        self.setStyleSheet(f"color:{colour}; background:{ground}; border-radius:3px; padding:2px 9px;")
+        self.setStyleSheet(f"color:{colour}; background:{ground}; border-radius:{look.RADIUS_SMALL}px; padding:2px 9px;")
         if words and self.parent() is None:
             return  # shown by the layout it goes into: shown now, it would be a window of its own
         self.setVisible(bool(words))
@@ -170,13 +170,13 @@ class MemberCard(QFrame):
     def set(self, member: VM.MemberView, colours: dict[str, str], picked: bool, accent: str) -> None:
         self.name = member.name
         colour = tone_colour(member.tone)
-        edge = accent if picked else "#5a2a2a" if member.needs_you else look.BORDER
+        edge = accent if picked else look.TINT_DANGER if member.needs_you else look.BORDER
         width = 2 if picked else 1
-        self.setStyleSheet(f"#card {{ background:{look.SURFACE}; border:{width}px solid {edge}; border-radius:4px; }}")
+        self.setStyleSheet(f"#card {{ background:{look.SURFACE}; border:{width}px solid {edge}; border-radius:{look.RADIUS}px; }}")
         self.dot.set_colour(colour)
         self.title.setText(("★ " if member.lead else "") + member.name)
         self.title.setStyleSheet(f"color:{colours.get(member.name, look.TEXT)}; background:transparent;")
-        self.cli.set(clis.short(member.cli) if member.cli != "claude" else "", look.CYAN, "#0f2326")
+        self.cli.set(clis.short(member.cli) if member.cli != "claude" else "", look.CYAN, look.TINT_CYAN)
         self.state.set(teamwords.member_status_words(member), colour)  # as the terminal's card says it
         self.focus.setText(member.focus)
         self.model.setText(model_words(member))
@@ -215,14 +215,14 @@ class HourChart(QWidget):
         top, bottom, left = 26, h - 20, 44
         most = max(self.hours, default=0)
         if most:
-            p.setPen(QPen(QColor("#202020"), 1))
+            p.setPen(QPen(QColor(look.GRID_LINE), 1))
             for share in (1.0, 0.5):
                 y = bottom - (bottom - top) * share
                 p.drawLine(QPointF(left, y), QPointF(w - 8, y))
                 p.setPen(QColor(look.DIM))
                 p.drawText(QRectF(0, y - 8, left - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                            human(most * share))
-                p.setPen(QPen(QColor("#202020"), 1))
+                p.setPen(QPen(QColor(look.GRID_LINE), 1))
         step = (w - left - 8) / 24
         now = len(self.hours) - 1
         p.setPen(Qt.PenStyle.NoPen)
@@ -230,7 +230,7 @@ class HourChart(QWidget):
             if not used or not most:
                 continue
             high = (bottom - top) * used / most
-            p.setBrush(QColor(self.accent if hour == now else "#4a4a4a"))
+            p.setBrush(QColor(self.accent if hour == now else look.BAR_MUTED))
             p.drawRoundedRect(QRectF(left + hour * step + 2, bottom - high, max(1.0, step - 4), high), 2, 2)
         p.setPen(QColor(look.DIM))
         p.setFont(look.font(8))
@@ -278,29 +278,71 @@ class LimitRing(QWidget):
 
 class KeyBar(QWidget):
     """The keys, always shown under the window: 'Enter its tab  j needs you ...'. The dim ones are
-    not done in the window (yet), and drawn greyed."""
+    not done in the window (yet), and drawn greyed. Progressively hides trailing items on narrow widths."""
 
     def __init__(self, pairs: list[tuple[str, str]], note: str = "", dim: set[str] | frozenset = frozenset()) -> None:
         super().__init__()
-        row = QHBoxLayout(self)
-        row.setContentsMargins(8, 3, 8, 3)
-        row.setSpacing(14)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._row = QHBoxLayout(self)
+        self._row.setSizeConstraint(QHBoxLayout.SizeConstraint.SetNoConstraint)
+        self._row.setContentsMargins(8, 3, 8, 3)
+        self._row.setSpacing(14)
         self.keys: list[str] = []
         self.dim = set(dim)
+        self._pairs: list[QWidget] = []
         for key, words in pairs:
-            pair = QHBoxLayout()
+            holder = QWidget()
+            holder.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            pair = QHBoxLayout(holder)
+            pair.setContentsMargins(0, 0, 0, 0)
             pair.setSpacing(5)
             cap = QLabel(key)
             cap.setFont(look.font(9, True))
             cap.setStyleSheet(f"color:{look.DIM if key in dim else look.TEXT}; background:{look.RAISED}; "
-                              f"border-radius:{look.RADIUS_SMALL}px; padding:1px 6px;")
+                              f"border: 1px solid {look.LINE}; border-radius:{look.RADIUS_SMALL}px; padding:1px 6px;")
             pair.addWidget(cap)
             pair.addWidget(text_label(words, look.DIM if key in dim else look.MUTED, 9))
-            row.addLayout(pair)
+            self._row.addWidget(holder)
+            self._pairs.append(holder)
             self.keys.append(key)
-        row.addStretch()
-        if note:
-            row.addWidget(text_label(note, look.DIM, 8.5))
+        self._row.addStretch()
+        self._note_lbl = text_label(note, look.DIM, 8.5) if note else None
+        if self._note_lbl is not None:
+            self._row.addWidget(self._note_lbl)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, max(24, super().minimumSizeHint().height()))
+
+    def _reflow(self) -> None:
+        w = self.width()
+        if w <= 0 or not self._pairs:
+            return
+        margins = self._row.contentsMargins()
+        spacing = self._row.spacing()
+        avail = max(0, w - margins.left() - margins.right())
+        note_w = self._note_lbl.sizeHint().width() if self._note_lbl is not None else 0
+        pair_widths = [p.sizeHint().width() for p in self._pairs]
+        # Reserve note width only if note + at least first 2 key pairs fit cleanly
+        min_pairs_w = sum(pair_widths[:2]) + (spacing if len(pair_widths) >= 2 else 0)
+        show_note = self._note_lbl is not None and (min_pairs_w + spacing + note_w <= avail)
+        if self._note_lbl is not None:
+            self._note_lbl.setVisible(show_note)
+        budget = avail - (note_w + spacing if show_note else 0)
+        used = 0
+        for idx, (holder, pw) in enumerate(zip(self._pairs, pair_widths, strict=True)):
+            needed = pw + (spacing if idx > 0 else 0)
+            fits = idx == 0 or (used + needed <= budget)
+            holder.setVisible(fits)
+            if fits:
+                used += needed
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._reflow()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._reflow()
 
 
 def bit_pixmap(pose: bitart.Pose, scale: float = 1.0) -> QPixmap:

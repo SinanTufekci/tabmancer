@@ -165,6 +165,20 @@ def detail_of(snap: DashSnapshot, session: Session, members: dict[str, tuple[str
     return sessionwords.detail(session, inputs)
 
 
+def _divider() -> QFrame:
+    rule = QFrame()
+    rule.setFixedHeight(1)
+    rule.setFrameShape(QFrame.Shape.NoFrame)
+    rule.setStyleSheet(f"background: {look.LINE}; border: none;")
+    return rule
+
+
+def _micro_heading(words: str) -> QLabel:
+    lbl = text_label(words, look.DIM, 7.8, bold=True)
+    lbl.setStyleSheet(f"color: {look.DIM}; background: transparent; letter-spacing: 0.7px;")
+    return lbl
+
+
 class Drawer(QScrollArea):
     """The picked card's preview, and buttons for what acts on it."""
 
@@ -188,6 +202,7 @@ class Drawer(QScrollArea):
         self._builtin_extras: list[tuple[str, str, str]] = []
         self._rendered_extras: list[tuple[str, str, str]] = []
         self.extra_made: list[QPushButton] = []
+        self.extra_per_row = 0
         self.per_row = 0  # how many a row they are placed (fitting), 0 before they are
         self.pictures: dict[QPushButton, QIcon] = {}  # the buttons' pictures; none shown where one is too wide
         self.pictured = True  # the pictures are on the buttons (not while a panel is too narrow for the widest)
@@ -205,33 +220,44 @@ class Drawer(QScrollArea):
             f" QPushButton#drawerbutton:hover {{ background: {look.LIFTED}; }}"
             f" QPushButton#drawerbutton[primary=\"true\"] {{ background: {accent}; color: {look.CARD}; }}"
             f" QPushButton#drawerbutton:disabled {{ color: {look.DIM}; background: {look.HOVER}; }}"
-            f" QPushButton#drawerextra {{ background: {look.RAISED}; color: {look.TEXT}; border: 1px solid {look.LINE};"
-            f" border-radius: {look.RADIUS_SMALL}px; padding: 4px 8px; text-align: left; }}"
-            f" QPushButton#drawerextra:hover {{ background: {look.LIFTED}; border-color: {accent}; }}")
+            f" QPushButton#drawerextra {{ background: {look.CARD}; color: {look.TEXT}; border: 1px solid {look.LINE};"
+            f" border-radius: {look.RADIUS}px; padding: 4px 10px; text-align: left; }}"
+            f" QPushButton#drawerextra:hover {{ background: {look.RAISED}; border-color: {accent}; }}"
+            f" QPushButton#drawerextra:pressed {{ background: {look.HOVER}; }}")
         column = QVBoxLayout(inside)
         column.setContentsMargins(2, 2, 6, 8)
-        column.setSpacing(8)
+        column.setSpacing(7)
         self.status = self.label(column, 9.2)
         self.name = self.label(column, 11, bold=True)
         self.title = self.label(column, 10)
         self.enter = self.label(column, 9)
+        self.actions_divider = _divider()
+        column.addWidget(self.actions_divider)
+        self.actions_heading = _micro_heading("ACTIONS")
+        column.addWidget(self.actions_heading)
         self.buttons = QWidget()
         self.grid = QGridLayout(self.buttons)
         self.grid.setContentsMargins(0, 2, 0, 2)
         self.grid.setSpacing(6)
         column.addWidget(self.buttons)
         self.extra_box = QWidget()
-        self.extra_layout = QVBoxLayout(self.extra_box)
-        self.extra_layout.setContentsMargins(0, 0, 0, 2)
-        self.extra_layout.setSpacing(4)
+        self.extra_layout = QGridLayout(self.extra_box)
+        self.extra_layout.setContentsMargins(0, 2, 0, 2)
+        self.extra_layout.setSpacing(6)
         self.extra_box.hide()
         column.addWidget(self.extra_box)
+        self.activity_divider = _divider()
+        column.addWidget(self.activity_divider)
+        self.activity_heading = _micro_heading("ACTIVITY")
+        column.addWidget(self.activity_heading)
         self.said = self.label(column, 9)
         self.history = History()  # a team's messages, under its members
         self.history.follow(self)
         self.history.hide()
         column.addWidget(self.history)
-        self.facts_heading = text_label("FACTS", look.MUTED, 8.5, bold=True)
+        self.details_divider = _divider()
+        column.addWidget(self.details_divider)
+        self.facts_heading = _micro_heading("DETAILS")
         column.addWidget(self.facts_heading)
         self.facts = self.label(column, 9)
         column.addStretch(1)
@@ -269,7 +295,7 @@ class Drawer(QScrollArea):
             for action_id, label_text, tip in items:
                 made = QPushButton(label_text)
                 made.setObjectName("drawerextra")
-                made.setFont(look.ui_font(8.5))
+                made.setFont(look.ui_font(8.4))
                 made.setCursor(Qt.CursorShape.PointingHandCursor)
                 made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 made.setProperty("action_id", action_id)
@@ -280,10 +306,29 @@ class Drawer(QScrollArea):
                     made.clicked.connect(lambda _=False, k=key: self.act.emit(k))
                 else:
                     made.clicked.connect(lambda _=False, aid=action_id: self.extra_action.emit(aid))
-                self.extra_layout.addWidget(made)
                 self.extra_made.append(made)
             self._rendered_extras = items
+            self.extra_per_row = 0
         self.extra_box.setVisible(bool(items))
+        self.place_extras()
+        has_actions = bool(self.offered or items)
+        self.actions_divider.setVisible(has_actions)
+        self.actions_heading.setVisible(has_actions)
+
+    def place_extras(self) -> None:
+        if not self.extra_made:
+            return
+        inside = self.widget().layout()
+        margins = inside.contentsMargins() if inside is not None else None
+        room = self.viewport().width() - (margins.left() + margins.right() if margins is not None else 0)
+        count = fitting([b.sizeHint().width() for b in self.extra_made], room, self.extra_layout.horizontalSpacing())
+        if count == self.extra_per_row:
+            return
+        for made in self.extra_made:
+            self.extra_layout.removeWidget(made)
+        for index, made in enumerate(self.extra_made):
+            self.extra_layout.addWidget(made, index // count, index % count)
+        self.extra_per_row = count
 
     def set(self, snap: DashSnapshot | None, key: str | None, found: tuple[str, int, int] | None = None,
             why: dict[str, str | None] | None = None, *, in_space: bool | None = None) -> None:
@@ -311,6 +356,11 @@ class Drawer(QScrollArea):
         self._builtin_extras = []
         self.set_extra_actions([])
         self.place_buttons()
+        self.actions_divider.hide()
+        self.actions_heading.hide()
+        self.activity_divider.hide()
+        self.activity_heading.hide()
+        self.details_divider.hide()
         self.facts_heading.hide()
         self.history.hide()
 
@@ -346,7 +396,12 @@ class Drawer(QScrollArea):
         if state is not None:  # a member's card: its messages, to and from it, under what it said
             self.history.set(member[0], state.said, teamwords.colours(state.team, self.accent), me=member[1])
         self.history.setVisible(state is not None)
-        self.facts_heading.show()
+        has_activity = bool(view.said or state is not None)
+        self.activity_divider.setVisible(has_activity)
+        self.activity_heading.setVisible(has_activity)
+        has_details = bool(view.facts)
+        self.details_divider.setVisible(has_details)
+        self.facts_heading.setVisible(has_details)
         self.facts.setText(rows_html(self.rows[1]))
 
     def show_team(self, snap: DashSnapshot, name: str, *, in_space: bool | None = None) -> None:
@@ -395,7 +450,10 @@ class Drawer(QScrollArea):
         self.said.setText("<br><br>".join(lines))
         self.history.set(name, state.said, colours)
         self.history.show()
+        self.activity_divider.show()
+        self.activity_heading.show()
         self.rows = ([], [])
+        self.details_divider.hide()
         self.facts_heading.hide()
         self.facts.setText("")
 
@@ -481,6 +539,7 @@ class Drawer(QScrollArea):
     def viewportEvent(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Resize:  # the panel, or its scroll bar come or gone
             self.place_buttons()
+            self.place_extras()
         return super().viewportEvent(event)
 
     def clicked(self) -> None:

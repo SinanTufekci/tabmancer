@@ -25,6 +25,8 @@ GREEN, BLUE, AMBER, RED, ORANGE, CYAN = (palette.GREEN, palette.BLUE, palette.AM
 GROUND, CARD, HOVER, RAISED, LIFTED, LINE, QUIET = ("#09090b", "#141417", "#1a1a1f", "#202026", "#2a2a31", "#222228",
                                                    "#8f8f98")
 TEXT, MUTED, DIM = palette.TEXT, QUIET, "#5d5d66"
+TRACK, GRID_LINE, BAR_MUTED = "#34343b", "#202026", "#4a4a54"
+TINT_DANGER, TINT_CYAN = "#5a2a2a", "#0f2326"
 # The older names, as look 2's tones: what sat on black sits on a card (one tone for a panel, a dialog, a list in
 # it), a panel's head and a picked line are raised, a track is lifted (lighter than what it lies on), a border a line.
 BLACK = SUNKEN = SURFACE = CARD
@@ -195,11 +197,13 @@ def sheet(accent_colour: str) -> str:
     QPushButton {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE};
                    border-radius: {RADIUS}px; padding: 5px 12px; }}
     QPushButton:hover {{ background: {LIFTED}; border-color: {accent_colour}; }}
+    QPushButton:pressed {{ background: {HOVER}; }}
     QPushButton:disabled {{ background: {HOVER}; color: {DIM}; }}
     QPushButton:default {{ border-color: {accent_colour}; }}
     QCheckBox {{ color: {TEXT}; spacing: 8px; background: transparent; }}
     QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {LINE};
                             border-radius: {RADIUS_SMALL}px; background: {CARD}; }}
+    QCheckBox::indicator:hover {{ border-color: {QUIET}; }}
     QCheckBox::indicator:checked {{ background: {accent_colour}; border-color: {accent_colour}; }}
     QComboBox {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE};
                  border-radius: {RADIUS}px; padding: 4px 10px; }}
@@ -237,6 +241,7 @@ def sheet(accent_colour: str) -> str:
     QListWidget#commands {{ background: transparent; border: none; outline: none; }}
     QLineEdit#filter {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS}px;
                         padding: 5px 12px; selection-background-color: {accent_colour}; selection-color: {CARD}; }}
+    QLineEdit#filter:hover {{ border-color: {LIFTED}; }}
     QLineEdit#filter:focus {{ border-color: {accent_colour}; }}
     QStatusBar {{ background: {GROUND}; border: none; }}
     QStatusBar::item {{ border: none; }}
@@ -244,6 +249,7 @@ def sheet(accent_colour: str) -> str:
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
     QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
     QScrollBar::handle:vertical {{ background: {RAISED}; border-radius: {RADIUS_SMALL}px; min-height: 24px; }}
+    QScrollBar::handle:vertical:hover {{ background: {LIFTED}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
     QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS_SMALL}px; }}
     """

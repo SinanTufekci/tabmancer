@@ -159,3 +159,5 @@ def test_sheet_styles_dialogs_and_keeps_desktop_accent(monkeypatch):
     made = look.sheet(look.ACCENT)
     for selector in ("QDialog", "QMessageBox", "QPushButton", "QCheckBox", "QComboBox"):
         assert selector in made
+    for token in (look.TRACK, look.GRID_LINE, look.BAR_MUTED, look.TINT_DANGER, look.TINT_CYAN):
+        assert QColor(token).isValid()

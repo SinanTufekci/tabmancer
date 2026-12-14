@@ -626,3 +626,13 @@ def test_double_clicking_a_session_row_emits_open_requested_while_team_folds(qap
     # Double-clicking a session row emits open_requested with the session id
     shown.doubleClicked.emit(shown.grid.index(shown.keys.index("asks"), 2))
     assert opened == ["asks"]
+
+
+def test_narrow_table_elides_cell_text_without_breaking_paint(qapp, shown_table):
+    snap = world()
+    snap.sessions["asks"].title = "ExtremelyLongUnbrokenSessionTitle_" + ("x" * 80)
+    narrow = shown_table(snap, width=420)
+    narrow.set_motion("off")
+    qapp.processEvents()
+    assert not narrow.viewport().grab().isNull()
+    assert table.BAR_EMPTY == look.TRACK

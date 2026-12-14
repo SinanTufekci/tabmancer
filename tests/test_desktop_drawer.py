@@ -249,3 +249,30 @@ def test_long_unbroken_metadata_wraps_within_narrow_drawer(qapp, side):
     assert side.facts.minimumSizeHint().width() <= room
     assert side.said.minimumSizeHint().width() <= room
     assert side.widget().width() <= room
+
+
+def test_drawer_shows_hierarchy_headings_and_reflows_extra_pills(qapp, side):
+    from datetime import datetime
+    from pathlib import Path
+
+    from tabmancer.sessions import Exit, Session, Status
+    from tabmancer.store import DashSnapshot
+
+    sess = Session(session_id="s-1", path=Path("s1.jsonl"), cwd="C:/work/app", cli="claude",
+                   title="Polish drawer hierarchy", exit=Exit.CLEAN, status=Status.DONE, last_active=datetime.now())
+    sess_map = {"s-1": sess}
+    view = drawer.VM.build(sess_map, hidden=set(), pinned=set(), git={}, team_states={},
+                          tokens={}, limits=[], armed={}, queued={})
+    snap = DashSnapshot(at=datetime.now(), view=view, sessions=sess_map, team_states={},
+                        hidden=set(), pinned=set(), report=None)
+    why = {key: None for key, _, _ in (*drawer.BUTTONS, *drawer.TEAM_BUTTONS)}
+    side.set(snap, "s-1", None, {**why, "r": None})
+    side.set_extra_actions([("handover:agy", "Hand over to Antigravity", "Cross-CLI")])
+    qapp.processEvents()
+    assert side.actions_heading.text() == "ACTIONS" and side.actions_heading.isVisible()
+    assert side.activity_heading.text() == "ACTIVITY" and side.activity_heading.isVisible()
+    assert side.facts_heading.text() == "DETAILS" and side.facts_heading.isVisible()
+    assert side.actions_divider.isVisible() and side.details_divider.isVisible()
+    side.show_nothing()
+    qapp.processEvents()
+    assert not side.actions_heading.isVisible() and not side.facts_heading.isVisible()
