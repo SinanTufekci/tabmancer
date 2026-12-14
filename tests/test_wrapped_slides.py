@@ -39,9 +39,9 @@ def test_each_period_has_its_words_and_its_file_name(in_demo):
     today = date.today().isoformat()
     assert weeks["week"].days == 7 and not weeks["week"].whole
     assert weeks["month"].days == 30 and weeks["all"].whole and 1 <= weeks["all"].days <= 30  # the demo keeps nine days
-    assert wrapped.words(weeks["week"]).startswith("My week with Claude Code")
-    assert wrapped.words(weeks["month"]).startswith("My month with Claude Code")
-    assert wrapped.words(weeks["all"]).startswith("Me and Claude Code since ")
+    assert wrapped.words(weeks["week"]).startswith("My week with ")
+    assert wrapped.words(weeks["month"]).startswith("My month with ")
+    assert wrapped.words(weeks["all"]).startswith("Me and ")
     assert wrapped.filename(weeks["week"]) == f"claude-code-wrapped-{today}.png"
     assert wrapped.filename(weeks["month"], "story", "tokens") == f"claude-code-wrapped-{today}-month-tokens-story.png"
     assert wrapped.filename(weeks["all"], slide="you", kind="gif") == f"claude-code-wrapped-{today}-all-time-you.gif"

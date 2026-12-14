@@ -509,8 +509,21 @@ def words(week: Week) -> str:
     parts = [f"{human(week.tokens)} tokens", f"{_time(week.seconds).lower()} at work"]
     if week.at_once > 1:
         parts.append(f"{week.at_once} sessions side by side")
-    opening = (f"Me and Claude Code since {MONTHS[week.first.month - 1]} {week.first.year}" if week.whole
-               else f"My {period(week)} with Claude Code")
+    clis_present = [cid for cid, _tok, _sess, _sec in week.clis]
+    if clis_present == ["claude"]:
+        subject = "Claude Code"
+    elif len(clis_present) == 1:
+        from . import clis
+
+        subject = clis.label(clis_present[0])
+    elif clis_present:
+        from . import clis
+
+        subject = " + ".join(clis.short(c) for c in clis_present)
+    else:
+        subject = "tabmancer"
+    opening = (f"Me and {subject} since {MONTHS[week.first.month - 1]} {week.first.year}" if week.whole
+               else f"My {period(week)} with {subject}")
     return f"{opening}: {', '.join(parts)}. I'm {name.title()}. {TAG}\n\nMade with tabmancer: https://{REPO}"
 
 

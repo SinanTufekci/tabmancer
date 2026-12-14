@@ -121,3 +121,14 @@ def test_report_command(week, monkeypatch, capsys, tmp_path):
     captured = capsys.readouterr()
     assert "- Shipped it." in captured.out and "r.md" in captured.err
     assert "last 7 days" in captured.err  # a week unless --days says otherwise
+
+
+def test_all_time_and_project_scoped_report_cache(week, monkeypatch):
+    sessions, _stats_report = week
+    whole_day1 = T.Report(date.today() - timedelta(days=19), 20, whole=True)
+    monkeypatch.setattr(summarize, "ask", lambda prompt, model, timeout=180: "# Summary\n- Done.")
+    all_entry = report.write(sessions, whole_day1, summaries={})
+    assert report.latest_for(whole_day1.days + 1, whole=True) == all_entry  # stable "all" key across days
+    api_entry = report.write(sessions, whole_day1, summaries={}, project=report.folder_key("C:/work/api"))
+    assert "a1" in api_entry["text"] or report.latest_for(20, whole=True, project=report.folder_key("C:/work/api")) == api_entry
+    assert report.latest_for(20, whole=True) == all_entry  # scoped entry doesn't clobber global "all" entry

@@ -62,6 +62,11 @@ def settle(qapp, dialog) -> None:
         qapp.processEvents()
 
 
+def _img_bytes(image) -> bytes:
+    """Copy QImage pixel buffer while keeping the QImage instance alive."""
+    return bytes(image.constBits())
+
+
 def test_a_card_becomes_an_image_pixel_for_pixel(qapp):
     canvas = wrapped.draw(wrapped.week(empty(14), {}), RGB, unit=1)
     image = W.image_of(canvas)
@@ -113,7 +118,10 @@ def test_saving_copying_and_sharing(qapp, faked, monkeypatch, tmp_path):
     assert "a GIF, for a post that takes one" in dialog.note.text()
     dialog.note.setText("")
     dialog.gif_btn.click()
+    assert dialog._exporting and not dialog.gif_btn.isEnabled() and not dialog.reel_btn.isEnabled()
+    dialog.save_moving()  # second call ignored while exporting
     settle(qapp, dialog)
+    assert not dialog._exporting and dialog.gif_btn.isEnabled()
     assert "a GIF, for a post that takes one" in dialog.note.text()
 
     QApplication.clipboard().clear()
@@ -184,7 +192,7 @@ def test_wrapped_v2_distinct_slides_story_poster_and_story_reel(qapp, faked, mon
 
     # Every one of the 6 slides renders a visually distinct layout/palette
     rendered = {
-        slide: bytes(wrappedart.render_image(wk, RGB, shape="wide", slide=slide, scale=0.25).constBits())
+        slide: _img_bytes(wrappedart.render_image(wk, RGB, shape="wide", slide=slide, scale=0.25))
         for slide in wrapped.SLIDES
     }
     assert len(set(rendered.values())) == len(wrapped.SLIDES)
@@ -261,11 +269,11 @@ def test_wrapped_new_slides_full_period_series_and_clickable_controls(qapp, fake
     ]
     rich_wk = wrapped.week(rep, {}, opened=[])
     for shape in ("wide", "story"):
-        imgs = {s: bytes(wrappedart.render_image(rich_wk, RGB, shape=shape, slide=s, scale=0.2).constBits())
+        imgs = {s: _img_bytes(wrappedart.render_image(rich_wk, RGB, shape=shape, slide=s, scale=0.2))
                 for s in wrapped.SLIDES}
         assert len(set(imgs.values())) == len(wrapped.SLIDES)
-    anon = bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=False, scale=0.25).constBits())
-    named = bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=True, scale=0.25).constBits())
+    anon = _img_bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=False, scale=0.25))
+    named = _img_bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=True, scale=0.25))
     assert anon != named
 
     # Dialog slide tabs, names button, save/GIF buttons, dynamic hover styling, and links all work cleanly

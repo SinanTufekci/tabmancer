@@ -414,7 +414,7 @@ def test_a_ring_is_filled_clockwise_from_the_top(qapp):
 
 def test_a_donuts_slices_are_degrees_of_the_circle_and_a_sliver_still_shows(qapp):
     assert S.slice_spans([50, 25, 25]) == [(0, 180.0), (1, 90.0), (2, 90.0)]
-    assert S.slice_spans([1000, 1, 0, 1000]) == [(0, pytest.approx(179.9, abs=0.1)), (1, 2.0), (3, pytest.approx(179.9, abs=0.1))]
+    assert S.slice_spans([1000, 1, 0, 1000]) == [(0, pytest.approx(179.0, abs=0.1)), (1, 2.0), (3, pytest.approx(179.0, abs=0.1))]
     assert S.slice_spans([0, 0]) == [] and S.slice_spans([]) == []
     image = S.Donut([25, 25, 50], ["#ff0000", "#00ff00", "#0000ff"], "").grab().toImage()
     middle, radius = S.Donut.SIZE / 2, (S.Donut.SIZE - 2 * (S.Donut.THICK / 2 + 1)) / 2
@@ -533,3 +533,14 @@ def test_a_full_limit_card_says_it_is_full_and_one_past_its_reset_says_so(qapp):
     assert "Nothing used yet." in texts(S.limit_card(fresh[0], fresh, NOW))
     stale = [reading("session", 30, 0, None)]
     assert "Not enough readings" in texts(S.limit_card(stale[0], stale, NOW))
+
+
+def test_donut_slices_never_exceed_full_circle_and_long_names_elide(qapp):
+    spans = S.slice_spans([99.5, 0.2, 0.15, 0.15])
+    assert abs(sum(deg for _, deg in spans) - 360.0) < 1e-6 and all(deg >= 2.0 for _, deg in spans)
+
+    long_proj = "very-long-repository-name-that-would-otherwise-widen-half-cards"
+    r_widget = S.ranked(BarChart("", [Text(long_proj)], [10.0], [("100%", "10M")]), ACCENT)
+    d_widget = S.donut_part(BarChart("", [Text(long_proj)], [10.0], [("100%", "10M")]), ACCENT)
+    assert any(e.text() == long_proj for e in of(r_widget, S.Elided))
+    assert any(e.text() == long_proj for e in of(d_widget, S.Elided))

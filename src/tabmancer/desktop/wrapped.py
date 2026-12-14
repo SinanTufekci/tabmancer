@@ -132,7 +132,7 @@ class CardView(QWidget):
         ox, oy = (self.width() - draw_w) / 2.0, (self.height() - draw_h) / 2.0
 
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(ox, oy, draw_w, draw_h), 12.0, 12.0)
+        clip.addRoundedRect(QRectF(ox, oy, draw_w, draw_h), look.RADIUS, look.RADIUS)
         painter.setClipPath(clip)
         painter.translate(ox, oy)
         painter.scale(scale, scale)
@@ -230,11 +230,11 @@ class WrappedDialog(QDialog):
             f"QDialog {{ background:{NIGHT}; border:1px solid {FRAME}; }} "
             f"QLabel {{ color:{look.TEXT}; }} "
             f"QPushButton {{ background:{PICKED}; color:{look.TEXT}; border:1px solid {FRAME}; "
-            f"border-radius:11px; padding:4px 10px; font-weight:600; }} "
+            f"border-radius:{look.RADIUS}px; padding:4px 10px; font-weight:600; }} "
             f"QPushButton:hover {{ border-color:{self.accent}; color:#ffffff; }} "
             f"QPushButton:disabled {{ color:{wrappedwords.MUTED}; border-color:#1e2130; }} "
             f"QPushButton[slideTab='true'] {{ background:transparent; color:{wrappedwords.MUTED}; "
-            f"border:1px solid #1e2130; border-radius:9px; padding:3px 10px; font-size:12px; }} "
+            f"border:1px solid #1e2130; border-radius:{look.RADIUS_SMALL}px; padding:3px 10px; font-size:12px; }} "
             f"QPushButton[slideTab='true']:hover {{ border-color:{FRAME}; color:{look.TEXT}; }} "
             f"QPushButton[activeTab='true'] {{ background:{PICKED}; color:#ffffff; "
             f"border:1px solid {self.accent}; font-weight:700; }} "
@@ -359,7 +359,15 @@ class WrappedDialog(QDialog):
         self.period, self.week, self.counting = days, week, False
         self.show_words()
 
+    def _set_exporting(self, busy: bool) -> None:
+        self._exporting = busy
+        self.gif_btn.setEnabled(not busy)
+        self.reel_btn.setEnabled(not busy)
+
     def save_moving(self) -> None:
+        if self._exporting:
+            return
+        self._set_exporting(True)
         self.say(wrappedwords.DRAWING)
         week, shape, slide, names = self.week, self.shape, self.slide, self.names
         if wrapped.moving is _ORIG_MOVING:
@@ -373,9 +381,13 @@ class WrappedDialog(QDialog):
                 except OSError as error:
                     return Note(f"The moving card was not saved: {error}", "error", 10)
                 return Note(f"Saved as {path}: a GIF, for a post that takes one (X does).", seconds=10)
-            self.worker.run(_save, self.say)
+            self.worker.run(_save, self._moving_done)
         else:
-            self.worker.run(lambda: wrappedwords.saved_moving(week, self.rgb, shape, slide, names), self.say)
+            self.worker.run(lambda: wrappedwords.saved_moving(week, self.rgb, shape, slide, names), self._moving_done)
+
+    def _moving_done(self, note: Note) -> None:
+        self._set_exporting(False)
+        self.say(note)
 
     def save_png(self) -> None:
         self.say(wrappedwords.saved(self.canvas(), self.week, self.shape, self.slide))
@@ -403,8 +415,7 @@ class WrappedDialog(QDialog):
         """Stitch all slides into one vertical Instagram-ready Story Video (.mp4 or animated .gif)."""
         if self._exporting:
             return
-        self._exporting = True
-        self.reel_btn.setEnabled(False)
+        self._set_exporting(True)
         self.say(Note(f"Rendering all {len(wrapped.SLIDES)} slides into a vertical Story Video…", seconds=30))
         week, names = self.week, self.names
         images = wrappedart.render_reel_frames(week, self.rgb, "story", names, fps=15, per_slide_frames=22)
@@ -419,8 +430,7 @@ class WrappedDialog(QDialog):
         self.worker.run(_export, self._story_reel_done)
 
     def _story_reel_done(self, result: tuple[Path | None, str, str]) -> None:
-        self._exporting = False
-        self.reel_btn.setEnabled(True)
+        self._set_exporting(False)
         path, fmt, err = result
         if err or path is None:
             self.say(Note(f"Story Video was not saved: {err}", "error", 10))

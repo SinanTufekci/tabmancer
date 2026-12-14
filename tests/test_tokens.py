@@ -134,3 +134,15 @@ def test_a_report_from_before_midnight_still_compares_its_weeks():
     report = tokens.Report(date.today() - timedelta(days=14), 14)
     assert report.last == date.today() - timedelta(days=1)
     assert report.week_against_last() is not None
+
+
+def test_spaced_json_and_fallback_keys_without_message_id(home):
+    p1 = home / "projects" / "C--work-a" / "agent-1.jsonl"
+    p2 = home / "projects" / "C--work-b" / "agent-1.jsonl"
+    for p, out in ((p1, 11), (p2, 22)):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        rec = {"type": "assistant", "cwd": p.parent.name, "timestamp": stamp(),
+               "message": {"model": "claude-opus-5-5", "usage": {"output_tokens": out}}}
+        p.write_text(json.dumps(rec) + "\n", encoding="utf-8")  # spaced JSON + no message.id or requestId
+    report = T.collect(14)
+    assert report.total().output == 33

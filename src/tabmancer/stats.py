@@ -371,8 +371,42 @@ def only(report: Report, sessions: dict[str, Session], key: str) -> Report:
         if event.use.total:
             out.models.setdefault(event.model, Tokens()).add(event.use)
     for ordinal, kept in report.archive.items():
+        merged = Tokens()
+        merged_projects: dict[str, tuple[Tokens, int, float]] = {}
+        total_count = 0
+        total_seconds = 0.0
         for folder, (use, count, seconds) in kept.projects.items():
-            if folder_key(folder) == key:
-                out.archive[ordinal] = Day(use=use, projects={folder: (use, count, seconds)}, seconds=seconds,
-                                           sessions=count, source=kept.source)
+            if folder_key(folder) != key:
+                continue
+            merged.add(use)
+            total_count += count
+            total_seconds += seconds
+            prev = merged_projects.get(folder)
+            if prev is None:
+                merged_projects[folder] = (
+                    Tokens(use.input, use.cache_write, use.cache_read, use.output, use.unsplit),
+                    count,
+                    seconds,
+                )
+            else:
+                combined = Tokens()
+                combined.add(prev[0])
+                combined.add(use)
+                merged_projects[folder] = (combined, prev[1] + count, prev[2] + seconds)
+        if merged_projects:
+            sole = len(kept.projects) == len(merged_projects)
+            share = ((merged.total / kept.use.total) if kept.use.total
+                     else ((total_seconds / kept.seconds) if kept.seconds else 0.0))
+            share = min(1.0, share)
+            out.archive[ordinal] = Day(
+                use=merged,
+                models=dict(kept.models) if sole else {},
+                projects=merged_projects,
+                seconds=total_seconds,
+                hours=list(kept.hours) if sole else [h * share for h in kept.hours],
+                sessions=total_count,
+                tools=dict(kept.tools) if sole else {},
+                calls=kept.calls if sole else round(kept.calls * share),
+                source=kept.source,
+            )
     return out

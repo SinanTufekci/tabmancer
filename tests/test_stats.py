@@ -166,3 +166,35 @@ def test_stats_command(home, capsys):
     main(["stats", "--days", "7"])
     shown = capsys.readouterr().out
     assert "WHEN YOU WORK" in shown and "TOOLS AND FILES" in shown and "PLAN LIMITS" in shown
+
+
+def test_only_preserves_archived_details_and_merges_matching_folders():
+    from tabmancer.sessions import folder_key
+
+    day = date.today().toordinal() - 3
+    kept_sole = T.Day(
+        use=T.Tokens(input=10, output=20),
+        models={"claude-opus": T.Tokens(input=10, output=20)},
+        projects={"C:/work/App": (T.Tokens(input=10, output=20), 2, 120.0)},
+        seconds=120.0,
+        hours=[60.0] + [0.0] * 22 + [60.0],
+        sessions=2,
+        tools={"Bash": 3},
+        calls=3,
+    )
+    kept_dup = T.Day(
+        use=T.Tokens(input=30, output=40),
+        projects={"C:/work/App": (T.Tokens(input=10, output=15), 1, 30.0),
+                  "c:/Work/app": (T.Tokens(input=20, output=25), 2, 60.0)},
+        seconds=90.0,
+        hours=[45.0] + [0.0] * 23,
+        sessions=3,
+        calls=4,
+    )
+    rep = T.Report(date.today() - timedelta(days=6), 7, archive={day: kept_sole, day - 1: kept_dup})
+    filtered = stats.only(rep, {}, folder_key("C:/work/App"))
+    assert filtered.archive[day].hours[0] == 60.0 and filtered.archive[day].models == kept_sole.models
+    assert filtered.archive[day].tools == {"Bash": 3} and filtered.archive[day].calls == 3
+    merged_day = filtered.archive[day - 1]
+    assert merged_day.use.output == 40 and merged_day.sessions == 3 and merged_day.seconds == 90.0
+    assert merged_day.hours[0] == 45.0 and merged_day.calls == 4

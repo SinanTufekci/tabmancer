@@ -757,7 +757,8 @@ def _draw_you_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full: 
         holo.setColorAt(1.0, _alpha(c3, 22))
         p.save()
         hp = QPainterPath()
-        hp.addRoundedRect(card_r.adjusted(2, 6, -2, -2), 22.0, 22.0)
+        holo_r = 22.0
+        hp.addRoundedRect(card_r.adjusted(2, 6, -2, -2), holo_r, holo_r)
         p.fillPath(hp, holo)
         p.restore()
 
@@ -911,9 +912,10 @@ def _draw_power_bars(p: QPainter, rect: QRectF, values: list[float], labels: lis
         is_peak = i == peak_i and val > 0
 
         # Background slot track
+        bar_r = min(6.0, bw / 2.0)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(255, 255, 255, 12))
-        p.drawRoundedRect(QRectF(x, rect.top() + head_h, bw, max_bh), 6.0, 6.0)
+        p.drawRoundedRect(QRectF(x, rect.top() + head_h, bw, max_bh), bar_r, bar_r)
 
         # Glowing bar fill
         grad = QLinearGradient(x, y, x, y + bh)
@@ -921,7 +923,7 @@ def _draw_power_bars(p: QPainter, rect: QRectF, values: list[float], labels: lis
         grad.setColorAt(0.0, col)
         grad.setColorAt(1.0, _alpha(col, 130))
         p.setBrush(grad)
-        p.drawRoundedRect(QRectF(x, y, bw, bh), 6.0, 6.0)
+        p.drawRoundedRect(QRectF(x, y, bw, bh), bar_r, bar_r)
 
         if is_peak and show_crown:
             pulse = 0.78 + 0.22 * math.sin(t * 4.0)
@@ -1603,11 +1605,12 @@ def _draw_tools_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full
             p.drawText(QRectF(rx, sy, rw, 20), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
                        f"{cnt:,}× · {share_pct}%")
             track = QRectF(rx, sy + 24, rw, 14)
+            bar_r = track.height() / 2.0
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(255, 255, 255, 18))
-            p.drawRoundedRect(track, 7.0, 7.0)
+            p.drawRoundedRect(track, bar_r, bar_r)
             p.setBrush(col)
-            p.drawRoundedRect(QRectF(rx, sy + 24, max(12.0, rw * frac), 14), 7.0, 7.0)
+            p.drawRoundedRect(QRectF(rx, sy + 24, max(12.0, rw * frac), 14), bar_r, bar_r)
             sy += 56
 
         # Model Affinity stacked bar
@@ -1657,11 +1660,12 @@ def _draw_tools_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full
             p.setPen(col)
             p.drawText(QRectF(rx, sy, rw, 32), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
                        f"{cnt:,}× · {share_pct}%")
+            bar_r = 24.0 / 2.0
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(255, 255, 255, 18))
-            p.drawRoundedRect(QRectF(rx, sy + 40, rw, 24), 12.0, 12.0)
+            p.drawRoundedRect(QRectF(rx, sy + 40, rw, 24), bar_r, bar_r)
             p.setBrush(col)
-            p.drawRoundedRect(QRectF(rx, sy + 40, max(20.0, rw * frac), 24), 12.0, 12.0)
+            p.drawRoundedRect(QRectF(rx, sy + 40, max(20.0, rw * frac), 24), bar_r, bar_r)
             sy += 106
 
         my = skill_card.bottom() - 220
@@ -1780,12 +1784,13 @@ def _draw_projects_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, f
                 p.setPen(col)
                 p.drawText(QRectF(lx, cy, left_card.width() - 60, 20),
                            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), f"{pct}%")
+                mix_r = 10.0 / 2.0
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(255, 255, 255, 16))
-                p.drawRoundedRect(QRectF(lx, cy + 24, left_card.width() - 60, 10), 5.0, 5.0)
+                p.drawRoundedRect(QRectF(lx, cy + 24, left_card.width() - 60, 10), mix_r, mix_r)
                 p.setBrush(col)
                 p.drawRoundedRect(QRectF(lx, cy + 24, max(8.0, (left_card.width() - 60) * (pct / 100.0) * wrapped.ease(progress)), 10),
-                                  5.0, 5.0)
+                                  mix_r, mix_r)
                 cy += 44
 
         # Right card: Top Projects + File Types
@@ -1817,11 +1822,12 @@ def _draw_projects_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, f
                 p.setPen(col)
                 p.drawText(QRectF(rx, py, rw, 22), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
                            f"{human(tok)} · {round(share * 100)}%")
+                proj_r = 15.0 / 2.0
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(255, 255, 255, 18))
-                p.drawRoundedRect(QRectF(rx, py + 26, rw, 15), 7.5, 7.5)
+                p.drawRoundedRect(QRectF(rx, py + 26, rw, 15), proj_r, proj_r)
                 p.setBrush(col)
-                p.drawRoundedRect(QRectF(rx, py + 26, max(12.0, rw * frac), 15), 7.5, 7.5)
+                p.drawRoundedRect(QRectF(rx, py + 26, max(12.0, rw * frac), 15), proj_r, proj_r)
                 py += 60
 
         # File extensions strip at bottom
@@ -1901,11 +1907,12 @@ def _draw_projects_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, f
             p.setPen(col)
             p.drawText(QRectF(rx, py, rw, 32), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
                        f"{human(tok)} · {round(share * 100)}%")
+            proj_r = 24.0 / 2.0
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(255, 255, 255, 18))
-            p.drawRoundedRect(QRectF(rx, py + 42, rw, 24), 12.0, 12.0)
+            p.drawRoundedRect(QRectF(rx, py + 42, rw, 24), proj_r, proj_r)
             p.setBrush(col)
-            p.drawRoundedRect(QRectF(rx, py + 42, max(20.0, rw * frac), 24), 12.0, 12.0)
+            p.drawRoundedRect(QRectF(rx, py + 42, max(20.0, rw * frac), 24), proj_r, proj_r)
             py += 112
 
         ey = proj_card.bottom() - 180

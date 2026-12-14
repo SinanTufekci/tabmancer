@@ -44,9 +44,10 @@ from PySide6.QtWidgets import (
 from rich.console import Console, Group, RenderableType
 from rich.style import Style
 
-from .. import agy, clis, palette, stats, statsmodel, usage
+from .. import agy, clis, palette, stats, statsmodel, summarize, usage
+from .. import report as reports
 from ..actions import Note
-from ..sessions import Session
+from ..sessions import Session, folder_key
 from ..statstext import (
     CHART,
     CHARTED,
@@ -276,9 +277,19 @@ def shades(accent: str) -> list[str]:
 
 def slice_spans(values: list[float]) -> list[tuple[int, float]]:
     """A donut's slices as (the part's number, its degrees of the 360): a part of nothing has none, a sliver at
-    least two degrees so that it shows."""
-    total = sum(values)
-    return [(at, max(2.0, 360.0 * value / total)) for at, value in enumerate(values) if value > 0]
+    least two degrees so that it shows, scaling larger slices so the total stays 360°."""
+    raw = [(at, value) for at, value in enumerate(values) if value > 0]
+    total = sum(value for _, value in raw)
+    if total <= 0:
+        return []
+    angles = [(at, 360.0 * value / total) for at, value in raw]
+    floor = 2.0 if len(angles) * 2.0 <= 360.0 else 360.0 / len(angles)
+    small = {at: floor for at, deg in angles if deg < floor}
+    large = {at: deg for at, deg in angles if deg >= floor}
+    room = max(0.0, 360.0 - sum(small.values()))
+    large_sum = sum(large.values())
+    scale = room / large_sum if large_sum > 0 else 1.0
+    return [(at, small[at] if at in small else large[at] * scale) for at, _ in raw]
 
 
 def date_shape(first: date, last: date) -> str:
@@ -519,11 +530,11 @@ class LimitHistory(QWidget):
 class Elided(QLabel):
     """One line of plain words, cut with … where the card is too narrow, the whole of it in the tooltip."""
 
-    def __init__(self, words_: str, colour: str, size: float = 8.5, bold: bool = False) -> None:
+    def __init__(self, words_: str, colour: str, size: float = 8.5, bold: bool = False, mono: bool = False) -> None:
         super().__init__(words_)
         self.colour = colour
         self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setFont(look.ui_font(size, bold))
+        self.setFont((look.font if mono else look.ui_font)(size, bold))
         self.setToolTip(words_)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
@@ -691,7 +702,7 @@ def ranked(chart: BarChart, accent: str) -> QWidget:
     grid.setVerticalSpacing(1)
     peak = max(chart.values, default=0)
     for at, (name, value, figures) in enumerate(zip(chart.labels, chart.values, chart.figures, strict=False)):
-        grid.addWidget(label(look.span(str(name), look.TEXT, mono=True)), at * 2, 0)
+        grid.addWidget(Elided(str(name), look.TEXT, size=9, mono=True), at * 2, 0)
         grid.addWidget(label(look.span(says(figures), look.MUTED, mono=True)), at * 2, 1, Qt.AlignmentFlag.AlignRight)
         grid.addWidget(Meter(value, peak, accent), at * 2 + 1, 0, 1, 2)
     grid.setColumnStretch(0, 1)
@@ -712,8 +723,13 @@ def donut_part(chart: BarChart, accent: str) -> QWidget:
     legend.setHorizontalSpacing(8)
     legend.setVerticalSpacing(3)
     for at, (name, figures) in enumerate(zip(chart.labels, chart.figures, strict=False)):
-        legend.addWidget(label(look.span("● ", colours[at % len(colours)]) + look.span(str(name), look.TEXT, mono=True)),
-                         at, 0)
+        key_row = QWidget()
+        key_line = QHBoxLayout(key_row)
+        key_line.setContentsMargins(0, 0, 0, 0)
+        key_line.setSpacing(0)
+        key_line.addWidget(label(look.span("● ", colours[at % len(colours)])))
+        key_line.addWidget(Elided(str(name), look.TEXT, size=9, mono=True), 1)
+        legend.addWidget(key_row, at, 0)
         legend.addWidget(label(look.span(says(figures), look.MUTED, mono=True)), at, 1, Qt.AlignmentFlag.AlignRight)
     legend.setColumnStretch(0, 1)
     line.addLayout(legend, 1)
@@ -1149,11 +1165,24 @@ class StatsDialog(QDialog):
                 self.fill(key, (overview_widgets(tab, self.accent) if key == "overview" else None)
                           or widgets_for(tab, self.accent))
 
+    def _report_target(self) -> tuple[Report, dict[str, Session], str]:
+        if self.project:
+            scoped = {sid: s for sid, s in self.sessions.items() if folder_key(s.cwd) == self.project}
+            return self.shown, scoped, self.project
+        return (self.shown if self.shown.whole else self.report), self.sessions, ""
+
     def show_side(self) -> None:
         """The limits and the report: read again each time (they change on their own)."""
         self.fill("limits", limits_widgets(usage.chart_history(7), self.accent, agy_readings=agy.quota_readings(7)))
-        entry, current = statsmodel.latest(self.report, self.sessions)
-        self.fill("report", [words(render_report(entry, current, self.report.days, self.writing, self.accent))])
+        target_report, target_sessions, project = self._report_target()
+        if not project and not target_report.whole:
+            entry, current = statsmodel.latest(self.report, self.sessions)
+        else:
+            entry = reports.latest_for(target_report.days, whole=target_report.whole, project=project)
+            current = (entry is not None
+                       and entry.get("key") == reports.key_for(list(target_sessions.values()), target_report,
+                                                               summarize.load_cache(), project=project))
+        self.fill("report", [words(render_report(entry, current, target_report.days, self.writing, self.accent))])
 
     def say(self, note: Note) -> None:
         self.note.setText(look.span(note.words, NOTE_COLOURS.get(note.severity, look.TEXT)))
@@ -1240,6 +1269,7 @@ class StatsDialog(QDialog):
         self.shown, self.before, self.counting = shown, before, False
         self.show_head()
         self.show_parts(parts)
+        self.show_side()
         self._drain_queue()
 
     # --- the keys -----------------------------------------------------------------------------------
@@ -1288,8 +1318,25 @@ class StatsDialog(QDialog):
         self.writing = True
         self.tabs.setCurrentIndex(TABS.index("report"))
         self.show_side()
-        report = self.report
-        self.worker.run(lambda: statsmodel.write_report(report, self.sessions), self.report_done)
+        target_report, target_sessions, project = self._report_target()
+        if not project and not target_report.whole:
+            report = self.report
+            self.worker.run(lambda: statsmodel.write_report(report, self.sessions), self.report_done)
+            return
+
+        def _work() -> Note:
+            from ..sessions import find_sessions
+
+            try:
+                period = {s.session_id: s for s in find_sessions(target_report.days, quick=True)
+                          if not project or folder_key(s.cwd) == project}
+                entry = reports.write(period | target_sessions, target_report, project=project)
+                path = reports.save(entry)
+            except (summarize.SummaryError, OSError) as failure:
+                return Note(f"The report could not be written: {failure}", "error", 10)
+            return Note(f"Report saved as {path}", seconds=8)
+
+        self.worker.run(_work, self.report_done)
 
     def report_done(self, note: Note) -> None:
         self.writing = False
@@ -1297,7 +1344,12 @@ class StatsDialog(QDialog):
         self.say(note)
 
     def copy_report(self) -> None:
-        text = statsmodel.report_text(self.report)
+        target_report, _, project = self._report_target()
+        if not project and not target_report.whole:
+            text = statsmodel.report_text(self.report)
+        else:
+            entry = reports.latest_for(target_report.days, whole=target_report.whole, project=project)
+            text = None if entry is None else entry["text"]
         if text is None:
             self.say(statsmodel.NO_REPORT)
             return

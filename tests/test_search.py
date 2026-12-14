@@ -65,3 +65,43 @@ def test_a_turkish_capital_i_is_found_and_placed_right():
     assert index.find("istanbul", ["s"]) == {"s"} and index.find("İSTANBUL", ["s"]) == {"s"}
     piece, start, end = index.snippet("s", "istanbul", width=40)
     assert piece[start:end] == "İstanbul"
+
+
+def test_multi_cli_spaced_json_and_finder_invalidation(tmp_path):
+    from tabmancer.sessions import Exit, Session, Status
+
+    claude_p = tmp_path / "c1.jsonl"
+    claude_p.write_text(
+        '{"type": "user", "entrypoint": "cli", "message": {"content": "fix oauth token"}}\n'
+        '{"type": "assistant", "message": {"content": [{"type": "text", "text": "Refactored oauth refresh."}]}}\n',
+        encoding="utf-8",
+    )
+    codex_p = tmp_path / "codex1.jsonl"
+    codex_p.write_text(
+        json.dumps({"type": "event_msg", "payload": {"type": "user_message", "message": "audit grpc retries"}}) + "\n"
+        + json.dumps({"type": "event_msg", "payload": {"type": "agent_message", "message": "Added backoff jitter."}}) + "\n",
+        encoding="utf-8",
+    )
+    agy_p = tmp_path / "agy1.jsonl"
+    agy_p.write_text(
+        json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "profile memory leak"}) + "\n"
+        + json.dumps({"type": "PLANNER_RESPONSE", "content": "Patched cache eviction."}) + "\n",
+        encoding="utf-8",
+    )
+    sessions = [
+        Session(session_id="c1", path=claude_p, cwd=CWD, cli="claude", status=Status.DONE, exit=Exit.CLEAN,
+                size=claude_p.stat().st_size),
+        Session(session_id="x1", path=codex_p, cwd=CWD, cli="codex", status=Status.DONE, exit=Exit.CLEAN,
+                size=codex_p.stat().st_size),
+        Session(session_id="a1", path=agy_p, cwd=CWD, cli="agy", status=Status.DONE, exit=Exit.CLEAN,
+                size=agy_p.stat().st_size),
+    ]
+    index = search.Index()
+    index.update(sessions)
+    assert index.find("oauth refresh", ["c1", "x1", "a1"]) == {"c1"}
+    assert index.find("backoff jitter", ["c1", "x1", "a1"]) == {"x1"}
+    assert index.find("cache eviction", ["c1", "x1", "a1"]) == {"a1"}
+
+    finder = search.Finder(index)
+    assert finder.said_in("backoff jitter", ["c1"]) == set()
+    assert finder.said_in("backoff jitter", ["c1", "x1"]) == {"x1"}  # invalidates cleanly when session_ids change

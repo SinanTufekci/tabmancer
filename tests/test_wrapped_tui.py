@@ -75,7 +75,7 @@ async def test_f_turns_the_card_to_a_story_and_p_takes_it_where_it_is_shared(fak
         await pilot.press("x")  # X: the wide card, whatever the screen shows, and a new post with the words
         await pilot.pause(0.2)
         assert app.screen is screen and saved[-1][0] == 675 and copied[-1] == 675
-        assert pages[-1].startswith("https://x.com/intent/post?text=My+week+with+Claude+Code") and not shown
+        assert pages[-1].startswith("https://x.com/intent/post?text=My+week+with+tabmancer") and not shown
         await pilot.press("p", "i")  # Instagram: the story card, its folder shown, instagram.com
         await pilot.pause(0.2)
         assert saved[-1][0] == 1920 and pages[-1] == "https://www.instagram.com/" and shown

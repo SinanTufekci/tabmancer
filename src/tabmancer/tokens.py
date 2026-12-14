@@ -423,7 +423,7 @@ def _scan(path: Path, entry: dict) -> None:
             if not line.endswith(b"\n"):
                 break
             offset += len(line)
-            if b'"usage"' not in line or b'"type":"assistant"' not in line:
+            if b'"usage"' not in line or b'"assistant"' not in line:
                 continue
             try:
                 record = json.loads(line)
@@ -442,7 +442,7 @@ def _scan(path: Path, entry: dict) -> None:
             if isinstance(record.get("cwd"), str):
                 entry["cwd"] = record["cwd"]  # the latest, as in the session list
             tools, files = _tool_calls(message.get("content"))
-            key = str(message.get("id") or record.get("requestId") or f"{path.name}:{offset}")
+            key = str(message.get("id") or record.get("requestId") or f"{path}:{offset}")
             row = index.get(key)
             if row is None:
                 row = index[key] = [key, at, str(message.get("model") or "?"), *counts, tools, files]

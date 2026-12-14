@@ -165,6 +165,28 @@ def test_clickable_action_buttons_and_queued_recount(qapp, faked, monkeypatch, t
     dialog.export_btn.click()
     settle(qapp, dialog)
     assert "Saved b.json and b.csv" in dialog.note.text()
+
+    # Project-scoped write_report and copy_report use the narrowed project rather than global report
+    from datetime import datetime as _dt
+
+    from tabmancer.sessions import Session, Status, folder_key
+
+    shop_key = folder_key("C:/work/shop")
+    shop_sess = Session(session_id="s-shop", path=None, cwd="C:/work/shop", status=Status.DONE,
+                        last_active=_dt.now(), title="Shop task")
+    dialog.sessions = {"s-shop": shop_sess}
+    dialog.projects = [(shop_key, "shop")]
+    dialog.narrow(shop_key)
+    settle(qapp, dialog)
+    monkeypatch.setattr("tabmancer.sessions.find_sessions", lambda days, quick=False: [shop_sess])
+    monkeypatch.setattr("tabmancer.summarize.ask", lambda prompt, model, timeout=180: "## shop\n- Done.")
+    monkeypatch.setattr(reports, "save", lambda entry: tmp_path / "shop.md")
+    dialog.write_report()
+    settle(qapp, dialog)
+    assert "Report saved as" in dialog.note.text()
+    QApplication.clipboard().clear()
+    dialog.copy_report()
+    assert "## shop" in QApplication.clipboard().text()
     dialog.close()
 
 

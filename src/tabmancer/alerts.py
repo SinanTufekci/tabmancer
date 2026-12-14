@@ -257,7 +257,7 @@ def deliveries(notes: dict[str, tuple[str, str]], sessions: dict[str, Session]) 
             out.append(Delivery(sid, who, message, session, Told(
                 f"{who} closed before its message went in: the message is on the clipboard.", "warning", 12,
                 clipboard=message)))
-        elif session.live_state in handover.IDLE:
+        elif session.live_state in handover.IDLE and not viewmodel.at_limit(session):
             out.append(Delivery(sid, who, message, session))
     return out
 

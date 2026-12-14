@@ -108,27 +108,42 @@ def _load() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _cache_key(days: int, *, whole: bool = False, project: str = "") -> str:
+    base = "all" if whole else str(days)
+    return f"{base}:{project}" if project else base
+
+
 def latest(days: int) -> dict | None:
     """The last report written over that many days, if any."""
     entry = _load().get(str(days))
     return entry if isinstance(entry, dict) and entry.get("text") else None
 
 
-def key_for(sessions: list[Session], stats_report: Report, summaries: dict[str, dict]) -> str:
+def latest_for(days: int, *, whole: bool = False, project: str = "") -> dict | None:
+    """The last report written for this period (using a stable 'all' key for all-time, and project scope)."""
+    if not whole and not project:
+        return latest(days)
+    entry = _load().get(_cache_key(days, whole=whole, project=project))
+    return entry if isinstance(entry, dict) and entry.get("text") else None
+
+
+def key_for(sessions: list[Session], stats_report: Report, summaries: dict[str, dict], *, project: str = "") -> str:
     first = stats_report.first
     last = first + timedelta(days=stats_report.days - 1)
-    return hashlib.sha256(digest(sessions, first, last, summaries).encode("utf-8")).hexdigest()[:16]
+    scoped = [s for s in sessions if not project or folder_key(s.cwd) == project]
+    return hashlib.sha256(digest(scoped, first, last, summaries).encode("utf-8")).hexdigest()[:16]
 
 
-def write(sessions: dict[str, Session], stats_report: Report, summaries: dict[str, dict] | None = None) -> dict:
+def write(sessions: dict[str, Session], stats_report: Report, summaries: dict[str, dict] | None = None,
+          *, project: str = "") -> dict:
     """Have Claude write the report for the stats report's period; cached until it would change."""
     summaries = summarize.load_cache() if summaries is None else summaries
-    listed = list(sessions.values())
+    listed = [s for s in sessions.values() if not project or folder_key(s.cwd) == project]
     first = stats_report.first
     last = first + timedelta(days=stats_report.days - 1)
     notes = digest(listed, first, last, summaries)
     key = hashlib.sha256(notes.encode("utf-8")).hexdigest()[:16]
-    cached = latest(stats_report.days)
+    cached = latest_for(stats_report.days, whole=stats_report.whole, project=project)
     if cached and cached.get("key") == key:
         return cached
     if not in_period(listed, first):
@@ -143,7 +158,7 @@ def write(sessions: dict[str, Session], stats_report: Report, summaries: dict[st
     entry = {"text": text, "key": key, "days": stats_report.days, "first": first.isoformat(),
              "last": last.isoformat(), "model": MODEL, "at": datetime.now().isoformat(timespec="seconds")}
     data = _load()
-    data[str(stats_report.days)] = entry
+    data[_cache_key(stats_report.days, whole=stats_report.whole, project=project)] = entry
     write_json(FILE, data)
     return entry
 

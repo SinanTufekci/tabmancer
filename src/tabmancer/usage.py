@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from .config import config_dir
@@ -233,7 +233,17 @@ def record(limits: list[Limit], now: datetime | None = None, account: str = "",
             f.write(json.dumps(line) + "\n")
         if path.stat().st_size > TRIM_BYTES:
             keep = [r for r in _raw_history(name) if now - r[0] < timedelta(days=KEEP_DAYS)]
-            path.write_text("".join(json.dumps(r[1]) + "\n" for r in keep), encoding="utf-8")
+            fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{name}.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as tmp_f:
+                    tmp_f.write("".join(json.dumps(r[1]) + "\n" for r in keep))
+                os.replace(tmp_name, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
     except OSError:
         pass  # without a history the stats only show the current reading
 
@@ -364,6 +374,7 @@ class Forecast:
     per_hour: float           # how fast it has been filling since the window began
     full_at: datetime | None  # when it reaches 100 % at that pace (None: not filling)
     resets: datetime | None
+    _now: datetime | None = field(default=None, repr=False, compare=False)
 
     @property
     def fills_first(self) -> bool:
@@ -375,7 +386,7 @@ class Forecast:
         """Where it ends up by the reset at this pace."""
         if self.resets is None:
             return None
-        hours = max(0.0, (self.resets - datetime.now()).total_seconds() / 3600)
+        hours = max(0.0, (self.resets - (self._now or datetime.now())).total_seconds() / 3600)
         return min(100, round(self.percent + self.per_hour * hours))
 
 
@@ -390,8 +401,12 @@ def forecast(readings: list[Reading], label: str, now: datetime | None = None,
     if not mine:
         return None
     latest = mine[-1]
-    # The current window: readings with the same reset time, or after the last drop.
-    window = [r for r in mine if r.resets == latest.resets] if latest.resets else mine
+    # The current window: readings with matching reset time (within 2-minute rounding jitter), or after the last drop.
+    window = (
+        [r for r in mine if r.resets is not None and abs((r.resets - latest.resets).total_seconds()) <= 120]
+        if latest.resets
+        else mine
+    )
     for i in range(len(window) - 1, 0, -1):
         if window[i].percent < window[i - 1].percent:  # it reset in between
             window = window[i:]
@@ -407,7 +422,7 @@ def forecast(readings: list[Reading], label: str, now: datetime | None = None,
     full_at = None
     if slope > 0.01 and latest.percent < 100:
         full_at = now + timedelta(hours=(100 - latest.percent) / slope)
-    return Forecast(label, latest.percent, max(0.0, slope), full_at, latest.resets)
+    return Forecast(label, latest.percent, max(0.0, slope), full_at, latest.resets, _now=now)
 
 
 def full_until(limits: list[Limit], now: datetime | None = None) -> datetime | None:

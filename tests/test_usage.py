@@ -97,4 +97,19 @@ def test_codex_limits_are_read_only_with_codex_turned_on(monkeypatch):
     assert [lim.label for lim in usage.read_all()] == ["session", "week", "week Fable"]  # Claude only: the default
     clis.set_enabled(["claude", "codex"])
     assert [lim.label for lim in usage.read_all()] == ["session", "week", "week Fable", "codex week"]
+
+
+def test_forecast_handles_reset_rounding_jitter_and_uses_passed_now():
+    from datetime import timedelta
+
+    t0 = datetime(2026, 10, 16, 12, 0)
+    readings = [
+        usage.Reading(t0, "session", 20, datetime(2026, 10, 16, 16, 0)),
+        usage.Reading(t0 + timedelta(minutes=30), "session", 30, datetime(2026, 10, 16, 16, 1)),  # 1m rounding jitter
+        usage.Reading(t0 + timedelta(minutes=60), "session", 40, datetime(2026, 10, 16, 16, 0)),
+    ]
+    guess = usage.forecast(readings, "session", now=t0 + timedelta(minutes=60))
+    assert guess is not None and round(guess.per_hour) == 20
+    # 3 hours until 16:00 reset at 20%/h from 40% -> 100%, using passed `now` rather than datetime.now()
+    assert guess.at_reset == 100
     assert usage.short_window("codex 5h") and usage.short_window("session") and not usage.short_window("codex week")

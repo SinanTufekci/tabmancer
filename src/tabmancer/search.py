@@ -39,11 +39,11 @@ class Index:
         return cls(cached.get("entries", {}) if ok else {})
 
     def update(self, sessions: list[Session]) -> bool:
-        """Read what the Claude Code transcripts gained since last time; True if anything did."""
+        """Read what Claude Code, Codex, and Antigravity transcripts gained since last time; True if anything did."""
         changed = False
         with _lock:
             for session in sessions:
-                if session.cli != "claude":
+                if session.cli not in ("claude", "codex", "agy") or session.path is None:
                     continue
                 entry = self.entries.get(session.session_id)
                 if entry is None or entry.get("path") != str(session.path) or entry.get("read", 0) > session.size:
@@ -51,7 +51,7 @@ class Index:
                 if entry["read"] == session.size and session.session_id in self.entries:
                     continue
                 try:
-                    _read(session.path, entry)
+                    _read(session.path, entry, session.cli)
                 except OSError:
                     continue
                 self.entries[session.session_id] = entry
@@ -110,16 +110,17 @@ class Finder:
     def __init__(self, index: Index) -> None:
         self.index = index
         self.version = 0  # goes up when the index has read more
-        self.found: tuple[str, int, set[str]] = ("", -1, set())  # filter, version, sessions
+        self.found: tuple[str, int, frozenset[str], set[str]] = ("", -1, frozenset(), set())  # filter, ver, ids, found
 
     def said_in(self, text: str, session_ids) -> set[str]:
         """The sessions in whose conversation the words were said."""
-        if self.found[:2] != (text, self.version):
-            self.found = (text, self.version, self.index.find(text, session_ids))
-        return self.found[2]
+        ids = frozenset(session_ids)
+        if self.found[:3] != (text, self.version, ids):
+            self.found = (text, self.version, ids, self.index.find(text, ids))
+        return self.found[3]
 
     def renew(self) -> None:
-        self.found = ("", -1, set())
+        self.found = ("", -1, frozenset(), set())
         self.version += 1
 
 
@@ -135,27 +136,59 @@ def fold(text: str) -> str:
     return text.replace("İ", "i").lower()
 
 
-def _read(path: Path, entry: dict) -> None:
+def _read(path: Path, entry: dict, cli: str = "claude") -> None:
     """Add the prompts and replies after entry["read"] to entry["text"]; whole lines only."""
     with path.open("rb") as f:
         f.seek(entry["read"])
         data = f.read()
     end = data.rfind(b"\n") + 1  # a line still being written is read next time
     words = []
-    for raw in data[:end].split(b"\n"):
-        if b'"type":"user"' not in raw and b'"type":"assistant"' not in raw:
-            continue  # requests, tool output and the rest: never parsed
-        try:
-            record = json.loads(raw)
-        except ValueError:
-            continue
-        if not isinstance(record, dict) or record.get("isSidechain"):
-            continue
-        record = sanitize(record)
-        if record.get("type") == "user" and _is_real_prompt(record):
-            words.append(_text(record["message"]["content"]))
-        elif record.get("type") == "assistant":
-            words.append(_text((record.get("message") or {}).get("content")))
+    if cli == "codex":
+        from .codex import _message
+
+        for raw in data[:end].split(b"\n"):
+            if b'"event_msg"' not in raw:
+                continue
+            try:
+                record = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                msg = _message(record)
+                if msg and msg[1]:
+                    words.append(msg[1])
+    elif cli == "agy":
+        from .agy import _clean_user_text
+
+        for raw in data[:end].split(b"\n"):
+            if b'"USER_INPUT"' not in raw and b'"PLANNER_RESPONSE"' not in raw:
+                continue
+            try:
+                record = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            rtype = record.get("type")
+            if rtype == "USER_INPUT" and record.get("source") == "USER_EXPLICIT":
+                words.append(_clean_user_text(str(record.get("content") or "")))
+            elif rtype == "PLANNER_RESPONSE":
+                words.append(str(record.get("content") or "").strip())
+    else:
+        for raw in data[:end].split(b"\n"):
+            if b'"user"' not in raw and b'"assistant"' not in raw:
+                continue  # requests, tool output and the rest: never parsed
+            try:
+                record = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(record, dict) or record.get("isSidechain"):
+                continue
+            record = sanitize(record)
+            if record.get("type") == "user" and _is_real_prompt(record):
+                words.append(_text(record["message"]["content"]))
+            elif record.get("type") == "assistant":
+                words.append(_text((record.get("message") or {}).get("content")))
     added = "\n".join(w.strip() for w in words if w.strip())
     if added:
         entry["text"] = f"{entry['text']}\n{added}" if entry["text"] else added

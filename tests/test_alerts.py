@@ -141,8 +141,9 @@ def test_team_messages_fly_after_the_first_look():
 
 
 def test_deliveries_and_typing_a_note_in(monkeypatch):
-    notes = {"gone": ("ui", "first"), "ready": ("api", "second"), "busy": ("x", "later")}
-    sessions = {"ready": s("ready", "idle"), "busy": s("busy")}
+    notes = {"gone": ("ui", "first"), "ready": ("api", "second"), "busy": ("x", "later"),
+             "limited": ("lim", "wait")}
+    sessions = {"ready": s("ready", "idle"), "busy": s("busy"), "limited": s("limited", "idle", resets=LATER)}
     closed, ready = alerts.deliveries(notes, sessions)
     assert closed.sid == "gone" and closed.closed == Told(
         "ui closed before its message went in: the message is on the clipboard.", "warning", 12, clipboard="first")

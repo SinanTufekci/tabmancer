@@ -163,9 +163,13 @@ def test_the_week_gets_a_name_from_its_numbers_and_the_post_says_it():
     week = persona_weeks()[0]
     week.tokens, week.seconds = 55_757_442, 51_266.0
     post = wrapped.words(week)
-    assert post.startswith("My week with Claude Code: 55.8M tokens, 14h 14m at work, 5 sessions side by side. "
+    assert post.startswith("My week with tabmancer: 55.8M tokens, 14h 14m at work, 5 sessions side by side. "
                            "I'm The Conductor. #ClaudeCodeWrapped")
     assert post.endswith("https://github.com/SinanTufekci/tabmancer") and len(post) <= 280  # X's limit; Bluesky's is 300
+    week.clis = [("codex", 55_757_442, 2, 51_266.0)]
+    assert wrapped.words(week).startswith("My week with Codex:")
+    week.clis = [("claude", 40_000_000, 1, 30_000.0), ("codex", 15_000_000, 1, 21_266.0)]
+    assert wrapped.words(week).startswith("My week with Claude + Codex:")
 
 
 def test_time_at_work_by_hour_counts_side_by_side_sessions_once():
