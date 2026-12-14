@@ -24,6 +24,20 @@ def test_parse_reads_the_limit_lines_only():
     assert limits[1].resets == datetime(2026, 10, 20, 6, 0)
 
 
+def test_parse_handles_elapsed_window_segment_before_resets():
+    """Newer Claude Code /usage prints elapsed window text (e.g. '1h 23m of 5h', 'day 3 of 7')
+    between '% used' and 'resets ...'; parse() must extract all limits and reset times cleanly."""
+    sample = (
+        "Current session: 28% used · 1h 23m of 5h · resets Oct 16, 8:30pm (Europe/Istanbul)\n"
+        "Current week (all models): 74% used · day 3 of 7 · resets Oct 20, 10pm (Europe/Istanbul)\n"
+        "Current week (Fable): 0% used · resets Oct 20, 10pm (Europe/Istanbul)\n"
+    )
+    limits = usage.parse(sample, NOW)
+    assert [(lim.label, lim.percent) for lim in limits] == [("session", 28), ("week", 74), ("week Fable", 0)]
+    assert limits[0].resets == datetime(2026, 10, 16, 20, 30)
+    assert limits[1].resets == datetime(2026, 10, 20, 22, 0)
+
+
 def test_until_formats_the_time_left():
     assert usage.until(datetime(2026, 10, 16, 16, 10), NOW) == "1h12m"
     assert usage.until(datetime(2026, 10, 16, 15, 20), NOW) == "22m"

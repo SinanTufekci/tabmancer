@@ -20,7 +20,11 @@ from datetime import datetime, timedelta
 
 from .config import config_dir
 
-LINE = re.compile(r"^\s*Current (?P<what>[^:]+):\s*(?P<pct>\d+)% used(?:\s*·\s*resets (?P<reset>.+?))?\s*$")
+LINE = re.compile(
+    r"^\s*Current (?P<what>[^:]+):\s*(?P<pct>\d+)% used"
+    r"(?:\s*·\s*(?:(?!resets\b)[^·])+)*"
+    r"(?:\s*·\s*resets (?P<reset>.+?))?\s*$"
+)
 RESET_FORMATS = ("%b %d, %I:%M%p", "%b %d, %I%p")
 
 
@@ -80,8 +84,8 @@ def read_usage(timeout: float = 45, config_dir_override: os.PathLike[str] | str 
         # Cheap safety flags in case a CLI without /usage takes it for a prompt.
         result = subprocess.run(
             [claude, "-p", "/usage", "--model", "haiku", "--tools", "", "--no-session-persistence"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-            check=False, cwd=tempfile.gettempdir(), env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, check=False, cwd=tempfile.gettempdir(), env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return []
