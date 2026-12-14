@@ -372,7 +372,7 @@ class DailyChart(QWidget):
         painter.drawText(QRectF(area.right() - 38, 4, 50, 18), left_side, "at work")
         for step in range(4):
             y = area.top() + area.height() * step / 3
-            pen = QPen(look.qcolor(look.DIM if step == 3 else look.LIFTED), 1)
+            pen = QPen(look.qcolor(look.LINE if step == 3 else look.GRID_LINE), 1)
             if step < 3:
                 pen.setStyle(Qt.PenStyle.DotLine)
             painter.setPen(pen)
@@ -387,9 +387,9 @@ class DailyChart(QWidget):
             each = area.width() / len(values)
             cx = area.left() + (self._hover + 0.5) * each
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 16))
+            painter.setBrush(QColor(255, 255, 255, 14))
             painter.drawRect(QRectF(area.left() + self._hover * each, area.top(), each, area.height()))
-            cross = QPen(QColor(255, 255, 255, 72), 1, Qt.PenStyle.DashLine)
+            cross = QPen(look.qcolor(look.MUTED), 1, Qt.PenStyle.DashLine)
             painter.setPen(cross)
             painter.drawLine(QPointF(cx, area.top()), QPointF(cx, area.bottom()))
         painter.setPen(Qt.PenStyle.NoPen)
@@ -594,19 +594,19 @@ class LimitHistory(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         tall, wide = self.height() - 20, self.width()
-        pen = QPen(look.qcolor(look.LIFTED), 1)
+        pen = QPen(look.qcolor(look.GRID_LINE), 1)
         pen.setStyle(Qt.PenStyle.DotLine)
         painter.setPen(pen)
         painter.drawLine(QPointF(0, tall * 0.15), QPointF(wide, tall * 0.15))
-        painter.setPen(look.qcolor(look.DIM))
+        painter.setPen(look.qcolor(look.LINE))
         painter.drawLine(QPointF(0, tall), QPointF(wide, tall))
         each = wide / len(self.slices)
         if self._hover is not None and 0 <= self._hover < len(self.slices):
             cx = (self._hover + 0.5) * each
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 16))
+            painter.setBrush(QColor(255, 255, 255, 14))
             painter.drawRect(QRectF(self._hover * each, 0, each, tall))
-            painter.setPen(QPen(QColor(255, 255, 255, 80), 1, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(look.qcolor(look.MUTED), 1, Qt.PenStyle.DashLine))
             painter.drawLine(QPointF(cx, 0), QPointF(cx, tall))
         painter.setPen(Qt.PenStyle.NoPen)
         for at, value in enumerate(self.slices):
@@ -661,10 +661,16 @@ def framed(title: str, name: str = "card") -> tuple[QFrame, QVBoxLayout]:
     frame = QFrame()
     frame.setObjectName(name)
     box = QVBoxLayout(frame)
-    box.setContentsMargins(12, 8, 12, 10)
-    box.setSpacing(4)
+    box.setContentsMargins(14, 10, 14, 12)
+    box.setSpacing(6)
     if title:
-        box.addWidget(label(look.span(title, f"bold {look.MUTED}")))
+        head = label(look.span(title, f"bold {look.MUTED}"))
+        head.setFont(look.ui_font(8.5, bold=True))
+        box.addWidget(head)
+        rule = QFrame()
+        rule.setObjectName("hairline")
+        rule.setFixedHeight(1)
+        box.addWidget(rule)
     return frame, box
 
 
@@ -727,10 +733,10 @@ class CachePill(QFrame):
         self.setObjectName("cache-pill")
         self.setStyleSheet(
             f"QFrame#cache-pill {{ background:{look.CARD}; border:1px solid {look.LINE};"
-            f" border-radius:{look.RADIUS}px; }}"
+            f" border-left:2px solid {look.GREEN}; border-radius:{look.RADIUS}px; }}"
         )
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 10, 6)
+        row.setContentsMargins(12, 7, 12, 7)
         row.setSpacing(8)
         dot = QLabel("●")
         dot.setFont(look.ui_font(8.5, bold=True))
@@ -752,14 +758,21 @@ class KpiCard(QFrame):
                  spark_colour: str | None = None) -> None:
         super().__init__()
         self.setObjectName("card")
+        rim = {"TOKENS": accent, "AT WORK": look.BLUE, "SESSIONS": look.GREEN}.get(kpi.title, look.LINE)
+        self.setStyleSheet(
+            f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-top:2px solid {rim}; border-radius:{look.RADIUS}px; }}"
+        )
         box = QVBoxLayout(self)
-        box.setContentsMargins(12, 8, 12, 10)
-        box.setSpacing(2)
-        box.addWidget(label(look.span(kpi.title, f"bold {look.MUTED}")))
+        box.setContentsMargins(14, 10, 14, 12)
+        box.setSpacing(3)
+        title_lbl = label(look.span(kpi.title, f"bold {look.MUTED}"))
+        title_lbl.setFont(look.ui_font(8.5, bold=True))
+        box.addWidget(title_lbl)
         line = QHBoxLayout()
         line.setSpacing(8)
         number = QLabel(kpi.number)
-        number.setFont(look.ui_font(26, bold=True))
+        number.setFont(look.ui_font(25, bold=True))
         number.setStyleSheet(f"color:{accent}; background:transparent;")
         line.addWidget(number)
         beside = label(look.span(kpi.unit, look.MUTED) + "<br>" + look.span(kpi.change, f"bold {look.TEXT}"))
@@ -1217,12 +1230,22 @@ class StatsDialog(QDialog):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         box = QVBoxLayout(self)
         box.setContentsMargins(18, 14, 18, 12)
-        box.setSpacing(8)
+        box.setSpacing(10)
         top = QHBoxLayout()
-        top.setSpacing(6)
+        top.setSpacing(10)
         self.head = label("")
         self.head.setFont(look.ui_font(12))
         top.addWidget(self.head, 1)
+        self.project_btn = self._action_btn(
+            "Project: All (p)", "Cycle project filter (p forward, P back)", lambda: self.step_project(1),
+            object_name="filter-pill",
+        )
+        top.addWidget(self.project_btn)
+        period_strip = QFrame()
+        period_strip.setObjectName("period-strip")
+        strip_row = QHBoxLayout(period_strip)
+        strip_row.setContentsMargins(2, 2, 2, 2)
+        strip_row.setSpacing(2)
         self.pills: list[QPushButton] = []
         for key, days in enumerate(statsmodel.PERIODS, 1):
             pill = QPushButton("All" if days == stats.ALL_TIME else f"{days}d")
@@ -1233,7 +1256,8 @@ class StatsDialog(QDialog):
             pill.setToolTip(f"{key}: {stats.period_words(days)}")
             pill.clicked.connect(lambda _checked=False, days=days: self.pick_period(days))
             self.pills.append(pill)
-            top.addWidget(pill)
+            strip_row.addWidget(pill)
+        top.addWidget(period_strip)
         box.addLayout(top)
         self.tabs = QTabWidget()
         self.tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1248,38 +1272,49 @@ class StatsDialog(QDialog):
             self.tabs.addTab(scroll, name)
             self.fill(key, [])
         box.addWidget(self.tabs, 1)
-        actions = QHBoxLayout()
-        actions.setSpacing(6)
-        self.project_btn = self._action_btn("Project: All (p)", "Cycle project filter (p forward, P back)",
-                                            lambda: self.step_project(1))
+        self.note = label("", wrap=True)
+        box.addWidget(self.note)
+        footer_rule = QFrame()
+        footer_rule.setObjectName("hairline")
+        footer_rule.setFixedHeight(1)
+        box.addWidget(footer_rule)
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 2, 0, 0)
+        footer.setSpacing(8)
+        footer.addWidget(label(keys_html(statsmodel.KEY_PAIRS), wrap=True), 1)
         self.export_btn = self._action_btn("Export (x)", "Export stats as JSON and CSV (x)", self.export_stats)
         self.report_btn = self._action_btn("Report (r)", "Write a markdown report for this period (r)",
                                            self.write_report)
         self.copy_btn = self._action_btn("Copy (c)", "Copy the current report to the clipboard (c)", self.copy_report)
-        actions.addWidget(self.project_btn)
-        actions.addStretch(1)
         for btn in (self.export_btn, self.report_btn, self.copy_btn):
-            actions.addWidget(btn)
-        box.addLayout(actions)
-        self.note = label("", wrap=True)
-        box.addWidget(self.note)
-        box.addWidget(label(keys_html(statsmodel.KEY_PAIRS), wrap=True))
+            footer.addWidget(btn)
+        box.addLayout(footer)
         self.setStyleSheet(
             f"QDialog {{ background:{look.GROUND}; }} QLabel {{ color:{look.TEXT}; }}"
-            "QTabWidget::pane { border:none; }"
-            f"QTabBar::tab {{ background:{look.GROUND}; color:{look.MUTED}; padding:6px 16px; margin:0 6px 6px 0;"
-            " border:none; border-radius:4px; }"
-            f"QTabBar::tab:selected {{ background:{look.RAISED}; color:{look.TEXT}; }}"
-            f"QTabBar::tab:hover {{ color:{look.TEXT}; }}"
-            f"QPushButton#pill {{ background:{look.RAISED}; color:{look.TEXT}; border:none; border-radius:4px;"
-            " padding:5px 12px; min-width:24px; }"
-            f"QPushButton#pill:hover {{ background:{look.LIFTED}; }}"
-            f"QPushButton#pill:checked {{ background:{accent}; color:#1b1008; font-weight:600; }}"
-            f"QPushButton#action {{ background:{look.RAISED}; color:{look.TEXT}; border:none; border-radius:4px;"
-            " padding:4px 10px; }"
-            f"QPushButton#action:hover {{ background:{look.LIFTED}; }}"
+            f"QFrame#hairline {{ background:{look.LINE}; border:none; }}"
+            f"QFrame#period-strip {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS}px; }}"
+            f"QTabWidget::pane {{ border:none; border-top:1px solid {look.LINE}; margin-top:-1px; }}"
+            f"QTabBar::tab {{ background:transparent; color:{look.MUTED}; padding:7px 14px; margin:0 2px 0 0;"
+            f" border:none; border-bottom:2px solid transparent;"
+            f" border-top-left-radius:{look.RADIUS_SMALL}px; border-top-right-radius:{look.RADIUS_SMALL}px; }}"
+            f"QTabBar::tab:selected {{ background:{look.RAISED}; color:{look.TEXT}; font-weight:600;"
+            f" border-bottom:2px solid {accent}; }}"
+            f"QTabBar::tab:hover:!selected {{ background:{look.HOVER}; color:{look.TEXT}; }}"
+            f"QPushButton#pill {{ background:transparent; color:{look.MUTED}; border:1px solid transparent;"
+            f" border-radius:{look.RADIUS_SMALL}px; padding:4px 11px; min-width:24px; }}"
+            f"QPushButton#pill:hover {{ background:{look.HOVER}; color:{look.TEXT}; }}"
+            f"QPushButton#pill:checked {{ background:{look.LIFTED}; color:{look.TEXT};"
+            f" border:1px solid {accent}; font-weight:600; }}"
+            f"QPushButton#filter-pill {{ background:{look.CARD}; color:{look.TEXT}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS}px; padding:5px 11px; }}"
+            f"QPushButton#filter-pill:hover {{ background:{look.RAISED}; border-color:{accent}; }}"
+            f"QPushButton#action {{ background:{look.CARD}; color:{look.TEXT}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS_SMALL}px; padding:4px 10px; }}"
+            f"QPushButton#action:hover {{ background:{look.RAISED}; border-color:{accent}; }}"
             f"QScrollArea, QScrollArea > QWidget > QWidget {{ background:{look.GROUND}; border:none; }}"
-            f"QFrame#card {{ background:{look.CARD}; border:none; border-radius:{look.RADIUS}px; }}"
+            f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS}px; }}"
             f"QFrame#card QLabel {{ border:none; }}"
             f"QScrollBar:vertical {{ background:{look.GROUND}; width:10px; border:none; }}"
             f"QScrollBar::handle:vertical {{ background:{look.LIFTED}; border-radius:{look.RADIUS_SMALL}px;"
@@ -1295,9 +1330,9 @@ class StatsDialog(QDialog):
                                  statsmodel.tab_parts(report, self.sessions, None, "", accent, True)),
                         lambda first: self.shown_first(turn, *first))
 
-    def _action_btn(self, text: str, tip: str, slot) -> QPushButton:
+    def _action_btn(self, text: str, tip: str, slot, *, object_name: str = "action") -> QPushButton:
         btn = QPushButton(text)
-        btn.setObjectName("action")
+        btn.setObjectName(object_name)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setToolTip(tip)

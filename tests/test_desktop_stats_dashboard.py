@@ -18,9 +18,9 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QColor, QMouseEvent
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 from rich.table import Table
 from rich.text import Text
 
@@ -594,4 +594,28 @@ def test_charts_track_hover_crosshairs_and_overview_shows_cache_efficiency_and_s
     assert S._cache_efficiency(Card("WHERE THE TOKENS GO", [
         BarChart("", [Text("cache reads"), Text("fresh input")], [95.0, 5.0], [("95%", "95"), ("5%", "5")])
     ])) == (95, 95.0)
-    assert QPoint(0, 0) is not None
+
+
+def test_stats_dialog_look2_cohesion_header_tabs_cards_and_footer(qapp, faked):
+    dialog = S.StatsDialog(None, Report(date.today() - timedelta(days=13), 14), {}, ACCENT)
+    dialog.show()
+    qapp.processEvents()
+    strip = dialog.findChild(QFrame, "period-strip")
+    assert strip is not None
+    # Project filter pill sits beside the segmented period strip in the unified top bar
+    assert dialog.project_btn.objectName() == "filter-pill"
+    assert abs(dialog.project_btn.y() - strip.y()) <= 4
+    assert dialog.project_btn.geometry().right() < strip.geometry().left()
+    # Hairline card & tab grammar without borderless flat cards
+    css = dialog.styleSheet()
+    assert f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};" in css
+    assert f"border-bottom:2px solid {ACCENT};" in css
+    assert "#000000" not in css
+    # Hairline footer places action buttons below the tabs
+    assert dialog.findChild(QFrame, "hairline") is not None
+    assert dialog.export_btn.y() > dialog.tabs.geometry().bottom()
+    assert dialog.minimumSizeHint().width() <= dialog.width()
+    for _ in range(4):
+        dialog.worker.settle(20)
+        qapp.processEvents()
+    dialog.close()
