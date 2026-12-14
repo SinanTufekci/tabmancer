@@ -705,3 +705,18 @@ def test_a_window_saves_the_queue_or_opens_a_team_with_a_moments_wait(processes,
         assert actions.save_queued({"a": "self"}, config.UI_TRIES) is False
         assert actions.team_opening(team, launches, config.UI_TRIES).words.startswith("shop was not started")
     assert waits == [config.BUSY_WAIT] * (2 * (config.UI_TRIES - 1))
+
+
+def test_agy_and_codex_resumes_check_open_elsewhere_and_note_opened(monkeypatch):
+    from tabmancer.launch import Launch
+
+    noted, _, _ = opening(monkeypatch)
+    agy_open = Launch(title="shop: Agy", cwd="C:/s", mode=Mode.RESUME, session_id="agy-1", cli="agy")
+    codex_closed = Launch(title="web: Codex", cwd="C:/w", mode=Mode.AUTO, session_id="cx-1", cli="codex")
+    assert actions.resumes(agy_open) and actions.resumes(codex_closed)
+    opened = actions.open_launches([agy_open, codex_closed], lambda: {"agy-1"}, lambda rest: [])
+    assert opened.skipped == [agy_open] and opened.opened == [codex_closed]
+    assert opened.resumed_ids == {"cx-1"} and noted == [("cx-1", "auto")]
+    # Non-Claude sessions have no idle pid registry: came_up_missing never false-alarms on them.
+    cx_sess = replace(one("cx-1"), cli="codex", exit=Exit.UNKNOWN)
+    assert actions.came_up_missing({"cx-1"}, set(), {"cx-1": cx_sess}) is None

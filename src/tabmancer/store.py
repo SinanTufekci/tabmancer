@@ -70,19 +70,28 @@ def fresh_sessions(known: dict[str, Session], live: dict[str, dict], full: bool)
     longer lists, which is how a session is found closed.
     """
     watched = set(live) | ({sid for sid, s in known.items() if s.exit is Exit.RUNNING} if full else set())
+    multi_profile = len(accounts.claude_profiles()) > 1
     updates: dict[str, Session] = {}
     for sid in watched:
         old = known.get(sid)
         if old is not None and old.cli != "claude":
             continue
         path = old.path if old else transcript_path(sid)
+        if multi_profile and old is not None and sid in live:
+            newest = transcript_path(sid)
+            if newest is not None:
+                try:
+                    if path is None or not path.is_file() or newest.stat().st_mtime_ns > path.stat().st_mtime_ns:
+                        path = newest
+                except OSError:
+                    pass
         if path is None:
             continue
         try:
             size = path.stat().st_size
         except OSError:
             continue
-        if old is not None and old.size == size and sid in live:
+        if old is not None and old.path == path and old.size == size and sid in live:
             fresh = replace(old)  # transcript unchanged: only the live state can differ
         else:
             fresh = read_session(path, follow=True)  # new activity (read on from the last read), a new session, or one that closed
@@ -219,6 +228,17 @@ def kept_git(known: dict[str, gitstate.GitState], states: dict[str, gitstate.Git
     return states | {key: state for key, state in known.items() if key in failed}
 
 
+def _primary_claude_account() -> accounts.Account | None:
+    """First signed-in Claude account across configured claude_accounts profiles, else accounts.claude()."""
+    profiles = accounts.claude_profiles()
+    if profiles:
+        for prof in profiles:
+            found = accounts.claude_for_dir(prof.dir, profile_name=prof.name, color=prof.color)
+            if found is not None:
+                return found
+    return accounts.claude()
+
+
 def watched_limits(account: accounts.Account | None, ask: bool = True) -> list[usage.Limit] | None:
     """The plan limits for a window that only watches: the acting dashboard's reading while it is
     fresh (one `claude -p /usage`, not two); else, with ask, Claude asked, never recorded (the
@@ -285,7 +305,7 @@ def resting(team: teams.Team, found: dict[str, Session | None]) -> dict[str, Ses
         return found
     out = dict(found)
     for name, session in found.items():
-        if (session is not None and name != team.lead.name and session.cli == "claude"
+        if (session is not None and name != team.lead.name
                 and session.exit is Exit.RUNNING and session.live_state.lower() in RESTING):
             out[name] = replace(session, live_state="resting")
     return out
@@ -392,7 +412,7 @@ class TeamStore(Polled):
     def read_limits(self) -> None:
         """The dashboard's reading while it is fresh; else, with ask_limits, Claude asked (one
         `claude -p /usage`), never recorded: the dashboard records its own."""
-        limits = watched_limits(accounts.claude(), self.ask_limits)
+        limits = watched_limits(_primary_claude_account(), self.ask_limits)
         if limits is not None:
             self.limits = limits
 
@@ -609,12 +629,13 @@ class DashboardStore(Polled):
         them: where its window acts, read and recorded (engine.read_usage; None, kept as they were, when
         the account switched meanwhile); else the acting dashboard's while fresh, or Claude asked, never
         recorded (watched_limits)."""
+        account = _primary_claude_account()
         if self.acts:
             from . import engine  # it reads this module: imported here, never as it loads
 
-            limits = engine.read_usage(True, accounts.claude())
+            limits = engine.read_usage(True, account)
         else:
-            limits = watched_limits(accounts.claude(), self.ask_limits)
+            limits = watched_limits(account, self.ask_limits)
         if limits is not None:
             self.limits = limits
             self.limits_read += 1

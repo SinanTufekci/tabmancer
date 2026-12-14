@@ -437,19 +437,24 @@ class UnifiedNewDialog(QDialog):
 
         projects = list(found)
         known_keys = {folder_key(p.cwd) for p in projects}
+        init_key = ""
         if initial_folder:
             expanded = os.path.expanduser(initial_folder.strip())
-            key = folder_key(expanded)
-            if expanded and key not in known_keys:
-                cwd = str(Path(expanded).resolve()) if Path(expanded).is_dir() else expanded
-                projects.insert(0, Project(cwd))
-                known_keys.add(folder_key(cwd))
+            if expanded:
+                resolved = str(Path(expanded).resolve()) if Path(expanded).is_dir() else expanded
+                raw_key, res_key = folder_key(expanded), folder_key(resolved)
+                if raw_key in known_keys:
+                    init_key = raw_key
+                elif res_key in known_keys:
+                    init_key = res_key
+                else:
+                    projects.insert(0, Project(resolved))
+                    known_keys.add(res_key)
+                    init_key = res_key
 
         init_ticked = set(ticked)
-        if not init_ticked and initial_folder:
-            key = folder_key(os.path.expanduser(initial_folder.strip()))
-            if key in known_keys:
-                init_ticked = {key}
+        if not init_ticked and init_key:
+            init_ticked = {init_key}
         if self.mode == TEAM_MODE and len(init_ticked) > 1:
             first = next((folder_key(p.cwd) for p in projects if folder_key(p.cwd) in init_ticked),
                          next(iter(init_ticked)))
@@ -1632,6 +1637,7 @@ class UnifiedNewDialog(QDialog):
         elif what == QUOTA and answer:
             self._refresh_agy_choices()
             self.show_session_pick()
+            self.show_title()
 
     # --- Enter & Ctrl+S submission -----------------------------------------------------------------------
 

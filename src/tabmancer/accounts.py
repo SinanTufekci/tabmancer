@@ -140,7 +140,8 @@ def profile_for_dir(path: str | Path | None, profiles: list[ClaudeProfile] | Non
     best: tuple[int, ClaudeProfile] | None = None
     for p in (claude_profiles() if profiles is None else profiles):
         base = _norm_path(p.dir)
-        if (target == base or target.startswith(base + os.sep)) and (best is None or len(base) > best[0]):
+        prefix = base.rstrip(os.sep) + os.sep
+        if (target == base or target.startswith(prefix)) and (best is None or len(base) > best[0]):
             best = (len(base), p)
     return best[1] if best is not None else None
 
@@ -152,7 +153,8 @@ def folder_allowed(profile: ClaudeProfile, cwd: str) -> bool:
     target = _norm_path(cwd)
     for allowed in profile.allowed_folders:
         base = _norm_path(allowed)
-        if target == base or target.startswith(base + os.sep):
+        prefix = base.rstrip(os.sep) + os.sep
+        if target == base or target.startswith(prefix):
             return True
     return False
 
@@ -385,6 +387,17 @@ def _account(entry: dict) -> Account:
                    *(str(entry.get(name) or "") for name in SAVED))
 
 
+def _same_stored(saved_account: Account, current: Account) -> bool:
+    """Compare only fields persisted in accounts.json (ignoring runtime profile/color metadata)."""
+    return (saved_account.cli == current.cli
+            and saved_account.email == current.email
+            and saved_account.plan == current.plan
+            and saved_account.account_id == current.account_id
+            and saved_account.org_id == current.org_id
+            and saved_account.org_name == current.org_name
+            and saved_account.org_type == current.org_type)
+
+
 def remember(account: Account | None, when: str, tries: int | None = None) -> None:
     """Claude Code's account as it is now, first in the list of those seen (when: an ISO time). Its
     email's record from before the ids were kept is this account's: this one takes its place. Not kept
@@ -394,7 +407,7 @@ def remember(account: Account | None, when: str, tries: int | None = None) -> No
 
     def change(saved: dict) -> bool:
         seen = [e for e in saved.get("claude", []) if isinstance(e, dict) and e.get("email")]
-        if seen and _account(seen[0]) == account:
+        if seen and _same_stored(_account(seen[0]), account):
             return False  # as it was: no write every few seconds
         saved["claude"] = [_record(account, when), *(
             e for e in seen if _account(e).key != account.key

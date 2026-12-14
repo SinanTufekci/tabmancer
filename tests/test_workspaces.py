@@ -152,3 +152,39 @@ def test_resolve_falls_back_to_continue_or_new(folders):
     ws = W.Workspace("w", [W.Entry(str(folders["empty"])), W.Entry(str(folders["empty"]))])
     launches, _ = W.resolve(ws, [open_one])
     assert [launch.mode for launch in launches] == [Mode.NEW]
+
+
+def test_keep_rejects_empty_cleaned_name_and_resolve_preserves_account_lead_last_and_cap(folders, monkeypatch):
+    from dataclasses import replace
+
+    from tabmancer import clis, picks, teams
+
+    assert W.keep(W.Workspace("...", [W.Entry(str(folders["pcb"]))])) is False
+    assert W.load() == {}
+
+    # Team lead resumed via workspace goes after worker and preserves CLAUDE_CONFIG_DIR & cap scaling.
+    created = (datetime.now() - timedelta(hours=1)).astimezone().isoformat(timespec="seconds")
+    team = replace(teams.new_team(
+        "pcb", str(folders["pcb"]), "Build board",
+        teams.parse_members("lead: steer; api: firmware", lead_ok=True),
+    ), created=created)
+    teams.save({"pcb": team})
+    lead = session("lead-1", folders["pcb"], 2)
+    lead.title = "pcb-lead"
+    lead.account_dir = str(folders["pcb"] / "claude-work")
+    api = session("api-1", folders["pcb"], 4)
+    api.title = "pcb-api"
+    ws = W.Workspace("pcb-team", [W.Entry(str(folders["pcb"])), W.Entry(str(folders["pcb"]))])
+    launches, _ = W.resolve(ws, [lead, api])
+    assert [launch.session_id for launch in launches] == ["api-1", "lead-1"]
+    assert ("CLAUDE_CONFIG_DIR", lead.account_dir) in launches[1].env
+
+    # Context past cap does not force default cap on resume; fallback new uses main_cli.
+    big = session("big-1", folders["web"], 3)
+    big.context = 295_000
+    launches, _ = W.resolve(W.Workspace("big", [W.Entry(str(folders["web"]))]), [big])
+    assert launches[0].cap == ""
+    monkeypatch.setattr(clis, "enabled", lambda: ["codex"])
+    monkeypatch.setattr(clis, "main_cli", lambda: "claude")
+    fallback, _ = W.resolve(W.Workspace("cx", [W.Entry(str(folders["empty"]), W.NEW)]), [])
+    assert fallback[0].cli == "codex" and fallback[0].mode is Mode.NEW and picks.default_cap()

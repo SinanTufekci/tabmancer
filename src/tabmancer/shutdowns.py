@@ -172,11 +172,16 @@ def _expand_teams(picked: set[str], sessions: list[Session]) -> set[str]:
             members_map[member.name] = session
     if not hit_teams:
         return picked
+    picked_times = [s.last_active for s in sessions if s.session_id in picked and s.last_active is not None]
+    cutoff = (min(picked_times) - LOOKBACK) if picked_times else None
     expanded = set(picked)
     for team_name in hit_teams:
         for session in by_team.get(team_name, {}).values():
-            if session.exit is not Exit.RUNNING and session.status is not Status.RUNNING:
-                expanded.add(session.session_id)
+            if session.exit is Exit.RUNNING or session.status is Status.RUNNING:
+                continue
+            if cutoff is not None and session.last_active is not None and session.last_active < cutoff:
+                continue
+            expanded.add(session.session_id)
     return expanded
 
 

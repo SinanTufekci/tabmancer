@@ -7,9 +7,11 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tabmancer import accounts, actions, sessions, tokens, usage
+from tabmancer import accounts, actions, handover, prompting, sessions, store, tokens, usage
 from tabmancer.config import write_json
 from tabmancer.launch import Mode
+
+WRITE_ITSELF = handover.write_itself  # real function before conftest's per-test guard
 
 
 def _write_transcript(config_dir: Path, slug: str, sid: str, cwd: str, prompt: str, *,
@@ -162,3 +164,80 @@ def test_usage_read_all_labels_each_configured_profile(tmp_path, monkeypatch):
         ("Personal session", 25),
         ("Work session", 80),
     ]
+
+
+def test_remember_skips_redundant_writes_for_profiled_account_and_allows_drive_root(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    root = os.path.splitdrive(str(tmp_path))[0] + os.sep if os.name == "nt" else os.sep
+    prof = accounts.ClaudeProfile(name="Root", dir=tmp_path / "claude-root", allowed_folders=(root,))
+    assert accounts.folder_allowed(prof, str(tmp_path / "nested" / "app"))
+
+    acct = accounts.Account(
+        cli="claude", email="dev@demo.example", plan="Max 5x",
+        account_id="acc-1", org_id="org-1", org_name="Demo", org_type="claude_max",
+        profile="Personal", color="#38BDF8",
+    )
+    writes = 0
+    orig_save = accounts._save_known
+
+    def counting_save(change, tries=None):
+        nonlocal writes
+        before = accounts._known_file()
+        ok = orig_save(change, tries)
+        if accounts._known_file() != before:
+            writes += 1
+        return ok
+
+    monkeypatch.setattr(accounts, "_save_known", counting_save)
+    accounts.remember(acct, "2026-06-01T10:00:00")
+    accounts.remember(acct, "2026-06-01T10:00:05")
+    accounts.remember(acct, "2026-06-01T10:00:10")
+    assert writes == 1
+
+
+def test_cross_profile_fresh_sessions_handover_and_prompting_preserve_account_dir(tmp_path, monkeypatch):
+    import os
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    p1 = tmp_path / "claude-personal"
+    p2 = tmp_path / "claude-work"
+    write_json("config.json", {
+        "claude_accounts": [
+            {"name": "Personal", "dir": str(p1)},
+            {"name": "Work", "dir": str(p2)},
+        ]
+    })
+    proj = tmp_path / "shop"
+    proj.mkdir()
+    old_copy = _write_transcript(p1, "shop", "sid-move", str(proj), "First prompt")
+    new_copy = _write_transcript(p2, "shop", "sid-move", str(proj), "Updated prompt on work profile")
+    os.utime(old_copy, (1_700_000_000, 1_700_000_000))
+    os.utime(new_copy, (1_700_000_500, 1_700_000_500))
+
+    assert sessions.transcript_path("sid-move") == new_copy
+    old_sess = sessions.read_session(old_copy)
+    assert old_sess is not None and old_sess.account == "Personal"
+    updates = store.fresh_sessions({"sid-move": old_sess}, {"sid-move": {"sessionId": "sid-move", "status": "busy"}}, full=False)
+    assert updates["sid-move"].path == new_copy and updates["sid-move"].account == "Work"
+    assert updates["sid-move"].account_dir == str(p2)
+
+    # prompting.launch_for and handover.fresh preserve CLAUDE_CONFIG_DIR
+    prompted = prompting.launch_for(updates["sid-move"], "Check tests")
+    assert ("CLAUDE_CONFIG_DIR", str(p2)) in prompted.env
+    handed = handover.fresh(updates["sid-move"], "Goal: ship checkout")
+    assert ("CLAUDE_CONFIG_DIR", str(p2)) in handed.env
+
+    # handover.write_itself passes CLAUDE_CONFIG_DIR to claude subprocess
+    seen_env: dict[str, str] = {}
+    monkeypatch.setattr(handover.shutil, "which", lambda name: "claude" if name == "claude" else None)
+
+    def fake_run(cmd, **kwargs):
+        seen_env.update(kwargs.get("env") or {})
+        return SimpleNamespace(returncode=0, stdout="<handover>Done</handover>", stderr="")
+
+    monkeypatch.setattr(handover.subprocess, "run", fake_run)
+    assert WRITE_ITSELF(updates["sid-move"]) == "Done"
+    assert seen_env.get("CLAUDE_CONFIG_DIR") == str(p2)

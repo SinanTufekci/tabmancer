@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import picks, teams
+from . import clis, picks, teams
 from .config import config_dir, locked, read_json, write_json
 from .launch import Launch, Mode, default_mode
 from .sessions import Exit, Session
@@ -74,9 +74,11 @@ def save(workspaces: dict[str, Workspace], tries: int | None = None) -> bool:
 
 def keep(workspace: Workspace, tries: int | None = None) -> bool:
     """A workspace saved, one by its name replaced, the others kept as the file has them now. False when it
-    was not: the file there but unreadable, or holding no dict (load read it as none: written, every
-    workspace in it would be lost), another tabmancer changing it past tries (config.locked; UI_TRIES on
-    a UI thread), or not written. The file is left as it is."""
+    was not: empty/invalid cleaned name, the file there but unreadable, or holding no dict (load read it as
+    none: written, every workspace in it would be lost), another tabmancer changing it past tries
+    (config.locked; UI_TRIES on a UI thread), or not written. The file is left as it is."""
+    if not clean_name(workspace.name):
+        return False
 
     def change(saved: dict[str, Workspace]) -> None:
         saved[workspace.name] = workspace
@@ -135,9 +137,13 @@ def resolve(workspace: Workspace, sessions: list[Session]) -> tuple[list[Launch]
     for entry in workspace.entries:
         folders.setdefault(_folder_key(entry.cwd), []).append(entry)
 
-    launches: list[Launch] = []
+    tagged: list[tuple[bool, Launch]] = []
     notes: list[str] = []
     saved = teams.load()  # a team member resumed comes back as that member
+    enabled = clis.enabled()
+    default_cli = clis.main_cli()
+    if default_cli not in enabled and enabled:
+        default_cli = enabled[0]
     for key, entries in folders.items():
         cwd = entries[0].cwd
         name = Path(cwd).name or cwd
@@ -151,15 +157,30 @@ def resolve(workspace: Workspace, sessions: list[Session]) -> tuple[list[Launch]
         missing = max(0, wanted - sum(s.exit is Exit.RUNNING for s in here))
         if wanted and not missing:
             notes.append(f"{name}: already open")
-        resumable = [s for s in here if s.exit is not Exit.RUNNING][:missing]
-        launches += [picks.resumed(teams.as_member(s, Launch(f"{name}: {s.title}", s.cwd, default_mode(s.status),
-                                                             s.session_id, cli=s.cli), saved)) for s in resumable]
+        resumable = teams.lead_last([s for s in here if s.exit is not Exit.RUNNING][:missing], saved)
+        for s in resumable:
+            env = (("CLAUDE_CONFIG_DIR", s.account_dir),) if s.cli == "claude" and s.account_dir else ()
+            launch = picks.resumed(
+                teams.as_member(
+                    s,
+                    Launch(f"{name}: {s.title}", s.cwd, default_mode(s.status), s.session_id, cli=s.cli, env=env),
+                    saved,
+                ),
+                context=s.context or 0,
+            )
+            found = teams.member_of(s, saved)
+            tagged.append((bool(found and found[1].lead), launch))
         for _ in range(missing - len(resumable)):
             # Nothing recent enough in the list. claude --continue finds older ones,
             # but only if no session in the folder is open (it could pick that one).
-            mode = Mode.CONTINUE if not here and not launches_in(launches, key) else Mode.NEW
-            launches.append(Launch(f"{name}: {mode.value}", cwd, mode, ""))
-        launches += [Launch(f"{name}: new", cwd, Mode.NEW, "") for e in entries if e.mode == NEW]
+            mode = Mode.CONTINUE if not here and not launches_in([item for _, item in tagged], key) else Mode.NEW
+            base = Launch(f"{name}: {mode.value}", cwd, mode, "", cli=default_cli)
+            tagged.append((False, picks.fresh(base, picks.Pick()) if mode is Mode.NEW else base))
+        for e in entries:
+            if e.mode == NEW:
+                base = Launch(f"{name}: new", cwd, Mode.NEW, "", cli=default_cli)
+                tagged.append((False, picks.fresh(base, picks.Pick())))
+    launches = [launch for _, launch in sorted(tagged, key=lambda pair: pair[0])]
     return launches, notes
 
 

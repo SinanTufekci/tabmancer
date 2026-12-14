@@ -213,10 +213,13 @@ def write_itself(session: Session, request: str = REQUEST) -> str:
     with tempfile.TemporaryDirectory(prefix="tabmancer-handover-") as scratch:
         last = Path(scratch) / "answer.md"  # where Codex writes its last message (-o)
         cmd, model, given = _resume_command(session, last, request)
+        env = clean_env()
+        if session.cli == "claude" and session.account_dir:
+            env["CLAUDE_CONFIG_DIR"] = session.account_dir
         try:
             result = subprocess.run(
                 cmd, input=given, cwd=session.cwd,
-                env=clean_env(), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=WRITE_SECONDS, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired as error:
             raise HandoverError(f"it was still writing after {WRITE_SECONDS // 60} minutes") from error
@@ -316,12 +319,17 @@ def fresh(session: Session, handover: str, saved: dict[str, teams.Team] | None =
         launch = Launch(title=f"{session.project}: handed over", cwd=session.cwd, mode=Mode.NEW,
                         session_id="", prompt=prompt, cli=cli, window=teams.window_of(session, saved))
         return picks.fresh(launch, picks.Pick()) if cli == "claude" else launch
+    account_env = (("CLAUDE_CONFIG_DIR", session.account_dir),) if cli == "claude" and session.account_dir else ()
     role = teams.member_of(session, saved)
     if role is not None:
         team, member = role
-        return teams.launch(team, member, prompt=prompt)
+        launched = teams.launch(team, member, prompt=prompt)
+        if account_env and "CLAUDE_CONFIG_DIR" not in dict(launched.env):
+            return replace(launched, env=(*launched.env, *account_env))
+        return launched
     return picks.fresh(Launch(title=f"{session.project}: handed over", cwd=session.cwd, mode=Mode.NEW,
-                              session_id="", prompt=prompt, cli=session.cli), picks.recall(session.session_id))
+                              session_id="", prompt=prompt, cli=session.cli, env=account_env),
+                       picks.recall(session.session_id))
 
 
 # --- a whole team ----------------------------------------------------------------------------------

@@ -63,13 +63,13 @@ RETRY = "\n\nYour last answer could not be read. Answer with exactly the two lin
 HARD_WORDS = re.compile(
     r"\b(refactor|architect|redesign|debug|races?\b|race condition|deadlock|concurren|migrat|security|vulnerab|"
     r"performance|memory leak|investigat|optimi[sz]|root cause|flaky|intermittent|"
-    r"mimari|tasarla|hata ayıkla|ayıkla|yeniden yapılandır|güvenlik|performans|incele)", re.IGNORECASE)
+    r"mimari|tasarla|hata ay[ıi]kla|ay[ıi]kla|yeniden yap[ıi]land[ıi]r|güvenlik|performans|incele)", re.IGNORECASE)
 # Light work, of two kinds. A small edit is small whatever it names ("fix the typo in the race handler");
 # a question is small only about nothing hard ("what is causing the memory leak" is a bug hunt).
 EDIT_WORDS = re.compile(
-    r"\b(typo|rename|comment|readme|docstring|bump|yazım hatası|yeniden adlandır)", re.IGNORECASE)
+    r"\b(typo|rename|comment|readme|docstring|bump|yaz[ıi]m hatas[ıi]|yeniden adland[ıi]r)", re.IGNORECASE)
 QUESTION_WORDS = re.compile(
-    r"\b(look up|lookup|what is|what does|where is|explain|summari[sz]e|nedir|nerede|açıkla|özetle)",
+    r"\b(look up|lookup|what is|what does|where is|explain|summari[sz]e|nedir|nerede|aç[ıi]kla|özetle)",
     re.IGNORECASE)
 WIDE_WORDS = re.compile(r"\b(across|whole|entire|every file|all files|codebase|tüm|bütün)", re.IGNORECASE)
 SHORT_TASK = 25  # words: a light word in a message longer than this is part of more work
@@ -156,7 +156,10 @@ def guess(message: str, reason: str = "") -> Route:
     nothing hard Haiku ("what is causing the memory leak" is a bug hunt); the rest Sonnet, a long
     message being a detailed task. Marked as a guess, and why the router was not asked, so it is
     never taken for the router's own."""
-    text = message.lower()
+    # Fold Turkish dotted uppercase İ -> i before lower() (avoiding Python's 'i\u0307' combining mark);
+    # the Turkish regex branches accept both 'ı' and 'i' so both uppercase Turkish ('AYIKLA', 'AÇIKLA')
+    # and uppercase English ('INVESTIGATE') match cleanly.
+    text = message.replace("İ", "i").lower()
     words = len(text.split())
     hard, edit, question = HARD_WORDS.findall(text), EDIT_WORDS.findall(text), QUESTION_WORDS.findall(text)
     wide = bool(WIDE_WORDS.search(text))

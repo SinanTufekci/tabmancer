@@ -85,7 +85,7 @@ def test_a_step_left_running_long_ago_is_not_believed(home):
 
 def test_a_fresh_write_ahead_log_counts_as_written(home):
     path = conversation(home, [3, 2], minutes_ago=60)
-    path.with_name(path.name + "-wal").write_bytes(b"")  # written just now
+    path.with_name(path.name + "-wal").write_bytes(b"wal frame")  # written just now
     assert agy.live_state(SID) == "busy"
 
 

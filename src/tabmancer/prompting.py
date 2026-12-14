@@ -52,9 +52,10 @@ def keys(session: Session) -> list[tuple[str, str]]:
 def launch_for(session: Session, prompt: str) -> Launch:
     """The session resumed with the prompt as its first message: a team's member as that member, one opened
     with an effort at that effort again (picks.resumed)."""
+    env = (("CLAUDE_CONFIG_DIR", session.account_dir),) if session.cli == "claude" and session.account_dir else ()
     return picks.resumed(teams.as_member(session, Launch(
         title=clip(f"{session.project}: {session.title}", TAB_TITLE_CHARS), cwd=session.cwd, mode=Mode.RESUME,
-        session_id=session.session_id, prompt=prompt, cli=session.cli)), context=session.context or 0)
+        session_id=session.session_id, prompt=prompt, cli=session.cli, env=env)), context=session.context or 0)
 
 
 @dataclass

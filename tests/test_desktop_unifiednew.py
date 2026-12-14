@@ -512,3 +512,22 @@ def test_apply_plan_ignores_model_rows_when_recommended_cli_is_disabled(qapp, wo
     ))
     assert dialog.session_form.cli == "claude"
     assert dialog.rows["model"].value == "sonnet" and dialog.rows["effort"].value == "medium"
+
+
+def test_quota_answer_updates_ready_indicator_and_relative_initial_folder_ticks(qapp, world, opened, monkeypatch, tmp_path):
+    # Relative initial_folder normalizes consistently and auto-ticks in the folder list.
+    rel_dir = tmp_path / "extra-proj"
+    rel_dir.mkdir()
+    monkeypatch.chdir(tmp_path)
+    dialog = opened.make(folder="extra-proj")
+    qapp.processEvents()
+    assert dialog.active_folders() == [str(rel_dir.resolve())]
+
+    # Background QUOTA answer updates the header ready/unavailable pill too.
+    dialog.cli_picked("agy")
+    monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: ("", "Neon out"))
+    dialog.refresh_view()
+    assert "unavailable" in text_of(dialog.ready)
+    monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: ("gemini-4-neon-high", "40% left"))
+    dialog.answered_by(dialog, "quota", True)
+    assert "ready" in text_of(dialog.ready)

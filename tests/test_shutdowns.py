@@ -82,3 +82,39 @@ def test_partial_agy_team_shutdown_expands_via_bus_bindings_and_skips_running(tm
 
     picked = shutdowns.open_at_shutdown([lead, panels, space_running], [moment])
     assert picked == {"agy-lead", "agy-panels"}
+
+
+def test_shutdown_expansion_matches_first_prompt_tag_skips_old_closed_member_and_drop_cleans_files(tmp_path):
+    """member_of falls back to [tabmancer:<team>-<member>] when bindings.json is missing; a member
+    closed days earlier is not resurrected; teams.drop removes stale role and bus files."""
+    folder = tmp_path / "shop"
+    folder.mkdir()
+    moment = datetime.now().replace(microsecond=0) - timedelta(minutes=1)
+    created = (moment - timedelta(days=5)).astimezone().isoformat(timespec="seconds")
+    team = replace(teams.new_team(
+        "shop", str(folder), "Upgrade UI",
+        teams.parse_members("lead: steer @agy; panels: tokens @agy; docs: guides @agy", lead_ok=True),
+    ), created=created)
+    teams.save({"shop": team})
+
+    lead = _member("agy-lead", str(folder), "Renamed Title", moment - timedelta(minutes=12),
+                   cli="agy", exit=Exit.UNKNOWN, status=Status.DONE)
+    lead.first_prompt = "[tabmancer:shop-lead] Plan the UI upgrade"
+    panels = _member("agy-panels", str(folder), "Tokens", moment - timedelta(seconds=10),
+                     cli="agy", exit=Exit.UNKNOWN, status=Status.DONE)
+    panels.first_prompt = "[tabmancer:shop-panels] Work on tokens"
+    docs_old = _member("agy-docs", str(folder), "Old docs", moment - timedelta(days=3),
+                       cli="agy", exit=Exit.UNKNOWN, status=Status.DONE)
+    docs_old.first_prompt = "[tabmancer:shop-docs] Write docs"
+
+    assert teams.member_of(lead) == (team, team.members[0])
+    picked = shutdowns.open_at_shutdown([lead, panels, docs_old], [moment])
+    assert picked == {"agy-lead", "agy-panels"}
+
+    # teams.drop cleans up stale role files and teambus directory
+    rfile = teams.role_file(team, team.members[0])
+    bdir = teambus.team_dir("shop")
+    teambus.install("shop", team.created, [m.name for m in team.members])
+    assert rfile is not None and rfile.is_file() and bdir.is_dir()
+    teams.drop("shop")
+    assert not rfile.exists() and not bdir.exists()

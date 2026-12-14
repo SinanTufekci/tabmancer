@@ -253,9 +253,9 @@ def clip(text: str, limit: int) -> str:
 
 
 def resumes(launch: Launch) -> bool:
-    """Whether it takes up a Claude Code session as it is (resume, auto-continue), where a second
+    """Whether it takes up a session as it is (resume, auto-continue), where a second
     process would write to the same transcript. A fork or a fresh session gets one of its own."""
-    return launch.cli == "claude" and launch.mode in (Mode.RESUME, Mode.AUTO) and bool(launch.session_id)
+    return launch.mode in (Mode.RESUME, Mode.AUTO) and bool(launch.session_id)
 
 
 def resume_account_warning(session: Session, account: accounts.ClaudeProfile | None = None) -> str:
@@ -393,7 +393,7 @@ def came_up_missing(ids: set[str], came_up: set[str], sessions: dict[str, Sessio
     ones seen open since): Claude Code would not resume one (its folder gone, say), and its tab says
     why. After a reboot, with a dozen tabs opening at once, one is easy to miss. None when all came up."""
     missing = [sessions[sid] for sid in ids if sid not in came_up and sid in sessions
-               and sessions[sid].exit is not Exit.RUNNING]
+               and sessions[sid].cli == "claude" and sessions[sid].exit is not Exit.RUNNING]
     if not missing:
         return None
     names = ", ".join(dict.fromkeys(s.project for s in missing))

@@ -449,4 +449,16 @@ def test_the_router_never_picks_for_codex(monkeypatch):
     assert "codex" not in router.CLIS
 
 
+@pytest.mark.parametrize(("message", "expected_model"), [
+    ("İNCELE BU KODU VE HATALARI BUL", "opus"),
+    ("HATA AYIKLA BU SERVİSTE", "opus"),
+    ("INVESTIGATE THE RACE CONDITION", "opus"),
+    ("README YAZIM HATASI DÜZELT", "haiku"),
+    ("BU FONKSİYONU AÇIKLA", "haiku"),
+])
+def test_turkish_and_english_uppercase_guess_matching(message, expected_model):
+    route = router.guess(message)
+    assert route.guessed and route.pick.model == expected_model
+
+
 # --- the n dialog --------------------------------------------------------------------------------

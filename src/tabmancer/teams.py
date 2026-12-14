@@ -27,7 +27,7 @@ import subprocess
 import time
 import unicodedata
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -400,6 +400,7 @@ def unlink_member(name: str, member: str, tries: int | None = None) -> tuple[Tea
         kept = [m for m in team.members if m.name != member]
         if len(kept) < 2:
             del saved[name]
+            _cleanup_team_files(name)
             return None, True
         if not was_peers and not any(m.lead for m in kept):
             kept[0] = replace(kept[0], lead=True)
@@ -619,10 +620,24 @@ def make(team: Team, tries: int | None = None) -> None:
         saved[team.name] = team
 
 
+def _cleanup_team_files(name: str) -> None:
+    """Remove stale role files and teambus folder after a team is deleted or dissolved."""
+    roles_dir = config_dir() / ROLES
+    if roles_dir.is_dir():
+        for path in roles_dir.glob(f"{name}-*.md"):
+            with suppress(OSError):
+                path.unlink()
+    bdir = teambus.team_dir(name)
+    if bdir.is_dir():
+        with suppress(OSError):
+            shutil.rmtree(bdir)
+
+
 def drop(name: str, tries: int | None = None) -> None:
     """A team deleted, the others as they are now (changing). Its sessions stay."""
     with changing(tries) as saved:
         saved.pop(name, None)
+    _cleanup_team_files(name)
 
 
 def not_saved_words(what: str, error: Busy, file: str = FILE) -> str:
@@ -1664,14 +1679,19 @@ def member_of(session: Session, saved: dict[str, Team] | None = None) -> tuple[T
         for member in team.members:
             if member.session_id and member.session_id == session.session_id:
                 return team, member
+    first_prompt_lower = (session.first_prompt or "").lower()
     for team in teams_map.values():
         if not in_team_folder(team, session.cwd) or not since_made(team, session):
             continue
         bindings = teambus.read_bindings(team.name) if session.cli != "claude" else {}
         for member in team.members:
-            if session.title == team.session_name(member):
+            sname = team.session_name(member)
+            if session.title == sname:
                 return team, member
-            if member.cli == session.cli and bindings.get(member.name, {}).get("session_id") == session.session_id:
+            if member.cli == session.cli and (
+                bindings.get(member.name, {}).get("session_id") == session.session_id
+                or (member.cli in ("agy", "codex") and f"[tabmancer:{sname}]".lower() in first_prompt_lower)
+            ):
                 return team, member
     return None
 
@@ -1693,15 +1713,17 @@ def as_member(session: Session, plain: Launch, saved: dict[str, Team] | None = N
     if found is None:
         return plain
     team, member = found
+    existing_keys = {k for k, _ in plain.env}
+    merged_env = (*plain.env, *(pair for pair in bus_env(team, member) if pair[0] not in existing_keys))
     if member.cli in ("agy", "codex"):
         role_file(team, member)
         bus_role = teambus.write_role_file(team.name, team.session_name(member), role(team, member))
         return replace(plain, title=f"{team.name}: {member.name}", options=options(team, member),
-                       env=bus_env(team, member), wrapper=_agy_wrapper(team, member),
+                       env=merged_env, wrapper=_agy_wrapper(team, member),
                        prompt=_first_prompt(team, member, bus_role, plain.prompt, resuming=True),
                        window=team_window(team.name))
     return replace(plain, title=f"{team.name}: {member.name}", options=options(team, member),
-                   env=bus_env(team, member), window=team_window(team.name))
+                   env=merged_env, window=team_window(team.name))
 
 
 def lead_last(sessions: list[Session], saved: dict[str, Team] | None = None) -> list[Session]:

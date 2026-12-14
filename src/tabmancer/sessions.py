@@ -1119,11 +1119,19 @@ def mark_live(session: Session, info: dict | None) -> None:
 
 
 def transcript_path(session_id: str) -> Path | None:
+    best: tuple[int, Path] | None = None
+    fallback: Path | None = None
     for folder, _name in claude_dirs():
-        found = next(iter(_glob(folder / "projects", f"*/{session_id}.jsonl")), None)
-        if found is not None:
-            return found
-    return None
+        for found in _glob(folder / "projects", f"*/{session_id}.jsonl"):
+            if fallback is None:
+                fallback = found
+            try:
+                mtime = found.stat().st_mtime_ns
+            except OSError:
+                continue
+            if best is None or mtime > best[0]:
+                best = (mtime, found)
+    return best[1] if best is not None else fallback
 
 
 # --- discovery --------------------------------------------------------------------
