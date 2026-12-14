@@ -367,6 +367,7 @@ class TopHud(GlassCard):
     scope_toggled = Signal(bool)  # True = show all recent sessions in Space, False = live open only
     search_changed = Signal(str)
     search_closed = Signal()
+    layout_changed = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(parent=parent, radius=float(look.RADIUS), bit_perch=False)
@@ -516,6 +517,7 @@ class TopHud(GlassCard):
         self.show_all_space = show_all
         self.scope_btn.setText("All nodes" if show_all else "Live only")
         self.adjustSize()
+        self.layout_changed.emit()
 
     def open_search(self, initial: str = "") -> None:
         self.search_input.setVisible(True)
@@ -524,12 +526,14 @@ class TopHud(GlassCard):
         self.search_input.setFocus()
         self.search_input.selectAll()
         self.adjustSize()
+        self.layout_changed.emit()
 
     def close_search(self, clear: bool = False) -> None:
         if clear:
             self.search_input.clear()
         self.search_input.hide()
         self.adjustSize()
+        self.layout_changed.emit()
 
     def set_counts(self, waiting: int, open_now: int, limited: int, total: int) -> None:
         self.needs_btn.setVisible(waiting > 0)
@@ -541,6 +545,7 @@ class TopHud(GlassCard):
             self.limit_btn.setText(f"▲ {limited} limit")
         self.list_btn.setText(f"☰ List ({total})" if total else "☰ List")
         self.adjustSize()
+        self.layout_changed.emit()
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
@@ -1081,6 +1086,7 @@ class NodeActionPill(GlassCard):
     """Floating hover quick-action pill over a Space node (zero-menu 1-click Focus/Resume/Reply/Handover/Close)."""
 
     action_triggered = Signal(str, str, str)  # action_id, team, session_id
+    hover_changed = Signal(bool)
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(radius=float(look.RADIUS), border_colour=PANEL_BORDER, bit_perch=False, parent=parent)
@@ -1097,6 +1103,7 @@ class NodeActionPill(GlassCard):
         row = QHBoxLayout(self)
         row.setContentsMargins(4, 3, 4, 3)
         row.setSpacing(4)
+        self._row = row
         r = look.RADIUS_SMALL
 
         def pill_btn(label: str, tip: str, slot, *, primary: bool = False, danger: bool = False) -> QPushButton:
@@ -1147,7 +1154,7 @@ class NodeActionPill(GlassCard):
     def _emit(self, action: str) -> None:
         self._hide_timer.stop()
         self.hide()
-        if self.session_id:
+        if self.session_id or (action == "start_team" and self.team):
             self.action_triggered.emit(action, self.team, self.session_id)
 
     def _on_focus(self) -> None:
@@ -1187,14 +1194,15 @@ class NodeActionPill(GlassCard):
         self.team = team
         self.session_id = session_id
         self.live = live
-        self.focus_btn.setVisible(live)
-        self.resume_btn.setVisible(not live)
+        has_sess = bool(session_id)
+        self.focus_btn.setVisible(has_sess and live)
+        self.resume_btn.setVisible(has_sess and not live)
         self.start_team_btn.setVisible(bool(team) and team_has_closed)
-        self.reply_btn.setVisible(True)
-        self.handover_btn.setVisible(live)
-        self.summary_btn.setVisible(True)
-        self.introduce_btn.setVisible(can_introduce)
-        self.pin_btn.setVisible(True)
+        self.reply_btn.setVisible(has_sess)
+        self.handover_btn.setVisible(has_sess and live)
+        self.summary_btn.setVisible(has_sess)
+        self.introduce_btn.setVisible(has_sess and can_introduce)
+        self.pin_btn.setVisible(has_sess)
         self.pin_btn.setText("Unpin" if pinned else "Pin")
         r = look.RADIUS_SMALL
         if pinned:
@@ -1209,12 +1217,18 @@ class NodeActionPill(GlassCard):
                 f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; }}"
                 f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
             )
-        self.unlink_btn.setVisible(can_unlink)
-        self.close_btn.setVisible(True)
+        self.unlink_btn.setVisible(has_sess and can_unlink)
+        self.close_btn.setVisible(has_sess)
         self.close_btn.setText("Close" if live else "Hide")
         self.close_btn.setToolTip("Close or hide this session (x)" if live else "Hide this closed session from list (x)")
 
-        if live and context >= 0.75:
+        self._row.setSpacing(4)
+        self.start_team_btn.setText("Resume team")
+        self.summary_btn.setText("Summary")
+        self.introduce_btn.setText("Introduce")
+        self.unlink_btn.setText("Unlink")
+
+        if has_sess and live and context >= 0.75:
             col = look.RED if context >= 0.85 else look.AMBER
             self.handover_btn.setText(f"Handover · {round(context * 100)}%")
             self.handover_btn.setStyleSheet(
@@ -1231,12 +1245,32 @@ class NodeActionPill(GlassCard):
             )
 
         self.adjustSize()
-        pw = self.sizeHint().width()
+        max_w = max(80, bounds.width() - 16)
+        if self.sizeHint().width() > max_w:
+            self._row.setSpacing(2)
+            self.start_team_btn.setText("Team")
+            self.summary_btn.setText("Sum")
+            self.introduce_btn.setText("Intro")
+            self.unlink_btn.setText("Cut")
+            if has_sess and live and context >= 0.75:
+                self.handover_btn.setText(f"HO · {round(context * 100)}%")
+            else:
+                self.handover_btn.setText("HO")
+            self.adjustSize()
+            if self.sizeHint().width() > max_w:
+                for sec in (self.introduce_btn, self.unlink_btn, self.summary_btn, self.pin_btn, self.reply_btn):
+                    if sec.isVisibleTo(self):
+                        sec.hide()
+                        self.adjustSize()
+                        if self.sizeHint().width() <= max_w:
+                            break
+        pw = min(max_w, self.sizeHint().width())
         ph = 28
         x = max(bounds.left() + 8, min(bounds.right() - pw - 8, anchor.x() - pw // 2))
         y = anchor.y() - ph - 12
         if y < SKY_TOP + (22 if team else 6):
             y = min(bounds.bottom() - ph - 66, anchor.y() + 34)
+        y = max(bounds.top() + 8, min(bounds.bottom() - ph - 8, y))
         self.setGeometry(x, y, pw, ph)
         self.show()
         self.raise_()
@@ -1247,11 +1281,17 @@ class NodeActionPill(GlassCard):
 
     def enterEvent(self, event) -> None:
         self._hide_timer.stop()
+        self.hover_changed.emit(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
+        self.hover_changed.emit(False)
         self.schedule_hide(160)
         super().leaveEvent(event)
+
+    def hideEvent(self, event) -> None:
+        self.hover_changed.emit(False)
+        super().hideEvent(event)
 
 
 class MinimapHud(GlassCard):
@@ -1271,6 +1311,9 @@ class MinimapHud(GlassCard):
         self._drag_bounds: QRectF | None = None
         self._view = QRectF(-100, -100, 200, 200)
         self._dragging = False
+        self._has_data = False
+        self._hud_insets: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+        self._canvas_size: tuple[int, int] = (0, 0)
         self.hide()
 
     def _active_bounds(self) -> QRectF:
@@ -1288,26 +1331,58 @@ class MinimapHud(GlassCard):
         oy = pad + (inner_h - bh * scale) / 2.0
         return scale, ox, oy, b
 
+    def set_occlusion(self, left_px: float, top_px: float, right_px: float, bottom_px: float,
+                      canvas_w: int, canvas_h: int) -> bool:
+        """Update pixel HUD occlusion bands so crop detection catches nodes hidden under side/bottom HUDs."""
+        self._hud_insets = (max(0.0, left_px), max(0.0, top_px), max(0.0, right_px), max(0.0, bottom_px))
+        self._canvas_size = (max(0, int(canvas_w)), max(0, int(canvas_h)))
+        return self._should_show()
+
+    def _should_show(self) -> bool:
+        if not self._has_data or not self._points:
+            return False
+        if self._dragging:
+            return True
+        view = self._view
+        cw, ch = self._canvas_size
+        left_px, top_px, right_px, bottom_px = self._hud_insets
+        if cw > 0 and ch > 0 and view.width() > 0.0 and view.height() > 0.0:
+            ux = view.width() / float(cw)
+            uy = view.height() / float(ch)
+            in_left = max(view.width() * 0.06, left_px * ux)
+            in_right = max(view.width() * 0.06, right_px * ux)
+            in_top = max(view.height() * 0.08, top_px * uy)
+            in_bottom = max(view.height() * 0.08, bottom_px * uy)
+        else:
+            in_left = in_right = view.width() * 0.14
+            in_top = in_bottom = view.height() * 0.08
+        if in_left + in_right >= view.width() * 0.85:
+            scale = (view.width() * 0.85) / max(1e-6, in_left + in_right)
+            in_left *= scale
+            in_right *= scale
+        if in_top + in_bottom >= view.height() * 0.85:
+            scale = (view.height() * 0.85) / max(1e-6, in_top + in_bottom)
+            in_top *= scale
+            in_bottom *= scale
+        safe = view.adjusted(in_left, in_top, -in_right, -in_bottom)
+        cropped = any(not safe.contains(QPointF(x, y)) for x, y, _, _ in self._points)
+        return len(self._points) >= 16 or cropped
+
     def update_state(self, data: tuple[list[tuple[float, float, str, bool]], QRectF, QRectF] | None) -> bool:
         """Update minimap geometry and return True when helpful (dragging, 16+ nodes, or any node cropped)."""
         if data is None:
+            self._has_data = False
             self._points = []
             return False
         pts, bounds, view = data
+        self._has_data = True
         self._points = pts
         self._view = view
         # Keep world bounds anchored to the constellation (never shift mid-drag!)
         if not self._dragging:
             self._world_bounds = bounds.adjusted(-28, -28, 28, 28)
         self.update()
-        if self._dragging:
-            return True
-        # Show when 16+ nodes OR any node sits outside the safe visible centre (cropped or behind HUDs)
-        inset_x = view.width() * 0.14
-        inset_y = view.height() * 0.08
-        safe = view.adjusted(inset_x, inset_y, -inset_x, -inset_y)
-        cropped = any(not safe.contains(QPointF(x, y)) for x, y, _, _ in pts)
-        return len(pts) >= 16 or cropped
+        return self._should_show()
 
     def _world_from_pos(self, pos: QPointF) -> tuple[float, float]:
         scale, ox, oy, b = self._transform()
@@ -1428,8 +1503,15 @@ class SpaceCanvas(QWidget):
         self.top_hud.mode_picked.connect(self.set_mode)
         self.top_hud.list_view_picked.connect(self.list_view_requested)
         self.top_hud.open_clicked.connect(self.open_clicked)
+        self.top_hud.layout_changed.connect(self.layout_huds)
         self.bottom_hud.stats.connect(self.stats_requested)
         self.right_hud.closed.connect(self.close_preview)
+        self.action_pill.hover_changed.connect(self._on_pill_hover_changed)
+
+    def _on_pill_hover_changed(self, hovered: bool) -> None:
+        graph = getattr(self._teams_space, "space", None)
+        if graph is not None and hasattr(graph, "set_pill_hovered"):
+            graph.set_pill_hovered(hovered)
 
     def bit_perches(self) -> tuple[QWidget, ...]:
         """Floating glass HUD widgets Bit can land, walk, and nap on."""
@@ -1476,7 +1558,7 @@ class SpaceCanvas(QWidget):
     def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
                           can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
                           team_has_closed: bool = False) -> None:
-        if self.mode != "space" or not session_id:
+        if self.mode != "space" or (not session_id and not (team and team_has_closed)):
             self.action_pill.hide()
             return
         self.action_pill.show_for(team, session_id, anchor, live=live, context=context,
@@ -1524,7 +1606,9 @@ class SpaceCanvas(QWidget):
         # Top HUD (centered live pulse + Space|List + optional inline search)
         tw = min(w - MARGIN * 2, self.top_hud.sizeHint().width() + 6)
         th = 36
-        place(self.top_hud, QRect(max(MARGIN, (w - tw) // 2), 10, tw, th))
+        top_rect = QRect(max(MARGIN, (w - tw) // 2), 10, tw, th)
+        place(self.top_hud, top_rect)
+        top_band = top_rect.adjusted(-4, 0, 4, 0)
 
         # Left HUD (starts at SKY_TOP so Bit has a real sky runway above it!)
         if self.left_hud.collapsed:
@@ -1535,9 +1619,14 @@ class SpaceCanvas(QWidget):
             max_h = max(240, h - SKY_TOP - 76)
             pref = 554 if not self.left_hud.tokens_folded else 412
             lh = min(max_h, pref)
-        place(self.left_hud, QRect(MARGIN, SKY_TOP, lw, lh))
+        left_rect = QRect(MARGIN, SKY_TOP, lw, lh)
+        place(self.left_hud, left_rect)
+        left_room = max(0, min(lw, top_band.left() - left_rect.left()))
+        self.left_hud.setProperty(bitpet.ROOM_LEFT, 0)
+        self.left_hud.setProperty(bitpet.ROOM_RIGHT, left_room)
 
         # Top-Right Up Next Activity HUD (when in Space mode & Preview closed; y=SKY_TOP Bit runway!)
+        aw = 0
         if self.mode == "space" and not self.preview_open:
             show_if(self.activity_hud, True)
             if self.activity_hud.collapsed:
@@ -1547,15 +1636,24 @@ class SpaceCanvas(QWidget):
                 aw = min(ACTIVITY_WIDTH, max(244, int(w * 0.24)))
                 rows_n = max(1, min(4, len(self.activity_hud._items)))
                 ah = min(max(126, h - SKY_TOP - 110), 54 + rows_n * 57)
-            place(self.activity_hud, QRect(w - aw - MARGIN, SKY_TOP, aw, ah))
+            act_rect = QRect(w - aw - MARGIN, SKY_TOP, aw, ah)
+            place(self.activity_hud, act_rect)
+            act_left = max(0, min(aw, top_band.right() + 1 - act_rect.left()))
+            self.activity_hud.setProperty(bitpet.ROOM_LEFT, act_left)
+            self.activity_hud.setProperty(bitpet.ROOM_RIGHT, aw)
         else:
             show_if(self.activity_hud, False)
 
         # Right contextual Preview drawer (starts at SKY_TOP for Bit roof!)
+        rw = 0
         if self.preview_open and self.right_hud.isVisible():
             rw = min(RIGHT_WIDTH, max(296, int(w * 0.30)))
             rh = max(260, h - SKY_TOP - 76)
-            place(self.right_hud, QRect(w - rw - MARGIN, SKY_TOP, rw, rh))
+            right_rect = QRect(w - rw - MARGIN, SKY_TOP, rw, rh)
+            place(self.right_hud, right_rect)
+            right_left = max(0, min(rw, top_band.right() + 1 - right_rect.left()))
+            self.right_hud.setProperty(bitpet.ROOM_LEFT, right_left)
+            self.right_hud.setProperty(bitpet.ROOM_RIGHT, rw)
 
         # Bottom action bar (wide central Bit runway!)
         bw = min(w - MARGIN * 2, self.bottom_hud.sizeHint().width() + 6)
@@ -1577,7 +1675,19 @@ class SpaceCanvas(QWidget):
         else:
             show_if(self.zoom_hud, False)
 
-        # Smart Auto Minimap: bottom-left below LeftHud, or beside LeftHud / above ZoomHud on shorter screens
+        # Update asymmetric HUD occlusion on MinimapHud before deciding visibility & placement
+        occ_left = float(lw + MARGIN * 2) if not self.left_hud.collapsed else 0.0
+        if self.preview_open and rw > 0:
+            occ_right = float(rw + MARGIN * 2)
+        elif self.activity_hud.isVisibleTo(self) and not self.activity_hud.collapsed:
+            occ_right = float(aw + MARGIN * 2)
+        else:
+            occ_right = 0.0
+        occ_wanted = self.minimap_hud.set_occlusion(occ_left, float(SKY_TOP), occ_right, float(bh + MARGIN * 2), w, h)
+        if self.minimap_hud._has_data:
+            self._minimap_wanted = occ_wanted
+
+        # Smart Auto Minimap: bottom-left below LeftHud, beside LeftHud, left of RightHud, or above ZoomHud
         if self.mode == "space" and self._minimap_wanted:
             mw, mh = self.minimap_hud.width(), self.minimap_hud.height()
             my = h - mh - MARGIN - 1
@@ -1588,6 +1698,12 @@ class SpaceCanvas(QWidget):
             elif MARGIN + lw + 10 + mw + 10 < bx:
                 place(self.minimap_hud, QRect(MARGIN + lw + 10, my, mw, mh))
                 placed = True
+            elif self.preview_open and rw > 0:
+                rx = w - rw - MARGIN - mw - MARGIN
+                ry = my if rx >= bx + bw + 10 else (h - bh - MARGIN - mh - 8)
+                if rx > MARGIN and (rx >= MARGIN + lw + 10 or ry > SKY_TOP + lh + 6) and ry > SKY_TOP:
+                    place(self.minimap_hud, QRect(rx, ry, mw, mh))
+                    placed = True
             elif not self.preview_open:
                 zh_eff = self.zoom_hud.height() + 8 if self.zoom_hud.isVisible() else 0
                 ry = h - mh - MARGIN - zh_eff - 1

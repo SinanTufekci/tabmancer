@@ -42,8 +42,7 @@ ACCENT = palette.THEMES[palette.DEFAULT_THEME][1]  # the dashboard's own orange
 
 
 def accent() -> str:
-    """The window's accent, always the dashboard's default theme's: one look here, no theme read or cycled (t and
-    config.json's theme are the terminal dashboard's)."""
+    """The window's one accent (the dashboard's own orange, independent of the terminal's theme)."""
     return ACCENT
 
 
@@ -191,6 +190,22 @@ def sheet(accent_colour: str) -> str:
     QMainWindow, QWidget#central {{ background: {GROUND}; }}
     QMainWindow::separator {{ background: transparent; width: 8px; height: 8px; }}
     QWidget {{ color: {TEXT}; }}
+    QDialog, QMessageBox {{ background: {GROUND}; color: {TEXT}; }}
+    QMessageBox QLabel {{ color: {TEXT}; background: transparent; }}
+    QPushButton {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE};
+                   border-radius: {RADIUS}px; padding: 5px 12px; }}
+    QPushButton:hover {{ background: {LIFTED}; border-color: {accent_colour}; }}
+    QPushButton:disabled {{ background: {HOVER}; color: {DIM}; }}
+    QPushButton:default {{ border-color: {accent_colour}; }}
+    QCheckBox {{ color: {TEXT}; spacing: 8px; background: transparent; }}
+    QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {LINE};
+                            border-radius: {RADIUS_SMALL}px; background: {CARD}; }}
+    QCheckBox::indicator:checked {{ background: {accent_colour}; border-color: {accent_colour}; }}
+    QComboBox {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE};
+                 border-radius: {RADIUS}px; padding: 4px 10px; }}
+    QComboBox:hover, QComboBox:focus {{ border-color: {accent_colour}; }}
+    QComboBox QAbstractItemView {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE};
+                                   selection-background-color: {LIFTED}; selection-color: {accent_colour}; }}
     QMenuBar {{ background: transparent; color: {TEXT}; padding: 4px 8px; }}
     QMenuBar::item {{ padding: 5px 10px; background: transparent; border-radius: {RADIUS_SMALL}px; }}
     QMenuBar::item:selected {{ background: {RAISED}; }}

@@ -148,3 +148,14 @@ def test_no_corner_in_the_window_is_rounder_than_a_card():
                             if isinstance(arg, ast.Constant) and isinstance(arg.value, int | float)
                             and arg.value > look.RADIUS]
     assert rounder == []
+
+
+def test_sheet_styles_dialogs_and_keeps_desktop_accent(monkeypatch):
+    from tabmancer import palette
+
+    monkeypatch.setattr(palette, "saved_theme", lambda: "tabmancer-black-green")
+    assert look.accent() == look.ACCENT
+
+    made = look.sheet(look.ACCENT)
+    for selector in ("QDialog", "QMessageBox", "QPushButton", "QCheckBox", "QComboBox"):
+        assert selector in made

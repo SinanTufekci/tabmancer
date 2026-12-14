@@ -778,7 +778,7 @@ class MainWindow(QMainWindow):
         self.filter_box.setFont(look.ui_font(9))
         self.filter_box.setPlaceholderText(FILTER_WORDS)
         self.filter_box.setClearButtonEnabled(True)
-        self.filter_box.setMinimumWidth(360)
+        self.filter_box.setMinimumWidth(220)
         self.filter_box.textChanged.connect(self.words_changed)
         self.filter_box.left.connect(self.back_to_board)
         row.addWidget(self.filter_box)
@@ -1200,6 +1200,7 @@ class MainWindow(QMainWindow):
         if key and len(words) >= search.SHORTEST and self.index is not None and key in self.said_in():
             found = self.index.snippet(key, words, width=2 * ROOM)
         why = {button: self.why_not(button) for button, _, _ in (*BUTTONS, *TEAM_BUTTONS)}
+        why["r"] = self.why_not("r")
         self.drawer.set_in_space(self.in_canvas_space())
         self.drawer.ticked = frozenset(self.selected)  # what its Enter opens
         self.drawer.set(self.snap, key or None, found, why)
@@ -2783,7 +2784,6 @@ class MainWindow(QMainWindow):
             self._update_wait.stop()
             self._update_wait = None
         # Fly Bit in from deep space (0.14x -> 2.65x perspective rush!) right up to the screen!
-        self.pet.hush()
         zoom = 2.65
         target_local = QPoint(self.width() // 2, max(265, int(self.height() * 0.69)))
         target_global = self.mapToGlobal(target_local)
@@ -2811,6 +2811,7 @@ class MainWindow(QMainWindow):
             if self.pet.life.arrived_at_hover() or self.pet.life.action != "hover":
                 wait.stop()
                 self._update_wait = None
+                self.pet.hush()
                 if not self.pet.at.isNull():
                     bubble.anchor_over(self.pet.at)
                 bubble.pop_in()
@@ -3335,7 +3336,7 @@ class MainWindow(QMainWindow):
                             can_unlink: bool, can_introduce: bool) -> None:
         if self.workspace_mode != "canvas" or self.canvas.mode != "space":
             return
-        if not session_id:
+        if not session_id and not team:
             self.canvas.schedule_hide_node_actions()
             return
         mapped = self.teams.space.mapTo(self.canvas, QPoint(round(pos.x()), round(pos.y())))
@@ -3347,7 +3348,7 @@ class MainWindow(QMainWindow):
                 team_has_closed = bool(actions.start_team(st.team, self.members_now(st), self.front.recent()).launches)
         self.canvas.show_node_actions(team, session_id, mapped, live=live, context=context,
                                       can_unlink=can_unlink, can_introduce=can_introduce,
-                                      pinned=self.teams.space.is_pinned(session_id),
+                                      pinned=bool(session_id) and self.teams.space.is_pinned(session_id),
                                       team_has_closed=team_has_closed)
 
     def canvas_node_action(self, action: str, team: str, session_id: str) -> None:

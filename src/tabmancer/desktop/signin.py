@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -489,10 +490,20 @@ class AccountsDialog(QDialog):
         p_head.addWidget(self.add_profile_btn)
         p_col.addLayout(p_head)
 
-        self.profiles_box = QVBoxLayout()
+        self.profiles_scroll = QScrollArea()
+        self.profiles_scroll.setObjectName("profiles-scroll")
+        self.profiles_scroll.setWidgetResizable(True)
+        self.profiles_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.profiles_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.profiles_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.profiles_scroll.setStyleSheet("QScrollArea#profiles-scroll { background: transparent; border: none; }")
+        profiles_host = QWidget()
+        profiles_host.setStyleSheet("background: transparent;")
+        self.profiles_box = QVBoxLayout(profiles_host)
         self.profiles_box.setContentsMargins(0, 0, 0, 0)
         self.profiles_box.setSpacing(4)
-        p_col.addLayout(self.profiles_box)
+        self.profiles_scroll.setWidget(profiles_host)
+        p_col.addWidget(self.profiles_scroll)
 
         self.profiles_empty = QLabel(
             "No config-dir profiles configured yet — add separate CLAUDE_CONFIG_DIR folders to track & resume across accounts."
@@ -546,7 +557,9 @@ class AccountsDialog(QDialog):
                 w.setParent(None)
                 w.deleteLater()
         self.profile_rows = []
-        self.profiles_empty.setVisible(not self.profiles)
+        has_profiles = bool(self.profiles)
+        self.profiles_empty.setVisible(not has_profiles)
+        self.profiles_scroll.setVisible(has_profiles)
         for idx, prof in enumerate(self.profiles):
             row = QFrame()
             row.setObjectName("profile-row")
@@ -611,6 +624,13 @@ class AccountsDialog(QDialog):
             outer.addWidget(rem_btn)
             self.profiles_box.addWidget(row)
             self.profile_rows.append(row)
+        if has_profiles:
+            self.profiles_box.activate()
+            host = self.profiles_scroll.widget()
+            content_h = max(40, host.sizeHint().height() if host is not None else 40)
+            self.profiles_scroll.setFixedHeight(min(content_h, 220))
+        else:
+            self.profiles_scroll.setFixedHeight(0)
         self.adjustSize()
 
     def _save_and_refresh_profiles(self, updated: list[ClaudeProfile]) -> None:

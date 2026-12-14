@@ -208,7 +208,43 @@ class Legend(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setFixedHeight(self.LINE * 2 + 6)
+        self._sync_height(220)
+
+    def _flow_lines(self, fm: QFontMetricsF, width: int) -> list[list[tuple[str, float, object]]]:
+        """Lay out mark items + atomic git suffix into rows that wrap instead of clipping off the right."""
+        max_x = max(80.0, float(width) - 8.0)
+        mark_pad = signs.room_for(fm) - 2
+        git_w = sum(fm.horizontalAdvance(sign) + 4 for sign in SIGNS) + 2 + fm.horizontalAdvance("git")
+        groups: list[list[tuple[str, float, object]]] = [
+            [("mark", mark_pad + fm.horizontalAdvance(words), (mark, words)) for mark, words in items]
+            for items in LEGEND
+        ]
+        groups[-1].append(("git", git_w, None))
+        rows: list[list[tuple[str, float, object]]] = []
+        for group in groups:
+            x = 8.0
+            row: list[tuple[str, float, object]] = []
+            for kind, item_w, payload in group:
+                if row and x + item_w > max_x:
+                    rows.append(row)
+                    row = []
+                    x = 8.0
+                row.append((kind, x, payload))
+                x += item_w + 14.0
+            if row:
+                rows.append(row)
+        return rows
+
+    def _sync_height(self, width: int) -> None:
+        fm = QFontMetricsF(look.ui_font(self.SIZE))
+        rows = self._flow_lines(fm, width)
+        target = self.LINE * max(2, len(rows)) + 6
+        if self.minimumHeight() != target or self.maximumHeight() != target:
+            self.setFixedHeight(target)
+
+    def resizeEvent(self, event) -> None:
+        self._sync_height(event.size().width())
+        super().resizeEvent(event)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -217,23 +253,24 @@ class Legend(QWidget):
         fm = QFontMetricsF(made)
         p.setFont(made)
         s = signs.size_for(fm)
-        for line, items in enumerate(LEGEND):
-            x, y = 8.0, self.LINE * line + self.LINE / 2 + 2
+        for line, row in enumerate(self._flow_lines(fm, self.width())):
+            y = self.LINE * line + self.LINE / 2 + 2
             baseline = y - fm.height() / 2 + fm.ascent()
-            for mark, words in items:
-                glyph, colour, _ = MARKS[mark]
-                signs.draw(p, glyph, x + s / 2, y, s, colour)
-                x += signs.room_for(fm) - 2
-                p.setPen(QColor(look.QUIET))
-                p.drawText(QPointF(x, baseline), words)
-                x += fm.horizontalAdvance(words) + 14
-            if line == len(LEGEND) - 1:  # git's signs, as the lines have them
-                for sign, (colour, _) in SIGNS.items():
-                    p.setPen(QColor(colour))
-                    p.drawText(QPointF(x, baseline), sign)
-                    x += fm.horizontalAdvance(sign) + 4
-                p.setPen(QColor(look.QUIET))
-                p.drawText(QPointF(x + 2, baseline), "git")
+            for kind, x, payload in row:
+                if kind == "mark":
+                    mark, words = payload  # type: ignore[misc]
+                    glyph, colour, _ = MARKS[mark]
+                    signs.draw(p, glyph, x + s / 2, y, s, colour)
+                    p.setPen(QColor(look.QUIET))
+                    p.drawText(QPointF(x + signs.room_for(fm) - 2, baseline), words)
+                else:
+                    gx = x
+                    for sign, (colour, _) in SIGNS.items():
+                        p.setPen(QColor(colour))
+                        p.drawText(QPointF(gx, baseline), sign)
+                        gx += fm.horizontalAdvance(sign) + 4
+                    p.setPen(QColor(look.QUIET))
+                    p.drawText(QPointF(gx + 2, baseline), "git")
         p.end()
 
 

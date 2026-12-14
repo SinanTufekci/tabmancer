@@ -103,11 +103,31 @@ def fitting(widths: list[int], room: int, spacing: int, most: int = PER_ROW) -> 
     return 1
 
 
+def _wrappable(text: str, *, limit: int = 16, chunk: int = 12) -> str:
+    """Insert zero-width break points inside unusually long unbroken tokens (paths, URLs, branches) so Qt's
+    RichText QLabel wraps instead of pushing Drawer wider than its viewport."""
+    parts: list[str] = []
+    for piece in text.split(" "):
+        if len(piece) <= limit:
+            parts.append(piece)
+            continue
+        for sep in ("/", "\\", "?", "&", "=", ":", "_"):
+            piece = piece.replace(sep, sep + "\u200b")
+        broken: list[str] = []
+        for seg in piece.split("\u200b"):
+            while len(seg) > chunk:
+                broken.append(seg[:chunk])
+                seg = seg[chunk:]
+            broken.append(seg)
+        parts.append("\u200b".join(broken))
+    return " ".join(parts)
+
+
 def cell_html(cell: sessionwords.Cell) -> str:
     """A row's words as HTML: a str as it is, parts each in its style."""
     if isinstance(cell, str):
-        return look.styled(cell, look.TEXT)
-    return "".join(look.styled(words, style) for words, style in cell)
+        return look.styled(_wrappable(cell), look.TEXT)
+    return "".join(look.styled(_wrappable(words), style) for words, style in cell)
 
 
 def rows_html(rows: list[sessionwords.Row]) -> str:
@@ -117,7 +137,8 @@ def rows_html(rows: list[sessionwords.Row]) -> str:
     out = []
     for label, cell in rows:
         out.append(f'<tr><td style="color:{look.MUTED};padding-right:10px" valign="top">'
-                   f"{escape(label)}</td><td>{cell_html(cell)}</td></tr>")
+                   f'{escape(label)}</td><td style="word-wrap:break-word;overflow-wrap:anywhere;">'
+                   f"{cell_html(cell)}</td></tr>")
     return f'<table cellspacing="0" cellpadding="1">{"".join(out)}</table>'
 
 

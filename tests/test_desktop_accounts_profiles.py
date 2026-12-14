@@ -223,5 +223,21 @@ def test_accounts_dialog_add_edit_remove_profiles_and_preserves_keyboard_nav(qap
     assert ":hover" in lbl.styleSheet()
     lbl.deleteLater()
 
+    # 4) Many profiles stay bounded in a scroll area so Sign in / Close remain in bounds
+    many_profiles = [
+        ClaudeProfile(name=f"Profile {i}", dir=str(tmp_path / f"prof-{i}"))
+        for i in range(8)
+    ]
+    accounts.save_claude_profiles(many_profiles)
+    dlg_many = AccountsDialog(holder, _sample_seen(), 0, look.ACCENT)
+    dlg_many.show()
+    qapp.processEvents()
+    assert dlg_many.profiles_scroll.isVisible()
+    assert dlg_many.profiles_scroll.height() <= 220
+    assert dlg_many.rect().contains(dlg_many.sign_in_btn.geometry())
+    assert dlg_many.rect().contains(dlg_many.close_btn.geometry())
+    dlg_many.close()
+    dlg_many.deleteLater()
+
     holder.deleteLater()
     qapp.processEvents()

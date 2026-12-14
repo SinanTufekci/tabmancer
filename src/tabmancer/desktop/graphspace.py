@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QFont,
     QFontMetricsF,
     QPainter,
@@ -54,7 +55,7 @@ from PySide6.QtGui import (
     QPolygonF,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QStackedLayout, QWidget
+from PySide6.QtWidgets import QApplication, QStackedLayout, QWidget
 
 from .. import accounts, clis
 from .. import viewmodel as VM
@@ -281,8 +282,12 @@ class Node:
         if self.account:
             acct_tag = clip(self.account, 12)
             sub = f"{sub} · {acct_tag}" if sub else acct_tag
+        sub_w = QFontMetricsF(px_font(WORDS["model"])).horizontalAdvance(sub) if sub else 0.0
+        if sub and self.live and self.context is not None and self.context >= 0.75:
+            pct_tag = f" · {round(self.context * 100)}%"
+            sub_w += QFontMetricsF(word_font(WORDS["model"], True, True)).horizontalAdvance(pct_tag)
         wide = max(QFontMetricsF(ui_px(WORDS["lead" if self.lead else "member"], True)).horizontalAdvance(self.name),
-                   QFontMetricsF(px_font(WORDS["model"])).horizontalAdvance(sub))
+                   sub_w)
         self.half, self.below = max(self.radius + 2, wide / 2 + 2), 2 * self.radius + (35 if sub else 20)
 
 
@@ -768,6 +773,8 @@ class GraphSpace(QWidget):
         self._last_flight_rects: list[QRect] = []  # previous frame's dirty rects to avoid particle smears
         self.pinned_positions: dict[str, tuple[float, float]] = {}  # session_id -> pinned world (x, y)
         self.hovered: str | None = None
+        self._pill_hovered: bool = False
+        self._left_while_pill: bool = False
         self.chosen: str | None = None
         self.focused: str | None = None  # the team eased onto (focus): the rest dimmed
         self.spotlight: str | None = None  # project spotlighted from PROJECTS rail (Canvas Mode)
@@ -842,6 +849,7 @@ class GraphSpace(QWidget):
         touched: set[str] = set()  # the teams whose links are made again
         activity_pulses: list[tuple[str, str]] = []
         restyled = False
+        hover_refresh = False
         # Detect sessions migrating across keys (e.g. lone '/sid' -> team 'shop/api') so they glide smoothly
         wanted_by_sid = {m.session: m.key for m in members if m.session}
         migrated: dict[str, tuple[float, float, str]] = {}
@@ -852,11 +860,15 @@ class GraphSpace(QWidget):
                     migrated[new_key] = (node.x, node.y, node.team)
                     if self.hovered == key:
                         self.hovered = new_key
+                        hover_refresh = True
                     if self.chosen == key:
                         self.chosen = new_key
                     self.drop(key)
                     touched.add(node.team)
                 else:
+                    if self.hovered == key:
+                        self.hovered = None
+                        hover_refresh = True
                     self.leave(node, now, animate=animate)
                     touched.add(node.team)
         for key, m in wanted.items():
@@ -875,6 +887,8 @@ class GraphSpace(QWidget):
             prev_activity = node.activity
             prev_state = node.state
             prev_live = node.live
+            prev_ctx = node.context
+            prev_session = node.session
             if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
                     node.context, node.activity, node.account, node.account_color) != (
                     m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity,
@@ -887,6 +901,10 @@ class GraphSpace(QWidget):
                     m.account, m.account_color)
                 node.measure()
                 restyled = True
+                if (key == self.hovered
+                        and (prev_live != m.live or prev_state != m.state
+                             or prev_session != m.session or prev_ctx != m.context)):
+                    hover_refresh = True
                 if animate:
                     if not prev_live and m.live:
                         self._spawn_arrival_fx(node, now, resumed=True)
@@ -937,6 +955,12 @@ class GraphSpace(QWidget):
             self.changed()
         elif restyled:
             self.redraw()
+        if hover_refresh:
+            if self.hovered is not None:
+                cur = self.space.nodes.get(self.hovered)
+                if cur is None or cur.gone is not None:
+                    self.hovered = None
+            self._emit_hover(self.hovered)
         for src_k, dst_k in activity_pulses:
             if dst_k in nodes and nodes[dst_k].gone is None:
                 self.send(src_k, dst_k)
@@ -1802,9 +1826,13 @@ class GraphSpace(QWidget):
     def resizeEvent(self, event) -> None:
         self.space.aspect = self.width() / max(1.0, self.view_height())
         self.cache = None
-        self.fitting = True
         if self.space.alive():
-            self.changed()  # the pull to the middle has a new shape
+            if self.fitting:
+                self.aim_fit()
+                self.changed()  # the pull to the middle has a new shape
+            else:
+                self.redraw()
+                self.viewport_changed.emit()
         else:
             self.wake(physics=False)
 
@@ -2748,11 +2776,11 @@ class GraphSpace(QWidget):
 
     def _emit_hover(self, key: str | None) -> None:
         n = self.space.nodes.get(key) if key else None
-        if n is not None and n.key != YOU and n.session:
-            has_rel = any(n.session in p for p in self.related_links)
-            can_unlink = bool(n.team) or has_rel
+        if n is not None and n.key != YOU and (n.session or n.team):
+            has_rel = bool(n.session) and any(n.session in p for p in self.related_links)
+            can_unlink = bool(n.session and (n.team or has_rel))
             team_live = sum(1 for m in self.space.alive() if n.team and m.team == n.team and m.live)
-            can_intro = bool(n.team) and team_live >= 2
+            can_intro = bool(n.team and n.session and team_live >= 2)
             self.node_hovered.emit(n.team, n.session, self.to_screen(n.x, n.y), n.live,
                                    float(n.context or 0.0), can_unlink, can_intro)
         else:
@@ -2798,6 +2826,7 @@ class GraphSpace(QWidget):
         return best
 
     def mouseMoveEvent(self, event) -> None:
+        self._left_while_pill = False
         point = event.position()
         if self.dragging is not None:
             n = self.space.nodes.get(self.dragging)
@@ -2888,7 +2917,7 @@ class GraphSpace(QWidget):
         """A dot clicked: a lead of a team not in focus eases onto its team (its card in the Preview); any
         other member is picked (the Preview follows it, d and H act on it), its team in focus; a lone
         session picked, the focus let go."""
-        if n.lead and n.team and n.team != self.focused:
+        if n.lead and n.team and n.team != self.focused and n.session:
             self.focus(n.team)
             self.team_picked.emit(n.team)
             return
@@ -2997,7 +3026,36 @@ class GraphSpace(QWidget):
         if self.node_at(event.position()) is None:
             self.fit()
 
+    @staticmethod
+    def _cursor_on_action_pill() -> bool:
+        w = QApplication.widgetAt(QCursor.pos())
+        while w is not None:
+            if w.objectName() == "canvas-node-action-pill":
+                return True
+            w = w.parentWidget()
+        return False
+
+    def set_pill_hovered(self, on: bool) -> None:
+        """Keep the hovered node highlight ring active while the pointer interacts with NodeActionPill."""
+        on = bool(on)
+        if self._pill_hovered == on:
+            return
+        self._pill_hovered = on
+        if not on and self._left_while_pill and self.hovered is not None and self.dragging is None:
+            self._left_while_pill = False
+            self.hovered = None
+            self._emit_hover(None)
+            self.redraw()
+
+    def enterEvent(self, event) -> None:
+        self._left_while_pill = False
+        super().enterEvent(event)
+
     def leaveEvent(self, event) -> None:
+        if self._pill_hovered or self._cursor_on_action_pill():
+            self._left_while_pill = True
+            return
+        self._left_while_pill = False
         if self.hovered is not None and self.dragging is None:
             self.hovered = None
             self._emit_hover(None)

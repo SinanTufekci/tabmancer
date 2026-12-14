@@ -790,6 +790,114 @@ def test_canvas_huds_list_controls_collapsed_left_clearance_and_team_start_butto
     qapp.processEvents()
 
 
+def test_minimap_docks_beside_preview_and_detects_asymmetric_hud_occlusion(qapp) -> None:
+    """Opening Preview (RightHud) must keep MinimapHud visible and count nodes behind RightHud as cropped."""
+    from PySide6.QtCore import QRectF
+
+    from tabmancer.desktop.spacecanvas import SpaceCanvas
+
+    canvas = SpaceCanvas("#d97757")
+    canvas.resize(1200, 640)  # height forces expanded LeftHud to fill bottom-left so preview slot is tested
+    canvas.show()
+    qapp.processEvents()
+
+    canvas.open_preview("Preview Target")
+    qapp.processEvents()
+    assert canvas.preview_open and canvas.right_hud.isVisible()
+
+    # Place one node cleanly centered and another behind RightHud (~20% from right edge of 1200px viewport)
+    view = QRectF(-600, -320, 1200, 640)
+    pts = [(0.0, 0.0, "#4db6a8", True), (360.0, 0.0, "#a08ce0", True)]
+    bounds = QRectF(-40, -40, 440, 80)
+    canvas.update_minimap((pts, bounds, view))
+    qapp.processEvents()
+
+    assert canvas.minimap_hud.isVisible()
+    mini_geo = canvas.minimap_hud.geometry()
+    assert mini_geo.right() < canvas.right_hud.geometry().left()
+    assert not mini_geo.intersects(canvas.left_hud.geometry())
+    assert not mini_geo.intersects(canvas.bottom_hud.geometry())
+
+    canvas.close()
+    canvas.deleteLater()
+    qapp.processEvents()
+
+
+def test_node_action_pill_unstarted_compact_width_and_top_hud_bit_clearance(qapp) -> None:
+    """NodeActionPill supports unstarted team Resume, constrains width on narrow canvases, and Bit perch
+    spans on top HUDs never overlap TopHud."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF
+    from PySide6.QtGui import QEnterEvent
+
+    from tabmancer.desktop import bitpet
+    from tabmancer.desktop.graphspace import GraphSpace, Member
+    from tabmancer.desktop.spacecanvas import SpaceCanvas
+
+    canvas = SpaceCanvas("#d97757")
+    space = GraphSpace()
+    space.set_canvas_mode(True)
+
+    class _SpaceHost:
+        def __init__(self, gs: GraphSpace) -> None:
+            self.space = gs
+
+    canvas._teams_space = _SpaceHost(space)
+    canvas.resize(440, 520)
+    canvas.show()
+    qapp.processEvents()
+
+    fired: list[tuple[str, str, str]] = []
+    canvas.action_pill.action_triggered.connect(lambda a, t, s: fired.append((a, t, s)))
+
+    # 1. Unstarted team member (session == '') with closed teammates shows Resume team & emits start_team
+    canvas.show_node_actions("shop", "", QPoint(220, 260), live=False, context=0.0, team_has_closed=True)
+    qapp.processEvents()
+    assert canvas.action_pill.isVisible() and canvas.action_pill.start_team_btn.isVisible()
+    canvas.action_pill.start_team_btn.click()
+    assert fired == [("start_team", "shop", "")]
+
+    # 2. All buttons enabled on narrow 440px width must stay inside [8, width - 8] with Close preserved
+    canvas.show_node_actions("shop", "sid-1", QPoint(220, 260), live=True, context=0.88,
+                             can_unlink=True, can_introduce=True, pinned=True, team_has_closed=True)
+    qapp.processEvents()
+    pill = canvas.action_pill
+    assert pill.geometry().left() >= 8
+    assert pill.geometry().right() <= canvas.width() - 8
+    assert pill.focus_btn.isVisible() and pill.close_btn.isVisible()
+
+    # 3. GraphSpace hover lock stays active while cursor enters pill and clears on pill leave
+    space.set_members([Member("shop", "lead", True, "working", "claude", "opus", session="sid-1", live=True)])
+    space.hovered = "shop/lead"
+    pill.enterEvent(QEnterEvent(QPointF(4, 4), QPointF(4, 4), QPointF(4, 4)))
+    assert space._pill_hovered is True
+    space.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert space.hovered == "shop/lead"
+    pill.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert space._pill_hovered is False
+    assert space.hovered is None
+
+    # 4. Opening inline search in TopHud keeps LeftHud / ActivityHud Bit spans clear of TopHud
+    canvas.resize(900, 620)
+    canvas.top_hud.open_search("test")
+    qapp.processEvents()
+    top_geo = canvas.top_hud.geometry()
+    for hud in (canvas.left_hud, canvas.activity_hud):
+        if hud.isVisible():
+            r_left = hud.property(bitpet.ROOM_LEFT)
+            r_right = hud.property(bitpet.ROOM_RIGHT)
+            assert r_left is not None and r_right is not None
+            if r_right > r_left:
+                span_left = hud.x() + r_left
+                span_right = hud.x() + r_right
+                assert span_right <= top_geo.left() or span_left >= top_geo.right()
+
+    canvas.close()
+    canvas.deleteLater()
+    space.deleteLater()
+    qapp.processEvents()
+
+
+
 
 
 

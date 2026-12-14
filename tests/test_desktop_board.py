@@ -246,3 +246,13 @@ def test_double_clicking_a_card_emits_open_requested(qapp, shown_board):
         Qt.KeyboardModifier.NoModifier,
     ))
     assert opened == ["asks"]
+
+
+def test_pinned_ticked_card_paints_cleanly_in_narrow_lane(qapp, shown_board):
+    snap = world(pinned=frozenset({"asks"}))
+    shown = shown_board(snap)
+    col = shown.views["waiting"].column
+    shown.cards["asks"].tick = "●"
+    col.resize(150, 300)
+    qapp.processEvents()
+    assert not col.grab().isNull()

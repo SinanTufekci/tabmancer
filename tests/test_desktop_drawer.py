@@ -237,3 +237,15 @@ def test_team_in_space_promotes_start_rest_and_extra_actions(qapp, side):
     rename_btn.click()
     handover_btn.click()
     assert act_keys == ["r"] and extras == ["handover:agy"]
+
+
+def test_long_unbroken_metadata_wraps_within_narrow_drawer(qapp, side):
+    long_path = "C:/Users/verylongusername/projects/tabmancer/worktrees/feature-super-long-unbroken-branch-name/file.py"
+    side.resize(220, 500)
+    side.facts.setText(drawer.rows_html([("dir", long_path), ("branch", "feature/" + "x" * 60)]))
+    side.said.setText(drawer.rows_html([("said", "https://example.com/" + "segment/" * 8)]))
+    qapp.processEvents()
+    room = side.viewport().width()
+    assert side.facts.minimumSizeHint().width() <= room
+    assert side.said.minimumSizeHint().width() <= room
+    assert side.widget().width() <= room

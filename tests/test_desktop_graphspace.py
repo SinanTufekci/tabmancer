@@ -1384,6 +1384,75 @@ def test_team_header_right_click_emits_team_menu_and_unstarted_members_show_in_a
     assert space.aim.x > cx_sym  # camera moves right so cluster shifts left into unobstructed sky
 
 
+def test_resize_preserves_manual_pan_zoom_and_node_measure_includes_context(qapp):
+    """Window resize must keep user pan/zoom intact when fitting is False, and Node.measure() accounts for >=75% context."""
+    space, _clock = two_teams(qapp, size=(900, 600))
+    space.zoom_by(2.2)
+    space.pan_to_world(space.aim.x + 140.0, space.aim.y - 80.0)
+    space.snap_still()
+    assert space.fitting is False
+    saved_cam = (space.aim.x, space.aim.y, space.aim.s)
+
+    vp_signals: list[bool] = []
+    space.viewport_changed.connect(lambda: vp_signals.append(True))
+    space.resize(740, 520)
+    assert space.fitting is False
+    assert (space.aim.x, space.aim.y, space.aim.s) == saved_cam
+    assert vp_signals
+
+    n_low = G.Node("t/a", "t", "a", False, 0.0, 0.0, 0.0, model="sonnet 5.5", live=True, context=0.20)
+    n_high = G.Node("t/b", "t", "b", False, 0.0, 0.0, 0.0, model="sonnet 5.5", live=True, context=0.88)
+    n_low.measure()
+    n_high.measure()
+    assert n_high.half > n_low.half
+
+
+def test_unstarted_hover_click_pill_lock_and_live_refresh(qapp):
+    """Unstarted placeholders emit node_hovered and open Team Card on lead click; set_pill_hovered keeps the
+    hover highlight across leaveEvent; set_members refreshes hover state when hovered node flips live/dead."""
+    from PySide6.QtCore import QEvent
+
+    view = team_view("shop", VM.MemberView("lead", True, "", "", "closed", "not started", "done", cli="claude"),
+                     member_view("api", tone="working"))
+    snap = snapshot(view)
+    told, links = G.members_of(snap, include_recent=True)
+    space, clock = made(qapp, told, links, size=(960, 620))
+    space.set_canvas_mode(True)
+    run(space, clock)
+
+    hovers: list[tuple[str, str, bool]] = []
+    picked: list[tuple[str, str]] = []
+    space.node_hovered.connect(lambda t, s, _pt, live, _c, _u, _i: hovers.append((t, s, live)))
+    space.picked.connect(lambda t, s: picked.append((t, s)))
+
+    # Hovering unstarted lead emits team with empty session; clicking unfocused unstarted lead emits picked('shop', '')
+    hover(space, screen(space, "shop/lead"))
+    assert hovers[-1] == ("shop", "", False)
+    space.clicked(space.space.nodes["shop/lead"])
+    assert picked == [("shop", "")]
+
+    # Pill hover lock keeps node highlighted across GraphSpace leaveEvent and releases cleanly after
+    hover(space, screen(space, "shop/api"))
+    assert space.hovered == "shop/api"
+    space.set_pill_hovered(True)
+    space.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert space.hovered == "shop/api"
+    space.set_pill_hovered(False)
+    assert space.hovered is None
+
+    # Re-hover shop/api, then flip live->False via set_members: node_hovered refreshes immediately
+    hover(space, screen(space, "shop/api"))
+    assert hovers[-1] == ("shop", "id-api", True)
+    updated = [
+        G.Member(m.team, m.name, m.lead, "idle", m.cli, "closed", m.colour, m.session, m.project, live=False)
+        if m.key == "shop/api" else m
+        for m in told
+    ]
+    space.set_members(updated, links)
+    assert hovers[-1] == ("shop", "id-api", False)
+
+
+
 
 
 

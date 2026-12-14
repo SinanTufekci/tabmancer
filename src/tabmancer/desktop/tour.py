@@ -216,7 +216,10 @@ class TourOverlay(QWidget):
         if host is None:
             return
         w, h = host.width(), host.height()
-        cw, ch = self.width(), self.sizeHint().height()
+        cw = min(452, max(280, w - 28))
+        if self.width() != cw:
+            self.setFixedWidth(cw)
+        ch = self.sizeHint().height()
         self.resize(cw, ch)
         anchor = TOUR_STEPS[self.step].anchor
         if anchor == "top":
@@ -269,7 +272,7 @@ class TourOverlay(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
         path = QPainterPath()
-        path.addRoundedRect(r, 8.0, 8.0)
+        path.addRoundedRect(r, float(look.RADIUS), float(look.RADIUS))
         p.fillPath(path, QColor(18, 19, 24, 246))
         p.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
         p.drawPath(path)
@@ -370,7 +373,10 @@ class UpdateBubble(QWidget):
         if host is None:
             return
         w, h = host.width(), host.height()
-        cw, ch = self.width(), self.sizeHint().height()
+        cw = min(404, max(280, w - 28))
+        if self.width() != cw:
+            self.setFixedWidth(cw)
+        ch = self.sizeHint().height()
         self.resize(cw, ch)
         if bit_rect is not None and not bit_rect.isNull():
             cx = bit_rect.center().x()
@@ -505,7 +511,7 @@ class UpdateBubble(QWidget):
             QPointF(cx + 10.0, body.bottom() - 1.0),
         ])
         path = QPainterPath()
-        path.addRoundedRect(body, 9.0, 9.0)
+        path.addRoundedRect(body, float(look.RADIUS), float(look.RADIUS))
         tail_path = QPainterPath()
         tail_path.addPolygon(tail)
         merged = path.united(tail_path)

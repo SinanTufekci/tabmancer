@@ -283,19 +283,24 @@ class Column(QWidget):
                 p.setFont(head)
                 p.setPen(QColor(self.accent))
                 tick_w = fm_head.horizontalAdvance(f"{card.tick} ")
-                p.drawText(QRectF(left, y, tick_w, fm_head.height()), Qt.AlignmentFlag.AlignVCenter, card.tick)
+                if room > 0:
+                    p.drawText(QRectF(left, y, min(tick_w, room), fm_head.height()),
+                               Qt.AlignmentFlag.AlignVCenter, card.tick)
                 head_x, room = left + tick_w, room - tick_w
             if card.pinned:
                 p.setFont(head)
                 p.setPen(QColor(self.accent))
                 star_w = fm_head.horizontalAdvance("★ ")
-                p.drawText(QRectF(right - corner_w - 6 - star_w, y, star_w, fm_head.height()),
-                           Qt.AlignmentFlag.AlignVCenter, "★")
-                room -= star_w
+                star_x = right - corner_w - 6 - star_w
+                if room >= star_w and star_x >= head_x:
+                    p.drawText(QRectF(star_x, y, star_w, fm_head.height()),
+                               Qt.AlignmentFlag.AlignVCenter, "★")
+                    room -= star_w
             p.setFont(head)
             p.setPen(QColor(card.head_colour))
-            p.drawText(QRectF(head_x, y, room, fm_head.height()), Qt.AlignmentFlag.AlignVCenter,
-                       fm_head.elidedText(card.head, Qt.TextElideMode.ElideRight, room))
+            if room > 0:
+                p.drawText(QRectF(head_x, y, room, fm_head.height()), Qt.AlignmentFlag.AlignVCenter,
+                           fm_head.elidedText(card.head, Qt.TextElideMode.ElideRight, room))
             y += fm_head.height() + 5
             p.setFont(title)
             p.setPen(QColor(look.TEXT))

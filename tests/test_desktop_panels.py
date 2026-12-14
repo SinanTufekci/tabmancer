@@ -273,3 +273,41 @@ def test_tour_overlay_uses_dynamic_accent_and_left_rail_anchor(qapp, tmp_path, m
             win.close()
             win.deleteLater()
             qapp.processEvents()
+
+
+def test_legend_wraps_when_narrow_and_tour_bubbles_clamp_to_narrow_parent(qapp) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from tabmancer.desktop import tour
+
+    legend = rail.Legend()
+    legend.show()
+    legend.resize(220, legend.height())
+    qapp.processEvents()
+    wide_h = legend.height()
+    assert wide_h == rail.Legend.LINE * 2 + 6
+    legend.resize(105, legend.height())
+    qapp.processEvents()
+    assert legend.height() > wide_h
+    assert not legend.grab().isNull()
+    legend.close()
+    legend.deleteLater()
+
+    host = QWidget()
+    host.resize(340, 480)
+    host.show()
+    overlay = tour.TourOverlay(host, look.ACCENT)
+    overlay.reposition()
+    assert overlay.width() <= 340 - 28
+    assert overlay.x() >= 14 and overlay.x() + overlay.width() <= host.width() - 14
+
+    bubble = tour.UpdateBubble(host, look.ACCENT, "9.9.9", "uv tool upgrade tabmancer")
+    bubble.anchor_over()
+    assert bubble.width() <= 340 - 28
+    assert not overlay.grab().isNull()
+    assert not bubble.grab().isNull()
+    overlay.deleteLater()
+    bubble.deleteLater()
+    host.close()
+    host.deleteLater()
+    qapp.processEvents()
