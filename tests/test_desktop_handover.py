@@ -183,6 +183,47 @@ def test_a_handover_that_fails_is_said_and_its_claim_given_back(qapp, window, mo
     assert look.RED in shown.bit_line.styleSheet()
 
 
+def test_cross_cli_handover_failure_clears_handover_target_and_dialog_buttons_work(qapp, window, monkeypatch):
+    from tabmancer import agy
+
+    shown = window()
+    read(qapp, shown)
+    session = closed_one(shown)
+
+    # Clickable Confirm and Cancel buttons keep focus on the ways list.
+    answers: list[str] = []
+    asked = HandoverDialog(shown, session, answers.append, shown.accent)
+    asked.open()
+    assert asked.focusWidget() is asked.ways
+    assert asked.confirm_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert asked.cancel_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    asked.ways.setCurrentRow(1)
+    QTest.mouseClick(asked.confirm_btn, Qt.MouseButton.LeftButton)
+    assert answers == ["transcript"] and not asked.isVisible()
+
+    cancelled = HandoverDialog(shown, session, answers.append, shown.accent)
+    cancelled.open()
+    QTest.mouseClick(cancelled.cancel_btn, Qt.MouseButton.LeftButton)
+    assert answers == ["transcript"] and not cancelled.isVisible()
+
+    # Cross-CLI handover failure must clear engine.state.handover_targets[sid].
+    monkeypatch.setattr(agy, "installed", lambda: True)
+    monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: (agy.DEFAULT_CHAIN[0], ""))
+    let_go: list[str] = []
+
+    def fails(old, how, now, member_of):
+        raise actions.ActionError(f"{old.project} was not handed over: digest failed.")
+
+    monkeypatch.setattr(actions, "write_handover", fails)
+    monkeypatch.setattr(actor, "let_go", let_go.append)
+    shown.engine.handover(session, "transcript", target_cli="agy")
+    assert shown.engine.state.handover_targets.get(session.session_id) == "agy"
+    until(qapp, lambda: let_go)
+    shown.front.settle()
+    qapp.processEvents()
+    assert session.session_id not in shown.engine.state.handover_targets
+
+
 def test_the_thread_asks_the_window_how_the_session_is_now(qapp, window, monkeypatch):
     """Just before the old session closes, its thread asks the window's thread how the session and the
     open ones are now; a window that does not answer has it left open."""

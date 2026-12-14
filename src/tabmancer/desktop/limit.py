@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QDialog, QFrame, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from .. import limitwords
 from . import look
@@ -72,12 +72,42 @@ class LimitDialog(QDialog):
         box.addWidget(self.not_here)
         self.note = label("", wrap=True)
         box.addWidget(self.note)
-        box.addWidget(label(keys_html(limitwords.KEY_PAIRS)))
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 4, 0, 0)
+        foot.setSpacing(8)
+        foot.addWidget(label(keys_html(limitwords.KEY_PAIRS)))
+        foot.addStretch(1)
+        self.cancel_btn = self._button("Cancel", primary=False)
+        self.cancel_btn.clicked.connect(self.reject)
+        self.confirm_btn = self._button("Continue  Enter", primary=True)
+        self.confirm_btn.clicked.connect(lambda: self.choose_way())
+        foot.addWidget(self.cancel_btn)
+        foot.addWidget(self.confirm_btn)
+        box.addLayout(foot)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QFrame#listed {{ background:{look.BLACK}; border:none; }}")
         self.finished.connect(self.deleteLater)
         fit_height(self)  # its picked row's lines whole at its smallest
         self.draw()
+
+    def _button(self, text: str, *, primary: bool) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setFont(look.ui_font(9, bold=primary))
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        if primary:
+            btn.setStyleSheet(
+                f"QPushButton {{ color:{look.GROUND}; background:{self.accent}; border:1px solid {self.accent};"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 12px; font-weight:600; }}"
+                f"QPushButton:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; }}"
+            )
+        else:
+            btn.setStyleSheet(
+                f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 11px; }}"
+                f"QPushButton:hover {{ background:{look.LIFTED}; }}"
+            )
+        return btn
 
     def rows(self, box: QVBoxLayout, count: int, click, pick: bool = False) -> list[Row]:
         listed = QFrame()

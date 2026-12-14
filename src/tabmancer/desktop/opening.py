@@ -15,6 +15,7 @@ is the acting dashboard's.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -23,7 +24,18 @@ from functools import partial
 
 from PySide6.QtCore import QObject, Signal
 
-from .. import actions, claudeupdate, errorlog, launch, openings, prompting, workspaces, workspacewords
+from .. import (
+    actions,
+    agy,
+    claudeupdate,
+    clis,
+    errorlog,
+    launch,
+    openings,
+    prompting,
+    workspaces,
+    workspacewords,
+)
 from ..launch import Launch, Mode, default_mode
 from ..sessions import Session, Status
 from ..store import DashSnapshot, live_entries
@@ -45,9 +57,16 @@ def run_in_background(one: Launch) -> str:
 
 
 def live_ids(background: dict[str, dict]) -> set[str]:
-    """The sessions a Claude process has open now: the pid files, and the background ones of the last
-    full read (they have none), asked just before the tabs open, as the terminal dashboard asks."""
-    return set(live_entries(False, background)[0])
+    """The sessions a Claude or Antigravity process has open now: Claude's pid files and kept
+    background sessions, plus open Antigravity conversations when Antigravity is enabled, asked
+    just before tabs open so open_elsewhere avoids duplicating an already-running tab."""
+    ids = set(live_entries(False, background)[0])
+    with contextlib.suppress(Exception):
+        if "agy" in clis.enabled():
+            opened = agy.open_conversations()
+            if opened:
+                ids |= opened
+    return ids
 
 
 def opened_note(opened: actions.Opened) -> actions.Note | None:

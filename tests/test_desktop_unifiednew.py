@@ -469,3 +469,46 @@ def test_improve_and_route_labels_reflect_active_backend_dynamically(qapp, world
     dialog.route_since = dialog.clock()
     dialog.show_route_banner()
     assert "Routing with Antigravity · Neon (High)" in text_of(dialog.route_banner)
+
+
+def test_agy_out_of_quota_or_not_installed_blocks_submit_and_keeps_prompt(qapp, world, opened, monkeypatch):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText("Keep this multi-line prompt intact\nsecond line")
+    dialog.cli_picked("agy")
+    qapp.processEvents()
+
+    # All chain models out of quota: ready pill shows unavailable and submit does not close dialog.
+    monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: ("", "Neon and Hydrogen out"))
+    dialog.refresh_view()
+    assert "unavailable" in text_of(dialog.ready)
+    dialog.submit(force=True)
+    assert not dialog.answered and dialog.isVisible() and opened.sessions == []
+    assert "Neon and Hydrogen out" in text_of(dialog.note)
+    assert "Keep this multi-line prompt intact" in dialog.prompt.toPlainText()
+
+    # Antigravity not installed: also blocks submit cleanly and keeps prompt.
+    monkeypatch.setattr(agy, "installed", lambda: False)
+    dialog.refresh_view()
+    assert "unavailable" in text_of(dialog.ready)
+    dialog.submit(force=True)
+    assert not dialog.answered and dialog.isVisible() and opened.sessions == []
+    assert "not installed" in text_of(dialog.note)
+    assert "Keep this multi-line prompt intact" in dialog.prompt.toPlainText()
+
+
+def test_apply_plan_ignores_model_rows_when_recommended_cli_is_disabled(qapp, world, opened, monkeypatch):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.cli_picked("claude")
+    dialog.rows["model"].pick("sonnet")
+    dialog.rows["effort"].pick("medium")
+    qapp.processEvents()
+
+    monkeypatch.setattr(clis, "enabled", lambda: ["claude"])
+    dialog.apply_plan(unirouter.Plan(
+        kind=unirouter.SINGLE,
+        why="Use codex",
+        cli="codex",
+        pick=picks.Pick(model="gpt-5.4"),
+    ))
+    assert dialog.session_form.cli == "claude"
+    assert dialog.rows["model"].value == "sonnet" and dialog.rows["effort"].value == "medium"

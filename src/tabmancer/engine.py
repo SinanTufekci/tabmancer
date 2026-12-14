@@ -593,6 +593,10 @@ class Engine:
         self.front.say_note(handoverwords.handed_note(session, left_open))
         self.tell(alerts.handed_event(session.project))
 
+    def handover_failed(self, session_id: str) -> None:
+        """Clear any pending cross-CLI handover target when writing a handover fails."""
+        self.state.handover_targets.pop(session_id, None)
+
     def team_handover(self, team: teams.Team, members: dict[str, Session | None]) -> None:
         """h on a team's row or in its view. Twice: the whole team handed over (Front.hand_over_team). A
         handover its lead wrote already, the team still closed, is shown again, not written again."""

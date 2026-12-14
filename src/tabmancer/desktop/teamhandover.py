@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut, QShowEvent
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from .. import handoverwords, picks, teams
 from ..newforms import CAP_SHORT
@@ -74,7 +74,18 @@ class TeamHandoverDialog(QDialog):
         self.warning = label("", wrap=True)
         self.warning.hide()
         box.addWidget(self.warning)
-        box.addWidget(label(keys_html(HINT)))
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 4, 0, 0)
+        foot.setSpacing(8)
+        foot.addWidget(label(keys_html(HINT)))
+        foot.addStretch(1)
+        self.cancel_btn = self._button("Cancel", accent, primary=False)
+        self.cancel_btn.clicked.connect(self.reject)
+        self.start_btn = self._button("Start new team  Ctrl+S", accent, primary=True)
+        self.start_btn.clicked.connect(self.start)
+        foot.addWidget(self.cancel_btn)
+        foot.addWidget(self.start_btn)
+        box.addLayout(foot)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}")
         QWidget.setTabOrder(self.lineup, self.cap)
         QWidget.setTabOrder(self.cap, self.text)
@@ -84,6 +95,25 @@ class TeamHandoverDialog(QDialog):
         self.finished.connect(self.closed)
         self.finished.connect(self.deleteLater)
         self.show_preview()
+
+    def _button(self, text: str, accent: str, *, primary: bool) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setFont(look.ui_font(9, bold=primary))
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        if primary:
+            btn.setStyleSheet(
+                f"QPushButton {{ color:{look.GROUND}; background:{accent}; border:1px solid {accent};"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 12px; font-weight:600; }}"
+                f"QPushButton:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; }}"
+            )
+        else:
+            btn.setStyleSheet(
+                f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 11px; }}"
+                f"QPushButton:hover {{ background:{look.LIFTED}; }}"
+            )
+        return btn
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)

@@ -137,3 +137,20 @@ def test_a_conversation_from_another_organisation_picks_the_handover_first_and_s
     QTest.keyClick(dialog, Qt.Key.Key_Escape)
     assert got == [] and not dialog.isVisible()
     parent.deleteLater()
+
+
+def test_clickable_confirm_and_cancel_buttons_keep_keyboard_focus(qapp):
+    parent = QWidget()
+    dialog = LimitDialog(parent, asked(), look.ORANGE)
+    got = chosen_of(dialog)
+    assert dialog.confirm_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert dialog.cancel_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    dialog.click_way(1)  # handover
+    QTest.mouseClick(dialog.confirm_btn, Qt.MouseButton.LeftButton)
+    assert got == [("handover", ["big", "small"])] and not dialog.isVisible()
+
+    second = LimitDialog(parent, asked(), look.ORANGE)
+    got2 = chosen_of(second)
+    QTest.mouseClick(second.cancel_btn, Qt.MouseButton.LeftButton)
+    assert got2 == [] and not second.isVisible()
+    parent.deleteLater()

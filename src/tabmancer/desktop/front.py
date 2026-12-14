@@ -127,7 +127,7 @@ class WindowFront(QObject):
     may run before Claude Code sessions open from here (never over the demo's made-up ones)."""
 
     handed = Signal(object, str, str)  # a handover written: the old session, the handover, why it is still open
-    failed = Signal(str)  # a handover that was not written or not closed: why
+    failed = Signal(str, str)  # a handover that was not written or not closed: (why, session_id)
     asked = Signal(object)  # a handover's thread asks how its session is now (Asked)
     updated = Signal(object, object)  # claude update done: its claudeupdate.Outcome, the flags it no longer lists
     team_handed = Signal(object, object, str, str, bool)  # a team's handover written: team, lead, handover, line-up, suggested
@@ -310,8 +310,11 @@ class WindowFront(QObject):
             handed = actions.write_handover(session, how, partial(self.now, session), teams.member_of)
         except actions.ActionError as error:
             actor.let_go(f"handover-{session.session_id}")  # a queued one: h again may queue it afresh
-            self.emit("failed", error.words)
+            self.emit("failed", error.words, session.session_id)
             return
+        except Exception:
+            self.emit("failed", "", session.session_id)
+            raise
         self.emit("handed", session, handed.written, handed.left_open)
 
     def now(self, session: Session) -> tuple[Session, list[Session]]:
@@ -331,8 +334,11 @@ class WindowFront(QObject):
     def handover_ready(self, session: Session, written: str, left_open: str) -> None:
         self.window().engine.handover_ready(session, written, left_open)
 
-    def handover_failed(self, words: str) -> None:
-        self.window().say_note(words, FAILED_SECONDS, "error")
+    def handover_failed(self, words: str, session_id: str = "") -> None:
+        if session_id:
+            self.window().engine.handover_failed(session_id)
+        if words:
+            self.window().say_note(words, FAILED_SECONDS, "error")
 
     def handover_ended(self) -> None:
         """A handover's thread over (after what came of it, by its own Signal): a window closing meanwhile
@@ -355,7 +361,7 @@ class WindowFront(QObject):
         try:
             handed = actions.write_team_handover(team, members, self.now, actions.close_tabs)
         except actions.ActionError as error:
-            self.emit("failed", error.words)
+            self.emit("failed", error.words, "")
             return
         if handed is not None:  # None: no lead session (Engine.team_handover said so before)
             self.emit("team_handed", team, handed.lead, handed.written, handed.lineup, handed.suggested)
@@ -395,9 +401,9 @@ class WindowFront(QObject):
         return self.team_keys().cold_start_ok(team, members)
 
     def recent(self) -> set[str] | None:
-        """The sessions opened from here a moment ago, still starting (the Opener's openings: Enter's and the
-        engine's one copy)."""
-        return self.window().opener.openings.recent()
+        """The sessions opened from here a moment ago, still starting (both Opener and Engine openings)."""
+        window = self.window()
+        return window.opener.openings.recent() | window.engine.state.openings.recent()
 
     def kept_handovers(self) -> dict:
         """The teams' handovers written and not taken yet (EngineState.kept_handovers)."""

@@ -115,3 +115,23 @@ def test_j_goes_round_the_ones_that_need_you_then_the_ones_waiting():
 def test_m_on_a_fork_less_cli_and_an_odd_mode():
     assert actions.next_mode(made("a", cli="agy"), Mode.AUTO) is Mode.NEW
     assert actions.next_mode(made("c"), Mode.ATTACH) is Mode.RESUME  # one m never offers: back to the start
+
+
+def test_live_ids_includes_open_antigravity_conversations_when_enabled(monkeypatch):
+    from tabmancer import agy, clis
+
+    monkeypatch.setattr(opening, "live_entries", lambda full, bg: ({"claude-1": {}}, {}))
+    monkeypatch.setattr(clis, "enabled", lambda: ["claude", "agy"])
+    monkeypatch.setattr(agy, "open_conversations", lambda: {"agy-1", "agy-2"})
+    assert opening.live_ids({}) == {"claude-1", "agy-1", "agy-2"}
+
+    # Safely ignores None or errors from open_conversations without breaking Claude ids.
+    monkeypatch.setattr(agy, "open_conversations", lambda: None)
+    assert opening.live_ids({}) == {"claude-1"}
+    monkeypatch.setattr(agy, "open_conversations", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert opening.live_ids({}) == {"claude-1"}
+
+    # When agy is not enabled, open_conversations is not included.
+    monkeypatch.setattr(clis, "enabled", lambda: ["claude"])
+    monkeypatch.setattr(agy, "open_conversations", lambda: {"agy-1"})
+    assert opening.live_ids({}) == {"claude-1"}

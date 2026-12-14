@@ -1258,6 +1258,17 @@ class UnifiedNewDialog(QDialog):
             self.show_team_view()
         self.show_help()
 
+    def _agy_unavailable_reason(self) -> str:
+        """Non-empty reason why an Antigravity session cannot open right now, else ''."""
+        if self.session_form.cli != "agy":
+            return ""
+        if not agy.installed():
+            return f"{agy.NAME} is not installed (agy CLI not on PATH)."
+        model, why = self._resolve_agy_selection()
+        if not model:
+            return why or agy.NO_MODEL
+        return ""
+
     def show_title(self) -> None:
         if self.mode == SESSION_MODE:
             count = len(self.session_form.ticked)
@@ -1266,7 +1277,11 @@ class UnifiedNewDialog(QDialog):
                                + "".join(look.span(f"  {w}", look.MUTED) for w in words))
             folders = self.active_folders()
             n = len(folders)
-            self.ready.setText(self._ready_html("ready") if n else "")
+            blocked = self._agy_unavailable_reason()
+            if blocked:
+                self.ready.setText(look.span("▲ ", look.AMBER) + look.span("unavailable", f"bold {look.AMBER}"))
+            else:
+                self.ready.setText(self._ready_html("ready") if n else "")
             self.submit_btn.setText(f"Open {n} session{'s' * (n != 1)}  Ctrl+S" if n else "Open session  Ctrl+S")
             self.submit_btn.setEnabled(bool(n))
             return
@@ -1515,19 +1530,21 @@ class UnifiedNewDialog(QDialog):
             if self.team_form.toward is not None:
                 self.members.setPlainText(self.team_form.leave_toward(self.members.toPlainText()))
             self.set_mode(SESSION_MODE)
-            if plan.cli in clis.enabled():
+            switched = plan.cli in clis.enabled()
+            if switched:
                 self.session_form.cli = plan.cli
                 self.cli_choice.pick(plan.cli)
             self.show_cli_rows()
-            if plan.cli == "claude":
-                self.rows["model"].pick(plan.pick.model if plan.pick.model in picks.MODELS else picks.DEFAULT)
-                self.rows["effort"].pick(plan.pick.effort if plan.pick.effort in picks.EFFORTS else picks.DEFAULT)
-                self.rows["cap"].pick(plan.pick.cap or picks.default_cap())
-                self.rows["advisor"].pick(plan.pick.advisor or picks.NO_ADVISOR)
-            elif plan.cli == "agy":
-                self._select_agy_model(plan.pick.model)
-            elif plan.cli == "codex":
-                self.set_codex_model(plan.pick.model)
+            if switched:
+                if plan.cli == "claude":
+                    self.rows["model"].pick(plan.pick.model if plan.pick.model in picks.MODELS else picks.DEFAULT)
+                    self.rows["effort"].pick(plan.pick.effort if plan.pick.effort in picks.EFFORTS else picks.DEFAULT)
+                    self.rows["cap"].pick(plan.pick.cap or picks.default_cap())
+                    self.rows["advisor"].pick(plan.pick.advisor or picks.NO_ADVISOR)
+                elif plan.cli == "agy":
+                    self._select_agy_model(plan.pick.model)
+                elif plan.cli == "codex":
+                    self.set_codex_model(plan.pick.model)
             self.show_session_pick()
             if plan.guessed:
                 self.say(Note(f"Fallback suggests a single {clis.label(plan.cli)} session (Ctrl+R retries).", "warning", 8))
@@ -1659,6 +1676,10 @@ class UnifiedNewDialog(QDialog):
             return
         if self.mode == SESSION_MODE:
             if self.focusWidget() is self.prompt and not force:
+                return
+            blocked = self._agy_unavailable_reason()
+            if blocked:
+                self.say(Note(f"Cannot open {agy.NAME}: {blocked}", "error", 8))
                 return
             folders = self._ordered_chosen()
             if not folders:

@@ -9,7 +9,16 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QShowEvent
-from PySide6.QtWidgets import QDialog, QLabel, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .. import handoverwords, sessionwords
 from ..sessions import Session, _shorten
@@ -73,13 +82,49 @@ class HandoverDialog(QDialog):
         self.ways.setFixedHeight(sum(self.ways.sizeHintForRow(row) for row in range(self.ways.count())) + 6)
         self.ways.itemActivated.connect(self.choose)  # Enter, or a double click
         box.addWidget(self.ways)
-        box.addWidget(label(look.span("   ").join(look.span(key, f"bold {look.TEXT}", mono=True)
-                                                  + look.span(f" {words}", look.MUTED)
-                                                  for key, words in HINT)))  # the gaps kept: HTML folds spaces
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 4, 0, 0)
+        foot.setSpacing(8)
+        foot.addWidget(label(look.span("   ").join(look.span(key, f"bold {look.TEXT}", mono=True)
+                                                    + look.span(f" {words}", look.MUTED)
+                                                    for key, words in HINT)))  # the gaps kept: HTML folds spaces
+        foot.addStretch(1)
+        self.cancel_btn = self._button("Cancel", accent, primary=False)
+        self.cancel_btn.clicked.connect(self.reject)
+        self.confirm_btn = self._button("Hand over  Enter", accent, primary=True)
+        self.confirm_btn.clicked.connect(self.choose_current)
+        foot.addWidget(self.cancel_btn)
+        foot.addWidget(self.confirm_btn)
+        box.addLayout(foot)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QListWidget {{ background:{look.BLACK}; border:none; outline:none; }}"
                            f"QListWidget::item:selected {{ background:{look.PANEL}; border-left:2px solid {accent}; }}")
         self.finished.connect(self.deleteLater)
+
+    def _button(self, text: str, accent: str, *, primary: bool) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setFont(look.ui_font(9, bold=primary))
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        if primary:
+            btn.setStyleSheet(
+                f"QPushButton {{ color:{look.GROUND}; background:{accent}; border:1px solid {accent};"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 12px; font-weight:600; }}"
+                f"QPushButton:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; }}"
+            )
+        else:
+            btn.setStyleSheet(
+                f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:4px 11px; }}"
+                f"QPushButton:hover {{ background:{look.LIFTED}; }}"
+            )
+        return btn
+
+    def choose_current(self) -> None:
+        """Confirm the currently highlighted way (for the clickable Hand over button)."""
+        item = self.ways.currentItem()
+        if item is not None:
+            self.choose(item)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)

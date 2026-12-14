@@ -139,7 +139,45 @@ def open_at_shutdown(sessions: list[Session], shutdowns: list[datetime]) -> set[
     else:
         picked = _newest_cluster(ended)
     picked |= {s.session_id for s in sessions if went_down_with_the_machine(s, shutdowns)}
-    return picked
+    return _expand_teams(picked, sessions)
+
+
+def _expand_teams(picked: set[str], sessions: list[Session]) -> set[str]:
+    """If any member of a saved team was open at shutdown, include all closed/tickable members
+    of that same team (especially the lead, which often idled earlier waiting on workers) so
+    resuming after a restart never launches workers while skipping the lead."""
+    if not picked:
+        return picked
+    from . import teams
+    from .sessions import Status
+
+    try:
+        saved = teams.load()
+    except OSError:
+        return picked
+    if not saved:
+        return picked
+    by_team: dict[str, dict[str, Session]] = {}
+    hit_teams: set[str] = set()
+    for session in sessions:
+        found = teams.member_of(session, saved)
+        if found is None:
+            continue
+        team, member = found
+        if session.session_id in picked:
+            hit_teams.add(team.name)
+        members_map = by_team.setdefault(team.name, {})
+        prev = members_map.get(member.name)
+        if prev is None or session.last_active >= prev.last_active:
+            members_map[member.name] = session
+    if not hit_teams:
+        return picked
+    expanded = set(picked)
+    for team_name in hit_teams:
+        for session in by_team.get(team_name, {}).values():
+            if session.exit is not Exit.RUNNING and session.status is not Status.RUNNING:
+                expanded.add(session.session_id)
+    return expanded
 
 
 def went_down_with_the_machine(session: Session, shutdowns: list[datetime]) -> bool:

@@ -288,3 +288,26 @@ def test_a_teams_background_members_start_on_a_thread_after_claude_update_then_i
     assert [opened.title for opened in world.opened] == [f"{team.name}: lead"]  # the lead in a tab, the rest not
     assert len(started) == 2 and all(thread is not MAIN for thread, _ in started)
     shown.front.settle()
+
+
+def test_team_handover_dialog_clickable_start_and_cancel_buttons(qapp, world):
+    parent = QWidget()
+    parent.resize(1100, 700)
+    parent.show()
+    answers: list = []
+    dialog = TeamHandoverDialog(parent, made_up_team(), "# Done", LINEUP, True, answers.append, look.ORANGE)
+    dialog.open()
+    qapp.processEvents()
+    assert dialog.focusWidget() is dialog.lineup
+    assert dialog.start_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert dialog.cancel_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    QTest.mouseClick(dialog.start_btn, Qt.MouseButton.LeftButton)
+    assert answers == [("api: the endpoints @sonnet\nqa: the tests @agy", "300k")] and not dialog.isVisible()
+
+    answers.clear()
+    second = TeamHandoverDialog(parent, made_up_team(), "# Done", LINEUP, True, answers.append, look.ORANGE)
+    second.open()
+    qapp.processEvents()
+    QTest.mouseClick(second.cancel_btn, Qt.MouseButton.LeftButton)
+    assert answers == [None] and not second.isVisible()
+    parent.close()
