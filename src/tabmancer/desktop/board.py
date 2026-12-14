@@ -156,6 +156,7 @@ class Column(QWidget):
     """A lane's cards, one under the other, drawn at once: it is as tall as they are (in a scroll area)."""
 
     clicked = Signal(str)
+    open_requested = Signal(str)
     menu = Signal(str, QPoint)  # a card right-clicked: its key, and where (on the screen)
 
     def __init__(self, accent: str) -> None:
@@ -219,6 +220,15 @@ class Column(QWidget):
         if card is not None and event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(card.key)
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        card = self.at(event.position())
+        if card is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(card.key)
+            self.open_requested.emit(card.key)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def contextMenuEvent(self, event) -> None:
         card = self.at(QPointF(event.pos()))
@@ -459,6 +469,7 @@ class LaneView(QFrame):
     """One lane: its heading over its cards (scrolled), or the strip while it is folded."""
 
     clicked = Signal(str)  # a card's key
+    open_requested = Signal(str)  # a card double-clicked: its key
     menu = Signal(str, QPoint)  # a card right-clicked: its key, and where
     fold = Signal(str, bool)  # the lane's key, folded
     card = Signal(str)  # its heading clicked: the lane's key, a card's (VM.CARDS)
@@ -485,6 +496,7 @@ class LaneView(QFrame):
         column.addWidget(self.scroller, 1)
         column.addWidget(self.strip, 1)
         self.column.clicked.connect(self.clicked)
+        self.column.open_requested.connect(self.open_requested)
         self.column.menu.connect(self.menu)
         self.strip.clicked.connect(self.unfold)
         self.heading.clicked.connect(self.heading_clicked)
@@ -526,6 +538,7 @@ class Board(QWidget):
     """The lanes side by side, a card picked in them. picked: the key of the card picked now."""
 
     picked = Signal(str)
+    open_requested = Signal(str)  # a card double-clicked: its key
     card = Signal(str)  # a lane's heading clicked: its card (VM.CARDS), to narrow the list to or back
     menu = Signal(QPoint)  # the picked card's menu asked for (a right-click on it, or the menu key): where
 
@@ -547,6 +560,7 @@ class Board(QWidget):
         for key, *_rest in VM.LANES:
             lane = LaneView(key, accent)
             lane.clicked.connect(self.click)
+            lane.open_requested.connect(self.open_requested)
             lane.menu.connect(self.menu_at)
             lane.fold.connect(self.fold)
             lane.card.connect(self.card)

@@ -1336,6 +1336,55 @@ def test_multi_account_badges_populate_measure_update_and_paint_cleanly(qapp, tm
     assert not space.grab().isNull()
 
 
+def test_team_header_right_click_emits_team_menu_and_unstarted_members_show_in_all_nodes(qapp):
+    """Right-clicking a team header (or unstarted member) emits team_menu_asked instead of background_menu;
+    members_of(include_recent=True) shows placeholder nodes for unstarted members; team_has_closed detects
+    closed/unstarted teammates; and asymmetric hud_margins shift aim_fit into the open sky."""
+    from PySide6.QtGui import QContextMenuEvent
+
+    view = team_view("shop", member_view("lead", tone="working"),
+                     VM.MemberView("qa", False, "", "", "closed", "not started", "done", cli="claude"))
+    snap = snapshot(view)
+    told_live, _ = G.members_of(snap, include_recent=False)
+    assert [m.key for m in told_live] == ["shop/lead"]
+
+    told_all, links_all = G.members_of(snap, include_recent=True)
+    by = {m.key: m for m in told_all}
+    assert set(by) == {"shop/lead", "shop/qa"}
+    assert by["shop/qa"].live is False and by["shop/qa"].session == "" and by["shop/qa"].model == "not started"
+
+    space, clock = made(qapp, told_all, links_all, size=(1200, 760))
+    space.set_canvas_mode(True)
+    run(space, clock)
+    assert space.team_has_closed("shop") is True
+    assert space.team_has_closed("missing") is False
+
+    space.grab()  # populate space.labels["shop"]
+    team_menus: list[tuple[str, QPoint]] = []
+    bg_menus: list[QPoint] = []
+    space.team_menu_asked.connect(lambda t, pt: team_menus.append((t, pt)))
+    space.background_menu.connect(bg_menus.append)
+
+    hdr_pt = space.labels["shop"].center().toPoint()
+    space.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, hdr_pt, space.mapToGlobal(hdr_pt)))
+    assert len(team_menus) == 1 and team_menus[0][0] == "shop" and bg_menus == []
+
+    # Right-clicking an unstarted placeholder node also asks for the team menu
+    qa_pt = screen(space, "shop/qa").toPoint()
+    space.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, qa_pt, space.mapToGlobal(qa_pt)))
+    assert len(team_menus) == 2 and team_menus[1][0] == "shop" and bg_menus == []
+
+    # Asymmetric HUD margins shift focused cluster left when RightHud occupies the right edge
+    space.focus("shop")
+    space.set_hud_margins(0.0, 0.0)
+    space.aim_fit()
+    cx_sym = space.aim.x
+    space.set_hud_margins(0.0, 380.0)
+    space.aim_fit()
+    assert space.aim.x > cx_sym  # camera moves right so cluster shifts left into unobstructed sky
+
+
+
 
 
 

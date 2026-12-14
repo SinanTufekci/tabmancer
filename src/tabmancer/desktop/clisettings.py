@@ -8,7 +8,16 @@ from __future__ import annotations
 
 from PySide6.QtCore import QMargins, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QCheckBox, QDialog, QFrame, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .. import clis
 from . import look
@@ -121,6 +130,38 @@ class CliSettingsDialog(QDialog):
         self._agy_exp_initial = clis.agy_experimental()
         self.agy_exp.setChecked(self._agy_exp_initial)
         box.addWidget(self.agy_exp)
+
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 2, 0, 0)
+        btn_row.setSpacing(6)
+        r = look.RADIUS_SMALL
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setObjectName("clisettings-cancel-btn")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.cancel_btn.setFont(look.ui_font(8.8))
+        self.cancel_btn.setStyleSheet(
+            f"QPushButton {{ background: {look.RAISED}; color: {look.QUIET}; border: 1px solid {look.LINE};"
+            f" border-radius: {r}px; padding: 4px 10px; }}"
+            f"QPushButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; border-color: #3a3a44; }}"
+        )
+        self.cancel_btn.clicked.connect(self.reject)
+        self.save_btn = QPushButton("Save")
+        self.save_btn.setObjectName("clisettings-save-btn")
+        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.save_btn.setFont(look.ui_font(8.8, bold=True))
+        self.save_btn.setStyleSheet(
+            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid {accent};"
+            f" border-radius: {r}px; padding: 4px 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: #32323c; }}"
+        )
+        self.save_btn.clicked.connect(self.save)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.cancel_btn)
+        btn_row.addWidget(self.save_btn)
+        box.addLayout(btn_row)
+
         self.keys = label(keys_html(clis.SETTINGS_KEYS))
         box.addWidget(self.keys)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"

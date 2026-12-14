@@ -611,3 +611,18 @@ def test_the_columns_words_are_in_the_windows_font_and_mono_for_models_and_numbe
     assert bare == cells.measured([("● idle", "")], status) + table.PILL_PAD + 2 * table.PAD
     asks = [("! needs you", f"bold #ffffff on {mix(*rowwords.PULSE, 0.5)}")]
     assert cells.wide(asks, status) == cells.measured(asks, status) + 2 * table.PILL_PAD + 2 * table.PAD
+
+
+def test_double_clicking_a_session_row_emits_open_requested_while_team_folds(qapp, shown_table):
+    shown = shown_table(world())
+    opened: list[str] = []
+    shown.open_requested.connect(opened.append)
+    # Double-clicking a heading does nothing
+    shown.doubleClicked.emit(shown.grid.index(shown.keys.index(f"{rowwords.HEADING}open"), 2))
+    assert opened == []
+    # Double-clicking a team row folds/unfolds without emitting open_requested
+    shown.doubleClicked.emit(shown.grid.index(shown.keys.index(f"{rowwords.TEAM_ROW}shop"), 2))
+    assert opened == [] and "shop" in shown.unfolded
+    # Double-clicking a session row emits open_requested with the session id
+    shown.doubleClicked.emit(shown.grid.index(shown.keys.index("asks"), 2))
+    assert opened == ["asks"]

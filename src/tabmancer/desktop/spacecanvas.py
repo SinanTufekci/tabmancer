@@ -60,6 +60,7 @@ class ActivityItem:
     when: str
     is_team: bool = False
     tooltip: str = ""
+    can_start: bool = False
 
 
 def session_project_name(cwd: str, *, team_project: str = "", fallback_title: str = "") -> str:
@@ -359,8 +360,10 @@ class TopHud(GlassCard):
     """Top-center floating live status pill bar + Space | List segmented switcher + inline Search."""
 
     needs_you_clicked = Signal()
+    open_clicked = Signal()
     limit_clicked = Signal()
     mode_picked = Signal(str)  # "space" or "list"
+    list_view_picked = Signal(str)  # "table", "board", or "live"
     scope_toggled = Signal(bool)  # True = show all recent sessions in Space, False = live open only
     search_changed = Signal(str)
     search_closed = Signal()
@@ -369,6 +372,7 @@ class TopHud(GlassCard):
         super().__init__(parent=parent, radius=float(look.RADIUS), bit_perch=False)
         self.accent = accent
         self.mode = "space"
+        self.list_view = "table"
         self.show_all_space = True
         self.setObjectName("canvas-top-hud")
 
@@ -387,11 +391,18 @@ class TopHud(GlassCard):
         self.needs_btn.clicked.connect(self.needs_you_clicked)
         self.needs_btn.hide()
 
-        self.open_lbl = QLabel("● 0 open")
+        self.open_lbl = QPushButton("● 0 open")
+        self.open_lbl.setObjectName("canvas-top-open")
+        self.open_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.open_lbl.setFont(look.ui_font(8.5, bold=True))
+        self.open_lbl.setToolTip("Show open sessions (1)")
         self.open_lbl.setStyleSheet(
-            f"color: {look.GREEN}; background: transparent; border: none; padding: 3px 7px;"
+            f"QPushButton {{ background: transparent; color: {look.GREEN};"
+            f" border: 1px solid transparent; border-radius: {r}px; padding: 3px 7px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
         )
+        self.open_lbl.clicked.connect(self.open_clicked)
 
         self.limit_btn = _hud_button("▲ 0 limit", look.AMBER, primary=False, tip="Continue limited sessions (c)")
         self.limit_btn.setObjectName("canvas-top-limit")
@@ -460,6 +471,30 @@ class TopHud(GlassCard):
         )
         self.scope_btn.clicked.connect(self._toggle_scope)
 
+        # Compact List sub-view segmented switcher (Table | Board | Live), visible only in List mode
+        self.list_views_seg = QFrame()
+        self.list_views_seg.setObjectName("canvas-list-views")
+        self.list_views_seg.setStyleSheet(
+            f"QFrame {{ background: #101013; border: 1px solid {look.LINE}; border-radius: {r}px; }}"
+        )
+        lv_row = QHBoxLayout(self.list_views_seg)
+        lv_row.setContentsMargins(2, 2, 2, 2)
+        lv_row.setSpacing(2)
+
+        def sub_btn(key: str, label: str, tip: str) -> QPushButton:
+            b = QPushButton(label)
+            b.setObjectName(f"canvas-list-{key}")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, k=key: self._pick_list_view(k))
+            lv_row.addWidget(b)
+            return b
+
+        self.table_btn = sub_btn("table", "Table", "Table view")
+        self.board_btn = sub_btn("board", "Board", "Board cards view")
+        self.live_btn = sub_btn("live", "Live", "Live sessions view (l)")
+
         row.addWidget(self.needs_btn)
         row.addWidget(self.open_lbl)
         row.addWidget(self.limit_btn)
@@ -468,7 +503,9 @@ class TopHud(GlassCard):
         row.addSpacing(2)
         row.addWidget(seg)
         row.addWidget(self.scope_btn)
+        row.addWidget(self.list_views_seg)
         row.addWidget(self.search_input)
+        self.set_list_view(self.list_view)
         self.set_mode("space")
 
     def _toggle_scope(self) -> None:
@@ -521,6 +558,29 @@ class TopHud(GlassCard):
         self.space_btn.setStyleSheet(active if mode == "space" else idle)
         self.list_btn.setStyleSheet(active if mode == "list" else idle)
         self.scope_btn.setVisible(mode == "space")
+        self.list_views_seg.setVisible(mode == "list")
+        self.adjustSize()
+
+    def _pick_list_view(self, view: str) -> None:
+        self.set_list_view(view)
+        self.list_view_picked.emit(view)
+
+    def set_list_view(self, view: str) -> None:
+        if view not in ("table", "board", "live"):
+            return
+        self.list_view = view
+        active = (
+            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: none; border-radius: 2px;"
+            f" padding: 3px 8px; font-weight: 600; }}"
+        )
+        idle = (
+            f"QPushButton {{ background: transparent; color: {look.MUTED}; border: none; border-radius: 2px;"
+            f" padding: 3px 8px; }}"
+            f"QPushButton:hover {{ background: {look.RAISED}; color: {look.TEXT}; }}"
+        )
+        for key, btn in (("table", self.table_btn), ("board", self.board_btn), ("live", self.live_btn)):
+            btn.setFont(look.ui_font(8.3, bold=(key == view)))
+            btn.setStyleSheet(active if key == view else idle)
         self.adjustSize()
 
 
@@ -528,6 +588,7 @@ class ActivityHud(GlassCard):
     """Top-right collapsible 'Up Next' panel showing top actionable/recent sessions (Bit perch!)."""
 
     item_clicked = Signal(str, bool)  # key, is_team
+    team_start_requested = Signal(str)  # team_name
     layout_changed = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
@@ -647,19 +708,41 @@ class ActivityHud(GlassCard):
             top = QHBoxLayout()
             top.setContentsMargins(0, 0, 0, 0)
             top.setSpacing(6)
-            when = QLabel(item.when)
-            when.setFont(look.font(7.6, bold=True))
-            when.setStyleSheet(
-                f"color: {look.MUTED}; background: {look.RAISED}; border: 1px solid {look.LINE};"
-                f" border-radius: 2px; padding: 1px 5px;"
+            startable = item.is_team and (
+                item.can_start or item.colour == look.AMBER or "to continue" in item.subtitle
             )
-            when_w = when.sizeHint().width()
+            if startable:
+                act_lbl = "▶ Resume" if (item.colour == look.AMBER or "to continue" in item.subtitle) else "▶ Start"
+                start_btn = QPushButton(act_lbl)
+                start_btn.setObjectName("canvas-activity-start")
+                start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                start_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                start_btn.setFont(look.ui_font(7.8, bold=True))
+                start_btn.setFixedHeight(20)
+                start_btn.setToolTip(f"Start or resume closed members of {item.key} (s)")
+                start_btn.setStyleSheet(
+                    f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid {self.accent};"
+                    f" border-radius: 2px; padding: 1px 7px; }}"
+                    f"QPushButton:hover {{ background: #32323c; }}"
+                )
+                start_btn.clicked.connect(lambda _=False, k=item.key: self.team_start_requested.emit(k))
+                when_w = start_btn.sizeHint().width()
+                right_widget: QWidget = start_btn
+            else:
+                when = QLabel(item.when)
+                when.setFont(look.font(7.6, bold=True))
+                when.setStyleSheet(
+                    f"color: {look.MUTED}; background: {look.RAISED}; border: 1px solid {look.LINE};"
+                    f" border-radius: 2px; padding: 1px 5px;"
+                )
+                when_w = when.sizeHint().width()
+                right_widget = when
             title_txt = fm_title.elidedText(item.title, Qt.TextElideMode.ElideRight, max(80, ACTIVITY_WIDTH - 56 - when_w))
             name = QLabel(title_txt)
             name.setFont(look.ui_font(9.0, bold=True))
             name.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
             top.addWidget(name, 1)
-            top.addWidget(when)
+            top.addWidget(right_widget)
             sub_txt = fm_sub.elidedText(item.subtitle, Qt.TextElideMode.ElideRight, ACTIVITY_WIDTH - 58)
             sub = QLabel(sub_txt)
             sub.setFont(look.ui_font(8.3))
@@ -777,6 +860,7 @@ class BottomHud(GlassCard):
     new_team = Signal()
     search = Signal()
     physics = Signal()
+    stats = Signal()
     wrapped = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
@@ -795,19 +879,22 @@ class BottomHud(GlassCard):
         self.search_btn.setObjectName("canvas-act-search")
         self.physics_btn = _hud_button("⚙ Physics", tip="Tune Space physics & layout")
         self.physics_btn.setObjectName("canvas-act-physics")
-        self.wrapped_btn = _hud_button("✦ Wrapped", tip="Open Claude Code Wrapped (W)")
+        self.stats_btn = _hud_button("◔ Stats", tip="Open token & usage stats (u)")
+        self.stats_btn.setObjectName("canvas-act-stats")
+        self.wrapped_btn = _hud_button("✦ Wrapped", tip="Open tabmancer Wrapped (W)")
         self.wrapped_btn.setObjectName("canvas-act-wrapped")
 
-        for b in (self.new_btn, self.team_btn, self.search_btn, self.physics_btn, self.wrapped_btn):
+        for b in (self.new_btn, self.team_btn, self.search_btn, self.physics_btn, self.stats_btn, self.wrapped_btn):
             b.setFixedHeight(28)
 
         self.new_btn.clicked.connect(self.new_session)
         self.team_btn.clicked.connect(self.new_team)
         self.search_btn.clicked.connect(self.search)
         self.physics_btn.clicked.connect(self.physics)
+        self.stats_btn.clicked.connect(self.stats)
         self.wrapped_btn.clicked.connect(self.wrapped)
 
-        for btn in (self.new_btn, self.team_btn, self.search_btn, self.physics_btn, self.wrapped_btn):
+        for btn in (self.new_btn, self.team_btn, self.search_btn, self.physics_btn, self.stats_btn, self.wrapped_btn):
             row.addWidget(btn)
         self.adjustSize()
 
@@ -1043,6 +1130,7 @@ class NodeActionPill(GlassCard):
 
         self.focus_btn = pill_btn("Focus", "Jump to this session's terminal tab (Enter)", self._on_focus, primary=True)
         self.resume_btn = pill_btn("Resume", "Resume this closed session where it left off (Enter)", self._on_resume, primary=True)
+        self.start_team_btn = pill_btn("Resume team", "Start or resume closed members of this team (s)", self._on_start_team)
         self.reply_btn = pill_btn("Reply", "Open Preview and focus Quick Reply", self._on_reply)
         self.handover_btn = pill_btn("Handover", "Hand this session over to a fresh context (h)", self._on_handover)
         self.summary_btn = pill_btn("Summary", "Write or view AI summary (s)", self._on_summary)
@@ -1051,7 +1139,7 @@ class NodeActionPill(GlassCard):
         self.unlink_btn = pill_btn("Unlink", "Detach from team or remove visual relation link", self._on_unlink)
         self.close_btn = pill_btn("Close", "Close or hide this session (x)", self._on_close, danger=True)
 
-        for b in (self.focus_btn, self.resume_btn, self.reply_btn, self.handover_btn,
+        for b in (self.focus_btn, self.resume_btn, self.start_team_btn, self.reply_btn, self.handover_btn,
                   self.summary_btn, self.introduce_btn, self.pin_btn, self.unlink_btn, self.close_btn):
             row.addWidget(b)
         self.hide()
@@ -1067,6 +1155,9 @@ class NodeActionPill(GlassCard):
 
     def _on_resume(self) -> None:
         self._emit("resume")
+
+    def _on_start_team(self) -> None:
+        self._emit("start_team")
 
     def _on_reply(self) -> None:
         self._emit("reply")
@@ -1091,16 +1182,17 @@ class NodeActionPill(GlassCard):
 
     def show_for(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
                  can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
-                 bounds: QRect) -> None:
+                 team_has_closed: bool = False, bounds: QRect) -> None:
         self._hide_timer.stop()
         self.team = team
         self.session_id = session_id
         self.live = live
         self.focus_btn.setVisible(live)
         self.resume_btn.setVisible(not live)
+        self.start_team_btn.setVisible(bool(team) and team_has_closed)
         self.reply_btn.setVisible(True)
         self.handover_btn.setVisible(live)
-        self.summary_btn.setVisible(not live)
+        self.summary_btn.setVisible(True)
         self.introduce_btn.setVisible(can_introduce)
         self.pin_btn.setVisible(True)
         self.pin_btn.setText("Unpin" if pinned else "Pin")
@@ -1118,7 +1210,9 @@ class NodeActionPill(GlassCard):
                 f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
             )
         self.unlink_btn.setVisible(can_unlink)
-        self.close_btn.setVisible(live)
+        self.close_btn.setVisible(True)
+        self.close_btn.setText("Close" if live else "Hide")
+        self.close_btn.setToolTip("Close or hide this session (x)" if live else "Hide this closed session from list (x)")
 
         if live and context >= 0.75:
             col = look.RED if context >= 0.85 else look.AMBER
@@ -1140,14 +1234,14 @@ class NodeActionPill(GlassCard):
         pw = self.sizeHint().width()
         ph = 28
         x = max(bounds.left() + 8, min(bounds.right() - pw - 8, anchor.x() - pw // 2))
-        y = anchor.y() - ph - 20
-        if y < SKY_TOP + 2:
-            y = min(bounds.bottom() - ph - 66, anchor.y() + 26)
+        y = anchor.y() - ph - 12
+        if y < SKY_TOP + (22 if team else 6):
+            y = min(bounds.bottom() - ph - 66, anchor.y() + 34)
         self.setGeometry(x, y, pw, ph)
         self.show()
         self.raise_()
 
-    def schedule_hide(self, ms: int = 280) -> None:
+    def schedule_hide(self, ms: int = 420) -> None:
         if self.isVisible():
             self._hide_timer.start(ms)
 
@@ -1282,12 +1376,17 @@ class SpaceCanvas(QWidget):
     """Full-bleed Option B workspace: infinite Session Space + List toggle + 6 floating frosted-glass HUDs."""
 
     mode_changed = Signal(str)
+    list_view_requested = Signal(str)
+    open_clicked = Signal()
+    stats_requested = Signal()
+    team_start_requested = Signal(str)
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.accent = accent
         self.mode = "space"
         self.preview_open = False
+        self._teams_space: QWidget | None = None
         self.setObjectName("spacecanvas")
         self.setStyleSheet(f"QWidget#spacecanvas {{ background: {look.GROUND}; }}")
 
@@ -1323,8 +1422,13 @@ class SpaceCanvas(QWidget):
         self.right_hud.hide()
 
         self.left_hud.layout_changed.connect(self.layout_huds)
+        self.left_hud.stats_requested.connect(self.stats_requested)
         self.activity_hud.layout_changed.connect(self.layout_huds)
+        self.activity_hud.team_start_requested.connect(self.team_start_requested)
         self.top_hud.mode_picked.connect(self.set_mode)
+        self.top_hud.list_view_picked.connect(self.list_view_requested)
+        self.top_hud.open_clicked.connect(self.open_clicked)
+        self.bottom_hud.stats.connect(self.stats_requested)
         self.right_hud.closed.connect(self.close_preview)
 
     def bit_perches(self) -> tuple[QWidget, ...]:
@@ -1334,12 +1438,17 @@ class SpaceCanvas(QWidget):
     def attach(self, teams_space: QWidget, sessions_shown: QWidget, rail_widget: QWidget,
                tokens_widget: QWidget, drawer_widget: QWidget) -> None:
         """Mount live desktop widgets into Canvas Mode without recreating state."""
+        self._teams_space = teams_space
         self.space_layout.addWidget(teams_space)
         self.list_layout.addWidget(sessions_shown)
         teams_space.show()
         sessions_shown.show()
         self.left_hud.attach(rail_widget, tokens_widget)
         self.right_hud.attach(drawer_widget)
+        self.layout_huds()
+
+    def set_list_view(self, view: str) -> None:
+        self.top_hud.set_list_view(view)
         self.layout_huds()
 
     def set_mode(self, mode: str) -> None:
@@ -1365,13 +1474,14 @@ class SpaceCanvas(QWidget):
             self.layout_huds()
 
     def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
-                          can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False) -> None:
+                          can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
+                          team_has_closed: bool = False) -> None:
         if self.mode != "space" or not session_id:
             self.action_pill.hide()
             return
         self.action_pill.show_for(team, session_id, anchor, live=live, context=context,
                                   can_unlink=can_unlink, can_introduce=can_introduce, pinned=pinned,
-                                  bounds=self.rect())
+                                  team_has_closed=team_has_closed, bounds=self.rect())
 
     def schedule_hide_node_actions(self) -> None:
         self.action_pill.schedule_hide()
@@ -1489,13 +1599,27 @@ class SpaceCanvas(QWidget):
         else:
             show_if(self.minimap_hud, False)
 
-        # List page padding so table frames cleanly between HUDs
+        # Push asymmetric HUD margins into GraphSpace so aim_fit() centers in the open sky
+        if self.mode == "space" and self._teams_space is not None:
+            graph = getattr(self._teams_space, "space", None)
+            if graph is not None and hasattr(graph, "set_hud_margins"):
+                hud_left = (lw + MARGIN * 2) if (not self.left_hud.collapsed and w > 900) else 0.0
+                if self.preview_open and self.right_hud.isVisible() and w > 900:
+                    hud_right = float(self.right_hud.width() + MARGIN * 2)
+                elif self.activity_hud.isVisibleTo(self) and not self.activity_hud.collapsed and w > 1040:
+                    hud_right = float(aw + MARGIN * 2)
+                else:
+                    hud_right = 0.0
+                graph.set_hud_margins(hud_left, hud_right)
+
+        # List page padding so table frames cleanly between HUDs (clearing collapsed LeftHud pill too)
         if self.mode == "list":
             left_pad = (lw + MARGIN * 2) if not self.left_hud.collapsed else MARGIN
+            top_pad = (SKY_TOP + lh + 8) if self.left_hud.collapsed else SKY_TOP
             right_pad = (self.right_hud.width() + MARGIN * 2) if self.preview_open else MARGIN
             cur_m = self.list_layout.contentsMargins()
-            if (cur_m.left(), cur_m.top(), cur_m.right(), cur_m.bottom()) != (left_pad, SKY_TOP, right_pad, bh + MARGIN * 2):
-                self.list_layout.setContentsMargins(left_pad, SKY_TOP, right_pad, bh + MARGIN * 2)
+            if (cur_m.left(), cur_m.top(), cur_m.right(), cur_m.bottom()) != (left_pad, top_pad, right_pad, bh + MARGIN * 2):
+                self.list_layout.setContentsMargins(left_pad, top_pad, right_pad, bh + MARGIN * 2)
                 changed = True
 
         if changed:

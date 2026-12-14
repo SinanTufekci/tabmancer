@@ -321,6 +321,7 @@ class Table(QTreeView):
     picked row's menu asked for (a right-click on a row picks it; the menu key), where on the screen."""
 
     picked = Signal(str)
+    open_requested = Signal(str)  # a session row double-clicked: its drawer key
     ticking = Signal(str)
     menu = Signal(QPoint)
 
@@ -374,7 +375,7 @@ class Table(QTreeView):
             f"QHeaderView::section {{ background:{look.CARD}; color:{look.QUIET}; border:none;"
             f" border-right:1px solid {look.LINE}; padding:6px 0 6px {PAD}px; }}"
             "QHeaderView::section:first, QHeaderView::section:last { border-right:none; }")  # as the rows' lines
-        self.doubleClicked.connect(self.fold_at)
+        self.doubleClicked.connect(self._on_double_clicked)
         self.label_columns()
 
     # --- what it shows ----------------------------------------------------------------------------
@@ -613,6 +614,14 @@ class Table(QTreeView):
             place = self.off_heading(max(0, min(self.row + by, len(self.keys) - 1)), by)
             if place is not None:
                 self.setCurrentIndex(self.grid.index(place, 0))
+
+    def _on_double_clicked(self, index: QModelIndex) -> None:
+        key = index.data(KEY) or ""
+        if key.startswith(rowwords.TEAM_ROW):
+            self.fold(key[len(rowwords.TEAM_ROW):])
+            return
+        if key and not key.startswith(rowwords.HEADING):
+            self.open_requested.emit(drawer_key(key))
 
     def fold_at(self, index: QModelIndex) -> None:
         key = index.data(KEY) or ""

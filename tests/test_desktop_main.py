@@ -2351,3 +2351,53 @@ def test_a_layout_kept_with_the_old_bit_panel_is_not_taken_up_so_no_empty_strip_
     assert all(dock.isVisible() for dock in again.docks.values())
     again.close()
     assert base64.b64decode(read_json(frame.LAYOUT_FILE)["main"]["state"])  # kept again, as this version's
+
+
+def test_canvas_node_resume_ignores_hidden_preselect_and_summary_never_starts_team(qapp, window, monkeypatch):
+    """P0 regression: clicking Resume on a node in Canvas Space opens that exact node (never hijacked
+    by hidden List preselect), and clicking Summary summarizes only that session instead of starting the team."""
+    shown = window()
+    read(qapp, shown)
+    shown.apply_workspace("canvas", save=False)
+    shown.canvas.set_mode("space")
+    snap = shown.snap
+    closed = [s for s in snap.sessions.values() if s.status is not sessions.Status.RUNNING]
+    assert len(closed) >= 2
+    target, other = closed[0], closed[1]
+    shown.selected = {other.session_id}  # hidden preselect in List
+
+    opened_ids: list[list[str]] = []
+    monkeypatch.setattr(shown.opener, "open", lambda items, _snap: opened_ids.append([s.session_id for s in items]))
+    shown.canvas_node_action("resume", "", target.session_id)
+    assert opened_ids == [[target.session_id]]
+
+    team = next(iter(snap.team_states))
+    member_sid = next(s.session_id for s in snap.team_states[team].sessions.values() if s is not None)
+    started_teams: list[str] = []
+    summarized: list[str] = []
+    monkeypatch.setattr(shown.front, "start_team", lambda t, _m: started_teams.append(t.name))
+    monkeypatch.setattr(shown.summarizer, "start", lambda s: (summarized.append(s.session_id), True)[1])
+    shown.canvas_node_action("summary", team, member_sid)
+    assert started_teams == []
+    assert summarized == [member_sid]
+
+
+def test_canvas_clear_filters_syncs_top_hud_search_and_keeps_space_focus(qapp, window):
+    """P0 regression: clear_filters clears both filter_box and canvas TopHud search_input, and
+    picking a team in Canvas Space does not steal focus to the hidden Table/Board."""
+    shown = window()
+    read(qapp, shown)
+    shown.apply_workspace("canvas", save=False)
+    shown.canvas.set_mode("space")
+    shown.canvas.top_hud.open_search("login")
+    shown.words_changed("login")
+    assert shown.filter_box.text() == "login" and shown.canvas.top_hud.search_input.text() == "login"
+
+    shown.clear_filters()
+    assert shown.words == "" and shown.filter_box.text() == "" and shown.canvas.top_hud.search_input.text() == ""
+
+    team = next(iter(shown.snap.team_states))
+    shown.pick_team(team)
+    qapp.processEvents()
+    assert not shown.table.hasFocus() and not shown.board.hasFocus()
+

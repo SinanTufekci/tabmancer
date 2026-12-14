@@ -65,7 +65,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
@@ -630,14 +630,18 @@ class MainWindow(QMainWindow):
         self.table.ticking.connect(self.tick_key)
         self.board.menu.connect(self.pick_menu)
         self.table.menu.connect(self.pick_menu)
+        self.board.open_requested.connect(self._double_click_open)
+        self.table.open_requested.connect(self._double_click_open)
         self.rail.projects.left.connect(self.back_to_board)
         self.drawer.act.connect(self.run_key)
+        self.drawer.extra_action.connect(self._drawer_extra_action)
         self.drawer.summarizer = self.summarizer  # the summaries it shows, and the ones being written
         self.rail.projects.picked.connect(self.set_project)
         self.teams.teams.picked.connect(self.pick_team)
         self.teams.space.team_picked.connect(self.pick_team)
         self.teams.space.picked.connect(self.pick_member)
         self.teams.space.menu_asked.connect(self.member_menu)
+        self.teams.space.team_menu_asked.connect(self.team_menu)
         self.teams.space.background_clicked.connect(self.canvas_background_clicked)
         self.teams.space.background_menu.connect(self.canvas_background_menu)
         self.teams.space.zoom_changed.connect(self.canvas.zoom_hud.set_percent)
@@ -651,6 +655,9 @@ class MainWindow(QMainWindow):
         self.canvas.action_pill.action_triggered.connect(self.canvas_node_action)
         self.canvas.minimap_hud.navigate_world.connect(self.teams.space.pan_to_world)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
+        self.canvas.open_clicked.connect(self.only_open)
+        self.canvas.list_view_requested.connect(self.pick_view)
+        self.canvas.team_start_requested.connect(self._start_team_by_name)
         self.canvas.top_hud.limit_clicked.connect(self.continue_key)
         self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
         self.canvas.top_hud.search_changed.connect(self.words_changed)
@@ -666,8 +673,9 @@ class MainWindow(QMainWindow):
         self.canvas.zoom_hud.zoom_out.connect(self.canvas_zoom_out)
         self.canvas.zoom_hud.fit_view.connect(self.teams.space.fit)
         self.canvas.left_hud.layout_changed.connect(self.save_canvas_prefs)
-        self.canvas.left_hud.stats_requested.connect(self.stats_key)
+        self.canvas.stats_requested.connect(self.stats_key)
         self.canvas.mode_changed.connect(self._on_canvas_mode_changed)
+        self.canvas.set_list_view(self.view)
         self.table.picked.connect(self.focus_picked)  # a team's row: the Teams panel eases onto it
         docks["Teams"].titleBarWidget().add_button(NEW_TEAM, NEW_TEAM_TIP, self.new_team)
         self.teams.add_tuning(docks["Teams"].titleBarWidget())  # the space's settings, right of New team
@@ -725,9 +733,15 @@ class MainWindow(QMainWindow):
         self.info = text_label("Reading your sessions…", look.MUTED, 9.5)
         self.info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # gives way first
         self.pills = text_label("", self.accent, 9.5)  # what the list is narrowed to: with the list
+        self.pills.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pills.setToolTip("Click to clear filters")
+        self.pills.installEventFilter(self)
         self.account = AccountsLabel()  # a click: A
         self.account.clicked.connect(self.accounts_key)
         self.usage = self.rich_label()
+        self.usage.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.usage.setToolTip("Click to open Stats (u)")
+        self.usage.installEventFilter(self)
         # As tall from the start as with the plan limits in it (their ▰▱ from a fallback font where the UI's has
         # none, a little taller): they come in a moment after the list (the loading card's quick first reading),
         # and the top bar growing then would push every panel, and Bit's floors, down under the eye.
@@ -1082,8 +1096,11 @@ class MainWindow(QMainWindow):
                 self.listing = False
 
     def _on_canvas_mode_changed(self, mode: str) -> None:
+        self.drawer.set_in_space(self.in_canvas_space())
         if mode == "list" and self._list_dirty:
             self._sync_list_widget()
+        if self.drawer.key:
+            self.show_pick(self.drawer.key)
 
     def refilter(self) -> None:
         snap = self.snap
@@ -1160,6 +1177,8 @@ class MainWindow(QMainWindow):
         picked = self.picked_now()
         self.view = name
         self.view_actions[name].setChecked(True)
+        if hasattr(self, "canvas"):
+            self.canvas.set_list_view(name)
         self.hint.setText(HINTS[name])
         self.table.set_live(name == "live")
         self.sessions_shown.setCurrentWidget(self.shown_now())
@@ -1181,8 +1200,72 @@ class MainWindow(QMainWindow):
         if key and len(words) >= search.SHORTEST and self.index is not None and key in self.said_in():
             found = self.index.snippet(key, words, width=2 * ROOM)
         why = {button: self.why_not(button) for button, _, _ in (*BUTTONS, *TEAM_BUTTONS)}
+        self.drawer.set_in_space(self.in_canvas_space())
         self.drawer.ticked = frozenset(self.selected)  # what its Enter opens
         self.drawer.set(self.snap, key or None, found, why)
+        extras: list[tuple[str, str, str]] = []
+        session = self.snap.sessions.get(key) if self.snap is not None and key else None
+        if session is not None:
+            if session.cli == "claude" and session.status is not Status.RUNNING and len(accounts.claude_profiles()) >= 2:
+                extras.append(("resume_account", "Resume on account…", "Open this session with a specific Claude account profile"))
+            cross_target = "agy" if session.cli == "claude" else "claude" if session.cli == "agy" else ""
+            if cross_target and cross_target in clis.enabled() and clis.installed(cross_target) and self.why_not("h") is None:
+                lbl = clis.CLIS[cross_target].label
+                extras.append((f"handover_cli:{cross_target}", f"Hand over to {lbl}",
+                               f"Write a handover from the transcript and continue in {lbl}"))
+        self.drawer.set_extra_actions(extras)
+
+    def _drawer_extra_action(self, action_id: str) -> None:
+        snap = self.snap
+        picked = self.picked_now()
+        session = snap.sessions.get(picked) if snap is not None and picked else None
+        if session is None:
+            return
+        if action_id.startswith("handover_cli:"):
+            self.handover_to_cli(session, action_id.partition(":")[2])
+            return
+        if action_id == "resume_account":
+            profiles = accounts.claude_profiles()
+            if len(profiles) < 2:
+                return
+            menu = QMenu(self)
+            menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            menu.setToolTipsVisible(True)
+            for prof in profiles:
+                mark = "✓ " if session.account and session.account.casefold() == prof.name.casefold() else ""
+                act = menu.addAction(f"{mark}{prof.name.replace('&', '&&')}")
+                warn = actions.resume_account_warning(session, prof)
+                if warn:
+                    act.setToolTip(warn)
+                act.triggered.connect(partial(self.resume_on_account, session, prof))
+            menu.popup(QCursor.pos())
+
+    def _double_click_open(self, key: str) -> None:
+        """Double-clicking a session card/row opens or focuses that specific item directly."""
+        snap = self.snap
+        if snap is None or not key:
+            return
+        if key.startswith(VM.TEAM_CARD):
+            team = key[len(VM.TEAM_CARD):]
+            state = snap.team_states.get(team)
+            if (self.workspace_mode == "canvas" and state is not None
+                    and not VM.members_open(state, snap.sessions)
+                    and actions.start_team(state.team, self.members_now(state), self.front.recent()).launches):
+                self.front.start_team(state.team, self.members_now(state))
+            else:
+                self.show_teams()
+                self.teams.space.focus(team)
+            return
+        session = snap.sessions.get(key)
+        if session is None:
+            return
+        if session.status is Status.RUNNING:
+            self.opener.go_to(session)
+        else:
+            warn = actions.resume_account_warning(session)
+            if warn:
+                self.say_note(warn, 8, "warning")
+            self.opener.open([session], snap)
         if self.workspace_mode == "canvas" and self.canvas.preview_open:
             self._sync_right_hud(key)
 
@@ -1266,6 +1349,16 @@ class MainWindow(QMainWindow):
         if self.popup is self.sender():  # not a newer one
             self.popup = None
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.MouseButtonRelease:
+            if watched is self.pills and self.pills.text():
+                self.clear_filters()
+                return True
+            if watched is self.usage and self.usage.text():
+                self.stats_key()
+                return True
+        return super().eventFilter(watched, event)
+
     def show_pills(self) -> None:
         """What the board is narrowed to, in the top bar."""
         parts = []
@@ -1329,14 +1422,29 @@ class MainWindow(QMainWindow):
         self.filter_box.setFocus()
         self.filter_box.selectAll()
 
+    def in_canvas_space(self) -> bool:
+        """Whether the user is currently interacting with the Canvas Space view (List/Board hidden)."""
+        return self.workspace_mode == "canvas" and hasattr(self, "canvas") and self.canvas.mode == "space"
+
     def words_changed(self, words: str) -> None:
         self.words = words
+        if self.filter_box.text() != words:
+            self.filter_box.blockSignals(True)
+            self.filter_box.setText(words)
+            self.filter_box.blockSignals(False)
+        if hasattr(self, "canvas") and self.canvas.top_hud.search_input.text() != words:
+            self.canvas.top_hud.search_input.blockSignals(True)
+            self.canvas.top_hud.search_input.setText(words)
+            self.canvas.top_hud.search_input.blockSignals(False)
         self.refilter()
         if len(words.strip()) >= search.SHORTEST:
             self.index_words()
 
     def back_to_board(self) -> None:
-        self.shown_now().setFocus()
+        if self.in_canvas_space():
+            self.teams.space.setFocus()
+        else:
+            self.shown_now().setFocus()
 
     def back(self) -> None:
         """Esc: the words cleared, else Canvas preview closed, else the Teams panel's focus let go, else a card's
@@ -1375,8 +1483,15 @@ class MainWindow(QMainWindow):
         self.rail.projects.setFocus()
 
     def clear_filters(self) -> None:
-        self.project, self.card = VM.ALL_PROJECTS, None
-        self.filter_box.clear()  # its words too, and the board again
+        self.project, self.card, self.words = VM.ALL_PROJECTS, None, ""
+        self.filter_box.blockSignals(True)
+        self.filter_box.clear()
+        self.filter_box.blockSignals(False)
+        if hasattr(self, "canvas"):
+            self.canvas.top_hud.search_input.blockSignals(True)
+            self.canvas.top_hud.close_search(clear=True)
+            self.canvas.top_hud.search_input.blockSignals(False)
+            self.canvas.layout_huds()
         self.refilter()
 
     def index_words(self) -> None:
@@ -1660,6 +1775,18 @@ class MainWindow(QMainWindow):
         sessions = snap.sessions if snap is not None else {}
         return {name: sessions.get(s.session_id, s) if s is not None else None for name, s in state.sessions.items()}
 
+    def _summarize_session(self, session: Session) -> None:
+        """Start writing a short AI summary for a single session (never starts a team)."""
+        snap = self.snap
+        if snap is None:
+            return
+        account = next((a for a in snap.accounts if a.cli == "claude"), None)
+        note = accountwords.elsewhere_note(session, sessionwords.SUMMARY_GOES, account)
+        if note is not None:
+            self.tell_note(note)
+        if self.summarizer.start(session):
+            self.show_pick(self.picked_now())  # "asking Claude (haiku)…" in the drawer
+
     def start_key(self) -> None:
         """s on a team's card (or its row in the Table, else the team the Teams panel is on): every member not open
         started, a closed one resumed as itself, one never started new, the lead last, as the terminal
@@ -1679,12 +1806,7 @@ class MainWindow(QMainWindow):
         if session is None:
             self.say(START_ELSEWHERE)
             return
-        account = next((a for a in snap.accounts if a.cli == "claude"), None)
-        note = accountwords.elsewhere_note(session, sessionwords.SUMMARY_GOES, account)
-        if note is not None:
-            self.tell_note(note)
-        if self.summarizer.start(session):
-            self.show_pick(self.picked_now())  # "asking Claude (haiku)…" in the drawer
+        self._summarize_session(session)
 
     def summary_came(self, sid: str) -> None:
         """A summary written (or not): the drawer drawn again when it shows that session."""
@@ -1862,7 +1984,10 @@ class MainWindow(QMainWindow):
             if not self.reveal(card) and self.narrowed():
                 self.clear_filters()
                 self.reveal(card)
-        self.shown_now().setFocus()
+        if self.in_canvas_space():
+            self.teams.space.setFocus()
+        else:
+            self.shown_now().setFocus()
 
     def pick_team(self, name: str) -> None:
         """A team on the rail, or its name or lead clicked in the Teams panel: its card or row picked (the filters
@@ -1874,7 +1999,13 @@ class MainWindow(QMainWindow):
             if self._drawer_dirty:
                 self._drawer_dirty = False
                 self.show_pick(self.picked_now())
-            self.canvas.open_preview(title=name, can_reply=False)
+            self.canvas.open_preview()
+            self._sync_right_hud(VM.TEAM_CARD + name)
+
+    def team_menu(self, name: str, at: QPoint) -> None:
+        """A team header right-clicked in Canvas Space: pick the team and open its context menu."""
+        self.pick_team(name)
+        self.pick_menu(at)
 
     def pick_member(self, team: str, session: str) -> None:
         """A member in the Teams panel's space: its session picked in the list (the Preview follows; d and H act
@@ -1888,24 +2019,39 @@ class MainWindow(QMainWindow):
             self.canvas.open_preview()
             self._sync_right_hud(session or (VM.TEAM_CARD + team))
 
+    def _start_team_by_name(self, name: str) -> None:
+        snap = self.snap
+        state = snap.team_states.get(name) if snap is not None else None
+        if state is not None:
+            self.front.start_team(state.team, self.members_now(state))
+
     def member_menu(self, team: str, session: str, at: QPoint) -> None:
         """A dot right-clicked in the Teams panel: picked (pick_member), then its menu, with Canvas Space
-        Pin / Unlink / Introduce actions appended when relevant."""
+        Resume team / Pin / Unlink / Introduce actions appended when relevant."""
         self.pick_member(team, session)
         self.pick_menu(at)
-        if self.workspace_mode == "canvas" and self.popup is not None and session:
-            has_rel = any(session in p for p in self.canvas_links)
-            self.popup.addSeparator()
-            pinned = self.teams.space.is_pinned(session)
-            pin_act = self.popup.addAction("Unpin position" if pinned else "Pin position")
-            pin_act.triggered.connect(partial(self.canvas_toggle_pin, session))
-            if team or has_rel:
-                if team:
-                    intro_act = self.popup.addAction(f"Introduce team {team} (connect live)")
-                    intro_act.triggered.connect(partial(self.introduce_team, team))
-                lbl = f"Unlink from team {team}" if team else "Remove visual link"
-                unlink_act = self.popup.addAction(lbl)
-                unlink_act.triggered.connect(partial(self.canvas_unlink_node, team, session))
+        if self.workspace_mode == "canvas" and self.popup is not None:
+            snap = self.snap
+            if team and snap is not None and team in snap.team_states:
+                state = snap.team_states[team]
+                if actions.start_team(state.team, self.members_now(state), self.front.recent()).launches:
+                    self.popup.addSeparator()
+                    label = f"Start team {team}" if not VM.members_open(state, snap.sessions) else f"Start rest of {team}"
+                    start_act = self.popup.addAction(f"{label}\ts")
+                    start_act.triggered.connect(partial(self._start_team_by_name, team))
+            if session:
+                has_rel = any(session in p for p in self.canvas_links)
+                self.popup.addSeparator()
+                pinned = self.teams.space.is_pinned(session)
+                pin_act = self.popup.addAction("Unpin position" if pinned else "Pin position")
+                pin_act.triggered.connect(partial(self.canvas_toggle_pin, session))
+                if team or has_rel:
+                    if team:
+                        intro_act = self.popup.addAction(f"Introduce team {team} (connect live)")
+                        intro_act.triggered.connect(partial(self.introduce_team, team))
+                    lbl = f"Unlink from team {team}" if team else "Remove visual link"
+                    unlink_act = self.popup.addAction(lbl)
+                    unlink_act.triggered.connect(partial(self.canvas_unlink_node, team, session))
 
     def focus_picked(self, key: str) -> None:
         """A team's row picked in the Table by you (a click, the arrows): the Teams panel eases onto that team. The
@@ -2145,21 +2291,33 @@ class MainWindow(QMainWindow):
         """Enter: from the words' box or the rail, back to the sessions. Else the ticked sessions open, or
         the picked one: an open one's tab comes to the front, and on a team's card the Teams panel comes to the
         front, eased onto it (as Enter on its row opens the team's view in the terminal)."""
-        if self.filter_box.hasFocus() or self.rail.projects.hasFocus():
+        if (self.filter_box.hasFocus() or self.rail.projects.hasFocus()
+                or (hasattr(self, "canvas") and self.canvas.top_hud.search_input.hasFocus())):
             self.back_to_board()
             return
         snap = self.snap
         if snap is None:
             return
+        in_space = self.in_canvas_space()
         team = self.picked_team()
-        if team is not None and not self.selected:
+        if team is not None and (in_space or not self.selected):
+            state = snap.team_states.get(team)
+            if (self.workspace_mode == "canvas" and state is not None
+                    and (not VM.members_open(state, snap.sessions) or in_space)
+                    and actions.start_team(state.team, self.members_now(state), self.front.recent()).launches):
+                self.front.start_team(state.team, self.members_now(state))
+                return
             self.show_teams()
             self.teams.space.focus(team)
             return
-        chosen = self.chosen()
+        if in_space:
+            session = snap.sessions.get(self.picked_now())
+            chosen = [session] if session is not None else []
+        else:
+            chosen = self.chosen()
         if not chosen:
             self.say("Pick a session first, or tick some with Space.")
-        elif not self.selected and chosen[0].status is Status.RUNNING:
+        elif (in_space or not self.selected) and chosen[0].status is Status.RUNNING:
             self.opener.go_to(chosen[0])
         else:
             for item in chosen:
@@ -2819,7 +2977,7 @@ class MainWindow(QMainWindow):
         snap = self.snap
         projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
         shown = self.shown() if shown is None else shown
-        waiting = sum(1 for s in shown if s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2)
+        waiting = sum(1 for s in shown if VM.needs_attention(s))
         open_now = sum(1 for s in shown if s.exit is Exit.RUNNING)
         limited = sum(1 for s in shown if VM.at_limit(s) or s.status is Status.LIMIT)
         self.canvas.left_hud.set_summary(projects, self.token_panel.count, waiting=waiting,
@@ -2846,7 +3004,15 @@ class MainWindow(QMainWindow):
                 tv for tv in ranked_teams
                 if tv.open or any(m.needs_you or m.tone.startswith("to-continue") for m in tv.members)
             ]
-            picked_teams = active_teams[:2] if active_teams else (ranked_teams[:2] if not shown else [])
+            picked_teams = list(active_teams[:2])
+            if len(picked_teams) < 2:
+                seen_names = {tv.name for tv in picked_teams}
+                for tv in ranked_teams:
+                    if tv.name not in seen_names:
+                        picked_teams.append(tv)
+                        seen_names.add(tv.name)
+                        if len(picked_teams) >= 2:
+                            break
             shown_team_sids: set[str] = set()
             for tv in picked_teams:
                 need = sum(1 for m in tv.members if m.needs_you)
@@ -2856,7 +3022,13 @@ class MainWindow(QMainWindow):
                 sub = f"{tv.project} · {status_part}" if tv.project else status_part
                 head_tip = f"Team {tv.name}" + (f" · {tv.project}" if tv.project else "")
                 tip = "\n".join(p for p in (head_tip, tv.goal, status_part) if p)
-                items.append(ActivityItem(tv.name, f"Team {tv.name}", sub, colour, "team", is_team=True, tooltip=tip))
+                state = snap.team_states.get(tv.name)
+                can_start = bool(
+                    state is not None
+                    and actions.start_team(state.team, self.members_now(state), self.front.recent()).launches
+                )
+                items.append(ActivityItem(tv.name, f"Team {tv.name}", sub, colour, "team", is_team=True,
+                                          tooltip=tip, can_start=can_start))
                 shown_team_sids.update(m.session for m in tv.members if m.session)
             # Priority 2: Actionable / recent sessions (waiting, limit, cut off, then recent)
             ordered = sorted(
@@ -2939,13 +3111,34 @@ class MainWindow(QMainWindow):
                     return name, member_name
         return None
 
+    def _team_lead_session(self, team_name: str) -> Session | None:
+        snap = self.snap
+        state = snap.team_states.get(team_name) if snap is not None else None
+        if state is None:
+            return None
+        members = self.members_now(state)
+        if state.team.lead is not None:
+            lead_sess = members.get(state.team.lead.name)
+            if lead_sess is not None:
+                return lead_sess
+        return next((s for s in members.values() if s is not None), None)
+
     def _sync_right_hud(self, key: str) -> None:
         snap = self.snap
         if snap is None or not key:
             self.canvas.right_hud.set_target("Preview", can_reply=False)
             return
         if key.startswith(VM.TEAM_CARD):
-            self.canvas.right_hud.set_target(key[len(VM.TEAM_CARD):], can_reply=False)
+            team_name = key[len(VM.TEAM_CARD):]
+            lead_sess = self._team_lead_session(team_name)
+            if lead_sess is not None:
+                if lead_sess.status is Status.RUNNING:
+                    placeholder = f"Message {team_name} lead…"
+                else:
+                    placeholder = f"Message {team_name} lead (opens in new tab)…"
+                self.canvas.right_hud.set_target(f"Team {team_name}", can_reply=True, placeholder=placeholder)
+            else:
+                self.canvas.right_hud.set_target(f"Team {team_name}", can_reply=False)
             return
         session = snap.sessions.get(key)
         if session is None:
@@ -3146,11 +3339,22 @@ class MainWindow(QMainWindow):
             self.canvas.schedule_hide_node_actions()
             return
         mapped = self.teams.space.mapTo(self.canvas, QPoint(round(pos.x()), round(pos.y())))
+        team_has_closed = False
+        if team:
+            team_has_closed = self.teams.space.team_has_closed(team)
+            if not team_has_closed and self.snap is not None and team in self.snap.team_states:
+                st = self.snap.team_states[team]
+                team_has_closed = bool(actions.start_team(st.team, self.members_now(st), self.front.recent()).launches)
         self.canvas.show_node_actions(team, session_id, mapped, live=live, context=context,
                                       can_unlink=can_unlink, can_introduce=can_introduce,
-                                      pinned=self.teams.space.is_pinned(session_id))
+                                      pinned=self.teams.space.is_pinned(session_id),
+                                      team_has_closed=team_has_closed)
 
     def canvas_node_action(self, action: str, team: str, session_id: str) -> None:
+        if action == "start_team":
+            if team:
+                self._start_team_by_name(team)
+            return
         if not session_id:
             return
         if action == "reply":
@@ -3158,8 +3362,18 @@ class MainWindow(QMainWindow):
             self.canvas.right_hud.reply_input.setFocus()
             return
         if action in ("focus", "resume"):
+            snap = self.snap
+            session = snap.sessions.get(session_id) if snap is not None else None
             self.pick_member(team, session_id)
-            self.open_key()
+            if session is None or snap is None:
+                return
+            if session.status is Status.RUNNING:
+                self.opener.go_to(session)
+            else:
+                warn = actions.resume_account_warning(session)
+                if warn:
+                    self.say_note(warn, 8, "warning")
+                self.opener.open([session], snap)
             return
         if action == "handover":
             self.pick_member(team, session_id)
@@ -3169,8 +3383,11 @@ class MainWindow(QMainWindow):
                 self.handover_key()
             return
         if action == "summary":
+            snap = self.snap
+            session = snap.sessions.get(session_id) if snap is not None else None
             self.pick_member(team, session_id)
-            self.start_key()
+            if session is not None:
+                self._summarize_session(session)
             return
         if action == "introduce":
             if team:
@@ -3218,8 +3435,10 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if snap is None:
             return
-        waiting = next((s for s in self.shown()
-                        if s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2), None)
+        waiting = next((s for s in self.shown() if VM.needs_attention(s)), None)
+        if waiting is None:
+            waiting = next((s for s in self.shown()
+                            if s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2), None)
         if waiting is None:
             self.next_waiting()
             return
@@ -3232,7 +3451,11 @@ class MainWindow(QMainWindow):
         """Inline Quick Reply inside RightHud: deliver directly over team bus (bus members), type into
         running Claude/Antigravity console (or copy + focus tab without losing text), or resume closed session."""
         snap = self.snap
-        session = snap.sessions.get(self.picked_now()) if snap is not None else None
+        picked = self.picked_now()
+        if snap is not None and picked.startswith(VM.TEAM_CARD):
+            session = self._team_lead_session(picked[len(VM.TEAM_CARD):])
+        else:
+            session = snap.sessions.get(picked) if snap is not None else None
         if session is None:
             self.say("Pick a session first to send a prompt.")
             return

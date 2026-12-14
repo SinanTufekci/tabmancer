@@ -327,24 +327,32 @@ def test_faz3_hover_quick_action_pill(qapp) -> None:
     fired: list[tuple[str, str, str]] = []
     canvas.action_pill.action_triggered.connect(lambda a, t, s: fired.append((a, t, s)))
 
-    # Live high-context node: Focus + Reply + Handover (with %) + Close
-    canvas.show_node_actions("shop", "shop-tests-id", QPoint(600, 380), live=True, context=0.82)
+    # Live high-context node: Focus + Reply + Handover (with %) + Summary + Close (+ Resume team if partial)
+    canvas.show_node_actions("shop", "shop-tests-id", QPoint(600, 380), live=True, context=0.82,
+                             team_has_closed=True)
     qapp.processEvents()
     pill = canvas.action_pill
     assert pill.isVisible()
     assert pill.focus_btn.isVisible() and not pill.resume_btn.isVisible()
+    assert pill.start_team_btn.isVisible()
     assert pill.handover_btn.isVisible() and "82%" in pill.handover_btn.text()
-    assert pill.close_btn.isVisible() and not pill.summary_btn.isVisible()
+    assert pill.close_btn.isVisible() and pill.close_btn.text() == "Close" and pill.summary_btn.isVisible()
 
-    pill.handover_btn.click()
-    assert fired == [("handover", "shop", "shop-tests-id")]
+    pill.start_team_btn.click()
+    assert fired == [("start_team", "shop", "shop-tests-id")]
     assert not pill.isVisible()
 
-    # Closed node: Resume + Reply + Summary (no Focus/Handover/Close)
+    canvas.show_node_actions("shop", "shop-tests-id", QPoint(600, 380), live=True, context=0.82)
+    assert not pill.start_team_btn.isVisible()
+    pill.handover_btn.click()
+    assert fired[-1] == ("handover", "shop", "shop-tests-id")
+
+    # Closed node: Resume + Reply + Summary + Hide (no Focus/Handover)
     canvas.show_node_actions("", "closed-sid", QPoint(600, 380), live=False, context=0.0)
     qapp.processEvents()
     assert pill.isVisible()
     assert pill.resume_btn.isVisible() and pill.summary_btn.isVisible()
+    assert pill.close_btn.isVisible() and pill.close_btn.text() == "Hide"
     assert not pill.focus_btn.isVisible() and not pill.handover_btn.isVisible()
 
     pill.resume_btn.click()
@@ -721,6 +729,66 @@ def test_aside_background_command_node_draws_and_breathes(qapp) -> None:
     assert pm.width() == 640 and pm.height() == 400
     space.deleteLater()
     qapp.processEvents()
+
+
+def test_canvas_huds_list_controls_collapsed_left_clearance_and_team_start_button(qapp) -> None:
+    """List mode shows Table|Board|Live switcher & clears collapsed LeftHud pill; TopHud open_lbl and
+    BottomHud Stats emit signals; ActivityHud closed/partial team rows expose clickable Resume/Start."""
+    from PySide6.QtWidgets import QPushButton
+
+    from tabmancer.desktop.spacecanvas import SKY_TOP, ActivityItem, SpaceCanvas
+
+    canvas = SpaceCanvas("#d97757")
+    canvas.resize(1280, 760)
+    canvas.show()
+    qapp.processEvents()
+
+    # Space mode hides list_views_seg; List mode reveals it and updates active view
+    assert canvas.top_hud.list_views_seg.isHidden()
+    lv_fired: list[str] = []
+    open_fired: list[bool] = []
+    stats_fired: list[bool] = []
+    team_starts: list[str] = []
+    item_clicks: list[tuple[str, bool]] = []
+    canvas.list_view_requested.connect(lv_fired.append)
+    canvas.open_clicked.connect(lambda: open_fired.append(True))
+    canvas.stats_requested.connect(lambda: stats_fired.append(True))
+    canvas.team_start_requested.connect(team_starts.append)
+    canvas.activity_hud.item_clicked.connect(lambda k, t: item_clicks.append((k, t)))
+
+    canvas.set_mode("list")
+    qapp.processEvents()
+    assert canvas.top_hud.list_views_seg.isVisible()
+    canvas.top_hud.board_btn.click()
+    assert lv_fired == ["board"] and canvas.top_hud.list_view == "board"
+    canvas.set_list_view("live")
+    assert canvas.top_hud.list_view == "live"
+
+    # Collapsed LeftHud pill in list mode pushes list_layout top margin cleanly below the pill
+    canvas.left_hud.set_collapsed(True)
+    qapp.processEvents()
+    assert canvas.list_layout.contentsMargins().top() >= SKY_TOP + canvas.left_hud.height()
+
+    # Clickable open_lbl and BottomHud Stats button
+    canvas.top_hud.open_lbl.click()
+    canvas.bottom_hud.stats_btn.click()
+    assert open_fired == [True] and stats_fired == [True]
+
+    # ActivityHud startable team row emits team_start_requested without firing row item_clicked
+    canvas.set_mode("space")
+    canvas.activity_hud.set_items([
+        ActivityItem("shop", "Team shop", "api · 2 to continue", look.AMBER, "team", is_team=True, can_start=True),
+    ])
+    qapp.processEvents()
+    start_btn = canvas.activity_hud.findChild(QPushButton, "canvas-activity-start")
+    assert start_btn is not None and start_btn.text() == "▶ Resume"
+    start_btn.click()
+    assert team_starts == ["shop"] and item_clicks == []
+
+    canvas.close()
+    canvas.deleteLater()
+    qapp.processEvents()
+
 
 
 

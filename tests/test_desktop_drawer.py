@@ -167,3 +167,73 @@ def test_a_panel_too_narrow_for_the_widest_button_shows_its_words_alone(font, qa
     side.offer([("Enter", "Open"), ("Del", "Delete team")])  # new buttons while narrow: they are measured again
     qapp.processEvents()
     assert not side.pictured and all(made.icon().isNull() for made in side.made)
+
+
+def test_team_in_space_promotes_start_rest_and_extra_actions(qapp, side):
+    from datetime import datetime
+    from pathlib import Path
+
+    from tabmancer import teams
+    from tabmancer import viewmodel as VM
+    from tabmancer.sessions import Exit, Session, Status
+    from tabmancer.store import DashSnapshot
+
+    lead_s = Session(session_id="lead-s", path=Path("lead.jsonl"), cwd="C:/work/shop",
+                     title="lead", exit=Exit.RUNNING, status=Status.RUNNING, live_state="busy",
+                     last_active=datetime.now())
+    ui_s = Session(session_id="ui-s", path=Path("ui.jsonl"), cwd="C:/work/shop",
+                   title="ui", exit=Exit.CLEAN, status=Status.DONE, last_active=datetime.now())
+    made_team = teams.new_team("shop", "C:/work/shop", "Checkout flow", teams.parse_members("ui: screens"))
+    state = teams.TeamState(made_team, {"lead": lead_s, "ui": ui_s}, [])
+    sess_map = {"lead-s": lead_s, "ui-s": ui_s}
+    view = VM.build(sess_map, hidden=set(), pinned=set(), git={}, team_states={"shop": state},
+                    tokens={}, limits=[], armed={}, queued={})
+    snap = DashSnapshot(at=datetime.now(), view=view, sessions=sess_map, team_states={"shop": state},
+                        hidden=set(), pinned=set(), report=None)
+    why = {key: None for key, _, _ in (*drawer.BUTTONS, *drawer.TEAM_BUTTONS)}
+
+    # List mode on an open team keeps "Focus in Teams" (Enter) as primary and adds Add members + Edit goal
+    side.set_in_space(False)
+    side.set(snap, VM.TEAM_CARD + "shop", None, why)
+    assert side.offered[0] == ("Enter", drawer.TEAM_ENTER_BUTTON)
+    assert {k for k, _ in side.offered} >= {"Enter", "s", "a", "g", "Del"}
+    primary_list = [b.property("key") for b in side.made if b.property("primary")]
+    assert primary_list == ["Enter"]
+
+    # Space mode on a team with stopped member omits Enter and promotes "Start rest" (s) as primary
+    side.set_in_space(True)
+    side.set(snap, VM.TEAM_CARD + "shop", None, why)
+    assert all(k != "Enter" for k, _ in side.offered)
+    primary_space = [b.property("key") for b in side.made if b.property("primary")]
+    assert primary_space == ["s"]
+
+    # Closed team (even outside Space) promotes "Start team" (s) as primary
+    lead_s.exit, lead_s.status = Exit.CLEAN, Status.DONE
+    view_closed = VM.build(sess_map, hidden=set(), pinned=set(), git={}, team_states={"shop": state},
+                           tokens={}, limits=[], armed={}, queued={})
+    snap_closed = DashSnapshot(at=datetime.now(), view=view_closed, sessions=sess_map, team_states={"shop": state},
+                               hidden=set(), pinned=set(), report=None)
+    side.set(snap_closed, VM.TEAM_CARD + "shop", None, why, in_space=False)
+    assert [b.property("key") for b in side.made if b.property("primary")] == ["s"]
+
+    # Extra contextual actions emit extra_action without altering offered; standalone Claude session gets Rename
+    lone = Session(session_id="lone-1", path=Path("lone.jsonl"), cwd="C:/work/app", cli="claude",
+                   title="Auth fix", exit=Exit.CLEAN, status=Status.DONE, last_active=datetime.now())
+    sess_map["lone-1"] = lone
+    view_lone = VM.build(sess_map, hidden=set(), pinned=set(), git={}, team_states={"shop": state},
+                         tokens={}, limits=[], armed={}, queued={})
+    snap_lone = DashSnapshot(at=datetime.now(), view=view_lone, sessions=sess_map, team_states={"shop": state},
+                             hidden=set(), pinned=set(), report=None)
+    side.set(snap_lone, "lone-1", None, {**why, "r": None})
+    offered_before = list(side.offered)
+    side.set_extra_actions([("handover:agy", "Hand over to Antigravity", "Write handover")])
+    assert side.offered == offered_before
+    act_keys: list[str] = []
+    extras: list[str] = []
+    side.act.connect(act_keys.append)
+    side.extra_action.connect(extras.append)
+    rename_btn = next(b for b in side.extra_made if b.property("action_id") == "key:r")
+    handover_btn = next(b for b in side.extra_made if b.property("action_id") == "handover:agy")
+    rename_btn.click()
+    handover_btn.click()
+    assert act_keys == ["r"] and extras == ["handover:agy"]

@@ -229,3 +229,22 @@ def test_m_saves_agy_as_the_main_cli_and_a_config_json_it_cannot_read_is_said_an
     assert held.read_text(encoding="utf-8") == "{cut short" and not shown.store.relisting
     shown.settle()
     assert shown.store.polls == polls  # nothing listed otherwise: not read again
+
+
+def test_save_and_cancel_buttons_work_without_stealing_focus(qapp, window):
+    shown = window()
+    read(qapp, shown)
+    asked = press_comma(qapp, shown)
+    assert asked.save_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert asked.cancel_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    asked.rows[1].clicked.emit(1)  # toggle Codex on
+    asked.cancel_btn.click()
+    qapp.processEvents()
+    assert shown_dialogs(shown) == [] and clis.enabled() == ["claude"]
+
+    asked = press_comma(qapp, shown)
+    asked.rows[1].clicked.emit(1)
+    asked.save_btn.click()
+    qapp.processEvents()
+    assert shown_dialogs(shown) == [] and clis.enabled() == ["claude", "codex"]
+    until(qapp, lambda: "codex-1" in shown.snap.sessions)

@@ -243,3 +243,33 @@ def test_up_next_resolves_project_and_deduplicates_team_members(qapp, world) -> 
         win.close()
         win.deleteLater()
         qapp.processEvents()
+
+
+def test_tour_overlay_uses_dynamic_accent_and_left_rail_anchor(qapp, tmp_path, monkeypatch) -> None:
+    from tabmancer.desktop import tour
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    with frame.made_up_world(True):
+        win = main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1360, 820)
+            win.show()
+            qapp.processEvents()
+            overlay = tour.TourOverlay(win, "#10b981")
+            assert "rgba(16, 185, 129" in overlay.badge_lbl.styleSheet()
+            overlay.step = 3  # anchor == "left"
+            overlay.reposition()
+            expanded_x = overlay.x()
+            win.canvas.left_hud.set_collapsed(True)
+            win.canvas.layout_huds()
+            overlay.reposition()
+            collapsed_x = overlay.x()
+            assert collapsed_x < expanded_x
+            assert collapsed_x >= win.canvas.left_hud.geometry().right()
+            overlay.dismiss()
+            qapp.processEvents()
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()

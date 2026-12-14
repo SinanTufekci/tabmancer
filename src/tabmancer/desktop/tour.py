@@ -53,8 +53,9 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "Hover, click, pin — or switch to List anytime",
         "Hover over any node for instant actions (Open, Reply, Pin), click to inspect and send a "
         "quick reply, or right-click for the full menu.\n\n"
-        "Use the top bar — or press v — to switch between Canvas Space and List (Table, Kanban "
-        "Board, or Live views). Toggle All nodes / Live only whenever you want less clutter.",
+        "Use the top bar — or press v — to switch between Canvas Space and List. In List mode, "
+        "pick Table, Kanban Board, or Live from Views (☰) or Ctrl+K. Toggle All nodes / Live only "
+        "whenever you want less clutter.",
         "top",
     ),
     TourStep(
@@ -132,9 +133,10 @@ class TourOverlay(QWidget):
         head.setContentsMargins(0, 0, 0, 0)
         self.badge_lbl = QLabel("")
         self.badge_lbl.setFont(look.font(8.2, bold=True))
+        ac = QColor(accent)
         self.badge_lbl.setStyleSheet(
-            f"color: {accent}; background: rgba(217, 119, 87, 26);"
-            f" border: 1px solid rgba(217, 119, 87, 72); border-radius: {look.RADIUS_SMALL}px;"
+            f"color: {accent}; background: rgba({ac.red()}, {ac.green()}, {ac.blue()}, 26);"
+            f" border: 1px solid rgba({ac.red()}, {ac.green()}, {ac.blue()}, 72); border-radius: {look.RADIUS_SMALL}px;"
             " padding: 2px 8px; letter-spacing: 0.6px;"
         )
         self.counter_lbl = QLabel("")
@@ -220,7 +222,12 @@ class TourOverlay(QWidget):
         if anchor == "top":
             x, y = (w - cw) // 2, 108
         elif anchor == "left":
-            x, y = min(w - cw - 20, 290), max(112, (h - ch) // 2 - 20)
+            left_hud = host.findChild(QWidget, "canvas-left-hud")
+            if left_hud is not None and left_hud.isVisible():
+                x = min(w - cw - 20, left_hud.geometry().right() + 18)
+                y = max(112, left_hud.geometry().top() + 24)
+            else:
+                x, y = min(w - cw - 20, 290), max(112, (h - ch) // 2 - 20)
         elif anchor == "bottom":
             x, y = (w - cw) // 2, max(100, h - ch - 128)
         else:

@@ -34,7 +34,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QPushButton, QScrollA
 from .. import footer, picks, sessionwords, teamkeys, teams, teamwords
 from .. import viewmodel as VM
 from ..launch import Mode
-from ..sessions import Session
+from ..sessions import Exit, Session, Status
 from ..store import DashSnapshot
 from . import look
 from .history import History
@@ -51,8 +51,9 @@ BUTTONS = (("Enter", "open", "Open"), ("s", "summarize", "Summary"), ("p", "prom
            ("h", "handover", "Hand over"),
            ("c", "continue_at_reset", "Continue"), ("f", "pin", "Pin"),
            ("x", "hide", "Hide"))
-# A team card's own, after the footer's: the saved teams to delete one (d twice; main.delete_team_key).
-TEAM_BUTTONS = (("Del", "delete_team", teamkeys.DELETE_BUTTON),)
+# A team card's own, after the footer's: add members, edit goal, or delete the team (d twice; main.delete_team_key).
+TEAM_BUTTONS = (("a", "toggle_all", "Add members"), ("g", "goal", "Edit goal"),
+                ("Del", "delete_team", teamkeys.DELETE_BUTTON))
 TEAM_ENTER = "focus it in Teams"  # what Enter does on a team's card: the Teams panel eases onto it
 TEAM_ENTER_BUTTON = "Focus in Teams"  # its button (the terminal's footer still says Team view: its own)
 PER_ROW = 3  # at most
@@ -60,7 +61,7 @@ PER_ROW = 3  # at most
 # 10's, has the same codes), by key. Where neither font is installed (Linux, macOS) a button is its words alone.
 ICON_FAMILIES = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
 ICONS = {"Enter": "", "s": "", "p": "", "h": "", "c": "",
-         "f": "", "x": "", "Del": ""}
+         "f": "", "x": "", "a": "", "g": "", "Del": ""}
 UNPIN = ""  # f's picture while the card is pinned
 GLYPH = 16  # a picture's size in pixels
 AIR = 4  # and the clear pixels after it, between it and the words
@@ -147,10 +148,12 @@ class Drawer(QScrollArea):
     """The picked card's preview, and buttons for what acts on it."""
 
     act = Signal(str)  # a button's key: the window runs its action
+    extra_action = Signal(str)  # an extra contextual action button's action_id
 
     def __init__(self, accent: str) -> None:
         super().__init__()
         self.accent = accent
+        self.in_space = False
         self.why: dict[str, str | None] = {}  # a key -> None when the window does it, else why not
         self.default_cap = picks.cap_tokens(picks.default_cap())  # as the terminal reads it, once
         self.summarizer: Summarizer | None = None  # the window's: the summaries shown, the ones being written
@@ -158,7 +161,12 @@ class Drawer(QScrollArea):
         self.modes: Mapping[str, Mode] = {}  # how a session opens, where m changed it (the window's)
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked in the window: Enter opens them
         self.offered: list[tuple[str, str]] = []  # the buttons shown: (key, words)
+        self._primary_key = "Enter"
         self.made: list[QPushButton] = []  # their buttons, in that order
+        self._extra_actions: list[tuple[str, str, str]] = []
+        self._builtin_extras: list[tuple[str, str, str]] = []
+        self._rendered_extras: list[tuple[str, str, str]] = []
+        self.extra_made: list[QPushButton] = []
         self.per_row = 0  # how many a row they are placed (fitting), 0 before they are
         self.pictures: dict[QPushButton, QIcon] = {}  # the buttons' pictures; none shown where one is too wide
         self.pictured = True  # the pictures are on the buttons (not while a panel is too narrow for the widest)
@@ -175,7 +183,10 @@ class Drawer(QScrollArea):
             f" border-radius: {look.RADIUS_SMALL}px; padding: 4px 6px; }}"
             f" QPushButton#drawerbutton:hover {{ background: {look.LIFTED}; }}"
             f" QPushButton#drawerbutton[primary=\"true\"] {{ background: {accent}; color: {look.CARD}; }}"
-            f" QPushButton#drawerbutton:disabled {{ color: {look.DIM}; background: {look.HOVER}; }}")
+            f" QPushButton#drawerbutton:disabled {{ color: {look.DIM}; background: {look.HOVER}; }}"
+            f" QPushButton#drawerextra {{ background: {look.RAISED}; color: {look.TEXT}; border: 1px solid {look.LINE};"
+            f" border-radius: {look.RADIUS_SMALL}px; padding: 4px 8px; text-align: left; }}"
+            f" QPushButton#drawerextra:hover {{ background: {look.LIFTED}; border-color: {accent}; }}")
         column = QVBoxLayout(inside)
         column.setContentsMargins(2, 2, 6, 8)
         column.setSpacing(8)
@@ -188,6 +199,12 @@ class Drawer(QScrollArea):
         self.grid.setContentsMargins(0, 2, 0, 2)
         self.grid.setSpacing(6)
         column.addWidget(self.buttons)
+        self.extra_box = QWidget()
+        self.extra_layout = QVBoxLayout(self.extra_box)
+        self.extra_layout.setContentsMargins(0, 0, 0, 2)
+        self.extra_layout.setSpacing(4)
+        self.extra_box.hide()
+        column.addWidget(self.extra_box)
         self.said = self.label(column, 9)
         self.history = History()  # a team's messages, under its members
         self.history.follow(self)
@@ -210,16 +227,55 @@ class Drawer(QScrollArea):
 
     # --- what it shows ------------------------------------------------------------------------------
 
+    def set_in_space(self, in_space: bool) -> None:
+        self.in_space = bool(in_space)
+
+    def set_extra_actions(self, actions: list[tuple[str, str, str]]) -> None:
+        """Render optional contextual actions (e.g. cross-CLI handover, resume on account) without altering offered."""
+        self._extra_actions = list(actions)
+        self._render_extra_actions()
+
+    def _render_extra_actions(self) -> None:
+        items = [*self._builtin_extras, *self._extra_actions]
+        if items != self._rendered_extras:
+            while self.extra_layout.count():
+                gone = self.extra_layout.takeAt(0).widget()
+                if gone is not None:
+                    gone.hide()
+                    gone.setParent(None)
+                    gone.deleteLater()
+            self.extra_made = []
+            for action_id, label_text, tip in items:
+                made = QPushButton(label_text)
+                made.setObjectName("drawerextra")
+                made.setFont(look.ui_font(8.5))
+                made.setCursor(Qt.CursorShape.PointingHandCursor)
+                made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                made.setProperty("action_id", action_id)
+                if tip:
+                    made.setToolTip(tip)
+                if action_id.startswith("key:"):
+                    key = action_id[4:]
+                    made.clicked.connect(lambda _=False, k=key: self.act.emit(k))
+                else:
+                    made.clicked.connect(lambda _=False, aid=action_id: self.extra_action.emit(aid))
+                self.extra_layout.addWidget(made)
+                self.extra_made.append(made)
+            self._rendered_extras = items
+        self.extra_box.setVisible(bool(items))
+
     def set(self, snap: DashSnapshot | None, key: str | None, found: tuple[str, int, int] | None = None,
-            why: dict[str, str | None] | None = None) -> None:
+            why: dict[str, str | None] | None = None, *, in_space: bool | None = None) -> None:
         """The card picked on the board (key), as the snapshot has it; found: the filter's words where they
         were said in it (search.Index.snippet), when they were; why: each button's key -> None when the
         window does it, else why not (greyed, saying so; a key left out is greyed)."""
+        if in_space is not None:
+            self.in_space = bool(in_space)
         self.key, self.why = key, dict(why or {})
         if snap is None or not key:
             self.show_nothing()
         elif key.startswith(VM.TEAM_CARD):
-            self.show_team(snap, key[len(VM.TEAM_CARD):])
+            self.show_team(snap, key[len(VM.TEAM_CARD):], in_space=in_space)
         elif key in snap.sessions:
             self.show_session(snap, snap.sessions[key], found)
         else:
@@ -231,6 +287,8 @@ class Drawer(QScrollArea):
             made.setText("")
         self.status.setText(look.span(NOTHING, look.MUTED))
         self.offer([])
+        self._builtin_extras = []
+        self.set_extra_actions([])
         self.place_buttons()
         self.facts_heading.hide()
         self.history.hide()
@@ -252,6 +310,14 @@ class Drawer(QScrollArea):
         self.enter.setText(cell_html(view.enter))  # agy out of quota: when it can open again, in amber
         row = footer.row(snap.sessions.values(), None, session, len(self.ticked), members)
         self.offer(self.offered_for(snap, row, pinned=session.session_id in snap.pinned, at_limit=VM.at_limit(session)))
+        can_rename = (
+            member is None
+            and session.cli == "claude"
+            and session.status is not Status.BACKGROUND
+            and self.why.get("r") is None
+        )
+        self._builtin_extras = [("key:r", "Rename  r", "Rename this session (r)")] if can_rename else []
+        self.set_extra_actions([])
         self.place_buttons()
         self.rows = (view.said, view.facts)
         self.said.setText(rows_html(self.rows[0]))
@@ -262,12 +328,13 @@ class Drawer(QScrollArea):
         self.facts_heading.show()
         self.facts.setText(rows_html(self.rows[1]))
 
-    def show_team(self, snap: DashSnapshot, name: str) -> None:
+    def show_team(self, snap: DashSnapshot, name: str, *, in_space: bool | None = None) -> None:
         view = next((team for team in snap.view.teams if team.name == name), None)
         state = snap.team_states.get(name)
         if view is None or state is None:
             self.show_nothing()
             return
+        space_mode = self.in_space if in_space is None else bool(in_space)
         colours = teamwords.colours(state.team, self.accent)
         open_now = VM.members_open(state, snap.sessions)  # as the list has them, the count its row goes by
         words = teamwords.team_detail(state, state.tokens(snap.session_tokens), self.accent, open_now)
@@ -275,13 +342,27 @@ class Drawer(QScrollArea):
         needing = [member.name for member in view.members if member.needs_you]
         self.name.setText(look.span(f"needs you: {', '.join(needing)}", f"bold {look.RED}") if needing else "")
         self.title.setText(cell_html(words.goal))
-        self.enter.setText(cell_html(words.closed) if words.closed else
-                           look.span("⏎ ", f"bold {self.accent}") + look.span(TEAM_ENTER, self.accent))
+        if words.closed:
+            self.enter.setText(cell_html(words.closed))
+        elif space_mode:
+            self.enter.setText("")
+        else:
+            self.enter.setText(look.span("⏎ ", f"bold {self.accent}") + look.span(TEAM_ENTER, self.accent))
         at_work = bool(open_now)
+        has_stopped = any(
+            (sess := snap.sessions.get(m.session) if m.session else None) is None or sess.exit is not Exit.RUNNING
+            for m in view.members
+        )
+        promote_start = (not at_work) or (space_mode and has_stopped)
         row = footer.row(snap.sessions.values(), (name, at_work, False), None, 0, member_ids(snap.team_states))
         stopped = any(session is not None and VM.at_limit(session) for session in state.sessions.values())
-        self.offer(self.offered_for(snap, row, pinned=False, at_limit=stopped)
+        offered = (self.offered_for(snap, row, pinned=False, at_limit=stopped)
                    + [(key, words) for key, _action, words in TEAM_BUTTONS])
+        if space_mode:
+            offered = [item for item in offered if item[0] != "Enter"]
+        self.offer(offered, primary_key="s" if promote_start else "Enter")
+        self._builtin_extras = []
+        self.set_extra_actions([])
         self.place_buttons()
         lines = []
         for member in view.members:
@@ -315,8 +396,8 @@ class Drawer(QScrollArea):
             out.append((key, said))
         return out
 
-    def offer(self, offered: list[tuple[str, str]]) -> None:
-        if offered != self.offered:
+    def offer(self, offered: list[tuple[str, str]], *, primary_key: str = "Enter") -> None:
+        if (offered, primary_key) != (self.offered, self._primary_key):
             while self.grid.count():
                 gone = self.grid.takeAt(0).widget()
                 if gone is not None:
@@ -328,18 +409,20 @@ class Drawer(QScrollArea):
             for key, words in offered:
                 made = QPushButton(f"{words}  {key}")
                 made.setObjectName("drawerbutton")
+                is_primary = key == primary_key
                 glyph = UNPIN if key == "f" and words == "Unpin" else ICONS.get(key, "")
                 if glyph and icon_family():
-                    self.pictures[made] = glyph_icon(glyph, look.CARD if key == "Enter" else look.TEXT, look.DIM)
+                    self.pictures[made] = glyph_icon(glyph, look.CARD if is_primary else look.TEXT, look.DIM)
                     made.setIcon(self.pictures[made])
                     made.setIconSize(QSize(GLYPH + AIR, GLYPH))
                 made.setFont(look.ui_font(8.6))
                 made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 made.setProperty("key", key)
-                made.setProperty("primary", key == "Enter")  # what Enter does: in the accent
+                made.setProperty("primary", is_primary)  # primary CTA in the accent
                 made.clicked.connect(self.clicked)
                 self.made.append(made)
             self.offered = offered
+            self._primary_key = primary_key
             self.per_row = 0
             self.place_buttons()
         self.buttons.setVisible(bool(offered))

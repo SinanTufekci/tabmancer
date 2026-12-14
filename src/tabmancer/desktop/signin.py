@@ -156,7 +156,10 @@ class AccountsLabel(QLabel):
         super().__init__()
         self.setTextFormat(Qt.TextFormat.RichText)
         self.setFont(look.ui_font(9.5))  # its plan in the window's font, its email in mono (main.parts_html)
-        self.setStyleSheet(f"color:{look.TEXT}; background:transparent;")
+        self.setStyleSheet(
+            f"QLabel {{ color:{look.TEXT}; background:transparent; border-radius:{look.RADIUS_SMALL}px; padding: 1px 5px; }}"
+            f"QLabel:hover {{ background:{look.RAISED}; }}"
+        )
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("A: the Claude accounts you use, to sign in with another one")
 
@@ -499,6 +502,28 @@ class AccountsDialog(QDialog):
         self.profiles_empty.setStyleSheet(f"color: {look.DIM}; background: transparent; padding: 2px 0px;")
         p_col.addWidget(self.profiles_empty)
         box.addWidget(profiles_card)
+
+        dlg_actions = QHBoxLayout()
+        dlg_actions.setContentsMargins(0, 2, 0, 0)
+        dlg_actions.setSpacing(6)
+        self.close_btn = QPushButton("Close")
+        self.close_btn.setObjectName("accounts-close-btn")
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_btn.setFont(look.ui_font(8.8))
+        self.close_btn.setStyleSheet(_btn_css())
+        self.close_btn.clicked.connect(self.reject)
+        self.sign_in_btn = QPushButton("Sign in")
+        self.sign_in_btn.setObjectName("accounts-signin-btn")
+        self.sign_in_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sign_in_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.sign_in_btn.setFont(look.ui_font(8.8, bold=True))
+        self.sign_in_btn.setStyleSheet(_btn_css(accent, primary=True))
+        self.sign_in_btn.clicked.connect(self.choose)
+        dlg_actions.addStretch(1)
+        dlg_actions.addWidget(self.close_btn)
+        dlg_actions.addWidget(self.sign_in_btn)
+        box.addLayout(dlg_actions)
 
         self.keys = label(keys_html(accountwords.key_pairs(bool(self.places))))
         box.addWidget(self.keys)

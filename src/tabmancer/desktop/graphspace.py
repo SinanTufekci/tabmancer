@@ -741,6 +741,7 @@ class GraphSpace(QWidget):
     picked = Signal(str, str)  # a member's team and its session: the Preview follows it
     team_picked = Signal(str)  # a click on a team's name, or on a lead of a team not in focus: the team's card
     menu_asked = Signal(str, str, QPoint)  # a right-click on a dot: its team, its session, where
+    team_menu_asked = Signal(str, QPoint)  # a right-click on a team's header (or unstarted member): team, where
     background_clicked = Signal()  # a left-click on blank canvas space (dismiss contextual preview)
     background_menu = Signal(QPoint)  # a right-click on blank canvas space (canvas actions)
     zoom_changed = Signal(int)  # zoom percentage for floating ZoomHud
@@ -756,6 +757,7 @@ class GraphSpace(QWidget):
         self.space = Space()
         self.cam, self.aim = Camera(), Camera()
         self.canvas_mode = False  # True in Option B full-bleed Canvas Space (spatial dot grid, no legacy foot)
+        self.hud_margins: tuple[float, float] = (0.0, 0.0)  # (left_px, right_px) occluded by side HUDs in Canvas Mode
         self.fitting = True  # the view follows the teams until you zoom, pan or drag
         self.flights: list[Flight] = []
         self.user_shots: list[UserShot] = []  # user-sent smoke-wave projectile shots
@@ -1858,6 +1860,18 @@ class GraphSpace(QWidget):
             self.space.cluster_projects = on
             self.changed()
 
+    def set_hud_margins(self, left: float = 0.0, right: float = 0.0) -> None:
+        """Inform aim_fit() how many pixels on the left and right edges are occluded by side HUDs."""
+        next_m = (max(0.0, float(left)), max(0.0, float(right)))
+        if next_m != self.hud_margins:
+            self.hud_margins = next_m
+            if self.fitting and self.space.alive():
+                self.redraw()
+
+    def team_has_closed(self, team: str) -> bool:
+        """Whether any alive node in `team` is currently closed or unstarted."""
+        return bool(team) and any(n.team == team and not n.live for n in self.space.alive())
+
     def aim_fit(self) -> None:
         """The boxes in view, and room over them for the teams' names (pixels: the same at any zoom); with a
         team in focus or project spotlighted, its own boxes only, nearer."""
@@ -1876,12 +1890,16 @@ class GraphSpace(QWidget):
         bottom = max(n.y - n.radius + n.below for n in nodes) + FIT_PAD
         above = TEAM_ABOVE + 6 if any(n.team for n in nodes) else 0.0
         # In full-bleed Canvas Mode, frame safely inside the open centre sky between floating side HUDs
-        usable_w = max(240.0, self.width() - (640.0 if self.canvas_mode and self.width() > 1040 else 0.0))
+        pad_left, pad_right = self.hud_margins if self.canvas_mode else (0.0, 0.0)
+        if self.canvas_mode and pad_left == 0.0 and pad_right == 0.0 and self.width() > 1040:
+            pad_left = pad_right = 320.0
+        usable_w = max(240.0, self.width() - pad_left - pad_right)
         usable_h = max(200.0, self.view_height() - above - (136.0 if self.canvas_mode and self.height() > 480 else 0.0))
         s = min(usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top))
         top_s = FOCUS_MOST if (focus is not None or spot is not None) else (1.55 if self.canvas_mode else FIT_MOST)
         s = max(0.2, min(top_s, s))
-        self.aim = Camera((left + right) / 2, (top + bottom) / 2 - above / 2 / s, s)
+        cx = (left + right) / 2 - (pad_left - pad_right) / (2.0 * s)
+        self.aim = Camera(cx, (top + bottom) / 2 - above / 2 / s, s)
 
     def neighbours(self, key: str) -> set[str]:
         out = {key}
@@ -2879,12 +2897,22 @@ class GraphSpace(QWidget):
         self.picked.emit(n.team, n.session)
 
     def contextMenuEvent(self, event) -> None:
-        key = self.node_at(QPointF(event.pos()))
+        pos = QPointF(event.pos())
+        key = self.node_at(pos)
         n = self.space.nodes.get(key) if key is not None else None
-        if n is not None and key != YOU and n.session:
-            self.chosen = n.key
-            self.redraw()
-            self.menu_asked.emit(n.team, n.session, event.globalPos())
+        if n is not None and key != YOU:
+            if n.session:
+                self.chosen = n.key
+                self.redraw()
+                self.menu_asked.emit(n.team, n.session, event.globalPos())
+            elif n.team:
+                self.focus(n.team)
+                self.team_menu_asked.emit(n.team, event.globalPos())
+            return
+        team = self.team_at(pos) if n is None else None
+        if team is not None:
+            self.focus(team)
+            self.team_menu_asked.emit(team, event.globalPos())
         elif n is None:
             self.background_menu.emit(event.globalPos())
 
@@ -3107,9 +3135,14 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
         for m in view.members:
             state = standing(m)
             if state == "closed":
-                if not include_recent or not m.session:
+                if not include_recent:
                     continue
                 opened.add(m.name)
+                if not m.session:
+                    members.append(Member(view.name, m.name, m.lead and not view.peers, "idle", m.cli,
+                                          "not started", look.MUTED, "", getattr(view, "project", "") or "",
+                                          live=False))
+                    continue
                 sess = snap.sessions.get(m.session)
                 last_at = getattr(sess, "last_active", None) if sess is not None else None
                 age = VM.ago(last_at) if last_at else ""

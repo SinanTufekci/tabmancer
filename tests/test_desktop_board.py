@@ -226,3 +226,23 @@ def test_a_title_wraps_to_two_lines_at_most():
     assert len(lines) == 2 and lines[-1].endswith("…") and all(metrics.horizontalAdvance(line) <= 90 for line in lines)
     assert board.wrapped("", metrics, 90, 2) == [""]
     assert board.wrapped("short", metrics, 900, 2) == ["short"]
+
+
+def test_double_clicking_a_card_emits_open_requested(qapp, shown_board):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    shown = shown_board(world())
+    opened: list[str] = []
+    shown.open_requested.connect(opened.append)
+    col = shown.views["waiting"].column
+    center = col.rect_of("asks").center()
+    col.mouseDoubleClickEvent(QMouseEvent(
+        QEvent.Type.MouseButtonDblClick,
+        QPointF(center),
+        QPointF(center),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    ))
+    assert opened == ["asks"]
