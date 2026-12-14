@@ -151,8 +151,19 @@ def toast_words(turned: list[Session], others_note: Callable[[datetime | None], 
     """The desktop note for the sessions that turned: (title, body). One stopped at a usage limit says
     when it lifts, and how the other accounts stood (others_note(when it lifts, or None))."""
     if len(turned) > 1:
-        return (f"{len(turned)} sessions want you back",
-                ", ".join(f"{s.project} ({viewmodel.state_of(s)[0]})" for s in turned))
+        urgent = [s for s in turned if viewmodel.needs_attention(s)]
+        finished = [s for s in turned if not viewmodel.needs_attention(s)]
+        if urgent and not finished:
+            title = f"{len(turned)} sessions need your input"
+        elif finished and not urgent:
+            title = f"{len(turned)} sessions finished"
+        else:
+            title = f"{len(turned)} sessions want you back"
+        body = ", ".join(
+            f"{s.project} ({'finished' if viewmodel.state_of(s)[2] == 1 else viewmodel.state_of(s)[0]})"
+            for s in turned
+        )
+        return title, body
     session = turned[0]
     if viewmodel.at_limit(session):
         ahead = session.resets and session.resets > datetime.now()
@@ -315,10 +326,10 @@ def wrapped_event(now: datetime | None = None) -> Event | None:
     The caller marks it told (wrapped.told)."""
     if not wrapped.due(now):
         return None
-    return Event(WRAPPED, note=Told("Claude Code Wrapped: your week as a card to share. W shows it.", seconds=15,
+    return Event(WRAPPED, note=Told("tabmancer Wrapped: your week as a card to share. W shows it.", seconds=15,
                                     title="Your week"),
                  bit=Bit("react", "Your week, wrapped! W shows it.", "lifted", tone="accent", seconds=10),
-                 desktop=("Your week, wrapped", "Claude Code Wrapped is ready: W in the dashboard shows it."))
+                 desktop=("Your week, wrapped", "tabmancer Wrapped is ready: W in the dashboard shows it."))
 
 
 def newer_tabmancer(told: str | None) -> tuple[str, str] | None:

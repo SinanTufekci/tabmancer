@@ -1746,8 +1746,8 @@ def test_right_click_command_menu_and_follow_cursor_and_tricks(qapp, stage):
 
     menu = pet.build_menu()
     labels = [act.text() for act in menu.actions() if not act.isSeparator()]
-    assert "Jetpack ile havalan" in labels and "İmleci takip et" in labels and "Jetpack akrobasi" in labels
-    assert "Dans et" in labels and "Kenarda otur" in labels
+    assert "Jetpack lift-off" in labels and "Follow cursor" in labels and "Jetpack trick" in labels
+    assert "Dance" in labels and "Sit on edge" in labels and "Switch to calm mode" in labels
     menu.deleteLater()
 
     # Edge-dangle sitting swings legs and breathes gently while staying on its floor

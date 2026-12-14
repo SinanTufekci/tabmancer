@@ -33,7 +33,7 @@ MUTED = hex_colour(wrapped.MUTED)
 
 def title_parts(week: wrapped.Week, accent: str) -> list[tuple[str, str]]:
     """The heading's words before the periods' pills, as (words, style)."""
-    return [("Claude Code ", f"bold {TEXT}"), ("Wrapped", f"bold {accent}"), (f"   {wrapped.span(week)}   ", MUTED)]
+    return [("tabmancer ", f"bold {TEXT}"), ("Wrapped", f"bold {accent}"), (f"   {wrapped.span(week)}   ", MUTED)]
 
 
 COUNTING = ("   counting…", f"italic {MUTED}")  # after the pills, while a period counts
@@ -44,9 +44,9 @@ def about_parts(slide: str, names: bool, accent: str) -> list[tuple[str, str]]:
     at = wrapped.SLIDES.index(slide)
     return [("".join("●" if k == at else "·" for k in range(len(wrapped.SLIDES))) + "  ", accent),
             (f"{wrapped.SLIDE_NAMES[slide]}   ", f"bold {TEXT}"),
-            ("Counts only; " + ("the top project's name is on the tools slide (n leaves it off). " if names else
-                                "no project names (n puts the top one on). ") + "Nothing is posted until you post it.",
-             MUTED)]
+            ("Counts only; " + ("project names are on the tools & projects slides (n leaves it off). " if names else
+                                "no project names (n puts them on the tools & projects slides). ")
+             + "Nothing is posted until you post it.", MUTED)]
 
 
 def stepped(slide: str, step: int) -> str:

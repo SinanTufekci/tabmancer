@@ -102,10 +102,17 @@ def test_saving_copying_and_sharing(qapp, faked, monkeypatch, tmp_path):
     monkeypatch.setattr(card, "save", lambda canvas, name, folder=None: tmp_path / name)
     QTest.keyClick(dialog, "s")
     assert f"Saved as {tmp_path / wrapped.filename(dialog.week, slide=dialog.slide)}" in dialog.note.text()
+    dialog.note.setText("")
+    dialog.save_btn.click()
+    assert f"Saved as {tmp_path / wrapped.filename(dialog.week, slide=dialog.slide)}" in dialog.note.text()
 
     monkeypatch.setattr(wrapped, "moving", lambda week, accent, shape, slide, names=False: b"GIF89a")
     monkeypatch.setattr(card, "save_data", lambda data, name, folder=None: tmp_path / name)
     QTest.keyClick(dialog, "g")
+    settle(qapp, dialog)
+    assert "a GIF, for a post that takes one" in dialog.note.text()
+    dialog.note.setText("")
+    dialog.gif_btn.click()
     settle(qapp, dialog)
     assert "a GIF, for a post that takes one" in dialog.note.text()
 
@@ -261,8 +268,18 @@ def test_wrapped_new_slides_full_period_series_and_clickable_controls(qapp, fake
     named = bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=True, scale=0.25).constBits())
     assert anon != named
 
-    # Dialog slide tabs, names button, and clickable heading/shape links all work cleanly
-    dialog = opened(qapp)
+    # Dialog slide tabs, names button, save/GIF buttons, dynamic hover styling, and links all work cleanly
+    dialog = W.WrappedDialog(None, empty(14), {}, "#3b82f6")
+    dialog.resize(1000, 720)
+    dialog.show()
+    qapp.processEvents()
+    assert dialog.windowTitle() == "tabmancer Wrapped"
+    assert "#f0906c" not in dialog.styleSheet()
+    assert dialog.save_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert dialog.gif_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert dialog.save_btn.isVisibleTo(dialog) and dialog.gif_btn.isVisibleTo(dialog)
+    assert dialog.save_btn.geometry().right() < dialog.gif_btn.geometry().left()
+    assert dialog.minimumSizeHint().width() <= dialog.width()
     assert set(dialog.slide_btns) == set(wrapped.SLIDES)
     dialog.slide_btns["projects"].click()
     assert dialog.slide == "projects"

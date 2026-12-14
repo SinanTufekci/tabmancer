@@ -210,3 +210,16 @@ def test_ring_and_limit_ring_100_percent_fit_inside_inner_diameter(qapp):
     l_cx = limit_ring.width() // 2
     l_cy = 6 + (limit_ring.width() - 24) // 2
     assert any(limit_img.pixel(x, y) != l_bg for x in range(l_cx - 24, l_cx + 25) for y in range(l_cy - 8, l_cy + 9))
+
+    donut = S.Donut([100], S.shades(ACCENT), "100%")
+    d_inset = S.Donut.THICK / 2 + 1
+    d_inner = (S.Donut.SIZE - 2 * d_inset) - S.Donut.THICK
+    d_font = S.ring_font("100%", d_inner * 0.86, size=13)
+    d_fm = QFontMetricsF(d_font)
+    assert d_fm.horizontalAdvance("100%") <= d_inner
+    assert d_fm.tightBoundingRect("100%").width() <= d_inner
+    donut_img = donut.grab().toImage()
+    assert not donut_img.isNull()
+    d_bg = donut_img.pixel(0, 0)
+    d_cx, d_cy = donut.width() // 2, donut.height() // 2
+    assert any(donut_img.pixel(x, y) != d_bg for x in range(d_cx - 22, d_cx + 23) for y in range(d_cy - 8, d_cy + 9))

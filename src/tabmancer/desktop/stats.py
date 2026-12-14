@@ -449,7 +449,7 @@ class Donut(QWidget):
             painter.drawArc(box, round((start - 0.5) * 16), -round((span - 1.0) * 16))
             start -= span
         if self.centre:
-            painter.setFont(look.ui_font(13, True))
+            painter.setFont(ring_font(self.centre, (box.width() - self.THICK) * 0.86, size=13))
             painter.setPen(look.qcolor(look.TEXT))
             painter.drawText(box, Qt.AlignmentFlag.AlignCenter, self.centre)
         painter.end()
@@ -987,6 +987,9 @@ class StatsDialog(QDialog):
         self.counting = True
         self.writing = False
         self.turn = 0  # the latest count or narrowing asked: an older one that comes back late is dropped
+        self._queued_period: int | None = None
+        self._queued_project: str | None = None
+        self._queued_project_step = 0
         self.worker = worker or Worker(self)
         self.setWindowTitle("tabmancer: stats")
         self.setWindowModality(Qt.WindowModality.WindowModal)
@@ -1025,9 +1028,22 @@ class StatsDialog(QDialog):
             self.tabs.addTab(scroll, name)
             self.fill(key, [])
         box.addWidget(self.tabs, 1)
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        self.project_btn = self._action_btn("Project: All (p)", "Cycle project filter (p forward, P back)",
+                                            lambda: self.step_project(1))
+        self.export_btn = self._action_btn("Export (x)", "Export stats as JSON and CSV (x)", self.export_stats)
+        self.report_btn = self._action_btn("Report (r)", "Write a markdown report for this period (r)",
+                                           self.write_report)
+        self.copy_btn = self._action_btn("Copy (c)", "Copy the current report to the clipboard (c)", self.copy_report)
+        actions.addWidget(self.project_btn)
+        actions.addStretch(1)
+        for btn in (self.export_btn, self.report_btn, self.copy_btn):
+            actions.addWidget(btn)
+        box.addLayout(actions)
         self.note = label("", wrap=True)
         box.addWidget(self.note)
-        box.addWidget(label(keys_html(statsmodel.KEY_PAIRS)))
+        box.addWidget(label(keys_html(statsmodel.KEY_PAIRS), wrap=True))
         self.setStyleSheet(
             f"QDialog {{ background:{look.GROUND}; }} QLabel {{ color:{look.TEXT}; }}"
             "QTabWidget::pane { border:none; }"
@@ -1039,6 +1055,9 @@ class StatsDialog(QDialog):
             " padding:5px 12px; min-width:24px; }"
             f"QPushButton#pill:hover {{ background:{look.LIFTED}; }}"
             f"QPushButton#pill:checked {{ background:{accent}; color:#1b1008; font-weight:600; }}"
+            f"QPushButton#action {{ background:{look.RAISED}; color:{look.TEXT}; border:none; border-radius:4px;"
+            " padding:4px 10px; }"
+            f"QPushButton#action:hover {{ background:{look.LIFTED}; }}"
             f"QScrollArea, QScrollArea > QWidget > QWidget {{ background:{look.GROUND}; border:none; }}"
             f"QFrame#card {{ background:{look.CARD}; border:none; border-radius:{look.RADIUS}px; }}"
             f"QFrame#card QLabel {{ border:none; }}"
@@ -1056,6 +1075,15 @@ class StatsDialog(QDialog):
                                  statsmodel.tab_parts(report, self.sessions, None, "", accent, True)),
                         lambda first: self.shown_first(turn, *first))
 
+    def _action_btn(self, text: str, tip: str, slot) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setObjectName("action")
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setToolTip(tip)
+        btn.clicked.connect(slot)
+        return btn
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self.setFocus()
@@ -1063,10 +1091,32 @@ class StatsDialog(QDialog):
     # --- what it shows -------------------------------------------------------------------------------
 
     def pick_period(self, days: int) -> None:
-        """A period picked, by its key or its pill: counted again, unless it is the one shown or one is counting."""
-        if days != self.period and not self.counting:
+        """A period picked, by its key or its pill: counted again, or queued while counting."""
+        if self.counting:
+            self._queued_period = None if days == self.period else days
+            self.show_head()
+            return
+        self._queued_period = None
+        if days != self.period:
             self.recount(days)
         self.show_head()
+
+    def step_project(self, step: int) -> None:
+        """Cycle the active project filter forward or backward, queuing while counting."""
+        if self.counting:
+            if self.projects:
+                base = self._queued_project if self._queued_project is not None else self.project
+                target = statsmodel.stepped(self.projects, base, step)
+                self._queued_project = None if target == self.project else target
+            else:
+                self._queued_project_step += step
+            self.show_head()
+            return
+        self._queued_project = None
+        self._queued_project_step = 0
+        target = statsmodel.stepped(self.projects, self.project, step)
+        if target != self.project:
+            self.narrow(target)
 
     def show_head(self) -> None:
         name = statsmodel.project_name(self.projects, self.project)
@@ -1075,6 +1125,7 @@ class StatsDialog(QDialog):
             f"  ·  {span if self.period == stats.ALL_TIME else 'last ' + span}  ·  "
             + (f"project {name}" if name else "all projects") + ("  ·  counting…" if self.counting else ""),
             look.MUTED))
+        self.project_btn.setText(f"Project: {name or 'All'} (p)")
         for pill, days in zip(self.pills, statsmodel.PERIODS, strict=True):
             pill.setChecked(days == self.period)
 
@@ -1107,13 +1158,46 @@ class StatsDialog(QDialog):
     def say(self, note: Note) -> None:
         self.note.setText(look.span(note.words, NOTE_COLOURS.get(note.severity, look.TEXT)))
 
+    def _resolve_queued_project(self) -> None:
+        if self._queued_project_step and self.projects and self._queued_project is None:
+            target = statsmodel.stepped(self.projects, self.project, self._queued_project_step)
+            self._queued_project_step = 0
+            if target != self.project:
+                self._queued_project = target
+
+    def _drain_queue(self) -> bool:
+        """Apply any queued period or project change after active counting completes."""
+        self._resolve_queued_project()
+        if self._queued_period is not None:
+            period = self._queued_period
+            self._queued_period = None
+            if self._queued_project is not None:
+                self.project = self._queued_project
+                self._queued_project = None
+            if period != self.period:
+                self.recount(period)
+                return True
+        if self._queued_project is not None:
+            project = self._queued_project
+            self._queued_project = None
+            if project != self.project:
+                self.narrow(project)
+                return True
+        return False
+
     def shown_first(self, turn: int, projects: statsmodel.Projects, parts: dict[str, list]) -> None:
         """What it was given, shown while the period counts with the kept days."""
         if turn == self.turn:
             self.projects = projects
+            self._resolve_queued_project()
+            if self._queued_project is not None:
+                self.project = self._queued_project
+                self._queued_project = None
+            period = self._queued_period if self._queued_period is not None else self.period
+            self._queued_period = None
             self.show_head()
             self.show_parts(parts)
-            self.recount(self.period)
+            self.recount(period)
 
     # --- counting -----------------------------------------------------------------------------------
 
@@ -1134,6 +1218,7 @@ class StatsDialog(QDialog):
         self.show_head()
         self.show_parts(counted.parts)
         self.show_side()
+        self._drain_queue()
 
     def narrow(self, project: str) -> None:
         self.turn += 1
@@ -1155,6 +1240,7 @@ class StatsDialog(QDialog):
         self.shown, self.before, self.counting = shown, before, False
         self.show_head()
         self.show_parts(parts)
+        self._drain_queue()
 
     # --- the keys -----------------------------------------------------------------------------------
 
@@ -1163,8 +1249,7 @@ class StatsDialog(QDialog):
         if text and text in "12345":
             self.pick_period(statsmodel.PERIODS[int(text) - 1])
         elif text in ("p", "P"):
-            if not self.counting:
-                self.narrow(statsmodel.stepped(self.projects, self.project, 1 if text == "p" else -1))
+            self.step_project(1 if text == "p" else -1)
         elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             step = 1 if key == Qt.Key.Key_Right else -1
             self.tabs.setCurrentIndex((self.tabs.currentIndex() + step) % self.tabs.count())
@@ -1172,8 +1257,7 @@ class StatsDialog(QDialog):
                      Qt.Key.Key_End):
             self.scroll_by(key)
         elif text == "x":
-            shown = self.shown
-            self.worker.run(lambda: statsmodel.export(shown, self.sessions), self.say)
+            self.export_stats()
         elif text == "r":
             self.write_report()
         elif text == "c":
@@ -1193,6 +1277,10 @@ class StatsDialog(QDialog):
             bar.setValue(bar.maximum())
         else:
             bar.setValue(bar.value() + step[key])
+
+    def export_stats(self) -> None:
+        shown = self.shown
+        self.worker.run(lambda: statsmodel.export(shown, self.sessions), self.say)
 
     def write_report(self) -> None:
         if self.writing:

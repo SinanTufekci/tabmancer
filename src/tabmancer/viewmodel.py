@@ -110,6 +110,12 @@ def state_of(session: Session) -> tuple[str, str, int]:
     return live_label(session.live_state)
 
 
+def needs_attention(session: Session) -> bool:
+    """Whether an open session urgently needs user attention (blocked / waiting / permission prompt,
+    rank 0), matching Canvas Space's red `!` nodes 1-to-1."""
+    return session.exit is Exit.RUNNING and not at_limit(session) and state_of(session)[2] == 0
+
+
 BUSY_STATES = ("busy", "working", "shell", "aside")  # a member at work (or on a command it left running)
 WAIT_YOU = ("idle", "done")  # raw live states of a session idle that waits for you
 
@@ -223,7 +229,8 @@ def who(session: Session, members: Mapping[str, tuple[str, str]]) -> str:
 
 def team_key_pairs(started: bool, unfolded: bool) -> tuple[tuple[str, str], ...]:
     """The keys a team's row offers, (key, what): a team not started yet, or one at work (its
-    members unfolded under it or not)."""
+    members unfolded under it or not). Used by the terminal dashboard, where M opens the monitor
+    screen (the desktop dashboard omits M in favor of Canvas Space)."""
     if not started:
         return (("Enter", "team view"), ("s", "start the team"), ("e", "members"), ("E", "all teams"),
                 ("Space", "tick"), ("a", "add"), ("x", "hide"), ("T", "teams"), ("M", "monitor"))

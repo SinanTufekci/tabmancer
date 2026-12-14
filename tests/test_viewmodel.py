@@ -119,3 +119,15 @@ def test_open_now_by_state_teams_as_blocks_the_terminals_order_without_it():
     assert ids(VM.group(shown, set(), calm, by_state_too=True)) == [
         "asks", "idle", "a-busy2", "a-busy", "b-busy", "lead", "ui", "api", "qa", "rests"]  # at work: shop after beta
     assert VM.urgency(gone) == 4 and VM.urgency(ui) == 0
+
+
+def test_needs_attention_matches_only_rank_zero_open_non_limited_sessions():
+    soon = datetime.now() + timedelta(hours=2)
+    for raw in ("blocked", "waiting", "permission"):
+        assert VM.needs_attention(session(Status.RUNNING, Exit.RUNNING, raw)) is True
+    for raw in ("idle", "done", "resting", "teamwait", "busy", "working", "shell", "aside"):
+        assert VM.needs_attention(session(Status.RUNNING, Exit.RUNNING, raw)) is False
+    # Blocked/waiting at limit or closed should not report as needing attention
+    assert VM.needs_attention(session(Status.RUNNING, Exit.RUNNING, "idle", resets=soon)) is False
+    assert VM.needs_attention(session(Status.LIMIT, Exit.CLEAN, "blocked", resets=soon)) is False
+    assert VM.needs_attention(session(Status.DONE, Exit.CLEAN, "blocked")) is False

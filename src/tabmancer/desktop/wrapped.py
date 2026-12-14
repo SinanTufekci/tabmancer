@@ -1,7 +1,7 @@
-"""W in the window: Claude Code Wrapped (WrappedDialog), as the terminal's W screen has it: the card of the
+"""W in the window: tabmancer Wrapped (WrappedDialog), as the terminal's W screen has it: the card of the
 slide shown, as large as fits in whole units, in the night sky it is drawn in. ← → go from slide to slide, 1 2 3
 take the week, the month or all of the time kept, f turns it between the wide shape and the story one, n puts
-the top project's name on it, s saves it as a PNG, g as a GIF with its numbers counting up, c copies it, p
+project names on the tools & projects slides, s saves it as a PNG, g as a GIF with its numbers counting up, c copies it, p
 shares it (X, Bluesky, Threads, Instagram, or the post's words alone). What it says and does is
 wrappedwords.py's, one copy with the terminal's; the card is wrapped.py's (card.Canvas), shown here as an
 image. Counting a period and drawing it moving run off the window's thread (stats.Worker)."""
@@ -13,6 +13,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import (
+    QColor,
     QGuiApplication,
     QHideEvent,
     QImage,
@@ -166,7 +167,7 @@ class WrappedDialog(QDialog):
         self.counting = False
         self._exporting = False
         self.worker = worker or Worker(self)
-        self.setWindowTitle("tabmancer: Claude Code Wrapped")
+        self.setWindowTitle("tabmancer Wrapped")
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.resize(1080, 800)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -199,11 +200,13 @@ class WrappedDialog(QDialog):
         self.view = CardView(self)
         box.addWidget(self.view, 1)
         bar = QHBoxLayout()
-        bar.setSpacing(8)
+        bar.setSpacing(6)
         self.prev_btn = self._pill_btn("← Prev", lambda: self._step(-1))
         self.slide_badge = label("")
         self.next_btn = self._pill_btn("Next →", lambda: self._step(1))
         self.names_btn = self._pill_btn("Names: Off (n)", self._toggle_names)
+        self.save_btn = self._pill_btn("Save (s)", self.save_png)
+        self.gif_btn = self._pill_btn("GIF (g)", self.save_moving)
         self.copy_btn = self._pill_btn("Copy (c)", self.copy)
         self.reel_btn = self._pill_btn("▶ Story Video (v)", self.save_story_reel, primary=True)
         self.poster_btn = self._pill_btn("★ Story Poster (a)", self.save_story_poster)
@@ -212,23 +215,22 @@ class WrappedDialog(QDialog):
         bar.addWidget(self.slide_badge)
         bar.addWidget(self.next_btn)
         bar.addStretch(1)
-        bar.addWidget(self.names_btn)
-        bar.addWidget(self.copy_btn)
-        bar.addWidget(self.reel_btn)
-        bar.addWidget(self.poster_btn)
-        bar.addWidget(self.share_btn)
+        for btn in (self.names_btn, self.save_btn, self.gif_btn, self.copy_btn,
+                    self.reel_btn, self.poster_btn, self.share_btn):
+            bar.addWidget(btn)
         box.addLayout(bar)
         self.about = label("", wrap=True)
         box.addWidget(self.about)
         self.note = label("", wrap=True)
         box.addWidget(self.note)
         key_pairs = (*wrappedwords.KEY_PAIRS, ("v", "story video"), ("a", "story poster"))
-        box.addWidget(label(keys_html(key_pairs)))
+        box.addWidget(label(keys_html(key_pairs), wrap=True))
+        primary_hover = QColor(self.accent).lighter(115).name()
         self.setStyleSheet(
             f"QDialog {{ background:{NIGHT}; border:1px solid {FRAME}; }} "
             f"QLabel {{ color:{look.TEXT}; }} "
             f"QPushButton {{ background:{PICKED}; color:{look.TEXT}; border:1px solid {FRAME}; "
-            f"border-radius:11px; padding:4px 12px; font-weight:600; }} "
+            f"border-radius:11px; padding:4px 10px; font-weight:600; }} "
             f"QPushButton:hover {{ border-color:{self.accent}; color:#ffffff; }} "
             f"QPushButton:disabled {{ color:{wrappedwords.MUTED}; border-color:#1e2130; }} "
             f"QPushButton[slideTab='true'] {{ background:transparent; color:{wrappedwords.MUTED}; "
@@ -238,7 +240,7 @@ class WrappedDialog(QDialog):
             f"border:1px solid {self.accent}; font-weight:700; }} "
             f"QPushButton[primary='true'] {{ background:{self.accent}; color:#0a0b0f; "
             f"border:1px solid {self.accent}; font-weight:700; }} "
-            f"QPushButton[primary='true']:hover {{ background:#f0906c; border-color:#f0906c; }}"
+            f"QPushButton[primary='true']:hover {{ background:{primary_hover}; border-color:{primary_hover}; }}"
         )
         self.finished.connect(self.deleteLater)
         self.show_words()
@@ -330,7 +332,7 @@ class WrappedDialog(QDialog):
             self.names = not self.names
             self.show_words()
         elif text == "s":
-            self.say(wrappedwords.saved(self.canvas(), self.week, self.shape, self.slide))
+            self.save_png()
         elif text == "g":
             self.save_moving()
         elif text == "c":
@@ -374,6 +376,9 @@ class WrappedDialog(QDialog):
             self.worker.run(_save, self.say)
         else:
             self.worker.run(lambda: wrappedwords.saved_moving(week, self.rgb, shape, slide, names), self.say)
+
+    def save_png(self) -> None:
+        self.say(wrappedwords.saved(self.canvas(), self.week, self.shape, self.slide))
 
     def copy(self) -> None:
         """The card on the clipboard as the window's own (QClipboard), on every system."""

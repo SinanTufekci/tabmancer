@@ -85,8 +85,12 @@ def test_events_in_the_poll_order_but_skipped():
 
 
 def test_the_toast_words():
+    assert alerts.toast_words([s("a", "permission"), s("b", "blocked", cwd="C:/work/blog")], lambda _: "") == (
+        "2 sessions need your input", "shop (needs your OK), blog (needs you)")
+    assert alerts.toast_words([s("a", "idle"), s("b", "done", cwd="C:/work/blog")], lambda _: "") == (
+        "2 sessions finished", "shop (finished), blog (finished)")
     assert alerts.toast_words([s("a", "idle"), s("b", "blocked", cwd="C:/work/blog")], lambda _: "") == (
-        "2 sessions want you back", "shop (waiting for you), blog (needs you)")
+        "2 sessions want you back", "shop (finished), blog (needs you)")
     assert alerts.toast_words([s("a", "permission")], lambda _: "") == ("shop: needs your OK", "Title a")
     asked = []
     title, body = alerts.toast_words([s("a", "idle", resets=LATER)], lambda when: asked.append(when) or "other: free")
@@ -197,7 +201,7 @@ def test_the_week_wrapped_on_friday(monkeypatch):
     event = alerts.wrapped_event()
     assert event.kind == alerts.WRAPPED and event.note.title == "Your week" and event.note.seconds == 15
     assert event.bit == alerts.Bit("react", "Your week, wrapped! W shows it.", "lifted", tone="accent", seconds=10)
-    assert event.desktop == ("Your week, wrapped", "Claude Code Wrapped is ready: W in the dashboard shows it.")
+    assert event.desktop == ("Your week, wrapped", "tabmancer Wrapped is ready: W in the dashboard shows it.")
 
 
 def test_a_newer_tabmancer_told_once_a_version(monkeypatch):

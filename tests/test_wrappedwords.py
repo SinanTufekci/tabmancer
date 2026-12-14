@@ -26,11 +26,11 @@ def test_the_slides_turn_round_the_ends_and_the_shape_turns():
 
 def test_the_words_around_the_card():
     shown = week()
-    assert WW.title_parts(shown, ACCENT) == [("Claude Code ", f"bold {TEXT}"), ("Wrapped", f"bold {ACCENT}"),
+    assert WW.title_parts(shown, ACCENT) == [("tabmancer ", f"bold {TEXT}"), ("Wrapped", f"bold {ACCENT}"),
                                              (f"   {wrapped.span(shown)}   ", WW.MUTED)]
     about = WW.about_parts(wrapped.SLIDES[0], False, ACCENT)
     assert about[0] == ("●" + "·" * (len(wrapped.SLIDES) - 1) + "  ", ACCENT)
-    assert "no project names (n puts the top one on)" in about[2][0]
+    assert "no project names (n puts them on the tools & projects slides)" in about[2][0]
     assert "n leaves it off" in WW.about_parts(wrapped.SLIDES[0], True, ACCENT)[2][0]
     choices = WW.share_choices()
     assert [key for key, _, _ in choices] == [p.key for p in share.PLACES] + [WW.WORDS]

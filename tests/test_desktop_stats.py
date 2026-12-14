@@ -139,6 +139,35 @@ def test_export_the_report_and_copying_it(qapp, faked, monkeypatch, tmp_path):
     dialog.close()
 
 
+def test_clickable_action_buttons_and_queued_recount(qapp, faked, monkeypatch, tmp_path):
+    dialog = S.StatsDialog(None, empty(14), {}, ACCENT)
+    dialog.show()
+    qapp.processEvents()
+    # Buttons are NoFocus so dialog keyboard navigation keeps working smoothly
+    for btn in (dialog.project_btn, dialog.export_btn, dialog.report_btn, dialog.copy_btn):
+        assert btn.focusPolicy() == Qt.FocusPolicy.NoFocus
+    # Clicking a period pill while initial counting is still in progress queues it cleanly
+    assert dialog.counting is True
+    dialog.pills[3].click()  # 90d
+    assert dialog._queued_period == statsmodel.PERIODS[3]
+    settle(qapp, dialog)
+    assert dialog.period == statsmodel.PERIODS[3] and "90 days" in dialog.head.text()
+    # Queuing project step while counting applies cleanly once active recount completes
+    dialog.projects = [("c--work-shop", "shop")]
+    dialog.counting = True
+    dialog.project_btn.click()
+    assert dialog._queued_project == "c--work-shop"
+    dialog.recounted(dialog.turn, statsmodel.recount(30, "", dialog.sessions, ACCENT, True))
+    settle(qapp, dialog)
+    assert dialog.project == "c--work-shop" and "shop" in dialog.project_btn.text()
+    # Clickable Export button triggers export
+    monkeypatch.setattr(stats, "write_files", lambda report, sessions: (tmp_path / "b.json", tmp_path / "b.csv"))
+    dialog.export_btn.click()
+    settle(qapp, dialog)
+    assert "Saved b.json and b.csv" in dialog.note.text()
+    dialog.close()
+
+
 def test_the_charts_are_painted(qapp):
     bars = S.BarsChart(BarChart("BY DAY", ["a", "b"], [3, 0], [("3",), ("0",)], justify=("right", "right")), ACCENT)
     week = S.WeekGrid(WeekChart([[1] * 24] + [[0] * 24] * 6, "HOURS"), ACCENT)

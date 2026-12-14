@@ -3529,22 +3529,22 @@ class Pet(QWidget):
         following = self.life.action == "hover" and self.life.hover_follow
         lively_on = self.lively() and not self.life.calm
         if lively_on:
-            menu.addAction("Jetpack ile havalan").triggered.connect(lambda: self.command("hover"))
-            menu.addAction("Takibi bırak" if following else "İmleci takip et").triggered.connect(
+            menu.addAction("Jetpack lift-off").triggered.connect(lambda: self.command("hover"))
+            menu.addAction("Stop following" if following else "Follow cursor").triggered.connect(
                 lambda: self.command("follow", at)
             )
-            menu.addAction("Jetpack akrobasi").triggered.connect(lambda: self.command("trick"))
+            menu.addAction("Jetpack trick").triggered.connect(lambda: self.command("trick"))
             menu.addSeparator()
         if self.lively():
-            menu.addAction("Dans et").triggered.connect(lambda: self.command("dance"))
-            menu.addAction("Kahve molası").triggered.connect(lambda: self.command("coffee"))
-            menu.addAction("Kenarda otur").triggered.connect(lambda: self.command("dangle"))
-            menu.addAction("Uyandır" if self.life.drowsy() else "Uyut").triggered.connect(
+            menu.addAction("Dance").triggered.connect(lambda: self.command("dance"))
+            menu.addAction("Coffee break").triggered.connect(lambda: self.command("coffee"))
+            menu.addAction("Sit on edge").triggered.connect(lambda: self.command("dangle"))
+            menu.addAction("Wake up" if self.life.drowsy() else "Take a nap").triggered.connect(
                 lambda: self.command("sleep")
             )
             menu.addSeparator()
         next_mode = "calm" if self.way != "calm" else "pixels"
-        menu.addAction("Sakin moda geç" if next_mode == "calm" else "Canlı moda geç").triggered.connect(
+        menu.addAction("Switch to calm mode" if next_mode == "calm" else "Switch to lively mode").triggered.connect(
             lambda: self.command(next_mode)
         )
         return menu
