@@ -175,7 +175,7 @@ def test_only_preserves_archived_details_and_merges_matching_folders():
     kept_sole = T.Day(
         use=T.Tokens(input=10, output=20),
         models={"claude-opus": T.Tokens(input=10, output=20)},
-        projects={"C:/work/App": (T.Tokens(input=10, output=20), 2, 120.0)},
+        projects={"/work/App": (T.Tokens(input=10, output=20), 2, 120.0)},
         seconds=120.0,
         hours=[60.0] + [0.0] * 22 + [60.0],
         sessions=2,
@@ -184,15 +184,15 @@ def test_only_preserves_archived_details_and_merges_matching_folders():
     )
     kept_dup = T.Day(
         use=T.Tokens(input=30, output=40),
-        projects={"C:/work/App": (T.Tokens(input=10, output=15), 1, 30.0),
-                  "c:/Work/app": (T.Tokens(input=20, output=25), 2, 60.0)},
+        projects={"/work/App": (T.Tokens(input=10, output=15), 1, 30.0),
+                  "/work/./App": (T.Tokens(input=20, output=25), 2, 60.0)},
         seconds=90.0,
         hours=[45.0] + [0.0] * 23,
         sessions=3,
         calls=4,
     )
     rep = T.Report(date.today() - timedelta(days=6), 7, archive={day: kept_sole, day - 1: kept_dup})
-    filtered = stats.only(rep, {}, folder_key("C:/work/App"))
+    filtered = stats.only(rep, {}, folder_key("/work/App"))
     assert filtered.archive[day].hours[0] == 60.0 and filtered.archive[day].models == kept_sole.models
     assert filtered.archive[day].tools == {"Bash": 3} and filtered.archive[day].calls == 3
     merged_day = filtered.archive[day - 1]
