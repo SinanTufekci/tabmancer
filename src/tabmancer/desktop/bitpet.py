@@ -375,6 +375,9 @@ class Life:
         self.skid_vx = 0.0  # brief floor slide after landing from a fast sideways throw
         self.vel_x = 0.0  # last frame motion in octant px (aligns lean & exhaust)
         self.vel_y = 0.0
+        self.air_lean = 0.0  # spring-smoothed aerodynamic bank angle (-24..+24 deg) while gliding/falling
+        self.fall_origin_y = 0.0  # starting height of a drop (detects tall drops for wind & brace flare)
+        self.fall_flare = False  # true during last-instant emergency jetpack cushion flare before touchdown
         self.fx_events: list[tuple[str, float, float, float, float]] = []  # world-space bursts for Pet.step()
         self.quip_event = ""  # short optional reaction bubble cue consumed by Pet.step()
         self.landed_place: tuple[str, float] | None = None  # set when a throw settles so Pet persists bit_on
@@ -810,6 +813,7 @@ class Life:
             return
         self.start("fall", RUN)
         self.on, self.fall_to, self.fall_speed = None, target.name, 0.0
+        self.fall_origin_y, self.fall_flare = self.y, False
 
     def fall_now(self) -> str | None:
         """Motion off: a drop is on its floor at once, standing. The floor it went onto."""
@@ -867,6 +871,8 @@ class Life:
             self.hop = None
         if action not in ("hop", "hover"):
             self.jetpack = False
+        if action != "fall":
+            self.fall_flare = False
         if action != "hover":
             self.hover_end = None
             self.hover_spin = 0
@@ -893,6 +899,8 @@ class Life:
             self._last_pull_dir = 0
         self.action, self.left, self.beat = action, frames, 0
         self.land_bounce = 0
+        if action != "fall":
+            self.fall_flare = False
         if action != "hover":
             self.gaze = (0.0, 0.0)
         self.blend_from, self.blend_for = self.posed, None
@@ -1194,6 +1202,8 @@ class Life:
             ledge = next((l for l in self.ledges if l.name == name), None)
             if ledge is not None:
                 self.x, self.y, self.on = ledge.holds(tx), ledge.y, ledge.name
+                if not self.calm:
+                    self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
                 if pending_then == "call" and self.waiting:
                     self.call()
                 else:
@@ -1284,11 +1294,18 @@ class Life:
                 fade_in = min(1.0, elapsed / 18.0)
                 fade_out = min(1.0, (asc + hold - self.beat) / 18.0)
                 env = min(fade_in, fade_out)
-                phase = elapsed * 0.045
+                phase = elapsed * 0.044
+                # Organic weightless figure-8 breeze + dual-harmonic buoyant air-cushion swell
                 drift_x = math.sin(phase) * self.hover_drift[0] * env
-                drift_y = math.sin(phase * 2.0) * self.hover_drift[1] * env + math.sin(elapsed * 0.16) * 1.1
+                swell_y = (math.sin(elapsed * 0.085) * 2.0 + math.sin(elapsed * 0.19) * 0.7) * env
+                drift_y = math.sin(phase * 2.0) * self.hover_drift[1] * env + swell_y
                 self.x = clamp(self.hover_spot[0] + drift_x, wide)
                 self.y = clamp(self.hover_spot[1] + drift_y, high)
+                # Occasional spontaneous joyful mid-air twirl on long normal hovers (never during closeups)
+                if (not self.in_closeup() and hold >= 120 and elapsed == 92
+                        and self.hover_spin == 0 and self.hover_heart == 0):
+                    self.hover_spin = 18
+                    self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
             if self.hover_spin > 0:
                 self.hover_spin -= 1
         else:
@@ -1303,8 +1320,12 @@ class Life:
                 self.hover_end = ((tx, ty), target_ledge.name)
                 du = min(1.0, (self.beat - asc - hold) / max(1, desc))
                 prog = bitmoves.ease(du)
-                lift_curve = math.sin(math.pi * du) * 5.0
-                self.x = clamp(self.hover_spot[0] + (tx - self.hover_spot[0]) * prog, wide)
+                span = math.hypot(tx - self.hover_spot[0], ty - self.hover_spot[1])
+                lift_curve = math.sin(math.pi * du) * max(5.0, min(11.5, span * 0.14))
+                # Gentle aerodynamic S-bank flare on long glides
+                sway_amp = max(-6.5, min(6.5, (tx - self.hover_spot[0]) * 0.08))
+                sway_x = math.sin(2.0 * math.pi * du) * sway_amp * (1.0 - du)
+                self.x = clamp(self.hover_spot[0] + (tx - self.hover_spot[0]) * prog + sway_x, wide)
                 self.y = clamp(self.hover_spot[1] + (ty - self.hover_spot[1]) * prog - lift_curve, high)
             if self.hover_spin > 0:
                 self.hover_spin -= 1
@@ -1559,6 +1580,17 @@ class Life:
             self.walk_turn = target_turn
         else:
             self.walk_turn += 6.0 if target_turn > self.walk_turn else -6.0
+        # Spring-damped aerodynamic banking angle while gliding, hopping, or falling
+        if self.action in ("hover", "hop", "fall") and not self.calm:
+            if self.action == "fall":
+                target_air = max(-14.0, min(14.0, self.vel_x * 6.5 + math.sin(self.beat * 0.55) * 4.5))
+            else:
+                target_air = max(-24.0, min(24.0, self.vel_x * 11.5))
+            self.air_lean += (target_air - self.air_lean) * 0.26
+        elif abs(self.air_lean) > 0.2:
+            self.air_lean *= 0.65
+        else:
+            self.air_lean = 0.0
 
     def fall(self) -> None:
         """A frame of a drop: down faster each frame (no faster than FALL_MOST), drifting across onto its floor's
@@ -1576,14 +1608,30 @@ class Life:
         self.x += step_x
         self.y += self.fall_speed
         self.vel_x, self.vel_y = step_x, self.fall_speed
+        total_drop = target.y - self.fall_origin_y
+        dist_left = target.y - self.y
+        # Tall drop approaching touchdown: trigger a brief visual cushion jetpack flare!
+        was_flare = self.fall_flare
+        self.fall_flare = (not self.calm and total_drop >= 22.0 and dist_left <= 12.0
+                           and self.fall_speed >= FALL_MOST * 0.45)
+        if self.fall_flare and not was_flare:
+            self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
         if self.y >= target.y:
             impact = min(1.5, max(0.85, self.fall_speed / 2.6))
             self.x, self.y, self.on = target.holds(self.x), target.y, target.name
-            self.fall_to, self.fall_speed = None, 0.0
+            self.fall_to, self.fall_speed, self.fall_flare = None, 0.0, False
+            if not self.calm:
+                self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
+                if impact >= 1.15:
+                    self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
             self.land(impact=impact)
+            if not self.calm and total_drop >= 24.0:
+                self.look("happy", 14)
 
     def jetpack_state(self) -> tuple[float, int, int] | None:
-        """(thrust, flame_phase_bucket, direction) while flying or hovering with the jetpack, else None."""
+        """(thrust, flame_phase_bucket, direction) while flying, hovering, or firing a fall-brace flare."""
+        if self.action == "fall" and self.fall_flare and not self.calm:
+            return (0.85, self.beat % 4, self.direction)
         if not self.jetpack:
             return None
         if self.action == "hover":
@@ -1595,7 +1643,9 @@ class Life:
                 if self.hover_spin > 0 or zooming:
                     thrust = 1.08
                 else:
-                    thrust = 0.66 if (self.beat // 4) % 2 == 0 else 0.74
+                    # Flame breathes smoothly with the buoyant dip cycle (brighter at the bottom to lift back up)
+                    elapsed = max(0, self.beat - asc)
+                    thrust = 0.62 + 0.18 * (0.5 - 0.5 * math.cos(elapsed * 0.14))
             else:
                 du = (self.beat - asc - hold) / max(1, desc)
                 thrust = 0.95 if du < 0.72 else 1.08
@@ -1659,25 +1709,69 @@ class Life:
             if shaken and self.beat % 6 < 3:
                 effects.append(bitart.Effect("star", 55 + idle_sway * 20, 12, size=0.8))
         elif self.action == "fall" and not self.calm:
-            flail = math.sin(self.beat * 0.7)
             fast = min(1.0, self.fall_speed / max(0.1, FALL_MOST))
-            pose = bitmoves.steady(dataclasses.replace(
-                pose,
-                lift=3.5,
-                squash=1.02 + fast * 0.08,
-                lean=max(-10.0, min(10.0, self.vel_x * 4.0)),
-                tilt=flail * 4.0,
-                turn=flail * 10.0,
-                tucked=False,
-                left_foot=2.4 + flail * 1.8,
-                right_foot=2.4 - flail * 1.8,
-                left=bitart.Arm("raise", -10 + flail * 18),
-                right=bitart.Arm("raise", 10 + flail * 18),
-                eyes="surprised" if fast > 0.6 else "wide",
-                look=(0.0, 2.8),
-                antenna=max(-26.0, min(26.0, -flail * 8.0 - self.vel_x * 4.0)),
-                beacon=0.95,
-            ))
+            flail = math.sin(self.beat * (0.72 + fast * 0.25))
+            if self.fall_flare:
+                # Stage 3: last-instant brace-for-impact & emergency mini-jetpack cushion flare!
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=4.0,
+                    squash=1.06,
+                    lean=max(-12.0, min(12.0, self.air_lean * 0.6)),
+                    tilt=-self.air_lean * 0.25,
+                    turn=self.air_lean * 0.7,
+                    tucked=False,
+                    left_foot=0.8,
+                    right_foot=1.4,
+                    left=bitart.Arm("hang", 44),
+                    right=bitart.Arm("hang", 44),
+                    eyes="wide",
+                    look=(max(-2.0, min(2.0, self.vel_x * 0.6)), 3.0),
+                    antenna=max(-28.0, min(28.0, -18.0 - self.vel_x * 3.0)),
+                    beacon=1.0,
+                    chest=1.0,
+                ))
+                if self.beat % 2 == 0:
+                    effects.append(bitart.Effect("spark", 55 + flail * 14, 72, size=0.85, alpha=0.88))
+            elif fast < 0.35:
+                # Stage 1: initial drop shock — arms fly overhead, antenna snaps up, wide surprised eyes
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=4.5,
+                    squash=1.04,
+                    lean=max(-10.0, min(10.0, self.air_lean * 0.7)),
+                    tilt=flail * 5.0,
+                    turn=flail * 10.0,
+                    tucked=False,
+                    left_foot=2.6 + flail * 1.9,
+                    right_foot=2.6 - flail * 1.9,
+                    left=bitart.Arm("raise", -24 + flail * 10),
+                    right=bitart.Arm("raise", 24 + flail * 10),
+                    eyes="surprised",
+                    look=(0.0, 2.4),
+                    antenna=max(-28.0, min(28.0, -18.0 - flail * 6.0)),
+                    beacon=1.0,
+                ))
+            else:
+                # Stage 2: high-speed free-fall rush — aerodynamic stretch, rapid bicycle-kick legs & fluttering arms
+                flutter = math.sin(self.beat * 1.15)
+                pose = bitmoves.steady(dataclasses.replace(
+                    pose,
+                    lift=3.8,
+                    squash=1.05 + fast * 0.09,
+                    lean=max(-14.0, min(14.0, self.air_lean)),
+                    tilt=-self.air_lean * 0.25 + flail * 3.5,
+                    turn=max(-20.0, min(20.0, self.air_lean * 0.8 + flail * 9.0)),
+                    tucked=False,
+                    left_foot=2.8 + flutter * 2.1,
+                    right_foot=2.8 - flutter * 2.1,
+                    left=bitart.Arm("raise", -16 + flutter * 18),
+                    right=bitart.Arm("raise", 16 - flutter * 18),
+                    eyes="surprised" if fast > 0.65 else "wide",
+                    look=(max(-2.5, min(2.5, self.vel_x * 0.6)), 3.0),
+                    antenna=max(-28.0, min(28.0, -14.0 - flail * 8.0 - self.vel_x * 4.0)),
+                    beacon=0.98,
+                ))
         elif self.action == "fling" and not self.calm:
             flail = math.sin(self.beat * 0.85)
             speed = math.hypot(self.fling_vx, self.fling_vy)
@@ -1810,20 +1904,20 @@ class Life:
                     bitart.Effect("dust", 67, 76, 0.85, 0.85),
                 ))
             elif self.beat <= asc:
-                # Smooth buoyant ascent into open sky
-                lean_v = max(-18.0, min(18.0, self.vel_x * 9.0))
+                # Smooth buoyant ascent into open sky with spring-damped aerodynamic banking
+                lean_v = max(-20.0, min(20.0, self.air_lean))
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
-                    lift=9.5 + bob * 1.0,
+                    lift=9.5 + bob * 1.1,
                     squash=1.05,
-                    turn=max(-26.0, min(26.0, lean_v * 1.4)),
+                    turn=max(-26.0, min(26.0, lean_v * 1.35)),
                     lean=lean_v,
-                    tilt=-lean_v * 0.25,
+                    tilt=-lean_v * 0.30,
                     tucked=False,
-                    left_foot=2.5 + bob * 0.8,
-                    right_foot=1.8 - bob * 0.8,
-                    left=bitart.Arm("hang", 30),
-                    right=bitart.Arm("hang", 30),
+                    left_foot=2.5 + bob * 0.85,
+                    right_foot=1.8 - bob * 0.85,
+                    left=bitart.Arm("hang", 32),
+                    right=bitart.Arm("hang", 32),
                     eyes="heart" if self.hover_heart > 0 else "happy",
                     blush=self.hover_heart > 0,
                     look=(direc * 2.0, -1.5),
@@ -1861,48 +1955,57 @@ class Life:
                     if has_gaze:
                         gx, gy = max(-1.0, min(1.0, self.gaze[0])), max(-1.0, min(1.0, self.gaze[1]))
                     else:
-                        gx = round(math.sin(elapsed * 0.055) * 4) / 4
-                        gy = 0.25
+                        # Smooth continuous curious gaze sweep instead of jerky quantized snaps
+                        gx = math.sin(elapsed * 0.045) * 0.85
+                        gy = 0.25 + 0.18 * math.sin(elapsed * 0.065)
                     zooming = bool(self.hover_trick) or (
                         self.hover_follow and math.hypot(self.vel_x, self.vel_y) > 0.85
                     )
-                    drift_lean = max(-22.0 if zooming else -10.0,
-                                     min(22.0 if zooming else 10.0, self.vel_x * (11.0 if zooming else 12.0)))
+                    drift_lean = max(-22.0 if zooming else -12.0,
+                                     min(22.0 if zooming else 12.0, self.air_lean))
+                    float_bob = math.sin(elapsed * 0.14) * 1.35 + math.sin(elapsed * 0.07) * 0.65
+                    limb_lag = math.sin(elapsed * 0.14 - 0.55)
+                    arm_balance = 22.0 + math.sin(elapsed * 0.14 + 0.6) * 7.0
                     closeup_greet = self.hover_zoom > 1.3 and elapsed < 36
-                    waving = closeup_greet or (
-                        (not has_gaze and not zooming and self.hover_heart == 0) and (54 <= elapsed % 110 <= 78)
-                    )
+                    idle_hover = not has_gaze and not zooming and self.hover_heart == 0 and self.hover_zoom <= 1.3
+                    curious_peek = idle_hover and (22 <= elapsed % 110 <= 46)
+                    waving = closeup_greet or (idle_hover and (58 <= elapsed % 110 <= 82))
+                    natural_blink = idle_hover and not waving and (elapsed % 78 in (72, 73))
                     right_arm = (bitart.Arm("raise", 18 + math.sin(elapsed * 0.5) * 16)
-                                 if waving else bitart.Arm("hang", 28 if zooming else 22 - bob * 5))
+                                 if waving else bitart.Arm("hang", 28 if zooming else arm_balance))
                     if self.hover_heart > 0:
                         eyes = "heart" if (self.beat // 8) % 2 == 0 else "happy"
                     elif closeup_greet:
                         eyes = "star" if elapsed < 14 else "happy"
                     elif self.hover_trick:
                         eyes = "star" if (self.beat // 8) % 2 == 0 else "happy"
+                    elif natural_blink:
+                        eyes = "blink"
                     elif waving or self.hover_follow or self.hover_zoom > 1.3:
                         eyes = "happy"
                     else:
                         eyes = self.eyes if self.eyes != "normal" else "open"
+                    peek_lean = 4.5 * (1.0 if gx >= 0 else -1.0) if curious_peek else 0.0
+                    peek_tilt = 5.5 * (1.0 if gx >= 0 else -1.0) if curious_peek else 0.0
                     pose = bitmoves.steady(dataclasses.replace(
                         pose,
-                        lift=9.5 + bob * 1.4,
-                        squash=1.04 if zooming else 1.02 + bob * 0.015,
-                        turn=max(-26.0, min(26.0, drift_lean * 1.2)) if zooming else gx * 22.0,
-                        lean=drift_lean + (0.0 if zooming else gx * 3.0),
-                        tilt=-drift_lean * 0.25 if zooming else gx * 5.0,
+                        lift=9.6 + float_bob,
+                        squash=1.04 if zooming else 1.02 + float_bob * 0.015,
+                        turn=max(-26.0, min(26.0, drift_lean * 1.2)) if zooming else gx * 20.0 + drift_lean * 0.45,
+                        lean=drift_lean + (0.0 if zooming else gx * 2.5 + peek_lean),
+                        tilt=-drift_lean * 0.30 if zooming else gx * 4.5 - drift_lean * 0.22 + peek_tilt,
                         tucked=False,
-                        left_foot=2.6 + bob * 0.9 if zooming else 1.8 + bob * 0.9,
-                        right_foot=1.6 - bob * 0.9 if zooming else 1.8 - bob * 0.9,
-                        left=bitart.Arm("hang", 28 if zooming else 22 + bob * 5),
+                        left_foot=2.5 + float_bob * 0.7 if zooming else 2.0 + limb_lag * 1.3,
+                        right_foot=1.6 - float_bob * 0.7 if zooming else 2.0 - limb_lag * 1.2,
+                        left=bitart.Arm("hang", 28 if zooming else arm_balance + 2.0),
                         right=right_arm,
                         eyes=eyes,
                         blush=self.hover_heart > 0 or closeup_greet,
-                        look=(direc * 2.8, -0.4) if zooming else (gx * 3.2, gy * 2.2),
-                        antenna=max(-24.0, min(24.0, -drift_lean * 0.9 + gx * 5.0)),
+                        look=(direc * 2.8, -0.4) if zooming else (gx * 3.2, (gy + 0.55) * 2.2 if curious_peek else gy * 2.2),
+                        antenna=max(-24.0, min(24.0, -drift_lean * 0.9 + gx * 5.0 + limb_lag * 3.8)),
                         beacon=1.0 if (zooming or self.hover_heart > 0 or closeup_greet) else 0.95,
                         beacon_colour=bitart.PINK if self.hover_heart > 0 else pose.beacon_colour,
-                        chest=0.95 if zooming else 0.9,
+                        chest=0.95 if zooming else 0.88 + 0.08 * (0.5 + 0.5 * math.sin(elapsed * 0.14)),
                     ))
                     if self.hover_heart > 0 and self.beat % 8 < 4:
                         effects.append(bitart.Effect("heart", 55 + bob * 10, 14, size=0.85))
@@ -1917,7 +2020,7 @@ class Life:
                 # Smooth cruise & retro-braking touchdown
                 du = min(1.0, (self.beat - asc - hold) / max(1, desc))
                 if du < 0.72:
-                    lean_v = max(-20.0, min(20.0, self.vel_x * 10.0))
+                    lean_v = max(-22.0, min(22.0, self.air_lean))
                     if self.hover_spin > 0:
                         spin_t = 1.0 - self.hover_spin / 14.0
                         desc_turn = (direc * round(360.0 * bitmoves.ease(spin_t) / 10.0) * 10.0) % 360.0
@@ -1925,11 +2028,11 @@ class Life:
                         desc_turn = max(-26.0, min(26.0, lean_v * 1.3))
                     pose = bitmoves.steady(dataclasses.replace(
                         pose,
-                        lift=9.5 - du * 2.5 + bob * 0.8,
+                        lift=9.5 - du * 2.5 + bob * 0.85,
                         squash=1.04,
                         turn=desc_turn,
                         lean=lean_v,
-                        tilt=-lean_v * 0.25,
+                        tilt=-lean_v * 0.30,
                         tucked=self.hover_spin > 0,
                         left_foot=2.5 + bob * 0.7,
                         right_foot=1.5 - bob * 0.7,
@@ -2009,9 +2112,9 @@ class Life:
                     chest=0.9,
                 ))
             elif self.jet_style == "loop" and 0.30 <= u <= 0.70:
-                # Joyful 360-degree mid-air spin with star eyes!
+                # Joyful 360-degree mid-air spin with star eyes (smooth 10° steps)!
                 spin_t = (u - 0.30) / 0.40
-                spin_deg = round(360.0 * bitmoves.ease(spin_t) / 20.0) * 20.0
+                spin_deg = round(360.0 * bitmoves.ease(spin_t) / 10.0) * 10.0
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=10.5,
@@ -2030,14 +2133,14 @@ class Life:
                     effects.append(bitart.Effect("spark", 55 - direc * 22, 26, size=0.9))
             elif raw < 0.84:
                 wave_pitch = round(math.cos(2 * math.pi * u) * 2) * 2.5 if self.jet_style == "swoop" else 0.0
-                vel_lean = max(-22.0, min(22.0, self.vel_x * 9.5)) if abs(self.vel_x) > 0.2 else direc * 18.0
+                vel_lean = max(-22.0, min(22.0, self.air_lean)) if abs(self.air_lean) > 0.6 else direc * 16.0
                 pose = bitmoves.steady(dataclasses.replace(
                     pose,
                     lift=10.0 + bob * 1.2,
                     squash=1.05,
                     turn=direc * 26.0,
                     lean=vel_lean + direc * wave_pitch,
-                    tilt=-direc * 5.5,
+                    tilt=-vel_lean * 0.28,
                     tucked=False,
                     left_foot=3.2 + bob * 0.8,
                     right_foot=1.8 - bob * 0.8,
@@ -2941,29 +3044,37 @@ class Glow(QWidget):
             self.show()
         self.update(box)
 
-    def trail(self, x0: float, y0: float, x1: float, y1: float, *, plasma: bool = False) -> None:
-        """Spawn a sleek tapered motion streak behind Bit during fast throws or jetpack boosts."""
+    def trail(self, x0: float, y0: float, x1: float, y1: float, *, plasma: bool = False, wind: bool = False) -> None:
+        """Spawn a sleek tapered motion streak behind Bit during glides, throws, or fast falls."""
         self._ensure_canvas()
-        if len(self.trails) >= 18:
+        if len(self.trails) >= 22:
             del self.trails[0]
-        width = 3.2 if plasma else 4.0
-        self.trails.append([x0, y0, x1, y1, 155.0 if plasma else 145.0, width, 1.0 if plasma else 0.0])
-        left = math.floor(min(x0, x1) - width) - 3
-        top = math.floor(min(y0, y1) - width) - 3
-        right = math.ceil(max(x0, x1) + width) + 3
-        bottom = math.ceil(max(y0, y1) + width) + 3
+        if wind:
+            width, alpha, kind = 1.4, 130.0, 2.0
+        elif plasma:
+            width, alpha, kind = 3.0, 160.0, 1.0
+        else:
+            width, alpha, kind = 3.8, 150.0, 0.0
+        self.trails.append([x0, y0, x1, y1, alpha, width, kind])
+        pad = width * 2.2 + 3
+        left = math.floor(min(x0, x1) - pad)
+        top = math.floor(min(y0, y1) - pad)
+        right = math.ceil(max(x0, x1) + pad)
+        bottom = math.ceil(max(y0, y1) + pad)
         box = QRect(left, top, max(1, right - left + 1), max(1, bottom - top + 1))
         self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
         if not self.isVisible():
             self.show()
         self.update(box)
 
-    def ring(self, x: float, y: float, max_rad: float = 24.0, *, plasma: bool = True) -> None:
-        """Spawn an expanding translucent shock-ring on jetpack ignition, barrel rolls, or bonks."""
+    def ring(self, x: float, y: float, max_rad: float = 24.0, *, plasma: bool = True, cushion: bool = False) -> None:
+        """Spawn an expanding translucent shock-ring (or perspective hover-cushion ripple beneath Bit)."""
         self._ensure_canvas()
         if len(self.rings) >= 8:
             del self.rings[0]
-        self.rings.append([x, y, 5.0, max_rad, 175.0, 1.0 if plasma else 0.0])
+        kind = 2.0 if cushion else (1.0 if plasma else 0.0)
+        alpha = 115.0 if cushion else 175.0
+        self.rings.append([x, y, 5.0, max_rad, alpha, kind])
         box = self._puff_box(x, y, 7.0)
         self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
         if not self.isVisible():
@@ -3092,13 +3203,24 @@ class Glow(QWidget):
         c_left, c_top, c_right, c_bottom = clip.left(), clip.top(), clip.right(), clip.bottom()
         if self.trails:
             for x0, y0, x1, y1, alpha, width, kind in self.trails:
-                if max(x0, x1) + width + 2 < c_left or min(x0, x1) - width - 2 > c_right:
+                pad = width * 2.4 + 2
+                if max(x0, x1) + pad < c_left or min(x0, x1) - pad > c_right:
                     continue
-                if max(y0, y1) + width + 2 < c_top or min(y0, y1) - width - 2 > c_bottom:
+                if max(y0, y1) + pad < c_top or min(y0, y1) - pad > c_bottom:
                     continue
                 a = max(0, min(255, round(alpha)))
-                col = QColor(128, 224, 255, a) if kind > 0.5 else QColor(self.colour.red(), self.colour.green(),
-                                                                         self.colour.blue(), a)
+                if kind > 1.5:
+                    col = QColor(218, 232, 248, a)
+                elif kind > 0.5:
+                    col = QColor(128, 224, 255, a)
+                else:
+                    col = QColor(self.colour.red(), self.colour.green(), self.colour.blue(), a)
+                if kind <= 1.5:
+                    glow_col = QColor(col.red(), col.green(), col.blue(), max(0, int(a * 0.28)))
+                    glow_pen = QPen(glow_col, width * 2.4)
+                    glow_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    painter.setPen(glow_pen)
+                    painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
                 pen = QPen(col, width)
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 painter.setPen(pen)
@@ -3109,9 +3231,14 @@ class Glow(QWidget):
                 if rx + rad + 3 < c_left or rx - rad - 3 > c_right or ry + rad + 3 < c_top or ry - rad - 3 > c_bottom:
                     continue
                 a = max(0, min(255, round(alpha)))
-                col = QColor(140, 230, 255, a) if kind > 0.5 else QColor(255, 186, 98, a)
-                painter.setPen(QPen(col, 1.6))
-                painter.drawEllipse(QPointF(rx, ry), rad, rad)
+                if kind > 1.5:
+                    # Perspective elliptical hover-cushion ripple beneath Bit's thrusters
+                    painter.setPen(QPen(QColor(135, 226, 255, a), 1.3))
+                    painter.drawEllipse(QPointF(rx, ry), rad, rad * 0.36)
+                else:
+                    col = QColor(140, 230, 255, a) if kind > 0.5 else QColor(255, 186, 98, a)
+                    painter.setPen(QPen(col, 1.6))
+                    painter.drawEllipse(QPointF(rx, ry), rad, rad)
         if self.puffs:
             painter.setPen(Qt.PenStyle.NoPen)
             for px, py, rad, alpha, _vx, _vy, kind in self.puffs:
@@ -4042,21 +4169,44 @@ class Pet(QWidget):
                 thrust, phase, direc = jet
                 lean_rad = math.radians(self.life.posed.lean if self.life.posed is not None else 0.0)
                 ex_x, ex_y = -math.sin(lean_rad), math.cos(lean_rad)
-                hovering = thrust <= 0.78
-                if phase % 2 == 0:
-                    nx = self.at.center().x() + ex_x * 10.0 - (0.0 if hovering else direc * 4.0)
-                    ny = self.at.bottom() - 7.0
-                    glow.puff(nx + self.life.rng.uniform(-4.0, 4.0), ny,
-                              ex_x * 1.1 + self.life.rng.uniform(-0.25, 0.25),
-                              ex_y * (0.95 if hovering else 0.75), spark=False)
-                if phase == 1:
-                    nx = self.at.center().x() + ex_x * 9.0 + self.life.rng.uniform(-4.0, 4.0)
-                    ny = self.at.bottom() - 8.0
-                    glow.puff(nx, ny, ex_x * 1.5, ex_y * 1.35, spark=not hovering, plasma=hovering)
+                hovering = thrust <= 0.82
+                if hovering:
+                    # Buoyant mid-air cushion: twin soft downward plasma wisps + periodic perspective ripple
+                    cx_h = float(self.at.center().x())
+                    by_h = float(self.at.bottom()) - 5.0
+                    if phase % 2 == 0:
+                        spread_dir = -1.0 if (self.life.beat // 2) % 2 == 0 else 1.0
+                        glow.puff(cx_h + spread_dir * 6.0 + ex_x * 6.0, by_h,
+                                  spread_dir * 0.45 + ex_x * 0.5, 0.82, spark=False)
+                    if phase == 1:
+                        glow.puff(cx_h + ex_x * 6.0 + self.life.rng.uniform(-4.5, 4.5), by_h - 1.0,
+                                  ex_x * 0.8 + self.life.rng.uniform(-0.35, 0.35), 1.05, plasma=True)
+                    if self.life.action == "hover" and self.life.beat % 22 == 0:
+                        glow.ring(cx_h, by_h + 7.0, max_rad=max(18.0, self.at.width() * 0.34), cushion=True)
+                else:
+                    if phase % 2 == 0:
+                        nx = self.at.center().x() + ex_x * 10.0 - direc * 4.0
+                        ny = self.at.bottom() - 7.0
+                        glow.puff(nx + self.life.rng.uniform(-4.0, 4.0), ny,
+                                  ex_x * 1.1 + self.life.rng.uniform(-0.25, 0.25),
+                                  ex_y * 0.75, spark=False)
+                    if phase == 1:
+                        nx = self.at.center().x() + ex_x * 9.0 + self.life.rng.uniform(-4.0, 4.0)
+                        ny = self.at.bottom() - 8.0
+                        glow.puff(nx, ny, ex_x * 1.5, ex_y * 1.35, spark=True, plasma=False)
                 if (not hovering and prev_center is not None
-                        and math.hypot(self.life.vel_x, self.life.vel_y) >= 1.15):
+                        and math.hypot(self.life.vel_x, self.life.vel_y) >= 0.55):
                     now_c = QPointF(self.at.center())
-                    glow.trail(prev_center.x(), prev_center.y(), now_c.x(), now_c.y(), plasma=True)
+                    glow.trail(prev_center.x(), prev_center.y(), now_c.x(), now_c.y(),
+                               plasma=(self.life.action != "fall"))
+            elif self.life.action == "fall" and not self.at.isNull() and self.life.fall_speed >= 1.1:
+                # Crisp upward wind-rush lines streaming past Bit's shoulders during fast free-fall
+                cx_f, cy_f = float(self.at.center().x()), float(self.at.center().y())
+                streak_len = 14.0 + min(22.0, self.life.fall_speed * 5.0)
+                if self.life.beat % 2 == 0:
+                    side = -1.0 if (self.life.beat // 2) % 2 == 0 else 1.0
+                    sx = cx_f + side * (SPRITE_W * 0.42 + self.life.rng.uniform(0.0, 6.0))
+                    glow.trail(sx, cy_f + 4.0, sx, cy_f - streak_len, wind=True)
             elif self.life.action == "fling" and not self.at.isNull():
                 speed = math.hypot(self.life.fling_vx, self.life.fling_vy)
                 if prev_center is not None and speed >= 2.4:

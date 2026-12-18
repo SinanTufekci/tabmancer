@@ -1877,4 +1877,44 @@ def test_jetpack_speed_stays_smooth_and_readable_across_wide_windows():
     assert bit2.on == right_floor.name and max_hover_step <= 4.0
 
 
+def test_expressive_fall_flare_wind_and_aerodynamic_glide_banking(qapp, stage):
+    """Tall drops show multi-stage fall shock -> rush -> last-instant jetpack brace flare & floor fx,
+    while aerodynamic hover glides update spring-smoothed air_lean and leave luminous trails."""
+    bit = drop_from(115.0, 5.0)
+    saw_flare = False
+    fx_seen: set[str] = set()
+    for _ in range(120):
+        bit.advance(WIDE, HIGH)
+        bit.picture(ACCENT)
+        if bit.fall_flare:
+            saw_flare = True
+        for ev in bit.fx_events:
+            fx_seen.add(ev[0])
+        bit.fx_events.clear()
+        if bit.action != "fall":
+            break
+    assert bit.on == bitpet.WINDOW_FLOOR
+    assert saw_flare
+    assert "floor" in fx_seen and "ring" in fx_seen
+    assert bit.eyes == "happy"
+
+    # Hover glide updates spring-smoothed air_lean smoothly and spawns luminous trails in Glow
+    _host, pet, _ = stage()
+    pet.life.start_hover(*pet.room(), hold_frames=16)
+    max_lean = 0.0
+    saw_trail = False
+    for _ in range(160):
+        pet.step()
+        pet.ticker.stop()
+        max_lean = max(max_lean, abs(pet.life.air_lean))
+        if pet.stage.glow.trails:
+            saw_trail = True
+        if pet.life.on is not None:
+            break
+    assert max_lean > 1.0
+    assert saw_trail
+    assert pet.life.on is not None
+
+
+
 
