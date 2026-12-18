@@ -131,41 +131,36 @@ class CliSettingsDialog(QDialog):
         self.agy_exp.setChecked(self._agy_exp_initial)
         box.addWidget(self.agy_exp)
 
+        foot_rule = QFrame()
+        foot_rule.setFixedHeight(1)
+        foot_rule.setStyleSheet(f"background: {look.LINE}; border: none;")
+        box.addWidget(foot_rule)
+
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(0, 2, 0, 0)
-        btn_row.setSpacing(6)
-        r = look.RADIUS_SMALL
+        btn_row.setContentsMargins(0, 4, 0, 0)
+        btn_row.setSpacing(8)
+        self.keys = label(keys_html(clis.SETTINGS_KEYS))
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setObjectName("clisettings-cancel-btn")
         self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cancel_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.cancel_btn.setFont(look.ui_font(8.8))
-        self.cancel_btn.setStyleSheet(
-            f"QPushButton {{ background: {look.RAISED}; color: {look.QUIET}; border: 1px solid {look.LINE};"
-            f" border-radius: {r}px; padding: 4px 10px; }}"
-            f"QPushButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; border-color: #3a3a44; }}"
-        )
+        self.cancel_btn.setFont(look.ui_font(9))
+        self.cancel_btn.setStyleSheet(look.button_qss("secondary", accent, pad="5px 12px"))
         self.cancel_btn.clicked.connect(self.reject)
-        self.save_btn = QPushButton("Save")
+        self.save_btn = QPushButton("Save  Enter")
         self.save_btn.setObjectName("clisettings-save-btn")
         self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.save_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.save_btn.setFont(look.ui_font(8.8, bold=True))
-        self.save_btn.setStyleSheet(
-            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid {accent};"
-            f" border-radius: {r}px; padding: 4px 12px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background: #32323c; }}"
-        )
+        self.save_btn.setFont(look.ui_font(9, bold=True))
+        self.save_btn.setStyleSheet(look.button_qss("primary", accent, pad="5px 14px"))
         self.save_btn.clicked.connect(self.save)
+        btn_row.addWidget(self.keys)
         btn_row.addStretch(1)
         btn_row.addWidget(self.cancel_btn)
         btn_row.addWidget(self.save_btn)
         box.addLayout(btn_row)
 
-        self.keys = label(keys_html(clis.SETTINGS_KEYS))
-        box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
-                           f"QFrame#listed {{ background:{look.BLACK}; border:none; }}")
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }} {look.card_qss('listed')}")
         self.finished.connect(self.deleteLater)
         fit_height(self)  # at 680 px (200%) its rows' second lines were cut off
         self.draw()

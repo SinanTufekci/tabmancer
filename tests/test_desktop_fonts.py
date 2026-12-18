@@ -109,7 +109,7 @@ def test_a_dialogs_words_are_in_the_ui_family_its_keys_and_emails_in_mono_on_the
     assert {button.font().family() for button in asked.findChildren(QPushButton)} == {look.ui_family()}
     assert f"background:{look.GROUND}" in asked.styleSheet()  # the window's ground, as its cards stand on
     card = formparts.Card("Model")
-    assert f"background:{look.CARD}; border:none" in card.styleSheet()  # a card, no frame drawn round it
+    assert f"background: {look.CARD}; border: 1px solid {look.LINE}" in card.styleSheet()  # Obsidian hairline card
     choice = formparts.Choice(["low", "high"], "high", "#d97757")
     lifted, flat = choice.group.button(1).styleSheet(), choice.group.button(0).styleSheet()
     assert f"background:{look.LIFTED}" in lifted and f"background:{look.RAISED}" in flat  # the pick lifted

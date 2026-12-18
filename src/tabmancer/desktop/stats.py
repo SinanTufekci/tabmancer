@@ -10,6 +10,7 @@ monospace. Counting, writing the report and the export run off the window's thre
 from __future__ import annotations
 
 import io
+import re
 import threading
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -23,6 +24,7 @@ from PySide6.QtGui import (
     QFontMetricsF,
     QGuiApplication,
     QKeyEvent,
+    QLinearGradient,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -131,7 +133,7 @@ def words(thing: RenderableType, columns: int = COLUMNS) -> QLabel:
 # --- the charts, painted ---------------------------------------------------------------------------
 
 class Bar(QWidget):
-    """One row's bar: as long as its value against the largest, its ends round; nothing for none."""
+    """One row's bar: a sleek 8px rounded gradient bar on a subtle recessed track."""
 
     def __init__(self, value: float, peak: float, colour: str) -> None:
         super().__init__()
@@ -144,83 +146,219 @@ class Bar(QWidget):
         return QSize(220, ROW)
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        if self.value <= 0 or self.peak <= 0:
-            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        thick = round(ROW * 0.55)
-        long = max(3.0, self.value / self.peak * self.width())
+        thick = 8.0
+        top = (ROW - thick) / 2.0
+        radius = thick / 2.0
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(look.qcolor(self.colour))
-        painter.drawRoundedRect(QRectF(0, (ROW - thick) / 2, long, thick), thick / 3, thick / 3)
+        painter.setBrush(look.qcolor(look.SUBLINE))
+        painter.drawRoundedRect(QRectF(0, top, float(self.width()), thick), radius, radius)
+        if self.value > 0 and self.peak > 0:
+            long = max(thick, self.value / self.peak * self.width())
+            grad = QLinearGradient(0, top, long, top)
+            grad.setColorAt(0.0, look.qcolor(palette.mix(self.colour, look.GROUND, 0.18)))
+            grad.setColorAt(1.0, look.qcolor(self.colour))
+            painter.setBrush(grad)
+            painter.drawRoundedRect(QRectF(0, top, long, thick), radius, radius)
         painter.end()
 
 
 class BarsChart(QWidget):
     """A bar chart (BY DAY, BY PROJECT, TOOLS): the labels, the bars, the figures beside them, a row each."""
 
-    def __init__(self, chart: BarChart, accent: str) -> None:
+    def __init__(
+        self,
+        chart: BarChart,
+        accent: str,
+        *,
+        colours: list[str] | None = None,
+        trim_zero_tail: bool = False,
+    ) -> None:
         super().__init__()
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(0)
+        grid.setVerticalSpacing(2)
         top = 0
         if chart.heading:
             grid.addWidget(label(look.span(chart.heading, f"bold {look.MUTED}")), 0, 0, 1, 2 + len(chart.justify))
             top = 1
-        peak = max(chart.values, default=0)
+        rows = list(zip(chart.labels, chart.values, chart.figures, strict=False))
+        trimmed = 0
+        if trim_zero_tail and any(v > 0 for _, v, _ in rows):
+            while rows and rows[-1][1] <= 0:
+                rows.pop()
+                trimmed += 1
+        peak = max((v for _, v, _ in rows), default=0)
         sides = {"right": Qt.AlignmentFlag.AlignRight, "left": Qt.AlignmentFlag.AlignLeft,
                  "center": Qt.AlignmentFlag.AlignHCenter}
-        for at, (name, value, figures) in enumerate(zip(chart.labels, chart.values, chart.figures, strict=False)):
+        for at, (name, value, figures) in enumerate(rows):
             row = top + at
             cell = words(name, 40)
             cell.setAlignment(sides.get(chart.justify[0], Qt.AlignmentFlag.AlignRight) | Qt.AlignmentFlag.AlignVCenter)
             grid.addWidget(cell, row, 0)
-            grid.addWidget(Bar(value, peak, accent), row, 1)
+            col = colours[at % len(colours)] if colours else accent
+            grid.addWidget(Bar(value, peak, col), row, 1)
             for column, figure in enumerate(figures):
                 justify = chart.justify[column + 1] if column + 1 < len(chart.justify) else "right"
                 shown = words(figure, 40)
                 shown.setAlignment(sides.get(justify, Qt.AlignmentFlag.AlignRight) | Qt.AlignmentFlag.AlignVCenter)
                 grid.addWidget(shown, row, 2 + column)
+        if trimmed:
+            quiet = label(look.span(f"+ {trimmed} earlier quiet day{'s' * (trimmed != 1)}", look.DIM))
+            quiet.setFont(look.ui_font(8.2))
+            grid.addWidget(quiet, top + len(rows), 0, 1, 2 + len(chart.justify))
         grid.setColumnStretch(1, 1)
         self.chart = chart
 
 
 class WeekGrid(QWidget):
-    """HOURS OF THE WEEK: a row a weekday, a tile an hour, from the quiet colour to the accent as more time
-    was worked then; a dot where none was. The hours written above every third."""
+    """HOURS OF THE WEEK: a responsive full-width 7x24 heatmap with rounded tiles, peak ring, hover tooltip,
+    and stepped intensity legend."""
 
-    LEFT, TOP, PITCH, SIDE = 40, 18, 19, 14
+    LEFT, RIGHT, TOP, BOTTOM = 42.0, 6.0, 22.0, 22.0
 
     def __init__(self, week: WeekChart, accent: str) -> None:
         super().__init__()
         self.week, self.accent = week, accent
-        self.setFixedSize(self.LEFT + 24 * self.PITCH, self.TOP + 7 * self.PITCH)
+        self._hover: tuple[int, int] | None = None
+        self.setMouseTracking(True)
+        self.setMinimumSize(360, 150)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:
+        return QSize(860, 214)
+
+    def _geometry(self) -> tuple[float, float, float, float]:
+        avail_w = max(96.0, self.width() - self.LEFT - self.RIGHT)
+        avail_h = max(70.0, self.height() - self.TOP - self.BOTTOM)
+        pitch_x = avail_w / 24.0
+        pitch_y = avail_h / 7.0
+        gap_x = min(5.0, max(2.0, pitch_x * 0.16))
+        gap_y = min(5.0, max(2.0, pitch_y * 0.18))
+        return pitch_x, pitch_y, max(4.0, pitch_x - gap_x), max(6.0, pitch_y - gap_y)
+
+    def hover_tip(self, day: int, hour: int) -> str:
+        if not (0 <= day < 7 and 0 <= hour < 24):
+            return ""
+        val = self.week.slots[day][hour] if hour < len(self.week.slots[day]) else 0.0
+        body = duration(val) if val > 0 else "No activity"
+        return f"{WEEKDAYS[day]} {hour:02d}:00–{(hour + 1) % 24:02d}:00\n{body}"
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        pitch_x, pitch_y, _, _ = self._geometry()
+        pos = event.position()
+        gx = pos.x() - self.LEFT
+        gy = pos.y() - self.TOP
+        if 0 <= gx < 24 * pitch_x and 0 <= gy < 7 * pitch_y:
+            hour = min(23, max(0, int(gx / pitch_x)))
+            day = min(6, max(0, int(gy / pitch_y)))
+            if self._hover != (day, hour):
+                self._hover = (day, hour)
+                self.update()
+            QToolTip.showText(event.globalPosition().toPoint(), self.hover_tip(day, hour), self)
+        elif self._hover is not None:
+            self._hover = None
+            QToolTip.hideText()
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._hover is not None:
+            self._hover = None
+            self.update()
+        QToolTip.hideText()
+        super().leaveEvent(event)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setFont(look.font(8))
+        pitch_x, pitch_y, tile_w, tile_h = self._geometry()
+        pad_x = (pitch_x - tile_w) / 2.0
+        pad_y = (pitch_y - tile_h) / 2.0
+        radius = min(5.0, tile_h * 0.28)
+
+        painter.setFont(look.ui_font(8))
         painter.setPen(look.qcolor(look.MUTED))
         for hour in range(0, 24, 3):
-            painter.drawText(QRectF(self.LEFT + hour * self.PITCH, 0, 3 * self.PITCH, self.TOP - 4),
-                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, str(hour))
-        peak = max((s for row in self.week.slots for s in row), default=0)
+            painter.drawText(
+                QRectF(self.LEFT + hour * pitch_x, 0, 3 * pitch_x, self.TOP - 4),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
+                f"{hour:02d}",
+            )
+
+        peak = 0.0
+        peak_cell: tuple[int, int] | None = None
         for day in range(7):
-            top = self.TOP + day * self.PITCH
+            for hour, val in enumerate(self.week.slots[day][:24]):
+                if val > peak:
+                    peak = val
+                    peak_cell = (day, hour)
+
+        empty_fill = look.qcolor("#1c1c22")
+        empty_edge = look.qcolor("#26262e")
+        for day in range(7):
+            top = self.TOP + day * pitch_y
+            painter.setFont(look.ui_font(8.2))
             painter.setPen(look.qcolor(look.MUTED))
-            painter.drawText(QRectF(0, top, self.LEFT - 6, self.PITCH), Qt.AlignmentFlag.AlignLeft |
-                             Qt.AlignmentFlag.AlignVCenter, WEEKDAYS[day])
-            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawText(
+                QRectF(0, top, self.LEFT - 8, pitch_y),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                WEEKDAYS[day],
+            )
             for hour, value in enumerate(self.week.slots[day][:24]):
-                left = self.LEFT + hour * self.PITCH
+                rect = QRectF(self.LEFT + hour * pitch_x + pad_x, top + pad_y, tile_w, tile_h)
                 if value <= 0 or peak <= 0:
-                    painter.setBrush(look.qcolor(TILE_NONE))
-                    painter.drawEllipse(QRectF(left + self.SIDE / 2 - 1.5, top + self.SIDE / 2 - 1.5, 3, 3))
-                    continue
-                painter.setBrush(look.qcolor(palette.mix(TILE_LOW, self.accent, 0.25 + 0.75 * value / peak)))
-                painter.drawRoundedRect(QRectF(left, top, self.SIDE, self.SIDE), 3, 3)
+                    painter.setPen(QPen(empty_edge, 1))
+                    painter.setBrush(empty_fill)
+                    painter.drawRoundedRect(rect, radius, radius)
+                else:
+                    ratio = value / peak
+                    col = palette.mix(TILE_LOW, self.accent, 0.24 + 0.76 * ratio)
+                    if peak_cell == (day, hour):
+                        painter.setPen(QPen(look.qcolor(palette.mix(self.accent, "#ffffff", 0.48)), 1.5))
+                    else:
+                        painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(look.qcolor(col))
+                    painter.drawRoundedRect(rect, radius, radius)
+                if self._hover == (day, hour):
+                    painter.setPen(QPen(look.qcolor(look.TEXT), 1.5))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRoundedRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5), radius, radius)
+
+        # Bottom-right stepped legend: Less [][][][][] More
+        legend_y = self.TOP + 7 * pitch_y + 5.0
+        if legend_y + 12 <= self.height():
+            painter.setFont(look.ui_font(7.8))
+            sq = 10.0
+            gap = 3.0
+            right = self.LEFT + 24 * pitch_x - pad_x
+            painter.setPen(look.qcolor(look.DIM))
+            more_w = 30.0
+            painter.drawText(
+                QRectF(right - more_w, legend_y - 1, more_w, 13),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                "More",
+            )
+            swatches = [None, 0.28, 0.50, 0.75, 1.0]
+            x = right - more_w - 6.0 - len(swatches) * (sq + gap)
+            less_w = 30.0
+            painter.drawText(
+                QRectF(x - less_w - 4.0, legend_y - 1, less_w, 13),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                "Less",
+            )
+            for level in swatches:
+                r = QRectF(x, legend_y + 1, sq, sq)
+                if level is None:
+                    painter.setPen(QPen(empty_edge, 1))
+                    painter.setBrush(empty_fill)
+                else:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(look.qcolor(palette.mix(TILE_LOW, self.accent, level)))
+                painter.drawRoundedRect(r, 2.5, 2.5)
+                x += sq + gap
         painter.end()
 
 
@@ -1091,20 +1229,785 @@ def overview_widgets(parts: list, accent: str) -> list[QWidget] | None:
     return out
 
 
+def _parse_human(raw: str) -> float:
+    """Convert a formatted figure like '64.2M', '1.5k', '522', or '+1,240' into a float weight."""
+    text = raw.strip().replace(",", "").lstrip("+−-")
+    if not text:
+        return 0.0
+    mult = 1.0
+    tail = text[-1].lower()
+    if tail in ("k", "m", "b", "g", "t"):
+        mult = {"k": 1e3, "m": 1e6, "b": 1e9, "g": 1e9, "t": 1e12}[tail]
+        text = text[:-1]
+    try:
+        return float(text) * mult
+    except ValueError:
+        return 0.0
+
+
+def _table_rows(grid: Any) -> list[list[str]]:
+    """Extract plain-text rows from a Rich Table.grid."""
+    if not hasattr(grid, "columns") or not grid.columns:
+        return []
+    cols = [[str(cell).strip() for cell in col.cells] for col in grid.columns]
+    return [list(row) for row in zip(*cols, strict=False)]
+
+
+def _pill_badge(text: str, colour: str = look.MUTED, bg: str = look.RAISED, border: str = look.LINE) -> QLabel:
+    badge = QLabel(text)
+    badge.setTextFormat(Qt.TextFormat.PlainText)
+    badge.setFont(look.ui_font(8.0, bold=True))
+    badge.setStyleSheet(
+        f"color:{colour}; background:{bg}; border:1px solid {border};"
+        " border-radius:4px; padding:2px 7px;"
+    )
+    badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    return badge
+
+
+def _header_bar(title: str, span: str, subtitle: str = "", *, accent: str) -> QWidget:
+    """Compact Obsidian tab header: bold title, subtle span pill, optional muted subtitle."""
+    box = QWidget()
+    col = QVBoxLayout(box)
+    col.setContentsMargins(0, 0, 0, 2)
+    col.setSpacing(3)
+    top = QHBoxLayout()
+    top.setContentsMargins(0, 0, 0, 0)
+    top.setSpacing(8)
+    head = QLabel(title)
+    head.setTextFormat(Qt.TextFormat.PlainText)
+    head.setFont(look.ui_font(10.5, bold=True))
+    head.setStyleSheet(f"color:{look.TEXT}; background:transparent;")
+    top.addWidget(head)
+    if span:
+        top.addWidget(_pill_badge(span, look.MUTED, look.CARD, look.LINE))
+    top.addStretch(1)
+    col.addLayout(top)
+    if subtitle:
+        col.addWidget(note_label(subtitle, look.MUTED, 8.6))
+    return box
+
+
+def _metric_tile(
+    title: str,
+    value: str,
+    caption: str = "",
+    *,
+    rim: str,
+    value_colour: str,
+    badge: str = "",
+    badge_colour: str = "",
+) -> QFrame:
+    """Single KPI tile matching Overview's KpiCard grammar (2px semantic top rim + Obsidian hairline)."""
+    frame = QFrame()
+    frame.setObjectName("card")
+    frame.setStyleSheet(
+        f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};"
+        f" border-top:2px solid {rim}; border-radius:{look.RADIUS}px; }}"
+    )
+    box = QVBoxLayout(frame)
+    box.setContentsMargins(14, 10, 14, 11)
+    box.setSpacing(4)
+    head = QHBoxLayout()
+    head.setContentsMargins(0, 0, 0, 0)
+    head.setSpacing(6)
+    ttl = QLabel(title)
+    ttl.setTextFormat(Qt.TextFormat.PlainText)
+    ttl.setFont(look.ui_font(8.2, bold=True))
+    ttl.setStyleSheet(f"color:{look.MUTED}; background:transparent; border:none;")
+    head.addWidget(ttl)
+    head.addStretch(1)
+    if badge:
+        col = badge_colour or look.MUTED
+        head.addWidget(_pill_badge(badge, col, look.RAISED, palette.mix(col, look.LINE, 0.55)))
+    box.addLayout(head)
+    num = QLabel(value)
+    num.setTextFormat(Qt.TextFormat.PlainText)
+    num.setFont(look.ui_font(20, bold=True))
+    num.setStyleSheet(f"color:{value_colour}; background:transparent; border:none;")
+    box.addWidget(num)
+    if caption:
+        cap = Elided(caption, look.MUTED, size=8.4)
+        box.addWidget(cap)
+    return frame
+
+
+def _kpi_strip(tiles: list[QFrame]) -> QWidget:
+    row = QWidget()
+    line = QHBoxLayout(row)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.setSpacing(10)
+    for tile in tiles:
+        line.addWidget(tile, 1)
+    return row
+
+
+def _bento_row(items: list[tuple[QWidget, int]]) -> QWidget:
+    row = QWidget()
+    line = QHBoxLayout(row)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.setSpacing(10)
+    for widget, stretch in items:
+        line.addWidget(widget, stretch)
+    return row
+
+
+class TokenAnatomyBar(QWidget):
+    """Segmented horizontal bar showing the token anatomy (cache reads, writes, fresh input, output)."""
+
+    def __init__(self, segments: list[tuple[str, str, float, str]]) -> None:
+        super().__init__()
+        self.segments = segments  # [(label, raw_value, numeric_weight, hex_colour)]
+        self.setFixedHeight(14)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = float(self.width())
+        h = 10.0
+        top = (self.height() - h) / 2.0
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(look.qcolor(look.SUBLINE))
+        painter.drawRoundedRect(QRectF(0, top, w, h), 5.0, 5.0)
+        active = [(lbl, val, weight, col) for lbl, val, weight, col in self.segments if weight > 0]
+        total = sum(weight for _, _, weight, _ in active)
+        if not active or total <= 0:
+            painter.end()
+            return
+        gap = 2.0
+        usable = max(1.0, w - gap * max(0, len(active) - 1))
+        min_seg = min(6.0, usable / len(active))
+        raw_widths = [usable * (weight / total) for _, _, weight, _ in active]
+        small_idx = {i for i, sw in enumerate(raw_widths) if sw < min_seg}
+        reserved = len(small_idx) * min_seg
+        large_sum = sum(sw for i, sw in enumerate(raw_widths) if i not in small_idx)
+        scale = max(0.0, usable - reserved) / large_sum if large_sum > 0 else 1.0
+        widths = [min_seg if i in small_idx else sw * scale for i, sw in enumerate(raw_widths)]
+        x = 0.0
+        for idx, ((_, _, _, col), seg_w) in enumerate(zip(active, widths, strict=True)):
+            painter.setBrush(look.qcolor(col))
+            r = 5.0 if idx in (0, len(active) - 1) else 2.5
+            painter.drawRoundedRect(QRectF(x, top, max(2.0, seg_w), h), r, r)
+            x += seg_w + gap
+        painter.end()
+
+
+class _DiffMeter(QWidget):
+    """Compact proportional green (+added) / red (-removed) bar for LINES CHANGED rows."""
+
+    def __init__(self, added: float, removed: float, peak: float) -> None:
+        super().__init__()
+        self.added, self.removed, self.peak = added, removed, max(1.0, peak)
+        self.setFixedHeight(8)
+        self.setMinimumWidth(72)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = float(self.width())
+        h = 6.0
+        top = (self.height() - h) / 2.0
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(look.qcolor(look.SUBLINE))
+        painter.drawRoundedRect(QRectF(0, top, w, h), 3.0, 3.0)
+        total = self.added + self.removed
+        if total <= 0:
+            painter.end()
+            return
+        span = max(6.0, min(w, (total / self.peak) * w))
+        add_w = span * (self.added / total)
+        rem_w = span - add_w
+        if add_w >= 1.5:
+            painter.setBrush(look.qcolor(look.GREEN))
+            painter.drawRoundedRect(QRectF(0, top, add_w, h), 3.0, 3.0)
+        if rem_w >= 1.5:
+            x = add_w + (1.5 if add_w >= 1.5 else 0.0)
+            painter.setBrush(look.qcolor(look.RED))
+            painter.drawRoundedRect(QRectF(x, top, max(2.0, rem_w - (1.5 if add_w >= 1.5 else 0.0)), h), 3.0, 3.0)
+        painter.end()
+
+
+def _styled_table_card(title: str, grid: Any, *, note: str = "", accent: str, kind: str = "generic") -> QFrame:
+    """Turn a Rich Table.grid into a crisp Obsidian hairline card with subtle row dividers and pills."""
+    frame, box = framed(title)
+    rows = _table_rows(grid)
+    if not rows:
+        if note:
+            box.addWidget(note_label(note, look.MUTED, 8.4))
+        box.addStretch(1)
+        return frame
+
+    max_edits = max((_parse_human(r[-1]) for r in rows), default=1.0) if kind == "files" else 1.0
+    max_models = max((_parse_human(r[2]) for r in rows if len(r) >= 3), default=1.0) if kind == "models" else 1.0
+    model_colours = shades(accent) if kind == "models" else []
+    max_lines = (
+        max((_parse_human(r[1]) + _parse_human(r[2]) for r in rows if len(r) >= 3), default=1.0)
+        if kind == "lines"
+        else 1.0
+    )
+
+    for idx, row in enumerate(rows):
+        row_w = QWidget()
+        line = QHBoxLayout(row_w)
+        line.setContentsMargins(0, 3, 0, 3)
+        line.setSpacing(8)
+
+        if kind == "sessions":
+            # Columns: [cli?, project, title, primary_metric, secondary_metric?]
+            has_out = len(row) >= 4 and (row[-1].endswith("out") or row[-1] == "")
+            if has_out and len(row) == 5:
+                cli_name, proj, sess_title, main_val, sub_val = row
+            elif has_out and len(row) == 4:
+                cli_name, proj, sess_title, main_val, sub_val = "", row[0], row[1], row[2], row[3]
+            elif len(row) == 4:
+                cli_name, proj, sess_title, main_val, sub_val = row[0], row[1], row[2], row[3], ""
+            else:
+                padded = (row + ["", "", ""])[:3]
+                cli_name, proj, sess_title, main_val, sub_val = "", padded[0], padded[1], padded[2], ""
+            if cli_name:
+                line.addWidget(_pill_badge(cli_name, look.MUTED, look.GROUND, look.LINE))
+            if proj:
+                line.addWidget(_pill_badge(proj, look.TEXT, look.RAISED, look.LINE))
+            title_col = look.DIM if sess_title == "(not in the session list)" else look.TEXT
+            line.addWidget(Elided(sess_title or "—", title_col, size=8.8), 1)
+            val_lbl = QLabel(main_val)
+            val_lbl.setFont(look.font(8.8, bold=True))
+            val_lbl.setStyleSheet(f"color:{look.TEXT}; background:transparent; border:none;")
+            line.addWidget(val_lbl)
+            if sub_val:
+                sub_lbl = QLabel(sub_val)
+                sub_lbl.setFont(look.font(8.2))
+                sub_lbl.setStyleSheet(f"color:{look.MUTED}; background:transparent; border:none;")
+                line.addWidget(sub_lbl)
+
+        elif kind == "models":
+            # Columns: [model, share, total, out]
+            model_name, share, total_val, out_val = (row + ["", "", "", ""])[:4]
+            col = model_colours[idx % len(model_colours)]
+            line.setContentsMargins(0, 2, 0, 1)
+            line.addWidget(label(look.span("●", col)))
+            line.addWidget(Elided(model_name, look.TEXT, size=8.8, bold=True, mono=True), 1)
+            if share:
+                line.addWidget(_pill_badge(share, col, look.RAISED, look.LINE))
+            tot_lbl = QLabel(total_val)
+            tot_lbl.setFont(look.font(8.8, bold=True))
+            tot_lbl.setStyleSheet(f"color:{look.TEXT}; background:transparent; border:none;")
+            line.addWidget(tot_lbl)
+            if out_val:
+                out_lbl = QLabel(out_val)
+                out_lbl.setFont(look.font(8.2))
+                out_lbl.setStyleSheet(f"color:{look.MUTED}; background:transparent; border:none;")
+                line.addWidget(out_lbl)
+
+        elif kind == "files":
+            # Columns: [project, path, edits]
+            proj, fpath, edits = (row + ["", "", ""])[:3]
+            if proj:
+                line.addWidget(_pill_badge(proj, look.TEXT, look.RAISED, look.LINE))
+            line.addWidget(Elided(fpath, look.MUTED, size=8.6, mono=True), 2)
+            meter = Meter(_parse_human(edits), max_edits, look.AMBER, thick=5)
+            meter.setFixedWidth(56)
+            line.addWidget(meter)
+            ed_lbl = QLabel(edits)
+            ed_lbl.setFont(look.font(8.8, bold=True))
+            ed_lbl.setStyleSheet(f"color:{look.TEXT}; background:transparent; border:none;")
+            ed_lbl.setMinimumWidth(26)
+            ed_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            line.addWidget(ed_lbl)
+
+        elif kind == "lines":
+            # Columns: [project, +added, -removed]
+            proj, added, removed = (row + ["", "", ""])[:3]
+            line.addWidget(Elided(proj, look.TEXT, size=8.8, bold=True, mono=True), 1)
+            line.addWidget(_DiffMeter(_parse_human(added), _parse_human(removed), max_lines), 1)
+            add_lbl = QLabel(added)
+            add_lbl.setFont(look.font(8.5, bold=True))
+            add_lbl.setStyleSheet(f"color:{look.GREEN}; background:transparent; border:none;")
+            add_lbl.setMinimumWidth(52)
+            add_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            line.addWidget(add_lbl)
+            rem_lbl = QLabel(removed)
+            rem_lbl.setFont(look.font(8.5, bold=True))
+            rem_lbl.setStyleSheet(f"color:{look.RED}; background:transparent; border:none;")
+            rem_lbl.setMinimumWidth(52)
+            rem_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            line.addWidget(rem_lbl)
+
+        else:
+            line.addWidget(Elided("  ".join(row), look.TEXT, size=8.8, mono=True), 1)
+
+        box.addWidget(row_w)
+        if kind == "models" and len(row) >= 3:
+            box.addWidget(Meter(_parse_human(row[2]), max_models, model_colours[idx % len(model_colours)], thick=5))
+        if idx < len(rows) - 1:
+            sep = QFrame()
+            sep.setFixedHeight(1)
+            sep.setStyleSheet(f"background:{look.SUBLINE}; border:none;")
+            box.addWidget(sep)
+
+    if note:
+        box.addSpacing(4)
+        box.addWidget(note_label(note, look.DIM, 8.2))
+    box.addStretch(1)
+    return frame
+
+
+def _delta_colour(delta: str) -> str:
+    if delta.startswith(("+", "▲")):
+        return look.GREEN
+    if delta.startswith(("-", "−", "▼")):
+        return look.AMBER
+    return look.MUTED
+
+
+def _tool_colour(name: str, accent: str) -> str:
+    low = name.lower()
+    if "(mcp)" in low:
+        return "#a78bfa"
+    base = low.split(" · ")[0].strip()
+    if base in ("bash", "shell", "run_command", "terminal"):
+        return accent
+    if base in ("read", "grep", "glob", "find", "ls", "view_file", "grep_search", "find_by_name", "list_dir"):
+        return look.BLUE
+    if base in ("edit", "write", "multiedit", "notebookedit", "edit_file", "write_file", "patch"):
+        return look.GREEN
+    if "web" in base or "search" in base or "fetch" in base:
+        return look.AMBER
+    return "#94a3b8"
+
+
+def tokens_widgets(parts: list, accent: str) -> list[QWidget] | None:
+    """Modern Obsidian dashboard for the Tokens tab (built from statstext.tokens_parts)."""
+    if not parts or not str(parts[0]).startswith("TOKENS"):
+        return None
+    head_text = str(parts[0])
+    _, _, span = head_text.partition(" · ")
+
+    # Parse top-line totals: "today 12.9M    7 days 62.4M    14 days 67.9M"
+    totals_line = str(parts[1]) if len(parts) > 1 else ""
+    pairs = re.findall(r"(today|\d+\s+days?)\s+([^\s]+)", totals_line)
+    if not pairs:
+        return None
+
+    # Parse breakdown line: "64.2M cache reads · 2.5M cache writes · 1.5k fresh input · 1.2M output..."
+    breakdown_line = str(parts[2]) if len(parts) > 2 else ""
+    seg_specs = [
+        ("Cache reads", r"([^\s·]+)\s+cache reads", accent),
+        ("Cache writes", r"([^\s·]+)\s+cache writes", look.AMBER),
+        ("Fresh input", r"([^\s·]+)\s+fresh input", look.BLUE),
+        ("Output", r"([^\s·]+)\s+output", look.GREEN),
+        ("Not split", r"([^\s·]+)\s+not split", look.MUTED),
+    ]
+    segments: list[tuple[str, str, float, str]] = []
+    by_kind: dict[str, str] = {}
+    for lbl, pat, col in seg_specs:
+        m = re.search(pat, breakdown_line)
+        if m:
+            raw_v = m.group(1)
+            by_kind[lbl] = raw_v
+            segments.append((lbl, raw_v, _parse_human(raw_v), col))
+
+    explain = str(parts[3]) if len(parts) > 3 and not isinstance(parts[3], Card) else ""
+
+    # Parse optional "This week against the last" table
+    wow_cells: dict[str, tuple[str, str]] = {}
+    wow_raw_order: list[tuple[str, str, str]] = []
+    cards_by_title: dict[str, Card] = {}
+    grouped_card: Card | None = None
+    extra_notes: list[str] = []
+    seen_card = False
+    for part in parts[4:]:
+        if isinstance(part, Card):
+            seen_card = True
+            if part.title in ("BY DAY", "BY WEEK", "BY MONTH"):
+                grouped_card = part
+            else:
+                cards_by_title[part.title] = part
+        elif hasattr(part, "columns"):
+            rows = _table_rows(part)
+            if rows:
+                for cell in rows[0]:
+                    m = re.match(r"^(tokens|output|at work|sessions)\s+(.+?)\s+\(([^)]+)\)$", cell)
+                    if m:
+                        wow_cells[m.group(1)] = (m.group(2), m.group(3))
+                        wow_raw_order.append((m.group(1), m.group(2), m.group(3)))
+        elif seen_card:
+            text = str(part).strip()
+            if text:
+                extra_notes.append(text)
+
+    out: list[QWidget] = [_header_bar("TOKENS", span, accent=accent)]
+
+    # Build 4 balanced KPI tiles
+    tiles: list[QFrame] = []
+    today_val = pairs[0][1]
+    tiles.append(_metric_tile("TODAY", today_val, "tokens today", rim=accent, value_colour=accent))
+    if len(pairs) >= 3:
+        lbl7, val7 = pairs[1]
+        lbln, valn = pairs[2]
+        tok_delta = wow_cells.get("tokens", ("", ""))[1]
+        tiles.append(_metric_tile(
+            lbl7.upper(), val7, "last 7 days", rim=look.BLUE, value_colour=look.TEXT,
+            badge=tok_delta, badge_colour=_delta_colour(tok_delta),
+        ))
+        tiles.append(_metric_tile(lbln.upper(), valn, "selected window", rim="#a78bfa", value_colour=look.TEXT))
+    elif len(pairs) == 2:
+        lbln, valn = pairs[1]
+        tok_delta = wow_cells.get("tokens", ("", ""))[1]
+        tiles.append(_metric_tile(
+            lbln.upper(), valn, "selected window", rim=look.BLUE, value_colour=look.TEXT,
+            badge=tok_delta, badge_colour=_delta_colour(tok_delta),
+        ))
+        cache_val = by_kind.get("Cache reads", "0")
+        tiles.append(_metric_tile("CACHE READS", cache_val, "served from cache", rim=look.AMBER, value_colour=look.TEXT))
+    out_val = by_kind.get("Output", "0")
+    out_delta = wow_cells.get("output", ("", ""))[1]
+    tiles.append(_metric_tile(
+        "OUTPUT", out_val, "generated tokens", rim=look.GREEN, value_colour=look.TEXT,
+        badge=out_delta, badge_colour=_delta_colour(out_delta),
+    ))
+    out.append(_kpi_strip(tiles))
+
+    # Compact week-over-week comparison pill bar when present
+    if wow_raw_order:
+        strip = QFrame()
+        strip.setObjectName("card")
+        strip.setStyleSheet(
+            f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};"
+            f" border-radius:{look.RADIUS}px; }}"
+        )
+        srow = QHBoxLayout(strip)
+        srow.setContentsMargins(14, 7, 14, 7)
+        srow.setSpacing(14)
+        srow.addWidget(label(look.span("THIS WEEK VS LAST", f"bold {look.MUTED}")))
+        for metric, val, delta in wow_raw_order:
+            dcol = _delta_colour(delta)
+            cell_html = (
+                look.span(f"{metric} ", look.MUTED)
+                + look.span(val, f"bold {look.TEXT}", mono=True)
+                + " "
+                + look.span(f"({delta})", f"bold {dcol}", mono=True)
+            )
+            srow.addWidget(label(cell_html))
+        srow.addStretch(1)
+        out.append(strip)
+
+    # Full-width Token Anatomy card
+    if segments:
+        anat_frame, anat_box = framed("TOKEN ANATOMY")
+        anat_box.addWidget(TokenAnatomyBar(segments))
+        total_w = sum(w for _, _, w, _ in segments) or 1.0
+        leg = QHBoxLayout()
+        leg.setContentsMargins(0, 2, 0, 0)
+        leg.setSpacing(16)
+        for lbl, raw_v, weight, col in segments:
+            pct = round(weight / total_w * 100)
+            pct_str = "<1%" if weight > 0 and pct == 0 else f"{pct}%"
+            item_html = (
+                look.span("● ", col)
+                + look.span(f"{lbl} ", look.MUTED)
+                + look.span(raw_v, f"bold {look.TEXT}", mono=True)
+                + look.span(f" ({pct_str})", look.DIM, mono=True)
+            )
+            leg.addWidget(label(item_html))
+        leg.addStretch(1)
+        anat_box.addLayout(leg)
+        if explain:
+            anat_box.addWidget(note_label(explain, look.DIM, 8.3))
+        out.append(anat_frame)
+
+    # Row 1: BY DAY (left) + BY PROJECT / BY CLI (right)
+    mid_items: list[tuple[QWidget, int]] = []
+    if grouped_card is not None:
+        g_frame, g_box = framed(grouped_card.title)
+        for item in grouped_card.body:
+            if isinstance(item, BarChart):
+                g_box.addWidget(BarsChart(item, accent, trim_zero_tail=True))
+            else:
+                g_box.addWidget(note_label(str(item), look.MUTED, 8.4))
+        g_box.addStretch(1)
+        mid_items.append((g_frame, 1))
+
+    proj_card_data = cards_by_title.get("BY PROJECT")
+    cli_card_data = cards_by_title.get("BY CLI")
+    if proj_card_data is not None:
+        mid_items.append((project_card(proj_card_data, cli_card_data, accent), 1))
+    elif cli_card_data is not None:
+        mid_items.append((project_card(cli_card_data, None, accent), 1))
+    if mid_items:
+        out.append(_bento_row(mid_items))
+
+    # Row 2: TOP SESSIONS (left) + BY MODEL (right)
+    low_items: list[tuple[QWidget, int]] = []
+    top_sess = cards_by_title.get("TOP SESSIONS")
+    if top_sess is not None:
+        grid = next((x for x in top_sess.body if hasattr(x, "columns")), None)
+        if grid is not None:
+            low_items.append((_styled_table_card("TOP SESSIONS", grid, accent=accent, kind="sessions"), 3))
+    by_model = cards_by_title.get("BY MODEL")
+    if by_model is not None:
+        grid = next((x for x in by_model.body if hasattr(x, "columns")), None)
+        if grid is not None:
+            low_items.append((_styled_table_card("BY MODEL", grid, accent=accent, kind="models"), 2))
+    if low_items:
+        out.append(_bento_row(low_items))
+
+    for note in extra_notes:
+        out.append(note_label(note, look.DIM, 8.4))
+    return out
+
+
+def work_widgets(parts: list, accent: str) -> list[QWidget] | None:
+    """Modern Obsidian dashboard for the When You Work tab (built from statstext.work_parts)."""
+    if not parts or not str(parts[0]).startswith("WHEN YOU WORK"):
+        return None
+    _, _, span = str(parts[0]).partition(" · ")
+    summary_line = str(parts[1]) if len(parts) > 1 else ""
+    explain = str(parts[2]) if len(parts) > 2 and not isinstance(parts[2], Card) else ""
+
+    m_work = re.match(r"^(.+?)\s+at work over\s+(\d+\s+days?)", summary_line)
+    at_work = m_work.group(1) if m_work else "0m"
+    over_days = f"over {m_work.group(2)}" if m_work else "no active days"
+    m_pace = re.search(r"\(([^)]+?)\s+a day\)", summary_line)
+    daily_pace = m_pace.group(1) if m_pace else "—"
+    m_sess = re.search(r"·\s*(\d+)\s+sessions?", summary_line)
+    sess_count = m_sess.group(1) if m_sess else "0"
+    m_avg = re.search(r"a session runs\s+(.+?)\s+on average", summary_line)
+    avg_sess = m_avg.group(1) if m_avg else "—"
+
+    out: list[QWidget] = [_header_bar("WHEN YOU WORK", span, explain, accent=accent)]
+    out.append(_kpi_strip([
+        _metric_tile("AT WORK", at_work, over_days, rim=accent, value_colour=accent),
+        _metric_tile("DAILY PACE", daily_pace, "per active day", rim=look.BLUE, value_colour=look.TEXT),
+        _metric_tile("SESSIONS", sess_count, "active sessions", rim=look.GREEN, value_colour=look.TEXT),
+        _metric_tile("AVG SESSION", avg_sess, "mean active run", rim=look.AMBER, value_colour=look.TEXT),
+    ]))
+
+    hours_card: Card | None = None
+    grouped_card: Card | None = None
+    cli_card_data: Card | None = None
+    longest_card: Card | None = None
+    extra_notes: list[str] = []
+    seen_card = False
+    for part in parts[3:]:
+        if isinstance(part, Card):
+            seen_card = True
+            if part.title == "HOURS OF THE WEEK":
+                hours_card = part
+            elif part.title in ("BY DAY", "BY WEEK", "BY MONTH"):
+                grouped_card = part
+            elif part.title == "BY CLI":
+                cli_card_data = part
+            elif part.title == "LONGEST SESSIONS":
+                longest_card = part
+        elif seen_card:
+            text = str(part).strip()
+            if text:
+                extra_notes.append(text)
+
+    if hours_card is not None:
+        busiest = next((str(x) for x in hours_card.body if not isinstance(x, WeekChart)), "")
+        wchart = next((x for x in hours_card.body if isinstance(x, WeekChart)), None)
+        h_frame, h_box = framed("")
+        h_top = QHBoxLayout()
+        h_top.setContentsMargins(0, 0, 0, 0)
+        h_top.setSpacing(8)
+        ttl = label(look.span("HOURS OF THE WEEK", f"bold {look.MUTED}"))
+        ttl.setFont(look.ui_font(8.5, bold=True))
+        h_top.addWidget(ttl)
+        h_top.addStretch(1)
+        if busiest:
+            h_top.addWidget(_pill_badge(
+                busiest.rstrip("."),
+                accent,
+                look.RAISED,
+                palette.mix(accent, look.LINE, 0.55),
+            ))
+        h_box.addLayout(h_top)
+        rule = QFrame()
+        rule.setObjectName("hairline")
+        rule.setFixedHeight(1)
+        h_box.addWidget(rule)
+        if wchart is not None:
+            h_box.addWidget(WeekGrid(wchart, accent))
+        out.append(h_frame)
+
+    low_items: list[tuple[QWidget, int]] = []
+    if grouped_card is not None:
+        g_frame, g_box = framed(grouped_card.title)
+        for item in grouped_card.body:
+            if isinstance(item, BarChart):
+                g_box.addWidget(BarsChart(item, look.BLUE, trim_zero_tail=True))
+            else:
+                g_box.addWidget(note_label(str(item), look.MUTED, 8.4))
+        if cli_card_data is not None:
+            sep = QFrame()
+            sep.setFixedHeight(1)
+            sep.setStyleSheet(f"background:{look.LINE}; border:none;")
+            g_box.addWidget(sep)
+            g_box.addWidget(label(look.span("BY CLI", f"bold {look.MUTED}")))
+            for item in cli_card_data.body:
+                if isinstance(item, BarChart):
+                    g_box.addWidget(BarsChart(item, accent))
+                else:
+                    g_box.addWidget(note_label(str(item), look.DIM, 8.2))
+        g_box.addStretch(1)
+        low_items.append((g_frame, 1))
+
+    if longest_card is not None:
+        grid = next((x for x in longest_card.body if hasattr(x, "columns")), None)
+        if grid is not None:
+            low_items.append((_styled_table_card("LONGEST SESSIONS", grid, accent=accent, kind="sessions"), 1))
+    if low_items:
+        out.append(_bento_row(low_items))
+
+    for note in extra_notes:
+        out.append(note_label(note, look.DIM, 8.4))
+    return out
+
+
+def tools_widgets(parts: list, accent: str) -> list[QWidget] | None:
+    """Modern Obsidian dashboard for the Tools and Files tab (built from statstext.tools_parts)."""
+    if not parts or not str(parts[0]).startswith("TOOLS AND FILES"):
+        return None
+    _, _, span = str(parts[0]).partition(" · ")
+    sub_line = str(parts[1]) if len(parts) > 1 else ""
+    m_calls = re.match(r"^([\d,]+)\s+tool calls", sub_line)
+    total_calls = m_calls.group(1) if m_calls else "0"
+
+    cards_by_title = {p.title: p for p in parts if isinstance(p, Card)}
+    tools_card = cards_by_title.get("TOOLS")
+    files_card = cards_by_title.get("FILES EDITED MOST")
+    lines_card = cards_by_title.get("LINES CHANGED")
+
+    top_tool_name, top_tool_cap = "—", "no calls recorded"
+    tool_chart: BarChart | None = None
+    if tools_card is not None:
+        tool_chart = next((x for x in tools_card.body if isinstance(x, BarChart)), None)
+        if tool_chart is not None and tool_chart.labels:
+            top_tool_name = str(tool_chart.labels[0])
+            figs = [str(f) for f in (tool_chart.figures[0] if tool_chart.figures else ()) if str(f)]
+            if len(figs) >= 2:
+                top_tool_cap = f"{figs[0]} calls · {figs[1]}"
+            elif figs:
+                top_tool_cap = f"{figs[0]} calls"
+            else:
+                top_tool_cap = ""
+
+    files_grid = next((x for x in files_card.body if hasattr(x, "columns")), None) if files_card else None
+    file_rows = _table_rows(files_grid) if files_grid is not None else []
+    total_file_edits = int(sum(_parse_human(r[-1]) for r in file_rows))
+    top_file = file_rows[0][1] if file_rows and len(file_rows[0]) >= 2 else "no file edits"
+
+    lines_grid = next((x for x in lines_card.body if hasattr(x, "columns")), None) if lines_card else None
+    line_rows = _table_rows(lines_grid) if lines_grid is not None else []
+    total_add = int(sum(_parse_human(r[1]) for r in line_rows if len(r) >= 3))
+    total_rem = int(sum(_parse_human(r[2]) for r in line_rows if len(r) >= 3))
+
+    out: list[QWidget] = [_header_bar("TOOLS AND FILES", span, sub_line, accent=accent)]
+    kpi_tiles = [
+        _metric_tile("TOOL CALLS", total_calls, "recorded invocations", rim=accent, value_colour=accent),
+        _metric_tile("TOP TOOL", top_tool_name, top_tool_cap, rim=look.BLUE, value_colour=look.TEXT),
+        _metric_tile(
+            "FILES EDITED",
+            f"{len(file_rows)}" if file_rows else "0",
+            f"{total_file_edits} edits · {top_file}" if file_rows else top_file,
+            rim=look.AMBER,
+            value_colour=look.TEXT,
+        ),
+    ]
+    if line_rows:
+        kpi_tiles.append(_metric_tile(
+            "LINES CHANGED",
+            f"+{total_add:,}",
+            f"−{total_rem:,} removed across {len(line_rows)} projects",
+            rim=look.GREEN,
+            value_colour=look.GREEN,
+        ))
+    else:
+        n_tools = len(tool_chart.labels) if tool_chart else 0
+        kpi_tiles.append(_metric_tile(
+            "TOOLS USED",
+            f"{n_tools}",
+            "distinct tools & MCP servers",
+            rim="#a78bfa",
+            value_colour=look.TEXT,
+        ))
+    out.append(_kpi_strip(kpi_tiles))
+
+    left_cards: list[QFrame] = []
+    if tools_card is not None:
+        t_frame, t_box = framed("TOOLS")
+        for item in tools_card.body:
+            if isinstance(item, BarChart):
+                tool_colours = [_tool_colour(str(lbl), accent) for lbl in item.labels]
+                t_box.addWidget(BarsChart(item, accent, colours=tool_colours))
+            else:
+                t_box.addWidget(note_label(str(item), look.DIM, 8.3))
+        cat_row = QHBoxLayout()
+        cat_row.setContentsMargins(0, 6, 0, 0)
+        cat_row.setSpacing(12)
+        for cat_lbl, cat_col in (
+            ("Shell", accent),
+            ("Read/Search", look.BLUE),
+            ("Edit/Write", look.GREEN),
+            ("Web", look.AMBER),
+            ("MCP", "#a78bfa"),
+        ):
+            cat_row.addWidget(label(look.span("● ", cat_col) + look.span(cat_lbl, look.DIM)))
+        cat_row.addStretch(1)
+        t_box.addLayout(cat_row)
+        t_box.addStretch(1)
+        left_cards.append(t_frame)
+
+    if lines_grid is not None:
+        l_note = next((str(x) for x in lines_card.body if not hasattr(x, "columns")), "") if lines_card else ""
+        left_cards.append(_styled_table_card("LINES CHANGED", lines_grid, note=l_note, accent=accent, kind="lines"))
+
+    columns: list[tuple[QWidget, int]] = []
+    if left_cards:
+        if len(left_cards) == 1:
+            columns.append((left_cards[0], 1))
+        else:
+            stack = QWidget()
+            scol = QVBoxLayout(stack)
+            scol.setContentsMargins(0, 0, 0, 0)
+            scol.setSpacing(10)
+            for c in left_cards:
+                scol.addWidget(c)
+            columns.append((stack, 1))
+
+    if files_grid is not None:
+        columns.append((_styled_table_card("FILES EDITED MOST", files_grid, accent=accent, kind="files"), 1))
+
+    if columns:
+        out.append(_bento_row(columns))
+    return out
+
+
 def limit_card(reading: usage.Reading, readings: list[usage.Reading], now: datetime) -> QFrame:
     """One plan limit: its name and whose it is, a ring with how full, when it resets, how it is filling."""
     frame, box = framed("")
+    rim = level_colour(reading.percent)
+    frame.setStyleSheet(
+        f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};"
+        f" border-top:2px solid {rim}; border-radius:{look.RADIUS}px; }}"
+    )
     head = QHBoxLayout()
     cli, name = usage.split_label(reading.label)
     head.addWidget(Elided(name, look.TEXT, 9.5, True), 1)  # takes the room, cut with … where it is short
-    head.addWidget(label(look.span(clis.label(cli), look.DIM)))
+    head.addWidget(_pill_badge(clis.label(cli), look.MUTED, look.RAISED, look.LINE))
     box.addLayout(head)
     box.addWidget(Ring(reading.percent), 0, Qt.AlignmentFlag.AlignHCenter)
     when = note_label(" · ".join(part for part in (reset_words(reading, now), read_words(reading, now)) if part))
     when.setAlignment(Qt.AlignmentFlag.AlignHCenter)
     box.addWidget(when)
     words_, colour, bold = limit_words(reading, usage.forecast(readings, reading.label, now), now)
-    box.addWidget(label(look.span(words_, f"bold {colour}" if bold else colour), wrap=True))
+    forecast = label(look.span(words_, f"bold {colour}" if bold else colour), wrap=True)
+    forecast.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+    box.addWidget(forecast)
     box.addStretch(1)
     return frame
 
@@ -1116,7 +2019,7 @@ def history_card(reading: usage.Reading, readings: list[usage.Reading], now: dat
     cli, name = usage.split_label(reading.label)
     head.addWidget(Elided(name, look.TEXT, 9.5, True), 1)
     span = "24 h" if usage.short_window(reading.label) else "7 days"
-    head.addWidget(label(look.span(span if cli == "claude" else f"{clis.label(cli)} · {span}", look.DIM)))
+    head.addWidget(_pill_badge(span if cli == "claude" else f"{clis.label(cli)} · {span}", look.MUTED, look.RAISED, look.LINE))
     box.addLayout(head)
     box.addWidget(LimitHistory([r for r in readings if r.label == reading.label], reading.label, now), 1)
     return frame
@@ -1148,24 +2051,29 @@ def limits_widgets(readings: list[usage.Reading], accent: str, now: datetime | N
     if readings:
         latest_at = readings[-1].at
         current = [reading for reading in readings if reading.at == latest_at]
+        cols = max(2, min(len(current), 4))
         out += [note_label(f"Last read {latest_at:%a %H:%M}. Readings come every five minutes while the dashboard is "
                            "open; gaps are when it was closed.", look.DIM, 9),
-                cards_row([limit_card(reading, readings, now) for reading in current]),
+                cards_row([limit_card(reading, readings, now) for reading in current], columns=cols),
                 note_label("HOW THEY FILLED", look.MUTED, 9.5),
-                cards_row([history_card(reading, readings, now) for reading in current])]
+                cards_row([history_card(reading, readings, now) for reading in current], columns=cols)]
     if away:
         newest = max(reading.at for reading in away)
         shown = [reading for reading in away if reading.at == newest]
+        cols_agy = max(2, min(len(shown), 4))
         told = f"{newest:%a %H:%M}" if newest.date() == now.date() else f"{newest:%a %d %b %H:%M}"  # not today: its date
         out += [note_label(f"{clis.label('agy').upper()} · how full its quota is", look.MUTED, 9.5),
                 note_label(f"Last read {told}. Refreshed every five minutes alongside plan limits while Antigravity "
                            "is enabled. A ring is how much is used, as above.",
                            look.DIM, 9),
-                cards_row([limit_card(reading, away, now) for reading in shown])]
+                cards_row([limit_card(reading, away, now) for reading in shown], columns=cols_agy)]
         week = now - timedelta(days=7)
         charted = [reading for reading in shown if any(r.label == reading.label and r.at >= week for r in away)]
         if charted:  # a table read longer ago than the chart's week has no chart
-            out.append(cards_row([history_card(reading, away, now) for reading in charted]))
+            out.append(cards_row(
+                [history_card(reading, away, now) for reading in charted],
+                columns=max(2, min(len(charted), 4)),
+            ))
     return out
 
 
@@ -1399,9 +2307,16 @@ class StatsDialog(QDialog):
         scroll.verticalScrollBar().setValue(at)
 
     def show_parts(self, parts: dict[str, list]) -> None:
+        builders = {
+            "overview": overview_widgets,
+            "tokens": tokens_widgets,
+            "work": work_widgets,
+            "tools": tools_widgets,
+        }
         for key, tab in parts.items():
             if key in CHARTED:
-                self.fill(key, (overview_widgets(tab, self.accent) if key == "overview" else None)
+                builder = builders.get(key)
+                self.fill(key, (builder(tab, self.accent) if builder else None)
                           or widgets_for(tab, self.accent))
 
     def _report_target(self) -> tuple[Report, dict[str, Session], str]:
@@ -1421,7 +2336,9 @@ class StatsDialog(QDialog):
             current = (entry is not None
                        and entry.get("key") == reports.key_for(list(target_sessions.values()), target_report,
                                                                summarize.load_cache(), project=project))
-        self.fill("report", [words(render_report(entry, current, target_report.days, self.writing, self.accent))])
+        rep_frame, rep_box = framed("")
+        rep_box.addWidget(words(render_report(entry, current, target_report.days, self.writing, self.accent)))
+        self.fill("report", [rep_frame])
 
     def say(self, note: Note) -> None:
         self.note.setText(look.span(note.words, NOTE_COLOURS.get(note.severity, look.TEXT)))

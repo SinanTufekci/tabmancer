@@ -409,7 +409,7 @@ def test_the_window_opens_on_the_table_with_no_switch_over_it(qapp, window):
     assert shown.view == "table" and shown.sessions_shown.currentWidget() is table and table.hasFocus()
     assert not table.live and shown.hint.text() == main.HINTS["table"] and table.keys
     assert not [button for button in shown.findChildren(QPushButton) if button.objectName() == "view"]
-    assert not shown.hint.parentWidget().findChildren(QPushButton)  # under the top bar: the hint and the box
+    assert set(shown.classic_view_btns) == {"table", "board", "live"} and shown.classic_space_btn.isVisible()
     menu = shown.menus_by_group["Views"].actions()
     assert [action.text() for action in menu[:3]] == ["Board", "Table", "Live"] and menu[3].isSeparator()
     assert menu[4] is shown.actions_by_key["l"]  # then its keys, as before

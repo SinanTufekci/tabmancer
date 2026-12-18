@@ -142,13 +142,13 @@ class Choice(QWidget):
         for index, word in enumerate(self.words):
             pill = self.group.button(index)
             pill.setText(self.shown(word))
-            if word == self.value:  # lifted; edged in the accent only while the Choice has the focus
-                edge = self.accent if self.hasFocus() else look.LIFTED
+            if word == self.value:  # lifted; edged in the accent while focused, subtle hairline otherwise
+                edge = self.accent if self.hasFocus() else look.EDGE_STRONG
                 pill.setStyleSheet(f"color:{look.TEXT}; background:{look.LIFTED}; border:1px solid {edge};"
-                                   f"border-radius:{look.RADIUS_SMALL}px; padding:2px 10px;")
+                                   f"border-radius:{look.RADIUS_SMALL}px; padding:3px 10px; font-weight:600;")
             else:
-                pill.setStyleSheet(f"color:{look.MUTED}; background:{look.RAISED}; border:1px solid {look.RAISED};"
-                                   f"border-radius:{look.RADIUS_SMALL}px; padding:2px 10px;")
+                pill.setStyleSheet(f"color:{look.MUTED}; background:{look.RAISED}; border:1px solid {look.LINE};"
+                                   f"border-radius:{look.RADIUS_SMALL}px; padding:3px 10px;")
 
 
 class Card(QFrame):
@@ -157,7 +157,7 @@ class Card(QFrame):
     def __init__(self, title: str, about: str = "") -> None:
         super().__init__()
         self.setObjectName("card")
-        self.setStyleSheet(f"QFrame#card {{ background:{look.CARD}; border:none; border-radius:{look.RADIUS}px; }}")
+        self.setStyleSheet(look.card_qss())
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(10, 8, 10, 10)
         self.box.setSpacing(6)

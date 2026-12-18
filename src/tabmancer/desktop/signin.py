@@ -193,20 +193,11 @@ def _parse_allowed_folders(raw: str) -> tuple[str, ...]:
 
 
 def _btn_css(accent: str = "", primary: bool = False, danger: bool = False) -> str:
-    r = look.RADIUS_SMALL
     if primary and accent:
-        return (
-            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid {accent};"
-            f" border-radius: {r}px; padding: 4px 12px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background: #32323c; }}"
-        )
-    hover_border = look.RED if danger else (accent or "#3a3a44")
-    hover_text = look.RED if danger else look.TEXT
-    return (
-        f"QPushButton {{ background: {look.RAISED}; color: {look.QUIET}; border: 1px solid {look.LINE};"
-        f" border-radius: {r}px; padding: 3px 9px; }}"
-        f"QPushButton:hover {{ background: {look.LIFTED}; color: {hover_text}; border-color: {hover_border}; }}"
-    )
+        return look.button_qss("primary", accent, pad="5px 14px")
+    if danger:
+        return look.button_qss("danger", accent or look.ACCENT, pad="3px 9px")
+    return look.button_qss("secondary", accent or look.ACCENT, pad="4px 10px")
 
 
 class ProfileDialog(QDialog):
@@ -514,34 +505,39 @@ class AccountsDialog(QDialog):
         p_col.addWidget(self.profiles_empty)
         box.addWidget(profiles_card)
 
+        foot_rule = QFrame()
+        foot_rule.setFixedHeight(1)
+        foot_rule.setStyleSheet(f"background: {look.LINE}; border: none;")
+        box.addWidget(foot_rule)
+
         dlg_actions = QHBoxLayout()
-        dlg_actions.setContentsMargins(0, 2, 0, 0)
-        dlg_actions.setSpacing(6)
+        dlg_actions.setContentsMargins(0, 4, 0, 0)
+        dlg_actions.setSpacing(8)
+        self.keys = label(keys_html(accountwords.key_pairs(bool(self.places))))
         self.close_btn = QPushButton("Close")
         self.close_btn.setObjectName("accounts-close-btn")
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.close_btn.setFont(look.ui_font(8.8))
-        self.close_btn.setStyleSheet(_btn_css())
+        self.close_btn.setFont(look.ui_font(9))
+        self.close_btn.setStyleSheet(look.button_qss("secondary", accent, pad="5px 12px"))
         self.close_btn.clicked.connect(self.reject)
-        self.sign_in_btn = QPushButton("Sign in")
+        self.sign_in_btn = QPushButton("Sign in  Enter")
         self.sign_in_btn.setObjectName("accounts-signin-btn")
         self.sign_in_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sign_in_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.sign_in_btn.setFont(look.ui_font(8.8, bold=True))
-        self.sign_in_btn.setStyleSheet(_btn_css(accent, primary=True))
+        self.sign_in_btn.setFont(look.ui_font(9, bold=True))
+        self.sign_in_btn.setStyleSheet(look.button_qss("primary", accent, pad="5px 14px"))
         self.sign_in_btn.clicked.connect(self.choose)
+        dlg_actions.addWidget(self.keys)
         dlg_actions.addStretch(1)
         dlg_actions.addWidget(self.close_btn)
         dlg_actions.addWidget(self.sign_in_btn)
         box.addLayout(dlg_actions)
 
-        self.keys = label(keys_html(accountwords.key_pairs(bool(self.places))))
-        box.addWidget(self.keys)
         self.setStyleSheet(
             f"QDialog {{ background:{look.GROUND}; }}"
-            f"QFrame#listed {{ background:{look.BLACK}; border:none; }}"
-            f"QFrame#profiles-card {{ background:{look.CARD}; border: 1px solid {look.LINE}; border-radius: {look.RADIUS}px; }}"
+            f"{look.card_qss('listed')}"
+            f"{look.card_qss('profiles-card')}"
         )
         self._rebuild_profiles()
         self.finished.connect(self.deleteLater)

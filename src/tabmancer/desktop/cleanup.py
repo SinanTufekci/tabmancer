@@ -125,11 +125,11 @@ class CleanupDialog(QDialog):
         self.keys = label(keys_html(cleanupwords.KEY_PAIRS))
         box.addWidget(self.keys)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
-                           f"QTableWidget {{ background:{look.CARD}; color:{look.TEXT}; border:none; outline:none;"
+                           f"QTableWidget {{ background:{look.CARD}; color:{look.TEXT}; border:1px solid {look.LINE}; outline:none;"
                            f" border-radius:{look.RADIUS}px; }}"
-                           f"QTableWidget::item:selected {{ background:{look.PANEL}; border-bottom:1px solid {accent}; }}"
+                           f"QTableWidget::item:selected {{ background:{look.RAISED}; border-bottom:1px solid {accent}; }}"
                            f"QHeaderView::section {{ background:{look.GROUND}; color:{look.MUTED}; border:none;"
-                           " padding:2px 8px; }")
+                           " padding:4px 8px; }")
         self.disk.read.connect(self.show_items)
         self.disk.moved.connect(self.came)
         self.disk.failed.connect(self.went_wrong)

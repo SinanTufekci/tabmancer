@@ -118,11 +118,7 @@ def _hud_button(text: str, accent: str = "", primary: bool = False, mono: bool =
         btn.setToolTip(tip)
     r = look.RADIUS_SMALL
     if primary and accent:
-        btn.setStyleSheet(
-            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid #383842;"
-            f" border-radius: {r}px; padding: 4px 11px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background: #32323c; border-color: {accent}; }}"
-        )
+        btn.setStyleSheet(look.button_qss("primary", accent, pad="4px 12px"))
     elif accent:
         btn.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {look.TEXT};"
@@ -133,7 +129,7 @@ def _hud_button(text: str, accent: str = "", primary: bool = False, mono: bool =
         btn.setStyleSheet(
             f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT};"
             f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 4px 10px; }}"
-            f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #383842; }}"
+            f"QPushButton:hover {{ background: {look.LIFTED}; border-color: {look.EDGE_STRONG}; }}"
         )
     return btn
 
@@ -849,8 +845,8 @@ class ActivityHud(GlassCard):
         col.addLayout(head)
 
         self.rows_box = QVBoxLayout()
-        self.rows_box.setContentsMargins(0, 0, 0, 0)
-        self.rows_box.setSpacing(5)
+        self.rows_box.setContentsMargins(0, 2, 0, 0)
+        self.rows_box.setSpacing(2)
         col.addLayout(self.rows_box)
 
         self.empty_lbl = QLabel("All quiet — click + New Session")
@@ -875,31 +871,38 @@ class ActivityHud(GlassCard):
         self.badge.setText(str(len(items)))
         self.pill.setText(f"«  Up Next · {len(items)}" if items else "«  Up Next")
         fm_title = QFontMetrics(look.ui_font(9.0, bold=True))
-        fm_sub = QFontMetrics(look.ui_font(8.3))
-        for item in items[:4]:
+        fm_sub = QFontMetrics(look.ui_font(8.2))
+        shown_items = items[:4]
+        for idx, item in enumerate(shown_items):
+            if idx > 0:
+                sep = QFrame()
+                sep.setFixedHeight(1)
+                sep.setStyleSheet(f"background: {look.SUBLINE}; border: none; margin: 0px 4px;")
+                self.rows_box.addWidget(sep)
             btn = QPushButton()
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setToolTip(item.tooltip or f"{item.title}\n{item.subtitle}")
             btn.setStyleSheet(
-                f"QPushButton {{ background: {look.HOVER}; border: 1px solid {look.LINE};"
+                f"QPushButton {{ background: transparent; border: 1px solid transparent;"
                 f" border-radius: {look.RADIUS_SMALL}px; padding: 0px; text-align: left; }}"
-                f"QPushButton:hover {{ background: {look.RAISED}; border-color: #3a3a44; }}"
+                f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
             )
             outer = QHBoxLayout(btn)
-            outer.setContentsMargins(6, 5, 9, 5)
+            outer.setContentsMargins(7, 5, 8, 5)
             outer.setSpacing(9)
 
-            # Sharp 2px status accent bar on left edge
-            bar = QFrame()
-            bar.setObjectName("status-bar")
-            bar.setFixedWidth(2)
-            bar.setStyleSheet(f"QFrame#status-bar {{ background: {item.colour}; border-radius: 1px; border: none; }}")
-            outer.addWidget(bar)
+            # Soft glowing status dot on left instead of bulky box border
+            dot = QLabel("●")
+            dot.setFont(look.font(8.0))
+            dot.setFixedWidth(12)
+            dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            dot.setStyleSheet(f"color: {item.colour}; background: transparent;")
+            outer.addWidget(dot)
 
             inner = QVBoxLayout()
             inner.setContentsMargins(0, 0, 0, 0)
-            inner.setSpacing(2)
+            inner.setSpacing(1)
             top = QHBoxLayout()
             top.setContentsMargins(0, 0, 0, 0)
             top.setSpacing(6)
@@ -915,24 +918,23 @@ class ActivityHud(GlassCard):
                 start_btn.setFont(look.ui_font(7.8, bold=True))
                 start_btn.setFixedHeight(20)
                 start_btn.setToolTip(f"Start or resume closed members of {item.key} (s)")
-                start_btn.setStyleSheet(
-                    f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid {self.accent};"
-                    f" border-radius: 2px; padding: 1px 7px; }}"
-                    f"QPushButton:hover {{ background: #32323c; }}"
-                )
+                start_btn.setStyleSheet(look.button_qss("active", self.accent, pad="1px 7px"))
                 start_btn.clicked.connect(lambda _=False, k=item.key: self.team_start_requested.emit(k))
                 when_w = start_btn.sizeHint().width()
                 right_widget: QWidget = start_btn
             else:
                 when = QLabel(item.when)
-                when.setFont(look.font(7.6, bold=True))
-                when.setStyleSheet(
-                    f"color: {look.MUTED}; background: {look.RAISED}; border: 1px solid {look.LINE};"
-                    f" border-radius: 2px; padding: 1px 5px;"
-                )
+                when.setFont(look.font(7.8, bold=item.is_team))
+                if item.is_team:
+                    when.setStyleSheet(
+                        f"color: {self.accent}; background: {look.GLASS}; border: 1px solid {look.LINE};"
+                        f" border-radius: {look.RADIUS_SMALL}px; padding: 1px 6px;"
+                    )
+                else:
+                    when.setStyleSheet(f"color: {look.DIM}; background: transparent; padding: 0px 2px;")
                 when_w = when.sizeHint().width()
                 right_widget = when
-            title_txt = fm_title.elidedText(item.title, Qt.TextElideMode.ElideRight, max(80, ACTIVITY_WIDTH - 56 - when_w))
+            title_txt = fm_title.elidedText(item.title, Qt.TextElideMode.ElideRight, max(80, ACTIVITY_WIDTH - 58 - when_w))
             name = QLabel(title_txt)
             name.setFont(look.ui_font(9.0, bold=True))
             name.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
@@ -940,12 +942,12 @@ class ActivityHud(GlassCard):
             top.addWidget(right_widget)
             sub_txt = fm_sub.elidedText(item.subtitle, Qt.TextElideMode.ElideRight, ACTIVITY_WIDTH - 58)
             sub = QLabel(sub_txt)
-            sub.setFont(look.ui_font(8.3))
+            sub.setFont(look.ui_font(8.2))
             sub.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
             inner.addLayout(top)
             inner.addWidget(sub)
             outer.addLayout(inner, 1)
-            btn.setFixedHeight(52)
+            btn.setFixedHeight(44)
             btn.clicked.connect(lambda _=False, k=item.key, t=item.is_team: self.item_clicked.emit(k, t))
             self.rows_box.addWidget(btn)
         self.layout_changed.emit()
@@ -978,10 +980,10 @@ class RightHud(GlassCard):
         col.setSpacing(8)
 
         head = QHBoxLayout()
-        head.setContentsMargins(2, 0, 0, 0)
-        self.title = QLabel("Preview")
-        self.title.setFont(look.ui_font(10.0, bold=True))
-        self.title.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
+        head.setContentsMargins(2, 0, 0, 2)
+        self.title = QLabel("INSPECTOR")
+        self.title.setFont(look.font(8.2, bold=True))
+        self.title.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.7px; background: transparent;")
         self.close_btn = QToolButton()
         self.close_btn.setObjectName("canvas-right-close")
         self.close_btn.setText("×")
@@ -999,6 +1001,11 @@ class RightHud(GlassCard):
         head.addWidget(self.title, 1)
         head.addWidget(self.close_btn)
         col.addLayout(head)
+
+        head_rule = QFrame()
+        head_rule.setFixedHeight(1)
+        head_rule.setStyleSheet(f"background: {look.SUBLINE}; border: none;")
+        col.addWidget(head_rule)
 
         self.drawer_slot = QVBoxLayout()
         self.drawer_slot.setContentsMargins(0, 0, 0, 0)
@@ -1035,7 +1042,7 @@ class RightHud(GlassCard):
         drawer_widget.show()
 
     def set_target(self, title: str, can_reply: bool = True, placeholder: str = "") -> None:
-        self.title.setText(title or "Preview")
+        self.title.setText(f"INSPECTOR · {title.upper()}" if title else "INSPECTOR")
         self.reply_frame.setVisible(can_reply)
         if placeholder:
             self.reply_input.setPlaceholderText(placeholder)

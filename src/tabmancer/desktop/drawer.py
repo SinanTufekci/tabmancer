@@ -131,15 +131,33 @@ def cell_html(cell: sessionwords.Cell) -> str:
 
 
 def rows_html(rows: list[sessionwords.Row]) -> str:
-    """Rows as a table: the quiet label left, the words beside it ('' goes on from the row above). A label
-    may break ('First prompt') only when the panel is too narrow for it and the words' longest word, so the
-    table never asks for more than the panel (DejaVu's wider words did with labels kept whole)."""
+    """Rows as a clean table: muted label left, values right with crisp spacing."""
     out = []
     for label, cell in rows:
-        out.append(f'<tr><td style="color:{look.MUTED};padding-right:10px" valign="top">'
-                   f'{escape(label)}</td><td style="word-wrap:break-word;overflow-wrap:anywhere;">'
+        out.append(f'<tr><td style="color:{look.MUTED};padding:2px 12px 2px 0;" valign="top">'
+                   f'{escape(label)}</td><td style="padding:2px 0;word-wrap:break-word;overflow-wrap:anywhere;">'
                    f"{cell_html(cell)}</td></tr>")
-    return f'<table cellspacing="0" cellpadding="1">{"".join(out)}</table>'
+    return f'<table cellspacing="0" cellpadding="0">{"".join(out)}</table>'
+
+
+def _status_badge_html(cell: sessionwords.Cell) -> str:
+    """Render a session status cell as a refined semantic tinted pill badge."""
+    if isinstance(cell, str):
+        words, colour = cell, look.TEXT
+    else:
+        words = "".join(w for w, _ in cell)
+        colour = next((look.colour_of(s, look.TEXT)[0] for _, s in cell if s), look.TEXT)
+    tone_bg = {
+        look.RED: look.BADGE_DANGER_BG,
+        look.BLUE: look.BADGE_INFO_BG,
+        look.GREEN: look.BADGE_OK_BG,
+        look.AMBER: look.BADGE_WARN_BG,
+        look.CYAN: look.TINT_CYAN,
+    }.get(colour, look.RAISED)
+    return (
+        f'<span style="background:{tone_bg}; color:{colour}; font-weight:600;">'
+        f'&nbsp;●&nbsp;{escape(words.strip())}&nbsp;</span>'
+    )
 
 
 def member_ids(team_states: dict[str, teams.TeamState]) -> dict[str, tuple[str, str]]:
@@ -215,22 +233,24 @@ class Drawer(QScrollArea):
         inside.setObjectName("drawerinside")
         inside.setStyleSheet(
             "QWidget#drawerinside { background: transparent; }"
-            f" QPushButton#drawerbutton {{ background: {look.RAISED}; color: {look.TEXT}; border: none;"
-            f" border-radius: {look.RADIUS_SMALL}px; padding: 4px 6px; }}"
+            f" QLabel#drawercard {{ background: {look.GLASS}; border: 1px solid {look.SUBLINE};"
+            f" border-radius: {look.RADIUS}px; padding: 7px 9px; }}"
+            f" QPushButton#drawerbutton {{ background: {look.RAISED}; color: {look.TEXT}; border: 1px solid {look.LINE};"
+            f" border-radius: {look.RADIUS_SMALL}px; padding: 5px 8px; }}"
             f" QPushButton#drawerbutton:hover {{ background: {look.LIFTED}; }}"
             f" QPushButton#drawerbutton[primary=\"true\"] {{ background: {accent}; color: {look.CARD}; }}"
-            f" QPushButton#drawerbutton:disabled {{ color: {look.DIM}; background: {look.HOVER}; }}"
+            f" QPushButton#drawerbutton:disabled {{ color: {look.DIM}; background: {look.HOVER}; border-color: {look.SUBLINE}; }}"
             f" QPushButton#drawerextra {{ background: {look.CARD}; color: {look.TEXT}; border: 1px solid {look.LINE};"
-            f" border-radius: {look.RADIUS}px; padding: 4px 10px; text-align: left; }}"
+            f" border-radius: {look.RADIUS_SMALL}px; padding: 5px 10px; text-align: left; }}"
             f" QPushButton#drawerextra:hover {{ background: {look.RAISED}; border-color: {accent}; }}"
             f" QPushButton#drawerextra:pressed {{ background: {look.HOVER}; }}")
         column = QVBoxLayout(inside)
         column.setContentsMargins(2, 2, 6, 8)
         column.setSpacing(7)
-        self.status = self.label(column, 9.2)
-        self.name = self.label(column, 11, bold=True)
-        self.title = self.label(column, 10)
-        self.enter = self.label(column, 9)
+        self.status = self.label(column, 8.8)
+        self.name = self.label(column, 11.5, bold=True)
+        self.title = self.label(column, 9.2)
+        self.enter = self.label(column, 8.3)
         self.actions_divider = _divider()
         column.addWidget(self.actions_divider)
         self.actions_heading = _micro_heading("ACTIONS")
@@ -250,7 +270,8 @@ class Drawer(QScrollArea):
         column.addWidget(self.activity_divider)
         self.activity_heading = _micro_heading("ACTIVITY")
         column.addWidget(self.activity_heading)
-        self.said = self.label(column, 9)
+        self.said = self.label(column, 8.8)
+        self.said.setObjectName("drawercard")
         self.history = History()  # a team's messages, under its members
         self.history.follow(self)
         self.history.hide()
@@ -259,7 +280,8 @@ class Drawer(QScrollArea):
         column.addWidget(self.details_divider)
         self.facts_heading = _micro_heading("DETAILS")
         column.addWidget(self.facts_heading)
-        self.facts = self.label(column, 9)
+        self.facts = self.label(column, 8.8)
+        self.facts.setObjectName("drawercard")
         column.addStretch(1)
         self.setWidget(inside)
         self.show_nothing()
@@ -362,6 +384,8 @@ class Drawer(QScrollArea):
         self.activity_heading.hide()
         self.details_divider.hide()
         self.facts_heading.hide()
+        self.facts.hide()
+        self.said.hide()
         self.history.hide()
 
     def show_session(self, snap: DashSnapshot, session: Session, found: tuple[str, int, int] | None) -> None:
@@ -373,12 +397,15 @@ class Drawer(QScrollArea):
                          summaries=summarizer.summaries if summarizer is not None else {},
                          summarizing=summarizer.summarizing if summarizer is not None else frozenset(),
                          found=found, modes=self.modes, selected=self.ticked)
-        self.status.setText(cell_html(view.status) + look.span("   " + view.means, look.MUTED))
+        self.status.setText(_status_badge_html(view.status) + look.span("   " + view.means, look.MUTED))
         member = members.get(session.session_id)
         whose = f"{member[0]} · {member[1]}" if member else session.project
-        self.name.setText(look.span(whose, f"bold {self.accent}"))
-        self.title.setText(look.styled(view.head, look.TEXT))
-        self.enter.setText(cell_html(view.enter))  # agy out of quota: when it can open again, in amber
+        self.name.setText(look.span(whose, f"bold {look.TEXT}"))
+        redundant_title = member is not None and view.head.strip() == f"{member[0]}-{member[1]}"
+        self.title.setText("" if redundant_title else look.styled(view.head, look.MUTED))
+        self.title.setVisible(bool(view.head) and not redundant_title)
+        self.enter.setText(cell_html(view.enter))
+        self.enter.setVisible(bool(view.enter))
         row = footer.row(snap.sessions.values(), None, session, len(self.ticked), members)
         self.offer(self.offered_for(snap, row, pinned=session.session_id in snap.pinned, at_limit=VM.at_limit(session)))
         can_rename = (
@@ -390,19 +417,23 @@ class Drawer(QScrollArea):
         self._builtin_extras = [("key:r", "Rename  r", "Rename this session (r)")] if can_rename else []
         self.set_extra_actions([])
         self.place_buttons()
-        self.rows = (view.said, view.facts)
-        self.said.setText(rows_html(self.rows[0]))
         state = snap.team_states.get(member[0]) if member else None
+        self.rows = (view.said, view.facts)
+        # When the Messages lane timeline is shown below, omit the duplicate "Messages" summary row visually.
+        said_rows = [r for r in view.said if r[0] != "Messages"] if (state is not None and state.said) else view.said
+        self.said.setText(rows_html(said_rows))
+        self.said.setVisible(bool(said_rows))
         if state is not None:  # a member's card: its messages, to and from it, under what it said
             self.history.set(member[0], state.said, teamwords.colours(state.team, self.accent), me=member[1])
         self.history.setVisible(state is not None)
-        has_activity = bool(view.said or state is not None)
+        has_activity = bool(said_rows or state is not None)
         self.activity_divider.setVisible(has_activity)
         self.activity_heading.setVisible(has_activity)
         has_details = bool(view.facts)
         self.details_divider.setVisible(has_details)
         self.facts_heading.setVisible(has_details)
         self.facts.setText(rows_html(self.rows[1]))
+        self.facts.setVisible(has_details)
 
     def show_team(self, snap: DashSnapshot, name: str, *, in_space: bool | None = None) -> None:
         view = next((team for team in snap.view.teams if team.name == name), None)
@@ -418,12 +449,16 @@ class Drawer(QScrollArea):
         needing = [member.name for member in view.members if member.needs_you]
         self.name.setText(look.span(f"needs you: {', '.join(needing)}", f"bold {look.RED}") if needing else "")
         self.title.setText(cell_html(words.goal))
+        self.title.setVisible(bool(words.goal))
         if words.closed:
             self.enter.setText(cell_html(words.closed))
+            self.enter.setVisible(True)
         elif space_mode:
             self.enter.setText("")
+            self.enter.setVisible(False)
         else:
             self.enter.setText(look.span("⏎ ", f"bold {self.accent}") + look.span(TEAM_ENTER, self.accent))
+            self.enter.setVisible(True)
         at_work = bool(open_now)
         has_stopped = any(
             (sess := snap.sessions.get(m.session) if m.session else None) is None or sess.exit is not Exit.RUNNING
@@ -448,6 +483,7 @@ class Drawer(QScrollArea):
                          + look.span("  ·  ", look.DIM) + facts_html(member, leave_out_model=False)
                          + "<br>" + last_words(member, colours))
         self.said.setText("<br><br>".join(lines))
+        self.said.setVisible(bool(lines))
         self.history.set(name, state.said, colours)
         self.history.show()
         self.activity_divider.show()
@@ -456,6 +492,7 @@ class Drawer(QScrollArea):
         self.details_divider.hide()
         self.facts_heading.hide()
         self.facts.setText("")
+        self.facts.hide()
 
     # --- the buttons --------------------------------------------------------------------------------
 
@@ -526,8 +563,17 @@ class Drawer(QScrollArea):
             return
         for made in self.made:
             self.grid.removeWidget(made)
-        for index, made in enumerate(self.made):
-            self.grid.addWidget(made, index // count, index % count)
+        primary_idx = next((i for i, m in enumerate(self.made) if m.property("primary")), None)
+        if count >= 2 and primary_idx is not None and len(self.made) > 1:
+            primary_btn = self.made[primary_idx]
+            rest = [m for i, m in enumerate(self.made) if i != primary_idx]
+            sec_cols = min(count, 2) if len(rest) <= 4 else count
+            self.grid.addWidget(primary_btn, 0, 0, 1, sec_cols)
+            for index, made in enumerate(rest):
+                self.grid.addWidget(made, 1 + index // sec_cols, index % sec_cols)
+        else:
+            for index, made in enumerate(self.made):
+                self.grid.addWidget(made, index // count, index % count)
         self.per_row = count
 
     def show_pictures(self, shown: bool) -> None:

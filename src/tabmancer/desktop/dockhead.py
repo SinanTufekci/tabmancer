@@ -65,11 +65,14 @@ class DockHead(QWidget):
         self.dock = dock
         self.setObjectName("dockhead")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.setStyleSheet(f"QWidget#dockhead {{ background: {look.CARD}; border-top-left-radius: {look.RADIUS}px;"
-                           f" border-top-right-radius: {look.RADIUS}px; }}"
-                           " QToolButton { background: transparent; border: none;"
-                           f" border-radius: {look.RADIUS_SMALL}px; }}"
-                           f" QToolButton:hover {{ background: {look.RAISED}; }}")
+        self.setStyleSheet(
+            f"QWidget#dockhead {{ background: {look.CARD}; border: 1px solid {look.LINE};"
+            f" border-bottom: 1px solid {look.SUBLINE}; border-top-left-radius: {look.RADIUS}px;"
+            f" border-top-right-radius: {look.RADIUS}px; }}"
+            " QToolButton { background: transparent; border: none;"
+            f" border-radius: {look.RADIUS_SMALL}px; }}"
+            f" QToolButton:hover {{ background: {look.RAISED}; }}"
+        )
         self.setFixedHeight(HEIGHT)
         row = QHBoxLayout(self)
         self.row = row

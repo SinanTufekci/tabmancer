@@ -24,9 +24,14 @@ GREEN, BLUE, AMBER, RED, ORANGE, CYAN = (palette.GREEN, palette.BLUE, palette.AM
 # line); hairlines; the grey of words that say less. The window's alone: palette keeps the terminal dashboard's.
 GROUND, CARD, HOVER, RAISED, LIFTED, LINE, QUIET = ("#09090b", "#141417", "#1a1a1f", "#202026", "#2a2a31", "#222228",
                                                    "#8f8f98")
+SUBLINE, EDGE_STRONG, GLASS = "#1b1b21", "#32323c", "#101013"
 TEXT, MUTED, DIM = palette.TEXT, QUIET, "#5d5d66"
 TRACK, GRID_LINE, BAR_MUTED = "#34343b", "#202026", "#4a4a54"
 TINT_DANGER, TINT_CYAN = "#5a2a2a", "#0f2326"
+BADGE_DANGER_BG, BADGE_DANGER_EDGE = "#2a1417", "#6e2a2e"
+BADGE_WARN_BG, BADGE_WARN_EDGE = "#261d10", "#5e431a"
+BADGE_OK_BG, BADGE_OK_EDGE = "#11241a", "#26543a"
+BADGE_INFO_BG, BADGE_INFO_EDGE = "#121d2b", "#284668"
 # The older names, as look 2's tones: what sat on black sits on a card (one tone for a panel, a dialog, a list in
 # it), a panel's head and a picked line are raised, a track is lifted (lighter than what it lies on), a border a line.
 BLACK = SUNKEN = SURFACE = CARD
@@ -185,9 +190,84 @@ def qcolor(colour: str) -> QColor:
     return QColor(colour)
 
 
+def button_qss(kind: str = "secondary", accent_colour: str = ACCENT, *, pad: str = "5px 12px") -> str:
+    """Shared Look 2 button stylesheet across dialogs, drawers, and HUDs."""
+    r = RADIUS_SMALL
+    if kind == "primary":
+        return (
+            f"QPushButton {{ background: {accent_colour}; color: {GROUND}; border: 1px solid {accent_colour};"
+            f" border-radius: {r}px; padding: {pad}; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {TEXT}; border-color: {TEXT}; color: {GROUND}; }}"
+            f"QPushButton:pressed {{ background: {MUTED}; border-color: {MUTED}; }}"
+            f"QPushButton:disabled {{ background: {HOVER}; color: {DIM}; border-color: {LINE}; }}"
+        )
+    if kind == "danger":
+        return (
+            f"QPushButton {{ background: {RAISED}; color: {RED}; border: 1px solid {TINT_DANGER};"
+            f" border-radius: {r}px; padding: {pad}; }}"
+            f"QPushButton:hover {{ background: {BADGE_DANGER_BG}; border-color: {RED}; color: {RED}; }}"
+            f"QPushButton:disabled {{ background: {HOVER}; color: {DIM}; border-color: {LINE}; }}"
+        )
+    if kind == "ghost":
+        return (
+            f"QPushButton {{ background: transparent; color: {MUTED}; border: 1px solid {LINE};"
+            f" border-radius: {r}px; padding: {pad}; }}"
+            f"QPushButton:hover {{ background: {RAISED}; color: {TEXT}; border-color: {EDGE_STRONG}; }}"
+            f"QPushButton:disabled {{ color: {DIM}; border-color: {SUBLINE}; }}"
+        )
+    if kind == "active":
+        return (
+            f"QPushButton {{ background: {LIFTED}; color: {TEXT}; border: 1px solid {accent_colour};"
+            f" border-radius: {r}px; padding: {pad}; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {LIFTED}; border-color: {TEXT}; }}"
+        )
+    return (
+        f"QPushButton {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE};"
+        f" border-radius: {r}px; padding: {pad}; }}"
+        f"QPushButton:hover {{ background: {LIFTED}; border-color: {EDGE_STRONG}; }}"
+        f"QPushButton:pressed {{ background: {HOVER}; }}"
+        f"QPushButton:disabled {{ background: {HOVER}; color: {DIM}; border-color: {LINE}; }}"
+    )
+
+
+def card_qss(name: str = "card", *, bg: str = CARD, border: str = LINE, radius: int = RADIUS) -> str:
+    """Shared Look 2 1 px hairline card stylesheet."""
+    return f"QFrame#{name} {{ background: {bg}; border: 1px solid {border}; border-radius: {radius}px; }}"
+
+
+def tab_qss(active: bool, accent_colour: str = ACCENT, *, pad: str = "6px 12px") -> str:
+    """Shared Look 2 accent-underlined tab button stylesheet (matches StatsDialog)."""
+    if active:
+        return (
+            f"QPushButton {{ color: {TEXT}; background: {RAISED}; border: none;"
+            f" border-bottom: 2px solid {accent_colour}; border-top-left-radius: {RADIUS_SMALL}px;"
+            f" border-top-right-radius: {RADIUS_SMALL}px; padding: {pad}; font-weight: 600; }}"
+        )
+    return (
+        f"QPushButton {{ color: {MUTED}; background: transparent; border: none;"
+        f" border-bottom: 2px solid transparent; padding: {pad}; }}"
+        f"QPushButton:hover {{ color: {TEXT}; background: {HOVER};"
+        f" border-top-left-radius: {RADIUS_SMALL}px; border-top-right-radius: {RADIUS_SMALL}px; }}"
+    )
+
+
+def segment_qss(active: bool, accent_colour: str = ACCENT, *, pad: str = "3px 10px") -> str:
+    """Shared Look 2 segmented toggle button stylesheet (period pickers, view switchers)."""
+    if active:
+        return (
+            f"QPushButton {{ color: {TEXT}; background: {LIFTED}; border: 1px solid {accent_colour};"
+            f" border-radius: {RADIUS_SMALL}px; padding: {pad}; font-weight: 600; }}"
+        )
+    return (
+        f"QPushButton {{ color: {MUTED}; background: transparent; border: 1px solid transparent;"
+        f" border-radius: {RADIUS_SMALL}px; padding: {pad}; }}"
+        f"QPushButton:hover {{ color: {TEXT}; background: {RAISED}; }}"
+    )
+
+
 def sheet(accent_colour: str) -> str:
-    """The window's style sheet (look 2): cards on a dark floor, small corners, no borders where a tone says it,
-    the accent where something is picked."""
+    """The window's style sheet (look 2): Obsidian hairline cards on a dark floor, small corners,
+    the accent where something is picked or primary."""
     return f"""
     QMainWindow, QWidget#central {{ background: {GROUND}; }}
     QMainWindow::separator {{ background: transparent; width: 8px; height: 8px; }}
@@ -195,8 +275,8 @@ def sheet(accent_colour: str) -> str:
     QDialog, QMessageBox {{ background: {GROUND}; color: {TEXT}; }}
     QMessageBox QLabel {{ color: {TEXT}; background: transparent; }}
     QPushButton {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE};
-                   border-radius: {RADIUS}px; padding: 5px 12px; }}
-    QPushButton:hover {{ background: {LIFTED}; border-color: {accent_colour}; }}
+                   border-radius: {RADIUS_SMALL}px; padding: 5px 12px; }}
+    QPushButton:hover {{ background: {LIFTED}; border-color: {EDGE_STRONG}; }}
     QPushButton:pressed {{ background: {HOVER}; }}
     QPushButton:disabled {{ background: {HOVER}; color: {DIM}; }}
     QPushButton:default {{ border-color: {accent_colour}; }}
@@ -206,14 +286,14 @@ def sheet(accent_colour: str) -> str:
     QCheckBox::indicator:hover {{ border-color: {QUIET}; }}
     QCheckBox::indicator:checked {{ background: {accent_colour}; border-color: {accent_colour}; }}
     QComboBox {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE};
-                 border-radius: {RADIUS}px; padding: 4px 10px; }}
+                 border-radius: {RADIUS_SMALL}px; padding: 4px 10px; }}
     QComboBox:hover, QComboBox:focus {{ border-color: {accent_colour}; }}
     QComboBox QAbstractItemView {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE};
                                    selection-background-color: {LIFTED}; selection-color: {accent_colour}; }}
-    QMenuBar {{ background: transparent; color: {TEXT}; padding: 4px 8px; }}
-    QMenuBar::item {{ padding: 5px 10px; background: transparent; border-radius: {RADIUS_SMALL}px; }}
-    QMenuBar::item:selected {{ background: {RAISED}; }}
-    QMenu {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS}px; padding: 4px; }}
+    QMenuBar {{ background: transparent; color: {QUIET}; padding: 3px 8px; }}
+    QMenuBar::item {{ padding: 4px 9px; background: transparent; border-radius: {RADIUS_SMALL}px; }}
+    QMenuBar::item:selected {{ background: {RAISED}; color: {TEXT}; }}
+    QMenu {{ background: {RAISED}; color: {TEXT}; border: 1px solid {EDGE_STRONG}; border-radius: {RADIUS}px; padding: 4px; }}
     QMenu::item {{ padding: 6px 24px 6px 12px; border-radius: {RADIUS_SMALL}px; margin: 1px 2px; }}
     QMenu::item:selected {{ background: {LIFTED}; color: {accent_colour}; }}
     QMenu::item:disabled {{ color: {DIM}; }}
@@ -233,17 +313,17 @@ def sheet(accent_colour: str) -> str:
     QTabBar#teams::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {accent_colour}; }}
     QTabBar#teams::tab:hover {{ color: {TEXT}; }}
     QSplitter::handle {{ background: {LINE}; }}
-    QFrame#lane {{ background: {HOVER}; border: none; border-radius: {RADIUS}px; }}
+    QFrame#lane {{ background: {GLASS}; border: 1px solid {SUBLINE}; border-radius: {RADIUS}px; }}
     QFrame#commandbar {{ background: {CARD}; border: 1px solid {accent_colour}; border-radius: {RADIUS}px; }}
     QLineEdit#commandline {{ background: {GROUND}; color: {TEXT}; border: 1px solid {LINE};
                              border-radius: {RADIUS_SMALL}px; padding: 6px 10px;
                              selection-background-color: {accent_colour}; selection-color: {CARD}; }}
     QListWidget#commands {{ background: transparent; border: none; outline: none; }}
-    QLineEdit#filter {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS}px;
-                        padding: 5px 12px; selection-background-color: {accent_colour}; selection-color: {CARD}; }}
-    QLineEdit#filter:hover {{ border-color: {LIFTED}; }}
+    QLineEdit#filter {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS_SMALL}px;
+                        padding: 4px 10px; selection-background-color: {accent_colour}; selection-color: {CARD}; }}
+    QLineEdit#filter:hover {{ border-color: {EDGE_STRONG}; }}
     QLineEdit#filter:focus {{ border-color: {accent_colour}; }}
-    QStatusBar {{ background: {GROUND}; border: none; }}
+    QStatusBar {{ background: {GROUND}; border-top: 1px solid {SUBLINE}; }}
     QStatusBar::item {{ border: none; }}
     QScrollArea, QTextBrowser {{ background: transparent; border: none; }}
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
@@ -251,5 +331,5 @@ def sheet(accent_colour: str) -> str:
     QScrollBar::handle:vertical {{ background: {RAISED}; border-radius: {RADIUS_SMALL}px; min-height: 24px; }}
     QScrollBar::handle:vertical:hover {{ background: {LIFTED}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
-    QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; border-radius: {RADIUS_SMALL}px; }}
+    QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {EDGE_STRONG}; border-radius: {RADIUS_SMALL}px; }}
     """

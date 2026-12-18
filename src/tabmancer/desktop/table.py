@@ -185,6 +185,9 @@ class Cells(QStyledItemDelegate):
                 band(painter, QRectF(BAND_IN, rect.top() + 2, width - 2 * BAND_IN, rect.height() - 4), picked,
                      self.accent)
         parts = index.data(PARTS) or []
+        if kind == "heading" and name == "exit" and len(parts) == 1 and parts[0][0] == "process":
+            painter.restore()
+            return
         arcs = self.table.arcs[(index.row(), column)] = []  # where its arcs are, for a tick to paint them alone
         under = look.ink(parts[0][1]) if parts and name in rowwords.BASED else look.Ink()
         plain, bold, plain_metrics, bold_metrics = self.by_column[column]

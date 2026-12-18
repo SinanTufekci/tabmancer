@@ -297,11 +297,14 @@ class KeyBar(QWidget):
             pair.setContentsMargins(0, 0, 0, 0)
             pair.setSpacing(5)
             cap = QLabel(key)
-            cap.setFont(look.font(9, True))
-            cap.setStyleSheet(f"color:{look.DIM if key in dim else look.TEXT}; background:{look.RAISED}; "
-                              f"border: 1px solid {look.LINE}; border-radius:{look.RADIUS_SMALL}px; padding:1px 6px;")
+            cap.setFont(look.font(8.5, True))
+            cap.setStyleSheet(
+                f"color:{look.DIM if key in dim else look.TEXT}; background:{look.CARD};"
+                f" border: 1px solid {look.SUBLINE if key in dim else look.LINE};"
+                f" border-radius:{look.RADIUS_SMALL}px; padding:1px 6px;"
+            )
             pair.addWidget(cap)
-            pair.addWidget(text_label(words, look.DIM if key in dim else look.MUTED, 9))
+            pair.addWidget(text_label(words, look.DIM if key in dim else look.MUTED, 8.5))
             self._row.addWidget(holder)
             self._pairs.append(holder)
             self.keys.append(key)

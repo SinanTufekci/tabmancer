@@ -123,18 +123,8 @@ class TeamHandoverDialog(QDialog):
         btn.setFont(look.ui_font(9, bold=primary))
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        if primary:
-            btn.setStyleSheet(
-                f"QPushButton {{ color:{look.GROUND}; background:{accent}; border:1px solid {accent};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 14px; font-weight:600; }}"
-                f"QPushButton:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; }}"
-            )
-        else:
-            btn.setStyleSheet(
-                f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 12px; }}"
-                f"QPushButton:hover {{ background:{look.LIFTED}; border-color:{look.MUTED}; }}"
-            )
+        btn.setStyleSheet(look.button_qss("primary" if primary else "secondary", accent,
+                                          pad="5px 14px" if primary else "5px 12px"))
         return btn
 
     def showEvent(self, event: QShowEvent) -> None:

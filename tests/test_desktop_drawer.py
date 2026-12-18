@@ -60,7 +60,7 @@ def test_the_button_enter_runs_is_the_accent_one(qapp, side):
 
 def test_the_buttons_sheet_is_look_2s(side):
     sheet = side.widget().styleSheet()
-    assert f"background: {look.RAISED}" in sheet and "border: none" in sheet
+    assert f"background: {look.RAISED}" in sheet and f"border: 1px solid {look.LINE}" in sheet
     assert f"border-radius: {look.RADIUS_SMALL}px" in sheet
     assert f"QPushButton#drawerbutton:hover {{ background: {look.LIFTED}; }}" in sheet
     assert f'QPushButton#drawerbutton[primary="true"] {{ background: {ACCENT}; color: {look.CARD}; }}' in sheet
@@ -127,7 +127,7 @@ def test_a_button_shows_its_picture_on_screen(font, qapp, side):
 
     def first_ink(picture) -> int:
         ground = picture.pixelColor(4, picture.height() // 2)
-        return next(x for x in range(picture.width()) for y in range(picture.height())
+        return next(x for x in range(2, picture.width() - 2) for y in range(2, picture.height() - 2)
                     if picture.pixelColor(x, y) != ground)
 
     assert first_ink(shown) < first_ink(bare)  # the picture is painted left of where the words begin

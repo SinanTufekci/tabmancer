@@ -2441,13 +2441,15 @@ class Speech(QWidget):
         self.words = ""
         self.colour = look.TEXT
         self.text = QRect()  # the words' room in the bubble
-        self.point = 0  # where the point is across the bubble
+        self.point = 0  # where the point is across (or down) the bubble
         self.below = False  # the bubble under Bit, its point up
-        self._last: tuple[str, str, QRect, int, bool] | None = None
+        self.side = ""  # "", "right" (bubble to Bit's right, tail left), or "left" (bubble to Bit's left, tail right)
+        self._last: tuple[str, str, QRect, int, bool, str] | None = None
         self.hide()
 
     def say(self, words: str, colour: str, over: QRect, top_bound: int = 0) -> None:
-        """words, at over (Bit's picture in the window, or where it would stand), staying below top_bound."""
+        """words, at over (Bit's picture in the window, or where it would stand), staying below top_bound
+        and opening beside Bit into open space when Bit sits on a top-left/top-right perch."""
         window = self.parentWidget()
         if words != self.words:
             self.words = words
@@ -2455,15 +2457,35 @@ class Speech(QWidget):
                                                           int(Qt.TextFlag.TextWordWrap), words)
             self.text = QRect(BUBBLE_PAD[0], BUBBLE_PAD[1], room.width(), room.height())
         self.colour = colour
-        wide, high = self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1] + BUBBLE_TAIL
+        body_w, body_h = self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1]
+        wide, high = body_w, body_h + BUBBLE_TAIL
         most = max(BUBBLE_EDGE, window.width() - wide - BUBBLE_EDGE)
-        if over.top() - BUBBLE_GAP - high < 0:
+        self.side = ""
+        no_room_above = over.top() - BUBBLE_GAP - high < top_bound
+        can_place_beside = (top_bound == 0 or top_bound > 10) and (
+            (over.center().x() < window.width() // 2 and over.right() + BUBBLE_GAP + 6 + body_w + BUBBLE_TAIL <= window.width() - BUBBLE_EDGE)
+            or (over.center().x() >= window.width() // 2 and over.left() - BUBBLE_GAP - 6 - body_w - BUBBLE_TAIL >= BUBBLE_EDGE)
+        )
+        if no_room_above and can_place_beside:
+            # Open beside Bit into the clear canvas/sky so the bubble never covers the Projects rail or top bar.
+            self.below = False
+            wide, high = body_w + BUBBLE_TAIL, body_h
+            if over.center().x() < window.width() // 2:
+                self.side = "right"
+                x = min(max(BUBBLE_EDGE, window.width() - wide - BUBBLE_EDGE), over.right() + BUBBLE_GAP + 4)
+            else:
+                self.side = "left"
+                x = max(BUBBLE_EDGE, over.left() - wide - BUBBLE_GAP - 4)
+            y_floor = 52 if top_bound == 0 else top_bound + 4
+            max_y = max(y_floor, window.height() - high - BUBBLE_EDGE)
+            y = max(y_floor, min(over.top(), max_y))
+            self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().y() - y, high - look.RADIUS - BUBBLE_TAIL))
+        elif over.top() - BUBBLE_GAP - high < 0:
             x = max(BUBBLE_EDGE, min(over.center().x() - wide // 2, most))
             self.below = True
             y = over.bottom() + 1 + BUBBLE_GAP
             self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
-        elif over.top() - BUBBLE_GAP - high < top_bound:
-            # Beside Bit in the open sky so the bubble never covers the window's top bar or logo
+        elif no_room_above:
             self.below = False
             if over.center().x() < window.width() // 2:
                 x = min(most, over.right() + BUBBLE_GAP + 4)
@@ -2477,7 +2499,7 @@ class Speech(QWidget):
             y = over.top() - BUBBLE_GAP - high
             self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
         shape = QRect(x, y, wide, high)
-        state = (words, colour, shape, self.point, self.below)
+        state = (words, colour, shape, self.point, self.below, self.side)
         if self.isVisible() and state == self._last:
             return
         self._last = state
@@ -2493,22 +2515,38 @@ class Speech(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         neutral = self.colour in (look.TEXT, look.MUTED)
         body = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        top = BUBBLE_TAIL if self.below else 0
-        body.setTop(body.top() + top)
-        body.setHeight(body.height() - (0 if self.below else BUBBLE_TAIL))
+        dx, dy = 0, 0
+        tip = QPolygonF()
+        if self.side == "right":
+            body.setLeft(body.left() + BUBBLE_TAIL)
+            dx = BUBBLE_TAIL
+            edge = body.left()
+            tip.append(QPointF(edge, self.point - BUBBLE_TAIL))
+            tip.append(QPointF(edge - BUBBLE_TAIL, self.point))
+            tip.append(QPointF(edge, self.point + BUBBLE_TAIL))
+        elif self.side == "left":
+            body.setRight(body.right() - BUBBLE_TAIL)
+            edge = body.right()
+            tip.append(QPointF(edge, self.point - BUBBLE_TAIL))
+            tip.append(QPointF(edge + BUBBLE_TAIL, self.point))
+            tip.append(QPointF(edge, self.point + BUBBLE_TAIL))
+        else:
+            top = BUBBLE_TAIL if self.below else 0
+            dy = top
+            body.setTop(body.top() + top)
+            body.setHeight(body.height() - (0 if self.below else BUBBLE_TAIL))
+            edge = body.top() if self.below else body.bottom()
+            tip.append(QPointF(self.point - BUBBLE_TAIL, edge))
+            tip.append(QPointF(self.point, edge + (-BUBBLE_TAIL if self.below else BUBBLE_TAIL)))
+            tip.append(QPointF(self.point + BUBBLE_TAIL, edge))
         path = QPainterPath()
         path.addRoundedRect(body, look.RADIUS, look.RADIUS)
-        tip = QPolygonF()
-        edge = body.top() if self.below else body.bottom()
-        tip.append(QPointF(self.point - BUBBLE_TAIL, edge))
-        tip.append(QPointF(self.point, edge + (-BUBBLE_TAIL if self.below else BUBBLE_TAIL)))
-        tip.append(QPointF(self.point + BUBBLE_TAIL, edge))
         path.addPolygon(tip)
-        painter.setPen(look.qcolor(look.LIFTED if neutral else self.colour))
-        painter.setBrush(look.qcolor(look.PANEL))
+        painter.setPen(look.qcolor(look.EDGE_STRONG if neutral else self.colour))
+        painter.setBrush(look.qcolor(look.CARD))
         painter.drawPath(path.simplified())
         painter.setPen(look.qcolor(self.colour if neutral else look.TEXT))
-        painter.drawText(self.text.translated(0, top), int(Qt.TextFlag.TextWordWrap), self.words)
+        painter.drawText(self.text.translated(dx, dy), int(Qt.TextFlag.TextWordWrap), self.words)
         painter.end()
 
 

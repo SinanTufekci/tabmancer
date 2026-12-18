@@ -619,3 +619,74 @@ def test_stats_dialog_look2_cohesion_header_tabs_cards_and_footer(qapp, faked):
         dialog.worker.settle(20)
         qapp.processEvents()
     dialog.close()
+
+
+def test_tokens_work_and_tools_tabs_build_modern_dashboard_layouts(qapp):
+    from tabmancer import statstext
+    from tabmancer.sessions import Session, Status
+    from tabmancer.tokens import Event, Tokens
+
+    last = FIRST + timedelta(days=13)
+    rep = Report(FIRST, 14)
+    day_ord = last.toordinal()
+    use = Tokens(cache_read=7_000_000, cache_write=200_000, input=50_000, output=280_000)
+    rep.cells[("s1", day_ord)] = use
+    rep.models["claude-opus-5-5"] = use
+    rep.folders["s1"] = "C:/work/demo-app"
+    rep.clis["s1"] = "claude"
+    base_ts = int(datetime.combine(last, datetime.min.time()).timestamp()) + 13 * 3600
+    rep.events = [
+        Event("s1", base_ts + i * 120, "claude-opus-5-5", Tokens(cache_read=1_000_000, output=40_000),
+              ["Bash", "Read", "Edit", "WebSearch", "mcp__kicad__route"], ["src/app.py", "README.md"])
+        for i in range(6)
+    ]
+    sess = {
+        "s1": Session(
+            session_id="s1", path=None, cwd="C:/work/demo-app", status=Status.DONE,
+            last_active=datetime.combine(last, datetime.min.time()) + timedelta(hours=13, minutes=12),
+            title="Build modern stats dashboard", lines_added=240, lines_removed=45,
+        )
+    }
+
+    tok_parts = statstext.tokens_parts(rep, sess, ACCENT)
+    tok_widgets = S.tokens_widgets(tok_parts, ACCENT)
+    assert tok_widgets is not None
+    tok_box = QWidget()
+    tok_col = QVBoxLayout(tok_box)
+    for w in tok_widgets:
+        tok_col.addWidget(w)
+    tok_box.resize(1040, 760)
+    assert len(of(tok_box, S.TokenAnatomyBar)) == 1
+    assert "TOKEN ANATOMY" in texts(tok_box) and "BY MODEL" in texts(tok_box)
+    assert not tok_box.grab().isNull()
+
+    wk_parts = statstext.work_parts(rep, sess, ACCENT)
+    wk_widgets = S.work_widgets(wk_parts, ACCENT)
+    assert wk_widgets is not None
+    wk_box = QWidget()
+    wk_col = QVBoxLayout(wk_box)
+    for w in wk_widgets:
+        wk_col.addWidget(w)
+    wk_box.resize(1040, 760)
+    grid = of(wk_box, S.WeekGrid)[0]
+    assert grid.hasMouseTracking()
+    assert f"{S.WEEKDAYS[last.weekday()]} 13:00" in grid.hover_tip(last.weekday(), 13)
+    assert "HOURS OF THE WEEK" in texts(wk_box) and "DAILY PACE" in texts(wk_box)
+    assert not wk_box.grab().isNull()
+
+    tl_parts = statstext.tools_parts(rep, sess, ACCENT)
+    tl_widgets = S.tools_widgets(tl_parts, ACCENT)
+    assert tl_widgets is not None
+    tl_box = QWidget()
+    tl_col = QVBoxLayout(tl_box)
+    for w in tl_widgets:
+        tl_col.addWidget(w)
+    tl_box.resize(1040, 760)
+    assert "TOOL CALLS" in texts(tl_box) and "FILES EDITED MOST" in texts(tl_box) and "LINES CHANGED" in texts(tl_box)
+    assert len(of(tl_box, S._DiffMeter)) >= 1
+    assert not tl_box.grab().isNull()
+
+    # Non-matching fallback shapes return None so callers fall back to widgets_for cleanly
+    assert S.tokens_widgets([Text("other")], ACCENT) is None
+    assert S.work_widgets([Text("other")], ACCENT) is None
+    assert S.tools_widgets([Text("other")], ACCENT) is None

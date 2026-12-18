@@ -70,6 +70,7 @@ from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -77,6 +78,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMenuBar,
     QMessageBox,
+    QPushButton,
     QSizePolicy,
     QStackedWidget,
     QToolButton,
@@ -696,7 +698,7 @@ class MainWindow(QMainWindow):
                                                        with_bit=self.pet.way != "away")
         self.loading.retry.connect(self.poll)
         self.build_menus()
-        self.keybar = KeyBar(KEY_BAR, "greyed: not in the window yet",
+        self.keybar = KeyBar(KEY_BAR, "",
                              dim={key for key, _ in KEY_BAR if key not in HERE and key != commandbar.KEY})
         self.statusBar().addWidget(self.keybar, 1)
 
@@ -712,7 +714,7 @@ class MainWindow(QMainWindow):
         self.topbar.setObjectName("topbar")
         self.topbar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.topbar.setStyleSheet(
-            f"QWidget#topbar {{ background:{look.GROUND}; border-bottom: 1px solid rgba(255,255,255,18); }}"
+            f"QWidget#topbar {{ background:{look.GROUND}; border-bottom: 1px solid {look.LINE}; }}"
         )
         row = QHBoxLayout(self.topbar)
         row.setContentsMargins(12, 6, 12, 6)
@@ -764,28 +766,85 @@ class MainWindow(QMainWindow):
         return holder
 
     def build_toolbar(self) -> QWidget:
-        """Under the top bar: what the keys do in the view shown, and the box that narrows it to words (/).
-        The view is picked in the Views menu or by Ctrl+K (l: the live view), not here."""
+        """Under the top bar: Space/List view switcher matching Space's TopHud, key hint, and filter box (/)."""
         bar = QWidget()
         bar.setObjectName("toolbar")
         bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        bar.setStyleSheet(f"QWidget#toolbar {{ background:{look.GROUND}; }}")  # its own: the box keeps its own
+        bar.setStyleSheet(f"QWidget#toolbar {{ background:{look.GROUND}; }}")
         row = QHBoxLayout(bar)
-        row.setContentsMargins(12, 5, 12, 5)
-        row.setSpacing(0)
-        self.hint = text_label(HINTS[self.view], look.DIM, 9)
-        row.addWidget(self.hint)
-        row.addStretch(1)
+        row.setContentsMargins(12, 5, 12, 6)
+        row.setSpacing(10)
+
+        # Shared Obsidian Hairline workspace/view switcher so Classic List feels part of Space.
+        nav = QFrame()
+        nav.setObjectName("classic-nav")
+        nav.setStyleSheet(
+            f"QFrame#classic-nav {{ background: {look.CARD}; border: 1px solid {look.LINE};"
+            f" border-radius: {look.RADIUS}px; }}"
+        )
+        nav_row = QHBoxLayout(nav)
+        nav_row.setContentsMargins(3, 2, 3, 2)
+        nav_row.setSpacing(2)
+        self.classic_space_btn = QPushButton("◉ Space")
+        self.classic_space_btn.setFont(look.ui_font(8.6))
+        self.classic_space_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.classic_space_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.classic_space_btn.setToolTip("Switch to Canvas Space workspace")
+        self.classic_space_btn.setStyleSheet(look.segment_qss(False, self.accent, pad="2px 9px"))
+        self.classic_space_btn.clicked.connect(self.open_space_workspace)
+        nav_row.addWidget(self.classic_space_btn)
+
+        sep = QFrame()
+        sep.setFixedSize(1, 14)
+        sep.setStyleSheet(f"background: {look.LINE}; border: none;")
+        nav_row.addWidget(sep)
+
+        self.classic_view_btns: dict[str, QPushButton] = {}
+        for key_name, label_txt in (("table", "Table"), ("board", "Board"), ("live", "Live")):
+            btn = QPushButton(label_txt)
+            btn.setFont(look.ui_font(8.6, bold=(key_name == self.view)))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setToolTip(f"Show {label_txt} view")
+            btn.setProperty("view_key", key_name)
+            btn.clicked.connect(self._classic_view_clicked)
+            nav_row.addWidget(btn)
+            self.classic_view_btns[key_name] = btn
+        row.addWidget(nav)
+
+        self.hint = text_label(HINTS[self.view], look.DIM, 8.5)
+        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        row.addWidget(self.hint, 1)
         self.filter_box = FilterBox()
         self.filter_box.setObjectName("filter")
         self.filter_box.setFont(look.ui_font(9))
         self.filter_box.setPlaceholderText(FILTER_WORDS)
         self.filter_box.setClearButtonEnabled(True)
         self.filter_box.setMinimumWidth(220)
+        self.filter_box.setMaximumWidth(300)
         self.filter_box.textChanged.connect(self.words_changed)
         self.filter_box.left.connect(self.back_to_board)
         row.addWidget(self.filter_box)
+        self._sync_classic_view_btns()
         return bar
+
+    def open_space_workspace(self) -> None:
+        self.apply_workspace("canvas")
+
+    def _classic_view_clicked(self) -> None:
+        btn = self.sender()
+        if isinstance(btn, QPushButton):
+            key_name = str(btn.property("view_key") or "")
+            if key_name:
+                self.pick_view(key_name)
+
+    def _sync_classic_view_btns(self) -> None:
+        if not hasattr(self, "classic_view_btns"):
+            return
+        for key_name, btn in self.classic_view_btns.items():
+            active = key_name == self.view
+            btn.setFont(look.ui_font(8.6, bold=active))
+            btn.setStyleSheet(look.segment_qss(active, self.accent, pad="2px 9px"))
 
     def rich_label(self) -> QLabel:
         made = text_label("", look.TEXT, 9.5)
@@ -803,8 +862,12 @@ class MainWindow(QMainWindow):
         inside = QWidget()  # the card under the head (its top Bit's floor: no room above it)
         inside.setObjectName("card")
         inside.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        inside.setStyleSheet(f"QWidget#card {{ background:{look.CARD}; border-bottom-left-radius:{look.RADIUS}px;"
-                             f" border-bottom-right-radius:{look.RADIUS}px; }}")
+        inside.setStyleSheet(
+            f"QWidget#card {{ background:{look.CARD}; border-left: 1px solid {look.LINE};"
+            f" border-right: 1px solid {look.LINE}; border-bottom: 1px solid {look.LINE};"
+            f" border-top: none; border-bottom-left-radius:{look.RADIUS}px;"
+            f" border-bottom-right-radius:{look.RADIUS}px; }}"
+        )
         box = QVBoxLayout(inside)
         box.setContentsMargins(12, 10, 12, 10)
         self.dock_boxes[title] = box
@@ -1183,6 +1246,7 @@ class MainWindow(QMainWindow):
         self.view_actions[name].setChecked(True)
         if hasattr(self, "canvas"):
             self.canvas.set_list_view(name)
+        self._sync_classic_view_btns()
         self.hint.setText(HINTS[name])
         self.table.set_live(name == "live")
         self.sessions_shown.setCurrentWidget(self.shown_now())

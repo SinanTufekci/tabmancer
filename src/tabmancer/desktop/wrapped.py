@@ -13,7 +13,6 @@ from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import (
-    QColor,
     QGuiApplication,
     QHideEvent,
     QImage,
@@ -24,7 +23,16 @@ from PySide6.QtGui import (
     QResizeEvent,
     QShowEvent,
 )
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QMenu,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .. import card, share, wrapped, wrappedwords
 from ..actions import Note
@@ -36,9 +44,9 @@ from .formparts import keys_html
 from .handover import label
 from .stats import Worker
 
-NIGHT = "#0a0b0f"  # obsidian ground matching Option A Wrapped cards
-FRAME = "#2b2e3a"
-PICKED = "#232634"  # active pill surface
+NIGHT = "#0a0a0d"  # editorial obsidian stage ground
+FRAME = look.LINE
+PICKED = look.LIFTED  # active pill surface
 NOTE_COLOURS = {"information": look.TEXT, "warning": look.AMBER, "error": look.RED}
 _ORIG_MOVING = wrapped.moving
 
@@ -141,6 +149,11 @@ class CardView(QWidget):
         painter.scale(scale, scale)
         wrappedart.paint_card(painter, d.week, d.rgb, view_shape, view_slide, progress=progress, names=d.names,
                               t=elapsed)
+        painter.resetTransform()
+        painter.setClipping(False)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(look.qcolor(look.LINE))
+        painter.drawRoundedRect(QRectF(ox + 0.5, oy + 0.5, draw_w - 1.0, draw_h - 1.0), look.RADIUS, look.RADIUS)
         painter.end()
 
 
@@ -191,7 +204,8 @@ class WrappedDialog(QDialog):
         box.addLayout(top)
 
         slide_bar = QHBoxLayout()
-        slide_bar.setSpacing(6)
+        slide_bar.setContentsMargins(0, 0, 0, 0)
+        slide_bar.setSpacing(2)
         self.slide_btns: dict[str, QPushButton] = {}
         for s_key in wrapped.SLIDES:
             btn = self._pill_btn(SLIDE_TAB_LABELS.get(s_key, s_key.title()),
@@ -204,10 +218,18 @@ class WrappedDialog(QDialog):
         self.preview_poster_btn.setProperty("slideTab", "true")
         self.preview_poster_btn.setToolTip("Live-preview the vertical 1080×1920 All-in-One Story Poster")
         slide_bar.addWidget(self.preview_poster_btn)
-        box.addLayout(slide_bar)
+        tab_strip = QFrame()
+        tab_strip.setObjectName("wrapped-tabs")
+        tab_strip.setStyleSheet(f"QFrame#wrapped-tabs {{ background: transparent; border: none; border-bottom: 1px solid {look.LINE}; }}")
+        tab_strip.setLayout(slide_bar)
+        box.addWidget(tab_strip)
 
         self.view = CardView(self)
         box.addWidget(self.view, 1)
+        bar_rule = QFrame()
+        bar_rule.setFixedHeight(1)
+        bar_rule.setStyleSheet(f"background:{look.SUBLINE}; border:none;")
+        box.addWidget(bar_rule)
         bar = QHBoxLayout()
         bar.setSpacing(6)
         self.prev_btn = self._pill_btn("← Prev", lambda: self._step(-1))
@@ -234,22 +256,23 @@ class WrappedDialog(QDialog):
         box.addWidget(self.note)
         key_pairs = (*wrappedwords.KEY_PAIRS, ("v", "story video"), ("a", "story poster"))
         box.addWidget(label(keys_html(key_pairs), wrap=True))
-        primary_hover = QColor(self.accent).lighter(115).name()
         self.setStyleSheet(
-            f"QDialog {{ background:{NIGHT}; border:1px solid {FRAME}; }} "
+            f"QDialog {{ background:{look.GROUND}; border:1px solid {look.LINE}; }} "
             f"QLabel {{ color:{look.TEXT}; }} "
-            f"QPushButton {{ background:{PICKED}; color:{look.TEXT}; border:1px solid {FRAME}; "
-            f"border-radius:{look.RADIUS}px; padding:4px 10px; font-weight:600; }} "
-            f"QPushButton:hover {{ border-color:{self.accent}; color:#ffffff; }} "
-            f"QPushButton:disabled {{ color:{wrappedwords.MUTED}; border-color:#1e2130; }} "
-            f"QPushButton[slideTab='true'] {{ background:transparent; color:{wrappedwords.MUTED}; "
-            f"border:1px solid #1e2130; border-radius:{look.RADIUS_SMALL}px; padding:3px 10px; font-size:12px; }} "
-            f"QPushButton[slideTab='true']:hover {{ border-color:{FRAME}; color:{look.TEXT}; }} "
-            f"QPushButton[activeTab='true'] {{ background:{PICKED}; color:#ffffff; "
-            f"border:1px solid {self.accent}; font-weight:700; }} "
-            f"QPushButton[primary='true'] {{ background:{self.accent}; color:#0a0b0f; "
-            f"border:1px solid {self.accent}; font-weight:700; }} "
-            f"QPushButton[primary='true']:hover {{ background:{primary_hover}; border-color:{primary_hover}; }}"
+            f"QPushButton {{ background:{look.RAISED}; color:{look.TEXT}; border:1px solid {look.LINE}; "
+            f"border-radius:{look.RADIUS_SMALL}px; padding:4px 10px; font-weight:600; }} "
+            f"QPushButton:hover {{ background:{look.LIFTED}; border-color:{look.EDGE_STRONG}; color:{look.TEXT}; }} "
+            f"QPushButton:disabled {{ color:{look.DIM}; border-color:{look.SUBLINE}; }} "
+            f"QPushButton[slideTab='true'] {{ background:transparent; color:{look.MUTED}; "
+            f"border:none; border-bottom:2px solid transparent; border-radius:0px; padding:6px 11px; font-size:12px; font-weight:500; }} "
+            f"QPushButton[slideTab='true']:hover {{ background:{look.HOVER}; color:{look.TEXT}; "
+            f"border-top-left-radius:{look.RADIUS_SMALL}px; border-top-right-radius:{look.RADIUS_SMALL}px; }} "
+            f"QPushButton[activeTab='true'] {{ background:{look.RAISED}; color:{look.TEXT}; "
+            f"border:none; border-bottom:2px solid {self.accent}; border-top-left-radius:{look.RADIUS_SMALL}px; "
+            f"border-top-right-radius:{look.RADIUS_SMALL}px; font-weight:600; }} "
+            f"QPushButton[primary='true'] {{ background:{self.accent}; color:{look.GROUND}; "
+            f"border:1px solid {self.accent}; font-weight:600; }} "
+            f"QPushButton[primary='true']:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; color:{look.GROUND}; }}"
         )
         self.finished.connect(self.deleteLater)
         self.show_words()

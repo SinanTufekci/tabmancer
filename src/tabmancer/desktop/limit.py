@@ -126,18 +126,8 @@ class LimitDialog(QDialog):
         btn.setFont(look.ui_font(9, bold=primary))
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        if primary:
-            btn.setStyleSheet(
-                f"QPushButton {{ color:{look.GROUND}; background:{self.accent}; border:1px solid {self.accent};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 14px; font-weight:600; }}"
-                f"QPushButton:hover {{ background:{look.TEXT}; border-color:{look.TEXT}; }}"
-            )
-        else:
-            btn.setStyleSheet(
-                f"QPushButton {{ color:{look.TEXT}; background:{look.RAISED}; border:1px solid {look.LINE};"
-                f" border-radius:{look.RADIUS_SMALL}px; padding:5px 12px; }}"
-                f"QPushButton:hover {{ background:{look.LIFTED}; border-color:{look.MUTED}; }}"
-            )
+        btn.setStyleSheet(look.button_qss("primary" if primary else "secondary", self.accent,
+                                          pad="5px 14px" if primary else "5px 12px"))
         return btn
 
     def rows(self, box: QVBoxLayout, count: int, click, pick: bool = False) -> list[Row]:
@@ -178,8 +168,8 @@ class LimitDialog(QDialog):
         self.away.setVisible(bool(away))
 
     def light(self, row: Row, picked: bool, here: bool = True) -> None:
-        edge = (self.accent if here else look.BORDER) if picked else "transparent"
-        ground = look.PANEL if picked else "transparent"
+        edge = (self.accent if here else look.EDGE_STRONG) if picked else "transparent"
+        ground = look.RAISED if picked else "transparent"
         row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge};")
 
     def click_session(self, at: int) -> None:

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from .. import teams, teamwords, tokens
@@ -37,8 +37,8 @@ from . import look, signs
 from .teamgraph import TeamGraph
 from .widgets import text_label
 
-ROW = 27  # a project's line
-RULE = 9  # the room of the rule under All projects
+ROW = 28  # a project's line
+RULE = 10  # the room of the rule under All projects
 MARKS = {"waiting": ("●", look.RED, "one waiting for you"), "open": ("●", look.GREEN, "open"),
          "continue": ("▲", look.AMBER, "one to continue")}
 SIGNS = {"±": (look.AMBER, "changes not committed"), "↑": (look.CYAN, "commits not pushed")}
@@ -163,60 +163,83 @@ class ProjectList(QWidget):
         return f"{row.name}: {' · '.join(words)}. {what}"
 
     def paintEvent(self, event) -> None:
-        """Look 2: the names in the window's font, the counts in mono, a mark painted (signs); the picked line a
-        raised band with small corners and the accent bar at its left."""
+        """Obsidian Hairline project list: active/urgent projects stand out, quiet ones recede,
+        picked row gets a warm subtle tint and accent edge."""
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        plain, bold, mono = look.ui_font(9), look.ui_font(9, True), look.font(8.6)
+        plain, bold, mono = look.ui_font(9), look.ui_font(9, True), look.font(8.2)
         fm, mm = QFontMetricsF(plain), QFontMetricsF(mono)
         width = self.width()
+        accent_col = QColor(self.accent)
+        tint_fill = QColor(accent_col.red(), accent_col.green(), accent_col.blue(), 26)
+        tint_edge = QColor(accent_col.red(), accent_col.green(), accent_col.blue(), 90)
         for index, row in enumerate(self.rows):
             top = self.top_of(index)
             box = QRectF(0, top, width, ROW)
-            if row.key == self.pick:
-                p.setPen(QPen(QColor(look.LINE), 1.0))
-                p.setBrush(QColor(look.RAISED))
+            picked = row.key == self.pick
+            first = row.key == VM.ALL_PROJECTS
+            active = row.mark in ("waiting", "open")
+            if picked:
+                p.setPen(QPen(accent_col if self.hasFocus() else tint_edge, 1.0))
+                p.setBrush(tint_fill)
                 p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(self.accent))
-                p.drawRoundedRect(QRectF(4, top + 7, 2.5, ROW - 14), 1.25, 1.25)
-                if self.hasFocus():  # the keys are here: the line they move, outlined
-                    p.setPen(QColor(self.accent))
-                    p.setBrush(Qt.BrushStyle.NoBrush)
-                    p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
+                p.setBrush(accent_col)
+                p.drawRoundedRect(QRectF(4, top + 6.5, 2.5, ROW - 13), 1.25, 1.25)
             elif index == self._hovered:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(look.HOVER))
                 p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
-            right = box.right() - 10
+            right = box.right() - 8
             p.setFont(mono)
-            p.setPen(QColor(look.QUIET))
             count = str(row.count)
             count_w = mm.horizontalAdvance(count)
-            p.drawText(QRectF(right - count_w, top, count_w + 1, ROW), Qt.AlignmentFlag.AlignVCenter, count)
-            right -= count_w + (6 if row.git else 0)
+            if picked or active or first:
+                pill_w = max(20.0, count_w + 10.0)
+                pill_h = 16.0
+                pill_rect = QRectF(right - pill_w, top + (ROW - pill_h) / 2, pill_w, pill_h)
+                p.setPen(QPen(QColor(look.LINE), 1.0))
+                p.setBrush(QColor(look.RAISED if picked else look.GLASS))
+                p.drawRoundedRect(pill_rect, look.RADIUS_SMALL, look.RADIUS_SMALL)
+                p.setPen(QColor(look.TEXT if (picked or row.mark == "waiting") else look.QUIET))
+                p.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, count)
+                right -= pill_w + (6 if row.git else 0)
+            else:
+                p.setPen(QColor(look.DIM))
+                p.drawText(QRectF(right - count_w, top, count_w + 1, ROW), Qt.AlignmentFlag.AlignVCenter, count)
+                right -= count_w + (6 if row.git else 0)
             p.setFont(plain)
             for sign in reversed(row.git):
                 colour = SIGNS.get(sign, (look.MUTED, ""))[0]
                 sign_w = fm.horizontalAdvance(sign)
                 p.setPen(QColor(colour))
                 p.drawText(QRectF(right - sign_w, top, sign_w + 1, ROW), Qt.AlignmentFlag.AlignVCenter, sign)
-                right -= sign_w + 1
+                right -= sign_w + 2
             left = 12.0
             if row.mark in MARKS:
                 glyph, colour, _ = MARKS[row.mark]
                 s = signs.size_for(fm)
+                if active:
+                    glow = QColor(colour)
+                    glow.setAlpha(42)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(glow)
+                    p.drawEllipse(QPointF(left + s / 2, top + ROW / 2), s * 0.85, s * 0.85)
                 signs.draw(p, glyph, left + s / 2, top + ROW / 2, s, colour)
-            if row.key != VM.ALL_PROJECTS:
+            if not first:
                 left += signs.room_for(fm)
-            first = row.key == VM.ALL_PROJECTS
-            p.setFont(bold if first else plain)
-            p.setPen(QColor(self.accent if row.key == self.pick and not first else look.TEXT))
+            p.setFont(bold if (first or picked or row.mark == "waiting") else plain)
+            name_colour = (
+                self.accent if (picked and not first)
+                else look.TEXT if (first or active or row.mark == "continue" or index == self._hovered)
+                else look.MUTED
+            )
+            p.setPen(QColor(name_colour))
             room = right - left - 8
             p.drawText(QRectF(left, top, max(0.0, room), ROW), Qt.AlignmentFlag.AlignVCenter,
                        QFontMetricsF(p.font()).elidedText(row.name, Qt.TextElideMode.ElideRight, max(0.0, room)))
             if first and len(self.rows) > 1:
-                p.fillRect(QRectF(8, top + ROW + RULE / 2 - 0.5, width - 16, 1), QColor(look.LINE))
+                p.fillRect(QRectF(8, top + ROW + RULE / 2 - 0.5, width - 16, 1), QColor(look.SUBLINE))
         p.end()
 
 
@@ -573,24 +596,34 @@ class WeekChart(QWidget):
         for index, entry in enumerate(self.days):
             last = index == len(self.days) - 1
             hovered = index == self._hovered
-            bar_x = index * step + step * 0.22
-            bar_w = max(3.0, step * 0.56)
+            bar_x = index * step + step * 0.20
+            bar_w = max(4.0, step * 0.60)
+            # Subtle recessed column track for clean architectural rhythm
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 9 if hovered else 5))
+            p.drawRoundedRect(QRectF(bar_x, top_pad + 2.0, bar_w, max(4.0, bar_area - 2.0)), 2.5, 2.5)
             if entry.total > 0 and most > 0:
-                high = max(bar_area * entry.total / most, 2.0)
-                fill = (
-                    QColor(self.accent).lighter(115) if (last and hovered)
-                    else QColor(self.accent) if last
-                    else QColor(look.QUIET) if hovered
-                    else QColor(PAST_BAR)
-                )
-                p.setPen(QPen(QColor(look.TEXT if not last else self.accent), 1.0) if hovered else Qt.PenStyle.NoPen)
-                p.setBrush(fill)
-                p.drawRoundedRect(QRectF(bar_x, room - high, bar_w, high), 2, 2)
-            else:
+                high = max(bar_area * entry.total / most, 3.0)
+                bar_rect = QRectF(bar_x, room - high, bar_w, high)
+                grad = QLinearGradient(bar_rect.topLeft(), bar_rect.bottomLeft())
+                if last:
+                    top_c = QColor(self.accent).lighter(122 if hovered else 112)
+                    bot_c = QColor(self.accent).darker(118)
+                elif hovered:
+                    top_c = QColor(look.TEXT)
+                    bot_c = QColor(look.QUIET)
+                else:
+                    top_c = QColor("#585866")
+                    bot_c = QColor("#363640")
+                grad.setColorAt(0.0, top_c)
+                grad.setColorAt(1.0, bot_c)
                 p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(grad)
+                p.drawRoundedRect(bar_rect, 2.5, 2.5)
+            else:
                 p.setBrush(QColor(look.MUTED if hovered else look.LINE))
-                p.drawRoundedRect(QRectF(bar_x, room - 1.5, bar_w, 1.5), 0.75, 0.75)
-            p.setPen(QColor(look.TEXT if (last or hovered) else look.MUTED))
+                p.drawRoundedRect(QRectF(bar_x, room - 2.0, bar_w, 2.0), 1.0, 1.0)
+            p.setPen(QColor(self.accent if last else look.TEXT if hovered else look.DIM))
             p.drawText(QRectF(index * step, room + 2, step, 14), Qt.AlignmentFlag.AlignCenter, f"{entry.day:%a}"[:2])
         p.end()
 
@@ -704,7 +737,7 @@ class TokensPanel(QWidget):
         summary = _build_summary(days, daily_uses, where)
         self.summary = summary
         self.count = f"today {tokens.human(summary.today)}" + (f" · {where}" if where else "")
-        parts = [f"7d {tokens.human(summary.week)}", f"avg {tokens.human(summary.avg)}/d"]
+        parts = [f"7d {tokens.human(summary.week)}"]
         if summary.cache_pct is not None:
             parts.append(f"{summary.cache_pct}% cache")
         elif summary.output > 0:
