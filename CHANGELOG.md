@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.3
+
+- **Per-team quiet workers (`quiet_workers`, default on).** Lead-coordinated teams now default to
+  keeping non-lead worker terminal output concise while workers report full details to `lead` over
+  the team bus — cutting routine token usage without changing direct user interactions (if you
+  message a worker directly, it still replies in full). Configurable per team in **New session or
+  team** (`--quiet-workers` / `--no-quiet-workers` in CLI), preserved across team handovers and
+  restarts, and automatically off for peer-to-peer linked teams without a lead.
+- **Unified Obsidian Hairline desktop design language.** Polished the floating Projects & Tokens
+  rail, Up Next queue, Preview drawer, List/Board/Table views, `StatsDialog`, editorial `Wrapped`
+  slides & Story Poster, and Bit's `Speech` & `UpdateBubble` overlays with consistent obsidian
+  surfaces, crisp 1 px hairlines, semantic accent rims, subtle frosted gradients, and clean
+  typography across Windows and Linux fonts.
+- **Frameless acrobatic loading and seamless Bit update/landing handoffs.** Replaced the boxed
+  loading card with a full-stage frameless sky where Bit performs continuous C¹-smooth figure-8
+  flights, 360° flip-loops, and 10°-step 3D corkscrew barrel spins leaving a glowing stardust
+  comet trail above a minimal floating progress ribbon. When discovery finishes, the HUD ribbon
+  cross-fade dissolves while Bit carries its exact coordinate, logical scale, and comet wake
+  straight into either a 3D perspective spotlight rush (`UpdateSpotlight` + transparent spring
+  pop-in `UpdateBubble` with copy/dismiss reactions) when an update is waiting, or a graceful
+  curved jetpack landing right onto its saved/home ledge when up to date.
+- **Richer Bit mid-air hover, aerodynamic gliding, and multi-stage falling.** Upgraded Bit's
+  suspended mid-air hover with dual-harmonic buoyancy, breathing thruster flames, elliptical cyan
+  hover-cushion ripples, curious downward peeks, natural blinks, friendly waves, and spontaneous
+  360° mid-air twirls. Upgraded glides with spring-smoothed aerodynamic banking (`air_lean`),
+  S-curve swoops, and outer-glow ribbon trails; upgraded tall falls with 3 expressive phases
+  (drop shock, wind-rush speed lines, last-instant emergency jetpack brace flare) plus dust and
+  shock-ring touchdown feedback.
+- **Faster CI and test reliability (#2).** Parallelized tests with `pytest-xdist`, enabled `uv`
+  caching in GitHub Actions, fixed Windows desktop CI lists and `actor.py` / `UNREADABLE` test
+  isolation leaks, and fixed `test_wall_impact_squash_motion_trails_rings_and_floor_skid` so
+  right-wall impact rings are triggered deterministically regardless of Qt/PySide6 dock metrics.
+
 ## 0.3.2
 
 - **Multiple Claude Code account profiles and cross-CLI handover (#1).** Configure multiple
