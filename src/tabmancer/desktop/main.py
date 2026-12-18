@@ -752,7 +752,7 @@ class MainWindow(QMainWindow):
         # As tall from the start as with the plan limits in it (their ▰▱ from a fallback font where the UI's has
         # none, a little taller): they come in a moment after the list (the loading card's quick first reading),
         # and the top bar growing then would push every panel, and Bit's floors, down under the eye.
-        self.usage.setText(parts_html([("▰▱", "muted"), (" 0%", "bold muted")]))
+        self.usage.setText(parts_html([("● ▲ ▰▱ · ", "muted"), ("0%", "bold muted")]))
         self.usage.setMinimumHeight(self.usage.sizeHint().height())
         self.usage.setText("")
         self.live = LiveDot()  # its dot alone drawn again as it breathes
@@ -762,6 +762,8 @@ class MainWindow(QMainWindow):
         row.addWidget(self.info, 1)
         for part in (self.pills, self.account, self.usage, self.live, self.clock):
             row.addWidget(part)
+        # Lock topbar height so rich-text glyphs (account/usage/status) never shift panels by 1px on Linux fonts
+        self.topbar.setFixedHeight(max(34, self.topbar.sizeHint().height() + 2))
         column.addWidget(self.topbar)
         self.toolbar = self.build_toolbar()
         column.addWidget(self.toolbar)

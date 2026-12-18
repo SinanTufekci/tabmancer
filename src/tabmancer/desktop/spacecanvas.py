@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import PurePosixPath, PureWindowsPath
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
@@ -70,18 +70,21 @@ def session_project_name(cwd: str, *, team_project: str = "", fallback_title: st
         return team_project
     if not cwd:
         return fallback_title
-    parts = Path(cwd).parts
+    is_win = "\\" in cwd or (len(cwd) >= 2 and cwd[1] == ":" and cwd[0].isalpha())
+    path_cls = PureWindowsPath if is_win else PurePosixPath
+    parsed = path_cls(cwd)
+    parts = parsed.parts
     for idx in range(len(parts) - 1):
         if parts[idx].casefold() == ".claude" and parts[idx + 1].casefold() == "worktrees":
-            parent_name = Path(*parts[:idx]).name if idx > 0 else ""
+            parent_name = path_cls(*parts[:idx]).name if idx > 0 else ""
             if parent_name:
                 return parent_name
     if any(p.casefold().startswith("tabmancer-bus") for p in parts) and fallback_title:
         return fallback_title
-    leaf = Path(cwd).name
+    leaf = parsed.name
     if leaf:
         return leaf
-    return fallback_title or Path(cwd).drive or cwd
+    return fallback_title or parsed.drive or cwd
 
 
 class GlassCard(QFrame):

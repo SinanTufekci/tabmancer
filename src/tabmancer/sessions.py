@@ -171,16 +171,24 @@ SENSITIVE = {"mcp__claude_ai_Gmail__": "mail", "mcp__claude_ai_Google_Drive__": 
 NOT_SENSITIVE = ("mcp__claude_ai_Claude_Docs__",)
 
 
+def _path_leaf(path: str) -> str:
+    """Basename handling both POSIX and Windows separators across platforms."""
+    cleaned = path.replace("\\", "/").rstrip("/")
+    return cleaned.rsplit("/", 1)[-1] if cleaned else ""
+
+
 def _tool_action(name: str, inp: dict) -> str:
     """Compact human label for a tool_use block (e.g. 'Edit auth.ts', 'Run pytest', 'Msg -> api')."""
     if not name:
         return ""
     if name in EDIT_TOOLS:
         path = str(inp.get("file_path") or inp.get("notebook_path") or "")
-        return f"Edit {Path(path).name}" if path else "Editing"
+        leaf = _path_leaf(path)
+        return f"Edit {leaf}" if leaf else "Editing"
     if name == "Read":
         path = str(inp.get("file_path") or "")
-        return f"Read {Path(path).name}" if path else "Reading"
+        leaf = _path_leaf(path)
+        return f"Read {leaf}" if leaf else "Reading"
     if name == "Bash":
         cmd = " ".join(str(inp.get("command") or "").split())
         if not cmd or keep_warm_seconds(cmd) is not None:

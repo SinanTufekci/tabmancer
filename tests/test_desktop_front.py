@@ -327,6 +327,12 @@ def test_a_session_needing_you_sends_bit_to_its_card_on_the_board_and_to_its_row
     shown.tabifyDockWidget(shown.docks["Sessions"], shown.docks["Preview"])
     shown.docks["Preview"].raise_()  # the Sessions panel behind a tab
     qapp.processEvents()
+    # On platforms where tabifying hides Bit's previous floor immediately, settle onto a visible floor first
+    for _ in range(120):
+        if life.on is not None and not life.slim():
+            break
+        pet.step()
+        pet.ticker.stop()
     assert shown.spot_of(other.session_id) is None
     taking(shown, other)  # at work again...
     aim_now(shown)
