@@ -151,6 +151,13 @@ def wait(qapp, ok, seconds=30.0):
 def read(qapp, shown):
     shown.poll()
     wait(qapp, lambda: not shown.waiting)
+    # If loading ran long enough to launch a sky-to-ledge glide, settle touchdown before resting-floor checks
+    if shown.pet.life.hover_sky_landing:
+        for _ in range(45):
+            if not shown.pet.life.hover_sky_landing:
+                break
+            shown.pet.step()
+            shown.pet.ticker.stop()
     qapp.processEvents()
 
 
@@ -994,13 +1001,11 @@ def test_the_loading_card_says_how_many_transcripts_are_read_and_draws_its_line_
     assert card.sub_words().startswith("3 of 10 transcripts")
     assert math.isclose(card.share(), loading.SESSIONS_SHARE * 0.3)
     picture = card.grab().toImage()
-    line_y, left, right = 95, card.text_left(), card.width() - 26
+    line_y, left, right = card.progress_y(), card.text_left(), card.text_right()
     assert picture.pixelColor(left + 4, line_y).name() == shown.accent.lower()  # filled to 0.85 × 3/10
     assert picture.pixelColor(left + int((right - left) * 0.2), line_y).name() == shown.accent.lower()
-    assert picture.pixelColor(left + int((right - left) * 0.3), line_y).name() == look.LINE.lower()
-    bit = card.bit.width() * loading.BIT_SCALE
-    assert left == loading.GAP * 2 + bit  # the words right of Bit
-    assert picture.pixelColor(left - 4, line_y).name() == look.PANEL.lower()
+    assert picture.pixelColor(left + int((right - left) * 0.35), line_y).name() == look.LINE.lower()
+    assert picture.pixelColor(left - 6, line_y).name() not in (shown.accent.lower(), look.LINE.lower())  # frameless stage
     shown.reading_told("teams", 0, 0)
     assert card.step == "teams" and card.of == 10 and card.sub_words() == "10 of 10 transcripts read · now your teams"
     assert math.isclose(card.share(), loading.SESSIONS_SHARE + (1 - loading.SESSIONS_SHARE) / 2)
@@ -1012,7 +1017,7 @@ def test_the_loading_card_says_how_many_transcripts_are_read_and_draws_its_line_
 def test_with_bit_away_the_loading_card_has_no_bit(qapp, window, monkeypatch):
     monkeypatch.setattr(bitpet, "saved_way", lambda: "away")
     shown = window()
-    assert not shown.loading.with_bit and shown.loading.text_left() == loading.GAP
+    assert not shown.loading.with_bit and not shown.loading._anim_timer.isActive()
 
 
 def test_a_failed_reading_says_the_systems_words_and_the_path_as_it_is(qapp, window, monkeypatch):
@@ -1049,10 +1054,13 @@ def test_a_first_reading_that_fails_says_why_with_try_again_and_bit_steps_out_me
     read(qapp, shown)
     assert shown.loading is card and card.error == "OSError: the disk went away" and card.isVisible()
     assert card.again.isVisibleTo(card) and card.sub_words() == loading.FAILED_SUB
-    assert not card.with_bit and card.text_left() == loading.GAP  # Bit on its floors, not twice
+    assert not card.with_bit and not card._anim_timer.isActive()  # Bit on its floors, not twice
     assert not shown.pet.isHidden() and shown.info.text().startswith("Could not read the sessions")
     assert look.AMBER in shown.info.styleSheet()
-    assert card.grab().toImage().pixelColor(card.width() - 40, 95).name() == look.PANEL.lower()  # no line
+    assert card.grab().toImage().pixelColor(card.text_right() - 10, card.progress_y()).name() not in (
+        shown.accent.lower(),
+        look.LINE.lower(),
+    )  # no line
     broken[0] = False
     QTest.mouseClick(card.again, Qt.MouseButton.LeftButton)
     assert shown.waiting  # Try again: read now

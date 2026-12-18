@@ -2078,6 +2078,10 @@ class GraphSpace(QWidget):
         nodes = self.space.nodes
         self.labels = {}
         if not self.space.alive():
+            win = self.window()
+            loading_overlay = getattr(win, "loading", None) if win is not None else None
+            if loading_overlay is not None and loading_overlay.isVisible():
+                return
             p.setFont(ui_px(12))
             p.setPen(QColor(look.MUTED))
             words = (READING if not self.read else NO_TEAMS if not self.teams_known

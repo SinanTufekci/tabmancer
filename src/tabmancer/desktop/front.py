@@ -491,7 +491,7 @@ class WindowFront(QObject):
         window = self.window()
         window.engine.newer(version, command)
         if not window.demo:
-            window.show_update_bubble(version, command)
+            window.show_update_bubble(version, command, defer_while_loading=True)
 
     def show_newer(self, version: str) -> None:
         """Beside the name in the top bar while the window is open, as the terminal's top bar has it."""

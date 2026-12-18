@@ -12,10 +12,11 @@ import threading
 import webbrowser
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -283,14 +284,88 @@ class TourOverlay(QWidget):
         p.end()
 
 
+class UpdateSpotlight(QWidget):
+    """Click-through atmospheric radial vignette behind giant Bit & UpdateBubble so Space Canvas
+    nodes gently recede into cinematic depth during an update announcement."""
+
+    def __init__(self, parent: QWidget, accent: str) -> None:
+        super().__init__(parent)
+        self.accent = accent
+        self.setObjectName("bit-update-spotlight")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._alpha = 0.0
+        self._target = 1.0
+        self._focus = QPointF(parent.width() / 2.0, parent.height() * 0.56)
+        self._timer = QTimer(self)
+        self._timer.setInterval(24)
+        self._timer.timeout.connect(self._step)
+        self.setGeometry(parent.rect())
+
+    def set_focus(self, center: QPointF) -> None:
+        self._focus = QPointF(center)
+        self.update()
+
+    def fade_in(self) -> None:
+        self._target = 1.0
+        self.setGeometry(self.parentWidget().rect())
+        self.show()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def fade_out(self) -> None:
+        self._target = 0.0
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def _step(self) -> None:
+        step = 0.14
+        if self._alpha < self._target:
+            self._alpha = min(self._target, self._alpha + step)
+        elif self._alpha > self._target:
+            self._alpha = max(self._target, self._alpha - step)
+        self.update()
+        if abs(self._alpha - self._target) < 0.005:
+            self._timer.stop()
+            if self._target <= 0.0:
+                self.hide()
+                self.deleteLater()
+
+    def paintEvent(self, _event) -> None:
+        if self._alpha <= 0.01:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        # Soft radial vignette: gentle center dim + deeper perimeter focus
+        vig = QRadialGradient(self._focus, max(w, h) * 0.72)
+        vig.setColorAt(0.0, QColor(9, 9, 13, int(92 * self._alpha)))
+        vig.setColorAt(0.45, QColor(9, 9, 13, int(132 * self._alpha)))
+        vig.setColorAt(1.0, QColor(7, 7, 10, int(168 * self._alpha)))
+        p.fillRect(self.rect(), vig)
+        # Warm studio key-light halo behind giant Bit
+        ac = QColor(self.accent)
+        glow_r = 210.0
+        glow = QRadialGradient(self._focus, glow_r)
+        glow.setColorAt(0.0, QColor(ac.red(), ac.green(), ac.blue(), int(54 * self._alpha)))
+        glow.setColorAt(0.55, QColor(ac.red(), ac.green(), ac.blue(), int(16 * self._alpha)))
+        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(glow)
+        p.drawEllipse(self._focus, glow_r, glow_r)
+        p.end()
+
+
 class UpdateBubble(QWidget):
-    """Bit's interactive speech-bubble update prompt: flies close to Bit, asks before upgrading,
-    opens verified GitHub release notes, and runs only the allowlisted local package-manager argv."""
+    """Bit's Obsidian Hairline speech-bubble update prompt: springs cleanly upward out of Bit's
+    antenna with zero background artefacts, shows a styled version badge and recessed command chip,
+    and runs only the allowlisted local package-manager argv from updates.upgrade_argv()."""
 
     closed = Signal()
     _upgrade_done = Signal(bool, str)
 
     TAIL_H = 12
+    SHADOW_PAD = 10
 
     def __init__(self, parent: QWidget, accent: str, version: str, command: str) -> None:
         super().__init__(parent)
@@ -303,36 +378,75 @@ class UpdateBubble(QWidget):
         self._pop_steps = 12
         self._pop_idx = 12
         self._pop_snap: QPixmap | None = None
+        self._last_bit_rect: QRect | None = None
+        self._steady_size: QSize | None = None
         self._pop_timer = QTimer(self)
-        self._pop_timer.setInterval(24)
+        self._pop_timer.setInterval(22)
         self._pop_timer.timeout.connect(self.step_pop)
         self.setObjectName("bit-update-bubble")
-        self.setFixedWidth(404)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFixedWidth(428)
         self._upgrade_done.connect(self._on_upgrade_done)
 
+        pad = self.SHADOW_PAD
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 14 + self.TAIL_H)
-        root.setSpacing(8)
+        root.setContentsMargins(pad + 18, pad + 16, pad + 18, pad + 14 + self.TAIL_H)
+        root.setSpacing(9)
 
+        ac = QColor(accent)
         tag_row = QHBoxLayout()
         tag_row.setContentsMargins(0, 0, 0, 0)
-        tag = QLabel(f"✦ UPDATE AVAILABLE · v{__version__} → v{version}")
-        tag.setFont(look.font(8.0, bold=True))
-        tag.setStyleSheet(f"color: {accent}; background: transparent; letter-spacing: 0.5px;")
+        tag_row.setSpacing(8)
+        tag = QLabel("✦ NEW RELEASE")
+        tag.setFont(look.font(7.8, bold=True))
+        tag.setStyleSheet(
+            f"color: {accent}; background: rgba({ac.red()}, {ac.green()}, {ac.blue()}, 24);"
+            f" border: 1px solid rgba({ac.red()}, {ac.green()}, {ac.blue()}, 82);"
+            f" border-radius: {look.RADIUS_SMALL}px; padding: 2px 7px; letter-spacing: 0.5px;"
+        )
+        ver_lbl = QLabel(
+            f'<span style="color:{look.MUTED};">v{__version__}</span>'
+            f'<span style="color:{look.DIM};"> → </span>'
+            f'<span style="color:{look.TEXT}; font-weight:600;">v{version}</span>'
+        )
+        ver_lbl.setFont(look.font(8.2))
+        ver_lbl.setStyleSheet(
+            f"background: {look.RAISED}; border: 1px solid {look.LINE};"
+            f" border-radius: {look.RADIUS_SMALL}px; padding: 2px 8px;"
+        )
         tag_row.addWidget(tag)
         tag_row.addStretch(1)
+        tag_row.addWidget(ver_lbl)
         root.addLayout(tag_row)
 
         self.title_lbl = QLabel(f"Hey! tabmancer {version} is out — want to update?")
-        self.title_lbl.setFont(look.ui_font(10.6, bold=True))
+        self.title_lbl.setFont(look.ui_font(10.8, bold=True))
         self.title_lbl.setWordWrap(True)
         self.title_lbl.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
         root.addWidget(self.title_lbl)
 
-        self.detail_lbl = QLabel(
-            f"Runs locally only when you confirm:\n{command}"
+        self.cmd_box = QFrame(self)
+        self.cmd_box.setObjectName("update-cmd-box")
+        self.cmd_box.setStyleSheet(
+            f"QFrame#update-cmd-box {{ background: #0e0e13; border: 1px solid {look.LINE};"
+            f" border-radius: {look.RADIUS_SMALL}px; }}"
         )
-        self.detail_lbl.setFont(look.font(8.4))
+        cmd_row = QHBoxLayout(self.cmd_box)
+        cmd_row.setContentsMargins(10, 6, 10, 6)
+        cmd_row.setSpacing(6)
+        prompt_lbl = QLabel("$")
+        prompt_lbl.setFont(look.font(8.6, bold=True))
+        prompt_lbl.setStyleSheet(f"color: {accent}; background: transparent; border: none;")
+        self.cmd_lbl = QLabel(command)
+        self.cmd_lbl.setFont(look.font(8.5))
+        self.cmd_lbl.setStyleSheet(f"color: {look.TEXT}; background: transparent; border: none;")
+        self.cmd_lbl.setWordWrap(True)
+        cmd_row.addWidget(prompt_lbl, 0, Qt.AlignmentFlag.AlignTop)
+        cmd_row.addWidget(self.cmd_lbl, 1)
+        root.addWidget(self.cmd_box)
+
+        self.detail_lbl = QLabel("Runs locally only when you confirm.")
+        self.detail_lbl.setFont(look.ui_font(8.4))
         self.detail_lbl.setWordWrap(True)
         self.detail_lbl.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
         root.addWidget(self.detail_lbl)
@@ -366,33 +480,51 @@ class UpdateBubble(QWidget):
         root.addLayout(btns)
 
         self.adjustSize()
+        self._steady_size = self.size()
 
     def anchor_over(self, bit_rect: QRect | None = None) -> None:
-        """Position speech bubble directly above Bit (or centered near bottom HUD if Bit is away)."""
+        """Position speech bubble cleanly above Bit (bottom-anchored so it never drops onto Bit)."""
         host = self.parentWidget()
         if host is None:
             return
+        if bit_rect is not None and not bit_rect.isNull():
+            self._last_bit_rect = QRect(bit_rect)
+        ref_rect = self._last_bit_rect
         w, h = host.width(), host.height()
-        cw = min(404, max(280, w - 28))
+        cw = min(428, max(280, w - 28))
         if self.width() != cw:
             self.setFixedWidth(cw)
-        ch = self.sizeHint().height()
+        if self._pop >= 1.0 or self._steady_size is None:
+            ch = self.sizeHint().height()
+            self._steady_size = QSize(cw, ch)
+        else:
+            ch = self._steady_size.height()
         self.resize(cw, ch)
-        if bit_rect is not None and not bit_rect.isNull():
-            cx = bit_rect.center().x()
-            x = max(16, min(w - cw - 16, cx - cw // 2))
-            y = max(62, bit_rect.top() - ch - 4)
+        if ref_rect is not None and not ref_rect.isNull():
+            cx = ref_rect.center().x()
+            x = max(12, min(w - cw - 12, cx - cw // 2))
+            # Tail tip sits cleanly ~10px above Bit's antenna top
+            y = max(52, ref_rect.top() - ch + self.SHADOW_PAD - 8)
         else:
             x = (w - cw) // 2
-            y = max(72, h - ch - 118)
+            y = max(68, h - ch - 112)
         self.move(x, y)
 
     def _set_children_visible(self, visible: bool) -> None:
         for child in self.findChildren(QWidget):
             child.setVisible(visible)
 
+    def _capture_transparent_snap(self) -> QPixmap:
+        """Render the full bubble + children onto a 100% transparent ARGB pixmap (zero grey box!)."""
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        snap = QPixmap(round(self.width() * dpr), round(self.height() * dpr))
+        snap.setDevicePixelRatio(dpr)
+        snap.fill(Qt.GlobalColor.transparent)
+        self.render(snap, QPoint(0, 0))
+        return snap
+
     def pop_in(self, steps: int = 12) -> None:
-        """Grow the speech bubble smoothly upward out of Bit's antenna with a gentle spring bounce."""
+        """Grow the speech bubble smoothly upward out of Bit's antenna with a clean spring bounce."""
         self._pop_timer.stop()
         self._pop_steps = max(2, steps)
         self._pop_idx = 0
@@ -400,10 +532,11 @@ class UpdateBubble(QWidget):
         self._pop_snap = None
         self._set_children_visible(True)
         self.adjustSize()
+        self._steady_size = self.size()
+        self.anchor_over(self._last_bit_rect)
         self.show()
         self.raise_()
-        # Grab one crisp snapshot of the finished layout so text never reflows during scale-up
-        self._pop_snap = self.grab()
+        self._pop_snap = self._capture_transparent_snap()
         self._set_children_visible(False)
         self._pop = 0.08
         self.update()
@@ -420,6 +553,7 @@ class UpdateBubble(QWidget):
             self._pop_snap = None
             self._pop_timer.stop()
             self._set_children_visible(True)
+            self.anchor_over(self._last_bit_rect)
         else:
             self._pop = self._pop_idx / self._pop_steps
         self.raise_()
@@ -430,7 +564,7 @@ class UpdateBubble(QWidget):
             return
         if not self.argv:
             QApplication.clipboard().setText(self.command)
-            self.detail_lbl.setText(f"Copied to clipboard:\n{self.command}")
+            self.detail_lbl.setText("Copied to clipboard — paste in your terminal to upgrade.")
             self.update_btn.setText("Copied ✓")
             return
         self._running = True
@@ -478,6 +612,8 @@ class UpdateBubble(QWidget):
             self.update_btn.setText("Copy command")
             self.later_btn.setText("Close")
         self.adjustSize()
+        self._steady_size = self.size()
+        self.anchor_over(self._last_bit_rect)
 
     def dismiss(self) -> None:
         self._pop_timer.stop()
@@ -490,32 +626,50 @@ class UpdateBubble(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self._pop < 1.0 and self._pop_snap is not None:
-            # Spring ease-out-back scaling upward from the speech-bubble tail tip (bottom center)
             u = max(0.0, min(1.0, self._pop))
             c1, c3 = 1.70158, 2.70158
             eased = 1.0 + c3 * ((u - 1.0) ** 3) + c1 * ((u - 1.0) ** 2)
-            s = max(0.12, 0.14 + 0.86 * eased)
-            p.setOpacity(min(1.0, u * 2.4))
+            s = max(0.16, 0.18 + 0.82 * eased)
+            p.setOpacity(min(1.0, u * 3.6))
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            p.translate(self.width() / 2.0, float(self.height()))
+            pivot_y = float(self.height() - self.SHADOW_PAD)
+            p.translate(self.width() / 2.0, pivot_y)
             p.scale(s, s)
-            p.translate(-self.width() / 2.0, -float(self.height()))
+            p.translate(-self.width() / 2.0, -pivot_y)
             p.drawPixmap(0, 0, self._pop_snap)
             p.end()
             return
-        body = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - self.TAIL_H - 2.0)
+
+        pad = float(self.SHADOW_PAD)
+        body = QRectF(pad, pad, self.width() - pad * 2.0, self.height() - pad * 2.0 - self.TAIL_H)
         cx = self.width() / 2.0
         tail = QPolygonF([
             QPointF(cx - 10.0, body.bottom() - 1.0),
             QPointF(cx, body.bottom() + self.TAIL_H - 1.0),
             QPointF(cx + 10.0, body.bottom() - 1.0),
         ])
-        path = QPainterPath()
-        path.addRoundedRect(body, float(look.RADIUS), float(look.RADIUS))
+        body_path = QPainterPath()
+        body_path.addRoundedRect(body, float(look.RADIUS), float(look.RADIUS))
         tail_path = QPainterPath()
         tail_path.addPolygon(tail)
-        merged = path.united(tail_path)
-        p.fillPath(merged, QColor(20, 21, 28, 248))
-        p.setPen(QPen(QColor(self.accent), 1.3))
+        merged = body_path.united(tail_path)
+
+        # Soft multi-layer ambient drop shadow for clean separation over Space Canvas
+        p.setPen(Qt.PenStyle.NoPen)
+        for spread, alpha in ((6.0, 26), (3.5, 48), (1.5, 72)):
+            sh = QPainterPath()
+            sh.addRoundedRect(body.adjusted(-spread, -spread + 3.0, spread, spread + 4.0),
+                              float(look.RADIUS) + spread * 0.5, float(look.RADIUS) + spread * 0.5)
+            p.fillPath(sh, QColor(0, 0, 0, alpha))
+
+        # Obsidian Hairline surface + subtle copper top rim
+        p.fillPath(merged, QColor(21, 21, 28, 250))
+        p.save()
+        p.setClipPath(body_path)
+        p.fillRect(QRectF(body.left(), body.top(), body.width(), 2.2), QColor(self.accent))
+        p.restore()
+
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(look.EDGE_STRONG), 1.0))
         p.drawPath(merged)
         p.end()

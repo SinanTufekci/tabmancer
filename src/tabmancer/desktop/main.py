@@ -449,6 +449,8 @@ class MainWindow(QMainWindow):
         self._update_checker: threading.Thread | None = None
         self._tour: tour.TourOverlay | None = None
         self._update_bubble: tour.UpdateBubble | None = None
+        self._update_spotlight: tour.UpdateSpotlight | None = None
+        self._pending_update: tuple[str, str] | None = None
         self.opener = Opener(self, update=not demo)  # Enter, j and m: what they keep, and their threads
         self.opener.said.connect(self.say_note)
         self.opener.opened.connect(self.took_open)
@@ -1119,12 +1121,37 @@ class MainWindow(QMainWindow):
         self.info.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
 
     def loaded(self) -> None:
-        """The first reading in: the card goes, Bit steps onto its floors."""
+        """The first reading in: the loading stage clears, and Bit breaks seamlessly out of its distant
+        acrobatic loop at its exact live coordinate & depth scale — either rocketing forward in 3D
+        perspective into the update spotlight if a release is waiting, or gliding smoothly down onto
+        its home ledge when no update is waiting."""
+        launch_from: QPoint | None = None
+        launch_scale: float | None = None
+        trail_points: list[tuple[QPoint, bool]] | None = None
+        had_sky_flight = False
         if self.loading is not None:
+            if self.loading.with_bit and self.loading.isVisible():
+                had_sky_flight = self.loading._tick >= 4
+                if self.loading._tick >= 1 or self._pending_update is not None:
+                    launch_from = self.loading.bit_center_global()
+                    launch_scale = self.loading.bit_scale()
+                    trail_points = self.loading.bit_trail_global()
             self.loading.hide()
             self.loading.deleteLater()
             self.loading = None
         self.pet.show()
+        if self._pending_update is not None:
+            ver, cmd = self._pending_update
+            self._pending_update = None
+            self.show_update_bubble(
+                ver, cmd, launch_from=launch_from, launch_scale=launch_scale, trail_points=trail_points
+            )
+        elif had_sky_flight and launch_from is not None:
+            self.pet.land_from_sky(
+                launch_from,
+                zoom_from=(launch_scale if launch_scale is not None else 0.8),
+                trail_points=trail_points,
+            )
 
     # --- narrowing --------------------------------------------------------------------------------
 
@@ -2798,6 +2825,10 @@ class MainWindow(QMainWindow):
         self.fit_accounts()
         if self._tour is not None and self._tour.isVisible():
             self._tour.reposition()
+        if self._update_spotlight is not None and self._update_spotlight.isVisible():
+            self._update_spotlight.setGeometry(self.rect())
+            if not self.pet.at.isNull():
+                self._update_spotlight.set_focus(QPointF(self.pet.at.center()))
         if self._update_bubble is not None and self._update_bubble.isVisible():
             self._update_bubble.anchor_over(self.pet.at if not self.pet.at.isNull() else None)
 
@@ -2848,24 +2879,53 @@ class MainWindow(QMainWindow):
             return
         self.say(f"You're on the latest tabmancer ({__version__}).", 5, look.GREEN)
 
-    def show_update_bubble(self, version: str, command: str) -> None:
-        """Fly Bit right up to the screen (growing big as it approaches!), then pop open the
-        interactive speech-bubble card right above giant Bit."""
+    def show_update_bubble(
+        self,
+        version: str,
+        command: str,
+        *,
+        defer_while_loading: bool = False,
+        launch_from: QPoint | None = None,
+        launch_scale: float | None = None,
+        trail_points: list[tuple[QPoint, bool]] | None = None,
+    ) -> None:
+        """Fly Bit into a warm spotlight close-up (breaking straight out of its distant acrobatic
+        loading flight if an update arrived during startup, or rushing in from deep space otherwise),
+        then spring open the Obsidian UpdateBubble right above Bit's antenna."""
         if self.closed:
             return
+        if defer_while_loading and self.loading is not None and self.loading.isVisible():
+            self._pending_update = (version, command)
+            return
+        self._pending_update = None
         if self._update_bubble is not None:
             self._update_bubble.dismiss()
+        if self._update_spotlight is not None:
+            self._update_spotlight.fade_out()
+            self._update_spotlight = None
         if getattr(self, "_update_wait", None) is not None:
             self._update_wait.stop()
             self._update_wait = None
-        # Fly Bit in from deep space (0.14x -> 2.65x perspective rush!) right up to the screen!
-        zoom = 2.65
-        target_local = QPoint(self.width() // 2, max(265, int(self.height() * 0.69)))
+        zoom = 2.35
+        target_local = QPoint(self.width() // 2, max(295, int(self.height() * 0.70)))
         target_global = self.mapToGlobal(target_local)
-        flew = self.pet.fly_to(target_global, exact=True, quick=True, hold_frames=460,
-                               zoom_to=zoom, from_space=True)
+        spotlight = tour.UpdateSpotlight(self, self.accent)
+        spotlight.set_focus(QPointF(target_local))
+        self._update_spotlight = spotlight
+        spotlight.fade_in()
+        flew = self.pet.fly_to(
+            target_global,
+            exact=True,
+            quick=True,
+            hold_frames=460,
+            zoom_to=zoom,
+            from_space=(launch_from is None),
+            start_global=launch_from,
+            zoom_from=(launch_scale if launch_scale is not None else (0.76 if launch_from is not None else None)),
+            trail_points=trail_points,
+        )
         sw, sh = round(bitpet.SPRITE_W * zoom), round(bitpet.SPRITE_H * zoom)
-        anchor_rect = (QRect(target_local.x() - sw // 2, target_local.y() - sh // 2 + 6, sw, sh)
+        anchor_rect = (QRect(target_local.x() - sw // 2, target_local.y() - sh // 2 + 4, sw, sh)
                        if flew else (self.pet.at if not self.pet.at.isNull() else None))
         bubble = tour.UpdateBubble(self, self.accent, version, command)
         bubble.closed.connect(self._update_bubble_closed)
@@ -2874,8 +2934,11 @@ class MainWindow(QMainWindow):
         if not flew:
             bubble.show()
             bubble.raise_()
+            if self.pet.stage is not None:
+                self.pet.stage.raise_all()
             return
-        # Wait until Bit finishes zooming up close to the glass, then pop/grow the speech bubble open!
+        if self.pet.stage is not None:
+            self.pet.stage.raise_all()
         wait = QTimer(self)
         wait.setInterval(25)
 
@@ -2889,7 +2952,11 @@ class MainWindow(QMainWindow):
                 self.pet.hush()
                 if not self.pet.at.isNull():
                     bubble.anchor_over(self.pet.at)
+                    if self._update_spotlight is not None:
+                        self._update_spotlight.set_focus(QPointF(self.pet.at.center()))
                 bubble.pop_in()
+                if self.pet.stage is not None:
+                    self.pet.stage.raise_all()
 
         wait.timeout.connect(_check_arrival)
         self._update_wait = wait
@@ -2900,6 +2967,9 @@ class MainWindow(QMainWindow):
             self._update_wait.stop()
             self._update_wait = None
         self._update_bubble = None
+        if self._update_spotlight is not None:
+            self._update_spotlight.fade_out()
+            self._update_spotlight = None
         self.pet.end_closeup()
 
     def changeEvent(self, event) -> None:

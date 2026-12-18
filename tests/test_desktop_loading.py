@@ -49,7 +49,22 @@ def test_loading_card_animates_bit_across_steps_and_stops_cleanly(qapp, monkeypa
 
     card.told(SESSIONS_STEP, 5, 10)
     assert pytest.approx(card.share()) == loading.SESSIONS_SHARE * 0.5
-    assert card.text_left() == loading.GAP * 2 + card.bit.width() * loading.BIT_SCALE
+    assert card.size() == host.size()
+    assert 0 < card.text_left() < card.text_right() < card.width()
+    # Bit performs wide distant acrobatics across the sky with C1-continuous motion (no phase teleport)
+    xs = []
+    prev_pt = card.bit_center_local()
+    for i in range(40):
+        if i == 15:
+            card.told(TEAMS_STEP, 10, 10)
+        card._advance()
+        cur_pt = card.bit_center_local()
+        # No single-frame teleport even across step transitions
+        assert (cur_pt - prev_pt).manhattanLength() < 45.0
+        prev_pt = cur_pt
+        xs.append(cur_pt.x())
+        assert 0.55 <= card.bit_scale() <= 1.05
+    assert max(xs) - min(xs) > 60.0
     assert not card.grab().toImage().isNull()
 
     card.told(TEAMS_STEP, 0, 0)
@@ -91,7 +106,8 @@ def test_loading_card_respects_motion_off_and_no_bit(qapp, monkeypatch) -> None:
     monkeypatch.setattr(teamgraph, "motion", lambda: "full")
     quiet_card = loading.LoadingCard(host, look.ACCENT, with_bit=False)
     qapp.processEvents()
-    assert quiet_card.text_left() == loading.GAP
+    assert not quiet_card.with_bit
+    assert quiet_card.size() == host.size()
     assert not quiet_card._anim_timer.isActive()
     assert not quiet_card.grab().toImage().isNull()
 
@@ -101,7 +117,7 @@ def test_loading_card_respects_motion_off_and_no_bit(qapp, monkeypatch) -> None:
 
 
 def test_loading_card_failure_state_narrow_resize_and_retry(qapp, monkeypatch) -> None:
-    """failed() stops animation, clears Bit stage so text_left() == GAP, shows Try again inside narrow parents,
+    """failed() stops animation, clears Bit stage, shows Try again inside narrow parents,
     and recovers cleanly when told() is called after retry."""
     monkeypatch.setattr(teamgraph, "motion", lambda: "full")
     host = QWidget()
@@ -109,7 +125,8 @@ def test_loading_card_failure_state_narrow_resize_and_retry(qapp, monkeypatch) -
     card = loading.LoadingCard(host, look.ACCENT, with_bit=True)
     host.show()
     qapp.processEvents()
-    assert card.width() == 328  # 360 - 32
+    assert card.size() == host.size()
+    assert card.text_right() - card.text_left() <= 360 - 64
 
     retries: list[bool] = []
     card.retry.connect(lambda: retries.append(True))
@@ -117,7 +134,6 @@ def test_loading_card_failure_state_narrow_resize_and_retry(qapp, monkeypatch) -
     card.failed("Permission denied: C:\\Users\\test\\.claude")
     assert card.error.startswith("Permission denied")
     assert not card.with_bit
-    assert card.text_left() == loading.GAP
     assert not card._anim_timer.isActive()
     assert card.again.isVisibleTo(card)
     assert card.sub_words() == loading.FAILED_SUB
@@ -133,3 +149,98 @@ def test_loading_card_failure_state_narrow_resize_and_retry(qapp, monkeypatch) -
     host.close()
     host.deleteLater()
     qapp.processEvents()
+
+
+def test_loading_to_update_seamless_handoff_and_clean_bubble_anchor(qapp, tmp_path, monkeypatch) -> None:
+    """An update discovered during startup loading queues cleanly, then launches Bit right out of
+    LoadingCard on loaded() with UpdateSpotlight and a bottom-anchored UpdateBubble."""
+    from tabmancer.desktop import frame, tour
+    from tabmancer.desktop import main as desktop_main
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    with frame.made_up_world(True):
+        win = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1320, 820)
+            win.show()
+            qapp.processEvents()
+            assert win.loading is not None and win.loading.isVisible()
+
+            # Deferred update during loading waits until loaded() instead of interrupting loading
+            win.show_update_bubble("0.9.0", "uv tool upgrade tabmancer", defer_while_loading=True)
+            assert win._pending_update == ("0.9.0", "uv tool upgrade tabmancer")
+            assert win._update_bubble is None
+
+            # Once loading finishes, Bit seamlessly takes over and opens spotlight + UpdateBubble
+            win.loaded()
+            qapp.processEvents()
+            assert win.loading is None
+            assert win._pending_update is None
+            assert win._update_bubble is not None
+            assert win._update_spotlight is not None
+            assert isinstance(win._update_bubble, tour.UpdateBubble)
+
+            # UpdateBubble keeps its steady height and never drops onto Bit during pop_in()
+            win._update_bubble.pop_in(steps=4)
+            pop_y = win._update_bubble.y()
+            win._update_bubble.anchor_over()
+            assert abs(win._update_bubble.y() - pop_y) <= 2
+            for _ in range(5):
+                win._update_bubble.step_pop()
+            assert win._update_bubble._pop == 1.0
+            assert not win._update_bubble.grab().toImage().isNull()
+
+            win._update_bubble.dismiss()
+            qapp.processEvents()
+            assert win._update_bubble is None
+            assert win._update_spotlight is None
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()
+
+
+def test_loading_without_update_glides_bit_smoothly_to_ledge(qapp, tmp_path, monkeypatch) -> None:
+    """When initial loading finishes with NO update waiting, Bit breaks out of its distant acrobatic
+    loading spot and glides smoothly down onto a home ledge instead of teleporting to the floor."""
+    from tabmancer.desktop import frame
+    from tabmancer.desktop import main as desktop_main
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    with frame.made_up_world(True):
+        win = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1320, 820)
+            win.show()
+            qapp.processEvents()
+            assert win.loading is not None and win.loading.isVisible()
+            for _ in range(12):
+                win.loading._advance()
+            start_pt = win.loading.bit_center_global()
+            start_scale = win.loading.bit_scale()
+
+            win.loaded()
+            qapp.processEvents()
+            assert win.loading is None
+            assert win._update_bubble is None
+            assert win.pet.life.action == "hover"
+            assert win.pet.life.hover_sky_landing
+            # Starts at exact handoff scale & center without teleporting
+            assert pytest.approx(win.pet.life.scale(), abs=0.05) == start_scale
+            assert not win.pet.at.isNull()
+            win_start = win.mapFromGlobal(start_pt)
+            assert abs(win.pet.at.center().x() - win_start.x()) <= 18
+            assert abs(win.pet.at.center().y() - win_start.y()) <= 18
+
+            # Step through smooth sky landing until Bit touches down cleanly at scale 1.0
+            for _ in range(45):
+                win.pet.step()
+            assert not win.pet.life.hover_sky_landing
+            assert win.pet.life.on is not None
+            assert pytest.approx(win.pet.life.scale(), abs=0.01) == 1.0
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()
