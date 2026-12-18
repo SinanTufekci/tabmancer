@@ -62,11 +62,14 @@ def _freshen() -> None:
 def _for_good(path: Path, write: bool = False) -> bool:
     """A PermissionError that waiting will not end: a folder by that name, a read-only file or folder.
     Only one another process holds open ends, and only that is worth the wait."""
-    if path.is_dir():
+    try:
+        if path.is_dir():
+            return True
+        if write:
+            return (path.exists() and not os.access(path, os.W_OK)) or not os.access(path.parent, os.W_OK)
+        return not os.access(path, os.R_OK)
+    except OSError:
         return True
-    if write:
-        return (path.exists() and not os.access(path, os.W_OK)) or not os.access(path.parent, os.W_OK)
-    return not os.access(path, os.R_OK)
 
 
 def read_json(name: str, tries: int | None = None) -> object:

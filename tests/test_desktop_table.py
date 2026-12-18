@@ -176,23 +176,23 @@ def test_columns_drawn_wider_than_the_room_cut_the_title_not_the_last_column(qap
     other columns are counted short, so the title is given too much.)"""
     snap = by_state_world()
     snap.sessions["bg"] = running("bg", "shell", title="Watch the build and tell me when it breaks " * 2)
-    monkeypatch.setitem(rowwords.OTHER_COLUMNS, "picker", 30)
-    wide = shown_table(snap, width=900)
-    assert wide.squeeze > 0 and wide.listing.width == max(rowwords.TITLE_MIN, wide.width_now - wide.squeeze)
-    said = [rowwords.row(wide.listing, key, one) for key, one in rowwords.keys(wide.listing)]
-    assert wide.over(said) == 0  # as drawn (the team's pill aside: narrower than the background command's)
-    assert sum(wide.widths(said)) <= wide.viewport().width()
-    guess = table.Cells.cell  # a letter's width is a guess: in a wider family (DejaVu) one cut fell 7 px short
-    guessed = shown_table(snap, width=900)
-    with monkeypatch.context() as wider:  # the title's room as before, the cut guessed with letters too wide
-        wider.setattr(table.Cells, "cell", lambda cells: guess(cells) * 2.5)
-        guessed.show_rows()
-        said = [rowwords.row(guessed.listing, key, one) for key, one in rowwords.keys(guessed.listing)]
-        assert guessed.over(said) == 0  # measured again and cut again till it fits
-    calm = world()
-    wide.set(calm, shown_of(calm))  # the wide ones gone: the title gets its room back
-    assert wide.squeeze == 0 and wide.listing.width == wide.width_now
-    monkeypatch.undo()
+    with monkeypatch.context() as narrow:
+        narrow.setitem(rowwords.OTHER_COLUMNS, "picker", 30)
+        wide = shown_table(snap, width=900)
+        assert wide.squeeze > 0 and wide.listing.width == max(rowwords.TITLE_MIN, wide.width_now - wide.squeeze)
+        said = [rowwords.row(wide.listing, key, one) for key, one in rowwords.keys(wide.listing)]
+        assert wide.over(said) == 0  # as drawn (the team's pill aside: narrower than the background command's)
+        assert sum(wide.widths(said)) <= wide.viewport().width()
+        guess = table.Cells.cell  # a letter's width is a guess: in a wider family (DejaVu) one cut fell 7 px short
+        guessed = shown_table(snap, width=900)
+        with monkeypatch.context() as wider:  # the title's room as before, the cut guessed with letters too wide
+            wider.setattr(table.Cells, "cell", lambda cells: guess(cells) * 2.5)
+            guessed.show_rows()
+            said = [rowwords.row(guessed.listing, key, one) for key, one in rowwords.keys(guessed.listing)]
+            assert guessed.over(said) == 0  # measured again and cut again till it fits
+        calm = world()
+        wide.set(calm, shown_of(calm))  # the wide ones gone: the title gets its room back
+        assert wide.squeeze == 0 and wide.listing.width == wide.width_now
     roomy = shown_table(world(), width=1900)
     assert roomy.squeeze == 0 and roomy.listing.width == roomy.width_now
 
@@ -330,12 +330,12 @@ def test_the_arc_of_one_at_work_is_painted_again_at_each_tick(qapp, shown_table,
         shown.set_motion(motion)
         shown.tick(0.0)
         asked = []
-        monkeypatch.setattr(view, "update", lambda *rect, asked=asked: asked.append(rect))
-        shown.tick(0.3)
-        assert shown.phase == signs.phase_at(0.3)
-        cell = shown.visualRect(shown.grid.index(busy, status))
-        assert any(len(rect) == 1 and cell.contains(rect[0]) for rect in asked), motion  # its arc, in its cell
-        monkeypatch.undo()
+        with monkeypatch.context() as scoped:
+            scoped.setattr(view, "update", lambda *rect, asked=asked: asked.append(rect))
+            shown.tick(0.3)
+            assert shown.phase == signs.phase_at(0.3)
+            cell = shown.visualRect(shown.grid.index(busy, status))
+            assert any(len(rect) == 1 and cell.contains(rect[0]) for rect in asked), motion  # its arc, in its cell
 
 
 class Paints(QObject):

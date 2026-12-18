@@ -30,7 +30,7 @@ jobs:
         run: grep -qx "## ${GITHUB_REF_NAME#v}" CHANGELOG.md
       - run: uv sync --locked
       - run: uv run ruff check .
-      - run: uv run pytest -q
+      - run: uv run pytest -q -n auto --dist loadscope
       - run: uv build
       - run: uv publish --trusted-publishing always
 

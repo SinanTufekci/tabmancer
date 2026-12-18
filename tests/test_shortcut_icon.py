@@ -60,9 +60,9 @@ def test_with_no_ico_to_write_the_shortcut_keeps_windows_own_icon(monkeypatch):
     def refused():
         raise PermissionError("read-only")
 
-    monkeypatch.setattr(bithead, "write_ico", refused)
-    assert shortcuts._icon() == ""
-    monkeypatch.undo()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(bithead, "write_ico", refused)
+        assert shortcuts._icon() == ""
     assert shortcuts._icon() == str(bithead.ico_path())
 
 

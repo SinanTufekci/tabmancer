@@ -53,7 +53,7 @@ tabmancer-startup = "tabmancer.cli:startup_main"
 tabmancer-desktop = "tabmancer.cli:desktop_main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-xdist>=3.6", "ruff"]
 
 [tool.hatch.version]
 path = "src/tabmancer/__init__.py"
