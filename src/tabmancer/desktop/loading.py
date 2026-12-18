@@ -637,7 +637,7 @@ class LoadingCard(QWidget):
                 bg, bd, fg = QColor(0, 0, 0, 0), QColor(0, 0, 0, 0), QColor(look.DIM)
             p.setPen(QPen(bd, 1.0) if bd.alpha() > 0 else Qt.PenStyle.NoPen)
             p.setBrush(bg)
-            p.drawRoundedRect(chip, 12.0, 12.0)
+            p.drawRoundedRect(chip, look.RADIUS, look.RADIUS)
             p.setPen(fg)
             p.drawText(chip, Qt.AlignmentFlag.AlignCenter, said)
             x += cw + 6

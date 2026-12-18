@@ -1369,7 +1369,7 @@ class TokenAnatomyBar(QWidget):
         top = (self.height() - h) / 2.0
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(look.qcolor(look.SUBLINE))
-        painter.drawRoundedRect(QRectF(0, top, w, h), 5.0, 5.0)
+        painter.drawRoundedRect(QRectF(0, top, w, h), look.RADIUS, look.RADIUS)
         active = [(lbl, val, weight, col) for lbl, val, weight, col in self.segments if weight > 0]
         total = sum(weight for _, _, weight, _ in active)
         if not active or total <= 0:

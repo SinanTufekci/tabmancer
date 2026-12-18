@@ -1815,6 +1815,8 @@ def test_wall_impact_squash_motion_trails_rings_and_floor_skid(qapp, stage):
     # Motion trails & shock rings paint and clear cleanly on stage during a fast throw
     _host, pet, _ = stage()
     settle(qapp, pet)
+    wide, _high = pet.room()
+    pet.life.x = max(0.0, wide - 14.0)  # deterministic right-wall impact regardless of Qt dock titlebar metrics
     pet.life.y = 24.0
     pet.life.fling(6.8, -1.5)
     saw_trail = False

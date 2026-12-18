@@ -3759,8 +3759,6 @@ class Pet(QWidget):
             return False
         start_spot = self._cursor_air_spot(start_global, exact=True) if start_global is not None else None
         self.awaited = None
-        if quick or from_space or start_spot is not None:
-            self.hush()
         if self.life.fly_to_spot(*self.room(), spot, hold_frames=hold_frames,
                                  asc_frames=(26 if start_spot is not None else (34 if from_space else (24 if quick else None))),
                                  zoom_to=zoom_to, from_space=from_space,

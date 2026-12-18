@@ -548,7 +548,7 @@ def _draw_tag(
     p.save()
     p.setBrush(bg or SURFACE_ALT)
     p.setPen(QPen(bd or HAIRLINE, 1.0))
-    p.drawRoundedRect(rect, 6.0, 6.0)
+    p.drawRoundedRect(rect, 4.0, 4.0)
     if dot is not None:
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(dot)
@@ -1708,9 +1708,9 @@ def _draw_tools_slide(p: QPainter, w: float, h: float, shown: wrapped.Week, full
                        f"{cnt:,} · {share_pct}%")
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(SUBLINE)
-            p.drawRoundedRect(QRectF(rx, sy + 40.0, rw, 14.0), 7.0, 7.0)
+            p.drawRoundedRect(QRectF(rx, sy + 40.0, rw, 14.0), 4.0, 4.0)
             p.setBrush(col)
-            p.drawRoundedRect(QRectF(rx, sy + 40.0, max(16.0, rw * frac), 14.0), 7.0, 7.0)
+            p.drawRoundedRect(QRectF(rx, sy + 40.0, max(16.0, rw * frac), 14.0), 4.0, 4.0)
             sy += 102.0
 
         my = skill_r.bottom() - 190.0

@@ -152,7 +152,8 @@ def test_a_linked_team_is_saved_as_before(tmp_path, monkeypatch):
         "name": "my-shop-frontends", "cwd": str(folder), "goal": "endpoints; the pages; the pages; fixes",
         "members": [member("api", "endpoints", "sonnet"), member("second", "the pages", "opus"),
                     member("third", "the pages", "opus"), member("fourth", "fixes", "opus")],
-        "created": created, "decide": 0, "background": False, "worktrees": False, "cap": "300k"}]}
+        "created": created, "decide": 0, "background": False, "worktrees": False, "quiet_workers": False,
+        "cap": "300k"}]}
     assert built.team is not None and [launch.argv[:3] for launch in built.launches] == [
         ["claude", "--name", f"my-shop-frontends-{name}"] for name in ("api", "second", "third", "fourth")]
     again = newforms.build(newforms.Request([str(folder)], "claude", "a\nb", Pick(), linked=True))

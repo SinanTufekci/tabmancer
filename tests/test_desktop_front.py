@@ -100,6 +100,12 @@ def read(qapp, shown):
         assert time.monotonic() < deadline, "waited too long"
         qapp.processEvents()
         time.sleep(0.02)
+    if shown.pet.life.hover_sky_landing:
+        for _ in range(45):
+            if not shown.pet.life.hover_sky_landing:
+                break
+            shown.pet.step()
+            shown.pet.ticker.stop()
     qapp.processEvents()
 
 

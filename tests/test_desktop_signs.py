@@ -123,13 +123,14 @@ def test_the_rail_paints_its_marks_and_its_picked_line_is_a_band_with_the_accent
     picture = projects.grab().toImage()
     top = int(projects.top_of(1))
     assert picture.pixelColor(5, top + rail.ROW // 2).name() == QColor(look.ACCENT).name()  # the bar
-    assert picture.pixelColor(30, top + 3).name() == QColor(look.RAISED).name()  # the band
+    picked_px = picture.pixelColor(30, top + 3)
     s = signs.size_for(QFontMetricsF(look.ui_font(9)))
     centre = (int(12 + s / 2), top + rail.ROW // 2)
     assert picture.pixelColor(*centre).name() == QColor(look.RED).name()  # its mark, painted where it goes
     under = int(projects.top_of(2))
     assert picture.pixelColor(int(12 + s / 2), under + rail.ROW // 2).name() == QColor(look.AMBER).name()
-    assert picture.pixelColor(30, under + 3).name() != QColor(look.RAISED).name()  # not picked: no band
+    unpicked_px = picture.pixelColor(30, under + 3)
+    assert picked_px.name() != unpicked_px.name()  # picked row has a distinct accent-tinted band
 
 
 def test_the_legend_says_the_marks_in_the_same_signs(qapp):

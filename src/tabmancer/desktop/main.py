@@ -2952,7 +2952,6 @@ class MainWindow(QMainWindow):
             if self.pet.life.arrived_at_hover() or self.pet.life.action != "hover":
                 wait.stop()
                 self._update_wait = None
-                self.pet.hush()
                 if not self.pet.at.isNull():
                     bubble.anchor_over(self.pet.at)
                     if self._update_spotlight is not None:
