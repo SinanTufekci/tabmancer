@@ -112,6 +112,7 @@ class Team:
     background: bool = False  # the members run as background sessions (claude --bg), the lead in a tab
     worktrees: bool = False  # each member (not the lead) in a git worktree of its own (claude --worktree)
     cap: str = ""  # its members' context cap (--autocompact, see picks); empty: none, as in teams made before caps
+    quiet_workers: bool = True  # non-lead members keep their own chat to one short line unless the user writes directly
 
     @property
     def uses_bus(self) -> bool:
@@ -260,20 +261,23 @@ def goal_line(team: Team) -> str:
 
 
 def new_team(name: str, cwd: str, goal: str, members: list[Member], decide: int = 0,
-             background: bool = False, peers: bool = False, worktrees: bool = False, cap: str = "") -> Team:
+             background: bool = False, peers: bool = False, worktrees: bool = False, cap: str = "",
+             quiet_workers: bool = True) -> Team:
     """The lead first: the one among members, or one with the usual focus. With decide, the lead
     picks the rest itself, at most that many; with background, the members run without tabs. With
     peers, nobody leads: the members as given, each in its tab (never in the background, as you talk
     to each of them). With worktrees, each member but the lead works in a git worktree of its own.
+    With quiet_workers (on by default for teams with a lead), non-lead members keep their own chat
+    to one short status line when working for the lead, replying in full when the user writes directly.
     Its members start with the context cap given, else the one new sessions start with."""
     cap = cap or picks.default_cap()
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")  # with its offset: a zone change cannot move it
     if peers:
         return Team(clean(name), cwd, tidy(goal), [replace(m, lead=False) for m in members], stamp,
-                    worktrees=worktrees, cap=cap)
+                    worktrees=worktrees, cap=cap, quiet_workers=False)
     lead = next((m for m in members if m.lead), Member(LEAD, LEAD_FOCUS, lead=True))
     return Team(clean(name), cwd, tidy(goal), [lead, *(m for m in members if not m.lead)],
-                stamp, decide, background, worktrees, cap)
+                stamp, decide, background, worktrees, cap, quiet_workers=quiet_workers)
 
 
 def _member_slug(session: Session, taken: set[str], fallback: str = "member") -> str:
@@ -552,10 +556,12 @@ def _teams(data: object) -> dict[str, Team]:
                               str(m.get("cli") or "claude") if m.get("cli") in TEAM_CLIS else "claude",
                               str(m.get("session_id") or ""))
                        for m in item["members"]]
+            has_lead = any(m.lead for m in members)
+            quiet = bool(item.get("quiet_workers", True)) if has_lead else False
             teams[item["name"]] = Team(item["name"], item["cwd"], item.get("goal", ""), members,
                                        item.get("created", ""), int(item.get("decide") or 0),
                                        bool(item.get("background")), bool(item.get("worktrees")),
-                                       _cap(item.get("cap")))
+                                       _cap(item.get("cap")), quiet_workers=quiet)
         except (KeyError, TypeError):
             continue
     return teams
@@ -979,11 +985,29 @@ def worktree_note(team: Team, member: Member) -> str:
             "branch is ready to merge.")
 
 
+def quiet_workers_note(team: Team, member: Member) -> str:
+    """What quiet_workers adds to a non-lead member's role: keep its own chat to one short status line
+    for lead/teammate work to save tokens, while replying normally if the user writes directly."""
+    if not team.quiet_workers or team.lead is None or member.lead:
+        return ""
+    lead_name = team.session_name(team.lead)
+    if team.uses_bus:
+        via = "the team_send tool" if _sends_by_tool(member) else f"`{bus_cmd(team, member)} send`"
+        return (f"The user watches {lead_name}, not your tab. When working on tasks from {lead_name} or "
+                f"messages from teammates, put the details in {via} and keep your own chat reply to one "
+                f"short status line (e.g. 'Done — reported to {lead_name}.') to save tokens. Exception: "
+                "if the user messages you directly (in your tab or from user on the team bus), answer "
+                "them normally and in full.")
+    return (f"The user watches {lead_name}, not your tab. When working on tasks from {lead_name} or "
+            "messages from teammates, put the details in SendMessage and keep your own chat reply to one "
+            f"short status line (e.g. 'Done — reported to {lead_name}.') to save tokens. Exception: if "
+            "the user messages you directly in this chat, answer them normally and in full.")
+
+
 def role(team: Team, member: Member) -> str:
     """The system prompt a member starts with (from a file of its own: role_file)."""
-    text = _role(team, member)
-    note = worktree_note(team, member)
-    return f"{text} {note}" if note else text
+    parts = [_role(team, member), worktree_note(team, member), quiet_workers_note(team, member)]
+    return " ".join(part for part in parts if part)
 
 
 # --- a line-up suggested for a goal -------------------------------------------------------------

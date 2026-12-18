@@ -147,3 +147,21 @@ def test_from_the_transcript_is_one_call(tmp_path, monkeypatch):
     session = sessions.read_session(path)
     assert handover.from_transcript(session) == "## Goal\nX"
     assert handover.INSTRUCTIONS in seen[0] and "- go" in seen[0]
+
+
+def test_team_handover_preserves_quiet_workers_in_next_generation_and_role_files(tmp_path):
+    from datetime import datetime
+
+    lead_session = Session(session_id="lead-1", path=None, cwd=str(tmp_path), title="shop: lead",
+                           last_active=datetime(2026, 12, 18, 12, 0))
+    for want in (True, False):
+        team = teams.new_team("shop", str(tmp_path), "Ship checkout",
+                              teams.parse_members("api: endpoints\nui: screens"), quiet_workers=want)
+        fresh = handover.next_team(team, "api: endpoints\nqa: tests")
+        assert fresh.quiet_workers is want
+        launches = handover.team_launches(fresh, lead_session, "## Handover\nReady.")
+        assert len(launches) == 3
+        worker_role = teams.role_file(fresh, fresh.members[1]).read_text(encoding="utf-8")
+        lead_role = teams.role_file(fresh, fresh.lead).read_text(encoding="utf-8")
+        assert ("not your tab" in worker_role) is want
+        assert "not your tab" not in lead_role

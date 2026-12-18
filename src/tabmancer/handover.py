@@ -461,7 +461,7 @@ def current_lineup(team: teams.Team) -> str:
     return "\n".join(m.line() for m in team.members if not m.lead)
 
 
-def next_team(team: teams.Team, lineup: str, cap: str = "") -> teams.Team:
+def next_team(team: teams.Team, lineup: str, cap: str = "", quiet_workers: bool | None = None) -> teams.Team:
     """The team's next generation: the same name, folder and goal, its lead as it was (its part, model
     and effort), the members of the line-up, made now, so that the old sessions are no longer its
     members; under the cap given, else the team's, else the one new sessions get. A team of peers
@@ -471,8 +471,9 @@ def next_team(team: teams.Team, lineup: str, cap: str = "") -> teams.Team:
         raise HandoverError("A team of peers has no lead to write the handover: H hands the picked member over "
                             "by itself.")
     members = [m for m in teams.parse_members(lineup) if m.name != lead.name]
+    quiet = team.quiet_workers if quiet_workers is None else quiet_workers
     return teams.new_team(team.name, team.cwd, team.goal, [lead, *members], team.decide, team.background,
-                          worktrees=team.worktrees, cap=cap or team.cap)
+                          worktrees=team.worktrees, cap=cap or team.cap, quiet_workers=quiet)
 
 
 def team_opening(team: teams.Team, lead: Session) -> str:

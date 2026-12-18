@@ -175,6 +175,9 @@ def test_ctrl_b_runs_the_members_in_the_background_and_ctrl_o_in_worktrees(qapp,
     ctrl(dialog.name, Qt.Key.Key_O)
     assert dialog.form.worktrees and "[x] own git worktrees" in text_of(dialog.where)
     assert "for worktrees, the top folder of a git repository" in text_of(dialog.preview)  # not a repository
+    assert dialog.form.quiet_workers and "[x] quiet workers" in text_of(dialog.where)
+    ctrl(dialog.name, Qt.Key.Key_K)
+    assert not dialog.form.quiet_workers and "[ ] quiet workers" in text_of(dialog.where)
 
 
 def test_peers_each_run_in_a_tab(qapp, world, opened):

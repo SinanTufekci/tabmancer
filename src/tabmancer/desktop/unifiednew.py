@@ -99,6 +99,7 @@ TEAM_KEYS = [
     ("Ctrl+L", "keep"),
     ("Ctrl+B", "tabs/bg"),
     ("Ctrl+O", "worktrees"),
+    ("Ctrl+K", "quiet"),
     ("Ctrl+G", "role"),
     ("Esc", "cancel"),
 ]
@@ -620,20 +621,28 @@ class UnifiedNewDialog(QDialog):
         self.tabs_btn = _button("● Each in a tab", accent)
         self.bg_btn = _button("○ Members in background", accent)
         self.wt_btn = _button("[ ] Own git worktrees", accent)
+        self.quiet_btn = _button("[x] Quiet workers", accent)
+        self.quiet_btn.setToolTip(
+            "Workers report details to the lead and keep their own chat to one short line "
+            "unless you message them directly (Ctrl+K)."
+        )
         self.tabs_btn.clicked.connect(lambda: self.set_background(False))
         self.bg_btn.clicked.connect(lambda: self.set_background(True))
         self.wt_btn.clicked.connect(self.toggle_worktrees)
+        self.quiet_btn.clicked.connect(self.toggle_quiet_workers)
         runs_btns.addWidget(self.tabs_btn)
         runs_btns.addWidget(self.bg_btn)
         runs_btns.addStretch(1)
         self.runs_card.box.addLayout(runs_btns)
         wt_row = QHBoxLayout()
         wt_row.setContentsMargins(0, 0, 0, 0)
-        wt_row.setSpacing(8)
+        wt_row.setSpacing(6)
         wt_row.addWidget(self.wt_btn)
-        self.where_runs = label("", wrap=True)
-        wt_row.addWidget(self.where_runs, 1)
+        wt_row.addWidget(self.quiet_btn)
+        wt_row.addStretch(1)
         self.runs_card.box.addLayout(wt_row)
+        self.where_runs = label("", wrap=True)
+        self.runs_card.add(self.where_runs)
         self.runs_card.add(_divider())
         self.team_cap = _PillChoice(teamforms.CAPS, picks.default_cap(), accent, CAP_SHORT)
         self.team_advisor = _PillChoice(teamforms.ADVISOR_CHOICES, picks.NO_ADVISOR, accent, ADVISOR_SHORT)
@@ -831,6 +840,7 @@ class UnifiedNewDialog(QDialog):
             ("Ctrl+T", self.next_lineup),
             ("Ctrl+L", self.keep_lineup),
             ("Ctrl+B", self.toggle_background),
+            ("Ctrl+K", self.toggle_quiet_workers),
             ("Ctrl+G", self.show_role),
             ("Ctrl+N", self.new_team_instead),
         ):
@@ -1249,6 +1259,15 @@ class UnifiedNewDialog(QDialog):
         self.team_form.toggle_worktrees()
         self.refresh_view()
 
+    def toggle_quiet_workers(self) -> None:
+        if self.mode != TEAM_MODE:
+            return
+        note = self.team_form.toggle_quiet_workers(self.members.toPlainText())
+        if note is not None:
+            self.say(note)
+            return
+        self.refresh_view()
+
     def keep_lineup(self) -> None:
         if self.mode != TEAM_MODE:
             return
@@ -1349,8 +1368,19 @@ class UnifiedNewDialog(QDialog):
             self.wt_btn.setStyleSheet(f"QPushButton {{ color:{look.MUTED}; background:{look.RAISED}; border:none;"
                                       f" border-radius:{look.RADIUS_SMALL}px; padding:3px 10px; }}"
                                       f"QPushButton:hover {{ color:{look.TEXT}; }}")
+        quiet = where.quiet_workers and not peers
+        self.quiet_btn.setEnabled(not peers)
+        self.quiet_btn.setText("[x] Quiet workers" if quiet else "[ ] Quiet workers")
+        if quiet:
+            self.quiet_btn.setStyleSheet(f"QPushButton {{ color:{look.CYAN}; background:{look.LIFTED}; border:none;"
+                                         f" border-radius:{look.RADIUS_SMALL}px; padding:3px 10px; font-weight:600; }}")
+        else:
+            self.quiet_btn.setStyleSheet(f"QPushButton {{ color:{look.MUTED}; background:{look.RAISED}; border:none;"
+                                         f" border-radius:{look.RADIUS_SMALL}px; padding:3px 10px; }}"
+                                         f"QPushButton:hover {{ color:{look.TEXT}; }}")
         note = where.note.strip()
-        self.where_runs.setText(look.span(note, look.DIM) if note else look.span("Ctrl+B · Ctrl+O", look.DIM, mono=True))
+        self.where_runs.setText(look.span(note, look.DIM) if note
+                                else look.span("Ctrl+B · Ctrl+O · Ctrl+K", look.DIM, mono=True))
 
     # --- Refreshing all views ----------------------------------------------------------------------------
 

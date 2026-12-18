@@ -562,3 +562,59 @@ def test_quota_headroom_badge_shows_cached_claude_and_agy_headroom(qapp, world, 
     )
     dialog.show_session_pick()
     assert "chain out" in text_of(dialog.quota_headroom)
+
+
+def test_quiet_workers_defaults_on_toggles_with_ctrl_k_and_updates_role_preview(qapp, world, opened):
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop)
+    dialog.set_team_name("checkout", auto=False)
+    dialog.prompt.setPlainText("Add Stripe checkout with tests")
+    assert dialog.team_form.quiet_workers is True
+    assert dialog.quiet_btn.isEnabled() and dialog.quiet_btn.text() == "[x] Quiet workers"
+
+    # Toggle off with Ctrl+K and check role preview on a worker line omits the quiet rule.
+    key(dialog.team_name, Qt.Key.Key_K, CTRL)
+    assert dialog.team_form.quiet_workers is False and dialog.quiet_btn.text() == "[ ] Quiet workers"
+    lines = dialog.members.toPlainText().splitlines()
+    worker_idx = next(i for i, line in enumerate(lines) if not line.startswith("lead"))
+    cursor = dialog.members.textCursor()
+    cursor.setPosition(sum(len(ln) + 1 for ln in lines[:worker_idx]))
+    dialog.members.setTextCursor(cursor)
+    key(dialog.members, Qt.Key.Key_G, CTRL)
+    roles = [w for w in qapp.topLevelWidgets() if isinstance(w, unifiednew.RoleDialog) and w.isVisible()]
+    assert roles and "not your tab" not in roles[0].role.toPlainText()
+    for r in roles:
+        r.reject()
+    qapp.processEvents()
+
+    # Toggle back on via button click and check role preview includes it.
+    QTest.mouseClick(dialog.quiet_btn, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert dialog.team_form.quiet_workers is True and dialog.quiet_btn.text() == "[x] Quiet workers"
+    dialog.activateWindow()
+    dialog.members.setFocus()
+    qapp.processEvents()
+    key(dialog.members, Qt.Key.Key_G, CTRL)
+    roles = [w for w in qapp.topLevelWidgets() if isinstance(w, unifiednew.RoleDialog) and w.isVisible()]
+    assert roles and "not your tab" in roles[0].role.toPlainText()
+    for r in roles:
+        r.reject()
+    qapp.processEvents()
+
+    # Peers line-up disables quiet_btn and shows note on Ctrl+K.
+    dialog.members.setPlainText("api: endpoints\nui: screens")
+    dialog.activateWindow()
+    dialog.team_name.setFocus()
+    qapp.processEvents()
+    assert not dialog.quiet_btn.isEnabled() and dialog.quiet_btn.text() == "[ ] Quiet workers"
+    key(dialog.team_name, Qt.Key.Key_K, CTRL)
+    assert "Peers each talk to you directly" in text_of(dialog.note)
+
+    # Back to a lead team with quiet_workers off: created team carries quiet_workers=False.
+    dialog.members.setPlainText(f"{teamforms.LEAD_LINE}\napi: endpoints")
+    dialog.quiet_btn.click()
+    qapp.processEvents()
+    assert dialog.team_form.quiet_workers is False
+    dialog.activateWindow()
+    dialog.team_name.setFocus()
+    key(dialog.team_name, Qt.Key.Key_S, CTRL)
+    assert len(opened.teams) == 1 and opened.teams[0].quiet_workers is False

@@ -43,7 +43,7 @@ SUGGEST, IMPROVE = "suggest", "improve-goal"  # what the Asker was asked
 # The words are teamforms' (TITLE, KEEP_AS, ...), one copy with the terminal's. The window's key line has room
 # for Ctrl+E and for the Runs card's keys, which the terminal names on its rows.
 KEYS = [*teamforms.keys_with_improve(teamforms.KEYS)[:-1], ("Ctrl+B", "tabs or background"), ("Ctrl+O", "worktrees"),
-        teamforms.KEYS[-1]]
+        ("Ctrl+K", "quiet workers"), teamforms.KEYS[-1]]
 ROLE_KEYS = (("Esc", "close"),)
 # The form's tones (teamforms: 'strong', 'muted', 'amber', 'green') in the window's colours.
 TONES = {"strong": f"bold {look.TEXT}", "muted": look.MUTED, "amber": f"bold {look.AMBER}", "green": f"bold {look.GREEN}"}
@@ -281,6 +281,7 @@ class NewTeamDialog(QDialog):
         self.shortcuts: list[QShortcut] = []
         for key, act in (("Ctrl+S", self.create_team), ("Ctrl+T", self.next_lineup), ("Ctrl+L", self.keep_lineup),
                          ("Ctrl+B", self.toggle_background), ("Ctrl+O", self.toggle_worktrees),
+                         ("Ctrl+K", self.toggle_quiet_workers),
                          ("Ctrl+R", self.suggest), ("Ctrl+G", self.show_role), ("Ctrl+E", self.improve),
                          ("Ctrl+N", self.new_instead)):
             made = QShortcut(QKeySequence(key), self)
@@ -374,8 +375,9 @@ class NewTeamDialog(QDialog):
         return look.span("● ", look.GREEN) + look.span("ready", f"bold {look.GREEN}") + look.span(f"  {does}", look.MUTED)
 
     def where_html(self) -> str:
-        """Where the members run (Ctrl+B) and whether in worktrees of their own (Ctrl+O)."""
-        where = self.form.where(self.form.peers(self.members.toPlainText()))
+        """Where the members run (Ctrl+B), worktrees (Ctrl+O), and quiet workers (Ctrl+K)."""
+        peers = self.form.peers(self.members.toPlainText())
+        where = self.form.where(peers)
         (first, on), *others = where.runs
         out = pills([first], first if on else "") + look.span(where.note, look.MUTED)
         if where.key:
@@ -384,7 +386,13 @@ class NewTeamDialog(QDialog):
             out += "<br>" + pills([words], words if on else "")
         out += "<br>" + (look.span("[x] ", f"bold {look.CYAN}") + look.span(where.worktrees_words, f"bold {look.TEXT}")
                          if where.worktrees else look.span(f"[ ] {where.worktrees_words}", look.MUTED))
-        return out + look.span(f"  {where.worktrees_key}", look.MUTED)
+        out += look.span(f"  {where.worktrees_key}", look.MUTED)
+        if not peers:
+            out += "<br>" + (
+                look.span("[x] ", f"bold {look.CYAN}") + look.span(where.quiet_workers_words, f"bold {look.TEXT}")
+                if where.quiet_workers else look.span(f"[ ] {where.quiet_workers_words}", look.MUTED)
+            ) + look.span(f"  {where.quiet_workers_key}", look.MUTED)
+        return out
 
     # --- a team at work in the project -------------------------------------------------------------------
 
@@ -440,6 +448,13 @@ class NewTeamDialog(QDialog):
 
     def toggle_worktrees(self) -> None:
         self.form.toggle_worktrees()
+        self.show_preview()
+
+    def toggle_quiet_workers(self) -> None:
+        note = self.form.toggle_quiet_workers(self.members.toPlainText())
+        if note is not None:
+            self.say(note)
+            return
         self.show_preview()
 
     def keep_lineup(self) -> None:

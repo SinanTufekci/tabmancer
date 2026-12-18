@@ -169,6 +169,9 @@ class Where:
     worktrees: bool = False
     worktrees_words: str = "own git worktrees"
     worktrees_key: str = "Ctrl+O"
+    quiet_workers: bool = True
+    quiet_workers_words: str = "quiet workers"
+    quiet_workers_key: str = "Ctrl+K"
 
 
 @dataclass
@@ -259,6 +262,7 @@ class TeamForm:
     template: int = 0
     background: bool = False  # Ctrl+B: the members run as background sessions, the lead in a tab
     worktrees: bool = False  # Ctrl+O: each member in a git worktree of its own
+    quiet_workers: bool = True  # Ctrl+K: workers keep their own chat to one short status line unless user writes directly
     tried: bool = False  # once Ctrl+S has been pressed, what is missing is said louder
     toward: teams.Suggestion | None = None
     before_toward: str | None = None  # the line-up in the box before Ctrl+R put another team's in it
@@ -320,12 +324,20 @@ class TeamForm:
         two members' half-done changes never mix in one checkout."""
         self.worktrees = not self.worktrees
 
+    def toggle_quiet_workers(self, members: str) -> Note | None:
+        """Ctrl+K: non-lead members keep their own chat to one short status line unless the user writes directly."""
+        if self.peers(members):
+            return Note("Peers each talk to you directly: quiet workers is for teams with a lead.", seconds=4)
+        self.quiet_workers = not self.quiet_workers
+        return None
+
     def where(self, peers: bool) -> Where:
         """Where the members run and work, as the form says it (peers: whether the box is a team of peers)."""
         if peers:
-            return Where([("each in a tab", True)], note="(peers: you talk to each)", worktrees=self.worktrees)
+            return Where([("each in a tab", True)], note="(peers: you talk to each)", worktrees=self.worktrees,
+                         quiet_workers=False)
         return Where([("each in a tab", not self.background), ("the members in the background", self.background)],
-                     key="Ctrl+B", worktrees=self.worktrees)
+                     key="Ctrl+B", worktrees=self.worktrees, quiet_workers=self.quiet_workers)
 
     def keep_step(self, members: str) -> Keep:
         """Ctrl+L: keep the members in the box as a line-up of your own, under a name (asked for, then
@@ -571,7 +583,8 @@ class TeamForm:
         name, folder, goal, members = fields.read()
         team = teams.new_team(name or "team", folder or ".", goal or "(the goal)", members,
                               decide=fields.most_n() if self.deciding(fields.members) else 0,
-                              peers=self.peers(fields.members))
+                              peers=self.peers(fields.members), worktrees=self.worktrees,
+                              quiet_workers=self.quiet_workers)
         member = next((m for m in team.members if m.name == found[0].name), None)
         return None if member is None else (team, member)
 
@@ -591,7 +604,8 @@ class TeamForm:
         team = teams.new_team(name, str(Path(folder).resolve()), goal, members,
                               decide=fields.most_n() if self.deciding(fields.members) else 0,
                               background=self.background and not peers, peers=peers,
-                              worktrees=self.worktrees, cap=fields.cap)
+                              worktrees=self.worktrees, cap=fields.cap,
+                              quiet_workers=self.quiet_workers and not peers)
         advisor = fields.chosen_advisor()
         if advisor:
             team.members = [replace(m, advisor=advisor)

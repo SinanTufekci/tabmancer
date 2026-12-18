@@ -80,3 +80,55 @@ def test_ask_leaves_the_model_to_your_settings_and_passes_the_effort(monkeypatch
     assert "--model" not in ran[0] and ran[0][ran[0].index("--effort") + 1] == "medium"
     REAL_ASK("hello", "haiku")
     assert ran[1][ran[1].index("--model") + 1] == "haiku" and "--effort" not in ran[1]
+
+
+def test_quiet_workers_applies_to_workers_only_and_keeps_direct_user_replies():
+    # Default on for teams with a lead: workers get the short-chat rule + direct-user exception; lead does not.
+    team = teams.new_team("shop", "C:/shop", "Ship it", teams.parse_members("api: endpoints\nui: screens"))
+    assert team.quiet_workers is True
+    lead, api = team.members[0], team.members[1]
+    assert "not your tab" not in teams.role(team, lead)
+    worker_role = teams.role(team, api)
+    assert "The user watches shop-lead, not your tab." in worker_role
+    assert "SendMessage" in worker_role and "one short status line" in worker_role
+    assert "if the user messages you directly in this chat, answer them normally and in full" in worker_role
+
+    # Off: neither lead nor workers get the quiet-workers rule.
+    chatty = teams.new_team("shop", "C:/shop", "Ship it", teams.parse_members("api: endpoints"), quiet_workers=False)
+    assert chatty.quiet_workers is False
+    assert "not your tab" not in teams.role(chatty, chatty.members[1])
+
+    # Peers: always off, even if quiet_workers=True was requested.
+    peers = teams.new_team("pair", "C:/shop", "Ship it", teams.parse_members("api: a\nui: b"),
+                           peers=True, quiet_workers=True)
+    assert peers.quiet_workers is False
+    assert all("not your tab" not in teams.role(peers, m) for m in peers.members)
+
+    # Cross-CLI bus team: mentions the member's bus send mechanism and direct user exception on tab or bus.
+    mixed = teams.new_team("mix", "C:/shop", "Ship it",
+                           teams.parse_members("api: endpoints\nui: screens @agy\nqa: tests @codex"))
+    by_name = {m.name: teams.role(mixed, m) for m in mixed.members}
+    assert "not your tab" not in by_name["lead"]
+    assert "tabmancer team send" in by_name["api"] and "from user on the team bus" in by_name["api"]
+    assert ("the team_send tool" in by_name["ui"] or "send`" in by_name["ui"]) and "from user on the team bus" in by_name["ui"]
+    assert "the team_send tool" in by_name["qa"] and "from user on the team bus" in by_name["qa"]
+
+
+def test_quiet_workers_saves_loads_and_defaults_on_for_legacy_lead_teams():
+    from tabmancer.config import write_json
+
+    on_team = teams.new_team("shop", "C:/shop", "Goal", teams.parse_members("api: endpoints"), quiet_workers=True)
+    off_team = teams.new_team("chatty", "C:/shop", "Goal", teams.parse_members("api: endpoints"), quiet_workers=False)
+    teams.save({"shop": on_team, "chatty": off_team})
+    loaded = teams.load()
+    assert loaded["shop"].quiet_workers is True and loaded["chatty"].quiet_workers is False
+
+    # Legacy teams.json without quiet_workers defaults True for lead teams and False for peer teams.
+    write_json(teams.FILE, {"teams": [
+        {"name": "oldlead", "cwd": "C:/shop", "goal": "g",
+         "members": [{"name": "lead", "lead": True}, {"name": "api", "lead": False}]},
+        {"name": "oldpeers", "cwd": "C:/shop", "goal": "g",
+         "members": [{"name": "a", "lead": False}, {"name": "b", "lead": False}]},
+    ]})
+    legacy = teams.load()
+    assert legacy["oldlead"].quiet_workers is True and legacy["oldpeers"].quiet_workers is False
