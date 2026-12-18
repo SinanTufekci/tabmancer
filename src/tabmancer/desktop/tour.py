@@ -362,6 +362,7 @@ class UpdateBubble(QWidget):
     and runs only the allowlisted local package-manager argv from updates.upgrade_argv()."""
 
     closed = Signal()
+    celebrated = Signal()
     _upgrade_done = Signal(bool, str)
 
     TAIL_H = 12
@@ -566,6 +567,7 @@ class UpdateBubble(QWidget):
             QApplication.clipboard().setText(self.command)
             self.detail_lbl.setText("Copied to clipboard — paste in your terminal to upgrade.")
             self.update_btn.setText("Copied ✓")
+            self.celebrated.emit()
             return
         self._running = True
         self.update_btn.setEnabled(False)
@@ -604,6 +606,7 @@ class UpdateBubble(QWidget):
             self.detail_lbl.setText("Restart tabmancer whenever you're ready to run the new version.")
             self.update_btn.setText("Done ✓")
             self.later_btn.setText("Close")
+            self.celebrated.emit()
         else:
             self.title_lbl.setText("Could not run the upgrade automatically")
             self.detail_lbl.setText(f"{error}\nRun manually: {self.command}")

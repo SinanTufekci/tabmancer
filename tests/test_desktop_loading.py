@@ -194,6 +194,45 @@ def test_loading_to_update_seamless_handoff_and_clean_bubble_anchor(qapp, tmp_pa
             qapp.processEvents()
             assert win._update_bubble is None
             assert win._update_spotlight is None
+            assert win.pet.life.hover_spin > 0  # cheerful goodbye twirl on descend
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()
+
+
+def test_loading_hud_dissolve_and_closeup_celebration(qapp, tmp_path, monkeypatch) -> None:
+    """LoadingCard.spawn_hud_fade() creates a short click-through HUD dissolve while LoadingCard
+    deletes immediately, and UpdateBubble's celebrated signal triggers Bit's spotlight twirl."""
+    from tabmancer.desktop import frame
+    from tabmancer.desktop import main as desktop_main
+
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(teamgraph, "motion", lambda: "full")
+    with frame.made_up_world(True):
+        win = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1320, 820)
+            win.show()
+            qapp.processEvents()
+            assert win.loading is not None
+            for _ in range(6):
+                win.loading._advance()
+            fade = win.loading.spawn_hud_fade()
+            assert fade is not None and fade.isVisible()
+            for _ in range(10):
+                fade._step()
+            assert not fade.isVisible()
+
+            win.show_update_bubble("0.9.0", "uv tool upgrade tabmancer", defer_while_loading=True)
+            win.loaded()
+            qapp.processEvents()
+            assert win._update_bubble is not None
+            win._update_bubble.celebrated.emit()
+            assert win.pet.life.hover_spin == 18
+            win._update_bubble.dismiss()
+            qapp.processEvents()
         finally:
             win.settle()
             win.close()

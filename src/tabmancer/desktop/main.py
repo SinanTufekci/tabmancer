@@ -1136,6 +1136,8 @@ class MainWindow(QMainWindow):
                     launch_from = self.loading.bit_center_global()
                     launch_scale = self.loading.bit_scale()
                     trail_points = self.loading.bit_trail_global()
+                if had_sky_flight:
+                    self.loading.spawn_hud_fade()
             self.loading.hide()
             self.loading.deleteLater()
             self.loading = None
@@ -2929,6 +2931,7 @@ class MainWindow(QMainWindow):
                        if flew else (self.pet.at if not self.pet.at.isNull() else None))
         bubble = tour.UpdateBubble(self, self.accent, version, command)
         bubble.closed.connect(self._update_bubble_closed)
+        bubble.celebrated.connect(self.pet.celebrate_closeup)
         self._update_bubble = bubble
         bubble.anchor_over(anchor_rect)
         if not flew:

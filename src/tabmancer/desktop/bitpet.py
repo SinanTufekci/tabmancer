@@ -71,6 +71,7 @@ from PySide6.QtGui import (
     QHideEvent,
     QHoverEvent,
     QImage,
+    QLinearGradient,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -1305,6 +1306,8 @@ class Life:
                 lift_curve = math.sin(math.pi * du) * 5.0
                 self.x = clamp(self.hover_spot[0] + (tx - self.hover_spot[0]) * prog, wide)
                 self.y = clamp(self.hover_spot[1] + (ty - self.hover_spot[1]) * prog - lift_curve, high)
+            if self.hover_spin > 0:
+                self.hover_spin -= 1
         self.vel_x, self.vel_y = self.x - prev_x, self.y - prev_y
         if abs(self.vel_x) > 0.12:
             self.face(self.vel_x)
@@ -1835,7 +1838,7 @@ class Life:
                 # Extended suspended mid-air hover: watches mouse cursor, bobs gently, spins on click!
                 if self.hover_spin > 0:
                     spin_t = 1.0 - self.hover_spin / 18.0
-                    spin_deg = round(360.0 * bitmoves.ease(spin_t) / 20.0) * 20.0
+                    spin_deg = round(360.0 * bitmoves.ease(spin_t) / 10.0) * 10.0
                     pose = bitmoves.steady(dataclasses.replace(
                         pose,
                         lift=10.5,
@@ -1915,19 +1918,24 @@ class Life:
                 du = min(1.0, (self.beat - asc - hold) / max(1, desc))
                 if du < 0.72:
                     lean_v = max(-20.0, min(20.0, self.vel_x * 10.0))
+                    if self.hover_spin > 0:
+                        spin_t = 1.0 - self.hover_spin / 14.0
+                        desc_turn = (direc * round(360.0 * bitmoves.ease(spin_t) / 10.0) * 10.0) % 360.0
+                    else:
+                        desc_turn = max(-26.0, min(26.0, lean_v * 1.3))
                     pose = bitmoves.steady(dataclasses.replace(
                         pose,
                         lift=9.5 - du * 2.5 + bob * 0.8,
                         squash=1.04,
-                        turn=max(-26.0, min(26.0, lean_v * 1.3)),
+                        turn=desc_turn,
                         lean=lean_v,
                         tilt=-lean_v * 0.25,
-                        tucked=False,
+                        tucked=self.hover_spin > 0,
                         left_foot=2.5 + bob * 0.7,
                         right_foot=1.5 - bob * 0.7,
-                        left=bitart.Arm("hang", 30),
-                        right=bitart.Arm("hang", 30),
-                        eyes="happy",
+                        left=bitart.Arm("hang", 44 if self.hover_spin > 0 else 30),
+                        right=bitart.Arm("hang", 44 if self.hover_spin > 0 else 30),
+                        eyes="star" if self.hover_spin > 0 else "happy",
                         look=(direc * 2.5, 1.0),
                         antenna=-lean_v * 0.9,
                         beacon=1.0,
@@ -2534,13 +2542,29 @@ class Speech(QWidget):
         self.below = False  # the bubble under Bit, its point up
         self.side = ""  # "", "right" (bubble to Bit's right, tail left), or "left" (bubble to Bit's left, tail right)
         self._last: tuple[str, str, QRect, int, bool, str] | None = None
+        self._fade = 1.0
+        self._fade_timer = QTimer(self)
+        self._fade_timer.setInterval(26)
+        self._fade_timer.timeout.connect(self._step_fade)
         self.hide()
+
+    def _step_fade(self) -> None:
+        self._fade = min(1.0, self._fade + 0.25)
+        if self._fade >= 1.0:
+            self._fade_timer.stop()
+        self.update()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._fade_timer.stop()
+        super().hideEvent(event)
 
     def say(self, words: str, colour: str, over: QRect, top_bound: int = 0) -> None:
         """words, at over (Bit's picture in the window, or where it would stand), staying below top_bound
         and opening beside Bit into open space when Bit sits on a top-left/top-right perch."""
         window = self.parentWidget()
-        if words != self.words:
+        was_hidden = not self.isVisible()
+        words_changed = words != self.words
+        if words_changed:
             self.words = words
             room = QFontMetrics(self.font()).boundingRect(QRect(0, 0, BUBBLE_MOST - 2 * BUBBLE_PAD[0], 10_000),
                                                           int(Qt.TextFlag.TextWordWrap), words)
@@ -2594,6 +2618,9 @@ class Speech(QWidget):
         self._last = state
         if self.geometry() != shape:
             self.setGeometry(shape)
+        if was_hidden or words_changed:
+            self._fade = 0.25 if was_hidden else 0.72
+            self._fade_timer.start()
         self.update()
         self.show()
 
@@ -2602,6 +2629,8 @@ class Speech(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._fade < 1.0:
+            painter.setOpacity(self._fade)
         neutral = self.colour in (look.TEXT, look.MUTED)
         body = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         dx, dy = 0, 0
@@ -2631,9 +2660,31 @@ class Speech(QWidget):
         path = QPainterPath()
         path.addRoundedRect(body, look.RADIUS, look.RADIUS)
         path.addPolygon(tip)
-        painter.setPen(look.qcolor(look.EDGE_STRONG if neutral else self.colour))
-        painter.setBrush(look.qcolor(look.CARD))
-        painter.drawPath(path.simplified())
+        bubble_shape = path.simplified()
+
+        # Obsidian Hairline frosted vertical gradient surface
+        surf = QLinearGradient(body.topLeft(), body.bottomLeft())
+        surf.setColorAt(0.0, QColor(26, 26, 33, 245))
+        surf.setColorAt(1.0, QColor(17, 17, 22, 245))
+        border_col = QColor(look.EDGE_STRONG if neutral else self.colour)
+        if not neutral:
+            border_col.setAlpha(185)
+        painter.setPen(QPen(border_col, 1.0))
+        painter.setBrush(surf)
+        painter.drawPath(bubble_shape)
+
+        # Subtle top specular rim (or toned accent highlight bar) clipped cleanly to the bubble
+        painter.save()
+        painter.setClipPath(bubble_shape)
+        if not neutral:
+            rim = QColor(self.colour)
+            rim.setAlpha(205)
+            painter.fillRect(QRectF(body.left(), body.top(), body.width(), 2.0), rim)
+        else:
+            painter.fillRect(QRectF(body.left() + 2.0, body.top() + 0.5, body.width() - 4.0, 1.0),
+                             QColor(255, 255, 255, 16))
+        painter.restore()
+
         painter.setPen(look.qcolor(self.colour if neutral else look.TEXT))
         painter.drawText(self.text.translated(dx, dy), int(Qt.TextFlag.TextWordWrap), self.words)
         painter.end()
@@ -3614,12 +3665,26 @@ class Pet(QWidget):
             return True
         return False
 
+    def celebrate_closeup(self) -> None:
+        """Joyous star-eyed 360° twirl & sparkle burst when the user copies or finishes an update."""
+        life = self.life
+        if not self.lively() or life.calm or life.action != "hover":
+            return
+        life.hover_spin = 18
+        life.look("star", 26)
+        life.fx_events.append(("burst", life.x, life.y, 0.0, 0.0))
+        life.fx_events.append(("ring", life.x, life.y, 0.0, 0.0))
+        self.go()
+
     def end_closeup(self) -> None:
-        """Smoothly shrink Bit back down and descend to a ledge when a close-up bubble closes."""
+        """Give a cheerful goodbye twirl, then smoothly shrink Bit back down onto its home ledge."""
         life = self.life
         if life.action == "hover" and life.hover_zoom > 1.01:
             asc, hold, desc = life.hover_phase
             if life.beat < asc + hold:
+                life.look("happy", 24)
+                if not life.calm:
+                    life.hover_spin = 14
                 life.beat = asc + hold
                 life.left = max(1, desc)
                 self.go()

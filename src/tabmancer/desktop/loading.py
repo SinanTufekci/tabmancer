@@ -41,7 +41,7 @@ def transcripts_words(done: int, of: int) -> str:
     return f"{done} of {of} transcripts"
 
 
-@functools.lru_cache(maxsize=96)
+@functools.lru_cache(maxsize=192)
 def _bit_acrobatic_frame(
     step: str,
     turn_q: int,
@@ -61,7 +61,7 @@ def _bit_acrobatic_frame(
         )
         return bitpet.sprite(bitart.Frame(pose))
 
-    turn_deg = float(turn_q * 20 % 360)
+    turn_deg = float(turn_q * 10 % 360)
     lean_deg = float(lean_q * 5)
     is_teams = step == TEAMS_STEP
 
@@ -146,6 +146,7 @@ class LoadingCard(QWidget):
         self._trick_cooldown = 16
         self._cur_pos = QPointF(SIZE[0] / 2.0, SIZE[1] * 0.30)
         self._cur_scale = 0.78
+        self._hide_bit_for_snapshot = False
         self._trail: deque[tuple[float, float, float, bool]] = deque(maxlen=TRAIL_LEN)
         self.bit = _bit_acrobatic_frame(
             SESSIONS_STEP, 0, 0, False, 0, False, animated=(with_bit and teamgraph.motion() != "off")
@@ -472,7 +473,7 @@ class LoadingCard(QWidget):
             p.drawEllipse(pos, ring_r, ring_r)
 
         # 3) Draw Bit at exact logical Pet SPRITE_W/SPRITE_H * scale (1:1 pixel match on handoff!)
-        turn_q = round(turn_deg / 20.0) % 18
+        turn_q = round(turn_deg / 10.0) % 36
         lean_q = max(-4, min(4, round(bank / 5.0)))
         jet_phase = (self._tick // 2) % 4
         blink = anim and not trick and not is_teams and (self._tick % 72 in (68, 69))
@@ -513,7 +514,7 @@ class LoadingCard(QWidget):
         p.setBrush(wash)
         p.drawEllipse(wash_c, hud.width() * 0.68, hud.height() * 0.85)
 
-        if self.with_bit and not self.error:
+        if self.with_bit and not self.error and not self._hide_bit_for_snapshot:
             self._draw_distant_acrobatics(p)
 
         # Eyebrow: live pulsing dot + TABMANCER · SYNCING
@@ -649,4 +650,60 @@ class LoadingCard(QWidget):
         p.drawText(QRect(left, top + 130, max(40, right - left), 18),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                    p.fontMetrics().elidedText(footer, Qt.TextElideMode.ElideRight, max(40, right - left)))
+        p.end()
+
+    def spawn_hud_fade(self) -> QWidget | None:
+        """Leave a lightweight ~180ms click-through dissolve of the lower HUD ribbon as Bit flies off
+        on Pet, so the loading text fades out smoothly while LoadingCard itself deletes immediately."""
+        host = self.parentWidget()
+        if host is None or self.error or teamgraph.motion() == "off" or not self.isVisible():
+            return None
+        hud = self._hud_rect().adjusted(-24.0, -18.0, 24.0, 22.0).toAlignedRect().intersected(self.rect())
+        if hud.width() < 20 or hud.height() < 20:
+            return None
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        snap = QPixmap(round(hud.width() * dpr), round(hud.height() * dpr))
+        snap.setDevicePixelRatio(dpr)
+        snap.fill(Qt.GlobalColor.transparent)
+        self._hide_bit_for_snapshot = True
+        try:
+            self.render(snap, QPoint(0, 0), hud)
+        finally:
+            self._hide_bit_for_snapshot = False
+        return _HudDissolve(host, hud, snap)
+
+
+class _HudDissolve(QWidget):
+    """Short click-through opacity fade for the retired loading HUD ribbon (~180ms)."""
+
+    def __init__(self, parent: QWidget, geom: QRect, snap: QPixmap) -> None:
+        super().__init__(parent)
+        self.setObjectName("loading-hud-dissolve")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._snap = snap
+        self._alpha = 0.94
+        self.setGeometry(geom)
+        self.show()
+        self.raise_()
+        self._timer = QTimer(self)
+        self._timer.setInterval(30)
+        self._timer.timeout.connect(self._step)
+        self._timer.start()
+
+    def _step(self) -> None:
+        self._alpha = max(0.0, self._alpha - 0.17)
+        if self._alpha <= 0.01:
+            self._timer.stop()
+            self.hide()
+            self.deleteLater()
+            return
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        if self._alpha <= 0.01 or self._snap.isNull():
+            return
+        p = QPainter(self)
+        p.setOpacity(self._alpha)
+        p.drawPixmap(0, 0, self._snap)
         p.end()
