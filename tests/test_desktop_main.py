@@ -182,6 +182,8 @@ def test_a_breath_of_the_live_dot_draws_its_own_few_pixels_and_nothing_else(qapp
     """The top bar's live dot breathing: only its dot's pixels drawn again, never the bar, the window or a
     panel (a label given new words each tick drew them all, twice: 20 of the window's flushes a second)."""
     shown = window()
+    if shown.loading is not None:  # the loading stage animates while visible on start=False
+        shown.loading.hide()
     painted: list[tuple[QWidget, QRect]] = []
 
     class Seen(QObject):

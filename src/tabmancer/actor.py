@@ -161,7 +161,11 @@ def _read(path: Path) -> dict | None:
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except PermissionError:
-            if attempt + 1 < BUSY_TRIES and not path.is_dir():
+            try:
+                is_folder = path.is_dir()
+            except OSError:
+                return None
+            if attempt + 1 < BUSY_TRIES and not is_folder:
                 time.sleep(BUSY_WAIT)
                 continue
             return None

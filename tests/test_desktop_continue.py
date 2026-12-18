@@ -37,7 +37,10 @@ from tabmancer.sessions import Exit, Status
 from tabmancer.teamforms import JoinTeam, TellTeam
 
 SHOP = "shop"  # the demo's team: lead, api, ui, tests, every one open, all Claude Code (no team bus)
-PROMPT = launch.continue_prompt(Status.LIMIT)
+
+
+def limit_prompt() -> str:
+    return launch.continue_prompt(Status.LIMIT)
 
 
 @pytest.fixture(scope="module")
@@ -155,9 +158,10 @@ def test_with_typing_off_now_opens_a_closed_one_with_the_prompt_and_hands_you_an
     assert limitwords.NOW_OPEN_CLIPBOARD in now_words(asked)  # the dialog says it as it is
     choose(qapp, asked, "now")
     assert sorted(t.session_id for t in world.tabs) == sorted(s.session_id for s in closed)  # each in a new tab
-    assert {(t.mode, t.prompt) for t in world.tabs} == {(Mode.AUTO, PROMPT)}
+    prompt = limit_prompt()
+    assert {(t.mode, t.prompt) for t in world.tabs} == {(Mode.AUTO, prompt)}
     assert world.typed == []  # the window types into no tab
-    assert QApplication.clipboard().text() == PROMPT and [s.session_id for s in world.went] == [still.session_id]
+    assert QApplication.clipboard().text() == prompt and [s.session_id for s in world.went] == [still.session_id]
     assert said(shown).startswith(f"Type continue in {still.project}'s tab: it is in front, the prompt on the clipboard")
     assert shown.engine.state.armed == {} and store.read_armed() == {}  # nothing set to go on by itself
 
@@ -172,7 +176,7 @@ def test_an_open_ones_prompt_is_typed_into_its_tab_on_a_thread(qapp, window, wor
     choose(qapp, asked, "now")
     shown.front.settle()
     until(qapp, lambda: bool(world.typed) and any("back at work" in words for words in heard(shown)))
-    assert world.typed == [(still.session_id, PROMPT)] and world.tabs == [] and world.went == []
+    assert world.typed == [(still.session_id, limit_prompt())] and world.tabs == [] and world.went == []
     assert QApplication.clipboard().text() == "left alone"
 
 

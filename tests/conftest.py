@@ -210,6 +210,9 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(wrapped, "due", lambda now=None: False)
     monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "tabmancer-config"))
     monkeypatch.setenv("TABMANCER_BUS_DIR", str(tmp_path / "tabmancer-bus"))
+    from tabmancer import actor
+
+    monkeypatch.setattr(actor, "_registered", True)  # no atexit hook reaching real actor.json after teardown
     # An empty ~/.claude and ~/.gemini/antigravity-cli unless a test builds one.
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude-home"))
     from tabmancer import agy
@@ -221,6 +224,9 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("TABMANCER_SIXEL", "0")
     monkeypatch.setattr(sixel, "_terminal", None)
     monkeypatch.setattr(sixel, "_asked", False)
+    sessions.UNREADABLE.clear()
+    yield
+    sessions.UNREADABLE.clear()
 
 
 def _records(prompt, reply, title):
