@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.4
+
+- **First-class Codex live state, tool actions, and approval alerts.** Codex rollout events now
+  drive live session states (`busy`, `permission` for command/patch approval prompts, `waiting` for
+  user input requests, and `idle` on turn completion/abort), live Canvas Space tool action labels
+  (`Run ...`, `Edit ...`, `Read ...`, `Msg → ...`, `Web ...`, skipping keep-warm sleeps), rate-limit
+  detection (`Status.LIMIT` with `resets` populated from `token_count.rate_limits`), and cached
+  live-state persistence across polls for both standalone sessions and team members.
+- **Process-backed live open detection for standalone Codex sessions.** Added lightweight,
+  cached OS process detection (Win32 `Toolhelp32Snapshot`, Linux `/proc`, macOS `ps`) so actively
+  running Codex tabs (`codex resume <id>` or recently written active rollouts while `codex` is
+  running) appear as `Exit.RUNNING` in Canvas Space, Up Next, and Live views without false positives
+  when Codex is closed.
+- **Full `.jsonl.zst` compressed Codex rollout support across Stats, Usage, and Search.** Fixed
+  `tokens.py`, `usage.py`, and `search.py` to unpack Codex's week-old `.jsonl.zst` archives (with
+  UUID extraction via `codex.rollout_id` and cached compressed-size tracking in `search.Index`) so
+  30-day Stats, Wrapped, quota bars, and `/` full-text search retain older Codex history.
+- **Cross-platform Linux desktop fixes.** Handled Windows and POSIX separators uniformly in
+  `sessions._tool_action` and `spacecanvas.session_project_name`, locked the classic top bar height
+  against 1 px DejaVu glyph shifts on Linux, and hardened tabified dock settling in desktop tests.
+
 ## 0.3.3
 
 - **Per-team quiet workers (`quiet_workers`, default on).** Lead-coordinated teams now default to
