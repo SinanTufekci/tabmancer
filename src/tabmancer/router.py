@@ -8,10 +8,10 @@ yours to change.
 What a plan's usage goes on decides what the router weighs. Over two weeks of one user's many
 parallel sessions, two thirds of it was the conversation read back from the cache with every reply,
 at an average of 474k tokens a reply; a fifth was writing it there (a session left for more than an
-hour writes all of it again), and only a seventh was what the model wrote. Opus and Sonnet read the
-cache at the same price, so a cheaper model saves on the writing and the output only; a session
-that stays short, or does less on the way (a lower effort makes fewer, shorter replies), saves on
-everything. Hence a model, an effort and a cap together.
+hour writes all of it again), and only a seventh was what the model wrote. Sonnet costs half of Opus
+on each of the three (Fable twice Opus, but the same for reading the cache), and a session that stays
+short, or does less on the way (a lower effort makes fewer, shorter replies), saves on each of them
+too, whatever its model. Hence a model, an effort and a cap together.
 """
 
 from __future__ import annotations

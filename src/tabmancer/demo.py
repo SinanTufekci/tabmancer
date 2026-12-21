@@ -70,7 +70,7 @@ def browse(url):
         "stop_reason": "tool_use"}}
 
 
-MODELS = {"nightly": "claude-haiku-5-5", "ml": "claude-sonnet-5-5"}  # the rest: Opus
+MODELS = {"nightly": "claude-haiku-5-5", "ml": "claude-sonnet-5-6"}  # the rest: Opus
 EFFORTS = {"nightly": "low", "ml": "high", "docs-site": "medium"}  # as Claude Code writes on each reply; the rest: xhigh
 
 
@@ -95,7 +95,7 @@ def turns(sid: str, project: str, ended: float) -> list[dict]:
                             "input": {"file_path": f"ROOT/{project}/{rng.choice(FILES)}"}}]
             out.append({"type": "assistant", "timestamp": stamp.isoformat().replace("+00:00", "Z"),
                         "effort": EFFORTS.get(sid, "xhigh"),
-                        "message": {"id": f"msg_{sid}_{back}_{turn}", "model": MODELS.get(sid, "claude-opus-5-5"),
+                        "message": {"id": f"msg_{sid}_{back}_{turn}", "model": MODELS.get(sid, "claude-opus-5-6"),
                                     "content": content, "usage": {
                                         "input_tokens": 2, "cache_creation_input_tokens": rng.randint(500, 6_000),
                                         "cache_read_input_tokens": context,
@@ -271,7 +271,7 @@ def build_team(home: Path):
                     "message": {"content": "Add Stripe checkout" if name == "lead" else f"work on {name}"}},
                    {"type": "custom-title", "customTitle": f"shop-{name}"},
                    {"type": "assistant", "cwd": folder, "timestamp": _ago(1), "effort": "xhigh" if name == "lead" else "high",
-                    "message": {"model": "claude-opus-5-5" if name == "lead" else "claude-sonnet-5-5",
+                    "message": {"model": "claude-opus-5-6" if name == "lead" else "claude-sonnet-5-6",
                                 "content": [{"type": "text", "text": "On it."}],
                                 "usage": {"input_tokens": 2, "cache_creation_input_tokens": 1000,
                                           "cache_read_input_tokens": used - 1002, "output_tokens": 300}}}]

@@ -79,23 +79,23 @@ def demo_world() -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
     """Two mixed-CLI demo teams + three lone sessions (demo names only)."""
     members = [
         # Team 1: shop (Claude Code + Antigravity + Codex)
-        Member("shop", "lead", lead=True, state="working", cli="claude", model="opus 5.5",
+        Member("shop", "lead", lead=True, state="working", cli="claude", model="opus 5.6",
                session="s-shop-lead", context=0.81, activity="Review checkout API"),
-        Member("shop", "api", state="working", cli="claude", model="sonnet 5.5",
+        Member("shop", "api", state="working", cli="claude", model="sonnet 5.6",
                session="s-shop-api", context=0.52, activity="Edit src/payments.py"),
         Member("shop", "ui", state="idle", cli="agy", model="Neon (High)",
                session="s-shop-ui", context=0.64),
         Member("shop", "qa", state="needs", cli="codex", model="gpt-5.4",
                session="s-shop-qa", context=0.38),
         # Team 2: docs-site (Claude Code + Antigravity + Codex)
-        Member("docs-site", "lead", lead=True, state="working", cli="claude", model="sonnet 5.5",
+        Member("docs-site", "lead", lead=True, state="working", cli="claude", model="sonnet 5.6",
                session="s-docs-lead", context=0.58, activity="Plan guide"),
         Member("docs-site", "writer", state="working", cli="agy", model="Neon (High)",
                session="s-docs-writer", context=0.88, activity="Edit docs/setup.md"),
         Member("docs-site", "examples", state="idle", cli="codex", model="gpt-5.4-mini",
                session="s-docs-ex", context=0.29),
         # Lone open sessions
-        Member("", "web-app", state="needs", cli="claude", model="opus 5.5",
+        Member("", "web-app", state="needs", cli="claude", model="opus 5.6",
                session="s-web", project="web-app", context=0.77),
         Member("", "api-server", state="working", cli="agy", model="Neon (High)",
                session="s-api", project="api-server", context=0.54, activity="Run pytest -q"),

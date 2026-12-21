@@ -294,6 +294,14 @@ def _member_slug(session: Session, taken: set[str], fallback: str = "member") ->
     return f"{base}-{n}"
 
 
+def _member_model(session: Session) -> str:
+    """The model a member made from an existing session starts on: a Claude one by its alias (opus), as
+    the full id its transcript names (claude-opus-5-5) would keep every fresh session of the member, a
+    handover's say, on that version once a newer one is out. Another CLI's id goes as it is."""
+    model = session.model if not session.model.startswith("<") else ""  # <synthetic>: no model
+    return (picks.family(model) or model) if session.cli == "claude" else model
+
+
 def form_from_sessions(existing: list[Session], *, name: str = "", tries: int | None = None) -> Team:
     """Fuse existing sessions directly into a real saved team (first session leads, rest join it).
     Each member carries its direct session_id binding so the sessions group immediately without
@@ -320,7 +328,7 @@ def form_from_sessions(existing: list[Session], *, name: str = "", tries: int | 
                 name=slug,
                 focus=_shorten(s.title or s.project, 120),
                 lead=(i == 0),
-                model=s.model if s.model and not s.model.startswith("<") else "",
+                model=_member_model(s),
                 effort=s.effort if s.effort in picks.EFFORTS else "",
                 cli=s.cli if s.cli in TEAM_CLIS else "claude",
                 session_id=s.session_id,
@@ -345,7 +353,7 @@ def join_session(team_name: str, session: Session, *, tries: int | None = None) 
             name=slug,
             focus=_shorten(session.title or session.project, 120),
             lead=False,
-            model=session.model if session.model and not session.model.startswith("<") else "",
+            model=_member_model(session),
             effort=session.effort if session.effort in picks.EFFORTS else "",
             cli=session.cli if session.cli in TEAM_CLIS else "claude",
             session_id=session.session_id,

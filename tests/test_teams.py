@@ -259,3 +259,17 @@ def test_a_busy_opening_file_claims_nothing(monkeypatch):
             pass
         teams.forget_opening(["shop-api"])  # best effort: no error
     assert teams.opening() == set()
+
+
+def test_a_member_made_from_a_session_takes_its_models_alias_not_the_version_it_ran_on(tmp_path):
+    """A full id kept every fresh session of the member (a handover's) on the old version."""
+    def session(sid: str, model: str, cli: str = "claude") -> Session:
+        return Session(session_id=sid, path=tmp_path / f"{sid}.jsonl", cwd=str(tmp_path), title=sid, model=model, cli=cli)
+
+    team = teams.form_from_sessions([session("one", "claude-opus-5-5"), session("two", "claude-sonnet-5-5"),
+                                     session("three", "<synthetic>"), session("four", "gemini-4-neon-high", "agy")])
+    assert [m.model for m in team.members] == ["opus", "sonnet", "", "gemini-4-neon-high"]
+    joined = teams.join_session(team.name, session("five", "claude-opus-5-5"))
+    assert joined is not None and joined[1].model == "opus"
+    opened = teams.launch(joined[0], joined[1], prompt="notes").argv  # a fresh session, as a handover opens it
+    assert opened[opened.index("--model") + 1] == "opus"
