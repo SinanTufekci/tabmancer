@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 import pytest
 import test_monitor
-from conftest import wait_until
+from conftest import sessions_read, wait_until
 from rich.text import Text
 
 from tabmancer import (
@@ -146,6 +146,7 @@ async def test_q_during_a_handover_being_written_says_what_it_cuts(fake_home, sh
     app = SessionPicker(days=14, watch="shop")
     async with app.run_test(size=(120, 30)) as pilot:
         await settle(pilot, app)
+        await sessions_read(pilot, app, "one")
         exits = []
         monkeypatch.setattr(app, "exit", lambda *a, **k: exits.append(a))
         app.hand_over(replace(app.sessions["one"], exit=Exit.CLEAN), "transcript")
@@ -175,6 +176,7 @@ async def test_a_queued_handover_of_a_member_closed_meanwhile_is_dropped(fake_ho
     app = SessionPicker(days=14, watch="shop")
     async with app.run_test(size=(120, 30)) as pilot:
         await settle(pilot, app)
+        await sessions_read(pilot, app, "one")
         app.queued["one"] = "self"
         app.apply_live_updates({"one": replace(app.sessions["one"], exit=Exit.CLEAN)})
         await pilot.pause(0.1)
@@ -230,6 +232,7 @@ async def test_what_opens_unasked_goes_to_the_dashboards_window(fake_home, monke
     app = SessionPicker(days=14, tabs_window=tabs_window)
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause(0.3)
+        await sessions_read(pilot, app, "one")
         stopped = replace(app.sessions["one"], exit=Exit.CLEAN)
         app.continue_these([stopped], unasked=True)
         await app.workers.wait_for_complete()
@@ -266,6 +269,7 @@ async def test_a_queued_handovers_fresh_session_opens_unasked(fake_home, monkeyp
     app = SessionPicker(days=14)
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause(0.3)
+        await sessions_read(pilot, app, "one")
         session = app.sessions["one"]
         app.unasked.add(session.session_id)  # as apply_live_updates marks a queued one
         app.handover_ready(session, "written")
@@ -279,6 +283,7 @@ async def test_the_dashboard_still_opens_tabs_as_before(fake_home, monkeypatch):
     app = SessionPicker(days=14)
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause(0.3)
+        await sessions_read(pilot, app, "one")
         assert app.acts
         app.open_sessions([app.launch_for(app.sessions["one"], {})])
     assert opened == [1]
@@ -375,6 +380,7 @@ async def test_a_monitor_reads_neither_usage_nor_other_folders_twice(fake_home, 
     app = SessionPicker(days=14, watch="shop")
     async with app.run_test(size=(120, 30)) as pilot:
         await settle(pilot, app)
+        await sessions_read(pilot, app, "one")
         app.refresh_usage()
         app.refresh_git()
         await workers_done(pilot, app, "usage", "git")

@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
+from conftest import sessions_read
 
 from tabmancer import accounts, actor, claudeupdate, config, toast, usage, wrapped
 from tabmancer.app import SessionPicker
@@ -59,6 +60,7 @@ async def test_a_second_dashboard_watches_and_does_nothing_by_itself(fake_home, 
     app = SessionPicker(days=14)
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause(0.4)
+        await sessions_read(pilot, app, "one")
         assert not app.acts and app.watch is None
         app.check_limits()
         app.tell_desktop([app.sessions["one"]])
@@ -98,6 +100,7 @@ async def test_a_watching_dashboard_never_writes_the_sessions_to_continue(fake_h
     app = SessionPicker(days=14)
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause(0.4)
+        await sessions_read(pilot, app, "one")
         session = replace(app.sessions["one"], status=Status.LIMIT, resets=moment, exit=Exit.CLEAN)
         app.sessions["one"] = session
         monkeypatch.setattr("tabmancer.app.at_limit", lambda s: s.session_id == "one")
@@ -137,6 +140,7 @@ async def test_a_queued_handover_is_handed_over_once(fake_home, monkeypatch, fir
     app = SessionPicker(days=14)
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause(0.4)
+        await sessions_read(pilot, app, "one")
         app.queued["one"] = "self"
         app.apply_live_updates({"one": replace(app.sessions["one"], live_state="idle")})
         await pilot.pause(0.1)
@@ -197,6 +201,7 @@ async def test_a_queued_handover_that_failed_can_be_queued_again(fake_home, monk
     app = SessionPicker(days=14)
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause(0.4)
+        await sessions_read(pilot, app, "one")
         app.queued["one"] = "self"
         app.apply_live_updates({"one": replace(app.sessions["one"], live_state="idle")})
         await app.workers.wait_for_complete()

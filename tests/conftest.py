@@ -110,6 +110,12 @@ async def wait_until(pilot, check, what: str = "the condition", seconds: float =
             raise AssertionError(f"{what} did not come within {seconds:.0f} s")
 
 
+async def sessions_read(pilot, app, *ids: str) -> None:
+    """Till the sessions with these ids are in the list: a worker reads them (SessionPicker.load), and a
+    slow runner is not through with it after a fixed pause, nor when a monitor is up (KeyError: 'one')."""
+    await wait_until(pilot, lambda: all(sid in app.sessions for sid in ids), "the sessions")
+
+
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
     """Keep tests off the real CLI (`claude agents --json`, `claude -p /usage`) and config folder."""
