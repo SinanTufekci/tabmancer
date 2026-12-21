@@ -354,6 +354,7 @@ def test_compressed_zst_codex_rollouts_work_in_tokens_usage_and_search(home, mon
             },
             "rate_limits": {"limit_id": "codex", "primary": window(42.0, 300, resets=future)},
         }, today_stamp),
+        line("event_msg", {"type": "agent_message", "message": "zstd works cleanly"}, today_stamp),
         line("event_msg", {"type": "task_complete", "last_agent_message": "zstd works cleanly"}, today_stamp),
     ])
 
@@ -366,7 +367,8 @@ def test_compressed_zst_codex_rollouts_work_in_tokens_usage_and_search(home, mon
     # 2) tokens._collect counts usage from .jsonl.zst
     clis.set_enabled(["claude", "codex"])
     rep = tokens._collect(days=14)
-    assert rep.total.output >= 400 and rep.total.cache_read >= 1000
+    tot = rep.total()
+    assert tot.output >= 400 and tot.cache_read >= 1000
 
     # 3) search.Index indexes .jsonl.zst and caches cleanly on subsequent polls
     monkeypatch.setattr(codex, "_live_codex_processes", lambda: (False, frozenset()))
