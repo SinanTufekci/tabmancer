@@ -111,6 +111,7 @@ def test_a_second_listener_takes_over_and_the_first_leaves_without_marking():
         second, second_box = _in_thread(lambda: teambus.listen(
             "shop", "ui", timeout=30, poll=0.02, stop=stop.is_set, report=second_report))
         taken = _until_value(lambda: (c := teambus.listener("shop", "ui")) and c.get("token") != owner_token and c)
+        _until_value(lambda: "claimed" in second_report)  # said just after the claim's file is there
         assert taken["token"] != owner_token and second_report.get("claimed") is True
         first.join(10)
         assert not first.is_alive() and isinstance(first_box.get("error"), teambus.Superseded)
