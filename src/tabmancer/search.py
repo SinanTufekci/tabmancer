@@ -138,9 +138,25 @@ def fold(text: str) -> str:
 
 def _read(path: Path, entry: dict, cli: str = "claude") -> None:
     """Add the prompts and replies after entry["read"] to entry["text"]; whole lines only."""
-    with path.open("rb") as f:
-        f.seek(entry["read"])
-        data = f.read()
+    compressed_size: int | None = None
+    if cli == "codex":
+        from . import codex
+
+        is_zst = path.name.endswith(codex.ZST)
+        f, size = codex._opened(path)
+        with f:
+            if is_zst:
+                entry["text"] = ""
+                data = f.read()
+                compressed_size = path.stat().st_size
+            else:
+                pos = entry["read"] if entry["read"] <= size else 0
+                f.seek(pos)
+                data = f.read()
+    else:
+        with path.open("rb") as f:
+            f.seek(entry["read"])
+            data = f.read()
     end = data.rfind(b"\n") + 1  # a line still being written is read next time
     words = []
     if cli == "codex":
@@ -192,4 +208,7 @@ def _read(path: Path, entry: dict, cli: str = "claude") -> None:
     added = "\n".join(w.strip() for w in words if w.strip())
     if added:
         entry["text"] = f"{entry['text']}\n{added}" if entry["text"] else added
-    entry["read"] += end
+    if compressed_size is not None:
+        entry["read"] = compressed_size
+    else:
+        entry["read"] += end

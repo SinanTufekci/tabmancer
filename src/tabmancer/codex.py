@@ -12,17 +12,39 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .sessions import Exit, Session, Status, _glob, _parse_lines, _read_cached, _relative, _shorten
+from .sessions import (
+    Exit,
+    Session,
+    Status,
+    _glob,
+    _parse_lines,
+    _path_leaf,
+    _read_cached,
+    _relative,
+    _shorten,
+    keep_warm_seconds,
+)
 
 HEAD_BYTES = 256 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
+LIVE_ACTIVE_SECONDS = 90.0  # a rollout written within this window while codex runs is live
+_PROC_CACHE_TTL = 3.0  # seconds to cache live codex process probe across rapid dashboard polls
+_proc_cache: tuple[float, tuple[bool, frozenset[str]]] = (0.0, (False, frozenset()))
 PATCHED = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$", re.MULTILINE)
+LIMIT_WORDS = re.compile(r"\b(?:rate[- ]?limit|usage[- ]?limit|quota|too many requests|429|limit reached)\b", re.IGNORECASE)
 WORK = {"agent_message", "agent_reasoning", "exec_command_begin", "exec_command_end", "patch_apply_begin",
-        "patch_apply_end", "mcp_tool_call_begin", "web_search_end", "item_completed"}
+        "patch_apply_end", "mcp_tool_call_begin", "mcp_tool_call_end", "web_search_begin",
+        "web_search_end", "item_completed"}
+BUSY_EVENTS = {"task_started", "agent_reasoning", "exec_command_begin", "patch_apply_begin",
+               "mcp_tool_call_begin", "web_search_begin"}
+APPROVAL_EVENTS = {"exec_approval_request", "apply_patch_approval_request"}
 
 
 def home() -> Path:
@@ -181,55 +203,317 @@ def _tokens(payload: dict, session: Session) -> None:
         session.context_size = size
 
 
+def rollout_id(path: Path) -> str:
+    """Extract the rollout session id from either rollout-<ts>-<id>.jsonl or .jsonl.zst."""
+    name = path.name.removesuffix(ZST).removesuffix(".jsonl")
+    return name[-36:] if len(name) >= 36 else name
+
+
+def _resets_from_rate_limits(rate_limits: object, now: datetime | None = None) -> datetime | None:
+    """Return the reset time of any Codex rate-limit window currently at >=100% (or soonest future reset)."""
+    if not isinstance(rate_limits, dict):
+        return None
+    ref = now or datetime.now()
+    full: list[datetime] = []
+    upcoming: list[datetime] = []
+    for key in ("primary", "secondary"):
+        win = rate_limits.get(key)
+        if not isinstance(win, dict):
+            continue
+        raw_reset = win.get("resets_at")
+        if not isinstance(raw_reset, (int, float)) or isinstance(raw_reset, bool) or raw_reset <= 0:
+            continue
+        try:
+            at = datetime.fromtimestamp(float(raw_reset))
+        except (OSError, OverflowError, ValueError):
+            continue
+        if at <= ref:
+            continue
+        upcoming.append(at)
+        used = win.get("used_percent")
+        if isinstance(used, (int, float)) and not isinstance(used, bool) and float(used) >= 100.0:
+            full.append(at)
+    if full:
+        return min(full)
+    return min(upcoming) if upcoming else None
+
+
+def _cmd_text(raw: object) -> str:
+    if isinstance(raw, list):
+        return " ".join(str(part) for part in raw if part is not None).strip()
+    if isinstance(raw, str):
+        return " ".join(raw.split())
+    return ""
+
+
+def _tool_action(name: str, args: object) -> str:
+    """Compact human label for a Codex tool/function/MCP call (mirrors sessions._tool_action)."""
+    if not name:
+        return ""
+    parsed: dict = {}
+    if isinstance(args, dict):
+        parsed = args
+    elif isinstance(args, str) and args.strip().startswith("{"):
+        try:
+            loaded = json.loads(args)
+            if isinstance(loaded, dict):
+                parsed = loaded
+        except ValueError:
+            pass
+    low = name.lower()
+    if low == "apply_patch":
+        text = args if isinstance(args, str) else str(parsed.get("patch") or parsed.get("input") or "")
+        match = PATCHED.search(text)
+        leaf = _path_leaf(match.group(1)) if match else ""
+        return f"Edit {leaf}" if leaf else "Editing"
+    if low in ("shell", "shell_command", "exec_command", "local_shell", "container.exec"):
+        cmd = _cmd_text(parsed.get("command") or parsed.get("cmd") or (args if isinstance(args, str) and not parsed else ""))
+        if not cmd or keep_warm_seconds(cmd) is not None:
+            return ""
+        return _shorten(f"Run {cmd}", 24)
+    if low in ("read_file", "view_file", "cat"):
+        leaf = _path_leaf(str(parsed.get("path") or parsed.get("file_path") or ""))
+        return f"Read {leaf}" if leaf else "Reading"
+    if low in ("write_file", "edit_file", "replace_file_content", "write_to_file"):
+        leaf = _path_leaf(str(parsed.get("path") or parsed.get("file_path") or ""))
+        return f"Edit {leaf}" if leaf else "Editing"
+    if low in ("grep", "glob", "grep_search", "find_by_name", "rg"):
+        pat = str(parsed.get("pattern") or parsed.get("query") or "")
+        return _shorten(f"Search {pat}", 24) if pat else "Searching"
+    if low in ("web_search", "search_web", "web_fetch"):
+        q = str(parsed.get("query") or parsed.get("q") or parsed.get("url") or "")
+        return _shorten(f"Web {q}", 24) if q else "Browsing"
+    if low == "team_send" or low.endswith("__team_send"):
+        to = str(parsed.get("to") or "")
+        short_to = to.rsplit("-", 1)[-1] if "-" in to else to
+        return f"Msg → {short_to}" if short_to else "Messaging"
+    if "__" in name:
+        parts = [p for p in name.split("__") if p]
+        return _shorten(parts[-1].replace("_", " "), 22) if parts else ""
+    return _shorten(name.replace("_", " "), 20)
+
+
+def _event_action(kind: str, payload: dict) -> str:
+    """Compact live action label from a Codex event_msg begin/approval event."""
+    if kind in ("exec_command_begin", "exec_approval_request"):
+        cmd = _cmd_text(payload.get("command") or payload.get("parsed_cmd") or payload.get("cmd"))
+        if not cmd or keep_warm_seconds(cmd) is not None:
+            return ""
+        return _shorten(f"Run {cmd}", 24)
+    if kind in ("patch_apply_begin", "apply_patch_approval_request"):
+        changes = payload.get("changes")
+        if isinstance(changes, dict) and changes:
+            first_path = next(iter(changes.keys()), "")
+            leaf = _path_leaf(str(first_path))
+            return f"Edit {leaf}" if leaf else "Editing"
+        text = str(payload.get("patch") or payload.get("input") or "")
+        match = PATCHED.search(text)
+        leaf = _path_leaf(match.group(1)) if match else ""
+        return f"Edit {leaf}" if leaf else "Editing"
+    if kind == "mcp_tool_call_begin":
+        inv = payload.get("invocation") if isinstance(payload.get("invocation"), dict) else {}
+        tool = str(inv.get("tool") or payload.get("tool") or payload.get("name") or "")
+        args = inv.get("arguments") if inv else payload.get("arguments")
+        return _tool_action(tool, args)
+    if kind == "web_search_begin":
+        q = str(payload.get("query") or "")
+        return _shorten(f"Web {q}", 24) if q else "Browsing"
+    return ""
+
+
 def _read_tail(records: list[dict], session: Session) -> None:
     status = Status.UNKNOWN
     worked = False  # anything happened since the last prompt
     files: dict[str, None] = {}
+    live_state = ""
+    last_action = ""
+    turn_over = False
+    latest_rate_limits: dict | None = None
     for record in records:
         payload = record.get("payload")
         if not isinstance(payload, dict):
             continue
-        if record.get("type") == "response_item" and payload.get("name") == "apply_patch":
-            text = payload.get("input") or payload.get("arguments") or ""
-            for target in PATCHED.findall(text if isinstance(text, str) else ""):
-                files.pop(target, None)
-                files[target] = None
+        rtype = record.get("type")
+        if rtype == "response_item":
+            pkind = payload.get("type")
+            pname = str(payload.get("name") or "")
+            if pname == "apply_patch":
+                text = payload.get("input") or payload.get("arguments") or ""
+                for target in PATCHED.findall(text if isinstance(text, str) else ""):
+                    files.pop(target, None)
+                    files[target] = None
+            if pkind in ("function_call", "custom_tool_call") and pname:
+                act = _tool_action(pname, payload.get("input") or payload.get("arguments"))
+                if act:
+                    last_action = act
+                live_state = "busy"
+                turn_over = False
+                worked = True
+                if status is Status.UNANSWERED:
+                    status = Status.CUT_OFF
             continue
-        if record.get("type") == "turn_context":  # each turn says its model and effort
+        if rtype == "turn_context":  # each turn says its model and effort
             _settings(payload, session)
             continue
-        if record.get("type") != "event_msg":
+        if rtype != "event_msg":
             continue
-        kind = payload.get("type")
+        kind = str(payload.get("type") or "")
         if kind == "thread_settings_applied":  # ...and so does a change made in the middle of one
             _settings(payload, session)
             continue
         if kind == "token_count":  # after each reply: how much it was sent with, in how big a window
             _tokens(payload, session)
+            rl = payload.get("rate_limits")
+            if isinstance(rl, dict):
+                latest_rate_limits = rl
             continue
         message = _message(record)
         if message and message[0] == "user":
             session.last_prompt = _shorten(message[1], 300)
             status, worked = Status.UNANSWERED, False
+            live_state, turn_over, last_action = "busy", False, ""
         elif kind == "task_started":
             status = Status.UNANSWERED if not worked else Status.CUT_OFF
+            live_state, turn_over = "busy", False
+        elif kind in APPROVAL_EVENTS:
+            worked = True
+            live_state, turn_over = "permission", False
+            act = _event_action(kind, payload)
+            if act:
+                last_action = act
+            if status is Status.UNANSWERED:
+                status = Status.CUT_OFF
+        elif kind == "request_user_input":
+            worked = True
+            live_state, turn_over = "waiting", False
+            if status is Status.UNANSWERED:
+                status = Status.CUT_OFF
         elif message or kind in WORK:
             worked = True
+            if kind in BUSY_EVENTS:
+                live_state, turn_over = "busy", False
+                act = _event_action(kind, payload)
+                if act:
+                    last_action = act
+            elif kind in ("exec_command_end", "patch_apply_end", "mcp_tool_call_end", "web_search_end"):
+                live_state, turn_over = "busy", False
+            if kind == "patch_apply_begin" and isinstance(payload.get("changes"), dict):
+                for target in payload["changes"]:
+                    if isinstance(target, str) and target:
+                        files.pop(target, None)
+                        files[target] = None
             if message and message[1]:
                 session.last_reply = _shorten(message[1], 500)
             if status is Status.UNANSWERED:
                 status = Status.CUT_OFF  # working on it, and nothing says it finished
         elif kind == "task_complete":
             status = Status.DONE
+            live_state, turn_over, last_action = "idle", True, ""
             if payload.get("last_agent_message"):
                 session.last_reply = _shorten(str(payload["last_agent_message"]), 500)
         elif kind == "turn_aborted":
             status = Status.STOPPED
+            live_state, turn_over, last_action = "idle", True, ""
         elif kind in ("error", "stream_error"):
-            status = Status.ERROR
+            err_msg = str(payload.get("message") or payload.get("error") or "")
+            if LIMIT_WORDS.search(err_msg):
+                status = Status.LIMIT
+                session.resets = _resets_from_rate_limits(latest_rate_limits)
+            else:
+                status = Status.ERROR
+            live_state, turn_over, last_action = "idle", True, ""
     session.status = status
+    session.live_state = live_state
+    session.last_action = last_action
+    session.turn_over = turn_over
+    if status is Status.LIMIT and session.resets is None and latest_rate_limits is not None:
+        session.resets = _resets_from_rate_limits(latest_rate_limits)
     absolute = [f if Path(f).is_absolute() else str(Path(session.cwd) / f) for f in reversed(files)]
     session.files = _relative(absolute, session.cwd)[:8]
+
+
+def _windows_has_codex() -> bool:
+    """Fast (<1ms) Win32 Toolhelp check for whether any codex.exe process is running."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    k32 = ctypes.windll.kernel32
+    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if snap in (0, -1, ctypes.c_void_p(-1).value):
+        return False
+    try:
+        entry = Entry(dwSize=ctypes.sizeof(Entry))
+        if not k32.Process32FirstW(snap, ctypes.byref(entry)):
+            return False
+        while True:
+            if entry.szExeFile.lower() in ("codex.exe", "codex"):
+                return True
+            if not k32.Process32NextW(snap, ctypes.byref(entry)):
+                return False
+    finally:
+        k32.CloseHandle(snap)
+
+
+def _live_codex_processes() -> tuple[bool, frozenset[str]]:
+    """Return (any_codex_running, explicit_resumed_session_ids) using standard OS process inspection.
+    Cached briefly so 2-second dashboard polls add near-zero overhead."""
+    global _proc_cache
+    now = time.monotonic()
+    if now - _proc_cache[0] < _PROC_CACHE_TTL:
+        return _proc_cache[1]
+    has_proc = False
+    ids: set[str] = set()
+    uuid_pat = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
+    try:
+        if sys.platform == "win32":
+            has_proc = _windows_has_codex()
+        elif sys.platform.startswith("linux") and Path("/proc").is_dir():
+            for pdir in Path("/proc").iterdir():
+                if not pdir.name.isdigit():
+                    continue
+                try:
+                    raw = (pdir / "cmdline").read_bytes()
+                except OSError:
+                    continue
+                if b"codex" not in raw.lower():
+                    continue
+                parts = [p.decode("utf-8", "ignore") for p in raw.split(b"\x00") if p]
+                if not parts:
+                    continue
+                exe_name = _path_leaf(parts[0]).lower()
+                second = _path_leaf(parts[1]).lower() if len(parts) > 1 else ""
+                if exe_name in ("codex", "codex-cli") or (exe_name in ("node", "nodejs") and "codex" in second):
+                    has_proc = True
+                    for m in uuid_pat.findall(" ".join(parts)):
+                        ids.add(m.lower())
+        else:
+            res = subprocess.run(["ps", "-axo", "args="], capture_output=True, text=True, timeout=2, check=False)
+            for row in (res.stdout or "").splitlines():
+                low = row.lower()
+                if "codex" not in low:
+                    continue
+                tokens = row.split()
+                if not tokens:
+                    continue
+                exe_name = _path_leaf(tokens[0]).lower()
+                second = _path_leaf(tokens[1]).lower() if len(tokens) > 1 else ""
+                if exe_name in ("codex", "codex-cli") or (exe_name in ("node", "nodejs") and "codex" in second):
+                    has_proc = True
+                    for m in uuid_pat.findall(row):
+                        ids.add(m.lower())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    result = (has_proc, frozenset(ids))
+    _proc_cache = (now, result)
+    return result
 
 
 def rollouts(days: float) -> list[Path]:
@@ -245,7 +529,24 @@ def rollouts(days: float) -> list[Path]:
 
 
 def find(days: float = 14) -> list[Session]:
-    return _read_cached(rollouts(days), read)
+    sessions = _read_cached(rollouts(days), read)
+    if not sessions:
+        return sessions
+    has_proc, resumed_ids = _live_codex_processes()
+    if not has_proc:
+        return sessions
+    now = datetime.now()
+    for session in sessions:
+        if session.exit is Exit.RUNNING:
+            continue
+        age = (now - session.last_active).total_seconds() if session.last_active else 9999.0
+        if session.session_id.lower() in resumed_ids or (
+            -5.0 <= age <= LIVE_ACTIVE_SECONDS and session.live_state in ("busy", "permission", "waiting")
+        ):
+            session.exit = Exit.RUNNING
+            if not session.live_state:
+                session.live_state = "idle"
+    return sessions
 
 
 def digest(session: Session) -> str:

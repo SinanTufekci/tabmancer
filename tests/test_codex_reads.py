@@ -219,3 +219,160 @@ def test_an_old_usage_read_says_how_many_days_ago_not_a_time_that_looks_like_tod
     assert agy.read_when(datetime(2026, 12, 1, 15, 30), now) == "15:30"  # not yet a day ago
     assert agy.read_when(datetime(2026, 12, 1, 14, 59), now) == "1d ago"
     assert agy.read_when(datetime(2026, 11, 23, 11, 59), now) == "9d ago"
+
+
+# --- live state, tool actions, limits, open detection, and compressed zst subsystems -----------
+
+def test_codex_live_state_tool_actions_and_approvals(home):
+    from tabmancer.sessions import Exit, Status
+
+    # Busy running a command
+    p_run = rollout(home, [
+        meta("c1"), said("run tests"),
+        line("event_msg", {"type": "task_started"}),
+        line("event_msg", {"type": "exec_command_begin", "command": ["pytest", "-q"]}),
+    ], "c1")
+    s = codex.read(p_run)
+    assert s.live_state == "busy" and not s.turn_over and s.last_action == "Run pytest -q"
+
+    # Keep-warm sleeps never overwrite last_action
+    p_warm = rollout(home, [
+        line("session_meta", {"id": "c2", "cwd": str(home), "timestamp": "2026-12-02T09:59:00Z"}),
+        said("wait"),
+        line("event_msg", {"type": "patch_apply_begin", "changes": {str(home / "src" / "router.py"): {"type": "update"}}}),
+        line("event_msg", {"type": "exec_command_begin", "command": "sleep 3300"}),
+    ], "c2")
+    s2 = codex.read(p_warm)
+    assert s2.live_state == "busy" and s2.last_action == "Edit router.py"
+    assert any("router.py" in f for f in s2.files)
+
+    # MCP team_send tool call formats cleanly as Msg -> target
+    p_mcp = rollout(home, [
+        meta("c3"), said("tell lead"),
+        line("event_msg", {"type": "mcp_tool_call_begin",
+                           "invocation": {"tool": "tabmancer__team_send", "arguments": {"to": "shop-lead"}}}),
+    ], "c3")
+    s3 = codex.read(p_mcp)
+    assert s3.live_state == "busy" and s3.last_action == "Msg → lead"
+
+    # Approval request -> permission (needs your OK); user input -> waiting
+    p_perm = rollout(home, [
+        meta("c4"), said("deploy"),
+        line("event_msg", {"type": "exec_approval_request", "command": ["git", "push"]}),
+    ], "c4")
+    s4 = codex.read(p_perm)
+    assert s4.live_state == "permission" and s4.last_action == "Run git push" and not s4.turn_over
+    s4.exit = Exit.RUNNING
+    assert viewmodel.needs_attention(s4)
+
+    p_wait = rollout(home, [
+        meta("c5"), said("pick one"),
+        line("event_msg", {"type": "request_user_input", "prompt": "Which env?"}),
+    ], "c5")
+    assert codex.read(p_wait).live_state == "waiting"
+
+    # task_complete clears last_action and sets idle + turn_over
+    p_done = rollout(home, [
+        meta("c6"), said("fix"),
+        line("response_item", {"type": "function_call", "name": "read_file",
+                               "arguments": json.dumps({"path": "/repo/app.py"})}),
+        line("event_msg", {"type": "task_complete", "last_agent_message": "Fixed!"}),
+    ], "c6")
+    s6 = codex.read(p_done)
+    assert s6.status is Status.DONE and s6.live_state == "idle" and s6.turn_over and s6.last_action == ""
+
+
+def test_codex_rate_limit_error_sets_status_limit_and_resets(home):
+    from datetime import timedelta
+
+    from tabmancer.sessions import Status
+
+    future = (datetime.now() + timedelta(hours=3)).replace(microsecond=0)
+    path = rollout(home, [
+        meta("lim1"), said("big refactor"),
+        count(15000, 272000, limit_id="codex", primary=window(100.0, 300, resets=future)),
+        line("event_msg", {"type": "error", "message": "You have hit your usage limit (429)."}),
+    ], "lim1")
+    s = codex.read(path)
+    assert s.status is Status.LIMIT
+    assert s.live_state == "idle" and s.turn_over
+    assert s.resets is not None and abs((s.resets - future).total_seconds()) < 2
+
+
+def test_codex_find_marks_live_only_when_codex_process_is_running(home, monkeypatch):
+    from tabmancer.sessions import Exit
+
+    sid = "11111111-2222-3333-4444-555555555555"
+    rollout(home, [
+        meta(sid), said("working now"),
+        line("event_msg", {"type": "task_started"}),
+        line("event_msg", {"type": "exec_command_begin", "command": ["uv", "run", "pytest"]}),
+    ], sid)
+
+    # No codex process running -> never false-positive Exit.RUNNING
+    monkeypatch.setattr(codex, "_live_codex_processes", lambda: (False, frozenset()))
+    found_off = codex.find(days=7)
+    assert len(found_off) == 1 and found_off[0].exit is Exit.UNKNOWN
+
+    # Codex running with recent busy rollout -> Exit.RUNNING + live_state + last_action
+    monkeypatch.setattr(codex, "_live_codex_processes", lambda: (True, frozenset()))
+    found_on = codex.find(days=7)
+    assert len(found_on) == 1 and found_on[0].exit is Exit.RUNNING
+    assert found_on[0].live_state == "busy" and found_on[0].last_action == "Run uv run pytest"
+
+    # Explicit resumed session id in codex cmdline marks even an idle session Exit.RUNNING
+    sid2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    rollout(home, [
+        meta(sid2), said("done earlier"),
+        line("event_msg", {"type": "task_complete", "last_agent_message": "ok"}),
+    ], sid2)
+    monkeypatch.setattr(codex, "_live_codex_processes", lambda: (True, frozenset({sid2})))
+    by_id = {s.session_id: s for s in codex.find(days=7)}
+    assert by_id[sid2].exit is Exit.RUNNING and by_id[sid2].live_state == "idle"
+
+
+def test_compressed_zst_codex_rollouts_work_in_tokens_usage_and_search(home, monkeypatch):
+    from datetime import timedelta
+
+    from tabmancer import clis, search, tokens
+
+    sid = "99999999-8888-7777-6666-555555555555"
+    today_stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    future = (datetime.now() + timedelta(hours=2)).replace(microsecond=0)
+    raw_path = rollout(home, [], sid, "01")
+    raw_path.unlink()
+    zst_path = packed(raw_path, [
+        meta(sid),
+        line("event_msg", {"type": "user_message", "message": "investigate zstd cache token"}, today_stamp),
+        turn("gpt-5-codex", "high"),
+        line("event_msg", {
+            "type": "token_count",
+            "info": {
+                "total_token_usage": {"input_tokens": 5000, "cached_input_tokens": 1000, "output_tokens": 400},
+                "last_token_usage": {"input_tokens": 5000, "output_tokens": 400, "total_tokens": 5400},
+                "model_context_window": 272000,
+            },
+            "rate_limits": {"limit_id": "codex", "primary": window(42.0, 300, resets=future)},
+        }, today_stamp),
+        line("event_msg", {"type": "task_complete", "last_agent_message": "zstd works cleanly"}, today_stamp),
+    ])
+
+    assert codex.rollout_id(zst_path) == sid
+
+    # 1) usage.read_codex reads limits from .jsonl.zst
+    lims = REAL_READ_CODEX(now=datetime.now())
+    assert any(lim.label == "codex 5h" and lim.percent == 42 for lim in lims)
+
+    # 2) tokens._collect counts usage from .jsonl.zst
+    clis.set_enabled(["claude", "codex"])
+    rep = tokens._collect(days=14)
+    assert rep.total.output >= 400 and rep.total.cache_read >= 1000
+
+    # 3) search.Index indexes .jsonl.zst and caches cleanly on subsequent polls
+    monkeypatch.setattr(codex, "_live_codex_processes", lambda: (False, frozenset()))
+    sessions_list = codex.find(days=30)
+    idx = search.Index()
+    assert idx.update(sessions_list) is True
+    assert sid in idx.find("zstd cache", [sid])
+    assert sid in idx.find("works cleanly", [sid])
+    assert idx.update(sessions_list) is False  # cached: no redundant re-decompression!

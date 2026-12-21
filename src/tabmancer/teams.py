@@ -1842,7 +1842,7 @@ def member_sessions(team: Team, sessions: list[Session], live: dict[str, dict] |
                     teambus.save_binding(team.name, member.name, found.session_id, cli=member.cli,
                                          created=team.created)
             if pinfo and pinfo.get("runner_alive"):
-                state = (_agy_live_state(found, pinfo) if member.cli == "agy"  # codex.read gives no live state yet
+                state = (_agy_live_state(found, pinfo) if member.cli == "agy"
                          else (found.live_state if found is not None and found.live_state else "idle"))
                 action = ""
                 resets = found.resets if found is not None else None
@@ -1856,10 +1856,14 @@ def member_sessions(team: Team, sessions: list[Session], live: dict[str, dict] |
                     if state == "busy":
                         live_act = getattr(agy, "live_action", None)
                         action = (live_act(found.session_id) if callable(live_act) else "") or found.last_action
+                elif member.cli == "codex" and found is not None:
+                    if resets is not None and state == "busy":
+                        state = "idle"
+                    action = found.last_action if state in ("busy", "permission", "waiting") else ""
                 if found is not None:
                     found = replace(found, title=name, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
-                                    last_action=action if member.cli == "agy" else found.last_action,
-                                    resets=resets if member.cli == "agy" else found.resets)
+                                    last_action=action if member.cli in ("agy", "codex") else found.last_action,
+                                    resets=resets if member.cli in ("agy", "codex") else found.resets)
                 else:
                     found = Session(session_id=str(pinfo.get("session_id") or f"{member.cli}:{name}"), path=None,
                                     cwd=team.cwd, title=name, cli=member.cli, exit=Exit.RUNNING,

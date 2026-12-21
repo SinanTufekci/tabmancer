@@ -33,7 +33,7 @@ CLIS: dict[str, Cli] = {cli.name: cli for cli in (
     Cli("claude", "Claude Code", "Claude", "claude", can_fork=True, can_background=True,
         reads="everything: endings, live state, tokens, summaries, background sessions"),
     Cli("codex", "Codex", "Codex", "codex", can_fork=True, can_background=False,
-        reads="endings, last prompt and reply, edited files, tokens, summaries"),
+        reads="endings, live state & tool actions, approvals, limits, tokens, search, summaries, teams"),
     Cli("agy", "Antigravity", "Antigravity", "agy", can_fork=False, can_background=False,
         reads="experimental (no official hooks yet): titles, folders, transcripts, models, tokens and mixed teams"),
 )}

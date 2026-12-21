@@ -174,12 +174,19 @@ def read_codex(now: datetime | None = None) -> list[Limit]:
 
     now = now or datetime.now()
     try:
-        files = sorted((codex.home() / "sessions").rglob("rollout-*.jsonl"), key=os.path.getmtime, reverse=True)
+        sess_root = codex.home() / "sessions"
+        files = sorted(
+            [*sess_root.rglob("rollout-*.jsonl"), *sess_root.rglob(f"rollout-*.jsonl{codex.ZST}")],
+            key=os.path.getmtime,
+            reverse=True,
+        )
     except OSError:
         return []
     for path in files[:CODEX_FILES]:
         try:
-            lines = path.read_bytes().splitlines()
+            f, _size = codex._opened(path)
+            with f:
+                lines = f.read().splitlines()
         except OSError:
             continue
         readings: dict[str, list[Limit]] = {}

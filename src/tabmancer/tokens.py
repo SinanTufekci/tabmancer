@@ -470,12 +470,17 @@ def _tool_calls(content) -> tuple[list[str], list[str]]:
 
 
 def _scan_codex(path: Path, entry: dict) -> None:
-    """The same for a Codex rollout: a row per usage update (from the running totals) and
-    per tool call."""
+    """The same for a Codex rollout (.jsonl or compressed .jsonl.zst): a row per usage update
+    (from the running totals) and per tool call."""
+    from . import codex
+
     rows: list[list] = entry["rows"]
     state = entry.setdefault("codex", {"total": [0, 0, 0], "model": "?"})
     offset = entry["offset"]
-    with path.open("rb") as f:
+    f, size = codex._opened(path)
+    with f:
+        if offset > size:
+            offset = 0
         f.seek(offset)
         for line in f:
             if not line.endswith(b"\n"):
@@ -591,10 +596,12 @@ def _files(cutoff: float) -> list[tuple[Path, str, str]]:
                     continue
                 seen_real.add(real)
                 found.append((p, sid, "claude"))
-    if "codex" in on:
+    if "codex" in on or teams.has_cli("codex"):
         from . import codex
 
-        found += [(p, p.stem[-36:], "codex") for p in _glob(codex.home() / "sessions", "*/*/*/rollout-*.jsonl")]
+        codex_paths = (_glob(codex.home() / "sessions", "*/*/*/rollout-*.jsonl")
+                       + _glob(codex.home() / "sessions", f"*/*/*/rollout-*.jsonl{codex.ZST}"))
+        found += [(p, codex.rollout_id(p), "codex") for p in codex_paths]
     if "agy" in on or teams.has_cli("agy"):
         from . import agy
 

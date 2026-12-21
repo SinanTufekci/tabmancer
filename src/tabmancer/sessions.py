@@ -1148,7 +1148,8 @@ def _to_cache(session: Session | None) -> dict | None:
     if session is None:
         return None
     data = asdict(session)
-    data.pop("live_state")
+    if session.cli != "codex":
+        data.pop("live_state")
     # What runs in the background is kept too: a session open when the dashboard starts, its transcript
     # unchanged since, is not read again, and a keep-warm sleep in it would look like work for an hour.
     return dict(data, path=str(session.path), status=session.status.value, exit=session.exit.value,
