@@ -930,16 +930,16 @@ def test_the_tokens_panel_is_a_panel_of_its_own_at_the_bottom_left(qapp, window)
         shown.resize(size)
         QTest.qWait(30)  # the dock layout settles on posted events
         assert tokens.height() == high and docked_under(shown, projects, tokens), size  # Projects' room changes
+    # The dock layout settles on posted events, 10 to 30 ms on Windows and longer under parallel lanes: a fixed
+    # 30 ms wait failed about one run in three. A change to come is waited for until it comes.
     projects.close()
-    QTest.qWait(30)  # the dock layout settles on posted events
-    assert tokens.isVisible() and tokens.height() > 3 * high  # the column's now
+    wait(qapp, lambda: tokens.isVisible() and tokens.height() > 3 * high, seconds=5)  # the column's now
     assert shown.token_panel.week.height() > 3 * 64
     projects.show()
-    QTest.qWait(30)  # the dock layout settles on posted events
-    assert docked_under(shown, projects, tokens) and tokens.height() == high  # under Projects again, as it was
+    wait(qapp, lambda: docked_under(shown, projects, tokens) and tokens.height() == high, seconds=5)  # as it was
     tokens.close()
-    QTest.qWait(30)  # the dock layout settles on posted events
-    assert projects.isVisible() and projects.geometry().bottom() >= shown.docks["Sessions"].geometry().bottom() - 1
+    wait(qapp, lambda: projects.isVisible()
+         and projects.geometry().bottom() >= shown.docks["Sessions"].geometry().bottom() - 1, seconds=5)
     tokens.show()
     tokens.setFloating(True)
     QTest.qWait(30)  # the dock layout settles on posted events
@@ -954,8 +954,7 @@ def test_the_tokens_panel_is_a_panel_of_its_own_at_the_bottom_left(qapp, window)
     again = window()
     assert again.docks["Tokens"].isHidden() and not again.docks["Projects"].isHidden()  # kept closed
     again.reset_layout()
-    QTest.qWait(30)  # the dock layout settles on posted events
-    assert docked_under(again, again.docks["Projects"], again.docks["Tokens"])
+    wait(qapp, lambda: docked_under(again, again.docks["Projects"], again.docks["Tokens"]), seconds=5)
     assert again.docks["Tokens"].widget().height() == main.TOKENS_ROOM
 
 
