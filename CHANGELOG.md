@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.5
+
+- **Checked with Opus 5.6 and Sonnet 5.6** (Claude Code 2.1.354, the first version that runs them):
+  their names, 1M context windows, advisors and the notices of another model taking over read as
+  they should. `opus` and `sonnet`, as you pick them for a session or a member, now open 5.6. A
+  session of your own that you resume stays on the version it ran on; a team's member with
+  `@opus` or `@sonnet` moves to 5.6 when it is reopened, which writes its context into the cache
+  once more.
+- **A team made from open sessions no longer stays on an old model.** Dropping one session onto
+  another, or onto a team, saved the member with the full id its transcript named
+  (`claude-opus-5-5`), so its handovers and fresh sessions kept opening on that version after a
+  newer one was out. It is saved by its alias now (`opus`). A member saved so before keeps its id.
+
 ## 0.3.4
 
 - **First-class Codex live state, tool actions, and approval alerts.** Codex rollout events now
