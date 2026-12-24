@@ -28,7 +28,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 
 CACHE_FILE = "index.json"
 Progress = Callable[[int, int], None]  # told (read, of) as files are read
-CACHE_FORMAT = 12  # bump when Session or the parser changes shape (12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 13  # bump when Session or the parser changes shape (13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -472,6 +472,18 @@ def _is_real_prompt(record: dict) -> bool:
     return bool(text) and not CLAUDE_TAG.match(text) and not text.startswith("[Request interrupted")
 
 
+def typed_mid_turn(record: dict) -> str:
+    """Your words typed while the session was at work: Claude Code takes them in mid-turn and writes no user
+    record, only this attachment. '' for any other record."""
+    attached = record.get("attachment") if isinstance(record.get("attachment"), dict) else {}
+    origin = attached.get("origin") if isinstance(attached.get("origin"), dict) else {}
+    if (record.get("type") != "attachment" or attached.get("type") != "queued_command"
+            or origin.get("kind") != "human" or record.get("isSidechain")):
+        return ""
+    text = _text(attached.get("prompt")).strip()
+    return "" if CLAUDE_TAG.match(text) else text
+
+
 def _conversation_status(record: dict) -> Status:
     message = record.get("message") or {}
     content = message.get("content")
@@ -906,6 +918,8 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
             tail.ai_title = record.get("aiTitle") or tail.ai_title
         elif kind == "last-prompt":
             tail.last_prompt_record = record
+        elif kind == "attachment":
+            session.last_prompt = _shorten(typed_mid_turn(record), 300) or session.last_prompt
         elif kind == "cost-state":
             tail.last_cost, tail.cost_state = i, record
         elif kind in ("mode", "permission-mode"):

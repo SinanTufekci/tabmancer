@@ -47,6 +47,7 @@ from .sessions import (
     as_sent,
     folder_key,
     sanitize,
+    typed_mid_turn,
     whole_lines,
 )
 
@@ -1927,7 +1928,7 @@ def _events(path: Path) -> list[dict]:
                 offset += len(raw)
                 # Only what can matter: messages from peers, SendMessage calls, and your own prompts
                 # (user records that are not tool results, which are most of a transcript's bulk).
-                if (b'"peer"' in raw or (b'"SendMessage"' in raw and b'"type":"assistant"' in raw)
+                if (b'"peer"' in raw or b'"queued_command"' in raw or (b'"SendMessage"' in raw and b'"type":"assistant"' in raw)
                         or (b'"type":"user"' in raw and b'"tool_use_id"' not in raw)):
                     wanted.append(raw)
     except OSError:
@@ -1957,6 +1958,8 @@ def _events(path: Path) -> list[dict]:
             taken.add(origin.get("msg_id"))
             found.append({"kind": "in", "at": at, "from": str(origin.get("name") or origin.get("from") or "?"),
                           "text": as_sent(str(origin.get("body") or "")), "id": origin.get("msg_id")})
+        elif said := typed_mid_turn(record):
+            found.append({"kind": "you", "at": at, "text": said})
         elif record.get("type") == "user" and _is_real_prompt(record):
             found.append({"kind": "you", "at": at, "text": _text((record.get("message") or {}).get("content"))})
         elif record.get("type") == "assistant":
