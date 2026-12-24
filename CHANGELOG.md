@@ -68,6 +68,17 @@
   with Antigravity on, left 7 KB behind for good: some 800 MB after two and a half days. Going to an
   Antigravity tab, closing it or typing into it now does nothing when its `agy` has let go of the conversation.
 
+- **A question, a permission and an idle session no longer look the same.** In Space, in a team's picture and
+  on the team rows a session that only waited for your next message had the red `!` of one that needs your
+  OK. One that asks you something now has a white speech bubble (a click goes to its tab), one that needs a
+  permission the red `!` with `needs your OK` under its name, and one that waits for you a still green ring.
+  The bubble has the question's own words for a team's member opened from now on (and for Antigravity); Claude
+  Code writes a question down only with its answer, so any other session's bubble is a plain `?`.
+- **Bit goes to a session that asks**, says its question once, and nods when you have answered; it no longer
+  calls every few seconds for a question. A permission still gets the call.
+- **Your own message in Space is a slim light** that takes on the session's colour on the way and is taken in
+  by its ring, in about a second, for an eighth of the drawing it cost. The glow behind the teams is gone.
+
 ## 0.3.5
 
 - **Checked with Opus 5.6 and Sonnet 5.6** (Claude Code 2.1.354, the first version that runs them):

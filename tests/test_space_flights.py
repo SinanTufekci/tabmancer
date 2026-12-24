@@ -4,6 +4,7 @@ stays as a letter; calm travels not; Bit reacts, seldom, and never over the news
 extra."""
 
 import importlib
+import itertools
 import math
 import os
 
@@ -16,6 +17,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QWidget
 
 from tabmancer.config import merge_json
@@ -155,22 +157,115 @@ def test_your_prompts_do_not_pile_up_out_of_sight_or_all_at_once(space):
     assert len(space.user_shots) == F.IN_AIR
 
 
-def test_your_prompt_follows_its_link_round_what_is_in_between(space):
-    space.shoot_to_session("s2")
-    shot, a, b = space.user_shots[0], space.space.nodes[G.YOU], space.space.nodes["shop/api"]
-    dx, dy = b.x - a.x, b.y - a.y
-    far = math.hypot(dx, dy)
+def shot_at(space, seconds: float):
+    """Your shot to shop/api, this long after it was sent."""
+    if not space.user_shots:
+        space.shoot_to_session("s2")
+    shot = space.user_shots[0]
+    space.clock.at = shot.start + seconds
+    space.on_frame()
+    space.frames.stop()
+    return shot
 
-    def off(bow: float) -> float:
-        way = [(a.x + dx * i / 8 - dy / far * bow * math.sin(math.pi * i / 8),
-                a.y + dy * i / 8 + dx / far * bow * math.sin(math.pi * i / 8)) for i in range(9)]
-        space.way_of = lambda *_: way
-        ends = space._shot_ends(shot)
-        shot.arc = shot.arc2 = 0.0
-        x, y, *_ = space._shot_curve(shot, *ends, 0.5)
-        return ((y - (a.y + b.y) / 2) * dx - (x - (a.x + b.x) / 2) * dy) / far
-    assert off(40.0) == pytest.approx(40.0, abs=4.0) and off(-40.0) == pytest.approx(-40.0, abs=4.0)
-    assert off(0.0) == pytest.approx(0.0, abs=1.0)
+
+def test_your_prompt_is_a_slim_light_its_receivers_ring_takes_in(space):
+    """The charge at you, the light on its way in its receiver's own colour, one thin ring once it is in, no lit
+    link, no sparks; all within 1.2 s."""
+    n, you = space.space.nodes["shop/api"], space.space.nodes[G.YOU]
+    shot = shot_at(space, 0.1)
+    assert shot.colour == space.colour_of(n) and shot.over - shot.start <= 1.2
+    out, into = space.shot_rims(shot)
+    assert space.shot_span(shot, space.clock.at) == (out, out)  # not left yet: at your ring's rim
+    x, y, *_ = F.on_way(shot.way, out)
+    assert math.dist((x, y), (you.x, you.y)) == pytest.approx(you.radius + 2.0, abs=2.0)  # on an arc, nearly
+    shot_at(space, F.CHARGE + shot.seconds / 2)
+    head, tail = space.shot_span(shot, space.clock.at)
+    assert out <= tail < head < into and not shot.landed and space.space_rings == []
+    shot_at(space, F.CHARGE + shot.seconds + 0.01)
+    assert shot.landed and [r.key for r in space.space_rings] == ["shop/api"]
+    assert space.smoke == [] and space.ripples == []
+    assert space.space.links[G.pair(G.YOU, "shop/api")].lit_at == -math.inf
+    shot_at(space, F.CHARGE + shot.seconds + F.TAKEN + 0.01)
+    assert space.user_shots == []
+    run(space)
+    assert not space.frames.isActive()
+
+
+def test_your_prompt_goes_along_its_link_round_what_is_in_between(space):
+    shot = shot_at(space, 0.0)
+    a, b = space.space.nodes[G.YOU], space.space.nodes["shop/api"]
+    dx, dy = b.x - a.x, b.y - a.y
+    bent = [(a.x + dx * i / 8 - dy * 0.3 * math.sin(math.pi * i / 8),
+             a.y + dy * i / 8 + dx * 0.3 * math.sin(math.pi * i / 8)) for i in range(9)]
+    space.way_of = lambda *_: bent
+    where = []
+    space.on_mail = lambda kind, who, to, spot, there: where.append(spot)
+    space.tell_mail(G.YOU, "shop/api", shot)
+    shot_at(space, F.CHARGE + shot.seconds / 2)
+    assert shot.way == bent
+    x, y, *_ = F.on_way(bent, space.shot_span(shot, space.clock.at)[0])
+    assert where[0]() == space.mapToGlobal(space.to_screen(x, y).toPoint())  # Bit's eyes follow the light itself
+    shot_at(space, F.CHARGE + shot.seconds)
+    assert where[0]() is None
+
+
+def test_one_message_to_several_leaves_one_after_the_other(space):
+    for sid in ("s1", "s2", "s3"):
+        space.shoot_to_session(sid)
+    starts = [s.start for s in space.user_shots]
+    assert len(starts) == 3 and [b - a for a, b in itertools.pairwise(starts)] == pytest.approx([F.SHOT_GAP] * 2)
+
+
+def test_your_prompt_with_no_dot_for_you_comes_from_the_bottom(space):
+    space.space.nodes.pop(G.YOU)
+    space.space.links = {k: v for k, v in space.space.links.items() if G.YOU not in k}
+    shot = shot_at(space, F.CHARGE + 0.1)
+    n = space.space.nodes["shop/api"]
+    assert shot.way == [(shot.ox, shot.oy), (n.x, n.y)]
+    assert space.to_screen(*shot.way[0]).y() > space.view_height() - 40
+    assert G.pair(G.YOU, "shop/api") not in space.space.links
+
+
+def test_a_receiver_gone_on_the_way_ends_your_prompt(space):
+    shot_at(space, F.CHARGE + 0.1)
+    space.space.nodes.pop("shop/api")
+    space.clock.at += 0.03
+    space.on_frame()
+    assert space.user_shots == [] and not space.grab().isNull()
+
+
+@pytest.mark.parametrize("zoom", [0.3, 1.0, 2.5])
+@pytest.mark.parametrize("you", [True, False])
+def test_your_prompt_is_drawn_only_where_it_says_it_is(space, zoom, you):
+    """Only flight_rects is drawn anew each frame: a light, its glow or its rings out of it would leave a trace."""
+    if not you:
+        space.space.nodes.pop(G.YOU)
+        space.space.links = {k: v for k, v in space.space.links.items() if G.YOU not in k}
+    space.cam.s = zoom
+    space.shoot_to_session("s2")
+    space.cam.s = zoom
+    shot, seen = space.user_shots[0], 0
+    for step in range(24):
+        now = space.clock.at = shot.start + 0.01 + step * 0.05
+        image = QImage(space.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        p = QPainter(image)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if now < shot.over:
+            space._draw_shot(space_painter(space, p), shot, now)
+        p.end()
+        rects = space.flight_rects()
+        for y in range(0, image.height(), 2):
+            for x in range(0, image.width(), 2):
+                if image.pixelColor(x, y).alpha() > 6:
+                    seen += 1
+                    assert any(r.contains(x, y) for r in rects), (step, x, y)
+    assert seen > 50
+
+
+def space_painter(space, p):
+    space.world(p)
+    return p
 
 
 def test_a_closed_receiver_has_one_quiet_ring(space):

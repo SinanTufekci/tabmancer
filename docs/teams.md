@@ -198,8 +198,10 @@ resumed and handed over like any other. Each starts with:
 - its model and effort (`--model sonnet --effort medium`), if the line-up gave it them;
 - its role, added to the system prompt (`--append-system-prompt`): its focus, the other
   members, who the orchestrator is and how to wait without spending;
-- a setting that lets messages from the other sessions in (`--settings`, a small file of
-  tabmancer's own: your settings are not touched).
+- a setting that lets messages from the other sessions in, and a hook that notes the few words of a
+  question it asks you, so that Space can show them (`--settings`, a small file of tabmancer's own: your
+  settings are not touched). The hook runs for a question or a plan only and keeps the words on this
+  computer, in the `asked` folder beside tabmancer's settings, for two days.
 
 They talk with Claude Code's own messaging between sessions: a member calls `SendMessage`
 with another member's name, and the message arrives there as a new turn, even if that
@@ -208,7 +210,8 @@ transcripts to draw the Team panel:
 
 - the team as a picture: the orchestrator in the middle and the members evenly round it, in the
   order whose wires cross least, each one glowing while it works, pulsing red while it needs
-  you, quiet at rest and dim once closed; a wire for each pair that has talked, thicker the
+  your OK, with a `?` while it asks you something, a still green ring while it waits for you,
+  quiet at rest and dim once closed; a wire for each pair that has talked, thicker the
   more it carried, a wire between two members bowing round the outside; each member's name,
   what it is doing and its model on a dark backing beside it, where they meet no other
   member's (fewer lines in a big team: hover a member for the rest);

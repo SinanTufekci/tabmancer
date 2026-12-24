@@ -142,7 +142,9 @@ simply be resumed.
 Each colour means one thing everywhere: red is your turn (a session waiting for you, and
 the NEED YOU lane), amber is work to continue (cut off, unanswered, and the TO CONTINUE
 lane), blue is at work, green is open, grey is done. A state that wants you (needs you, cut
-off, unanswered, a limit lifted) is a badge on its own colour; the rest are plain words. The
+off, unanswered, a limit lifted) is a badge on its own colour; the rest are plain words. In Space
+and in a team's picture red is kept for a permission; a session that only waits for your next message
+is green there, and one that asks a question has a bubble. The
 picked card or row takes the accent colour. Under the projects, a legend says what their marks
 mean. Beside each lane's number is what it counts: the open sessions by what they are doing,
 and the projects waiting for you or with work to continue. The top bar shows what the list is
@@ -223,8 +225,11 @@ takes them away.
 
 - **A dot** is round for Claude Code, square for Antigravity and six-sided for Codex. Under its name
   stands what it is doing now (`Edit src/payments.py`), or else its model. The short bar over it is how
-  full its context is. A blue arc goes round while it works, a red ring with `!` means it needs you, and a
-  stopped one has the table's own sign for why: `◐` a limit, `▲` cut off, `○` unanswered, `×` an error.
+  full its context is. A blue arc goes round while it works, and a stopped one has the table's own sign for
+  why: `◐` a limit, `▲` cut off, `○` unanswered, `×` an error. One that asks you something has a white
+  speech bubble with its question, or only a `?` when the question cannot be read (a click on it goes to its
+  tab); a red ring with `!` means it needs your OK. A still green ring means its turn is over and it waits
+  for you, the small green sign alone that it rests.
 - **A team** is its lead with the members on a ring round it, those who talk most side by side. It has
   its own place and colour, kept between starts, and no other team or session stands inside its ring.
   Drag the lead or the team's name to move all of it.
@@ -246,6 +251,7 @@ session on another to tie them with a dashed line of your own, or to make them a
 | `Home`, double click on the ground | everyone in view again |
 | `Ctrl+Z` | undo the last link, pin or move by hand (never a message sent or a tab closed) |
 | `Esc` | let those picked go; pressed again, what `Esc` does everywhere |
+| click on a speech bubble | go to that session's tab, to answer |
 | right click on a dashed line | remove that link only |
 | right click on the ground | the menu: new session or team, `Tidy up`, undo, unpin all, cluster by project |
 
@@ -306,6 +312,11 @@ more:
 | one to three members or more at once | spins | every 20 seconds |
 | five messages or more within ten seconds | gets dizzy | once a minute |
 | your own message | waves | every 8 seconds |
+
+A session that asks you a question gets a visit of its own: Bit goes to it, puts its head to one side
+and says the question ("api asks: Auth method?"), once, with a small reminder every three minutes while
+it stays open. With several asking at once it stays where it is and says how many. When you have
+answered, it nods. The calls every few seconds are for a permission only.
 
 News comes first: Bit leaves the mail alone while a session needs you, while it is saying something
 else, while you hold it, and while it runs somewhere or dozes. Messages that flew while the window

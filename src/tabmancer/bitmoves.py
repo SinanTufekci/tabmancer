@@ -47,6 +47,9 @@ TRAITS: dict[str, Trait] = {
     "fix": Trait("work", (50, 90)),
     # A session needs you.
     "call": Trait("call", (120, 120)),
+    # A session asks you something, and has its answer.
+    "ask": Trait("look", (76, 76)),
+    "yes": Trait("look", (30, 30)),
     # Things that happen.
     "cheer": Trait("cheer", (40, 40)),
     "dance": Trait("cheer", (60, 60)),
@@ -136,7 +139,7 @@ def steady(pose: Pose) -> Pose:
 
 def _keeps_eyes(action: str) -> bool:
     """Actions whose eyes are part of the act (asleep, dizzy, at an idea) and stay so."""
-    return action in ("sleep", "dizzy", "idea", "cheer", "dance", "worried", "nod", "yawn", "spin")
+    return action in ("sleep", "dizzy", "idea", "cheer", "dance", "worried", "nod", "yawn", "spin", "yes")
 
 
 def _with(pose: Pose, **changes) -> Pose:
@@ -437,6 +440,25 @@ def _sleep(c: Context) -> Frame:
                       beacon=0.12 + 0.08 * (breath + 1), chest=0.2 + 0.15 * (breath + 1)), zs)
 
 
+def _ask(c: Context) -> Frame:
+    """Curious: the head over to one side, a hand at the chin, then over to the other; a question mark comes up
+    over it, and goes before the end."""
+    end = TRAITS["ask"].frames[0]
+    there = ease(c.beat / 8) * ease((end - c.beat) / 8)
+    side = c.direction * (1 - 2 * ease((c.beat - 34) / 10))
+    mark = ease((c.beat - 5) / 6) * ease((end - 4 - c.beat) / 5)
+    return Frame(Pose(tilt=side * 11 * there, lean=side * 2.5 * there, head_y=_breath(c), look=(side * 1.6 * there, -1.2 * there),
+                      antenna=side * 9 * there,
+                      **_arms((_hang(10), _hang(14), there), (_hang(10), _reach(64, 57), there))),
+                 [Effect("ask", 82, 9 - 7 * mark - math.sin(c.beat / 6), size=3, alpha=mark)] if mark > 0 else [])
+
+
+def _yes(c: Context) -> Frame:
+    """A short nod: the head down and up, twice, glad."""
+    down = max(0.0, math.sin(c.beat / TRAITS["yes"].frames[0] * 2 * math.pi * 2 - math.pi / 2) * 0.5 + 0.5)
+    return Frame(Pose(head_y=3.4 * down, tilt=-2 * down, eyes="happy", squash=1 - 0.02 * down, left=_hang(12), right=_hang(12)))
+
+
 def _wake(c: Context) -> Frame:
     first = c.beat < 10
     down = ease((c.beat - 8) / 10)  # the arms, up with the start, come down again
@@ -451,5 +473,5 @@ MOVES: dict[str, Callable[[Context], Frame]] = {
     "sit": _sit, "wave": _wave, "jump": _jump, "walk": _walk, "skip": _skip, "hurry": _hurry, "carry": _carry,
     "work": _work, "think": _think, "idea": _idea, "read": _read, "fix": _fix, "call": _call, "cheer": _cheer,
     "dance": _dance, "spin": _spin, "alarm": _alarm, "worried": _worried, "dizzy": _dizzy, "yawn": _yawn,
-    "nod": _nod, "sleep": _sleep, "wake": _wake,
+    "nod": _nod, "sleep": _sleep, "wake": _wake, "ask": _ask, "yes": _yes,
 }

@@ -69,6 +69,7 @@ from shiboken6 import isValid
 from .. import teams, teamwords
 from .. import viewmodel as VM
 from ..config import merge_json, read_json
+from ..sessions import NO_WORDS
 from . import look
 from .widgets import tone_colour
 
@@ -91,6 +92,9 @@ FRAME_MS = 16  # 60 a second while something flies (a precise timer)
 BREATH_MS = 66  # 15 a second, only the members that breathe: a slow glow or pulse needs no more (Beat)
 BREATH_PERIOD = 3.2
 NEEDS_PERIOD = 1.6
+# A question put to you: warm white, as no state and no member is, with dark words on it; it pulses slower than a
+# permission.
+ASK, ASK_INK, ASK_SIGN, ASK_PERIOD = "#f3efe7", "#1a1a1f", "#b4491f", 3.0
 YOU = "you"  # the node your messages (and tabmancer's prompts) come from
 WIRE = "#2c2c33"
 QUIET = "#0e0e0e"  # a closed member's inside, and one leaving
@@ -267,12 +271,23 @@ def node_of(name: str, members: set[str]) -> str | None:
     return YOU if name in (teams.YOU, teams.TABMANCER) else None
 
 
+LOUD = ("asks", "needs")  # their state in bold
 RESTING = ("idle", "open", "shell")  # open, waiting for its lead or a command (VM.state_id)
 
 
+def question(asks: str) -> str:
+    """The question itself, '' when its CLI does not give its words (asks is NO_WORDS then)."""
+    return "" if asks.casefold() == NO_WORDS else asks
+
+
 def standing(member: VM.MemberView) -> str:
-    """How a member is drawn: needs (red, pulsing), working (blue, breathing), stopped (amber: at a limit,
-    to continue), resting (open, done for now) or closed (its session ended, or never started: dim)."""
+    """How a member is drawn: asks (a question for you: white, a '?'), needs (your OK: red, pulsing), waiting (its
+    turn over, yours: a still green ring), working (blue, breathing), stopped (amber: at a limit, to continue),
+    resting (open, done for now) or closed (its session ended, or never started: dim)."""
+    if member.asks:
+        return "asks"
+    if member.tone == "your-turn":
+        return "waiting"
     if member.needs_you or member.tone.startswith("your-turn"):
         return "needs"
     if member.tone == "working":
@@ -280,6 +295,30 @@ def standing(member: VM.MemberView) -> str:
     if member.tone.startswith("to-continue"):
         return "stopped"
     return "resting" if member.state in RESTING or member.tone in ("open", "aside") else "closed"
+
+
+# Who wants something of you: each way a member can (standing), in words, and its colour.
+CALLS = (("asks", "asks you", ASK), ("needs", "needs you", look.RED), ("waiting", "waits for you", look.GREEN))
+
+
+def calls(view: VM.TeamView) -> list[tuple[str, str, str, list[str]]]:
+    """Who of a team wants something of you, the most pressing first: (standing, words, colour, names)."""
+    names = {way: [m.name for m in view.members if standing(m) == way] for way, _, _ in CALLS}
+    return [(way, words, colour, names[way]) for way, words, colour in CALLS if names[way]]
+
+
+def counted(names: list[str], words: str) -> str:
+    """'1 asks you', '2 ask you'."""
+    return f"{len(names)} {words if len(names) == 1 else words.replace('s ', ' ', 1)}"
+
+
+def state_line(member: VM.MemberView, short: bool = False) -> tuple[str, str]:
+    """A member's state in words, and their colour: its question when it asks one, else as its label says it."""
+    way = standing(member)
+    if way == "asks":
+        return f"asks: {member.asks}" if question(member.asks) and not short else NO_WORDS, ASK
+    words = member.label if short else teamwords.member_status_words(member)
+    return words, look.DIM if way == "closed" else look.GREEN if way == "waiting" else tone_colour(member.tone)
 
 
 def facts_line(member: VM.MemberView) -> str:
@@ -446,6 +485,40 @@ class Plan:
     ring: tuple[QPointF, float, float]
     clear: bool = True
     rows: set[str] = field(default_factory=set)  # whose words are a row (the Rows' members)
+
+
+def speech(box: QRectF, tip: QPointF, wide: float = 3.6) -> QPainterPath:
+    """A speech bubble's outline: a box with small corners (round when it is as wide as high), its tail to tip."""
+    shape = QPainterPath()
+    if box.width() <= box.height():
+        shape.addEllipse(box)
+    else:
+        shape.addRoundedRect(box, look.RADIUS, look.RADIUS)
+    x = max(box.left() + 8.0, min(box.right() - 8.0, tip.x()))
+    y = max(box.top() + 7.0, min(box.bottom() - 7.0, tip.y()))
+    along = math.hypot(tip.x() - x, tip.y() - y) or 1.0
+    sx, sy = -(tip.y() - y) / along * wide, (tip.x() - x) / along * wide
+    tail = QPainterPath()
+    tail.addPolygon(QPolygonF([QPointF(x + sx, y + sy), tip, QPointF(x - sx, y - sy)]))
+    tail.closeSubpath()
+    return shape.united(tail)
+
+
+def draw_question(p: QPainter, at: QPointF, half: float) -> None:
+    """A small speech bubble with a '?': a member that asks you, at its ring's side."""
+    box = QRectF(at.x() - half, at.y() - half, 2 * half, 2 * half * 0.9)
+    shape = QPainterPath()
+    shape.addRoundedRect(box, look.RADIUS_SMALL, look.RADIUS_SMALL)
+    tail = QPainterPath(QPointF(at.x() + half * 0.1, box.bottom() - 1))
+    tail.lineTo(at.x() + half * 0.9, box.bottom() + half * 0.55)
+    tail.lineTo(at.x() + half * 0.9, box.bottom() - 1)
+    tail.closeSubpath()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(ASK))
+    p.drawPath(shape.united(tail))
+    p.setFont(px_font(max(7, round(half * 1.6)), True))
+    p.setPen(QColor(ASK_SIGN))
+    p.drawText(box, Qt.AlignmentFlag.AlignCenter, "?")
 
 
 class Beat(QObject):
@@ -698,7 +771,7 @@ class TeamGraph(QWidget):
         """The members that breathe or pulse (full motion): drawn over the still picture of the rest."""
         if self.mode != "full" or self.view is None:
             return set()
-        return {m.name for m in self.view.members if standing(m) in ("working", "needs")}
+        return {m.name for m in self.view.members if standing(m) in ("working", "needs", "asks")}
 
     def can_move(self) -> bool:
         """Shown, its window not minimized, and not behind another tab (a panel tabbed away stays
@@ -838,10 +911,10 @@ class TeamGraph(QWidget):
         way = standing(member)
         closed = way == "closed"
         own = look.DIM if closed else self.colours.get(member.name, look.TEXT)
-        tone = look.DIM if closed else tone_colour(member.tone)
+        state, tone = state_line(member)
         star = "★ " if member.lead and self.view is not None and not self.view.peers else ""
         lines = [(star + member.name, NAME_PT, own, True, False),
-                 (teamwords.member_status_words(member), STATE_PT, tone, way == "needs", False)]
+                 (state, STATE_PT, tone, way in LOUD, False)]
         return [(QFontMetricsF(line_font(size, bold, fixed, True)).elidedText(words, Qt.TextElideMode.ElideRight,
                                                                               LABEL_MOST - 10),
                  size, colour, bold, fixed) for words, size, colour, bold, fixed in lines]
@@ -1002,9 +1075,9 @@ class TeamGraph(QWidget):
         way = standing(member)
         closed = way == "closed"
         own = look.DIM if closed else self.colours.get(member.name, look.TEXT)
-        tone = look.DIM if closed else tone_colour(member.tone)
+        state, tone = state_line(member)
         lines: list[Line] = [(member.name, NAME_PT, own, True, False),
-                             (teamwords.member_status_words(member), FACTS_PT, tone, way == "needs", False)]
+                             (state, FACTS_PT, tone, way in LOUD, False)]
         facts = facts_line(member)
         if facts and width > ROWS_FACTS_FROM:
             lines.append((facts, FACTS_PT, look.DIM if closed else look.QUIET, False, True))
@@ -1198,14 +1271,14 @@ class TeamGraph(QWidget):
         way = standing(member)
         closed = way == "closed"
         own = look.DIM if closed else self.colours.get(member.name, look.TEXT)
-        tone = look.DIM if closed else tone_colour(member.tone)
+        state, tone = state_line(member)
         star = "★ " if member.lead and self.view is not None and not self.view.peers else ""
         sizes = self.line_sizes(kept)
         lines: list[Line] = [(star + member.name, sizes[0], own, True, False)]
         if self.small and kept > 1:
-            lines.append((member.label, sizes[1], tone, False, False))
+            lines.append((state_line(member, short=True)[0], sizes[1], tone, False, False))
         elif kept > 1:
-            lines.append((teamwords.member_status_words(member), sizes[1], tone, way == "needs", False))
+            lines.append((state, sizes[1], tone, way in LOUD, False))
             facts = facts_line(member)
             if facts and kept > 2:
                 lines.append((facts, sizes[2], look.MUTED if way not in ("closed", "resting") else look.DIM, False,
@@ -1599,7 +1672,7 @@ class TeamGraph(QWidget):
 
     def draw_aura(self, p: QPainter, member: VM.MemberView, spot: QPointF, grow: float, now: float) -> None:
         """What shows round a member, under its ring: the slow blue glow of one at work (breathing), the red
-        pulse of one that needs you, the ripple of a message landing (full motion; calm and off: the glow
+        pulse of one that needs your OK, the slower white one of one that asks you, the ripple of a message landing (full motion; calm and off: the glow
         and one ring stand still)."""
         name, way = member.name, standing(member)
         r = self.radius.get(name, 16) * grow
@@ -1610,11 +1683,12 @@ class TeamGraph(QWidget):
         if way == "working":
             b = self.breath(name, now) if full else 0.5
             glow(p, spot, r, r + (7 + 5 * b) * scale, look.BLUE, 255 * (0.07 + 0.13 * b))
-        elif way == "needs":
-            share = (now / NEEDS_PERIOD) % 1 if full else 0.35
+        elif way in ("needs", "asks"):
+            period, colour, most = (NEEDS_PERIOD, look.RED, 200) if way == "needs" else (ASK_PERIOD, ASK, 150)
+            share = (now / period) % 1 if full else 0.35
             reach = r + 2 + ease_out(share) * 12 * scale
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(tinted(look.RED, 200 * (1 - share) ** 1.4), 1.6))
+            p.setPen(QPen(tinted(colour, most * (1 - share) ** 1.4), 1.6))
             p.drawEllipse(spot, reach, reach)
         if full:
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1651,6 +1725,9 @@ class TeamGraph(QWidget):
         if way == "stopped":  # at a limit: an amber ring round its own
             p.setPen(QPen(tinted(look.AMBER, 210), 1.6 if not self.panel else 1.4))
             p.drawEllipse(spot, r + 3.5, r + 3.5)
+        elif way in ("waiting", "asks"):  # its turn over: closed and still; a question: the same in white
+            p.setPen(QPen(tinted(*((look.GREEN, 150) if way == "waiting" else (ASK, 215))), 1.4))
+            p.drawEllipse(spot, r + 3.0, r + 3.0)
         p.setPen(QPen(QColor("#3a3a3a" if closed else own), 1.6 if self.small else 1.8 if self.panel else 2.2,
                       Qt.PenStyle.DashLine if closed else Qt.PenStyle.SolidLine))
         p.setBrush(self.fill_of(member))
@@ -1658,6 +1735,8 @@ class TeamGraph(QWidget):
         p.setFont(ui_px(round(r * (0.72 if self.panel else 0.78)), True))
         p.setPen(QColor(look.DIM if closed else own))
         p.drawText(QRectF(spot.x() - r, spot.y() - r, r * 2, r * 2), Qt.AlignmentFlag.AlignCenter, name[:1].upper())
+        if way == "asks":  # at its side: its words are over it or under it
+            draw_question(p, QPointF(spot.x() - r, spot.y() - r * 0.2), clamp(r / 16.0) * 2.0 + 5.0)
         if member.unread:
             badge = QPointF(spot.x() + r * 0.75, spot.y() - r * 0.75)
             p.setPen(Qt.PenStyle.NoPen)

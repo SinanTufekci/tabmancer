@@ -34,7 +34,7 @@ from .. import teams, teamwords, tokens
 from .. import viewmodel as VM
 from ..store import DashSnapshot
 from . import look, signs
-from .teamgraph import TeamGraph
+from .teamgraph import TeamGraph, calls
 from .widgets import text_label
 
 ROW = 28  # a project's line
@@ -51,12 +51,10 @@ COUNTING = "counting…"  # the Tokens panel's count till the first count is in
 
 
 def tab_tip(view: VM.TeamView) -> str:
-    """A team's tip: its goal, how many of its members are open, who needs you."""
-    needing = [m.name for m in view.members if m.needs_you]
+    """A team's tip: its goal, how many of its members are open, who wants something of you, and what."""
     lines = [view.goal] if view.goal else []
     lines.append(f"{view.open} of {len(view.members)} open")
-    if needing:
-        lines.append(f"needs you: {', '.join(needing)}")
+    lines += [f"{words}: {', '.join(names)}" for _, words, _, names in calls(view)]
     return "\n".join(lines)
 
 
@@ -318,9 +316,12 @@ class Legend(QWidget):
 
 
 def team_counts(view: VM.TeamView) -> tuple[str, str]:
-    """A team's line on the rail: how many are open, how many need you (red then); and its colour."""
-    needing = sum(1 for member in view.members if member.needs_you)
-    return f"{view.open} open" + (f" · {needing} !" if needing else ""), look.RED if needing else look.MUTED
+    """A team's line on the rail: how many are open, ask you ('1 ?'), need your OK ('1 !'), wait for you; and its
+    colour: red for the first two, green while one only waits."""
+    counts = {way: len(names) for way, _, _, names in calls(view)}
+    said = [f"{counts[way]} {sign}" for way, sign in (("asks", "?"), ("needs", "!"), ("waiting", "waiting")) if way in counts]
+    colour = look.RED if "asks" in counts or "needs" in counts else look.GREEN if counts else look.MUTED
+    return " · ".join([f"{view.open} open", *said]), colour
 
 
 class TeamCard(QFrame):

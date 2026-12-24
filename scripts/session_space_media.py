@@ -1,6 +1,6 @@
 """docs/session-space.webp: Canvas Space (GraphSpace itself, offscreen) for some ten seconds: two teams of mixed CLIs
 in their formations (Claude Code circles, Antigravity squares, Codex hexagons) and lone sessions beside them; a
-message in a team, a letter from one team to another along their arc, your own prompt to a Codex member, and a
+message in a team, a letter from one team to another along their arc, a member's question and your answer, and a
 letter that waits at its reader's dot until it is read. Demo names only. It is all played once before it is
 filmed, so the film starts as it ends.
 
@@ -12,6 +12,7 @@ import os
 import sys
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -118,33 +119,40 @@ def demo_world() -> tuple[list[Member], dict[tuple[str, str], Wire]]:
 HOMES = {"team:shop": (-209, 0), "team:docs-site": (209, 0), "project:web-app": (0, 122),
          "project:api-server": (0, -146)}
 
-# What happens, by the second: a message, a member's state, the mail that waits; and the words over it.
+# What happens, by the second: a message, a member's state (and its question), the mail that waits; the words over it.
 EVENTS: list[tuple[float, str, tuple]] = [
     (0.3, "send", ("shop/lead", "shop/api")),
-    (1.2, "send", ("shop/api", "shop/ui")),
-    (2.4, "send", ("shop/api", "docs-site/lead")),
-    (4.5, "send", (YOU, "shop/qa")),
-    (5.4, "state", ("shop/qa", "working")),
-    (6.0, "send", ("docs-site/writer", "docs-site/examples")),
-    (7.1, "mail", ({"docs-site/examples": 1},)),
-    (8.5, "mail", ({},)),
-    (8.5, "state", ("docs-site/examples", "working")),
+    (1.1, "send", ("shop/api", "shop/ui")),
+    (2.1, "send", ("shop/api", "docs-site/lead")),
+    (3.9, "state", ("shop/qa", "asks", "Auth method?")),
+    (5.4, "send", (YOU, "shop/qa")),
+    (6.4, "state", ("shop/qa", "working")),
+    (6.7, "send", ("docs-site/writer", "docs-site/examples")),
+    (7.6, "mail", ({"docs-site/examples": 1},)),
+    (8.6, "mail", ({},)),
+    (8.6, "state", ("docs-site/examples", "working")),
     (8.9, "state", ("shop/qa", "idle")),
     (9.2, "state", ("docs-site/examples", "idle")),
 ]
-CAPTIONS = [(0.0, "In a team, a message flies along the link"), (2.3, "To another team, it is a letter along their arc"),
-            (4.4, "Your own prompt, to a Codex member"), (5.9, "Not read yet: a small letter waits at the dot..."),
-            (8.5, "...until its member reads it")]
+CAPTIONS = [(0.0, "In a team, a message flies along the link"), (2.0, "To another team, it is a letter along their arc"),
+            (3.8, "A session asks you..."), (5.3, "...and your answer goes to it"),
+            (6.6, "Not read yet: a small letter waits at the dot..."), (8.6, "...until its member reads it")]
 
 
-def play(space: GraphSpace, clock: list[float]) -> Iterator[float]:
+def play(space: GraphSpace, clock: list[float], members: list[Member], links: dict[tuple[str, str], Wire]) -> Iterator[float]:
     """All of EVENTS once, a frame at a time: each frame's moment."""
     due = list(EVENTS)
+    now = {m.key: m for m in members}
+
+    def state(key: str, state: str, asks: str = "") -> None:
+        now[key] = replace(now[key], state=state, asks=asks)
+        space.set_members(list(now.values()), links, teams_known=2)
+
     for frame in range(TOTAL_FRAMES):
         at = frame * DT
         while due and due[0][0] <= at + 1e-9:
             _, kind, args = due.pop(0)
-            {"send": space.send, "state": space.set_state, "mail": space.set_mail}[kind](*args)
+            {"send": space.send, "state": state, "mail": space.set_mail}[kind](*args)
         clock[0] += DT
         space.on_frame()
         space.frames.stop()
@@ -172,10 +180,10 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     space.snap_still()
     space.cache = None
 
-    for _ in play(space, clock):  # once unseen: the film starts as it ends
+    for _ in play(space, clock, members, links):  # once unseen: the film starts as it ends
         pass
     frames = [grab_frame(space, next(words for since, words in reversed(CAPTIONS) if since <= at))
-              for at in play(space, clock)]
+              for at in play(space, clock, members, links)]
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -191,7 +199,7 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     print(f"wrote {out} ({out.stat().st_size // 1024} KB, {len(frames)} frames, {TOTAL_SECONDS:.1f}s)")
 
     if preview_path is not None:
-        picks = [14, 66, 98, 158]  # each kind of message under way, and the letter that waits
+        picks = [14, 58, 96, 116]  # a message, a letter between teams, a question, your answer on its way
         tw, th = WIDTH // 2, HEIGHT // 2
         sheet = Image.new("RGB", (tw * 2, th * 2), (10, 11, 14))
         draw = ImageDraw.Draw(sheet)

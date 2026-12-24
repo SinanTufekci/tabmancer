@@ -48,6 +48,8 @@ from tabmancer import viewmodel as VM
 from tabmancer.desktop import bitpet, frame, front, look, main
 from tabmancer.sessions import Exit
 
+look.fonts_for_offscreen()  # before the app: without fonts the board's cards stand elsewhere
+
 # What a window that does not act may have its front do for a reading: say, light, untick, name.
 ALLOWED = {"who", "cap_of", "monitoring", "tell", "say_note", "show_bit", "flash_changed", "untick_open",
            "rows_changed", "limits_at", "other_accounts_note"}  # Engine.limits at each change, as the terminal's
@@ -410,3 +412,34 @@ def test_a_window_that_watches_sends_no_desktop_note_and_bit_says_who_acts(qapp,
     assert drawn == [busy]
     shown.front.open_in_dashboard_window([])
     assert opened == [([], (None, True))]
+
+
+def test_a_sessions_question_is_said_in_its_own_words_and_bit_does_not_call(qapp, window):
+    """A session that turned from work to a question: its note says the question; Bit goes there curious. A
+    permission calls as before; several questions at once are one line."""
+    shown = window()
+    read(qapp, shown)
+    life, busy = shown.pet.life, busy_one(shown)
+    taking(shown, *[replace(s, live_state="idle") for s in shown.snap.sessions.values() if VM.needs_attention(s)])
+    others = life.waiting  # none left: a permission comes before a question
+    assert others == 0
+    still(shown)
+    taking(shown, replace(busy, live_state="waiting", waits_for="input needed", asked="Auth method +2"))
+    assert shown.bit_line.text() == f"{busy.project} asks: Auth method? (+2)"
+    assert life.waiting == others and shown.pet.questions == {busy.session_id: "Auth method +2"}
+    assert shown.pet.planned is not None and shown.pet.planned[0] == "ask"
+    still(shown)
+    taking(shown, replace(busy, live_state="permission", waits_for="permission prompt", asked=""))
+    assert life.waiting == others + 1 and not shown.pet.questions
+    hidden = replace(busy, live_state="waiting", waits_for="input needed", asked="Auth method")
+    assert bitpet.questions([hidden], {busy.session_id}) == {}
+
+
+def test_several_sessions_that_start_to_ask_in_one_reading_are_one_line(qapp, window):
+    shown = window()
+    read(qapp, shown)
+    asked = [replace(s, live_state="waiting", waits_for="input needed", asked=f"Question {n}")
+             for n, s in enumerate(s for s in shown.snap.sessions.values() if s.exit is Exit.RUNNING)][:3]
+    still(shown)
+    taking(shown, *asked)
+    assert shown.bit_line.text() == f"{len(shown.pet.questions)} are asking you" and len(shown.pet.questions) >= 2

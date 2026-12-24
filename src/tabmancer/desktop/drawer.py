@@ -39,6 +39,7 @@ from ..store import DashSnapshot
 from . import look
 from .history import History
 from .summaries import Summarizer
+from .teamgraph import calls
 from .widgets import facts_html, last_words, text_label, tone_colour
 
 ROOM = 60  # the preview's room in characters, as the terminal's beside the list (said_rows clips to it)
@@ -446,8 +447,8 @@ class Drawer(QScrollArea):
         open_now = VM.members_open(state, snap.sessions)  # as the list has them, the count its row goes by
         words = teamwords.team_detail(state, state.tokens(snap.session_tokens), self.accent, open_now)
         self.status.setText(cell_html(words.head))
-        needing = [member.name for member in view.members if member.needs_you]
-        self.name.setText(look.span(f"needs you: {', '.join(needing)}", f"bold {look.RED}") if needing else "")
+        self.name.setText(look.span("  ·  ", look.DIM).join(
+            look.span(f"{said}: {', '.join(names)}", f"bold {colour}") for _, said, colour, names in calls(view)))
         self.title.setText(cell_html(words.goal))
         self.title.setVisible(bool(words.goal))
         if words.closed:

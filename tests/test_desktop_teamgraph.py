@@ -114,7 +114,7 @@ def test_motion_is_full_until_picked_and_calm_with_bit():
 
 def test_how_a_member_is_drawn():
     assert teamgraph.standing(member("a", "needs-you", "needs you", "your-turn!", needs_you=True)) == "needs"
-    assert teamgraph.standing(member("a", "waiting", "waiting for you", "your-turn")) == "needs"
+    assert teamgraph.standing(member("a", "waiting", "waiting for you", "your-turn")) == "waiting"
     assert teamgraph.standing(member("a", "working", "working", "working")) == "working"
     assert teamgraph.standing(member("a", "limit", "◐ limit · 16:00", "to-continue")) == "stopped"
     assert teamgraph.standing(member("a", "idle", "idle", "done")) == "resting"  # open, done for now

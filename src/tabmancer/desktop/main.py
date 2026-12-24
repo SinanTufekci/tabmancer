@@ -689,6 +689,7 @@ class MainWindow(QMainWindow):
         self.teams.space.moved_by_hand.connect(self.canvas_moved)
         self.teams.space.undo_asked.connect(self.canvas_undo)
         self.teams.space.link_menu_asked.connect(self.canvas_link_menu)
+        self.teams.space.answer_asked.connect(self.canvas_answer)
         self.teams.space.many_changed.connect(self.canvas_many_changed)
         self.teams.space.message_asked.connect(self.canvas.many_hud.box.setFocus)
         self.canvas.many_hud.sent.connect(self.canvas_message_many)
@@ -1130,7 +1131,15 @@ class MainWindow(QMainWindow):
         listed = snap.sessions.keys()
         self.selected, self.preselected = self.selected & listed, self.preselected & listed
         self.front.live(snap)  # what changed is said and lit, one open after all unticked (Engine.live)
-        self.pet.set_mood(*bitpet.mood(snap.sessions.values(), snap.hidden))  # calls while one needs you
+        asked = bitpet.questions(snap.sessions.values(), snap.hidden)
+        self.pet.set_mood(*bitpet.mood(snap.sessions.values(), snap.hidden),  # calls while one needs you, but for
+                          asking=sum(VM.needs_attention(snap.sessions[sid]) for sid in asked))  # a question
+        new = self.pet.set_questions(asked, {s.session_id for s in snap.sessions.values() if s.exit is Exit.RUNNING},
+                                     self.spot_of)
+        if new:
+            words = self.front.question_of(new[0]) if len(new) == 1 else f"{len(asked)} are asking you"
+            if (self.pet.speech or ("",))[0] != words:  # not said yet: the note of one that was at work says it
+                self.say(words, 10)
         if snap.limits_read != self.limits_read:  # a new plan reading: Bit on a limit at 85%, every agy model out
             self.limits_read = snap.limits_read
             self.engine.usage(snap.limits, snap.agy_bar)
@@ -3329,9 +3338,10 @@ class MainWindow(QMainWindow):
                             break
             shown_team_sids: set[str] = set()
             for tv in picked_teams:
-                need = sum(1 for m in tv.members if m.needs_you)
-                colour = look.RED if need else (look.GREEN if tv.open else look.AMBER)
-                status_part = (f"{need} needs you" if need
+                called = teamgraph.calls(tv)
+                pressing = any(way in ("asks", "needs") for way, _, _, _ in called)
+                colour = look.RED if pressing else (look.GREEN if tv.open else look.AMBER)
+                status_part = (" · ".join(teamgraph.counted(names, said) for _, said, _, names in called) if called
                                else (f"{tv.open} open" if tv.open else f"{len(tv.members)} to continue"))
                 sub = f"{tv.project} · {status_part}" if tv.project else status_part
                 head_tip = f"Team {tv.name}" + (f" · {tv.project}" if tv.project else "")
@@ -3364,7 +3374,9 @@ class MainWindow(QMainWindow):
                 else:
                     st_words, tone = VM.STATUS[s.status]
                 clean_st = st_words.lstrip("●▲◐✓‖○×? ").strip()
-                col = (look.RED if tone.startswith("your-turn")
+                if s.exit is Exit.RUNNING and s.asks and not VM.at_limit(s):
+                    clean_st = f"asks: {s.asks}" if teamgraph.question(s.asks) else teamgraph.NO_WORDS
+                col = (look.RED if tone == "your-turn!" else look.GREEN if tone == "your-turn"
                        else (look.AMBER if tone.startswith("to-continue")
                              else (look.GREEN if tone in ("open", "working") else look.MUTED)))
                 tv = team_by_sid.get(s.session_id)
@@ -3680,7 +3692,9 @@ class MainWindow(QMainWindow):
         status_text = ""
         if session_id and self.snap is not None:
             sess = self.snap.sessions.get(session_id)
-            if sess is not None:
+            if asks := self.teams.space.question_of(session_id):
+                status_text = f"? {asks}" if teamgraph.question(asks) else asks
+            elif sess is not None:
                 if live and sess.last_action:
                     status_text = sess.last_action
                 else:
@@ -3694,6 +3708,10 @@ class MainWindow(QMainWindow):
                                       can_unlink=can_unlink, can_introduce=can_introduce,
                                       pinned=bool(session_id) and self.teams.space.is_pinned(session_id),
                                       team_has_closed=team_has_closed, status_text=status_text)
+
+    def canvas_answer(self, team: str, session_id: str) -> None:
+        """A click on a question's bubble: to its tab, as Enter does on its dot."""
+        self.canvas_node_action("focus", team, session_id)
 
     def canvas_node_action(self, action: str, team: str, session_id: str) -> None:
         if action == "start_team":

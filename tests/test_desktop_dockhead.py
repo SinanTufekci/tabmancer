@@ -26,6 +26,8 @@ from tabmancer.desktop import dockhead, frame, look, main
 from tabmancer.desktop.dockhead import DockHead
 from tabmancer.sessions import Exit
 
+look.fonts_for_offscreen()  # before the app: without fonts a head is wider
+
 FEATURES = QDockWidget.DockWidgetFeature
 
 

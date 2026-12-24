@@ -8,6 +8,7 @@ import importlib
 import itertools
 import os
 import random
+from pathlib import Path
 
 import pytest
 
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QStatusBar
 from tabmancer import bitart, bitmoves
 from tabmancer.config import merge_json, read_json
 from tabmancer.desktop import bitpet, look
+from tabmancer.sessions import Exit, Session
 
 look.fonts_for_offscreen()
 ACCENT = bitpet.rgb(look.ACCENT)
@@ -575,7 +577,7 @@ def stage(qapp):
 
 def running(pet: bitpet.Pet) -> set[str]:
     names = {pet.ticker: "frames", pet.blinker: "blink", pet.mover: "move", pet.caller: "call", pet.dozer: "doze",
-             pet.breather: "breath"}
+             pet.breather: "breath", pet.asker: "ask"}
     return {name for timer, name in names.items() if timer.isActive()}
 
 
@@ -1918,5 +1920,155 @@ def test_expressive_fall_flare_wind_and_aerodynamic_glide_banking(qapp, stage):
     assert pet.life.on is not None
 
 
+# --- a session's question ------------------------------------------------------------------------
 
 
+def asks(pet: bitpet.Pet, asked: dict[str, str], where=lambda sid: None, open_now=("a", "b", "c"), working: int = 0) -> list[str]:
+    """A reading with these questions open, as the window hands it on (main.take)."""
+    pet.set_mood(working, len(asked), asking=len(asked))
+    return pet.set_questions(asked, open_now, where)
+
+
+def test_a_question_brings_bit_to_its_row_curious_and_no_call(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    row, sessions = row_in(host)
+    assert asks(pet, {"a": "Auth method"}, lambda sid: row if sid == "a" else None) == ["a"]
+    assert pet.life.action != "call" and pet.life.planned
+    aimed(qapp, pet)
+    assert pet.life.then == "ask" and "call" not in play_till(pet, "ask")
+    bit = pet.stage.bit.geometry()
+    assert feet(pet) == floor_of(host, "Sessions") and bit.right() + 1 == sessions.left() + 20 + 300 - bitpet.EDGE
+    pet.life.beat = 20
+    assert [e.kind for e in pet.life.picture(pet.accent).effects] == ["ask"]
+    assert asks(pet, {"a": "Auth method"}, lambda sid: row) == []  # the same one: once
+    pet.go()
+    settle(qapp, pet)
+    assert pet.life.resting() and running(pet) == {"blink", "move", "ask"}  # strolls on, never dozes off, no call
+    assert pet.asker.interval() == bitpet.ASK_AGAIN_MS
+    assert asks(pet, {"a": "Which database"}, lambda sid: row) == ["a"] and pet.life.planned  # another question
+
+
+def test_a_question_open_for_long_is_a_small_reminder_where_bit_stands(qapp, stage):
+    _, pet, _ = stage()
+    settle(qapp, pet)
+    asks(pet, {"a": "Auth method"})
+    aimed(qapp, pet)
+    pet.go()
+    settle(qapp, pet)
+    at = pet.at
+    pet.asker.stop()
+    pet.ask_again()
+    aimed(qapp, pet)
+    assert pet.life.action == "ask" and pet.at == at
+    pet.go()
+    settle(qapp, pet)
+    assert "ask" in running(pet) and "call" not in running(pet)
+
+
+def test_an_answer_is_a_short_nod_and_a_session_closed_is_none(qapp, stage):
+    _, pet, _ = stage()
+    settle(qapp, pet)
+    asks(pet, {"a": "Auth method"})
+    aimed(qapp, pet)
+    assert pet.life.action == "ask"
+    asks(pet, {}, working=1)
+    assert pet.life.action == "yes" and "ask" not in running(pet)
+    settle(qapp, pet)
+    asks(pet, {"a": "Auth method"})
+    aimed(qapp, pet)
+    asks(pet, {}, open_now=())
+    assert pet.life.resting()
+
+
+def test_answered_on_the_way_there_bit_nods_where_it_is(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    row, _ = row_in(host)
+    asks(pet, {"a": "Auth method"}, lambda sid: row)
+    aimed(qapp, pet)
+    asks(pet, {}, working=1)
+    assert pet.life.goal is None and pet.life.action == "yes" and pet.life.then != "ask"
+
+
+def test_several_questions_bring_no_running_to_and_fro(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    row, _ = row_in(host)
+    at = pet.at
+    assert asks(pet, {"a": "One", "b": "Two", "c": "Three"}, lambda sid: row) == ["a", "b", "c"]
+    aimed(qapp, pet)
+    assert pet.life.action == "ask" and pet.life.goal is None and pet.at == at
+    pet.go()
+    settle(qapp, pet)
+    asks(pet, {"b": "Two", "c": "Three"}, lambda sid: row)
+    assert pet.life.action == "yes" and pet.at == at
+
+
+def test_a_permission_comes_before_a_question_and_the_question_after_it(qapp, stage):
+    _, pet, _ = stage()
+    settle(qapp, pet)
+    pet.set_mood(0, 2, asking=1)
+    assert pet.life.action == "call" and pet.life.waiting == 1
+    pet.set_questions({"a": "Auth method"}, ("a", "b"), lambda sid: None)
+    assert pet.life.action == "call" and not pet.life.planned
+    settle(qapp, pet)
+    assert "call" in running(pet)
+    pet.set_mood(1, 1, asking=1)  # the permission given
+    pet.set_questions({"a": "Auth method"}, ("a", "b"), lambda sid: None)
+    aimed(qapp, pet)
+    assert pet.life.action == "ask"
+
+
+def test_calm_no_motion_held_and_away_a_question_moves_bit_little_or_not_at_all(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    row, _ = row_in(host)
+    pet.set_way("calm")
+    settle(qapp, pet)
+    at = pet.at
+    asks(pet, {"a": "Auth method"}, lambda sid: row)
+    assert not pet.life.planned and pet.life.resting() and pet.life.eyes in ("left", "right") and pet.at == at
+    asks(pet, {}, working=1)
+    assert pet.life.resting() and pet.life.eyes == "happy"
+    pet.set_way("pixels")
+    settle(qapp, pet)
+    pet.set_motion("off")
+    assert asks(pet, {"a": "Auth method"}, lambda sid: row) == ["a"]  # the window says it all the same
+    assert running(pet) == set() and pet.life.resting()
+    pet.set_motion("full")
+    asks(pet, {})
+    settle(qapp, pet)
+    pet.hand = QPoint(5, 5)
+    asks(pet, {"a": "Auth method"}, lambda sid: row)
+    assert not pet.life.planned
+    pet.hand = None
+    pet.go()
+    assert pet.life.planned  # let go: now
+
+
+def test_the_clocks_bit_counts_a_question_as_before(qapp, stage):
+    _, pet, _ = stage()
+    told = []
+
+    class Peek:
+        def tell(self, *_): ...
+        def set_mood(self, *mood): told.append(mood)
+    pet.set_peek(Peek())
+    pet.set_mood(1, 2, asking=1)
+    pet.set_peek(Peek())
+    assert told == [(0, 0), (1, 2), (1, 2)] and pet.life.waiting == 1
+
+
+@pytest.mark.parametrize(("asked", "said"), [
+    ("Auth method", "api asks: Auth method?"), ("Which one?", "api asks: Which one?"),
+    ("Auth method +2", "api asks: Auth method? (+2)"), ("C or C ++", "api asks: C or C ++?"),
+    ("plan ready", "api: plan ready, your OK?"), ("asks you", "api asks you something")])
+def test_a_questions_words(asked, said):
+    assert bitpet.question_words("api", asked) == said
+
+
+@pytest.mark.parametrize("state", ["idle", "done", "resting", "teamwait", "busy", "aside"])
+def test_a_session_idle_or_at_work_is_no_reason_to_call(state):
+    at_rest = Session("s", Path("s.jsonl"), exit=Exit.RUNNING, live_state=state)
+    assert bitpet.mood([at_rest])[1] == 0 and bitpet.questions([at_rest]) == {}

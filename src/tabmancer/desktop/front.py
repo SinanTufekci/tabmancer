@@ -32,7 +32,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING, cast
@@ -59,7 +59,7 @@ from .. import viewmodel as VM
 from ..launch import Launch
 from ..sessions import Session, Status
 from ..store import DashSnapshot
-from . import look, opening
+from . import bitpet, look, opening
 from .handover import HandoverDialog
 from .teamhandover import TeamHandoverDialog
 
@@ -200,14 +200,24 @@ class WindowFront(QObject):
     def tell(self, event: alerts.Event) -> None:
         """An event on Bit's line: its note, else Bit's own words (one line: the note says more). No
         bell: the window has no terminal to ring. A session needing you or done (its kind, RUNS): Bit on its
-        floor too, under the session's card (MainWindow.bit_reacts)."""
+        floor too, under the session's card (MainWindow.bit_reacts). One that asks you something: its question in
+        the note, and no call for it (bitpet.Pet.set_questions)."""
+        asks = self.question_of(event.session) if event.kind == alerts.NEEDS_YOU else ""
         if event.note is not None:
-            self.say_note(event.note)
+            self.say_note(replace(event.note, words=asks) if asks else event.note)
         elif event.bit is not None:
             self.show_bit(event.bit)
         how = RUNS.get(event.kind)
-        if how is not None and event.session:
+        if how is not None and event.session and not asks:
             self.window().bit_reacts(how, event.session)
+
+    def question_of(self, session_id: str) -> str:
+        """The question a session has on its screen for you, in Bit's words ("" for none)."""
+        snap = self.window().snap
+        session = snap.sessions.get(session_id) if snap is not None else None
+        if session is None or not session.asks:
+            return ""
+        return bitpet.question_words(self.members.get(session_id, ("", session.project))[1], session.asks)
 
     def say_note(self, note: actions.Note) -> None:
         self.window().say_note(note.words, float(note.seconds or 4), note.severity)

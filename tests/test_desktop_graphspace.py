@@ -647,7 +647,7 @@ def test_open_lone_sessions_are_dots_of_their_own_tied_to_you_while_they_wait(qa
     by = {m.session: m for m in told}
     assert set(by) == {"a", "b", "c", "d", "e", "f"}  # open, in no team, not hidden
     assert all(m.team == "" and not m.lead and m.key == f"/{m.session}" for m in told)
-    assert [by[k].state for k in "abcdef"] == ["needs", "idle", "working", "stopped", "aside", "idle"]
+    assert [by[k].state for k in "abcdef"] == ["needs", "waiting", "working", "stopped", "aside", "idle"]
     assert by["e"].activity == "bg command"
     assert by["a"].name == "Fix the login form on…" and len(by["a"].name) == G.LONE_MOST
     assert by["f"].name == "web-app"  # no title yet: its project
@@ -873,38 +873,23 @@ def test_activity_msg_alone_does_not_fire_packet_pulse(qapp):
     assert not space.grab().isNull()
 
 
-def test_user_smoke_wave_projectile_shot_emits_puffs_ripples_and_respects_motion(qapp):
+def test_your_shot_flies_once_comes_to_rest_and_respects_motion(qapp):
     space, clock = made(qapp, members())
     run(space, clock)
     space.grab()
 
-    # Firing a user shot launches a UserShot with muzzle smoke puffs
     assert space.shoot_to_session("shop-api-id", "#d97757") is True
-    assert len(space.user_shots) == 1 and len(space.smoke) >= 4
-    assert space.frames.isActive()
+    assert len(space.user_shots) == 1 and space.frames.isActive()
     shot = space.user_shots[0]
-
-    # Mid-flight: generates randomized billowing smoke wave puffs and paints cleanly
     for _ in range(10):
         clock.at += 0.03
         space.on_frame()
-    assert len(space.smoke) > 8
-    assert space.flight_rects()
-    assert not space.grab().isNull()
-
-    # Impact: creates staggered double shock ripples, radial splash burst, and lights the wire
+    assert space.flight_rects() and not space.grab().isNull()
     clock.at = shot.lands + 0.02
     space.on_frame()
-    assert shot.landed is True
-    api_ripples = [r for r in space.ripples if r[0] == "shop/api"]
-    assert len(api_ripples) == 2
-    assert space.space.links[G.pair(G.YOU, "shop/api")].lit_at == shot.lands
-    assert not space.grab().isNull()
-
-    # Runs to complete rest once glow, smoke waves, and ripples expire
+    assert shot.landed is True and not space.grab().isNull()
     run(space, clock)
-    assert space.user_shots == [] and space.smoke == [] and space.ripples == []
-    assert not space.frames.isActive()
+    assert space.user_shots == [] and space.space_rings == [] and not space.frames.isActive()
 
     # send(YOU, b) also routes through UserShot
     space.send(G.YOU, "shop/ui")
@@ -1450,8 +1435,8 @@ def test_unstarted_hover_click_pill_lock_and_live_refresh(qapp):
     assert hovers[-1] == ("shop", "id-api", False)
 
 
-def test_constellation_nebula_directional_ticks_and_high_context_halo(qapp):
-    """Multi-member teams render nebula gradients & lead->member energy ticks; >=85% live context breathes."""
+def test_constellation_directional_ticks_and_high_context_halo(qapp):
+    """Multi-member teams render lead->member energy ticks; >=85% live context breathes."""
     view = team_view("shop", member_view("lead", tone="idle"), member_view("api", tone="idle"))
     snap = snapshot(view)
     told, links = G.members_of(snap, include_recent=False)

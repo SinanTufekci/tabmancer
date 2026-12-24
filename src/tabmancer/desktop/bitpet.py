@@ -48,7 +48,7 @@ import math
 import random
 import time
 import weakref
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
@@ -90,8 +90,8 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QWidget
 from .. import bitart, bitmoves
 from ..config import merge_json, read_json
 from ..rowwords import SPINNING
-from ..sessions import Exit, Session
-from ..viewmodel import state_of
+from ..sessions import NO_WORDS, PLAN_READY, Exit, Session
+from ..viewmodel import at_limit, state_of
 from . import look
 
 if TYPE_CHECKING:
@@ -115,6 +115,7 @@ MOVE_MS = (6_000, 16_000)  # a lively move this often, standing about...
 WORK_MOVE_MS = (5_000, 14_000)  # ...and at the laptop this often while sessions work
 CALL_FOR = 48  # frames of a call (bitmoves' call: the arms up, waved and down again)
 CALL_GAP_MS = 8_000  # between two calls while a session needs you
+ASK_AGAIN_MS = 180_000  # a question of a session's still open: Bit wonders about it again, this seldom
 CALL_HELD = 20  # motion off: a call held still at this frame, its arms up
 LEAST_ROOM = 10  # octant pixels a stroll goes at least: a place picked nearer, and Bit looks about instead
 DOZE_MS = 90_000  # this long without news, nothing at work and nobody waiting: Bit dozes off (the terminal's)
@@ -212,6 +213,7 @@ MAIL_ALL = 3  # one sender's messages at once, from this many on: to everyone
 MAIL_FLY = 0.25  # of the times it is glad of one between teams, how often it flies after it
 MAIL_EYES_MS = 80  # its eyes go after a message this often...
 MAIL_EYES_MOST = 3.0  # ...for this many seconds at the most
+PLANS = ("cheer", "ask", "call")  # the news Bit runs for, the one that comes first last
 AIR = ("held", "hop", "hover", "fall", "fling")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
@@ -261,6 +263,25 @@ def mood(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> tuple[int, 
     open_now = [s for s in sessions if s.exit is Exit.RUNNING and s.session_id not in out_of_sight]
     return (sum(s.live_state.lower() in SPINNING for s in open_now),
             sum(state_of(s)[2] == 0 for s in open_now))
+
+
+def questions(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> dict[str, str]:
+    """The open sessions in sight with a question on their screen for you: session id -> the question, in short."""
+    out_of_sight = set(hidden)
+    return {s.session_id: s.asks for s in sessions if s.asks and not at_limit(s) and s.session_id not in out_of_sight}
+
+
+def question_words(who: str, asks: str) -> str:
+    """'api asks: Auth method? (+2)', 'api: plan ready, your OK?'; 'api asks you something' when the question's own
+    words cannot be read (NO_WORDS)."""
+    if asks == NO_WORDS:
+        return f"{who} asks you something"
+    if asks == PLAN_READY:
+        return f"{who}: plan ready, your OK?"
+    first, plus, more = asks.rpartition(" +")
+    if not (plus and more.isdigit()):
+        first, more = asks, ""
+    return f"{who} asks: {first.rstrip('? ')}?" + (f" (+{more})" if more else "")
 
 
 def rgb(colour: str) -> bitart.Colour:
@@ -329,6 +350,7 @@ class Life:
         self.calm = False
         self.working = 0
         self.waiting = 0
+        self.asking = 0
         self.calls = 0
         self.clicks: list[float] = []
         self.posed: bitart.Pose | None = None
@@ -934,13 +956,14 @@ class Life:
         if abs(across) > 1e-3:
             self.direction = 1 if across > 0 else -1
 
-    def set_mood(self, working: int, waiting: int) -> bool:
-        """working: sessions at work; waiting: sessions that need you. A first one waiting: a call at once (not
+    def set_mood(self, working: int, waiting: int, asking: int = 0) -> bool:
+        """working: sessions at work; waiting: sessions that need you to go on (a permission); asking: those with
+        a question for you, no reason to call (ask). A first one waiting: a call at once (not
         while held in the hand); none any more: the call ends, and a run to call is off (Bit stands, and wanders
         on from there). Whether anything changed (news: it wakes Bit)."""
-        news = (working, waiting) != (self.working, self.waiting)
+        news = (working, waiting, asking) != (self.working, self.waiting, self.asking)
         first = waiting and not self.waiting
-        self.working, self.waiting = working, waiting
+        self.working, self.waiting, self.asking = working, waiting, asking
         if first and not self.planned and self.action != "held" and not self.in_closeup():  # planned: it calls where it walks to
             if self.hover_sky_landing:
                 self.then = "call"
@@ -982,6 +1005,11 @@ class Life:
             return
         self.start("call", CALL_FOR)
         self.look("alarm", CALL_FOR)
+
+    def ask(self) -> None:
+        """A session's question: curious, the head to one side and to the other, a question mark over it."""
+        if not self.in_closeup() and not self._air_land_then("ask"):
+            self.start("ask", bitmoves.TRAITS["ask"].frames[0])
 
     def floor_for(self, wide: float, high: float) -> Ledge | None:
         """The floor it stands on, the area's bottom (the whole of it) standing in while it was told of none."""
@@ -1082,7 +1110,7 @@ class Life:
         self.goal, self.then, self.ahead, self.pace = goal, then, ahead, pace
 
     def arrive(self) -> None:
-        """Where a run went: a call (a session needs you), a card's picture caught, put down at its card, a
+        """Where a run went: a call (a session needs you), a look at its question, a card's picture caught, put down at its card, a
         cheer; or standing. On its way to another floor: the hop onto it."""
         there = self.ledge_at(self.ahead) if self.ahead is not None else None
         if there is not None:
@@ -1092,6 +1120,8 @@ class Life:
         then, self.goal, self.then, self.ahead = self.then, None, REST, None
         if then == "call":
             self.call()
+        elif then == "ask":
+            self.ask()
         elif then == "catch":
             self.start("catch", CATCH)
             self.look("happy", CATCH)
@@ -3504,13 +3534,17 @@ class Pet(QWidget):
         self.mail_told: dict[str, float] = {}  # ...and when it last did something about which kind
         self.mail_words: tuple[str, str] | None = None  # what it said about it
         self.watched_mail: tuple[Callable[[], QPoint | None], float] | None = None  # what its eyes go after, till when
+        self.questions: dict[str, str] = {}  # the sessions with a question open, and its words
+        self.ask_due: str | None = None  # Bit is to wonder about one: whose, "" for all of them where it stands
+        self.place_of: Callable[[], Callable[[str], QRect | None] | None] = lambda: None  # where a session is, on the screen
+        self.asker = single(self, self.ask_again)
         self.sorter = single(self, self.sort_mail)
         self.sorter.setInterval(0)
         self.mail_eyes = QTimer(self)
         self.mail_eyes.setInterval(MAIL_EYES_MS)
         self.mail_eyes.timeout.connect(self.watch_mail)
         self.timers = (self.ticker, self.blinker, self.mover, self.caller, self.dozer, self.breather, self.aimer,
-                       self.sorter, self.mail_eyes)
+                       self.sorter, self.mail_eyes, self.asker)
 
     # --- what it says ----------------------------------------------------------------------------
 
@@ -3576,7 +3610,7 @@ class Pet(QWidget):
         """Bit by the clock while the window is away: b, motion and the sessions' mood passed on from now."""
         self.peek = peek
         peek.tell(self.way, self.motion)
-        peek.set_mood(self.life.working, self.life.waiting)
+        peek.set_mood(self.life.working, self.life.waiting + self.life.asking)
 
     def changed(self) -> None:
         self.life.calm = self.way == "calm" or self.motion == "calm"
@@ -3587,11 +3621,13 @@ class Pet(QWidget):
         self.draw()
         self.resume()
 
-    def set_mood(self, working: int, waiting: int) -> None:
-        """What the sessions do (mood): news wakes Bit; one needing you, a call (by the clock too)."""
+    def set_mood(self, working: int, waiting: int, asking: int = 0) -> None:
+        """What the sessions do (mood): news wakes Bit; one needing you, a call (by the clock too). asking: how
+        many of the waiting have a question for you: no call for those here (set_questions)."""
         if self.peek is not None:
             self.peek.set_mood(working, waiting)
-        if not self.life.set_mood(working, waiting):
+        waiting -= asking
+        if not self.life.set_mood(working, waiting, asking):
             return
         if self.lively() and self.life.drowsy() and not waiting:
             self.life.rouse()
@@ -3605,6 +3641,70 @@ class Pet(QWidget):
         row on the screen, asked once the window has it where it goes (None: not in sight, and Bit calls where it
         stands)."""
         self.plan("call", None, None, where)
+
+    def set_questions(self, asked: dict[str, str], still_open: Collection[str],
+                      place_of: Callable[[str], QRect | None]) -> list[str]:
+        """The sessions with a question for you now (questions). One that starts to ask, or asks another: Bit goes
+        to its card or row, curious; with several open it stays where it is. An answer (its session is still
+        open): a short nod. Returns whose questions are new, for the window to say."""
+        before, self.questions = self.questions, dict(asked)
+        # The window's own method held weakly, as the stage's: nothing here holds the window.
+        self.place_of = weakref.WeakMethod(place_of) if inspect.ismethod(place_of) else (lambda: place_of)
+        new = [sid for sid, words in asked.items() if before.get(sid) != words]
+        life = self.life
+        if not asked:
+            self.ask_due = None
+            self.asker.stop()
+            if self.planned is not None and self.planned[0] == "ask":
+                self.planned, life.planned = None, False
+            if life.action == "ask" or life.then == "ask":
+                life.rest()
+                self.draw()
+        if new and self.lively():
+            self.ask_due = new[0] if len(asked) == 1 else ""
+            self.asker.stop()  # the next reminder counts from here
+            self.wonder()
+        elif not new and any(sid not in asked and sid in still_open for sid in before) and self.free():
+            if life.calm:
+                life.look("happy", 24)
+            else:
+                life.start("yes", bitmoves.TRAITS["yes"].frames[0])
+            self.dozer.stop()
+            self.draw()
+        self.go()
+        return new
+
+    def free(self) -> bool:
+        """Whether Bit can turn to something small now: not while a session calls for you, held, off somewhere,
+        in the air or dozing."""
+        life = self.life
+        return (self.lively() and self.hand is None and not self.dragging and not life.waiting and not life.drowsy()
+                and not life.planned and life.goal is None and life.action not in AIR and not life.in_closeup())
+
+    def wonder(self) -> None:
+        """Bit turns to the question that is due, once it is free to (arm asks again then)."""
+        if self.ask_due is None or not self.free():
+            return
+        sid, self.ask_due = self.ask_due, None
+        if not self.questions or (sid and sid not in self.questions):
+            return
+
+        def there() -> QRect | None:
+            place_of = self.place_of()
+            return place_of(sid) if sid and place_of is not None else None
+
+        if not self.life.calm:
+            self.plan("ask", None, None, there)
+        elif (at := there()) is not None and self.stage is not None:  # calm: its eyes only
+            self.life.look("left" if self.stage.local(at.center()).x() < self.at.center().x() else "right", 24)
+            self.draw()
+            self.go()
+
+    def ask_again(self) -> None:
+        """A question open for a while: a small reminder where Bit stands."""
+        if self.questions:
+            self.ask_due = ""
+        self.go()
 
     def done(self, at: QRect | None, card: QPixmap | None, where: Callable[[], QRect | None]) -> None:
         """A session done (front's celebrate): Bit walks to it (where, asked once the window has moved it) and
@@ -3692,10 +3792,10 @@ class Pet(QWidget):
         """The news, aimed on the event loop's next turn (the window moves the cards and rows after it tells the
         news). Out of sight, away, with motion off, or held in the hand: nothing runs (the line and the call held
         still say it). News told in one reading: the last aimed, but a call is never lost to a cheer (one needing
-        you first)."""
+        you first), nor a question."""
         if not self.lively() or self.dragging:
             return
-        if self.planned is not None and self.planned[0] == "call" and then != "call":
+        if self.planned is not None and PLANS.index(self.planned[0]) > PLANS.index(then):
             return
         self.planned = (then, at, card, where)
         self.life.planned = True
@@ -3714,6 +3814,11 @@ class Pet(QWidget):
                 life.call()
             else:
                 life.run_to(to, "call")
+        elif then == "ask":
+            if to is None:
+                life.ask()
+            else:
+                life.run_to(to, "ask")
         else:
             start = self.spot(at)
             if card is not None and start is not None and to is not None and math.dist(start, to) >= SAME:
@@ -4209,7 +4314,10 @@ class Pet(QWidget):
             self.caller.stop()
             if not asleep:
                 once(self.mover, life.rng.randint(*(WORK_MOVE_MS if life.working else MOVE_MS)))
-        if not (life.working or life.waiting or life.drowsy()):
+        if self.questions:
+            once(self.asker, ASK_AGAIN_MS)
+            self.wonder()
+        if not (life.working or life.waiting or life.asking or life.drowsy()):
             once(self.dozer, DOZE_MS)
         if asleep and not life.calm:
             once(self.breather, SLEEP_MS)
@@ -4218,7 +4326,7 @@ class Pet(QWidget):
         for timer in self.timers:
             timer.stop()
         self.planned, self.life.planned = None, False
-        self.mails, self.watched_mail = [], None
+        self.mails, self.watched_mail, self.ask_due = [], None, None
 
     def resume(self) -> None:
         if self.lively():
@@ -4330,7 +4438,7 @@ class Pet(QWidget):
         self.go()
 
     def doze(self) -> None:
-        if self.life.resting() and not (self.life.working or self.life.waiting):
+        if self.life.resting() and not (self.life.working or self.life.waiting or self.life.asking):
             self.life.doze()
         else:
             self.dozer.start(DOZE_MS)

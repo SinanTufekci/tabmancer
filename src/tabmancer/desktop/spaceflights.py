@@ -1,8 +1,11 @@
-"""What flies in the space (graphspace): messages between dots, your own shots, their smoke and the halo rings.
+"""What flies in the space (graphspace): messages between dots, your own shots, a burst's sparks and mist, and the
+halo rings.
 
 A message goes along the link of its two dots, as a comet in its sender's colour. One between two teams (or a lone
 session and a member) makes no link, which would pull the two together: it lights the link that stands there, or
 goes over a bridge of its own that fades after it, as a letter that comes into its receiver's colour on the way.
+Yours is a slim light: a thin ring draws in to you, the light goes from white into its receiver's colour, and the
+receiver's ring takes it in from where it comes, round both sides (UserShot). Its link does not light.
 Mail nobody read yet stays as a small letter at its dot (set_mail), in every motion setting. Calm: nothing
 travels, the way lights and the receiver has a still ring for a moment; no motion: nothing.
 
@@ -14,6 +17,7 @@ draw_flights over them). The space gives it its nodes and links, its camera and 
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 import random
 from collections.abc import Callable, Mapping
@@ -59,6 +63,15 @@ WAY_POINTS = 24  # a way is this many straight pieces
 BRIDGE_IN = 0.25  # seconds a bridge takes to come...
 BRIDGE_FADE = 1.4  # ...and to fade once its message is there
 SHOT_ECHO = 600.0  # seconds: a prompt sent from here flew at once; its session's own word of it, by then, does not
+CHARGE = 0.22  # seconds a ring draws in to you before your light leaves...
+CHARGE_FROM = 11.0  # ...from this far outside your rim
+SHOT_FAST, SHOT_SLOW, SHOT_SPEED = 0.34, 0.46, 900.0  # seconds a light takes at the least and the most; pixels a second
+SHOT_GAP = 0.035  # seconds between the lights of one message to several
+SHOT_LONG = 104.0  # how long a light and its tail are, in world units, and no more than...
+SHOT_SHARE = 0.55  # ...this much of its way
+SLIM, SLIM_LEAST = 3.1, 1.8  # how wide it is, in world units; and in pixels at the least
+TAKE_IN = 0.20  # seconds it runs round its receiver's ring, both ways, to the far side
+TAKEN = 0.46  # seconds from its coming in till that ring has faded
 LETTER = 5.8  # half as wide as a letter is, in world units (never under LETTER_LEAST pixels)
 LETTER_LEAST = 4.2
 
@@ -203,24 +216,6 @@ class StreamMote:
 
 
 @dataclass
-class StarMote:
-    """One 3D-depth orbiting tapered stardust comet in a user-sent M3-B stream."""
-
-    delay: float
-    dur: float
-    orbit_r: float
-    orbit_freq: float
-    orbit_phase: float
-    colour: str
-    size: float
-    twinkle_freq: float
-    twinkle_phase: float
-    star_head: bool = False
-    depth: float = 0.0  # -1 (back) .. +1 (front) for true 3D depth sorting
-    trail: list[tuple[float, float]] = field(default_factory=list)
-
-
-@dataclass
 class Flight:
     a: str
     b: str
@@ -273,6 +268,10 @@ def on_way(way: list[Point], u: float) -> tuple[float, float, float, float]:
     return x0 + dx * (at - i), y0 + dy * (at - i), dx / long, dy / long
 
 
+def way_long(way: list[Point]) -> float:
+    return max(1.0, sum(math.dist(a, b) for a, b in itertools.pairwise(way)))
+
+
 def _draw_letter(p: QPainter, spot: QPointF, half: float, colour: str, alpha: float, tilt: float = 0.0) -> None:
     """A small closed letter in a team's colour."""
     if alpha <= 2:
@@ -297,32 +296,34 @@ def _draw_letter(p: QPainter, spot: QPointF, half: float, colour: str, alpha: fl
 
 @dataclass
 class UserShot:
-    """User-sent M3-B animation: luminous N5 lead orb + 24 orbiting 3D-depth stardust comets + nebula mist."""
+    """Your own message on its way to a session: a slim light."""
 
     a: str
     b: str
-    colour: str
-    start: float
-    seconds: float
-    arc: float  # primary S-curve perpendicular offset in world units
-    wave_freq: float
-    wave_phase: float
-    arc2: float = 0.0  # secondary S-curve offset
-    bow: float = 0.0  # how far its link's arc is pulled to the side, as of the last frame (0: straight)
-    ox: float = 0.0  # fallback launch origin if node `a` is absent
+    colour: str  # its receiver's: it comes in white and goes into it
+    start: float  # when its ring starts to draw in
+    seconds: float  # on its way
+    ox: float = 0.0  # where it leaves from when there is no dot for you
     oy: float = 0.0
-    last_emit: float = -math.inf
     landed: bool = False
-    motes: list[StarMote] = field(default_factory=list)
+    way: list[Point] = field(default_factory=list)  # as of the last frame; [] once an end of it is gone
+
+    @property
+    def leaves(self) -> float:
+        return self.start + CHARGE
 
     @property
     def lands(self) -> float:
-        return self.start + self.seconds
+        return self.leaves + self.seconds
+
+    @property
+    def over(self) -> float:
+        return self.lands + TAKEN
 
 
 @dataclass
 class SmokePuff:
-    """Silky curling nebula mist cloud or twinkling impact star emitted by an M3-B UserShot."""
+    """A small cloud of mist or a twinkling spark of a burst (a session opening, a letter there)."""
 
     x: float
     y: float
@@ -361,7 +362,7 @@ class SpaceRing:
 
 
 class Flights:
-    """GraphSpace's messages in flight, your shots, their smoke and the halo rings."""
+    """GraphSpace's messages in flight, your shots, bursts of sparks and mist, and the halo rings."""
 
     # the space's own, which these use
     mode: str
@@ -397,8 +398,8 @@ class Flights:
     def clear_flights(self) -> None:
         """Nothing in the air: at the start, and when the motion setting goes to calm or none."""
         self.flights: list[Flight] = []
-        self.user_shots: list[UserShot] = []  # user-sent smoke-wave projectile shots
-        self.smoke: list[SmokePuff] = []  # billowing smoke waves & embers behind UserShots
+        self.user_shots: list[UserShot] = []  # yours, on their way or being taken in
+        self.smoke: list[SmokePuff] = []  # the mist and sparks of bursts
         self.ripples: list[tuple[str, float, str]] = []  # receiver, when, colour
         self.stills: list[Still] = []
         # Your shots flown as you sent them, their sessions not told of them yet: when each was sent.
@@ -491,9 +492,7 @@ class Flights:
                 return None
             if isinstance(flying, Flight):
                 return on_screen(*on_way(flying.way, flying.head)[:2]) if len(flying.way) > 1 else there()
-            ends = self._shot_ends(flying)
-            u = self._shot_progress((self.now() - flying.start) / flying.seconds)
-            return on_screen(*self._shot_curve(flying, *ends, u)[:2]) if ends is not None else None
+            return on_screen(*on_way(flying.way, self.shot_span(flying, self.now())[0])[:2]) if flying.way else None
 
         self.on_mail(kind, a, (dst.team or dst.project or dst.name) if kind == "cross" else dst.name, where, there)
 
@@ -543,7 +542,7 @@ class Flights:
         return max(LETTER, LETTER_LEAST / max(0.05, self.cam.s))
 
     def shoot_to_session(self, session_id: str, colour: str = "") -> bool:
-        """Fire a distinctive user-sent M3-B luminous core + orbiting stardust stream from YOU to session_id."""
+        """Your message to a session, sent from here: its light leaves at once. `colour`: its link's in calm motion."""
         if not session_id or self.mode == "off":
             return False
         target = next((n for n in self.space.alive() if n.session == session_id), None)
@@ -576,138 +575,40 @@ class Flights:
             self.tell_mail(YOU, target.key)
             self.wake(physics=False)
             return
-        dx, dy = target.x - ox, target.y - oy
-        dist_w = math.hypot(dx, dy)
-        dist_px = dist_w * self.cam.s
-        seconds = max(0.78, min(1.22, 0.64 + dist_px / 600.0))
-        sgn = self.rng.choice((-1.0, 1.0))
-        arc1 = sgn * max(24.0, min(74.0, dist_w * 0.30)) * self.rng.uniform(0.85, 1.18)
-        arc2 = -sgn * max(14.0, min(46.0, dist_w * 0.19)) * self.rng.uniform(0.82, 1.15)
-        palette = ("#f4b962", "#ffe6b0", colour, "#ffffff", "#c084fc", "#f08ab8")
-        motes: list[StarMote] = []
-        for i in range(24):
-            delay = min(seconds * 0.34, 0.02 + (i ** 1.12) * 0.010 + self.rng.uniform(0.0, 0.012))
-            dur = max(0.42, (seconds - delay) * self.rng.uniform(0.82, 1.0))
-            motes.append(StarMote(
-                delay=delay, dur=dur,
-                orbit_r=self.rng.uniform(4.5, 16.0),
-                orbit_freq=self.rng.uniform(9.5, 15.0),
-                orbit_phase=self.rng.uniform(0.0, 2.0 * math.pi),
-                colour=palette[i % len(palette)],
-                size=self.rng.uniform(0.95, 2.0),
-                twinkle_freq=self.rng.uniform(12.0, 20.0),
-                twinkle_phase=self.rng.uniform(0.0, 2.0 * math.pi),
-                star_head=(i % 4 == 0),
-            ))
-        shot = UserShot(
-            YOU, target.key, colour, now, seconds, arc1,
-            wave_freq=self.rng.uniform(10.0, 15.0),
-            wave_phase=self.rng.uniform(0.0, 2.0 * math.pi),
-            arc2=arc2, ox=ox, oy=oy, last_emit=now, motes=motes,
-        )
+        far = math.hypot(target.x - ox, target.y - oy) * self.cam.s
+        nth = sum(1 for s in self.user_shots if s.start >= now)  # one message to several: one after the other
+        shot = UserShot(YOU, target.key, self.colour_of(target), now + nth * SHOT_GAP,
+                        max(SHOT_FAST, min(SHOT_SLOW, 0.2 + far / SHOT_SPEED)), ox, oy)
+        shot.way = self.shot_way(shot)
         self.user_shots.append(shot)
         self.tell_mail(YOU, target.key, shot)
-        self._spawn_muzzle_puffs(shot, ox, oy, target.x, target.y, now)
         self.wake(physics=False)
 
-    def _shot_ends(self, shot: UserShot) -> tuple[float, float, float, float] | None:
-        tgt = self.space.nodes.get(shot.b)
-        if tgt is None:
-            return None
-        src = self.space.nodes.get(shot.a)
-        if src is not None and src.gone is None:
-            way, dx, dy = self.way_of(shot.a, shot.b), tgt.x - src.x, tgt.y - src.y
-            x, y = way[len(way) // 2] if len(way) > 2 else ((src.x + tgt.x) / 2, (src.y + tgt.y) / 2)
-            shot.bow = 2 * ((y - (src.y + tgt.y) / 2) * dx - (x - (src.x + tgt.x) / 2) * dy) / max(1e-4, math.hypot(dx, dy))
-            return src.x, src.y, tgt.x, tgt.y
-        return shot.ox, shot.oy, tgt.x, tgt.y
+    def shot_way(self, shot: UserShot) -> list[Point]:
+        """A light's way: its link's, or straight from the bottom of the space when there is no dot for you."""
+        src, dst = self.space.nodes.get(shot.a), self.space.nodes.get(shot.b)
+        if dst is None:
+            return []
+        return self.way_of(shot.a, shot.b) if src is not None and src.gone is None else [(shot.ox, shot.oy), (dst.x, dst.y)]
 
-    @staticmethod
-    def _shot_curve(shot: UserShot, ax: float, ay: float, bx: float, by: float,
-                    u: float) -> tuple[float, float, float, float]:
-        """Position (px, py) and unit tangent (tx, ty) along the graceful cubic S-curve spine: of its own where its
-        link is straight, close along the link's arc where that bows round somebody (shot.bow)."""
-        dx, dy = bx - ax, by - ay
-        dist = max(1e-4, math.hypot(dx, dy))
-        nx, ny = -dy / dist, dx / dist
-        own = 0.25 if shot.bow else 1.0
-        off1, off2 = shot.arc * own + shot.bow * 2 / 3, shot.arc2 * own + shot.bow * 2 / 3
-        c1x, c1y = ax + dx * 0.30 + nx * off1, ay + dy * 0.30 + ny * off1
-        c2x, c2y = ax + dx * 0.72 + nx * off2, ay + dy * 0.72 + ny * off2
-        om = 1.0 - u
-        px = om**3 * ax + 3 * om**2 * u * c1x + 3 * om * u**2 * c2x + u**3 * bx
-        py = om**3 * ay + 3 * om**2 * u * c1y + 3 * om * u**2 * c2y + u**3 * by
-        dpx = 3 * om**2 * (c1x - ax) + 6 * om * u * (c2x - c1x) + 3 * u**2 * (bx - c2x)
-        dpy = 3 * om**2 * (c1y - ay) + 6 * om * u * (c2y - c1y) + 3 * u**2 * (by - c2y)
-        tl = max(1e-4, math.hypot(dpx, dpy))
-        return px, py, dpx / tl, dpy / tl
+    def shot_rims(self, shot: UserShot) -> tuple[float, float]:
+        """Where on its way a light leaves your ring and where it comes to its receiver's (0 to 1)."""
+        you, n = self.space.nodes.get(shot.a), self.space.nodes[shot.b]
+        long = way_long(shot.way)
+        out = you.radius + 2.0 if you is not None and you.gone is None else 0.0
+        return min(0.4, out / long), 1.0 - min(0.4, (n.radius + 2.5) / long)
 
-    @staticmethod
-    def _shot_progress(t: float) -> float:
-        t = clamp(t)
-        return 0.35 * ease_out(t) + 0.65 * in_out(t)
+    def shot_span(self, shot: UserShot, now: float) -> tuple[float, float]:
+        """Where a light's head and the end of its tail are on its way (0 to 1)."""
+        t = clamp((now - shot.leaves) / shot.seconds)
+        out, into = self.shot_rims(shot)
+        long = way_long(shot.way)
+        head = out + (into - out) * in_out(t)
+        tail = max(out, head - min(SHOT_SHARE, SHOT_LONG / long) * math.sin(math.pi * (0.12 + 0.5 * t)))
+        return head, tail + (into - tail) * clamp((now - shot.lands) / 0.13)
 
-    def _spawn_muzzle_puffs(self, shot: UserShot, ax: float, ay: float, bx: float, by: float, now: float) -> None:
-        _, _, tx, ty = self._shot_curve(shot, ax, ay, bx, by, 0.0)
-        nx, ny = -ty, tx
-        warm = mixed(shot.colour, "#ffe6be", 0.45).name()
-        cool = mixed("#c084fc", "#92a2c8", 0.45).name()
-        for _ in range(4):
-            spread = self.rng.uniform(-14.0, 14.0)
-            kick = self.rng.uniform(6.0, 18.0)
-            self.smoke.append(SmokePuff(
-                ax + tx * 3.0 + nx * self.rng.uniform(-3.0, 3.0),
-                ay + ty * 3.0 + ny * self.rng.uniform(-3.0, 3.0),
-                tx * kick + nx * spread, ty * kick + ny * spread,
-                r=self.rng.uniform(5.5, 9.5), grow=self.rng.uniform(12.0, 20.0),
-                born=now, life=self.rng.uniform(0.58, 0.96),
-                colour=warm, cool_colour=cool,
-                angle=self.rng.uniform(0.0, 360.0), spin=self.rng.uniform(-24.0, 24.0),
-                turb=self.rng.uniform(0.0, 2.0 * math.pi),
-            ))
-
-    def _spawn_trail_puffs(self, shot: UserShot, ax: float, ay: float, bx: float, by: float,
-                           u: float, now: float) -> None:
-        px, py, tx, ty = self._shot_curve(shot, ax, ay, bx, by, u)
-        nx, ny = -ty, tx
-        off = self.rng.uniform(-9.0, 9.0)
-        warm = mixed(shot.colour, "#ffe6be", 0.45).name()
-        cool = mixed("#c084fc", "#92a2c8", 0.45).name()
-        self.smoke.append(SmokePuff(
-            px - tx * 4.0 + nx * off, py - ty * 4.0 + ny * off,
-            -tx * self.rng.uniform(5.0, 12.0) + nx * self.rng.uniform(-8.0, 8.0),
-            -ty * self.rng.uniform(5.0, 12.0) + ny * self.rng.uniform(-8.0, 8.0),
-            r=self.rng.uniform(6.5, 11.5), grow=self.rng.uniform(13.0, 22.0),
-            born=now, life=self.rng.uniform(0.72, 1.18),
-            colour=warm, cool_colour=cool,
-            angle=self.rng.uniform(0.0, 360.0), spin=self.rng.uniform(-24.0, 24.0),
-            turb=self.rng.uniform(0.0, 2.0 * math.pi),
-        ))
-
-    def _spawn_impact_burst(self, shot: UserShot, bx: float, by: float, now: float) -> None:
-        warm = mixed(shot.colour, "#ffe6be", 0.45).name()
-        cool = mixed("#c084fc", "#92a2c8", 0.45).name()
-        for i in range(4):
-            ang = (2.0 * math.pi * i / 4.0) + self.rng.uniform(-0.35, 0.35)
-            spd = self.rng.uniform(12.0, 26.0)
-            self.smoke.append(SmokePuff(
-                bx + math.cos(ang) * 3.0, by + math.sin(ang) * 3.0,
-                math.cos(ang) * spd, math.sin(ang) * spd,
-                r=self.rng.uniform(6.0, 10.0), grow=self.rng.uniform(12.0, 20.0),
-                born=now, life=self.rng.uniform(0.55, 0.90),
-                colour=warm, cool_colour=cool,
-                angle=self.rng.uniform(0.0, 360.0), spin=self.rng.uniform(-24.0, 24.0),
-                turb=self.rng.uniform(0.0, 2.0 * math.pi),
-            ))
-        for _ in range(7):
-            ang = self.rng.uniform(0.0, 2.0 * math.pi)
-            spd = self.rng.uniform(18.0, 44.0)
-            self.smoke.append(SmokePuff(
-                bx, by, math.cos(ang) * spd, math.sin(ang) * spd,
-                r=self.rng.uniform(1.1, 2.0), grow=-0.35,
-                born=now, life=self.rng.uniform(0.32, 0.58),
-                colour=self.rng.choice(("#f4b962", shot.colour, "#c084fc")), ember=True,
-            ))
+    def slim(self) -> float:
+        return max(SLIM, SLIM_LEAST / max(0.05, self.cam.s))
 
     def _add_ring(self, ring: SpaceRing) -> None:
         if len(self.space_rings) < 48:
@@ -836,10 +737,10 @@ class Flights:
         return max(GLOW_SECONDS, BRIDGE_FADE) if f.letter else GLOW_SECONDS
 
     def flying(self, now: float) -> bool:
-        """A message on its way, a user smoke-wave shot, billowing smoke puffs, a glowing link, or a ripple."""
+        """A message on its way, yours too, a burst's mist or sparks, a glowing link, or a ripple."""
         return (
             any(f.lands + self.flight_after(f) > now for f in self.flights)
-            or any(s.lands + GLOW_SECONDS > now for s in self.user_shots)
+            or any(s.over > now for s in self.user_shots)
             or any(now - sp.born < sp.life for sp in self.smoke)
             or any(now - t < RIPPLE_SECONDS for _, t, _ in self.ripples)
             or any(sr.born + sr.life > now for sr in self.space_rings)
@@ -871,38 +772,12 @@ class Flights:
                 f.landed = True
                 self._land(f)
         for shot in self.user_shots:
-            ends = self._shot_ends(shot)
-            if ends is None:
-                shot.landed = True
-                continue
-            ax, ay, bx, by = ends
-            if shot.start <= now < shot.lands:
-                t = (now - shot.start) / shot.seconds
-                u = self._shot_progress(t)
-                if now - shot.last_emit >= 0.022:
-                    shot.last_emit = now
-                    self._spawn_trail_puffs(shot, ax, ay, bx, by, u, now)
-            elif now >= shot.lands and not shot.landed:
-                shot.landed = True
-                self.ripples.append((shot.b, shot.lands, "#f4b962"))
-                self.ripples.append((shot.b, shot.lands + 0.10, "#ffffff"))
-                link = self.space.links.get(pair(shot.a, shot.b))
-                if link is not None:
-                    link.lit_at, link.lit = shot.lands, shot.colour
-                self._spawn_impact_burst(shot, bx, by, now)
-            for m in shot.motes:
-                mt = (now - (shot.start + m.delay)) / max(1e-4, m.dur)
-                if 0.0 <= mt < 1.0:
-                    mu = 0.25 * ease_out(mt) + 0.75 * in_out(mt)
-                    spx, spy, stx, sty = self._shot_curve(shot, ax, ay, bx, by, mu)
-                    snx, sny = -sty, stx
-                    env = math.sin(mu * math.pi) ** 0.72
-                    ang_o = mu * m.orbit_freq + m.orbit_phase
-                    lat = math.sin(ang_o) * m.orbit_r * env
-                    m.depth = math.cos(ang_o)
-                    m.trail.append((spx + snx * lat, spy + sny * lat))
-                    if len(m.trail) > 11:
-                        m.trail.pop(0)
+            shot.way = self.shot_way(shot)
+            if shot.way and now >= shot.lands and not shot.landed:
+                n = self.space.nodes[shot.b]
+                self._add_ring(SpaceRing(n.x, n.y, n.radius + 2.5, n.radius + 15.0, shot.lands + TAKE_IN * 0.8, 0.38,
+                                         shot.colour, width=1.1, alpha=200.0, key=shot.b))
+            shot.landed = shot.landed or not shot.way or now >= shot.lands
         drag = math.exp(-dt * 2.1)
         for sp in self.smoke:
             age = now - sp.born
@@ -922,7 +797,7 @@ class Flights:
                 if n is not None:
                     sr.x, sr.y = n.x, n.y
         self.flights = [f for f in self.flights if f.lands + self.flight_after(f) > now]
-        self.user_shots = [s for s in self.user_shots if s.lands + GLOW_SECONDS > now]
+        self.user_shots = [s for s in self.user_shots if s.way and s.over > now]
         self.smoke = [sp for sp in self.smoke if now - sp.born < sp.life]
         self.ripples = [r for r in self.ripples if now - r[1] < RIPPLE_SECONDS]
         self.space_rings = [sr for sr in self.space_rings if sr.born + sr.life > now]
@@ -972,20 +847,20 @@ class Flights:
             out.append(QRectF(self.to_screen(min(xs), min(ys)), self.to_screen(max(xs), max(ys)))
                        .adjusted(-reach, -reach, reach, reach).toAlignedRect())
         for shot in self.user_shots:
-            ends = self._shot_ends(shot)
-            if ends is not None:
-                ax, ay, bx, by = ends
-                pts = [self.to_screen(ax, ay), self.to_screen(bx, by)]
-                for sample_u in (0.25, 0.5, 0.75):
-                    sx, sy, _, _ = self._shot_curve(shot, ax, ay, bx, by, sample_u)
-                    pts.append(self.to_screen(sx, sy))
-                min_x = min(pt.x() for pt in pts)
-                max_x = max(pt.x() for pt in pts)
-                min_y = min(pt.y() for pt in pts)
-                max_y = max(pt.y() for pt in pts)
-                reach = 30 * s + 10
-                out.append(QRectF(min_x - reach, min_y - reach,
-                                  (max_x - min_x) + 2 * reach, (max_y - min_y) + 2 * reach).toAlignedRect())
+            if not shot.way or now < shot.start:
+                continue
+            head, tail = self.shot_span(shot, now)
+            spots = [self.to_screen(*on_way(shot.way, tail + (head - tail) * i / 4)[:2]) for i in range(5)]
+            reach = 11.0 * self.slim() / SLIM * s + 4  # its glow
+            for one, two in itertools.pairwise(spots):  # a bent way: no rect around all of it
+                out.append(QRectF(one, two).normalized().adjusted(-reach, -reach, reach, reach).toAlignedRect())
+            you, n = self.space.nodes.get(shot.a), self.space.nodes[shot.b]
+            for x, y, wide, on in ((*shot.way[0], (you.radius if you is not None else 0.0) + 2.0 + CHARGE_FROM,
+                                    now < shot.leaves + 0.2),
+                                   (n.x, n.y, n.radius + 7.0, now >= shot.lands - 0.05)):
+                if on:
+                    spot, reach = self.to_screen(x, y), wide * s + 4
+                    out.append(QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect())
         for sp in self.smoke:
             age = max(0.0, now - sp.born)
             rad = max(2.0, sp.r + sp.grow * age)
@@ -1110,7 +985,7 @@ class Flights:
                 _draw_letter(p, head, half, colour, 255, tilt=8.0 * tx + 7.0 * math.sin(f.head * 11.0))
             else:
                 _draw_glow(p, head, 1.4, 3.8 * f.size, "#ffffff", 255)
-        # 2. Silky curling nebula mist & twinkling impact stars emitted by M3-B UserShots
+        # 2. The mist and sparks of bursts
         p.setPen(Qt.PenStyle.NoPen)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         for sp in self.smoke:
@@ -1133,30 +1008,51 @@ class Flights:
                 p.setOpacity(clamp(vis * 0.44))
                 p.drawPixmap(QRectF(-rad, -rad, 2 * rad, 2 * rad), spr, QRectF(0, 0, spr.width(), spr.height()))
                 p.restore()
-        # 3. User-sent M3-B Luminous N5 Core + 24 Orbiting 3D-Depth Tapered Stardust Comets
+        # 3. Yours: a slim light, and the ring that takes it in
         for shot in self.user_shots:
-            ends = self._shot_ends(shot)
-            # Layer A: back-hemisphere stardust motes (depth < 0)
-            for m in shot.motes:
-                if m.depth < 0.0:
-                    self._draw_star_mote(p, shot, m, now)
-            # Layer B: luminous tapered spine ribbon & N5 incandescent lead orb
-            if ends is not None and shot.start <= now < shot.lands:
-                ax, ay, bx, by = ends
-                t = (now - shot.start) / shot.seconds
-                u = self._shot_progress(t)
-                s0 = max(0.0, u - 0.34)
-                pts = [self._shot_curve(shot, ax, ay, bx, by, s0 + (u - s0) * (i / 18)) for i in range(19)]
-                _draw_tapered_ribbon(p, pts, 4.0, shot.colour, 92)
-                _draw_tapered_ribbon(p, pts, 1.75, "#ffffff", 225)
-                px, py, _, _ = pts[-1]
-                head = QPointF(px, py)
-                _draw_glow(p, head, 1.6, 15.5, "#f4b962", 195)
-                _draw_glow(p, head, 2.2, 5.4, "#ffffff", 255)
-            # Layer C: front-hemisphere stardust motes (depth >= 0) passing OVER the core
-            for m in shot.motes:
-                if m.depth >= 0.0:
-                    self._draw_star_mote(p, shot, m, now)
+            if shot.way and now >= shot.start:
+                self._draw_shot(p, shot, now)
+
+    def _draw_shot(self, p: QPainter, shot: UserShot, now: float) -> None:
+        wide = self.slim()
+        if now < shot.leaves + 0.12:  # the charge: a thin ring draws in to your rim and is the light
+            you, spot = self.space.nodes.get(shot.a), QPointF(*shot.way[0])
+            rim = you.radius if you is not None and you.gone is None else 0.0
+            t, left = clamp((now - shot.start) / CHARGE), 1.0 - clamp((now - shot.leaves) / 0.12)
+            r = rim + 2.0 + CHARGE_FROM * (1.0 - ease_out(t))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(tinted("#ffffff", 235 * t * left), 0.8 + 1.1 * t))
+            p.drawEllipse(spot, r, r)
+            _draw_glow(p, spot, rim, rim + 9.0, "#ffffff", 110 * t * t * left)
+        if now < shot.leaves:
+            return
+        head, tail = self.shot_span(shot, now)
+        there = clamp((now - shot.leaves) / shot.seconds)
+        body = mixed("#ffffff", shot.colour, in_out(there)).name()
+        if head - tail > 1e-4:
+            pts = [QPointF(*on_way(shot.way, tail + (head - tail) * i / 10)[:2]) for i in range(11)]
+            for i in range(10):  # thin and in its receiver's colour at the end, full at the head
+                f = (i + 1) / 10
+                p.setPen(QPen(tinted(mixed(shot.colour, body, f).name(), 255 * f ** 1.6), wide * max(0.16, f ** 0.8),
+                              Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap if i == 9 else Qt.PenCapStyle.FlatCap))
+                p.drawLine(pts[i], pts[i + 1])
+        if now < shot.lands:
+            spot = QPointF(*on_way(shot.way, head)[:2])
+            _draw_glow(p, spot, 1.0, 10.0 * wide / SLIM, body, 170)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(mixed("#ffffff", shot.colour, 0.35 * there))
+            p.drawEllipse(spot, wide * 0.72, wide * 0.72)
+            return
+        n = self.space.nodes[shot.b]
+        r, (x, y, *_) = n.radius + 2.5, on_way(shot.way, self.shot_rims(shot)[1])
+        k = in_out(clamp((now - shot.lands) / TAKE_IN))
+        left = 1.0 - in_out(clamp((now - shot.lands - TAKE_IN) / (TAKEN - TAKE_IN)))
+        comes = -math.degrees(math.atan2(y - n.y, x - n.x))
+        colour = mixed("#ffffff", shot.colour, 0.35 + 0.65 * k).name()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for thick, alpha in ((4.7, 60), (2.1, 255)):
+            p.setPen(QPen(tinted(colour, alpha * left), thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(QRectF(n.x - r, n.y - r, 2 * r, 2 * r), round((comes - 180 * k) * 16), round(360 * k * 16))
 
     @staticmethod
     def _draw_bridge(p: QPainter, way: list[Point], colour: str, into: str, alpha: float) -> None:
@@ -1172,31 +1068,3 @@ class Flights:
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPolyline(QPolygonF([QPointF(x, y) for x, y in way]))
-
-    @staticmethod
-    def _draw_star_mote(p: QPainter, shot: UserShot, m: StarMote, now: float) -> None:
-        if not m.trail:
-            return
-        after = max(0.0, now - (shot.start + m.delay + m.dur))
-        if after >= 0.24:
-            return
-        fade = 1.0 if after == 0.0 else clamp(1.0 - after / 0.24)
-        depth_01 = m.depth * 0.5 + 0.5
-        d_scale = 0.72 + 0.38 * depth_01
-        d_alpha = 0.55 + 0.45 * depth_01
-        twinkle = 0.65 + 0.35 * math.sin(now * m.twinkle_freq + m.twinkle_phase)
-        vis = fade * d_alpha * twinkle
-        sz = m.size * d_scale
-        if len(m.trail) >= 2:
-            _draw_tapered_trail(p, m.trail, sz * 1.08, m.colour, 145 * vis)
-            _draw_tapered_trail(p, m.trail[-5:], sz * 0.45, "#ffffff", 220 * vis)
-        if after == 0.0:
-            hx, hy = m.trail[-1]
-            spot = QPointF(hx, hy)
-            _draw_glow(p, spot, 0.35, sz * 4.0, m.colour, 165 * vis)
-            if m.star_head:
-                _draw_star(p, spot, sz * 2.6, "#ffffff", 240 * vis, rot=now * 90.0 + m.orbit_phase * 50.0)
-            else:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(tinted("#ffffff", 240 * vis))
-                p.drawEllipse(spot, sz * 0.65, sz * 0.65)
