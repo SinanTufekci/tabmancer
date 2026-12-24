@@ -185,6 +185,26 @@ def test_option_a_renderer_covers_all_slides_shapes_and_gif(qapp):
     assert wrappedart._pretty_line("BUSIEST DAY 2 DEC · 16.5M") == "Busiest day 2 Dec · 16.5M"
 
 
+def test_a_gifs_dark_ground_keeps_its_own_shades(qapp):
+    """A soft light on the dark ground, in the GIF's 256 colours: no rings of other colours round it."""
+    from PySide6.QtGui import QColor, QImage
+
+    from tabmancer.desktop import wrappedart
+
+    ground = QImage(120, 90, QImage.Format.Format_RGB32)
+    for x in range(120):
+        for y in range(90):
+            ground.setPixelColor(x, y, QColor(10 + x // 6, 10 + x // 12, 13 + y // 15))
+    ground.setPixelColor(5, 5, QColor("#f5f4f0"))
+    table = wrappedart._build_palette(ground, pinned=[RGB])
+    assert RGB in table and len(table) <= 256
+    drawn = wrappedart.to_canvas(ground, color_table=table)
+    for x, y in ((0, 0), (40, 30), (80, 60), (119, 89)):
+        there = ground.pixelColor(x, y)
+        got = drawn.palette[drawn.rows[y][x]]
+        assert max(abs(a - b) for a, b in zip(got, (there.red(), there.green(), there.blue()))) <= 1
+
+
 def test_wrapped_v2_distinct_slides_story_poster_and_story_reel(qapp, faked, monkeypatch, tmp_path):
     from tabmancer.desktop import wrappedart
 

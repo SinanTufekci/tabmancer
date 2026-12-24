@@ -2275,6 +2275,9 @@ def png_bytes(image: QImage) -> bytes:
     return bytes(buf.data().data())
 
 
+DARK = 48  # under it in every part, a colour is one of the ground's
+
+
 def _median_cut(buckets: list[tuple[int, int, int, int]], target: int) -> list[Colour]:
     if not buckets or target <= 0:
         return []
@@ -2283,9 +2286,8 @@ def _median_cut(buckets: list[tuple[int, int, int, int]], target: int) -> list[C
         splittable = [b for b in boxes if len(b) > 1]
         if not splittable:
             break
-        box = max(splittable, key=lambda b: (
-            max(max(x[c] for x in b) - min(x[c] for x in b) for c in range(3)),
-            sum(x[3] for x in b),
+        box = max(splittable, key=lambda b: (  # the wider its colours lie apart and the more of the picture it is
+            max(max(x[c] for x in b) - min(x[c] for x in b) for c in range(3)) * sum(x[3] for x in b) ** 0.5
         ))
         boxes.remove(box)
         ch = max(range(3), key=lambda c: max(x[c] for x in box) - min(x[c] for x in box))
@@ -2307,15 +2309,24 @@ def _build_palette(image: QImage, pinned: list[Colour] | None = None, limit: int
     rgb_img = image.convertToFormat(QImage.Format.Format_RGB888)
     w, h, stride = rgb_img.width(), rgb_img.height(), rgb_img.bytesPerLine()
     raw = bytes(rgb_img.constBits())
-    hist: dict[tuple[int, int, int], int] = {}
+    hist: dict[tuple[int, int, int], list[int]] = {}  # like colours: the sum of each part, and how many
     step = 2 if w * h > 300_000 else 1
     for y in range(0, h, step):
         row_off = y * stride
         for x in range(0, w, step):
             i = row_off + x * 3
-            key = (raw[i] >> 3, raw[i + 1] >> 3, raw[i + 2] >> 3)
-            hist[key] = hist.get(key, 0) + 1
-    buckets = [(r * 8 + 4, g * 8 + 4, b * 8 + 4, cnt) for (r, g, b), cnt in hist.items()]
+            r, g, b = raw[i], raw[i + 1], raw[i + 2]
+            # The dark ground each shade by itself: rounded, its soft light came out as rings of other colours.
+            key = (r, g, b) if r < DARK and g < DARK and b < DARK else (256 + (r >> 3), g >> 3, b >> 3)
+            found = hist.get(key)
+            if found is None:
+                hist[key] = [r, g, b, 1]
+            else:
+                found[0] += r
+                found[1] += g
+                found[2] += b
+                found[3] += 1
+    buckets = [(round(r / n), round(g / n), round(b / n), n) for r, g, b, n in hist.values()]
     fixed = list(pinned or []) + [(10, 10, 13), (245, 244, 240)]
     cut = _median_cut(buckets, max(2, limit - len(fixed)))
     seen: set[Colour] = set()

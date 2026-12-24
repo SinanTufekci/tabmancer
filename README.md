@@ -154,11 +154,11 @@ status means, every key, writing to a session, background sessions, workspaces) 
 ## Claude Code Wrapped
 
 <p align="center">
-  <img src="docs/wrapped-slides.png" alt="Claude Code Wrapped's six obsidian bento slides from the demo's week: The Comeback Kid with Bit, 62.4M tokens and daily bars, 15h 52m at work and hourly bars, 14 sessions up to 4 at once, Bash and model breakdown, and the summary card" width="100%">
+  <img src="docs/wrapped-slides.png" alt="Claude Code Wrapped's eight slides from the demo's week: The Comeback Kid with Bit, 62.4M tokens by day, 15h 52m at work on a 24-hour dial, 14 sessions up to 4 at once, the top tools and models, 11 projects, the milestones, and the summary card" width="100%">
 </p>
 <p align="center">
   <img src="docs/wrapped-moving.gif" alt="The tokens slide as a GIF: the numbers and the bars count up, then hold" width="64%">
-  <img src="docs/wrapped-story.png" alt="The same week as a story card: every number, the models used, the longest session, the top tool and the hours of the day the work was done in" width="20%">
+  <img src="docs/wrapped-story.png" alt="The same week as a story card: Bit, tokens, time at work, sessions, how many at once, the top model and tool, and the hours of the day the work was done in" width="20%">
 </p>
 
 Your week, month or all time across Claude Code, Codex and Antigravity as **8 animated slides**

@@ -10,6 +10,8 @@
 - **Open sessions no longer look finished in the window's list.** A session open in a terminal had its
   project and title dimmed, as in the terminal dashboard, where it means there is no box to tick; the
   sessions at work read fainter than the ones that had ended. They are in the plain ink now.
+- **A Wrapped slide saved as a GIF has a clean dark ground.** Its soft light came out as rings of other colours;
+  the GIF is up to twice as large for it.
 - **Stats: the cache pill counts what was written into the cache.** It said "Cache saved 100%" for nearly
   everyone, beside a card that said 95%. It now says how much of the input came from the cache.
 - **Antigravity: no more ghost sessions, and a much cheaper reading.** A conversation Antigravity left marked
