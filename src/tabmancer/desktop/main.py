@@ -3099,6 +3099,8 @@ class MainWindow(QMainWindow):
             pet.hide()
         elif not seated:
             pet.seat = None
+            if card is not None and pet.wait_on(card, 0.5):
+                pet.life.fall_now()  # it was hidden on its way somewhere: standing on the edge now
             pet.show()
             pet.refloor()
 

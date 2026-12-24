@@ -226,6 +226,47 @@ def test_a_versions_first_start_tells_what_is_new_before_what_is_newer(qapp, win
     assert shown._update_card.telling().title == "tabmancer 9.9.9 is out"
 
 
+def test_let_out_of_the_card_bit_stands_on_its_edge_wherever_it_was(qapp, window):
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    card, life = shown._update_card, shown.pet.life
+    life.set_ledges(shown.pet.ledges())
+    life.put_on("window", 0.1)
+    life.hop_to((200.0, 100.0), "canvas-activity-hud")  # Update is pressed while it is in the air
+    shown.update_told(now("ready", news=NEWS))
+    card.buttons["What is new"].click()  # taller than it was
+    card.fold()
+    assert life.on == card.objectName() and life.resting()
+    shown.pet.refloor()
+    assert abs(shown.pet.at.bottom() + 1 - card.y()) <= 3
+
+
+def test_let_go_behind_the_card_bit_comes_up_onto_it(qapp, window):
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    card, pet = shown._update_card, shown.pet
+    floors = {ledge.name: ledge for ledge in pet.ledges()}
+    edge = floors[card.objectName()]
+    under = floors.get("canvas-zoom-hud")  # the bar under it: only as far as Bit is not behind the card there
+    assert under is None or under.right + bitpet.SPRITE_W / bitpet.OCTANT <= edge.left + 1e-6
+    assert "canvas-activity-hud" in floors
+    pet.life.set_ledges(floors.values())
+    middle = (edge.left + edge.right) / 2
+    assert pet.life.under(middle, edge.y + edge.deep - 1) is edge
+    assert pet.life.under(middle, edge.y - 40) is edge
+    assert pet.life.under(edge.left - 60, edge.y + 5) is not edge
+    pet.life.x, pet.life.y, pet.life.on = middle, edge.y + 10, None
+    pet.life.drop_down()
+    for _ in range(400):
+        if pet.life.on:
+            break
+        pet.life.advance(*pet.room())
+    assert pet.life.on == card.objectName()
+    card.put_away()
+    whole = next(ledge for ledge in pet.ledges() if ledge.name == "canvas-zoom-hud")
+    assert whole.right > edge.left  # all of it again
+
+
 def test_with_bit_away_the_card_is_words_only(qapp, window):
     bitpet.save_way("pixels")
     shown = window()
@@ -235,6 +276,10 @@ def test_with_bit_away_the_card_is_words_only(qapp, window):
     shown.pet.way = "away"
     shown.motion_changed()
     assert shown._update_card.scene is None
+    shown.pet.refloor()
+    assert shown.pet.at.isNull()  # no Bit anywhere, not falling behind it either
+    shown.update_told(now("failed", why="denied"))
+    assert shown._update_card.scene is None and shown.pet.at.isNull()
 
 
 def test_bits_words_are_over_its_seat_only_while_it_has_one(qapp, window):

@@ -214,6 +214,7 @@ MAIL_FLY = 0.25  # of the times it is glad of one between teams, how often it fl
 MAIL_EYES_MS = 80  # its eyes go after a message this often...
 MAIL_EYES_MOST = 3.0  # ...for this many seconds at the most
 PLANS = ("cheer", "ask", "call")  # the news Bit runs for, the one that comes first last
+OVER_BIT = ("bit-update-bubble", "quick-tour-overlay")  # drawn over Bit (Stage.raise_all)
 AIR = ("held", "hop", "hover", "fall", "fling")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
@@ -303,13 +304,14 @@ class Ledge:
     standing on it, Bit's top is at y (above the area for a panel right under the top bar), and its top left goes
     from left to right along it (all of Bit over the panel). A slim one is a room narrower than Bit's picture but
     wide enough for the columns the slim moves draw on (SLIM): its left and right are for those, and Bit does
-    only the slim moves there."""
+    only the slim moves there. deep: how far down its panel goes over Bit: let go behind it, Bit comes up onto it."""
 
     name: str
     y: float
     left: float
     right: float
     slim: bool = False
+    deep: float = 0.0
 
     def holds(self, x: float) -> float:
         """x, or the end of the floor nearest it."""
@@ -321,6 +323,17 @@ class Ledge:
 
     def at(self, along: float) -> float:
         return self.left + max(0.0, min(1.0, along)) * (self.right - self.left)
+
+
+def in_sight(ledge: Ledge, over: Ledge) -> Ledge | None:
+    """The part of a floor (the longer one) where Bit is not behind the panel of `over`; None: behind it all along."""
+    wide, high = SPRITE_W / OCTANT, SPRITE_H / OCTANT
+    top = over.y + high  # its upper edge: where Bit's feet are on it
+    if ledge.y + high <= top or ledge.y >= top + over.deep:
+        return ledge
+    ends = [(ledge.left, min(ledge.right, over.left - wide)), (max(ledge.left, over.right + wide), ledge.right)]
+    left, right = max(ends, key=lambda span: span[1] - span[0])
+    return dataclasses.replace(ledge, left=left, right=right) if right >= left else None
 
 
 class Life:
@@ -428,8 +441,11 @@ class Life:
 
     def under(self, x: float, y: float) -> Ledge | None:
         """The floor Bit falls onto from x, y: the nearest under it whose span is under Bit (half Bit over its
-        end will do); none under it, the nearest at all."""
+        end will do); behind a panel that covers it, that one's; none under it, the nearest at all."""
         reach = SPRITE_W / 2 / OCTANT
+        for ledge in self.ledges:
+            if ledge.y <= y <= ledge.y + ledge.deep and ledge.left - reach <= x <= ledge.right + reach:
+                return ledge
         below = [ledge for ledge in self.ledges
                  if ledge.left - reach <= x <= ledge.right + reach and ledge.y >= y - 1e-6]
         if below:
@@ -3385,7 +3401,7 @@ class Stage(QObject):
         above Bit's glow layer."""
         kids = [kid for kid in self.window().children() if isinstance(kid, QWidget)]
         backdrops = [w for w in kids if w.isVisible() and w.objectName() == "bit-update-spotlight"]
-        overlays = [w for w in kids if w.isVisible() and w.objectName() in ("bit-update-bubble", "quick-tour-overlay")]
+        overlays = [w for w in kids if w.isVisible() and w.objectName() in OVER_BIT]
         want = [*backdrops, self.glow, self.bit, self.card, self.speech, *overlays]
         if kids[-len(want):] != want:
             for w in want:
@@ -4374,9 +4390,12 @@ class Pet(QWidget):
             if slim:  # a room for the slim moves alone: Bit's top left where their columns are in it
                 left, right = (start - SLIM_FROM - area.x()) / OCTANT, (end - SLIM_TO - area.x()) / OCTANT
             if right >= left:
-                found.append(Ledge(name, level, left, right, slim))
+                deep = max(0, box.bottom() + 1 - feet) / OCTANT if name in OVER_BIT else 0.0
+                found.append(Ledge(name, level, left, right, slim, deep))
                 self.boxes[name] = box
         found.append(Ledge(WINDOW_FLOOR, high, 0.0, wide))
+        for over in [ledge for ledge in found if ledge.deep]:
+            found = [kept for ledge in found if (kept := ledge if ledge is over else in_sight(ledge, over))]
         return found
 
     def spot(self, place: QRect | None) -> Spot | None:
