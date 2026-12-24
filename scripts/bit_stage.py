@@ -195,6 +195,12 @@ class Performer:
             self.put(Step(Seen(bitfine.fine(frame.pose), frame.effects, shadow=life.on is not None), life.seen() * self.unit,
                           life.y * self.unit - MIDDLE * size, size, 1.0))
 
+    def run(self, x: float, pace: str = "hurry") -> None:
+        """Along its floor to x, till it is there."""
+        self.life.run_to((x / self.unit, self.life.y), bitpet.REST, pace)
+        while self.life.goal is not None:
+            self.play((self.at + 1) / FPS, [])
+
     def by_hand(self, seconds: float, moment: Callable[[float], Moment], quick: float = 1.6) -> None:
         """A pose a moment, for so long; moment is asked with 0 to 1."""
         count = round(seconds * FPS)
