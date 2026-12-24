@@ -151,6 +151,9 @@
   goes on, `Restart now` or `Later` once it is ready, and what is new, before the restart and once after it. One that
   did not come says why, whether anything was changed and the command to run by hand. Nothing is dimmed any more, and
   Bit no longer flies up large to tell of it.
+- **Bit is renewed as tabmancer is.** On the update's card Bit stands in a workshop: an arm wipes it and, as each package
+  arrives, puts in a new light, screen, antenna and ears, and the old ones hop into a box. Called off, it gets them back.
+  Calm or with motion off it is a still picture.
 - **An older Antigravity session no longer stays at work after it answered**: its transcript names a tool's result
   after the tool, and only two such names were known.
 - **"Update now" works with uv on Windows.** uv cannot write over a program that runs: the new version came, but

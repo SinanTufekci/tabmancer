@@ -134,6 +134,33 @@ def test_its_buttons_and_how_far_up_it_grows(qapp):
     host.deleteLater()
 
 
+def test_called_off_bit_gets_its_old_parts_back_and_is_out_of_the_card(qapp):
+    parent = QWidget()
+    parent.resize(900, 700)
+    card = updatecard.UpdateCard(parent, "#d97757", motion="full")
+    card.open()
+    card.tell(now("preparing", parts=(updating.Part("tabmancer", 1.0, True),), can_cancel=True))
+    scene = card.scene
+    for _ in range(120):
+        scene.move(1 / 30)
+    assert "chest" in scene.fitted
+    card.tell(now("cancelled"))
+    assert card.scene is scene
+    for _ in range(300):
+        if card.scene is None:
+            break
+        scene.move(1 / 30)
+    assert card.scene is None and not scene.fitted
+    card.open()
+    assert card.scene is None  # called off a while ago: nothing to see again
+    calm = updatecard.UpdateCard(parent, "#d97757", motion="calm")
+    calm.tell(now("preparing"))
+    assert calm.scene is not None
+    calm.tell(now("cancelled"))
+    assert calm.scene is None
+    parent.deleteLater()
+
+
 def test_it_stands_on_the_bar_under_the_right_column_and_beside_the_preview(qapp, window):
     shown = window()
     shown.show_update("9.9.9", "the command")

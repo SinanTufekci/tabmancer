@@ -391,6 +391,11 @@ class Drawing:
     def on(self, p: QPainter, part: QTransform) -> None:
         p.setTransform(part * self.top)
 
+    def where(self, part: str, k: float = 1.0) -> QPainterPath:
+        """Where a part of it is seen from the front (PIECES), from its feet's middle, k times the window's size."""
+        shape, on = _AREAS[part]
+        return (getattr(self, on) * QTransform.fromTranslate(-55, -GROUND) * QTransform.fromScale(SX * k, SY * k)).map(shape())
+
     # --- the layers ---
 
     def under(self, p: QPainter, k: float = 1.0, jet: Jet | None = None, shadow: bool = True) -> None:
@@ -913,6 +918,51 @@ def paint(p: QPainter, frame: Frame, k: float = 1.0, *, jet: Jet | None = None, 
     drawing.under(p, k, jet, shadow)
     drawing.figure(p, k)
     drawing.over(p, k, jet, frame.effects, light)
+
+
+PIECES = {"chest": (55.0, 66.0), "screen": (55.0, 41.5), "antenna": (55.0, 14.5), "left ear": (17.0, 41.0),
+          "right ear": (93.0, 41.0)}  # the parts that come off (the update's workshop), and their middles
+_AREAS = {"chest": (lambda: _box(8.4, 5.2, 2.6, 55, 66), "body"), "screen": (lambda: _box(25.4, 12.9, 7.1, 55, 41.5), "head"),
+          "antenna": (lambda: _box(30, 17.3, 0.1, 55, 2.0), "head"),
+          "left ear": (lambda: _box(6.6, 9, 0.1, 12.4, 41), "head"), "right ear": (lambda: _box(6.6, 9, 0.1, 97.6, 41), "head")}
+
+
+def piece(p: QPainter, name: str, k: float = 1.0, lamp: Colour = bitart.ACCENT) -> None:
+    """One of the parts that come off (PIECES) by itself, its middle at the painter's origin."""
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(SX * k, SY * k)
+    shine = _mix(lamp, (255, 255, 255), 0.6)
+    if name == "chest":
+        _line(p, _box(7.5, 4.3, 2.0), 2.0, EDGE)
+        _fill(p, _box(7.5, 4.3, 2.0), _q(_mix(bitart.PANEL, bitart.NECK, 0.45)))
+        _fill(p, _box(7.5, 3.85, 1.9, 0, 0.45), _q(bitart.PANEL))
+        _disc(p, 0, 0, 3.1, _q(lamp))
+        _disc(p, -0.8, -1.2, 1.05, _q(shine), 0.8)
+    elif name == "screen":
+        glass, upper, lower, shine_, thin = _visor(0.0)
+        _line(p, _box(25, 12.5, 6.8), 3.6, _q((93, 103, 117)))  # by itself it has a rim: dark on dark is not seen
+        p.translate(-55, -41.5)
+        for path, colour in ((glass, _q(bitart.VISOR)), (upper, _q(bitart.VISOR_EDGE)), (lower, _q((36, 44, 56))),
+                             (shine_, _q(bitart.GLINT)), (thin, _q(bitart.GLINT, 150))):
+            _fill(p, path, colour)
+        for side in (-1, 1):
+            _fill(p, _lidded(_rounded_eye(EYES["open"]), side).translated(55 + side * 10, 41), _q(bitart.EYE))
+    elif name == "antenna":
+        _line(p, _path((0, 7), (0, -3)), 4.4, EDGE)
+        _line(p, _path((0, 7), (0, -3)), 2.6, _q(bitart.HELMET_SHADE))
+        _fill(p, _box(4.2, 1.5, 1.0, 0, 6.4), _q(bitart.HELMET_SHADE))
+        _disc(p, 0, -4, 5.3, EDGE)
+        _disc(p, 0, -4, 4.5, _q(_mix(lamp, bitart.NECK, 0.3)))
+        _disc(p, 0, -4, 3.7, _q(lamp))
+        _disc(p, -1.3, -5.4, 1.25, _q(shine), 1.05)
+    else:
+        ear, shade = _small()["ear"]
+        _line(p, ear, 1.8, EDGE)
+        _fill(p, ear, _q(bitart.HELMET_MID))
+        _fill(p, shade, _q(bitart.HELMET_SHADE))
+        _disc(p, 0, 0, 1.8, _q(bitart.HELMET_SHADE))
+    p.restore()
 
 
 def around(box: QRect, k: float = 1.0) -> QRect:

@@ -16,9 +16,10 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, QSize, Qt, QTim
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QPushButton, QWidget
 
-from .. import __version__, bitart, updates, updating
-from . import bitfine, bitpet, look
+from .. import __version__, updates, updating
+from . import look
 from .statslook import DIM, INK, SEMI, SOFT, font
+from .updatescene import STAGES, Scene
 
 WIDE = 296  # as wide as the panel over it
 PAD = 16
@@ -26,8 +27,6 @@ GROWS_MS, WORDS_MS = 340, 220
 BUTTON_H = 27
 OVER = ("", "failed", "cancelled")  # nothing under way: an update can be begun
 WORKSHOP = "#0e0e11"  # the scene's ground, a shade under the card's
-EYES = {"preparing": "open", "trying": "happy", "ready": "happy", "swapping": "closed", "restarting": "happy",
-        "restart_waits": "happy", "failed": "worried"}
 
 
 @dataclass(frozen=True)
@@ -83,39 +82,6 @@ def telling(now: updating.Progress, command: str, *, open_news: bool = False, ca
                        buttons=("Try again", "Copy", "Later"))
     under = "Called off. Nothing was changed." if now.stage == "cancelled" else f"You have {__version__}"
     return Telling(f"tabmancer {version} is out", under, command="" if can else command, buttons=offer)
-
-
-class Scene(QWidget):
-    """Bit in the card, still, till its workshop is here: a picture a stage. What a scene is told: tell, each Progress,
-    the first being the stage the card opens in; let_go, the card folds or closes."""
-
-    HEIGHT = 184
-
-    def __init__(self, accent: str, version_now: str, motion: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.accent, self.version_now, self.motion = accent, version_now, motion
-        self.stage = ""
-
-    def tell(self, now: updating.Progress) -> None:
-        if now.stage != self.stage:
-            self.stage = now.stage
-            self.update()
-
-    def let_go(self) -> None:
-        """Nothing runs here."""
-
-    def paintEvent(self, _event: QPaintEvent) -> None:
-        up = self.stage in ("trying", "restarting", "restart_waits")
-        arm = bitart.Arm("raise", 0) if up else bitart.Arm("hang", 12)
-        pose = bitart.Pose(eyes=EYES.get(self.stage, "open"), left=arm, right=arm)
-        p = QPainter(self)
-        p.save()
-        p.translate(self.width() / 2, self.height() - 14)
-        bitfine.paint(p, bitart.Frame(bitart.themed(pose, bitpet.rgb(self.accent))), 2.4)
-        p.restore()
-        p.setPen(QPen(QColor(look.EDGE_STRONG), 1))
-        p.drawLine(QPointF(self.width() / 2 - 70, self.height() - 14.5), QPointF(self.width() / 2 + 70, self.height() - 14.5))
-        p.end()
 
 
 class Parts(QWidget):
@@ -251,6 +217,7 @@ class UpdateCard(QWidget):
     # --- what it is told ------------------------------------------------------------------------------------------
 
     def open(self) -> None:
+        self.folded = self.now.stage == "cancelled"  # called off a while ago
         self.tell(self.now)
         self.show()
         self.raise_()
@@ -279,7 +246,8 @@ class UpdateCard(QWidget):
 
     def seats(self, room: int) -> bool:
         """Whether Bit is in the card at this stage, with this much room for it."""
-        return (self.new is None and self.with_bit and not self.folded and self.now.stage in EYES
+        return (self.new is None and self.with_bit and not self.folded and self.now.stage in STAGES
+                and (self.now.stage != "cancelled" or self.motion == "full")  # it is there to get its old parts back
                 and room >= Scene.HEIGHT + self.high)
 
     def can_go(self) -> bool:
@@ -319,6 +287,7 @@ class UpdateCard(QWidget):
             return
         if on:
             self.scene = Scene(self.accent, __version__, self.motion, self)
+            self.scene.over.connect(self.fold)
             self.scene.tell(self.now)
             self.scene.show()
         else:
