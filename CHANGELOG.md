@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Open sessions no longer look finished in the window's list.** A session open in a terminal had its
+  project and title dimmed, as in the terminal dashboard, where it means there is no box to tick; the
+  sessions at work read fainter than the ones that had ended. They are in the plain ink now.
+- **Stats: the cache pill counts what was written into the cache.** It said "Cache saved 100%" for nearly
+  everyone, beside a card that said 95%. It now says how much of the input came from the cache.
+
 ## 0.3.5
 
 - **Checked with Opus 5.6 and Sonnet 5.6** (Claude Code 2.1.354, the first version that runs them):

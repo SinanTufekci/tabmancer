@@ -107,12 +107,29 @@ def test_the_rows_are_rowwords_rows_over_the_sessions_shown(qapp, shown_table):
     expected = [(key, list(rowwords.row(listing, key, session).cells)) for key, session in rowwords.keys(listing)]
     expected = [(key, list(table.head_status(listing, key, rowwords.RowWords(tuple(cells)))[0].cells))
                 if key.startswith(rowwords.TEAM_ROW) else (key, cells) for key, cells in expected]
+    going = {s.session_id for s in snap.sessions.values() if s.exit is Exit.RUNNING}
+    expected = [(key, list(table.bright(rowwords.RowWords(tuple(cells))).cells)) if key in going else (key, cells)
+                for key, cells in expected]
     assert rows_of(shown) == expected
     keys = [key for key, _ in expected]
     assert keys[0] == f"{rowwords.HEADING}open" and f"{rowwords.HEADING}pinned" in keys
     assert f"{rowwords.TEAM_ROW}shop" in keys and "api-1" not in keys  # folded, as the list starts
     assert labels_of(shown) == rowwords.labels(False, True)
     assert listing.width == shown.width_now and shown.model_shown
+
+
+def test_an_open_session_is_not_dimmed_like_a_finished_one(qapp, shown_table):
+    shown = shown_table(world())
+    listing = shown.listing
+    place, title = table.COLUMN["project"], table.COLUMN["title"]
+    going = [(key, one) for key, one in rowwords.keys(listing) if one is not None and one.exit is Exit.RUNNING]
+    assert going
+    rows = dict(rows_of(shown))
+    for key, one in going:
+        said = rowwords.row(listing, key, one).cells
+        assert "dim" in [style for _, style in [*said[place], *said[title]]]  # the terminal's row: dimmed
+        assert "dim" not in [style for _, style in [*rows[key][place], *rows[key][title]]]  # the window's: not
+        assert [w for w, _ in rows[key][title]] == [w for w, _ in said[title]]  # the words unchanged
 
 
 def by_state_world(**states):

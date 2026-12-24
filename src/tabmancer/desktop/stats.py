@@ -880,7 +880,7 @@ class CachePill(QFrame):
         dot.setFont(look.ui_font(8.5, bold=True))
         dot.setStyleSheet(f"color:{look.GREEN}; background:transparent; border:none;")
         row.addWidget(dot)
-        text = Elided(f"Cache saved {saved_pct}% · {human(cached_tokens)} read from cache", look.TEXT, 8.8, bold=True)
+        text = Elided(f"Input from cache · {human(cached_tokens)} read", look.TEXT, 8.8, bold=True)
         row.addWidget(text, 1)
         badge = QLabel(f"{saved_pct}%")
         badge.setFont(look.font(8.5, bold=True))
@@ -1145,7 +1145,7 @@ def project_card(first: Card, then: Card | None, accent: str) -> QFrame:
 
 
 def _cache_efficiency(flow: Card | None) -> tuple[int, float] | None:
-    """Return (saved_pct, cache_read_tokens) from WHERE THE TOKENS GO when cache reads exist."""
+    """Return (% of the input read from the cache, cache_read_tokens) from WHERE THE TOKENS GO when cache reads exist."""
     if flow is None:
         return None
     chart = next((item for item in flow.body if isinstance(item, BarChart)), None)
@@ -1153,10 +1153,11 @@ def _cache_efficiency(flow: Card | None) -> tuple[int, float] | None:
         return None
     totals = {str(lbl).strip().lower(): float(val) for lbl, val in zip(chart.labels, chart.values, strict=False)}
     cached = totals.get("cache reads", 0.0)
-    fresh = totals.get("fresh input", totals.get("input", 0.0))
-    if cached <= 0 or cached + fresh <= 0:
+    # what was written into the cache was input not read from it: without it this said 100% for nearly everyone
+    fresh = totals.get("fresh input", totals.get("input", 0.0)) + totals.get("cache writes", 0.0)
+    if cached <= 0:
         return None
-    return round(100.0 * cached / (cached + fresh)), cached
+    return min(99 if fresh > 0 else 100, round(100.0 * cached / (cached + fresh))), cached
 
 
 def overview_widgets(parts: list, accent: str) -> list[QWidget] | None:

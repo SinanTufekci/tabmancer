@@ -104,6 +104,16 @@ def head_status(listing: rowwords.Listing, key: str, words: rowwords.RowWords) -
 SQUEEZES = 3  # how many times the title is cut more, at most, till the columns fit the room
 
 
+def bright(words: rowwords.RowWords) -> rowwords.RowWords:
+    """An open session's row with its Project and Title in the plain ink: the terminal list dims them (no box to
+    tick there), which in the window made the sessions at work look like the finished ones."""
+    cells = list(words.cells)
+    for name in ("project", "title"):
+        at = COLUMN[name]
+        cells[at] = [(part, "" if style == "dim" else style) for part, style in cells[at]]
+    return rowwords.RowWords(tuple(cells), words.motion)
+
+
 def drawer_key(key: str) -> str:
     """A row's key as the drawer and the Board know it: a team's row is the team's card."""
     return VM.TEAM_CARD + key[len(rowwords.TEAM_ROW):] if key.startswith(rowwords.TEAM_ROW) else key
@@ -501,6 +511,9 @@ class Table(QTreeView):
         """The rows (key, session) and their words; a team's row with its most urgent member's pill when by_state."""
         listed = rowwords.keys(listing)
         said = [rowwords.row(listing, key, session) for key, session in listed]
+        if self.by_state:  # the window's own look; without it the rows are the terminal's, to the word
+            said = [bright(words) if session is not None and session.exit is Exit.RUNNING else words
+                    for words, (_key, session) in zip(said, listed, strict=True)]
         heads = {row: head_status(listing, key, said[row]) for row, (key, _session) in enumerate(listed)
                  if self.by_state and key.startswith(rowwords.TEAM_ROW)}
         self.pills = {row: pilled for row, (_words, pilled) in heads.items() if pilled}

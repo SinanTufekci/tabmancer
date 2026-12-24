@@ -588,12 +588,25 @@ def test_charts_track_hover_crosshairs_and_overview_shows_cache_efficiency_and_s
     for w in made:
         col.addWidget(w)
     assert len(of(box, S.KpiCard)) == 4 and len(of(box, S.Meter)) == 2
-    assert len(of(box, S.CachePill)) == 1 and "Cache saved" in texts(of(box, S.CachePill)[0])
+    assert len(of(box, S.CachePill)) == 1 and "Input from cache" in texts(of(box, S.CachePill)[0])
     assert len(of(box, S.Sparkline)) == 2
     assert not box.grab().isNull()
     assert S._cache_efficiency(Card("WHERE THE TOKENS GO", [
         BarChart("", [Text("cache reads"), Text("fresh input")], [95.0, 5.0], [("95%", "95"), ("5%", "5")])
     ])) == (95, 95.0)
+
+
+def flow(**kinds: float) -> Card:
+    names = [kind.replace("_", " ") for kind in kinds]
+    return Card("WHERE THE TOKENS GO", [
+        BarChart("", [Text(name) for name in names], list(kinds.values()), [("", "") for _ in names])])
+
+
+def test_the_cache_pill_counts_what_was_written_into_the_cache_as_input():
+    assert S._cache_efficiency(flow(cache_reads=64.2, cache_writes=2.5, fresh_input=0.0015)) == (96, 64.2)
+    assert S._cache_efficiency(flow(cache_reads=9999.0, cache_writes=1.0))[0] == 99  # never 100% while some was not
+    assert S._cache_efficiency(flow(cache_reads=10.0))[0] == 100
+    assert S._cache_efficiency(flow(cache_reads=0.0, cache_writes=5.0)) is None
 
 
 def test_stats_dialog_look2_cohesion_header_tabs_cards_and_footer(qapp, faked):
