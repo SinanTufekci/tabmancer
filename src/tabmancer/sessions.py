@@ -13,12 +13,13 @@ import re
 import shutil
 import subprocess
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
+from typing import BinaryIO
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import __version__
@@ -381,6 +382,15 @@ def unreadable_words() -> str:
     if count == 1:
         return "1 transcript could not be read and is left out of the list: tabmancer doctor says more."
     return f"{count} transcripts could not be read and are left out of the list: tabmancer doctor says more."
+
+
+def whole_lines(f: BinaryIO) -> Iterator[bytes]:
+    """The lines from here on, each with its newline; one still being written is left for the next read. One at a
+    time: a transcript can be hundreds of megabytes, and read whole it took twice that and held up the window."""
+    for line in f:
+        if not line.endswith(b"\n"):
+            return
+        yield line
 
 
 def _parse_lines(chunk: bytes, drop_first: bool, drop_last: bool) -> list[dict]:

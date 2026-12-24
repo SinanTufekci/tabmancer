@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 
 from .config import read_json, write_json
-from .sessions import Session, _is_real_prompt, _text, sanitize
+from .sessions import Session, _is_real_prompt, _text, sanitize, whole_lines
 
 CACHE_FILE = "search.json"
 CACHE_FORMAT = 1
@@ -136,75 +136,67 @@ def fold(text: str) -> str:
     return text.replace("İ", "i").lower()
 
 
+def _record(raw: bytes) -> dict:
+    """A transcript's line, parsed; {} for one that is not a record."""
+    try:
+        record = json.loads(raw)
+    except ValueError:
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _codex_words(raw: bytes) -> str:
+    """What a line of a Codex rollout says, of you or of it; '' for anything else, as in the two below."""
+    if b'"event_msg"' not in raw:
+        return ""
+    from .codex import _message
+
+    found = _message(_record(raw))
+    return found[1] if found and found[1] else ""
+
+
+def _agy_words(raw: bytes) -> str:
+    if b'"USER_INPUT"' not in raw and b'"PLANNER_RESPONSE"' not in raw:
+        return ""
+    from .agy import _clean_user_text
+
+    record = _record(raw)
+    if record.get("type") == "USER_INPUT" and record.get("source") == "USER_EXPLICIT":
+        return _clean_user_text(str(record.get("content") or ""))
+    return str(record.get("content") or "").strip() if record.get("type") == "PLANNER_RESPONSE" else ""
+
+
+def _claude_words(raw: bytes) -> str:
+    if b'"user"' not in raw and b'"assistant"' not in raw:
+        return ""  # requests, tool output and the rest: never parsed
+    record = _record(raw)
+    if record.get("isSidechain"):
+        return ""
+    record = sanitize(record)
+    if record.get("type") == "user" and _is_real_prompt(record):
+        return _text(record["message"]["content"])
+    return _text((record.get("message") or {}).get("content")) if record.get("type") == "assistant" else ""
+
+
 def _read(path: Path, entry: dict, cli: str = "claude") -> None:
     """Add the prompts and replies after entry["read"] to entry["text"]; whole lines only."""
     compressed_size: int | None = None
     if cli == "codex":
         from . import codex
 
-        is_zst = path.name.endswith(codex.ZST)
+        if path.name.endswith(codex.ZST):
+            entry["text"], compressed_size = "", path.stat().st_size
         f, size = codex._opened(path)
-        with f:
-            if is_zst:
-                entry["text"] = ""
-                data = f.read()
-                compressed_size = path.stat().st_size
-            else:
-                pos = entry["read"] if entry["read"] <= size else 0
-                f.seek(pos)
-                data = f.read()
+        start, words_of = entry["read"] if compressed_size is None and entry["read"] <= size else 0, _codex_words
     else:
-        with path.open("rb") as f:
-            f.seek(entry["read"])
-            data = f.read()
-    end = data.rfind(b"\n") + 1  # a line still being written is read next time
-    words = []
-    if cli == "codex":
-        from .codex import _message
-
-        for raw in data[:end].split(b"\n"):
-            if b'"event_msg"' not in raw:
-                continue
-            try:
-                record = json.loads(raw)
-            except ValueError:
-                continue
-            if isinstance(record, dict):
-                msg = _message(record)
-                if msg and msg[1]:
-                    words.append(msg[1])
-    elif cli == "agy":
-        from .agy import _clean_user_text
-
-        for raw in data[:end].split(b"\n"):
-            if b'"USER_INPUT"' not in raw and b'"PLANNER_RESPONSE"' not in raw:
-                continue
-            try:
-                record = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(record, dict):
-                continue
-            rtype = record.get("type")
-            if rtype == "USER_INPUT" and record.get("source") == "USER_EXPLICIT":
-                words.append(_clean_user_text(str(record.get("content") or "")))
-            elif rtype == "PLANNER_RESPONSE":
-                words.append(str(record.get("content") or "").strip())
-    else:
-        for raw in data[:end].split(b"\n"):
-            if b'"user"' not in raw and b'"assistant"' not in raw:
-                continue  # requests, tool output and the rest: never parsed
-            try:
-                record = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(record, dict) or record.get("isSidechain"):
-                continue
-            record = sanitize(record)
-            if record.get("type") == "user" and _is_real_prompt(record):
-                words.append(_text(record["message"]["content"]))
-            elif record.get("type") == "assistant":
-                words.append(_text((record.get("message") or {}).get("content")))
+        f, start, words_of = path.open("rb"), entry["read"], _agy_words if cli == "agy" else _claude_words
+    end, words = 0, []
+    with f:
+        f.seek(start)
+        for raw in whole_lines(f):
+            end += len(raw)
+            if said := words_of(raw):
+                words.append(said)
     added = "\n".join(w.strip() for w in words if w.strip())
     if added:
         entry["text"] = f"{entry['text']}\n{added}" if entry["text"] else added

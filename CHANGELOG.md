@@ -24,6 +24,9 @@
   inside a team's ring. You have your own clear spot, and lone sessions gather by project outside the rings.
   Places, order and colours are kept, so a restart or a member leaving moves nobody. Drag the lead or the
   team's name to move the whole team. A message or a change of state no longer redraws all of it.
+- **Transcripts are read a line at a time.** The teams' messages and `/` search read a whole transcript into
+  memory, and some are hundreds of megabytes: six large ones took 640 MB at their peak and held the window up
+  for 0.2 s at a time; now 29 MB and 0.01 s.
 
 ## 0.3.5
 

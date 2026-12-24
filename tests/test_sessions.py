@@ -242,3 +242,15 @@ def test_a_background_jobs_turn_says_whether_it_works_and_a_permission_prompt_is
                  "waitingFor": "permission prompt"}) == "permission"
     assert live({"kind": "background", "state": "blocked"}) == "blocked"  # whatever it waits for
     assert live({"kind": "interactive", "status": "idle"}) == "idle"
+
+
+def test_whole_lines_leaves_the_one_still_being_written_and_never_reads_a_transcript_whole(tmp_path):
+    import io
+
+    class Watched(io.BytesIO):
+        def read(self, size=-1):
+            raise AssertionError("read whole: a transcript can be hundreds of megabytes")
+
+    lines = Watched(b'{"a":1}\n\n{"b":2}\n{"c":')
+    assert list(S.whole_lines(lines)) == [b'{"a":1}\n', b"\n", b'{"b":2}\n']
+    assert list(S.whole_lines(io.BytesIO(b""))) == []

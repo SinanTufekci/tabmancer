@@ -47,6 +47,7 @@ from .sessions import (
     as_sent,
     folder_key,
     sanitize,
+    whole_lines,
 )
 
 FILE = "teams.json"
@@ -1919,21 +1920,21 @@ def _events(path: Path) -> list[dict]:
         size = path.stat().st_size
         if size < offset:
             offset, found = 0, []
+        wanted = []
         with path.open("rb") as f:
             f.seek(offset)
-            data = f.read()
+            for raw in whole_lines(f):
+                offset += len(raw)
+                # Only what can matter: messages from peers, SendMessage calls, and your own prompts
+                # (user records that are not tool results, which are most of a transcript's bulk).
+                if (b'"peer"' in raw or (b'"SendMessage"' in raw and b'"type":"assistant"' in raw)
+                        or (b'"type":"user"' in raw and b'"tool_use_id"' not in raw)):
+                    wanted.append(raw)
     except OSError:
         return found
     found = list(found)
     taken = {event.get("id") for event in found if event.get("id")}  # messages received, by id
-    end = data.rfind(b"\n") + 1  # a line still being written waits for next time
-    for raw in data[:end].split(b"\n"):
-        # Only what can matter: messages from peers, SendMessage calls, and your own prompts
-        # (user records that are not tool results, which are most of a transcript's bulk).
-        wanted = (b'"peer"' in raw or (b'"SendMessage"' in raw and b'"type":"assistant"' in raw)
-                  or (b'"type":"user"' in raw and b'"tool_use_id"' not in raw))
-        if not raw or not wanted:
-            continue
+    for raw in wanted:
         try:
             record = json.loads(raw)
         except ValueError:
@@ -1965,7 +1966,7 @@ def _events(path: Path) -> list[dict]:
                     given = block.get("input") if isinstance(block.get("input"), dict) else {}
                     found.append({"kind": "out", "at": at, "to": str(given.get("to") or "?"),
                                   "text": str(given.get("message") or ""), "summary": str(given.get("summary") or "")})
-    _cache[str(path)] = (offset + end, found)
+    _cache[str(path)] = (offset, found)
     return found
 
 
