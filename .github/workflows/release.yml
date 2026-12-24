@@ -44,9 +44,7 @@ jobs:
         with:
           persist-credentials: false
       - name: The version's notes from the CHANGELOG
-        run: |
-          awk -v heading="## ${GITHUB_REF_NAME#v}" '$0 == heading {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
-          test -s notes.md
+        run: python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
       - name: A release on GitHub
         run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "tabmancer ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
