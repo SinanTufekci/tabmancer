@@ -294,3 +294,17 @@ def test_bits_words_are_over_its_seat_only_while_it_has_one(qapp, window):
     assert speech.isVisible() and abs(speech.geometry().center().x() - pet.seat.center().x()) < 6
     pet.seat = None
     pet.show()
+
+
+def test_with_several_needing_you_in_space_bit_goes_up_to_one_and_says_how_many(qapp, window):
+    shown = window()
+    heads = [n.session for n in shown.teams.space.space.alive() if n.session and shown.canvas_spot_beside(n.session, bitpet.GUEST)]
+    assert shown.in_canvas_space() and len(heads) > 1
+    pet = shown.pet
+    pet.set_motion("full")
+    pet.wanting = heads[:2]
+    shown.bit_reacts("alert", heads[1])
+    assert pet.speech[0] == f"2 need you, {shown.teams.space.name_of(heads[0])} the longest"
+    pet.aim()
+    assert (pet.visited, pet.life.visiting) == (heads[0], "call")
+    shown.pet.pause()

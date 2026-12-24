@@ -324,6 +324,13 @@ to another lane, it carries a picture of the card from its old place to its new 
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
 stands. Press b until it is away, or turn it off in Settings, and there is no Bit in the window.
 
+In Space it goes up to the session's head instead, to a free place beside it that covers no face, name or bubble, and
+flies home a few seconds later: it calls when the session needs you, wonders at a question, cheers when it is done, and
+worries when an open session has stopped at a usage limit or lost its connection. With several that need you it goes to
+the one that has waited longest and says how many there are; the first time there are three or more it comes with both
+arms over its head. Answer while it is up there, and it goes home at once. Calm, or with no room beside the head, it
+goes along its floor as elsewhere.
+
 Bit sees the messages in Space too. Its eyes follow one while it flies, and now and then it does
 more:
 
@@ -336,8 +343,8 @@ more:
 
 A session that asks you a question gets a visit of its own: Bit goes to it, puts its head to one side
 and says the question ("api asks: Auth method?"), once, with a small reminder every three minutes while
-it stays open. With several asking at once it stays where it is and says how many. When you have
-answered, it nods. The calls every few seconds are for a permission only.
+it stays open. With several asking at once it says how many, and in Space goes to the one that has waited longest. When
+you have answered, it nods. The calls every few seconds are for a permission only.
 
 News comes first: Bit leaves the mail alone while a session needs you, while it is saying something
 else, while you hold it, and while it runs somewhere or dozes. Messages that flew while the window

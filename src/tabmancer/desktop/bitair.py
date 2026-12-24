@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ..bitart import PINK, RED, Arm, Effect, Frame
-from .bitacts import TAU, breath, during, dust, ease, eyes, hang, mix, up
+from .bitacts import TAU, breath, during, dust, ease, eyes, hang, mix, reach, up
 from .bitfine import Fine, Mark
 
 if TYPE_CHECKING:
@@ -222,9 +222,10 @@ def hover(b: Life) -> Frame:
         if b.hover_heart > 0:
             return Frame(replace(pose, blush=True, beacon_colour=PINK, **loves(b)), hearts(t, b.hover_heart / FPS))
         near = ease((b.beat / max(1, asc) - 0.8) / 0.2)
-        return Frame(replace(pose, lids=eyes("focused" if b.beat < asc * 0.3 else "happy"), look=(pose.look[0], mix(-2.0, 0.0, near))))
+        mood = "worried" if b.visiting == "worried" else "focused" if b.beat < asc * 0.3 or b.visiting not in ("", "cheer") else "happy"
+        return Frame(replace(pose, lids=eyes(mood), look=(pose.look[0], mix(-2.0, 0.0, near))))
     if b.beat <= asc + hold:
-        return floating(b, b.beat - asc, t)
+        return guest(b, (b.beat - asc) / FPS, (asc + hold - b.beat) / FPS) if b.visiting else floating(b, b.beat - asc, t)
     k = min(1.0, (b.beat - asc - hold) / max(1, desc))
     if k >= 0.72:
         return Frame(brake(b, (k - 0.72) / 0.28))
@@ -287,6 +288,51 @@ def floating(b: Life, gone: int, t: float) -> Frame:
         return Frame(pose, [Mark("star", 51 + side * (34 + 9 * a), 22 - 14 * a + 3 * side, size=0.8 + 0.25 * a, alpha=min(1.0, 6 * a) * (1 - a),
                                  turn=side * 90 * a) for side in (-1, 1)])
     return Frame(pose, glitter(b, t) if spin else [])
+
+
+def guest(b: Life, s: float, left: float) -> Frame:
+    """Up at a session's head, s seconds there and left to go: turned to it, a hand towards it, and what it is there for: it
+    calls you with the other arm, comes with both over its head when many need you, wonders, cheers or is worried."""
+    d, what = b.direction, b.visiting
+    on, ride, beat_ = during(s, 0.0, s + left, 0.22), math.sin(s * 4.0), math.sin(s * TAU * 2.4)
+    spin = round_(b, 18.0)
+    glance = during(s % 2.4, 1.3, 2.2, 0.16)  # to its head, and now and then to you
+    side = d * mix(1.0, -0.15, glance)
+    pose = base(b, lift=9.6 + 1.1 * ride, squash=1.02, head_y=-0.5 * math.sin(s * 4.0 - 0.9), turn=17 * side * on + spin, body=10 * d * on + spin,
+                lean=2.2 * d * on, look=(3.0 * side * on, -0.4), steps=(1.2 * ride, -1.2 * ride), left_foot=2.0 + 0.7 * ride,
+                right_foot=2.0 - 0.7 * ride, pitch=(7 * ride, -7 * ride), left=hang(26), right=hang(26), antenna=within(-3 * ride - 4 * d, 24))
+    marks: list[Effect] = []
+    grown = ease(s / 0.2) * ease(left / 0.2)
+    towards = reach(55 + d * (44 + 2.5 * max(0.0, beat_)), 47 - 2 * max(0.0, beat_), front=False)
+    sign = 51 - d * 38  # over its shoulder, off the head
+    here = left > 0.2
+    if what in ("call", "alarm"):
+        many = what == "alarm"
+        wave_ = up(3 + 26 * beat_)
+        arms = (up(3 + 22 * beat_), up(3 - 22 * beat_)) if many else (wave_, towards) if d > 0 else (towards, wave_)
+        pose = replace(pose, left=arms[0] if here else hang(26), right=arms[1] if here else hang(26), lids=eyes("wide"),
+                       tilt=(3.5 * beat_ if many else -5.0 * d + 1.5 * beat_) * on, chest=1.0)
+        jump_ = abs(math.sin(s * TAU * 1.2))
+        marks = [Mark("bang", 51 + side_ * 38, -5 - 3 * jump_, size=1.35 + 0.15 * jump_, alpha=grown, turn=10 * side_)
+                 for side_ in ((-1, 1) if many else (-d,))]
+    elif what == "ask":
+        chin = reach(57 - d * 3, 64)
+        pose = replace(pose, left=(chin if d > 0 else towards) if here else hang(26), right=(towards if d > 0 else chin) if here else hang(26),
+                       tilt=9 * d * on + 1.5 * ride, lids=eyes("big", "small") if d < 0 else eyes("small", "big"))
+        marks = [Mark("ask", sign, -9 - 1.2 * math.sin(s * 4.6), size=1.0 + 0.9 * grown, alpha=grown, turn=8 * math.sin(s * 3.1))]
+    elif what == "worried":
+        wring, a = math.sin(s * TAU * 1.6), (s / 1.15) % 1
+        pose = replace(pose, left=reach(51 + 0.9 * wring, 67 - 0.8 * wring) if here else hang(26),
+                       right=reach(59 + 0.9 * wring, 67 + 0.8 * wring) if here else hang(26), tilt=3.0 * d * on, lids=eyes("worried"), chest=0.4)
+        marks = [Effect("sweat", 51 - d * 33, 20 + 20 * a * a, size=0.6 + 0.4 * ease(a * 3), alpha=min(1.0, 6 * a) * (1 - a) ** 0.5 * on)]
+    else:
+        pose = replace(pose, left=up(-4 + 16 * beat_) if here else hang(26), right=up(-4 - 16 * beat_) if here else hang(26), tilt=3.5 * beat_ * on,
+                       blush=True, **({"eyes": "star"} if spin else {"lids": eyes("happy")}))
+        k = min(1.0, s / 0.7)
+        marks = glitter(b, s) if spin else [
+            Mark("star", 51 + side_ * (30 + 18 * k), 18 - 20 * k + 16 * k * k, size=0.8, alpha=min(1.0, 8 * k) * (1 - k), turn=side_ * 120 * k)
+            for side_ in (-1, 1)] if k < 1 else []
+    return Frame(pose, marks)
 
 
 def across(b: Life) -> Frame:

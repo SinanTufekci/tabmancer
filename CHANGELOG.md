@@ -58,6 +58,10 @@
   bursts and looks up from its laptop, takes its coffee to its face, frowns over what it reads, nods off a little at a
   time and breathes as it sleeps. In the air it lies into the wind, brakes with its feet ahead, and hangs and swings when
   you hold it. Its signs (`?`, `!`, Z, notes, hearts) are drawn as finely as it is.
+- **Bit goes up to a session in Space** that needs you, asks, is done, or has stopped at a usage limit or lost its
+  connection: to a free place beside its head, round the face and the name, and home a few seconds later. With several it
+  picks the one that has waited longest and says how many; three or more, and it comes with both arms over its head.
+- **Bit flies about half as often**, never twice on end, and walks more; its figure eight comes a little more often.
 - **Bit sees the mail.** Its eyes follow a message; one between teams makes it hop or fly after it, one to
   everyone spin, too many at once make it dizzy, and yours get a wave. Never while a session needs you.
 - **Going on after a limit, and a note to a team member, now reach an Antigravity tab.** They were looked for

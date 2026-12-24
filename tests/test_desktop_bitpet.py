@@ -8,6 +8,7 @@ import importlib
 import itertools
 import os
 import random
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -25,8 +26,8 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QStatusBar
 
 from tabmancer import bitart, bitmoves
 from tabmancer.config import merge_json, read_json
-from tabmancer.desktop import bitfine, bitpet, look
-from tabmancer.sessions import Exit, Session
+from tabmancer.desktop import bitacts, bitfine, bitoften, bitpet, look
+from tabmancer.sessions import Exit, Session, Status
 
 look.fonts_for_offscreen()
 ACCENT = bitpet.rgb(look.ACCENT)
@@ -2120,3 +2121,180 @@ def test_under_way_a_line_comes_out_of_each_flame_and_goes_on_from_where_it_was(
     assert len(hot) >= 10 and len(hot) % 2 == 0
     assert all(tuple(old[2:4]) == tuple(new[0:2]) for old, new in zip(hot, hot[2:], strict=False))  # two unbroken ones
     assert hot[0][4] < hot[-1][4] and hot[0][5] < hot[-1][5]  # cooler and thinner the older
+
+
+# --- news in Space: up to the session's head ---------------------------------------------------------------------
+
+
+def in_space(host, pet, heads: dict[str, QRect], beside: dict[str, QRect]) -> None:
+    """Space stood in for: where the heads are and the free places by them, on the screen."""
+    pet.set_guide(lambda sid, size: QRect(beside[sid].topLeft(), size) if sid in beside else None, heads.get)
+
+
+def test_news_in_space_takes_bit_up_beside_the_head_and_home_again(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    head = place(host, 500, 200, 40, 40)
+    in_space(host, pet, {"a": head}, {"a": place(host, 548, 184, 1, 1)})
+    home, at_head = (pet.life.x, pet.life.y, pet.life.on), 0
+    pet.set_wanting(["a"])
+    pet.needs_you(lambda: head, "a")
+    aimed(qapp, pet)
+    assert pet.life.visiting == "call" and pet.guide.isActive()
+    for _ in range(600):
+        pet.step()
+        pet.ticker.stop()
+        asc = pet.life.hover_phase[0]
+        if pet.life.there() and pet.life.beat > asc + 10:
+            at_head += 1
+            assert not pet.at.intersects(in_window_of(host, head)) and pet.life.direction == -1  # beside it, turned to it
+        if pet.life.resting():
+            break
+    assert at_head > 100 and pet.life.on == home[2] and abs(pet.life.x - home[0]) < 1
+
+
+def in_window_of(host, rect: QRect) -> QRect:
+    return QRect(host.mapFromGlobal(rect.topLeft()), rect.size())
+
+
+def test_with_several_waiting_it_goes_to_the_one_that_waits_longest_and_three_are_an_alarm_once(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    heads = {sid: place(host, 200 + 200 * n, 200, 40, 40) for n, sid in enumerate("abc")}
+    in_space(host, pet, heads, {sid: place(host, 248 + 200 * n, 184, 1, 1) for n, sid in enumerate("abc")})
+    pet.set_wanting(["b"])
+    pet.set_wanting(["a", "b"])  # read first, but there later
+    assert pet.wanting == ["b", "a"]
+    pet.needs_you(lambda: heads["a"], "a")
+    aimed(qapp, pet)
+    assert (pet.visited, pet.life.visiting) == ("b", "call")
+    pet.set_wanting(["a", "b", "c"])
+    for want in ("alarm", "call"):
+        pet.needs_you(lambda: heads["c"], "c")
+        aimed(qapp, pet)
+        assert (pet.visited, pet.life.visiting) == ("b", want)
+
+
+def test_answered_while_bit_is_there_it_goes_home_and_a_head_that_moves_is_followed(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    beside = {"a": place(host, 548, 184, 1, 1)}
+    in_space(host, pet, {"a": place(host, 500, 200, 40, 40)}, beside)
+    pet.set_wanting(["a"])
+    pet.needs_you(lambda: None, "a")
+    aimed(qapp, pet)
+    for _ in range(pet.life.hover_phase[0] + 20):
+        pet.step()
+        pet.ticker.stop()
+    was = pet.at.x()
+    beside["a"] = place(host, 608, 184, 1, 1)
+    pet.keep_beside()
+    for _ in range(50):
+        pet.step()
+        pet.ticker.stop()
+    assert abs(pet.at.x() - was - 60) <= 2
+    beside.clear()  # no room by it now: it stays where it is
+    pet.keep_beside()
+    assert pet.life.there()
+    pet.set_wanting([])
+    assert not pet.life.there() and pet.life.action == "hover"
+    pet.keep_beside()
+    assert not pet.guide.isActive()
+
+
+def test_no_room_by_the_head_or_calm_and_it_goes_along_its_floor_as_before(qapp, stage):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    row, _ = row_in(host)
+    in_space(host, pet, {"a": row}, {})
+    pet.needs_you(lambda: row, "a")
+    aimed(qapp, pet)
+    assert pet.life.then == "call" and not pet.life.visiting
+    pet.life.rest()
+    in_space(host, pet, {"a": row}, {"a": row})
+    pet.set_motion("calm")
+    pet.needs_you(lambda: row, "a")
+    aimed(qapp, pet)
+    assert not pet.life.visiting
+
+
+def test_one_stopped_at_a_limit_worries_it_and_a_call_is_never_lost_to_that(qapp, stage):
+    _, pet, _ = stage()
+    settle(qapp, pet)
+    pet.stopped(lambda: None)
+    aimed(qapp, pet)
+    assert pet.life.action == "worried"
+    pet.life.rest()
+    pet.needs_you(lambda: None)
+    pet.stopped(lambda: None)
+    aimed(qapp, pet)
+    assert pet.life.action == "call"
+
+
+def test_what_it_says_up_there_is_off_the_head(qapp, stage):
+    _, pet, _ = stage()
+    settle(qapp, pet)
+    speech, off = pet.stage.speech, QRect(300, 200, 40, 40)
+    for over in (QRect(350, 190, 66, 48), QRect(224, 190, 66, 48), QRect(287, 145, 66, 48), QRect(287, 270, 66, 48)):
+        speech.say("3 need you, api (shop) the longest", "#ffffff", over, 41, off)
+        assert not speech.geometry().intersects(off) and not speech.geometry().intersects(over)
+
+
+# --- how often what (bitoften) -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("working", (0, 2))
+def test_flights_come_by_the_table_and_never_two_on_end(working):
+    life = bitpet.Life(random.Random(5))
+    life.set_mood(working, 0)
+    floors = (bitpet.Ledge("left", 40.0, 0.0, 90.0), bitpet.Ledge("right", 40.0, 300.0, 460.0), bitpet.Ledge("window", 270.0, 0.0, 478.0))
+    flew, runs = [], 0
+    for _ in range(3000):
+        life.rest()
+        life.set_ledges(floors)
+        life.put_on("window", 0.5)
+        life.next_move(478.0, 270.0)
+        flew.append(life.action in ("hover", "hop"))
+        runs += len(flew) > 1 and flew[-1] and flew[-2]
+    table = bitoften.AT_WORK if working else bitoften.ABOUT
+    fly = sum(bitoften.FLIGHTS.values())
+    assert runs == 0 and abs(sum(flew) / len(flew) - fly / (fly + sum(table.values()))) < 0.03
+    assert max(bitoften.FLIGHTS["across"] / len(bitpet.JET_STYLES), *(n for kind, n in bitoften.FLIGHTS.items() if kind != "across")) <= 10
+    assert set(table) <= set(bitmoves.TRAITS) | {"dangle"} and table["idle"] and "idea" in bitacts.ACTS
+
+
+def test_who_needs_you_and_who_was_stopped_since_the_last_reading():
+    def one(sid: str, exit_=Exit.RUNNING, state="busy", at=0, **more) -> Session:
+        return Session(sid, Path(f"{sid}.jsonl"), exit=exit_, live_state=state, last_active=datetime(2026, 12, 24, 12, at), **more)
+
+    now = [one("late", state="waiting", at=9), one("early", state="waiting", at=2), one("busy"), one("hid", state="waiting")]
+    assert bitpet.wanting(now, ["hid"]) == ["early", "late"]
+    lost, cut = {"exit_": Exit.KILLED, "status": Status.DROPPED}, one("cut", Exit.KILLED, status=Status.CUT_OFF)
+    before = {"lost": one("lost"), "cut": one("cut"), "busy": one("busy"), "old": one("old", **lost), "limit": one("limit")}
+    after = {"lost": one("lost", **lost), "cut": cut, "busy": one("busy"), "old": before["old"], "new": one("new", **lost),
+             "limit": one("limit", state="idle", resets=datetime(2026, 12, 24, 18))}
+    assert bitpet.stopped(before, after) == ["lost", "limit"]  # not the one cut off: you may have closed it at work
+    assert bitpet.stopped(after, after) == [] and bitpet.stopped(before, after, ["lost", "limit"]) == []
+
+
+@pytest.mark.parametrize("beside", ((548, 184), (418, 184), (491, 118), (545, 238)))
+@pytest.mark.parametrize("home", (0.02, 0.45, 0.56, 0.62, 0.98))
+def test_on_its_way_up_and_home_it_flies_round_the_head_and_its_name(qapp, stage, home, beside):
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    pet.life.put_on(bitpet.WINDOW_FLOOR, home)
+    pet.life.rest()
+    head = place(host, 500, 200, 40, 40)
+    in_space(host, pet, {"a": head}, {"a": place(host, *beside, 1, 1)})
+    pet.done(None, None, lambda: head, "a")
+    aimed(qapp, pet)
+    assert pet.life.visiting == "cheer"
+    seen, taken = set(), in_window_of(host, head).adjusted(0, 0, 0, 20)
+    for _ in range(900):
+        pet.step()
+        pet.ticker.stop()
+        if pet.life.action != "hover":
+            break
+        seen.add("there" if pet.life.there() else "home")
+        assert not pet.at.adjusted(7, 0, -7, 0).intersects(taken), (pet.at, pet.life.beat, pet.life.hover_phase)
+    assert seen == {"there", "home"} and pet.life.on == bitpet.WINDOW_FLOOR

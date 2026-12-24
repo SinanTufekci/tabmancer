@@ -707,6 +707,8 @@ class MainWindow(QMainWindow):
         self.teams.space.set_related_links(self.canvas_links)
         self.teams.space.set_pinned_positions(frame.load_canvas_pins())
         self.teams.space.on_mail = self.pet.mail  # Bit sees the messages fly
+        self.pet.set_guide(self.canvas_spot_beside, self.spot_of)  # and goes up to a head with news
+        self.teams.space.viewport_changed.connect(self.pet.keep_beside)
         self.teams.space.pins_changed.connect(self.save_canvas_pins)
         self.teams.space.set_homes(frame.load_canvas_homes())
         self.teams.space.homes_changed.connect(self.save_canvas_homes)
@@ -1165,7 +1167,8 @@ class MainWindow(QMainWindow):
         if self.remark is not None:  # read before the window changed the marks: as they are now (the file
             now = marks.Marks.read(tries=1)  # held or unreadable now: as this window saved them; no wait here)
             snap, self.remark = snap.with_marks(now if now is not None else self.remark), None
-        starting, self.snap, self.agy_first = self.snap is None, snap, first
+        starting, before, self.snap, self.agy_first = self.snap is None, self.snap, snap, first
+        self.pet.set_wanting(bitpet.wanting(snap.sessions.values(), snap.hidden))
         if starting:  # the ones open at the last shutdown come ticked, as in the terminal dashboard
             if self.loading is not None:
                 self.loading.list_read()
@@ -1179,6 +1182,8 @@ class MainWindow(QMainWindow):
                           asking=sum(VM.needs_attention(snap.sessions[sid]) for sid in asked))  # a question
         new = self.pet.set_questions(asked, {s.session_id for s in snap.sessions.values() if s.exit is Exit.RUNNING},
                                      self.spot_of)
+        for session_id in bitpet.stopped(before.sessions, snap.sessions, snap.hidden) if before is not None else ():
+            self.pet.stopped(partial(self.spot_of, session_id), session_id)
         if new:
             self.free_bit()
             words = self.front.question_of(new[0]) if len(new) == 1 else f"{len(asked)} are asking you"
@@ -2310,12 +2315,15 @@ class MainWindow(QMainWindow):
             return self.spot_of(session_id)
 
         if how == "alert":
-            self.pet.needs_you(where_now)
+            self.pet.needs_you(where_now, session_id)
+            if len(self.pet.wanting) > 1 and self.in_canvas_space():  # it goes up to one of them: which, and how many
+                name = self.teams.space.name_of(self.pet.wanting[0])
+                self.say(f"{len(self.pet.wanting)} need you" + (f", {name} the longest" if name else ""), 10)
         elif how == "celebrate":
             at = self.spot_of(session_id)
             card = (self.board.picture_of(self.board.card_of(session_id))
                     if at is not None and self.view == "board" else None)
-            self.pet.done(at, card, where_now)
+            self.pet.done(at, card, where_now, session_id)
 
     def spot_of(self, session_id: str) -> QRect | None:
         """Where Bit goes for a session, on the screen: in Canvas Space mode, directly onto the node in

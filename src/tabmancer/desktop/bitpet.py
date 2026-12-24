@@ -44,11 +44,12 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import itertools
 import math
 import random
 import time
 import weakref
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
@@ -59,6 +60,7 @@ from PySide6.QtCore import (
     QPointF,
     QRect,
     QRectF,
+    QSize,
     Qt,
     QTimer,
     QVariantAnimation,
@@ -88,9 +90,9 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QWidget
 from .. import bitart, bitmoves
 from ..config import merge_json, read_json
 from ..rowwords import SPINNING
-from ..sessions import NO_WORDS, PLAN_READY, Exit, Session
-from ..viewmodel import at_limit, state_of
-from . import bitacts, bitair, bitfine, look
+from ..sessions import NO_WORDS, PLAN_READY, Exit, Session, Status
+from ..viewmodel import at_limit, needs_attention, state_of
+from . import bitacts, bitair, bitfine, bitoften, look
 from .bitbody import Body, Glide
 
 if TYPE_CHECKING:
@@ -123,7 +125,7 @@ JUMP_SPEED = 0.45
 FIDGETS = {"glance": 38, "toe": 30, "up": 26, "breath": 34}  # standing, small things it does (stand_about), in frames
 DIZZY_CLICKS = 3  # clicks this close together (CLICK_S) make Bit dizzy
 CLICK_S = 1.5
-TRIP = {"hurry": 2.4, "walk": 1.2, "carry": 1.6}  # octant pixels a frame on a run to a place (calm: walking)
+TRIP = {"hurry": 2.4, "walk": 1.2, "carry": 1.6, "alarm": 2.4}  # octant pixels a frame on a run to a place (calm: walking)
 RUN = 10 ** 6  # a run's frames: it ends where it goes, not by count
 CATCH = 10  # frames a card's picture takes to come up into Bit's hands...
 DROP = 8  # ...and to go down into its card's place
@@ -162,9 +164,7 @@ JET_CLIMB = 8.0
 JET_ARC = 20.0
 JET_PACE = 0.85  # graceful cruise speed (~75-120 px/s even across wide windows)
 JET_FRAMES = (54, 240)
-JET_CHANCE = 0.30  # lively idle chance to take a varied jetpack flight across the window
 JET_STYLES = ("arc", "swoop", "hover", "loop")
-HOVER_CHANCE = 0.28  # lively idle chance to lift off and hover suspended in mid-air
 HOVER_PACE = 1.25  # smooth buoyant climb/descent speed in octant px/frame (~112 px/s)
 HOVER_ASCENT = (26, 240)  # min/max frames to climb from floor to mid-air hover spot
 HOVER_HOLD = (105, 195)  # 3.5 to 6.5 s suspended mid-air on steady thrusters
@@ -173,7 +173,6 @@ FOLLOW_FRAMES = 320  # ~10.5 s of interactive jetpack follow-cursor flight
 TRICK_HOLD = 108  # ~3.6 s sweeping aerobatic jetpack show
 PET_FRAMES = 46  # ~1.5 s happy head-petting reaction
 DANGLE_FRAMES = (95, 165)  # ~3.2 to 5.5 s sitting & dangling legs off an elevated ledge
-DANGLE_CHANCE = 0.14  # lively idle chance on an elevated floor to dangle legs off the edge
 WALL_SQUASH_FRAMES = 6  # frames of cartoon wall/ceiling impact squash during a fling
 GRAVITY = 0.18  # octant pixels a frame, a frame: a drop falls slow at first and faster on (no faster than FALL_MOST)
 FALL_MOST = 4.0
@@ -206,7 +205,16 @@ MAIL_ALL = 3  # one sender's messages at once, from this many on: to everyone
 MAIL_FLY = 0.25  # of the times it is glad of one between teams, how often it flies after it
 MAIL_EYES_MS = 80  # its eyes go after a message this often...
 MAIL_EYES_MOST = 3.0  # ...for this many seconds at the most
-PLANS = ("cheer", "ask", "call")  # the news Bit runs for, the one that comes first last
+PLANS = ("cheer", "worried", "ask", "call")  # the news Bit runs for, the one that comes first last
+ALARM_FROM = 3  # this many sessions needing you at once: it comes running with its arms over its head
+# News in Space: Bit goes up to the session's head, and stays there so many frames before it goes home.
+VISITS = {"call": 150, "alarm": 165, "ask": 140, "cheer": 100, "worried": 120}
+VISIT_PACE = 3.4  # octant pixels a frame on its way there, between VISIT_FRAMES
+VISIT_FRAMES = (30, 105)
+GUEST = QSize(82, 72)  # the free room it asks for by a head: its box, and round it what it leans out of that and its flames
+GUEST_AT = QPoint((GUEST.width() - 66) // 2, 6)  # its box in there
+FLAMES, NAME = 16, 26  # pixels its flames reach under it, and a head's name under the head: it flies past clear of both
+GUEST_MS = 500  # the heads move, and the view: its place there asked for again this often
 OVER_BIT = ("bit-update-bubble", "quick-tour-overlay")  # drawn over Bit (Stage.raise_all)
 AIR = ("held", "hop", "hover", "fall", "fling")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
@@ -267,6 +275,24 @@ def questions(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> dict[s
     return {s.session_id: s.asks for s in sessions if s.asks and not at_limit(s) and s.session_id not in out_of_sight}
 
 
+def wanting(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> list[str]:
+    """The open sessions in sight that need you, a question or a permission, the longest still first."""
+    out_of_sight = set(hidden)
+    return [s.session_id for s in sorted((s for s in sessions if needs_attention(s) and s.session_id not in out_of_sight),
+                                         key=lambda s: s.last_active)]
+
+
+def stopped(before: Mapping[str, Session], now: Mapping[str, Session], hidden: Iterable[str] = ()) -> list[str]:
+    """The sessions in sight, open at the last reading, that a usage limit has stopped since, or that lost their connection.
+    Not one cut off: closing a session at work reads so too."""
+    def down(session: Session) -> bool:
+        return at_limit(session) or session.status is Status.DROPPED
+
+    out_of_sight = set(hidden)
+    return [sid for sid, session in now.items() if down(session) and sid not in out_of_sight
+            and (was := before.get(sid)) is not None and was.exit is Exit.RUNNING and not down(was)]
+
+
 def question_words(who: str, asks: str) -> str:
     """'api asks: Auth method? (+2)', 'api: plan ready, your OK?'; 'api asks you something' when the question's own
     words cannot be read (NO_WORDS)."""
@@ -282,6 +308,35 @@ def question_words(who: str, asks: str) -> str:
 
 def rgb(colour: str) -> bitart.Colour:
     return int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16)
+
+
+def weakly(asked: Callable) -> Callable:
+    """A window's own method held weakly: nothing here holds the window (closed, it goes at once)."""
+    return weakref.WeakMethod(asked) if inspect.ismethod(asked) else (lambda: asked)
+
+
+def bowed(a: Spot, bow: Spot, b: Spot, u: float) -> Spot:
+    """A way from a to b, drawn to one side by bow, u of it gone."""
+    v = 1 - u
+    return tuple(v * v * s + 2 * u * v * m + u * u * e for s, m, e in zip(a, bow, b, strict=True))
+
+
+def way_round(by: Spot, far: Spot, off: tuple[float, float, float, float], wide: float, high: float) -> Spot:
+    """How to bow the way between a place by a head (by) and somewhere else, so that Bit does not cross the head and the name
+    under it (off: left, top, right, bottom, where its corner is not to be). The shortest that does; the straight one if
+    nothing is in its way."""
+    left, top, right, bottom = off
+    aside = 1 if by[0] >= (left + right) / 2 else -1  # its own side of the head
+    bows = [((by[0] + far[0]) / 2, (by[1] + far[1]) / 2)]
+    bows += [(by[0] + aside * out, by[1] + over) for out in (0, 12, 25, 45, 70) for over in (0, -15, 15, -30, 30, -50, 50, -80, 80, -115, 115)]
+
+    def cost(bow: Spot) -> float:
+        way = [bowed(by, bow, far, n / 40) for n in range(41)]
+        crossed = sum(left < x < right and top < y < bottom for x, y in way)
+        outside = sum(not (0 <= x <= wide and 0 <= y <= high) for x, y in way)
+        return 1000.0 * (crossed + outside) + sum(math.dist(p, q) for p, q in itertools.pairwise(way))
+
+    return min(bows, key=cost)
 
 
 def clamp(value: float, most: float) -> float:
@@ -380,6 +435,7 @@ class Life:
         self.jetpack = False  # this hop flies with Bit's twin-nozzle jetpack
         self.jet_style = "arc"  # arc, swoop, hover, or loop
         self.flights = 0  # cycles through JET_STYLES so consecutive flights stay varied
+        self.flew = False  # its last move by itself was a flight (next_move)
         self.last_flight_from = ""  # avoids ping-ponging right back to the previous panel
         self.ahead: Spot | None = None  # a run's place past a hop onto another floor
         self.fall_to: str | None = None  # the floor a drop falls onto
@@ -407,6 +463,11 @@ class Life:
         self.hover_spin = 0  # playful click-triggered mid-air twirl frames
         self.hover_trick = ""  # "", "figure8", or "barrel" aerobatic jetpack show
         self.hover_follow = False  # true while steering alongside the mouse cursor
+        self.visiting = ""  # in Space, up at a session's head for news: which (VISITS)...
+        self.visit_to: Spot = (0.0, 0.0)  # ...where by it (its head moves: Pet.keep_beside)...
+        self.visit_side = 1  # ...and to which side of Bit the head is
+        self.visit_off = (0.0, 0.0, 0.0, 0.0)  # where Bit's corner is not to be: it would be over the head or its name
+        self.visit_bow: Spot = (0.0, 0.0)  # its way up there, and home, goes round that
         self.follow_target: Spot | None = None  # live cursor anchor in octant coords
         self.hover_heart = 0  # frames of happy heart reaction if petted while hovering
         self.hover_zoom = 1.0  # >1.0 when Bit flies close up to the screen (e.g. update announcement)
@@ -595,6 +656,7 @@ class Life:
         self.hover_spin = 0
         self.hover_trick = ""
         self.hover_follow = False
+        self.visiting = ""
         self.follow_target = None
         self.hover_heart = 0
         self.hover_zoom = max(1.0, zoom_to)
@@ -613,8 +675,9 @@ class Life:
             self.last_flight_from = origin
         return True
 
-    def start_trick(self, wide: float, high: float) -> bool:
-        """Sweeping aerobatic jetpack show: figure-8 sky patrol + 360-degree barrel roll with sparkles."""
+    def start_trick(self, wide: float, high: float, trick: str = "") -> bool:
+        """Sweeping aerobatic jetpack show: figure-8 sky patrol + 360-degree barrel roll with sparkles (which: trick, or
+        either)."""
         if self.calm or high < 18.0:
             return False
         cx = clamp(self.x + max(-70.0, min(70.0, wide * 0.5 - self.x)), wide)
@@ -622,7 +685,7 @@ class Life:
         if not self.start_hover(wide, high, air_spot=(cx, cy), hold_frames=TRICK_HOLD,
                                 from_air=self.action == "hover"):
             return False
-        self.hover_trick = self.rng.choice(("figure8", "barrel"))
+        self.hover_trick = trick or self.rng.choice(("figure8", "barrel"))
         amp_x = max(10.0, min(wide * 0.24, 28.0))
         amp_y = max(4.0, min(high * 0.12, 10.0))
         self.hover_drift = (amp_x, amp_y)
@@ -647,6 +710,45 @@ class Life:
         self.follow_target = safe_spot
         self.quip_event = "follow"
         return True
+
+    def visit(self, wide: float, high: float, spot: Spot, side: int, off: tuple[float, float, float, float], what: str) -> bool:
+        """News in Space: up to a free place by a session's head (spot; side: where the head is from there; off: visit_off),
+        what it is there for (VISITS), then home to where it stood. Both ways it bows round the head. False: calm, or no
+        room to fly."""
+        home = ((self.x, self.y), self.on) if self.on is not None else self.hover_end if self.action == "hover" else None
+        spot = (clamp(spot[0], wide), clamp(spot[1], high))
+        bow = way_round(spot, (self.x, self.y), off, wide, high)
+        far = math.dist((self.x, self.y), bow) + math.dist(bow, spot)
+        count = max(VISIT_FRAMES[0], min(VISIT_FRAMES[1], round(0.8 * far / VISIT_PACE)))
+        if self.in_closeup() or not self.start_hover(wide, high, air_spot=spot, dest=home, hold_frames=VISITS[what],
+                                                     from_air=self.action in AIR, asc_frames=count):
+            return False
+        if self.drowsy() or self.eyes == "sleep":
+            self.eyes, self.eyes_left = "normal", 0
+        self.visiting, self.visit_to, self.visit_side, self.visit_off, self.visit_bow = what, spot, side, off, bow
+        return True
+
+    def there(self) -> bool:
+        """At the head it visits, or on its way there."""
+        return self.action == "hover" and bool(self.visiting) and self.beat < self.hover_phase[0] + self.hover_phase[1]
+
+    def leave(self) -> None:
+        """What it went up for is over: home."""
+        if self.there():
+            self.go_home()
+
+    def go_home(self) -> None:
+        """From a head to its floor, round the head."""
+        self._begin_hover_descent()
+        if self.hover_end is None:
+            return
+        end, (asc, hold, _) = self.hover_end[0], self.hover_phase
+        floor = max([end[1], self.y, *(ledge.y for ledge in self.ledges)])
+        wide = max([end[0], self.x, *(ledge.right for ledge in self.ledges)])
+        self.visit_bow = way_round(self.hover_spot, end, self.visit_off, wide, floor)
+        far = 0.8 * (math.dist(self.hover_spot, self.visit_bow) + math.dist(self.visit_bow, end))
+        self.left = max(HOVER_DESCENT[0], min(HOVER_DESCENT[1], round(far / HOVER_PACE)))
+        self.hover_phase = (asc, hold, self.left)
 
     def _begin_hover_descent(self) -> None:
         """Transition smoothly from mid-air hover into distance-paced landing descent."""
@@ -862,6 +964,7 @@ class Life:
             self.hover_spin = 0
             self.hover_trick = ""
             self.hover_follow = False
+            self.visiting = ""
             self.follow_target = None
             self.hover_heart = 0
             self.hover_zoom = 1.0
@@ -943,6 +1046,8 @@ class Life:
             self.call()
         elif not waiting and (self.action == "call" or self.then == "call"):
             self.rest()
+        elif not waiting and self.visiting in ("call", "alarm"):
+            self.leave()
         return news
 
     def go_wide(self, then: str) -> bool:
@@ -983,6 +1088,11 @@ class Life:
         if not self.in_closeup() and not self._air_land_then("ask"):
             self.start("ask", bitacts.frames("ask")[0])
 
+    def worry(self) -> None:
+        """A session stopped at a limit, or lost its connection."""
+        if not self.in_closeup() and not self._air_land_then("worried"):
+            self.start("worried", bitacts.frames("worried")[0])
+
     def floor_for(self, wide: float, high: float) -> Ledge | None:
         """The floor it stands on, the area's bottom (the whole of it) standing in while it was told of none."""
         if not self.ledges:
@@ -990,57 +1100,25 @@ class Life:
         return self.ledge()
 
     def next_move(self, wide: float, high: float = 0.0) -> None:
-        """A move now and then: the terminal's choices (fewer while calm), at the laptop while sessions work. A
-        stroll heads for a place picked along the floor it stands on (wide by high octant pixels: its area, whose
-        bottom is its floor while it knows of no other); one picked too near, and Bit looks about instead."""
-        if self.calm:
-            choices = bitmoves.CALM_WORK_CHOICES if self.working else bitmoves.CALM_IDLE_CHOICES
-        else:
-            choices = bitmoves.WORK_CHOICES if self.working else bitmoves.IDLE_CHOICES
+        """A move now and then, by bitoften's numbers (calm: the terminal's few): a flight, never two on end, or one on its
+        floor, at the laptop while sessions work. A stroll heads for a place picked along the floor it stands on (wide by
+        high octant pixels: its area, whose bottom is its floor while it knows of no other); one picked too near, and Bit
+        looks about instead."""
         here = self.floor_for(wide, high)
-        # Joyful jetpack moves: extended mid-air hovering, aerobatics, or cross-panel flights (gated by HOP_CHANCE > 0)
-        if not self.calm and HOP_CHANCE > 0 and here is not None and here.name and not self.slim():
-            roll = self.rng.random()
-            if high >= 20.0 and roll < HOVER_CHANCE:
-                if self.rng.random() < 0.22 and self.start_trick(wide, high):
+        if self.calm:
+            action = self.rng.choice(bitmoves.CALM_WORK_CHOICES if self.working else bitmoves.CALM_IDLE_CHOICES)
+        else:
+            may_fly = HOP_CHANCE > 0 and here is not None and bool(here.name) and not self.slim() and not self.flew
+            self.flew = (may_fly and self.rng.random() < bitoften.flying(bool(self.working))
+                         and self.set_off(bitoften.flight(self.rng), here, wide, high))
+            if self.flew:
+                return
+            action = bitoften.move(self.rng, bool(self.working))
+            if action == "dangle":
+                if here is not None and here.name and not self.slim() and here.y < high - 12.0:
+                    self.dangle()
                     return
-                if self.start_hover(wide, high):
-                    return
-            others = [ledge for ledge in self.ledges if ledge.name != here.name and not ledge.slim]
-            same_wide = bool(others) and (here.right - here.left >= 55.0)
-            if others and roll < HOVER_CHANCE + JET_CHANCE:
-                candidates: list[tuple[Ledge, float]] = []
-                for ledge in others:
-                    weight = max(12.0, ledge.right - ledge.left)
-                    if ledge.name == self.last_flight_from and len(others) > 1:
-                        weight *= 0.25  # strongly prefer exploring a fresh panel rather than ping-ponging
-                    candidates.append((ledge, weight))
-                if same_wide:
-                    candidates.append((here, (here.right - here.left) * 0.45))
-                total_w = sum(w for _, w in candidates)
-                pick_w = self.rng.uniform(0.0, total_w)
-                dest = candidates[-1][0]
-                acc = 0.0
-                for ledge, w in candidates:
-                    acc += w
-                    if pick_w <= acc:
-                        dest = ledge
-                        break
-                if dest.name == here.name:
-                    # Fly to the opposite side of the same roomy floor!
-                    on_left = here.along(self.x) < 0.5
-                    target_x = dest.at(self.rng.uniform(0.65, 0.90) if on_left else self.rng.uniform(0.10, 0.35))
-                else:
-                    target_x = dest.at(self.rng.uniform(0.15, 0.85))
-                if math.dist((self.x, self.y), (target_x, dest.y)) >= 20.0:
-                    self.hop_to((target_x, dest.y), dest.name, jetpack=True)
-                    return
-        # On an elevated roomy floor while idle, occasionally sit & dangle legs over the edge
-        if (not self.calm and not self.working and here is not None and here.name and not self.slim()
-                and here.y < high - 12.0 and self.rng.random() < DANGLE_CHANCE):
-            self.dangle()
-            return
-        action = self.rng.choice(choices)
+                action = "sit"  # no edge to hang its legs over
         way = (self.rng.uniform(here.left, here.right) - self.x) if here is not None else 0.0
         if bitmoves.TRAITS[action].speed and abs(way) < LEAST_ROOM:
             action = "look"  # no room to stroll
@@ -1055,12 +1133,36 @@ class Life:
         elif self.action == "jump":
             self.jumps_left = 1
 
+    def set_off(self, kind: str, here: Ledge, wide: float, high: float) -> bool:
+        """A flight by itself, of a kind bitoften has; whether there is room for it."""
+        if kind != "across":
+            return high >= 20.0 and (self.start_hover(wide, high) if kind == "float" else self.start_trick(wide, high, kind))
+        others = [ledge for ledge in self.ledges if ledge.name != here.name and not ledge.slim]
+        if not others:
+            return False
+        weights = [max(12.0, ledge.right - ledge.left) * (0.25 if ledge.name == self.last_flight_from and len(others) > 1 else 1.0)
+                   for ledge in others]  # rather a fresh panel than back to the last one
+        if here.right - here.left >= 55.0:  # or to the other side of its own roomy floor
+            others, weights = [*others, here], [*weights, (here.right - here.left) * 0.45]
+        dest = self.rng.choices(others, weights)[0]
+        if dest.name == here.name:
+            along = self.rng.uniform(0.65, 0.90) if here.along(self.x) < 0.5 else self.rng.uniform(0.10, 0.35)
+        else:
+            along = self.rng.uniform(0.15, 0.85)
+        to = (dest.at(along), dest.y)
+        if math.dist((self.x, self.y), to) < 20.0:
+            return False
+        self.hop_to(to, dest.name, jetpack=True)
+        return True
+
     def run_to(self, goal: Spot, then: str, pace: str = "hurry") -> None:
         """Off to goal at a run's pace (calm: walking), with the card's picture if it holds one; there, what then
         says (arrive). A goal on another floor: along this one to where that one is nearest, a hop onto it, and on
         along it. Starting from mid-air (hover/flight): fly directly to goal with the jetpack."""
         if self.drowsy():
             self.eyes, self.eyes_left = "normal", 0
+        if pace == "alarm" and (self.calm or self.slim()):
+            pace = "hurry"  # no room for its arms, or no running about
         here, there = self.ledge(), self.ledge_at(goal)
         ahead = None
         if here is None and there is not None:
@@ -1102,6 +1204,8 @@ class Life:
             self.carrying = True
         elif then == "cheer":
             self.cheer()
+        elif then == "worried":
+            self.worry()
         else:
             self.rest()
 
@@ -1247,6 +1351,8 @@ class Life:
         prev_x, prev_y = self.x, self.y
         if self.hover_heart > 0:
             self.hover_heart -= 1
+        if self.visiting and self.beat <= asc + hold:  # the head moved: gently after it
+            self.hover_spot = tuple(at + (to - at) * 0.10 for at, to in zip(self.hover_spot, self.visit_to, strict=True))
         if self.beat <= asc:
             x0, y0 = self.hover_start
             x1, y1 = self.hover_spot
@@ -1256,7 +1362,10 @@ class Life:
                 start_b = 0 if self.hover_from_air else 6
                 raw_u = min(1.0, (self.beat - start_b) / max(1, asc - start_b))
                 u = bitmoves.ease(raw_u)
-            if self.hover_space_entry:
+            if self.visiting:
+                self.x, self.y = (clamp(at, most) for at, most in
+                                  zip(bowed((x0, y0), self.visit_bow, (x1, y1), u), (wide, high), strict=True))
+            elif self.hover_space_entry:
                 # Graceful cosmic swoop curving forward with zero velocity snap at start or arrival
                 swoop_amp = 7.0 if self.hover_zoom_from >= 0.4 else 14.0
                 swoop_x = math.sin(math.pi * u) * swoop_amp
@@ -1283,6 +1392,14 @@ class Life:
                     self.y = clamp(self.y + dy / dist * pull, high)
                 if self.beat == asc + hold:
                     self._begin_hover_descent()
+            elif self.visiting:
+                self.x = clamp(self.hover_spot[0], wide)
+                self.y = clamp(self.hover_spot[1] + 0.9 * math.sin(elapsed * 0.13) * min(1.0, elapsed / 18.0), high)
+                self.direction = self.visit_side
+                if self.visiting == "cheer" and elapsed == 34:
+                    self.hover_spin = 18
+                if self.beat == asc + hold:
+                    self.go_home()
             elif self.hover_trick:
                 fade_in = min(1.0, elapsed / 16.0)
                 fade_out = min(1.0, (asc + hold - self.beat) / 16.0)
@@ -1328,12 +1445,16 @@ class Life:
                 du = min(1.0, (self.beat - asc - hold) / max(1, desc))
                 prog = bitmoves.ease(du)
                 span = math.hypot(tx - self.hover_spot[0], ty - self.hover_spot[1])
+                if self.visiting:
+                    self.x, self.y = (clamp(at, most) for at, most in
+                                      zip(bowed(self.hover_spot, self.visit_bow, (tx, ty), prog), (wide, high), strict=True))
                 lift_curve = math.sin(math.pi * du) * max(5.0, min(11.5, span * 0.14))
                 # Gentle aerodynamic S-bank flare on long glides
                 sway_amp = max(-6.5, min(6.5, (tx - self.hover_spot[0]) * 0.08))
                 sway_x = math.sin(2.0 * math.pi * du) * sway_amp * (1.0 - du)
-                self.x = clamp(self.hover_spot[0] + (tx - self.hover_spot[0]) * prog + sway_x, wide)
-                self.y = clamp(self.hover_spot[1] + (ty - self.hover_spot[1]) * prog - lift_curve, high)
+                if not self.visiting:
+                    self.x = clamp(self.hover_spot[0] + (tx - self.hover_spot[0]) * prog + sway_x, wide)
+                    self.y = clamp(self.hover_spot[1] + (ty - self.hover_spot[1]) * prog - lift_curve, high)
             if self.hover_spin > 0:
                 self.hover_spin -= 1
         self.vel_x, self.vel_y = self.x - prev_x, self.y - prev_y
@@ -1928,9 +2049,29 @@ class Speech(QWidget):
         self._fade_timer.stop()
         super().hideEvent(event)
 
-    def say(self, words: str, colour: str, over: QRect, top_bound: int = 0) -> None:
+    def clear_of(self, off: QRect, over: QRect, top_bound: int) -> QRect | None:
+        """The bubble at Bit but off a head it is up at (and the name under that): over Bit, on its other side, or under it.
+        Its shape; None where there is no such room, or none is needed."""
+        window, off = self.parentWidget(), off.adjusted(-6, -6, 6, 26)
+        w, h = self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1]
+        room = QRect(BUBBLE_EDGE, max(top_bound, BUBBLE_EDGE), window.width() - 2 * BUBBLE_EDGE, window.height() - top_bound - 2 * BUBBLE_EDGE)
+        x = max(BUBBLE_EDGE, min(over.center().x() - w // 2, room.right() + 1 - w))
+        away = off.center().x() >= over.center().x()  # the head to the right: the bubble to the left
+        beside = QRect(over.left() - BUBBLE_GAP - 4 - w - BUBBLE_TAIL if away else over.right() + BUBBLE_GAP + 4,
+                       over.center().y() - h // 2, w + BUBBLE_TAIL, h)
+        for shape, side, below in ((QRect(x, over.top() - BUBBLE_GAP - h - BUBBLE_TAIL, w, h + BUBBLE_TAIL), "", False),
+                                   (beside, "left" if away else "right", False),
+                                   (QRect(x, over.bottom() + 1 + BUBBLE_GAP, w, h + BUBBLE_TAIL), "", True)):
+            if room.contains(shape) and not shape.intersects(off):
+                self.side, self.below = side, below
+                along, most = (over.center().y() - shape.y(), h) if side else (over.center().x() - shape.x(), w)
+                self.point = max(look.RADIUS + BUBBLE_TAIL, min(along, most - look.RADIUS - BUBBLE_TAIL))
+                return shape
+        return None
+
+    def say(self, words: str, colour: str, over: QRect, top_bound: int = 0, off: QRect | None = None) -> None:
         """words, at over (Bit's picture in the window, or where it would stand), staying below top_bound
-        and opening beside Bit into open space when Bit sits on a top-left/top-right perch."""
+        and opening beside Bit into open space when Bit sits on a top-left/top-right perch. off: what it is not to cover."""
         window = self.parentWidget()
         was_hidden = not self.isVisible()
         words_changed = words != self.words
@@ -1981,7 +2122,7 @@ class Speech(QWidget):
             self.below = False
             y = over.top() - BUBBLE_GAP - high
             self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
-        shape = QRect(x, y, wide, high)
+        shape = (self.clear_of(off, over, top_bound) if off is not None else None) or QRect(x, y, wide, high)
         state = (words, colour, shape, self.point, self.below, self.side)
         if self.isVisible() and state == self._last:
             return
@@ -2742,8 +2883,8 @@ class Stage(QObject):
         self.bit.hide()
         self.card.hide()
 
-    def speak(self, words: str, colour: str, over: QRect) -> None:
-        self.speech.say(words, colour, over, top_bound=self.area().top())
+    def speak(self, words: str, colour: str, over: QRect, off: QRect | None = None) -> None:
+        self.speech.say(words, colour, over, top_bound=self.area().top(), off=off)
         self.raise_all()
 
     def hush(self) -> None:
@@ -2819,13 +2960,21 @@ class Pet(QWidget):
         self.ask_due: str | None = None  # Bit is to wonder about one: whose, "" for all of them where it stands
         self.place_of: Callable[[], Callable[[str], QRect | None] | None] = lambda: None  # where a session is, on the screen
         self.asker = single(self, self.ask_again)
+        self.beside: Callable[[], Callable[[str, QSize], QRect | None] | None] = lambda: None  # a free place by a head in Space
+        self.wanting: list[str] = []  # the sessions that need you, the one that waits longest first
+        self.alarmed = False  # many of them, and it has come running for it
+        self.planned_for = ""  # whose news the run is for
+        self.visited = ""  # whose head it is up at
+        self.guide = QTimer(self)
+        self.guide.setInterval(GUEST_MS)
+        self.guide.timeout.connect(self.keep_beside)
         self.sorter = single(self, self.sort_mail)
         self.sorter.setInterval(0)
         self.mail_eyes = QTimer(self)
         self.mail_eyes.setInterval(MAIL_EYES_MS)
         self.mail_eyes.timeout.connect(self.watch_mail)
         self.timers = (self.ticker, self.blinker, self.mover, self.caller, self.dozer, self.breather, self.aimer,
-                       self.sorter, self.mail_eyes, self.asker)
+                       self.sorter, self.mail_eyes, self.asker, self.guide)
 
     # --- what it says ----------------------------------------------------------------------------
 
@@ -2864,7 +3013,7 @@ class Pet(QWidget):
             return
         over = self.at if not self.at.isNull() else QRect(area.x() + 2 * BUBBLE_EDGE, area.bottom() + 1 - SPRITE_H,
                                                           SPRITE_W, SPRITE_H)
-        stage.speak(*self.speech, over)
+        stage.speak(*self.speech, over, self.head_of(self.visited) if self.life.there() else None)
 
     # --- what the window tells it ----------------------------------------------------------------
 
@@ -2920,11 +3069,33 @@ class Pet(QWidget):
         self.draw()
         self.go()
 
-    def needs_you(self, where: Callable[[], QRect | None]) -> None:
-        """A session needs you (front's alert): Bit walks to its card or row and calls there. where: the card or
-        row on the screen, asked once the window has it where it goes (None: not in sight, and Bit calls where it
-        stands)."""
-        self.plan("call", None, None, where)
+    def set_guide(self, beside: Callable[[str, QSize], QRect | None], place_of: Callable[[str], QRect | None]) -> None:
+        """What shows Bit round Space: a free place of a size by a session's head, on the screen (None: not in Space, not in
+        sight, no room), and where a session is."""
+        self.beside, self.place_of = weakly(beside), weakly(place_of)
+
+    def set_wanting(self, ids: Iterable[str]) -> None:
+        """The sessions that need you now, a question or a permission, the longest there first. The ones known keep their
+        places: they have waited longer than a new one."""
+        now = list(ids)
+        self.wanting = [sid for sid in self.wanting if sid in now] + [sid for sid in now if sid not in self.wanting]
+        if len(now) < ALARM_FROM:
+            self.alarmed = False
+        life = self.life
+        if life.visiting in ("call", "alarm", "ask") and life.there() and self.visited not in now:
+            life.look("happy", 30)
+            life.leave()  # answered while it was up there
+            self.go()
+
+    def needs_you(self, where: Callable[[], QRect | None], session: str = "") -> None:
+        """A session needs you (front's alert): Bit walks to its card or row and calls there; in Space it goes up to its
+        head (session). where: the card or row on the screen, asked once the window has it where it goes (None: not in
+        sight, and Bit calls where it stands)."""
+        self.plan("call", None, None, where, session)
+
+    def stopped(self, where: Callable[[], QRect | None], session: str = "") -> None:
+        """A session stopped at a usage limit, or lost its connection: Bit goes to see, worried."""
+        self.plan("worried", None, None, where, session)
 
     def set_questions(self, asked: dict[str, str], still_open: Collection[str],
                       place_of: Callable[[str], QRect | None]) -> list[str]:
@@ -2932,8 +3103,7 @@ class Pet(QWidget):
         to its card or row, curious; with several open it stays where it is. An answer (its session is still
         open): a short nod. Returns whose questions are new, for the window to say."""
         before, self.questions = self.questions, dict(asked)
-        # The window's own method held weakly, as the stage's: nothing here holds the window.
-        self.place_of = weakref.WeakMethod(place_of) if inspect.ismethod(place_of) else (lambda: place_of)
+        self.place_of = weakly(place_of)
         new = [sid for sid, words in asked.items() if before.get(sid) != words]
         life = self.life
         if not asked:
@@ -2941,11 +3111,14 @@ class Pet(QWidget):
             self.asker.stop()
             if self.planned is not None and self.planned[0] == "ask":
                 self.planned, life.planned = None, False
-            if life.action == "ask" or life.then == "ask":
+            if life.visiting == "ask":
+                life.leave()
+            elif life.action == "ask" or life.then == "ask":
                 life.rest()
                 self.draw()
         if new and self.lively():
-            self.ask_due = new[0] if len(asked) == 1 else ""
+            first = self.wanting[0] if self.wanting else ""
+            self.ask_due = new[0] if len(asked) == 1 else first if self.place_beside(first) is not None else ""
             self.asker.stop()  # the next reminder counts from here
             self.wonder()
         elif not new and any(sid not in asked and sid in still_open for sid in before) and self.free():
@@ -2970,7 +3143,7 @@ class Pet(QWidget):
         if self.ask_due is None or not self.free():
             return
         sid, self.ask_due = self.ask_due, None
-        if not self.questions or (sid and sid not in self.questions):
+        if not self.questions or (sid and sid not in self.questions and sid not in self.wanting):
             return
 
         def there() -> QRect | None:
@@ -2978,7 +3151,7 @@ class Pet(QWidget):
             return place_of(sid) if sid and place_of is not None else None
 
         if not self.life.calm:
-            self.plan("ask", None, None, there)
+            self.plan("ask", None, None, there, sid)
         elif (at := there()) is not None and self.stage is not None:  # calm: its eyes only
             self.life.look("left" if self.stage.local(at.center()).x() < self.at.center().x() else "right", 24)
             self.draw()
@@ -2990,12 +3163,12 @@ class Pet(QWidget):
             self.ask_due = ""
         self.go()
 
-    def done(self, at: QRect | None, card: QPixmap | None, where: Callable[[], QRect | None]) -> None:
+    def done(self, at: QRect | None, card: QPixmap | None, where: Callable[[], QRect | None], session: str = "") -> None:
         """A session done (front's celebrate): Bit walks to it (where, asked once the window has moved it) and
         cheers. On the board, a card that went to another lane: Bit goes to where the card was (at, on the
         screen), a picture of it (card) comes up into its hands, and it carries it to the card's new place, puts
-        it down there and cheers. Out of sight: a cheer where Bit stands."""
-        self.plan("cheer", at, card, where)
+        it down there and cheers. In Space it goes up to its head (session). Out of sight: a cheer where Bit stands."""
+        self.plan("cheer", at, card, where, session)
 
     def mail(self, kind: str, sender: str, to: str, where: Callable[[], QPoint | None],
              there: Callable[[], QPoint | None]) -> None:
@@ -3072,7 +3245,8 @@ class Pet(QWidget):
             return
         self.look_at(at)
 
-    def plan(self, then: str, at: QRect | None, card: QPixmap | None, where: Callable[[], QRect | None]) -> None:
+    def plan(self, then: str, at: QRect | None, card: QPixmap | None, where: Callable[[], QRect | None],
+             session: str = "") -> None:
         """The news, aimed on the event loop's next turn (the window moves the cards and rows after it tells the
         news). Out of sight, away, with motion off, or held in the hand: nothing runs (the line and the call held
         still say it). News told in one reading: the last aimed, but a call is never lost to a cheer (one needing
@@ -3081,7 +3255,7 @@ class Pet(QWidget):
             return
         if self.planned is not None and PLANS.index(self.planned[0]) > PLANS.index(then):
             return
-        self.planned = (then, at, card, where)
+        self.planned, self.planned_for = (then, at, card, where), session
         self.life.planned = True
         self.aimer.start()
 
@@ -3092,12 +3266,22 @@ class Pet(QWidget):
             return
         then, at, card, where = planned
         self.awaited = None
-        life, to = self.life, self.spot(where())
+        life = self.life
+        rush = then == "call" and len(self.wanting) >= ALARM_FROM and not self.alarmed
+        self.alarmed = self.alarmed or rush
+        if self.go_up(self.planned_for, "alarm" if rush else then):
+            return
+        to = self.spot(where())
         if then == "call":
             if to is None:
                 life.call()
             else:
-                life.run_to(to, "call")
+                life.run_to(to, "call", "alarm" if rush else "hurry")
+        elif then == "worried":
+            if to is None:
+                life.worry()
+            else:
+                life.run_to(to, "worried")
         elif then == "ask":
             if to is None:
                 life.ask()
@@ -3115,6 +3299,53 @@ class Pet(QWidget):
         self.dozer.stop()
         self.draw()
         self.go()
+
+    def place_beside(self, session: str) -> tuple[Spot, int, tuple[float, float, float, float]] | None:
+        """Where Bit's box goes by a session's head in Space, to which side of it the head is, and where its corner is not to
+        be on its way (Life.visit_off)."""
+        beside, stage = self.beside(), self.stage
+        box = beside(session, GUEST) if beside is not None and stage is not None and session else None
+        if box is None:
+            return None
+        at, area, head = stage.local(box.topLeft()) + GUEST_AT, stage.area(), self.head_of(session)
+        across = 0 if head is None else head.center().x() - (at.x() + SPRITE_W // 2)
+        side = self.life.direction if abs(across) < 8 else 1 if across > 0 else -1
+        spot = (at.x() - area.x()) / OCTANT, (at.y() - area.y()) / OCTANT
+        if head is None:
+            return spot, side, (0.0, 0.0, 0.0, 0.0)
+        over = head.translated(-area.topLeft())
+        return spot, side, ((over.left() - SPRITE_W + 4) / OCTANT, (over.top() - SPRITE_H - FLAMES) / OCTANT,
+                            (over.right() - 4) / OCTANT, (over.bottom() + NAME) / OCTANT)
+
+    def head_of(self, session: str) -> QRect | None:
+        """A session's head (card, row), in the window."""
+        place_of = self.place_of()
+        place = place_of(session) if place_of is not None and self.stage is not None else None
+        return None if place is None else QRect(self.stage.local(place.topLeft()), place.size())
+
+    def go_up(self, session: str, then: str) -> bool:
+        """News in Space: up to the head of the session it is about; with several that need you, to the one that waits
+        longest. Whether it set off (not calm, in Space, the head in sight with room by it)."""
+        if session and then in ("call", "alarm", "ask") and len(self.wanting) > 1:
+            session = self.wanting[0]
+            if then != "alarm":
+                then = "ask" if session in self.questions else "call"
+        place = None if self.life.calm else self.place_beside(session)
+        if place is None or not self.life.visit(*self.room(), *place, then):
+            return False
+        self.visited = session
+        self.guide.start()
+        self.dozer.stop()
+        self.draw()
+        self.go()
+        return True
+
+    def keep_beside(self) -> None:
+        """Up at a head: its place there read again (the head moves, and the view). None now: it stays where it is."""
+        if not self.life.there():
+            self.guide.stop()
+        elif (place := self.place_beside(self.visited)) is not None:
+            self.life.visit_to, self.life.visit_side, self.life.visit_off = place
 
     def hold_still(self) -> None:
         """Motion off: no move plays. A call holds its arms up, eyes wide; anything else stands, eyes open."""
