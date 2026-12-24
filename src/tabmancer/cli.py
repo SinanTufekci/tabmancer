@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> None:
                                                             "on, off, or now")
     claude_updating.add_argument("action", nargs="?", choices=["on", "off", "now"])
     checking.add_argument("action", nargs="?", choices=["on", "off"])
-    wrapping = sub.add_parser("wrapped", help="Claude Code Wrapped: your week (or month, or all time) as a picture "
+    wrapping = sub.add_parser("wrapped", help="tabmancer Wrapped: your week (or month, or all time) as a picture "
                                               "to share; on or off: the dashboard's word on Fridays")
     wrapping.add_argument("action", nargs="?", choices=["on", "off"])
     wrapping.add_argument("--out", help="where to save the picture (default: Downloads)")
@@ -1028,7 +1028,7 @@ def print_report(days: float, save: bool) -> None:
 
 def save_wrapped(action: str | None, out: str | None, shape: str = "wide", where: str | None = None,
                  period: str = "week", slide: str = "summary", moving: bool = False, names: bool = False) -> None:
-    """Claude Code Wrapped: the week, the month or all of it saved as a picture (a GIF with moving),
+    """tabmancer Wrapped: the week, the month or all of it saved as a picture (a GIF with moving),
     or taken where it is shared; on/off: the Friday word."""
     from pathlib import Path
 
@@ -1052,7 +1052,7 @@ def save_wrapped(action: str | None, out: str | None, shape: str = "wide", where
         place = next(p for p in share.PLACES if p.label.lower() == where)
         folder = target if target is not None and target.suffix.lower() not in (".png", ".gif") else None
         done = share.share(place, week, colour, folder, slide=slide, names=names)
-        print(f"Claude Code Wrapped, {wrapped.span(week).lower()}: saved as {done.path}\n{done.note}")
+        print(f"tabmancer Wrapped, {wrapped.span(week).lower()}: saved as {done.path}\n{done.note}")
         return
     kind = "gif" if moving else "png"
     data = wrapped.moving(week, colour, shape, slide, names) if moving else \
@@ -1064,7 +1064,7 @@ def save_wrapped(action: str | None, out: str | None, shape: str = "wide", where
         path = target
     else:
         path = card.save_data(data, wrapped.filename(week, shape, slide, kind))
-    print(f"Claude Code Wrapped, {wrapped.span(week).lower()}: saved as {path}")
+    print(f"tabmancer Wrapped, {wrapped.span(week).lower()}: saved as {path}")
     print(f"  I'm {name.title()}: {why.lower()}")
     for what, number, note in wrapped.tiles(week):
         print(f"  {what.lower():<17}{number:<14}{note.lower()}")

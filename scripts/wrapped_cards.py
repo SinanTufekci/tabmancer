@@ -1,4 +1,4 @@
-"""The README's Claude Code Wrapped pictures, from the demo's made-up week: docs/wrapped.png (the
+"""The README's tabmancer Wrapped pictures, from the demo's made-up week: docs/wrapped.png (the
 wide card that sums it up), docs/wrapped-story.png (the same as a story), docs/wrapped-slides.png
 (every slide, wide, on one sheet) and docs/wrapped-moving.gif (the tokens slide counting up, as g
 saves it). Rendered with the Option A desktop Hi-Res renderer (desktop/wrappedart.py). Nothing of

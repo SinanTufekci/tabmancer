@@ -1,4 +1,4 @@
-"""W: Claude Code Wrapped on the screen. The slides in real pixels where the terminal draws them,
+"""W: tabmancer Wrapped on the screen. The slides in real pixels where the terminal draws them,
 as large as fit in whole units; elsewhere the numbers in words. ← → go from slide to slide (who
 you were, the tokens, the time, the sessions, the tools, then the card that sums it up), 1 2 3 take
 the week, the month or all of the time kept, f turns it between the wide shape and the story one,
@@ -111,7 +111,7 @@ def in_words(week: wrapped.Week, accent: str, cramped: bool = False) -> Text:
     its sign and its name in a colour of its own."""
     name, why = wrapped.persona(week)
     muted = _hex(wrapped.MUTED)
-    out = Text.assemble(("CLAUDE CODE ", f"bold {TEXT}"), ("WRAPPED", f"bold {accent}"),
+    out = Text.assemble(("TABMANCER ", f"bold {TEXT}"), ("WRAPPED", f"bold {accent}"),
                         (f"   {wrapped.span(week)}\n\n", muted),
                         ("I'm ", f"bold {TEXT}"), (name.title(), f"bold {accent}"), (f"   {why.lower()}\n\n", muted))
     colours = [accent, *(_hex(hue) for hue in wrapped.HUES)]

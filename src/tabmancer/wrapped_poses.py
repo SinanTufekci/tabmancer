@@ -1,4 +1,4 @@
-"""Bit as each persona of Claude Code Wrapped (wrapped.persona): a pose, and what is round it."""
+"""Bit as each persona of tabmancer Wrapped (wrapped.persona): a pose, and what is round it."""
 
 from __future__ import annotations
 

@@ -1690,7 +1690,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         self.push_screen(StatsScreen(self.token_report, self.sessions, accent))
 
     def action_wrapped(self) -> None:
-        """W: Claude Code Wrapped, the last seven days as a card to share."""
+        """W: tabmancer Wrapped, the last seven days as a card to share."""
         if self.token_report is None:
             self.notify("Still counting tokens…", timeout=3)
             return

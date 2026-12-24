@@ -52,7 +52,7 @@ async def test_the_screen_goes_through_slides_periods_and_saves_one_moving(in_de
         assert screen.period == 0 and screen.week.whole
         await pilot.press("g")
         await wait_until(pilot, lambda: saved)
-        assert saved == [(b"GIF89a", f"claude-code-wrapped-{date.today().isoformat()}-all-time-tokens.gif")]
+        assert saved == [(b"GIF89a", f"tabmancer-wrapped-{date.today().isoformat()}-all-time-tokens.gif")]
 
 
 async def test_the_picture_follows_the_slide_the_shape_the_names_and_the_period(in_demo, monkeypatch):

@@ -1,4 +1,4 @@
-"""Claude Code Wrapped's slides: the week, the month or all of the time kept, each slide drawn in
+"""tabmancer Wrapped's slides: the week, the month or all of the time kept, each slide drawn in
 both shapes, the numbers counting up into a GIF, Bit in the pose of the week's name, and the
 screen's keys for all of it (← →, 1 2 3, n, g)."""
 
@@ -42,9 +42,9 @@ def test_each_period_has_its_words_and_its_file_name(in_demo):
     assert wrapped.words(weeks["week"]).startswith("My week with ")
     assert wrapped.words(weeks["month"]).startswith("My month with ")
     assert wrapped.words(weeks["all"]).startswith("Me and ")
-    assert wrapped.filename(weeks["week"]) == f"claude-code-wrapped-{today}.png"
-    assert wrapped.filename(weeks["month"], "story", "tokens") == f"claude-code-wrapped-{today}-month-tokens-story.png"
-    assert wrapped.filename(weeks["all"], slide="you", kind="gif") == f"claude-code-wrapped-{today}-all-time-you.gif"
+    assert wrapped.filename(weeks["week"]) == f"tabmancer-wrapped-{today}.png"
+    assert wrapped.filename(weeks["month"], "story", "tokens") == f"tabmancer-wrapped-{today}-month-tokens-story.png"
+    assert wrapped.filename(weeks["all"], slide="you", kind="gif") == f"tabmancer-wrapped-{today}-all-time-you.gif"
 
 
 def test_every_slide_is_drawn_in_both_shapes_for_every_period(in_demo):
@@ -119,7 +119,7 @@ def test_tabmancer_wrapped_saves_a_month_slide_as_a_gif(in_demo, tmp_path, capsy
 
     monkeypatch.setattr(wrapped, "moving", lambda week, accent, shape, slide, names=False, **_: b"GIF89a;")
     cli.main(["wrapped", "--period", "month", "--slide", "time", "--gif", "--out", str(tmp_path)])
-    saved = tmp_path / f"claude-code-wrapped-{date.today().isoformat()}-month-time.gif"
+    saved = tmp_path / f"tabmancer-wrapped-{date.today().isoformat()}-month-time.gif"
     assert saved.read_bytes() == b"GIF89a;" and "saved as" in capsys.readouterr().out
     cli.main(["wrapped", "--period", "all", "--story", "--out", str(tmp_path)])
-    assert (tmp_path / f"claude-code-wrapped-{date.today().isoformat()}-all-time-story.png").exists()
+    assert (tmp_path / f"tabmancer-wrapped-{date.today().isoformat()}-all-time-story.png").exists()

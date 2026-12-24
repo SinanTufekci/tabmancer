@@ -1,4 +1,4 @@
-"""Claude Code Wrapped: the last seven days counted (side by side sessions, the ones tabmancer
+"""tabmancer Wrapped: the last seven days counted (side by side sessions, the ones tabmancer
 brought back), drawn as a card in a pixel font and saved as a PNG; said on Fridays, once a week."""
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def test_the_font_draws_every_character_the_card_writes_and_a_letter_as_it_looks
                         (1, 9000.0), ("mcp__kicad__run_drc (MCP)", 1234), 9, 1, [5, 0, 3, 9, 1, 7, 2])
     week.models, week.output, week.files, week.calls = [("opus", 0.86), ("sonnet", 0.11), ("haiku", 0.03)], 991_000, 35, 432
     personas = [persona for sample in persona_weeks() for persona in wrapped.persona(sample)]
-    written = [wrapped.span(week), "CLAUDE CODE WRAPPED", "I'M ", "TOKENS A DAY", "MTWTFSS", "WHEN I WORKED",
+    written = [wrapped.span(week), "TABMANCER WRAPPED", "I'M ", "TOKENS A DAY", "MTWTFSS", "WHEN I WORKED",
                "0 6 12 18", wrapped.TAG, "TABMANCER · " + wrapped.REPO, *personas,
                *(part for tile in wrapped.tiles(week) for part in tile)]
     missing = {char for words in written for char in words.upper() + words.lower()} - set(card.FONT)
@@ -164,7 +164,7 @@ def test_the_week_gets_a_name_from_its_numbers_and_the_post_says_it():
     week.tokens, week.seconds = 55_757_442, 51_266.0
     post = wrapped.words(week)
     assert post.startswith("My week with tabmancer: 55.8M tokens, 14h 14m at work, 5 sessions side by side. "
-                           "I'm The Conductor. #ClaudeCodeWrapped")
+                           "I'm The Conductor. #tabmancerWrapped")
     assert post.endswith("https://github.com/SinanTufekci/tabmancer") and len(post) <= 280  # X's limit; Bluesky's is 300
     week.clis = [("codex", 55_757_442, 2, 51_266.0)]
     assert wrapped.words(week).startswith("My week with Codex:")
@@ -201,7 +201,7 @@ def test_each_place_opens_its_new_post_with_the_words_in_it():
 
     from tabmancer import share
 
-    words = "My week: 5 sessions & more #ClaudeCodeWrapped"
+    words = "My week: 5 sessions & more #tabmancerWrapped"
     for key, host in (("x", "x.com"), ("b", "bsky.app"), ("t", "www.threads.com")):
         place = next(p for p in share.PLACES if p.key == key)
         address = urlparse(share.page(place, words))
@@ -215,7 +215,7 @@ def test_tabmancer_wrapped_saves_a_story_and_shares(home, tmp_path, capsys, monk
     pages = []
     monkeypatch.setattr(share, "open_page", pages.append)
     cli.main(["wrapped", "--story", "--out", str(tmp_path)])
-    assert (tmp_path / f"claude-code-wrapped-{date.today().isoformat()}-story.png").exists()
+    assert (tmp_path / f"tabmancer-wrapped-{date.today().isoformat()}-story.png").exists()
     assert "I'm The" in capsys.readouterr().out
     cli.main(["wrapped", "--share", "bluesky", "--out", str(tmp_path)])
     assert pages[-1].startswith("https://bsky.app/intent/compose?text=") and "Bluesky is open" in capsys.readouterr().out
@@ -226,7 +226,7 @@ def test_tabmancer_wrapped_saves_the_picture_and_turns_the_friday_word_off(home,
 
     write(home, "a", [reply("a1", at(9), tools=["Bash"])])
     main(["wrapped", "--out", str(tmp_path)])
-    saved = tmp_path / f"claude-code-wrapped-{date.today().isoformat()}.png"
+    saved = tmp_path / f"tabmancer-wrapped-{date.today().isoformat()}.png"
     assert saved.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and "saved as" in capsys.readouterr().out
     main(["wrapped", "--out", str(tmp_path / "mine.png")])
     assert (tmp_path / "mine.png").exists()

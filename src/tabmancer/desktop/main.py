@@ -2621,7 +2621,7 @@ class MainWindow(QMainWindow):
         self.run_command(commands.Command("session", sid, target=sid))
 
     def wrapped_key(self) -> None:
-        """W: Claude Code Wrapped (WrappedDialog: wrappedwords.py's words, wrapped.py's card), over the
+        """W: tabmancer Wrapped (WrappedDialog: wrappedwords.py's words, wrapped.py's card), over the
         report the store counted; said while it has not counted yet."""
         snap = self.snap
         if snap is None or snap.report is None:

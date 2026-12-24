@@ -30,13 +30,13 @@ async def test_w_shows_the_card_in_pixels_saves_and_copies_it(fake_home, monkeyp
         assert app.screen.slide == "you"  # the slides start with who you were
         await pilot.press("s", "c")
         await pilot.pause(0.1)
-        assert saved == [(1200, f"claude-code-wrapped-{today}-you.png")] and copied == [675]
+        assert saved == [(1200, f"tabmancer-wrapped-{today}-you.png")] and copied == [675]
         await pilot.press("left")  # round to the last slide: the card that sums it up
         await pilot.pause(0.1)
         assert app.screen.slide == "summary" and shown.slide == "summary"
         await pilot.press("s")
         await pilot.pause(0.1)
-        assert saved[-1] == (1200, f"claude-code-wrapped-{today}.png")
+        assert saved[-1] == (1200, f"tabmancer-wrapped-{today}.png")
         await pilot.press("right", "right")
         assert app.screen.slide == "tokens"
         await pilot.press("escape")
@@ -68,10 +68,10 @@ async def test_f_turns_the_card_to_a_story_and_p_takes_it_where_it_is_shared(fak
         assert screen.shape == "story" and picture.shape == "story" and 0 < picture.unit() < 3
         await pilot.press("s")
         await pilot.pause(0.1)
-        assert saved[-1] == (1920, f"claude-code-wrapped-{date.today().isoformat()}-story.png")
+        assert saved[-1] == (1920, f"tabmancer-wrapped-{date.today().isoformat()}-story.png")
         await pilot.press("p")
         await pilot.pause(0.2)
-        assert isinstance(app.screen, ShareMenu) and "#ClaudeCodeWrapped" in str(app.screen.query_one("#share-words").render())
+        assert isinstance(app.screen, ShareMenu) and "#tabmancerWrapped" in str(app.screen.query_one("#share-words").render())
         await pilot.press("x")  # X: the wide card, whatever the screen shows, and a new post with the words
         await pilot.pause(0.2)
         assert app.screen is screen and saved[-1][0] == 675 and copied[-1] == 675
@@ -91,7 +91,7 @@ async def test_without_pixels_the_card_is_its_numbers_in_words(fake_home):
         await pilot.press("W")
         await pilot.pause(0.3)
         words = app.screen.query_one(CardPicture).render().plain
-        assert "CLAUDE CODE WRAPPED" in words and "side by side" in words and "s saves it" in words
+        assert "TABMANCER WRAPPED" in words and "side by side" in words and "s saves it" in words
 
 
 async def test_on_friday_the_dashboard_says_the_week_is_ready_once(fake_home, monkeypatch):

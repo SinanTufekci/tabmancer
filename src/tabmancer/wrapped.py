@@ -1,4 +1,4 @@
-"""Claude Code Wrapped: your week as a card to share, drawn in pixels like Bit and saved as a PNG.
+"""tabmancer Wrapped: your week as a card to share, drawn in pixels like Bit and saved as a PNG.
 
 The last seven days of Claude Code (or thirty, or all of the time kept: history.py), and who they
 make you: the conductor of sessions side by side,
@@ -48,7 +48,7 @@ TOKENS_A_PAGE = 400       # a page of about 300 words
 NIGHT, EARLY = (22, 23, 0, 1, 2, 3, 4), (5, 6, 7, 8)  # hours of the day
 FAMILY = re.compile(r"(fable|mythos|opus|sonnet|haiku)")
 GPT_MODEL = re.compile(r"(gpt-\d+(?:\.\d+)?|o[134](?:-mini|-pro)?)")
-TAG = "#ClaudeCodeWrapped"
+TAG = "#tabmancerWrapped"
 REPO = "github.com/SinanTufekci/tabmancer"
 
 # The card is a night sky: deep blue at the top going to purple, stars where nothing is written, and
@@ -899,7 +899,7 @@ def _wide(pen: _Pen, week: Week, accent: Colour, full: Week | None = None) -> No
     pen.keep_clear(8, 40, 112, 96)  # Bit
     pen.stars(70, 7)
     pen.glow(64, 92, 54, accent)  # first: nothing is drawn under it
-    shown = pen.text(150, 12, "CLAUDE CODE ", TEXT, 2, bold=True)
+    shown = pen.text(150, 12, "TABMANCER ", TEXT, 2, bold=True)
     pen.text(150 + shown + 2, 12, "WRAPPED", accent, 2, bold=True)
     pen.text(150, 30, span(week), MUTED)
     name, why = persona(full)
@@ -930,7 +930,7 @@ def _story(pen: _Pen, week: Week, accent: Colour, full: Week | None = None) -> N
     pen.keep_clear(0, 232, 360, 408)  # who, the numbers, the hours, the footer
     pen.stars(110, 11)
     pen.glow(180, 172, 92, accent, 0.38, 14)  # first: the words go over it
-    pen.centred(34, "CLAUDE CODE", TEXT, 3, bold=True)
+    pen.centred(34, "TABMANCER", TEXT, 3, bold=True)
     pen.centred(60, "WRAPPED", accent, 5, bold=True)
     pen.centred(102, span(week), MUTED)
     name, why = persona(full)
@@ -993,7 +993,7 @@ def _frame(pen: _Pen, week: Week, accent: Colour, slide: str, shape: str) -> Non
     if shape == "wide":
         pen.keep_clear(0, 0, 400, 24)
         pen.keep_clear(0, 200, 400, 25)
-        shown = pen.text(16, 12, "CLAUDE CODE ", TEXT, bold=True)
+        shown = pen.text(16, 12, "TABMANCER ", TEXT, bold=True)
         pen.text(16 + shown, 12, "WRAPPED", accent, bold=True)
         pen.right(384, 12, span(week), MUTED)
         pen.footer(16, 208, accent)
@@ -1001,9 +1001,9 @@ def _frame(pen: _Pen, week: Week, accent: Colour, slide: str, shape: str) -> Non
         return
     pen.keep_clear(0, 0, 360, 52)
     pen.keep_clear(0, 590, 360, 50)
-    words = "CLAUDE CODE WRAPPED"
+    words = "TABMANCER WRAPPED"
     left = (360 - card.text_width(words, 2)) // 2
-    shown = pen.text(left, 18, "CLAUDE CODE ", TEXT, 2, bold=True)
+    shown = pen.text(left, 18, "TABMANCER ", TEXT, 2, bold=True)
     pen.text(left + shown, 18, "WRAPPED", accent, 2, bold=True)
     pen.centred(36, span(week), MUTED)
     _dots(pen, 180, 596, slide, accent, centred=True)
@@ -1251,7 +1251,7 @@ def span(week: Week) -> str:
 
 
 def filename(week: Week, shape: str = "wide", slide: str = "summary", kind: str = "png") -> str:
-    """claude-code-wrapped-2026-11-09[-month][-tokens][-story].png"""
+    """tabmancer-wrapped-2026-11-09[-month][-tokens][-story].png"""
     span_word = "" if week.days == 7 and not week.whole else "-all-time" if week.whole else f"-{period(week).replace(' ', '-')}"
-    return (f"claude-code-wrapped-{week.last.isoformat()}{span_word}{'' if slide == 'summary' else '-' + slide}"
+    return (f"tabmancer-wrapped-{week.last.isoformat()}{span_word}{'' if slide == 'summary' else '-' + slide}"
             f"{'' if shape == 'wide' else '-' + shape}.{kind}")

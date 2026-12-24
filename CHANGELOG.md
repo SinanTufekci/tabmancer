@@ -16,6 +16,8 @@
   leaves the hint's line free, and a hint too long for the panel is one part shorter, not cut in the middle.
 - **Your own message's pixels have no lines between them** on a screen at 110, 125 or 150 %.
 - **The find box shows all its words**, and the new-team dialog opens tall enough for a team of four.
+- **Claude Code Wrapped is called tabmancer Wrapped**, as its cards already said: in the window, the terminal and
+  the docs, in the words to share (`#tabmancerWrapped`), and in a saved picture's name (`tabmancer-wrapped-…`).
 - **A Wrapped slide saved as a GIF has a clean dark ground.** Its soft light came out as rings of other colours;
   the GIF is up to twice as large for it.
 - **Stats: the cache pill counts what was written into the cache.** It said "Cache saved 100%" for nearly

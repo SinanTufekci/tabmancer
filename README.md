@@ -139,7 +139,7 @@ installed (`tabmancer doctor` says when).
 
 ![The stats' timeline: a lane for each team, a day opening in place into its hours](docs/stats-timeline.webp)
 
-- **Wraps your week up.** [Claude Code Wrapped](#claude-code-wrapped): your week, month or all
+- **Wraps your week up.** [tabmancer Wrapped](#tabmancer-wrapped): your week, month or all
   time as slides to post on X, Bluesky, Threads or your Instagram story, still or moving.
 - **Finds.** `/` finds a session by anything you or the agent said in it.
 - **Codex and Antigravity (experimental) too**, alongside Claude Code: what each session is doing,
@@ -151,10 +151,12 @@ status means, every key, writing to a session, background sessions, workspaces) 
 [teams](docs/teams.md) · [handing over](docs/handover.md) · [stats and reports](docs/stats.md) ·
 [setup and commands](docs/setup.md) · [how it works](docs/how-it-works.md)
 
-## Claude Code Wrapped
+<a id="claude-code-wrapped"></a>
+
+## tabmancer Wrapped
 
 <p align="center">
-  <img src="docs/wrapped-slides.png" alt="Claude Code Wrapped's eight slides from the demo's week: The Comeback Kid with Bit, 62.4M tokens by day, 15h 52m at work on a 24-hour dial, 14 sessions up to 4 at once, the top tools and models, 11 projects, the milestones, and the summary card" width="100%">
+  <img src="docs/wrapped-slides.png" alt="tabmancer Wrapped's eight slides from the demo's week: The Comeback Kid with Bit, 62.4M tokens by day, 15h 52m at work on a 24-hour dial, 14 sessions up to 4 at once, the top tools and models, 11 projects, the milestones, and the summary card" width="100%">
 </p>
 <p align="center">
   <img src="docs/wrapped-moving.gif" alt="The tokens slide as a GIF: the numbers and the bars count up, then hold" width="64%">

@@ -32,7 +32,7 @@
   Counted from the session files on disk; no model call.
 - **A report to share.** Claude writes up what got done and what is open in each
   project over the week, with the numbers, as Markdown you can paste anywhere.
-- **Claude Code Wrapped.** Your week, month or all time across Claude Code, Codex and Antigravity
+- **tabmancer Wrapped.** Your week, month or all time across Claude Code, Codex and Antigravity
   as **8 animated slides**: collector persona (with Chronotype & RPG Class badges), tokens (with
   cache/input/output anatomy), 24-hour chronotype dial + weekday rhythm, parallel sessions orbit +
   depth, top 5 tool XP bars + models, top projects & file types (`n` reveals project names),

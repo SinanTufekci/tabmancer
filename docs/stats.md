@@ -146,7 +146,9 @@ the top bar and the Plan limits tab show.
 Each session file is read once. After that, only what was added since is read, so the
 count stays current every minute at next to no cost.
 
-## Claude Code Wrapped
+<a id="claude-code-wrapped"></a>
+
+## tabmancer Wrapped
 
 Your week, your month or all of your time across Claude Code, Codex and Antigravity as **8
 animated slides** to share (drawn in 24-bit HiDPI in the desktop window, and in pixels in the
@@ -212,7 +214,7 @@ tabmancer wrapped --period all --gif --story       # all time, moving, for a sto
 | `i` | Instagram | the story card saved and copied, and its folder opened, with instagram.com: Instagram has no link for a new post, and stories are mostly posted from the phone |
 | `w` | the words | copies what the post says, for anywhere else |
 
-The words say the week in a line and the name it gave you, with `#ClaudeCodeWrapped` and where
+The words say the week in a line and the name it gave you, with `#tabmancerWrapped` and where
 the card comes from; they fit X's 280 characters and Bluesky's 300. No platform takes a
 picture through a link, which is why the card goes on the clipboard. Nothing is posted until you
 post it. LinkedIn is not in the list: it has no documented way to start a post with words in it
