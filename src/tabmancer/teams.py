@@ -33,7 +33,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import askhook, clis, picks, router, teambus
+from . import askhook, claudeupdate, clis, picks, router, teambus, wakehook
 from .config import Busy, config_dir, locked, read_json, write_json
 from .launch import Launch, Mode, team_window
 from .sessions import (
@@ -701,9 +701,11 @@ def keep_lineup(name: str, members: str | None, tries: int | None = None) -> Non
 
 
 def settings_file() -> Path:
-    """For team members only: lets messages from other sessions in, and notes what a member asks you (askhook)."""
+    """For team members only: lets messages from other sessions in, notes what a member asks you (askhook), and
+    wakes an idle one for a team message (wakehook)."""
     path = config_dir() / SETTINGS_FILE
-    settings = {"crossSessionInbound": "accept", "hooks": askhook.hooks(config_dir() / askhook.FOLDER)}
+    settings = {"crossSessionInbound": "accept", "hooks": {**askhook.hooks(config_dir() / askhook.FOLDER),
+                                                             **wakehook.hooks(config_dir(), claudeupdate.installed())}}
     if read_json(SETTINGS_FILE) != settings:  # none yet, an earlier version's, or tabmancer moved to another Python
         write_json(SETTINGS_FILE, settings)
     return path

@@ -420,6 +420,7 @@ class MemberView:
     git: dict | None = None  # its folder's (its worktree's): {"branch", "changed": files, "ahead": commits}
     bus: dict | None = None  # {"runner": bool, "listening": bool, "since": datetime | None}; None off the bus
     asks: str = ""  # the question on its screen for you now, in short, as SessionView's; "" for none
+    held: str = ""  # why no team message wakes it until you write to it (teambus.held); "" while it works
 
 
 @dataclass
@@ -627,6 +628,9 @@ def team_view(state: TeamState, tokens: dict, sessions: dict[str, Session], *,
         if said is not None:
             view.last = MessageView(said.at, said.sender, said.receiver, " ".join((said.summary or said.text).split()))
         if now is not None:
+            if (team.uses_bus and member.cli == "claude" and now.exit is Exit.RUNNING
+                    and now.live_state.lower() not in BUSY_STATES):
+                view.held = teambus.held(team.name, team.session_name(member))
             view.cap = teams.cap_of(now.session_id, team)
             view.context = context_share(now, view.cap)
             if (use := tokens.get(now.session_id)) is not None:

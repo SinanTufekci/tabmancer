@@ -17,7 +17,7 @@ from PySide6.QtCore import QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from tabmancer import demo, shutdowns, wake
+from tabmancer import demo, shutdowns, wake, wakehook
 from tabmancer.actions import Told
 from tabmancer.desktop import frame, look, main
 
@@ -111,3 +111,17 @@ def test_a_team_off_the_bus_has_nothing_to_wake(shown, monkeypatch):
     monkeypatch.setattr(shown, "_bus_member", lambda session_id: None)
     monkeypatch.setattr(wake, "offer", lambda view, session: wake.Offer())
     assert shown.wake_offer(sid) is None
+
+
+def test_the_setting_turns_waking_off_and_on_and_says_when_it_was_not_saved(shown, monkeypatch):
+    assert shown.waking in shown.menus_by_group["Settings and the rest"].actions()
+    assert shown.waking.text() == "Wake idle members for team messages" and shown.waking.isChecked()  # on by default
+    said = []
+    monkeypatch.setattr(shown, "say", lambda words, *a: said.append(words))
+    shown.waking.trigger()
+    assert not wakehook.enabled() and "no longer wake" in said[-1]
+    shown.waking.trigger()
+    assert wakehook.enabled() and "at most 10 times an hour" in said[-1]
+    monkeypatch.setattr(wakehook, "set_enabled", lambda on: False)
+    shown.waking.trigger()
+    assert shown.waking.isChecked() and said[-1].startswith("Not saved")

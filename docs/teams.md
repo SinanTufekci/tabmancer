@@ -249,6 +249,16 @@ A pure Claude Code team keeps using Claude Code's own `SendMessage`/`ListAgents`
 - `tabmancer team listen <team> <me>` runs as a background command (`run_in_background` in Claude Code, `WaitMsBeforeAsync` in `agy`) and exits the instant a message arrives, automatically waking the idle session with no polling;
 - `tabmancer team who <team>` shows every member's CLI and whether it is open, listening or closed.
 
+A member that ends its turn without its listen would not hear the team any more. On such a team a Claude Code member wakes by itself all the same: a hook in the settings file tabmancer starts it with waits beside the idle session, with no model and no tokens, and hands it the message as a new turn.
+
+- It only stands in. As soon as the member's own listen is there, the hook leaves the messages to it.
+- A member you stopped with `Esc` stays stopped, a listen left running included: it gets its messages after you have written to it again. (Holding a listen back takes Claude Code 2.1.335 or later.)
+- After 10 such wakes within an hour without a word from you, it waits until you write to it (not until the hour is over). Its card says so, and so does the answer to whoever writes to it. Messages its own listen brings are not counted.
+- A message the hook hands over counts as read only once the member's new turn has begun.
+- Each waiting member keeps one small Python process (about 21 MB). Turn it all off with **Settings ▸ Wake idle members for team messages**, or with `{"wake_members": false}` in tabmancer's `config.json`.
+
+A member that sits idle with unread mail all the same (an Antigravity one, one you stopped, one at its 10 wakes, or with the setting off) has **Wake** on its card and in its menu in Space, on Windows: one line typed into its tab, at its prompt only. Words half typed there go with it.
+
 Each `@agy` member opens in its own tab with `agy --mode auto --add-dir <bus>`, discovers new
 sessions and refreshes transcripts every two seconds, tracks live open/idle/working state and tool
 actions (`last_action`), detects quota resets from `step_type=17` errors, reads `transcript.jsonl`

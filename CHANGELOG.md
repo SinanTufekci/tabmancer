@@ -84,6 +84,10 @@
   faces stand in the Teams panel and a team's picture. The rings and glows round teams and dots are gone, and
   everything is drawn sharp at any zoom.
 
+- **An idle Claude Code member of a team on the bus wakes by itself for a message**, also when it ended its turn
+  without its listen: a hook waits beside it, with no model and no tokens, and starts a turn with the message.
+  Never one you stopped with `Esc`, until you write to it again, and at most 10 times an hour without a word from
+  you. For members opened from now on; off with Settings ▸ Wake idle members for team messages.
 - **A member that is idle and does not listen no longer leaves its mail lying unseen.** `tabmancer team send` and
   the `team_send` tool tell the sender that nobody has read it, and the member's card and its dot's menu in Space
   have `Wake`: one line typed into its tab, at its prompt only, so that it listens again and reads its mail. Off,

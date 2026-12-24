@@ -57,7 +57,8 @@ def _pid(session: Session, sure: bool = False) -> int | None:
 def offer(member: MemberView, session: Session | None) -> Offer | None:
     """The Wake click of a member; None where there is nothing to wake: no mail, it listens, works, asks you
     something, is at its limit or closed, or is Codex's."""
-    if (session is None or not member.unread or member.cli == "codex" or (member.bus or {}).get("listening")
+    if (session is None or not member.unread or member.cli == "codex"
+            or ((member.bus or {}).get("listening") and not member.held)
             or session.exit is not Exit.RUNNING or session.status is Status.BACKGROUND
             or session.live_state.lower() not in handover.IDLE or at_limit(session)):
         return None
@@ -105,7 +106,7 @@ def wake(team: teams.Team, member: teams.Member, session: Session) -> Told:
     waiting = len(teambus.unread(team.name, who))
     if not waiting:
         return Told(f"{who} has read its messages meanwhile.", seconds=5)
-    if teambus.listener(team.name, who) is not None:
+    if teambus.listener(team.name, who) is not None and not teambus.held(team.name, who):
         return Told(f"{who} listens again: its messages are on their way to it.", seconds=5)
     if time.monotonic() - _woken.get(session.session_id, -AGAIN) < AGAIN:
         return Told(f"{who} was woken a moment ago.", seconds=5)
@@ -130,10 +131,18 @@ def deaf(team: teams.Team | None, sender: str, to: str) -> str:
     for wait in (0.0, SETTLES):
         if asked:
             time.sleep(wait)
-        asked = [m for m in asked if m.cli != "codex" and teambus.listener(team.name, m.name) is None
+        asked = [m for m in asked if m.cli != "codex"
+                 and (teambus.listener(team.name, m.name) is None or teambus.held(team.name, m.name))
                  and teambus.unread(team.name, m.name) and _at_prompt(team, m, None)]
     if not asked:
         return ""
+    waits = {m.name: why for m in asked if (why := teambus.held(team.name, m.name))}
+    told = [f"{name} reads this once its user writes to it "
+            + ("(they stopped it)." if why.startswith("stopped") else "(it was woken too often).")
+            for name, why in waits.items()]  # no other session is told how to wake these
+    asked = [m for m in asked if m.name not in waits]
+    if not asked:
+        return " ".join(told)
     names = [m.name for m in asked]
     one = len(asked) == 1
     said = (f"{names[0] if one else ' and '.join([', '.join(names[:-1]), names[-1]])} {'is' if one else 'are'} idle and "
@@ -142,4 +151,4 @@ def deaf(team: teams.Team | None, sender: str, to: str) -> str:
     claudes = [team.session_name(m) for m in asked if m.cli == "claude"]
     if me is not None and me.cli == "claude" and claudes:
         said += f" Your SendMessage tool wakes {', '.join(claudes)}."
-    return said + " The user can: Wake on its card in tabmancer, or a word in its tab."
+    return " ".join([*told, said, "The user can: Wake on its card in tabmancer, or a word in its tab."])

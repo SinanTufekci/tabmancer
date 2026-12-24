@@ -641,10 +641,35 @@ def listener(team: str, member: str) -> dict | None:
     return claim if claim and _alive(claim) else None
 
 
+def _wakes_path(team: str, member: str) -> Path:
+    return team_dir(team) / "wakes" / f"{normalize_member(team, member)}.json"
+
+
+def read_wakes(team: str, member: str) -> dict:
+    """What wakehook keeps of a Claude Code member: {"session", "stopped": you ended its turn, "wakes": when it was
+    woken, "capped": too often, "read": how far its transcript was looked through for words of yours}; {} for none."""
+    return _read_json_file(_wakes_path(team, member))
+
+
+def write_wakes(team: str, member: str, kept: dict) -> None:
+    _atomic_write_json(_wakes_path(team, member), kept)
+
+
+def held(team: str, member: str) -> str:
+    """Why no message wakes a member until you write to it; "" for one that hears them."""
+    kept = read_wakes(team, member)
+    if kept.get("stopped"):
+        return "stopped by you, waits for you"
+    if kept.get("capped") and listener(team, member) is None:  # its own listen still brings them
+        return f"woken {len(kept.get('wakes') or [])} times in an hour, waits for you"
+    return ""
+
+
 def listen(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEOUT,
            poll: float = POLL_SECONDS, since: datetime | None = None,
            watch_pid: int | None = None, ack: bool = True,
-           stop: Callable[[], bool] | None = None, report: dict | None = None) -> list[dict]:
+           stop: Callable[[], bool] | None = None, report: dict | None = None, hook: bool = False,
+           hold: Callable[[], bool] | None = None) -> list[dict]:
     """Wait until unread message(s) arrive for `member` and return them: marked delivered with
     ack, else left for the caller to mark once they are out (`ack()`).
 
@@ -656,10 +681,14 @@ def listen(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEOUT,
     A bus folder it may read but not write (agy's terminal sandbox) does not stop it: it waits
     without a claim (nobody sees it listening, and it is never superseded) and says so in
     `report["claimed"]`.
+
+    hook: wakehook's, which stands in for the member's own listen (its claim says so). hold: while true,
+    what is there stays where it is.
     """
     who = normalize_member(team, member)
     token = uuid.uuid4().hex
-    claim = {**_pid_info(os.getpid()), "token": token, "since": _now_iso()}
+    claim = {**_pid_info(os.getpid()), "token": token, "since": _now_iso(),
+             **({"hook": True} if hook else {})}
     try:
         _write_claim(team, who, claim)
         claimed = True
@@ -701,7 +730,7 @@ def listen(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEOUT,
                 owned = mine() if ready else True
                 if owned is False:
                     raise Superseded(who)
-                if owned is None:  # not sure it is still ours: not delivered, looked at again next poll
+                if owned is None or (ready and hold is not None and hold()):  # not sure it is still ours, or held: looked at again next poll
                     last_stat = None
                 elif ready:
                     if ack:
@@ -962,7 +991,8 @@ def listen_command(team: str, member: str, timeout: float = DEFAULT_LISTEN_TIMEO
     report: dict = {}
     try:
         # It lives as long as its agent: the shell between them is not the agent.
-        arrived = listen(team, who, timeout=timeout, since=since, watch_pid=agent_pid(), ack=False, report=report)
+        arrived = listen(team, who, timeout=timeout, since=since, watch_pid=agent_pid(), ack=False, report=report,
+                         hold=lambda: bool(read_wakes(team, who).get("stopped")))
     except Superseded:
         print(f"[superseded] A newer listen for {who} on team {team} is waiting for {who}'s messages; "
               "it delivers them. Nothing to do here: do not start another.")

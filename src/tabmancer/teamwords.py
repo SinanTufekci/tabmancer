@@ -198,6 +198,8 @@ def facts(member: VM.MemberView) -> list[Part]:
             out.append(("bus: not listening", AMBER))
     if member.unread:
         out.append((f"{member.unread} unread", AMBER))
+    if member.held:
+        out.append((member.held, AMBER))
     if member.git:
         git = member.git
         words = git.get("branch") or "git"

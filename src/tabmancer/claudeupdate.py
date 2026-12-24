@@ -29,6 +29,7 @@ VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 _lock = threading.RLock()  # one update at a time: the dashboard's, or a launch waiting for it
 _tried = False            # asked in this process already: never twice, whatever came of it
+_versions: dict[tuple[str, int, int], str] = {}  # (claude, its file's time and size) -> what it says it is
 _elsewhere = False        # another process (the dashboard) owns updates: this one never asks
 
 
@@ -97,6 +98,22 @@ def _quiet(claude: str, *args: str, timeout: float) -> subprocess.CompletedProce
     return subprocess.run([claude, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=timeout, check=False, env=clean_env(),
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def installed() -> str:
+    """The version of the claude that a session opened now runs on; "" when it cannot be told. Asked once for each
+    claude there is: an update puts another file in its place."""
+    claude = shutil.which("claude")
+    if claude is None:
+        return ""
+    try:
+        stat = os.stat(claude)
+    except OSError:
+        return ""
+    key = (claude, stat.st_mtime_ns, stat.st_size)
+    if key not in _versions:
+        _versions[key] = version(claude)
+    return _versions[key]
 
 
 def version(claude: str) -> str:

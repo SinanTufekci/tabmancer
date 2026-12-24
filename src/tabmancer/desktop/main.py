@@ -116,6 +116,7 @@ from .. import (
     typein,
     updates,
     wake,
+    wakehook,
     workspaces,
     workspacewords,
 )
@@ -240,6 +241,10 @@ NONE_ACTS = "No dashboard acts now: this window takes over in a few seconds."
 CLEAN_UP = "Free disk space…"
 CLEAN_UP_TIP = f"Old sessions to the {diskclean.BIN}, biggest first, as tabmancer cleanup does"
 CLEAN_UP_DEMO = "Not in the demo: its sessions are made up"
+# Settings ▸ Wake idle members for team messages: wakehook, a hook of each Claude Code member's
+WAKING = "Wake idle members for team messages"
+WAKING_TIP = (f"A Claude Code member of a team that sits idle wakes when a message comes for it: a turn of its own, at most "
+              f"{wakehook.MOST} an hour until you write to it. Never one you stopped with Esc. Members opened from now on")
 # Settings ▸ Desktop shortcut: `tabmancer shortcut` in the window (Windows), made on a thread (PowerShell writes it)
 SHORTCUT = "Desktop shortcut"
 SHORTCUT_TIP = ("Put tabmancer's shortcut on the desktop, or make it again, as tabmancer shortcut does: Bit's head on "
@@ -1038,6 +1043,13 @@ class MainWindow(QMainWindow):
         cleaning.setEnabled(not self.demo)  # it reads and moves what is on the disk
         cleaning.triggered.connect(self.clean_up)
         settings.addAction(cleaning)
+        self.waking = QAction(WAKING, self)
+        self.waking.setCheckable(True)
+        self.waking.setChecked(wakehook.enabled())
+        self.waking.setToolTip(WAKING_TIP)
+        self.waking.setStatusTip(WAKING_TIP)
+        self.waking.triggered.connect(self.set_waking)
+        settings.addAction(self.waking)
         shortcut = QAction(SHORTCUT, self)
         windows = shortcut_offered()
         shortcut.setToolTip(SHORTCUT_TIP if windows and not self.demo else
@@ -3455,6 +3467,16 @@ class MainWindow(QMainWindow):
                 if sess is not None and sess.session_id == session_id:
                     return name, member_name
         return None
+
+    def set_waking(self, on: bool) -> None:
+        """Settings ▸ Wake idle members for team messages: read by each member's hook as it fires (wakehook)."""
+        if not wakehook.set_enabled(on):
+            self.waking.setChecked(wakehook.enabled())
+            self.say(NOT_SAVED, 8)
+            return
+        self.say("An idle Claude Code member wakes by itself for a team message, at most "
+                 f"{wakehook.MOST} times an hour without a word from you." if on else
+                 "Members no longer wake by themselves; their own listen goes on as before.", 7)
 
     def wake_offer(self, session_id: str) -> wake.Offer | None:
         """The Wake click of a team's member: it has mail, sits at its prompt and does not listen; None: none to show."""

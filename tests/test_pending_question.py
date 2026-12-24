@@ -180,7 +180,7 @@ def asked_folder() -> Path:
 
 def test_a_members_settings_carry_the_hook_and_running_it_gives_the_words(read, tmp_path, asked_folder):
     given = json.loads(teams.settings_file().read_text(encoding="utf-8"))
-    assert given["crossSessionInbound"] == "accept" and list(given["hooks"]) == ["PreToolUse"]
+    assert given["crossSessionInbound"] == "accept" and "PreToolUse" in given["hooks"]
     [entry] = given["hooks"]["PreToolUse"]
     assert entry["matcher"] == "AskUserQuestion|ExitPlanMode"  # no other tool runs anything
     [hook] = entry["hooks"]

@@ -65,6 +65,7 @@ words = {team.name: {member.name: teamwords.member_status_words(member) for memb
 view = VM.to_json(snap.view)
 for row in (*view["sessions"], *(member for team in view["teams"] for member in team["members"])):
     assert row.pop("asks") == ""  # newer than the goldens; the demo asks nothing
+    assert row.pop("held", "") == ""  # a member's, newer too
 parts = G.mask({"view": view, "rows": rows, "detail": detail, "members": words}, G.masks(home))
 print("GOLDEN " + json.dumps(parts, ensure_ascii=False))
 '''
