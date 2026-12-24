@@ -8,7 +8,6 @@ underlying Canvas Space. UpdateBubble never executes arbitrary commands from the
 
 from __future__ import annotations
 
-import threading
 import webbrowser
 from dataclasses import dataclass
 
@@ -24,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, updates
+from .. import __version__, updates, updating
 from . import look
 
 
@@ -363,18 +362,22 @@ class UpdateBubble(QWidget):
 
     closed = Signal()
     celebrated = Signal()
-    _upgrade_done = Signal(object)  # updates.Upgraded
+    restart = Signal()  # 'Restart now', and the new version is in place: the window closes and opens again
+    moved = Signal(object)  # updating.Progress, from its thread
 
     TAIL_H = 12
     SHADOW_PAD = 10
 
-    def __init__(self, parent: QWidget, accent: str, version: str, command: str) -> None:
+    def __init__(self, parent: QWidget, accent: str, version: str, command: str,
+                 updater: updating.Updater | None = None) -> None:
+        """updater: the window's own, which outlives this bubble and tells the window (show_progress is given on)."""
         super().__init__(parent)
         self.accent = accent
         self.version = version
         self.command = command
         self.argv = updates.upgrade_argv()
-        self._running = False
+        self.updater = updater or updating.Updater(version, self.moved.emit)
+        self.moved.connect(self.show_progress)
         self._pop = 1.0
         self._pop_steps = 12
         self._pop_idx = 12
@@ -387,7 +390,6 @@ class UpdateBubble(QWidget):
         self.setObjectName("bit-update-bubble")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFixedWidth(428)
-        self._upgrade_done.connect(self._on_upgrade_done)
 
         pad = self.SHADOW_PAD
         root = QVBoxLayout(self)
@@ -561,7 +563,14 @@ class UpdateBubble(QWidget):
         self.update()
 
     def _trigger_update(self) -> None:
-        if self._running:
+        stage = self.updater.progress.stage
+        if stage in ("ready", "restart_waits"):
+            self.updater.restart(self.restart.emit)
+            return
+        if stage in ("preparing", "trying"):
+            self.updater.cancel()
+            return
+        if stage in ("swapping", "restarting"):
             return
         if not self.argv:
             QApplication.clipboard().setText(self.command)
@@ -569,32 +578,36 @@ class UpdateBubble(QWidget):
             self.update_btn.setText("Copied ✓")
             self.celebrated.emit()
             return
-        self._running = True
-        self.update_btn.setEnabled(False)
-        self.update_btn.setText("Updating…")
-        self.later_btn.setEnabled(False)
-        self.detail_lbl.setText(f"Running {self.command}…")
-        threading.Thread(target=lambda: self._upgrade_done.emit(updates.upgrade(self.version)), daemon=True,
-                         name="tabmancer-upgrade").start()
+        self.updater.start()
 
-    def _on_upgrade_done(self, done: updates.Upgraded) -> None:
-        self._running = False
-        self.later_btn.setEnabled(True)
-        if done.ok:
-            self.title_lbl.setText(f"Updated to tabmancer {done.version}!")
-            self.detail_lbl.setText("Restart tabmancer whenever you're ready to run the new version.")
-            self.update_btn.setText("Done ✓")
-            self.later_btn.setText("Close")
-            self.celebrated.emit()
-        else:
-            self.title_lbl.setText("The update did not work")
-            self.detail_lbl.setText(f"{done.why}\nTo do it by hand, close tabmancer and run the command above.")
-            self.command = done.command or self.command
+    def show_progress(self, now: updating.Progress) -> None:
+        """Where the update is, in words, and what the button does there."""
+        title = {"preparing": f"Getting tabmancer {now.version} ready…", "trying": "Trying the new version…",
+                 "ready": f"tabmancer {now.version} is ready", "swapping": "Putting the new version in place…",
+                 "restarting": "Restarting…", "restart_waits": f"Updated to tabmancer {now.version}!",
+                 "failed": "The update did not work",
+                 "cancelled": f"Hey! tabmancer {self.version} is out — want to update?"}.get(now.stage)
+        if title is None:
+            return
+        self.title_lbl.setText(title)
+        said = {"preparing": "\n".join(f"{p.name}{f' {p.mb:g} MB' if p.mb else ''}{' ✓' if p.done else ''}"
+                                       for p in now.parts) or "You can go on working.",
+                "trying": "It is started once on the side.",
+                "ready": "\n".join(f"· {line}" for line in now.news) or "It is put in place when you restart.",
+                "swapping": "This cannot be stopped.", "restart_waits": "Restart to run it.",
+                "failed": f"{now.why}\nTo do it by hand, close tabmancer and run the command above.",
+                "cancelled": "Called off: nothing was changed."}
+        self.detail_lbl.setText(said.get(now.stage, ""))
+        self.update_btn.setText({"preparing": "Cancel", "trying": "Cancel", "ready": "Restart now", "failed": "Copy command",
+                                 "restart_waits": "Restart now", "cancelled": "Update now"}.get(now.stage, "Updating…"))
+        self.update_btn.setEnabled(now.stage not in ("swapping", "restarting"))
+        self.later_btn.setEnabled(now.stage not in ("swapping", "restarting"))
+        if now.stage == "failed":
+            self.command = now.command or self.command
             self.cmd_lbl.setText(self.command)
             self.argv = None
-            self.update_btn.setEnabled(True)
-            self.update_btn.setText("Copy command")
-            self.later_btn.setText("Close")
+        elif now.stage == "ready":
+            self.celebrated.emit()
         self.adjustSize()
         self._steady_size = self.size()
         self.anchor_over(self._last_bit_rect)

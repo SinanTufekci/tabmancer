@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from rich.console import Group, RenderableType
-from rich.markdown import Markdown
 from rich.table import Table
 from rich.text import Text
 
@@ -739,6 +738,8 @@ def render_report(entry: dict | None, current: bool, days: int, writing: bool, a
                          "session list shows is sent: titles, prompts, last replies, summaries, file names. "
                          "The report is saved as Markdown in your Downloads folder; c copies it.", style=MUTED)]
         return Group(*out)
+    from rich.markdown import Markdown  # slow to load, and only a report needs it
+
     written = datetime.fromisoformat(entry["at"])
     note = (f"Written {written:%a %d %b %H:%M}. " + ("" if current else "Sessions have changed since: r writes "
                                                      "it again. ") + "c copies it.")

@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -138,19 +139,21 @@ def run(claude: str | None = None, timeout: float = TIMEOUT) -> Outcome:
         if not claude:
             return Outcome(False, "", "", "claude is not on PATH")
         before = version(claude)
+        began = time.monotonic()
         try:
             done = _quiet(claude, "update", timeout=timeout)
         except subprocess.TimeoutExpired:
             return Outcome(False, before, before, f"no answer in {timeout // 60:g} minutes")
         except (OSError, subprocess.SubprocessError) as error:
             return Outcome(False, before, before, str(error))
+        seconds = round(time.monotonic() - began, 1)
         after = version(claude) or before
         if done.returncode != 0:
             return Outcome(False, before, after, _last_line(done.stderr or done.stdout) or f"exit {done.returncode}")
         outcome = Outcome(True, before, after)
         try:
             write_json(STATE, {"day": date.today().isoformat(), "at": datetime.now().isoformat(timespec="seconds"),
-                               "before": before, "after": after}, indent=2)
+                               "before": before, "after": after, "seconds": seconds}, indent=2)
         except OSError:
             pass  # asked again tomorrow's first time instead
         return outcome

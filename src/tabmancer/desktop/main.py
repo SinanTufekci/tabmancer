@@ -54,6 +54,7 @@ beside them; the menu key (or Shift+F10) offers it for the one picked.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import sys
 import threading
@@ -115,6 +116,7 @@ from .. import (
     toast,
     typein,
     updates,
+    updating,
     wake,
     wakehook,
     workspaces,
@@ -443,6 +445,7 @@ class FilterBox(QLineEdit):
 
 
 class MainWindow(QMainWindow):
+    update_moved = Signal(object)  # updating.Progress, from the update's thread
     quit_now = Signal()  # tabmancer quit (the window closed for good, not to the tray): run ends the app
 
     def __init__(self, *, store: Callable[[], DashboardStore] = watching_store, poll_ms: int = POLL_MS,
@@ -482,6 +485,8 @@ class MainWindow(QMainWindow):
         self._update_checker: threading.Thread | None = None
         self._tour: tour.TourOverlay | None = None
         self._update_bubble: tour.UpdateBubble | None = None
+        self.updater: updating.Updater | None = None  # the update asked for: it outlives its bubble
+        self.reopening = False  # 'Restart now': once closed, the window opens again (run)
         self._update_spotlight: tour.UpdateSpotlight | None = None
         self._pending_update: tuple[str, str] | None = None
         self.nothing_yet = False  # the first reading found no session
@@ -3008,7 +3013,12 @@ class MainWindow(QMainWindow):
         sw, sh = round(bitpet.SPRITE_W * zoom), round(bitpet.SPRITE_H * zoom)
         anchor_rect = (QRect(target_local.x() - sw // 2, target_local.y() - sh // 2 + 4, sw, sh)
                        if flew else (self.pet.at if not self.pet.at.isNull() else None))
-        bubble = tour.UpdateBubble(self, self.accent, version, command)
+        if self.updater is None or self.updater.progress.stage in ("", "failed", "cancelled"):
+            self.updater = updating.Updater(version, self.update_moved.emit)
+        bubble = tour.UpdateBubble(self, self.accent, version, command, self.updater)
+        bubble.show_progress(self.updater.progress)  # one got ready before "Later"
+        self.update_moved.connect(bubble.show_progress)
+        bubble.restart.connect(self.restart_for_update)
         bubble.closed.connect(self._update_bubble_closed)
         bubble.celebrated.connect(self.pet.celebrate_closeup)
         self._update_bubble = bubble
@@ -4046,9 +4056,19 @@ class MainWindow(QMainWindow):
             self.come_forward()
         self.close()
 
+    def restart_for_update(self) -> None:
+        """The new version is in place: the window closes its own way, asking what it always asks, and run opens it
+        again."""
+        self.reopening = True
+        self.quit_key()
+
     def stay(self) -> None:
         """The close asked about was not wanted: X goes to the tray again."""
         self.quitting = False
+        if self.reopening:
+            self.reopening = False
+            if self.updater is not None:
+                self.updater.stayed()
 
     def ask_to_close(self) -> None:
         """The handovers queued here, by name: closed anyway (accepted), they are dropped; else nothing changes."""
@@ -4117,6 +4137,8 @@ def run(demo: bool = False, days: float = DAYS, include_all: bool = False, view:
             if view:
                 window.set_view(view)
             window.show()
+            if not demo:  # an update got ready and never put in place
+                threading.Thread(target=updating.tidy, daemon=True, name="tabmancer-update-tidy").start()
             code = app.exec()
             if not window.closed:  # the app was told to quit (a logoff, say), the window not closed: closed
                 window.leaving = True  # now, never to the tray, its lock let go and its layout kept; nothing
@@ -4132,3 +4154,6 @@ def run(demo: bool = False, days: float = DAYS, include_all: bool = False, view:
                 window.deleteLater()  # gone here, on the GUI thread: never freed by a collection on another one
             told.deleteLater()
             QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+            if window is not None and window.reopening and window.closed and not demo:
+                with contextlib.suppress(OSError):  # it is up to date all the same, and opened by hand
+                    updating.reopen(["--days", f"{days:g}", *(["--all"] if include_all else [])])

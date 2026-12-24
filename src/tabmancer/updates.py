@@ -17,7 +17,6 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -73,6 +72,8 @@ def ask_pypi(timeout: float = 5) -> str | None:
     """The latest version on PyPI, or None when it cannot be asked (offline, a proxy...)."""
     if not PYPI.startswith("https://"):
         return None
+    import urllib.request  # slow to load, and asked once a day
+
     request = urllib.request.Request(PYPI, headers={"Accept": "application/json", "User-Agent": "tabmancer"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as reply:
@@ -209,20 +210,21 @@ def _step_aside() -> None:
             old.rename(there)
 
 
-def _starts() -> tuple[str, str]:
-    """(the version installed now, "") from a fresh start of the window's code, or ("", why it does not start)."""
+def starts(python: Path | None = None) -> tuple[str, str]:
+    """(the version installed now, "") from a fresh start of the window's code, or ("", why it does not start). python:
+    another install's, such as one got ready aside (updating)."""
     try:
         done = subprocess.run(
-            [sys.executable, "-c", "import tabmancer, tabmancer.desktop.main; print(tabmancer.__version__)"],
+            [str(python or sys.executable), "-c", "import tabmancer, tabmancer.desktop.main; print(tabmancer.__version__)"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=START_SECONDS, check=False,
             cwd=sys.prefix, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as error:
         return "", str(error)
     found = done.stdout.strip().rpartition("\n")[2].strip()
-    return (found, "") if done.returncode == 0 and _parts(found) else ("", _last_line(done.stderr))
+    return (found, "") if done.returncode == 0 and _parts(found) else ("", last_line(done.stderr))
 
 
-def _last_line(text: str) -> str:
+def last_line(text: str) -> str:
     return next((line.strip() for line in reversed((text or "").splitlines()) if line.strip()), "").removeprefix("Caused by: ")
 
 
@@ -252,11 +254,11 @@ def upgrade(version: str) -> Upgraded:
                               timeout=UPGRADE_SECONDS, check=False, stdin=subprocess.DEVNULL,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if done.returncode:
-            said = _last_line(done.stderr) or _last_line(done.stdout) or f"exit code {done.returncode}"
+            said = last_line(done.stderr) or last_line(done.stdout) or f"exit code {done.returncode}"
     except (OSError, subprocess.SubprocessError) as error:
         said = str(error)
     mend_launchers()
-    found, broken = _starts()
+    found, broken = starts()
     lost = [there.stem for _, there in launchers() if not there.exists()]
     if not found:
         return Upgraded(False, "", f"tabmancer does not start after the upgrade: {broken or said}"[:240], by_hand())

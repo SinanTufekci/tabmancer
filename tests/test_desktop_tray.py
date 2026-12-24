@@ -29,7 +29,7 @@ from test_desktop_acting import HOUR, world  # noqa: F401  (the made-up world, a
 from test_desktop_front import read
 from test_desktop_handover import until
 
-from tabmancer import actor, toast
+from tabmancer import actor, toast, updating
 from tabmancer.config import read_json
 from tabmancer.desktop import frame, icon, main, tray
 from tabmancer.desktop.closing import CloseDialog
@@ -289,3 +289,32 @@ def test_told_to_quit_while_in_the_tray_it_closes_for_good(qapp, world, icons, l
     assert main.run() == 0
     assert not actor.holds() and len(icons.hidden) == 1 and "main" in read_json(frame.LAYOUT_FILE)
     assert not [w for w in qapp.topLevelWidgets() if isinstance(w, CloseDialog) and w.isVisible()]  # none asked
+
+
+def test_restart_for_an_update_asks_first_then_opens_the_window_again(qapp, world, icons, later, monkeypatch):  # noqa: F811
+    """'Restart now' is a quit like any other, a queued handover asked about and all; the window opens again as the
+    last thing, its lock let go, on the same days."""
+    again, seen = [], []
+    monkeypatch.setattr(updating, "reopen", lambda args: again.append((args, actor.holds())))
+
+    def restart():
+        windows = [w for w in qapp.topLevelWidgets() if isinstance(w, main.MainWindow)]
+        if not windows or windows[0].snap is None:
+            later(100, restart)
+            return
+        (shown,) = windows
+        shown.updater = updating.Updater("9.9.9", lambda now: seen.append(now.stage))
+        shown.updater.progress = updating.Progress("restarting", "9.9.9")
+        shown.engine.state.queued = {next(iter(shown.snap.sessions)): "self"}
+        shown.restart_for_update()
+        (asked,) = [w for w in shown.findChildren(CloseDialog) if w.isVisible()]
+        asked.reject()
+        seen.append((shown.closed, shown.reopening))
+        shown.engine.state.queued.clear()
+        shown.restart_for_update()
+
+    later(100, restart)
+    later(30_000, lambda: qapp.exit(1))
+    assert main.run(days=3, include_all=True) == 0
+    assert seen == ["restart_waits", (False, False)]
+    assert again == [(["--days", "3", "--all"], False)]

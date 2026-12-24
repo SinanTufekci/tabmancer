@@ -120,6 +120,11 @@
   session's face, and Bit lands. The window is yours from that moment, and a key or a drag brings Bit down at once.
   The panels show quiet bars meanwhile and the top bar how many are read; the old card, its percent and its glow are
   gone. A reading that failed says why, with `Try again`. With motion off or Bit away nothing flies.
+- **An update is got ready while you work.** With uv, `Update now` fetches the new version into a folder aside and
+  starts it there once, with `Cancel` all the way; only `Restart now` puts it in place, closes the window and opens it
+  again. `Later` changes nothing. pip and pipx have no such folder: they upgrade first, then it waits for the restart.
+- **An older Antigravity session no longer stays at work after it answered**: its transcript names a tool's result
+  after the tool, and only two such names were known.
 - **"Update now" works with uv on Windows.** uv cannot write over a program that runs: the new version came, but
   the `tabmancer` command and the window's own were gone, and a second try said it had updated. The ones in use are
   moved aside first, "Updated" is said only when the new version is there and starts, and a command lost before is put

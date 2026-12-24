@@ -314,7 +314,10 @@ class _Transcript:
                 "events": list(self.events)}
 
 
-RESULT_RECORDS = ("GENERIC", "RUN_COMMAND")  # one for each tool call, in the order of the calls
+# One for each tool call, in the order of the calls. Newer agy versions call most of them GENERIC; the older names are
+# in transcripts on disk (547 of them counted on 2026-12-24: each followed its own tool).
+RESULT_RECORDS = ("GENERIC", "RUN_COMMAND", "VIEW_FILE", "CODE_ACTION", "LIST_DIRECTORY", "GREP_SEARCH", "GENERATE_IMAGE",
+                  "SEARCH_WEB", "READ_URL_CONTENT", "MCP_TOOL", "ASK_QUESTION")
 _transcripts: dict[str, _Transcript] = {}  # path -> how far it was read
 _transcript_lock = threading.Lock()  # the poll's thread and one that opens a preview may both read
 

@@ -285,8 +285,10 @@ def agy_record(kind: str, **more) -> dict:
     return {"type": kind, "status": "DONE", "created_at": "2026-12-24T09:00:00Z", "source": "MODEL", **more}
 
 
-@pytest.mark.parametrize("packed", [False, True])
-def test_agys_question_waits_until_its_result(tmp_path, packed):
+@pytest.mark.parametrize(("packed", "results"), [
+    (False, ("GENERIC", "GENERIC")), (True, ("GENERIC", "GENERIC")),
+    (False, ("VIEW_FILE", "ASK_QUESTION"))])  # an older agy's names for the same two
+def test_agys_question_waits_until_its_result(tmp_path, packed, results):
     path = tmp_path / "transcript.jsonl"
     asked = [{"question": "Which way of signing in?", "options": ["a", "b"], "is_multi_select": False}, {"question": "And then?"}]
     records = [agy_record("USER_INPUT", source="USER_EXPLICIT", content="<USER_REQUEST>add a login</USER_REQUEST>"),
@@ -294,7 +296,7 @@ def test_agys_question_waits_until_its_result(tmp_path, packed):
                    {"name": "read_file", "args": {}},
                    {"name": "ask_question", "args": {"questions": json.dumps(asked) if packed else asked}}])]
     said = []
-    for more in ([], [agy_record("GENERIC", content="the file")], [agy_record("GENERIC", content="A1: a")]):
+    for more in ([], [agy_record(results[0], content="the file")], [agy_record(results[1], content="A1: a")]):
         records += more
         path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
         said.append(agy._read_transcript(path)["asked"])
