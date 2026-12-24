@@ -540,7 +540,7 @@ def test_how_stopped_sessions_go_on(monkeypatch):
     assert launches[0].mode is Mode.AUTO and launches[0].prompt == continue_prompt(Status.LIMIT)
 
     typed, noted = [], []
-    monkeypatch.setattr(typein, "type_into", lambda sid, text: typed.append((sid, text)) or True)
+    monkeypatch.setattr(typein, "type_into", lambda sid, text, **_: typed.append((sid, text)) or True)
     monkeypatch.setattr(wrapped, "note_opened", noted.extend)
     done = actions.type_continue(still_open, len(launches))
     assert typed == [("r", continue_prompt(Status.LIMIT))]  # a working one is not typed into
@@ -720,3 +720,14 @@ def test_agy_and_codex_resumes_check_open_elsewhere_and_note_opened(monkeypatch)
     # Non-Claude sessions have no idle pid registry: came_up_missing never false-alarms on them.
     cx_sess = replace(one("cx-1"), cli="codex", exit=Exit.UNKNOWN)
     assert actions.came_up_missing({"cx-1"}, set(), {"cx-1": cx_sess}) is None
+
+
+def test_a_stopped_antigravity_session_is_typed_into_as_one(monkeypatch):
+    """Without its CLI it was looked for among Claude's pid files, and never found."""
+    typed = []
+    monkeypatch.setattr(typein, "type_into", lambda sid, text, *, cli="claude": typed.append((sid, cli)) or True)
+    monkeypatch.setattr(wrapped, "note_opened", lambda opened: None)
+    waits = one("r", resets=datetime.now())
+    waits.cli = "agy"
+    actions.type_continue([waits, one("c", resets=datetime.now())], 0)
+    assert typed == [("r", "agy"), ("c", "claude")]

@@ -153,9 +153,9 @@ def test_deliveries_and_typing_a_note_in(monkeypatch):
         "ui closed before its message went in: the message is on the clipboard.", "warning", 12, clipboard="first")
     assert ready.sid == "ready" and ready.closed is None and ready.session is sessions["ready"]
     typed = []
-    monkeypatch.setattr(typein, "type_into", lambda sid, text: typed.append((sid, text)) or True)
+    monkeypatch.setattr(typein, "type_into", lambda sid, text, **_: typed.append((sid, text)) or True)
     assert alerts.type_note(sessions["ready"], "api", "second") == Told("Sent to api.", seconds=5)
-    monkeypatch.setattr(typein, "type_into", lambda sid, text: False)
+    monkeypatch.setattr(typein, "type_into", lambda sid, text, **_: False)
     failed = alerts.type_note(sessions["ready"], "api", "second")
     assert failed.clipboard == "second" and failed.go_to is sessions["ready"] and failed.severity == "warning"
     assert typed == [("ready", "second")]
@@ -236,3 +236,12 @@ def test_a_limit_nearly_full_and_agy_out():
     assert alerts.usage_events([Limit("session", 85, None, "")], bar, back)[0][0].kind == alerts.LIMIT_NEAR
     assert alerts.usage_events([Limit("session", 84, None, "")], bar, back) == ([], back)
     assert alerts.usage_events([], {}, back) == ([], None)  # back: said again when out again
+
+
+def test_a_note_to_an_antigravity_member_goes_to_its_own_tab(monkeypatch):
+    typed = []
+    monkeypatch.setattr(typein, "type_into", lambda sid, text, *, cli="claude": typed.append((sid, cli)) or True)
+    session = s("ready", "idle")
+    session.cli = "agy"
+    assert alerts.type_note(session, "ui", "second") == Told("Sent to ui.", seconds=5)
+    assert typed == [("ready", "agy")]

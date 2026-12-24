@@ -61,7 +61,7 @@ def world(tmp_path, monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(claudeupdate, "due", lambda today=None: False)
     kept = SimpleNamespace(tabs=[], went=[], typed=[])
     monkeypatch.setattr(launch, "open_tabs", lambda launches, *rest: kept.tabs.extend(launches) or [])
-    monkeypatch.setattr(typein, "type_into", lambda sid, text: kept.typed.append((sid, text)) or True)
+    monkeypatch.setattr(typein, "type_into", lambda sid, text, **_: kept.typed.append((sid, text)) or True)
     return kept
 
 

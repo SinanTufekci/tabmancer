@@ -361,7 +361,7 @@ def test_its_own_subagents_conversation_is_not_another(two_agys, monkeypatch):
 def test_a_command_line_windows_contradicts_is_not_believed(two_agys, monkeypatch):
     monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, ""), (11, SID)])
     assert agy.pid_for(SID) is None  # 11 was opened on it, 10 has it now
-    two_agys[SID] = {11}
+    two_agys.update({SID: {11}, OTHER: {10}})
     assert agy.pid_for(SID) == 11
     two_agys[SID] = None
     assert agy.pid_for(SID) == 11  # not contradicted
@@ -391,3 +391,60 @@ def test_a_team_members_agy_is_the_one_its_runner_started(two_agys, monkeypatch,
 def test_a_member_whose_conversation_another_agy_has_open_is_not_certain(two_agys, monkeypatch):
     bound(monkeypatch, updated="2026-12-24T10:00:05+03:00", started="2026-12-24T10:00:00+03:00")
     assert agy.pid_for(SID) is None  # its runner says 11, Windows says 10
+
+
+def test_conflicting_sources_or_shared_db_handle_never_picks_a_tab(two_agys, monkeypatch):
+    # Two agys both naming SID on their command lines -> None.
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, SID), (11, SID)])
+    two_agys[SID] = None
+    assert agy.pid_for(SID) is None
+
+    # Command line names pid 10 while team runner says pid 11 -> conflict -> None.
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, SID), (11, "")])
+    bound(monkeypatch, updated="2026-12-24T10:00:05+03:00", started="2026-12-24T10:00:00+03:00", pid=11)
+    assert agy.pid_for(SID) is None
+
+    # Command line names pid 11, and Windows says BOTH pid 10 and pid 11 hold SID.db -> None.
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, ""), (11, SID)])
+    two_agys[SID] = {10, 11}
+    assert agy.pid_for(SID) is None
+
+
+def test_member_pid_ignores_non_agy_and_rejects_two_teams_with_different_pids(two_agys, monkeypatch):
+    two_agys[SID] = None
+    for team in ("shop", "docs"):
+        (teambus.bus_root() / team).mkdir(parents=True, exist_ok=True)
+        (teambus.bus_root() / team / "bindings.json").write_text("{}", encoding="utf-8")
+
+    # A non-agy presence entry (e.g. codex) with a matching pid must not count as an agy runner.
+    monkeypatch.setattr(teambus, "read_bindings", lambda team: {"ui": {"session_id": SID,
+                                                                       "updated": "2026-12-24T10:00:05+03:00"}})
+    monkeypatch.setattr(teambus, "read_presence", lambda team: {
+        "ui": {"cli": "codex", "pid": 11, "started": "2026-12-24T10:00:00+03:00", "runner_alive": True},
+    } if team == "shop" else {})
+    assert agy.pid_for(SID) is None
+
+    # Two teams binding the same conversation to two different live agy pids -> None.
+    monkeypatch.setattr(teambus, "read_presence", lambda team: {
+        "ui": {"cli": "agy", "pid": 10 if team == "shop" else 11,
+               "started": "2026-12-24T10:00:00+03:00", "runner_alive": True},
+    })
+    assert agy.pid_for(SID) is None
+
+
+def test_holds_another_rechecks_windows_fresh_instead_of_using_stale_cache(two_agys):
+    # First lookup caches OTHER -> {11} and confirms pid 10 only holds SID.
+    assert agy.pid_for(SID) == 10
+    # Pid 10 now also opens OTHER (e.g. /resume OTHER): fresh check must catch it instead of reusing cache.
+    two_agys[OTHER] = {10, 11}
+    assert agy.pid_for(SID) is None
+
+
+def test_an_agy_opened_on_it_that_went_to_another_with_resume_is_not_typed_into(two_agys, monkeypatch):
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, ""), (11, SID)])
+    two_agys.update({SID: set(), OTHER: {11}})
+    assert agy.pid_for(SID) is None  # its command line still names SID, its screen shows OTHER
+    two_agys[SID] = {11}
+    assert agy.pid_for(SID) is None  # both open: which is on the screen is not known
+    two_agys.update({SID: set(), OTHER: {10}})
+    assert agy.pid_for(SID) == 11  # it has no other

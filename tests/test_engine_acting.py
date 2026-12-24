@@ -257,7 +257,7 @@ def test_a_queued_handover_is_handed_over_once(first):
 def typed(monkeypatch):
     """What is typed into a tab (typein.type_into): kept, and taken while ok says so."""
     kept = {"ok": True, "typed": []}
-    monkeypatch.setattr(typein, "type_into", lambda sid, text: kept["typed"].append((sid, text)) or kept["ok"])
+    monkeypatch.setattr(typein, "type_into", lambda sid, text, **_: kept["typed"].append((sid, text)) or kept["ok"])
     return kept
 
 

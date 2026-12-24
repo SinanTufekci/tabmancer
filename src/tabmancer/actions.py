@@ -850,7 +850,7 @@ def type_continue(still_open: list[Session], opened: int) -> Continued:
     closed: one that will not take the prompt is left as it is. Blocks: not on a screen's thread."""
     prompt = continue_prompt(Status.LIMIT)
     missed = [s for s in still_open
-              if not (s.live_state in handover.IDLE and typein.type_into(s.session_id, prompt))]
+              if not (s.live_state in handover.IDLE and typein.type_into(s.session_id, prompt, cli=s.cli))]
     wrapped.note_opened([(s.session_id, "limit") for s in still_open if s not in missed])  # for the card
     note = None
     if missed:

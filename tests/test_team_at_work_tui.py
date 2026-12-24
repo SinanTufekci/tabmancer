@@ -124,7 +124,7 @@ async def test_the_lead_gets_the_message_typed_in_once_it_waits_for_you(fake_hom
     team = empire(fake_home)
     teams.save({team.name: team})
     typed = []
-    monkeypatch.setattr(typein, "type_into", lambda sid, text: typed.append((sid, text)) or True)
+    monkeypatch.setattr(typein, "type_into", lambda sid, text, **_: typed.append((sid, text)) or True)
     app = SessionPicker(days=14)
     async with app.run_test(size=(150, 44)) as pilot:
         await pilot.pause(0.3)

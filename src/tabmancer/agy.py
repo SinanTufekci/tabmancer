@@ -863,8 +863,8 @@ def pid_for(session_id: str, processes: list[tuple[int, str]] | None = None,
 
     Its team's runner knows it (_member_pid), or its command line names it; Windows then says who has the
     conversation's db open, asked now, and must not say another. With neither, Windows alone says it, when
-    one agy has it open and no other conversation with it (one gone to with /resume leaves it unsaid which
-    is on the screen). Where Windows cannot be asked (a window's own thread), choose_pid as before."""
+    one agy has it open. Either way that agy must have no other conversation open: one gone to with /resume
+    is then on its screen, or it is left unsaid which is. Where Windows cannot be asked (a window's own thread), choose_pid as before."""
     procs = _agy_processes() if processes is None else processes
     if not procs or not session_id:
         return None
@@ -876,10 +876,13 @@ def pid_for(session_id: str, processes: list[tuple[int, str]] | None = None,
     if len(told) > 1:
         return None
     holding = _agys_holding(session_id, pids, fresh=True)
-    if told:
-        return told.pop() if not holding or holding == told else None
     if holding is not None:
-        return next(iter(holding)) if len(holding) == 1 and not _holds_another(session_id, pids, holding) else None
+        one = holding if holding or not told else told  # told of, and nobody has it open just now
+        if len(one) != 1 or (told and one != told) or _holds_another(session_id, pids, one):
+            return None
+        return next(iter(one))
+    if told:
+        return told.pop()
     if loaded is None:
         named = [pid for pid, sid in procs if sid == session_id]
         if named:

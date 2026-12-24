@@ -44,6 +44,9 @@
   session lands quietly.
 - **Bit sees the mail.** Its eyes follow a message; one between teams makes it hop or fly after it, one to
   everyone spin, too many at once make it dizzy, and yours get a wave. Never while a session needs you.
+- **Going on after a limit, and a note to a team member, now reach an Antigravity tab.** They were looked for
+  among Claude Code's processes and never typed. After a `/resume` inside an `agy`, nothing is typed unless it
+  is certain which conversation is on its screen.
 
 ## 0.3.5
 

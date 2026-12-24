@@ -270,7 +270,7 @@ def type_note(session: Session, who: str, message: str) -> Told:
     """Type the message into the member's tab (blocking: run it off the screen's thread). Nothing could
     (not Windows, or its console would not take the keys): the message on the clipboard, and its tab
     to go to."""
-    if typein.type_into(session.session_id, message):
+    if typein.type_into(session.session_id, message, cli=session.cli):
         return Told(f"Sent to {who}.", seconds=5)
     return Told(f"Could not type into {who}'s tab: the message is on the clipboard (Ctrl+V, Enter).", "warning", 14,
                 clipboard=message, go_to=session)

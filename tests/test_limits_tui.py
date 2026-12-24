@@ -90,7 +90,7 @@ async def test_signed_in_again_a_session_waiting_for_its_limit_goes_on_now(fake_
     monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: [
         {"sessionId": "open", "kind": "interactive", "status": "idle"}])
     typed = []
-    monkeypatch.setattr(typein, "type_into", lambda session_id, text: typed.append((session_id, text)) or True)
+    monkeypatch.setattr(typein, "type_into", lambda session_id, text, **_: typed.append((session_id, text)) or True)
     app = SessionPicker(days=14)
     async with app.run_test(size=(150, 44)) as pilot:
         await wait_for(pilot, lambda: app.sessions.get("open") and app.sessions["open"].live_state)
@@ -111,7 +111,7 @@ async def test_c_continues_them_when_the_limit_lifts(fake_home, monkeypatch):
     opened, closed_tabs, typed = [], [], []
     monkeypatch.setattr(app_module, "open_tabs", lambda launches: opened.extend(launches) or [])
     monkeypatch.setattr(handover, "close", lambda session, open_ones, again="": closed_tabs.append(session.session_id))
-    monkeypatch.setattr(typein, "type_into", lambda session_id, text: typed.append((session_id, text)) or True)
+    monkeypatch.setattr(typein, "type_into", lambda session_id, text, **_: typed.append((session_id, text)) or True)
     app = SessionPicker(days=14)
     async with app.run_test(size=(150, 44)) as pilot:
         await wait_for(pilot, lambda: app.sessions.get("open") and app.sessions["open"].live_state)
@@ -159,7 +159,7 @@ async def test_c_continues_them_now_after_signing_in_with_another_account(fake_h
     opened, closed_tabs, typed = [], [], []
     monkeypatch.setattr(app_module, "open_tabs", lambda launches: opened.extend(launches) or [])
     monkeypatch.setattr(handover, "close", lambda session, open_ones, again="": closed_tabs.append(session.session_id))
-    monkeypatch.setattr(typein, "type_into", lambda session_id, text: typed.append((session_id, text)) or True)
+    monkeypatch.setattr(typein, "type_into", lambda session_id, text, **_: typed.append((session_id, text)) or True)
     app = SessionPicker(days=14)
     async with app.run_test(size=(150, 44)) as pilot:
         await wait_for(pilot, lambda: app.sessions.get("open") and app.sessions["open"].live_state)
@@ -179,7 +179,7 @@ async def test_an_open_one_that_cannot_be_typed_into_is_left_as_it_is(fake_home,
     opened, closed_tabs, told = [], [], []
     monkeypatch.setattr(app_module, "open_tabs", lambda launches: opened.extend(launches) or [])
     monkeypatch.setattr(handover, "close", lambda session, open_ones, again="": closed_tabs.append(session.session_id))
-    monkeypatch.setattr(typein, "type_into", lambda session_id, text: False)  # e.g. not on Windows
+    monkeypatch.setattr(typein, "type_into", lambda session_id, text, **_: False)  # e.g. not on Windows
     app = SessionPicker(days=14)
     async with app.run_test(size=(150, 44)) as pilot:
         await wait_for(pilot, lambda: app.sessions.get("open") and app.sessions["open"].live_state)
