@@ -14,6 +14,7 @@ show the same. The words are returned as data, with a tone where Bit colours the
 from __future__ import annotations
 
 import shutil
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -216,19 +217,22 @@ def not_up_event(ids: set[str], came_up: set[str], sessions: dict[str, Session])
 # --- a team's messages --------------------------------------------------------------------------
 
 
-def team_events(states: dict, seen: dict[str, set]) -> tuple[list[Event], dict[str, set]]:
+def team_events(states: dict, seen: dict[str, Counter]) -> tuple[list[Event], dict[str, Counter]]:
     """The messages between a team's members since the last look (seen: each team's, as
-    (sender, receiver, text)), and what is seen now. The first look at a team only takes note: its
-    history does not fly."""
+    (sender, receiver, text), how often each), and what is seen now: the same words again are another
+    message. The first look at a team only takes note: its history does not fly."""
     out: list[Event] = []
-    now_seen: dict[str, set] = {}
+    now_seen: dict[str, Counter] = {}
     for name, state in states.items():
-        said = {(m.sender, m.receiver, m.text) for m in state.said}
         before = seen.get(name)
         if before is not None:
-            out.extend(Event(TEAM_MESSAGE, team=name, message=m) for m in state.between_members()
-                       if (m.sender, m.receiver, m.text) not in before)
-        now_seen[name] = said
+            known = Counter(before)
+            for m in state.between_members():
+                if known[(m.sender, m.receiver, m.text)] > 0:
+                    known[(m.sender, m.receiver, m.text)] -= 1
+                else:
+                    out.append(Event(TEAM_MESSAGE, team=name, message=m))
+        now_seen[name] = Counter((m.sender, m.receiver, m.text) for m in state.said)
     return out, now_seen
 
 

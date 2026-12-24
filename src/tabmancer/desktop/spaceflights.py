@@ -1,5 +1,11 @@
 """What flies in the space (graphspace): messages between dots, your own shots, their smoke and the halo rings.
 
+A message goes along the link of its two dots, as a comet in its sender's colour. One between two teams (or a lone
+session and a member) makes no link, which would pull the two together: it lights the link that stands there, or
+goes over a bridge of its own that fades after it, as a letter that comes into its receiver's colour on the way.
+Mail nobody read yet stays as a small letter at its dot (set_mail), in every motion setting. Calm: nothing
+travels, the way lights and the receiver has a still ring for a moment; no motion: nothing.
+
 Flights is GraphSpace's part for it: launching (send, shoot_to_session, the _spawn_ effects), stepping them each
 frame (step_flights), where they are on the screen (flight_rects) and drawing them (draw_rings under the dots,
 draw_flights over them). The space gives it its nodes and links, its camera and its clock.
@@ -10,12 +16,22 @@ from __future__ import annotations
 import functools
 import math
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF, QRadialGradient
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QBrush,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QRadialGradient,
+)
 
 from . import look
 from .spacemessages import pair
@@ -33,6 +49,20 @@ from .teamgraph import (
 
 if TYPE_CHECKING:
     from .graphspace import Camera, Link, Node, Space
+
+WINDUP = 0.12  # seconds the sender's ring draws in before its message leaves
+JOIN = 0.6  # a message between the same two this soon after the last joins it: one comet, thicker
+IN_AIR = 12  # messages in flight at the most: past it a link only lights
+TAIL = 0.42  # of its way: how long a comet's tail is
+SOAK = 0.28  # seconds the tail takes to run into the receiver
+WAY_POINTS = 24  # a way is this many straight pieces
+BRIDGE_IN = 0.25  # seconds a bridge takes to come...
+BRIDGE_FADE = 1.4  # ...and to fade once its message is there
+SHOT_ECHO = 600.0  # seconds: a prompt sent from here flew at once; its session's own word of it, by then, does not
+LETTER = 5.8  # half as wide as a letter is, in world units (never under LETTER_LEAST pixels)
+LETTER_LEAST = 4.2
+
+Point = tuple[float, float]
 
 
 def _draw_tapered_trail(p: QPainter, pts: list[tuple[float, float]], max_w: float, colour: str, alpha: float) -> None:
@@ -164,7 +194,6 @@ class StreamMote:
     delay: float
     dur: float
     lane: float
-    lane2: float
     colour: str
     size: float
     wobble_amp: float
@@ -199,10 +228,63 @@ class Flight:
     start: float
     seconds: float
     motes: list[StreamMote] = field(default_factory=list)
+    to: str = ""  # the colour it comes into on its way (between two teams)
+    letter: bool = False  # between two teams, or a lone session and a member
+    weight: int = 1  # how many messages it is
+    landed: bool = False
+    way: list[Point] = field(default_factory=list)  # as of the last frame, with where its tail and head are on it
+    tail: float = 0.0
+    head: float = 0.0
 
     @property
     def lands(self) -> float:
         return self.start + self.seconds
+
+    @property
+    def size(self) -> float:
+        return min(1.9, 1.0 + 0.22 * (self.weight - 1))
+
+
+@dataclass
+class Still:
+    """Calm motion's message: its way and its receiver lit for a moment, nothing moving."""
+
+    a: str
+    b: str
+    colour: str
+    until: float
+
+
+def on_way(way: list[Point], u: float) -> tuple[float, float, float, float]:
+    """A place u (0 to 1) along a way, and the way it goes there (a unit step)."""
+    at = clamp(u) * (len(way) - 1)
+    i = min(int(at), len(way) - 2)
+    (x0, y0), (x1, y1) = way[i], way[i + 1]
+    dx, dy = x1 - x0, y1 - y0
+    long = max(1e-4, math.hypot(dx, dy))
+    return x0 + dx * (at - i), y0 + dy * (at - i), dx / long, dy / long
+
+
+def _draw_letter(p: QPainter, spot: QPointF, half: float, colour: str, alpha: float, tilt: float = 0.0) -> None:
+    """A small closed letter in a team's colour."""
+    if alpha <= 2:
+        return
+    p.save()
+    p.translate(spot)
+    p.rotate(tilt)
+    tall = half * 0.7
+    box = QRectF(-half, -tall, 2 * half, 2 * tall)
+    p.setPen(QPen(tinted(look.GROUND, alpha), half * 0.42))
+    p.setBrush(tinted(mixed(colour, "#ffffff", 0.72).name(), alpha))
+    p.drawRoundedRect(box, half * 0.22, half * 0.22)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawRoundedRect(box, half * 0.22, half * 0.22)
+    p.setPen(QPen(tinted(mixed(colour, look.GROUND, 0.25).name(), alpha), half * 0.24, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPolyline(QPolygonF([QPointF(-half * 0.82, -tall * 0.62), QPointF(0, tall * 0.22),
+                              QPointF(half * 0.82, -tall * 0.62)]))
+    p.restore()
 
 
 @dataclass
@@ -293,6 +375,15 @@ class Flights:
         def view_height(self) -> float: ...
         def width(self) -> int: ...
         def aura_rect(self, n: Node) -> QRect: ...
+        def can_move(self) -> bool: ...
+        def mapToGlobal(self, spot: QPoint) -> QPoint: ...
+        def update(self, *where) -> None: ...
+        def _link_path(self, link: Link, a: Node, b: Node) -> QPainterPath: ...
+
+    mail: Mapping[str, int] = MappingProxyType({})  # the dots with mail not read yet (set_mail)
+    # Told of each message as it leaves (Bit's bitpet.Pet.mail): its kind ("team", "cross", "you": yours, "back": to
+    # you), its sender's dot, whom it is for in words, and where it and its receiver are on the screen (None: not seen).
+    on_mail: Callable[[str, str, str, Callable[[], QPoint | None], Callable[[], QPoint | None]], None] | None = None
 
     def clear_flights(self) -> None:
         """Nothing in the air: at the start, and when the motion setting goes to calm or none."""
@@ -300,48 +391,157 @@ class Flights:
         self.user_shots: list[UserShot] = []  # user-sent smoke-wave projectile shots
         self.smoke: list[SmokePuff] = []  # billowing smoke waves & embers behind UserShots
         self.ripples: list[tuple[str, float, str]] = []  # receiver, when, colour
+        self.stills: list[Still] = []
+        self._shots_owed: dict[str, float] = {}  # your shots flown as you sent them, their sessions not told of them yet
         self.space_rings: list[SpaceRing] = []  # lifecycle halo rings (spawn, leave, needs ping, team join)
         self._last_flight_rects: list[QRect] = []  # previous frame's dirty rects to avoid particle smears
 
     def send(self, a: str, b: str) -> None:
-        """A message from a to b: agent-to-agent messages send a crisp packet pulse along their link;
-        messages from YOU launch a curved smoke-wave projectile shot."""
+        """A message from a to b, seen on its way; one from YOU is your shot."""
         nodes, now = self.space.nodes, self.now()
-        if a == b or b not in nodes or nodes[b].gone is not None:
-            return
-        if self.mode == "off":
+        if a == b or b not in nodes or nodes[b].gone is not None or self.mode == "off":
             return
         if a == YOU:
-            if now - self._last_user_shot.get(b, -math.inf) < 3.0:
-                return
+            owed = self._shots_owed.pop(b, -math.inf) > now - SHOT_ECHO
+            if owed or now - self._last_user_shot.get(b, -math.inf) < 3.0:
+                return  # sent from here, flown then: this is its session telling of it
             self._launch_user_shot(nodes[b], look.accent(), now)
             return
         if a not in nodes or nodes[a].gone is not None:
             return
-        kind = "you" if YOU in (a, b) else "lead" if nodes[a].lead or nodes[b].lead else "bus"
-        link = self.tie(a, b, kind, 0.15)
-        colour = self.colour_of(nodes[a])
-        if not self.lively():  # calm: the link lit a moment instead
-            link.lit_at, link.lit = now, colour
-            self.unlit.start(int(LIT_SECONDS * 1000) + 30)
-            self.redraw()
+        src, dst = nodes[a], nodes[b]
+        across = YOU not in (a, b) and (src.team != dst.team or not src.team)
+        colour = self.colour_of(src)
+        if across:
+            link = self.space.links.get(pair(a, b))
+        else:
+            link = self.tie(a, b, "you" if YOU in (a, b) else "lead" if src.lead or dst.lead else "bus", 0.0)
+        flying = [f for f in self.flights if not f.landed]
+        if not self.lively() or (len(flying) >= IN_AIR and self.can_move()):
+            if link is not None:
+                link.lit_at, link.lit = now, colour
+            if not self.lively():
+                self.stills = [s for s in self.stills if s.until > now and (s.a, s.b) != (a, b)]
+                self.stills.append(Still(a, b, colour, now + LIT_SECONDS))
+                self.unlit.start(int(LIT_SECONDS * 1000) + 30)
+                self.redraw()
+            else:
+                self.ripples.append((b, now, colour))
+                self.wake(physics=False)
+            self.tell_mail(a, b)
             return
-        length = math.hypot(nodes[a].x - nodes[b].x, nodes[a].y - nodes[b].y) * self.cam.s
-        seconds = max(0.75, min(1.35, 0.56 + length / 760.0))
+        joined = next((f for f in flying if (f.a, f.b) == (a, b) and now - f.start < JOIN - WINDUP), None)
+        if joined is not None:
+            joined.weight += 1
+            self.tell_mail(a, b, joined)
+            return
+        self.flights = [f for f in self.flights if f.lands + GLOW_SECONDS > now]  # none pile up out of sight
+        length = math.hypot(src.x - dst.x, src.y - dst.y) * self.cam.s
+        seconds = max(0.75, min(1.7 if across else 1.35, 0.56 + length / (620.0 if across else 760.0)))
         motes: list[StreamMote] = []
-        for i in range(16):
-            delay = min(seconds * 0.34, (i ** 1.15) * 0.016 + self.rng.uniform(0.0, 0.012))
-            dur = max(0.38, (seconds - delay) * self.rng.uniform(0.84, 1.0))
-            lane = self.rng.uniform(-10.5, 10.5)
+        for i in range(9 if across else 7):
+            delay = 0.03 + i * 0.026 + self.rng.uniform(0.0, 0.012)
             motes.append(StreamMote(
-                delay=delay, dur=dur, lane=lane, lane2=lane * 0.35,
-                colour=mixed(colour, "#ffffff", 0.58 if i < 5 else self.rng.uniform(0.15, 0.50)).name(),
-                size=self.rng.uniform(1.35, 2.35) if i < 6 else self.rng.uniform(0.95, 1.65),
-                wobble_amp=self.rng.uniform(0.9, 2.2), wobble_freq=self.rng.uniform(9.0, 13.0),
+                delay=delay, dur=seconds,  # behind the head all the way
+                lane=self.rng.uniform(3.0, 8.5) * (1 if i % 2 else -1),
+                colour=mixed(colour, "#ffffff", self.rng.uniform(0.25, 0.6)).name(),
+                size=self.rng.uniform(0.95, 1.75),
+                wobble_amp=self.rng.uniform(0.6, 1.6), wobble_freq=self.rng.uniform(9.0, 13.0),
                 wobble_phase=self.rng.uniform(0.0, 2.0 * math.pi),
             ))
-        self.flights.append(Flight(a, b, colour, now, seconds, motes))
+        self.flights.append(Flight(a, b, colour, now + WINDUP, seconds, motes,
+                                   to=self.colour_of(dst) if across else "", letter=across))
+        self.tell_mail(a, b, self.flights[-1])
+        self._add_ring(SpaceRing(src.x, src.y, src.radius + 9.0, src.radius + 1.0, now, WINDUP + 0.04, colour,
+                                 width=1.5, alpha=190.0, key=a))
+        self._add_ring(SpaceRing(src.x, src.y, src.radius + 1.0, src.radius + 8.0, now + WINDUP, 0.30, colour,
+                                 width=1.1, alpha=140.0, key=a))
         self.wake(physics=False)
+
+    def tell_mail(self, a: str, b: str, flying: Flight | UserShot | None = None) -> None:
+        """A message leaving, for whoever listens (on_mail)."""
+        nodes = self.space.nodes
+        if self.on_mail is None or b not in nodes:
+            return
+        src, dst = nodes.get(a), nodes[b]
+        kind = "you" if a == YOU else "back" if b == YOU else "cross" if (
+            src is None or not src.team or src.team != dst.team) else "team"
+
+        def on_screen(x: float, y: float) -> QPoint | None:
+            return self.mapToGlobal(self.to_screen(x, y).toPoint()) if self.can_move() else None
+
+        def there() -> QPoint | None:
+            n = nodes.get(b)
+            return on_screen(n.x, n.y) if n is not None else None
+
+        def where() -> QPoint | None:
+            if flying is None or flying.landed:
+                return None
+            if isinstance(flying, Flight):
+                return on_screen(*on_way(flying.way, flying.head)[:2]) if len(flying.way) > 1 else there()
+            ends = self._shot_ends(flying)
+            u = self._shot_progress((self.now() - flying.start) / flying.seconds)
+            return on_screen(*self._shot_curve(flying, *ends, u)[:2]) if ends is not None else None
+
+        self.on_mail(kind, a, (dst.team or dst.project or dst.name) if kind == "cross" else dst.name, where, there)
+
+    def way_of(self, a: str, b: str) -> list[Point]:
+        """The way from one dot to another: their link's, else an arc of its own, bent away from the middle."""
+        src, dst = self.space.nodes.get(a), self.space.nodes.get(b)
+        if src is None or dst is None:
+            return []
+        link = self.space.links.get(pair(a, b))
+        if link is not None:
+            path = self._link_path(link, self.space.nodes[link.a], self.space.nodes[link.b])
+            if path.elementCount() <= 2:  # straight
+                return [(src.x, src.y), (dst.x, dst.y)]
+            spots = [path.pointAtPercent(i / WAY_POINTS) for i in range(WAY_POINTS + 1)]
+            way = [(spot.x(), spot.y()) for spot in spots]
+            return way if link.a == a else way[::-1]
+        dx, dy = dst.x - src.x, dst.y - src.y
+        long = max(1e-4, math.hypot(dx, dy))
+        nx, ny = -dy / long, dx / long
+        mx, my = (src.x + dst.x) / 2, (src.y + dst.y) / 2
+        if (nx * mx + ny * my, nx, ny) < (0.0, 0.0, 0.0):
+            nx, ny = -nx, -ny
+        bend = 2 * min(90.0, long * 0.22)
+        cx, cy = mx + nx * bend, my + ny * bend
+        out = []
+        for i in range(WAY_POINTS + 1):
+            u = i / WAY_POINTS
+            v = 1 - u
+            out.append((v * v * src.x + 2 * v * u * cx + u * u * dst.x, v * v * src.y + 2 * v * u * cy + u * u * dst.y))
+        return out
+
+    def set_mail(self, waiting: dict[str, int]) -> None:
+        """The dots with mail not read yet (a dot's key: how many): a small letter at each until it is read."""
+        if waiting == self.mail:
+            return
+        before, self.mail = self.mail, dict(waiting)
+        now = self.now()
+        for key in before.keys() | waiting.keys():
+            n = self.space.nodes.get(key)
+            if n is None or before.get(key, 0) == waiting.get(key, 0):
+                continue
+            self.update(self.mail_rect(n))
+            if key not in waiting and n.gone is None and n.live and self.lively() and self.can_move():  # read
+                x, y = self.mail_spot(n)
+                colour = self.colour_of(n)
+                self._emit_burst_particles(x, y, now, (colour, "#ffffff"), embers=5, puffs=0, speed=(12.0, 26.0),
+                                           ember_life=(0.28, 0.46), mist_cool=colour)
+                self.wake(physics=False)
+
+    def mail_spot(self, n: Node) -> Point:
+        """Over its dot to the left: its open light is on the right."""
+        reach = n.radius + 2.0
+        return n.x - reach * 0.8 - 3.5, n.y - reach * 0.8 - 1.5
+
+    def mail_rect(self, n: Node) -> QRect:
+        spot, reach = self.to_screen(*self.mail_spot(n)), 2.6 * self.letter_half() * self.cam.s + 4
+        return QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect()
+
+    def letter_half(self) -> float:
+        return max(LETTER, LETTER_LEAST / max(0.05, self.cam.s))
 
     def shoot_to_session(self, session_id: str, colour: str = "") -> bool:
         """Fire a distinctive user-sent M3-B luminous core + orbiting stardust stream from YOU to session_id."""
@@ -351,7 +551,7 @@ class Flights:
         if target is None:
             return False
         now = self.now()
-        self._last_user_shot[target.key] = now
+        self._last_user_shot[target.key] = self._shots_owed[target.key] = now
         self._launch_user_shot(target, colour or look.accent(), now)
         return True
 
@@ -400,6 +600,7 @@ class Flights:
             arc2=arc2, ox=ox, oy=oy, last_emit=now, motes=motes,
         )
         self.user_shots.append(shot)
+        self.tell_mail(YOU, target.key, shot)
         self._spawn_muzzle_puffs(shot, ox, oy, target.x, target.y, now)
         self.wake(physics=False)
 
@@ -617,10 +818,15 @@ class Flights:
             speed=(14.0, 28.0), ember_life=(0.34, 0.52), mist_cool=col,
         )
 
+    @staticmethod
+    def flight_after(f: Flight) -> float:
+        """Seconds a message is kept once it is there."""
+        return max(GLOW_SECONDS, BRIDGE_FADE) if f.letter else GLOW_SECONDS
+
     def flying(self, now: float) -> bool:
         """A message on its way, a user smoke-wave shot, billowing smoke puffs, a glowing link, or a ripple."""
         return (
-            any(f.lands + GLOW_SECONDS > now for f in self.flights)
+            any(f.lands + self.flight_after(f) > now for f in self.flights)
             or any(s.lands + GLOW_SECONDS > now for s in self.user_shots)
             or any(now - sp.born < sp.life for sp in self.smoke)
             or any(now - t < RIPPLE_SECONDS for _, t, _ in self.ripples)
@@ -631,35 +837,27 @@ class Flights:
     def step_flights(self, now: float, dt: float) -> None:
         """One frame of all that flies: moved on, landed, and what is over let go."""
         for f in self.flights:
-            a_node, b_node = self.space.nodes.get(f.a), self.space.nodes.get(f.b)
-            if a_node is not None and b_node is not None and f.motes:
-                dx, dy = b_node.x - a_node.x, b_node.y - a_node.y
-                dist = max(1e-4, math.hypot(dx, dy))
-                nx, ny = -dy / dist, dx / dist
-                for m in f.motes:
-                    mt = (now - (f.start + m.delay)) / max(1e-4, m.dur)
-                    if 0.0 <= mt < 1.0:
-                        u = in_out(mt)
-                        c1x, c1y = a_node.x + dx * 0.32 + nx * m.lane, a_node.y + dy * 0.32 + ny * m.lane
-                        c2x, c2y = a_node.x + dx * 0.68 + nx * m.lane2, a_node.y + dy * 0.68 + ny * m.lane2
-                        om = 1.0 - u
-                        px = om**3 * a_node.x + 3 * om**2 * u * c1x + 3 * om * u**2 * c2x + u**3 * b_node.x
-                        py = om**3 * a_node.y + 3 * om**2 * u * c1y + 3 * om * u**2 * c2y + u**3 * b_node.y
-                        wob = math.sin(u * m.wobble_freq + m.wobble_phase) * m.wobble_amp * math.sin(u * math.pi)
-                        m.trail.append((px + nx * wob, py + ny * wob))
-                        if len(m.trail) > 9:
-                            m.trail.pop(0)
-            if f.lands <= now and not any(r[0] == f.b and r[1] == f.lands for r in self.ripples):
-                self.ripples.append((f.b, f.lands, f.colour))
-                if b_node is not None:
-                    self._add_ring(SpaceRing(
-                        b_node.x, b_node.y, b_node.radius + 1.5, b_node.radius + 14.0,
-                        f.lands + 0.06, 0.44, mixed(f.colour, "#ffffff", 0.55).name(),
-                        width=1.3, alpha=210.0, glow_alpha=45.0, key=f.b,
-                    ))
-                link = self.space.links.get(pair(f.a, f.b))
-                if link is not None:
-                    link.lit_at, link.lit = f.lands, f.colour
+            f.way = self.way_of(f.a, f.b)
+            if not f.way:
+                f.landed = True
+                continue
+            t = (now - f.start) / f.seconds
+            f.head = in_out(clamp(t))
+            f.tail = max(0.0, f.head - TAIL) + TAIL * ease_out(clamp((now - f.lands) / SOAK))
+            for m in f.motes:
+                mt = (now - (f.start + m.delay)) / max(1e-4, m.dur)
+                if 0.0 <= mt < 1.0:
+                    u = in_out(mt)
+                    x, y, tx, ty = on_way(f.way, u)
+                    off = math.sin(u * math.pi) * (m.lane + math.sin(u * m.wobble_freq + m.wobble_phase) * m.wobble_amp)
+                    m.trail.append((x - ty * off, y + tx * off))
+                    if len(m.trail) > 8:
+                        m.trail.pop(0)
+                elif mt >= 1.0 and m.trail:
+                    m.trail.pop(0)
+            if f.lands <= now and not f.landed:
+                f.landed = True
+                self._land(f)
         for shot in self.user_shots:
             ends = self._shot_ends(shot)
             if ends is None:
@@ -711,20 +909,56 @@ class Flights:
                 n = self.space.nodes.get(sr.key)
                 if n is not None:
                     sr.x, sr.y = n.x, n.y
-        self.flights = [f for f in self.flights if f.lands + GLOW_SECONDS > now]
+        self.flights = [f for f in self.flights if f.lands + self.flight_after(f) > now]
         self.user_shots = [s for s in self.user_shots if s.lands + GLOW_SECONDS > now]
         self.smoke = [sp for sp in self.smoke if now - sp.born < sp.life]
         self.ripples = [r for r in self.ripples if now - r[1] < RIPPLE_SECONDS]
         self.space_rings = [sr for sr in self.space_rings if sr.born + sr.life > now]
 
+    def _land(self, f: Flight) -> None:
+        """A message there: a ring, a second one a moment later, its link glowing. At a closed session's dot, one
+        quiet ring: nobody is in."""
+        n, colour = self.space.nodes[f.b], f.to or f.colour
+        if not n.live and n.key != YOU:
+            self._add_ring(SpaceRing(n.x, n.y, n.radius + 1.5, n.radius + 9.0, f.lands, 0.7, colour, width=1.0,
+                                     alpha=110.0, dashed=True, key=f.b))
+            return
+        self.ripples.append((f.b, f.lands, colour))
+        self._add_ring(SpaceRing(n.x, n.y, n.radius * 0.5, n.radius + 14.0 * f.size, f.lands + 0.06, 0.44,
+                                 mixed(colour, "#ffffff", 0.55).name(), width=1.3, alpha=210.0, glow_alpha=60.0, key=f.b))
+        if f.letter:
+            self._emit_burst_particles(n.x, n.y, f.lands, (colour, "#ffffff", f.colour), embers=6, puffs=0,
+                                       speed=(18.0, 38.0), ember_life=(0.32, 0.52), mist_cool=colour)
+        link = self.space.links.get(pair(f.a, f.b))
+        if link is not None:
+            link.lit_at, link.lit = f.lands, f.colour
+
+    def bridge_left(self, f: Flight, now: float) -> float:
+        """How much of a message's own bridge shows: none when a link stands there."""
+        if not f.letter or pair(f.a, f.b) in self.space.links:
+            return 0.0
+        return clamp((now - f.start + WINDUP) / BRIDGE_IN) * clamp(1.0 - (now - f.lands) / BRIDGE_FADE)
+
     def flight_rects(self) -> list:
         out, s, now = [], self.cam.s, self.now()
         for f in self.flights:
-            a, b = self.space.nodes.get(f.a), self.space.nodes.get(f.b)
-            if a is not None and b is not None:
-                pa, pb = self.to_screen(a.x, a.y), self.to_screen(b.x, b.y)
-                reach = 28 * s + 8
-                out.append(QRectF(pa, pb).normalized().adjusted(-reach, -reach, reach, reach).toAlignedRect())
+            if not f.way:
+                continue
+            if (now < f.start - WINDUP + BRIDGE_IN or now >= f.lands) and self.bridge_left(f, now) > 0.0:
+                # Its bridge comes or goes: a narrow rect for each piece of the way, not one around all of it.
+                for i in range(0, len(f.way) - 1, 3):
+                    ends = [self.to_screen(*spot) for spot in f.way[i:i + 4]]
+                    piece = QPolygonF(ends).boundingRect()
+                    out.append(piece.adjusted(-3 * s - 2, -3 * s - 2, 3 * s + 2, 3 * s + 2).toAlignedRect())
+            # What moves: from its tail to its head, and its motes.
+            spots = [on_way(f.way, f.tail + (f.head - f.tail) * i / 6)[:2] for i in range(7)] if f.tail < 1.0 else []
+            spots += [spot for m in f.motes for spot in m.trail]
+            if not spots:
+                continue
+            xs, ys = [x for x, _ in spots], [y for _, y in spots]
+            reach = max(12.0 * f.size, 2.0 * self.letter_half()) * s + 6
+            out.append(QRectF(self.to_screen(min(xs), min(ys)), self.to_screen(max(xs), max(ys)))
+                       .adjusted(-reach, -reach, reach, reach).toAlignedRect())
         for shot in self.user_shots:
             ends = self._shot_ends(shot)
             if ends is not None:
@@ -769,8 +1003,29 @@ class Flights:
         return out
 
     def draw_rings(self, p: QPainter, now: float, clip_world: QRectF | None = None) -> None:
-        """The landing ripples and the halo rings, in the world's coordinates."""
+        """The landing ripples, the halo rings, calm motion's lit ways and mail not read yet, in the world's
+        coordinates."""
         nodes = self.space.nodes
+        for still in self.stills:
+            n = nodes.get(still.b)
+            if n is None or now >= still.until:
+                continue
+            if pair(still.a, still.b) not in self.space.links:
+                self._draw_bridge(p, self.way_of(still.a, still.b), still.colour, still.colour, 170)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(tinted(still.colour, 210), 1.5))
+            p.drawEllipse(QPointF(n.x, n.y), n.radius + 5.0, n.radius + 5.0)
+        half = self.letter_half()
+        for key, many in self.mail.items():
+            n = nodes.get(key)
+            if n is None or n.gone is not None:
+                continue
+            x, y = self.mail_spot(n)
+            if clip_world is not None and not clip_world.intersects(QRectF(x - 3 * half, y - 3 * half, 6 * half, 6 * half)):
+                continue
+            for k in range(min(3, many) - 1, -1, -1):  # up to three on a pile
+                _draw_letter(p, QPointF(x - k * half * 0.42, y - k * half * 0.42), half, self.colour_of(n), 235 * n.shade,
+                             tilt=-8.0)
         for key, at, colour in self.ripples:
             n = self.space.nodes.get(key)
             if n is None or now < at:
@@ -813,41 +1068,36 @@ class Flights:
     def draw_flights(self, p: QPainter, now: float) -> None:
         self.world(p)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        # 1. Agent-to-agent T8-B Pulsing Micro-Comet Particle River
+        # 1. Messages: a comet along its way, a letter at its head between two teams
         for f in self.flights:
-            a, b = self.space.nodes.get(f.a), self.space.nodes.get(f.b)
-            if a is None or b is None:
+            if not f.way:
                 continue
-            wf = (now - f.start) / max(1e-4, f.seconds)
-            if 0.0 <= wf <= 1.25:
-                u1 = clamp(wf)
-                u0 = max(0.0, u1 - 0.48)
-                fade = min(1.0, wf / 0.14) * clamp(1.0 - max(0.0, wf - 0.85) / 0.40)
-                p0 = QPointF(a.x + (b.x - a.x) * u0, a.y + (b.y - a.y) * u0)
-                p1 = QPointF(a.x + (b.x - a.x) * u1, a.y + (b.y - a.y) * u1)
-                p.setPen(QPen(tinted(f.colour, 95 * fade), 4.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawLine(p0, p1)
-                p.setPen(QPen(tinted(f.colour, 195 * fade), 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawLine(p0, p1)
-                if wf <= 1.02:
-                    _draw_glow(p, p1, 0.8, 7.5, f.colour, 175 * fade)
-                    _draw_glow(p, p1, 1.0, 3.2, "#ffffff", 220 * fade)
+            into = f.to or f.colour
+            left = self.bridge_left(f, now)
+            if left > 0.0:
+                self._draw_bridge(p, f.way, f.colour, into, 120 * left)
+            colour = mixed(f.colour, into, f.head).name()
             for m in f.motes:
-                if not m.trail:
-                    continue
-                after = max(0.0, now - (f.start + m.delay + m.dur))
-                if after >= 0.22:
-                    continue
-                m_fade = 1.0 if after == 0.0 else clamp(1.0 - after / 0.22)
                 if len(m.trail) >= 2:
-                    _draw_tapered_trail(p, m.trail, m.size * 1.1, m.colour, 145 * m_fade)
-                    _draw_tapered_trail(p, m.trail[-5:], m.size * 0.45, "#ffffff", 215 * m_fade)
-                if after == 0.0:
+                    _draw_tapered_trail(p, m.trail, m.size * f.size, m.colour, 130)
                     hx, hy = m.trail[-1]
-                    _draw_glow(p, QPointF(hx, hy), 0.35, m.size * 3.6, m.colour, 160)
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QColor("#ffffff"))
-                    p.drawEllipse(QPointF(hx, hy), m.size * 0.68, m.size * 0.68)
+                    _draw_glow(p, QPointF(hx, hy), 0.35, m.size * 2.6, m.colour, 130)
+            if f.head <= 0.0 or f.tail >= 1.0:
+                continue
+            pts = [on_way(f.way, f.tail + (f.head - f.tail) * i / 12) for i in range(13)]
+            fade = clamp((1.0 - f.tail) / TAIL)  # running into its receiver
+            _draw_tapered_ribbon(p, pts, 3.6 * f.size, colour, 105 * fade)
+            _draw_tapered_ribbon(p, pts, 1.5 * f.size, mixed(colour, "#ffffff", 0.7).name(), 225 * fade)
+            if f.landed:
+                continue
+            x, y, tx, _ = pts[-1]
+            head = QPointF(x, y)
+            _draw_glow(p, head, 1.0, 10.5 * f.size, colour, 190)
+            if f.letter:
+                half = self.letter_half() * min(1.35, f.size)
+                _draw_letter(p, head, half, colour, 255, tilt=8.0 * tx + 7.0 * math.sin(f.head * 11.0))
+            else:
+                _draw_glow(p, head, 1.4, 3.8 * f.size, "#ffffff", 255)
         # 2. Silky curling nebula mist & twinkling impact stars emitted by M3-B UserShots
         p.setPen(Qt.PenStyle.NoPen)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -895,6 +1145,21 @@ class Flights:
             for m in shot.motes:
                 if m.depth >= 0.0:
                     self._draw_star_mote(p, shot, m, now)
+
+    @staticmethod
+    def _draw_bridge(p: QPainter, way: list[Point], colour: str, into: str, alpha: float) -> None:
+        """A passing way between two teams: dashed, from the one's colour into the other's."""
+        if len(way) < 2 or alpha <= 2:
+            return
+        (x0, y0), (x1, y1) = way[0], way[-1]
+        blend = QLinearGradient(QPointF(x0, y0), QPointF(x1, y1))
+        blend.setColorAt(0.0, tinted(colour, alpha))
+        blend.setColorAt(1.0, tinted(into, alpha))
+        pen = QPen(QBrush(blend), 1.2, Qt.PenStyle.CustomDashLine, Qt.PenCapStyle.RoundCap)
+        pen.setDashPattern([3.0, 4.5])
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPolyline(QPolygonF([QPointF(x, y) for x, y in way]))
 
     @staticmethod
     def _draw_star_mote(p: QPainter, shot: UserShot, m: StarMote, now: float) -> None:

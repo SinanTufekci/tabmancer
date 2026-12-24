@@ -867,6 +867,9 @@ def test_activity_msg_alone_does_not_fire_packet_pulse(qapp):
     space.set_members(updated)
     assert space.flights == []
     assert space.space.nodes["shop/api"].activity == "Msg → ui"
+    spots = space.word_spots(clock(), list(space.space.nodes.values()), set())
+    api_words = ["".join(r[0] for r in runs) for n, runs, _, _ in spots if n.key == "shop/api"]
+    assert "Msg → ui" in api_words
     assert not space.grab().isNull()
 
 

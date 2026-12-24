@@ -38,6 +38,12 @@
 - **What you type while a Claude Code session is at work counts too**: as its last prompt, in its team's
   conversation and as your message in Space. It was read by nobody before. The session list is read anew once
   after this update.
+- **Messages between teams fly in Space.** So do those between a team and a lone session, to everyone, and your
+  prompts to Codex members; before, only a team's own messages did. One between teams is a letter that takes on
+  the colour of the team it goes to. Many at once are drawn as fewer, thicker ones, and one to a closed
+  session lands quietly.
+- **Bit sees the mail.** Its eyes follow a message; one between teams makes it hop or fly after it, one to
+  everyone spin, too many at once make it dizzy, and yours get a wave. Never while a session needs you.
 
 ## 0.3.5
 

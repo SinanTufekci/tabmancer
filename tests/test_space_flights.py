@@ -1,0 +1,288 @@
+"""Messages in flight over the Space (desktop/spaceflights.py) and what Bit does about them (bitpet.Pet.mail):
+between teams no link is made; the same two within a moment are one comet; your prompt flies once; mail not read
+stays as a letter; calm travels not; Bit reacts, seldom, and never over the news. Skipped without the desktop
+extra."""
+
+import importlib
+import math
+import os
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QWidget
+
+from tabmancer.config import merge_json
+from tabmancer.desktop import bitpet, look
+from tabmancer.desktop import graphspace as G
+from tabmancer.desktop import spaceflights as F
+
+look.fonts_for_offscreen()
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-tests"])
+
+
+class Clock:
+    at = 100.0
+
+    def __call__(self) -> float:
+        return self.at
+
+
+@pytest.fixture
+def space(qapp):
+    clock = Clock()
+    made = G.GraphSpace(clock)
+    made.resize(900, 560)
+    made.show()
+    made.set_members([
+        G.Member("shop", "lead", True, "idle", session="s1"), G.Member("shop", "api", session="s2"),
+        G.Member("shop", "gone", live=False, session="s3"),
+        G.Member("blog", "lead", True, "idle", session="b1"), G.Member("blog", "post", session="b2"),
+        G.Member("", "tidy the notes", session="n1", project="notes")])
+    made.clock = clock
+    run(made)
+    yield made
+    made.close()
+    made.deleteLater()
+
+
+def run(space, most: int = 4000) -> None:
+    for _ in range(most):
+        if not space.frames.isActive():
+            return
+        space.clock.at += 0.016
+        space.on_frame()
+    raise AssertionError("still moving")
+
+
+def fly(space, seconds: float) -> None:
+    end = space.clock.at + seconds
+    while space.clock.at < end:
+        space.clock.at += 0.016
+        space.on_frame()
+
+
+@pytest.mark.parametrize("a, b", [("shop/api", "blog/lead"), ("shop/lead", "/n1"), ("/n1", "blog/post")])
+def test_a_message_between_teams_flies_as_a_letter_and_ties_nothing(space, a, b):
+    places = {k: (n.x, n.y) for k, n in space.space.nodes.items()}
+    space.send(a, b)
+    (flight,) = space.flights
+    assert flight.letter and flight.to == space.colour_of(space.space.nodes[b])
+    assert G.pair(a, b) not in space.space.links
+    fly(space, 0.4)
+    assert 0.0 < flight.head < 1.0 and space.bridge_left(flight, space.clock.at) > 0.0
+    assert not space.grab().isNull()
+    run(space)
+    assert space.flights == [] and space.ripples == [] and G.pair(a, b) not in space.space.links
+    assert {k: (n.x, n.y) for k, n in space.space.nodes.items()} == places  # nobody was pulled
+
+
+def test_a_letter_goes_along_the_link_that_stands_between_the_two(space):
+    space.tie("shop/api", "blog/lead", "cross", 1.0)
+    link = space.space.links[G.pair("shop/api", "blog/lead")]
+    space.send("shop/api", "blog/lead")
+    flight = space.flights[0]
+    fly(space, flight.lands - space.clock.at + 0.05)
+    assert space.bridge_left(flight, space.clock.at) == 0.0  # no second way over it
+    assert link.lit_at == flight.lands
+
+
+def test_the_same_two_within_a_moment_are_one_comet_and_a_flood_only_lights(space):
+    for _ in range(3):
+        space.send("shop/lead", "shop/api")
+    assert [f.weight for f in space.flights] == [3] and space.flights[0].size > 1.0
+    space.clock.at += F.JOIN + 0.01
+    space.send("shop/lead", "shop/api")
+    assert len(space.flights) == 2
+    space.flights = [F.Flight("shop/lead", "shop/api", "#fff", space.clock.at, 1.0) for _ in range(F.IN_AIR)]
+    space.send("shop/api", "blog/lead")
+    assert len(space.flights) == F.IN_AIR and space.ripples[-1][0] == "blog/lead"
+
+
+def test_your_prompt_sent_here_is_not_flown_again_when_its_session_tells_of_it(space):
+    assert space.shoot_to_session("s2", "#d97757")
+    run(space)
+    space.clock.at += 60
+    space.send(G.YOU, "shop/api")
+    assert space.user_shots == []
+    space.send(G.YOU, "shop/api")  # the next one was typed in its tab
+    assert len(space.user_shots) == 1
+
+
+def test_a_closed_receiver_has_one_quiet_ring(space):
+    space.send("shop/lead", "shop/gone")
+    fly(space, space.flights[0].lands - space.clock.at + 0.05)
+    assert all(key != "shop/gone" for key, *_ in space.ripples)
+    assert any(r.dashed and r.key == "shop/gone" for r in space.space_rings)
+
+
+def test_mail_not_read_stays_as_a_letter_and_its_reading_moves_no_picture_but_its_own(space):
+    space.set_mail({"blog/post": 2})
+    assert not space.frames.isActive() and not space.grab().isNull()  # still: nothing runs for it
+    asked = []
+    space.update = lambda *rect: asked.append(rect)
+    space.set_mail({"blog/post": 2})
+    assert asked == []
+    space.set_mail({})
+    assert asked and all(len(r) == 1 for r in asked) and space.frames.isActive()  # opened: a few sparks
+
+
+def test_calm_lights_the_way_and_travels_not_and_no_motion_shows_nothing(space):
+    space.set_motion("calm")
+    space.send("shop/api", "blog/lead")
+    assert space.flights == [] and [s.b for s in space.stills] == ["blog/lead"] and not space.frames.isActive()
+    assert not space.grab().isNull()
+    space.set_motion("off")
+    space.send("shop/api", "blog/post")
+    assert space.flights == [] and all(s.b != "blog/post" for s in space.stills)
+
+
+def test_whoever_listens_is_told_each_messages_kind_and_where_it_is(space):
+    told = []
+    space.on_mail = lambda *what: told.append(what)
+    for a, b in (("shop/lead", "shop/api"), ("shop/api", "blog/lead"), ("blog/lead", G.YOU), (G.YOU, "blog/post"),
+                 ("shop/api", "/n1")):
+        space.send(a, b)
+    assert [(kind, to) for kind, _, to, *_ in told] == [
+        ("team", "api"), ("cross", "blog"), ("back", space.space.nodes[G.YOU].name), ("you", "post"),
+        ("cross", "notes")]
+    fly(space, 0.5)
+    _, _, _, where, there = told[1]
+    start, end = space.space.nodes["shop/api"], there()
+    at = where()
+    assert at is not None and at != end and at != space.mapToGlobal(space.to_screen(start.x, start.y).toPoint())
+    run(space)
+    assert where() is None  # there: nothing to look at any more
+
+
+# --- Bit ------------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pet(qapp, monkeypatch):
+    merge_json("config.json", bit_on=["dock-teams", 0.0])
+    now = [1000.0]
+    monkeypatch.setattr(bitpet.time, "monotonic", lambda: now[0])
+    host = QMainWindow()
+    middle = QWidget()
+    middle.setMaximumSize(0, 0)
+    host.setCentralWidget(middle)
+    dock = QDockWidget("Teams", host)
+    dock.setObjectName("dock-teams")
+    dock.setWidget(QWidget())
+    host.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+    bit = bitpet.Pet(look.ACCENT, seed=3, parent=host)
+    host.resize(900, 520)
+    bit.set_stage(bitpet.Stage(host, lambda: QRect(0, 0, host.width(), host.height()), [dock]))
+    host.show()
+    qapp.processEvents()
+    bit.now = now
+    settle(bit)
+    monkeypatch.setattr(bitpet, "MAIL_FLY", 0.0)
+    yield bit
+    host.close()
+    host.deleteLater()
+    qapp.processEvents()
+
+
+def settle(pet) -> None:
+    for _ in range(3000):
+        if not pet.life.moving():
+            break
+        pet.step()
+    pet.hush()
+
+
+def post(pet, kind: str, sender: str = "shop/api", to: str = "blog", times: int = 1) -> None:
+    """Messages of one reading, and the event loop's next turn by hand."""
+    spot = pet.stage.window().mapToGlobal(QPoint(40, 40))
+    for _ in range(times):
+        pet.mail(kind, sender, to, lambda: spot, lambda: spot)
+    pet.sorter.stop()
+    pet.sort_mail()
+
+
+def test_bit_is_glad_of_mail_between_teams_once_a_minute_and_its_eyes_go_after_each(pet):
+    post(pet, "cross")
+    assert pet.life.action == "jump" and "blog" in pet.speech[0] and pet.mail_eyes.isActive()
+    settle(pet)
+    pet.now[0] += 30
+    post(pet, "cross")
+    assert pet.life.resting() and pet.speech is None and pet.mail_eyes.isActive()
+    pet.watch_mail()
+    assert pet.life.gaze != (0.0, 0.0)
+    pet.now[0] += bitpet.MAIL_EYES_MOST
+    pet.watch_mail()
+    assert pet.life.gaze == (0.0, 0.0) and not pet.mail_eyes.isActive()
+    pet.now[0] += 40
+    post(pet, "cross")
+    assert pet.life.action == "jump"
+
+
+def test_bit_flies_after_some_mail(pet, monkeypatch):
+    monkeypatch.setattr(bitpet, "MAIL_FLY", 1.0)
+    post(pet, "cross")
+    assert pet.life.action == "hover"
+
+
+def test_in_a_team_only_its_eyes_yours_a_wave_all_a_spin_and_too_many_dizzy(pet):
+    post(pet, "team")
+    assert pet.life.resting() and pet.speech is None and pet.mail_eyes.isActive()
+    post(pet, "you")
+    assert pet.life.action == "wave"
+    settle(pet)
+    pet.now[0] += 20
+    post(pet, "team", times=bitpet.MAIL_ALL)
+    assert pet.life.action == "spin"
+    settle(pet)
+    post(pet, "team", times=2)
+    assert pet.life.action == "dizzy"
+
+
+def test_the_news_and_the_hand_come_before_mail(pet):
+    pet.life.waiting = 1
+    post(pet, "cross")
+    assert pet.life.resting() and pet.speech is None and not pet.mail_eyes.isActive()
+    pet.life.waiting = 0
+    pet.say("shop/api is done")
+    post(pet, "cross")
+    assert pet.speech[0] == "shop/api is done" and pet.life.resting()
+    assert pet.mail_told == {}  # nothing done: nothing spent
+
+
+def test_calm_bit_only_looks_and_a_bit_away_or_still_does_nothing(pet):
+    pet.life.calm = True
+    post(pet, "cross")
+    assert pet.life.resting() and pet.life.eyes in ("left", "right") and pet.speech is None
+    assert not pet.mail_eyes.isActive()
+    pet.life.calm = False
+    settle(pet)
+    pet.set_motion("off")
+    post(pet, "cross")
+    assert pet.speech is None and pet.mails == [] and not pet.mail_eyes.isActive()
+
+
+def test_a_window_out_of_sight_keeps_the_count_and_replays_nothing(pet):
+    post(pet, "cross")
+    settle(pet)
+    window = pet.stage.window()
+    window.hide()
+    for _ in range(4):
+        pet.mail("cross", "shop/api", "blog", lambda: None, lambda: None)
+    assert pet.mails == [] and not pet.sorter.isActive()
+    window.show()
+    settle(pet)
+    pet.now[0] += 30
+    post(pet, "cross")
+    assert pet.speech is None and pet.mail_told["cross"] == 1000.0  # still within its minute
+    assert math.isinf(pet.mail_told.get("rush", -math.inf))

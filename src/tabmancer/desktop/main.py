@@ -659,6 +659,7 @@ class MainWindow(QMainWindow):
         self.canvas_links: set[tuple[str, str]] = set(frame.load_canvas_links())
         self.teams.space.set_related_links(self.canvas_links)
         self.teams.space.set_pinned_positions(frame.load_canvas_pins())
+        self.teams.space.on_mail = self.pet.mail  # Bit sees the messages fly
         self.teams.space.pins_changed.connect(self.save_canvas_pins)
         self.teams.space.set_homes(frame.load_canvas_homes())
         self.teams.space.homes_changed.connect(self.save_canvas_homes)

@@ -134,10 +134,14 @@ class State:
 def test_team_messages_fly_after_the_first_look():
     go, built = Said("lead", "api", "build it"), Said("api", "lead", "done")
     first, seen = alerts.team_events({"shop": State(go)}, {})
-    assert first == [] and seen == {"shop": {("lead", "api", "build it")}}
+    assert first == [] and seen == {"shop": {("lead", "api", "build it"): 1}}
     later, seen = alerts.team_events({"shop": State(go, built, Said("you", "lead", "x"))}, seen)
     assert [(e.kind, e.team, e.message) for e in later] == [(alerts.TEAM_MESSAGE, "shop", built)]
     assert ("you", "lead", "x") in seen["shop"]
+    again = Said("api", "lead", "done")
+    more, seen = alerts.team_events({"shop": State(go, built, Said("you", "lead", "x"), again)}, seen)
+    assert [(e.kind, e.team, e.message) for e in more] == [(alerts.TEAM_MESSAGE, "shop", again)]
+    assert seen["shop"][("api", "lead", "done")] == 2
 
 
 def test_deliveries_and_typing_a_note_in(monkeypatch):

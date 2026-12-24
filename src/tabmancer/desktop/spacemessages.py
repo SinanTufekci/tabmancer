@@ -1,15 +1,27 @@
-"""What the teams and the lone sessions said, for the space (graphspace) to fly: names as the space's keys, and
-the messages new since the last look."""
+"""What the teams and the lone sessions said, for the space (graphspace): names as the space's keys, the messages
+new since the last look (to fly), who talked across teams (the standing links), and mail nobody read yet.
+
+A team's messages (teams.conversation) name its own members by their short names and anyone else by the name of
+their session ('blog-lead' in the team shop). Names knows every dot by both, so a message goes to its dot
+whichever team that is in, or a lone session. One between two teams stands in both teams' lists: it is one.
+"""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import time
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, NamedTuple
 
 from ..store import DashSnapshot
 from .teamgraph import YOU, node_of
 
 if TYPE_CHECKING:
+    from ..teams import Message
     from .graphspace import Member
+
+EVERYONE = ("all", "*")  # the receivers of a message to the whole team
+WAITING_MOST = 12 * 3600.0  # seconds: mail not read this long after is no longer shown as waiting
+BUS_NOTE = "(tabmancer team bus)"  # in what codexbus hands a Codex member: its team's words, not yours
 
 
 def pair(a: str, b: str) -> tuple[str, str]:
@@ -22,60 +34,179 @@ def key_of(team: str, name: str, opened: set[str]) -> str | None:
     return None if node is None else node if node == YOU else f"{team}/{node}"
 
 
+class Wire(NamedTuple):
+    """Two dots that talked: how they are tied, how often they talked, when last (epoch seconds, 0: not known)
+    and who said the last word (a dot's key, or YOU)."""
+
+    kind: str
+    count: int
+    at: float = 0.0
+    last: str = ""
+
+
+class Names:
+    """Every dot by the names messages call it."""
+
+    def __init__(self, snap: DashSnapshot, members: list[Member]) -> None:
+        sessions = getattr(snap, "sessions", None) or {}
+        self.opened: dict[str, set[str]] = {}  # each team's members with a dot
+        self.outside: dict[str, str | None] = {}  # a session's name: its dot (None: two have it, so neither)
+        self.aliases: dict[str, str] = {}  # a member's session called something else: the member's own full name
+        for m in members:
+            self.opened.setdefault(m.team, set()).add(m.name)
+            if m.team:
+                self.outside[f"{m.team}-{m.name}"] = m.key
+        for team, state in snap.team_states.items():
+            for name, session in (getattr(state, "sessions", None) or {}).items():
+                if session is not None and session.title and session.title != f"{team}-{name}":
+                    self.aliases.setdefault(session.title, f"{team}-{name}")
+        titles: dict[str, str | None] = {}
+        for live in (True, False):  # an open session before a closed one of the same name
+            now: dict[str, str | None] = {}
+            for m in members:
+                title = getattr(sessions.get(m.session), "title", "") if m.session and m.live is live else ""
+                if title and not m.team:
+                    now[title] = None if title in now else m.key
+            titles = now | titles
+        self.outside = titles | self.outside
+
+    def full(self, team: str, name: str, own: set[str]) -> str:
+        """A name the same whichever team's messages it is read in: a member's, its session's name."""
+        return f"{team}-{name}" if name in own else self.aliases.get(name, name)
+
+    def key(self, team: str, name: str) -> str | None:
+        """The dot a team's messages mean by a name; None when it has none."""
+        found = key_of(team, name, self.opened.get(team, set()))
+        return found if found is not None else self.outside.get(self.aliases.get(name, name))
+
+
+def members_named(state: object) -> set[str]:
+    """Every member of a team, open or not."""
+    team = getattr(state, "team", None)
+    return {m.name for m in team.members} if team is not None else set()
+
+
+def said_in(snap: DashSnapshot) -> Iterator[tuple[str, set[str], list[Message]]]:
+    for team, state in snap.team_states.items():
+        yield team, members_named(state), list(getattr(state, "said", None) or [])
+
+
 class Messages:
-    """What each team said, seen once: the messages new since the last look fly (the first look only
-    takes note), between two open members or a member and you; plus lone sessions receiving a new prompt."""
+    """What was said, seen once: the messages new since the last look fly (the first look at a team only takes
+    note), between any two dots, or a dot and you. The same words again are another message; a message two teams'
+    lists hold is one. Your prompts to a session whose words are in no team's list (a lone one, a Codex member)
+    are told by its last prompt."""
 
     def __init__(self) -> None:
-        self.seen: dict[str, set] = {}
+        self.seen: dict[str, dict[tuple[str, str, str], int]] = {}  # each team's messages: how often, at the most
+        self.looked: dict[str, tuple] = {}  # each team's list at the last look, in short: the same, nothing new
         self.seen_lone: dict[str, str] = {}
 
     def new(self, snap: DashSnapshot, members: list[Member]) -> list[tuple[str, str]]:
-        opened: dict[str, set[str]] = {}
-        for m in members:
-            opened.setdefault(m.team, set()).add(m.name)
-        out = []
-        for name, state in snap.team_states.items():
-            said = list(getattr(state, "said", None) or [])
-            keys = {(m.sender, m.receiver, m.text) for m in said}
-            if name not in self.seen:
-                self.seen[name] = keys
+        names = Names(snap, members)
+        out: list[tuple[str, str]] = []
+        # The teams known first: a message of theirs is not lost to the first look at the other team it is in.
+        for team, own, said in sorted(said_in(snap), key=lambda told: told[0] not in self.seen):
+            short = (len(said), said[-1].at, said[-1].sender, said[-1].receiver, said[-1].text) if said else (0,)
+            if self.looked.get(team) == short:
                 continue
-            seen = self.seen[name]
-            for message in said:
-                key = (message.sender, message.receiver, message.text)
-                if key in seen:
+            self.looked[team] = short
+            first = team not in self.seen
+            seen = self.seen.setdefault(team, {})
+            count: dict[tuple[str, str, str], int] = {}
+            for m in said:
+                key = (names.full(team, m.sender, own), names.full(team, m.receiver, own), m.text)
+                if m.receiver in EVERYONE:
+                    key = (key[0], f"{team}/*", m.text)  # each team has its own everyone
+                n = count[key] = count.get(key, 0) + 1
+                if n <= seen.get(key, 0):
                     continue
-                a = key_of(name, message.sender, opened.get(name, set()))
-                if a is None:
-                    continue
-                if message.receiver == "all":
-                    for target in sorted(opened.get(name, set())):
-                        b = key_of(name, target, opened.get(name, set()))
-                        if b is not None and a != b:
-                            out.append((a, b))
-                    continue
-                b = key_of(name, message.receiver, opened.get(name, set()))
-                if b is not None and a != b:
-                    out.append((a, b))
-            self.seen[name] = keys
+                known = any(other.get(key, 0) >= n for other in self.seen.values())
+                seen[key] = n
+                if not first and not known:
+                    out.extend(self.ends(names, team, m))
         for gone in set(self.seen) - set(snap.team_states):
             del self.seen[gone]
-        active_lone: set[str] = set()
+            self.looked.pop(gone, None)
+        return out + self.prompts(snap, members)
+
+    @staticmethod
+    def ends(names: Names, team: str, m: Message) -> list[tuple[str, str]]:
+        """The dots a message goes between: none without a dot at both ends; to all, one to each."""
+        a = names.key(team, m.sender)
+        if a is None:
+            return []
+        if m.receiver in EVERYONE:
+            to = [f"{team}/{name}" for name in sorted(names.opened.get(team, set()))]
+        else:
+            to = [names.key(team, m.receiver)]
+        return [(a, b) for b in to if b is not None and b != a]
+
+    def prompts(self, snap: DashSnapshot, members: list[Member]) -> list[tuple[str, str]]:
+        """Your new prompts to the open sessions no team's list tells of."""
+        out = []
         sessions = getattr(snap, "sessions", None) or {}
+        told: set[str] = set()
         for m in members:
-            if not (m.key.startswith("/") and m.live and m.session):
+            if not (m.live and m.session) or (m.team and m.cli != "codex"):
                 continue
-            active_lone.add(m.session)
-            sess = sessions.get(m.session)
-            prompt = str(getattr(sess, "last_prompt", "") or "").strip() if sess is not None else ""
-            if m.session not in self.seen_lone:
-                self.seen_lone[m.session] = prompt
+            told.add(m.session)
+            prompt = str(getattr(sessions.get(m.session), "last_prompt", "") or "").strip()
+            if BUS_NOTE in prompt[:120]:
                 continue
-            prev = self.seen_lone[m.session]
+            before = self.seen_lone.get(m.session)
             self.seen_lone[m.session] = prompt
-            if prompt and prompt != prev:
+            if before is not None and prompt and prompt != before:
                 out.append((YOU, m.key))
-        for gone in set(self.seen_lone) - active_lone:
+        for gone in set(self.seen_lone) - told:
             del self.seen_lone[gone]
         return out
+
+
+def cross_wires(snap: DashSnapshot, members: list[Member]) -> dict[tuple[str, str], Wire]:
+    """The dots that talked across teams, or a lone session with a member: how often, when last, who last."""
+    names = Names(snap, members)
+    counts: dict[tuple[str, str], dict[tuple[str, str], int]] = {}  # the dots, each message: how often
+    latest: dict[tuple[str, str], tuple[float, str]] = {}
+    for team, own, said in said_in(snap):
+        here: dict[tuple[str, str], dict[tuple[str, str], int]] = {}
+        inside = own | {*EVERYONE}
+        for m in said:
+            if m.sender in inside and m.receiver in inside:
+                continue
+            a, b = names.key(team, m.sender), names.key(team, m.receiver)
+            if a is None or b is None or YOU in (a, b) or a.split("/")[0] == b.split("/")[0]:
+                continue
+            ends = pair(a, b)
+            texts = here.setdefault(ends, {})
+            texts[(a, m.text)] = texts.get((a, m.text), 0) + 1
+            latest[ends] = max(latest.get(ends, (0.0, "")), (m.at.timestamp(), a))
+        for ends, texts in here.items():  # in both teams' lists: once
+            kept = counts.setdefault(ends, {})
+            for text, n in texts.items():
+                kept[text] = max(kept.get(text, 0), n)
+    return {ends: Wire("cross", sum(texts.values()), *latest[ends]) for ends, texts in counts.items()}
+
+
+def waiting_mail(snap: DashSnapshot, members: list[Member], now: float | None = None) -> dict[str, int]:
+    """The dots with messages they have not read yet, and how many each. Not a message to all: nobody's
+    reading of one is told."""
+    names, now = Names(snap, members), time.time() if now is None else now
+    found: set[tuple[str, str, str, float]] = set()
+    for team, own, said in said_in(snap):
+        for m in said:
+            if m.delivered or m.receiver in EVERYONE or now - m.at.timestamp() > WAITING_MOST:
+                continue
+            if (b := names.key(team, m.receiver)) is None or b == YOU:
+                continue
+            if b.startswith("/"):  # nobody reads a lone session's transcript for this: not known, so not said
+                continue
+            if m.receiver not in own and any(  # another team's member: its own team knows whether it was read
+                    other.delivered and other.text == m.text
+                    for other in getattr(snap.team_states.get(b.split("/")[0]), "said", None) or []):
+                continue
+            found.add((b, names.full(team, m.sender, own), m.text, m.at.timestamp()))
+    out: dict[str, int] = {}
+    for b, *_ in found:
+        out[b] = out.get(b, 0) + 1
+    return out

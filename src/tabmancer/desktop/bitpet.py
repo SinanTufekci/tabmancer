@@ -201,7 +201,17 @@ QUIPS: dict[str, tuple[str, ...]] = {
     "trick": ("wee!", "zoom!"),
     "follow": ("on it!", "zoom!"),
     "wake": ("yawn...", "awake!"),
+    "mail": ("Mail for {to}!", "Express, to {to}!", "Off to {to} it goes!"),
+    "mail_all": ("Hear ye!", "To everyone!"),
+    "mail_rush": ("So much mail!", "Where do I look?"),
 }
+# Messages flying in the space (Pet.mail): what Bit does about one, at most this often (seconds).
+MAIL_GAPS = {"rush": 60.0, "all": 20.0, "cross": 60.0, "you": 8.0}
+MAIL_RUSH = (5, 10.0)  # this many messages in this many seconds make it dizzy
+MAIL_ALL = 3  # one sender's messages at once, from this many on: to everyone
+MAIL_FLY = 0.25  # of the times it is glad of one between teams, how often it flies after it
+MAIL_EYES_MS = 80  # its eyes go after a message this often...
+MAIL_EYES_MOST = 3.0  # ...for this many seconds at the most
 AIR = ("held", "hop", "hover", "fall", "fling")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
@@ -3489,7 +3499,17 @@ class Pet(QWidget):
         self.breather = single(self, self.breathe)
         self.aimer = single(self, self.aim)
         self.aimer.setInterval(0)
-        self.timers = (self.ticker, self.blinker, self.mover, self.caller, self.dozer, self.breather, self.aimer)
+        self.mails: list[tuple[str, str, str, Callable[[], QPoint | None], Callable[[], QPoint | None]]] = []
+        self.mail_times: list[float] = []  # when the last ones flew...
+        self.mail_told: dict[str, float] = {}  # ...and when it last did something about which kind
+        self.watched_mail: tuple[Callable[[], QPoint | None], float] | None = None  # what its eyes go after, till when
+        self.sorter = single(self, self.sort_mail)
+        self.sorter.setInterval(0)
+        self.mail_eyes = QTimer(self)
+        self.mail_eyes.setInterval(MAIL_EYES_MS)
+        self.mail_eyes.timeout.connect(self.watch_mail)
+        self.timers = (self.ticker, self.blinker, self.mover, self.caller, self.dozer, self.breather, self.aimer,
+                       self.sorter, self.mail_eyes)
 
     # --- what it says ----------------------------------------------------------------------------
 
@@ -3591,6 +3611,79 @@ class Pet(QWidget):
         screen), a picture of it (card) comes up into its hands, and it carries it to the card's new place, puts
         it down there and cheers. Out of sight: a cheer where Bit stands."""
         self.plan("cheer", at, card, where)
+
+    def mail(self, kind: str, sender: str, to: str, where: Callable[[], QPoint | None],
+             there: Callable[[], QPoint | None]) -> None:
+        """A message flying in the space: in a team ("team"), between teams or with a lone session ("cross"), your
+        own ("you") or one to you ("back"). to: whom it is for, in words; where: it, on the screen, while it flies;
+        there: its receiver. Those of one reading are taken together, on the event loop's next turn."""
+        now = time.monotonic()
+        self.mail_times = [t for t in self.mail_times if now - t < MAIL_RUSH[1]] + [now]
+        if self.lively():
+            self.mails.append((kind, sender, to, where, there))
+            self.sorter.start()
+
+    def sort_mail(self) -> None:
+        """What Bit does about the messages just sent: its eyes go after one; between teams it is glad and may fly
+        after it, dizzy when there are too many, a spin for one to everyone, a wave for yours. Never while a
+        session needs you, while it says something, is held, runs somewhere or dozes: news comes first."""
+        mails, self.mails = self.mails, []
+        life = self.life
+        if (not mails or not self.lively() or self.hand is not None or self.dragging or life.waiting or life.drowsy()
+                or life.planned or life.goal is not None or life.action in AIR or life.in_closeup()):
+            return
+        kind, sender, to, where, there = next((m for m in mails if m[0] == "cross"), mails[-1])
+        if life.calm:  # its eyes only, once
+            if life.resting() and (at := there()) is not None and self.stage is not None:
+                life.look("left" if self.stage.local(at).x() < self.at.center().x() else "right", 24)
+                self.draw()
+                self.go()
+            return
+        if self.speech is None:
+            self.react_to_mail(kind, sender, to, there, mails)
+        self.watched_mail = (where, time.monotonic() + MAIL_EYES_MOST)
+        self.mail_eyes.start()
+
+    def react_to_mail(self, kind: str, sender: str, to: str, there: Callable[[], QPoint | None], mails: list) -> None:
+        now, life = time.monotonic(), self.life
+        if len(self.mail_times) >= MAIL_RUSH[0]:
+            kind = "rush"
+        elif sum(m[1] == sender for m in mails) >= MAIL_ALL:
+            kind = "all"
+        if kind not in MAIL_GAPS or now - self.mail_told.get(kind, -math.inf) < MAIL_GAPS[kind]:
+            return
+        self.mail_told[kind] = now
+        self.awaited = None
+        if kind == "rush":
+            life.start("dizzy", 40)
+            self._say_quip("mail_rush")
+        elif kind == "all":
+            life.start("spin", bitmoves.TRAITS["spin"].frames[0])
+            self._say_quip("mail_all")
+        elif kind == "you":
+            life.start("wave", bitmoves.TRAITS["wave"].frames[0])
+            life.look("happy", 36)
+        else:
+            at = there() if life.rng.random() < MAIL_FLY else None
+            if at is None or not self.fly_to(at, quick=True, hold_frames=45):
+                life.start("jump", bitmoves.TRAITS["jump"].frames[0])
+                life.jumps_left = 1
+                life.look("happy", 20)
+            self._say_quip("mail", to=to)
+        self.dozer.stop()
+        self.draw()
+        self.go()
+
+    def watch_mail(self) -> None:
+        """Its eyes after the message, till it is there."""
+        where, until = self.watched_mail or (lambda: None, 0.0)
+        at = where() if self.lively() and time.monotonic() < until else None
+        if at is None:
+            self.watched_mail = None
+            self.mail_eyes.stop()
+            self.unhover()
+            return
+        self.look_at(at)
 
     def plan(self, then: str, at: QRect | None, card: QPixmap | None, where: Callable[[], QRect | None]) -> None:
         """The news, aimed on the event loop's next turn (the window moves the cards and rows after it tells the
@@ -3917,13 +4010,14 @@ class Pet(QWidget):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.popup(global_pos)
 
-    def _say_quip(self, cue: str) -> None:
+    def _say_quip(self, cue: str, **words_in: str) -> None:
         """Show a tiny, non-intrusive reaction bubble only when Bit has nothing important to say."""
         if self.speech is not None or self.life.waiting or not self.lively():
             return
         words = QUIPS.get(cue)
         if words:
-            self.say(self.life.rng.choice(words), look.ACCENT if cue in ("pet", "trick", "catch") else look.TEXT, 1.8)
+            self.say(self.life.rng.choice(words).format(**words_in),
+                     look.ACCENT if cue in ("pet", "trick", "catch") else look.TEXT, 1.8)
 
     # --- picked up and put down ------------------------------------------------------------------
 
@@ -4121,6 +4215,7 @@ class Pet(QWidget):
         for timer in self.timers:
             timer.stop()
         self.planned, self.life.planned = None, False
+        self.mails, self.watched_mail = [], None
 
     def resume(self) -> None:
         if self.lively():
