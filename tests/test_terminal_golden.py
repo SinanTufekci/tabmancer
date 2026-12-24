@@ -62,7 +62,10 @@ detail = {s.session_id: G.plain(drawer.detail_of(snap, s, members, accent=said["
           for _, s in listed if s is not None}
 words = {team.name: {member.name: teamwords.member_status_words(member) for member in team.members}
          for team in sorted(snap.view.teams, key=lambda team: team.name)}
-parts = G.mask({"view": VM.to_json(snap.view), "rows": rows, "detail": detail, "members": words}, G.masks(home))
+view = VM.to_json(snap.view)
+for row in (*view["sessions"], *(member for team in view["teams"] for member in team["members"])):
+    assert row.pop("asks") == ""  # newer than the goldens; the demo asks nothing
+parts = G.mask({"view": view, "rows": rows, "detail": detail, "members": words}, G.masks(home))
 print("GOLDEN " + json.dumps(parts, ensure_ascii=False))
 '''
 

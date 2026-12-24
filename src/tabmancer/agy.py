@@ -29,7 +29,7 @@ from urllib.parse import unquote, urlparse
 
 from . import agystatus, clis, teambus
 from .config import read_json, write_json
-from .sessions import Exit, Session, Status, _shorten, keep_warm_seconds
+from .sessions import Exit, Session, Status, _shorten, keep_warm_seconds, question_words, questions_asked
 
 INDEX = "conversation_summaries.db"
 USER_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
@@ -282,10 +282,25 @@ class _Transcript:
         args = call.get("args")
         return _call_action(str(call.get("name") or "").strip(), args if isinstance(args, dict) else {})
 
+    def asked(self) -> str:
+        """The question put to you with no answer yet, in short: the call at work is agy's ask_question. Its plans
+        are not one: agy leaves plan mode by itself (76 of 76 went on within 4 seconds, on 2026-12-24)."""
+        if self.results >= len(self.calls):
+            return ""
+        call = self.calls[self.results]
+        args = dict(call["args"]) if isinstance(call.get("args"), dict) else {}
+        if isinstance(args.get("questions"), str):  # some of agy's arguments are JSON in a string
+            try:
+                args["questions"] = json.loads(args["questions"])
+            except ValueError:
+                args = {}
+        return question_words(questions_asked(str(call.get("name") or "").strip(), args))
+
     def summary(self, size: int) -> dict:
         busy = (self.last_status not in ("", "DONE") or self.last_type == "USER_INPUT"
                 or (self.last_type == "PLANNER_RESPONSE" and self.last_had_tools))
         return {**self.info, "files": self.files[-12:], "busy": busy, "size": size, "doing": self.doing(),
+                "asked": self.asked(),
                 "tasks": dict(self.tasks),  # task id -> (when it started, its command in a few words): no end yet
                 "events": list(self.events)}
 
@@ -1191,6 +1206,9 @@ def _refresh_live_fields(session: Session) -> dict:
             last_reply = _shorten(str(meta.get("last_reply") or ""), 400)
             if last_reply and last_reply != session.last_reply:
                 updates["last_reply"] = last_reply
+            asked = str(meta.get("asked") or "")
+            if asked != session.asked:
+                updates["asked"] = asked
             model = str(meta.get("model") or "")
             if model and model != session.model:
                 updates["model"] = model
@@ -1460,6 +1478,7 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         first_prompt=_shorten(first_prompt, 300),
         last_prompt=_shorten(meta.get("last_prompt") or "", 300),
         last_reply=_shorten(meta.get("last_reply") or "", 400),
+        asked=str(meta.get("asked") or ""),
         entrypoint="tool-call" if _is_tool_call(folder) else "cli",
         started=meta.get("started"),
         last_active=last,

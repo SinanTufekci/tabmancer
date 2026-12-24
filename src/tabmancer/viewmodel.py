@@ -384,6 +384,7 @@ class SessionView:
     tokens: int | None = None  # over its whole life
     armed: datetime | None = None  # c: it continues when its limit lifts
     queued: str | None = None  # h on a busy one: "self" or "transcript", handed over once it finishes
+    asks: str = ""  # the question on its screen for you now, in short ("Auth method +2", "plan ready"); "" for none
 
 
 @dataclass
@@ -418,6 +419,7 @@ class MemberView:
     quota: dict | None = None  # an agy member's model: agy.standing() ({"left", "span", "back", ...})
     git: dict | None = None  # its folder's (its worktree's): {"branch", "changed": files, "ahead": commits}
     bus: dict | None = None  # {"runner": bool, "listening": bool, "since": datetime | None}; None off the bus
+    asks: str = ""  # the question on its screen for you now, in short, as SessionView's; "" for none
 
 
 @dataclass
@@ -498,7 +500,7 @@ def session_view(session: Session, *, hidden: bool, pinned: bool, member: tuple[
         resets_at=session.resets, context=share, crowded=bool(share is not None and context.crowded(session, cap, default_cap)),
         last_active=session.last_active, started=session.started, hidden=hidden, pinned=pinned,
         team=member[0] if member else None, member=member[1] if member else None, lead=lead, git=git,
-        tokens=tokens, armed=armed, queued=queued)
+        tokens=tokens, armed=armed, queued=queued, asks="" if at_limit(session) else session.asks)
 
 
 def team_bus(team: teams.Team) -> tuple[dict[str, dict], dict[str, int]]:
@@ -635,6 +637,7 @@ def team_view(state: TeamState, tokens: dict, sessions: dict[str, Session], *,
                 view.fell_back = now.fell_back or ""
                 view.warm_until = now.warm_until if now.turn_over else None
                 view.needs_you = not at_limit(now) and state_of(now)[2] < 2
+                view.asks = "" if at_limit(now) else now.asks
         members.append(view)
     wires = [{"from": a, "to": b, "count": n} for (a, b), n in sorted(counts(state.between_members()).items())]
     latest = [MessageView(m.at, m.sender, m.receiver, " ".join((m.summary or m.text).split()))

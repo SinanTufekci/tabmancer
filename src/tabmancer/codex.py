@@ -30,6 +30,8 @@ from .sessions import (
     _relative,
     _shorten,
     keep_warm_seconds,
+    question_words,
+    questions_asked,
 )
 
 HEAD_BYTES = 256 * 1024
@@ -323,6 +325,14 @@ def _event_action(kind: str, payload: dict) -> str:
     return ""
 
 
+def _arguments(payload: dict) -> object:
+    """A function call's arguments: Codex writes them as JSON in a string."""
+    try:
+        return json.loads(payload.get("arguments") or "")
+    except (TypeError, ValueError):
+        return None
+
+
 def _read_tail(records: list[dict], session: Session) -> None:
     status = Status.UNKNOWN
     worked = False  # anything happened since the last prompt
@@ -331,6 +341,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     last_action = ""
     turn_over = False
     latest_rate_limits: dict | None = None
+    asking: dict[str, list[str]] = {}  # questions put to you with no answer yet: call id -> each one's words
     for record in records:
         payload = record.get("payload")
         if not isinstance(payload, dict):
@@ -339,6 +350,10 @@ def _read_tail(records: list[dict], session: Session) -> None:
         if rtype == "response_item":
             pkind = payload.get("type")
             pname = str(payload.get("name") or "")
+            if pkind == "function_call_output":
+                asking.pop(str(payload.get("call_id")), None)
+            elif pkind == "function_call" and (asked := questions_asked(pname, _arguments(payload))):
+                asking[str(payload.get("call_id"))] = asked
             if pname == "apply_patch":
                 text = payload.get("input") or payload.get("arguments") or ""
                 for target in PATCHED.findall(text if isinstance(text, str) else ""):
@@ -370,6 +385,8 @@ def _read_tail(records: list[dict], session: Session) -> None:
                 latest_rate_limits = rl
             continue
         message = _message(record)
+        if (message and message[0] == "user") or kind in ("task_complete", "turn_aborted"):
+            asking.clear()
         if message and message[0] == "user":
             session.last_prompt = _shorten(message[1], 300)
             status, worked = Status.UNANSWERED, False
@@ -428,6 +445,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.live_state = live_state
     session.last_action = last_action
     session.turn_over = turn_over
+    session.asked = question_words([words for asked in asking.values() for words in asked])
     if status is Status.LIMIT and session.resets is None and latest_rate_limits is not None:
         session.resets = _resets_from_rate_limits(latest_rate_limits)
     absolute = [f if Path(f).is_absolute() else str(Path(session.cwd) / f) for f in reversed(files)]

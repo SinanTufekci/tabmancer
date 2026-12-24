@@ -37,7 +37,8 @@ def test_each_member_starts_with_its_name_role_and_the_inbound_setting(tmp_path)
     assert argv[:3] == ["claude", "--name", "shop-api"]
     settings = argv[argv.index("--settings") + 1]
     with open(settings, encoding="utf-8") as f:
-        assert json.load(f) == {"crossSessionInbound": "accept"}
+        given = json.load(f)
+    assert given.pop("crossSessionInbound") == "accept" and list(given) == ["hooks"]  # the hook: test_pending_question
     assert "--allowedTools=SendMessage,ListAgents" in argv  # one piece, or it swallows the prompt
     prompt = role_of(argv)
     assert "shop-lead" in prompt and "shop-ui" in prompt and "endpoints" in prompt and "\n" not in prompt

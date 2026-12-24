@@ -23,12 +23,12 @@ from typing import BinaryIO
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import __version__
-from .config import read_json, write_json
+from .config import config_dir, read_json, write_json
 from .teambus import _alive, _windows_process_start  # noqa: F401  (one definition: teambus is stdlib-only)
 
 CACHE_FILE = "index.json"
 Progress = Callable[[int, int], None]  # told (read, of) as files are read
-CACHE_FORMAT = 13  # bump when Session or the parser changes shape (13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 14  # bump when Session or the parser changes shape (14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -159,6 +159,22 @@ class Session:
     last_action: str = ""  # compact label of the latest tool call (e.g. "Edit auth.ts", "Run pytest")
     account: str = ""  # configured Claude account profile name (e.g. "Personal", "Work"), "" for default single-dir
     account_dir: str = ""  # CLAUDE_CONFIG_DIR folder this session came from when configured in claude_accounts
+    asked: str = ""  # the question with no answer yet, in short (question_words), where its words are known; see asks
+    waits_for: str = ""  # what an open Claude session says it waits for: INPUT_NEEDED, PERMISSION, ... (mark_live)
+
+    @property
+    def asks(self) -> str:
+        """The question it has on its screen for you now, in short: "Auth method +2", "plan ready", NO_WORDS when it
+        is not known which; "" for none. Claude Code says itself that it asks. Another CLI's is the one with no
+        answer in its files, unless it was closed since, or opened again and is at its prompt."""
+        if self.exit is not Exit.RUNNING:
+            return ""
+        if self.cli == "claude":
+            if self.waits_for == PERMISSION:  # a plan is put to you as one; any other is no question
+                return self.asked if self.asked == PLAN_READY else ""
+            return (self.asked or NO_WORDS) if self.waits_for == INPUT_NEEDED else ""
+        done = self.live_state.lower() in ("", "idle", "done", "shell", "aside", "resting", "teamwait")
+        return "" if done else self.asked
 
     @property
     def project(self) -> str:
@@ -625,7 +641,7 @@ def _read_on(path: Path, stat: os.stat_result, followed: _Followed) -> Session:
         data = f.read(max(0, stat.st_size - followed.read))
     whole = data.rfind(b"\n") + 1  # a line still being written waits for the next read
     tail = replace(followed.tail, files=dict(followed.tail.files), shells=dict(followed.tail.shells),
-                   tasks=dict(followed.tail.tasks))
+                   tasks=dict(followed.tail.tasks), asking=dict(followed.tail.asking))
     session = replace(followed.session, size=stat.st_size, last_active=datetime.fromtimestamp(stat.st_mtime),
                       live_state="", resets=None, signed_in_again=False)
     records = _parse_lines(data[:whole], drop_first=False, drop_last=False)
@@ -721,6 +737,9 @@ class _Tail:
     turn_model: str = ""  # ...of the last reply in this turn ('' until the turn has one)
     before: str = ""  # the model it ran on before another took over ('' while none has)
     fell_back: str = ""
+    # Questions put to you with no answer yet: tool call id -> each one's words; and the reply that asked them
+    asking: dict[str, list[str]] = field(default_factory=dict)
+    asked_in: str = ""
 
 
 def _watch_model(record: dict, tail: _Tail) -> None:
@@ -782,6 +801,62 @@ def _model_words(model: str) -> str:
         return model
     numbers = [p for p in parts[1:] if p.isdigit() and len(p) < 4]
     return f"{parts[0].capitalize()} {'.'.join(numbers)}".strip()
+
+
+PLAN_READY = "plan ready"
+NO_WORDS = "asks you"  # a question whose words are not known
+ASK_CHARS = 60
+# An open session's waitingFor, in its pid file and in `claude agents --json`: a question of its own
+# (AskUserQuestion), and a tool that needs your OK, a plan (ExitPlanMode) among them. Both seen on 2.1.358.
+INPUT_NEEDED = "input needed"
+PERMISSION = "permission prompt"
+
+
+def questions_asked(name: str, given: object) -> list[str]:
+    """What a tool call asks you, a few words for each question: its header, else its text; [] for a call that asks
+    nothing. Claude Code's AskUserQuestion and ExitPlanMode, agy's ask_question, Codex's request_user_input."""
+    if name == "ExitPlanMode":
+        return [PLAN_READY]
+    if name not in ("AskUserQuestion", "ask_question", "request_user_input"):
+        return []
+    questions = given.get("questions") if isinstance(given, dict) else None
+    out = []
+    for one in questions if isinstance(questions, list) else []:
+        words = [str(one.get(key) or "").strip() for key in ("header", "question")] if isinstance(one, dict) else []
+        out.append(_shorten(next(filter(None, words), "question"), ASK_CHARS))
+    return out or ["question"]
+
+
+def question_words(asked: list[str]) -> str:
+    """The questions waiting, in short: the first one, and how many more."""
+    return "" if not asked else asked[0] if len(asked) == 1 else f"{asked[0]} +{len(asked) - 1}"
+
+
+def _watch_questions(record: dict, tail: _Tail) -> None:
+    """The questions with no answer yet, after this record. Claude Code writes one down with its answer, not before
+    (seen on 2.1.358), so this knows the words of few that wait: a second one in the same reply. Answered or turned down, a call gets its result; the
+    session going on without one (its next reply, a prompt of yours) asks no more. Other records do come in
+    between: the rest of the same reply, other calls' results, a message put in the queue."""
+    kind = record.get("type")
+    if kind not in ("user", "assistant") or record.get("isSidechain"):
+        return
+    message = record.get("message") if isinstance(record.get("message"), dict) else {}
+    content = message.get("content")
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    if kind == "user":
+        if tail.asking:
+            for block in blocks:
+                if block.get("type") == "tool_result":
+                    tail.asking.pop(str(block.get("tool_use_id")), None)
+            if _is_real_prompt(record):
+                tail.asking.clear()
+        return
+    reply = str(message.get("id") or "")
+    if tail.asking and reply != tail.asked_in:
+        tail.asking.clear()
+    for block in blocks:
+        if block.get("type") == "tool_use" and (asked := questions_asked(str(block.get("name") or ""), block.get("input"))):
+            tail.asking[str(block.get("id"))], tail.asked_in = asked, reply
 
 
 def _started_in_background(record: dict) -> list[tuple[str, str]]:
@@ -910,6 +985,7 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
         kind = record.get("type")
         _track_shells(record, tail)
         _watch_model(record, tail)
+        _watch_questions(record, tail)
         if kind in ("attachment", "session-owner"):
             _watch_org(record, session)
         if kind == "custom-title":
@@ -996,6 +1072,7 @@ def _finish_tail(f, size: int, session: Session, tail: _Tail) -> None:
         session.last_prompt = _shorten(tail.last_prompt_record.get("lastPrompt") or "", 300)
 
     session.title = _shorten(tail.custom_title or tail.ai_title or session.first_prompt, 80)
+    session.asked = question_words([words for asked in tail.asking.values() for words in asked])
     session.files = _relative(list(reversed(tail.files)), session.cwd)[:8]
     last_conversation = tail.last_conversation or tail.last_local  # nothing but local commands: they are all there is
     session.status = _conversation_status(last_conversation) if last_conversation else Status.UNKNOWN
@@ -1133,8 +1210,23 @@ def live_sessions() -> dict[str, dict]:
     return merged
 
 
+def _question_noted(session_id: str, info: dict) -> str:
+    """The words of the question an open session waits on, where tabmancer opened it (askhook); "" when none are
+    known. `claude agents --json` does not say since when it waits: its pid file does."""
+    from . import askhook
+
+    folder = config_dir() / askhook.FOLDER
+    if not (folder / f"{session_id}.json").is_file():
+        return ""
+    since = info.get("statusUpdatedAt")
+    if since is None:
+        since = next((i.get("statusUpdatedAt") for i in _registry_sessions() if i.get("sessionId") == session_id), None)
+    return askhook.noted(folder, session_id, since / 1000) if isinstance(since, int | float) else ""
+
+
 def mark_live(session: Session, info: dict | None) -> None:
     """Overlay what a running process says about the session onto its transcript view."""
+    session.waits_for = ""
     if not info:
         return
     session.status = Status.BACKGROUND if info.get("kind") == "background" else Status.RUNNING
@@ -1149,6 +1241,11 @@ def mark_live(session: Session, info: dict | None) -> None:
         session.live_state = turn
     else:
         session.live_state = state or turn
+    if state == "blocked" or turn == "waiting":
+        session.waits_for = str(info.get("waitingFor") or "").strip().lower()
+        if session.waits_for in (INPUT_NEEDED, PERMISSION) and not session.asked:
+            words = _question_noted(session.session_id, info)
+            session.asked = words if session.waits_for == INPUT_NEEDED or words == PLAN_READY else ""
     # A command left running in the background after the turn ended: `claude agents --json` calls
     # the session "busy", its pid file "shell" (2.1.325; the quick poll reads that, the full one the
     # other, and the state went back and forth). A keep-warm sleep: it waits, as an idle session
