@@ -8,7 +8,8 @@ its text cut short) in <tabmancer's folder>/asked/<session>.json. The hook is as
 holds up the question nor has a say in it, and whatever goes wrong here goes unsaid.
 
 Run as `python -I askhook.py <folder>`: isolated, as it starts in the session's project folder, whose files must
-not be imported in the place of Python's own.
+not be imported in the place of Python's own. Isolated, Python leaves out your own site folder too, where `pip
+install --user` puts tabmancer: the folder this file's package is in is added, last.
 """
 
 from __future__ import annotations
@@ -71,4 +72,5 @@ def noted(folder: Path, session_id: str, since: float) -> str:
 
 if __name__ == "__main__":
     with contextlib.suppress(Exception):
+        sys.path.append(str(Path(__file__).resolve().parents[1]))
         note(Path(sys.argv[1]), json.loads(sys.stdin.buffer.read().decode("utf-8")))

@@ -247,12 +247,16 @@ def settings_file() -> Path:
 def wrapper() -> str:
     """The command the statusLine gets: tabmancer's own interpreter (never pythonw: a status line is read from
     stdout), quoted as a hook is."""
-    from . import agyplugin
+    import shlex
+
+    from . import agyplugin, isolated
 
     exe = sys.executable
     if exe.lower().endswith("pythonw.exe"):
         exe = exe[:-5] + exe[-4:]
-    return f"{agyplugin._cmd_word(exe)} -I -m {MARK}" if os.name == "nt" else f"'{exe}' -I -m {MARK}"
+    if os.name == "nt":
+        return f"{agyplugin._cmd_word(exe)} {isolated.arguments(MARK, agyplugin._cmd_word)}"
+    return f"'{exe}' {isolated.arguments(MARK, shlex.quote)}"
 
 
 def _read_settings() -> dict:

@@ -5,7 +5,9 @@ views hand it on."""
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -192,6 +194,22 @@ def test_a_members_settings_carry_the_hook_and_running_it_gives_the_words(read, 
     assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")  # says nothing to Claude Code
     assert read(live=WAITING | since()).asks == "Yöntem +1"
     assert [p.name for p in asked_folder.iterdir()] == [f"{SID}.json"]
+
+
+def test_the_hook_runs_where_isolated_python_does_not_find_tabmancer(tmp_path, asked_folder):
+    """As after `pip install --user`: -I leaves that folder out. Here a copy of the package, run by the Python this
+    environment was made from, which has no tabmancer."""
+    base = getattr(sys, "_base_executable", "") or sys.executable
+    found = "import importlib.util as u, sys; sys.exit(u.find_spec('tabmancer') is not None)"
+    if subprocess.run([base, "-I", "-c", found], timeout=60, check=False).returncode:
+        pytest.skip("this Python has tabmancer in its own folders")
+    package = Path(askhook.__file__).parent
+    copy = tmp_path / "user-site" / "tabmancer"
+    shutil.copytree(package, copy, ignore=shutil.ignore_patterns("__pycache__", "desktop"))
+    done = subprocess.run([base, "-I", str(copy / "askhook.py"), str(asked_folder)], input=json.dumps(asks_now()).encode(),
+                          capture_output=True, timeout=60, check=False)
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
+    assert askhook.noted(asked_folder, SID, time.time()) == "Yöntem +1"
 
 
 def test_a_plan_noted_is_told_from_a_permission(read, asked_folder):

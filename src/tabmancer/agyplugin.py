@@ -231,7 +231,7 @@ def files() -> dict[str, str]:
     """The plugin folder's files: name -> text. The commands run tabmancer's own interpreter, which
     can import it (agy starts both outside its terminal sandbox): never pythonw, should the window
     install it (teambus.console_python)."""
-    from . import __version__
+    from . import __version__, isolated
     from .teambus import console_python
 
     python = console_python()
@@ -244,7 +244,8 @@ def files() -> dict[str, str]:
             "command": python, "args": ["-m", "tabmancer", "mcp"]}}}, indent=2),
         "hooks.json": json.dumps({
             f"{NAME}-stop": {"Stop": [{
-                "type": "command", "command": f"{_cmd_word(python)} -I -m tabmancer.agyplugin hook",
+                "type": "command",
+                "command": f"{_cmd_word(python)} {isolated.arguments('tabmancer.agyplugin', _cmd_word)} hook",
                 "timeout": HOOK_TIMEOUT}]},
         }, indent=2),
     }
