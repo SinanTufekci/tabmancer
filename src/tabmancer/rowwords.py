@@ -158,20 +158,23 @@ def status(session: Session, accent: str) -> tuple[Cell, str]:
 
 def context_bar(session: Session, cap: int, default_cap: int) -> Cell:
     """'▰▰▰▱ 73%' (of its cap, for a session opened with one), amber from the point where a handover is
-    worth it, red past 85%; nothing for one with no context to say (or not Claude)."""
-    if not session.context or not (session.cli == "claude" or session.context_size):
+    worth it, red past 85%; nothing for one with no context to say."""
+    share = VM.context_share(session, cap)
+    if share is None:
         return []
-    share = context.share(session, cap)
-    colour = RED if share >= 0.85 else AMBER if context.crowded(session, cap, default_cap) else MUTED
+    full = share >= context.WARN_SHARE if session.cli != "claude" else context.crowded(session, cap, default_cap)
+    colour = RED if share >= 0.85 else AMBER if full else MUTED
     filled = min(CONTEXT_BAR, round(share * CONTEXT_BAR))
     return [("▰" * filled, colour), ("▱" * (CONTEXT_BAR - filled), EMPTY_BAR), (f" {share:.0%}", colour)]
 
 
 def process(session: Session, cap: int, default_cap: int) -> Cell:
     """The Context column: how full an open one's context is, how a closed one's process ended (the
-    usual, clean, unsaid); other CLIs leave no record of that, so it names the CLI."""
+    usual, clean, unsaid). Other CLIs leave no record of that: it names the CLI, and says how full an open
+    one's context is in a number, 'Antigravity 43%' (the bar has no room beside the name)."""
     if session.cli != "claude":
-        return [(clis.short(session.cli), CYAN)]
+        said = context_bar(session, cap, default_cap)[-1:] if session.exit is Exit.RUNNING else []
+        return [(clis.short(session.cli), CYAN), *said]
     if session.exit is Exit.RUNNING:
         return context_bar(session, cap, default_cap)
     if session.exit is Exit.CLEAN:

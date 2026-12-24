@@ -30,6 +30,9 @@
 - **Antigravity: what it is doing now, with nothing switched on.** The preview, a team's rows and Space say
   `Edit panel.py`, `Msg → lead` or `Replying` for an Antigravity session as they do for Claude Code, read from
   its own transcript, from where the last reading ended. It no longer needs `agy_experimental_telemetry`.
+- **Antigravity and Codex: how full the context is.** Their open rows, previews and team members show the model
+  and the context's share (`Antigravity 43%`), amber from 60%, red from 85%; a model whose window is not
+  known shows none.
 
 ## 0.3.5
 

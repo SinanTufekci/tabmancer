@@ -8,10 +8,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from tabmancer import agy, gitstate, sessionwords, teams, teamwords
+import pytest
+
+from tabmancer import agy, gitstate, rowwords, sessionwords, teams, teamwords
 from tabmancer import viewmodel as VM
 from tabmancer.launch import Launch, Mode
-from tabmancer.palette import AMBER, CYAN, GREEN, MUTED, TEXT
+from tabmancer.palette import AMBER, CYAN, GREEN, MUTED, RED, TEXT
 from tabmancer.sessions import Exit, Session, Status
 from tabmancer.tokens import Tokens
 
@@ -151,3 +153,41 @@ def test_effort_and_a_members_messages():
         [("← ", MUTED), ("lead", f"bold {ACCENT}"), (": ", MUTED), ("build it", TEXT)]
     line = sessionwords.messages([msg], "api", {"lead": ACCENT})
     assert words(line) == "1 in · 0 out  ·  2m ago  ← lead: build it"
+
+
+# --- the other CLIs' model and context -------------------------------------------------------------------
+
+def facts(session: Session, **more) -> dict:
+    asked = {"member": None, "effort": "", "git": None, "tokens": None, "cap": 0, "default_cap": 0, "launch": never,
+             "mode": Mode.RESUME, "armed": None, "queued": False, "accent": ACCENT, **more}
+    return {label: value for label, value in sessionwords.fact_rows(session, **asked) if label}
+
+
+def test_an_antigravity_session_says_its_model_and_how_full_it_is():
+    agy_on = s(cli="agy", exit=Exit.RUNNING, status=Status.RUNNING, model="gemini-4-neon-high", context=430_000)
+    found = facts(agy_on, cap=300_000)  # a cap is Claude's: it is not held to one
+    assert found["CLI"] == [("Antigravity", CYAN)] and words(found["Model"]) == "Neon (High)"
+    assert words(found["Context"]) == "430k of 1M (43%)"
+    assert words(rowwords.process(agy_on, 300_000, 300_000)) == "Antigravity 43%"
+
+
+def test_codex_says_its_effort_and_its_own_window():
+    codex_on = s(cli="codex", exit=Exit.RUNNING, status=Status.RUNNING, model="gpt-9", effort="high",
+                 context=136_000, context_size=272_000)
+    assert words(facts(codex_on)["Model"]) == "gpt-9 · high effort"
+    assert words(rowwords.process(codex_on, 0, 0)) == "Codex 50%"
+
+
+def test_a_window_nobody_knows_is_not_guessed_and_a_closed_one_only_names_its_cli():
+    unknown = s(cli="codex", exit=Exit.RUNNING, status=Status.RUNNING, model="gpt-9", context=136_000)
+    assert VM.context_share(unknown) is None
+    assert words(rowwords.process(unknown, 0, 0)) == "Codex" and "Context" not in facts(unknown)
+    closed = s(cli="agy", model="gemini-4-neon-high", context=430_000, status=Status.DONE)
+    assert words(rowwords.process(closed, 0, 0)) == "Antigravity"
+    assert "Model" not in facts(s(cli="agy", exit=Exit.RUNNING, status=Status.RUNNING))
+
+
+@pytest.mark.parametrize(("used", "colour"), [(500_000, MUTED), (600_000, AMBER), (850_000, RED)])
+def test_how_full_it_is_by_colour(used, colour):
+    agy_on = s(cli="agy", exit=Exit.RUNNING, status=Status.RUNNING, model="gemini-4-neon-high", context=used)
+    assert rowwords.process(agy_on, 0, 300_000)[-1] == (f" {used / 1e6:.0%}", colour)

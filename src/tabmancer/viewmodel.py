@@ -473,13 +473,23 @@ def effort_of(session: Session, member: bool) -> str:
     return found[1].effort if found else picks.recall(session.session_id).effort
 
 
+def context_share(session: Session, cap: int = 0) -> float | None:
+    """0..1 of a session's context in use; None where that cannot be said: nothing read yet, or a window
+    nobody knows (a CLI that does not write its own down, on a model whose window is not known here).
+    cap: a Claude session's own; other CLIs run under none."""
+    claude = session.cli == "claude"
+    if not session.context or not (claude or session.context_size or session.model.lower().startswith("gemini-")):
+        return None
+    return context.share(session, cap if claude else 0)
+
+
 def session_view(session: Session, *, hidden: bool, pinned: bool, member: tuple[str, str] | None,
                  lead: bool, git: dict | None, tokens: int | None, armed: datetime | None,
                  queued: str | None, cap: int = 0, default_cap: int = 0) -> SessionView:
     """One row. cap: the session's context cap in tokens (0: none); default_cap: the one new sessions
     get, past which a session without a cap is crowded."""
     label, tone = label_of(session)
-    share = context.share(session, cap) if session.context and (session.cli == "claude" or session.context_size) else None
+    share = context_share(session, cap)
     return SessionView(
         id=session.session_id, project=session.project, folder=folder_key(session.cwd), title=session.title,
         cli=session.cli, open=session.exit is Exit.RUNNING,
@@ -616,8 +626,7 @@ def team_view(state: TeamState, tokens: dict, sessions: dict[str, Session], *,
             view.last = MessageView(said.at, said.sender, said.receiver, " ".join((said.summary or said.text).split()))
         if now is not None:
             view.cap = teams.cap_of(now.session_id, team)
-            if now.context and member.cli == "claude":
-                view.context = context.share(now, view.cap)
+            view.context = context_share(now, view.cap)
             if (use := tokens.get(now.session_id)) is not None:
                 view.tokens = use.total
             if git_of is not None and now.cwd:

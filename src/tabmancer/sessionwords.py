@@ -225,6 +225,10 @@ def fact_rows(session: Session, *, member: tuple[str, str] | None, effort: str, 
         rows.append(("Team", [(member[0], f"bold {accent}"), (f" · {member[1]}", TEXT)]))
     if session.cli != "claude":
         rows.append(("CLI", [(clis.label(session.cli), CYAN)]))
+        if session.model and not session.model.startswith("<"):
+            named = agy.label(session.model)  # its level in it: 'Neon (High)'
+            level = f" · {session.effort} effort" if session.effort and not named else ""
+            rows.append(("Model", [(named or session.model, TEXT), (level, MUTED)]))
     elif model := picks.model_name(session.model):
         rows.append(("Model", [(model, TEXT), (f" · {effort} effort" if effort else "", MUTED)]))
         if session.fell_back and session.exit is Exit.RUNNING:
@@ -244,8 +248,8 @@ def fact_rows(session: Session, *, member: tuple[str, str] | None, effort: str, 
         rows.append(("Lines", [(f"+{session.lines_added}", GREEN), ("  ", ""), (f"−{session.lines_removed or 0}", RED)]))
     if tokens is not None and tokens.total:
         rows.append(("Tokens", [(human(tokens.total), TEXT), (f"  ·  {human(tokens.output)} out", MUTED)]))
-    if session.context and session.cli == "claude":
-        rows.append(("Context", fill_parts(session, timed=False, cap=cap)))
+    if VM.context_share(session, cap) is not None:
+        rows.append(("Context", fill_parts(session, timed=False, cap=cap if session.cli == "claude" else 0)))
         if context.cold(session):  # the cache is gone: the next message pays for all of it again
             gone = f"cache gone after an hour: the next message writes all {human(session.context)} of it again"
             rows.append(("", [(gone, AMBER)]))
