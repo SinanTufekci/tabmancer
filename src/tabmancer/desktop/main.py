@@ -59,7 +59,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -200,6 +200,16 @@ AFTER_SESSION = [group for group, _ in KEYS].index("Work with a session") + 1
 WINDOW_KEYS = [(group, [(key, action, OWN_WORDS.get(key, words)) for key, action, words in entries
                         if key not in LEFT_OUT])
                for group, entries in [*KEYS[:AFTER_SESSION], (TEAM_GROUP, TEAM_KEYS), *KEYS[AFTER_SESSION:]]]
+# Space's own keys, there only (GraphSpace.keyPressEvent): in the ? list, not in the menus.
+SPACE_GROUP = "In Space"
+SPACE_KEYS = [
+    ("Arrows", "space_step", "pick the nearest session that way; the Preview follows"),
+    ("Shift+Arrows", "space_more", "pick that one too: several together, as Shift+click does (on a team's name: all of it)"),
+    ("Ctrl+Enter", "space_message", "write one message to all those picked together"),
+    ("Home", "space_fit", "everyone in view again"),
+    ("Ctrl+Z", "space_undo", "undo the last link, pin or move by hand (never a message sent or a tab closed)"),
+]
+CANVAS_STEPS = 50  # as many of those are kept
 PICK_MEMBER = "d and H act on a team's member: click one in the Teams panel (T), or pick its row in the Table."
 GOAL_PICK = "g changes a team's goal: pick its row, or click its name in the Teams panel (T)."
 TEAMS_SAID = "The Teams panel: T again (or New team in its head) starts a new team."
@@ -394,6 +404,18 @@ class Told(QObject):
     """What the demo's stand-ins say would have happened (demo.stand_ins' tell), from any thread."""
 
     said = Signal(str)
+
+
+@dataclass
+class CanvasStep:
+    """One thing done by hand in Space, and what puts it back (Ctrl+Z): only links tied by hand, pins and places.
+    Nothing sent, closed or changed in a team is ever here."""
+
+    words: str
+    links_on: set[tuple[str, str]] = field(default_factory=set)  # tied again
+    links_off: set[tuple[str, str]] = field(default_factory=set)  # untied again
+    homes: dict = field(default_factory=dict)
+    pins: dict = field(default_factory=dict)  # a session: where it was pinned, None for not
 
 
 class FilterBox(QLineEdit):
@@ -663,6 +685,14 @@ class MainWindow(QMainWindow):
         self.teams.space.pins_changed.connect(self.save_canvas_pins)
         self.teams.space.set_homes(frame.load_canvas_homes())
         self.teams.space.homes_changed.connect(self.save_canvas_homes)
+        self.canvas_steps: list[CanvasStep] = []  # what Ctrl+Z puts back, the last first to go
+        self.teams.space.moved_by_hand.connect(self.canvas_moved)
+        self.teams.space.undo_asked.connect(self.canvas_undo)
+        self.teams.space.link_menu_asked.connect(self.canvas_link_menu)
+        self.teams.space.many_changed.connect(self.canvas_many_changed)
+        self.teams.space.message_asked.connect(self.canvas.many_hud.box.setFocus)
+        self.canvas.many_hud.sent.connect(self.canvas_message_many)
+        self.canvas.many_hud.cleared.connect(self.canvas_let_go)
         self.canvas.action_pill.action_triggered.connect(self.canvas_node_action)
         self.canvas.minimap_hud.navigate_world.connect(self.teams.space.pan_to_world)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
@@ -1557,8 +1587,8 @@ class MainWindow(QMainWindow):
             self.shown_now().setFocus()
 
     def back(self) -> None:
-        """Esc: the words cleared, else Canvas preview closed, else the Teams panel's focus let go, else a card's
-        narrowing, else the project's; with nothing to clear, the window closes."""
+        """Esc: the words cleared, else those picked together in Space let go, else Canvas preview closed, else the
+        Teams panel's focus let go, else a card's narrowing, else the project's; with nothing to clear, the window closes."""
         step = VM.back_step(
             bool(self.words) or self.filter_box.hasFocus() or self.canvas.top_hud.search_input.hasFocus(),
             self.card,
@@ -1568,6 +1598,8 @@ class MainWindow(QMainWindow):
             self.canvas.top_hud.close_search(clear=True)
             self.canvas.layout_huds()
             self.back_to_board()
+        elif self.workspace_mode == "canvas" and self.teams.space.many:
+            self.canvas_let_go()
         elif self.workspace_mode == "canvas" and self.canvas.preview_open:
             self.canvas.close_preview()
         elif self.teams.space.focused is not None:
@@ -2061,8 +2093,8 @@ class MainWindow(QMainWindow):
             self.table.tick(now)  # its stars turn, its light sweeps, its red breathes
 
     def show_keys(self) -> None:
-        KeysDialog(self, "Keys · tabmancer", WINDOW_KEYS, HERE, ELSEWHERE, own=TERMINALS,
-                   run=self.run_key).show()
+        KeysDialog(self, "Keys · tabmancer", [*WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
+                   HERE | {key for key, _, _ in SPACE_KEYS}, ELSEWHERE, own=TERMINALS, run=self.canvas_run_key).show()
 
     def open_commands(self) -> None:
         """Ctrl+K: the palette, over every key of the dashboard (the ones not done here greyed, saying
@@ -3086,13 +3118,128 @@ class MainWindow(QMainWindow):
     def save_canvas_homes(self, homes: dict) -> None:
         frame.save_canvas_homes(homes)
 
+    def canvas_did(self, step: CanvasStep) -> None:
+        self.canvas_steps = [*self.canvas_steps[-(CANVAS_STEPS - 1):], step]
+
+    def canvas_moved(self, words: str, homes: dict, pins: dict) -> None:
+        self.canvas_did(CanvasStep(words, homes=homes, pins=pins))
+
+    def canvas_undo(self) -> None:
+        """Ctrl+Z in Space: the last link, pin or move by hand put back."""
+        if not self.canvas_steps:
+            self.say("Nothing to undo in Space.", 3)
+            return
+        step = self.canvas_steps.pop()
+        if step.links_on or step.links_off:
+            self.canvas_set_links((self.canvas_links | step.links_on) - step.links_off)
+        if step.homes or step.pins:
+            self.teams.space.put_back(step.homes, step.pins)
+        self.say(f"Undone: {step.words}.", 3)
+
+    def canvas_set_links(self, links: set[tuple[str, str]]) -> None:
+        self.canvas_links = links
+        frame.save_canvas_links(links)
+        self.teams.space.set_related_links(links)
+
+    def canvas_remove_link(self, sid_a: str, sid_b: str) -> None:
+        """One link tied by hand removed, the others of the two left."""
+        key = (sid_a, sid_b) if sid_a <= sid_b else (sid_b, sid_a)
+        if key in self.canvas_links:
+            self.canvas_did(CanvasStep("the link removed", links_on={key}))
+            self.canvas_set_links(self.canvas_links - {key})
+            self.say("Link removed. Ctrl+Z puts it back.", 4)
+
+    def canvas_link_menu(self, sid_a: str, sid_b: str, at: QPoint) -> None:
+        """A link tied by hand right-clicked."""
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.canvas_link_action(menu, sid_a, sid_b)
+        menu.popup(at)
+
+    def canvas_link_action(self, menu: QMenu, sid: str, other: str) -> None:
+        ends = " and ".join(self.teams.space.name_of(s) or "a closed session" for s in (sid, other))
+        menu.addAction(f"Remove the link between {ends}".replace("&", "&&"), partial(self.canvas_remove_link, sid, other))
+
+    def canvas_let_go(self) -> None:
+        self.teams.space.pick_together([])
+        self.teams.space.setFocus()
+
+    def canvas_many_changed(self, sessions: list[str]) -> None:
+        self.canvas.many_hud.set_picked([self.teams.space.name_of(sid) for sid in sessions])
+        self.canvas.layout_huds()
+
+    def canvas_message_many(self, words: str) -> None:
+        """One message to every session picked together: a team's member over its bus, any other typed into its tab
+        as soon as it waits for you (Engine.deliver). A closed one is left out, and said."""
+        snap = self.snap
+        if snap is None:
+            return
+        found = [snap.sessions.get(sid) for sid in self.teams.space.many]
+        there = [s for s in found if s is not None and s.status is Status.RUNNING]
+        closed = len(found) - len(there)
+        if not there:
+            self.say("None of them is open: nothing was sent.", 5)
+            return
+        members = {s.session_id: bus for s in there if (bus := self._bus_member(s.session_id)) is not None}
+        others = [s for s in there if s.session_id not in members]
+        left = f" {closed} closed, left out." if closed else ""
+        if self.demo:
+            for s in there:
+                self.teams.space.shoot_to_session(s.session_id, self.accent)
+            self.say(f"In real mode this would send to {len(there)} sessions.{left}", 5)
+            self.canvas_let_go()
+            return
+        failed = 0
+        for s in there:
+            if s.session_id in members:
+                team, member = members[s.session_id]
+                try:
+                    teambus.send(team, teams.YOU, member, words)
+                except OSError:
+                    failed += 1
+                    continue
+                self.teams.space.shoot_to_session(s.session_id, self.accent)
+        typed = bool(others) and self.front.types_in(others, words)
+        if typed:
+            queue = self.front.notes()
+            for s in others:
+                who = self.teams.space.name_of(s.session_id) or s.project
+                waiting = queue.get(s.session_id)  # one on its way already: both go
+                queue[s.session_id] = (who, f"{waiting[1]}\n\n{words}" if waiting else words)
+                self.teams.space.shoot_to_session(s.session_id, self.accent)
+            self.front.deliver_notes()
+        parts = []
+        if len(members) - failed:
+            parts.append(f"{len(members) - failed} over the team bus")
+        if others:
+            parts.append(f"{len(others)} typed in once each waits for you" if typed
+                         else f"for {len(others)} it is on the clipboard, to paste")
+        if failed:
+            parts.append(f"{failed} could not be written")
+        self.say(f"Message: {', '.join(parts)}.{left}", 7)
+        self.canvas_let_go()
+
+    def canvas_run_key(self, key: str) -> None:
+        """A line of the ? list run: one of Space's own keys there, any other as its menu does."""
+        space = self.teams.space
+        does = {"Home": space.fit, "Ctrl+Z": self.canvas_undo, "Ctrl+Enter": self.canvas.many_hud.box.setFocus}
+        if key in {k for k, _, _ in SPACE_KEYS}:
+            if self.in_canvas_space():
+                space.setFocus()
+                does.get(key, lambda: None)()
+            return
+        self.run_key(key)
+
     def canvas_toggle_pin(self, session_id: str) -> None:
+        self.canvas_did(CanvasStep("the pin", pins={session_id: self.teams.space.pinned_positions.get(session_id)}))
         pinned = self.teams.space.toggle_pin_session(session_id)
         self.say("Node pinned in place." if pinned else "Node unpinned.", 3)
 
     def canvas_unpin_all(self) -> None:
+        before = dict(self.teams.space.pinned_positions)
         n = self.teams.space.unpin_all()
         if n:
+            self.canvas_did(CanvasStep("the unpinning", pins=before))
             self.say(f"Unpinned {n} {'node' if n == 1 else 'nodes'}.", 3)
 
     def toggle_canvas_mode(self) -> None:
@@ -3340,20 +3487,20 @@ class MainWindow(QMainWindow):
         if not sid_a or not sid_b or sid_a == sid_b:
             return
         key = (sid_a, sid_b) if sid_a <= sid_b else (sid_b, sid_a)
-        self.canvas_links.add(key)
-        frame.save_canvas_links(self.canvas_links)
-        self.teams.space.set_related_links(self.canvas_links)
-        self.say("Linked visually as related (dashed line). Hover → Unlink to remove.", 5)
+        if key not in self.canvas_links:
+            self.canvas_did(CanvasStep("the link", links_off={key}))
+        self.canvas_set_links(self.canvas_links | {key})
+        self.say("Linked visually as related (dashed line). Right-click the line to remove it.", 5)
 
     def unlink_related_sessions(self, sid: str) -> bool:
         """Remove all visual-only relation links touching sid."""
-        before = len(self.canvas_links)
-        self.canvas_links = {p for p in self.canvas_links if sid not in p}
-        if len(self.canvas_links) == before:
+        gone = {p for p in self.canvas_links if sid in p}
+        if not gone:
             return False
-        frame.save_canvas_links(self.canvas_links)
-        self.teams.space.set_related_links(self.canvas_links)
-        self.say("Visual link removed.", 4)
+        self.canvas_did(CanvasStep("the links removed" if len(gone) > 1 else "the link removed", links_on=gone))
+        self.canvas_set_links(self.canvas_links - gone)
+        self.say("Visual link removed. Ctrl+Z puts it back." if len(gone) == 1
+                 else f"{len(gone)} visual links removed. Ctrl+Z puts them back.", 4)
         return True
 
     def introduce_team(self, team_name: str) -> int:
@@ -3430,6 +3577,23 @@ class MainWindow(QMainWindow):
             self.introduce_team(team_name)
         self.poll()
         return team_name
+
+    def canvas_unlink_asked(self, team: str, session_id: str) -> None:
+        """Unlink on a dot: done at once when it can mean one thing only; else which link, or the team."""
+        tied = sorted(b if a == session_id else a for a, b in self.canvas_links if session_id in (a, b))
+        if len(tied) + bool(team) <= 1:
+            self.canvas_unlink_node(team, session_id)
+            return
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        for other in tied:
+            self.canvas_link_action(menu, session_id, other)
+        if len(tied) > 1:
+            menu.addAction(f"Remove all {len(tied)} links", partial(self.unlink_related_sessions, session_id))
+        if team:
+            menu.addSeparator()
+            menu.addAction(f"Take it off team {team}", partial(self.canvas_unlink_node, team, session_id))
+        menu.popup(QCursor.pos())
 
     def canvas_unlink_node(self, team: str, session_id: str) -> None:
         """Detach a node from its team (dissolving 1-member leftovers) or remove its visual relation link."""
@@ -3578,7 +3742,7 @@ class MainWindow(QMainWindow):
             self.canvas_toggle_pin(session_id)
             return
         if action == "unlink":
-            self.canvas_unlink_node(team, session_id)
+            self.canvas_unlink_asked(team, session_id)
             return
         if action == "close":
             self.pick_member(team, session_id)
@@ -3599,7 +3763,10 @@ class MainWindow(QMainWindow):
         menu.addAction("+ New Session\tn", self.new_sessions_key)
         menu.addAction("+ New Team\tT", self.new_team)
         menu.addSeparator()
-        menu.addAction("Fit space", self.teams.space.fit)
+        menu.addAction("Fit space\tHome", self.teams.space.fit)
+        menu.addAction("Tidy up (place everyone again)", self.teams.space.arrange_again)
+        if self.canvas_steps:
+            menu.addAction(f"Undo {self.canvas_steps[-1].words}\tCtrl+Z", self.canvas_undo)
         pinned_n = len(self.teams.space.pinned_positions)
         if pinned_n:
             menu.addAction(f"Unpin all nodes ({pinned_n})", self.canvas_unpin_all)

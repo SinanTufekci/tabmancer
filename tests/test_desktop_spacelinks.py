@@ -86,6 +86,9 @@ def test_width_goes_in_steps_by_how_much_was_said(qapp):
     widths = [space.width_of(G.Link("a", "b", "bus", 0.0, n)) for n in (0, 1, 4, 5, 19, 20, 49, 50, 5000)]
     assert widths == sorted(widths) and len(set(widths)) == 5
     assert min(b - a for a, b in pairwise(widths) if b != a) >= 0.3
+    assert (space.width_of(G.Link("a", "b", "lead", 0.0, 5))
+            > space.width_of(G.Link("a", "b", "cross", 0.0, 5))
+            > space.width_of(G.Link("a", "b", "bus", 0.0, 5)))
 
 
 def test_brightness_falls_with_time():
@@ -141,14 +144,31 @@ def test_every_kind_of_link_draws_hovered_or_not(qapp, monkeypatch):
 @pytest.mark.parametrize("onward", [False, True])
 def test_the_arrows_point_to_who_was_told(qapp, onward, bowed):
     drawn = []
-    painter = SimpleNamespace(setPen=lambda pen: None, drawPolyline=lambda poly: drawn.append([pt.x() for pt in poly]))
+    painter = SimpleNamespace(setPen=lambda pen: None, drawPolyline=lambda poly: drawn.append(list(poly)))
     path = QPainterPath(QPointF(0, 0))
-    path.quadTo(QPointF(100, 60), QPointF(200, 0)) if bowed else path.lineTo(QPointF(200, 0))
+    path.quadTo(QPointF(0, 180), QPointF(200, 160)) if bowed else path.lineTo(QPointF(200, 0))
     space, _ = made(world())
     space._draw_ticks(painter, path, onward, "#ffffff", 255, 1.0, 4.0)
     assert len(drawn) == 2
-    for back, tip, other in drawn:
-        assert (tip > back and tip > other) if onward else (tip < back and tip < other)
+    for i, (back, tip, other) in enumerate(drawn):
+        mid_x, mid_y = (back.x() + other.x()) / 2, (back.y() + other.y()) / 2
+        vx, vy = tip.x() - mid_x, tip.y() - mid_y
+        if not bowed:
+            assert (vx > 0) if onward else (vx < 0)
+        else:
+            at = (0.46, 0.60)[i]
+            at = at if onward else 1.0 - at
+            p0, p1 = path.pointAtPercent(max(0.0, at - 0.01)), path.pointAtPercent(min(1.0, at + 0.01))
+            tx, ty = (p1.x() - p0.x(), p1.y() - p0.y()) if onward else (p0.x() - p1.x(), p0.y() - p1.y())
+            dot = (vx * tx + vy * ty) / (math.hypot(vx, vy) * math.hypot(tx, ty))
+            assert dot > 0.95  # arrowhead aligns with the curve's tangent in both x and y
+
+    # Short link (< 60 world units) gets a single arrow instead of two.
+    drawn.clear()
+    short = QPainterPath(QPointF(0, 0))
+    short.lineTo(QPointF(40, 0))
+    space._draw_ticks(painter, short, onward, "#ffffff", 255, 1.0, 4.0)
+    assert len(drawn) == 1
 
 
 def clear_of(space, link, but=()):
@@ -171,9 +191,31 @@ def test_the_links_between_teams_go_round_the_dots(qapp):
         ("shop/lead", "docs/lead"), ("shop/api", "blog/lead"), ("docs/ui", "blog/api"), ("/s1", "docs/lead"))}
     space, _ = made(members, links)
     assert all(clear_of(space, space.space.links[k]) for k in links)
+    assert all(space.bows[k] != 0.0 for k in links)  # cross-team arcs are never straight
     again, _ = made(members[::-1], dict(reversed(links.items())))
     assert all(clear_of(again, again.space.links[k]) for k in links)
     assert again.bows == space.bows  # the same way whatever order they are told in
+
+    # Put a dot directly on the chord between shop/lead and docs/lead: best_bow must curve clear of it.
+    clear, _ = made([*team("shop"), *team("docs"), G.Member("", "login", session="s1", project="web-app")],
+                    {ACROSS: Wire("cross", 2, NOW, "shop/lead")})
+    a, b, mid = clear.space.nodes["docs/lead"], clear.space.nodes["shop/lead"], clear.space.nodes["/s1"]
+    clear.space.nodes[G.YOU].x, clear.space.nodes[G.YOU].y = 0.0, -500.0
+    a.x, a.y, b.x, b.y = -150.0, 0.0, 150.0, 0.0
+    mid.x, mid.y = 0.0, 0.0
+    clear.space.bodies.clear()
+    clear.space.body_of.clear()
+    clear.bows.clear()
+    assert clear.bow_of(clear.space.links[ACROSS], a, b) != 0.0
+    assert clear_of(clear, clear.space.links[ACROSS])
+
+    # Put a bystander dot's words (below its dot) on a horizontal 'you' chord: best_bow bends off the words.
+    you = clear.space.nodes[G.YOU]
+    you.x, you.y = -150.0, 0.0
+    a.x, a.y = 0.0, -500.0
+    mid.x, mid.y = 0.0, -24.0  # circle clear of y=0, but its words (y in [-24, +20]) sit right on the chord
+    tie = G.Link(G.YOU, "shop/lead", "you", 0.0, 1)
+    assert clear.best_bow(tie, you, b) != 0.0
 
 
 def test_two_across_their_lead_talk_over_it_not_through_it(qapp):
@@ -203,7 +245,10 @@ def test_a_glowing_arc_is_painted_whole(qapp):
     link = space.space.links[ACROSS]
     link.lit_at = clock[0]
     a, b = space.space.nodes[link.a], space.space.nodes[link.b]
+    a.x, a.y, b.x, b.y = -200.0, 0.0, 200.0, 0.0
+    space.bows[ACROSS] = 0.4  # deep arc whose midpoint lies well outside the straight chord's box
     mid = space._link_path(link, a, b).pointAtPercent(0.5)
+    assert abs(mid.y()) > 40.0
     assert any(rect.contains(space.to_screen(mid.x(), mid.y()).toPoint()) for rect in space.lit_rects(clock[0]))
 
 
@@ -222,9 +267,10 @@ def snapshot(**conversations):
 def test_the_wires_say_who_spoke_last_and_when():
     links = {G.pair("shop/api", "shop/lead"): ("bus", 2), G.pair("shop/api", "shop/ui"): ("bus", 1)}
     talks = G.Talks()
-    snap = snapshot(shop=[said("lead", "api"), said("api", "lead", 2), said("api", "docs-lead", 5)])
+    snap = snapshot(shop=[said("lead", "api"), said("api", "lead", 2), said("lead", "api", 1),
+                          said("api", "docs-lead", 5)])
     out = talks.wires(snap, world(), links)
-    assert out[G.pair("shop/api", "shop/lead")] == Wire("bus", 2, NOW + 120, "shop/api")
+    assert out[G.pair("shop/api", "shop/lead")] == Wire("bus", 2, NOW + 120, "shop/api")  # older entry after newer does not overwrite
     assert out[G.pair("shop/api", "shop/ui")] == Wire("bus", 1)  # not known
     assert out[G.pair("shop/api", "docs/lead")] == Wire("cross", 1, NOW + 300, "shop/api")
     snap.team_states["shop"].said.append(said("lead", "all", 9))  # to everyone: the last word to each
@@ -236,9 +282,13 @@ def test_the_same_lists_are_not_read_again(monkeypatch):
     talks, snap, reads = G.Talks(), snapshot(shop=[said("lead", "api")]), []
     real = G.cross_wires
     monkeypatch.setattr(G, "cross_wires", lambda *a: reads.append(1) or real(*a))
+    members = world()
     for _ in range(3):
-        talks.wires(snap, world(), {})
+        talks.wires(snap, members, {})
     assert len(reads) == 1
+    # Changing the member list (e.g. a new dot opens) invalidates the cross-wire cache.
+    talks.wires(snap, [*members, G.Member("", "extra", session="s2", project="web-app")], {})
+    assert len(reads) == 2
 
 
 @pytest.mark.parametrize(("label", "tone", "mark"), [
@@ -272,3 +322,17 @@ def test_the_panel_tells_the_space_the_links_and_the_mail(qapp, monkeypatch):
     assert panel.space.mail == {"shop/api": 2}
     panel.close()
     panel.deleteLater()
+
+
+def test_an_arc_goes_round_a_teams_title(qapp):
+    space, _ = made([*team("blog", "api"), G.Member("", "a", session="a", project="a"),
+                     G.Member("", "b", session="b", project="b")])
+    a, b = (next(n for n in space.space.alive() if n.session == name) for name in "ab")
+    bodies = space.space.bodies
+    for n, x in ((a, -300.0), (b, 300.0)):
+        bodies[space.space.body_of[n.key]].x, bodies[space.space.body_of[n.key]].y = x, 800.0  # clear of you
+    blog, link = bodies["team:blog"], G.Link(a.key, b.key, "you", 0.0)
+    blog.x, blog.y = 0.0, 9000.0
+    assert space.best_bow(link, a, b) == 0.0
+    blog.y = space.space.place_of(a.key)[1] + blog.r + G.TEAM_PX * 0.75  # its title right on the line, its ring under it
+    assert space.best_bow(link, a, b) != 0.0

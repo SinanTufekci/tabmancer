@@ -56,6 +56,14 @@
   small letter by a member is mail it has not read. A stopped session shows why, with the table's own sign.
 - **Bit says once when a CLI is installed but off**, as nothing else told why its sessions were not listed; the
   `,` dialog says what works with each one as it is now.
+- **Space: keys of its own, and one message to several.** The arrows pick the nearest session that way; `Shift`
+  with them, or `Shift`+click, picks several, and a bar sends them all one message (over the team bus, or
+  typed into the tab once it waits for you; closed ones are left out, and it says so). `Ctrl+Z` undoes a
+  link, a pin or a move. A right click on a link you tied removes that one only, and the ground's menu has
+  `Tidy up`. No session stands under a panel any more, down to a window 960 pixels wide, and the zoom's number
+  follows Fit.
+- **`Enter` in the Preview's quick reply sends it.** The window's own `Enter` got there first and opened the
+  session's tab instead, the words left in the box.
 
 ## 0.3.5
 

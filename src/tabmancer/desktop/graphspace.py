@@ -40,10 +40,10 @@ import random
 import time
 import zlib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -122,12 +122,17 @@ CANVAS_SHAPE = 1.3  # the canvas is laid out for an open sky about this wide for
 AT_REST = 0.05  # world units: nearer its place than this is there
 STILL_SPEED = 0.03  # world units a frame: slower than this is no move anyone sees
 CALM_FRAMES = 10
+ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+PICK_MORE = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier  # with a click: one more
+LINK_TIP = "Tied by hand. Right-click: remove this link"
+CHIP_SPOTS = (0.5, 0.6, 0.4, 0.68, 0.32, 0.76, 0.24, 0.84)  # along a link, from the dot hovered
 # How much two said to each other: their link's width, in steps the eye tells apart (messages from, pixels more).
 WEIGHTS = ((50, 2.4), (20, 1.6), (5, 0.9), (1, 0.35))
 # How long since they last did: how bright it is (seconds up to, share); a link nobody's time is known for between.
 FRESH = ((600.0, 1.0), (3600.0, 0.8), (6 * 3600.0, 0.6))
 FRESH_LEAST, FRESH_UNKNOWN = 0.42, 0.75
 # The ways a link that would run through dots may take round them: how far it bows, of its length (0: straight).
+TITLE_HALF = 80.0  # half a team's title ('shop · 1 needs you · 2 working'), for the links to keep clear of
 BOWS = (0.0, 0.2, -0.2, 0.38, -0.38, 0.6, -0.6, 0.85, -0.85)
 WAKE = 0.35  # alpha a change wakes it to; a drag holds it here
 WORDS = {"lead": 13, "member": 12, YOU: 12, "model": 11}  # pixels, at any zoom: words are never scaled
@@ -545,6 +550,11 @@ class GraphSpace(Flights, QWidget):
     drop_merge = Signal(str, str, str, QPoint)  # source_sid, target_team, target_sid, global_pos
     pins_changed = Signal(object)  # dict[str, tuple[float, float]] of pinned session positions
     homes_changed = Signal(object)  # {body: {"x", "y", "order", "made", "seen"}}: where the canvas's bodies live
+    moved_by_hand = Signal(str, object, object)  # what, the homes and the pins as they were before (put_back)
+    many_changed = Signal(object)  # the sessions picked together (Shift+click), in the order picked
+    undo_asked = Signal()  # Ctrl+Z
+    message_asked = Signal()  # Ctrl+Enter: words to those picked together
+    link_menu_asked = Signal(str, str, QPoint)  # a right-click on a link tied by hand: its two sessions, where
     viewport_changed = Signal()  # camera or node layout updated (for smart auto MinimapHud)
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
@@ -556,7 +566,11 @@ class GraphSpace(Flights, QWidget):
         self.space = Space()
         self.cam, self.aim = Camera(), Camera()
         self.canvas_mode = False  # True in Option B full-bleed Canvas Space (spatial dot grid, no legacy foot)
-        self.hud_margins: tuple[float, float] = (0.0, 0.0)  # (left_px, right_px) occluded by side HUDs in Canvas Mode
+        self.zoom_told = 0  # the percent last told (zoom_changed)
+        self.many: list[str] = []  # the sessions picked together
+        self.adding: str | None = None  # the dot (or 'team:name') Shift is held down on
+        self.before_hand: tuple[dict[str, Home], dict[str, tuple[float, float]]] = ({}, {})  # as a drag found them
+        self.hud_margins: tuple[float, float] | None = None  # (left_px, right_px) occluded by side HUDs in Canvas Mode
         self.fitting = True  # the view follows the teams until you zoom, pan or drag
         self.clear_flights()
         self._last_user_shot: dict[str, float] = {}  # target key -> last shoot_to_session timestamp (dedup poll)
@@ -736,6 +750,9 @@ class GraphSpace(Flights, QWidget):
         born = self.wires(links or {}, now, animate=animate)
         if self._sync_related(now, animate=animate):
             born = True
+        if self.many:
+            here_now = {m.session for m in members}
+            self.pick_together([sid for sid in self.many if sid in here_now])
         moved = self.arrange()
         for key, joined in arrived:  # once each has its place
             (self._spawn_team_join_fx if joined else self._spawn_arrival_fx)(nodes[key], now)
@@ -841,6 +858,7 @@ class GraphSpace(Flights, QWidget):
 
     def arrange_again(self) -> None:
         """Every body placed afresh, those who talk side by side (the ones pinned by hand stay)."""
+        self.moved_by_hand.emit("the tidying up", self.homes_now(), {})
         self.space.homes.clear()
         if self.space.alive():
             self.arrange(force=True)
@@ -1357,8 +1375,8 @@ class GraphSpace(Flights, QWidget):
             bottom = max([bottom, *(y + r + 4 for _, y, r in rings)])
             above = 12.0 if rings else 0.0
         # In full-bleed Canvas Mode, frame safely inside the open centre sky between floating side HUDs
-        pad_left, pad_right = self.hud_margins if self.canvas_mode else (0.0, 0.0)
-        if self.canvas_mode and pad_left == 0.0 and pad_right == 0.0 and self.width() > 1040:
+        pad_left, pad_right = (self.hud_margins or (0.0, 0.0)) if self.canvas_mode else (0.0, 0.0)
+        if self.canvas_mode and self.hud_margins is None and self.width() > 1040:  # not told yet: room for both
             pad_left = pad_right = 320.0
         usable_w = max(240.0, self.width() - pad_left - pad_right)
         usable_h = max(200.0, self.view_height() - above - (136.0 if self.canvas_mode and self.height() > 480 else 0.0))
@@ -1367,6 +1385,14 @@ class GraphSpace(Flights, QWidget):
         s = max(0.2, min(top_s, s))
         cx = (left + right) / 2 - (pad_left - pad_right) / (2.0 * s)
         self.aim = Camera(cx, (top + bottom) / 2 - above / 2 / s, s)
+        self.tell_zoom()
+
+    def tell_zoom(self) -> None:
+        """The zoom the view is going to, to its label, when its percent changed."""
+        percent = self.zoom_percent()
+        if percent != self.zoom_told:
+            self.zoom_told = percent
+            self.zoom_changed.emit(percent)
 
     def neighbours(self, key: str) -> set[str]:
         out = {key}
@@ -1726,6 +1752,7 @@ class GraphSpace(Flights, QWidget):
         near = [(x, y, n) for x, y, n in near if math.hypot(x - mx, y - my) < dist + 60]
         own = {self.space.body_of.get(a.key), self.space.body_of.get(b.key)}
         grounds = [body for key, body in self.space.bodies.items() if key not in own and len(body.offsets) > 1]
+        titles = [(body.x, body.y - body.r - TEAM_PX * 0.75) for body in self.space.bodies.values() if body.team]
         best, least = 0.0, math.inf
         for bow in BOWS if link.kind == "you" else BOWS[1:]:
             cx, cy = mx - dy * bow, my + dx * bow
@@ -1738,6 +1765,7 @@ class GraphSpace(Flights, QWidget):
                     cost += 10.0
                 elif any(abs(px - x) < n.room and 0 < py - y < n.radius + 35.0 for px, py in way):
                     cost += 3.0
+            cost += 8.0 * sum(any(abs(px - x) < TITLE_HALF and abs(py - y) < 10.0 for px, py in way) for x, y in titles)
             cost += sum(2.0 for g in grounds if any((px - g.x) ** 2 + (py - g.y) ** 2 < g.r * g.r for px, py in way))
             if cost < least - 1e-6:
                 best, least = bow, cost
@@ -2036,6 +2064,27 @@ class GraphSpace(Flights, QWidget):
                 p.setPen(QPen(tinted(mcol, 210), 1.5, Qt.PenStyle.DashLine))
                 p.drawEllipse(QPointF(tgt.x, tgt.y), tr, tr)
 
+    def draw_picks(self, p: QPainter) -> None:
+        """A quiet ring round the dot picked; round those picked together, one in the window's colour and a tick."""
+        self.world(p)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for n in self.space.alive():
+            together = n.session in self.many if n.session else False
+            if n.key == self.chosen and not together:
+                p.setPen(QPen(tinted("#ffffff", 150), 1.2))
+                p.drawEllipse(QPointF(n.x, n.y), n.radius + 7.0, n.radius + 7.0)
+            elif together:
+                accent = look.accent()
+                p.setPen(QPen(QColor(accent), 1.8))
+                p.drawEllipse(QPointF(n.x, n.y), n.radius + 7.0, n.radius + 7.0)
+                x, y = n.x - (n.radius + 7.0) * 0.71, n.y - (n.radius + 7.0) * 0.71
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(accent))
+                p.drawEllipse(QPointF(x, y), 5.0, 5.0)
+                signs.draw(p, "✓", x, y, 8.0, look.GROUND)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+        p.resetTransform()
+
     def draw_mark(self, p: QPainter, n: Node, r: float, alpha: float) -> None:
         """Why it stopped, in amber at its shoulder, with the table's own sign: a limit, cut off, unanswered, an error."""
         x, y, size = n.x + r * 0.95, n.y - r * 0.95, max(8.0, r * 1.15)
@@ -2047,9 +2096,14 @@ class GraphSpace(Flights, QWidget):
         signs.draw(p, n.mark or "◐", x, y, size, look.AMBER)
         p.restore()
 
-    def draw_talk(self, p: QPainter, key: str) -> None:
-        """At each of a hovered dot's links: how many messages, and how long ago the last."""
-        nodes, clock, taken = self.space.nodes, self.clock(), []
+    def draw_talk(self, p: QPainter, key: str, words_at: list[QRectF]) -> None:
+        """At each of a hovered dot's links: how many messages, and how long ago the last, where on the link it
+        covers no word and no dot."""
+        nodes, clock = self.space.nodes, self.clock()
+        taken = [spot.adjusted(HALO, HALO, -HALO, -HALO) for spot in words_at]
+        for n in self.space.alive():
+            spot, reach = self.to_screen(n.x, n.y), (n.radius + 4.0) * self.cam.s
+            taken.append(QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach))
         p.setFont(ui_px(10, True))
         metrics = QFontMetricsF(p.font())
         for link in sorted(self.space.links.values(), key=lambda link: -link.count):
@@ -2058,27 +2112,35 @@ class GraphSpace(Flights, QWidget):
             if not words or a is None or b is None:
                 continue
             path = self._link_path(link, a, b)
-            for at in (0.5, 0.62, 0.38):
+            wide = metrics.horizontalAdvance(words) + 12.0
+            best, least = None, math.inf
+            for at in CHIP_SPOTS:
                 mid = path.pointAtPercent(at if link.a == key else 1.0 - at)
                 spot = self.to_screen(mid.x(), mid.y())
-                wide = metrics.horizontalAdvance(words) + 12.0
                 box = QRectF(spot.x() - wide / 2, spot.y() - 8.0, wide, 16.0)
-                if not any(box.intersects(other) for other in taken):
-                    taken.append(box)
-                    p.setPen(QPen(QColor("#2a2a31"), 1.0))
-                    p.setBrush(tinted(look.CARD, 240))
-                    p.drawRoundedRect(box, look.RADIUS, look.RADIUS)
-                    p.setPen(QColor(look.TEXT))
-                    p.drawText(box, Qt.AlignmentFlag.AlignCenter, words)
+                over = sum(hit.width() * hit.height() for other in taken if not (hit := box.intersected(other)).isEmpty())
+                if over < least:
+                    best, least = box, over
+                if not over:
                     break
+            if best is not None:
+                taken.append(best)
+                p.setPen(QPen(QColor("#2a2a31"), 1.0))
+                p.setBrush(tinted(look.CARD, 240))
+                p.drawRoundedRect(best, look.RADIUS, look.RADIUS)
+                p.setPen(QColor(look.TEXT))
+                p.drawText(best, Qt.AlignmentFlag.AlignCenter, words)
 
     def draw_tops(self, p: QPainter, now: float) -> None:
         """What nothing passes over, not even a message on its way: the dots' words, what a drop would do, the foot."""
         p.resetTransform()
         lit = self.neighbours(self.hovered) if self.hovered else set()
+        if self.chosen or self.many:
+            self.draw_picks(p)
+        spots = self.word_spots(now, sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.live, n.lead)), lit)
         if self.hovered and self.dragging is None:
-            self.draw_talk(p, self.hovered)
-        self.draw_words(p, now, sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.live, n.lead)), lit)
+            self.draw_talk(p, self.hovered, [spot for _, _, spot, _ in spots])
+        self.draw_words(p, spots)
         if self.dragging and self.drop_target:
             tgt = self.space.nodes.get(self.drop_target)
             if tgt is not None:
@@ -2190,9 +2252,9 @@ class GraphSpace(Flights, QWidget):
                 out.append((n, runs, spot, seen))
         return out
 
-    def draw_words(self, p: QPainter, now: float, order: list[Node], lit: set[str]) -> None:
+    def draw_words(self, p: QPainter, spots: list[tuple[Node, tuple, QRectF, float]]) -> None:
         """Each dot's words (word_spots), from the sprites, the halo round them."""
-        for _, runs, spot, seen in self.word_spots(now, order, lit):
+        for _, runs, spot, seen in spots:
             self.put(p, runs, QPointF(spot.center().x(), spot.top() + HALO), seen)
 
     def footer_words(self) -> str:
@@ -2291,6 +2353,12 @@ class GraphSpace(Flights, QWidget):
         point = event.position()
         self.pressed = point
         key = self.node_at(point)
+        if event.button() == Qt.MouseButton.LeftButton and event.modifiers() & PICK_MORE:
+            named = self.team_at(point) if key is None else None
+            if named is not None or (key is not None and key != YOU):
+                self.adding = key or f"team:{named}"
+                return
+        self.before_hand = (self.homes_now(), dict(self.pinned_positions))
         team = self.team_at(point) if key is None and event.button() == Qt.MouseButton.LeftButton else None
         if team is not None and f"team:{team}" in self.space.bodies:  # a team's name: the whole team is dragged by it
             self.carry_from(f"team:{team}", point)
@@ -2360,6 +2428,8 @@ class GraphSpace(Flights, QWidget):
     def mouseMoveEvent(self, event) -> None:
         self._left_while_pill = False
         point = event.position()
+        if self.adding is not None:
+            return
         if self.carrying is not None:
             self.carry_to(point)
             if self.dragging is None:
@@ -2398,11 +2468,19 @@ class GraphSpace(Flights, QWidget):
             self._emit_hover(key)
             self.redraw()
         team = self.team_at(point)
-        self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team
+        tied = self.link_at(point) if key is None and team is None else None
+        self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team or tied
                        else Qt.CursorShape.ArrowCursor)
+        tip = LINK_TIP if tied else ""
+        if self.toolTip() != tip:
+            self.setToolTip(tip)
 
     def mouseReleaseEvent(self, event) -> None:
         point = event.position()
+        if self.adding is not None:
+            adding, self.adding, self.pressed = self.adding, None, None
+            self.pick_more(adding)
+            return
         click = self.pressed is not None and math.hypot(point.x() - self.pressed.x(), point.y() - self.pressed.y()) < 4
         merged: tuple[str, str, str, QPoint] | None = None
         pins_updated = False
@@ -2447,6 +2525,7 @@ class GraphSpace(Flights, QWidget):
                     self.spotlight = None
                     self.focus(None)
                 self.chosen = None
+                self.pick_together([])
                 self.background_clicked.emit()
         if self.carrying is not None:  # a team put down: it lives here now
             self.carrying, self.space.target = None, 0.0
@@ -2456,8 +2535,11 @@ class GraphSpace(Flights, QWidget):
                 if not self.lively():
                     self.settle()
             self.cache = None
+        held = self.panning is None and not click
         self.panning = self.pressed = None
         self.tell_homes()
+        if held:
+            self.tell_moved()
         self.wake(physics=False)
         self.update()
         self.viewport_changed.emit()
@@ -2465,6 +2547,156 @@ class GraphSpace(Flights, QWidget):
             self.pins_changed.emit(dict(self.pinned_positions))
         if merged is not None:
             self.drop_merge.emit(*merged)
+
+    # --- several at once, the keys, what a drag moved ----------------------------------------------------
+
+    def pick_together(self, sessions: list[str]) -> None:
+        """These sessions picked together: one message goes to them all."""
+        if sessions != self.many:
+            self.many = sessions
+            self.redraw()
+            self.many_changed.emit(list(sessions))
+
+    def pick_more(self, key: str) -> None:
+        """Shift+click: a dot put with those picked, or taken out again; a team's name, all its open members. The
+        dot picked alone before is the first of them."""
+        nodes = self.space.nodes
+        if key.startswith("team:"):
+            sids = [n.session for n in sorted(self.space.alive(), key=lambda n: (not n.lead, n.key))
+                    if n.team == key[5:] and n.live and n.session]
+        else:
+            sids = [nodes[key].session] if key in nodes and nodes[key].session else []
+        if not sids:
+            return
+        many = list(self.many)
+        first = nodes.get(self.chosen) if self.chosen and not many else None
+        if first is not None and first.session and first.session not in sids:
+            many.append(first.session)
+        many = [sid for sid in many if sid not in sids] if set(sids) <= set(many) else [
+            *many, *(sid for sid in sids if sid not in many)]
+        self.pick_together(many)
+
+    def name_of(self, session: str) -> str:
+        """A dot's name as it is told in words: 'api (shop)', a lone session's title."""
+        n = next((n for n in self.space.alive() if n.session == session), None)
+        return "" if n is None else f"{n.name} ({n.team})" if n.team else n.name
+
+    def toward(self, dx: int, dy: int) -> Node | None:
+        """The nearest dot that way from the one picked (none picked: the one nearest the middle of the view)."""
+        dots = [n for n in self.space.alive() if n.key != YOU]
+        here = self.space.nodes.get(self.chosen) if self.chosen else None
+        if here is None or here.gone is not None:
+            return min(dots, key=lambda n: (math.hypot(n.x - self.cam.x, n.y - self.cam.y), n.key), default=None)
+        best, least = None, math.inf
+        for n in dots:
+            along, aside = (n.x - here.x) * dx + (n.y - here.y) * dy, abs((n.x - here.x) * dy) + abs((n.y - here.y) * dx)
+            if n is here or along < 4.0:
+                continue
+            cost = along + 2.0 * aside + (400.0 if aside > along * 1.5 else 0.0)  # one well off that way: the last resort
+            if cost < least:
+                best, least = n, cost
+        return best
+
+    def step_to(self, dx: int, dy: int, *, more: bool = False) -> None:
+        """An arrow key: the next dot that way picked, the Preview with it, the view along when it is out of sight.
+        more (Shift): it and the one before are picked together."""
+        n = self.toward(dx, dy)
+        if n is None:
+            return
+        if more:
+            before = self.space.nodes.get(self.chosen) if self.chosen else None
+            many = list(self.many)
+            many += [d.session for d in (before, n) if d is not None and d.session and d.session not in many]
+            self.pick_together(list(dict.fromkeys(many)))
+        else:
+            self.pick_together([])
+        if self.focused is not None and n.team != self.focused:
+            self.focus(n.team or None)
+        self.chosen = n.key
+        self.keep_in_sight(n)
+        self.redraw()
+        if n.session:
+            self.picked.emit(n.team, n.session)
+
+    def keep_in_sight(self, n: Node) -> None:
+        """The view moved just enough to have a dot and its words in the open sky."""
+        left, right = self.hud_margins or (0.0, 0.0)
+        s, room = self.aim.s, 60.0
+        x = (n.x - self.aim.x) * s + self.width() / 2
+        y = (n.y - self.aim.y) * s + self.view_height() / 2
+        dx = min(0.0, x - left - room) or max(0.0, x - (self.width() - right - room))
+        dy = min(0.0, y - 100.0) or max(0.0, y - (self.view_height() - 120.0))
+        if (dx or dy) and not self.fitting:
+            self.aim = Camera(self.aim.x + dx / s, self.aim.y + dy / s, s)
+            self.cache = None
+            self.wake(physics=False)
+
+    def event(self, event) -> bool:
+        if event.type() == QEvent.Type.ShortcutOverride and event.key() == Qt.Key.Key_Escape and self.many:
+            event.accept()  # Esc lets those picked together go first, before the window has it
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event) -> None:
+        key, held = event.key(), event.modifiers()
+        ctrl = bool(held & Qt.KeyboardModifier.ControlModifier)
+        if key in ARROWS and not ctrl and self.canvas_mode:
+            self.step_to(*ARROWS[key], more=bool(held & Qt.KeyboardModifier.ShiftModifier))
+        elif key == Qt.Key.Key_Home and self.canvas_mode:
+            self.fit()
+        elif key == Qt.Key.Key_Z and ctrl and self.canvas_mode:
+            self.undo_asked.emit()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and ctrl and self.many:
+            self.message_asked.emit()
+        elif key == Qt.Key.Key_Escape and self.many:
+            self.pick_together([])
+        else:
+            super().keyPressEvent(event)
+
+    def link_at(self, point: QPointF) -> tuple[str, str] | None:
+        """The link tied by hand under the pointer."""
+        nodes, best, near = self.space.nodes, None, 7.0
+        for k, link in self.space.links.items():
+            if link.kind != "rel" or link.a not in nodes or link.b not in nodes:
+                continue
+            a, b = (self.to_screen(nodes[key].x, nodes[key].y) for key in k)
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            t = ((point.x() - a.x()) * dx + (point.y() - a.y()) * dy) / max(1.0, dx * dx + dy * dy)
+            off = math.hypot(a.x() + dx * t - point.x(), a.y() + dy * t - point.y())
+            if 0.0 < t < 1.0 and off < near:
+                best, near = k, off
+        return best
+
+    def homes_now(self) -> dict[str, Home]:
+        return {key: replace(home, order=list(home.order)) for key, home in self.space.homes.items()}
+
+    def tell_moved(self) -> None:
+        """What a drag moved, as it was before: Ctrl+Z puts it back."""
+        homes, pins = self.before_hand
+        changed = {key: home for key, home in homes.items() if (now := self.space.homes.get(key)) is not None
+                   and math.hypot(now.x - home.x, now.y - home.y) > 0.5}
+        pinned = {sid: at for sid, at in pins.items() if self.pinned_positions.get(sid) != at}
+        if changed or pinned:
+            self.moved_by_hand.emit("the move", changed, pinned)
+
+    def put_back(self, homes: dict[str, Home], pins: dict[str, tuple[float, float] | None]) -> None:
+        """Homes and pins as they were (a pin that was none: taken out), the rest left as it is."""
+        for key in homes.keys() & self.space.homes.keys():
+            self.space.homes[key] = homes[key]
+        for sid, at in pins.items():
+            if at is None:
+                self.pinned_positions.pop(sid, None)
+            else:
+                self.pinned_positions[sid] = at
+        for n in self.space.alive():
+            at = self.pinned_positions.get(n.session) if n.session else None
+            n.pinned = at is not None
+            if at is not None:
+                n.x, n.y = at
+        self.arrange(force=True)
+        self.changed()
+        if pins:
+            self.pins_changed.emit(dict(self.pinned_positions))
 
     def clicked(self, n: Node) -> None:
         """A dot clicked: a lead of a team not in focus eases onto its team (its card in the Preview); any
@@ -2475,6 +2707,7 @@ class GraphSpace(Flights, QWidget):
             self.team_picked.emit(n.team)
             return
         self.chosen = n.key
+        self.pick_together([])
         self.focus(n.team or None)
         self.picked.emit(n.team, n.session)
 
@@ -2495,6 +2728,9 @@ class GraphSpace(Flights, QWidget):
         if team is not None:
             self.focus(team)
             self.team_menu_asked.emit(team, event.globalPos())
+        elif n is None and (tied := self.link_at(pos)) is not None:
+            a, b = (self.space.nodes[k].session for k in tied)
+            self.link_menu_asked.emit(a, b, event.globalPos())
         elif n is None:
             self.background_menu.emit(event.globalPos())
 
@@ -2536,7 +2772,7 @@ class GraphSpace(Flights, QWidget):
         self.cache = None
         self.wake(physics=False)
         self.update()
-        self.zoom_changed.emit(self.zoom_percent())
+        self.tell_zoom()
         self.viewport_changed.emit()
 
     def pan_to_world(self, wx: float, wy: float) -> None:
@@ -2623,7 +2859,7 @@ class GraphSpace(Flights, QWidget):
         self.cache = None
         self.wake(physics=False)
         self.update()
-        self.zoom_changed.emit(self.zoom_percent())
+        self.tell_zoom()
         self.viewport_changed.emit()
 
     def fit(self) -> None:
@@ -2631,8 +2867,9 @@ class GraphSpace(Flights, QWidget):
         self.focused = None
         self.spotlight = None
         self.fitting = True
+        if self.space.alive():
+            self.aim_fit()
         self.redraw()
-        self.zoom_changed.emit(self.zoom_percent())
         self.viewport_changed.emit()
 
 

@@ -16,7 +16,7 @@ import math
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QFrame,
@@ -1032,6 +1032,7 @@ class RightHud(GlassCard):
             f"QLineEdit {{ background: transparent; color: {look.TEXT}; border: none; padding: 3px; }}"
         )
         self.reply_input.returnPressed.connect(self._send)
+        self.reply_input.installEventFilter(self)
         self.send_btn = _hud_button("Send", accent, primary=True, tip="Send prompt to this session")
         self.send_btn.setObjectName("canvas-reply-send")
         self.send_btn.clicked.connect(self._send)
@@ -1049,6 +1050,11 @@ class RightHud(GlassCard):
         self.reply_frame.setVisible(can_reply)
         if placeholder:
             self.reply_input.setPlaceholderText(placeholder)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.reply_input and keeps_key(event, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            return True
+        return super().eventFilter(watched, event)
 
     def _send(self) -> None:
         words = self.reply_input.text().strip()
@@ -1280,6 +1286,80 @@ class ZoomHud(GlassCard):
 
     def set_percent(self, pct: int) -> None:
         self.pct_lbl.setText(f"{pct}%")
+
+
+def keeps_key(event: QEvent, *keys: Qt.Key) -> bool:
+    """A box typed in keeps these keys for itself: the window's shortcuts have Enter (open the session picked) and
+    Esc (close) before it otherwise."""
+    if event.type() != QEvent.Type.ShortcutOverride or event.key() not in keys:
+        return False
+    event.accept()
+    return True
+
+
+class ManyHud(GlassCard):
+    """The sessions picked together in Space (Shift+click), and one message to them all."""
+
+    sent = Signal(str)
+    cleared = Signal()
+
+    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
+        super().__init__(radius=float(look.RADIUS), border_colour=PANEL_BORDER, bit_perch=False, parent=parent)
+        self.setObjectName("canvas-many-hud")
+        self.count = 0
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 6, 8, 6)
+        row.setSpacing(8)
+        r = look.RADIUS_SMALL
+        self.words = QLabel("")
+        self.words.setFont(look.ui_font(8.5, bold=True))
+        self.words.setStyleSheet(f"QLabel {{ color: {accent}; background: transparent; border: none; }}")
+        self.box = QLineEdit()
+        self.box.setPlaceholderText("One message to all of them…")
+        self.box.setFont(look.ui_font(8.8))
+        self.box.setFixedHeight(26)
+        self.box.setStyleSheet(
+            f"QLineEdit {{ background: #101014; color: {look.TEXT}; border: 1px solid {look.LINE};"
+            f" border-radius: {r}px; padding: 0px 8px; }} QLineEdit:focus {{ border-color: {accent}; }}")
+        self.box.returnPressed.connect(self.send)
+        self.box.installEventFilter(self)
+        row.addWidget(self.words)
+        row.addWidget(self.box, 1)
+        for label, tip, slot in (("Send", "Send it to every one picked (Enter)", self.send),
+                                 ("×", "Let them go (Esc)", self.cleared)):
+            b = QPushButton(label)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setFont(look.ui_font(8.5))
+            b.setToolTip(tip)
+            b.setFixedHeight(26)
+            b.setStyleSheet(
+                f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT}; border: 1px solid {look.LINE};"
+                f" border-radius: {r}px; padding: 0px 10px; }}"
+                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: {accent}; }}")
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        self.hide()
+
+    def set_picked(self, names: list[str]) -> None:
+        self.count = len(names)
+        self.words.setText(f"{self.count} picked")
+        self.words.setToolTip("\n".join(names))
+        if not names:
+            self.box.clear()
+
+    def send(self) -> None:
+        words = self.box.text().strip()
+        if words and self.count:
+            self.sent.emit(words)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.box and event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            self.cleared.emit()
+            return True
+        if watched is self.box and keeps_key(event, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape):
+            return True
+        return super().eventFilter(watched, event)
 
 
 class NodeActionPill(GlassCard):
@@ -1719,6 +1799,7 @@ class SpaceCanvas(QWidget):
         self.zoom_hud = ZoomHud(self)
         self.minimap_hud = MinimapHud(accent, self)
         self.action_pill = NodeActionPill(accent, self)
+        self.many_hud = ManyHud(accent, self)
         self._minimap_wanted = False
         self.right_hud.hide()
 
@@ -1901,6 +1982,12 @@ class SpaceCanvas(QWidget):
         bx = max(MARGIN, (w - bw) // 2)
         place(self.bottom_hud, QRect(bx, h - bh - MARGIN, bw, bh))
 
+        # Those picked together, over it: one message to them all
+        show_if(self.many_hud, self.mode == "space" and self.many_hud.count > 0)
+        if self.many_hud.count:
+            mw = min(w - MARGIN * 2, 460)
+            place(self.many_hud, QRect((w - mw) // 2, h - bh - MARGIN - 48, mw, 40))
+
         # Bottom-right Zoom & Legend bar (adapts legend detail to room beside BottomHud)
         if self.mode == "space":
             room = w - (bx + bw + 10) - MARGIN
@@ -1959,10 +2046,10 @@ class SpaceCanvas(QWidget):
         if self.mode == "space" and self._teams_space is not None:
             graph = getattr(self._teams_space, "space", None)
             if graph is not None and hasattr(graph, "set_hud_margins"):
-                hud_left = (lw + MARGIN * 2) if (not self.left_hud.collapsed and w > 900) else 0.0
-                if self.preview_open and self.right_hud.isVisible() and w > 900:
+                hud_left = (lw + MARGIN * 2) if not self.left_hud.collapsed else 0.0
+                if self.preview_open and self.right_hud.isVisible():
                     hud_right = float(self.right_hud.width() + MARGIN * 2)
-                elif self.activity_hud.isVisibleTo(self) and not self.activity_hud.collapsed and w > 1040:
+                elif self.activity_hud.isVisibleTo(self) and not self.activity_hud.collapsed:
                     hud_right = float(aw + MARGIN * 2)
                 else:
                     hud_right = 0.0
@@ -1980,7 +2067,7 @@ class SpaceCanvas(QWidget):
 
         if changed:
             for hud in (self.left_hud, self.top_hud, self.activity_hud, self.right_hud, self.bottom_hud,
-                        self.zoom_hud, self.minimap_hud, self.action_pill):
+                        self.zoom_hud, self.minimap_hud, self.many_hud, self.action_pill):
                 if hud.isVisible():
                     hud.raise_()
 

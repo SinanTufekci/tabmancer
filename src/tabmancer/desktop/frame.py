@@ -367,9 +367,10 @@ class KeysDialog(QDialog):
             if n:
                 self.add_line("")
             self.add_line(group.upper(), look.MUTED, bold=True)
+            wide = max(6, *(len(key) + 2 for key, _, _ in keys))
             for key, _action, words in keys:
                 where = f"   ({self.where[key]})" if key in self.where else ""
-                self.add_line(f"{key:<6}{words}{where}", look.DIM if where else look.TEXT, key=key)
+                self.add_line(f"{key:<{wide}}{words}{where}", look.DIM if where else look.TEXT, key=key)
         box.addWidget(self.rows, 1)
         self.note = text_label("", look.MUTED, 9, wrap=True)
         box.addWidget(self.note)
