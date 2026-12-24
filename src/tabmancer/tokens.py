@@ -28,7 +28,7 @@ from datetime import date, datetime, time, timedelta
 from functools import cached_property
 from pathlib import Path
 
-from .config import config_dir, read_json, write_json
+from .config import config_dir, read_json, write_text
 from .sessions import EDIT_TOOLS, _glob, claude_dirs
 
 CACHE_FILE = "tokens.json"
@@ -648,9 +648,17 @@ def _keep_entries(entries: dict, changed: bool) -> None:
         _save_locked()
 
 
+def _as_json(entries: dict) -> str:
+    """tokens.json's text, an entry at a time: made in one call, its many megabytes held up every other thread
+    till done (the window for some 85 ms, measured), as json.dumps lets none in."""
+    each = (f"{json.dumps(key, ensure_ascii=False)}: {json.dumps(entry, ensure_ascii=False)}"
+            for key, entry in entries.items())
+    return f'{{"format": {json.dumps(CACHE_FORMAT)}, "entries": {{{", ".join(each)}}}}}'
+
+
 def _save_locked() -> None:
     try:
-        write_json(CACHE_FILE, {"format": CACHE_FORMAT, "entries": _memory["entries"]}, indent=None)
+        write_text(CACHE_FILE, _as_json(_memory["entries"]))
     except OSError:
         return  # a read-only config folder only costs speed
     _memory.update(stamp=_stamp(), saved=clock.monotonic(), dirty=False)

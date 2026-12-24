@@ -16,6 +16,9 @@
   as loaded showed as open for days after its tab was gone; Windows is asked now whether an `agy` holds it.
   One left so after a finished turn reads `done`, not `cut off`. The reading every two seconds takes about
   a tenth of the CPU it did (config, folder, index and processes are each read once).
+- **The window no longer hitches while the tokens are counted.** A frame drawn during the count, once a minute,
+  could wait over 120 ms for it; the reading threads now let the window in sooner, and `tokens.json` is
+  written a part at a time.
 
 ## 0.3.5
 

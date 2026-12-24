@@ -146,3 +146,10 @@ def test_spaced_json_and_fallback_keys_without_message_id(home):
         p.write_text(json.dumps(rec) + "\n", encoding="utf-8")  # spaced JSON + no message.id or requestId
     report = T.collect(14)
     assert report.total().output == 33
+
+
+def test_the_cache_is_written_in_parts_as_json_dumps_would_write_it():
+    for entries in ({}, {"C:/a \"b\".jsonl": {"rows": [["m1", 1.5, "ölçü", 1, 2]], "cwd": None}, "b": {"offset": 3}}):
+        whole = {"format": T.CACHE_FORMAT, "entries": entries}
+        assert T._as_json(entries) == json.dumps(whole, ensure_ascii=False)
+        assert json.loads(T._as_json(entries)) == whole

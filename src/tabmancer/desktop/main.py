@@ -168,6 +168,10 @@ POLL_MS = 2000  # as often as the terminal dashboard reads its pid files (LIVE_R
 ACTOR_MS = engine.ACTOR_SECONDS * 1000  # the actor lock looked at (tick_actor), as often as the terminal looks
 LOOK_WAIT = 2.0  # seconds a look at the lock under way is waited for on closing: it could take the lock let go
 TICK_MS = 100  # the live dot breathes and the clock goes on
+# How long a thread at work (a reading, the tokens counted) may keep Python from the window once it asks, in
+# seconds. A frame asks many times over, so at Python's own 5 ms one drawn during a count took 84 ms (95th
+# percentile, 124 at worst), at 1 ms 32 (47), the count itself no slower; shorter still slows the count.
+SWITCH_SECONDS = 0.001
 INFO_LEAST = 20  # characters the info line keeps before the accounts give way
 IN_TRAY = "tabmancer_in_tray"  # a window of the window's that went to the tray with it
 LAYOUT_KEY = "main"  # desktop.json's
@@ -3839,6 +3843,7 @@ def run(demo: bool = False, days: float = DAYS, include_all: bool = False, view:
     app = QApplication.instance() or QApplication(["tabmancer"])
     icon.use(app)  # Bit's head on every window (title bar, Alt+Tab, taskbar), as in the tray
     last_closed_quits = app.quitOnLastWindowClosed()
+    switched = sys.getswitchinterval()
     told = Told(app)  # the demo's stand-ins say what would have happened, from any thread
     with made_up_world(demo, told.said.emit):
         window = None
@@ -3848,6 +3853,7 @@ def run(demo: bool = False, days: float = DAYS, include_all: bool = False, view:
             window = MainWindow(store=partial(watching_store, days, include_all),
                                 brand="◆ tabmancer demo" if demo else "◆ tabmancer", demo=demo, in_tray=True)
             told.said.connect(window.demo_told)
+            sys.setswitchinterval(SWITCH_SECONDS)
             if window.tray is not None:  # a monitor or a dialog closed while the window is in the tray: no quit
                 app.setQuitOnLastWindowClosed(False)
                 window.quit_now.connect(app.quit)
@@ -3861,6 +3867,7 @@ def run(demo: bool = False, days: float = DAYS, include_all: bool = False, view:
             return code
         finally:
             app.setQuitOnLastWindowClosed(last_closed_quits)
+            sys.setswitchinterval(switched)
             if window is not None:
                 window.timer.stop()
                 window.ticker.stop()

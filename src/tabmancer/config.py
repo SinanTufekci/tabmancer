@@ -94,10 +94,15 @@ def read_json(name: str, tries: int | None = None) -> object:
 
 def write_json(name: str, data: object, indent: int | None = 1) -> None:
     """Write atomically, so a crash or a second instance never leaves half a file."""
+    write_text(name, json.dumps(data, ensure_ascii=False, indent=indent))
+
+
+def write_text(name: str, text: str) -> None:
+    """write_json's writing, for JSON made already (tokens.json, made in parts)."""
     path = config_dir() / name
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=indent), encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     for attempt in range(BUSY_TRIES):
         try:
             os.replace(tmp, path)

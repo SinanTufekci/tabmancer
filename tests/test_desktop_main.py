@@ -2250,8 +2250,8 @@ def test_cli_opens_the_window_till_it_closes(qapp, world, monkeypatch, later):  
 
 def test_run_opens_on_the_view_asked_for(qapp, world, later):  # noqa: F811
     """`tabmancer live`, the window now: run(view="live") opens it on the live view, and l goes back to the
-    Table (the window's own view)."""
-    seen = []
+    Table (the window's own view). While it is up a thread at work lets the window in sooner."""
+    seen, switched, before = [], [], sys.getswitchinterval()
 
     def look_then_quit():
         windows = [w for w in qapp.topLevelWidgets() if isinstance(w, main.MainWindow) and w.isVisible()]
@@ -2260,6 +2260,7 @@ def test_run_opens_on_the_view_asked_for(qapp, world, later):  # noqa: F811
             return
         shown = windows[0]
         seen.append((shown.view, shown.view_group.checkedAction().text(), shown.table.live))
+        switched.append(sys.getswitchinterval())
         shown.toggle_live()
         seen.append((shown.view, shown.view_group.checkedAction().text(), shown.table.live))
         qapp.quit()
@@ -2268,6 +2269,8 @@ def test_run_opens_on_the_view_asked_for(qapp, world, later):  # noqa: F811
     later(30_000, lambda: qapp.exit(1))  # never hangs the suite
     assert main.run(view="live") == 0
     assert seen == [("live", "Live", True), ("table", "Table", False)]
+    assert switched == [pytest.approx(main.SWITCH_SECONDS)] and main.SWITCH_SECONDS < before
+    assert sys.getswitchinterval() == pytest.approx(before)
 
 
 def test_the_demo_puts_the_world_back(qapp, monkeypatch, later):  # noqa: F811
