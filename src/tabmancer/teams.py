@@ -1909,6 +1909,7 @@ class Message:
     text: str
     summary: str = ""
     delivered: bool = True  # False: sent, not read by the receiver yet
+    on_bus: bool = False  # kept on the team bus until read, by whichever session its receiver is in then
 
 
 _cache: dict[str, tuple[int, list[dict]]] = {}  # transcript -> (bytes read, events found)
@@ -2033,7 +2034,7 @@ def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str
                 known[(sender, receiver, row["text"])] -= 1
                 continue
             combined.append(Message(row["at"], sender, receiver, row["text"], row["summary"],
-                                    delivered=bool(row["delivered"])))
+                                    delivered=bool(row["delivered"]), on_bus=True))
     return sorted(combined, key=lambda m: m.at)
 
 

@@ -126,6 +126,53 @@ def test_your_prompt_sent_here_is_not_flown_again_when_its_session_tells_of_it(s
     assert len(space.user_shots) == 1
 
 
+def test_two_prompts_sent_here_to_a_busy_session_fly_twice_and_not_a_third_time(space):
+    flown = []
+    space.on_mail = lambda kind, *_: flown.append(kind)
+    space.shoot_to_session("s2")
+    space.clock.at += 5
+    space.shoot_to_session("s2")
+    run(space)
+    space.clock.at += 60
+    space.send(G.YOU, "shop/api")
+    space.send(G.YOU, "shop/api")
+    assert flown == ["you", "you"] and space.user_shots == []
+    space.send(G.YOU, "shop/api")  # typed in its tab
+    assert flown == ["you"] * 3 and len(space.user_shots) == 1
+
+
+def test_your_prompts_do_not_pile_up_out_of_sight_or_all_at_once(space):
+    told = []
+    space.on_mail = lambda kind, *_: told.append(kind)
+    space.hide()
+    for _ in range(50):
+        space.clock.at += 60
+        space.send(G.YOU, "shop/api")
+    assert len(told) == 50 and space.user_shots == [] and space.smoke == []
+    space.show()
+    for _ in range(50):
+        space._launch_user_shot(space.space.nodes["shop/api"], "#d97757", space.clock.at)
+    assert len(space.user_shots) == F.IN_AIR
+
+
+def test_your_prompt_follows_its_link_round_what_is_in_between(space):
+    space.shoot_to_session("s2")
+    shot, a, b = space.user_shots[0], space.space.nodes[G.YOU], space.space.nodes["shop/api"]
+    dx, dy = b.x - a.x, b.y - a.y
+    far = math.hypot(dx, dy)
+
+    def off(bow: float) -> float:
+        way = [(a.x + dx * i / 8 - dy / far * bow * math.sin(math.pi * i / 8),
+                a.y + dy * i / 8 + dx / far * bow * math.sin(math.pi * i / 8)) for i in range(9)]
+        space.way_of = lambda *_: way
+        ends = space._shot_ends(shot)
+        shot.arc = shot.arc2 = 0.0
+        x, y, *_ = space._shot_curve(shot, *ends, 0.5)
+        return ((y - (a.y + b.y) / 2) * dx - (x - (a.x + b.x) / 2) * dy) / far
+    assert off(40.0) == pytest.approx(40.0, abs=4.0) and off(-40.0) == pytest.approx(-40.0, abs=4.0)
+    assert off(0.0) == pytest.approx(0.0, abs=1.0)
+
+
 def test_a_closed_receiver_has_one_quiet_ring(space):
     space.send("shop/lead", "shop/gone")
     fly(space, space.flights[0].lands - space.clock.at + 0.05)

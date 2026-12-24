@@ -4,8 +4,9 @@ members, who talked across teams, and mail not read yet."""
 from __future__ import annotations
 
 import importlib
+import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +17,8 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from tabmancer import teams
+from tabmancer import sessions as S
+from tabmancer import teambus, teams
 from tabmancer.desktop import spacemessages as SM
 from tabmancer.desktop.graphspace import Member
 
@@ -137,3 +139,104 @@ def test_mail_waits_until_it_is_read():
     assert SM.waiting_mail(*world(shop=shop), now=now) == {"shop/api": 1, "blog/lead": 1}
     assert SM.waiting_mail(*world(shop=shop, blog=[msg("shop-lead", "lead", "e")]), now=now) == {"shop/api": 1}
     assert SM.waiting_mail(*world(shop=shop), now=now + SM.WAITING_MOST) == {}
+
+
+def test_words_typed_again_in_the_next_session_of_a_member_fly():
+    seen = SM.Messages()
+    typed = [msg(teams.YOU, "api", "continue", i) for i in range(3)]
+    seen.new(*world(shop=typed))
+    assert seen.new(*world(shop=[])) == []  # it goes on in a new session: its old one's words are not listed
+    for n in (1, 2):
+        again = [msg(teams.YOU, "api", "continue", 10 + i) for i in range(n)]
+        assert seen.new(*world(shop=again)) == [(SM.YOU, "shop/api")]
+
+
+def test_messages_back_after_a_moment_do_not_fly_again_but_the_new_one_with_them_does():
+    seen, old = SM.Messages(), [msg("lead", "api", "go", i) for i in range(3)]
+    seen.new(*world(shop=old))
+    seen.new(*world(shop=[]))
+    assert seen.new(*world(shop=[*old, msg("lead", "api", "go", 9)])) == [("shop/lead", "shop/api")]
+
+
+def test_a_message_read_after_its_sender_went_on_in_a_new_session_flew_already():
+    seen = SM.Messages()
+    seen.new(*world())
+    assert seen.new(*world(shop=[msg("api", "lead", "done", 1, delivered=False)])) == [("shop/api", "shop/lead")]
+    seen.new(*world(shop=[]))  # sent by the session it left, so listed again only once it is read
+    assert seen.new(*world(shop=[msg("api", "lead", "done", 5)])) == []
+    assert seen.new(*world(shop=[msg("api", "lead", "done", 5), msg("api", "lead", "done", 6)])) == [
+        ("shop/api", "shop/lead")]
+
+
+def test_a_lone_session_that_joins_a_team_brings_no_old_messages():
+    old = [msg("fix the cart", "lead", f"old {i}", i) for i in range(4)]
+    seen = SM.Messages()
+    snap, members = world(blog=old)
+    snap.sessions["n"].title = "fix the cart"
+    snap.team_states["shop"].sessions.pop("api")
+    snap.team_states["shop"].team.members = [SimpleNamespace(name="lead")]
+    assert seen.new(snap, [m for m in members if m.key != "shop/api"]) == []
+    titles = {"shop-api-id": "fix the cart"}
+    snap, members = world(shop=[msg(teams.YOU, "api", "long ago")], blog=[*old, msg("post", "lead", "new", 9)], titles=titles)
+    snap.sessions["shop-api-id"].session_id = "n"  # its own talk comes into the team's list with it
+    now = T0.timestamp() + 600
+    assert seen.new(snap, [m for m in members if m.team], now) == [("blog/post", "blog/lead")]
+
+
+def test_a_members_first_words_in_its_new_session_fly():
+    seen = SM.Messages()
+    snap, members = world()
+    snap.sessions["shop-api-id"].session_id = "one"
+    seen.new(snap, members)
+    snap, members = world(shop=[msg(teams.YOU, "api", "go on from the note", 9)])
+    snap.sessions["shop-api-id"].session_id = "two"
+    assert seen.new(snap, members, T0.timestamp() + 9 * 60 + 3) == [(SM.YOU, "shop/api")]
+
+
+@pytest.mark.parametrize("namesake", ["n", "shop-api-id"])
+@pytest.mark.parametrize("called", ["post", "blog-post"])
+def test_a_message_for_a_member_without_a_dot_goes_to_no_namesake(namesake, called):
+    seen = SM.Messages()
+
+    def look(**said):
+        snap, members = world(titles={namesake: called}, **said)
+        if namesake == "n":
+            snap.sessions["n"].title = called
+        return snap, [m for m in members if m.key != "blog/post"]
+    seen.new(*look())
+    snap, members = look(blog=[msg("lead", "post", "for the member")])
+    assert seen.new(snap, members) == [] and SM.cross_wires(snap, members) == {}
+    if namesake == "n":
+        assert seen.new(*look(shop=[msg("lead", "blog-post", "for the member too", 1)])) == []
+
+
+def test_mail_an_earlier_session_had_does_not_wait_but_a_resumed_ones_and_the_bus_do(tmp_path, monkeypatch):
+    monkeypatch.setenv("TABMANCER_BUS_DIR", str(tmp_path / "bus"))
+    team = teams.new_team("shop", str(tmp_path), "Build it", teams.parse_members("api: endpoints"))
+    start = datetime.now(timezone.utc) - timedelta(minutes=60)
+
+    def record(minutes: float, **more) -> dict:
+        at = (start + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+        return {"timestamp": at, "cwd": str(tmp_path), **more}
+
+    def typed(minutes: float, text: str) -> dict:
+        return record(minutes, type="user", message={"role": "user", "content": text})
+
+    def waiting(lead: list[dict], api: list[dict], sid: str) -> dict[str, int]:
+        found, members = {}, []
+        for name, session_id, records in (("lead", "l1", lead), ("api", sid, api)):
+            log = tmp_path / f"{session_id}.jsonl"
+            log.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in records), encoding="utf-8")
+            found[name] = S.read_session(log)
+            members.append(Member("shop", name, name == "lead", session=session_id))
+        state = SimpleNamespace(team=team, sessions=found, said=teams.conversation(team, found, {}))
+        return SM.waiting_mail(SimpleNamespace(team_states={"shop": state}, sessions={}), members)
+
+    lead = [typed(0, "build it"), record(20, type="assistant", message={"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "SendMessage", "input": {"to": "shop-api", "message": "one"}}]})]
+    first = [typed(1, "you are api")]
+    assert waiting(lead, first, "a1") == {"shop/api": 1}
+    assert waiting(lead, [*first, typed(40, "go on")], "a1") == {"shop/api": 1}  # closed and resumed: the same one
+    assert waiting(lead, [typed(40, "go on from the note")], "a2") == {}  # after a handover or /clear
+    teambus.send("shop", "lead", "api", "two")
+    assert waiting(lead, [typed(61, "go on from the note")], "a3") == {"shop/api": 1}

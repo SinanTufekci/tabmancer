@@ -308,6 +308,7 @@ class UserShot:
     wave_freq: float
     wave_phase: float
     arc2: float = 0.0  # secondary S-curve offset
+    bow: float = 0.0  # how far its link's arc is pulled to the side, as of the last frame (0: straight)
     ox: float = 0.0  # fallback launch origin if node `a` is absent
     oy: float = 0.0
     last_emit: float = -math.inf
@@ -400,7 +401,8 @@ class Flights:
         self.smoke: list[SmokePuff] = []  # billowing smoke waves & embers behind UserShots
         self.ripples: list[tuple[str, float, str]] = []  # receiver, when, colour
         self.stills: list[Still] = []
-        self._shots_owed: dict[str, float] = {}  # your shots flown as you sent them, their sessions not told of them yet
+        # Your shots flown as you sent them, their sessions not told of them yet: when each was sent.
+        self._shots_owed: dict[str, list[float]] = {}
         self.space_rings: list[SpaceRing] = []  # lifecycle halo rings (spawn, leave, needs ping, team join)
         self._last_flight_rects: list[QRect] = []  # previous frame's dirty rects to avoid particle smears
 
@@ -410,7 +412,9 @@ class Flights:
         if a == b or b not in nodes or nodes[b].gone is not None or self.mode == "off":
             return
         if a == YOU:
-            owed = self._shots_owed.pop(b, -math.inf) > now - SHOT_ECHO
+            owed = [sent for sent in self._shots_owed.pop(b, []) if sent > now - SHOT_ECHO]
+            if owed[1:]:  # one word of its session is one shot's
+                self._shots_owed[b] = owed[1:]
             if owed or now - self._last_user_shot.get(b, -math.inf) < 3.0:
                 return  # sent from here, flown then: this is its session telling of it
             self._launch_user_shot(nodes[b], look.accent(), now)
@@ -546,7 +550,8 @@ class Flights:
         if target is None:
             return False
         now = self.now()
-        self._last_user_shot[target.key] = self._shots_owed[target.key] = now
+        self._last_user_shot[target.key] = now
+        self._shots_owed.setdefault(target.key, []).append(now)
         self._launch_user_shot(target, colour or look.accent(), now)
         return True
 
@@ -564,6 +569,12 @@ class Flights:
                 link.lit_at, link.lit = now, colour
                 self.unlit.start(int(LIT_SECONDS * 1000) + 30)
             self.redraw()
+            return
+        if not self.can_move() or sum(1 for s in self.user_shots if not s.landed) >= IN_AIR:
+            if link is not None:  # out of sight, or many at once: none pile up
+                link.lit_at, link.lit = now, colour
+            self.tell_mail(YOU, target.key)
+            self.wake(physics=False)
             return
         dx, dy = target.x - ox, target.y - oy
         dist_w = math.hypot(dx, dy)
@@ -605,18 +616,24 @@ class Flights:
             return None
         src = self.space.nodes.get(shot.a)
         if src is not None and src.gone is None:
+            way, dx, dy = self.way_of(shot.a, shot.b), tgt.x - src.x, tgt.y - src.y
+            x, y = way[len(way) // 2] if len(way) > 2 else ((src.x + tgt.x) / 2, (src.y + tgt.y) / 2)
+            shot.bow = 2 * ((y - (src.y + tgt.y) / 2) * dx - (x - (src.x + tgt.x) / 2) * dy) / max(1e-4, math.hypot(dx, dy))
             return src.x, src.y, tgt.x, tgt.y
         return shot.ox, shot.oy, tgt.x, tgt.y
 
     @staticmethod
     def _shot_curve(shot: UserShot, ax: float, ay: float, bx: float, by: float,
                     u: float) -> tuple[float, float, float, float]:
-        """Position (px, py) and unit tangent (tx, ty) along the graceful cubic S-curve spine."""
+        """Position (px, py) and unit tangent (tx, ty) along the graceful cubic S-curve spine: of its own where its
+        link is straight, close along the link's arc where that bows round somebody (shot.bow)."""
         dx, dy = bx - ax, by - ay
         dist = max(1e-4, math.hypot(dx, dy))
         nx, ny = -dy / dist, dx / dist
-        c1x, c1y = ax + dx * 0.30 + nx * shot.arc, ay + dy * 0.30 + ny * shot.arc
-        c2x, c2y = ax + dx * 0.72 + nx * shot.arc2, ay + dy * 0.72 + ny * shot.arc2
+        own = 0.25 if shot.bow else 1.0
+        off1, off2 = shot.arc * own + shot.bow * 2 / 3, shot.arc2 * own + shot.bow * 2 / 3
+        c1x, c1y = ax + dx * 0.30 + nx * off1, ay + dy * 0.30 + ny * off1
+        c2x, c2y = ax + dx * 0.72 + nx * off2, ay + dy * 0.72 + ny * off2
         om = 1.0 - u
         px = om**3 * ax + 3 * om**2 * u * c1x + 3 * om * u**2 * c2x + u**3 * bx
         py = om**3 * ay + 3 * om**2 * u * c1y + 3 * om * u**2 * c2y + u**3 * by
