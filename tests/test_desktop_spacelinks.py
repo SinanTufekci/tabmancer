@@ -1,0 +1,274 @@
+"""The space's links (desktop/graphspace.py): how much two said (width), how long ago (brightness), who spoke last
+(the arrows), the arcs between teams and their way round what stands there, the numbers on hover, and the signs
+of why a session stopped. Skipped without the desktop extra."""
+
+import importlib
+import math
+import os
+from datetime import datetime, timedelta
+from itertools import pairwise
+from types import SimpleNamespace
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):  # the CI job with the extra: Qt missing fails it, never skips
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QPainterPath
+from PySide6.QtWidgets import QApplication
+
+from tabmancer import teams
+from tabmancer.desktop import graphspace as G
+from tabmancer.desktop import look
+from tabmancer.desktop.spacemessages import Wire
+
+look.fonts_for_offscreen()
+T0 = datetime(2026, 1, 5, 10, 0).astimezone()
+NOW = T0.timestamp()
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-tests"])
+
+
+@pytest.fixture(autouse=True)
+def full_motion(monkeypatch, qapp):
+    monkeypatch.setattr(G, "motion", lambda: "full")
+    yield
+    for left in QApplication.topLevelWidgets():
+        if isinstance(left, G.GraphSpace):
+            left.close()
+            left.deleteLater()
+    qapp.processEvents()
+
+
+def team(name, *mates):
+    return [G.Member(name, n, n == "lead", session=f"{name}-{n}", model="sonnet 5.6") for n in ("lead", *mates)]
+
+
+def world():
+    return [*team("shop", "api", "ui"), *team("docs", "api", "ui"), *team("blog", "api"),
+            G.Member("", "login", session="s1", project="web-app")]
+
+
+def made(members, links=None):
+    clock = [100.0]
+    space = G.GraphSpace(now=lambda: clock[0])
+    space.clock = lambda: NOW
+    space.set_canvas_mode(True)
+    space.resize(1200, 800)
+    space.show()
+    QApplication.processEvents()
+    space.set_members(members, links)
+    run(space, clock)
+    return space, clock
+
+
+def run(space, clock):
+    for _ in range(2000):
+        if not space.frames.isActive():
+            return
+        clock[0] += 0.016
+        space.on_frame()
+    raise AssertionError("still moving")
+
+
+ACROSS = G.pair("shop/lead", "docs/lead")
+
+
+def test_width_goes_in_steps_by_how_much_was_said(qapp):
+    space, _ = made(world())
+    widths = [space.width_of(G.Link("a", "b", "bus", 0.0, n)) for n in (0, 1, 4, 5, 19, 20, 49, 50, 5000)]
+    assert widths == sorted(widths) and len(set(widths)) == 5
+    assert min(b - a for a, b in pairwise(widths) if b != a) >= 0.3
+
+
+def test_brightness_falls_with_time():
+    shares = [G.fresh_of(NOW - age, NOW) for age in (5, 1800, 4 * 3600, 3 * 86400)]
+    assert shares == sorted(shares, reverse=True) and len(set(shares)) == 4
+    assert shares[-1] < G.fresh_of(0.0, NOW) < shares[0]  # not known: between
+
+
+def test_what_hover_says():
+    said = [G.talk_words(12, NOW - age, NOW) for age in (5, 180, 7300, 200000)]
+    assert said == ["12 · now", "12 · 3m ago", "12 · 2h ago", "12 · 2d ago"]
+    assert G.talk_words(3, 0.0, NOW) == "3" and G.talk_words(0, 0.0, NOW) == ""
+
+
+def test_a_link_between_teams_stands_as_long_as_it_is_told(qapp):
+    members = world()
+    space, _ = made(members, {ACROSS: Wire("cross", 12, NOW - 30, "shop/lead")})
+    link = space.space.links[ACROSS]
+    assert (link.kind, link.count, link.last, link.fresh) == ("cross", 12, "shop/lead", 1.0)
+    assert not space.grab().isNull()
+    before = {k: (n.x, n.y) for k, n in space.space.nodes.items()}
+    space.set_members(members, {ACROSS: Wire("cross", 13, NOW, "docs/lead")})
+    assert link.count == 13 and link.last == "docs/lead" and not space.space.running() and not space.full
+    space.set_members(members, {})
+    assert ACROSS not in space.space.links
+    assert {k: (n.x, n.y) for k, n in space.space.nodes.items()} == before
+
+
+def test_every_kind_of_link_draws_hovered_or_not(qapp, monkeypatch):
+    told = []
+    monkeypatch.setattr(G.GraphSpace, "_draw_ticks", lambda self, p, path, onward, *_: told.append(onward))
+    space, clock = made(world(), {ACROSS: Wire("cross", 60, NOW, ACROSS[1]), ("/s1", "blog/api"): Wire("cross", 1, NOW, "/s1"),
+                                  G.pair("shop/api", "shop/ui"): Wire("bus", 4, NOW - 9000, "shop/api"),
+                                  G.pair("shop/api", "shop/lead"): Wire("bus", 4, NOW, "shop/lead"),
+                                  G.pair("shop/lead", G.YOU): Wire("you", 3, NOW, G.YOU)})
+    space.set_related_links([("docs-api", "blog-lead")])
+    run(space, clock)
+    errors = []
+    monkeypatch.setattr("sys.unraisablehook", errors.append)
+    told.clear()
+    space.cache = None
+    space.grab()
+    spoke = [link for link in space.space.links.values() if link.last]
+    assert told == [link.last == link.a for link in spoke] and len(told) == 5  # none where nobody did
+    for key in ("shop/lead", G.YOU, "/s1"):
+        space.hovered = key
+        space.redraw()
+        assert not space.grab().isNull()
+    assert errors == []
+
+
+@pytest.mark.parametrize("bowed", [False, True])
+@pytest.mark.parametrize("onward", [False, True])
+def test_the_arrows_point_to_who_was_told(qapp, onward, bowed):
+    drawn = []
+    painter = SimpleNamespace(setPen=lambda pen: None, drawPolyline=lambda poly: drawn.append([pt.x() for pt in poly]))
+    path = QPainterPath(QPointF(0, 0))
+    path.quadTo(QPointF(100, 60), QPointF(200, 0)) if bowed else path.lineTo(QPointF(200, 0))
+    space, _ = made(world())
+    space._draw_ticks(painter, path, onward, "#ffffff", 255, 1.0, 4.0)
+    assert len(drawn) == 2
+    for back, tip, other in drawn:
+        assert (tip > back and tip > other) if onward else (tip < back and tip < other)
+
+
+def clear_of(space, link, but=()):
+    a, b = space.space.nodes[link.a], space.space.nodes[link.b]
+    path = space._link_path(link, a, b)
+    spots = [path.pointAtPercent(i / 40) for i in range(41)]
+    return all(min(math.hypot(s.x() - n.x, s.y() - n.y) for s in spots) > n.radius + 4
+               for n in space.space.alive() if n not in (a, b) and n.key not in but)
+
+
+def test_your_tie_goes_round_a_member_in_its_way(qapp):
+    tie = G.pair("shop/lead", G.YOU)
+    space, _ = made(team("shop", "api", "ui", "tests"), {tie: Wire("you", 3, NOW, G.YOU)})
+    assert clear_of(space, space.space.links[tie])
+
+
+def test_the_links_between_teams_go_round_the_dots(qapp):
+    members = world()
+    links = {G.pair(a, b): Wire("cross", 2, NOW, a) for a, b in (
+        ("shop/lead", "docs/lead"), ("shop/api", "blog/lead"), ("docs/ui", "blog/api"), ("/s1", "docs/lead"))}
+    space, _ = made(members, links)
+    assert all(clear_of(space, space.space.links[k]) for k in links)
+    again, _ = made(members[::-1], dict(reversed(links.items())))
+    assert all(clear_of(again, again.space.links[k]) for k in links)
+    assert again.bows == space.bows  # the same way whatever order they are told in
+
+
+def test_two_across_their_lead_talk_over_it_not_through_it(qapp):
+    talk = G.pair("shop/api", "shop/ui")
+    space, _ = made(team("shop", "api", "ui"), {talk: Wire("bus", 3, NOW, "shop/api")})
+    link = space.space.links[talk]
+    assert clear_of(space, link)
+    a, b = space.space.nodes[link.a], space.space.nodes[link.b]
+    assert space._link_path(link, a, b).pointAtPercent(0.5).y() < space.space.nodes["shop/lead"].y
+
+
+def test_one_tied_by_hand_stays_tied_when_they_talk_too(qapp):
+    members = world()
+    wires = {ACROSS: Wire("cross", 2, NOW, "shop/lead")}
+    space, _ = made(members, wires)
+    space.set_related_links([("shop-lead", "docs-lead")])
+    assert space.space.links[ACROSS].kind == "rel"
+    space.set_members(members, wires)
+    assert space.space.links[ACROSS].kind == "rel" and space.space.links[ACROSS].count == 2
+    space.set_related_links([])
+    space.set_members(members, wires)
+    assert space.space.links[ACROSS].kind == "cross"
+
+
+def test_a_glowing_arc_is_painted_whole(qapp):
+    space, clock = made(world(), {ACROSS: Wire("cross", 2, NOW, "shop/lead")})
+    link = space.space.links[ACROSS]
+    link.lit_at = clock[0]
+    a, b = space.space.nodes[link.a], space.space.nodes[link.b]
+    mid = space._link_path(link, a, b).pointAtPercent(0.5)
+    assert any(rect.contains(space.to_screen(mid.x(), mid.y()).toPoint()) for rect in space.lit_rects(clock[0]))
+
+
+def said(sender, receiver, minutes=0, text="hi"):
+    return teams.Message(T0 + timedelta(minutes=minutes), sender, receiver, text)
+
+
+def snapshot(**conversations):
+    people = {"shop": ["lead", "api", "ui"], "docs": ["lead", "api", "ui"], "blog": ["lead", "api"]}
+    return SimpleNamespace(sessions={}, team_states={
+        name: SimpleNamespace(said=conversations.get(name, []), sessions={},
+                              team=SimpleNamespace(members=[SimpleNamespace(name=n) for n in names]))
+        for name, names in people.items()})
+
+
+def test_the_wires_say_who_spoke_last_and_when():
+    links = {G.pair("shop/api", "shop/lead"): ("bus", 2), G.pair("shop/api", "shop/ui"): ("bus", 1)}
+    talks = G.Talks()
+    snap = snapshot(shop=[said("lead", "api"), said("api", "lead", 2), said("api", "docs-lead", 5)])
+    out = talks.wires(snap, world(), links)
+    assert out[G.pair("shop/api", "shop/lead")] == Wire("bus", 2, NOW + 120, "shop/api")
+    assert out[G.pair("shop/api", "shop/ui")] == Wire("bus", 1)  # not known
+    assert out[G.pair("shop/api", "docs/lead")] == Wire("cross", 1, NOW + 300, "shop/api")
+    snap.team_states["shop"].said.append(said("lead", "all", 9))  # to everyone: the last word to each
+    out = talks.wires(snap, world(), links)
+    assert out[G.pair("shop/api", "shop/lead")][2:] == (NOW + 540, "shop/lead")
+
+
+def test_the_same_lists_are_not_read_again(monkeypatch):
+    talks, snap, reads = G.Talks(), snapshot(shop=[said("lead", "api")]), []
+    real = G.cross_wires
+    monkeypatch.setattr(G, "cross_wires", lambda *a: reads.append(1) or real(*a))
+    for _ in range(3):
+        talks.wires(snap, world(), {})
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize(("label", "tone", "mark"), [
+    ("◐ limit · 16:00", "to-continue", "◐"), ("▲ cut off", "to-continue!", "▲"), ("○ unanswered", "to-continue!", "○"),
+    ("× error", "to-continue", "×"), ("at the limit", "to-continue", ""), ("✓ done", "done", ""), ("", "plain", "")])
+def test_why_it_stopped_is_the_tables_sign(label, tone, mark):
+    assert G.mark_of(label, tone) == mark
+
+
+def test_a_stopped_one_wears_its_sign_and_no_open_light(qapp, monkeypatch):
+    drawn = []
+    monkeypatch.setattr(G.signs, "draw", lambda p, sign, *_, **__: drawn.append(sign))
+    space, _ = made([G.Member("", "a", state="stopped", session="a"), G.Member("", "b", session="b"),
+                     G.Member("", "c", state="stopped", session="c", live=False, mark="▲"),
+                     G.Member("", "d", session="d", live=False)])
+    drawn.clear()
+    space.cache = None
+    space.grab()
+    assert sorted(drawn) == ["▲", "◐"]
+
+
+def test_the_panel_tells_the_space_the_links_and_the_mail(qapp, monkeypatch):
+    monkeypatch.setattr(G, "members_of", lambda snap, **_: (world(), {}))
+    monkeypatch.setattr(G, "waiting_mail", lambda snap, members: {"shop/api": 2})
+    panel = G.TeamsSpace(look.accent())
+    snap = snapshot(shop=[said("api", "docs-lead")])
+    snap.view = SimpleNamespace(teams=[], sessions=[])
+    panel.set(snap)
+    link = panel.space.space.links[G.pair("shop/api", "docs/lead")]
+    assert (link.kind, link.count, link.last) == ("cross", 1, "shop/api")
+    assert panel.space.mail == {"shop/api": 2}
+    panel.close()
+    panel.deleteLater()

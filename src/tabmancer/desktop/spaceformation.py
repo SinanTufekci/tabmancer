@@ -13,6 +13,7 @@ never overlap: one that grew moves its neighbours over, just as far as it needs.
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -21,17 +22,16 @@ from itertools import combinations
 RING_WHOLE = 10  # as many as this stand on one ring; more: RING_ONE of them, the rest on a second round it
 RING_ONE = 8
 RING_FROM = 62.0  # a ring is never tighter than this
-RING_STEP = 6.0
-WORD_GAP = 12.0  # between two dots' boxes on a ring as built
+RING_STEP = 3.0
+WORD_GAP = 8.0  # between two dots' boxes on a ring as built
 WORD_TIGHT = 2.0  # and at the least, with the settings' distance turned down
-WORDS_DOWN = 9.0  # a body's middle is this far under its lead's dot: the words hang under the dots
-BODY_PAD = 10.0  # from the farthest corner of its words to a body's edge
-HEAD = 18.0  # more over its dots: the team's name sits on the edge there
+BODY_PAD = 9.0  # from the farthest corner of its words to a body's edge
+HEAD = 14.0  # more over its dots: the team's name sits on the edge there
 BODY_LEAST = 58.0
 ABSENT = 44.0  # half as wide as a member who is not here is taken to be
 YOU_CLEAR = 54.0  # the ground round you that no body enters
 TOUCH = 0.4  # an overlap smaller than this is none (homes are kept to a tenth)
-GAP = 26.0  # between two bodies' edges
+GAP = 20.0  # between two bodies' edges
 SPOT_STEP, SPOT_TURNS = 14.0, 36  # the spots tried for a new home: rings this far apart, this many on each
 BALANCE = 0.45  # how much a new home minds where the others are: opposite them, not behind them
 NEAR = 0.5  # how much it minds the teams its own talks to: beside them
@@ -176,7 +176,7 @@ def ring_fit(placed: list[tuple[tuple[float, float], Dot]], dots: list[tuple[flo
 
 
 def formation(dots: list[Dot], order: list[str], ring: float) -> dict[str, tuple[float, float]]:
-    """Each dot's place from its lead (or the middle of the ring, with nobody leading). order: everyone on the
+    """Each dot's place from the middle of the circle round them all. order: everyone on the
     team but the lead, here or not; a slot whose member is not here stays open, and while half of them are here
     the ring is as wide as with all of them: one leaving moves nobody."""
     lead = next((d for d in dots if d.lead), None)
@@ -203,7 +203,21 @@ def formation(dots: list[Dot], order: list[str], ring: float) -> dict[str, tuple
             if dot.key:
                 out[dot.key] = at
         reach += RING_FROM * 0.6
-    return out
+    cx, cy = middle_of(tuple((round(x, 3), round(y, 3)) for (x, y), _ in placed))
+    return {k: (x - cx, y - cy) for k, (x, y) in out.items()}
+
+
+@functools.lru_cache(maxsize=256)
+def middle_of(spots: tuple[tuple[float, float], ...]) -> tuple[float, float]:
+    """The middle of the smallest circle round these slots, each with a box of the usual size: the ring hugs them,
+    and it does not shift when a member goes or its words change."""
+    usual = Dot("", "")
+    corners = [(x + side * usual.half, y + end) for x, y in spots for side in (-1, 1) for end in (-usual.above, usual.below)]
+    cx, cy = sum(x for x, _ in corners) / len(corners), sum(y for _, y in corners) / len(corners)
+    for step in range(1, 400):  # ever smaller steps towards the farthest corner
+        x, y = max(corners, key=lambda at: (round(math.hypot(at[0] - cx, at[1] - cy), 6), at))
+        cx, cy = cx + (x - cx) / (step + 1), cy + (y - cy) / (step + 1)
+    return cx, cy
 
 
 def island(dots: list[Dot], ring: float) -> dict[str, tuple[float, float]]:
@@ -222,7 +236,7 @@ def make_body(key: str, dots: list[Dot], order: list[str], ring: float) -> Body:
     """A body round nothing yet: its dots' places from its middle, and how far it reaches."""
     team = dots[0].team
     if team:
-        offsets = {k: (x, y - WORDS_DOWN) for k, (x, y) in formation(dots, order, ring).items()}
+        offsets = formation(dots, order, ring)
     else:
         rank = {name: i for i, name in enumerate(order)}
         offsets = island(sorted(dots, key=lambda d: rank.get(d.name, len(rank))), ring)

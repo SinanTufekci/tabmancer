@@ -50,6 +50,10 @@
 - **Codex sessions are followed every two seconds**, not once a minute: new ones appear, what they are doing
   moves on, closed ones close, and one waiting at its prompt stays open (on Windows, while a running Codex has
   its session file open; not yet checked against a live Codex).
+- **Space: the links say something.** The more two said to each other the wider their link, the more recently
+  the brighter, with arrows the way the last message went; hover a session for the counts (`12 · 3m ago`). Teams
+  that talk to each other are joined by an arc from one's colour to the other's, round whatever is in between. A
+  small letter by a member is mail it has not read. A stopped session shows why, with the table's own sign.
 
 ## 0.3.5
 

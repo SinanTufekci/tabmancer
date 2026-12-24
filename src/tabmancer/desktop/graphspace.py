@@ -39,16 +39,18 @@ import math
 import random
 import time
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QCursor,
     QFont,
     QFontMetricsF,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -75,7 +77,7 @@ from .spaceflights import (  # noqa: F401  (some only for those who import them 
     _draw_glow,
 )
 from .spaceformation import Body, Dot, Home, forces, plan
-from .spacemessages import Messages, key_of, pair
+from .spacemessages import EVERYONE, Messages, Wire, cross_wires, key_of, pair, said_in, waiting_mail
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
 from .teamgraph import (
@@ -120,6 +122,13 @@ CANVAS_SHAPE = 1.3  # the canvas is laid out for an open sky about this wide for
 AT_REST = 0.05  # world units: nearer its place than this is there
 STILL_SPEED = 0.03  # world units a frame: slower than this is no move anyone sees
 CALM_FRAMES = 10
+# How much two said to each other: their link's width, in steps the eye tells apart (messages from, pixels more).
+WEIGHTS = ((50, 2.4), (20, 1.6), (5, 0.9), (1, 0.35))
+# How long since they last did: how bright it is (seconds up to, share); a link nobody's time is known for between.
+FRESH = ((600.0, 1.0), (3600.0, 0.8), (6 * 3600.0, 0.6))
+FRESH_LEAST, FRESH_UNKNOWN = 0.42, 0.75
+# The ways a link that would run through dots may take round them: how far it bows, of its length (0: straight).
+BOWS = (0.0, 0.2, -0.2, 0.38, -0.38, 0.6, -0.6, 0.85, -0.85)
 WAKE = 0.35  # alpha a change wakes it to; a drag holds it here
 WORDS = {"lead": 13, "member": 12, YOU: 12, "model": 11}  # pixels, at any zoom: words are never scaled
 NAMES_FROM = 0.45  # farther out than this the dots' words fade out (the hovered one's and its neighbours' stay)
@@ -233,6 +242,7 @@ class Member:
     activity: str = ""  # compact live tool trace while working (e.g. "Edit auth.ts")
     account: str = ""  # configured multi-account profile name (e.g. "Work"), "" for default single-dir
     account_color: str = ""  # profile hex accent color when configured
+    mark: str = ""  # stopped: the sign the table gives why (◐ a limit, ▲ cut off, ○ unanswered, × an error)
 
     @property
     def key(self) -> str:
@@ -271,6 +281,7 @@ class Node:
     pinned: bool = False  # user-pinned position in Canvas Space: physics leaves it locked in place
     account: str = ""  # configured multi-account profile name (e.g. "Work"), "" for single-dir
     account_color: str = ""  # configured profile hex accent color
+    mark: str = ""  # why it stopped, as a sign (Member.mark)
 
     @property
     def radius(self) -> float:
@@ -307,11 +318,39 @@ class Node:
 class Link:
     a: str
     b: str
-    kind: str  # lead, bus, kin (a team nobody leads: drawn not), you
+    kind: str  # lead, bus, kin (a team nobody leads: drawn not), you, cross (between teams), rel (tied by hand)
     born: float
     count: int = 0
     lit_at: float = -math.inf  # a message landed: the link glows in its colour, then fades
     lit: str = look.TEXT
+    at: float = 0.0  # the last message, in epoch seconds (0: not known)
+    last: str = ""  # who said it: a dot's key, or YOU
+    fresh: float = FRESH_UNKNOWN  # how bright, by how long ago that was
+
+
+@functools.lru_cache(maxsize=4096)
+def tone(colour: str, toward: str, share: float) -> str:
+    """mixed() by name: every frame asks for the same few."""
+    return mixed(colour, toward, share).name()
+
+
+def fresh_of(at: float, now: float) -> float:
+    if at <= 0:
+        return FRESH_UNKNOWN
+    return next((share for upto, share in FRESH if now - at < upto), FRESH_LEAST)
+
+
+def weight_of(count: int) -> float:
+    return next((more for least, more in WEIGHTS if count >= least), 0.0)
+
+
+def talk_words(count: int, at: float, now: float) -> str:
+    """What hover says at a link: '12 · 3m ago'."""
+    since = max(0.0, now - at)
+    ago = "" if at <= 0 else "now" if since < 60 else (
+        f"{int(since // 60)}m ago" if since < 3600 else f"{int(since // 3600)}h ago" if since < 48 * 3600
+        else f"{int(since // 86400)}d ago")
+    return " · ".join(part for part in (str(count) if count else "", ago) if part)
 
 
 @functools.lru_cache(maxsize=256)
@@ -511,6 +550,8 @@ class GraphSpace(Flights, QWidget):
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
         self.now = now
+        self.clock: Callable[[], float] = time.time  # the time of day messages are told in
+        self.bows: dict[tuple[str, str], float] = {}  # how far each link bows round what is in its way
         self.mode = motion()
         self.space = Space()
         self.cam, self.aim = Camera(), Camera()
@@ -594,7 +635,7 @@ class GraphSpace(Flights, QWidget):
     def teams(self) -> list[str]:
         return sorted({n.team for n in self.space.alive() if n.team})
 
-    def set_members(self, members: list[Member], links: dict[tuple[str, str], tuple[str, int]] | None = None,
+    def set_members(self, members: list[Member], links: Mapping[tuple[str, str], tuple] | None = None,
              teams_known: int | None = None, rosters: dict[str, tuple[str, list[str]]] | None = None) -> None:
         """The open members now, and the wires between them (pair: (kind, messages)): members come, go and
         change; a wire new since the last call is born; nothing moves when nothing changed. rosters: each team's
@@ -650,15 +691,15 @@ class GraphSpace(Flights, QWidget):
             prev_ctx = node.context
             prev_session = node.session
             if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
-                    node.context, node.activity, node.account, node.account_color) != (
+                    node.context, node.activity, node.account, node.account_color, node.mark) != (
                     m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity,
-                    m.account, m.account_color):
+                    m.account, m.account_color, m.mark):
                 if node.lead != m.lead:
                     touched.add(m.team)
                 (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
-                 node.context, node.activity, node.account, node.account_color) = (
+                 node.context, node.activity, node.account, node.account_color, node.mark) = (
                     m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity,
-                    m.account, m.account_color)
+                    m.account, m.account_color, m.mark)
                 node.measure()
                 restyled = True
                 if (key == self.hovered
@@ -682,9 +723,14 @@ class GraphSpace(Flights, QWidget):
             self.space.links = {k: v for k, v in self.space.links.items() if YOU not in k}
         told = {pair(a, b) for a, b in (links or {})}
         for k, link in list(self.space.links.items()):  # a lone session's tie to you: only while it waits for you
-            if link.kind == "you" and k not in told and any(end.startswith("/") for end in k):
+            if k not in told and (link.kind == "cross"
+                                  or link.kind == "you" and any(end.startswith("/") for end in k)):
                 del self.space.links[k]
                 restyled = True
+        here = set(self.teams())
+        for team in sorted(here - before):  # back again, its colour another's by now: a free one
+            if any(self.tint(team) == self.tint(other) for other in here - {team}):
+                del self.tints[team]
         for team in touched:
             self.relink(team, now, animate=animate)
         born = self.wires(links or {}, now, animate=animate)
@@ -736,7 +782,7 @@ class GraphSpace(Flights, QWidget):
         node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], born, m.state,
                     m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project, live=m.live,
                     context=m.context, activity=m.activity, pinned=pinned_at is not None,
-                    account=m.account, account_color=m.account_color)
+                    account=m.account, account_color=m.account_color, mark=m.mark)
         node.measure()
         nodes[m.key] = node
         self.tint(m.team)
@@ -757,6 +803,7 @@ class GraphSpace(Flights, QWidget):
         if not space.homes:
             self.laid_shape = space.aspect
         space.arrange(keep=keep)
+        self.bows.clear()
         for key in self.unplaced:
             node, at = space.nodes.get(key), space.place_of(key)
             if node is not None and at is not None and not node.pinned:
@@ -945,7 +992,11 @@ class GraphSpace(Flights, QWidget):
                 del self.space.links[k]
                 changed = True
         for k in wanted:
-            if k not in self.space.links:
+            known = self.space.links.get(k)
+            if known is not None and known.kind == "cross":  # they talk too: tied by hand from now on
+                known.kind = "rel"
+                changed = True
+            elif known is None:
                 born_link = Link(k[0], k[1], "rel", now if self.lively() else -math.inf)
                 if animate:
                     born_link.lit_at = now
@@ -954,27 +1005,31 @@ class GraphSpace(Flights, QWidget):
                 changed = True
         return changed
 
-    def wires(self, links: dict[tuple[str, str], tuple[str, int]], now: float, *, animate: bool = False) -> bool:
-        """The bus wires and those to you, with their counts; True when one is new."""
-        born = False
-        for (a, b), (kind, count) in links.items():
+    def wires(self, links: Mapping[tuple[str, str], tuple], now: float, *, animate: bool = False) -> bool:
+        """The bus wires, those between teams and those to you: how much, when last and who last (a Wire, or its
+        first two); True when one is new or reads otherwise than before."""
+        changed = False
+        clock = self.clock()
+        for (a, b), wire in links.items():
+            kind, count, at, last = wire if len(wire) == 4 else (*wire, 0.0, "")
             k = pair(a, b)
             ends = [self.space.nodes.get(a), self.space.nodes.get(b)]
             if any(n is None or n.gone is not None for n in ends):
                 continue
             link = self.space.links.get(k)
             if link is None:
-                born_link = Link(k[0], k[1], kind, now if self.lively() else -math.inf, count)
+                link = Link(k[0], k[1], kind, now if self.lively() else -math.inf, count)
                 if animate and kind in ("bus", "you"):
                     src = ends[0] if ends[0] is not None and ends[0].key != YOU else ends[1]
-                    born_link.lit_at = now
-                    born_link.lit = self.colour_of(src) if src is not None else look.accent()
-                self.space.links[k] = born_link
-                born = True
-            elif link.count != count:
-                link.count = count
-                self.cache = None
-        return born
+                    link.lit_at = now
+                    link.lit = self.colour_of(src) if src is not None else look.accent()
+                self.space.links[k] = link
+                changed = True
+            told = (count, at, last, fresh_of(at, clock))
+            if told != (link.count, link.at, link.last, link.fresh):
+                link.count, link.at, link.last, link.fresh = told
+                changed = True
+        return changed
 
     def set_state(self, key: str, state: str) -> None:
         node = self.space.nodes.get(key)
@@ -1138,7 +1193,7 @@ class GraphSpace(Flights, QWidget):
             self._last_flight_rects = []
             self.update()
         else:  # only messages & smoke: repaint current + previous flight rects so drifting smoke never smears
-            cur_rects = self.flight_rects()
+            cur_rects = [*self.flight_rects(), *self.lit_rects(now)]
             for rect in (*self._last_flight_rects, *cur_rects):
                 self.update(rect)
             self._last_flight_rects = cur_rects
@@ -1155,6 +1210,17 @@ class GraphSpace(Flights, QWidget):
     def aura_rect(self, n: Node):
         spot, reach = self.to_screen(n.x, n.y), (n.radius + 17) * self.cam.s + 3
         return QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect()
+
+    def lit_rects(self, now: float) -> list:
+        """Where the links a message just went along glow: all of a bowed one's way."""
+        out, nodes = [], self.space.nodes
+        for link in self.space.links.values():
+            if 0.0 <= now - link.lit_at < GLOW_SECONDS and link.a in nodes and link.b in nodes:
+                box = self._link_path(link, nodes[link.a], nodes[link.b]).boundingRect()
+                reach = 8.0 * self.cam.s + 4.0
+                out.append(QRectF(self.to_screen(box.left(), box.top()), self.to_screen(box.right(), box.bottom()))
+                           .adjusted(-reach, -reach, reach, reach).toAlignedRect())
+        return out
 
     def on_breath(self) -> None:
         """Only round the members whose auras move: the working arc and glow, the needs-you pulse."""
@@ -1400,7 +1466,7 @@ class GraphSpace(Flights, QWidget):
             return tuple(runs)
         said = [f"{counts[state]} {words}" for state, words in TEAM_WORDS if counts[state]][:2]
         if said:
-            runs.append((" · " + " · ".join(said), size - 1, False, False, mixed(tint, look.GROUND, 0.2).name()))
+            runs.append((" · " + " · ".join(said), size - 1, False, False, tone(tint, look.GROUND, 0.2)))
         return tuple(runs)
 
     def set_canvas_mode(self, on: bool) -> None:
@@ -1514,69 +1580,56 @@ class GraphSpace(Flights, QWidget):
             if lit_calm and 0 <= now - link.lit_at < LIT_SECONDS:
                 colour, on = link.lit, True
             both_closed = a.key != YOU and b.key != YOU and not a.live and not b.live
-            if link.kind == "rel":
-                rel_col = "#c8d0de" if on else "#768094"
-                pen = QPen(tinted(rel_col, 230 * grown * (1.0 if on else shade)), 1.25 + (0.45 if on else 0.0))
+            seen = min(1.0, self.space.tuning.thickness) * (0.55 if both_closed and not on else 1.0)
+            alpha = 255 * grown * (1.0 if on else shade * link.fresh) * seen
+            path = self._link_path(link, a, b, leads)
+            width = self.width_of(link)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            if link.kind == "rel":  # tied by hand: grey dashes
+                colour = "#c8d0de" if on else "#768094"
+                alpha = 230 * grown * (1.0 if on else shade)
+                pen = QPen(tinted(colour, alpha), 1.25 + weight_of(link.count) * 0.5 + (0.45 if on else 0.0))
                 pen.setStyle(Qt.PenStyle.DashLine)
                 p.setPen(pen)
-                p.drawLine(QPointF(a.x, a.y), QPointF(b.x, b.y))
-                continue
-            seen = min(1.0, self.space.tuning.thickness) * (0.55 if both_closed and not on else 1.0)
-            link_path = self._link_path(link, a, b, leads)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            if link.kind == "lead":
-                # Member <-> Lead: crisp solid straight structural spoke with subtle halo glow & directional ticks
+                p.drawPath(path)
+            elif link.kind == "lead":
+                # Member <-> Lead: crisp solid straight structural spoke with subtle halo glow
                 base = mixed(colour, look.GROUND, 0.36)
-                width = self.width_of(link) + (0.65 if on else 0.0)
-                alpha_l = 255 * grown * (shade if not on else 1.0) * seen
+                width += 0.65 if on else 0.0
                 if not both_closed:
-                    p.setPen(QPen(tinted(colour, alpha_l * (0.28 if on else 0.14)), width + 2.6,
+                    p.setPen(QPen(tinted(colour, alpha * (0.28 if on else 0.14)), width + 2.6,
                                   Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                    p.drawPath(link_path)
-                pen = QPen(tinted((QColor(colour) if on else base).name(), alpha_l), width,
-                           Qt.PenStyle.DashLine if both_closed else Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-                p.setPen(pen)
-                p.drawPath(link_path)
-                if not both_closed and grown > 0.25:
-                    src, dst = (a, b) if a.lead else (b, a) if b.lead else (a, b)
-                    dx, dy = dst.x - src.x, dst.y - src.y
-                    dist = math.hypot(dx, dy)
-                    if dist >= 18.0:
-                        ux, uy = dx / dist, dy / dist
-                        nx, ny = -uy, ux
-                        tick_col = mixed(colour, "#ffffff", 0.38 if on else 0.22).name()
-                        p.setPen(QPen(tinted(tick_col, alpha_l * (0.88 if on else 0.50)),
-                                      max(1.0, width * 0.85), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                        tick_t = (0.44, 0.68) if dist >= 44.0 else (0.56,)
-                        arm = 3.2 if on else 2.6
-                        for t in tick_t:
-                            tx, ty = src.x + dx * t, src.y + dy * t
-                            bx, by = tx - ux * arm, ty - uy * arm
-                            chev = QPolygonF([
-                                QPointF(bx + nx * (arm * 0.72), by + ny * (arm * 0.72)),
-                                QPointF(tx, ty),
-                                QPointF(bx - nx * (arm * 0.72), by - ny * (arm * 0.72)),
-                            ])
-                            p.drawPolyline(chev)
+                    p.drawPath(path)
+                p.setPen(QPen(tinted((QColor(colour) if on else base).name(), alpha), width,
+                              Qt.PenStyle.DashLine if both_closed else Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawPath(path)
             elif link.kind == "bus":
                 # Member <-> Member: outward-curved soft dashed peer link (brightens cleanly on hover)
                 base = mixed(colour, "#8d93a8", 0.45)
-                width = self.width_of(link) * (0.85 if not on else 1.05) + (0.45 if on else 0.0)
-                alpha_b = 255 * grown * (1.0 if on else shade * 0.56) * seen
-                pen = QPen(tinted((QColor(colour) if on else base).name(), alpha_b), width)
+                width += 0.45 if on else 0.0
+                alpha *= 1.0 if on else 0.8
+                pen = QPen(tinted((QColor(colour) if on else base).name(), alpha), width)
                 pen.setDashPattern([4.5, 4.5])
                 p.setPen(pen)
-                p.drawPath(link_path)
+                p.drawPath(path)
+            elif link.kind == "cross":  # between two teams: from the one's colour to the other's, quiet inside them
+                width += 0.5 if on else 0.0
+                p.setPen(QPen(QBrush(self._blend(a, b, alpha, 1.0 if on else 0.4)), width,
+                              Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawPath(path)
+                colour = tone(self.colour_of(a), self.colour_of(b), 0.5)
             else:
-                base = QColor("#3a3a44")
-                pen = QPen(QColor(colour) if on else base, self.width_of(link) + (0.6 if on else 0))
-                pen.setColor(tinted(pen.color().name(), 255 * grown * (shade if not on else 1) * seen))
+                pen = QPen(QColor(colour) if on else QColor("#4a4a56"), width + (0.6 if on else 0))
+                pen.setColor(tinted(pen.color().name(), 255 * grown * (shade if not on else 1) * seen * max(0.7, link.fresh)))
                 if link.kind == "you":
                     pen.setStyle(Qt.PenStyle.DotLine)
                 elif both_closed:
                     pen.setStyle(Qt.PenStyle.DashLine)
                 p.setPen(pen)
-                p.drawPath(link_path)
+                p.drawPath(path)
+            if link.last in (link.a, link.b) and not both_closed and grown > 0.25:
+                self._draw_ticks(p, path, link.last == link.a, tone(colour, "#ffffff", 0.38 if on else 0.22),
+                                 alpha, max(1.1, width * 0.7), 4.2 if on else 3.4)
         p.resetTransform()
         for team in self.teams():  # its name over it, how it stands after
             alive = [n for n in nodes.values() if n.team == team and n.gone is None]
@@ -1591,29 +1644,108 @@ class GraphSpace(Flights, QWidget):
             shade = max(n.shade for n in alive)
             self.labels[team] = self.put(p, self.team_runs(team, alive), top, 0.85 * shade)
 
+    def _blend(self, a: Node, b: Node, alpha: float, inside: float) -> QLinearGradient:
+        """The one's colour going over into the other's along the way, so much of it seen inside their own rings."""
+        far = max(1.0, math.hypot(b.x - a.x, b.y - a.y))
+        ends = []
+        for n in (a, b):
+            disc = self.space.discs.get(self.space.body_of.get(n.key, "")) if n.team else None
+            ends.append(min(0.42, max(0.02, (disc[2] * 0.8 if disc is not None else n.radius) / far)))
+        out = QLinearGradient(QPointF(a.x, a.y), QPointF(b.x, b.y))
+        one, two = self.colour_of(a), self.colour_of(b)
+        for at, share, seen in ((0.0, 0.0, inside), (ends[0], 0.12, 1.0), (1.0 - ends[1], 0.88, 1.0), (1.0, 1.0, inside)):
+            out.setColorAt(at, tinted(tone(one, two, share), alpha * seen))
+        return out
+
+    def _draw_ticks(self, p: QPainter, path: QPainterPath, onward: bool, colour: str, alpha: float, width: float,
+                    arm: float) -> None:
+        """The way the last message went: two small arrows on the link, one on a short one."""
+        p.setPen(QPen(tinted(colour, alpha), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        start, end = path.elementAt(0), path.currentPosition()
+        dx, dy = end.x() - start.x, end.y() - start.y
+        straight, dist = path.elementCount() == 2, max(0.1, math.hypot(dx, dy))
+        way = 1.0 if onward else -1.0
+        for at in (0.46, 0.60) if dist >= 60.0 else (0.54,):
+            at = at if onward else 1.0 - at
+            if straight:
+                x, y, ux, uy = start.x + dx * at, start.y + dy * at, way * dx / dist, way * dy / dist
+            else:
+                tip, turn = path.pointAtPercent(at), math.radians(-path.angleAtPercent(at))
+                x, y, ux, uy = tip.x(), tip.y(), way * math.cos(turn), way * math.sin(turn)
+            bx, by, side = x - ux * arm, y - uy * arm, arm * 0.8
+            p.drawPolyline(QPolygonF([QPointF(bx - uy * side, by + ux * side), QPointF(x, y),
+                                      QPointF(bx + uy * side, by - ux * side)]))
+
     def _link_path(self, link: Link, a: Node, b: Node, leads: dict[str, Node] | None = None) -> QPainterPath:
-        """Lead/you/rel links are straight; peer-to-peer bus links bow gently outward away from the team lead
-        so member-to-member links never clutter the central hub-and-spoke skeleton."""
+        """A lead's links and those tied by hand are straight; two members' bow gently outward, clear of their lead;
+        one between teams is an arc, and one to you too when a dot is in its way (best_bow)."""
         path = QPainterPath(QPointF(a.x, a.y))
-        if link.kind == "bus" and a.team:
-            dx, dy = b.x - a.x, b.y - a.y
-            dist = math.hypot(dx, dy)
-            if dist > 4.0:
-                nx, ny = -dy / dist, dx / dist
-                mx, my = (a.x + b.x) * 0.5, (a.y + b.y) * 0.5
+        dx, dy = b.x - a.x, b.y - a.y
+        dist = math.hypot(dx, dy)
+        if dist > 4.0 and (link.kind in ("you", "cross") or (link.kind == "bus" and a.team)):
+            nx, ny = -dy / dist, dx / dist
+            mx, my = (a.x + b.x) * 0.5, (a.y + b.y) * 0.5
+            if link.kind == "bus":
+                bow = min(26.0, dist * 0.16)
                 lead = (leads.get(a.team) if leads is not None
                         else next((n for n in self.space.alive() if n.team == a.team and n.lead), None))
-                if lead is not None and nx * (mx - lead.x) + ny * (my - lead.y) < 0.0:
-                    nx, ny = -nx, -ny
-                bow = min(26.0, dist * 0.16)
+                if lead is not None:
+                    off = nx * (mx - lead.x) + ny * (my - lead.y)
+                    if off < -1.0 or (off <= 1.0 and ny > 0):  # right through it: over it, its words are under
+                        nx, ny, off = -nx, -ny, -off
+                    along = abs((dx * (lead.x - mx) + dy * (lead.y - my)) / dist)
+                    if along < dist / 2:
+                        bow = max(bow, 2.0 * (lead.radius + 26.0 - off))
+            else:
+                bow = self.bow_of(link, a, b) * dist
+            if bow:
                 path.quadTo(QPointF(mx + nx * bow, my + ny * bow), QPointF(b.x, b.y))
                 return path
         path.lineTo(QPointF(b.x, b.y))
         return path
 
+    def bow_of(self, link: Link, a: Node, b: Node) -> float:
+        """How far a link bows, chosen once for where everyone stands: a drag passing by does not make it jump."""
+        k = (link.a, link.b)
+        if k not in self.bows:
+            self.bows[k] = self.best_bow(link, a, b)
+        return self.bows[k]
+
+    def best_bow(self, link: Link, a: Node, b: Node) -> float:
+        """The way with the least on it: other dots, their words, you, other teams' ground; then the straightest,
+        then the outer one. One between teams is never quite straight: it is no spoke."""
+        def spot(n: Node) -> tuple[float, float]:
+            return self.space.place_of(n.key) or (n.x, n.y)
+
+        (ax, ay), (bx, by) = spot(a), spot(b)
+        dx, dy = bx - ax, by - ay
+        dist = max(1.0, math.hypot(dx, dy))
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        near = [(*spot(n), n) for n in self.space.alive() if n is not a and n is not b]
+        near = [(x, y, n) for x, y, n in near if math.hypot(x - mx, y - my) < dist + 60]
+        own = {self.space.body_of.get(a.key), self.space.body_of.get(b.key)}
+        grounds = [body for key, body in self.space.bodies.items() if key not in own and len(body.offsets) > 1]
+        best, least = 0.0, math.inf
+        for bow in BOWS if link.kind == "you" else BOWS[1:]:
+            cx, cy = mx - dy * bow, my + dx * bow
+            way = [((1 - t) ** 2 * ax + 2 * t * (1 - t) * cx + t * t * bx, (1 - t) ** 2 * ay + 2 * t * (1 - t) * cy + t * t * by)
+                   for t in (i / 20 for i in range(1, 20))]
+            cost = 12.0 * bow * bow + (0.4 if mx * (cx - mx) + my * (cy - my) < 0 else 0.0)
+            for x, y, n in near:
+                reach = n.radius + 9.0
+                if any((px - x) ** 2 + (py - y) ** 2 < reach * reach for px, py in way):
+                    cost += 10.0
+                elif any(abs(px - x) < n.room and 0 < py - y < n.radius + 35.0 for px, py in way):
+                    cost += 3.0
+            cost += sum(2.0 for g in grounds if any((px - g.x) ** 2 + (py - g.y) ** 2 < g.r * g.r for px, py in way))
+            if cost < least - 1e-6:
+                best, least = bow, cost
+        return best
+
     def width_of(self, link: Link) -> float:
-        built = (1.6 if link.kind == "lead" else 1.0) + min(1.2, 0.25 * math.sqrt(link.count))
-        return built * self.space.tuning.thickness
+        """A link's width: its kind's own, more in steps by how much was said along it."""
+        return ({"lead": 1.5, "cross": 1.2}.get(link.kind, 1.0) + weight_of(link.count)) * self.space.tuning.thickness
 
     def draw_auras(self, p: QPainter, now: float, clip_world: QRectF | None = None) -> None:
         """What moves round a member: the working arc and its glow, the needs-you pulse, a message's ripple.
@@ -1630,7 +1762,7 @@ class GraphSpace(Flights, QWidget):
             if a is None or b is None:
                 continue
             if clip_world is not None:
-                lbox = QRectF(QPointF(a.x, a.y), QPointF(b.x, b.y)).normalized().adjusted(-32, -32, 32, 32)
+                lbox = self._link_path(link, a, b).boundingRect().adjusted(-8, -8, 8, 8)
                 if not clip_world.intersects(lbox):
                     continue
             if leads is None:
@@ -1759,7 +1891,7 @@ class GraphSpace(Flights, QWidget):
                         draw_shape(p, n.cli, spot, r)
                     elif n.lead:
                         p.setBrush(Qt.BrushStyle.NoBrush)
-                        p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.35).name(), 0.80 * alpha), 1.1))
+                        p.setPen(QPen(tinted(tone(tint, "#ffffff", 0.35), 0.80 * alpha), 1.1))
                         draw_shape(p, n.cli, spot, r)
                 else:
                     bright = n.key in lit or n.state != "idle" or (not n.team and bool(n.project))
@@ -1768,12 +1900,14 @@ class GraphSpace(Flights, QWidget):
                     if n.key == self.hovered:
                         p.setPen(QPen(tinted(look.TEXT, 0.95 * alpha), 1.5))
                     elif n.lead:  # a lead: a crisp subtle edge
-                        p.setPen(QPen(tinted(mixed(tint, "#ffffff", 0.35).name(), 0.80 * alpha), 1.1))
+                        p.setPen(QPen(tinted(tone(tint, "#ffffff", 0.35), 0.80 * alpha), 1.1))
                     else:
                         p.setPen(Qt.PenStyle.NoPen)
                     draw_shape(p, n.cli, spot, r)
-                # Crisp emerald "online" badge on live idle/stopped nodes, and crisp red "!" badge on needs-you
-                if n.state in ("idle", "stopped") and r >= 4.0:
+                # Crisp emerald "online" badge on live idle nodes, why it stopped on a stopped one, red "!" on needs-you
+                if n.state == "stopped" and r >= 4.0:
+                    self.draw_mark(p, n, r, alpha)
+                elif n.state == "idle" and r >= 4.0:
                     badge = QPointF(spot.x() + r * 0.72, spot.y() - r * 0.72)
                     br = max(2.1, r * 0.30)
                     p.setBrush(QColor(look.GROUND))
@@ -1824,7 +1958,7 @@ class GraphSpace(Flights, QWidget):
                     elif pct >= 0.75:
                         bar_col, bar_a = look.AMBER, 0.92
                     else:
-                        bar_col, bar_a = mixed(tint, look.TEXT, 0.35).name(), 0.72
+                        bar_col, bar_a = tone(tint, look.TEXT, 0.35), 0.72
                     fill_w = max(bar_h, bar_w * pct)
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(tinted(bar_col, bar_a * alpha))
@@ -1839,14 +1973,16 @@ class GraphSpace(Flights, QWidget):
                     p.drawEllipse(spot, rc + 3.6, rc + 3.6)
                 is_lit = n.key in lit or n.key == self.chosen
                 if is_lit:
-                    p.setBrush(tinted(mixed(tint, "#0b0d14", 0.78).name(), 0.95 * alpha))
+                    p.setBrush(tinted(tone(tint, "#0b0d14", 0.78), 0.95 * alpha))
                     rim = look.TEXT if n.key == self.hovered else tint
                     p.setPen(QPen(tinted(rim, 0.92 * alpha), 1.6))
                 else:
                     p.setBrush(QColor(11, 13, 20, int(0.92 * alpha)))
-                    rim = mixed(tint, look.MUTED, 0.32).name()
+                    rim = tone(tint, look.MUTED, 0.32)
                     p.setPen(QPen(tinted(rim, 0.68 * alpha), 1.5))
                 draw_shape(p, n.cli, spot, rc)
+                if n.state == "stopped" and r >= 4.0:
+                    self.draw_mark(p, n, rc, alpha)
             if n.pinned and r >= 4.0:
                 pin_r = r if n.live else r * 0.84
                 pin_pt = QPointF(spot.x() - pin_r * 0.76, spot.y() - pin_r * 0.76)
@@ -1900,10 +2036,48 @@ class GraphSpace(Flights, QWidget):
                 p.setPen(QPen(tinted(mcol, 210), 1.5, Qt.PenStyle.DashLine))
                 p.drawEllipse(QPointF(tgt.x, tgt.y), tr, tr)
 
+    def draw_mark(self, p: QPainter, n: Node, r: float, alpha: float) -> None:
+        """Why it stopped, in amber at its shoulder, with the table's own sign: a limit, cut off, unanswered, an error."""
+        x, y, size = n.x + r * 0.95, n.y - r * 0.95, max(8.0, r * 1.15)
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(look.GROUND))
+        p.drawEllipse(QPointF(x, y), size * 0.62, size * 0.62)
+        p.setOpacity(p.opacity() * clamp(alpha / 255.0))
+        signs.draw(p, n.mark or "◐", x, y, size, look.AMBER)
+        p.restore()
+
+    def draw_talk(self, p: QPainter, key: str) -> None:
+        """At each of a hovered dot's links: how many messages, and how long ago the last."""
+        nodes, clock, taken = self.space.nodes, self.clock(), []
+        p.setFont(ui_px(10, True))
+        metrics = QFontMetricsF(p.font())
+        for link in sorted(self.space.links.values(), key=lambda link: -link.count):
+            a, b = nodes.get(link.a), nodes.get(link.b)
+            words = talk_words(link.count, link.at, clock) if key in (link.a, link.b) and link.kind != "kin" else ""
+            if not words or a is None or b is None:
+                continue
+            path = self._link_path(link, a, b)
+            for at in (0.5, 0.62, 0.38):
+                mid = path.pointAtPercent(at if link.a == key else 1.0 - at)
+                spot = self.to_screen(mid.x(), mid.y())
+                wide = metrics.horizontalAdvance(words) + 12.0
+                box = QRectF(spot.x() - wide / 2, spot.y() - 8.0, wide, 16.0)
+                if not any(box.intersects(other) for other in taken):
+                    taken.append(box)
+                    p.setPen(QPen(QColor("#2a2a31"), 1.0))
+                    p.setBrush(tinted(look.CARD, 240))
+                    p.drawRoundedRect(box, look.RADIUS, look.RADIUS)
+                    p.setPen(QColor(look.TEXT))
+                    p.drawText(box, Qt.AlignmentFlag.AlignCenter, words)
+                    break
+
     def draw_tops(self, p: QPainter, now: float) -> None:
         """What nothing passes over, not even a message on its way: the dots' words, what a drop would do, the foot."""
         p.resetTransform()
         lit = self.neighbours(self.hovered) if self.hovered else set()
+        if self.hovered and self.dragging is None:
+            self.draw_talk(p, self.hovered)
         self.draw_words(p, now, sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.live, n.lead)), lit)
         if self.dragging and self.drop_target:
             tgt = self.space.nodes.get(self.drop_target)
@@ -1953,7 +2127,7 @@ class GraphSpace(Flights, QWidget):
         model line first. Fading out farther than NAMES_FROM, the lit ones' kept."""
         s = self.cam.s
         far = words_fade(s, self.space.tuning.fade)
-        taken = [spot.adjusted(-2, -1, 2, 1) for spot in self.labels.values()]
+        taken = [(spot.left() - 2, spot.top() - 1, spot.right() + 2, spot.bottom() + 1) for spot in self.labels.values()]
         out = []
         for n in sorted(order, key=lambda n: (self.rank(n, lit), n.key)):
             g = self.grow(n, now)
@@ -1966,13 +2140,13 @@ class GraphSpace(Flights, QWidget):
             under = self.to_screen(n.x, n.y + r_vis)
             big = n.lead or n.key == YOU
             if n.key == YOU:
-                name_colour = mixed(look.TEXT, look.GROUND, 0.25).name()
+                name_colour = tone(look.TEXT, look.GROUND, 0.25)
             elif on:
                 name_colour = look.TEXT
             elif not n.live:
                 name_colour = look.MUTED
             else:
-                name_colour = look.TEXT if (n.state != "idle" or big or not n.team) else mixed(look.TEXT, look.MUTED, 0.22).name()
+                name_colour = look.TEXT if (n.state != "idle" or big or not n.team) else tone(look.TEXT, look.MUTED, 0.22)
             size = WORDS[YOU if n.key == YOU else "lead" if n.lead else "member"]
             name = ((n.name, size, n.key == self.hovered or (n.live and n.lead), False, name_colour),)
             _, name_spot = self.spot_of(name, QPointF(under.x(), under.y() + 3))
@@ -1982,20 +2156,20 @@ class GraphSpace(Flights, QWidget):
                 runs_sub: list[tuple[str, int, bool, bool, str]] = []
                 if sub_text:
                     if n.live and n.state == "working" and n.activity:
-                        base_col = mixed(look.BLUE, look.TEXT, 0.42).name()
+                        base_col = tone(look.BLUE, look.TEXT, 0.42)
                     elif n.live and n.state == "aside" and n.activity:
-                        base_col = mixed(look.CYAN, look.TEXT, 0.35).name()
+                        base_col = tone(look.CYAN, look.TEXT, 0.35)
                     else:
                         base_col = n.colour
-                    colour = base_col if on else mixed(base_col, look.GROUND, 0.22 if n.live else 0.35).name()
+                    colour = base_col if on else tone(base_col, look.GROUND, 0.22 if n.live else 0.35)
                     runs_sub.append((sub_text, WORDS["model"], False, True, colour))
                 if n.account:
                     acct_tag = clip(n.account, 12)
-                    tag_col = mixed(
+                    tag_col = tone(
                         self._account_colour(n),
                         look.TEXT if (n.live or on) else look.MUTED,
                         0.22 if (n.live or on) else 0.45,
-                    ).name()
+                    )
                     runs_sub.append((f" · {acct_tag}" if runs_sub else acct_tag, WORDS["model"], False, True, tag_col))
                 if n.live and n.context is not None and n.context >= 0.75:
                     pct_col = "#e879c0" if n.context >= 0.85 else look.AMBER
@@ -2003,10 +2177,16 @@ class GraphSpace(Flights, QWidget):
                 sub_runs = tuple(runs_sub)
                 parts.append((sub_runs, self.spot_of(sub_runs, QPointF(under.x(), name_spot.bottom() - 2 * HALO + 1))[1]))
             if not on:  # its model line goes first, then its name
-                while parts and any(spot.intersects(other) for _, spot in parts for other in taken):
+                while parts:
+                    left, right = min(spot.left() for _, spot in parts), max(spot.right() for _, spot in parts)
+                    top, bottom = parts[0][1].top(), parts[-1][1].bottom()
+                    near = [box for box in taken if box[0] < right and left < box[2] and box[1] < bottom and top < box[3]]
+                    if not near or not any(box[0] < spot.right() and spot.left() < box[2] and box[1] < spot.bottom()
+                                           and spot.top() < box[3] for _, spot in parts for box in near):
+                        break
                     parts.pop()
             for runs, spot in parts:
-                taken.append(spot.adjusted(HALO, HALO, -HALO, -HALO))
+                taken.append((spot.left() + HALO, spot.top() + HALO, spot.right() - HALO, spot.bottom() - HALO))
                 out.append((n, runs, spot, seen))
         return out
 
@@ -2459,6 +2639,56 @@ class GraphSpace(Flights, QWidget):
 # --- the dashboard's teams, told to the space ------------------------------------------------------------
 
 
+def mark_of(label: str, tone: str) -> str:
+    """The table's sign for why a session stopped; '' for one that did not."""
+    return label[:1] if tone.startswith("to-continue") and label[:1] in "◐▲○×" else ""
+
+
+class Talks:
+    """The space's links as messages make them: the wires inside each team with who said the last word and when,
+    and those between teams. A team's list is read again only when it grew."""
+
+    def __init__(self) -> None:
+        self.read: dict[str, tuple[tuple, dict[tuple[str, str], tuple[float, str]]]] = {}
+        self.across: tuple[tuple, dict[tuple[str, str], Wire]] = ((), {})
+
+    def wires(self, snap: DashSnapshot, members: list[Member],
+              links: Mapping[tuple[str, str], tuple[str, int]]) -> dict[tuple[str, str], Wire]:
+        opened: dict[str, set[str]] = {}
+        for m in members:
+            opened.setdefault(m.team, set()).add(m.name)
+        last: dict[tuple[str, str], tuple[float, str]] = {}
+        shorts = []
+        for team, _, said in said_in(snap):
+            here = opened.get(team, set())
+            short = (team, len(said), said[-1].at if said else None, said[-1].text if said else "", frozenset(here))
+            shorts.append(short)
+            if self.read.get(team, ((),))[0] != short:
+                self.read[team] = (short, self.last_of(team, said, here))
+            last |= self.read[team][1]
+        for gone in set(self.read) - set(snap.team_states):
+            del self.read[gone]
+        seen = (*shorts, frozenset((m.key, m.name, m.live) for m in members))
+        if self.across[0] != seen:
+            self.across = (seen, cross_wires(snap, members))
+        out = {k: Wire(kind, count, *last.get(k, (0.0, ""))) for k, (kind, count) in links.items()}
+        return self.across[1] | out
+
+    @staticmethod
+    def last_of(team: str, said: list, opened: set[str]) -> dict[tuple[str, str], tuple[float, str]]:
+        out: dict[tuple[str, str], tuple[float, str]] = {}
+        for m in said:
+            a = key_of(team, m.sender, opened)
+            if a is None:
+                continue
+            to = [f"{team}/{name}" for name in opened] if m.receiver in EVERYONE else [key_of(team, m.receiver, opened)]
+            for b in to:
+                if b is not None and b != a:
+                    k = pair(a, b)
+                    out[k] = max(out.get(k, (0.0, "")), (m.at.timestamp(), a))
+        return out
+
+
 def lone_state(tone: str) -> str:
     """A lone session's state in the space, by its row's tone: needs you (a prompt, a permission) rings; one
     that waits for you after its turn does not (it is tied to you instead); a background command or
@@ -2548,7 +2778,8 @@ def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
         ctx = getattr(view, "context", None) if view.open else None
         acct, acct_col, profiles = _account_info(session, profiles)
         member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "",
-                        live=view.open, context=ctx, activity=act, account=acct, account_color=acct_col)
+                        live=view.open, context=ctx, activity=act, account=acct, account_color=acct_col,
+                        mark=mark_of(view.label, view.tone))
         members.append(member)
         if view.open and view.tone.startswith("your-turn"):
             links[pair(member.key, YOU)] = ("you", 0)
@@ -2607,7 +2838,8 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
             acct, acct_col, profiles = _account_info(sess, profiles)
             members.append(Member(view.name, m.name, m.lead and not view.peers, node_state, m.cli, words,
                                   sub_col, m.session or "", getattr(view, "project", "") or "", live=live,
-                                  context=ctx, activity=act, account=acct, account_color=acct_col))
+                                  context=ctx, activity=act, account=acct, account_color=acct_col,
+                                  mark=mark_of(m.label, m.tone)))
         for (x, y), count in pairs_of(view).items():
             a, b = key_of(view.name, x, opened), key_of(view.name, y, opened)
             if a is None or b is None or a == b:
@@ -2638,6 +2870,7 @@ class TeamsSpace(QWidget):
         self.narrow = NARROW
         self.include_recent = False
         self.messages = Messages()
+        self.talks = Talks()
         self.snap: DashSnapshot | None = None
         self.fed: DashSnapshot | None = None  # the snapshot the cards were set with last (fed while shown)
         self.stack = QStackedLayout(self)
@@ -2682,7 +2915,8 @@ class TeamsSpace(QWidget):
     def set(self, snap: DashSnapshot) -> None:
         self.snap = snap
         members, links = members_of(snap, include_recent=self.include_recent)
-        self.space.set_members(members, links, len(snap.view.teams), rosters_of(snap))
+        self.space.set_members(members, self.talks.wires(snap, members, links), len(snap.view.teams), rosters_of(snap))
+        self.space.set_mail(waiting_mail(snap, members))
         for a, b in self.messages.new(snap, members):
             self.space.send(a, b)
         self.none.setVisible(not snap.view.teams)

@@ -8,7 +8,7 @@ import os
 import random
 from dataclasses import replace
 from datetime import date, timedelta
-from itertools import combinations
+from itertools import combinations, pairwise
 
 import pytest
 
@@ -176,15 +176,118 @@ def test_the_lead_is_in_the_middle_and_the_ring_is_even(qapp):
 
 def test_those_who_talk_most_stand_side_by_side():
     names = ["a", "b", "c", "d", "e", "f"]
-    order = F.chain(names, {("a", "d"): 9, ("b", "f"): 5, ("c", "d"): 1})
+    order = F.chain(names, {("c", "d"): 1, ("a", "d"): 9, ("d", "e"): 6, ("b", "f"): 5})
     assert sorted(order) == names
-    assert abs(order.index("a") - order.index("d")) == 1 and abs(order.index("b") - order.index("f")) == 1
+    side_by_side = {frozenset(two) for two in pairwise(order)}
+    assert {frozenset("ad"), frozenset("de"), frozenset("bf")} <= side_by_side and frozenset("cd") not in side_by_side
     assert F.chain(names, {}) == names
 
 
 def test_a_big_team_takes_a_second_ring():
     assert {ring for ring, _ in F.ring_slots(10)} == {0}
     assert [ring for ring, _ in F.ring_slots(12)] == [0] * 8 + [1] * 4
+
+
+def test_a_team_without_a_lead_is_a_ring_alone_and_a_lead_alone_stands_in_its_middle(qapp):
+    space, _ = made([*team("peers", "a", "b", "c", "d", lead=False), *team("two", "a", "b", lead=False), *team("solo")])
+    body = space.space.bodies["team:peers"]
+    mates = [n for n in space.space.alive() if n.team == "peers"]
+    cx, cy = sum(n.x for n in mates) / 4, sum(n.y for n in mates) / 4
+    reach = [math.hypot(n.x - cx, n.y - cy) for n in mates]
+    assert max(reach) - min(reach) < 0.01 and min(reach) > 30 and len(body.offsets) == 4
+    solo, node = space.space.bodies["team:solo"], space.space.nodes["solo/lead"]
+    assert math.hypot(node.x - solo.x, node.y - solo.y) < 20 and solo.r >= F.BODY_LEAST
+    assert_apart(space)
+
+
+def dots(name, *mates, lead=True):
+    return [F.Dot(f"{name}/{n}", n, name, lead=lead and n == "lead") for n in (["lead"] if lead else []) + list(mates)]
+
+
+def test_one_taken_off_a_team_gives_up_its_slot_and_a_new_one_moves_nobody():
+    homes = {}
+    names = ["lead", "a", "b", "c", "d", "e"]
+    whole = F.plan(dots("shop", *names[1:]), homes, rosters={"shop": (MADE, names)})["team:shop"]
+    few = F.plan(dots("shop", "a"), homes, rosters={"shop": (MADE, names)})["team:shop"]
+    assert homes["team:shop"].order == names[1:] and few.r < whole.r  # most away: their slots kept, the ring drawn in
+    F.plan(dots("shop", "a", "b", "d", "e"), homes, rosters={"shop": (MADE, ["lead", "a", "b", "d", "e"])})
+    assert homes["team:shop"].order == ["a", "b", "d", "e"]
+    F.plan(dots("shop", "a", "b", "d", "e", "new"), homes, rosters={"shop": (MADE, ["lead", "a", "b", "new", "d", "e"])})
+    assert homes["team:shop"].order == ["a", "b", "d", "e", "new"]
+
+
+def test_a_new_team_lands_beside_the_one_it_talks_to():
+    def gap(bodies, one, two):
+        a, b = bodies[f"team:{one}"], bodies[f"team:{two}"]
+        return math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r
+
+    old = [d for name in ("a", "b", "c", "d") for d in dots(name, "x", "y", "z")]
+    homes = {}
+    F.plan(old, homes)
+    for friend in ("a", "b", "c", "d"):
+        bodies = F.plan([*old, *dots("new", "x")], {k: F.Home(h.x, h.y, list(h.order)) for k, h in homes.items()},
+                        talks={(f"{friend}/x", "new/x"): 20})
+        assert gap(bodies, friend, "new") < 60 < max(gap(bodies, other, "new") for other in "abcd")
+
+
+def test_the_open_ones_stand_nearer_than_the_closed():
+    lone = [F.Dot(f"/{n}", n, live=n in "xy") for n in "pqrstuvwxy"]
+    away = {b.key[-1]: math.hypot(b.x, b.y) for b in F.plan(lone, {}).values()}
+    assert max(away["x"], away["y"]) <= min(away[n] for n in "pqrstuvw") < max(away.values())
+
+
+def test_the_teams_balance_round_you():
+    bodies = F.plan([d for name in "abcd" for d in dots(name, "x", "y", "z")], {}).values()
+    middle = math.hypot(sum(b.x for b in bodies), sum(b.y for b in bodies)) / 4
+    assert middle < 0.15 * max(math.hypot(b.x, b.y) for b in bodies)
+
+
+def test_a_projects_sessions_stand_together_or_each_alone(qapp):
+    members = alone(*(f"session {i}" for i in range(7)), project="api-server")
+    space, clock = made(members)
+    assert list(space.space.bodies) == ["project:api-server"]
+    boxes = [(n.x - n.half, n.x + n.half, n.y - n.radius, n.y - n.radius + n.below) for n in space.space.alive() if n.key != G.YOU]
+    assert not any(a[0] < b[1] and b[0] < a[1] and a[2] < b[3] and b[2] < a[3] for a, b in combinations(boxes, 2))
+    space.set_cluster_projects(False)
+    run(space, clock)
+    assert len(space.space.bodies) == 7 and all(k.startswith("lone:") for k in space.space.bodies)
+    assert_apart(space)
+
+
+def test_a_team_dragged_past_another_leaves_it_where_it_was(qapp):
+    space, clock = made([*team("shop", "api", "ui"), *team("docs", "api", "ui"), *team("blog", "api", "ui")])
+    before = where(space)
+    shop, docs = space.space.bodies["team:shop"], space.space.bodies["team:docs"]
+    start = space.to_screen(*before["shop/lead"])
+    over, far_off = QPointF(docs.x - shop.x, docs.y - shop.y) * space.cam.s, QPointF(0, 1500)
+    mouse(space, QEvent.Type.MouseButtonPress, start)
+    mouse(space, QEvent.Type.MouseMove, start + over)
+    space.on_frame()
+    pushed = space.space.bodies["team:docs"]
+    assert math.hypot(pushed.x - docs.x, pushed.y - docs.y) > 20  # it makes way
+    mouse(space, QEvent.Type.MouseMove, start + far_off)
+    mouse(space, QEvent.Type.MouseButtonRelease, start + far_off)
+    run(space, clock)
+    after = where(space)
+    assert all(math.hypot(after[k][0] - before[k][0], after[k][1] - before[k][1]) < 0.5 for k in before if k.startswith("docs/"))
+
+
+def test_only_a_pinned_lead_holds_its_whole_team(qapp):
+    members = team("shop", "api", "ui")
+    space, _ = made(members, pins={"shop-lead": (300.0, -200.0)})
+    assert space.space.bodies["team:shop"].fixed and where(space)["shop/lead"] == (300.0, -200.0)
+    space, _ = made(members, pins={"shop-api": (300.0, -200.0)})
+    assert not space.space.bodies["team:shop"].fixed and where(space)["shop/api"] == (300.0, -200.0)
+    assert abs(space.space.nodes["shop/lead"].x) < 290
+
+
+def test_a_team_back_again_does_not_share_a_colour(qapp):
+    shop, docs = team("shop", "api"), team("docs", "api")
+    space, clock = made(shop)
+    space.set_members(docs)  # shop closed: its colour is free, docs takes it
+    run(space, clock)
+    space.set_members([*shop, *docs])
+    assert space.tint("shop") != space.tint("docs")
 
 
 def test_a_new_team_of_an_old_name_starts_fresh(qapp):
