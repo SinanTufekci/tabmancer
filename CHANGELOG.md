@@ -2,35 +2,16 @@
 
 ## Unreleased
 
-- **A team's messages are no longer counted twice, nor left "on its way" for good.** Claude Code may end a
-  message with a note of its own when the receiver gets it (seen on 2.1.358), and tabmancer matched a
-  message sent with the same one read by its exact words: each one showed twice, once as still on its
-  way, and the counts on the wires were double. The note is taken off, so a team's counts can drop by
-  half. The same words sent again ("go on") are a message of their own now.
-- **Open sessions no longer look finished in the window's list.** A session open in a terminal had its
-  project and title dimmed, as in the terminal dashboard, where it means there is no box to tick; the
-  sessions at work read fainter than the ones that had ended. They are in the plain ink now.
-- **The Live view's context of a team's member is of the team's cap**, as in the table: it was of the model's whole
-  window, so a member at 79 % of its cap read 24 %.
-- **The small Teams panel is easier to read.** A team's name keeps clear of its lead's antenna and context bar, the fit
-  leaves the hint's line free, and a hint too long for the panel is one part shorter, not cut in the middle.
-- **A click on an earlier report in the stats is safe.** The page it was made in was deleted while the click was still
-  being handled.
-- **Your own message's pixels have no lines between them** on a screen at 110, 125 or 150 %.
-- **The find box shows all its words**, and the new-team dialog opens tall enough for a team of four.
-- **Claude Code Wrapped is called tabmancer Wrapped**, as its cards already said: in the window, the terminal and
-  the docs, in the words to share (`#tabmancerWrapped`), and in a saved picture's name (`tabmancer-wrapped-…`).
-- **A Wrapped slide saved as a GIF has a clean dark ground.** Its soft light came out as rings of other colours;
-  the GIF is up to twice as large for it.
-- **Stats: the cache pill counts what was written into the cache.** It said "Cache saved 100%" for nearly
-  everyone, beside a card that said 95%. It now says how much of the input came from the cache.
-- **Antigravity: no more ghost sessions, and a much cheaper reading.** A conversation Antigravity left marked
-  as loaded showed as open for days after its tab was gone; Windows is asked now whether an `agy` holds it.
-  One left so after a finished turn reads `done`, not `cut off`. The reading every two seconds takes about
-  a sixth of the time it did (config, folder, index and processes are each read once).
-- **The window no longer hitches while the tokens are counted.** A frame drawn during the count, once a minute,
-  could wait over 120 ms for it; the reading threads now let the window in sooner, and `tokens.json` is
-  written a part at a time.
+Space, the stats, Bit and updating are gone over from end to end, and Antigravity and Codex sessions are followed
+much more closely.
+
+**From 0.3.5 or older, update by hand this once**, since the old "Update now" can lose its commands on Windows: close
+tabmancer, and terminals in which a team listens, then run `uv tool install --force "tabmancer[desktop]"`
+(`"tabmancer[desktop,terminal]"` with the terminal dashboard; uv keeps only the extras you name). With pipx:
+`pipx upgrade tabmancer`; with pip: `pip install --upgrade tabmancer` in its environment. From 0.4.0 on the window does it.
+
+### Space
+
 - **Space: everyone stays where you put them.** Drag a session, or a whole team by its lead or its name (`Alt`: the
   lead alone), and it stands there from then on, after a restart too. Nothing drifts or pulls: put one down on
   another and only the one under it goes aside. A newcomer comes up near its team or project and moves nobody.
@@ -41,24 +22,49 @@
   Under a name stands one word (`editing`, `testing`) or the model; the whole command, the effort and the context's
   share come on hover, the context bar stays. Faces and words are larger. A message or a change of state no longer
   redraws all of it.
-- **Transcripts are read a line at a time.** The teams' messages and `/` search read a whole transcript into
-  memory, and some are hundreds of megabytes: six large ones took 640 MB at their peak and held the window up
-  for 0.2 s at a time; now 29 MB and 0.01 s.
-- **Antigravity: what it is doing now, with nothing switched on.** The preview, a team's rows and Space say
-  `Edit panel.py`, `Msg → lead` or `Replying` for an Antigravity session as they do for Claude Code, read from
-  its own transcript, from where the last reading ended. It no longer needs `agy_experimental_telemetry`.
-- **Antigravity and Codex: how full the context is.** Their open rows, previews and team members show the model
-  and the context's share (`Antigravity 43%`), amber from 60%, red from 85%; a model whose window is not
-  known shows none.
-- **Antigravity: going to its tab, closing it and typing into it find the right `agy`.** With several open, none
-  was found; now the one that has the conversation open, or none when that is not certain.
-- **What you type while a Claude Code session is at work counts too**: as its last prompt, in its team's
-  conversation and as your message in Space. It was read by nobody before. The session list is read anew once
-  after this update.
+- **Every session in Space is a small face.** Round for Claude Code, square for Antigravity, six-sided for Codex,
+  in its team's colour, the lead with an antenna. The eyes tell its state: looking about at work, wide open at a
+  permission, half shut while it waits for you, closed at rest; and they turn to a message that comes in. The same
+  faces stand in the Teams panel and a team's picture. The rings and glows round teams and dots are gone, and
+  everything is drawn sharp at any zoom.
 - **Messages between teams fly in Space.** So do those between a team and a lone session, to everyone, and your
   prompts to Codex members; before, only a team's own messages did. One between teams is a letter that takes on
   the colour of the team it goes to. Many at once are drawn as fewer, thicker ones, and one to a closed
   session lands quietly.
+- **Your own message in Space is made of pixels.** Your dot falls apart into white squares; they hop over to the
+  session, stand over it as a heart, a tick or a smile, and drop into its head, which looks up and smiles. The glow
+  behind the teams is gone.
+- **An answer of yours is seen too.** Answer a session's question and a tick of the same squares drops into its
+  speech bubble, which says your answer for a moment and goes into the head. A permission you give is a small tick,
+  one you refuse a small cross. Read from the session's own file, so a question sent away with `Esc` shows nothing.
+- **Answer a session's question from Space.** A click on its speech bubble opens the question beside it: the options
+  (`1`-`9`), your own words, several questions one after another, or a plan to read, OK or send back. The dialog in
+  the session's tab stays open too, and the first answer counts. For Claude Code sessions tabmancer opens from now
+  on; for any other the click goes to its tab, as before, and Bit says why. Permissions stay in the tab.
+- **A question, a permission and an idle session no longer look the same.** In Space, in a team's picture and
+  on the team rows a session that only waited for your next message had the red `!` of one that needs your
+  OK. One that asks you something now has a white speech bubble (a click goes to its tab), one that needs a
+  permission the red `!` with `needs your OK` under its name, and one that waits for you a still green ring.
+  The bubble has the question's own words for a team's member opened from now on (and for Antigravity); Claude
+  Code writes a question down only with its answer, so any other session's bubble is a plain `?`.
+- **Space: the links say something.** The more two said to each other the wider their link, the more recently
+  the brighter, with arrows the way the last message went; hover a session for the counts (`12 · 3m ago`). Teams
+  that talk to each other are joined by a line from one's colour to the other's. A
+  small letter by a member is mail it has not read. A stopped session shows why, with the table's own sign.
+- **Space: keys of its own, and one message to several.** The arrows pick the nearest session that way; `Shift`
+  with them, or `Shift`+click, picks several, and a bar sends them all one message (over the team bus, or
+  typed into the tab once it waits for you; closed ones are left out, and it says so). `Ctrl+Z` undoes a
+  link, a pin or a move. A right click on a link you tied removes that one only, and the ground's menu has
+  `Tidy up`. No session stands under a panel any more, down to a window 960 pixels wide, and the zoom's number
+  follows Fit.
+- **The small Teams panel is easier to read.** A team's name keeps clear of its lead's antenna and context bar, the fit
+  leaves the hint's line free, and a hint too long for the panel is one part shorter, not cut in the middle.
+- **`Enter` in the Preview's quick reply sends it.** The window's own `Enter` got there first and opened the
+  session's tab instead, the words left in the box.
+- **Your own message's pixels have no lines between them** on a screen at 110, 125 or 150 %.
+
+### Bit
+
 - **Bit is drawn finer.** The same Bit in smooth lines at your screen's own sharpness, with legs and shoes, soft elbows,
   white hands and eyelids: in the window, by the clock, in the first reading, in Wrapped and on the update's card. The
   window used to cut its jetpack's flames off at its edge; now they are seen whole, long and hot on the way, short and
@@ -76,53 +82,10 @@
 - **Bit flies about half as often**, never twice on end, and walks more; its figure eight comes a little more often.
 - **Bit sees the mail.** Its eyes follow a message; one between teams makes it hop or fly after it, one to
   everyone spin, too many at once make it dizzy, and yours get a wave. Never while a session needs you.
-- **Going on after a limit, and a note to a team member, now reach an Antigravity tab.** They were looked for
-  among Claude Code's processes and never typed. After a `/resume` inside an `agy`, nothing is typed unless it
-  is certain which conversation is on its screen.
-- **Codex sessions are followed every two seconds**, not once a minute: new ones appear, what they are doing
-  moves on, closed ones close, and one waiting at its prompt stays open (on Windows, while a running Codex has
-  its session file open; not yet checked against a live Codex).
-- **Space: the links say something.** The more two said to each other the wider their link, the more recently
-  the brighter, with arrows the way the last message went; hover a session for the counts (`12 · 3m ago`). Teams
-  that talk to each other are joined by a line from one's colour to the other's. A
-  small letter by a member is mail it has not read. A stopped session shows why, with the table's own sign.
-- **Bit says once when a CLI is installed but off**, as nothing else told why its sessions were not listed; the
-  `,` dialog says what works with each one as it is now.
-- **Space: keys of its own, and one message to several.** The arrows pick the nearest session that way; `Shift`
-  with them, or `Shift`+click, picks several, and a bar sends them all one message (over the team bus, or
-  typed into the tab once it waits for you; closed ones are left out, and it says so). `Ctrl+Z` undoes a
-  link, a pin or a move. A right click on a link you tied removes that one only, and the ground's menu has
-  `Tidy up`. No session stands under a panel any more, down to a window 960 pixels wide, and the zoom's number
-  follows Fit.
-- **`Enter` in the Preview's quick reply sends it.** The window's own `Enter` got there first and opened the
-  session's tab instead, the words left in the box.
-- **The window's memory no longer grows by the day.** Each look at Windows' process list, every two seconds
-  with Antigravity on, left 7 KB behind for good: some 800 MB after two and a half days. Going to an
-  Antigravity tab, closing it or typing into it now does nothing when its `agy` has let go of the conversation.
-
-- **A question, a permission and an idle session no longer look the same.** In Space, in a team's picture and
-  on the team rows a session that only waited for your next message had the red `!` of one that needs your
-  OK. One that asks you something now has a white speech bubble (a click goes to its tab), one that needs a
-  permission the red `!` with `needs your OK` under its name, and one that waits for you a still green ring.
-  The bubble has the question's own words for a team's member opened from now on (and for Antigravity); Claude
-  Code writes a question down only with its answer, so any other session's bubble is a plain `?`.
 - **Bit goes to a session that asks**, says its question once, and nods when you have answered; it no longer
   calls every few seconds for a question. A permission still gets the call.
-- **Your own message in Space is made of pixels.** Your dot falls apart into white squares; they hop over to the
-  session, stand over it as a heart, a tick or a smile, and drop into its head, which looks up and smiles. The glow
-  behind the teams is gone.
-- **Answer a session's question from Space.** A click on its speech bubble opens the question beside it: the options
-  (`1`-`9`), your own words, several questions one after another, or a plan to read, OK or send back. The dialog in
-  the session's tab stays open too, and the first answer counts. For Claude Code sessions tabmancer opens from now
-  on; for any other the click goes to its tab, as before, and Bit says why. Permissions stay in the tab.
-- **An answer of yours is seen too.** Answer a session's question and a tick of the same squares drops into its
-  speech bubble, which says your answer for a moment and goes into the head. A permission you give is a small tick,
-  one you refuse a small cross. Read from the session's own file, so a question sent away with `Esc` shows nothing.
-- **Every session in Space is a small face.** Round for Claude Code, square for Antigravity, six-sided for Codex,
-  in its team's colour, the lead with an antenna. The eyes tell its state: looking about at work, wide open at a
-  permission, half shut while it waits for you, closed at rest; and they turn to a message that comes in. The same
-  faces stand in the Teams panel and a team's picture. The rings and glows round teams and dots are gone, and
-  everything is drawn sharp at any zoom.
+
+### Stats and Wrapped
 
 - **New stats.** `u` opens on a timeline: a lane for each team, blocks where it worked, thicker where it used
   more, your own sessions in grey under them. A day opens in place into its hours and what was done, a team into
@@ -142,14 +105,16 @@
   sessions over 30 days or more can be much lower than before; the tokens are the same.
 - **The history keeps whose work a day was**, by team, member and hour, so a long period will tell it too. The stats
   say since when teams are known.
-- **An idle Claude Code member of a team on the bus wakes by itself for a message**, also when it ended its turn
-  without its listen: a hook waits beside it, with no model and no tokens, and starts a turn with the message.
-  Never one you stopped with `Esc`, until you write to it again, and at most 10 times an hour without a word from
-  you. For members opened from now on; off with Settings ▸ Wake idle members for team messages.
-- **A member that is idle and does not listen no longer leaves its mail lying unseen.** `tabmancer team send` and
-  the `team_send` tool tell the sender that nobody has read it, and the member's card and its dot's menu in Space
-  have `Wake`: one line typed into its tab, at its prompt only, so that it listens again and reads its mail. Off,
-  with the reason, where it is not certain which tab is its own. On Windows, for Claude Code and Antigravity.
+- **Stats: the cache pill counts what was written into the cache.** It said "Cache saved 100%" for nearly
+  everyone, beside a card that said 95%. It now says how much of the input came from the cache.
+- **A click on an earlier report in the stats is safe.** The page it was made in was deleted while the click was still
+  being handled.
+- **Claude Code Wrapped is called tabmancer Wrapped**, as its cards already said: in the window, the terminal and
+  the docs, in the words to share (`#tabmancerWrapped`), and in a saved picture's name (`tabmancer-wrapped-…`).
+- **A Wrapped slide saved as a GIF has a clean dark ground.** Its soft light came out as rings of other colours;
+  the GIF is up to twice as large for it.
+
+### Loading and updates
 
 - **The first reading draws your Space.** Bit flies its figure eight over the empty window, and every session read is
   left on it as a dot in its project's colour; with the list in, each dot flies to its place and becomes that
@@ -166,13 +131,72 @@
 - **Bit is renewed as tabmancer is.** On the update's card Bit stands in a workshop: an arm wipes it and, as each package
   arrives, puts in a new light, screen, antenna and ears, and the old ones hop into a box. Called off, it gets them back.
   Calm or with motion off it is a still picture.
-- **An older Antigravity session no longer stays at work after it answered**: its transcript names a tool's result
-  after the tool, and only two such names were known.
 - **"Update now" works with uv on Windows.** uv cannot write over a program that runs: the new version came, but
   the `tabmancer` command and the window's own were gone, and a second try said it had updated. The ones in use are
   moved aside first, "Updated" is said only when the new version is there and starts, and a command lost before is put
-  back at the next start. **From 0.3.5 or older, update by hand:** close tabmancer and run
-  `uv tool install --force "tabmancer[desktop]"`.
+  back at the next start.
+
+### Teams
+
+- **An idle Claude Code member of a team on the bus wakes by itself for a message**, also when it ended its turn
+  without its listen: a hook waits beside it, with no model and no tokens, and starts a turn with the message.
+  Never one you stopped with `Esc`, until you write to it again, and at most 10 times an hour without a word from
+  you. For members opened from now on; off with Settings ▸ Wake idle members for team messages.
+- **A member that is idle and does not listen no longer leaves its mail lying unseen.** `tabmancer team send` and
+  the `team_send` tool tell the sender that nobody has read it, and the member's card and its dot's menu in Space
+  have `Wake`: one line typed into its tab, at its prompt only, so that it listens again and reads its mail. Off,
+  with the reason, where it is not certain which tab is its own. On Windows, for Claude Code and Antigravity.
+- **A team's messages are no longer counted twice, nor left "on its way" for good.** Claude Code may end a
+  message with a note of its own when the receiver gets it (seen on 2.1.358), and tabmancer matched a
+  message sent with the same one read by its exact words: each one showed twice, once as still on its
+  way, and the counts on the wires were double. The note is taken off, so a team's counts can drop by
+  half. The same words sent again ("go on") are a message of their own now.
+- **The Live view's context of a team's member is of the team's cap**, as in the table: it was of the model's whole
+  window, so a member at 79 % of its cap read 24 %.
+- **What you type while a Claude Code session is at work counts too**: as its last prompt, in its team's
+  conversation and as your message in Space. It was read by nobody before. The session list is read anew once
+  after this update.
+
+### Antigravity and Codex
+
+- **Antigravity: no more ghost sessions, and a much cheaper reading.** A conversation Antigravity left marked
+  as loaded showed as open for days after its tab was gone; Windows is asked now whether an `agy` holds it.
+  One left so after a finished turn reads `done`, not `cut off`. The reading every two seconds takes about
+  a sixth of the time it did (config, folder, index and processes are each read once).
+- **Antigravity: what it is doing now, with nothing switched on.** The preview, a team's rows and Space say
+  `Edit panel.py`, `Msg → lead` or `Replying` for an Antigravity session as they do for Claude Code, read from
+  its own transcript, from where the last reading ended. It no longer needs `agy_experimental_telemetry`.
+- **Antigravity and Codex: how full the context is.** Their open rows, previews and team members show the model
+  and the context's share (`Antigravity 43%`), amber from 60%, red from 85%; a model whose window is not
+  known shows none.
+- **Antigravity: going to its tab, closing it and typing into it find the right `agy`.** With several open, none
+  was found; now the one that has the conversation open, or none when that is not certain.
+- **Going on after a limit, and a note to a team member, now reach an Antigravity tab.** They were looked for
+  among Claude Code's processes and never typed. After a `/resume` inside an `agy`, nothing is typed unless it
+  is certain which conversation is on its screen.
+- **Codex sessions are followed every two seconds**, not once a minute: new ones appear, what they are doing
+  moves on, closed ones close, and one waiting at its prompt stays open (on Windows, while a running Codex has
+  its session file open; not yet checked against a live Codex).
+- **Bit says once when a CLI is installed but off**, as nothing else told why its sessions were not listed; the
+  `,` dialog says what works with each one as it is now.
+- **An older Antigravity session no longer stays at work after it answered**: its transcript names a tool's result
+  after the tool, and only two such names were known.
+
+### Speed, memory and the rest
+
+- **The window's memory no longer grows by the day.** Each look at Windows' process list, every two seconds
+  with Antigravity on, left 7 KB behind for good: some 800 MB after two and a half days. Going to an
+  Antigravity tab, closing it or typing into it now does nothing when its `agy` has let go of the conversation.
+- **The window no longer hitches while the tokens are counted.** A frame drawn during the count, once a minute,
+  could wait over 120 ms for it; the reading threads now let the window in sooner, and `tokens.json` is
+  written a part at a time.
+- **Transcripts are read a line at a time.** The teams' messages and `/` search read a whole transcript into
+  memory, and some are hundreds of megabytes: six large ones took 640 MB at their peak and held the window up
+  for 0.2 s at a time; now 29 MB and 0.01 s.
+- **Open sessions no longer look finished in the window's list.** A session open in a terminal had its
+  project and title dimmed, as in the terminal dashboard, where it means there is no box to tick; the
+  sessions at work read fainter than the ones that had ended. They are in the plain ink now.
+- **The find box shows all its words**, and the new-team dialog opens tall enough for a team of four.
 
 ## 0.3.5
 
