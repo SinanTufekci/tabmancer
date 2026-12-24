@@ -17,6 +17,9 @@ tabmancer, and terminals in which a team listens, then run `uv tool install --fo
   another and only the one under it goes aside. A newcomer comes up near its team or project and moves nobody.
   The first layout, and `Tidy up` when you ask for it, spread the teams loosely over the open ground. Everyone is
   laid out once afresh after this update; pins are kept.
+- **A team takes a shape at a click.** Hover one of its faces, `Arrange`, and pick: ring, fan, tree, row, column, grid or a
+  loose cloud. Its sessions glide there, clear of the others, and are not held in it: drag anyone on from there.
+  `As it was` puts it back. Also in the team's menu, in `Ctrl+K`, and for all teams at once in the ground's menu.
 - **Space is calmer.** Links are straight and only bow round a face or words in the way, those inside a team fade ten
   minutes after the last word, and all that two teams say to each other is one line; hover for who and how much.
   Under a name stands one word (`editing`, `testing`) or the model; the whole command, the effort and the context's

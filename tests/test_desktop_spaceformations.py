@@ -436,3 +436,111 @@ def test_a_slider_there_and_back_leaves_the_places_as_they_were(qapp):
     space.tune(tuning)
     run(space, clock)
     assert far(before, where(space)) < 0.01
+
+
+# --- a team put into a shape ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("shape", F.SHAPES)
+@pytest.mark.parametrize("count", range(2, 15))
+def test_a_shape_has_nobody_on_another_and_keeps_off_the_others(shape, count):
+    every = {d.key: d for d in [*dots("shop", *(f"m{i}" for i in range(count - 1))), *dots("docs", "a", "b")]}
+    at = F.lay_out(list(every.values()), {}, (1200.0, 800.0))
+    new = F.in_shape(shape, "shop", at, every)
+    assert set(new) == {k for k in every if every[k].team == "shop"}
+    now = at | new
+    assert not [(a, b) for a, b in combinations(now, 2) if F.overlap(now[a], every[a], now[b], every[b], 0.0)]
+
+
+def shop_of(space):
+    return {k: at for k, at in where(space).items() if k.startswith("shop/")}
+
+
+def test_a_shape_moves_only_its_team_and_the_way_back_is_to_before_the_first(qapp):
+    space, clock = made(world())
+    before, steps = where(space), []
+    space.moved_by_hand.connect(lambda words, homes, pins: steps.append((words, homes, pins)))
+    assert not space.can_unshape("shop")
+    assert space.shape("ring", "shop") and space.shape("fan", "shop")
+    run(space, clock)
+    after = where(space)
+    assert far(after, before) > 10 and all(after[k] == before[k] for k in after if not k.startswith("shop/"))
+    assert [words for words, _, _ in steps] == ["the new shape of shop"] * 2
+    assert space.unshape("shop") and not space.can_unshape("shop")
+    run(space, clock)
+    assert far(where(space), before) < 0.01
+    space.put_back(*steps[-1][1:])  # Ctrl+Z after it: the fan again
+    run(space, clock)
+    assert far(where(space), after) < 0.01
+
+
+def test_a_shape_holds_nobody(qapp):
+    """After it all is as after a drag: one is dragged alone, a newcomer finds its own place, a restart keeps it."""
+    space, clock = made(world())
+    space.shape("grid", "shop")
+    run(space, clock)
+    after, n, lead = where(space), space.space.nodes["shop/api"], space.space.nodes["shop/lead"]
+    out = QPointF(n.x - lead.x, n.y - lead.y)
+    drag(space, clock, space.to_screen(n.x, n.y), out * (60 / math.hypot(out.x(), out.y())))  # onto open ground
+    now = where(space)
+    assert now["shop/api"] != after["shop/api"]
+    assert all(now[k] == after[k] for k in ("shop/lead", "shop/ui", "shop/tests"))
+    space.set_members([*world(), *team("shop", "docs")[1:]])
+    run(space, clock)
+    assert far(where(space), now) < 0.01 and "shop/docs" in where(space)
+    assert far(where(made([*world(), *team("shop", "docs")[1:]], homes=space.homes_told)[0]), where(space)) < 0.2
+
+
+def test_one_pinned_stays_out_of_the_shape_and_a_pinned_lead_has_it_round_it(qapp):
+    for who in ("lead", "api"):
+        space, clock = made(world())
+        space.pin_session(f"shop-{who}")
+        before = shop_of(space)
+        assert space.shape("ring", "shop")
+        run(space, clock)
+        after = shop_of(space)
+        assert far({f"shop/{who}": after[f"shop/{who}"]}, before) < 0.1 and far(after, before) > 10
+        assert_apart(space)
+
+
+@pytest.mark.parametrize("shape", F.SHAPES)
+def test_all_teams_each_in_its_shape_apart_and_the_lone_ones_where_they_were(qapp, shape):
+    space, clock = made(world())
+    before = where(space)
+    assert space.shape(shape)
+    run(space, clock)
+    after = where(space)
+    assert_apart(space)
+    assert all(after[k] == before[k] for k in after if not space.space.nodes[k].team)
+    assert space.can_unshape() and space.unshape()
+    run(space, clock)
+    assert far(where(space), before) < 0.01
+
+
+def test_they_set_out_one_after_another_and_are_soon_there(qapp):
+    space, clock = made(world())
+    before = where(space)
+    space.shape("tree", "mobile-app")
+    clock[0] += 0.016
+    space.on_frame()
+    assert 0 < sum(1 for k, at in where(space).items() if math.dist(at, before[k]) > 0.01) < 10
+    for _ in range(45):
+        clock[0] += 0.016
+        space.on_frame()
+    assert far(where(space), space.space.spots) < 3.0
+    run(space, clock)
+    assert not space.space.waits
+
+
+@pytest.mark.parametrize("mode", ["calm", "off"])
+def test_calm_and_no_motion_stand_in_the_shape_at_once(qapp, monkeypatch, mode):
+    space, _ = made(world())
+    monkeypatch.setattr(G, "motion", lambda: mode)
+    space.set_motion(mode)
+    assert space.shape("ring", "shop")
+    assert far(where(space), space.space.spots) < 1e-9 and not space.space.running()
+
+
+def test_a_team_of_one_has_no_shape(qapp):
+    space, _ = made([*team("shop"), *alone("login")])
+    assert not space.can_shape("shop") and not space.can_shape() and not space.shape("ring", "shop") and not space.unshape()

@@ -5,7 +5,8 @@ Every head has a home of its own, kept across restarts (frame.save_canvas_homes,
 the first time gets a place near its own: a new team a loose cloud round its lead on free ground, a new member a
 free spot near its lead, a lone session one near its project's others. Those standing already do not move for it.
 Room is made only where you put something down on another: the one under it goes aside to the nearest free spot
-(step_aside). Nothing else moves anybody, but the settings' sliders (Forces) and Tidy up, which you ask for.
+(step_aside). Nothing else moves anybody, but the settings' sliders (Forces), Tidy up and a shape (in_shape), which
+you ask for. A shape is not kept: its heads live where it put them, as if you had dragged each there.
 
 The first layout (lay_out) spreads the teams over the open ground, those who talk near each other, each a cloud
 whose lines run through no head and no words, as far as a quick search finds one."""
@@ -16,7 +17,7 @@ import math
 import random
 import zlib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 Spot = tuple[float, float]
 
@@ -32,6 +33,11 @@ NEAR_LEAD = (100.0, 135.0, 170.0, 210.0, 260.0, 320.0)  # how far from its lead 
 TRIES = 56  # spots a member tries in its cloud, each round
 ROUNDS = 3  # a cloud's rounds after everyone has a first place
 PASSES = 160
+SHAPE_PAD = 12.0  # between two heads' boxes in a shape
+BESIDE = 5.0  # and between a shape and those of others
+TITLE = 24.0  # the room a team's name takes over its heads
+RING_MOST, FAN_MOST, TREE_MOST = 16, 7, 6  # more members than this: a second ring, arc, row
+ROW_MOST, COLUMN_MOST = 4, 3  # and two rows or columns, the lead between them
 
 
 @dataclass(frozen=True)
@@ -431,6 +437,234 @@ def beside(dot: Dot, at: Mapping[str, Spot], dots: Mapping[str, Dot], away: Mapp
             if total < least:
                 best, least = spot, total
     return best if best is not None else free_near(dot, (hub[0] + 120.0, hub[1]), at, dots)
+
+
+# --- a team put into a shape ----------------------------------------------------------------------------------------
+
+SHAPES = ("ring", "fan", "tree", "row", "column", "grid", "cloud")
+
+
+def spread_out(at: list[Spot], cell: Dot, hub: Dot | None, pad: float = SHAPE_PAD) -> bool:
+    """Whether heads of this size at these places, and the lead at (0, 0), are all clear of each other."""
+    return not any(overlap(a, cell, b, cell, pad) for i, a in enumerate(at) for b in at[i + 1:]) and (
+        hub is None or not any(overlap((0.0, 0.0), hub, a, cell, pad) for a in at))
+
+
+def on_arc(count: int, first: float, last: float, cell: Dot, hub: Dot | None, inner: list[Spot], flat: float) -> list[Spot]:
+    """So many heads evenly from one angle to another round (0, 0), as near as they and those inside have room."""
+    for step in range(400):
+        reach = 60.0 + 6.0 * step
+        turns = [first + (last - first) * (i / (count - 1) if count > 1 else 0.5) for i in range(count)]
+        out = [(reach * math.cos(t), reach * flat * math.sin(t)) for t in turns]
+        if spread_out([*inner, *out], cell, hub):
+            return out
+    return out
+
+
+def in_rows(counts: list[int], wide: float, tall: float, top: float) -> list[Spot]:
+    """Rows of so many each, every one in the middle under the one before."""
+    return [((i - (count - 1) / 2) * wide, top + row * tall) for row, count in enumerate(counts) for i in range(count)]
+
+
+def shares(count: int, rows: int) -> list[int]:
+    """So many over so many rows, the longer ones last."""
+    return [(count + i) // rows for i in range(rows)]
+
+
+def slots(shape: str, count: int, cell: Dot, hub: Dot | None) -> list[Spot]:
+    """The places a shape has for so many members; its lead (hub) is at (0, 0)."""
+    wide, tall = 2 * cell.half + SHAPE_PAD, cell.above + cell.below + SHAPE_PAD
+    if not count:
+        return []
+    if shape == "ring":  # nobody straight under the lead: its words are there
+        inside = 0 if count <= RING_MOST else round(count * 0.38)
+        out: list[Spot] = []
+        for many in filter(None, (inside, count - inside)):
+            step = 2 * math.pi / many
+            first = -math.pi / 2 + (0.0 if many % 2 else step / 2)
+            out += on_arc(many, first, first + step * (many - 1), cell, hub, out, 0.84)
+        return out
+    if shape == "fan":  # over the lead, a second arc through the first one's gaps
+        inside = 0 if count <= FAN_MOST else (count - 1) // 2
+        out = []
+        for many in filter(None, (inside, count - inside)):
+            half = min(math.pi * 0.47, math.pi / 7 * (many - 1)) if not inside else math.pi * (0.36 if many == inside else 0.47)
+            out += on_arc(many, -math.pi / 2 - half, -math.pi / 2 + half, cell, hub, out, 0.9)
+        return out
+    down = (hub.below if hub is not None else 0.0) + cell.above + SHAPE_PAD
+    if shape == "tree":  # more than one row: as far out as it takes for the lead's lines to go between those above
+        rows = shares(count, math.ceil(count / TREE_MOST))
+        if len(rows) == 1:
+            return in_rows(rows, wide, tall, down + 12.0)
+
+        def covered(at: list[Spot]) -> float:
+            hits = sum(through(0.0, 0.0, *a, b, cell) for a in at for b in at if b[1] < a[1])
+            return hits * wide * 0.8 + max(x for x, _ in at) - min(x for x, _ in at)
+
+        return min(([(x * (1.0 + 0.1 * more * (y > down + 13.0) + 0.1 * out), y) for x, y in in_rows(rows, wide, tall, down + 12.0)]
+                    for out in range(7) for more in range(8)), key=covered)
+    if shape in ("row", "column"):
+        along = shape == "row"
+        step = wide if along else tall
+        first = step if hub is None else (hub.half + cell.half + SHAPE_PAD if along
+                                          else max(hub.above + cell.below, hub.below + cell.above) + SHAPE_PAD)
+        if count <= (ROW_MOST if along else COLUMN_MOST):  # the lead in the middle of it
+            before = count // 2
+            off = [-(first + step * i) for i in reversed(range(before))] + [first + step * i for i in range(count - before)]
+            return [(d, 0.0) if along else (0.0, d) for d in off]
+        sides = [count - count // 2, count // 2]  # two of them, the lead between
+        gap = (max(hub.above + cell.below, hub.below + cell.above) if along else hub.half + cell.half) if hub is not None else 0.0
+        gap = max((tall if along else wide) / 2, gap + SHAPE_PAD)
+        return [((i - (many - 1) / 2) * step, side * gap) if along else (side * gap, (i - (many - 1) / 2) * step)
+                for side, many in zip((-1, 1), sides, strict=True) for i in range(many)]
+    whole = count + (hub is not None)  # a grid, the lead as near its middle as can be, the longer rows there too
+    counts = shares(whole, max(1, round(math.sqrt(whole))))
+    counts = counts[::-2][::-1] + counts[-2::-2] if len(counts) > 2 else counts[::-1]
+    wide, tall = max(wide, cell.half + (hub.half if hub is not None else 0.0) + SHAPE_PAD), max(tall, down)
+    spots = in_rows(counts, wide, tall, 0.0)
+    if hub is not None:
+        row = (len(counts) - 1) // 2
+        seat = spots.pop(sum(counts[:row]) + (counts[row] - 1) // 2)
+        spots = [(x - seat[0], y - seat[1]) for x, y in spots]
+    return spots
+
+
+def seated(mates: list[Dot], places: list[Spot], at: Mapping[str, Spot], cell: Dot,
+           talks: Mapping[tuple[str, str], int]) -> dict[str, Spot]:
+    """Who gets which place: near where each is now, those who talk near each other with nobody between."""
+    keys = [d.key for d in mates]
+    mx, my = (sum(at[k][i] for k in keys) / len(keys) for i in (0, 1))
+    px, py = (sum(p[i] for p in places) / len(places) for i in (0, 1))
+    way = [[math.dist((at[k][0] - mx, at[k][1] - my), (p[0] - px, p[1] - py)) / 90.0 for p in places] for k in keys]
+    apart = [[math.dist(a, b) / 45.0 + sum(4.0 for c in places if c not in (a, b) and through(*a, *b, c, cell))
+              for b in places] for a in places]
+    pairs = [(keys.index(a), keys.index(b)) for a, b in sorted(talks) if talks[a, b] > 0 and a in keys and b in keys]
+    seat = list(range(len(keys)))
+
+    def cost() -> float:
+        return sum(way[i][s] for i, s in enumerate(seat)) + sum(apart[seat[a]][seat[b]] for a, b in pairs)
+
+    least = cost()
+    for _ in range(12):
+        before = least
+        for i in range(len(seat)):
+            for j in range(i + 1, len(seat)):
+                seat[i], seat[j] = seat[j], seat[i]
+                if (now := cost()) < least - 1e-6:
+                    least = now
+                else:
+                    seat[i], seat[j] = seat[j], seat[i]
+        if least == before:
+            break
+    return {k: places[s] for k, s in zip(keys, seat, strict=True)}
+
+
+def shaped(shape: str, dots: list[Dot], at: Mapping[str, Spot], talks: Mapping[tuple[str, str], int] | None = None,
+           toward: Mapping[str, Spot] | None = None) -> dict[str, Spot]:
+    """A team in one of SHAPES, wherever that lies: at tells who is near whom now."""
+    dots, talks = sorted(dots, key=lambda d: (not d.lead, d.key)), talks or {}
+    if shape == "cloud":
+        k = math.sqrt(len(dots))
+        reach = max(CLOUD[0] * k, max(d.half for d in dots) + 14), max(CLOUD[1] * k, 58.0)
+        middle = tuple(sum(at[d.key][i] for d in dots) / len(dots) for i in (0, 1))
+        return cloud(dots, middle, reach, talks, toward)
+    hub = dots[0] if dots[0].lead else None
+    mates = dots[1:] if hub is not None else dots
+    out = {hub.key: (0.0, 0.0)} if hub is not None else {}
+    if mates:
+        cell = Dot("", "", half=max(d.half for d in mates), above=max(d.above for d in mates), below=max(d.below for d in mates))
+        out |= seated(mates, slots(shape, len(mates), cell, hub), at, cell, talks)
+    return out
+
+
+def hull(spots: list[Spot]) -> list[Spot]:
+    """The corners round these, in turn."""
+    def side(way: list[Spot]) -> list[Spot]:
+        out: list[Spot] = []
+        for c in way:
+            while len(out) > 1 and ((out[-1][0] - out[-2][0]) * (c[1] - out[-2][1])
+                                    <= (out[-1][1] - out[-2][1]) * (c[0] - out[-2][0])):
+                out.pop()
+            out.append(c)
+        return out[:-1]
+    spots = sorted(set(spots))
+    return side(spots) + side(spots[::-1])
+
+
+def within(spot: Spot, corners: list[Spot]) -> bool:
+    return len(corners) > 2 and all((b[0] - a[0]) * (spot[1] - a[1]) > (b[1] - a[1]) * (spot[0] - a[0])
+                                    for a, b in zip(corners, [*corners[1:], corners[0]], strict=True))
+
+
+def middle_of(at: Mapping[str, Spot], dots: Mapping[str, Dot]) -> Spot:
+    """The middle of what these heads and their words cover."""
+    return ((min(x - dots[k].half for k, (x, _) in at.items()) + max(x + dots[k].half for k, (x, _) in at.items())) / 2,
+            (min(y - dots[k].above for k, (_, y) in at.items()) + max(y + dots[k].below for k, (_, y) in at.items())) / 2)
+
+
+def titled(at: Mapping[str, Spot], dots: Mapping[str, Dot]) -> dict[str, Dot]:
+    """The heads with room over each team's highest ones for its name."""
+    tops: dict[str, float] = {}
+    for key, (_, y) in at.items():
+        if team := dots[key].team:
+            tops[team] = min(tops.get(team, math.inf), y - dots[key].above)
+    return {k: replace(dots[k], above=dots[k].above + TITLE) if dots[k].team and y - dots[k].above < tops[dots[k].team] + TITLE
+            else dots[k] for k, (_, y) in at.items()}
+
+
+def in_shape(shape: str, team: str, at: Mapping[str, Spot], dots: Mapping[str, Dot],
+             talks: Mapping[tuple[str, str], int] | None = None) -> dict[str, Spot]:
+    """Where a team's heads go for a shape: about where the team is, or on the nearest free ground, nobody else moved.
+    Those pinned stay; a lead pinned has the shape round it. Only those who go are told."""
+    mates = {k: dots[k] for k in at if dots[k].team == team}
+    goes = {k for k, dot in mates.items() if dot.pinned is None}
+    lead = next((k for k, dot in mates.items() if dot.lead), None)
+    if not goes or len(mates) < 2:
+        return {}
+    here = {k: at[k] for k in mates if k in goes or k == lead}
+    toward = {mine: at[other] for pair in talks or {} for mine, other in (pair, pair[::-1])
+              if mine in here and other in at and dots[other].team != team and not dots[other].you}
+    new = shaped(shape, [mates[k] for k in here], here, talks, toward)
+    held = lead is not None and lead not in goes
+    (fx, fy), (tx, ty) = (new[lead], at[lead]) if held and lead is not None else (middle_of(new, mates), middle_of(here, mates))
+    new = {k: (x + tx - fx, y + ty - fy) for k, (x, y) in new.items() if k in goes}
+    there = {k: spot for k, spot in at.items() if k not in goes}
+    if held:  # it stays round its lead: those with no room there go beside it
+        for key in sorted(new, key=lambda k: math.dist(new[k], at[lead or k])):
+            there[key] = new[key] = free_near(dots[key], new[key], there, dots)
+        return new
+    others, own = titled(there, dots), titled(new, mates)
+    boxes = [(spot, others[k]) for k, spot in there.items()]
+
+    def free(dx: float, dy: float) -> bool:
+        return not any(overlap((x + dx, y + dy), own[k], spot, dot, BESIDE) for spot, dot in boxes for k, (x, y) in new.items())
+
+    round_them = hull(list(new.values()))
+    for rings, alone in ((range(16), True), (range(160), False)):  # nobody else among them, if that is not far off
+        for ring in rings:
+            turns = max(1, 6 * ring)
+            for i in range(turns):
+                turn = 2 * math.pi * i / turns
+                dx, dy = ring * 22.0 * math.cos(turn), ring * 18.0 * math.sin(turn)
+                if free(dx, dy) and not (alone and any(within((x - dx, y - dy), round_them) for (x, y), _ in boxes)):
+                    return {k: (x + dx, y + dy) for k, (x, y) in new.items()}
+    return new
+
+
+def all_in_shape(shape: str, at: Mapping[str, Spot], dots: Mapping[str, Dot],
+                 talks: Mapping[tuple[str, str], int] | None = None) -> dict[str, Spot]:
+    """Every team in a shape of its own, the largest first, each on free ground; the lone ones and you stay."""
+    teams: dict[str, int] = {}
+    for key in at:
+        if dots[key].team:
+            teams[dots[key].team] = teams.get(dots[key].team, 0) + 1
+    waiting = sorted(teams, key=lambda t: (-teams[t], t))
+    out: dict[str, Spot] = {}
+    for i, team in enumerate(waiting):
+        later = set(waiting[i + 1:])  # they find their own ground after it: only their pinned are in its way
+        now = {k: out.get(k, spot) for k, spot in at.items() if dots[k].team not in later or dots[k].pinned is not None}
+        out |= in_shape(shape, team, now, dots, talks)
+    return out
 
 
 # --- the homes and where they are drawn ----------------------------------------------------------------------------

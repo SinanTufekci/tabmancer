@@ -80,7 +80,19 @@ from .spaceflights import (  # noqa: F401  (some only for those who import them 
     StreamMote,
     UserShot,
 )
-from .spaceformation import Dot, Home, forces, home_key, lay_out, plan, settle, step_aside, through
+from .spaceformation import (
+    Dot,
+    Home,
+    all_in_shape,
+    forces,
+    home_key,
+    in_shape,
+    lay_out,
+    plan,
+    settle,
+    step_aside,
+    through,
+)
 from .spacemessages import EVERYONE, Messages, Wire, cross_wires, key_of, pair, said_in, waiting_mail
 from .spacepixels import Felt
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
@@ -128,6 +140,7 @@ FADED = 0.16  # what is left of a dot hover leaves out
 GLIDE = 0.17  # a share of its way to its place a head makes each frame
 PLAIN_SKY = (1200.0, 760.0)  # the ground the first layout fills, till the window's own is known
 SKY_ABOVE = 136.0  # what the canvas's bars take of its height
+ONE_BY_ONE = 2  # frames between two heads of a team setting out for its new shape, fewer when they are many
 AT_REST = 0.05  # world units: nearer its place than this is there
 SAID_STATES = ("working", "aside", "needs", "asks")  # the line under the name says what it does, or needs, not its model
 # A question's bubble (teamgraph.ASK: warm white, as nothing else here but you; dark words on it).
@@ -452,6 +465,7 @@ class Space:
     spots: dict[str, tuple[float, float]] = field(default_factory=dict)  # where each head stands, or is going
     homes: dict[str, Home] = field(default_factory=dict)  # where each lives, here now or not; each team's colour
     rosters: dict[str, tuple[str, list[str]]] = field(default_factory=dict)  # a team: when made, everyone on it
+    waits: dict[str, int] = field(default_factory=dict)  # frames till a head sets out (GraphSpace.shape)
 
     def alive(self) -> list[Node]:
         return [n for n in self.nodes.values() if n.gone is None]
@@ -521,6 +535,10 @@ class Space:
             if aim is None or n.key == self.ghost_key:
                 continue
             dx, dy = aim[0] - n.x, aim[1] - n.y
+            if self.waits.get(n.key, 0) > 0:
+                self.waits[n.key] -= 1
+                far = max(far, abs(dx), abs(dy))
+                continue
             n.x += dx * GLIDE
             n.y += dy * GLIDE
             far = max(far, abs(dx), abs(dy))
@@ -535,6 +553,7 @@ class Space:
                 n.x, n.y = n.fx, n.fy
             elif n.key in aims and n.key != self.ghost_key:
                 n.x, n.y = aims[n.key]
+        self.waits.clear()
         self.alpha = 0.0
 
 
@@ -637,6 +656,8 @@ class GraphSpace(Flights, QWidget):
         self.classic_homes: dict[str, Home] = self.space.homes  # the classic dock's, for as long as it is up
         self.canvas_homes: dict[str, Home] = {}  # the canvas's: kept across restarts (homes_changed)
         self.homes_told: dict = {}
+        self.shaped: dict[str, tuple[dict[str, Home], dict[str, Home]]] = {}  # a team put into a shape: before, after
+        self.shaped_all: set[str] = set()  # the teams the last shape for all of them was for
         self.laid: tuple = ()  # what the bodies were last arranged for: the same again moves nothing
         self.laid_size = PLAIN_SKY  # the ground they were laid out for
         self.moved = False  # something was put somewhere by hand: a new shape of the dock leaves all where it is
@@ -918,12 +939,79 @@ class GraphSpace(Flights, QWidget):
         """Tidy up: every head placed afresh over the open ground, those who talk near each other (the ones pinned by
         hand stay). Ctrl+Z puts them back."""
         self.moved_by_hand.emit("the tidying up", self.homes_now(), {})
+        self.shaped.clear()
         for key in [k for k in self.space.homes if not k.startswith("team:")]:
             del self.space.homes[key]
         if self.space.alive():
             self.arrange(force=True)
             self.fitting = True
             self.changed()
+
+    # --- a team into a shape
+
+    def can_shape(self, team: str = "") -> bool:
+        """Whether there is a team (this one) of two or more here to put into a shape."""
+        of: dict[str, list[bool]] = {}
+        for n in self.space.alive():
+            if n.team and team in ("", n.team):
+                of.setdefault(n.team, []).append(n.pinned)
+        return any(len(pins) > 1 and not all(pins) for pins in of.values())
+
+    def shape(self, shape: str, team: str = "") -> bool:
+        """A team (none named: every one) put into one of spaceformation.SHAPES, about where it is: its heads go there
+        one after another. They live there then as if dragged there by hand: nothing holds them in the shape."""
+        dots = {n.key: n.dot() for n in self.space.alive()}
+        at = {k: spot for k, spot in self.space.spots.items() if k in dots}
+        talks = self.space.talks()
+        new = in_shape(shape, team, at, dots, talks) if team else all_in_shape(shape, at, dots, talks)
+        if not new:
+            return False
+        teams = {dots[k].team for k in new}
+        before, homes = {t: self.homes_of(t) for t in teams}, self.homes_now()
+        self.space.waits.clear()
+        for t in teams:
+            hub = next((new.get(k, at[k]) for k in at if dots[k].team == t and dots[k].lead), None)
+            going = sorted((k for k in new if dots[k].team == t),
+                           key=lambda k, hub=hub: (not dots[k].lead, math.dist(new[k], hub) if hub else 0.0, k))
+            self.space.waits |= {k: int(i * min(ONE_BY_ONE, 14 / len(going))) for i, k in enumerate(going)}
+        self.space.put(new)
+        for t in teams:
+            was = self.shaped.get(t)  # one shape after another: the way back is to before the first
+            self.shaped[t] = (was[0] if was is not None and was[1] == before[t] else before[t], self.homes_of(t))
+        if not team:
+            self.shaped_all, self.fitting = teams, True
+        self.put_down(f"the new shape of {team}" if team else "the teams' new shapes", homes)
+        return True
+
+    def can_unshape(self, team: str = "") -> bool:
+        """Whether a team (none named: those last put into a shape together) has places to go back to."""
+        return any(t in self.shaped and self.shaped[t][0] != self.homes_of(t) for t in ([team] if team else self.shaped_all))
+
+    def unshape(self, team: str = "") -> bool:
+        """As it was before the shape."""
+        teams = [t for t in ([team] if team else sorted(self.shaped_all)) if self.can_unshape(t)]
+        if not teams:
+            return False
+        homes = self.homes_now()
+        for t in teams:
+            self.space.homes |= {k: replace(home) for k, home in self.shaped.pop(t)[0].items()}
+        self.arrange(force=True)
+        self.put_down(f"putting {team} back" if team else "putting the teams back", homes)
+        return True
+
+    def homes_of(self, team: str) -> dict[str, Home]:
+        keys = [home_key(n.key) for n in self.space.alive() if n.team == team]
+        return {k: replace(self.space.homes[k]) for k in keys if k in self.space.homes}
+
+    def put_down(self, words: str, homes: dict[str, Home]) -> None:
+        """Heads sent elsewhere by a click: drawn, saved and undone as after a drag. homes: as they were."""
+        self.moved = True
+        self.clear_ways()
+        self.changed()
+        self.tell_homes()
+        self.before_hand = homes, dict(self.pinned_positions)
+        self.tell_moved(words)
+        self.viewport_changed.emit()
 
     def set_pinned_positions(self, pins: dict[str, tuple[float, float]]) -> None:
         """Load saved session node pin positions and lock matching alive nodes in place."""
@@ -1654,6 +1742,7 @@ class GraphSpace(Flights, QWidget):
             self.canvas_mode = on
             self.space.canvas_mode = on
             self.space.homes = self.canvas_homes if on else self.classic_homes
+            self.shaped.clear()
             if self.space.alive():
                 self.arrange(force=True)
                 self.settle()
@@ -2930,14 +3019,14 @@ class GraphSpace(Flights, QWidget):
     def homes_now(self) -> dict[str, Home]:
         return {key: replace(home, order=list(home.order)) for key, home in self.space.homes.items()}
 
-    def tell_moved(self) -> None:
+    def tell_moved(self, words: str = "the move") -> None:
         """What a drag moved, as it was before: Ctrl+Z puts it back."""
         homes, pins = self.before_hand
         changed = {key: home for key, home in homes.items() if (now := self.space.homes.get(key)) is not None
                    and math.hypot(now.x - home.x, now.y - home.y) > 0.5}
         pinned = {sid: at for sid, at in pins.items() if self.pinned_positions.get(sid) != at}
         if changed or pinned:
-            self.moved_by_hand.emit("the move", changed, pinned)
+            self.moved_by_hand.emit(words, changed, pinned)
 
     def put_back(self, homes: dict[str, Home], pins: dict[str, tuple[float, float] | None]) -> None:
         """Homes and pins as they were (a pin that was none: taken out), the rest left as it is."""

@@ -24,6 +24,7 @@ from tabmancer import teambus, teams
 from tabmancer.desktop import frame, look
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import main as desktop_main
+from tabmancer.desktop.spaceshapes import BACK
 from tabmancer.sessions import Status
 
 look.fonts_for_offscreen()
@@ -580,3 +581,54 @@ def test_every_key_of_space_is_in_the_keys_list(qapp, window):
     window.canvas_run_key("Home")
     assert not space.fitting
     window.toggle_canvas_mode()
+
+
+def test_a_team_is_arranged_from_its_actions_the_menus_and_the_palette(qapp, window):
+    win, space, pill = window, window.teams.space, window.canvas.action_pill
+    lead = next(n for n in space.space.alive() if n.team and n.lead)
+    homes = space.homes_now()
+
+    def moved():
+        now = space.homes_now()
+        return any(math.dist((now[k].x, now[k].y), (h.x, h.y)) > 0.1 for k, h in homes.items())
+
+    space._emit_hover(lead.key)
+    assert pill.arrange_btn.isVisible() and not pill.shapes.isVisible()
+    over = pill.arrange_btn.mapTo(win.canvas, pill.arrange_btn.rect().center())
+    pill.arrange_btn.click()
+    assert pill.shapes.isVisible() and not pill.focus_btn.isVisible() and pill.geometry().contains(over)
+    back = pill.shapes.buttons[BACK]
+    assert not back.isEnabled()
+    pill.shapes.buttons["fan"].click()
+    at = pill.geometry()
+    assert moved() and pill.isVisible() and back.isEnabled()
+    space._emit_hover(lead.key)  # a reading tells it anew: the shapes stay open where they are
+    assert pill.shapes.isVisible() and pill.geometry() == at
+    back.click()
+    assert not moved() and not back.isEnabled()
+    pill.hide()
+    space._emit_hover(lead.key)
+    assert pill.focus_btn.isVisible() and not pill.shapes.isVisible()
+
+    def shapes_in(menu):
+        return next(a.menu() for a in menu.actions() if a.menu() is not None and a.text().startswith("Arrange"))
+
+    for open_menu in (lambda: win.team_menu(lead.team, QPoint(50, 50)),
+                      lambda: win.member_menu(lead.team, lead.session, QPoint(50, 50))):
+        open_menu()
+        acts = {a.text(): a for a in shapes_in(win.popup).actions()}
+        acts["Ring"].trigger()
+        assert moved()
+        win.popup.close()
+        win.canvas_undo()
+        assert not moved() and win.heard[-1] == f"Undone: the new shape of {lead.team}."
+    menu = QMenu()
+    win.canvas_arrange_menu(menu)
+    next(a for a in shapes_in(menu).actions() if a.text() == "Grid").trigger()
+    assert moved()
+    win.canvas_undo()
+    win.open_commands()
+    entry = next(c for c in win.command_bar.entries if c.words == "Arrange all teams: ring")
+    win.command_bar.hide()
+    win.run_command(entry)
+    assert moved()

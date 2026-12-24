@@ -164,6 +164,7 @@ from .rail import Rail, TokensPanel
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .spacebubble import AnswerCard
 from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
+from .spaceshapes import BACK, BACK_WORDS, NAMES, shape_icon
 from .stats import StatsDialog
 from .summaries import Summarizer
 from .table import Table, drawer_key
@@ -2169,6 +2170,11 @@ class MainWindow(QMainWindow):
         entries = [replace(entry, why=done_where(entry.key)) if not entry.enabled and entry.key in TERMINALS else entry
                    for entry in commands.commands(WINDOW_KEYS, HERE, ELSEWHERE)]
         entries += commands.view_jumps(VIEWS, VIEW_TIPS, self.view)
+        if self.in_canvas_space():
+            entries += [commands.Command("view", f"Arrange {f'team {team}' if team else 'all teams'}: {name.lower()}",
+                                         group="Space", target=f"arrange:{shape}:{team}")
+                        for team in dict.fromkeys((self.teams.space.focused or "", "")) if self.teams.space.can_shape(team)
+                        for shape, name in NAMES.items()]
         sessions = {}
         if self.snap is not None:
             entries += commands.team_jumps(self.snap.view.teams)
@@ -2184,6 +2190,9 @@ class MainWindow(QMainWindow):
             action = self.actions_by_key.get(command.key)
             if action is not None and action.isEnabled():
                 action.trigger()
+            return
+        if command.kind == "view" and command.target.startswith("arrange:"):
+            self.canvas_arrange(*command.target.split(":", 2)[1:])
             return
         if command.kind == "view":
             self.pick_view(command.target)
@@ -2221,6 +2230,8 @@ class MainWindow(QMainWindow):
         """A team header right-clicked in Canvas Space: pick the team and open its context menu."""
         self.pick_team(name)
         self.pick_menu(at)
+        if self.popup is not None:
+            self.canvas_arrange_menu(self.popup, name)
 
     def pick_member(self, team: str, session: str) -> None:
         """A member in the Teams panel's space: its session picked in the list (the Preview follows; d and H act
@@ -2268,6 +2279,8 @@ class MainWindow(QMainWindow):
                 pinned = self.teams.space.is_pinned(session)
                 pin_act = self.popup.addAction("Unpin position" if pinned else "Pin position")
                 pin_act.triggered.connect(partial(self.canvas_toggle_pin, session))
+                if team:
+                    self.canvas_arrange_menu(self.popup, team)
                 if team or has_rel:
                     if team:
                         intro_act = self.popup.addAction(f"Introduce team {team} (connect live)")
@@ -3872,7 +3885,32 @@ class MainWindow(QMainWindow):
         self.canvas.show_node_actions(team, session_id, mapped, live=live, context=context,
                                       can_unlink=can_unlink, can_introduce=can_introduce,
                                       pinned=bool(session_id) and self.teams.space.is_pinned(session_id),
-                                      team_has_closed=team_has_closed, status_text=status_text)
+                                      team_has_closed=team_has_closed, status_text=status_text,
+                                      can_arrange=bool(team) and self.teams.space.can_shape(team),
+                                      can_go_back=bool(team) and self.teams.space.can_unshape(team))
+
+    def canvas_arrange(self, shape: str, team: str = "", _checked: bool = False) -> None:
+        """A team (none named: every one) into a shape, or back to where it stood before (BACK)."""
+        space, who = self.teams.space, team or "The teams"
+        if shape == BACK:
+            if space.unshape(team):
+                self.say(f"{who}: as before.", 3)
+        elif space.shape(shape, team):
+            self.say(f"{who}: {NAMES[shape].lower()}. Drag anyone on from there; Ctrl+Z puts it back.", 4)
+        self.canvas.action_pill.shapes.set_back(space.can_unshape(self.canvas.action_pill.team))
+
+    def canvas_arrange_menu(self, menu: QMenu, team: str = "") -> None:
+        """The shapes in a menu: a team's, or the ground's for every team."""
+        space = self.teams.space
+        if not space.can_shape(team):
+            return
+        shapes = menu.addMenu(f"Arrange team {team}".replace("&", "&&") if team else "Arrange all teams")
+        for shape, name in NAMES.items():
+            shapes.addAction(shape_icon(shape), name).triggered.connect(partial(self.canvas_arrange, shape, team))
+        shapes.addSeparator()
+        back = shapes.addAction(BACK_WORDS)
+        back.setEnabled(space.can_unshape(team))
+        back.triggered.connect(partial(self.canvas_arrange, BACK, team))
 
     def canvas_answer(self, team: str, session_id: str) -> None:
         """A click on a question's bubble: the question opens there with its options (spacebubble) when it can be
@@ -3936,6 +3974,9 @@ class MainWindow(QMainWindow):
         self.say(f"{self.teams.space.name_of(session_id)} did not take the answer. Please answer in its tab.", 8, look.RED)
 
     def canvas_node_action(self, action: str, team: str, session_id: str) -> None:
+        if action.startswith("arrange:"):
+            self.canvas_arrange(action.removeprefix("arrange:"), team)
+            return
         if action == "start_team":
             if team:
                 self._start_team_by_name(team)
@@ -4005,6 +4046,7 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Fit space\tHome", self.teams.space.fit)
         menu.addAction("Tidy up (place everyone again)", self.teams.space.arrange_again)
+        self.canvas_arrange_menu(menu)
         if self.canvas_steps:
             menu.addAction(f"Undo {self.canvas_steps[-1].words}\tCtrl+Z", self.canvas_undo)
         pinned_n = len(self.teams.space.pinned_positions)

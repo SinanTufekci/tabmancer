@@ -237,6 +237,9 @@ with their eyes shut, or takes them away.
   takes the whole team along, `Alt` the lead alone. Put one down on another and only the one under it goes aside,
   to the nearest free spot. A new member comes up near its lead and moves nobody. `Tidy up` in the ground's menu
   lays everyone out afresh, only when you ask.
+- To tidy one team quickly, hover one of its faces, click `Arrange` and pick a shape: ring, fan, tree, row, column, grid
+  or a loose cloud. It takes that shape at once and is not held in it: drag anyone on from there. `As it was`, or
+  `Ctrl+Z`, puts it back.
 - **You** have a spot of your own, tied to the sessions you wrote to. Sessions of their own stand
   outside the teams, those of one project together.
 - **A link** is wider the more the two said to each other and brighter the more recently, with small
@@ -261,7 +264,7 @@ session on another to tie them with a dashed line of your own, or to make them a
 | click on a speech bubble | answer the question right there, or go to its tab when it cannot be answered from here |
 | `1`-`9`, `Enter`, `Esc` | with a question open: that option, send, close (what you typed is kept) |
 | right click on a dashed line | remove that link only |
-| right click on the ground | the menu: new session or team, `Tidy up`, undo, unpin all, cluster by project |
+| right click on the ground | the menu: new session or team, `Tidy up`, `Arrange all teams`, undo, unpin all, cluster by project |
 
 One message to several goes to a team's members over the team bus; it is typed into the tab of any
 other open session as soon as that one waits for you. Closed ones are left out, and tabmancer says so.

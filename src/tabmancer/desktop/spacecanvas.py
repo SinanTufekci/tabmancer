@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from .. import clis
 from . import bitpet, faces, look
 from .rail import Rail
+from .spaceshapes import ShapeRow
 
 GLASS_HOVER = look.LIFTED
 PILL_BG = look.RAISED
@@ -1391,10 +1392,19 @@ class NodeActionPill(GlassCard):
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self.hide)
 
-        row = QHBoxLayout(self)
-        row.setContentsMargins(4, 3, 4, 3)
+        whole = QHBoxLayout(self)
+        whole.setContentsMargins(4, 3, 4, 3)
+        whole.setSpacing(0)
+        self.actions = QWidget()
+        row = QHBoxLayout(self.actions)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
         self._row = row
+        self.shapes = ShapeRow(accent)  # in the actions' place once Arrange is clicked
+        self.shapes.hide()
+        whole.addWidget(self.actions)
+        whole.addWidget(self.shapes)
+        self.shapes.picked.connect(self._on_shape)
         r = look.RADIUS_SMALL
 
         def pill_btn(label: str, tip: str, slot, *, primary: bool = False, danger: bool = False) -> QPushButton:
@@ -1443,13 +1453,16 @@ class NodeActionPill(GlassCard):
         self.handover_btn = pill_btn("Handover", "Hand this session over to a fresh context (h)", self._on_handover)
         self.summary_btn = pill_btn("Summary", "Write or view AI summary (s)", self._on_summary)
         self.introduce_btn = pill_btn("Introduce", "Introduce open team members over the team bus so they can talk live", self._on_introduce)
+        self.arrange_btn = pill_btn("Arrange", "Put this team into a shape: a ring, a fan, a tree, rows… Everyone can be dragged "
+                                    "on from there", self._on_arrange)
         self.pin_btn = pill_btn("Pin", "Pin or unpin this node's position in Canvas Space", self._on_pin)
         self.unlink_btn = pill_btn("Unlink", "Detach from team or remove visual relation link", self._on_unlink)
         self.close_btn = pill_btn("Close", "Close or hide this session (x)", self._on_close, danger=True)
 
         row.addWidget(self.status_lbl)
         for b in (self.focus_btn, self.resume_btn, self.start_team_btn, self.reply_btn, self.handover_btn,
-                  self.summary_btn, self.introduce_btn, self.pin_btn, self.unlink_btn, self.close_btn):
+                  self.summary_btn, self.introduce_btn, self.arrange_btn, self.pin_btn, self.unlink_btn,
+                  self.close_btn):
             row.addWidget(b)
         self.hide()
 
@@ -1480,6 +1493,23 @@ class NodeActionPill(GlassCard):
     def _on_introduce(self) -> None:
         self._emit("introduce")
 
+    def _on_arrange(self) -> None:
+        """The shapes instead of the actions, under the pointer, till it goes: small, so that the team is seen."""
+        middle, room = self.arrange_btn.mapTo(self, self.arrange_btn.rect().center()).x() + self.x(), self.geometry()
+        self._show_shapes(True)
+        wide = min(room.width(), self.sizeHint().width())
+        self.setGeometry(max(room.left(), min(room.right() + 1 - wide, middle - wide // 2)), room.y(), wide, room.height())
+
+    def _show_shapes(self, on: bool) -> None:
+        self.actions.setVisible(not on)
+        self.shapes.setVisible(on)
+        self.layout().activate()
+
+    def _on_shape(self, shape: str) -> None:
+        """It stays open: another shape, or the way back, is one click on."""
+        if self.team:
+            self.action_triggered.emit(f"arrange:{shape}", self.team, self.session_id)
+
     def _on_pin(self) -> None:
         self._emit("pin")
 
@@ -1491,8 +1521,14 @@ class NodeActionPill(GlassCard):
 
     def show_for(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
                  can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
-                 team_has_closed: bool = False, bounds: QRect, status_text: str = "") -> None:
+                 team_has_closed: bool = False, bounds: QRect, status_text: str = "", can_arrange: bool = False,
+                 can_go_back: bool = False) -> None:
         self._hide_timer.stop()
+        self.shapes.set_back(can_go_back)
+        if can_arrange and self.shapes.isVisible() and (team, session_id) == (self.team, self.session_id):
+            return  # shapes being tried: it stays where it is, however the head goes
+        self._show_shapes(False)
+        self.arrange_btn.setVisible(can_arrange)
         self.team = team
         self.session_id = session_id
         self.live = live
@@ -1572,7 +1608,7 @@ class NodeActionPill(GlassCard):
             self.adjustSize()
             if self.sizeHint().width() > max_w:
                 for sec in (self.status_lbl, self.introduce_btn, self.unlink_btn, self.summary_btn,
-                            self.pin_btn, self.reply_btn):
+                            self.arrange_btn, self.pin_btn, self.reply_btn):
                     if sec.isVisibleTo(self):
                         sec.hide()
                         self.adjustSize()
@@ -1605,6 +1641,7 @@ class NodeActionPill(GlassCard):
 
     def hideEvent(self, event) -> None:
         self.hover_changed.emit(False)
+        self._show_shapes(False)
         super().hideEvent(event)
 
 
@@ -1893,13 +1930,15 @@ class SpaceCanvas(QWidget):
 
     def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
                           can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
-                          team_has_closed: bool = False, status_text: str = "") -> None:
+                          team_has_closed: bool = False, status_text: str = "", can_arrange: bool = False,
+                          can_go_back: bool = False) -> None:
         if self.mode != "space" or (not session_id and not (team and team_has_closed)):
             self.action_pill.hide()
             return
         self.action_pill.show_for(team, session_id, anchor, live=live, context=context,
                                   can_unlink=can_unlink, can_introduce=can_introduce, pinned=pinned,
-                                  team_has_closed=team_has_closed, bounds=self.rect(), status_text=status_text)
+                                  team_has_closed=team_has_closed, bounds=self.rect(), status_text=status_text,
+                                  can_arrange=can_arrange, can_go_back=can_go_back)
 
     def schedule_hide_node_actions(self) -> None:
         self.action_pill.schedule_hide()
