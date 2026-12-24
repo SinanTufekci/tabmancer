@@ -3,8 +3,9 @@ in git, and a click narrows every lane to one of them; under it the Tokens panel
 the Teams panel: the teams, each as a small live picture (TeamsPanel).
 
 The lines are the terminal dashboard's sidebar (viewmodel.project_rows): All projects first, then one
-per project in a stable alphabetical order, marked by its most urgent session (red waiting for you,
-green open, amber to continue), ± changes not committed and ↑ commits not pushed, and how many sessions
+per project in a stable alphabetical order, marked by its most urgent session (over Space in Space's colours, project_ways: red
+needs you, green your turn, blue at work, a ring open, amber to continue; beside the table in the table's: red waiting
+for you, green open, amber to continue), ± changes not committed and ↑ commits not pushed, and how many sessions
 it has in sight (with X, the hidden ones too). The project the list is narrowed to is lit; a click on it
 again (or on All projects) shows every project. Tab puts the keys on the list, as on the terminal's
 sidebar: ↑ ↓ narrow to the project above or below, Enter or → go back to the sessions, and x hides the
@@ -23,6 +24,7 @@ its height as the list grows, and moves and closes as the other panels do.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
@@ -32,6 +34,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QTo
 
 from .. import teams, teamwords, tokens
 from .. import viewmodel as VM
+from ..sessions import Exit, Session, folder_key
 from ..store import DashSnapshot
 from . import look, signs
 from .teamgraph import TeamGraph, calls
@@ -39,10 +42,16 @@ from .widgets import text_label
 
 ROW = 28  # a project's line
 RULE = 10  # the room of the rule under All projects
-MARKS = {"waiting": ("●", look.RED, "one waiting for you"), "open": ("●", look.GREEN, "open"),
+TABLE_MARKS = {"waiting": ("●", look.RED, "one waiting for you"), "open": ("●", look.GREEN, "open"),
+               "continue": ("▲", look.AMBER, "one to continue")}  # beside the table
+MARKS = {"needs": ("●", look.RED, "one needs you"), "waiting": ("●", look.GREEN, "one waiting for you"),
+         "working": ("●", look.BLUE, "one at work"), "open": ("○", look.QUIET, "open"),
          "continue": ("▲", look.AMBER, "one to continue")}
+WAYS = {"your-turn!": "needs", "your-turn": "waiting", "working": "working"}  # an open session's tone -> its mark
 SIGNS = {"±": (look.AMBER, "changes not committed"), "↑": (look.CYAN, "commits not pushed")}
-LEGEND = (("waiting", "your turn"), ("open", "open")), (("continue", "to continue"),)  # its lines: MARKS, then git
+LEGEND = ((("needs", "needs you"), ("waiting", "your turn")),
+          (("working", "at work"), ("continue", "to continue")))  # its lines: MARKS (an open one at rest says so in its tip), then git
+TABLE_LEGEND = (("waiting", "your turn"), ("open", "open")), (("continue", "to continue"),)
 TEAM_HINT = "a click: its card on the board"
 NO_TEAMS = "No teams yet: T makes one."
 WEEK_DAYS = 7
@@ -65,6 +74,19 @@ def project_rows(snap: DashSnapshot, show_hidden: bool = False) -> list[VM.Proje
     return VM.project_rows(shown, None, VM.project_signs(snap.view.projects))
 
 
+def project_ways(sessions: Iterable[Session]) -> dict[str, str]:
+    """Folder key -> its most urgent open session's mark (MARKS), as Space colours it: one that needs you or asks you
+    something, one whose turn is over, one at work; else open."""
+    order = list(MARKS)
+    out: dict[str, str] = {}
+    for session in sessions:
+        if session.exit is Exit.RUNNING:
+            way = "needs" if session.asks and not VM.at_limit(session) else WAYS.get(VM.state_of(session)[1], "open")
+            key = folder_key(session.cwd) or "?"
+            out[key] = min(out.get(key, way), way, key=order.index)
+    return out
+
+
 class ProjectList(QWidget):
     """The projects' lines, one picked: a click picks another, or every project again; with the keys
     (Tab), ↑ ↓ Home End pick the line above or below, and Enter or → go back to the sessions (left)."""
@@ -76,18 +98,28 @@ class ProjectList(QWidget):
         super().__init__()
         self.accent = accent
         self.rows: list[VM.ProjectRow] = []
+        self.ways: dict[str, str] = {}
+        self.in_space = False  # it lies over Space, not beside the table
         self.pick = VM.ALL_PROJECTS
         self._hovered: int | None = None
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # Tab comes here as the window's key, never by itself
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
 
-    def set(self, rows: list[VM.ProjectRow], pick: str) -> None:
-        if (rows, pick) == (self.rows, self.pick):
+    def set(self, rows: list[VM.ProjectRow], pick: str, ways: dict[str, str] | None = None) -> None:
+        """ways: project_ways, how the open ones among them stand."""
+        ways = ways or {}
+        if (rows, pick, ways) == (self.rows, self.pick, self.ways):
             return  # read again, the same: nothing is drawn
-        self.rows, self.pick = rows, pick
+        self.rows, self.pick, self.ways = rows, pick, ways
         self.setFixedHeight(int(self.top_of(len(rows))))
         self.update()
+
+    def mark(self, row: VM.ProjectRow) -> tuple[str, str, str] | None:
+        """The sign before it, its colour and what it says; None for none."""
+        if not self.in_space:
+            return TABLE_MARKS.get(row.mark)
+        return MARKS.get(self.ways.get(row.key, row.mark) if row.mark in ("waiting", "open") else row.mark)
 
     def top_of(self, index: int) -> float:
         return index * ROW + (RULE if index >= 1 else 0)
@@ -152,8 +184,8 @@ class ProjectList(QWidget):
 
     def tip(self, row: VM.ProjectRow) -> str:
         words = [f"{row.count} session{'s' if row.count != 1 else ''} in sight"]
-        if row.mark:
-            words.append(MARKS[row.mark][2])
+        if mark := self.mark(row):
+            words.append(mark[2])
         words += [SIGNS[sign][1] for sign in row.git if sign in SIGNS]
         if row.key == VM.ALL_PROJECTS:
             return f"{row.name}: {words[0]}"
@@ -214,15 +246,9 @@ class ProjectList(QWidget):
                 p.drawText(QRectF(right - sign_w, top, sign_w + 1, ROW), Qt.AlignmentFlag.AlignVCenter, sign)
                 right -= sign_w + 2
             left = 12.0
-            if row.mark in MARKS:
-                glyph, colour, _ = MARKS[row.mark]
+            if mark := self.mark(row):
+                glyph, colour, _ = mark
                 s = signs.size_for(fm)
-                if active:
-                    glow = QColor(colour)
-                    glow.setAlpha(42)
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(glow)
-                    p.drawEllipse(QPointF(left + s / 2, top + ROW / 2), s * 0.85, s * 0.85)
                 signs.draw(p, glyph, left + s / 2, top + ROW / 2, s, colour)
             if not first:
                 left += signs.room_for(fm)
@@ -249,7 +275,14 @@ class Legend(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
+        self.in_space = False
         self._sync_height(220)
+
+    def set_in_space(self, on: bool) -> None:
+        if on != self.in_space:
+            self.in_space = on
+            self._sync_height(self.width())
+            self.update()
 
     def _flow_lines(self, fm: QFontMetricsF, width: int) -> list[list[tuple[str, float, object]]]:
         """Lay out mark items + atomic git suffix into rows that wrap instead of clipping off the right."""
@@ -258,7 +291,7 @@ class Legend(QWidget):
         git_w = sum(fm.horizontalAdvance(sign) + 4 for sign in SIGNS) + 2 + fm.horizontalAdvance("git")
         groups: list[list[tuple[str, float, object]]] = [
             [("mark", mark_pad + fm.horizontalAdvance(words), (mark, words)) for mark, words in items]
-            for items in LEGEND
+            for items in (LEGEND if self.in_space else TABLE_LEGEND)
         ]
         groups[-1].append(("git", git_w, None))
         rows: list[list[tuple[str, float, object]]] = []
@@ -300,7 +333,7 @@ class Legend(QWidget):
             for kind, x, payload in row:
                 if kind == "mark":
                     mark, words = payload  # type: ignore[misc]
-                    glyph, colour, _ = MARKS[mark]
+                    glyph, colour, _ = (MARKS if self.in_space else TABLE_MARKS)[mark]
                     signs.draw(p, glyph, x + s / 2, y, s, colour)
                     p.setPen(QColor(look.QUIET))
                     p.drawText(QPointF(x + signs.room_for(fm) - 2, baseline), words)
@@ -654,7 +687,25 @@ class Rail(QScrollArea):
         self.setWidget(inside)
 
     def set(self, snap: DashSnapshot, project: str, show_hidden: bool = False) -> None:
-        self.projects.set(project_rows(snap, show_hidden), project)
+        shown = VM.in_sight(snap.sessions.values(), lambda s: s.session_id in snap.hidden, show_hidden)
+        self.projects.set(project_rows(snap, show_hidden), project, project_ways(shown))
+
+    def set_in_space(self, on: bool) -> None:
+        """Over Space the marks are Space's colours, beside the table the table's."""
+        self.legend.set_in_space(on)
+        if on != self.projects.in_space:
+            self.projects.in_space = on
+            self.projects.update()
+
+    def height_in(self, most: int, width: int) -> int:
+        """As tall as all its lines are at that width, or, where most is less, as the projects that fit whole are."""
+        sides = self.widget().layout().contentsMargins()
+        self.legend._sync_height(width - sides.left() - sides.right())
+        whole = self.widget().sizeHint().height()
+        if whole <= most:
+            return whole
+        fit = [end for n in range(1, len(self.projects.rows) + 1) if (end := sides.top() + int(self.projects.top_of(n - 1)) + ROW) <= most]
+        return fit[-1] if len(fit) > 2 else most
 
     def project_name(self, project: str) -> str:
         """The project picked, by its name in the list ('' for all of them)."""

@@ -62,6 +62,10 @@ tabmancer, and terminals in which a team listens, then run `uv tool install --fo
 - **`Enter` in the Preview's quick reply sends it.** The window's own `Enter` got there first and opened the
   session's tab instead, the words left in the box.
 - **Your own message's pixels have no lines between them** on a screen at 110, 125 or 150 %.
+- **The panels beside Space speak its colours.** One waiting for your next message was red in Projects and in the
+  Inspector and green in Space; now it is green in all of them, red is one that needs you, blue one at work. Beside the
+  table they keep the table's. Projects is as tall as its rows and cuts none in half, the glows round its dots are gone,
+  and the Inspector names the member you picked, not its project.
 
 ### Bit
 

@@ -152,7 +152,7 @@ from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
 from .closing import CloseDialog
 from .dockhead import DockHead
-from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer
+from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer, member_ids
 from .frame import KeysDialog, made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
@@ -1288,6 +1288,8 @@ class MainWindow(QMainWindow):
                 self.listing = False
 
     def _on_canvas_mode_changed(self, mode: str) -> None:
+        self.rail.set_in_space(self.in_canvas_space())
+        self.canvas.layout_huds()  # Projects' key has more marks in Space
         self.drawer.set_in_space(self.in_canvas_space())
         if mode == "list" and self._list_dirty:
             self._sync_list_widget()
@@ -1303,6 +1305,7 @@ class MainWindow(QMainWindow):
             self._list_dirty = True
         else:
             self._sync_list_widget(shown)
+        self.rail.set_in_space(self.in_canvas_space())
         self.rail.set(snap, self.project, self.show_hidden)
         self.token_panel.set(snap, self.project, self.rail.project_name(self.project))
         self.teams.set(snap)
@@ -3174,6 +3177,7 @@ class MainWindow(QMainWindow):
         if prev == "classic" and mode == "canvas":
             self._classic_hidden = {name for name, d in self.docks.items() if d.isHidden()}
         self.workspace_mode = mode
+        self.rail.set_in_space(self.in_canvas_space())
         if hasattr(self, "workspace_actions") and mode in self.workspace_actions:
             self.workspace_actions[mode].setChecked(True)
         if mode == "canvas":
@@ -3631,7 +3635,8 @@ class MainWindow(QMainWindow):
         if session is None:
             self.canvas.right_hud.set_target("Preview", can_reply=False)
             return
-        title = session.project or session.title or "Session"
+        whose = member_ids(snap.team_states).get(session.session_id)
+        title = whose[1] if whose is not None else session.project or session.title or "Session"
         if session.status is Status.RUNNING:
             bus = self._bus_member(session.session_id)
             if bus is not None:

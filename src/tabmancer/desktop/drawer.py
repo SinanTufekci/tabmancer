@@ -39,7 +39,7 @@ from ..store import DashSnapshot
 from . import look
 from .history import History
 from .summaries import Summarizer
-from .teamgraph import calls
+from .teamgraph import calls, state_line
 from .widgets import facts_html, last_words, text_label, tone_colour
 
 ROOM = 60  # the preview's room in characters, as the terminal's beside the list (said_rows clips to it)
@@ -141,13 +141,16 @@ def rows_html(rows: list[sessionwords.Row]) -> str:
     return f'<table cellspacing="0" cellpadding="0">{"".join(out)}</table>'
 
 
-def _status_badge_html(cell: sessionwords.Cell) -> str:
-    """Render a session status cell as a refined semantic tinted pill badge."""
+def _status_badge_html(cell: sessionwords.Cell, tone: str = "") -> str:
+    """Render a session status cell as a refined semantic tinted pill badge. tone: the session's, over
+    Space: there one whose turn is over is green, and red is one that needs you."""
     if isinstance(cell, str):
         words, colour = cell, look.TEXT
     else:
         words = "".join(w for w, _ in cell)
         colour = next((look.colour_of(s, look.TEXT)[0] for _, s in cell if s), look.TEXT)
+    if tone == "your-turn":
+        colour = look.GREEN
     tone_bg = {
         look.RED: look.BADGE_DANGER_BG,
         look.BLUE: look.BADGE_INFO_BG,
@@ -398,7 +401,8 @@ class Drawer(QScrollArea):
                          summaries=summarizer.summaries if summarizer is not None else {},
                          summarizing=summarizer.summarizing if summarizer is not None else frozenset(),
                          found=found, modes=self.modes, selected=self.ticked)
-        self.status.setText(_status_badge_html(view.status) + look.span("   " + view.means, look.MUTED))
+        tone = VM.state_of(session)[1] if self.in_space and session.exit is Exit.RUNNING else ""
+        self.status.setText(_status_badge_html(view.status, tone) + look.span("   " + view.means, look.MUTED))
         member = members.get(session.session_id)
         whose = f"{member[0]} · {member[1]}" if member else session.project
         self.name.setText(look.span(whose, f"bold {look.TEXT}"))
@@ -480,7 +484,8 @@ class Drawer(QScrollArea):
         for member in view.members:
             lines.append(look.span(member.name, f"bold {colours.get(member.name, look.TEXT)}")
                          + look.span("  ·  ", look.DIM)
-                         + look.span(teamwords.member_status_words(member), tone_colour(member.tone))
+                         + look.span(*(state_line(member) if space_mode else
+                                       (teamwords.member_status_words(member), tone_colour(member.tone))))
                          + look.span("  ·  ", look.DIM) + facts_html(member, leave_out_model=False)
                          + "<br>" + last_words(member, colours))
         self.said.setText("<br><br>".join(lines))

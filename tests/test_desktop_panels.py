@@ -345,3 +345,50 @@ def test_keybar_reflows_trailing_pairs_when_narrow_and_projectlist_tracks_hover(
     plist.close()
     plist.deleteLater()
     qapp.processEvents()
+
+
+def test_a_project_wears_the_state_space_gives_its_most_urgent_session(qapp, world) -> None:
+    """Red needs you, green waits for you, blue works; the panels are as tall as what they show."""
+    win = _open_window(qapp)
+    try:
+        win.resize(1660, 920)
+        qapp.processEvents()
+        projects = win.rail.projects
+
+        def colours() -> list[str]:
+            named = {row.name: row for row in projects.rows}
+            return [projects.mark(named[name])[1] for name in ("shop", "api-server", "cli-tool")]
+
+        assert colours() == [look.RED, look.GREEN, look.BLUE]
+        api = next(s.session_id for s in win.snap.sessions.values() if "Rate limiting" in (s.title or ""))
+        win.pick_member("", api)
+        assert look.GREEN in win.drawer.status.text() and look.RED not in win.drawer.status.text()
+        win.canvas.set_mode("list")  # beside the table: the table's colours
+        assert colours() == [look.RED, look.RED, look.GREEN]
+        assert look.RED in win.drawer.status.text()
+        win.canvas.set_mode("space")
+        assert colours() == [look.RED, look.GREEN, look.BLUE]
+        shop = next(state for name, state in win.snap.team_states.items() if name == "shop")
+        win._sync_right_hud(shop.sessions["tests"].session_id)
+        assert "TESTS" in win.canvas.right_hud.title.text()
+        left = win.canvas.left_hud
+        need = left.height_in(10_000, left.width())
+        assert left.height() == need == left.height_in(need, left.width()) > left.height_in(need - 60, left.width())
+    finally:
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
+
+
+def test_projects_is_as_tall_as_its_lines_from_the_first_layout(qapp, world) -> None:
+    win = _open_window(qapp)
+    try:
+        for size in ((1660, 920), (1660, 1100)):
+            win.resize(*size)
+            qapp.processEvents()
+            inside = win.rail.widget()
+            assert win.rail.viewport().height() == inside.height() == inside.sizeHint().height(), size  # nothing cut, no gap
+    finally:
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()

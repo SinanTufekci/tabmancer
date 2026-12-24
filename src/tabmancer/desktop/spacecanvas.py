@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from .. import clis
 from . import bitpet, faces, look
+from .rail import Rail
 
 GLASS_HOVER = look.LIFTED
 PILL_BG = look.RAISED
@@ -208,6 +209,7 @@ class LeftHud(GlassCard):
         head.addStretch(1)
         head.addWidget(self.collapse_btn)
         col.addLayout(head)
+        self.head = head
 
         self.rail_slot = QVBoxLayout()
         self.rail_slot.setContentsMargins(0, 0, 0, 0)
@@ -280,6 +282,7 @@ class LeftHud(GlassCard):
         self.tokens_box.setFixedHeight(118)
         tok_col.addWidget(self.tokens_box)
         col.addWidget(tok_card)
+        self.tokens_card = tok_card
 
         self.root.addWidget(self.expanded)
         self._rail_widget: QWidget | None = None
@@ -329,6 +332,17 @@ class LeftHud(GlassCard):
         if short_tok and short_tok != "counting…":
             parts.append(short_tok)
         self.pill.setText(" · ".join(parts))
+
+    def height_in(self, most: int, width: int) -> int:
+        """As tall as its projects need at that width, and no taller than most: then the last one in sight is a whole one."""
+        rail = self._rail_widget
+        if not isinstance(rail, Rail):
+            return min(most, 554 if not self.tokens_folded else 412)
+        column = self.expanded.layout()
+        sides = column.contentsMargins()
+        rest = (sides.top() + sides.bottom() + 2 * column.spacing() + self.head.sizeHint().height()
+                + self.tokens_card.sizeHint().height())
+        return rest + rail.height_in(most - rest, width - sides.left() - sides.right())
 
     def set_collapsed(self, collapsed: bool) -> None:
         if self.collapsed == collapsed:
@@ -976,6 +990,8 @@ class ActivityHud(GlassCard):
             btn.setFixedHeight(44)
             btn.clicked.connect(lambda _=False, k=item.key, t=item.is_team: self.item_clicked.emit(k, t))
             self.rows_box.addWidget(btn)
+        for index in range(self.rows_box.count()):
+            self.rows_box.itemAt(index).widget().show()  # now, not at the next turn of the loop: the panel is as tall as they are
         self.layout_changed.emit()
 
     def set_collapsed(self, collapsed: bool) -> None:
@@ -1937,9 +1953,7 @@ class SpaceCanvas(QWidget):
             lh = 34
         else:
             lw = min(LEFT_WIDTH, max(206, int(w * 0.22)))
-            max_h = max(240, h - SKY_TOP - 76)
-            pref = 554 if not self.left_hud.tokens_folded else 412
-            lh = min(max_h, pref)
+            lh = self.left_hud.height_in(max(240, h - SKY_TOP - 76), lw)
         left_rect = QRect(MARGIN, SKY_TOP, lw, lh)
         place(self.left_hud, left_rect)
         left_room = max(0, min(lw, top_band.left() - left_rect.left()))
@@ -1955,8 +1969,7 @@ class SpaceCanvas(QWidget):
                 ah = 34
             else:
                 aw = min(ACTIVITY_WIDTH, max(244, int(w * 0.24)))
-                rows_n = max(1, min(4, len(self.activity_hud._items)))
-                ah = min(max(126, h - SKY_TOP - 110), 54 + rows_n * 57)
+                ah = min(max(126, h - SKY_TOP - 110), self.activity_hud.expanded.sizeHint().height())
             act_rect = QRect(w - aw - MARGIN, SKY_TOP, aw, ah)
             place(self.activity_hud, act_rect)
             act_left = max(0, min(aw, top_band.right() + 1 - act_rect.left()))
