@@ -283,9 +283,15 @@ def history_notes(report: Report) -> list[Text]:
     """What the days told by the history (history.py) do not show."""
     if not report.archive:
         return []
-    out = [Text(f"{len(report.archive)} day{'s' * (len(report.archive) != 1)} of these come from the history "
-                "tabmancer keeps: their sessions' files are gone, so they count in the totals, by day and by "
-                "project, but not in the lists of sessions.", style=MUTED)]
+    partly = sum(day.part for day in report.archive.values())
+    out = []
+    if whole := len(report.archive) - partly:
+        out.append(Text(f"{whole} day{'s' * (whole != 1)} of these come from the history "
+                        "tabmancer keeps: their sessions' files are gone, so they count in the totals, by day and by "
+                        "project, but not in the lists of sessions.", style=MUTED))
+    if partly:
+        out.append(Text(f"On {partly} day{'s' * (partly != 1)} some sessions' files are gone: what they used comes from "
+                        "the history, the other sessions of those days are listed.", style=MUTED))
     if any(day.source == "claude" for day in report.archive.values()):
         out.append(Text("The days before tabmancer kept any come from Claude Code's own record (stats-cache.json): "
                         "their tokens by model, unsplit, their sessions and tool calls; not the time at work, "
@@ -501,14 +507,17 @@ def work_parts(report: Report, sessions: dict[str, Session], accent: str, cli_sp
     worked = sum(activity.day_seconds)
     active_days = sum(1 for s in activity.day_seconds if s > 0)
     lengths = [s for s in activity.session_seconds.values() if s > 0]
+    # Of the kept days only the number of sessions is known, not how long each ran.
+    count = stats.session_count(report) if report.archive else len(lengths)
+    of_those = f" (of the {len(lengths)} whose files are there)" if count > len(lengths) > 0 else ""
     out: list = [
         Text.assemble(("WHEN YOU WORK", f"bold {TEXT}"), (f" · {stats.span(report)}", MUTED)),
         Text.assemble((duration(worked), f"bold {accent}"), (" at work", MUTED),
                       (f" over {active_days} day{'s' * (active_days != 1)}", MUTED),
                       (f" ({duration(worked / active_days)} a day)" if active_days else "", MUTED),
-                      (f" · {len(lengths)} sessions", MUTED),
-                      (f" · a session runs {duration(sum(lengths) / len(lengths))} on average" if lengths else "",
-                       MUTED)),
+                      (f" · {count} sessions", MUTED),
+                      (f" · a session runs {duration(sum(lengths) / len(lengths))} on average{of_those}"
+                       if lengths else "", MUTED)),
         Text("Time at work counts the minutes in which the agent replied, with breaks over five minutes "
              "left out; sessions side by side count once.", style=MUTED),
     ]

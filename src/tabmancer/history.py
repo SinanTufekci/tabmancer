@@ -11,19 +11,21 @@ which its /stats command keeps (an internal format, read with care: anything une
 left out). It has, per day, the tokens by model (not split into cache reads, writes and the rest)
 and the sessions and tool calls; that is all such a day shows.
 
-history.attach(report) puts the kept days into a count where its files no longer tell the whole
-day, and collect() counts a period with them, or all of it (days=None).
+history.attach(report) puts the kept days into a count where its files no longer tell the whole day: what the
+files still tell stays theirs, sessions and names and all, and only what is missing comes from the history.
+collect() counts a period with them, or all of it (days=None).
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date
 
 from . import tokens
 from .config import read_json, write_json
-from .sessions import claude_dir, find_sessions
-from .tokens import Day, Report, Tokens
+from .sessions import claude_dir, find_sessions, folder_key
+from .tokens import Day, Report, Tokens, cut
 
 FILE = "history.json"
 FORMAT = 1
@@ -197,9 +199,58 @@ def first_day() -> date | None:
     return date.fromordinal(min(known)) if known else None
 
 
+def _less(kept: Tokens, counted: Tokens) -> Tokens:
+    return Tokens(*(max(0, a - b) for a, b in zip(_counts(kept), _counts(counted), strict=True)))
+
+
+def _within(parts: dict[str, Tokens], most: int) -> dict[str, Tokens]:
+    """The parts, together no more than `most`: one the files tell more of than was kept (a session that has moved
+    to another folder since) leaves too much for the others. The empty ones left out."""
+    numbers = iter(cut([n for use in parts.values() for n in _counts(use)], most))
+    cut_down = {name: Tokens(*(next(numbers) for _ in range(5))) for name in parts}
+    return {name: use for name, use in cut_down.items() if use.total}
+
+
+def missing(kept: Day, counted: Day) -> Day:
+    """What a kept day has that its files do not tell any more; `counted`: what they do. The two together come to
+    the day as it was kept, and nothing is less than none."""
+    if kept.source == "claude":  # its tokens are not split, so the files' are not either
+        plain = {model: Tokens(unsplit=use.total) for model, use in counted.models.items()}
+        counted = replace(counted, use=Tokens(unsplit=counted.use.total), models=plain)
+    most = max(0, kept.use.total - counted.use.total)
+    use = _within({"": _less(kept.use, counted.use)}, most).get("", Tokens())
+    models = _within({m: _less(u, counted.models.get(m, Tokens())) for m, u in kept.models.items()}, most)
+    told: dict[str, tuple[Tokens, int, float]] = {}
+    for folder, (used, count, seconds) in counted.projects.items():
+        had = told.get(folder_key(folder), (Tokens(), 0, 0.0))
+        both = Tokens(*_counts(had[0]))
+        both.add(used)
+        told[folder_key(folder)] = (both, had[1] + count, had[2] + seconds)
+    left = {folder: (_less(used, told[folder_key(folder)][0]), max(0, count - told[folder_key(folder)][1]),
+                     _over(seconds, told[folder_key(folder)][2])) if folder_key(folder) in told else (used, count, seconds)
+            for folder, (used, count, seconds) in kept.projects.items()}
+    shares = _within({folder: used for folder, (used, _, _) in left.items()}, most)
+    seconds = _over(kept.seconds, counted.seconds)
+    hours = [_over(a, b) for a, b in zip(kept.hours, counted.hours, strict=True)]
+    spread = min(1.0, seconds / sum(hours)) if any(hours) else 1.0
+    return Day(
+        use=use, models=models,
+        projects={folder: (shares.get(folder, Tokens()), count, spent) for folder, (_, count, spent) in left.items()
+                  if folder in shares or count or spent},
+        seconds=seconds, hours=[h * spread for h in hours], sessions=max(0, kept.sessions - counted.sessions),
+        tools={name: n for name, had in kept.tools.items() if (n := had - counted.tools.get(name, 0)) > 0},
+        calls=max(0, kept.calls - sum(counted.tools.values())) if kept.calls else 0,
+        source=kept.source, teams=kept.teams, part=True)
+
+
+def _over(kept: float, counted: float) -> float:
+    """The seconds over what the files tell; under one is only the rounding of what was kept."""
+    return kept - counted if kept - counted >= 1 else 0.0
+
+
 def attach(report: Report, kept: dict[int, Day] | None = None) -> Report:
-    """The kept days into a count, where its files tell less of the day than was kept (they are
-    gone, wholly or in part). Today is always the files'."""
+    """The kept days into a count, where its files tell less of the day than was kept: all of a day whose files are
+    gone, and of one they tell some of only what is missing. Today is always the files'."""
     kept = kept_days() if kept is None else kept
     today = date.today().toordinal()
     first, last = report.first.toordinal(), report.last.toordinal()
@@ -216,14 +267,14 @@ def attach(report: Report, kept: dict[int, Day] | None = None) -> Report:
             taken[ordinal] = day
     if not taken:
         return report
-    report.cells = {(sid, d): use for (sid, d), use in report.cells.items() if d not in taken}
-    report.events = [e for e in report.events if date.fromtimestamp(e.at).toordinal() not in taken]
-    report.archive = taken
+    told = {ordinal for _, ordinal in report.cells} | set(report.by_day)
+    report.archive = {ordinal: missing(day, report.day(ordinal)) if ordinal in told else day
+                      for ordinal, day in taken.items()}
     models: dict[str, Tokens] = {}
     for event in report.window_events():
         if event.use.total:
             models.setdefault(event.model, Tokens()).add(event.use)
-    for day in taken.values():
+    for day in report.archive.values():
         for model, use in day.models.items():
             models.setdefault(model, Tokens()).add(use)
     report.models = models

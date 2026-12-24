@@ -3,6 +3,8 @@ its team's colour there; your own sessions stand together; the days under them a
 everything on the page is as it was at that moment. A click on a team eases onto it, a click on a head or a name puts
 its facts on the right; the pointer over anything says its exact numbers. What it counts is statsplay.py's.
 
+By project a group is a project, its heads its sessions, the days whose files are gone one more.
+
 Nothing runs while it stands. In Calm motion, and with motion off, it plays day by day and goes to a team at once."""
 
 from __future__ import annotations
@@ -34,7 +36,6 @@ from .statsplay import (
     DAY,
     FADED,
     MARGIN,
-    NAMELESS,
     TITLE,
     WEEKDAYS,
     Facts,
@@ -147,7 +148,7 @@ class StatsSpace(QWidget):
         self.named.clear()
         self.bars.clear()
         if was is not None:
-            group = next((g for g in story.groups if (g.name, g.team) == (was[0].name, was[0].team)), None)
+            group = next((g for g in story.groups if (g.name, g.team, g.place) == (was[0].name, was[0].team, was[0].place)), None)
             if group is not None:
                 self.near = self.picked = group.key
                 if was[1] is not None:
@@ -174,7 +175,7 @@ class StatsSpace(QWidget):
     def go(self, t: float) -> None:
         """To a moment of the period."""
         if self.story is not None:
-            self.t = max(0.0, min(self.story.end, t))
+            self.t = max(self.story.start * DAY, min(self.story.end, t))
             self.update()
 
     def step(self, days: int) -> None:
@@ -203,7 +204,10 @@ class StatsSpace(QWidget):
 
     def speed(self) -> float:
         """Hours of the period in a second."""
-        return self.story.end / max(SHORTEST, min(LONGEST, self.story.end / DAY * A_DAY)) if self.story else 0.0
+        if self.story is None:
+            return 0.0
+        long = self.story.end - self.story.start * DAY
+        return long / max(SHORTEST, min(LONGEST, long / DAY * A_DAY))
 
     def pick(self, key: str) -> None:
         """A team eases onto it, a head shows its facts; '' is everything again."""
@@ -393,7 +397,8 @@ class StatsSpace(QWidget):
         """How it stood then: at work, waiting for its turn, or asleep once its team was gone."""
         if head.tally.tokens.just(self.t):
             return "working"
-        return "waiting" if group.team and self.t <= group.over else "idle"
+        awake = self.t <= group.over if group.team else group.place and head.tally.tokens.just(self.t, DAY)
+        return "waiting" if awake else "idle"
 
     def draw_group(self, p: QPainter, group: Group) -> None:
         s, much = self.cam[2], self.seen(group)
@@ -440,7 +445,8 @@ class StatsSpace(QWidget):
         x, y = box.center().x(), max(box.bottom() + 24, lowest + 18)
         p.setOpacity(much if group.key == self.near else much * self.inside(QPointF(x, y), 30.0))
         lit = group.key in (self.picked, self.hover)
-        say(p, x, y, group.name, 15, INK if group.team or lit else SOFT, SEMI if group.team else NORMAL, MIDDLE)
+        say(p, x, y, group.name, 15, INK if group.team or group.place or lit else SOFT,
+            SEMI if group.team or group.place else NORMAL, MIDDLE)
         say(p, x, y + 16, human(used), 13, mixed(group.tint, INK, 0.25).name(), side=MIDDLE)
         p.setOpacity(1.0)
 
@@ -466,7 +472,7 @@ class StatsSpace(QWidget):
         for head, at, r in sorted(ends, key=lambda e: (e[0].key != self.picked, -e[2])):
             if head.lead or not (group.team or close) or r < 8 and not close and head.key != self.picked:
                 continue
-            words = cut(head.name if group.team else head.project or head.name, 110, 12)
+            words = cut(head.name if group.team or group.place else head.project or head.name, 110, 12)
             for side in range(SIDES):
                 name = beside(at, r + (5.0 if head.key == self.picked else 0.0), wide(words, 12), side)
                 if ((close or room.contains(name)) and not any(name.intersects(other) for other in taken)
@@ -514,25 +520,32 @@ class StatsSpace(QWidget):
             at = QPointF(x + 13, y + 1)
             faces.head(p, at, 13, shown.cli, shown.tint, state, lead=shown.lead, seen=13)
             faces.eyes(p, at, 13, state, seen=13)
-            name, more = (head.name, group.name if group.team else head.project) if head else (group.name, "")
+            name, more = (head.name, group.name if group.team or group.place else head.project) if head else (group.name, "")
             more = more if more != name else ""
             room = SIDE - 40 - (wide(more, 14) + 10 if more else 0)
             end = say(p, x + 36, y + 6, name, 18, INK, SEMI, room=max(90.0, room))
             if more:
                 say(p, end + 8, y + 6, more, 14, DIM, room=right - end - 8)
-            of = group.tally.used(self.t) if head and group.team else whole.tokens
+            inside = "the team" if group.team else "the project" if group.place and group.key != "more" else ""
+            of = group.tally.used(self.t) if head and inside else whole.tokens
             say(p, x - 2, y + 56, human(facts.tokens), 36, INK, LIGHT)
             share = 100 * facts.tokens / of if of else 0
             part = f"{share:.0f}%" if share >= 1 or not share else "under 1%"
-            say(p, x, y + 76, f"tokens, {part} of {'the team' if head and group.team else 'all'}", 13, DIM)
+            say(p, x, y + 76, f"tokens, {part} of {inside if head and inside else 'all'}", 13, DIM)
             self.spots.append(Spot(QRectF(x, y + 22, SIDE, 58), tip=lambda n=facts.tokens: f"{n:,} tokens"))
             y += 102
-            if head is not None and head.session:
-                w = wide("show in the list", 13)
-                lit = self.hover == "list"
-                say(p, right, y - 26, "show in the list", 13, INK if lit else SOFT, side=RIGHT)
+            link = (("show in the list", "list", "Close the stats and show it (Enter)") if head is not None and head.session else
+                    ("this project alone", "project/" + group.key.removeprefix("at/"), "Every page counts this project alone")
+                    if head is None and group.place and group.key.startswith("at/") else
+                    ("this project alone", "project/" + head.key.removeprefix("at/"), "Every page counts this project alone")
+                    if head is not None and head.key.startswith("at/") else None)
+            if link is not None:
+                words, key, tip = link
+                w = wide(words, 13)
+                lit = self.hover == key
+                say(p, right, y - 26, words, 13, INK if lit else SOFT, side=RIGHT)
                 hair(p, right - w, y - 22.5, right, y - 22.5, SOFT if lit else "#4b4e56")
-                self.spots.append(Spot(QRectF(right - w - 6, y - 40, w + 12, 22), "list", lambda: "Close the stats and show it (Enter)"))
+                self.spots.append(Spot(QRectF(right - w - 6, y - 40, w + 12, 22), key, lambda tip=tip: tip))
             rows = [("at work", duration(facts.seconds)), ("sessions", f"{facts.sessions:,}"), ("days", f"{facts.days:,}")]
             if head is None and group.team:
                 rows.insert(0, ("members", f"{sum(h.tally.tokens.at(self.t) > 0 for h in group.heads)}"))
@@ -573,23 +586,24 @@ class StatsSpace(QWidget):
         return y + 14
 
     def draw_teams(self, p: QPainter, x: float, right: float, y: float, bottom: float) -> float:
-        rows = sorted(((g, g.tally.used(self.t)) for g in self.story.groups), key=lambda row: (not row[0].team, -row[1]))
+        rows = sorted(((g, g.tally.used(self.t)) for g in self.story.groups), key=lambda row: (not (row[0].team or row[0].place), row[0].key == "more", -row[1]))
         rows = [row for row in rows if row[1]]
         lines = [(g.name, human(n), g.key, lambda g=g: self.tip_group(g)) for g, n in rows]
         tints = [g.tint for g, _ in rows]
         rest = self.story.whole.used(self.t) - sum(n for _, n in rows) if self.story.nameless else 0
         if rest > len(rows):  # less is what rounding each of them left
-            lines.append((NAMELESS, human(rest), "", lambda: "\n".join(filter(None, (f"{rest:,} tokens", self.story.note)))))
+            lines.append((self.story.rest, human(rest), "", lambda: "\n".join(filter(None, (f"{rest:,} tokens", self.story.note)))))
             tints.append(FADED)
-        return self.block(p, x, right, y, bottom, "Teams" if any(g.team for g, _ in rows) else "Sessions", lines, tints)
+        places = any(g.place for g, _ in rows)
+        return self.block(p, x, right, y, bottom, "Projects" if places else "Teams" if any(g.team for g, _ in rows) else "Sessions", lines, tints)
 
     def draw_heads(self, p: QPainter, group: Group, x: float, right: float, y: float, bottom: float) -> float:
         rows = sorted(((h, h.tally.used(self.t)) for h in group.heads), key=lambda row: -row[1])
-        return self.block(p, x, right, y, bottom, "Members" if group.team else "Sessions",
+        return self.block(p, x, right, y, bottom, "Members" if group.team else "Projects" if group.key == "more" else "Sessions",
                           [(h.name, human(n), h.key, lambda h=h: self.tip_head(group, h)) for h, n in rows if n])
 
     def draw_lists(self, p: QPainter, facts: Facts, whole: bool, x: float, right: float, y: float, bottom: float) -> None:
-        if whole or len(facts.projects) > 1:
+        if (whole or len(facts.projects) > 1) and not any(group.place for group in self.story.groups):
             y = self.block(p, x, right, y, max(y + 22 + 3 * ROW, bottom - LISTS) if whole else bottom - LISTS, "Projects", [
                 (name, human(n), f"project/{key}", lambda n=n: f"{n:,} tokens\nA click counts this project alone")
                 for key, name, n in facts.projects])
@@ -613,7 +627,7 @@ class StatsSpace(QWidget):
 
     def day_x(self, t: float) -> float:
         at = self.track()
-        return at.left() + at.width() * t / (self.story.days * DAY)
+        return at.left() + at.width() * (t - self.story.start * DAY) / ((self.story.days - self.story.start) * DAY)
 
     def bars_of(self, lit: bool) -> QPixmap:
         """Every day's bars, kept: full, or stepped back for the days to come."""
@@ -622,11 +636,11 @@ class StatsSpace(QWidget):
             out = QPixmap(int(at.width() * ratio) + 1, int(at.height() * ratio) + 1)
             out.setDevicePixelRatio(ratio)
             out.fill(Qt.GlobalColor.transparent)
-            each = at.width() / self.story.days
+            each = at.width() / (self.story.days - self.story.start)
             gap = 2.0 if each > 14 else 1.0 if each > 4 else 0.0
             peak = max((sum(n for *_, n in day) for day in self.story.bars), default=0) or 1
             p = QPainter(out)
-            for i, day in enumerate(self.story.bars):
+            for i, day in enumerate(self.story.bars[self.story.start:]):
                 y = at.height()
                 for _, tint, n in day:
                     tall = n / peak * at.height()
@@ -639,7 +653,7 @@ class StatsSpace(QWidget):
 
     def draw_days(self, p: QPainter) -> None:
         story, at = self.story, self.track()
-        each = at.width() / story.days
+        each = at.width() / (story.days - story.start)
         px = at.right() if self.at_end() else self.day_x(self.t)
         p.drawPixmap(at.topLeft(), self.bars_of(False))
         p.save()
@@ -648,16 +662,16 @@ class StatsSpace(QWidget):
         p.restore()
         p.setPen(QPen(QColor("#2c2f36"), 1))
         p.drawLine(QPointF(at.left(), at.bottom() + 0.5), QPointF(at.right(), at.bottom() + 0.5))
-        today = min(story.days - 1, max(0, math.ceil(self.t / DAY - 1e-9) - 1))
-        shape = "%a %d" if story.days <= 31 and each > 44 else "%d %b"
+        today = min(story.days - 1, max(story.start, math.ceil(self.t / DAY - 1e-9) - 1))
+        shape = "%a %d" if story.days - story.start <= 31 and each > 44 else "%d %b"
         every = max(1, math.ceil((wide(f"{story.first:{shape}}", 12) + 14) / each))
         last = story.days - 1
-        own = at.left() + (today + 0.5) * each
+        own = at.left() + (today - story.start + 0.5) * each
         words = f"{story.day(today):{shape}}"
         half = wide(words, 12, SEMI) / 2
         own = max(at.left() + half, min(at.right() - half, own))
-        for i in range(last, -1, -every):
-            x = at.left() + (i + 0.5) * each
+        for i in range(last, story.start - 1, -every):
+            x = at.left() + (i - story.start + 0.5) * each
             other = f"{story.day(i):{shape}}"
             if i != today and abs(x - own) > half + wide(other, 12) / 2 + 6:
                 x = min(x, at.right() - wide(other, 12) / 2)
@@ -727,7 +741,8 @@ class StatsSpace(QWidget):
 
     def scrub(self, x: float) -> None:
         at = self.track()
-        self.go(clamp((x - at.left()) / at.width()) * self.story.days * DAY)
+        start = self.story.start
+        self.go((start + clamp((x - at.left()) / at.width()) * (self.story.days - start)) * DAY)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton or self.story is None:
@@ -776,7 +791,8 @@ class StatsSpace(QWidget):
         tip, key = "", ""
         if self.on_track(at):
             box = self.track()
-            tip = self.tip_day(min(self.story.days - 1, max(0, int((at.x() - box.left()) / box.width() * self.story.days))))
+            start, days = self.story.start, self.story.days
+            tip = self.tip_day(min(days - 1, max(start, start + int((at.x() - box.left()) / box.width() * (days - start)))))
             key = "days"
         elif (spot := self.spot_at(at)) is not None:
             key, tip = spot.key, spot.tip() if spot.tip else ""

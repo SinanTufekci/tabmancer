@@ -86,7 +86,7 @@ def test_it_shows_what_it_was_given_then_counts_the_period_again(qapp, faked):
     assert dialog.pills[1].isChecked() and dialog.count_words.text() == ""
     assert dialog.tabs.count() == len(PAGES) and dialog.timeline.use.days == 14 and dialog.space.story is not None
     dialog.tabs.setCurrentIndex(PAGES.index("report"))
-    assert "Press&nbsp;r" in shown_words(dialog.scrolls["report"])  # no report yet: how to get one
+    assert "Nothing written yet" in shown_words(dialog.scrolls["report"])  # no report yet: how to get one
     dialog.recounted(dialog.turn - 1, None, None)  # an older count, back late: dropped, never read
     assert dialog.period == 14
     dialog.close()
@@ -297,12 +297,12 @@ def test_the_tokens_page_compares_only_with_a_week_that_had_something():
 
 def test_a_count_that_fails_says_so_and_another_can_be_picked(qapp, lived, monkeypatch):
     dialog = lively(qapp, lived)
-    real = S.story_of
+    real = S.stories_of
 
     def broken(*args):
         raise ValueError("a file read half")
 
-    monkeypatch.setattr(S, "story_of", broken)
+    monkeypatch.setattr(S, "stories_of", broken)
     dialog.pick_period(30)
     settle(qapp, dialog)
     assert not dialog.counting and dialog.count_words.text() == "" and "a file read half" in dialog.note.text()
@@ -311,7 +311,7 @@ def test_a_count_that_fails_says_so_and_another_can_be_picked(qapp, lived, monke
     dialog.pick_project(key)
     settle(qapp, dialog)
     assert dialog.project == "" and dialog.project_btn.text() == "all projects"  # and can be picked again
-    monkeypatch.setattr(S, "story_of", real)
+    monkeypatch.setattr(S, "stories_of", real)
     dialog.pick_period(30)
     settle(qapp, dialog)
     assert dialog.period == 30 and dialog.timeline.use.days == 30

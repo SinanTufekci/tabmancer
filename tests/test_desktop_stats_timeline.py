@@ -291,7 +291,9 @@ def test_ninety_days_say_since_when_the_names_are_known(page):
     day = next(iter(use.nameless))
     shown.open_day(day, kept=True)
     head, found, none = shown._done()
-    assert head and not found and "only its sums are kept" in none
+    assert head and not found and not none
+    known = {s.what for s in spots(shown, "project") if s.box.top() < shown._foot() - 20}
+    assert known and known <= set(use.by_day[day].projects)  # what is known of it instead
     assert not [s for s in spots(shown, "hour") if s.what // 24 == day]  # no hour is made up for it
 
 

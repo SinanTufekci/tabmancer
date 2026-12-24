@@ -75,6 +75,18 @@ def human(count: float) -> str:
     return f"{count:.0f}"
 
 
+def cut(amounts: list[int], most: int) -> list[int]:
+    """The amounts, each less by its share where they come to more than `most` together; else as they are."""
+    have = sum(amounts)
+    if have <= most:
+        return amounts
+    out = [n * max(0, most) // have for n in amounts]
+    short = max(0, most) - sum(out)  # what the rounding took: to the largest
+    for i in sorted(range(len(out)), key=lambda i: -amounts[i])[:short]:
+        out[i] += 1
+    return out
+
+
 def scaled(count: float) -> tuple[float, str, int]:
     """A count as (number, unit word, decimals) for a big-digit display: 2.1 billion, 612 million."""
     for size, word in ((1e9, "billion"), (1e6, "million"), (1e3, "thousand")):
@@ -128,6 +140,9 @@ class Day:
     calls: int = 0  # tool calls, where only their number is known
     source: str = "tabmancer"  # or "claude": from ~/.claude/stats-cache.json
     teams: dict | None = None  # whose work it was and in which hours (teamstats.kept); None: not kept
+    # In a count's archive: this is what the files no longer tell of a day they still tell some of. `teams` is the
+    # whole day's all the same (teamstats.period takes off what the files tell: that needs the sessions' names).
+    part: bool = False
 
 
 @dataclass
@@ -141,8 +156,8 @@ class Report:
     folders: dict[str, str] = field(default_factory=dict)  # session id -> the folder it was last in
     clis: dict[str, str] = field(default_factory=dict)  # session id -> claude or codex
     events: list[Event] = field(default_factory=list)  # every event, oldest first, whole life
-    # Days of the window told by the history instead (history.attach): their sessions' files are gone,
-    # wholly or in part. Their cells and events are left out, so nothing is counted twice.
+    # What the history tells of the window's days (history.attach): a day whose sessions' files are gone, or of one
+    # they still tell some of (Day.part) only what is missing. So cells and events and this add up, nothing twice.
     archive: dict[int, Day] = field(default_factory=dict)  # day ordinal -> Day
     whole: bool = False  # from the first day anything was kept: all time (history.collect(None))
 
@@ -246,29 +261,58 @@ class Report:
 
     def wall_seconds_by(self, groups: dict[str, set[str]]) -> dict[str, float]:
         """wall_seconds for each group of sessions (a project's), the events gone through once."""
+        spans = self._stretches
+        return {key: _merged([span for sid in ids for span in spans.get(sid, ())], self.start, float("inf"))
+                for key, ids in groups.items()}
+
+    @cached_property
+    def _stamps(self) -> dict[str, list[int]]:
+        """session -> when it replied in the window. Kept, as by_day and what is made of them: the pages of the stats
+        ask for them a dozen times each. A report's events do not change once it is counted."""
         start = self.start
-        group_of = {sid: key for key, ids in groups.items() for sid in ids}
-        stamps: dict[str, dict[str, list[int]]] = {}
+        out: dict[str, list[int]] = {}
         for event in self.events:
             if event.at >= start:
-                key = group_of.get(event.session)
-                if key is not None:
-                    stamps.setdefault(key, {}).setdefault(event.session, []).append(event.at)
-        return {key: _wall(stamps.get(key, {}), start, float("inf")) for key in groups}
+                out.setdefault(event.session, []).append(event.at)
+        for times in out.values():
+            times.sort()
+        return out
+
+    @cached_property
+    def _stretches(self) -> dict[str, list[tuple[float, float]]]:
+        return {sid: _spans({sid: times}) for sid, times in self._stamps.items()}
+
+    def session_seconds(self, sid: str) -> float:
+        """A session's time at work in the window."""
+        return sum(stop - start for start, stop in self._stretches.get(sid, ()))
 
     @cached_property
     def activity(self) -> Activity:
+        """What the files tell and what the history adds to it."""
+        told = self._told
+        out = Activity(list(told.day_seconds), [list(row) for row in told.slot_seconds], told.session_seconds,
+                       list(told.sessions_per_day), [list(row) for row in told.day_hours])
+        for day, kept in self.archive.items():
+            index = day - self.first.toordinal()
+            if 0 <= index < self.days:
+                out.day_seconds[index] += kept.seconds
+                out.sessions_per_day[index] += kept.sessions
+                weekday = date.fromordinal(day).weekday()
+                for hour, seconds in enumerate(kept.hours[:24]):
+                    out.day_hours[index][hour] += seconds
+                    out.slot_seconds[weekday][hour] += seconds
+        return out
+
+    @cached_property
+    def _told(self) -> Activity:
+        """The activity of the sessions whose files are there."""
         start = self.start
         day0 = self.first.toordinal()
-        stamps: dict[str, list[int]] = {}
-        for event in self.events:
-            if event.at >= start:
-                stamps.setdefault(event.session, []).append(event.at)
+        stamps = self._stamps
         spans: list[tuple[float, float]] = []
         per_session: dict[str, float] = {}
         active_days: list[set[str]] = [set() for _ in range(self.days)]
         for sid, times in stamps.items():
-            times.sort()
             previous = None
             for moment in times:
                 gap = moment - previous if previous is not None else None
@@ -301,17 +345,7 @@ class Report:
                     day_hours[index][local.hour] += piece
                 slots[local.weekday()][local.hour] += piece
                 moment += piece
-        per_day = [len(s) for s in active_days]
-        for day, kept in self.archive.items():
-            index = day - day0
-            if 0 <= index < self.days:
-                day_seconds[index] += kept.seconds
-                per_day[index] += kept.sessions
-                weekday = date.fromordinal(day).weekday()
-                for hour, seconds in enumerate(kept.hours[:24]):
-                    day_hours[index][hour] += seconds
-                    slots[weekday][hour] += seconds
-        return Activity(day_seconds, slots, per_session, per_day, day_hours)
+        return Activity(day_seconds, slots, per_session, [len(s) for s in active_days], day_hours)
 
     def week_against_last(self) -> tuple[dict, dict] | None:
         """This week (today and the six days before) against the seven before; None if the
@@ -334,6 +368,18 @@ class Report:
         return weeks[0], weeks[1]
 
 
+    @cached_property
+    def by_day(self) -> dict[int, list[Event]]:
+        """The window's replies by day."""
+        out: dict[int, list[Event]] = {}
+        starts: dict[int, int] = {}  # a quarter of an hour since the epoch -> its day by the clock
+        for event in self.window_events():
+            slot = event.at // 900
+            if slot not in starts:
+                starts[slot] = date.fromtimestamp(event.at).toordinal()
+            out.setdefault(starts[slot], []).append(event)
+        return out
+
     def day(self, ordinal: int) -> Day:
         """One day of the window as the history keeps it: from the sessions' replies that day."""
         begin = datetime.combine(date.fromordinal(ordinal), time.min).timestamp()
@@ -344,12 +390,11 @@ class Report:
         by_session: dict[str, Tokens] = {}
         stamps: dict[str, list[int]] = {}
         tools: Counter[str] = Counter()
-        for event in self.events:
-            if begin <= event.at < end:
-                stamps.setdefault(event.session, []).append(event.at)
-                tools.update(event.tools)
-                if event.use.total:
-                    out.models.setdefault(event.model, Tokens()).add(event.use)
+        for event in self.by_day.get(ordinal, ()):
+            stamps.setdefault(event.session, []).append(event.at)
+            tools.update(event.tools)
+            if event.use.total:
+                out.models.setdefault(event.model, Tokens()).add(event.use)
         for (sid, day), use in self.cells.items():
             if day == ordinal:
                 by_session[sid] = use
@@ -369,12 +414,16 @@ class Report:
 
 def _wall(stamps: dict[str, list[int]], begin: float, end: float) -> float:
     """Time at work between begin and end for these sessions together, side by side counted once."""
-    total, reach = 0.0, float("-inf")
-    for start, stop in sorted(_spans(stamps)):
-        start, stop = max(start, reach, begin), min(stop, end)
-        if stop > start:
-            total += stop - start
-        reach = max(reach, stop)
+    return _merged(_spans(stamps), begin, end)
+
+
+def _merged(spans: list[tuple[float, float]], begin: float, end: float) -> float:
+    total, reach = 0.0, begin
+    for start, stop in sorted(spans):
+        stop = min(stop, end)
+        if stop > reach:
+            total += stop - max(start, reach)
+            reach = stop
     return total
 
 

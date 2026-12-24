@@ -6,8 +6,10 @@ first page, and desktop/statsspace.py, the Teams tab).
 
 A session is a team's by what tabmancer named it: a saved team's member (teams.member_of), one that left it
 since, or, for a team you have removed, by its name, <team>-<member>, beside a <team>-lead in the same folder.
-A day whose session files are gone is told by the history (history.py): with its teams and hours when it was kept
-by this version or a later one, else as `nameless`: tokens only.
+What the files of a day do not tell any more comes from the history (history.py): with its teams and hours when it
+was kept by this version or a later one. Older days kept no names (`nameless`), but their projects, models, tools
+and hours at work: DayUse has what is known of each day and says what is not, ProjectUse reads the whole period by
+project.
 
 Hours are counted from the first midnight of the period (day * 24 + hour of the day), days from 0."""
 
@@ -16,13 +18,13 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 from . import stats, teams
 from .agy import TEAM_TAG
 from .sessions import Session, folder_key
-from .tokens import Report, Tokens, human
+from .tokens import Day, Event, Report, Tokens, _wall, cut, human
 
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)+")  # as tabmancer names a member's session
 LEAD = "lead"
@@ -92,8 +94,42 @@ class TeamUse:
 
 
 @dataclass
+class DayUse:
+    """One day, the same whether its files are there or the history tells it. What is named in `lacks` is not known
+    for some of its work: what is there is right, but comes to less than the day."""
+
+    use: Tokens = field(default_factory=Tokens)
+    seconds: float = 0.0  # time at work, side by side counted once
+    sessions: int = 0
+    projects: dict[str, Tokens] = field(default_factory=dict)  # folder key -> tokens
+    models: dict[str, Tokens] = field(default_factory=dict)  # full name -> tokens
+    hours: dict[int, int] = field(default_factory=dict)  # hour of the day -> tokens
+    work: list[float] = field(default_factory=lambda: [0.0] * 24)  # seconds at work in each hour of the day
+    tools: dict[str, int] = field(default_factory=dict)  # as PeriodUse.tools has them
+    gone: int = 0  # tokens whose files are not there any more
+    lacks: frozenset[str] = frozenset()  # of teams, projects, models, kinds, hours, work, tools
+
+
+@dataclass
+class ProjectUse:
+    """One project's share of the period, as TeamUse is a team's. All of them together = total."""
+
+    key: str  # folder key; "" for what nobody kept a project of
+    name: str
+    folder: str
+    use: Tokens = field(default_factory=Tokens)
+    seconds: float = 0.0  # its sessions side by side counted once
+    sessions: int = 0  # the kept days' too, which have no ids: there one counts on each of its days
+    ids: list[str] = field(default_factory=list)  # into PeriodUse.sessions, most tokens first
+    days: dict[int, int] = field(default_factory=dict)  # day -> tokens
+    hours: dict[int, int] = field(default_factory=dict)  # hour of the period -> tokens, as far as known
+    day_seconds: dict[int, float] = field(default_factory=dict)  # day -> time at work
+    teams: dict[str, int] = field(default_factory=dict)  # TeamUse.key -> tokens; "": no team's, or not known whose
+
+
+@dataclass
 class PeriodUse:
-    """The period. teams + alone + unknown + nameless = total."""
+    """The period. teams + alone + unknown + nameless = total, and so are by_day and project_lanes."""
 
     first: date
     days: int
@@ -104,12 +140,17 @@ class PeriodUse:
     day_seconds: list[float] = field(default_factory=list)  # time at work, side by side counted once
     day_sessions: list[int] = field(default_factory=list)
     session_count: int = 0
-    session_seconds: float = 0.0  # a session's, on average
+    session_seconds: float = 0.0  # a session's, on average, of those whose files are there
+    timed_sessions: int = 0  # how many those are
     teams: list[TeamUse] = field(default_factory=list)  # most tokens first
     sessions: dict[str, SessionUse] = field(default_factory=dict)
     alone: MemberUse = field(default_factory=lambda: MemberUse(""))  # what no team did, as one
     unknown: MemberUse = field(default_factory=lambda: MemberUse(""))  # sessions with no name left to tell by
-    nameless: dict[int, int] = field(default_factory=dict)  # day -> tokens, where only the day's sum was kept
+    nameless: dict[int, int] = field(default_factory=dict)  # day -> tokens, where nobody kept whose they were
+    by_day: list[DayUse] = field(default_factory=list)
+    project_lanes: list[ProjectUse] = field(default_factory=list)  # most tokens first
+    began: int = 0  # the first day with a token
+    archive: dict[int, Day] = field(default_factory=dict)  # report.archive, with `teams` only what the files lack
     projects: list[tuple[str, str, Tokens]] = field(default_factory=list)  # (folder key, name, use), most first
     models: list[tuple[str, int]] = field(default_factory=list)  # (full name, tokens)
     clis: list[tuple[str, int]] = field(default_factory=list)  # (key, tokens), the kept days left out
@@ -124,6 +165,11 @@ class PeriodUse:
     @property
     def active_days(self) -> int:
         return sum(1 for s, n in zip(self.day_seconds, self.daily, strict=True) if s > 0 or n)
+
+    @property
+    def sessions_before(self) -> int:
+        """Sessions counted on the days before the first token: of those only their number is known."""
+        return sum(self.day_sessions[:self.began])
 
     @property
     def in_teams(self) -> int:
@@ -168,13 +214,13 @@ def period(report: Report, sessions: dict[str, Session], saved: dict[str, teams.
         report.first, report.days, report.whole, now=(report.days - 1) * 24 + datetime.now().hour, total=report.total(),
         daily=[use.total for use in report.daily()], day_seconds=list(activity.day_seconds),
         day_sessions=list(activity.sessions_per_day), session_count=stats.session_count(report),
-        session_seconds=sum(lengths) / len(lengths) if lengths else 0.0,
+        session_seconds=sum(lengths) / len(lengths) if lengths else 0.0, timed_sessions=len(lengths),
         projects=[(folder_key(row["folder"]), row["project"], row["tokens"]) for row in stats.per_project(report, sessions)],
         models=models.most_common(), clis=[(row["cli"], row["tokens"].total) for row in stats.per_cli(report)],
         tools=stats.tools(report, tagged=len(set(report.clis.values())) > 1), records=stats.records(report, sessions),
         before=before)
     out.sessions = _sessions(report, sessions)
-    placed = _placed({sid: sessions[sid] for sid in out.sessions if sid in sessions}, saved)
+    placed = _placed({sid: sessions[sid] for sid in out.sessions if sid in sessions}, saved, _once(report))
     found: dict[str, TeamUse] = {}
     of_team: dict[str, set[str]] = defaultdict(set)
     of_member: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -200,7 +246,8 @@ def period(report: Report, sessions: dict[str, Session], saved: dict[str, teams.
         for member in team.members:
             for sid in member.ids:
                 model_of[id(member)][out.sessions[sid].model] += out.sessions[sid].use.total
-    for ordinal, day in report.archive.items():
+    out.archive = _left(report, sessions, saved)
+    for ordinal, day in out.archive.items():
         at_day = ordinal - first
         if not 0 <= at_day < report.days:
             continue
@@ -242,7 +289,161 @@ def period(report: Report, sessions: dict[str, Session], saved: dict[str, teams.
                     mine[at_] = mine.get(at_, 0) + count
         team.members.sort(key=lambda m: (not m.lead, -m.use.total))
     out.teams = sorted(found.values(), key=lambda t: -t.use.total)
+    out.began = next((i for i, count in enumerate(out.daily) if count), 0)
+    replies = report.by_day
+    out.by_day = _by_day(report, sessions, out, replies)
+    out.project_lanes = _by_project(report, sessions, out, replies)
     return out
+
+
+def _by_day(report: Report, sessions: dict[str, Session], use: PeriodUse, replies: dict[int, list[Event]]) -> list[DayUse]:
+    first, activity = report.first.toordinal(), report.activity
+    many = len(set(report.clis.values())) > 1
+    daily = report.daily()
+    out = [DayUse(daily[i], activity.day_seconds[i], activity.sessions_per_day[i], work=list(activity.day_hours[i]))
+           for i in range(report.days)]
+    key_of = {sid: folder_key(one.folder) for sid, one in use.sessions.items()}
+    for (sid, ordinal), count in report.cells.items():
+        if 0 <= ordinal - first < report.days:
+            out[ordinal - first].projects.setdefault(key_of[sid], Tokens()).add(count)
+    for one in use.sessions.values():
+        for hour, count in one.hours.items():
+            hours = out[hour // 24].hours
+            hours[hour % 24] = hours.get(hour % 24, 0) + count
+    for ordinal, events in replies.items():
+        if not 0 <= ordinal - first < report.days:
+            continue
+        day = out[ordinal - first]
+        for event in events:
+            if event.use.total:
+                day.models.setdefault(event.model, Tokens()).add(event.use)
+            for name in event.tools:
+                name = stats.tool_group(name)
+                name = stats.tool_label(name, stats.cli_of(event.session, report)) if many else name
+                day.tools[name] = day.tools.get(name, 0) + 1
+    for ordinal, kept in use.archive.items():
+        if not 0 <= ordinal - first < report.days:
+            continue
+        day = out[ordinal - first]
+        much = day.gone = kept.use.total
+        for folder, (count, _, _) in kept.projects.items():
+            day.projects.setdefault(folder_key(folder), Tokens()).add(count)
+        for model, count in kept.models.items():
+            day.models.setdefault(model, Tokens()).add(count)
+        for name, calls in kept.tools.items():
+            day.tools[stats.tool_group(name)] = day.tools.get(stats.tool_group(name), 0) + calls
+        told = 0
+        for row in kept.teams["rows"] if kept.teams else ():
+            for hour, count in row["hours"].items():
+                day.hours[int(hour)] = day.hours.get(int(hour), 0) + count
+                told += count
+        timeless = kept.source == "claude"
+        day.lacks = frozenset(what for what, so in (
+            ("teams", much and kept.teams is None),
+            ("projects", sum(count.total for count, _, _ in kept.projects.values()) < much),
+            ("models", sum(count.total for count in kept.models.values()) < much),
+            ("kinds", kept.use.unsplit), ("hours", told < much), ("work", timeless and (much or kept.sessions)),
+            ("tools", kept.calls or (much and not kept.models and not kept.tools))) if so)
+    return out
+
+
+def _by_project(report: Report, sessions: dict[str, Session], use: PeriodUse,
+                replies: dict[int, list[Event]]) -> list[ProjectUse]:
+    first = report.first.toordinal()
+    lanes = {folder_key(row["folder"]): ProjectUse(
+        folder_key(row["folder"]), row["project"], row["folder"], row["tokens"], row["seconds"], row["sessions"])
+        for row in stats.per_project(report, sessions)}
+
+    def more(mine: dict, theirs: dict) -> None:
+        for at, count in theirs.items():
+            mine[at] = mine.get(at, 0) + count
+
+    key_of = {sid: folder_key(one.folder) for sid, one in use.sessions.items()}
+    for one in sorted(use.sessions.values(), key=lambda s: -s.use.total):
+        lane = lanes[key_of[one.id]]
+        lane.ids.append(one.id)
+        more(lane.days, one.days)
+        more(lane.hours, one.hours)
+        more(lane.teams, {one.team: one.use.total})
+    for ordinal, events in replies.items():
+        stamps: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
+        for event in events:
+            if event.session in key_of:
+                stamps[key_of[event.session]][event.session].append(event.at)
+        begin, end = (datetime.combine(date.fromordinal(o), datetime.min.time()).timestamp() for o in (ordinal, ordinal + 1))
+        for key, those in stamps.items():
+            more(lanes[key].day_seconds, {ordinal - first: _wall(those, begin, end)})
+    for ordinal, kept in use.archive.items():
+        day = ordinal - first
+        if not 0 <= day < report.days:
+            continue
+        hours: dict[str, Counter[int]] = defaultdict(Counter)
+        whose: dict[str, Counter[str]] = defaultdict(Counter)
+        for row in kept.teams["rows"] if kept.teams else ():
+            key = folder_key(row["folder"])
+            hours[key].update({day * 24 + int(hour): count for hour, count in row["hours"].items()})
+            if row["team"]:
+                whose[key][_key(row["team"], row["at"])] += sum(row["use"])
+        much: Counter[str] = Counter()
+        for folder, (count, _, seconds) in kept.projects.items():
+            much[folder_key(folder)] += count.total
+            if seconds:
+                more(lanes[folder_key(folder)].day_seconds, {day: seconds})
+        for key, count in much.items():  # a member that worked in two folders is told by the first alone
+            if not count:
+                continue
+            lane = lanes[key]
+            more(lane.days, {day: count})
+            for mine, theirs in ((lane.hours, hours[key]), (lane.teams, whose[key])):
+                more(mine, {at: n for at, n in zip(theirs, cut(list(theirs.values()), count), strict=True) if n})
+            more(lane.teams, {"": count - min(count, sum(whose[key].values()))})
+    rest = {i: count for i, day in enumerate(use.daily)
+            if (count := day - sum(lane.days.get(i, 0) for lane in lanes.values())) > 0}
+    if rest:
+        lane = lanes.setdefault("", ProjectUse("", stats.project_name(""), ""))
+        lane.use.add(Tokens(unsplit=sum(rest.values())))
+        more(lane.days, rest)
+        more(lane.teams, {"": sum(rest.values())})
+    for lane in lanes.values():
+        lane.teams = {key: count for key, count in lane.teams.items() if count}
+    return sorted(lanes.values(), key=lambda lane: -lane.use.total)
+
+
+def _left(report: Report, sessions: dict[str, Session], saved: dict[str, teams.Team]) -> dict[int, Day]:
+    """The history's days with `teams` cut down, on a day the files still tell some of, to what they do not tell:
+    those members' work is counted from the files."""
+    partly = [ordinal for ordinal, day in report.archive.items() if day.part and day.teams]
+    told = kept(report, partly, sessions, saved) if partly else {}
+    out = dict(report.archive)
+    for ordinal in partly:
+        day = report.archive[ordinal]
+        out[ordinal] = replace(day, teams=_without(day.teams, told[ordinal], day.use.total))
+    return out
+
+
+def _without(whole: dict, told: dict, most: int) -> dict:
+    """A kept day's rows (Day.teams) less those the files tell, together no more than `most` tokens."""
+    def whose(row: dict) -> tuple[str, str, str]:
+        return (row["team"], folder_key(row["at"]), row["member"]) if row["team"] else ("", "", folder_key(row["folder"]))
+
+    def less(had: dict, now: dict) -> dict:
+        return {hour: left for hour, count in had.items() if (left := count - now.get(hour, 0)) > 0}
+
+    there = {whose(row): row for row in told["rows"]}
+    rows = []
+    for row in whole["rows"]:
+        now = there.get(whose(row))
+        rows.append(row if now is None else row | {
+            "use": [max(0, a - b) for a, b in zip(row["use"], now["use"], strict=True)],
+            "seconds": max(0, row["seconds"] - now["seconds"]), "sessions": max(0, row["sessions"] - now["sessions"]),
+            "hours": less(row["hours"], now["hours"])})
+    counts = iter(cut([count for row in rows for count in row["use"]], most))
+    rows = [row | {"use": [next(counts) for _ in range(5)]} for row in rows]
+    walls = {(wall["team"], folder_key(wall["at"])): wall["seconds"] for wall in told["walls"]}
+    return {"rows": [row | {"hours": dict(zip(row["hours"], cut(list(row["hours"].values()), sum(row["use"])), strict=True))}
+                     for row in rows if any(row["use"]) or row["sessions"]],
+            "walls": [wall | {"seconds": left} for wall in whole["walls"]
+                      if (left := wall["seconds"] - walls.get((wall["team"], folder_key(wall["at"])), 0)) > 0]}
 
 
 def kept(report: Report, ordinals: Iterable[int], sessions: dict[str, Session],
@@ -250,13 +451,14 @@ def kept(report: Report, ordinals: Iterable[int], sessions: dict[str, Session],
     """What the history keeps of these days (Day.teams): a row for each member's work that day and one a project
     for what no team did, with its hours; the time at work of each team. Plain JSON."""
     saved = teams.load() if saved is None else saved
-    placed = _placed({sid: s for sid, s in sessions.items() if sid in report.folders or sid in report.clis}, saved)
+    placed = _placed({sid: s for sid, s in sessions.items() if sid in report.folders or sid in report.clis}, saved,
+                     _once(report))
+    replies = report.by_day
     out: dict[int, dict] = {}
     for ordinal in ordinals:
         one = Report(date.fromordinal(ordinal), 1, folders=report.folders, clis=report.clis,
                      cells={cell: use for cell, use in report.cells.items() if cell[1] == ordinal})
-        end = datetime.combine(one.first + timedelta(days=1), datetime.min.time()).timestamp()
-        one.events = [e for e in report.events if one.start <= e.at < end]
+        one.events = replies.get(ordinal, [])
         rows: dict[tuple, dict] = {}
         ids: dict[tuple, set[str]] = defaultdict(set)
         walls: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -340,7 +542,7 @@ def _sessions(report: Report, sessions: dict[str, Session]) -> dict[str, Session
             folder = stats.folder_of(sid, report, sessions)
             one = out[sid] = SessionUse(sid, (known.title or known.first_prompt or sid[:8]) if known else UNLISTED,
                                         stats.project_name(folder), folder, stats.cli_of(sid, report),
-                                        seconds=report.activity.session_seconds.get(sid, 0.0), known=known is not None)
+                                        seconds=report.session_seconds(sid), known=known is not None)
         one.use.add(use)
         one.days[day] = one.days.get(day, 0) + use.total
     models: dict[str, Counter[str]] = defaultdict(Counter)
@@ -369,8 +571,16 @@ def called(session: Session) -> str:
     return (tag.group(1) if tag else session.title or "").lower()
 
 
-def _placed(sessions: dict[str, Session], saved: dict[str, teams.Team]) -> dict[str, _At]:
-    """session id -> whose it was, for each one that was a team's."""
+def _once(report: Report) -> dict[tuple[str, str], str]:
+    """The teams the history tells of: (name, its folder's key) -> its folder. One removed since is known by them
+    when its lead's file is gone already."""
+    return {(row["team"], folder_key(row["at"])): row["at"] for day in report.archive.values() if day.teams
+            for row in day.teams["rows"] if row["team"]}
+
+
+def _placed(sessions: dict[str, Session], saved: dict[str, teams.Team],
+            once: dict[tuple[str, str], str]) -> dict[str, _At]:
+    """session id -> whose it was, for each one that was a team's. once: teams known to have been (_once)."""
     out: dict[str, _At] = {}
     named: list[tuple[Session, str, _At | None]] = []  # the session, its name, the saved team it fits as one that left
     longest = sorted(saved.values(), key=lambda t: -len(t.name))
@@ -387,6 +597,7 @@ def _placed(sessions: dict[str, Session], saved: dict[str, teams.Team]) -> dict[
         named.append((session, name, _At(was.name, was.cwd, name[len(was.name) + 1:], left=True) if was else None))
     leads = {(name[:-len(LEAD) - 1], folder_key(s.cwd)): teams.Team(name[:-len(LEAD) - 1], s.cwd, "")
              for s, name, _ in named if name.endswith(f"-{LEAD}") and s.cwd}
+    leads |= {at: teams.Team(at[0], folder, "") for at, folder in once.items() if at not in leads and at[0] not in saved}
     gone: dict[tuple[str, str], list[tuple[str, str, _At | None]]] = defaultdict(list)
     for session, name, was in named:
         at = max((key for key, team in leads.items() if name.startswith(key[0] + "-")
@@ -397,7 +608,7 @@ def _placed(sessions: dict[str, Session], saved: dict[str, teams.Team]) -> dict[
         elif was is not None:
             out[session.session_id] = was
     for at, those in gone.items():
-        if len({member for _, member, _ in those}) < 2:  # one session that happens to be called so is no team
+        if at not in once and len({member for _, member, _ in those}) < 2:  # one session that happens to be called so is no team
             out.update((sid, was) for sid, _, was in those if was is not None)
             continue
         for sid, member, _ in those:
@@ -431,9 +642,12 @@ def compared(use: PeriodUse) -> str:
 
 
 def since_words(use: PeriodUse) -> str:
-    """From when teams and hours are known, for a period with days that keep neither; "" otherwise."""
+    """From when teams are known, for a period with days kept without them, and what those do tell; "" otherwise."""
     if not use.nameless:
         return ""
-    count = sum(use.nameless.values())
-    return (f"Teams and hours are known since {use.named_from:%d %b %Y}: for {len(use.nameless)} earlier "
-            f"day{'s' * (len(use.nameless) != 1)} only the day's sum was kept ({human(count)} tokens).")
+    many, count = len(use.nameless), sum(use.nameless.values())
+    known = [what for what, so in (
+        ("project", any("projects" not in use.by_day[i].lacks for i in use.nameless)),
+        ("model", any("models" not in use.by_day[i].lacks for i in use.nameless))) if so]
+    return (f"Teams are known since {use.named_from:%d %b %Y}: {human(count)} tokens of {many} earlier "
+            f"day{'s' * (many != 1)} are told by {' and '.join(known) or 'the day'} only.")

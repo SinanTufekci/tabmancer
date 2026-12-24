@@ -132,3 +132,41 @@ def test_all_time_and_project_scoped_report_cache(week, monkeypatch):
     api_entry = report.write(sessions, whole_day1, summaries={}, project=report.folder_key("C:/work/api"))
     assert "a1" in api_entry["text"] or report.latest_for(20, whole=True, project=report.folder_key("C:/work/api")) == api_entry
     assert report.latest_for(20, whole=True) == all_entry  # scoped entry doesn't clobber global "all" entry
+
+
+def test_a_newer_report_keeps_the_one_before_it(week, monkeypatch):
+    sessions, stats_report = week
+    said = iter(["# One\n\nFirst.", "# Two\n\nSecond.", "# Api\n\nOnly it."])
+    monkeypatch.setattr(summarize, "ask", lambda *_a, **_k: next(said))
+    clock = iter(datetime(2026, 12, 20, 9, n) for n in range(9))
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return next(clock)
+
+    monkeypatch.setattr(report, "datetime", Clock)
+    one = report.write(sessions, stats_report, summaries={})
+    sessions["a1"].last_prompt = "one more thing"
+    two = report.write(sessions, stats_report, summaries={})
+    api = report.write(sessions, stats_report, summaries={}, project=report.folder_key("C:/work/api"))
+    assert [(e["text"], e["period"]) for e in report.every()] == [
+        (api["text"], f"7:{report.folder_key('C:/work/api')}"), (two["text"], "7"), (one["text"], "7")]
+    assert report.latest(7) == two  # the latest is found as before
+
+
+def test_every_report_skips_what_is_no_report(tmp_path):
+    from tabmancer.config import write_json
+
+    good = {"text": "# x\n", "at": "2026-12-01T09:00:00", "first": "2026-11-01", "last": "2026-11-30", "key": "k", "days": 30}
+    write_json(report.FILE, {"30": good, "7": {"text": ""}, "14": "broken", report.EARLIER: [None, {"text": "no dates"}]})
+    assert [e["period"] for e in report.every()] == ["30"]
+
+
+def test_the_table_is_read_back_from_the_report_as_it_was_written(week):
+    sessions, stats_report = week
+    text = "# Week\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n## Zahlen\n\n" + report.numbers(stats_report, sessions)
+    header, rows = report.table_of(text.replace("| Project |", "| Projekt |"))
+    assert header[0] == "Projekt" and [row[0] for row in rows] == ["api", "web", "All"]
+    assert rows[0][1:3] == ["1", "3m"] and all(len(row) == 5 for row in rows)
+    assert report.table_of("# Nothing") == ([], [])

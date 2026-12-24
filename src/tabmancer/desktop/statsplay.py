@@ -8,6 +8,7 @@ the whole, spread over its day."""
 
 from __future__ import annotations
 
+import copy
 import math
 import zlib
 from bisect import bisect_left
@@ -27,6 +28,9 @@ HOUR, DAY = 3600.0, 24.0
 JUST = 1.6  # hours: one that worked this short a while ago is drawn at work
 ALONE, UNKNOWN = "on your own", "not listed any more"  # the groups that are no team
 NAMELESS, FADED = "no names kept", "#5c616b"  # what only a day's sum was kept of
+PLACES = 12  # projects with a group of their own; the smaller ones stand together, a head each
+HEADS = 14  # heads of a project's own; its smaller sessions are one more: many small ones leave no room to tell sizes by
+UNPLACED = "project not kept"  # by project: what nobody kept that of
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
@@ -46,10 +50,10 @@ class Series:
         over = self.hours[i - 1] + 1 - t
         return self.sums[i] - (self.sums[i] - self.sums[i - 1]) * over if over > 0 else self.sums[i]
 
-    def just(self, t: float) -> bool:
+    def just(self, t: float, hours: float = JUST) -> bool:
         """Whether some of it came in the last hours before t."""
         i = bisect_left(self.hours, t)
-        return bool(i) and t - self.hours[i - 1] <= JUST
+        return bool(i) and t - self.hours[i - 1] <= hours
 
 
 @dataclass
@@ -103,8 +107,9 @@ class Tally:
         self.tokens, self.cache = Series(tokens), Series(cache)
         self.models, self.tools, self.projects = ({name: Series(bins) for name, bins in kind.items()}
                                                   for kind in (models, tools, projects))
-        extra = list(extra)  # sessions only the history has: (the first one's hour, how many), at the end of parts
+        self.extra = extra = list(extra)  # sessions only the history has: (the first one's hour, how many), at the end of parts
         own = parts[: len(parts) - len(extra)]
+        self.past = parts[len(own):]
         self.begins = sorted([min(part.tokens) for part in own if part.tokens]
                              + [hour for hour, many in extra for _ in range(many)])
         self.spans = merged(span for part in parts for span in part.spans)
@@ -237,6 +242,7 @@ class Group:
     x: float = 0.0
     y: float = 0.0
     box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # round its heads: left, top, right, bottom
+    place: bool = False  # a project: its sessions are its heads, each with its own name
 
 
 @dataclass
@@ -249,6 +255,8 @@ class Story:
     bars: list[list[tuple[str, str, int]]]  # each day's tokens from the bottom up: whose, its colour, how many
     nameless: int = 0  # tokens only a day's sum was kept of
     note: str = ""  # since when teams and hours are known, where that is not all of it
+    start: int = 0  # the first day shown: all time begins with the first one that has a token
+    rest: str = NAMELESS  # what the nameless tokens are called
 
     def day(self, index: int) -> date:
         return self.first + timedelta(days=index)
@@ -376,8 +384,12 @@ def kept_parts(report: Report, end: float) -> dict[tuple[str, str, str], tuple[P
     return out
 
 
-def story_of(report: Report, sessions: dict[str, Session], use: PeriodUse, tints: Mapping[str, str]) -> Story:
-    """The period to play. tints: a team's name -> its colour. Off the window's thread: it goes over every reply."""
+def stories_of(report: Report, sessions: dict[str, Session], use: PeriodUse, tints: Mapping[str, str],
+               hues: Mapping[str, str]) -> dict[str, Story]:
+    """The period to play, by "teams" and by "projects". tints: a team's name -> its colour, hues: a project's folder
+    key -> its. Off the window's thread: it goes over every reply."""
+    report = copy.copy(report)
+    report.archive = use.archive  # of a day the files tell some of, only the members' work they do not tell
     many = len(set(report.clis.values())) > 1  # then a tool is told with its CLI, as on the other pages
 
     def tagged(name: str, cli: str) -> str:
@@ -445,8 +457,74 @@ def story_of(report: Report, sessions: dict[str, Session], use: PeriodUse, tints
     unnamed = {i: n - sum(g.days.get(i, 0) for g in groups) for i, n in enumerate(use.daily)}
     bars = [[row for row in [(NAMELESS, FADED, unnamed[i]), *((g.name, g.tint, g.days.get(i, 0)) for g in order)] if row[2] > 0]
             for i in range(report.days)]
-    return Story(report.first, report.days, end, whole, groups, bars,
-                 sum(max(0, n) for n in unnamed.values()), since_words(use))
+    start = use.began if use.whole else 0
+    places, unplaced = [], Counter()
+    for lane in use.project_lanes:
+        if not lane.key:
+            unplaced.update(lane.days)
+            continue
+        if not lane.use.total:
+            continue
+        tint, heads, told = hues.get(lane.key, LONE_TINT), [], Counter()
+        with_use = [sid for sid in lane.ids if use.sessions[sid].use.total]  # most tokens first
+        folded = with_use[HEADS:] if len(with_use) > HEADS + 1 else []
+        for sid in lane.ids:
+            one = use.sessions[sid]
+            told.update(one.days)
+            if one.use.total and sid not in folded:
+                name = (one.title if one.known else "") or one.member or sid[:8]
+                heads.append(Head(f"{lane.key}/{sid}", " ".join(name.split()), tally([sid]), one.use.total, one.cli, tint,
+                                  session=sid if one.known else "", project=lane.name))
+        if folded:
+            heads.append(Head(f"{lane.key}/smaller", f"{len(folded)} smaller ones", tally(folded),
+                              sum(use.sessions[sid].use.total for sid in folded), tint=tint, project=lane.name))
+        left = {i: n - told[i] for i, n in lane.days.items() if n > told[i]}
+        own = [parts[sid] for sid in lane.ids if sid in parts]
+        if left:  # the days whose files are gone, as one head
+            past = Part(lane.key)
+            for i, n in left.items():
+                past.tokens.update(fitted({}, n, hours_of_day(i, end)))
+            time = {i: Day(seconds=max(0.0, lane.day_seconds.get(i, 0.0)), hours=[lane.day_seconds.get(i, 0.0) / 24] * 24)
+                    for i in left if not told[i]}
+            many = max(1, lane.sessions - len(lane.ids))
+            begun = (min(past.tokens), many)
+            heads.append(Head(f"{lane.key}/earlier", "earlier days", Tally([past], names, report.first, report.days, time, extra=[begun]),
+                              sum(left.values()), tint=tint, project=lane.name))
+            all_of_it = Tally([*own, past], names, report.first, report.days, time, extra=[begun])
+        else:
+            all_of_it = Tally(own, names, report.first, report.days)
+        heads.sort(key=lambda h: -h.total)
+        places.append(Group(f"at/{lane.key}", lane.name, tint, heads, all_of_it, lane.use.total, False, days=dict(lane.days), place=True))
+    if len(places) > PLACES + 1:
+        def together(those: list[Group]) -> Tally:
+            keys = {g.key.removeprefix("at/") for g in those}
+            return Tally([part for part in parts.values() if part.project in keys] + [part for g in those for part in g.tally.past],
+                         names, report.first, report.days, summed([g.tally.kept for g in those]),
+                         extra=[one for g in those for one in g.tally.extra])
+
+        small = places[PLACES:]
+        days = Counter()
+        for g in small:
+            days.update(g.days)
+        own = small if len(small) <= HEADS + 1 else small[:HEADS]
+        heads = [Head(g.key, g.name, g.tally, g.total, g.heads[0].cli, g.tint, project=g.name) for g in own]
+        if len(own) < len(small):
+            heads.append(Head("more/smaller", f"{len(small) - len(own)} smaller ones", together(small[HEADS:]),
+                              sum(g.total for g in small[HEADS:])))
+        heads.sort(key=lambda h: -h.total)
+        places = [*places[:PLACES], Group("more", f"{len(small)} more projects", LONE_TINT, heads, together(small),
+                                          sum(g.total for g in small), False, days=dict(days), place=True)]
+    order = sorted(places, key=lambda g: (g.tint == LONE_TINT, -g.total))
+    by_place = [[row for row in [(UNPLACED, FADED, unplaced[i]), *((g.name, g.tint, g.days.get(i, 0)) for g in reversed(order))]
+                 if row[2] > 0] for i in range(report.days)]
+    return {"teams": Story(report.first, report.days, end, whole, groups, bars,
+                           sum(max(0, n) for n in unnamed.values()), since_words(use), start),
+            "projects": Story(report.first, report.days, end, whole, places, by_place, sum(unplaced.values()),
+                              since_words(use), start, UNPLACED)}
+
+
+def story_of(report: Report, sessions: dict[str, Session], use: PeriodUse, tints: Mapping[str, str]) -> Story:
+    return stories_of(report, sessions, use, tints, {})["teams"]
 
 
 def shares(hours: list[list[float]]) -> list[float]:
@@ -485,7 +563,7 @@ def cluster(heads: list[Head], team: bool, radius) -> None:
             own = (head.r + 6.0) ** 2 * 1.32
             d = math.sqrt(area + own / 2) if i else 0.0
             near = heads[max(0, i - 24):i]  # those it may touch: the last ones out
-            for _ in range(12):
+            for _ in range(60):  # past the largest beside it
                 head.x, head.y = math.cos(2.39996 * i) * d, math.sin(2.39996 * i) * d
                 if all(math.hypot(head.x - o.x, head.y - o.y) >= head.r + o.r + 6.0 for o in near):
                     break

@@ -74,6 +74,41 @@ def test_a_kept_day_stands_in_once_its_transcript_is_gone(home):
     assert history.load()[ordinal(3)].use.output == 1000  # a smaller count never writes over a day kept
 
 
+def test_the_sessions_still_there_stay_when_one_file_of_the_day_is_gone(home):
+    gone = write(home, "old", [reply("a", 3, hour=9, output=500, tool="Bash"), reply("b", 3, hour=9, output=500)])
+    write(home, "stays", [reply("c", 3, hour=15, output=70, tool="Read")])
+    T.collect(14)
+    whole = history.collect(14)
+    assert not whole.archive
+    gone.unlink()
+    report = history.collect(14)
+    assert report.archive[ordinal(3)].part and "stays" in report.per_session()
+    assert report.total() == whole.total() and report.models == whole.models
+    assert report.tools() == whole.tools() == {"Bash": 1, "Read": 1} and report.calls() == 2
+    now, then = report.activity, whole.activity
+    assert now.sessions_per_day == then.sessions_per_day and now.day_seconds == pytest.approx(then.day_seconds, abs=1)
+    assert report.archive[ordinal(3)].use.output == 1000 and report.archive[ordinal(3)].sessions == 1
+
+
+def test_what_is_missing_is_never_negative_and_never_too_much():
+    use = {"a": T.Tokens(input=60), "b": T.Tokens(input=40)}
+    kept = T.Day(T.Tokens(input=100), {"m": T.Tokens(input=100)}, {k: (u, 1, 50.0) for k, u in use.items()}, 100.0,
+                 sessions=2, tools={"Bash": 3})
+    moved = T.Day(T.Tokens(input=60), {"n": T.Tokens(input=60)}, {"c": (T.Tokens(input=60), 1, 50.0)}, 130.0,
+                  sessions=3, tools={"Bash": 9})  # a's session is in another folder now, and its model has another name
+    left = history.missing(kept, moved)
+    assert left.use.total == 40 == sum(u.total for u in left.models.values())
+    assert sum(u.total for u, _, _ in left.projects.values()) == 40
+    assert left.seconds == 0 == sum(left.hours) and left.sessions == 0 and left.tools == {}
+
+
+def test_claude_codes_record_adds_only_what_the_files_do_not_tell():
+    kept = T.Day(T.Tokens(unsplit=1000), {"m": T.Tokens(unsplit=1000)}, sessions=5, calls=9, source="claude")
+    left = history.missing(kept, T.Day(T.Tokens(input=100, output=20), {"m": T.Tokens(input=100, output=20)}, sessions=2,
+                                       tools={"Bash": 4}))
+    assert left.use == T.Tokens(unsplit=880) == left.models["m"] and left.sessions == 3 and left.calls == 5
+
+
 def test_a_day_is_kept_again_when_a_count_finds_more_in_it(home):
     write(home, "s1", [reply("a", 2)])
     T.collect(14)

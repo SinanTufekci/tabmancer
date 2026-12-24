@@ -7,9 +7,9 @@ import random
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from tabmancer import stats, teams, teamstats
+from tabmancer import history, stats, teams, teamstats
 from tabmancer.sessions import Session
-from tabmancer.tokens import Event, Report, Tokens
+from tabmancer.tokens import Day, Event, Report, Tokens
 
 O, S, H = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 ROOT = "C:/work" if Path("C:/").exists() else "/work"
@@ -116,12 +116,45 @@ def _keep(report: Report, sessions, saved, kept: int, nameless: int) -> None:
     for day in archive.values():
         for model, use in day.models.items():
             report.models.setdefault(model, Tokens()).add(use)
-    report.__dict__.pop("activity", None)
+    for counted in ("activity", "_told", "_stamps", "_stretches", "by_day"):  # of the replies it had before
+        report.__dict__.pop(counted, None)
+
+
+def older(report: Report, sessions, saved, empty: int = 20, claude: int = 6, nameless: int = 5,
+          part: int = 4) -> Report:
+    """The same count as a long-kept one: before its days `empty` with a number of sessions alone and `claude` told
+    by Claude Code's own record; of its own days with work the first `nameless` kept without teams, their files
+    gone, and of the next `part` one session's files gone. Tokens, time and tools of its own days stay as they are."""
+    worked = sorted({ordinal for _, ordinal in report.cells})
+    rows = teamstats.kept(report, worked, sessions, saved)
+    kept = {ordinal: report.day(ordinal) for ordinal in worked}
+    for ordinal in worked[nameless:]:
+        kept[ordinal].teams = rows[ordinal]
+    first = report.first.toordinal()
+    for i in range(empty):
+        kept[first - claude - empty + i] = Day(sessions=2 + i % 5, calls=30 * i, source="claude")
+    for i in range(claude):
+        use = {O: Tokens(unsplit=40_000_000 + i * 9_000_000), S: Tokens(unsplit=22_000_000 - i * 3_000_000)}
+        kept[first - claude + i] = Day(Tokens(unsplit=sum(u.unsplit for u in use.values())), use, sessions=3 + i,
+                                       calls=400, source="claude")
+    gone = {(sid, ordinal) for sid, ordinal in report.cells if ordinal in worked[:nameless]}
+    for ordinal in worked[nameless:nameless + part]:
+        ids = sorted(sid for sid, day in report.cells if day == ordinal)
+        if len(ids) > 1:
+            gone.add((ids[0], ordinal))
+    out = Report(report.first - timedelta(days=empty + claude), report.days + empty + claude, folders=report.folders,
+                 clis=report.clis, whole=True, cells={cell: use for cell, use in report.cells.items() if cell not in gone},
+                 events=[e for e in report.events if (e.session, date.fromtimestamp(e.at).toordinal()) not in gone])
+    return history.attach(out, kept)
 
 
 def period(big: bool = False, days: int = 14, kept: int = 0, nameless: int = 0,
-           before: stats.Before | None = None) -> teamstats.PeriodUse:
+           before: stats.Before | None = None, long: bool = False) -> teamstats.PeriodUse:
+    """long: with older days before it and some files gone (older)."""
     report, sessions, saved = world(big, days, kept, nameless)
+    if long:
+        report = older(report, sessions, saved)
+        days = report.days
     out = teamstats.period(report, sessions, saved, before)
     out.now = (days - 1) * 24 + 13  # the same picture at any time of the day
     return out

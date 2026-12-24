@@ -186,7 +186,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `x` | hide the ticked sessions, or the picked one (on the Projects rail: the whole project); nothing is deleted. On an open team's row, twice: close its members' tabs |
 | `X` | show the hidden ones too (`x` on one brings it back) |
 | `f` | pin the ticked sessions, or the highlighted one, above the rest; again unpins |
-| `u` | stats: a timeline of your teams, the teams as a picture that plays, tokens, when you work, tools and files, plan limits, a written report; `5` all time, `p` one project |
+| `u` | stats: a timeline of your teams, the teams as a picture that plays, tokens, when you work, tools and files, plan limits, a written report; `5` all time, `p` one project, `b` by team or by project |
 | `W` | Wrapped: 8 slides across week (`1`), month (`2`) or all time (`3`), `←` `→` or click tabs, `v` Story Video, `a` Story Poster ([stats](stats.md#claude-code-wrapped)) |
 | `B` | background sessions: attach, stop, remove, clean up |
 | `,` | which CLIs to list: Claude Code, Codex, Antigravity |

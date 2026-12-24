@@ -23,6 +23,8 @@ FILE = "reports.json"
 MODEL = os.environ.get("TABMANCER_REPORT_MODEL", "sonnet")
 MAX_DIGEST = 60_000
 PER_PROJECT = 15  # sessions shown to the model per project, newest first
+EARLIER = "earlier"  # the file's key for the reports a newer one of the same period and project took the place of
+KEPT = 60  # of them, the newest
 INSTRUCTIONS = """Write a work report from the notes below on coding-agent sessions, for the person
 who ran them to share with their team. Markdown, in the same language as the user's
 messages in the notes. Begin with a level-1 heading for the period, with its dates. Then
@@ -127,6 +129,34 @@ def latest_for(days: int, *, whole: bool = False, project: str = "") -> dict | N
     return entry if isinstance(entry, dict) and entry.get("text") else None
 
 
+def every() -> list[dict]:
+    """All the reports there are, the newest first, each with the period and project it was asked for ("period":
+    _cache_key's words, as "30" or "all:<folder>")."""
+    data = _load()
+    earlier = data.get(EARLIER)
+    found = [entry | {"period": key} for key, entry in data.items() if key != EARLIER and isinstance(entry, dict)]
+    found += [entry for entry in earlier if isinstance(entry, dict)] if isinstance(earlier, list) else []
+    whole = [entry for entry in found if all(isinstance(entry.get(k), str) and entry[k] for k in ("text", "at", "first", "last", "period"))]
+    return sorted(whole, key=lambda entry: entry["at"], reverse=True)
+
+
+def table_of(text: str) -> tuple[list[str], list[list[str]]]:
+    """The numbers table in a report's text, as it was written: (its header, its rows), bold and bars taken off."""
+    lines = [line.strip() for line in text.splitlines()]
+    for at in range(len(lines) - 1, 0, -1):  # ours is the last one: the model may have made another before it
+        if lines[at].startswith("|") and not lines[at].strip("|-: ") and lines[at - 1].startswith("|"):
+            def cells(line: str) -> list[str]:
+                return [cell.strip().strip("*").strip() for cell in line.strip("|").split("|")]
+
+            rows = []
+            for line in lines[at + 1:]:
+                if not line.startswith("|"):
+                    break
+                rows.append(cells(line))
+            return cells(lines[at - 1]), rows
+    return [], []
+
+
 def key_for(sessions: list[Session], stats_report: Report, summaries: dict[str, dict], *, project: str = "") -> str:
     first = stats_report.first
     last = first + timedelta(days=stats_report.days - 1)
@@ -158,7 +188,11 @@ def write(sessions: dict[str, Session], stats_report: Report, summaries: dict[st
     entry = {"text": text, "key": key, "days": stats_report.days, "first": first.isoformat(),
              "last": last.isoformat(), "model": MODEL, "at": datetime.now().isoformat(timespec="seconds")}
     data = _load()
-    data[_cache_key(stats_report.days, whole=stats_report.whole, project=project)] = entry
+    place = _cache_key(stats_report.days, whole=stats_report.whole, project=project)
+    before, earlier = data.get(place), data.get(EARLIER)
+    if isinstance(before, dict) and before.get("text"):  # the one it takes the place of is kept, to be read again
+        data[EARLIER] = [before | {"period": place}, *(earlier if isinstance(earlier, list) else [])][:KEPT]
+    data[place] = entry
     write_json(FILE, data)
     return entry
 

@@ -1,6 +1,7 @@
 """The stats window's first page: the period as lanes (StatsTimeline). A lane a team, its head at the front, blocks
 where it worked, thicker where it used more; what you did outside teams in grey under them. The day under the
-pointer opens in place and shows its hours; a click keeps it open. A team opens into its members.
+pointer opens in place and shows its hours; a click keeps it open. A team opens into its members. By project (set_by)
+a lane is a project instead: what older days, which kept no team, are told by.
 
 It draws a teamstats.PeriodUse and nothing else: no counting, no reading. Everything on it can be asked: the pointer
 says the exact numbers, a click (or the arrow keys and Enter) picks a day, an hour, a team, a member, a session or
@@ -9,6 +10,7 @@ a project; the last two are for the window to act on (picked_session, picked_pro
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import escape
@@ -18,7 +20,7 @@ from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPainter, QPaintEvent,
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from .. import clis, context, teamstats
-from ..teamstats import MemberUse, PeriodUse, SessionUse, TeamUse
+from ..teamstats import MemberUse, PeriodUse, ProjectUse, SessionUse, TeamUse
 from ..tokens import duration, human
 from . import faces, look
 from .paint import mixed, tinted
@@ -29,6 +31,7 @@ NAMES = 214  # where the days begin
 TOP = 118  # where the lanes begin, under the figures and the days' names
 ROW, ROW_LEAST = 62, 30  # a lane's height: as much as there is room for, then they scroll
 MEMBER = 26
+PLACE = 40  # by project: a lane's height where there are more of them than fit
 WORK = 52  # the row of the time at work
 DETAIL = 88  # what was done on the day or by the member picked, at least
 LINE_ = 20  # a line of it
@@ -40,27 +43,38 @@ DWELL = 70  # ms the pointer rests on another day before it opens: passing over 
 LANE = "#1d1f24"  # a lane's middle line
 UNDER = "#17181c"  # the days' edges, a member's line
 NOTHING = "Nothing was counted in this period."
+PROJECT = "project/"  # before a project's key where a team's stands
 
 
 @dataclass
 class Row:
-    """A lane: a team, a member of an open one, what no team did, what has no name."""
+    """A lane: a team, a member of an open one, what no team did, what has no name; or a project."""
 
-    kind: str  # team, member, own, unknown, nameless
+    kind: str  # team, member, own, unknown, nameless, project, unplaced (nobody kept its
+    # project), others (the small projects together: it opens into a lane each, minor)
     name: str
     tint: str
     tokens: int
     days: dict[int, int]
     hours: dict[int, int]
     team: TeamUse | None = None
-    member: MemberUse | None = None
+    member: MemberUse | ProjectUse | None = None
     y: float = 0.0  # its top, before scrolling
     tall: float = 0.0
     blocks: dict[int, dict[int, list[tuple[int, int]]]] = field(default_factory=dict)  # step -> day -> (hour, tokens)
 
     @property
     def id(self) -> tuple[str, str, str]:
-        return self.kind, self.team.key if self.team else "", self.member.name if self.member and self.team else ""
+        return self.kind, self.owner, self.member.name if self.member and self.owner else ""
+
+    @property
+    def small(self) -> bool:
+        return self.kind in ("member", "minor")
+
+    @property
+    def owner(self) -> str:
+        """Its team's key, a project's own; "": neither."""
+        return self.team.key if self.team else PROJECT + self.member.key if self.kind in ("project", "minor") else ""
 
     def of_day(self, day: int, step: int) -> list[tuple[int, int]]:
         """Its blocks on a day: (first hour, tokens), `step` hours each; a day known by its sum alone is one."""
@@ -95,8 +109,11 @@ class StatsTimeline(QWidget):
         super().__init__(parent)
         self.use: PeriodUse | None = None
         self.tints: dict[str, str] = {}
+        self.by = "teams"  # or projects
+        self.hues: dict[str, str] = {}  # a project's folder key -> its colour
         self.mode = "full"
         self.opened: set[str] = set()  # the teams opened into their members
+        self.others = False  # the small projects opened
         self.day = -1  # the day that is open; -1: none
         self.kept = False  # ...by a click or the keys: the pointer opens no other
         self.hour: int | None = None  # an hour of it picked (of the period)
@@ -122,9 +139,17 @@ class StatsTimeline(QWidget):
 
     # --- what it shows ------------------------------------------------------------------------------
 
-    def set_use(self, use: PeriodUse, tints: dict[str, str]) -> None:
+    def set_by(self, by: str) -> None:
+        """Its lanes: the teams, or the projects."""
+        if by != self.by:
+            self.by, self.member, self.at, self.scrolled = by, None, None, 0.0
+            self.spots, self.over = [], None
+            self._lay_out()
+
+    def set_use(self, use: PeriodUse, tints: dict[str, str], hues: dict[str, str] | None = None) -> None:
         """A period counted: shown with its busiest day open. What was open or picked stays where the new count
         still has it (the same period counted again, or narrowed to a project)."""
+        self.hues = hues or {}
         same = self.use is not None and (self.use.first, self.use.days) == (use.first, use.days)
         self.use, self.tints = use, tints
         self.spots, self.over = [], None  # the old count's: a click before the next paint asks nothing
@@ -147,7 +172,14 @@ class StatsTimeline(QWidget):
         if mode != "full":
             self._settle()
 
-    def _member(self, team: str, name: str) -> MemberUse | None:
+    @property
+    def start(self) -> int:
+        """The first day drawn: all time begins with the first one that has a token."""
+        return self.use.began if self.use is not None and self.use.whole else 0
+
+    def _member(self, team: str, name: str) -> MemberUse | ProjectUse | None:
+        if self.use is not None and team.startswith(PROJECT):
+            return next((lane for lane in self.use.project_lanes if PROJECT + lane.key == team), None)
         if self.use is not None and not team:  # what no team did
             return self.use.alone if self.use.alone.use.total else None
         found = self.use.team(team) if self.use else None
@@ -159,7 +191,8 @@ class StatsTimeline(QWidget):
         if use is None:
             return
         rows: list[Row] = []
-        ordered = sorted(use.teams, key=lambda t: (not t.saved, -t.use.total))
+        by_team = self.by == "teams"
+        ordered = sorted(use.teams, key=lambda t: (not t.saved, -t.use.total)) if by_team else []
         if self._untouched and ordered:  # the first team open, where that pushes no other lane off the page
             rest = bool(use.alone.use.total) + bool(use.unknown.use.total) + bool(use.nameless)
             tall = (len(ordered) + rest) * ROW_LEAST + len(ordered[0].members) * MEMBER + 12
@@ -169,25 +202,27 @@ class StatsTimeline(QWidget):
             rows.append(Row("team", team.name, tint, team.use.total, team.days, team.hours, team))
             if team.key in self.opened:
                 rows += [Row("member", m.name, tint, m.use.total, m.days, m.hours, team, m) for m in team.members]
-        if use.alone.use.total:
+        if by_team and use.alone.use.total:
             rows.append(Row("own", "on your own", OWN, use.alone.use.total, use.alone.days, use.alone.hours, member=use.alone))
-        if use.unknown.use.total:
+        if by_team and use.unknown.use.total:
             rows.append(Row("unknown", "no longer listed", QUIET, use.unknown.use.total, use.unknown.days,
                             use.unknown.hours, member=use.unknown))
-        if use.nameless:
+        if by_team and use.nameless:
             rows.append(Row("nameless", "names not kept", QUIET, sum(use.nameless.values()), use.nameless, {}))
-        members = sum(row.kind == "member" for row in rows)
+        if not by_team:
+            rows = self._projects(use)
+        members = sum(row.small for row in rows)
         lanes = len(rows) - members
-        gaps = 4 + 8 * len(self.opened)
+        gaps = 4 + 8 * (len(self.opened) if by_team else self.others)
         self.slim = False
         if lanes:
             row = clamp_to((self._room() - members * MEMBER - gaps) / lanes, ROW_LEAST, ROW)
             self.slim = row < 48
             y = 4.0
             for i, one in enumerate(rows):
-                one.y, one.tall = y, MEMBER if one.kind == "member" else row
+                one.y, one.tall = y, MEMBER if one.small else row
                 y += one.tall
-                if one.kind == "member" and (i + 1 == len(rows) or rows[i + 1].kind != "member"):
+                if one.small and (i + 1 == len(rows) or not rows[i + 1].small):
                     y += 8
             self.tall = y
         else:
@@ -197,9 +232,39 @@ class StatsTimeline(QWidget):
         self.scrolled = clamp_to(self.scrolled, 0, self._most())
         self.update()
 
+    def _projects(self, use: PeriodUse) -> list[Row]:
+        """The lanes by project: as many as there is room for, what nobody kept one of, and the small ones as one."""
+        lanes = [lane for lane in use.project_lanes if lane.key and lane.use.total]
+        lost = next((lane for lane in use.project_lanes if not lane.key and lane.use.total), None)
+        fit = max(4, int(self._room() / PLACE) - (lost is not None))
+        big, rest = (lanes, []) if len(lanes) <= fit else (lanes[:fit - 1], lanes[fit - 1:])
+        rows = [Row("project", lane.name, self.hues.get(lane.key, OWN), lane.use.total, lane.days, lane.hours, member=lane)
+                for lane in big]
+        if lost:
+            rows.append(Row("unplaced", "not kept", QUIET, lost.use.total, lost.days, {}))
+        if rest:
+            days, hours = Counter(), Counter()
+            for lane in rest:
+                days.update(lane.days)
+                hours.update(lane.hours)
+            rows.append(Row("others", f"{len(rest)} more", OWN, sum(days.values()), dict(days), dict(hours)))
+            if self.others:
+                rows += [Row("minor", lane.name, self.hues.get(lane.key, OWN), lane.use.total, lane.days, lane.hours, member=lane)
+                         for lane in rest]
+        return rows
+
     def _foot(self) -> float:
         """Where the closing lines begin: models and tools, projects, and since when names are known."""
-        return self.height() - (72 if self.use is not None and self.use.nameless else 52)
+        return self.height() - (72 if self._since() else 52)
+
+    def _since(self) -> str:
+        """The last line: since when teams are known, and what was before the first day drawn."""
+        use = self.use
+        if use is None:
+            return ""
+        early = use.sessions_before if self.start else 0
+        return " ".join(filter(None, (teamstats.since_words(use), early and (
+            f"Of the days before {use.date(self.start):%d %b %Y} only the number of sessions is known: {early:,}."))))
 
     def _room(self) -> float:
         """How much height the lanes have."""
@@ -221,15 +286,16 @@ class StatsTimeline(QWidget):
 
     def _days(self, share: dict[int, float]) -> tuple[list[float], list[float]]:
         """(left edge, width) of each day, for how far each is open. The whole is always as wide."""
-        use, whole = self.use, self.width() - SIDE - NAMES
-        plain = whole / use.days
-        if use.days == 1:
-            return [float(NAMES)], [whole]
+        use, whole, start = self.use, self.width() - SIDE - NAMES, self.start
+        days = use.days - start
+        plain = whole / days
+        if days == 1:
+            return [float(NAMES)] * use.days, [0.0] * start + [whole]
         some = min(1.0, sum(share.values()))
-        narrow = plain + ((whole - self._wide()) / (use.days - 1) - plain) * some
-        size = [narrow] * use.days
+        narrow = plain + ((whole - self._wide()) / (days - 1) - plain) * some
+        size = [0.0] * start + [narrow] * days
         for day, far in share.items():
-            if 0 <= day < use.days:
+            if start <= day < use.days:
                 size[day] = narrow + (max(self._wide(), plain) - narrow) * far
         fit = whole / sum(size)
         lefts, x = [], float(NAMES)
@@ -356,8 +422,8 @@ class StatsTimeline(QWidget):
     def _calendar(self, p: QPainter, use: PeriodUse, lefts: list[float], size: list[float], eased: dict[int, float],
                   bottom: float) -> None:
         free = -math.inf  # where the last name ended: on a long period only some days are named
-        names = min((s for i, s in enumerate(size) if not eased.get(i)), default=size[0])
-        for i in range(use.days):
+        names = min((s for i, s in enumerate(size) if s and not eased.get(i)), default=size[-1])
+        for i in range(self.start, use.days):
             day, x, w, far = use.date(i), lefts[i], size[i], eased.get(i, 0.0)
             if far > 0:
                 p.fillRect(QRectF(x, TOP - 58, w, bottom - TOP + 56 + WORK), tinted("#ffffff", 11 * far))
@@ -371,7 +437,7 @@ class StatsTimeline(QWidget):
                     say(p, x + w / 2, TOP - 15, f"{day.day}", 12, tinted(clear, seen), side=MIDDLE)
                 elif names >= 15:
                     say(p, x + w / 2, TOP - 15, f"{day.day}", 11, tinted(clear, seen), side=MIDDLE)
-                    if day.day == 1 or i == 0:
+                    if day.day == 1 or i == self.start:
                         say(p, x + 2, TOP - 32, f"{day:%b}", 12, tinted(SOFT, seen))
                 elif (day.weekday() == 0 if names >= 6 else day.day == 1) and x >= free:
                     words = f"{day:%d %b}" if names >= 6 else f"{day:%b %Y}"
@@ -384,13 +450,18 @@ class StatsTimeline(QWidget):
                        "longest day" if use.day_seconds[i] and use.day_seconds[i] == max(use.day_seconds) else "")
                 if tag and end + wide(tag, 12) + 24 < x + w:
                     say(p, x + w - 12, TOP - 34, tag, 12, tinted(SOFT, seen), side=RIGHT)
-                if i not in use.nameless:
+                if self._timed(i):
                     for hour in (6, 12, 18):
                         at = x + hour / 24 * w
                         hair(p, at, TOP - 6, at, bottom, "#1f2126")
                         say(p, at, TOP - 12, f"{hour:02d}", 11, tinted(DIM, seen), side=MIDDLE)
             self.spots.append(Spot(QRectF(x, TOP - 58, w, bottom - TOP + 52 + WORK), "day", i,
                                    lambda i=i: self._day_said(i)))
+
+    def _timed(self, i: int) -> bool:
+        """Whether anything of a day is known by the hour."""
+        day = self.use.by_day[i] if i < len(self.use.by_day) else None
+        return day is not None and (bool(day.hours) or any(day.work))
 
     def _day_said(self, i: int) -> str:
         use = self.use
@@ -402,7 +473,7 @@ class StatsTimeline(QWidget):
         """The most a block of these lanes has: teams and the rest against each other, members in their team."""
         key = (kind + team, step)
         if key not in self._peaks:
-            rows = [r for r in self.rows if (r.kind == "member" and r.team.key == team if kind == "member" else r.kind != "member")]
+            rows = [r for r in self.rows if (r.kind == "member" and r.team.key == team if kind == "member" else r.small == (kind == "minor"))]
             tops = [count for r in rows for day in ({h // 24 for h in r.hours}) for _, count in r.of_day(day, step)]
             tops += [round(count * step / 24) for r in rows if not r.hours for count in r.days.values()]
             self._peaks[key] = max(tops, default=1) or 1
@@ -411,9 +482,9 @@ class StatsTimeline(QWidget):
     def _lane(self, p: QPainter, use: PeriodUse, row: Row, y: float, lefts: list[float], size: list[float],
               eased: dict[int, float], bottom: float) -> None:
         team, member, tall = row.team, row.member, row.tall
-        small, on = row.kind == "member", self.at == ("row", row.id)
+        small, on = row.small, self.at == ("row", row.id)
         mid = y + (tall - 4) / 2
-        picked = member is not None and self.member == (team.key if team else "", member.name)
+        picked = member is not None and self.member == (row.owner, member.name)
         whole = QRectF(0, max(y, TOP - 6), self.width(), min(tall, bottom - y))
         if on or self.over is not None and self.over.kind == "row" and self.over.what == row.id:
             p.fillRect(QRectF(SIDE - 12, y, NAMES - SIDE + 2, tall - 4), tinted("#ffffff", 16 if on else 9))
@@ -424,28 +495,33 @@ class StatsTimeline(QWidget):
             state = "idle" if not team.saved else "working" if team.last == use.days - 1 else "waiting"
             lead = team.members[0]
             self._face(p, SIDE + 12, mid + (1 if self.slim else 0), r, lead.cli, row.tint, state, lead.lead)
-        elif small:
+        elif row.kind == "member":
             self._face(p, SIDE + 42, mid, 7.5, member.cli, row.tint, "waiting" if team.saved else "idle", member.lead)
+        elif row.kind in ("project", "minor"):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(row.tint))
+            p.drawEllipse(QPointF(SIDE + (42 if small else 12), mid), *((3.5, 3.5) if small else (5, 5)))
         else:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#4b4e56"))
             for k in range(3):
                 p.drawEllipse(QPointF(SIDE + 5 + k * 7, mid), 2, 2)
-        inks = INK if row.kind == "team" else SOFT
+        strong = row.kind in ("team", "project")
+        inks = INK if strong else SOFT
         count = human(row.tokens)
         if small or self.slim:
             x = SIDE + (58 if small else 34)
             end = say(p, NAMES - 14, mid + 4.5, count, 12, DIM, side=RIGHT)
-            say(p, x, mid + 4.5, row.name, 13 if small else 14, inks, SEMI if row.kind == "team" else NORMAL,
+            say(p, x, mid + 4.5, row.name, 13 if small else 14, inks, SEMI if strong else NORMAL,
                 room=end - wide(count, 12) - 8 - x)
         else:
-            say(p, SIDE + 34, mid - 1, row.name, 15, inks, SEMI if row.kind == "team" else NORMAL, room=NAMES - SIDE - 44)
+            say(p, SIDE + 34, mid - 1, row.name, 15, inks, SEMI if strong else NORMAL, room=NAMES - SIDE - 44)
             say(p, SIDE + 34, mid + 16, f"{count}  {percent(row.tokens, use.total.total)}", 12, DIM)
         self.spots.append(Spot(whole.intersected(QRectF(SIDE - 12, y, NAMES - SIDE + 2, tall)), "row", row.id,
                                lambda row=row: self._row_said(row)))
         hair(p, NAMES, mid, self.width() - SIDE, mid, UNDER if small else LANE)
         half = 9 if small else min(23.0, tall / 2 - 4)
-        kind, key = ("member", team.key) if small else ("", "")
+        kind, key = (row.kind, team.key if team else "") if small else ("", "")
         p.setPen(Qt.PenStyle.NoPen)
         colour = tinted(row.tint, 190 if small else 255)
         faint = tinted(row.tint, 60)
@@ -457,9 +533,10 @@ class StatsTimeline(QWidget):
             if not timed:
                 found, step = [(0, spent)], 24  # only the day's sum is known
             peak = self._peak(kind, key, step)
+            number = wide(human(spent), 12 if small else 13 if self.slim else 14, NORMAL if small else SEMI) + 20 if not timed and far > 0.5 else 0
             for hour, count in found:
                 thick = max(2.5, math.sqrt(min(1.0, count / peak)) * 2 * half)  # its square root: small work shows too
-                box = QRectF(lefts[i] + hour / 24 * w + 0.5, mid - thick / 2, max(1.2, w * step / 24 - 1), thick)
+                box = QRectF(lefts[i] + number + hour / 24 * w + 0.5, mid - thick / 2, max(1.2, w * step / 24 - 1 - number - (12 if number else 0)), thick)
                 other = self.hour is not None and far > 0.5 and self.hour != i * 24 + hour
                 p.setBrush(faint if other else colour)
                 p.drawRoundedRect(box, 1.5, 1.5) if thick > 3 and box.width() > 3 else p.drawRect(box)
@@ -471,8 +548,9 @@ class StatsTimeline(QWidget):
         far = eased.get(i, 0.0)
         if far > 0.5 and row.days.get(i):  # the open day's sum, on the side where no block is
             seen = int(255 * (2 * far - 1))
-            early = any(row.hours.get(i * 24 + h) for h in range(6)) or not row.hours
-            say(p, lefts[i] + (size[i] - 12 if early else 12), mid - (3 if small else 6), human(row.days[i]),
+            whole_day = not any(row.hours.get(i * 24 + h) for h in range(24))  # its block begins after the number
+            early = any(row.hours.get(i * 24 + h) for h in range(6))
+            say(p, lefts[i] + (size[i] - 12 if early else 12), mid + (4.5 if whole_day else -3 if small else -6), human(row.days[i]),
                 12 if small else 13 if self.slim else 14, tinted(SOFT if small else INK, seen),
                 NORMAL if small else SEMI, RIGHT if early else Qt.AlignmentFlag.AlignLeft)
 
@@ -488,6 +566,10 @@ class StatsTimeline(QWidget):
         out = [f"{row.name}: {row.tokens:,} tokens, {percent(row.tokens, use.total.total)} of the period"]
         if row.kind == "nameless":
             return "\n".join([out[0], teamstats.since_words(use)])
+        if row.kind == "others":
+            return "\n".join([out[0], "The projects with the least, together", "Click: closed again" if self.others else "Click: a lane each"])
+        if row.kind == "unplaced":
+            return "\n".join([out[0], "Nobody kept which project they went to: only the day's sum and its models."])
         if row.kind == "unknown":
             return "\n".join([out[0], "Their sessions are in no list any more: no name, so no team."])
         whose = row.team if row.kind == "team" else member
@@ -496,6 +578,11 @@ class StatsTimeline(QWidget):
         if row.kind == "team":
             out.append(some(len(row.team.members), "member") + ("" if row.team.saved else ". Removed since: known by its sessions' names"))
             out.append("Click: its members" if row.team.key not in self.opened else "Click: closed again")
+        elif row.kind in ("project", "minor"):
+            out.insert(1, member.folder)
+            of = [(use.team(key), count) for key, count in sorted(whose.teams.items(), key=lambda one: -one[1]) if key]
+            out += [f"{team.name}: {percent(count, row.tokens)}" for team, count in of[:4] if team]
+            out.append("Click: what is known of it")
         else:
             if row.kind == "member":
                 out.append(", ".join(filter(None, (clis.label(member.cli), context.short_model(member.model, 40) if member.model else "",
@@ -531,7 +618,14 @@ class StatsTimeline(QWidget):
             w, far = size[i], eased.get(i, 0.0)
             edge = min(5.0, w * 0.12)
             tall = max(1.0, 18 * seconds / most)
-            p.fillRect(QRectF(lefts[i] + edge, base - tall, w - 2 * edge, tall), mixed("#3d414a", SOFT, far))
+            hours = use.by_day[i].work if far > 0.5 and i < len(use.by_day) else []
+            if any(hours):  # the open day's, hour by hour
+                for hour, much in enumerate(hours):
+                    if much:
+                        high = max(1.0, 18 * min(1.0, much / 3600))
+                        p.fillRect(QRectF(lefts[i] + hour / 24 * w + 0.5, base - high, max(1.2, w / 24 - 1), high), mixed("#3d414a", SOFT, far))
+            else:
+                p.fillRect(QRectF(lefts[i] + edge, base - tall, w - 2 * edge, tall), mixed("#3d414a", SOFT, far))
             words = duration(seconds) if w > 60 else hours_of(seconds)
             if wide(words, 11) <= w - 1:
                 say(p, lefts[i] + w / 2, base + 16, words, 11, mixed(QUIET, INK, far), side=MIDDLE)
@@ -544,16 +638,17 @@ class StatsTimeline(QWidget):
         use = self.use
         if self.member is not None:
             member = self._member(*self.member)
-            team = use.team(self.member[0])
+            team, lane = use.team(self.member[0]), isinstance(member, ProjectUse)
             found = [(use.sessions[sid], use.sessions[sid].use.total) for sid in member.ids if sid in use.sessions]
-            whose = f"{team.name}, {member.name}" if team else "On your own"
+            whose = member.name if lane else f"{team.name}, {member.name}" if team else "On your own"
             head = f"{whose}: {human(member.use.total)} tokens, {duration(member.seconds)} at work on {some(len(member.days), 'day')}"
             if team and member.model:
                 head += f", {context.short_model(member.model, 40)}"
-            return head, found, "Its sessions' files are gone: only the days are kept."
+            left = member.use.total - sum(count for _, count in found)
+            return head, found, f"{human(left)}{' more' * bool(found)} on days told by their sums: their session files are gone." if left > member.use.total / 200 else ""
         if self.hour is not None:
             found = [(s, s.hours[self.hour]) for s in use.sessions.values() if s.hours.get(self.hour)]
-            total = sum(row.hours.get(self.hour, 0) for row in self.rows if row.kind != "member")
+            total = sum(row.hours.get(self.hour, 0) for row in self.rows if not row.small)
             head = f"{self._hour_words(self.hour)}: {human(total)} tokens"
         elif self.day >= 0:
             i = self.day
@@ -563,8 +658,10 @@ class StatsTimeline(QWidget):
                 head += f", {duration(use.day_seconds[i])} at work"
             if use.day_sessions[i]:
                 head += f", {some(use.day_sessions[i], 'session')}"
-            if not found and use.daily[i]:
-                return head, [], "The session files of this day are gone: only its sums are kept."
+            left = use.daily[i] - sum(count for _, count in found)
+            if left > use.daily[i] / 200:
+                return head, sorted(found, key=lambda one: (bool(one[0].team), -one[1])), (
+                    f"{human(left)} more by sessions whose files are gone" if found else "")
         else:
             return "", [], ""
         # what no team did first: a team's part is in its lane already
@@ -575,7 +672,10 @@ class StatsTimeline(QWidget):
         if not head:
             return
         y = top + 12
-        fit = max(1, int((self._foot() - 24 - y) // LINE_))
+        if self.member is None and self.hour is None and not found and use.daily[self.day]:
+            self._older(p, use, lefts, y, head)
+            return
+        fit = max(1, int((self._foot() - 24 - y) // LINE_) - bool(none and found))
         shown = found if len(found) <= fit else found[:max(1, fit - 1)]
         lines = []
         for session, count in shown:
@@ -583,7 +683,7 @@ class StatsTimeline(QWidget):
             title = f"{team.name}, {session.member}" if team else plain(session.title)
             rest = f"{session.project}, {human(count)}" if not team or team.name != session.project else human(count)
             lines.append((session, count, team, title, rest))
-        room = min(700.0, max(wide(head, 13), wide(none, 13) if not found else 0,
+        room = min(700.0, max(wide(head, 13), wide(none, 13),
                               *(wide(title, 13) + wide(rest, 13) + 14 for *_, title, rest in lines)))
         x = clamp_to(lefts[self.day] + 12 if self.day >= 0 and self.member is None else float(SIDE + 34),
                      SIDE, self.width() - SIDE - room)
@@ -600,9 +700,43 @@ class StatsTimeline(QWidget):
             end = say(p, end + 8, y, rest, 13, DIM)
             self.spots.append(Spot(QRectF(x - 6, y - 14, end - x + 12, LINE_), "session", session.id,
                                    lambda s=session, n=count: self._session_said(s, n)))
+        if none and found:
+            say(p, x, y + LINE_ * (1 + (len(shown) < len(found))), none, 13, QUIET)
         if len(shown) < len(found):
             left = found[len(shown):]
             say(p, x, y + LINE_, f"and {len(left)} more, {human(sum(n for _, n in left))}", 13, QUIET)
+
+    def _older(self, p: QPainter, use: PeriodUse, lefts: list[float], y: float, head: str) -> None:
+        """A day whose session files are gone: its projects, then its models and tools, as far as they were kept."""
+        day = use.by_day[self.day]
+        names = {lane.key: lane.name for lane in use.project_lanes}
+        most = sorted(((key, spent.total) for key, spent in day.projects.items() if key and spent.total), key=lambda one: -one[1])
+        models = [f"{context.short_model(name, 24)} {percent(spent.total, day.use.total)}" for name, spent in
+                  sorted(day.models.items(), key=lambda one: -one[1].total) if spent.total >= day.use.total / 200][:3]
+        tools = [f"{name} {calls:,}" for name, calls in sorted(day.tools.items(), key=lambda one: -one[1])[:3]]
+        last = ", ".join(models + tools)
+        if not most:
+            last = f"{last}. Which projects is not known." if last else "Only this sum was kept."
+        room = 460.0
+        x = clamp_to(lefts[self.day] + 12, SIDE, self.width() - SIDE - max(room, wide(head, 13), wide(last, 13)))
+        say(p, x, y, head, 13, INK, room=self.width() - SIDE - x)
+        fit = max(1, int((self._foot() - 24 - y) // LINE_) - 1)
+        shown = most if len(most) <= 2 * fit else most[: 2 * fit - 1]
+        for n, (key, count) in enumerate(shown):  # two beside each other: there is room for few lines
+            at, line = x + n % 2 * room / 2, y + LINE_ * (1 + n // 2)
+            on = self.over is not None and self.over.kind == "project" and self.over.what == key
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(self.hues.get(key, OWN)))
+            p.drawEllipse(QPointF(at + 4, line - 4.5), 3.5, 3.5)
+            end = say(p, at + 14, line, names.get(key, "?"), 13, INK if on else SOFT, room=room / 2 - 80)
+            end = say(p, end + 7, line, human(count), 13, DIM)
+            self.spots.append(Spot(QRectF(at - 4, line - 14, end - at + 8, LINE_), "project", key, lambda key=key, count=count: (
+                f"{names.get(key, '?')}: {count:,} tokens on this day\nClick: this project alone")))
+        if len(shown) < len(most):
+            n, left = len(shown), most[len(shown):]
+            say(p, x + n % 2 * room / 2 + 14, y + LINE_ * (1 + n // 2), f"and {len(left)} more, {human(sum(c for _, c in left))}", 13, QUIET)
+        lines = math.ceil((len(shown) + (len(shown) < len(most))) / 2)
+        say(p, x, y + LINE_ * (1 + lines), last, 13, DIM)
 
     def _session_said(self, session: SessionUse, count: int) -> str:
         model = context.short_model(session.model, 40) if session.model else ""
@@ -662,7 +796,7 @@ class StatsTimeline(QWidget):
             shown += 1
         if shown < len(use.projects):
             say(p, x, foot + 24, f"and {some(len(use.projects) - shown, 'more project')}", 13, DIM)
-        words = teamstats.since_words(use)
+        words = self._since()
         if words:
             say(p, SIDE, foot + 46, words, 12, DIM, room=end - SIDE)
 
@@ -738,9 +872,12 @@ class StatsTimeline(QWidget):
                 if self.member and self.member[0] == row.team.key:
                     self.member = None
                 self._lay_out()
-            elif row is not None and row.kind in ("member", "own"):
-                key = (row.team.key if row.team else "", row.member.name)
+            elif row is not None and row.kind in ("member", "own", "project", "minor"):
+                key = (row.owner, row.member.name)
                 self.member = None if self.member == key else key
+            elif row is not None and row.kind == "others":
+                self.others = not self.others
+                self._lay_out()
         elif kind == "session":
             session = self.use.sessions.get(what)
             if session is not None and session.known:
@@ -760,10 +897,10 @@ class StatsTimeline(QWidget):
         if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             step = 1 if key == Qt.Key.Key_Right else -1
             self.member = None
-            self.open_day(int(clamp_to(self.day + step if self.day >= 0 else 0, 0, self.use.days - 1)), kept=True)
+            self.open_day(int(clamp_to(self.day + step if self.day >= 0 else 0, self.start, self.use.days - 1)), kept=True)
         elif key in (Qt.Key.Key_Home, Qt.Key.Key_End):
             self.member = None
-            self.open_day(0 if key == Qt.Key.Key_Home else self.use.days - 1, kept=True)
+            self.open_day(self.start if key == Qt.Key.Key_Home else self.use.days - 1, kept=True)
         elif key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
             self._go(1 if key == Qt.Key.Key_Down else -1)
         elif key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):

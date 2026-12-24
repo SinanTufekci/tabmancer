@@ -292,7 +292,7 @@ def test_tokens_work_and_tools_tabs_build_modern_dashboard_layouts(qapp):
     for w in tok_widgets:
         tok_col.addWidget(w)
     tok_box.resize(1040, 760)
-    assert len(of(tok_box, S.TokenAnatomyBar)) == 1
+    assert len(of(tok_box, S.TokenAnatomyBar)) == 2  # and the small kinds larger
     assert "Where the tokens go" in texts(tok_box) and "By model" in texts(tok_box)
     assert not tok_box.grab().isNull()
 

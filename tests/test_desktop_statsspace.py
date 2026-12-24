@@ -32,9 +32,11 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def told(**kw):
-    """(what the counter says, the story to play) of a made-up period."""
+def told(long=False, **kw):
+    """(what the counter says, the story to play) of a made-up period; long: with older days, some partly kept."""
     report, sessions, saved = statsworld.world(**kw)
+    if long:
+        report = statsworld.older(report, sessions, saved)
     use = teamstats.period(report, sessions, saved)
     use.now = (report.days - 1) * 24 + 23
     tints = statslook.team_tints([team.name for team in use.teams])
@@ -111,7 +113,7 @@ def frames(page, seconds: float, each: float = 0.016) -> None:
 # --- the sums -------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("kw", [{}, {"big": True}, {"big": True, "kept": 6}, {"kept": 8, "nameless": 4, "days": 30},
-                                {"nameless": 20}, {"days": 7}])
+                                {"nameless": 20}, {"days": 7}, {"long": True}, {"long": True, "big": True}])
 def test_at_its_end_every_sum_is_the_counters(kw):
     use, story = told(**kw)
     whole = story.whole.at(story.end)

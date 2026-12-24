@@ -8,8 +8,9 @@ Press `u` for the stats. `1` to `4` look back 7, 14, 30 or 90 days and `5` over 
 kept (see [all time](#all-time)), `p` shows one project only (`P` the one before, again until
 all of them), `Tab` goes to the next page, and `x` saves everything as JSON and CSV in
 your Downloads folder. The stats are counted in the background: the window opens at once and you can
-move about meanwhile. A colour means one thing here: a team has the one it has in Space, your own work
-outside teams is grey, and orange is only what you picked.
+move about meanwhile. A colour is a project, the same on every page and as near as it can be to the one it has in
+Space; by team, a team has its Space colour and your own work outside teams is grey. The six projects with the
+most tokens have one each, the others are grey, and orange is only what you picked.
 
 **Timeline.** The first page: a lane for each team and one for your own sessions, a block for each time
 it was at work, thicker where it used more tokens. Rest on a day, or go to it with `←` `→`, and it opens in
@@ -19,6 +20,9 @@ before it, as long, where that one had enough to compare with), under them the t
 models, the tools, the projects and the records: the most days in a row, the busiest hour, the longest
 session. The pointer says the exact numbers of anything it is on. A team you have removed since is still there,
 known by its sessions' names.
+
+`b` cuts this page and the next by project instead of by team, and back: a lane for each project, which older
+days know too (see [all time](#all-time)). A period most of which kept no teams opens that way by itself.
 
 ![The timeline: a lane for each team, a day opening in place into its hours](stats-timeline.webp)
 
@@ -47,14 +51,16 @@ them.
 
 **Tokens.** Today, this week and the whole period; this week against the last (tokens,
 output, time at work, sessions); then by day (by week or by month over a long period), project,
-session and model.
+session and model. A day's bar is cut into its projects. The kinds of tokens are one blue, the brighter the more
+such a token costs.
 
 ![Tokens by day, project, session and model](stats-tokens.png)
 
 **Hours** (*When you work* in the terminal). Time at work over the period and per day, a map of the hours of the
 week, how long sessions run, and the longest ones. Time at work counts the minutes in
 which the agent replied; a gap of more than five minutes is a break, and sessions running
-side by side count once on the clock.
+side by side count once on the clock. An hour of the map has the colour of the project most worked on in it, the
+stronger the more time it saw.
 
 ![Hours of the week, time at work per day, longest sessions](stats-work.png)
 
@@ -73,7 +79,8 @@ a few sentences on the period, then what got done and what is still open in each
 project, in the language you write your prompts in. The numbers at the end (sessions,
 time at work, tokens per project) come from the stats; the model only translates the
 table's header, and if it changes a number its table is replaced with tabmancer's own.
-The report is saved as Markdown in your Downloads folder, and `c` copies it.
+The report is saved as Markdown in your Downloads folder, and `c` copies it. In the window the ones written
+before stand beside it (the last 60), to be read again with a click.
 
 ![A written report of the period](stats-report.png)
 
@@ -89,14 +96,17 @@ Claude Code deletes a session's transcript some weeks after it was last used (30
 `cleanupPeriodDays` says otherwise), and its token counts go with it. So tabmancer keeps each
 finished day as a summary in `history.json` in its own folder: the tokens by model and by
 project folder, the time at work and in which hours, the sessions and the tools, and which team and member
-did it, a few kilobytes a day. The stats count with those days where the files no longer tell the whole day.
+did it, a few kilobytes a day. Where the files no longer tell a whole day, the stats take what is missing from
+there: the sessions whose files are left stay in the lists, and only the rest is a sum.
 
 The days before tabmancer kept any come from Claude Code's own record, `~/.claude/stats-cache.json`
 (what its `/stats` shows as all time). It has the tokens by model, not split into cache reads,
 writes and the rest, and the sessions and tool calls; no time at work and no projects. Such days
 count in the tokens and sessions, and the stats say how much of a period comes from that record.
-They name no teams either, nor do the days an earlier tabmancer kept: the Timeline and the Teams page show
-those days as one grey row and say since when teams and hours are known.
+The days an earlier tabmancer kept have their projects, models and time at work, but no teams: the Timeline and
+the Teams page say since when teams are known, and `b` shows those days by project. What nobody kept a project of
+is one grey row, `not kept`. A session of a day whose file is gone has no name left, so over a long period one that
+ran on several such days counts on each of them.
 
 From a shell:
 

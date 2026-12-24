@@ -90,8 +90,18 @@
   a head as large as what it used, and plays it day by day. Teams you have removed since are counted too. A team
   has its Space colour, orange is only what you picked, and the other pages lost their boxes. A comparison with a
   period that had next to nothing in it (`+1040%`) is left out. The terminal dashboard's stats are as they were.
-- **The history keeps whose work a day was**, by team, member and hour, so a long period will tell it too. Days kept
-  before this have only their sum, and the stats say since when teams are known.
+- **Stats: a colour is a project**, the same on Tokens, Hours and Report as on the timeline: a day's bar is cut into
+  its projects, an hour of the week has the colour of the one most worked on in it, and the kinds of tokens are one
+  blue. The Report page draws what was written, with the reports before it (the last 60) beside it.
+- **Stats by project** (`b`): the Timeline and the Teams page with a lane for each project instead of each team. Days
+  kept before teams were show their projects now, where they were one grey row; a period made mostly of such days
+  opens so by itself.
+- **Older days are told in full.** When one session's file of a day was gone, the stats put the day's kept sum in the
+  place of all of it: the sessions still there left the lists, and their hours and names with them. Now only what is
+  missing comes from the history. So a session that ran on several days counts once, not once a day, and the number of
+  sessions over 30 days or more can be much lower than before; the tokens are the same.
+- **The history keeps whose work a day was**, by team, member and hour, so a long period will tell it too. The stats
+  say since when teams are known.
 - **An idle Claude Code member of a team on the bus wakes by itself for a message**, also when it ended its turn
   without its listen: a hook waits beside it, with no model and no tokens, and starts a turn with the message.
   Never one you stopped with `Esc`, until you write to it again, and at most 10 times an hour without a word from

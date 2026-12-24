@@ -20,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 
 from tabmancer import demo, shutdowns, tokens
 from tabmancer import viewmodel as VM
@@ -181,6 +181,8 @@ def test_left_hud_tokens_header_and_stats_button(qapp, world) -> None:
         assert win.token_panel.summary.where == "shop"
         assert "shop" in hud.tokens_count.toolTip()
     finally:
+        for dialog in win.findChildren(QDialog):  # the stats the button opened: left open, it kept the mouse from the next test
+            dialog.close()
         win.settle()
         win.close()
         win.deleteLater()

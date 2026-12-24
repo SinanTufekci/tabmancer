@@ -12,6 +12,7 @@ import statsworld
 
 from tabmancer import history, stats, teamstats
 from tabmancer.sessions import Session
+from tabmancer.statstext import work_parts
 from tabmancer.tokens import Tokens
 
 
@@ -97,7 +98,106 @@ def test_kept_days_tell_the_same_as_their_files_did():
 def test_days_kept_without_teams_say_since_when_they_are_known():
     use = statsworld.period(kept=5, nameless=2)
     assert list(use.nameless) == [1, 2] and use.named_from == date(2026, 12, 14)
-    assert teamstats.since_words(use).startswith("Teams and hours are known since 14 Dec 2026: for 2 earlier days ")
+    assert teamstats.since_words(use).startswith("Teams are known since 14 Dec 2026: ")
+    assert "of 2 earlier days are told by project and model only" in teamstats.since_words(use)
+
+
+@pytest.fixture(scope="module")
+def long():
+    """The made-up two weeks as they were, and again with older days before them and some of their files gone."""
+    report, sessions, saved = statsworld.world()
+    old = statsworld.older(report, sessions, saved)
+    return report, teamstats.period(report, sessions, saved), old, teamstats.period(old, sessions, saved)
+
+
+def test_a_day_with_one_file_gone_keeps_its_other_sessions(long):
+    _, whole, old, use = long
+    offset, partly = old.days - whole.days, [o for o, day in old.archive.items() if day.part]
+    assert len(partly) == 4 and use.daily[offset:] == whole.daily
+    assert use.day_seconds[offset:] == pytest.approx(whole.day_seconds, abs=1.5)  # what was kept is in whole seconds
+    for ordinal in partly:
+        i = ordinal - old.first.toordinal()
+        assert 0 < use.by_day[i].gone < use.daily[i] and use.day_sessions[i] == whole.day_sessions[i - offset]
+        assert any(i in one.days for one in use.sessions.values())
+        assert not use.by_day[i].lacks and i not in use.nameless  # whose the gone work was is kept
+
+
+def test_a_team_partly_told_by_the_history_is_counted_once(long):
+    _, whole, old, use = long
+    offset, nameless = old.days - whole.days, set(use.nameless)
+    then = {team.key: team for team in whole.teams}
+    assert use.teams
+    for team in use.teams:
+        was = then[team.key]
+        assert team.days == {i + offset: n for i, n in was.days.items() if i + offset not in nameless}
+        assert team.hours == {h + offset * 24: n for h, n in was.hours.items() if (h // 24 + offset) not in nameless}
+    assert old.archive is not use.archive and all(day.teams is None or old.archive[o].teams is not None
+                                                  for o, day in use.archive.items())
+
+
+def test_every_reading_of_a_long_period_adds_up(long):
+    _, _, _, use = long
+    total = use.total.total
+    assert sum(t.use.total for t in use.teams) + use.alone.use.total + use.unknown.use.total + sum(use.nameless.values()) == total
+    assert sum(lane.use.total for lane in use.project_lanes) == sum(day.use.total for day in use.by_day) == total
+    for lane in use.project_lanes:
+        assert sum(lane.days.values()) == sum(lane.teams.values()) == lane.use.total
+    for i, day in enumerate(use.by_day):
+        for what, much in (("projects", sum(u.total for u in day.projects.values())),
+                           ("models", sum(u.total for u in day.models.values())), ("hours", sum(day.hours.values()))):
+            assert much < use.daily[i] if what in day.lacks else much == use.daily[i], (i, what)
+        assert day.work == pytest.approx(day.work) and sum(day.work) == pytest.approx(day.seconds, abs=1.5)
+
+
+def test_an_older_day_says_what_it_does_not_know(long):
+    _, whole, _, use = long
+    assert use.by_day[0].lacks == {"work"} and use.by_day[1].lacks == {"work", "tools"}  # only its sessions counted
+    assert use.by_day[20].lacks == {"teams", "projects", "kinds", "hours", "work", "tools"}  # Claude Code's record
+    assert use.by_day[20].models and use.by_day[20].use.unsplit
+    named = use.by_day[min(i for i in use.nameless if i >= 26)]
+    assert named.lacks == {"teams", "hours"} and named.projects and named.tools and any(named.work)
+    assert use.began == 20 and use.sessions_before == sum(2 + i % 5 for i in range(20)) and whole.began == 1
+    nobody = next(lane for lane in use.project_lanes if not lane.key)
+    assert set(nobody.days) == set(range(20, 26)) and nobody.teams == {"": nobody.use.total}
+
+
+def test_the_lanes_by_project_are_the_teams_days_and_hours_read_another_way():
+    use = statsworld.period()
+    lane = next(p for p in use.project_lanes if p.name == "shop")
+    team = next(t for t in use.teams if t.name == "shop")
+    assert lane.days == team.days and lane.hours == team.hours and lane.teams == {team.key: team.use.total}
+    assert lane.seconds == pytest.approx(team.seconds) == pytest.approx(sum(lane.day_seconds.values()))
+    assert lane.sessions == len(lane.ids) == 4
+
+
+def test_the_hours_page_counts_every_session_and_says_whose_length_it_knows(long):
+    report, _, old, use = long
+    line = str(work_parts(old, {}, "white")[1])
+    assert f" · {use.session_count} sessions · a session runs " in line
+    assert line.endswith(f" on average (of the {use.timed_sessions} whose files are there)")
+    assert use.timed_sessions < use.session_count and "whose files" not in str(work_parts(report, {}, "white")[1])
+    notes = " ".join(str(part) for part in work_parts(old, {}, "white"))
+    assert "31 days of these come from the history" in notes and "On 4 days some sessions' files are gone" in notes
+
+
+def test_playing_a_long_period_leaves_the_count_as_it_was(long):
+    from tabmancer.desktop.statsplay import story_of
+
+    _, _, old, use = long
+    archive, was = old.archive, dict(old.archive)
+    rows = {ordinal: repr(day) for ordinal, day in was.items()}
+    story_of(old, {}, use, {})
+    assert old.archive is archive == was and {ordinal: repr(day) for ordinal, day in archive.items()} == rows
+
+
+def test_one_project_of_a_long_period_adds_up_too():
+    report, sessions, saved = statsworld.world()
+    old = statsworld.older(report, sessions, saved)
+    key = teamstats.folder_key(f"{statsworld.ROOT}/shop")
+    use = teamstats.period(stats.only(old, sessions, key), sessions, saved)
+    whole = teamstats.period(stats.only(report, sessions, key), sessions, saved)
+    assert use.total.total == whole.total.total == sum(lane.use.total for lane in use.project_lanes)
+    assert [lane.key for lane in use.project_lanes] == [key]
 
 
 def test_the_history_keeps_whose_work_it_was_and_reads_it_back(monkeypatch):
