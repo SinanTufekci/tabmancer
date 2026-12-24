@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Bit, tabmancer's robot, beside a small dashboard of coding-agent sessions (one waits for you, one works, one was cut off, one stopped at a usage limit, one is done) and a chart of the tokens they used over 14 days" width="100%">
+  <img src="docs/banner.svg" alt="Bit, tabmancer's robot, flies in on its jetpack beside a small dashboard of Claude Code, Antigravity and Codex sessions (one waits for you, one works, a team is at work, one stopped at a usage limit, one is done), a team whose members send each other messages, and a chart of 14 days of tokens by project" width="100%">
 </p>
 
 <p align="center">
