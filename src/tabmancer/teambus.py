@@ -922,9 +922,10 @@ def run_member(team: str, member: str, argv: list[str], cli: str = "agy", create
 # --- the commands: `tabmancer team send/listen/who`, and this file run on its own -----------
 
 def send_command(team: str, to: str, text: str, sender: str = "", summary: str = "",
-                 members: set[str] | None = None) -> int:
+                 members: set[str] | None = None, deaf: Callable[[str, str], str] | None = None) -> int:
     """`send`: one message on the bus. The sender is --from, else the member this runs for
-    (TABMANCER_MEMBER); with neither, a person at a terminal is you, an agent is told to say."""
+    (TABMANCER_MEMBER); with neither, a person at a terminal is you, an agent is told to say. deaf: what to add
+    for (sender, receiver) where nobody listens (wake.deaf; a copy in the bus folder cannot tell)."""
     sender = sender or os.environ.get("TABMANCER_MEMBER", "")
     if not sender:
         if agent_caller():  # a member without its name: never sent as you
@@ -940,7 +941,11 @@ def send_command(team: str, to: str, text: str, sender: str = "", summary: str =
         print(f"No member {to} on team {team}. Members: {', '.join(sorted(members))}.", file=sys.stderr)
         return 1
     record = send(team, sender, to, text, summary=summary)
-    print(f"Sent to {record['to']} (id {record['id']}).")
+    print(f"Sent to {record['to']} (id {record['id']}).", flush=True)
+    if deaf is not None:
+        with contextlib.suppress(Exception):  # the message is out, whatever cannot be read of its receiver
+            if said := deaf(record["from"], record["to"]):
+                print(said)
     return 0
 
 

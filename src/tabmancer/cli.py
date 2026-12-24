@@ -749,7 +749,7 @@ def on_its_own() -> int | None:
 
 def team_send(name: str, rest: list[str]) -> int:
     """Send a message to a team member over tabmancer's cross-CLI bus."""
-    from . import teambus, teams
+    from . import teambus, teams, wake
 
     p = argparse.ArgumentParser(prog=f"{PROG} team send {name}", add_help=True)
     p.add_argument("--from", dest="sender", default="", help="sender member name (defaults to TABMANCER_MEMBER)")
@@ -763,7 +763,8 @@ def team_send(name: str, rest: list[str]) -> int:
     team_name = teams.clean(name)
     team = teams.load().get(team_name)
     return teambus.send_command(team_name, opts.to, " ".join(opts.message), sender=opts.sender,
-                                summary=opts.summary, members={m.name for m in team.members} if team else None)
+                                summary=opts.summary, members={m.name for m in team.members} if team else None,
+                                deaf=lambda sender, to: wake.deaf(team, sender, to))
 
 
 def team_listen(name: str, rest: list[str]) -> int:

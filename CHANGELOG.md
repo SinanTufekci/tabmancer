@@ -79,6 +79,11 @@
 - **Your own message in Space is a slim light** that takes on the session's colour on the way and is taken in
   by its ring, in about a second, for an eighth of the drawing it cost. The glow behind the teams is gone.
 
+- **A member that is idle and does not listen no longer leaves its mail lying unseen.** `tabmancer team send` and
+  the `team_send` tool tell the sender that nobody has read it, and the member's card and its dot's menu in Space
+  have `Wake`: one line typed into its tab, at its prompt only, so that it listens again and reads its mail. Off,
+  with the reason, where it is not certain which tab is its own. On Windows, for Claude Code and Antigravity.
+
 ## 0.3.5
 
 - **Checked with Opus 5.6 and Sonnet 5.6** (Claude Code 2.1.354, the first version that runs them):

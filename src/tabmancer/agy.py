@@ -178,21 +178,28 @@ TASK_CANCELLED = re.compile(r'Task "([^"]+)" cancelled')
 TASK_RECORDS = ("GENERIC", "RUN_COMMAND", "SYSTEM_MESSAGE")
 
 
-def _note_task(tasks: dict[str, tuple[datetime | None, str]], rtype: str, content: str, when: datetime | None) -> None:
-    """One transcript record's word on the background commands: one started, or one ended."""
+def _note_task(tasks: dict[str, tuple[datetime | None, str]], rtype: str, content: str, when: datetime | None,
+               listens: dict[str, tuple[datetime | None, str]]) -> None:
+    """One transcript record's word on the background commands: one started, or one ended. listens: the team bus's
+    listens, kept apart as they are no work."""
     if rtype == "SYSTEM_MESSAGE":
         for found in TASK_END.finditer(content):
             tasks.pop(found.group(1), None)
+            listens.pop(found.group(1), None)
         return
     started = TASK_START.search(content)
     if started:
         desc = started.group(2).strip()
-        if _is_bus_listen(desc) or keep_warm_seconds(desc) is not None:
+        if _is_bus_listen(desc):
+            listens[started.group(1)] = (when, "listen")
+            return
+        if keep_warm_seconds(desc) is not None:
             return
         tasks[started.group(1)] = (when, _shorten(desc, 60))
         return
     for found in TASK_CANCELLED.finditer(content):
         tasks.pop(found.group(1), None)
+        listens.pop(found.group(1), None)
 
 
 class _Transcript:
@@ -207,6 +214,7 @@ class _Transcript:
         self.info: dict = {"started": None, "model": "", "context": 0, "first_prompt": "", "last_prompt": "",
                            "last_reply": "", "tag": ""}
         self.tasks: dict[str, tuple[datetime | None, str]] = {}
+        self.listens: dict[str, tuple[datetime | None, str]] = {}
         self.files: list[str] = []
         self.events: list[dict] = []
         self.last_type = ""
@@ -245,7 +253,7 @@ class _Transcript:
         rtype = str(record.get("type") or "")
         self.last_type, self.last_status = rtype, str(record.get("status") or "")
         if rtype in TASK_RECORDS:
-            _note_task(self.tasks, rtype, str(record.get("content") or ""), when)
+            _note_task(self.tasks, rtype, str(record.get("content") or ""), when, self.listens)
         if rtype in RESULT_RECORDS:
             self.results += 1
         elif rtype == "USER_INPUT":
@@ -302,6 +310,7 @@ class _Transcript:
         return {**self.info, "files": self.files[-12:], "busy": busy, "size": size, "doing": self.doing(),
                 "asked": self.asked(),
                 "tasks": dict(self.tasks),  # task id -> (when it started, its command in a few words): no end yet
+                "listens": dict(self.listens),
                 "events": list(self.events)}
 
 
@@ -931,7 +940,17 @@ def background_work(session_id: str, processes: list[tuple[int, str]] | None = N
     those begun since that agy started count: a command left running by an agy that has since gone, and
     never reported ended, is not running. Nothing where its agy is not known for certain (pid_for) or its
     start cannot be read: not aside is the safe word."""
-    tasks = _read_transcript(transcript_path(session_id)).get("tasks")
+    return _still_running(session_id, _read_transcript(transcript_path(session_id)).get("tasks"), processes)
+
+
+def listening(session_id: str) -> bool:
+    """Whether this conversation's agy runs a listen on the team bus, by its transcript: one started inside agy's
+    sandbox cannot say so in the bus folder ([acks off])."""
+    return bool(_still_running(session_id, _read_transcript(transcript_path(session_id)).get("listens")))
+
+
+def _still_running(session_id: str, tasks: dict[str, tuple[datetime | None, str]] | None,
+                   processes: list[tuple[int, str]] | None = None) -> list[str]:
     if not tasks:
         return []
     pid = pid_for(session_id, processes=processes, kept=True)

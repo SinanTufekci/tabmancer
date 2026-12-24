@@ -406,13 +406,21 @@ class Server:
         team, me = self.me.team, self.me.member
         to = teambus.normalize_member(team, self._text(arguments, "to", required=True))
         text = self._text(arguments, "message", required=True)
-        members = team_info(team).members
+        info = team_info(team)
+        members = info.members
         if members and to not in ("*", "all") and to not in members:
             raise ToolError(f"No member {to} on team {team}. Members: {', '.join(members)}.")
         if to == me:
             raise ToolError("That is you: name another member.")
         record = teambus.send(team, me, to, text, summary=self._text(arguments, "summary"))
-        return f"Sent to {record['to']} (id {record['id']}).", None
+        said = f"Sent to {record['to']} (id {record['id']})."
+        try:
+            from . import wake
+
+            deaf = wake.deaf(info.saved, me, to)
+        except Exception:  # noqa: BLE001  (the message is out, whatever cannot be read of its receiver)
+            deaf = ""
+        return f"{said}\n{deaf}" if deaf else said, None
 
     def tool_team_inbox(self, arguments: dict, cancel: threading.Event) -> tuple[str, Callable[[], None] | None]:
         team, me = self.me.team, self.me.member

@@ -115,6 +115,7 @@ from .. import (
     toast,
     typein,
     updates,
+    wake,
     workspaces,
     workspacewords,
 )
@@ -1361,6 +1362,9 @@ class MainWindow(QMainWindow):
                 lbl = clis.CLIS[cross_target].label
                 extras.append((f"handover_cli:{cross_target}", f"Hand over to {lbl}",
                                f"Write a handover from the transcript and continue in {lbl}"))
+            woken = self.wake_offer(key)
+            if woken is not None:
+                extras.insert(0, ("wake", woken.label if not woken.why else f"{woken.label} (not now)", woken.tip))
         self.drawer.set_extra_actions(extras)
 
     def _drawer_extra_action(self, action_id: str) -> None:
@@ -1371,6 +1375,9 @@ class MainWindow(QMainWindow):
             return
         if action_id.startswith("handover_cli:"):
             self.handover_to_cli(session, action_id.partition(":")[2])
+            return
+        if action_id == "wake":
+            self.wake_member(session.session_id)
             return
         if action_id == "resume_account":
             profiles = accounts.claude_profiles()
@@ -2196,6 +2203,14 @@ class MainWindow(QMainWindow):
                     label = f"Start team {team}" if not VM.members_open(state, snap.sessions) else f"Start rest of {team}"
                     start_act = self.popup.addAction(f"{label}\ts")
                     start_act.triggered.connect(partial(self._start_team_by_name, team))
+            woken = self.wake_offer(session) if session else None
+            if woken is not None:
+                self.popup.addSeparator()
+                wake_act = self.popup.addAction(f"{woken.label}: read its unread messages")
+                wake_act.setToolTip(woken.tip)
+                wake_act.setEnabled(not woken.why)
+                self.popup.setToolTipsVisible(True)
+                wake_act.triggered.connect(partial(self._wake_from_menu, session))
             if session:
                 has_rel = any(session in p for p in self.canvas_links)
                 self.popup.addSeparator()
@@ -2209,6 +2224,9 @@ class MainWindow(QMainWindow):
                     lbl = f"Unlink from team {team}" if team else "Remove visual link"
                     unlink_act = self.popup.addAction(lbl)
                     unlink_act.triggered.connect(partial(self.canvas_unlink_node, team, session))
+
+    def _wake_from_menu(self, session: str, _checked: bool = False) -> None:
+        self.wake_member(session)
 
     def focus_picked(self, key: str) -> None:
         """A team's row picked in the Table by you (a click, the arrows): the Teams panel eases onto that team. The
@@ -3437,6 +3455,33 @@ class MainWindow(QMainWindow):
                 if sess is not None and sess.session_id == session_id:
                     return name, member_name
         return None
+
+    def wake_offer(self, session_id: str) -> wake.Offer | None:
+        """The Wake click of a team's member: it has mail, sits at its prompt and does not listen; None: none to show."""
+        snap, bus = self.snap, self._bus_member(session_id)
+        if snap is None or bus is None:
+            return None
+        view = next((m for team in snap.view.teams if team.name == bus[0] for m in team.members if m.name == bus[1]), None)
+        return wake.offer(view, snap.sessions.get(session_id)) if view is not None else None
+
+    def wake_member(self, session_id: str) -> None:
+        """Its Wake clicked: a line typed into its tab, on a thread of its own (wake.wake looks at it all anew)."""
+        snap, bus, offer = self.snap, self._bus_member(session_id), self.wake_offer(session_id)
+        if snap is None or bus is None or offer is None:
+            self.say("It has nothing to be woken for any more.", 5)
+            return
+        if offer.why:
+            self.say(offer.why, 10)
+            return
+        if self.demo:
+            self.say(f"In real mode this would type into {bus[1]}'s tab, so that it reads its messages.", 5)
+            return
+        team = snap.team_states[bus[0]].team
+        member = next(m for m in team.members if m.name == bus[1])
+        self.front.start(self._wake_now, team, member, snap.sessions[session_id])
+
+    def _wake_now(self, team: teams.Team, member: teams.Member, session: Session) -> None:
+        self.front.emit("told", wake.wake(team, member, session))
 
     def _team_lead_session(self, team_name: str) -> Session | None:
         snap = self.snap
