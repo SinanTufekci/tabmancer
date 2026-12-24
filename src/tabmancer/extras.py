@@ -5,7 +5,7 @@ how to add them (choices).
 
 How to add one (install) names the extras already there too: a uv tool's requirement is replaced, not added to,
 so `uv tool install "tabmancer[terminal]"` over a desktop install would take Qt away. It is said the way
-tabmancer was installed (updates.upgrade_command): a uv tool, pipx, uvx, pip, or a checkout of the source
+tabmancer was installed (updates.upgrade_command): a uv tool, pipx, uvx, pip, uv pip, or a checkout of the source
 (uv sync where uv made its .venv, which has no pip; pip install -e in a pip venv).
 Neither extra is imported here: both are found without it.
 """
@@ -70,6 +70,8 @@ def install(*wanted: str) -> str:
         return f"pipx install --force {named}"
     if how.startswith("uvx"):
         return f"uvx --from {named} tabmancer"
+    if into := updates.uv_pip():
+        return f"{into} {named}"
     return f"pip install {named}"
 
 

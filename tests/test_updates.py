@@ -68,6 +68,27 @@ def test_the_upgrade_command_follows_how_it_was_installed(monkeypatch):
     assert updates.upgrade_command() is None  # its source: git pull, not a note
 
 
+def test_a_venv_uv_made_without_pip_is_upgraded_by_hand_with_uv_pip(monkeypatch, tmp_path):
+    from tabmancer import extras
+
+    class Installed:
+        def read_text(self, name):
+            return None
+
+    (tmp_path / "pyvenv.cfg").write_text("home = x\nuv = 0.10.6\n", encoding="utf-8")
+    monkeypatch.setattr(updates.metadata, "distribution", lambda name: Installed())
+    monkeypatch.setattr(updates.sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(extras, "installed", lambda extra: extra == extras.DESKTOP)
+    pip = [None]
+    monkeypatch.setattr(updates.importlib.util, "find_spec", lambda name: pip[0])
+    into = f'uv pip install --python "{tmp_path}"'
+    assert updates.upgrade_command() == updates.by_hand() == f"{into} --upgrade tabmancer"
+    assert updates.upgrade_argv() is None  # the window shows the command to copy, and runs none
+    assert extras.install(extras.TERMINAL) == f'{into} "tabmancer[desktop,terminal]"'
+    pip[0] = object()  # uv venv --seed puts pip in
+    assert updates.upgrade_command() == "pip install --upgrade tabmancer"
+
+
 @pytest.fixture
 def uv_tool(tmp_path, monkeypatch):
     """A made-up uv install of 0.3.3 on Windows: (its launchers on PATH, what a run of uv does, what was run)."""

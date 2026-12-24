@@ -11,6 +11,7 @@ installed as one fixed version."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -127,11 +128,24 @@ def upgrade_command() -> str | None:
 
         named = extras.requirement()
         return f'uvx --from "tabmancer[{named}]@latest" tabmancer' if named else "uvx tabmancer@latest"
+    if into := uv_pip():
+        return f"{into} --upgrade tabmancer"
     return "pip install --upgrade tabmancer"
 
 
+def uv_pip() -> str:
+    """How to install into this environment when uv made it without pip (uv venv): by hand only, no upgrade_argv. ""
+    where pip does it."""
+    from . import extras
+
+    if not extras.uv_made(sys.prefix) or importlib.util.find_spec("pip"):
+        return ""
+    return f'uv pip install --python "{sys.prefix}"'
+
+
 def upgrade_argv() -> list[str] | None:
-    """Strict, shell-free argv for an explicit user-confirmed upgrade; None for editable or uvx installs."""
+    """Strict, shell-free argv for an explicit user-confirmed upgrade; None for editable and uvx installs, and for a
+    uv venv, which has no pip."""
     cmd = upgrade_command()
     if cmd == "uv tool upgrade tabmancer":
         return ["uv", "tool", "upgrade", "tabmancer"]

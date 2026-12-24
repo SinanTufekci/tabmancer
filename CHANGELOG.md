@@ -135,6 +135,8 @@ tabmancer, and terminals in which a team listens, then run `uv tool install --fo
   the `tabmancer` command and the window's own were gone, and a second try said it had updated. The ones in use are
   moved aside first, "Updated" is said only when the new version is there and starts, and a command lost before is put
   back at the next start.
+- **In a venv made by uv, which has no pip,** the window shows the `uv pip install` line that works there; before, it
+  tried pip and failed.
 
 ### Teams
 
