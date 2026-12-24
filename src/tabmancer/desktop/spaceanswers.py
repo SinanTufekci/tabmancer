@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from .graphspace import Member
 
 LATE = 20.0  # seconds a result may take to be in its session's file; after them it is not told of
+OURS = 5.0  # seconds a reading from before an answer given here may still have the session asking
 EARLY = 5.0  # seconds a result may be older than the reading that first saw the question
 PARTS = (256 * 1024, 4 * 1024 * 1024)  # bytes read from the end of a file: the more only when the less holds no answer
 REFUSED = "The user doesn't want to proceed"  # Claude Code 2.1.36: is_error, and these words
@@ -57,11 +58,28 @@ class Open:
     what: str  # the question's words
     gone: float = 0.0  # since when it is no longer there (epoch seconds; 0: it still is)
     since: float = 0.0  # when it was seen first
+    told: float = 0.0  # answered from this window, and shown already: when
 
 
 class Answers:
     def __init__(self) -> None:
         self.waits: dict[str, Open] = {}  # by session
+
+    def mine(self, session: str, asks: str, now: float | None = None) -> None:
+        """Answered from this window: its tick is on its way already, so nothing more is told of it."""
+        now = time.time() if now is None else now
+        self.waits.setdefault(session, Open("asks", asks, since=now)).told = now
+
+    def shown(self, members: list[Member], now: float | None = None) -> list[Member]:
+        """The members as the space has them: one answered here is at work already, though a reading from before the
+        answer still has it asking."""
+        now, out = time.time() if now is None else now, []
+        for m in members:
+            wait = self.waits.get(m.session) if m.state == "asks" else None
+            if wait is not None and wait.told and wait.what == m.asks and now - wait.told < OURS:
+                m = replace(m, state="working", asks="", activity="")
+            out.append(m)
+        return out
 
     def new(self, snap: DashSnapshot, members: list[Member], now: float | None = None) -> list[Said]:
         """What you answered since the last look."""
@@ -71,9 +89,12 @@ class Answers:
                 continue
             here.add(m.session)
             asks, wait = m.state in ("asks", "needs"), self.waits.get(m.session)
+            if wait is not None and wait.told and asks and now - wait.told >= OURS:
+                wait = None  # it asks the same again
+                del self.waits[m.session]
             if wait is not None and (not asks or (m.state, m.asks) != (wait.kind, wait.what)):
                 wait.gone = wait.gone or now
-                said = self.said(snap, m, wait, now)
+                said = Said(m.key, "") if wait.told else self.said(snap, m, wait, now)
                 if said is None and not asks and now - wait.gone < LATE:
                     continue  # not written yet
                 del self.waits[m.session]

@@ -230,8 +230,8 @@ with their eyes shut, or takes them away.
   stands what it is at in a word (`editing`, `testing`), or else its model; hover it for the whole of it
   (`Edit src/payments.py`), the effort and the context's share. The short bar over it is how full its context is. A blue arc goes round while it works, and a stopped one has the table's own sign for
   why: `◐` a limit, `▲` cut off, `○` unanswered, `×` an error. One that asks you something has a white
-  speech bubble with its question, or only a `?` when the question cannot be read (a click on it goes to its
-  tab); a red ring with `!` means it needs your OK. A still green ring means its turn is over and it waits
+  speech bubble with its question, or only a `?` when the question cannot be read (a click on it lets you
+  answer, see below); a red ring with `!` means it needs your OK. A still green ring means its turn is over and it waits
   for you, the small green sign alone that it rests.
 - **Everyone stays where you put them**, also after a restart. Drag a face anywhere; a lead or the team's name
   takes the whole team along, `Alt` the lead alone. Put one down on another and only the one under it goes aside,
@@ -258,12 +258,26 @@ session on another to tie them with a dashed line of your own, or to make them a
 | `Home`, double click on the ground | everyone in view again |
 | `Ctrl+Z` | undo the last link, pin or move by hand (never a message sent or a tab closed) |
 | `Esc` | let those picked go; pressed again, what `Esc` does everywhere |
-| click on a speech bubble | go to that session's tab, to answer |
+| click on a speech bubble | answer the question right there, or go to its tab when it cannot be answered from here |
+| `1`-`9`, `Enter`, `Esc` | with a question open: that option, send, close (what you typed is kept) |
 | right click on a dashed line | remove that link only |
 | right click on the ground | the menu: new session or team, `Tidy up`, undo, unpin all, cluster by project |
 
 One message to several goes to a team's members over the team bus; it is typed into the tab of any
 other open session as soon as that one waits for you. Closed ones are left out, and tabmancer says so.
+
+### Answering a question from Space
+
+A click on a session's speech bubble opens its question beside its head: the options with what each means, the
+recommended one marked, a preview where there is one, and a box for your own words. With one question a click on an
+option is the answer; several go one after another and are sent together. A plan can be read whole, then `OK, go on`
+or `Send back` with what to change. The question stays open in the session's own tab as well: whichever answers first
+counts, and the other says so.
+
+This works for Claude Code sessions that tabmancer opened (a team's members and new sessions) since the version that
+brought it. A session you opened by hand, one that was open before, a background one, and Antigravity and Codex
+sessions are answered in their tab: the click takes you there, and Bit says why. Permissions (the red `!`) are always
+given in the tab.
 
 ### Messages in Space
 

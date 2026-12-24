@@ -20,6 +20,7 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from tabmancer import asking
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import look, rail, teamgraph
@@ -402,8 +403,10 @@ def test_only_a_permission_is_drawn_red_in_the_team_view(qapp):
     assert seen["tests"] > 20 and seen["ui"] == seen["docs"] == 0
 
 
-def test_a_click_on_the_bubble_opens_the_tab_as_enter_does(monkeypatch):
+def test_a_click_on_the_bubble_of_one_not_answered_from_here_opens_the_tab_as_enter_does(monkeypatch):
     done = []
-    window = SimpleNamespace(canvas_node_action=lambda *what: done.append(what))
+    monkeypatch.setattr(asking, "waiting", dict)
+    window = SimpleNamespace(canvas_node_action=lambda *what: done.append(what), snap=None,
+                             teams=SimpleNamespace(space=SimpleNamespace(space=SimpleNamespace(alive=list))))
     desktop_main.MainWindow.canvas_answer(window, "shop", "shop-api")
     assert done == [("focus", "shop", "shop-api")]

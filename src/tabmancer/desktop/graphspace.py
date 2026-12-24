@@ -569,7 +569,7 @@ class GraphSpace(Flights, QWidget):
     many_changed = Signal(object)  # the sessions picked together (Shift+click), in the order picked
     undo_asked = Signal()  # Ctrl+Z
     message_asked = Signal()  # Ctrl+Enter: words to those picked together
-    answer_asked = Signal(str, str)  # a click on a question's bubble: its dot's team and session, to go to its tab
+    answer_asked = Signal(str, str)  # a click on a question's bubble: its dot's team and session, to answer it
     link_menu_asked = Signal(str, str, QPoint)  # a right-click on a link tied by hand: its two sessions, where
     viewport_changed = Signal()  # camera or node layout updated (for smart auto MinimapHud)
 
@@ -589,6 +589,7 @@ class GraphSpace(Flights, QWidget):
         self.zoom_told = 0  # the percent last told (zoom_changed)
         self.many: list[str] = []  # the sessions picked together
         self.bubbles: dict[str, Bubble] = {}  # the questions put to you, where they were drawn last
+        self.opened = ""  # the session whose question is open over the space
         self.adding: str | None = None  # the dot (or 'team:name') Shift is held down on
         self.answering: str | None = None  # the dot whose question the button is down on
         self.before_hand: tuple[dict[str, Home], dict[str, tuple[float, float]]] = ({}, {})  # as a drag found them
@@ -1889,9 +1890,9 @@ class GraphSpace(Flights, QWidget):
             thread = self.thread_of(a, b)
             start, end = thread.ends if (a.team or a.key) == thread.one else thread.ends[::-1]
             turn = thread.turn()
-            self._reach(path, (a.x, a.y), start, turn)
+            self._reach(path, a, start, turn)
             path.quadTo(QPointF(*turn), QPointF(*end))
-            self._reach(path, end, (b.x, b.y), turn, out=True)
+            self._reach(path, b, end, turn, out=True)
             return path
         bow = self.bow_at((link.a, link.b), (a.x, a.y), (b.x, b.y), {a.key, b.key}) if link.kind != "rel" and dist > 4.0 else 0.0
         if abs(bow) * dist > 0.5:
@@ -1900,13 +1901,14 @@ class GraphSpace(Flights, QWidget):
             path.lineTo(QPointF(b.x, b.y))
         return path
 
-    @staticmethod
-    def _reach(path: QPainterPath, start: tuple[float, float], end: tuple[float, float], turn: tuple[float, float], out: bool = False) -> None:
-        """From a head to its team's end of the thread (out: from the thread's end to a head), without a corner there."""
-        gate = start if out else end
-        far = max(1.0, math.hypot(turn[0] - gate[0], turn[1] - gate[1]))
-        k = 0.35 * math.hypot(end[0] - start[0], end[1] - start[1]) / far
-        path.quadTo(QPointF(gate[0] - (turn[0] - gate[0]) * k, gate[1] - (turn[1] - gate[1]) * k), QPointF(*end))
+    def _reach(self, path: QPainterPath, n: Node, gate: tuple[float, float], turn: tuple[float, float], out: bool = False) -> None:
+        """From a head to its team's end of the thread (out: from there to the head), without a corner there, and
+        round the heads and words of its team."""
+        dx, dy = n.x - gate[0], n.y - gate[1]
+        k = 0.35 * math.hypot(dx, dy) / max(1.0, math.hypot(turn[0] - gate[0], turn[1] - gate[1]))
+        by = gate[0] - (turn[0] - gate[0]) * k, gate[1] - (turn[1] - gate[1]) * k
+        bow = self.bow_at((n.key, "gate"), gate, (n.x, n.y), {n.key}, by)
+        path.quadTo(QPointF(by[0] - dy * bow, by[1] + dx * bow), QPointF(n.x, n.y) if out else QPointF(*gate))
 
     # --- the ways round what is there
 
@@ -1924,16 +1926,18 @@ class GraphSpace(Flights, QWidget):
         if self.bowed.keys() - self.bows.keys():
             self.bowed = {k: bow for k, bow in self.bowed.items() if k in self.bows or k in self.space.links}
 
-    def bow_at(self, k: tuple[str, str], a: tuple[float, float], b: tuple[float, float], but: set[str]) -> float:
+    def bow_at(self, k: tuple[str, str], a: tuple[float, float], b: tuple[float, float], but: set[str],
+               turn: tuple[float, float] | None = None) -> float:
         """How far a line bows now: chosen once for where everyone stands (a drag passing by does not make it jump),
         and gone over to while the space moves."""
         if k not in self.bows:
-            self.bows[k] = self.best_bow(a, b, but)
+            self.bows[k] = self.best_bow(a, b, but, turn)
         return self.bowed.setdefault(k, self.bows[k])
 
-    def best_bow(self, a: tuple[float, float], b: tuple[float, float], but: set[str]) -> float:
+    def best_bow(self, a: tuple[float, float], b: tuple[float, float], but: set[str],
+                 turn: tuple[float, float] | None = None) -> float:
         """The straightest way with the least on it: other heads, their words, the teams' names. but: those it is
-        about."""
+        about; turn: what a line bends to that is not straight to begin with."""
         if not self.boxes:
             self.boxes = {n.key: (self.space.place_of(n.key) or (n.x, n.y), n.dot()) for n in self.space.alive()}
         (ax, ay), (bx, by) = a, b
@@ -1945,14 +1949,16 @@ class GraphSpace(Flights, QWidget):
         best, least = 0.0, math.inf
         for bow in BOWS:
             cost = 9.0 * abs(bow)
-            if bow == 0.0:
+            if bow == 0.0 and turn is None:
                 cost += sum(10.0 for spot, dot in near if through(ax, ay, bx, by, spot, dot))
             else:
-                cx, cy = mx - dy * bow, my + dx * bow
+                cx, cy = (turn or (mx, my))[0] - dy * bow, (turn or (mx, my))[1] + dx * bow
                 way = [((1 - t) ** 2 * ax + 2 * t * (1 - t) * cx + t * t * bx, (1 - t) ** 2 * ay + 2 * t * (1 - t) * cy + t * t * by)
                        for t in (i / 10 for i in range(11))]
-                cost += sum(10.0 for spot, dot in near
-                            if any(through(*one, *two, spot, dot) for one, two in pairwise(way)))
+                on = [sum(through(*one, *two, spot, dot) for one, two in pairwise(way)) for spot, dot in near]
+                cost += sum(10.0 for n in on if n)
+                if turn is not None:  # it may begin close by one's words: then away from them at once
+                    cost += 3.0 * sum(on)
             if cost < least - 1e-6:
                 best, least = bow, cost
             if cost <= 9.0 * abs(bow):
@@ -2264,13 +2270,18 @@ class GraphSpace(Flights, QWidget):
         """What a session asks you ('' when nothing)."""
         return next((n.asks for n in self.space.alive() if n.session == session and n.state == "asks"), "") if session else ""
 
+    def set_opened(self, session: str = "") -> None:
+        """This session's question is open over the space (spacebubble): its small bubble is not drawn meanwhile."""
+        self.opened = session
+        self.redraw()
+
     def draw_bubbles(self, p: QPainter, now: float) -> None:
         """The questions, over everything: a soft bob each at its own moment (still in calm and no motion)."""
         p.resetTransform()
         lively = self.lively()
         for i, (key, bubble) in enumerate(self.bubbles.items()):
             n = self.space.nodes.get(key)
-            if n is None or n.gone is not None:
+            if n is None or n.gone is not None or (self.opened and n.session == self.opened):
                 continue
             box, tip = bubble.box, bubble.tip
             up = clamp((now - n.asked) / POP_SECONDS) if lively else 1.0
@@ -2705,7 +2716,7 @@ class GraphSpace(Flights, QWidget):
             self.redraw()
         self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team or tied
                        else Qt.CursorShape.ArrowCursor)
-        tip = f"{question(asker.asks) or 'It asks you something'}\nClick: go to its tab and answer" if asker else LINK_TIP if tied else ""
+        tip = f"{question(asker.asks) or 'It asks you something'}\nClick to answer" if asker else LINK_TIP if tied else ""
         if self.toolTip() != tip:
             self.setToolTip(tip)
 
@@ -3406,7 +3417,8 @@ class TeamsSpace(QWidget):
     def set(self, snap: DashSnapshot) -> None:
         self.snap = snap
         members, links = members_of(snap, include_recent=self.include_recent)
-        self.space.set_members(members, self.talks.wires(snap, members, links), len(snap.view.teams), rosters_of(snap))
+        self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
+                               rosters_of(snap))
         self.space.set_mail(waiting_mail(snap, members))
         for a, b in self.messages.new(snap, members):
             self.space.send(a, b)
@@ -3415,6 +3427,16 @@ class TeamsSpace(QWidget):
         self.none.setVisible(not snap.view.teams)
         if self.cards_shown():
             self.feed_cards()
+
+    def answered_here(self, session: str, words: str) -> None:
+        """A session has the answer you gave it in this window (spacebubble): at work at once, your tick into its bubble."""
+        n = next((n for n in self.space.space.alive() if n.session == session), None)
+        if n is None or self.snap is None:
+            return
+        self.answers.mine(session, n.asks)
+        key = n.key
+        self.set(self.snap)
+        self.space.answer(key, "answer", words)
 
     def feed_cards(self) -> None:
         if self.snap is not None and self.fed is not self.snap:

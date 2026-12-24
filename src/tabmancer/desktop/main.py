@@ -94,6 +94,7 @@ from .. import (
     actions,
     actor,
     alerts,
+    asking,
     backgroundwords,
     clis,
     commands,
@@ -160,6 +161,7 @@ from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
 from .rail import Rail, TokensPanel
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
+from .spacebubble import AnswerCard
 from .spacecanvas import ActivityItem, SpaceCanvas, session_project_name
 from .stats import StatsDialog
 from .summaries import Summarizer
@@ -214,6 +216,7 @@ SPACE_KEYS = [
     ("Alt+Drag", "space_drag_lead", "a lead alone, without its team"),
     ("Shift+Drag", "space_frame", "on the ground: a frame round those to pick together"),
     ("Home", "space_fit", "everyone in view again"),
+    ("1–9", "space_answer", "with a question open there: that option; Enter sends the answer, Esc closes it"),
     ("Ctrl+Z", "space_undo", "undo the last link, pin or move by hand (never a message sent or a tab closed)"),
 ]
 CANVAS_STEPS = 50  # as many of those are kept
@@ -706,6 +709,16 @@ class MainWindow(QMainWindow):
         self.teams.space.undo_asked.connect(self.canvas_undo)
         self.teams.space.link_menu_asked.connect(self.canvas_link_menu)
         self.teams.space.answer_asked.connect(self.canvas_answer)
+        self.answer_card = AnswerCard(self.accent, self.canvas)
+        self.answer_card.answered.connect(self.canvas_answered)
+        self.answer_card.tab_asked.connect(self.canvas_answer_in_tab)
+        self.answer_card.failed.connect(self.canvas_answer_failed)
+        self.answer_card.opened.connect(self.teams.space.set_opened)
+        self.answer_card.closed.connect(self.canvas_answer_closed)
+        self.answer_card.looks.timeout.connect(self.canvas_answer_follow)
+        self.teams.space.background_clicked.connect(self.answer_card.leave)
+        self.teams.space.viewport_changed.connect(self.canvas_answer_follow)
+        self.canvas.mode_changed.connect(self.canvas_answer_follow)
         self.teams.space.many_changed.connect(self.canvas_many_changed)
         self.teams.space.message_asked.connect(self.canvas.many_hud.box.setFocus)
         self.canvas.many_hud.sent.connect(self.canvas_message_many)
@@ -3787,8 +3800,51 @@ class MainWindow(QMainWindow):
                                       team_has_closed=team_has_closed, status_text=status_text)
 
     def canvas_answer(self, team: str, session_id: str) -> None:
-        """A click on a question's bubble: to its tab, as Enter does on its dot."""
+        """A click on a question's bubble: the question opens there with its options (spacebubble) when it can be
+        answered from here; else to its tab, as Enter does on its dot, and why."""
+        space = self.teams.space
+        asked = asking.waiting().get(session_id)
+        n = next((n for n in space.space.alive() if n.session == session_id), None)
+        spot = self.canvas_answer_spot(session_id) if asked is not None and n is not None else None
+        if spot is not None:
+            self.canvas.action_pill.hide()
+            who = f"{n.name} · {team}" if team else n.name
+            self.answer_card.show_for(asked, team, session_id, who, space.colour_of(n), *spot, lively=space.lively())
+            return
         self.canvas_node_action("focus", team, session_id)
+        session = self.snap.sessions.get(session_id) if self.snap is not None else None
+        if session is not None:
+            self.say(asking.why_not(session), 6)
+    def canvas_answer_spot(self, session_id: str) -> tuple[QRect, QRect] | None:
+        """Where a session's head is on the canvas, and the sky its question may take; None: not in sight."""
+        space, canvas = self.teams.space, self.canvas
+        head = space.node_global_rect(session_id) if self.in_canvas_space() else None
+        if head is None:
+            return None
+        sky = space.open_sky().toRect()
+        if sky.width() < 420:  # the panels leave too little: over them
+            sky = space.rect().adjusted(8, 8, -8, -8)
+        return (QRect(canvas.mapFromGlobal(head.topLeft()), head.size()),
+                QRect(canvas.mapFromGlobal(space.mapToGlobal(sky.topLeft())), sky.size()))
+    def canvas_answer_follow(self, _mode: str = "") -> None:
+        """The open question stays by its head while the view moves, and closes with the space."""
+        if self.answer_card.isVisible():
+            spot = self.canvas_answer_spot(self.answer_card.session)
+            if spot is None:
+                self.answer_card.leave()
+            else:
+                self.answer_card.follow(*spot)
+    def canvas_answer_in_tab(self, team: str, session_id: str) -> None:
+        self.canvas_node_action("focus", team, session_id)
+
+    def canvas_answer_closed(self) -> None:
+        self.teams.space.set_opened()
+        self.teams.space.setFocus()
+
+    def canvas_answered(self, _team: str, session_id: str, words: str) -> None:
+        self.teams.answered_here(session_id, words)
+    def canvas_answer_failed(self, _team: str, session_id: str) -> None:
+        self.say(f"{self.teams.space.name_of(session_id)} did not take the answer. Please answer in its tab.", 8, look.RED)
 
     def canvas_node_action(self, action: str, team: str, session_id: str) -> None:
         if action == "start_team":

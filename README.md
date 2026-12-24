@@ -110,7 +110,7 @@ installed (`tabmancer doctor` says when).
   team bus: a message in a team is a comet along the link, one to another team a letter that takes on
   that team's colour on the way, your own prompts (quick replies too) white pixels that
   stand over the session as a heart, a tick or a smile and drop in, and mail nobody has read yet waits as a small letter at its member. A session that asks you
-  something has a speech bubble with its question. Also available as one folded row in **List** view (or
+  something has a speech bubble with its question, and one that tabmancer opened takes your answer right there. Also available as one folded row in **List** view (or
   `tabmancer --terminal team watch` in the terminal).
 
 ![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a prompt of yours on its way](docs/session-space.webp)

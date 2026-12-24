@@ -224,6 +224,23 @@ def test_the_links_between_teams_go_round_the_dots(qapp):
     assert clear.best_bow((you.x, you.y), (b.x, b.y), {you.key, b.key}) != 0.0
 
 
+def test_a_letter_goes_round_the_words_of_the_team_it_comes_to(qapp):
+    """Its way from their end of the thread to the head, beside a teammate's name."""
+    space, _ = made(world())
+    n, mate = space.space.nodes["docs/lead"], next(m for m in space.space.alive() if m.team == "docs" and not m.lead)
+    space.clear_ways()
+    space.bowed.clear()
+    gate = (mate.x - 34.0, mate.y + 26.0)
+    n.x, n.y = mate.x + 150.0, mate.y + 10.0
+    space.boxes = {mate.key: ((mate.x, mate.y), mate.dot())}
+    way = QPainterPath(QPointF(*gate))
+    space._reach(way, n, gate, (gate[0] - 80.0, gate[1] - 4.0), out=True)
+    spots = [way.pointAtPercent(i / 40) for i in range(41)]
+    word = (mate.x, mate.y + mate.radius + 14.0)  # the middle of its name
+    assert min(math.hypot(p.x() - word[0], p.y() - word[1]) for p in spots) > 14.0
+    assert (spots[-1].x(), spots[-1].y()) == pytest.approx((n.x, n.y))
+
+
 def test_two_across_their_lead_talk_round_it_not_through_it(qapp):
     talk = G.pair("shop/api", "shop/ui")
     space, _ = made(team("shop", "api", "ui"), {talk: Wire("bus", 3, NOW, "shop/api")})

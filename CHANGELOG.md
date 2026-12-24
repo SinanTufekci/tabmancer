@@ -84,6 +84,10 @@
 - **Your own message in Space is made of pixels.** Your dot falls apart into white squares; they hop over to the
   session, stand over it as a heart, a tick or a smile, and drop into its head, which looks up and smiles. The glow
   behind the teams is gone.
+- **Answer a session's question from Space.** A click on its speech bubble opens the question beside it: the options
+  (`1`-`9`), your own words, several questions one after another, or a plan to read, OK or send back. The dialog in
+  the session's tab stays open too, and the first answer counts. For Claude Code sessions tabmancer opens from now
+  on; for any other the click goes to its tab, as before, and Bit says why. Permissions stay in the tab.
 - **An answer of yours is seen too.** Answer a session's question and a tick of the same squares drops into its
   speech bubble, which says your answer for a moment and goes into the head. A permission you give is a small tick,
   one you refuse a small cross. Read from the session's own file, so a question sent away with `Esc` shows nothing.
