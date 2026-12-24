@@ -821,13 +821,65 @@ def choose_pid(processes: list[tuple[int, str]], session_id: str, loaded: set[st
     return fresh[0] if unnamed == {session_id} else None
 
 
+def _holds_another(session_id: str, pids: set[int], holding: set[int]) -> bool:
+    """Whether the agy that has this conversation open has another top-level one open too, or that cannot
+    be told. Its own subagents' conversations are not another."""
+    rows = _rows()
+    others = _loaded_live([row for row in rows if not row.get("nesting_depth")]) - {session_id}
+    for other in others:
+        held = _agys_holding(other, pids, fresh=True)
+        if held is None or held & holding:
+            return True
+    return False
+
+
+def _member_pid(session_id: str, pids: set[int]) -> int | None:
+    """The pid of the agy a team's runner started for this conversation, by the team bus's own notes: the
+    conversation bound to a member since that member's agy started, and its process still running."""
+    try:
+        teams = [folder.name for folder in teambus.bus_root().iterdir() if (folder / "bindings.json").is_file()]
+    except OSError:
+        return None
+    found = set()
+    for team in teams:
+        bound = {who: info for who, info in teambus.read_bindings(team).items() if info.get("session_id") == session_id}
+        if not bound:
+            continue
+        presence = teambus.read_presence(team)
+        for who, info in bound.items():
+            here = presence.get(who) or {}
+            if not here.get("runner_alive") or here.get("cli") != "agy" or here.get("pid") not in pids:
+                continue
+            since = (_when(info.get("updated")), _when(here.get("started")))
+            if all(since) and since[0] >= since[1]:  # its presence's own session_id may be an earlier run's
+                found.add(here["pid"])
+    return found.pop() if len(found) == 1 else None
+
+
 def pid_for(session_id: str, processes: list[tuple[int, str]] | None = None,
             loaded: set[str] | None = None) -> int | None:
-    """The pid of the agy running this conversation (choose_pid), None where it is not certain or
-    processes are not listed here."""
+    """The pid of the agy running this conversation, None where it is not certain or processes are not
+    listed here: words are typed into its tab and its tab is closed by it, so never a guess.
+
+    Its team's runner knows it (_member_pid), or its command line names it; Windows then says who has the
+    conversation's db open, asked now, and must not say another. With neither, Windows alone says it, when
+    one agy has it open and no other conversation with it (one gone to with /resume leaves it unsaid which
+    is on the screen). Where Windows cannot be asked (a window's own thread), choose_pid as before."""
     procs = _agy_processes() if processes is None else processes
-    if not procs:
+    if not procs or not session_id:
         return None
+    pids = {pid for pid, _ in procs}
+    told = {pid for pid, sid in procs if sid == session_id}
+    runner = _member_pid(session_id, pids)
+    if runner is not None:
+        told.add(runner)
+    if len(told) > 1:
+        return None
+    holding = _agys_holding(session_id, pids, fresh=True)
+    if told:
+        return told.pop() if not holding or holding == told else None
+    if holding is not None:
+        return next(iter(holding)) if len(holding) == 1 and not _holds_another(session_id, pids, holding) else None
     if loaded is None:
         named = [pid for pid, sid in procs if sid == session_id]
         if named:

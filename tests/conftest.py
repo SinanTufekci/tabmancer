@@ -147,12 +147,13 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(usage, "read_codex", lambda now=None: [])  # never the real ~/.codex
     # Never the real Desktop or Startup folder (doctor reads the desktop shortcut): a test's own.
     monkeypatch.setenv("TABMANCER_SHORTCUT_DIR", str(tmp_path / "shortcuts"))
-    from tabmancer import agy
+    from tabmancer import agy, winprocs
 
     monkeypatch.setattr(agy, "_run_usage", lambda timeout: None)  # never the real `agy -p /usage`
     monkeypatch.setattr(agy, "_run_models", lambda timeout: None)  # never the real `agy models`
     monkeypatch.setattr(agy, "_running_agys", lambda: None)  # never the real agy processes
     monkeypatch.setattr(agy, "_agy_processes", lambda: None)  # nor their pids
+    monkeypatch.setattr(winprocs, "holders", lambda path: None)  # nor which files they have open
     monkeypatch.setattr(agy, "_last_read", None)
     monkeypatch.setattr(agy, "_last_models_read", None)
     monkeypatch.setattr(agy, "_version", None)  # no agy version carried from one test to the next

@@ -446,3 +446,63 @@ def test_one_left_marked_whose_turn_was_over_is_done_not_cut_off(marked, last, s
     path.write_text(json.dumps(last) + "\n", encoding="utf-8")
     session = agy._session_from_row(agy._rows()[0], opened=opened(), processes=FRESH_AGYS)
     assert (session.exit, session.status) == (Exit.UNKNOWN, status)
+
+
+def test_holding_cache_invalidates_on_pid_change_caches_none_and_serves_main_thread(marked, monkeypatch):
+    # Cold cache with holders() returning None caches None and only asks Windows once.
+    marked.by = None
+    assert [opened() for _ in range(3)] == [{SID}] * 3
+    assert len(marked.times) == 1
+
+    # Opening/closing an agy changes the running pid set and immediately re-asks before HELD_FOR.
+    marked.by = set()
+    other_agys = [(41, ""), (43, "")]
+    assert agy.open_conversations(processes=other_agys) == set()
+    assert len(marked.times) == 2
+
+    # Warm cache serves the drawing main thread (may_wait() == False) without calling holders().
+    monkeypatch.setattr(winprocs, "may_wait", lambda: False)
+    assert agy.open_conversations(processes=other_agys) == set()
+    assert len(marked.times) == 2
+
+    # fresh=True bypasses the cache; invalid/non-UUID conversation ids never ask Windows.
+    monkeypatch.setattr(winprocs, "may_wait", lambda: True)
+    marked.by = {43}
+    assert agy._agys_holding(SID, [41, 43], fresh=True) == {43}
+    assert len(marked.times) == 3
+    assert agy._agys_holding("agy:ui", [41, 43]) is None
+    assert len(marked.times) == 3
+
+
+def test_left_marked_uses_oldest_agy_start_wal_slack_and_handles_missing_db_or_start(marked, agy_home, monkeypatch):
+    # Two unnamed agys with different start times: oldest (3h ago) sets `since`, so a db written 2h ago
+    # is still considered written since an agy began (would fail if max() were used instead of min()).
+    starts = {41: datetime.now() - timedelta(hours=3), 42: datetime.now() - timedelta(minutes=10)}
+    monkeypatch.setattr(agy, "_started", lambda pid: starts.get(pid))
+    two_hours_ago = (datetime.now() - timedelta(hours=2)).timestamp()
+    os.utime(agy_home / "conversations" / f"{SID}.db", (two_hours_ago, two_hours_ago))
+    assert opened() == {SID}
+    assert marked.times == []
+
+    # Within WAL_SLACK before the oldest agy started: still treated as open without asking Windows.
+    just_before = (starts[41] - agy.WAL_SLACK / 2).timestamp()
+    os.utime(agy_home / "conversations" / f"{SID}.db", (just_before, just_before))
+    assert opened() == {SID}
+    assert marked.times == []
+
+    # Older than since - WAL_SLACK: checked with holders() and found stale.
+    long_before = (starts[41] - agy.WAL_SLACK - timedelta(minutes=5)).timestamp()
+    os.utime(agy_home / "conversations" / f"{SID}.db", (long_before, long_before))
+    assert opened() == set()
+    assert len(marked.times) == 1
+
+    # When _started returns None for all unnamed agys, _left_marked is skipped and SID stays open.
+    monkeypatch.setattr(agy, "_started", lambda _pid: None)
+    assert opened() == {SID}
+    assert len(marked.times) == 1
+
+    # Missing .db file (touched is None): _left_marked returns False without calling holders().
+    monkeypatch.setattr(agy, "_started", lambda pid: starts.get(pid))
+    (agy_home / "conversations" / f"{SID}.db").unlink()
+    assert opened() == {SID}
+    assert len(marked.times) == 1

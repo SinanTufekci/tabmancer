@@ -8,6 +8,8 @@ import pytest
 
 from tabmancer import winprocs
 
+REAL_HOLDERS = winprocs.holders  # before conftest stands in for it
+
 
 class Machine:
     """A made-up machine: its processes, and how often each way of reading them was used."""
@@ -51,10 +53,16 @@ def test_every_process_is_read_once_then_only_the_new_ones(machine):
 
 def test_one_that_ended_is_gone_and_its_pid_given_to_another_program_is_not_it(machine):
     winprocs.pids("agy.exe")
-    machine.running[7] = "notepad.exe"  # the same pid, another program
+    # Exiting directly drops the pid from the cache without needing it to be reused first.
+    del machine.running[7]
     machine.now += 2
     assert winprocs.pids("agy.exe") == []
-    del machine.running[7]
+    # A live agy pid later reused by another program is no longer reported as agy.
+    machine.running[10] = "agy.exe"
+    machine.now += 2
+    assert winprocs.pids("agy.exe") == [10]
+    machine.running[10] = "notepad.exe"
+    machine.now += 2
     assert winprocs.pids("agy.exe") == []
 
 
@@ -86,12 +94,32 @@ def test_nothing_is_known_where_they_cannot_be_listed(machine, monkeypatch):
     assert winprocs.pids("agy.exe") is None
     monkeypatch.setattr(sys, "platform", "linux")
     assert winprocs.pids("agy.exe") is None
+    assert REAL_HOLDERS(winprocs.Path("held.db")) is None
 
 
-def test_only_a_drawing_main_thread_may_not_wait(monkeypatch):
+def test_enum_failure_falls_back_to_snapshot_and_unreadable_new_pid_is_ignored(machine, monkeypatch):
+    assert winprocs.pids("agy.exe") == [7]
+    machine.running[11] = "agy.exe"
+    # New pid disappears / cannot be opened mid-poll: ignored without error.
+    real_name = machine.name
+    monkeypatch.setattr(winprocs, "_name", lambda pid: None if pid == 11 else real_name(pid))
+    machine.now += 2
+    assert winprocs.pids("agy.exe") == [7]
+    # EnumProcesses fails: falls back to full Toolhelp snapshot and picks up pid 11.
+    monkeypatch.setattr(winprocs, "_enum", lambda: None)
+    machine.now += 2
+    assert winprocs.pids("agy.exe") == [7, 11]
+    assert machine.snapshots == 2
+
+
+@pytest.mark.parametrize("ui_module", ["PySide6.QtWidgets", "textual.app"])
+def test_only_a_drawing_main_thread_may_not_wait(monkeypatch, ui_module):
     import threading
 
-    monkeypatch.setitem(sys.modules, "PySide6.QtWidgets", object())
+    monkeypatch.delitem(sys.modules, "PySide6.QtWidgets", raising=False)
+    monkeypatch.delitem(sys.modules, "textual.app", raising=False)
+    assert winprocs.may_wait() is True  # plain CLI on main thread may wait
+    monkeypatch.setitem(sys.modules, ui_module, object())
     said = []
     thread = threading.Thread(target=lambda: said.append(winprocs.may_wait()))
     thread.start()
@@ -105,6 +133,9 @@ def test_windows_says_who_has_a_file_open(tmp_path):
 
     path = tmp_path / "held.db"
     path.write_bytes(b"x")
-    assert winprocs.holders(path) == set()
+    initial = REAL_HOLDERS(path)
+    if initial is None:
+        pytest.skip("Restart Manager unavailable in this environment")
+    assert initial == set()
     with path.open("rb"):
-        assert os.getpid() in winprocs.holders(path)
+        assert os.getpid() in REAL_HOLDERS(path)

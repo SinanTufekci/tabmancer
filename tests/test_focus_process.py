@@ -9,13 +9,14 @@ import sys
 
 import pytest
 
-from tabmancer import actions, agy, focus
+from tabmancer import actions, agy, focus, teambus, typein, winprocs
 from tabmancer.launch import Launch, Mode, windows_terminal_command
 from tabmancer.sessions import Exit, Session
 
 SID = "60652c6d-0000-4000-8000-000000000001"
 OTHER = "0b418506-0000-4000-8000-000000000002"
 THIRD = "5c1d7e22-0000-4000-8000-000000000003"
+REAL_TYPE_INTO = typein.type_into
 REAL_RUNNING_AGYS = agy._running_agys  # before conftest stands in for them
 REAL_FOCUS_PROCESS = focus.focus_process
 
@@ -306,3 +307,87 @@ def test_a_close_that_finds_no_button_is_not_a_close():
 def test_the_search_by_process_is_the_one_body_for_selecting_and_closing():
     assert "@@" not in focus._BY_PID and "@@" not in focus._CLOSE_PID
     assert focus._BY_PID.rstrip().endswith("exit $code") and "$hit" not in focus._BY_PID
+
+
+# --- several agys open at once: the words go into the right one's tab, or into none -----------------------
+
+@pytest.fixture
+def two_agys(monkeypatch, tmp_path):
+    """Two agys started fresh (10 and 11: neither names its conversation), SID and OTHER both loaded. Gives
+    who has which conversation's db open, as Windows would say it (None: it does not answer)."""
+    monkeypatch.setenv(teambus.BUS_ENV, str(tmp_path / "bus"))
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, ""), (11, "")])
+    monkeypatch.setattr(agy, "_rows", lambda: [{"conversation_id": sid, "not_fully_idle": 1} for sid in (SID, OTHER)])
+    monkeypatch.setattr(agy, "_started", lambda pid: None)
+    monkeypatch.setattr(agy, "_held", {})
+    monkeypatch.setattr(winprocs, "may_wait", lambda: True)
+    has: dict[str, set[int] | None] = {SID: {10}, OTHER: {11}}
+    monkeypatch.setattr(winprocs, "holders", lambda path: has.get(path.stem, set()))
+    return has
+
+
+def test_a_prompt_is_typed_into_the_agy_that_has_the_conversation_open_never_the_other(two_agys, monkeypatch):
+    typed = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(typein, "write_keys", lambda pid, text: typed.append((pid, text)) or True)
+    assert typein.session_pid(SID, cli="agy") == 10 and typein.session_pid(OTHER, cli="agy") == 11
+    assert REAL_TYPE_INTO(SID, "go on", cli="agy") is True
+    assert typed == [(10, "go on")]
+    two_agys[SID] = {10, 11}  # both have it open: nothing is typed anywhere
+    assert REAL_TYPE_INTO(SID, "go on", cli="agy") is False
+    assert len(typed) == 1
+
+
+@pytest.mark.parametrize("held", [
+    {SID: {10, 11}},           # two have it
+    {SID: set()},              # nobody has
+    {SID: None},               # Windows does not say
+    {SID: {99}},               # only something that is no agy
+    {OTHER: {10}},             # the one that has it has another open too: which is on its screen?
+    {OTHER: None},             # or that cannot be told
+])
+def test_where_it_is_not_certain_no_process_is_named(two_agys, held):
+    two_agys.update(held)
+    assert agy.pid_for(SID) is None
+
+
+def test_its_own_subagents_conversation_is_not_another(two_agys, monkeypatch):
+    monkeypatch.setattr(agy, "_rows", lambda: [{"conversation_id": SID, "not_fully_idle": 1},
+                                               {"conversation_id": OTHER, "not_fully_idle": 1, "nesting_depth": 1}])
+    two_agys[OTHER] = {10}
+    assert agy.pid_for(SID) == 10
+
+
+def test_a_command_line_windows_contradicts_is_not_believed(two_agys, monkeypatch):
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, ""), (11, SID)])
+    assert agy.pid_for(SID) is None  # 11 was opened on it, 10 has it now
+    two_agys[SID] = {11}
+    assert agy.pid_for(SID) == 11
+    two_agys[SID] = None
+    assert agy.pid_for(SID) == 11  # not contradicted
+
+
+def bound(monkeypatch, *, updated: str, started: str, pid: int = 11, session_id: str = "", alive: bool = True) -> None:
+    (teambus.bus_root() / "shop").mkdir(parents=True, exist_ok=True)
+    (teambus.bus_root() / "shop" / "bindings.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(teambus, "read_bindings", lambda team: {"ui": {"session_id": SID, "updated": updated}})
+    monkeypatch.setattr(teambus, "read_presence", lambda team: {"ui": {
+        "cli": "agy", "pid": pid, "started": started, "session_id": session_id, "runner_alive": alive}})
+
+
+@pytest.mark.parametrize(("how", "pid"), [
+    ({"updated": "2026-12-24T10:00:05+03:00", "started": "2026-12-24T10:00:00+03:00"}, 11),
+    ({"updated": "2026-12-24T09:00:00+03:00", "started": "2026-12-24T10:00:00+03:00"}, None),  # an earlier run's
+    ({"updated": "", "started": "2026-12-24T10:00:00+03:00", "session_id": SID}, None),  # may be left by one that crashed
+    ({"updated": "2026-12-24T10:00:05+03:00", "started": "2026-12-24T10:00:00+03:00", "alive": False}, None),
+    ({"updated": "2026-12-24T10:00:05+03:00", "started": "2026-12-24T10:00:00+03:00", "pid": 77}, None),  # no agy
+])
+def test_a_team_members_agy_is_the_one_its_runner_started(two_agys, monkeypatch, how, pid):
+    two_agys[SID] = None  # Windows does not say
+    bound(monkeypatch, **how)
+    assert agy.pid_for(SID) == pid
+
+
+def test_a_member_whose_conversation_another_agy_has_open_is_not_certain(two_agys, monkeypatch):
+    bound(monkeypatch, updated="2026-12-24T10:00:05+03:00", started="2026-12-24T10:00:00+03:00")
+    assert agy.pid_for(SID) is None  # its runner says 11, Windows says 10

@@ -33,6 +33,8 @@
 - **Antigravity and Codex: how full the context is.** Their open rows, previews and team members show the model
   and the context's share (`Antigravity 43%`), amber from 60%, red from 85%; a model whose window is not
   known shows none.
+- **Antigravity: going to its tab, closing it and typing into it find the right `agy`.** With several open, none
+  was found; now the one that has the conversation open, or none when that is not certain.
 
 ## 0.3.5
 
