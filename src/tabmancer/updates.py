@@ -2,18 +2,27 @@
 (only that: nothing of yours goes with the question) and, when there is a newer one, says so with
 the command that upgrades it the way it was installed. `tabmancer updates off` turns it off, and
 so does TABMANCER_UPDATE_CHECK=0. A checkout of the source (an editable install) is never told:
-git pull brings it up to date."""
+git pull brings it up to date.
+
+upgrade() runs that command from the window and says what came of it. uv's own exit code is not enough: on Windows
+it cannot write over a launcher that is running (tabmancer-desktop.exe is the window, tabmancer.exe a member's
+`team listen`), and leaves the new version with the other launchers gone; and it ends well without upgrading what was
+installed as one fixed version."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from importlib import metadata
+from pathlib import Path
 
 from . import __version__
 from .config import read_json, write_json
@@ -130,6 +139,133 @@ def upgrade_argv() -> list[str] | None:
     if cmd == "pip install --upgrade tabmancer":
         return [sys.executable, "-m", "pip", "install", "--upgrade", "tabmancer"]
     return None
+
+
+@dataclass(frozen=True)
+class Upgraded:
+    """What came of an upgrade."""
+
+    ok: bool
+    version: str = ""  # what is installed now; "" when it does not start
+    why: str = ""  # when not ok, in plain words
+    command: str = ""  # and what to run by hand then
+
+
+LAUNCHER = re.compile(r'name = "(tabmancer[\w-]*)", install-path = "([^"]+)"')  # in uv's receipt of a tool
+ASIDE = ".old-"  # a launcher in use, moved out of uv's way: gone at the next upgrade
+WINDOWS = os.name == "nt"
+UPGRADE_SECONDS = 900  # Qt is an 80 MB download
+START_SECONDS = 90
+
+
+def launchers() -> list[tuple[Path, Path]]:
+    """uv's launchers of tabmancer on Windows: (the one in its environment, its copy on PATH). None elsewhere: the
+    others have links there, or replace theirs themselves."""
+    if not WINDOWS or upgrade_command() != "uv tool upgrade tabmancer":
+        return []
+    try:
+        receipt = (Path(sys.prefix) / "uv-receipt.toml").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [(Path(sys.prefix) / "Scripts" / f"{name}.exe", Path(at)) for name, at in LAUNCHER.findall(receipt)
+            if Path(at).name.lower() == f"{name}.exe"]
+
+
+def mend_launchers() -> list[str]:
+    """The launchers uv lost (an upgrade while tabmancer ran) put back, as uv makes them: copies of the ones in its
+    environment; and the ones moved aside taken away, once nothing runs from them. The names of those put back."""
+    out = []
+    for own, there in launchers():
+        for old in there.parent.glob(f"{there.name}{ASIDE}*"):
+            try:
+                old.unlink()
+            except OSError:
+                continue  # still running
+        if there.exists() or not own.exists():
+            continue
+        try:
+            shutil.copy2(own, there)
+            out.append(there.stem)
+        except OSError:
+            continue
+    return out
+
+
+def _step_aside() -> None:
+    """Every launcher moved aside and a copy put in its place at once: Windows lets a running program be renamed but
+    not written over, and nothing runs from the copy."""
+    mend_launchers()
+    for _, there in launchers():
+        n = 0
+        while (old := there.with_name(f"{there.name}{ASIDE}{n}")).exists():
+            n += 1
+        try:
+            there.rename(old)
+        except OSError:
+            continue
+        try:
+            shutil.copy2(old, there)
+        except OSError:
+            old.rename(there)
+
+
+def _starts() -> tuple[str, str]:
+    """(the version installed now, "") from a fresh start of the window's code, or ("", why it does not start)."""
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", "import tabmancer, tabmancer.desktop.main; print(tabmancer.__version__)"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=START_SECONDS, check=False,
+            cwd=sys.prefix, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as error:
+        return "", str(error)
+    found = done.stdout.strip().rpartition("\n")[2].strip()
+    return (found, "") if done.returncode == 0 and _parts(found) else ("", _last_line(done.stderr))
+
+
+def _last_line(text: str) -> str:
+    return next((line.strip() for line in reversed((text or "").splitlines()) if line.strip()), "").removeprefix("Caused by: ")
+
+
+def by_hand() -> str:
+    """The command that sets tabmancer right whatever its state, the extras there kept: upgrade_command's does nothing
+    after an upgrade cut short, nor for one fixed version."""
+    from . import extras
+
+    command = upgrade_command() or ""
+    named = extras.requirement()
+    if not command.startswith(("uv tool", "pipx")):
+        return command
+    return f'{"uv tool" if command.startswith("uv") else "pipx"} install --force "tabmancer{f"[{named}]" if named else ""}"'
+
+
+def upgrade(version: str) -> Upgraded:
+    """Upgrade to `version`, the way tabmancer was installed (upgrade_argv), with its window open. Never `ok` unless
+    that version, or a later one, is there and starts, with all its launchers. Takes seconds to minutes: not for the
+    window's thread."""
+    argv = upgrade_argv()
+    if argv is None:
+        return Upgraded(False, __version__, "This install is not one tabmancer can upgrade.", upgrade_command() or "")
+    _step_aside()
+    said = ""
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=UPGRADE_SECONDS, check=False, stdin=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if done.returncode:
+            said = _last_line(done.stderr) or _last_line(done.stdout) or f"exit code {done.returncode}"
+    except (OSError, subprocess.SubprocessError) as error:
+        said = str(error)
+    mend_launchers()
+    found, broken = _starts()
+    lost = [there.stem for _, there in launchers() if not there.exists()]
+    if not found:
+        return Upgraded(False, "", f"tabmancer does not start after the upgrade: {broken or said}"[:240], by_hand())
+    if newer(version, found):
+        why = said or "The upgrade changed nothing: it may have been installed as one fixed version."
+        return Upgraded(False, found, f"Still at {found}. {why}"[:240], by_hand())
+    if lost:
+        return Upgraded(False, found, f"{found} is installed, but {' and '.join(lost)} could not be put back.", by_hand())
+    return Upgraded(True, found)
 
 
 def check_now(now: datetime | None = None,

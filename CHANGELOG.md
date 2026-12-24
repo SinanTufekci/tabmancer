@@ -111,6 +111,12 @@
   have `Wake`: one line typed into its tab, at its prompt only, so that it listens again and reads its mail. Off,
   with the reason, where it is not certain which tab is its own. On Windows, for Claude Code and Antigravity.
 
+- **"Update now" works with uv on Windows.** uv cannot write over a program that runs: the new version came, but
+  the `tabmancer` command and the window's own were gone, and a second try said it had updated. The ones in use are
+  moved aside first, "Updated" is said only when the new version is there and starts, and a command lost before is put
+  back at the next start. **From 0.3.5 or older, update by hand:** close tabmancer and run
+  `uv tool install --force "tabmancer[desktop]"`.
+
 ## 0.3.5
 
 - **Checked with Opus 5.6 and Sonnet 5.6** (Claude Code 2.1.354, the first version that runs them):

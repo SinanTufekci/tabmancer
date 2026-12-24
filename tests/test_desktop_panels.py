@@ -280,6 +280,7 @@ def test_tour_overlay_uses_dynamic_accent_and_left_rail_anchor(qapp, tmp_path, m
 def test_legend_wraps_when_narrow_and_tour_bubbles_clamp_to_narrow_parent(qapp) -> None:
     from PySide6.QtWidgets import QWidget
 
+    from tabmancer import updates
     from tabmancer.desktop import tour
 
     legend = rail.Legend()
@@ -308,6 +309,12 @@ def test_legend_wraps_when_narrow_and_tour_bubbles_clamp_to_narrow_parent(qapp) 
     assert bubble.width() <= 340 - 28
     assert not overlay.grab().isNull()
     assert not bubble.grab().isNull()
+    by_hand = 'uv tool install --force "tabmancer[desktop]"'
+    bubble._on_upgrade_done(updates.Upgraded(False, "0.3.3", "Still at 0.3.3. no network", by_hand))
+    assert "did not work" in bubble.title_lbl.text() and "no network" in bubble.detail_lbl.text()
+    assert bubble.cmd_lbl.text() == bubble.command == by_hand and bubble.update_btn.text() == "Copy command"
+    bubble._on_upgrade_done(updates.Upgraded(True, "9.9.9"))
+    assert bubble.title_lbl.text() == "Updated to tabmancer 9.9.9!"
     overlay.deleteLater()
     bubble.deleteLater()
     host.close()

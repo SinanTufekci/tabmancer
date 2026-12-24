@@ -5,7 +5,10 @@ in the demo or in tests."""
 from __future__ import annotations
 
 import json
+import subprocess
 from datetime import datetime, timedelta
+
+import pytest
 
 from tabmancer import cli, doctor, updates
 
@@ -63,6 +66,88 @@ def test_the_upgrade_command_follows_how_it_was_installed(monkeypatch):
     editable = json.dumps({"url": "file:///C:/src/tabmancer", "dir_info": {"editable": True}})
     monkeypatch.setattr(updates.metadata, "distribution", lambda name: Installed(editable))
     assert updates.upgrade_command() is None  # its source: git pull, not a note
+
+
+@pytest.fixture
+def uv_tool(tmp_path, monkeypatch):
+    """A made-up uv install of 0.3.3 on Windows: (its launchers on PATH, what a run of uv does, what was run)."""
+    prefix, path = tmp_path / "uv" / "tools" / "tabmancer", tmp_path / "bin"
+    (prefix / "Scripts").mkdir(parents=True)
+    path.mkdir()
+    names = ("tabmancer", "tabmancer-desktop", "tabmancer-startup")
+    for name in names:
+        (prefix / "Scripts" / f"{name}.exe").write_text(name)
+        (path / f"{name}.exe").write_text(name)
+    (prefix / "uv-receipt.toml").write_text("[tool]\nentrypoints = [\n" + "".join(
+        f'    {{ name = "{name}", install-path = "{(path / name).as_posix()}.exe", from = "tabmancer" }},\n'
+        for name in names) + "]\n")
+    state = {"version": "0.3.3", "exit": 0, "says": "", "starts": True, "loses": (), "seen": []}
+
+    def run(argv, **_):
+        state["seen"].append(list(argv))
+        if argv[0] == "uv":
+            for name in state["loses"]:
+                (path / f"{name}.exe").unlink()
+            state["version"] = state.get("gets", "0.3.5")
+            return subprocess.CompletedProcess(argv, state["exit"], "", state["says"])
+        return subprocess.CompletedProcess(argv, 0 if state["starts"] else 1, state["version"] if state["starts"] else "",
+                                           "" if state["starts"] else "Traceback\nImportError: no Qt")
+
+    monkeypatch.setattr(updates, "WINDOWS", True)
+    monkeypatch.setattr(updates.sys, "prefix", str(prefix))
+    monkeypatch.setattr(updates, "upgrade_command", lambda: "uv tool upgrade tabmancer")
+    monkeypatch.setattr(updates.subprocess, "run", run)
+    from tabmancer import extras
+    monkeypatch.setattr(extras, "installed", lambda extra: extra == extras.DESKTOP)
+    return path, state
+
+
+BY_HAND = 'uv tool install --force "tabmancer[desktop]"'
+THREE = ["tabmancer-desktop.exe", "tabmancer-startup.exe", "tabmancer.exe"]
+
+
+def test_an_upgrade_is_told_done_only_when_the_new_version_is_there_and_starts(uv_tool):
+    path, state = uv_tool
+    assert updates.upgrade("0.3.5") == updates.Upgraded(True, "0.3.5")
+    assert state["seen"][0] == ["uv", "tool", "upgrade", "tabmancer"]
+    assert sorted(f.name for f in path.iterdir()) == THREE  # nothing left of the ones moved aside
+    state["gets"] = "0.3.3"  # uv ends well and upgrades nothing: one fixed version
+    done = updates.upgrade("0.3.5")
+    assert not done.ok and done.version == "0.3.3" and "one fixed version" in done.why and done.command == BY_HAND
+    state.update(exit=1, says="error: Failed to fetch\n  Caused by: no network\n")
+    assert updates.upgrade("0.3.5").why == "Still at 0.3.3. no network"
+    state.update(gets="0.3.5", starts=False)
+    done = updates.upgrade("0.3.5")
+    assert not done.ok and "does not start" in done.why and "no Qt" in done.why and done.command == BY_HAND
+
+
+def test_launchers_uv_lost_are_put_back(uv_tool):
+    path, state = uv_tool
+    state.update(exit=1, says="failed to copy file", loses=("tabmancer", "tabmancer-startup"))
+    assert updates.upgrade("0.3.5").ok  # the new version is there and so is every launcher
+    assert sorted(f.name for f in path.iterdir()) == THREE and (path / "tabmancer.exe").read_text() == "tabmancer"
+    (path / "tabmancer.exe").unlink()  # an older tabmancer upgraded over itself: put back at the next start
+    assert updates.mend_launchers() == ["tabmancer"] and updates.mend_launchers() == []
+
+
+def test_a_launcher_in_use_is_moved_aside_with_a_copy_in_its_place(uv_tool, monkeypatch):
+    path, _ = uv_tool
+    updates._step_aside()
+    assert sorted(f.name for f in path.iterdir()) == sorted(THREE + [f"{name}.old-0" for name in THREE])
+    monkeypatch.setattr(updates.Path, "unlink", lambda self, **_: (_ for _ in ()).throw(PermissionError()))  # all run
+    updates._step_aside()
+    assert (path / "tabmancer.exe.old-1").exists() and (path / "tabmancer.exe").exists()
+
+
+def test_launchers_are_only_touched_for_a_uv_tool_on_windows(uv_tool, monkeypatch):
+    path, _ = uv_tool
+    (path / "tabmancer.exe").unlink()
+    for command in (None, "pipx upgrade tabmancer", "pip install --upgrade tabmancer"):  # None: run from its source
+        monkeypatch.setattr(updates, "upgrade_command", lambda command=command: command)
+        assert updates.launchers() == [] == updates.mend_launchers()
+    monkeypatch.setattr(updates, "upgrade_command", lambda: "uv tool upgrade tabmancer")
+    monkeypatch.setattr(updates, "WINDOWS", False)
+    assert updates.mend_launchers() == [] and not (path / "tabmancer.exe").exists()
 
 
 def test_there_is_news_only_when_on_installed_and_newer(monkeypatch):

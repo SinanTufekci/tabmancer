@@ -54,6 +54,7 @@ from .. import (
     teamkeys,
     teams,
     toast,
+    updates,
 )
 from .. import viewmodel as VM
 from ..launch import Launch
@@ -493,6 +494,7 @@ class WindowFront(QObject):
         self.start(self.look_for_newer, self.window().engine.state.told_update)
 
     def look_for_newer(self, told: str | None) -> None:
+        updates.mend_launchers()  # the command may be gone from PATH: 0.3.5 and older upgraded over themselves
         found = alerts.newer_tabmancer(told)
         if found:
             self.emit("newer", *found)

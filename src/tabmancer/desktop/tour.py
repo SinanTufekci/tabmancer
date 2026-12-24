@@ -2,12 +2,12 @@
 
 Both float cleanly over the desktop window in Look 2 matte carbon style without blocking Bit or the
 underlying Canvas Space. UpdateBubble never executes arbitrary commands from the network: clicking
-'Update now' runs only the strict allowlisted local package-manager argv from updates.upgrade_argv().
+'Update now' runs only the strict allowlisted local package-manager argv from updates.upgrade_argv(), and says
+"Updated" only when the new version is there and starts (updates.upgrade).
 """
 
 from __future__ import annotations
 
-import subprocess
 import threading
 import webbrowser
 from dataclasses import dataclass
@@ -363,7 +363,7 @@ class UpdateBubble(QWidget):
 
     closed = Signal()
     celebrated = Signal()
-    _upgrade_done = Signal(bool, str)
+    _upgrade_done = Signal(object)  # updates.Upgraded
 
     TAIL_H = 12
     SHADOW_PAD = 10
@@ -574,42 +574,23 @@ class UpdateBubble(QWidget):
         self.update_btn.setText("Updating…")
         self.later_btn.setEnabled(False)
         self.detail_lbl.setText(f"Running {self.command}…")
-        argv = list(self.argv)
+        threading.Thread(target=lambda: self._upgrade_done.emit(updates.upgrade(self.version)), daemon=True,
+                         name="tabmancer-upgrade").start()
 
-        def worker() -> None:
-            try:
-                res = subprocess.run(
-                    argv,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=180,
-                    check=False,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                if res.returncode == 0:
-                    self._upgrade_done.emit(True, "")
-                else:
-                    msg = (res.stderr or res.stdout or f"exit code {res.returncode}").strip().splitlines()[-1][:160]
-                    self._upgrade_done.emit(False, msg)
-            except (OSError, subprocess.SubprocessError) as err:
-                self._upgrade_done.emit(False, str(err)[:160])
-
-        threading.Thread(target=worker, daemon=True, name="tabmancer-upgrade").start()
-
-    def _on_upgrade_done(self, ok: bool, error: str) -> None:
+    def _on_upgrade_done(self, done: updates.Upgraded) -> None:
         self._running = False
         self.later_btn.setEnabled(True)
-        if ok:
-            self.title_lbl.setText(f"Updated to tabmancer {self.version}!")
+        if done.ok:
+            self.title_lbl.setText(f"Updated to tabmancer {done.version}!")
             self.detail_lbl.setText("Restart tabmancer whenever you're ready to run the new version.")
             self.update_btn.setText("Done ✓")
             self.later_btn.setText("Close")
             self.celebrated.emit()
         else:
-            self.title_lbl.setText("Could not run the upgrade automatically")
-            self.detail_lbl.setText(f"{error}\nRun manually: {self.command}")
+            self.title_lbl.setText("The update did not work")
+            self.detail_lbl.setText(f"{done.why}\nTo do it by hand, close tabmancer and run the command above.")
+            self.command = done.command or self.command
+            self.cmd_lbl.setText(self.command)
             self.argv = None
             self.update_btn.setEnabled(True)
             self.update_btn.setText("Copy command")
