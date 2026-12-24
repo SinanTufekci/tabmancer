@@ -232,7 +232,7 @@ def test_a_run_goes_along_its_floor_to_its_place_calls_there_and_stays_after():
         frames += 1
         assert bit.y == B.y
     assert (bit.x, bit.y) == pytest.approx((96.0, B.y)) and bit.action == "call"
-    assert frames <= 30 / bitpet.TRIP["hurry"] + 1
+    assert frames <= 30 / bitpet.TRIP["hurry"] + 10  # it comes to a stop there
     bit.waiting = 1
     live_out(bit)
     assert (bit.x, bit.y) == pytest.approx((96.0, B.y))  # needed: it stays there, calling again
@@ -1195,7 +1195,8 @@ def test_done_with_a_card_gone_to_another_lane_the_picture_comes_up_into_bits_ha
     assert any(action == "carry" for action, *_ in seen) and painted == "#2e8b57"  # in front of Bit
     drop = [(spot, clear) for action, _, spot, clear in seen if action == "drop"]
     back = sessions.left() + 30 + 120 - bitpet.EDGE
-    assert all(at == (back, floor) for action, at, *_ in seen if action == "drop")
+    drops = [at for action, at, *_ in seen if action == "drop"]
+    assert drops and all(at == (back, floor) for at in drops)
     assert drop[0][0].top() < drop[-1][0].top() and drop[0][1] > drop[-1][1]  # down at its new place
     assert pet.carried is None and not shown.isVisible()
     assert all(spot is None or host.childAt(spot.center()) is not shown for _, _, spot, _ in seen)
@@ -1469,11 +1470,13 @@ def test_bit_v2_walk_turns_three_quarters_and_landing_squashes_with_dust():
     assert dropped.land_bounce == 0 and not dropped.moving()
 
 
-def test_bit_v2_drag_pendulum_swings_and_hover_gaze_stays_zero_timer(qapp, stage):
+def test_bit_v2_drag_pendulum_swings_and_its_look_at_the_pointer_costs_nothing_once_there(qapp, stage):
     bit = on(B, 80.0)
     bit.lift()
     bit.pull(6.0)
     bit.pull(6.0)
+    for _ in range(3):
+        bit.advance(WIDE, HIGH)
     swung = bit.picture(ACCENT).pose
     assert abs(swung.lean) > 0 and abs(swung.tilt) > 0
     for _ in range(40):
@@ -1486,7 +1489,9 @@ def test_bit_v2_drag_pendulum_swings_and_hover_gaze_stays_zero_timer(qapp, stage
     # Whole-window 2D gaze: point far to the right and below Bit's head
     far = host.mapToGlobal(QPoint(pet.at.center().x() + 260, pet.at.top() + 180))
     pet.look_at(far)
-    assert pet.life.gaze[0] > 0.5 and pet.life.gaze[1] > 0.5 and "frames" not in running(pet)
+    assert pet.life.gaze[0] > 0.5 and pet.life.gaze[1] > 0.5 and "frames" in running(pet)  # its head goes there
+    settle(qapp, pet)
+    assert "frames" not in running(pet)
     gazing = pet.life.picture(ACCENT).pose
     assert gazing.tilt > 0 and gazing.turn > 0 and gazing.look[0] > 0 and gazing.look[1] > 0
     pet.unhover()

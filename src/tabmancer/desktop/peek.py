@@ -250,8 +250,9 @@ class Peek(QWidget):
             if not life.resting():
                 life.rest()
             life.eyes = "normal"
-        life.eyes_left, life.blend_from = 0, None
+        life.eyes_left = 0
         life.height = life.velocity = life.antenna = life.antenna_speed = 0.0
+        life.at_once()
 
     def go(self) -> None:
         """The frame timer while Bit climbs or moves; still, a single shot for its next blink or call."""

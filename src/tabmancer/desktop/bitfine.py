@@ -335,6 +335,24 @@ def _tenth(value: float) -> float:
 
 # --- Bit --------------------------------------------------------------------------------------------
 
+def shoulder(side: int) -> tuple[float, float]:
+    return 55 + side * 18.6, 63.6
+
+
+def limb(side: int, arm: Arm, pose: Pose) -> tuple[tuple[float, float], tuple[float, float]]:
+    """An arm's elbow and hand, as this Bit has them (its hands off the floor), before it turns."""
+    if arm.kind == "hang":
+        sx, sy = shoulder(side)
+        a = math.radians(arm.angle)
+        long, out = 5.4 if pose.sitting else 10.4, side * (1.6 + 2.2 * abs(math.sin(a)))
+        hx, hy = sx + side * (math.sin(a) * long + 1.2), sy + math.cos(a) * long
+        return ((sx + hx) / 2 + out * math.cos(a), (sy + hy) / 2 - abs(out) * math.sin(a) * 0.4), (hx, hy)
+    _, elbow, hand = bitart._arm_points(side, arm)
+    if pose.prop == "laptop" and arm.kind != "bent":  # its keys are on the floor
+        return (elbow[0], elbow[1] + UP), (hand[0], hand[1] + UP)
+    return elbow, hand
+
+
 class Drawing:
     """One pose, laid out: where its legs, body and head are, for the layers to be painted from. The painter's
     origin is where its feet's middle stands, k pixels of the painter a pixel of the window's."""
@@ -426,15 +444,7 @@ class Drawing:
     def arm(self, p: QPainter, side: int) -> None:
         f = self.f
         arm: Arm = f.left if side < 0 else f.right
-        (_, _), (ex, ey), (hx, hy) = bitart._arm_points(side, arm)
-        sx, sy = 55 + side * 18.6, 63.6
-        if arm.kind == "hang":
-            a = math.radians(arm.angle)
-            long, out = 5.4 if f.sitting else 10.4, side * (1.6 + 2.2 * abs(math.sin(a)))
-            hx, hy = sx + side * (math.sin(a) * long + 1.2), sy + math.cos(a) * long
-            ex, ey = (sx + hx) / 2 + out * math.cos(a), (sy + hy) / 2 - abs(out) * math.sin(a) * 0.4
-        elif f.prop == "laptop":  # its keys are on the floor
-            ey, hy = ey + UP, hy + UP
+        (sx, sy), ((ex, ey), (hx, hy)) = shoulder(side), limb(side, arm, f)
         ahead = 6.0 if arm.front else 0.0
         sx, ex, hx = (55 + self.turned(x - 55, ahead)[0] for x in (sx, ex, hx))
         fx, fy = ex + (hx - ex) * 0.45, ey + (hy - ey) * 0.45  # one soft bend through the elbow

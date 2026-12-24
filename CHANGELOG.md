@@ -51,6 +51,9 @@
   white hands and eyelids: in the window, by the clock, in the first reading, in Wrapped and on the update's card. The
   window used to cut its jetpack's flames off at its edge; now they are seen whole, long and hot on the way, short and
   blue while it floats, with a line behind them that cools and thins out. A click still counts only on Bit itself.
+- **Bit has weight.** One move grows out of the last, each part at its own pace; it turns head first, with a blink; a
+  foot it has set down stays where it is, and it sets off and stops in small steps. Standing, it now and then shifts its
+  weight, glances aside, taps a foot or takes a breath, but not in calm mode nor while a session waits for you.
 - **Bit sees the mail.** Its eyes follow a message; one between teams makes it hop or fly after it, one to
   everyone spin, too many at once make it dizzy, and yours get a wave. Never while a session needs you.
 - **Going on after a limit, and a note to a team member, now reach an Antigravity tab.** They were looked for

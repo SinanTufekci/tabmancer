@@ -91,6 +91,7 @@ from ..rowwords import SPINNING
 from ..sessions import NO_WORDS, PLAN_READY, Exit, Session
 from ..viewmodel import at_limit, state_of
 from . import bitfine, look
+from .bitbody import Body, Glide
 
 if TYPE_CHECKING:
     from .peek import Peek
@@ -118,9 +119,8 @@ LEAST_ROOM = 10  # octant pixels a stroll goes at least: a place picked nearer, 
 DOZE_MS = 90_000  # this long without news, nothing at work and nobody waiting: Bit dozes off (the terminal's)
 SLEEP_MS = 500  # asleep: a breath this often (bitmoves' sleep SLEEP_STEP frames on)
 SLEEP_STEP = 8
-BLEND = 6  # frames, at least, a new move takes to come out of the last one's pose (mascot's)...
-BLEND_PACE = 6.0  # ...and design pixels a hand goes a frame on its way
 JUMP_SPEED = 0.45
+FIDGETS = {"glance": 38, "toe": 30, "up": 26, "breath": 34}  # standing, small things it does (stand_about), in frames
 DIZZY_CLICKS = 3  # clicks this close together (CLICK_S) make Bit dizzy
 CLICK_S = 1.5
 TRIP = {"hurry": 2.4, "walk": 1.2, "carry": 1.6}  # octant pixels a frame on a run to a place (calm: walking)
@@ -215,6 +215,8 @@ OVER_BIT = ("bit-update-bubble", "quick-tour-overlay")  # drawn over Bit (Stage.
 AIR = ("held", "hop", "hover", "fall", "fling")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
+QUICK = {"held": 1.5, "fall": 1.7, "fling": 2.2, "hop": 1.25, "hover": 1.15}  # how much quicker its parts follow (bitbody)
+LEAP = 20.0  # pixels in a frame: no step along a floor is as long
 DROWSY = ("yawn", "nod", "sleep")
 SLIM_OK = SLIM | {REST, "catch", "drop"}  # what a slim floor lets it do (a carry's catch and drop draw as a carry)
 WAYS = ("pixels", "calm", "away")  # b, in turn: lively, calm, away
@@ -364,8 +366,11 @@ class Life:
         self.calls = 0
         self.clicks: list[float] = []
         self.posed: bitart.Pose | None = None
-        self.blend_from: bitart.Pose | None = None
-        self.blend_for: int | None = None
+        self.body = Body()  # the weight between the pose a move wants and the one seen
+        self.glide = Glide()  # a walk seen setting off and stopping
+        self.side = 0  # the way it looks about, taken as the move starts
+        self.stance = 0  # standing: its weight on one foot (-1, 1) or both
+        self.fidget, self.fidget_for = "", 0  # standing: something small it does, and the frames left of it
         self.goal: Spot | None = None  # a run to a place: where to...
         self.then = REST  # ...and what Bit does there (arrive)
         self.to: Spot | None = None  # a card's picture caught: where its card is now
@@ -422,7 +427,6 @@ class Life:
         self.fx_events: list[tuple[str, float, float, float, float]] = []  # world-space bursts for Pet.step()
         self.quip_event = ""  # short optional reaction bubble cue consumed by Pet.step()
         self.landed_place: tuple[str, float] | None = None  # set when a throw settles so Pet persists bit_on
-        self.walk_turn = 0.0  # smooth 3/4 walk pivot (-24..+24 deg) so turn-arounds never snap
         self.gaze: tuple[float, float] = (0.0, 0.0)  # whole-window 2D cursor gaze (-1..1, -1..1)
 
     # --- its floors ------------------------------------------------------------------------------
@@ -819,14 +823,11 @@ class Life:
     def drowsy(self) -> bool:
         return self.action in DROWSY
 
-    def blending(self) -> bool:
-        return self.blend_from is not None and (self.blend_for is None or self.beat < self.blend_for)
-
     def moving(self) -> bool:
-        """Whether the next frame can differ: a move under way, on its way out of the last one's pose, off the
+        """Whether the next frame can differ: a move under way, a part not yet where it is wanted, off the
         ground, a blink, landing bounce, floor skid, or the antenna still swinging."""
-        return (self.action not in STILL or self.blending() or self.height > 0 or self.velocity != 0
-                or self.eyes_left > 0 or self.land_bounce > 0 or abs(self.skid_vx) > 0.05
+        return (self.action not in STILL or not self.body.settled or self.glide.off != 0 or self.height > 0
+                or self.velocity != 0 or self.eyes_left > 0 or self.fidget_for > 0 or self.land_bounce > 0 or abs(self.skid_vx) > 0.05
                 or abs(self.antenna) > 0.5 or abs(self.antenna_speed) > 0.5)
 
     def holding(self) -> bool:
@@ -889,21 +890,45 @@ class Life:
             self.fall_flare = False
         if action != "hover":
             self.gaze = (0.0, 0.0)
-        self.blend_from, self.blend_for = self.posed, None
+        self.side, self.fidget, self.fidget_for = 0, "", 0
+        self.stir()
 
     def rest(self) -> None:
-        """Back to standing still, out of the move's pose (on a slim floor, not out of a wide one: it would reach
-        out past the room for the frames the blend takes)."""
+        """Back to standing still, out of the move's pose (on a slim floor at once out of a wide one: it would reach
+        out past the room on its way)."""
         wide = self.action not in SLIM_OK
         self.start(REST, 0)
         if wide and self.slim():
-            self.blend_from, self.blend_for = None, None
+            self.at_once()
 
     def look(self, eyes: str, frames: int) -> None:
         self.eyes, self.eyes_left = eyes, frames
+        self.stir()
 
     def blink(self) -> None:
         self.look("blink", 3)
+
+    def stir(self) -> None:
+        """Something about it changed: its parts are on their way there from the next frame on."""
+        self.body.settled = False
+
+    def at_once(self) -> None:
+        """Every part where it is wanted, with no way there: motion off, and what cannot be seen."""
+        self.glide = Glide()
+        self.body.snap(self.wanted().pose)
+
+    def stand_about(self) -> None:
+        """Standing, now and then: the weight onto the other foot, a glance to a side, a tap of a foot, a look up, a
+        breath. A second's move, then it is still again."""
+        if not self.resting() or self.calm or self.waiting or any(self.gaze):
+            return
+        what = self.rng.choice(("",) * 4 + ("shift",) * 4 + tuple(FIDGETS))
+        if what == "shift":
+            self.stance = self.rng.choice([at for at in (-1, 0, 1) if at != self.stance])
+        elif what:
+            self.fidget, self.fidget_for = what, FIDGETS[what]
+            self.side = self.rng.choice((-1, 1))
+        self.stir()
 
     def face(self, across: float) -> None:
         """Facing the way it goes across (left or right; straight up or down, as it was)."""
@@ -1430,6 +1455,9 @@ class Life:
         self.frame += 1
         self.beat += 1
         self.vel_x = self.vel_y = 0.0
+        came, walked = self.x, self.action not in AIR and self.on is not None
+        if self.fidget_for:
+            self.fidget_for -= 1
         if self.land_bounce:
             self.land_bounce -= 1
         if self.wall_squash:
@@ -1498,7 +1526,7 @@ class Life:
                 self.goal = (here.holds(self.goal[0]), here.y)  # along its floor
             across, down = self.goal[0] - self.x, self.goal[1] - self.y
             length = math.hypot(across, down)
-            step = min(speed, length)
+            step = min(speed, length, max(0.8, length * 0.4))  # slower as it gets there
             if length:
                 self.x += across / length * step
                 self.y += down / length * step
@@ -1525,7 +1553,7 @@ class Life:
             self.x, self.y = here.holds(self.x), here.y
         elif self.action == "held":
             self.x, self.y = clamp(self.x, wide), clamp(self.y, high)
-        if self.goal is not None and math.dist(self.goal, (self.x, self.y)) < 1e-6:
+        if self.goal is not None and math.dist(self.goal, (self.x, self.y)) < 1e-6 and abs(self.glide.off) < 0.5:
             self.arrive()
         if self.calm:
             self.jumps_left = 0
@@ -1558,14 +1586,6 @@ class Life:
             if abs(self.drag_lift) < 0.15 and abs(self.drag_lift_vel) < 0.15:
                 self.drag_lift = self.drag_lift_vel = 0.0
             self.drag_shake = max(0.0, self.drag_shake - 0.045)
-        target_turn = (
-            self.direction * (18.0 if self.action == "carry" else 24.0)
-            if self.action in ("walk", "hurry", "skip", "carry") and not self.calm else 0.0
-        )
-        if abs(target_turn - self.walk_turn) <= 6.0:
-            self.walk_turn = target_turn
-        else:
-            self.walk_turn += 6.0 if target_turn > self.walk_turn else -6.0
         # Spring-damped aerodynamic banking angle while gliding, hopping, or falling
         if self.action in ("hover", "hop", "fall") and not self.calm:
             if self.action == "fall":
@@ -1577,6 +1597,23 @@ class Life:
             self.air_lean *= 0.65
         else:
             self.air_lean = 0.0
+        gone = (self.x - came) * OCTANT if walked and self.action not in AIR and not self.skid_vx else 0.0
+        self.follow(gone if abs(gone) < LEAP else 0.0)
+
+    def follow(self, gone: float) -> None:
+        """Its parts a frame on towards the pose its move wants; gone: pixels it went along its floor."""
+        if self.action == "look" and not self.side:  # its eyes go back to normal before the move is over
+            self.side = -1 if self.eyes == "left" else 1
+        pose = self.wanted().pose
+        if self.eyes == "blink" and not self.body.settled and self.eyes_left == 2:
+            self.body.blink()
+        hard = (("squash",) if self.land_bounce >= LAND_FRAMES - 2 or self.wall_squash >= WALL_SQUASH_FRAMES - 1
+                else ("lift",) if self.height > 0 else ())
+        self.body.step(pose, self.glide.step(gone) / (OCTANT * 2) * 12 / 1.08, QUICK.get(self.action, 1.0), hard)
+
+    def seen(self) -> float:
+        """Where along it is seen: a little behind where it is as it walks."""
+        return self.x + self.glide.off / OCTANT
 
     def fall(self) -> None:
         """A frame of a drop: down faster each frame (no faster than FALL_MOST), drifting across onto its floor's
@@ -1651,19 +1688,87 @@ class Life:
         return (thrust, self.beat % 4, self.direction)
 
     def picture(self, accent: bitart.Colour) -> bitart.Frame:
-        """Bit this frame: the action's pose with what the life knows, out of the last move's pose."""
+        """Bit as it is seen this frame: what its move wants (wanted), each part on its way there (bitbody)."""
+        made = self.wanted(accent)
+        self.posed = self.body.show(made.pose)
+        return bitart.Frame(self.posed, made.effects)
+
+    def walking(self, pose: bitart.Pose) -> bitart.Pose:
+        """A walk over legs driven by the way gone (bitbody.Gait): the body bobs and leans over them, the arms swing
+        against them. The first frames of it, it leans back to set off."""
+        legs, way = self.body.legs, self.direction
+        on, swing, bob = legs.walking, legs.swing, legs.bob
+        fast = self.action == "hurry"
+        if self.calm:
+            turn = body = lean = 0.0
+        else:
+            turn, body, lean = way * 30.0, way * 26.0, way * (10.0 if fast else 4.5) * on
+            if self.beat <= 3 and on < 0.4:
+                lean = -way * 3.0
+        arms = {}
+        far = 42.0 if fast else 30.0
+        for name, side in (("left", 1), ("right", -1)):
+            if getattr(pose, name).kind == "hang":
+                arms[name] = bitart.Arm("hang", (18.0 if fast else 10.0) + side * far * swing * on * way)
+        lift = 0.0
+        if self.action == "skip":
+            lift = 5.0 * abs(math.sin(math.tau * self.body.gait.at)) * on
+            arms = {"left": bitart.Arm("raise", 14.0 * swing), "right": bitart.Arm("hang", 34.0 + 16.0 * swing)}
+        elif self.action == "carry":  # what it holds pulls it forward: it leans back against it
+            low = 64.0 - 0.8 * bob * on
+            lean = -way * 4.0 * on if not self.calm else 0.0
+            arms = {"left": bitart.Arm("reach", to=(43, low + 1), front=True),
+                    "right": bitart.Arm("reach", to=(67, low + 1), front=True), "prop_at": (55.0, low)}
+        return dataclasses.replace(
+            bitfine.fine(pose), turn=turn, body=body, lean=lean, tilt=(1.6 * swing - way * 1.5) * on, lift=lift,
+            head_y=-0.7 * bob * on, hip=(0.8 * swing * on, (0.9 * bob + 0.2) * on), left_foot=0.0, right_foot=0.0,
+            antenna=0.0, look=(1.8 * way, 0.3), **arms)
+
+    def standing(self, pose: bitart.Pose) -> bitart.Pose:
+        """Standing about: its weight on one foot, and the small thing it does now, if any."""
+        at = float(self.stance)
+        kept = dataclasses.replace(
+            bitfine.fine(pose), hip=(1.5 * at, 0.0), lean=1.1 * at, tilt=pose.tilt - 1.8 * at,
+            left=bitart.Arm("hang", 9.0 + 2.5 * at), right=bitart.Arm("hang", 9.0 - 2.5 * at))
+        if not self.fidget_for:
+            return kept
+        gone, side = FIDGETS[self.fidget] - self.fidget_for, self.side
+        if self.fidget == "glance" and self.fidget_for > 6:
+            return dataclasses.replace(kept, look=(2.8 * side, 0.5), turn=10.0 * side, body=2.0 * side,
+                                       tilt=kept.tilt + 2.5 * side)
+        if self.fidget == "toe" and self.fidget_for > 6:
+            up = max(0.0, math.sin(gone / FPS * math.tau * 2.4))
+            pitch = (0.0, -22.0 * up) if side > 0 else (22.0 * up, 0.0)
+            foot = {"right_foot" if side > 0 else "left_foot": 2.4 * up}
+            return dataclasses.replace(kept, pitch=pitch, look=(1.8 * side, 1.8), turn=7.0 * side, **foot)
+        if self.fidget == "up" and self.fidget_for > 6:
+            return dataclasses.replace(kept, look=(0.6 * side, -3.0), head_y=-0.9, antenna=pose.antenna - 7.0 * side)
+        if self.fidget == "breath":
+            in_ = math.sin(math.pi * min(1.0, gone / 28))
+            return dataclasses.replace(kept, squash=1 + 0.03 * in_, head_y=-1.0 * in_, chest=0.6 + 0.3 * in_,
+                                       left=bitart.Arm("hang", kept.left.angle + 7 * in_),
+                                       right=bitart.Arm("hang", kept.right.angle + 7 * in_))
+        return kept
+
+    def wanted(self, accent: bitart.Colour = bitart.ACCENT) -> bitart.Frame:
+        """The pose of its move this frame, with what the life knows."""
         red = bool(self.waiting)
         still = self.resting()
         height = 0.4 if self.action in AIR else self.height  # held up, hopping, hovering, falling: legs tucked
+        eyes = "normal" if self.eyes == "blink" else self.eyes  # its lids do that (bitbody)
+        if self.action == "look" and self.side:
+            eyes = "left" if self.side < 0 else "right"
         context = bitmoves.Context(
             beat=0 if still else self.beat, frame=0 if still else self.frame, direction=self.direction,
             distance=self.distance, gait=self.gait, height=height,
-            eyes="normal" if self.eyes == "down" and self.action != "work" else self.eyes, antenna=self.antenna,
+            eyes="normal" if eyes == "down" and self.action != "work" else eyes, antenna=self.antenna,
             beacon=(1.0 if self.frame % 10 < 5 or still else 0.15) if red else 0.6, beacon_red=red,
             working=bool(self.working),
             call="wave" if self.calm else bitmoves.CALLS[self.calls % len(bitmoves.CALLS)])
         made = bitmoves.frame("idle" if still else DRAWN.get(self.action, self.action), context)
         pose, effects = bitart.themed(made.pose, accent), list(made.effects)
+        if still and self.action == REST and not self.calm:
+            pose = self.standing(pose)
         if self.action == "held" and not self.calm:
             swing = self.drag_swing
             v_pull = self.drag_lift
@@ -2158,17 +2263,8 @@ class Life:
                     beacon=1.0,
                     chest=1.0,
                 ))
-        elif self.action in ("walk", "hurry", "skip", "carry") and not self.calm and abs(self.walk_turn) >= 3.0:
-            s = math.sin(2 * math.pi * bitmoves.stride(context))
-            bob = abs(s)
-            lean_extra = self.direction * (2.5 if self.action == "walk" else 0.0)
-            pose = bitmoves.steady(dataclasses.replace(
-                pose,
-                turn=self.walk_turn,
-                lean=pose.lean + lean_extra,
-                squash=pose.squash + (bob - 0.5) * 0.04,
-                head_y=pose.head_y - bob * 0.3,
-            ))
+        elif self.action in ("walk", "hurry", "skip", "carry"):
+            pose = self.walking(pose)
         elif ((still or self.action in ("idle", "sit"))
               and (abs(self.gaze[0]) > 0.05 or abs(self.gaze[1]) > 0.05)
               and not self.calm and self.eyes == "normal"):
@@ -2205,16 +2301,6 @@ class Life:
             effects.append(bitart.Effect("bang", 78, 12, size=0.9))
         if self.holding():
             pose = dataclasses.replace(pose, prop=None)  # the card's picture in its hands, not the box
-        if self.blend_from is not None:
-            if self.blend_for is None:
-                way = bitart.travel(self.blend_from, pose)
-                self.blend_for = max(BLEND, min(BLEND * 3, round(way / BLEND_PACE)))
-            if self.beat < self.blend_for:
-                pose = bitmoves.steady(bitart.between(self.blend_from, pose, bitmoves.ease((self.beat + 1)
-                                                                                          / (self.blend_for + 1))))
-            else:
-                self.blend_from = None
-        self.posed = pose
         return bitart.Frame(pose, effects)
 
 
@@ -2228,7 +2314,7 @@ class Sprites:
     from here (bitmoves.steady makes poses repeat). A pose itself, and which of its pixels are Bit's own, is kept apart
     from what goes round it (flames, a shadow, Z's), so a flame's flicker does not draw Bit again."""
 
-    def __init__(self, most: int = 240) -> None:
+    def __init__(self, most: int = 64) -> None:
         self.most = most
         self.kept: dict[tuple, QPixmap] = {}
         self.masks: dict[tuple, QRegion] = {}
@@ -3513,9 +3599,10 @@ class Pet(QWidget):
             if not life.resting():
                 life.rest()
             life.eyes = "normal"
-        life.eyes_left, life.blend_from = 0, None
+        life.eyes_left = 0
         life.height = life.velocity = life.antenna = life.antenna_speed = 0.0
         life.land_bounce, life.drag_swing, life.gaze = 0, 0.0, (0.0, 0.0)
+        life.at_once()
 
     def hover(self, offset_x: float, offset_y: float = 0.0) -> None:
         """Whole-window 2D cursor gaze: gently turn and look toward the mouse while standing, sitting, or hovering."""
@@ -3527,7 +3614,8 @@ class Pet(QWidget):
                    round(max(-1.0, min(1.0, offset_y)) * 4) / 4)
         if snapped != self.life.gaze:
             self.life.gaze = snapped
-            self.draw()
+            self.life.stir()
+            self.go()
 
     def look_at(self, global_pos: QPoint) -> None:
         """Aim Bit's 2D gaze from its head toward a global screen point inside the window."""
@@ -3541,7 +3629,8 @@ class Pet(QWidget):
     def unhover(self) -> None:
         if self.life.gaze != (0.0, 0.0):
             self.life.gaze = (0.0, 0.0)
-            self.draw()
+            self.life.stir()
+            self.go()
 
     def poke(self) -> None:
         """Bit clicked: a hop (dizzy after a few), or awake again."""
@@ -4059,6 +4148,7 @@ class Pet(QWidget):
     def blink(self) -> None:
         if self.life.resting():
             self.life.blink()
+            self.life.stand_about()
         self.go()
 
     def stroll(self) -> None:
@@ -4223,7 +4313,7 @@ class Pet(QWidget):
                 ratio=stage.window().devicePixelRatioF(),
             )
             area = stage.area()
-            base_x = area.x() + round(self.life.x * OCTANT)
+            base_x = area.x() + round(self.life.seen() * OCTANT)
             base_y = area.y() + round(self.life.y * OCTANT)
             if abs(scale - 1.0) > 0.01:
                 sw, sh = max(4, round(SPRITE_W * scale)), max(4, round(SPRITE_H * scale))
