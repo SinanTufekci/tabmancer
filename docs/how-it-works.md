@@ -67,10 +67,7 @@ On macOS and Linux it has not been used day to day yet. What is known:
 
 Reports are welcome.
 
-The pictures are of the window (Qt, offscreen) over made-up sessions:
-`uv run --with pillow --extra desktop python scripts/window_media.py <folder>` makes the PNGs and
-`demo.webp`; `scripts/stats_media.py`, run the same way, makes the pictures of the stats. The terminal dashboard's are of a real Windows Terminal window over the same sessions:
-`uv run --with pillow python scripts/window_shots.py <folder>` takes them and
-`scripts/readme_media.py <folder>` turns them into PNGs and a moving picture;
-`uv run --extra desktop python scripts/banner_svg.py` draws the banner, and
-`uv run --with pillow --with websockets python scripts/promo.py` an older one, a moving picture of twelve seconds.
+The pictures are of the window (Qt, offscreen) over made-up sessions. Each script runs as
+`uv run --with pillow --extra desktop python scripts/<name>.py`: `window_media` (with a folder) the window,
+`session_space_media` the film of Space, `stats_media` the stats, `wrapped_cards` Wrapped and `banner_svg` the banner.
+`window_shots`, `readme_media` and `promo` make films of the terminal dashboard, which these pages no longer show.
