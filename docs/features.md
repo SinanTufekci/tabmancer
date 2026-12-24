@@ -2,7 +2,7 @@
 
 [← tabmancer](../README.md)
 
-![The dashboard: live counters, projects, recent sessions, how each one ended, and a preview with an AI summary](picker.png)
+![The table: projects, open and earlier sessions, how each one ended, and a Preview with the AI summary](picker.png)
 
 - **A dashboard in a window of its own, or in your terminal.** Canvas Space shows your sessions
   and teams on an interactive spatial canvas with lifecycle halo rings (spawn, leave, `needs you`,

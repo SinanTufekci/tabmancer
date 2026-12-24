@@ -5,6 +5,7 @@ of why a session stopped. Skipped without the desktop extra."""
 import importlib
 import math
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
@@ -18,12 +19,12 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPointF
-from PySide6.QtGui import QPainterPath
+from PySide6.QtGui import QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import teams
+from tabmancer.desktop import faces, look, spacepixels
 from tabmancer.desktop import graphspace as G
-from tabmancer.desktop import look
 from tabmancer.desktop.spacemessages import Wire
 
 look.fonts_for_offscreen()
@@ -350,3 +351,63 @@ def test_the_panel_tells_the_space_the_links_and_the_mail(qapp, monkeypatch):
     assert panel.space.mail == {"shop/api": 2}
     panel.close()
     panel.deleteLater()
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.1, 1.25, 1.5])
+def test_your_pixels_side_by_side_meet_on_any_screen(qapp, ratio):
+    cells = [spacepixels.Square(40.3 + col * spacepixels.CELL, 30.7 + row * spacepixels.CELL, spacepixels.CELL, False)
+             for row in range(3) for col in range(5)]
+    picture = QImage(round(120 * ratio), round(80 * ratio), QImage.Format.Format_RGB32)
+    picture.setDevicePixelRatio(ratio)
+    picture.fill(look.GROUND)
+    p = QPainter(picture)
+    spacepixels.draw(p, cells, ratio)
+    p.end()
+    lit = [(x, y) for x in range(picture.width()) for y in range(picture.height())
+           if picture.pixelColor(x, y).lightness() > 200]
+    across, down = {x for x, _ in lit}, {y for _, y in lit}
+    assert len(lit) == len(across) * len(down) == (max(across) - min(across) + 1) * (max(down) - min(down) + 1)
+
+
+def test_a_hint_with_no_room_for_all_of_it_is_one_less_not_half_of_one(qapp):
+    metrics = SimpleNamespace(horizontalAdvance=len)
+    said = "click a team: focus it · double click fits"
+    assert G.fewer(said, metrics, 60) == said
+    assert G.fewer(said, metrics, 30) == "click a team: focus it"
+    assert G.fewer(said, metrics, 5) == "click a team: focus it"  # the foot cuts that one
+
+
+@pytest.mark.parametrize("zoom", [0.65, 0.8, 1.0, 1.3, 1.6])
+def test_a_teams_name_is_clear_of_its_leads_bar_at_any_zoom(qapp, zoom):
+    space, _ = made([replace(m, context=0.6) for m in team("shop")])  # its name stands right over it
+    space.fitting = False
+    space.cam.s = space.aim.s = zoom
+    space.grab()
+    lead = space.space.nodes["shop/lead"]
+    bar = faces.bar_box(QPointF(lead.x, lead.y), lead.radius, True)
+    top, name = space.to_screen(bar.left(), bar.top()), space.labels["shop"]
+    assert name.left() < top.x() + bar.width() * zoom and top.x() < name.right()
+    assert name.bottom() - G.HALO <= top.y()
+
+
+@pytest.mark.parametrize("focus", [None, "shop"])
+@pytest.mark.parametrize("size", [(334, 225), (360, 260), (420, 330)])
+def test_a_low_panel_keeps_every_word_off_its_foot(qapp, size, focus):
+    clock = [100.0]
+    space = G.GraphSpace(now=lambda: clock[0])
+    space.clock = lambda: NOW
+    space.resize(*size)
+    space.show()
+    QApplication.processEvents()
+    space.set_members([*team("shop", "api", "ui", "tests"), G.Member("", "login", session="s1", project="web-app"),
+                       G.Member("", "limits", session="s2", project="api")])
+    run(space, clock)
+    if focus:
+        space.focus(focus)
+        run(space, clock)
+    space.grab()
+    nodes = [n for n in space.space.alive() if not focus or n.team == focus]
+    spots = [spot for _, _, spot, _ in space.word_spots(clock[0], nodes, set())]
+    assert len(spots) >= len(nodes) - 1
+    assert max(spot.bottom() for spot in spots) <= space.view_height() + 2 * G.HALO
+    assert space.labels["shop"].top() >= 0

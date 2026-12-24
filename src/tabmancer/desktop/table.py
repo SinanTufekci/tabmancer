@@ -29,6 +29,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import replace
 from functools import partial
 
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, QRectF, QSize, Qt, Signal
@@ -439,6 +440,8 @@ class Table(QTreeView):
             return None
         grouped = VM.group(self.shown, snap.pinned, snap.team_states, teams_too=not self.live,
                            by_state_too=self.by_state)
+        if self.live:  # no team has a row there, but who is in which says a member's cap (its context's share) and effort
+            grouped = replace(grouped, members=VM.group(self.shown, snap.pinned, snap.team_states).members)
         return rowwords.Listing(
             grouped, snap.sessions, snap.team_states, self.accent, max(rowwords.TITLE_MIN, self.width_now - self.squeeze),
             model_shown=self.model_shown,

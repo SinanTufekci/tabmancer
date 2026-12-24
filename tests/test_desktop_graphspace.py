@@ -272,7 +272,7 @@ def test_focus_eases_onto_a_team_nearer_dims_the_rest_and_fit_lets_it_go(qapp):
     assert space.cam.x == pytest.approx(middle, abs=1)  # its own boxes in the middle of the view
     assert {n.key: n.shade for n in nodes.values()} == {
         **{n.key: 1.0 for n in docs}, **{n.key: G.DIMMED for n in nodes.values() if n.team != "docs"}}
-    assert space.footer_words() == "docs · Esc or a click on the ground: all teams"
+    assert space.footer_words() == "docs · Esc: all teams · or a click on the ground"
     assert space.rank(nodes["shop/lead"], set()) == G.RANKS["lead"] + 10  # its words give way to the team in focus
     assert space.rank(nodes["docs/lead"], set()) == G.RANKS["lead"]
     space.grab()

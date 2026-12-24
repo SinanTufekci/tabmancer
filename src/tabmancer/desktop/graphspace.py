@@ -168,7 +168,8 @@ FIT_MOST = 1.0  # a fit never zooms in past this: one small team's words stay at
 FOCUS_MOST = 1.6  # a focused team is eased onto, in to this at most
 DIMMED = 0.22  # what is left of the dots a focus leaves out (hover still lights any)
 TEAM_PX = 14  # a team's name, the same size at any zoom
-TEAM_ABOVE, TEAM_CLEAR = 22.0, 14.0  # its name over the heads under it: pixels, and world units (ring, bar)
+TEAM_ABOVE = 22.0  # its name over the heads under it: pixels...
+TEAM_CLEAR = {"lead": 21.0, "member": 14.0}  # ...and world units (the ring, the context's bar, over a lead's antenna)
 NARROW = QSize(160, 150)  # under this the Teams cards stand in for the space
 CLIS = {cli: clis.short(cli) for cli in ("claude", "agy", "codex")}  # the foot's key to the shapes
 STATES = {"asks": "asks", "needs": "needs", "waiting": "waiting", "working": "working", "aside": "aside", "stopped": "stopped", "resting": "idle"}  # teamgraph.standing's
@@ -311,6 +312,11 @@ class Node:
     @property
     def radius(self) -> float:
         return (RADIUS[YOU] if self.key == YOU else RADIUS["lead" if self.lead else "member"]) * self.scale
+
+    @property
+    def over(self) -> float:
+        """How far over its middle what is drawn at it reaches, where a team's name may stand."""
+        return self.radius + TEAM_CLEAR["lead" if self.lead else "member"]
 
     def measure(self) -> None:
         """Its box at zoom 1: its dot, its name and its model/activity line under it."""
@@ -857,7 +863,7 @@ class GraphSpace(Flights, QWidget):
             return PLAIN_SKY
         left, right = (self.hud_margins or (320.0, 320.0) if self.width() > 1040 else (0.0, 0.0)) if self.canvas_mode else (0.0, 0.0)
         tall = self.view_height() - (SKY_ABOVE if self.canvas_mode and self.height() > 480 else TEAM_ABOVE)
-        return max(300.0, self.width() - left - right), max(200.0, tall)
+        return max(300.0, self.width() - left - right), max(140.0, tall)
 
     def arrange(self, force: bool = False) -> bool:
         """Whoever has no place yet given one, those gone let go: True when who is here changed (or force: all to
@@ -1471,20 +1477,20 @@ class GraphSpace(Flights, QWidget):
             nodes = [n for n in self.space.alive() if n.project.casefold() == fold or n.team.casefold() == fold]
         else:
             nodes = self.space.alive()
-        left = min(n.x - n.half for n in nodes) - FIT_PAD
-        right = max(n.x + n.half for n in nodes) + FIT_PAD
-        top = min(n.y - n.radius - (TEAM_CLEAR if n.team else 0.0) for n in nodes) - FIT_PAD
-        bottom = max(n.y - n.radius + n.below for n in nodes) + FIT_PAD
         above = TEAM_ABOVE + 6 if any(n.team for n in nodes) else 0.0
         # In full-bleed Canvas Mode, frame safely inside the open centre sky between floating side HUDs
         pad_left, pad_right = (self.hud_margins or (0.0, 0.0)) if self.canvas_mode else (0.0, 0.0)
         if self.canvas_mode and self.hud_margins is None and self.width() > 1040:  # not told yet: room for both
             pad_left = pad_right = 320.0
-        usable_w = max(240.0, self.width() - pad_left - pad_right)
-        usable_h = max(200.0, self.view_height() - above - (136.0 if self.canvas_mode and self.height() > 480 else 0.0))
-        s = min(usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top))
-        top_s = FOCUS_MOST if (focus is not None or spot is not None) else (1.55 if self.canvas_mode else FIT_MOST)
-        s = max(0.2, min(top_s, s))
+        usable_w = max(120.0, self.width() - pad_left - pad_right)
+        usable_h = max(90.0, self.view_height() - above - (136.0 if self.canvas_mode and self.height() > 480 else 0.0))
+        s = FOCUS_MOST if (focus is not None or spot is not None) else (1.55 if self.canvas_mode else FIT_MOST)
+        for _ in range(10):  # farther out the words keep their size, so their boxes are larger there: a few steps to it
+            left, top, right, bottom = boxes_round(nodes, s)
+            fits = max(0.2, min(s, usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top)))
+            if fits > s - 0.002:
+                break
+            s = fits
         cx = (left + right) / 2 - (pad_left - pad_right) / (2.0 * s)
         self.aim = Camera(cx, (top + bottom) / 2 - above / 2 / s, s)
         self.tell_zoom()
@@ -1590,8 +1596,8 @@ class GraphSpace(Flights, QWidget):
         half, left, right = TITLE_HALF / s, min(n.x for n in alive), max(n.x for n in alive)
 
         def top(x: float, at: Callable[[Node], tuple[float, float]]) -> float:
-            under = [at(n)[1] - n.radius for n in alive if abs(at(n)[0] - x) < half + n.room]
-            return min(under or [at(n)[1] - n.radius for n in alive]) - TEAM_CLEAR - TEAM_ABOVE / s
+            under = [at(n)[1] - n.over for n in alive if abs(at(n)[0] - x) < half + n.room]
+            return min(under or [at(n)[1] - n.over for n in alive]) - TEAM_ABOVE / s
 
         if team not in self.name_at:
             def place(n: Node) -> tuple[float, float]:
@@ -1599,7 +1605,7 @@ class GraphSpace(Flights, QWidget):
 
             low, high = min(place(n)[0] for n in alive), max(place(n)[0] for n in alive)
             middle = sum(place(n)[0] for n in alive) / len(alive)
-            highest = min(place(n)[1] - n.radius for n in alive) - TEAM_CLEAR - TEAM_ABOVE / s
+            highest = min(place(n)[1] - n.over for n in alive) - TEAM_ABOVE / s
             others = [(*place(n), n) for n in self.space.alive() if n.team != team]
             best, least = 0.5, math.inf
             for i in range(9):
@@ -2506,7 +2512,7 @@ class GraphSpace(Flights, QWidget):
         """The foot's words: the dot picked ('shop · api'; a lone session by its title alone), else the hint."""
         chosen = self.space.nodes.get(self.chosen) if self.chosen else None
         if chosen is None:
-            return (f"{self.focused} · Esc or a click on the ground: all teams" if self.focused
+            return (f"{self.focused} · Esc: all teams · or a click on the ground" if self.focused
                     else "click a team: focus it · double click fits")
         return " · ".join(part for part in (chosen.team, chosen.name) if part)
 
@@ -2527,8 +2533,9 @@ class GraphSpace(Flights, QWidget):
             faces.head(p, QPointF(x - 8.5, mid), 5.5, cli, look.MUTED, "working", seen=5.5)
             faces.eyes(p, QPointF(x - 8.5, mid), 5.5, "working", seen=5.5)
             x -= 25
-        said = self.footer_words()
-        room = x - 8
+        said, room = self.footer_words(), x - 8
+        if not self.chosen:
+            said = fewer(said, metrics, room)
         if room > 40:
             p.setPen(QColor(look.DIM))
             p.drawText(QRectF(6, top, room, FOOT), Qt.AlignmentFlag.AlignVCenter,
@@ -3164,6 +3171,23 @@ class GraphSpace(Flights, QWidget):
             self.aim_fit()
         self.redraw()
         self.viewport_changed.emit()
+
+
+def boxes_round(nodes: list[Node], s: float) -> tuple[float, float, float, float]:
+    """What these heads and their words take at this zoom, in the world's units: left, top, right, bottom. The words are
+    never scaled, so under 1.0 they reach farther there than their boxes say."""
+    words = 1.0 / min(1.0, max(0.2, s))
+    return (min(n.x - n.half * words for n in nodes) - FIT_PAD,
+            min(n.y - (n.over if n.team else n.radius) for n in nodes) - FIT_PAD,
+            max(n.x + n.half * words for n in nodes) + FIT_PAD,
+            max(n.y + n.radius + (n.below - 2 * n.radius) * words for n in nodes) + FIT_PAD)
+
+
+def fewer(said: str, metrics, room: float) -> str:
+    """Hints set apart by dots, as many as there is room for: one less, not half of one (the first always)."""
+    while metrics.horizontalAdvance(said) > room and " · " in said:
+        said = said.rpartition(" · ")[0]
+    return said
 
 
 # --- the dashboard's teams, told to the space ------------------------------------------------------------

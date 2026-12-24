@@ -2,7 +2,7 @@
 
 [← tabmancer](../README.md)
 
-![A team at work: the orchestrator, three members and a message on its way](team.png)
+![A team at work: the lead, three members and a message on its way](team.png)
 
 A team is several sessions on one project, each with a focus of its own (the API, the
 screens, the tests), and one of them the orchestrator that splits the goal into tasks and
@@ -114,7 +114,7 @@ middle, which says `peers`. A note about a change made from the dashboard (`g`, 
 every open peer: it goes on the clipboard, to paste into each tab. `Ctrl+L` keeps a line-up of
 peers as one.
 
-![A team heading OPEN NOW as one row: each member a name with a sign of what it is doing, and its preview with each member's wire and the messages along it](team-rows.png)
+![A team unfolded in the table: its members under its row, the lead first, each with its latest message, state and context](team-rows.png)
 
 While any of its members is open, the team is one card on the board, its members as chips, and
 in the Table it is one row in OPEN NOW, placed where its most urgent member goes (in the

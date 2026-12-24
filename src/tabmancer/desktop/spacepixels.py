@@ -162,15 +162,19 @@ def standing(t: float, picture: tuple[str, ...], over: Point, into: Point | None
 
 
 def draw(p: QPainter, made: list[Square], ratio: float = 1.0) -> None:
-    """On the screen's own pixels, each square with a pixel of the ground round it: it reads over words and heads."""
+    """On the screen's own pixels, each square with a pixel of the ground round it: it reads over words and heads. Both
+    its edges are put on them, not one and a size: side by side, two squares meet on any screen (a 125 % one left a
+    line between some)."""
     def snap(v: float) -> float:
         return round(v * ratio) / ratio
 
     ground = QColor(look.GROUND)
     for edge in (1.0, 0.0):
         for sq in made:
-            side = math.ceil(sq.size)
-            p.fillRect(QRectF(snap(sq.x - sq.size / 2) - edge, snap(sq.y - sq.size / 2) - edge, side + 2 * edge, side + 2 * edge),
+            left, top = snap(sq.x - sq.size / 2), snap(sq.y - sq.size / 2)
+            wide = max(1 / ratio, snap(sq.x + sq.size / 2) - left)
+            tall = max(1 / ratio, snap(sq.y + sq.size / 2) - top)
+            p.fillRect(QRectF(left - edge, top - edge, wide + 2 * edge, tall + 2 * edge),
                        ground if edge else SHADE if sq.low else WHITE)
 
 

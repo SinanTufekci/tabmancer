@@ -25,7 +25,7 @@ Antigravity if you use them.
 > and every session back where it left off, all of them at once. *Sinan Tüfekci*
 
 <p align="center">
-  <img src="docs/canvas-space.png" alt="The window on Space: a team as its lead with the members round it, each session a small face, lone sessions by project, messages on their way, plan limits of Claude and Antigravity in the bar above, and Bit on the bottom bar" width="100%">
+  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message on its way from the lead to a member, your own words as a white pixel heart over a session, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Bit waving on the bottom bar" width="100%">
 </p>
 
 ## Try it
@@ -103,7 +103,7 @@ installed (`tabmancer doctor` says when).
   whether a single session or a team fits best — mixing Claude Code, Antigravity and Codex in the
   same team when appropriate.
 
-![Unified New session and New team dialog with cross-CLI router](docs/new-dialog.png)
+![The New team dialog: a goal, the router's answer, and a line-up of Claude Code, Antigravity and Codex members](docs/new-dialog.png)
 
 - **Runs teams with a live graph and living message animations.** Several sessions on one project
   with an orchestrator, or as peers on related topics side by side, talking through tabmancer's
@@ -115,7 +115,7 @@ installed (`tabmancer doctor` says when).
 
 ![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a session's question answered in a card beside it](docs/session-space.webp)
 
-![Classic List workspace: Teams graph, folded team row, and live team preview with message lanes](docs/team.png)
+![The List workspace: a team on one row, its picture with a message on its way, and who said what to whom in the Preview](docs/team.png)
 
 - **Kanban Board & Bit, your desktop companion.** Switch to Board view (**NEED YOU**, **OPEN NOW**,
   **TO CONTINUE**, **DONE**) anytime, while Bit walks your panels and HUDs, follows your cursor,
@@ -123,7 +123,7 @@ installed (`tabmancer doctor` says when).
   catches itself with its twin-nozzle jetpack when flung, hovers mid-air, performs aerobatics, and
   opens a right-click command menu.
 
-![Kanban Board view with Bit flying across panels](docs/live.png)
+![The Board: who needs you, what is open, what waits to go on, and Bit flying across it](docs/board.png)
 
 - **Hands crowded sessions over.** `h` moves the work to a fresh session, with a full handover
   as its first message. A whole team too: its lead writes the handover and the line-up for the

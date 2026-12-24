@@ -298,6 +298,17 @@ def test_the_live_view_lists_the_open_sessions_in_its_columns(qapp, shown_table)
     assert asks[0] == [(" ! ", "bold red")]  # needs you
 
 
+def test_the_live_view_says_a_members_context_of_its_teams_cap_as_the_table_does(qapp, shown_table):
+    snap = world()
+    snap.team_states["shop"].team.cap = "300k"
+    snap.sessions["lead-1"].model, snap.sessions["lead-1"].context = "claude-opus-5-5", 240_000
+    shown = shown_table(snap)
+    shown.show_key("lead-1")  # its team opens
+    said = dict(rows_of(shown))["lead-1"][table.COLUMN["exit"]]
+    assert said[-1][0] == " 80%"
+    assert dict(rows_of(shown_table(snap, live=True)))["lead-1"][-1] == said
+
+
 def test_a_narrow_table_cuts_the_title_and_leaves_the_model_out(qapp, shown_table):
     snap = world()
     wide = shown_table(snap)

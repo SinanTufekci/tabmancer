@@ -10,6 +10,12 @@
 - **Open sessions no longer look finished in the window's list.** A session open in a terminal had its
   project and title dimmed, as in the terminal dashboard, where it means there is no box to tick; the
   sessions at work read fainter than the ones that had ended. They are in the plain ink now.
+- **The Live view's context of a team's member is of the team's cap**, as in the table: it was of the model's whole
+  window, so a member at 79 % of its cap read 24 %.
+- **The small Teams panel is easier to read.** A team's name keeps clear of its lead's antenna and context bar, the fit
+  leaves the hint's line free, and a hint too long for the panel is one part shorter, not cut in the middle.
+- **Your own message's pixels have no lines between them** on a screen at 110, 125 or 150 %.
+- **The find box shows all its words**, and the new-team dialog opens tall enough for a team of four.
 - **A Wrapped slide saved as a GIF has a clean dark ground.** Its soft light came out as rings of other colours;
   the GIF is up to twice as large for it.
 - **Stats: the cache pill counts what was written into the cache.** It said "Cache saved 100%" for nearly

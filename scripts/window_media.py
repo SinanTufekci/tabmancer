@@ -1,9 +1,12 @@
-"""The README's pictures from the real Qt window, offscreen, over the made-up world of `tabmancer --demo`
+"""The README's and docs' pictures from the real Qt window, offscreen, over the made-up world of `tabmancer --demo`
 (frame.made_up_world: its own home, folder removed afterwards): nothing of the machine's own is read, so no
-real name, email, project or session can get into a picture. Framing B: each still is cropped to what it
-shows; demo.webp is the whole window, scene after scene, with what each key did written beneath.
+real name, email, project or session can get into a picture. Each still is the whole window (new-dialog.png: the
+dialog); with every scene asked for, demo.webp is the window scene after scene, what each key did written beneath.
 
-usage: python scripts/window_media.py <out dir> [--scale 1|2] [--only picker,team,...] [--size 1500x900]
+usage: python scripts/window_media.py <out dir> [--scale 1.1] [--only picker,team,...] [--size 1500x900]
+--size is the picture's, whatever the scale: at 1.1 all in it is a tenth larger. The ones in docs/ were made one at
+a time: --only canvas --size 1660x920 --scale 1.1 (canvas-space.png), and picker, team, team-rows, live, board and
+new (new-dialog.png) as they come.
 Needs the desktop extra and pillow (uv run --with pillow --extra desktop python scripts/window_media.py out).
 Windows' own fonts are found through QT_QPA_FONTDIR (look.fonts_for_offscreen); the clock is the real one
 (the demo's times are relative to now), so the day names in the pictures change with the day.
@@ -15,8 +18,11 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -25,20 +31,22 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ARGS = argparse.ArgumentParser()
 ARGS.add_argument("out", type=Path)
-ARGS.add_argument("--scale", type=int, default=2, help="device pixels to a pixel (2: sharp on a hi-dpi README)")
+ARGS.add_argument("--scale", type=float, default=1.0, help="how much larger all is drawn, the picture staying --size")
 ARGS.add_argument("--only", default="", help="comma list of scene names; default all")
 ARGS.add_argument("--size", default="1500x900")
 OPTS = ARGS.parse_args()
 os.environ.setdefault("QT_SCALE_FACTOR", str(OPTS.scale))
 
 from PIL import Image, ImageDraw, ImageFont
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QRect
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tabmancer import commands, usage
-from tabmancer.desktop import frame, look, main
+from tabmancer import clis, commands, unirouter, usage
+from tabmancer.desktop import bitacts, bitpet, frame, look, main, unifiednew
 from tabmancer.desktop.graphspace import YOU
+from tabmancer.newforms import Project
+from tabmancer.sessions import folder_key
 
 look.fonts_for_offscreen()
 APP = QApplication.instance() or QApplication(["tabmancer-media"])
@@ -46,6 +54,7 @@ OUT = OPTS.out
 OUT.mkdir(parents=True, exist_ok=True)
 WIDTH, HEIGHT = (int(part) for part in OPTS.size.split("x"))
 ACCENT = (217, 119, 87)
+FPS = 60
 STRIP = 56  # under a frame of the moving picture: what the key did, in words
 CAPTION = (ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 24) if sys.platform == "win32"
            else ImageFont.load_default())
@@ -84,36 +93,63 @@ def grab(widget: QWidget, rect: QRect | None = None) -> Image.Image:
     return Image.open(BytesIO(bytes(data))).convert("RGB")
 
 
-def region(window: QWidget, *widgets: QWidget, pad: int = 10) -> QRect:
-    """The window's rectangle around the widgets (framing B: a still shows what it is about)."""
-    box = QRect()
-    for widget in widgets:
-        box = box.united(QRect(widget.mapTo(window, QPoint(0, 0)), widget.size()))
-    return box.adjusted(-pad, -pad, pad, pad).intersected(window.rect())
-
-
-def table_rows_bottom(shown) -> int:
-    """Where the last row of the table ends, in the window's coordinates (the live view's rows end well above
-    the panel's bottom: a picture of it is cropped there)."""
-    table = shown.table
-    bottom = 0
-    for y in range(table.viewport().height() - 1, 0, -4):
-        if table.indexAt(QPoint(24, y)).isValid():
-            bottom = y
-            break
-    return table.viewport().mapTo(shown, QPoint(0, bottom)).y()
-
-
-def bit_on(shown, floor: str, along: float) -> None:
-    """Bit still on a head (its whole self in the crop), not mid-move."""
-    pet = shown.pet
-    pet.life.put_on(floor, along)
-    pet.place()
-    pet.draw()
+def steps(pet, frames: int, until=lambda: False) -> None:
+    """Bit's life a frame at a time, by hand: no timer runs, so a picture finds it where it is wanted."""
     pet.pause()
+    for _ in range(frames):
+        pet.step()
+        pet.pause()  # a step starts its timers again
+        if until():
+            break
+
+
+def bit_on(shown, floor: str, along: float, move: str = "", beat: int = 0) -> None:
+    """Bit on a floor (a panel's head, a bar), this many frames into a move (none: standing), and still there."""
+    pet = shown.pet
     shown.rest_put_away = True
-    pet.hush()  # no half bubble above the crop
-    settle(0.2)
+    pet.pause()
+    pet.hush()  # no bubble over the words beside it
+    pet.life.set_ledges(pet.ledges())
+    if not pet.life.put_on(floor, along):
+        raise SystemExit(f"no floor {floor}: {[ledge.name for ledge in pet.life.ledges]}")
+    pet.life.rest()
+    if move:
+        pet.life.start(move, 10 ** 4 if move in LONG else bitacts.frames(move)[1])
+    steps(pet, max(1, beat))
+    settle(0.1)
+    pet.pause()
+
+
+def bit_flies(shown, start: tuple[str, float], spot: tuple[int, int], after: int, style: str = "") -> None:
+    """Bit up on its jetpack from a floor, seen this many frames after it set off for spot (the middle of its box, in
+    the window)."""
+    pet = shown.pet
+    bit_on(shown, *start)
+    area = pet.stage.area()
+    to = ((spot[0] - area.x() - bitpet.SPRITE_W / 2) / bitpet.OCTANT, (spot[1] - area.y() - bitpet.SPRITE_H / 2) / bitpet.OCTANT)
+    if not pet.life.start_hover(*pet.room(), air_spot=to, hold_frames=200):
+        raise SystemExit("no room to fly")
+    pet.life.hover_trick = style
+    steps(pet, after)
+    pet.hush()
+    settle(0.05)
+
+
+@contextmanager
+def by_hand(space):
+    """The space's own clock stopped, and a way to let it go on for so long: what flies is where it is wanted."""
+    real, at = space.now, [space.now()]
+    space.now = lambda: at[0]
+
+    def go(seconds: float) -> None:
+        for _ in range(round(seconds * FPS)):
+            at[0] += 1 / FPS
+            space.on_frame()
+
+    try:
+        yield go
+    finally:
+        space.now = real
 
 
 def still(name: str, picture: Image.Image) -> None:
@@ -127,11 +163,22 @@ def frame_of(picture: Image.Image, caption: str) -> None:
 
 # --- the scenes: each gets the window, shoots what it is about, leaves the window as it found it ----------
 
+LONG = frozenset(("work", "sit"))  # moves that go on by themselves till something ends them
+# Where the canvas's heads stand, in the space's own units from its middle: the same picture every time, no word
+# over another, and what is sent goes over open ground.
+STANDS = {
+    "shop/lead": (-170, -20), "shop/api": (-300, -95), "shop/ui": (-295, 65), "shop/tests": (-45, -95), YOU: (75, 20),
+    "cli-tool": (215, 45), "api-server": (110, 140), "nightly": (-75, 105),
+    "web-app": (-200, -215), "data": (-60, -210), "docs": (110, -165), "ml": (-420, -15), "wiki": (-10, 215),
+    "pcb-router": (300, 150), "mobile": (-270, 180),
+}
+
+
 def scene_canvas(shown) -> None:
-    """Full-window 0.3.0 Infinite Canvas Space hero over the demo world (with unified Claude + Antigravity bars)."""
+    """Space over the whole window, a message in a team and one of yours on their way, Claude's and Antigravity's
+    limits in the bar."""
     shown.apply_workspace("canvas", save=False)
-    shown.canvas_scope_changed(True)  # All nodes: live bioluminescent constellation + closed history
-    # Add a synthetic demo Antigravity quota bar alongside Claude's so the top bar shows the unified 8-cell format
+    shown.canvas_scope_changed(True)  # all of them: the closed ones too
     now = datetime.now()
     agy_limits = [
         usage.Limit("Antigravity 5h", 18, now + timedelta(hours=3, minutes=40), "3h40m"),
@@ -146,75 +193,135 @@ def scene_canvas(shown) -> None:
         )
     space = shown.teams.space
     space.set_motion("full")
+    spots = {}
+    for node, found in space.space.nodes.items():
+        said = f"{found.team}/{node.rsplit('/', 1)[-1]}" if found.team else node.rsplit("/", 1)[-1]
+        if said not in STANDS:
+            print("no place for", node, "in STANDS")
+            continue
+        x, y = STANDS[said]
+        spots[f"spot:{node}"] = {"x": x, "y": y, "order": [], "made": "", "seen": f"{now:%Y-%m-%d}"}
+    space.set_homes(spots)
     space.settle()
     space.fit()
     space.snap_still()
-    # Keep Bit standing cleanly on the bottom action bar without covering nodes
-    settle(0.15)
-    shown.rest_put_away = True
-    shown.pet.hush()
-    if shown.pet.stage is not None:
-        shown.pet.life.set_ledges(shown.pet.ledges())
-        shown.pet.life.put_on("canvas-bottom-hud", 0.50)
-        shown.pet.place()
-        shown.pet.draw()
-        shown.pet.pause()
-    # Fire one T8-B team comet river and one M3-B user stardust shot (toward the rightmost live lone node)
-    lead_key = next((k for k, n in space.space.nodes.items() if n.team and n.lead), "")
-    member_key = next((k for k, n in space.space.nodes.items() if n.team and not n.lead), "")
-    live_lones = [k for k, n in space.space.nodes.items() if not n.team and k != YOU and n.live]
-    lone_key = max(live_lones, key=lambda k: space.space.nodes[k].x) if live_lones else ""
-    if lead_key and member_key:
-        space.send(lead_key, member_key)
-    if lone_key:
-        space.send(YOU, lone_key)
-    settle(0.45)
-    still("canvas-space", grab(shown))
+    nodes = space.space.nodes
+    lead = next(k for k, n in nodes.items() if n.team and n.lead)
+    api = next(k for k in nodes if k.endswith("/api"))
+    mine = next(k for k in nodes if k.endswith("cli-tool"))
+    settle(0.3)  # the bars stand where they belong now
+    bit_on(shown, "canvas-bottom-hud", 0.72, "wave", 24)
+    with by_hand(space) as go:
+        space.send(YOU, mine)
+        go(0.87)
+        space.send(lead, api)
+        go(0.5)  # yours stands over its session, whole and before it drops in (spacepixels); the other is halfway
+        still("canvas-space", grab(shown))
 
 
-def scene_picker(shown) -> None:
-    """The table with a session picked, and its Preview (README: the dashboard with an AI summary)."""
-    shown.apply_workspace("classic", save=False)
-    shown.view_actions["table"].trigger()
-    settle()
-    first = next(k for k in shown.table.keys if not k.startswith(main.rowwords.TEAM_ROW))
-    shown.table.show_key(first)
-    settle()
-    frame_of(grab(shown), "a session cut off by a reboot  ·  Enter calls it back")
-    still("picker", grab(shown, region(shown, shown.docks["Sessions"], shown.docks["Preview"], pad=4)))
-
-
-def scene_team_rows(shown) -> None:
-    """A team on one row of the table, unfolded to its members."""
-    team = shown.snap.view.teams[0].name
-    shown.run_command(commands.Command("team", team, target=team))
-    key(shown, "e")
-    bit_on(shown, "dock-sessions", 0.55)
-    frame_of(grab(shown), "a team on one row  ·  e unfolds its members")
-    still("team-rows", grab(shown, region(shown, shown.docks["Sessions"], pad=4)))
-
-
-def scene_team(shown) -> None:
-    """The List workspace whole: a team on its row, in the Teams panel and in the Preview."""
-    shown.apply_workspace("classic", save=False)
-    shown.view_actions["table"].trigger()
-    settle()
+def pick_team(shown) -> None:
     team = shown.snap.view.teams[0].name
     shown.run_command(commands.Command("team", team, target=team))
     settle(1.5)
-    bit_on(shown, "dock-sessions", 0.42)
-    frame_of(grab(shown), "a team  ·  its row, its picture, and who said what to whom")
-    still("team", grab(shown))
+
+
+def as_table(shown, wide: tuple[int, int, int] = (200, 930, 370), teams: int = 380) -> None:
+    """The List workspace on its table: the panels as wide as given (Projects, Sessions, Teams), and the Teams panel
+    this high, the rest the Preview's."""
+    shown.apply_workspace("classic", save=False)
+    shown.view_actions["table"].trigger()
+    shown.resizeDocks([shown.docks[name] for name in ("Projects", "Sessions", "Teams")], list(wide), Qt.Orientation.Horizontal)
+    shown.resizeDocks([shown.docks["Teams"], shown.docks["Preview"]], [teams, 760 - teams], Qt.Orientation.Vertical)
+    settle()
+
+
+def scene_picker(shown) -> None:
+    """The table with a session picked that a reboot cut off, and its Preview with the AI summary."""
+    as_table(shown, teams=280)
+    shown.table.show_key(next(k for k in shown.table.keys if k.endswith("pcb-router")))
+    shown.teams.space.focus(shown.snap.view.teams[0].name)  # a low panel here: one team in it, large
+    settle(1.0)
+    bit_on(shown, "dock-sessions", 0.62, "coffee", 40)
+    frame_of(grab(shown), "a session cut off by a reboot  ·  Enter calls it back")
+    still("picker", grab(shown))
+
+
+def scene_team(shown) -> None:
+    """A team at work: its row, its picture with a message on its way, and who said what to whom."""
+    as_table(shown, teams=290)
+    pick_team(shown)
+    bit_on(shown, "dock-sessions", 0.62, "work", 60)
+    space = shown.teams.space
+    nodes = space.space.nodes
+    with by_hand(space) as go:
+        space.send(next(k for k in nodes if k.endswith("/lead")), next(k for k in nodes if k.endswith("/tests")))
+        go(0.5)
+        frame_of(grab(shown), "a team  ·  its row, its picture, and who said what to whom")
+        still("team", grab(shown))
+
+
+def scene_team_rows(shown) -> None:
+    """The same team unfolded: its members under its row, each with its latest message."""
+    as_table(shown, teams=290)
+    pick_team(shown)
+    key(shown, "e")
+    settle(0.8)
+    bit_on(shown, "dock-sessions", 0.62, "think", 40)
+    frame_of(grab(shown), "a team on one row  ·  e unfolds its members")
+    still("team-rows", grab(shown))
+    key(shown, "e")
 
 
 def scene_live(shown) -> None:
+    """The live view: what each open session is doing now."""
+    as_table(shown)
     key(shown, "l")
-    bit_on(shown, "dock-sessions", 0.55)
+    shown.table.show_key(next(k for k in shown.table.keys if k.endswith("cli-tool")))
+    settle(0.8)
+    bit_on(shown, "dock-sessions", 0.62, "work", 60)
     frame_of(grab(shown), "l  ·  the live view: what each one is doing")
-    shot = region(shown, shown.docks["Sessions"], pad=4)
-    shot.setBottom(min(shot.bottom(), table_rows_bottom(shown) + 40))  # as far down as its last row
-    still("live", grab(shown, shot))
+    still("live", grab(shown))
     key(shown, "l")
+
+
+def scene_board(shown) -> None:
+    """The Board, and Bit on its way across it."""
+    as_table(shown)
+    shown.view_actions["board"].trigger()
+    pick_team(shown)
+    bit_flies(shown, ("dock-sessions", 0.3), (round(shown.width() * 0.45), round(shown.height() * 0.58)), 140, "figure8")
+    frame_of(grab(shown), "the Board  ·  who needs you, who works, what waits to go on")
+    still("board", grab(shown))
+    shown.view_actions["table"].trigger()
+
+
+def scene_new(shown) -> None:
+    """The new-team dialog with the router's answer in it: a team of three CLIs for one goal."""
+    home = Path(tempfile.mkdtemp(prefix="tabmancer-new-"))
+    now = datetime.now()
+    found = []
+    for name, count, ago, others in (("web-app", 12, 0.3, {"agy"}), ("api-server", 8, 3, {"codex"}), ("docs-site", 4, 26, set()),
+                                     ("pcb-router", 5, 50, set()), ("data-pipeline", 3, 75, set()), ("mobile-app", 6, 120, {"agy"})):
+        (home / name).mkdir()
+        found.append(Project(str(home / name), count, now - timedelta(hours=ago), others))
+    clis.set_enabled(["claude", "agy", "codex"])
+    asked = unifiednew.UnifiedNewDialog(shown, found, {folder_key(found[0].cwd)}, set(), shown._working_teams(), shown.asker,
+                                        shown.accent, initial_mode=unifiednew.TEAM_MODE)
+    asked.open()
+    asked.resize(*(round(part / OPTS.scale) for part in (1400, 820)))
+    asked.prompt.setPlainText("Add Stripe checkout end to end:\n- payment intents, webhooks and the pages\n- a security review")
+    asked._routed_prompt = asked.prompt.toPlainText()
+    asked.apply_plan(unirouter.Plan(
+        kind=unirouter.NEW_TEAM, why="API, UI and review each have their own folders; three CLIs share the cost",
+        team_name="checkout", count=3, lead=True,
+        lines=("lead: hands out the work and checks it together @opus @high\napi: payment intents and webhooks [src/api] @sonnet @medium\n"
+               "ui: checkout pages and their states [src/ui] @agy\nreview: reads the changes for security holes @codex")))
+    settle(0.8)
+    asked.where_path.setText("▸ C:\\dev\\web-app")  # not where this machine keeps its temporary folders
+    still("new-dialog", grab(asked))
+    asked.close()
+    settle(0.2)
+    shutil.rmtree(home, ignore_errors=True)
 
 
 def scene_stats(shown) -> None:
@@ -230,8 +337,8 @@ def scene_stats(shown) -> None:
     settle(0.3)
 
 
-SCENES = {"canvas": scene_canvas, "picker": scene_picker, "team-rows": scene_team_rows,
-          "team": scene_team, "live": scene_live, "stats": scene_stats}
+SCENES = {"canvas": scene_canvas, "picker": scene_picker, "team": scene_team, "team-rows": scene_team_rows,
+          "live": scene_live, "board": scene_board, "new": scene_new, "stats": scene_stats}
 
 
 def movie() -> None:
@@ -254,7 +361,7 @@ def run() -> int:
     wanted = [name for name in OPTS.only.split(",") if name] or list(SCENES)
     with frame.made_up_world(True):  # the demo's own home; nothing of this machine's is read
         shown = main.MainWindow(start=False, demo=True, brand="◆ tabmancer", workspace="classic")
-        shown.resize(WIDTH, HEIGHT)
+        shown.resize(round(WIDTH / OPTS.scale), round(HEIGHT / OPTS.scale))
         shown.show()
         QTest.qWaitForWindowActive(shown, 3000)
         read(shown)
@@ -266,7 +373,8 @@ def run() -> int:
             shown.close()
             shown.deleteLater()
             APP.processEvents()
-    movie()
+    if not OPTS.only:
+        movie()
     return 0
 
 
