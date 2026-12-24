@@ -899,8 +899,9 @@ class MainWindow(QMainWindow):
         self.filter_box.setFont(look.ui_font(9))
         self.filter_box.setPlaceholderText(FILTER_WORDS)
         self.filter_box.setClearButtonEnabled(True)
-        self.filter_box.setMinimumWidth(220)
-        self.filter_box.setMaximumWidth(300)
+        words = self.filter_box.fontMetrics().horizontalAdvance(FILTER_WORDS)  # all of them seen, whatever the font
+        self.filter_box.setMinimumWidth(words + 40)
+        self.filter_box.setMaximumWidth(max(300, words + 40))
         self.filter_box.textChanged.connect(self.words_changed)
         self.filter_box.left.connect(self.back_to_board)
         row.addWidget(self.filter_box)

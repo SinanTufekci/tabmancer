@@ -563,7 +563,9 @@ class UnifiedNewDialog(QDialog):
         self.setWindowTitle("New session or team")
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumSize(1140, 760)
-        self.resize(1200, 800)
+        screen = (parent or self).screen()
+        tall = screen.availableGeometry().height() - 60 if screen else 860
+        self.resize(1200, max(760, min(860, tall)))  # a team of four and what it opens as, without scrolling
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 14, 20, 14)

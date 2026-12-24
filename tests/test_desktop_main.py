@@ -1184,6 +1184,14 @@ def test_a_members_card_shows_its_own_messages_as_lanes(qapp, window):
     assert who in side.history.lanes.layout_for(side.history.lanes.width()).lanes
 
 
+def test_the_find_box_has_room_for_all_its_words(qapp, window):
+    shown = window()
+    shown.resize(shown.minimumWidth(), 700)
+    qapp.processEvents()
+    box = shown.filter_box
+    assert box.width() >= box.fontMetrics().horizontalAdvance(box.placeholderText()) + 26  # its padding, edge and margins
+
+
 def test_the_drawer_says_where_the_filters_words_were_said(qapp, window):
     shown = window()
     read(qapp, shown)
