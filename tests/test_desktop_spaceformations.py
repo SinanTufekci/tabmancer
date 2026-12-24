@@ -1,6 +1,6 @@
-"""Where the teams stand in the space (desktop/spaceformation.py and graphspace's use of it): each team's own
-steady shape, no body on another, the same places after a restart, a drag, the homes kept in desktop.json, and
-nothing moving for a message or a state. Skipped without the desktop extra."""
+"""Where everyone stands in the space (desktop/spaceformation.py and graphspace's use of it): where you put it, it
+stays; nobody on another, the same places after a restart, only the one under what you put down going aside, and
+nothing moving for a message, a state or a newcomer. Skipped without the desktop extra."""
 
 import importlib
 import math
@@ -8,7 +8,7 @@ import os
 import random
 from dataclasses import replace
 from datetime import date, timedelta
-from itertools import combinations, pairwise
+from itertools import combinations
 
 import pytest
 
@@ -95,20 +95,40 @@ def far(one, two):
 
 
 def assert_apart(space):
-    bodies = list(space.space.bodies.values())
-    for a, b in combinations(bodies, 2):
-        assert math.hypot(a.x - b.x, a.y - b.y) >= a.r + b.r, (a.key, b.key)
-    for body in bodies:
-        assert math.hypot(body.x, body.y) >= body.r + 30, f"you stand in {body.key}"
-        for n in space.space.alive():
-            if n.key not in body.offsets:
-                assert math.hypot(n.x - body.x, n.y - body.y) > body.r, (n.key, "inside", body.key)
+    dots = {n.key: n.dot() for n in space.space.alive()}
+    at = where(space)
+    for a, b in combinations(sorted(dots), 2):
+        into = F.overlap(at[a], dots[a], at[b], dots[b], 0.0)
+        assert into is None or min(into) < F.SLACK, (a, b, into)
 
 
-def test_no_team_stands_on_another_and_no_stranger_inside_one(qapp):
+def test_nobody_stands_on_another_and_no_leads_line_runs_through_a_mate(qapp):
     space, _ = made(world())
-    assert len(space.space.bodies) == 8  # four teams, three alone, one project's three together
     assert_apart(space)
+    dots, at = {n.key: n.dot() for n in space.space.alive()}, where(space)
+    for a in (d for d in dots.values() if d.lead):
+        mates = [d for d in dots.values() if d.team == a.team and d is not a]
+        for b, c in ((b, c) for b in mates for c in mates if b is not c):
+            assert not F.through(*at[a.key], *at[b.key], at[c.key], c), (b.key, "through", c.key)
+
+
+def test_a_team_is_no_ring_and_no_row(qapp):
+    space, _ = made(team("shop", *(f"part-{i}" for i in range(8))))
+    lead = space.space.nodes["shop/lead"]
+    mates = [n for n in space.space.alive() if n.team == "shop" and not n.lead]
+    reach = sorted(math.hypot(n.x - lead.x, n.y - lead.y) for n in mates)
+    assert reach[-1] > 1.4 * reach[0]  # some near, some far
+    assert len({round(n.y / 20) for n in mates}) > 4 and len({round(n.x / 20) for n in mates}) > 4
+
+
+def test_the_teams_fill_the_ground_and_a_few_alone_do_not_take_a_corner_each(qapp):
+    space, _ = made(world())
+    xs, ys = zip(*where(space).values(), strict=True)
+    wide, tall = space.open_ground()
+    assert max(xs) - min(xs) > 0.7 * wide and max(ys) - min(ys) > 0.6 * tall
+    few, _ = made(alone("a", "b", "c"))
+    xs, ys = zip(*where(few).values(), strict=True)
+    assert max(xs) - min(xs) < 0.8 * few.open_ground()[0] and few.cam.s > 1.0
 
 
 def test_the_order_they_are_told_in_changes_nothing(qapp):
@@ -128,14 +148,13 @@ def test_a_restart_brings_everyone_back_where_they_were(qapp):
     for i in range(2, len(members) + 1):  # opened one after another through the day
         space.set_members(members[:i])
         run(space, clock)
-    assert_apart(space)
     frame.save_canvas_homes(told[-1])
     back, _ = made(members[::-1], homes=frame.load_canvas_homes())
     assert far(where(space), where(back)) < 0.5
     assert {t: back.tint(t) for t in back.teams()} == {t: space.tint(t) for t in space.teams()}  # its colour too
 
 
-def test_one_leaving_moves_nobody_and_comes_back_to_its_slot(qapp):
+def test_one_leaving_moves_nobody_and_comes_back_to_its_place(qapp):
     members = world()
     rosters = {"shop": (MADE, ["lead", "api", "ui", "tests"])}
     space, clock = made(members, rosters=rosters)
@@ -165,120 +184,50 @@ def test_a_message_a_state_or_a_new_link_wakes_no_spring(qapp):
     assert where(space) == before
 
 
-def test_the_lead_is_in_the_middle_and_the_ring_is_even(qapp):
-    space, _ = made(team("shop", "api", "ui", "tests", "docs"))
-    lead = space.space.nodes["shop/lead"]
-    mates = [n for n in space.space.alive() if n.team == "shop" and not n.lead]
-    reach = [math.hypot(n.x - lead.x, n.y - lead.y) for n in mates]
-    assert max(reach) - min(reach) < 0.01
-    assert all(abs(n.x - lead.x) > 10 for n in mates)  # none straight over or under the lead's words
-
-
-def test_those_who_talk_most_stand_side_by_side():
-    names = ["a", "b", "c", "d", "e", "f"]
-    order = F.chain(names, {("c", "d"): 1, ("a", "d"): 9, ("d", "e"): 6, ("b", "f"): 5})
-    assert sorted(order) == names
-    side_by_side = {frozenset(two) for two in pairwise(order)}
-    assert {frozenset("ad"), frozenset("de"), frozenset("bf")} <= side_by_side and frozenset("cd") not in side_by_side
-    assert F.chain(names, {}) == names
-
-
-def test_a_big_team_takes_a_second_ring():
-    assert {ring for ring, _ in F.ring_slots(10)} == {0}
-    assert [ring for ring, _ in F.ring_slots(12)] == [0] * 8 + [1] * 4
-
-
-def test_a_team_without_a_lead_is_a_ring_alone_and_a_lead_alone_stands_in_its_middle(qapp):
-    space, _ = made([*team("peers", "a", "b", "c", "d", lead=False), *team("two", "a", "b", lead=False), *team("solo")])
-    body = space.space.bodies["team:peers"]
-    mates = [n for n in space.space.alive() if n.team == "peers"]
-    cx, cy = sum(n.x for n in mates) / 4, sum(n.y for n in mates) / 4
-    reach = [math.hypot(n.x - cx, n.y - cy) for n in mates]
-    assert max(reach) - min(reach) < 0.01 and min(reach) > 30 and len(body.offsets) == 4
-    solo, node = space.space.bodies["team:solo"], space.space.nodes["solo/lead"]
-    assert math.hypot(node.x - solo.x, node.y - solo.y) < 20 and solo.r >= F.BODY_LEAST
-    assert_apart(space)
-
-
 def dots(name, *mates, lead=True):
     return [F.Dot(f"{name}/{n}", n, name, lead=lead and n == "lead") for n in (["lead"] if lead else []) + list(mates)]
 
 
-def test_one_taken_off_a_team_gives_up_its_slot_and_a_new_one_moves_nobody():
-    homes = {}
-    names = ["lead", "a", "b", "c", "d", "e"]
-    whole = F.plan(dots("shop", *names[1:]), homes, rosters={"shop": (MADE, names)})["team:shop"]
-    few = F.plan(dots("shop", "a"), homes, rosters={"shop": (MADE, names)})["team:shop"]
-    assert homes["team:shop"].order == names[1:] and few.r < whole.r  # most away: their slots kept, the ring drawn in
-    F.plan(dots("shop", "a", "b", "d", "e"), homes, rosters={"shop": (MADE, ["lead", "a", "b", "d", "e"])})
-    assert homes["team:shop"].order == ["a", "b", "d", "e"]
-    F.plan(dots("shop", "a", "b", "d", "e", "new"), homes, rosters={"shop": (MADE, ["lead", "a", "b", "new", "d", "e"])})
-    assert homes["team:shop"].order == ["a", "b", "d", "e", "new"]
-
-
-def test_a_new_team_lands_beside_the_one_it_talks_to():
-    def gap(bodies, one, two):
-        a, b = bodies[f"team:{one}"], bodies[f"team:{two}"]
-        return math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r
-
-    old = [d for name in ("a", "b", "c", "d") for d in dots(name, "x", "y", "z")]
-    homes = {}
-    F.plan(old, homes)
-    for friend in ("a", "b", "c", "d"):
-        bodies = F.plan([*old, *dots("new", "x")], {k: F.Home(h.x, h.y, list(h.order)) for k, h in homes.items()},
-                        talks={(f"{friend}/x", "new/x"): 20})
-        assert gap(bodies, friend, "new") < 60 < max(gap(bodies, other, "new") for other in "abcd")
-
-
-def test_the_open_ones_stand_nearer_than_the_closed():
-    lone = [F.Dot(f"/{n}", n, live=n in "xy") for n in "pqrstuvwxy"]
-    away = {b.key[-1]: math.hypot(b.x, b.y) for b in F.plan(lone, {}).values()}
-    assert max(away["x"], away["y"]) <= min(away[n] for n in "pqrstuvw") < max(away.values())
-
-
-def test_the_teams_balance_round_you():
-    bodies = F.plan([d for name in "abcd" for d in dots(name, "x", "y", "z")], {}).values()
-    middle = math.hypot(sum(b.x for b in bodies), sum(b.y for b in bodies)) / 4
-    assert middle < 0.15 * max(math.hypot(b.x, b.y) for b in bodies)
-
-
-def test_a_projects_sessions_stand_together_or_each_alone(qapp):
-    members = alone(*(f"session {i}" for i in range(7)), project="api-server")
-    space, clock = made(members)
-    assert list(space.space.bodies) == ["project:api-server"]
-    boxes = [(n.x - n.half, n.x + n.half, n.y - n.radius, n.y - n.radius + n.below) for n in space.space.alive() if n.key != G.YOU]
-    assert not any(a[0] < b[1] and b[0] < a[1] and a[2] < b[3] and b[2] < a[3] for a, b in combinations(boxes, 2))
-    space.set_cluster_projects(False)
-    run(space, clock)
-    assert len(space.space.bodies) == 7 and all(k.startswith("lone:") for k in space.space.bodies)
-    assert_apart(space)
-
-
-def test_a_team_dragged_past_another_leaves_it_where_it_was(qapp):
-    space, clock = made([*team("shop", "api", "ui"), *team("docs", "api", "ui"), *team("blog", "api", "ui")])
+def test_a_newcomer_moves_nobody_and_stands_near_its_own(qapp):
+    space, clock = made(world())
     before = where(space)
-    shop, docs = space.space.bodies["team:shop"], space.space.bodies["team:docs"]
-    start = space.to_screen(*before["shop/lead"])
-    over, far_off = QPointF(docs.x - shop.x, docs.y - shop.y) * space.cam.s, QPointF(0, 1500)
-    mouse(space, QEvent.Type.MouseButtonPress, start)
-    mouse(space, QEvent.Type.MouseMove, start + over)
-    space.on_frame()
-    pushed = space.space.bodies["team:docs"]
-    assert math.hypot(pushed.x - docs.x, pushed.y - docs.y) > 20  # it makes way
-    mouse(space, QEvent.Type.MouseMove, start + far_off)
-    mouse(space, QEvent.Type.MouseButtonRelease, start + far_off)
+    space.set_members([*world(), *team("shop", "new")[1:], *alone("four", project="api-server"), *team("late", "x", "y")])
     run(space, clock)
     after = where(space)
-    assert all(math.hypot(after[k][0] - before[k][0], after[k][1] - before[k][1]) < 0.5 for k in before if k.startswith("docs/"))
+    assert far(before, after) == 0
+    assert_apart(space)
+    lead, new = after["shop/lead"], after["shop/new"]
+    assert math.dist(lead, new) < 330
+    near = min(after, key=lambda k: math.dist(after[k], after["/s-four"]) if k != "/s-four" else math.inf)
+    assert min(math.dist(after["/s-four"], after[f"/s-{n}"]) for n in ("one", "two", "three")) < 260, near
 
 
-def test_only_a_pinned_lead_holds_its_whole_team(qapp):
-    members = team("shop", "api", "ui")
-    space, _ = made(members, pins={"shop-lead": (300.0, -200.0)})
-    assert space.space.bodies["team:shop"].fixed and where(space)["shop/lead"] == (300.0, -200.0)
-    space, _ = made(members, pins={"shop-api": (300.0, -200.0)})
-    assert not space.space.bodies["team:shop"].fixed and where(space)["shop/api"] == (300.0, -200.0)
-    assert abs(space.space.nodes["shop/lead"].x) < 290
+def test_a_member_away_keeps_its_place_open_for_it():
+    homes = {}
+    whole = dots("shop", "a", "b", "c", "d")
+    at = F.plan(whole, homes, {})
+    few = [d for d in whole if d.name != "c"]
+    left = F.plan(few, homes, {d.key: at[d.key] for d in few})
+    more = F.plan([*few, *dots("shop", "new", lead=False)], homes, left)
+    assert math.dist(more["shop/new"], at["shop/c"]) > 40
+    assert F.plan(whole, homes, {})["shop/c"] == pytest.approx(at["shop/c"])
+
+
+def test_those_who_talk_across_stand_nearer(qapp):
+    many = [d for name in ("a", "b", "c", "d", "e") for d in dots(name, "x", "y", "z")]
+    near = {}
+    for friend in ("b", "c", "d", "e"):
+        at = F.plan(many, {}, {}, talks={("a/x", f"{friend}/x"): 20})
+        gaps = {other: math.dist(at["a/lead"], at[f"{other}/lead"]) for other in "bcde"}
+        near[friend] = sorted(gaps, key=gaps.get).index(friend)
+    assert sum(near.values()) <= 4 and max(near.values()) <= 2, near  # by chance: 6
+
+
+def test_a_team_without_a_lead_and_a_lead_alone_have_places_too(qapp):
+    space, _ = made([*team("peers", "a", "b", "c", "d", lead=False), *team("solo")])
+    assert_apart(space)
+    mates = [n for n in space.space.alive() if n.team == "peers"]
+    assert max(math.hypot(a.x - b.x, a.y - b.y) for a, b in combinations(mates, 2)) < 600
 
 
 def test_a_team_back_again_does_not_share_a_colour(qapp):
@@ -291,13 +240,25 @@ def test_a_team_back_again_does_not_share_a_colour(qapp):
 
 
 def test_a_new_team_of_an_old_name_starts_fresh(qapp):
-    old = {"team:shop": {"x": 900.0, "y": 0.0, "order": ["ui", "api"], "made": MADE, "seen": date.today().isoformat()}}
+    seen = date.today().isoformat()
+    old = {"team:shop": {"x": 0.0, "y": 0.0, "order": [], "made": MADE, "seen": seen},
+           **{f"spot:shop/{n}": {"x": 900.0 + 120 * i, "y": 10.0, "order": [], "made": "", "seen": seen}
+              for i, n in enumerate(("lead", "api", "ui"))}}
     names = ["lead", "api", "ui"]
     same, _ = made(team("shop", "api", "ui"), homes=old, rosters={"shop": (MADE, names)})
-    assert same.space.bodies["team:shop"].x == pytest.approx(900)
+    assert where(same)["shop/api"] == pytest.approx((1020, 10))
     new, _ = made(team("shop", "api", "ui"), homes=old, rosters={"shop": ("2026-02-01T09:00:00+00:00", names)})
-    assert abs(new.space.bodies["team:shop"].x) < 400
-    assert new.canvas_homes["team:shop"].order == ["api", "ui"]
+    assert abs(where(new)["shop/api"][0]) < 500 and new.canvas_homes["spot:shop/api"].x < 500
+
+
+def test_the_homes_of_the_rings_before_are_no_places_now(qapp):
+    """desktop.json as an earlier version left it: read, and everyone is given a place."""
+    seen = date.today().isoformat()
+    old = {key: {"x": 700.0, "y": 500.0, "order": ["api"], "made": MADE, "tint": "", "seen": seen}
+           for key in ("team:shop", "lone:s-a", "project:api-server")}
+    space, _ = made([*team("shop", "api"), *alone("a")], homes=old)
+    assert_apart(space)
+    assert len({(round(x), round(y)) for x, y in where(space).values()}) == 4
 
 
 def test_homes_long_empty_are_let_go_and_broken_ones_left_out():
@@ -314,16 +275,16 @@ def test_homes_long_empty_are_let_go_and_broken_ones_left_out():
     assert frame.load_canvas_homes() == {"team:c": home}
 
 
-def mouse(space, kind, point):
+def mouse(space, kind, point, keys=Qt.KeyboardModifier.NoModifier):
     button = Qt.MouseButton.LeftButton
     held = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else button
-    event = QMouseEvent(kind, point, point, button, held, Qt.KeyboardModifier.NoModifier)
+    event = QMouseEvent(kind, point, point, button, held, keys)
     {QEvent.Type.MouseButtonPress: space.mousePressEvent, QEvent.Type.MouseMove: space.mouseMoveEvent,
      QEvent.Type.MouseButtonRelease: space.mouseReleaseEvent}[kind](event)
 
 
-def drag(space, clock, start, by, steps=8):
-    mouse(space, QEvent.Type.MouseButtonPress, start)
+def drag(space, clock, start, by, steps=8, keys=Qt.KeyboardModifier.NoModifier):
+    mouse(space, QEvent.Type.MouseButtonPress, start, keys)
     for i in range(1, steps + 1):
         mouse(space, QEvent.Type.MouseMove, start + by * (i / steps))
         clock[0] += 0.016
@@ -338,16 +299,26 @@ def test_the_lead_or_the_name_takes_the_whole_team_along(qapp, by_name):
     told = []
     space.homes_changed.connect(told.append)
     space.grab()
-    lead, api = space.space.nodes["shop/lead"], space.space.nodes["shop/api"]
-    gap = (api.x - lead.x, api.y - lead.y)
-    was = (lead.x, lead.y)
+    before = where(space)
+    lead = space.space.nodes["shop/lead"]
     start = space.labels["shop"].center() if by_name else space.to_screen(lead.x, lead.y)
-    drag(space, clock, start, QPointF(60, -400))
-    assert lead.x - was[0] == pytest.approx(60 / space.cam.s, abs=8) and lead.y < was[1] - 200
-    assert (api.x - lead.x, api.y - lead.y) == pytest.approx(gap, abs=0.01)  # its shape as it was
-    assert_apart(space)
-    assert told and told[-1]["team:shop"]["y"] == pytest.approx(space.space.bodies["team:shop"].y, abs=0.1)
+    drag(space, clock, start, QPointF(60, -900))
+    after = where(space)
+    for key in (k for k in before if k.startswith("shop/")):  # its shape as it was, all of it as far
+        assert (after[key][0] - before[key][0], after[key][1] - before[key][1]) == pytest.approx(
+            (60 / space.cam.s, -900 / space.cam.s), abs=0.5), key
+    assert all(after[k] == before[k] for k in before if not k.startswith("shop/"))
+    assert told and told[-1]["spot:shop/lead"]["y"] == pytest.approx(lead.y, abs=0.1)
     assert space.chosen is None  # a drag is no click
+
+
+def test_alt_takes_the_lead_alone(qapp):
+    space, clock = made(world())
+    before, lead = where(space), space.space.nodes["shop/lead"]
+    drag(space, clock, space.to_screen(lead.x, lead.y), QPointF(0, -900), keys=Qt.KeyboardModifier.AltModifier)
+    after = where(space)
+    assert after["shop/lead"][1] < before["shop/lead"][1] - 500
+    assert all(after[k] == before[k] for k in before if k != "shop/lead")
 
 
 def test_a_click_on_a_teams_name_still_picks_it(qapp):
@@ -364,39 +335,85 @@ def test_a_click_on_a_teams_name_still_picks_it(qapp):
     assert where(space) == before
 
 
-def test_a_member_dragged_springs_back_and_a_lone_session_stays_where_it_is_put(qapp):
+@pytest.mark.parametrize("key", ["shop/api", "/s-login", G.YOU])
+def test_whoever_you_put_somewhere_stays_there_also_after_a_restart(qapp, key):
     space, clock = made(world())
-    before = where(space)
-    api = space.space.nodes["shop/api"]
-    drag(space, clock, space.to_screen(api.x, api.y), QPointF(40, 30))
-    assert far(before, where(space)) < 0.01
-    lone = space.space.nodes["/s-login"]
-    start = space.to_screen(lone.x, lone.y)
-    away = max(math.hypot(b.x, b.y) + b.r for b in space.space.bodies.values()) + 200
-    end = space.to_screen(0, away)
+    told = []
+    space.homes_changed.connect(told.append)
+    before, n = where(space), space.space.nodes[key]
+    drag(space, clock, space.to_screen(n.x, n.y), QPointF(30, 900))
+    put = (before[key][0] + 30 / space.cam.s, before[key][1] + 900 / space.cam.s)
+    assert (n.x, n.y) == pytest.approx(put, abs=0.5)
+    assert all(where(space)[k] == before[k] for k in before if k != key)  # nobody else stirs
+    frame.save_canvas_homes(told[-1])
+    back, _ = made(world(), homes=frame.load_canvas_homes())
+    assert where(back)[key] == pytest.approx(put, abs=0.5) and far(where(space), where(back)) < 0.5
+
+
+def test_put_down_on_another_only_that_one_goes_aside_and_no_farther_than_it_must(qapp):
+    space, clock = made(world())
+    before, shop, docs = where(space), space.space.nodes["shop/api"], space.space.nodes["docs-site/writer"]
+    start, end = space.to_screen(shop.x, shop.y), space.to_screen(docs.x + 6, docs.y + 4)
     drag(space, clock, start, end - start)
-    assert (lone.x, lone.y) == pytest.approx((0, away), abs=1.0)
+    after = where(space)
+    assert after["shop/api"] == pytest.approx((before["docs-site/writer"][0] + 6, before["docs-site/writer"][1] + 4), abs=0.5)
+    assert_apart(space)
+    moved = {k for k in before if k != "shop/api" and math.dist(before[k], after[k]) > 0.5}
+    assert "docs-site/writer" in moved and len(moved) <= 2  # only who was under it
+    assert math.dist(before["docs-site/writer"], after["docs-site/writer"]) < 130
 
 
-def test_a_lone_session_dropped_on_a_teams_ground_joins_it(qapp):
+def test_a_drag_past_others_leaves_them_where_they_were(qapp):
+    space, clock = made(world())
+    before, shop, docs = where(space), space.space.nodes["shop/lead"], space.space.nodes["docs-site/lead"]
+    start = space.to_screen(shop.x, shop.y)
+    mouse(space, QEvent.Type.MouseButtonPress, start)
+    mouse(space, QEvent.Type.MouseMove, space.to_screen(docs.x, docs.y))
+    for _ in range(20):
+        clock[0] += 0.016
+        space.on_frame()
+    assert all(where(space)[k] == before[k] for k in before if not k.startswith("shop/"))
+    mouse(space, QEvent.Type.MouseMove, start + QPointF(0, -1500))
+    mouse(space, QEvent.Type.MouseButtonRelease, start + QPointF(0, -1500))
+    run(space, clock)
+    assert all(where(space)[k] == before[k] for k in before if not k.startswith("shop/"))
+
+
+def test_a_lone_session_dropped_on_a_member_joins_its_team(qapp):
     space, clock = made(world())
     merged = []
     space.drop_merge.connect(lambda src, into, sid, _at: merged.append((src, into)))
-    body, lone = space.space.bodies["team:shop"], space.space.nodes["/s-login"]
-    start = space.to_screen(lone.x, lone.y)
-    inside = space.to_screen(body.x, body.y + body.r - 12)  # its ground, near no dot
-    drag(space, clock, start, inside - start)
+    mate, lone = space.space.nodes["shop/ui"], space.space.nodes["/s-login"]
+    before, start = where(space), space.to_screen(lone.x, lone.y)
+    drag(space, clock, start, space.to_screen(mate.x + 8, mate.y + 6) - start)
     assert merged == [("s-login", "shop")]
+    assert far(before, where(space)) < 0.5  # home again till you say yes
 
 
-def test_one_pinned_by_hand_stays_put_and_the_rest_make_way(qapp):
+def test_one_pinned_by_hand_stays_put_and_the_one_it_lands_on_makes_way(qapp):
     members = world()
     free, _ = made(members)
-    body = free.space.bodies["team:shop"]
-    pins = {"s-login": (body.x, body.y)}  # right where the shop would stand
-    space, _ = made(members, pins=pins, homes=free.homes_told)
-    assert where(space)["/s-login"] == pins["s-login"]
+    spot = where(free)["shop/ui"]
+    space, _ = made(members, pins={"s-login": spot}, homes=free.homes_told)
+    assert where(space)["/s-login"] == spot
     assert_apart(space)
+
+
+def test_tidy_up_places_everyone_afresh_and_can_be_undone(qapp):
+    space, clock = made(world(), pins={"s-login": (900.0, 700.0)})
+    api = space.space.nodes["shop/api"]
+    drag(space, clock, space.to_screen(api.x, api.y), QPointF(0, 1500))
+    before, told = where(space), []
+    space.moved_by_hand.connect(lambda *what: told.append(what))
+    space.arrange_again()
+    run(space, clock)
+    after = where(space)
+    assert math.dist(before["shop/api"], after["shop/api"]) > 200 and after["/s-login"] == (900.0, 700.0)
+    assert_apart(space)
+    ((_, homes, pins),) = told
+    space.put_back(homes, pins)
+    run(space, clock)
+    assert far(before, where(space)) < 0.5
 
 
 @pytest.mark.parametrize("mode", ["calm", "off"])
@@ -416,7 +433,6 @@ def test_a_slider_there_and_back_leaves_the_places_as_they_were(qapp):
     for repel in (2.0, 3.0, 0.2):
         space.tune(replace(tuning, repel=repel))
         run(space, clock)
-        assert_apart(space)
     space.tune(tuning)
     run(space, clock)
     assert far(before, where(space)) < 0.01

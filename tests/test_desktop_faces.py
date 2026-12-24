@@ -342,9 +342,11 @@ def test_nothing_is_drawn_round_a_team_and_no_light_round_anyone(qapp, canvas):
     words += [bubble.reach() for bubble in space.bubbles.values()]
     lead = space.to_screen(space.space.nodes["shop/lead"].x, space.space.nodes["shop/lead"].y)
     words.append(QRectF(lead.x() - 14 * s, lead.y() - 32 * s, 20 * s, 20 * s))  # its antenna
-    body = space.space.discs["team:shop"]
-    middle, checked = space.to_screen(body[0], body[1]), 0
-    spots = [(middle.x() + math.cos(a / 50) * body[2] * s * share, middle.y() + math.sin(a / 50) * body[2] * s * share)
+    here = [n for n in space.space.alive() if n.team == "shop"]
+    x, y = (sum(getattr(n, axis) for n in here) / len(here) for axis in "xy")
+    reach = max(math.hypot(n.x - x, n.y - y) for n in here) + 30.0
+    middle, checked = space.to_screen(x, y), 0
+    spots = [(middle.x() + math.cos(a / 50) * reach * s * share, middle.y() + math.sin(a / 50) * reach * s * share)
              for a in range(314) for share in (0.35, 0.6, 0.8, 0.95, 1.0, 1.05)]
     for at, reach in heads:  # close round every head: a light would show here
         spots += [(at.x() + math.cos(a / 4) * reach, at.y() + math.sin(a / 4) * reach) for a in range(25)]
@@ -377,7 +379,8 @@ def test_a_teams_name_stands_close_over_its_heads_with_room_for_a_bubble(qapp):
     space, _clock = made([*mates("idle", "asks", "needs", "working", "idle"), *mates("asks", name="docs")])
     for team, box in space.labels.items():
         alive = [n for n in space.space.alive() if n.team == team]
-        top = min(space.to_screen(n.x, n.y - n.radius).y() for n in alive)
+        under = [(space.to_screen(n.x, n.y - n.radius), n.room) for n in alive]  # those it stands over
+        top = min(at.y() for at, room in under if abs(at.x() - box.center().x()) < G.TITLE_HALF + room * space.cam.s + 1 or len(alive) == 2)
         assert 14 < top - box.bottom() < 60, team
         assert not any(box.intersects(bubble.box) for bubble in space.bubbles.values()), team
         for n in alive:
@@ -406,9 +409,9 @@ def test_a_team_is_marked_only_while_a_session_is_held_over_it_or_it_is_dragged(
     space.drop_target = None
     space.dragging = None
     QTest.mouseRelease(space, Qt.MouseButton.LeftButton, pos=space.to_screen(n.x, n.y).toPoint())
-    space.carrying = ("team:shop", 0.0, 0.0)
+    space.carrying = "shop"
     assert space.held_team() == "shop"
-    space.carrying = ("/solo", 0.0, 0.0)
+    space.carrying = None
     assert space.held_team() == ""
 
 
@@ -432,9 +435,9 @@ def test_the_context_shows_from_half_and_its_colour_says_how_near_full_it_is(qap
 # --- the words beside the heads ------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("aside", "said"), [(400.0, "needs your OK · 79%"), (60.0, "needs your OK"), (35.0, "needs…"), (12.0, "")])
+@pytest.mark.parametrize(("aside", "said"), [(400.0, "needs your OK"), (72.0, "needs your OK"), (44.0, "needs…"), (12.0, "")])
 def test_the_line_under_a_name_stops_before_a_neighbours_head(qapp, aside, said):
-    """The percent goes first, then the words are cut; the hovered one's line is whole."""
+    """Its words are cut; the hovered one's line is whole, with its context's percent."""
     told = [lone("api", "needs", context=0.79, activity="needs your OK"), lone("ui")]
     space, _clock = made(told, size=(1000, 700))
     space.cam.s = 1.0
@@ -447,10 +450,11 @@ def test_the_line_under_a_name_stops_before_a_neighbours_head(qapp, aside, said)
     api.x, api.y = space.cam.x, space.cam.y
     ui.x, ui.y = api.x + 5000.0, api.y
     whole, spot = line()
-    assert whole == "needs your OK · 79%"
+    assert whole == "needs your OK"
     ui.x, ui.y = api.x + aside, api.y + spot.center().y() - space.to_screen(api.x, api.y).y()  # beside that line
     cut, spot = line()
     assert cut == said or (said == "needs…" and cut.startswith("need") and cut.endswith("…"))
     if spot is not None:
         assert spot.right() - G.HALO <= space.to_screen(ui.x, ui.y).x() - ui.radius
-    assert line({"/api"})[0] == whole
+    space.hovered = "/api"
+    assert line({"/api"})[0] == "needs your OK · 79%"

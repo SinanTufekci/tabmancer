@@ -333,7 +333,11 @@ def test_space_end_to_end_mixed_teams_bus_codex_agy_and_bit(qapp, tmp_path, monk
         assert ui_dot.context == pytest.approx(0.43)
         spots = space.word_spots(space.now(), list(space.space.nodes.values()), set())
         ui_words = ["".join(r[0] for r in runs) for n, runs, _, _ in spots if n.key == "shop/ui"]
-        assert "Edit header.tsx" in ui_words
+        assert "editing" in ui_words
+        space.hovered = "shop/ui"  # the whole of it under the pointer
+        spots = space.word_spots(space.now(), list(space.space.nodes.values()), {"shop/ui"})
+        assert "Edit header.tsx · 43%" in ["".join(r[0] for r in runs) for n, runs, _, _ in spots if n.key == "shop/ui"]
+        space.hovered = None
         assert space.space.nodes["shop/api"].context == pytest.approx(0.50)
 
         # Antigravity row in MainWindow's Table + hover pill status text: action, model, and context %.

@@ -1,7 +1,7 @@
 """The Teams space's settings, as Obsidian's graph view has them: a small button at the right of the panel's
-head opens a popover of sliders. Forces: how hard a link pulls its two ends together (Sinan found today's too
-strong: the default is softer), how long a link is at rest, how hard the dots push each other away, how hard
-the middle pulls. Display: how thick the links are, how large the dots, and the zoom under which the dots'
+head opens a popover of sliders. Forces: how near its lead a link holds a member, how far apart they all stand,
+how near the middle: they stretch or draw in the places as you left them, and back at the default everyone stands
+there again. Display: how thick the links are, how large the dots, and the zoom under which the dots'
 words fade out.
 
 Each slider acts while it is dragged (the space moves to it, then settles still: nothing runs after) and the
@@ -65,10 +65,10 @@ class Slider:
 
 
 FORCES = (
-    Slider("link", "Link force", 0.05, 2.0, "How hard a link pulls its two ends together"),
-    Slider("distance", "Link distance", 0.5, 2.5, "How long a link is at rest"),
-    Slider("repel", "Repel force", 0.2, 3.0, "How hard any two dots push each other away"),
-    Slider("centre", "Centre force", 0.0, 3.0, "How hard the middle pulls every dot"),
+    Slider("link", "Link force", 0.05, 2.0, "How near its lead a link holds a member: further right, nearer"),
+    Slider("distance", "Link distance", 0.5, 2.5, "How far the members stand from their lead"),
+    Slider("repel", "Repel force", 0.2, 3.0, "How much room is left between them all"),
+    Slider("centre", "Centre force", 0.0, 3.0, "How near the middle the teams and the lone sessions stand"),
 )
 DISPLAY = (
     Slider("thickness", "Link thickness", 0.3, 2.5, "How thick the links are drawn"),

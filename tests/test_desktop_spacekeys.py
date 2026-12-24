@@ -218,9 +218,9 @@ def test_a_drag_tells_what_it_moved_and_put_back_restores_it(qapp):
     QTest.mouseMove(space, spot + QPoint(260, 60))
     QTest.mouseRelease(space, LEFT, pos=spot + QPoint(260, 60))
     ((_, homes, pins),) = told
-    assert "team:shop" in homes and not pins
-    assert math.hypot(space.space.homes["team:shop"].x - before["team:shop"].x,
-                      space.space.homes["team:shop"].y - before["team:shop"].y) > 20
+    assert {"spot:shop/lead", "spot:shop/api", "spot:shop/ui"} <= homes.keys() and not pins
+    lead = "spot:shop/lead"
+    assert math.hypot(space.space.homes[lead].x - before[lead].x, space.space.homes[lead].y - before[lead].y) > 20
     space.put_back(homes, pins)
     after = space.homes_now()
     for key, home in before.items():

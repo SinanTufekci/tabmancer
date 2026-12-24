@@ -71,8 +71,9 @@ installed (`tabmancer doctor` says when).
 
 - **Space: your sessions and teams as a picture, plus Table, Board and Live views.** The window opens
   into Space. Each session is a small face whose eyes say what it is at, each team its lead with the
-  members round it, in a place and a colour it keeps. A link is wider the more two said to each other and brighter the more recently, and
-  teams that talk to each other are joined by an arc. Under a face stands what its session is doing, over
+  members round it. Drag anyone anywhere, or a whole team by its name: they stay where you put them. A link is wider
+  the more two said to each other and brighter the more recently, and
+  teams that talk to each other are joined by a line. Under a face stands what its session is doing, over
   it how full its context is (amber at 75%, magenta at 85%), and a red ring with a `!` says that it needs your OK. Messages fly
   from one to the other, between teams too. Pick sessions with the arrow keys, several with `Shift`, and
   write to all of them at once; drag one onto another to tie them or make them a team, pin one in place,

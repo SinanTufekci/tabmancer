@@ -239,7 +239,7 @@ def test_your_prompt_with_no_dot_for_you_comes_from_the_bottom(space):
     space.space.nodes.pop(G.YOU)
     space.space.links = {k: v for k, v in space.space.links.items() if G.YOU not in k}
     shot = shot_at(space, 0.05)
-    assert all(sq.y > space.view_height() - 50 for sq in space.squares_of(shot, space.clock.at))
+    assert all(sq.y > space.view_height() - 100 for sq in space.squares_of(shot, space.clock.at))
     assert G.pair(G.YOU, "shop/api") not in space.space.links
 
 

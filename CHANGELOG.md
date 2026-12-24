@@ -19,11 +19,16 @@
 - **The window no longer hitches while the tokens are counted.** A frame drawn during the count, once a minute,
   could wait over 120 ms for it; the reading threads now let the window in sooner, and `tokens.json` is
   written a part at a time.
-- **Space: every team keeps a shape and a place of its own.** The lead stands in the middle with its members
-  round it, those who talk most side by side; two teams never overlap, and nobody else stands among a
-  team's members. You have your own clear spot, and lone sessions gather by project outside the teams.
-  Places, order and colours are kept, so a restart or a member leaving moves nobody. Drag the lead or the
-  team's name to move the whole team. A message or a change of state no longer redraws all of it.
+- **Space: everyone stays where you put them.** Drag a session, or a whole team by its lead or its name (`Alt`: the
+  lead alone), and it stands there from then on, after a restart too. Nothing drifts or pulls: put one down on
+  another and only the one under it goes aside. A newcomer comes up near its team or project and moves nobody.
+  The first layout, and `Tidy up` when you ask for it, spread the teams loosely over the open ground. Everyone is
+  laid out once afresh after this update; pins are kept.
+- **Space is calmer.** Links are straight and only bow round a face or words in the way, those inside a team fade ten
+  minutes after the last word, and all that two teams say to each other is one line; hover for who and how much.
+  Under a name stands one word (`editing`, `testing`) or the model; the whole command, the effort and the context's
+  share come on hover, the context bar stays. Faces and words are larger. A message or a change of state no longer
+  redraws all of it.
 - **Transcripts are read a line at a time.** The teams' messages and `/` search read a whole transcript into
   memory, and some are hundreds of megabytes: six large ones took 640 MB at their peak and held the window up
   for 0.2 s at a time; now 29 MB and 0.01 s.
@@ -52,7 +57,7 @@
   its session file open; not yet checked against a live Codex).
 - **Space: the links say something.** The more two said to each other the wider their link, the more recently
   the brighter, with arrows the way the last message went; hover a session for the counts (`12 · 3m ago`). Teams
-  that talk to each other are joined by an arc from one's colour to the other's, round whatever is in between. A
+  that talk to each other are joined by a line from one's colour to the other's. A
   small letter by a member is mail it has not read. A stopped session shows why, with the table's own sign.
 - **Bit says once when a CLI is installed but off**, as nothing else told why its sessions were not listed; the
   `,` dialog says what works with each one as it is now.

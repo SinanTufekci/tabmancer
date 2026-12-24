@@ -192,9 +192,12 @@ def test_one_small_team_in_a_wide_panel_is_never_blown_up(qapp):
 def test_a_new_team_fits_the_view_again_and_the_last_member_takes_you_with_it(qapp):
     space, clock = made(qapp, members())
     run(space, clock)
-    space.fitting = False
+    space.zoom_by(4.0)  # a view of your own
+    space.snap_still()
+    space.set_members(members(names=("lead", "api", "ui", "tests", "new")))
+    assert not space.fitting
     space.set_members(members() + members("docs", ("lead", "site")))
-    assert space.fitting and "docs" in space.teams()
+    assert space.fitting and "docs" in space.teams()  # it would stand out of sight
     run(space, clock)
     space.set_members([])
     run(space, clock)
@@ -346,7 +349,7 @@ def test_a_drag_moves_the_dot_and_the_space_follows_without_the_view(qapp):
     run(space, clock)
     start = screen(space, "shop/api").toPoint()
     QTest.mousePress(space, Qt.MouseButton.LeftButton, pos=start)
-    assert space.dragging == "shop/api" and not space.fitting and space.space.target > 0
+    assert space.dragging == "shop/api" and space.space.target == 0  # a click till it moves
     space.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(start + QPoint(60, 30)), QPointF(),
                                      Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
     for _ in range(10):
@@ -870,7 +873,7 @@ def test_activity_msg_alone_does_not_fire_packet_pulse(qapp):
     assert space.space.nodes["shop/api"].activity == "Msg → ui"
     spots = space.word_spots(clock(), list(space.space.nodes.values()), set())
     api_words = ["".join(r[0] for r in runs) for n, runs, _, _ in spots if n.key == "shop/api"]
-    assert "Msg → ui" in api_words
+    assert "messaging" in api_words
     assert not space.grab().isNull()
 
 
@@ -1229,8 +1232,12 @@ def test_working_lone_and_team_nodes_show_live_activity_without_clipping(qapp):
     texts_by_key = {}
     for n, runs, _spot, _seen in spots:
         texts_by_key.setdefault(n.key, []).append("".join(r[0] for r in runs))
-    assert "Edit agy.py" in texts_by_key["/w1"]
-    assert "Run pytest" in texts_by_key["shop/lead"]
+    assert "editing" in texts_by_key["/w1"]
+    assert "testing" in texts_by_key["shop/lead"]
+    space.hovered = "/w1"  # the command itself under the pointer
+    spots = space.word_spots(clock(), list(space.space.nodes.values()), {"/w1"})
+    assert "Edit agy.py" in ["".join(r[0] for r in runs) for n, runs, _, _ in spots if n.key == "/w1"]
+    space.hovered = None
     assert not space.grab().isNull()
 
 
@@ -1370,7 +1377,8 @@ def test_team_header_right_click_emits_team_menu_and_unstarted_members_show_in_a
 
 
 def test_resize_preserves_manual_pan_zoom_and_node_measure_includes_context(qapp):
-    """Window resize must keep user pan/zoom intact when fitting is False, and Node.measure() accounts for >=75% context."""
+    """Window resize must keep user pan/zoom intact when fitting is False; the context's percent, told only under the
+    pointer, takes no room at rest."""
     space, _clock = two_teams(qapp, size=(900, 600))
     space.zoom_by(2.2)
     space.pan_to_world(space.aim.x + 140.0, space.aim.y - 80.0)
@@ -1389,7 +1397,7 @@ def test_resize_preserves_manual_pan_zoom_and_node_measure_includes_context(qapp
     n_high = G.Node("t/b", "t", "b", False, 0.0, 0.0, 0.0, model="sonnet 5.5", live=True, context=0.88)
     n_low.measure()
     n_high.measure()
-    assert n_high.half > n_low.half
+    assert n_high.half == n_low.half
 
 
 def test_unstarted_hover_click_pill_lock_and_live_refresh(qapp):

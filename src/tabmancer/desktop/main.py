@@ -210,6 +210,9 @@ SPACE_KEYS = [
     ("Arrows", "space_step", "pick the nearest session that way; the Preview follows"),
     ("Shift+Arrows", "space_more", "pick that one too: several together, as Shift+click does (on a team's name: all of it)"),
     ("Ctrl+Enter", "space_message", "write one message to all those picked together"),
+    ("Drag", "space_drag", "put it anywhere, it stays there; a lead or a team's name takes the whole team along"),
+    ("Alt+Drag", "space_drag_lead", "a lead alone, without its team"),
+    ("Shift+Drag", "space_frame", "on the ground: a frame round those to pick together"),
     ("Home", "space_fit", "everyone in view again"),
     ("Ctrl+Z", "space_undo", "undo the last link, pin or move by hand (never a message sent or a tab closed)"),
 ]

@@ -121,7 +121,7 @@ def test_every_kind_of_link_draws_hovered_or_not(qapp, monkeypatch):
     told = []
     monkeypatch.setattr(G.GraphSpace, "_draw_ticks", lambda self, p, path, onward, *_: told.append(onward))
     space, clock = made(world(), {ACROSS: Wire("cross", 60, NOW, ACROSS[1]), ("/s1", "blog/api"): Wire("cross", 1, NOW, "/s1"),
-                                  G.pair("shop/api", "shop/ui"): Wire("bus", 4, NOW - 9000, "shop/api"),
+                                  G.pair("shop/api", "shop/ui"): Wire("bus", 4, NOW - 90, "shop/api"),
                                   G.pair("shop/api", "shop/lead"): Wire("bus", 4, NOW, "shop/lead"),
                                   G.pair("shop/lead", G.YOU): Wire("you", 3, NOW, G.YOU)})
     space.set_related_links([("docs-api", "blog-lead")])
@@ -132,7 +132,11 @@ def test_every_kind_of_link_draws_hovered_or_not(qapp, monkeypatch):
     space.cache = None
     space.grab()
     spoke = [link for link in space.space.links.values() if link.last]
-    assert told == [link.last == link.a for link in spoke] and len(told) == 5  # none where nobody did
+    nodes, onward = space.space.nodes, []
+    for link in spoke:  # between two teams: on their one line, by the side that spoke last
+        side = nodes[link.last].team or nodes[link.last].key
+        onward.append(side == space.pair_of(nodes[link.a], nodes[link.b])[0] if link.kind == "cross" else link.last == link.a)
+    assert sorted(told) == sorted(onward) and len(told) == 5  # none where nobody did
     for key in ("shop/lead", G.YOU, "/s1"):
         space.hovered = key
         space.redraw()
@@ -191,9 +195,10 @@ def test_the_links_between_teams_go_round_the_dots(qapp):
         ("shop/lead", "docs/lead"), ("shop/api", "blog/lead"), ("docs/ui", "blog/api"), ("/s1", "docs/lead"))}
     space, _ = made(members, links)
     assert all(clear_of(space, space.space.links[k]) for k in links)
-    assert all(space.bows[k] != 0.0 for k in links)  # cross-team arcs are never straight
     again, _ = made(members[::-1], dict(reversed(links.items())))
     assert all(clear_of(again, again.space.links[k]) for k in links)
+    space.grab()
+    again.grab()
     assert again.bows == space.bows  # the same way whatever order they are told in
 
     # Put a dot directly on the chord between shop/lead and docs/lead: best_bow must curve clear of it.
@@ -203,10 +208,10 @@ def test_the_links_between_teams_go_round_the_dots(qapp):
     clear.space.nodes[G.YOU].x, clear.space.nodes[G.YOU].y = 0.0, -500.0
     a.x, a.y, b.x, b.y = -150.0, 0.0, 150.0, 0.0
     mid.x, mid.y = 0.0, 0.0
-    clear.space.bodies.clear()
-    clear.space.body_of.clear()
-    clear.bows.clear()
-    assert clear.bow_of(clear.space.links[ACROSS], a, b) != 0.0
+    clear.space.spots = {n.key: (n.x, n.y) for n in clear.space.alive()}
+    clear.clear_ways()
+    clear.bowed.clear()
+    assert clear.thread_of(a, b).bow != 0.0
     assert clear_of(clear, clear.space.links[ACROSS])
 
     # Put a bystander dot's words (below its dot) on a horizontal 'you' chord: best_bow bends off the words.
@@ -214,17 +219,23 @@ def test_the_links_between_teams_go_round_the_dots(qapp):
     you.x, you.y = -150.0, 0.0
     a.x, a.y = 0.0, -500.0
     mid.x, mid.y = 0.0, -24.0  # circle clear of y=0, but its words (y in [-24, +20]) sit right on the chord
-    tie = G.Link(G.YOU, "shop/lead", "you", 0.0, 1)
-    assert clear.best_bow(tie, you, b) != 0.0
+    clear.space.spots = {n.key: (n.x, n.y) for n in clear.space.alive()}
+    clear.clear_ways()
+    assert clear.best_bow((you.x, you.y), (b.x, b.y), {you.key, b.key}) != 0.0
 
 
-def test_two_across_their_lead_talk_over_it_not_through_it(qapp):
+def test_two_across_their_lead_talk_round_it_not_through_it(qapp):
     talk = G.pair("shop/api", "shop/ui")
     space, _ = made(team("shop", "api", "ui"), {talk: Wire("bus", 3, NOW, "shop/api")})
-    link = space.space.links[talk]
+    link, lead = space.space.links[talk], space.space.nodes["shop/lead"]
     assert clear_of(space, link)
+    for key, x in ((link.a, -150.0), (link.b, 150.0)):  # put either side of it
+        space.space.put({key: (lead.x + x, lead.y)})
+    space.space.rest()
+    space.clear_ways()
+    space.bowed.clear()
     a, b = space.space.nodes[link.a], space.space.nodes[link.b]
-    assert space._link_path(link, a, b).pointAtPercent(0.5).y() < space.space.nodes["shop/lead"].y
+    assert space._link_path(link, a, b).elementCount() > 2 and clear_of(space, link)
 
 
 def test_one_tied_by_hand_stays_tied_when_they_talk_too(qapp):
@@ -322,21 +333,3 @@ def test_the_panel_tells_the_space_the_links_and_the_mail(qapp, monkeypatch):
     assert panel.space.mail == {"shop/api": 2}
     panel.close()
     panel.deleteLater()
-
-
-def test_an_arc_goes_round_a_teams_title(qapp):
-    space, _ = made([*team("blog", "api"), G.Member("", "a", session="a", project="a"),
-                     G.Member("", "b", session="b", project="b")])
-    a, b = (next(n for n in space.space.alive() if n.session == name) for name in "ab")
-    bodies = space.space.bodies
-    for n, x in ((a, -300.0), (b, 300.0)):
-        bodies[space.space.body_of[n.key]].x, bodies[space.space.body_of[n.key]].y = x, 800.0  # clear of you
-    blog, link = bodies["team:blog"], G.Link(a.key, b.key, "you", 0.0)
-    blog.x, blog.y = 0.0, 9000.0
-    assert space.best_bow(link, a, b) == 0.0
-    above = min(y - space.space.nodes[key].radius for key, (_, y) in blog.offsets.items()) - G.TEAM_CLEAR
-    title = above - (G.TEAM_ABOVE - G.TEAM_PX * 0.6) / space.cam.s
-    blog.y = space.space.place_of(a.key)[1] - title  # its title right on the line, its dots under it
-    assert space.best_bow(link, a, b) != 0.0
-    blog.x = G.TITLE_HALF * 0.6  # off-center: still under the title's width, not a 1px centre point
-    assert space.best_bow(link, a, b) != 0.0

@@ -679,9 +679,10 @@ class Flights:
 
     def rims(self, f: Flight) -> tuple[float, float]:
         """Where on its way it leaves its sender's ring and where it comes to its receiver's (0 to 1): never over a
-        face."""
-        long = way_long(f.way)
-        out, into = (self.rim(self.space.nodes.get(key)) for key in (f.a, f.b))
+        face, a letter's corners neither."""
+        long, ends = way_long(f.way), [self.space.nodes.get(key) for key in (f.a, f.b)]
+        half = self.letter_half() * min(1.35, f.size) * 1.3 if f.letter else 0.0
+        out, into = (max(self.rim(n), n.radius + half if n is not None else 0.0) for n in ends)
         return min(0.4, out / long), 1.0 - min(0.4, into / long)
 
     def between(self, f: Flight) -> list[Point]:

@@ -227,27 +227,31 @@ with their eyes shut, or takes them away.
   a lead is larger, with an antenna. Its eyes say what it is at: they look about while it works, open wide at a
   permission, one goes up at a question, they are half shut while it waits for you and closed while it rests,
   and crossed out when it stopped. It looks at a message that comes to it. Under its name
-  stands what it is doing now (`Edit src/payments.py`), or else its model. The short bar over it is how
-  full its context is. A blue arc goes round while it works, and a stopped one has the table's own sign for
+  stands what it is at in a word (`editing`, `testing`), or else its model; hover it for the whole of it
+  (`Edit src/payments.py`), the effort and the context's share. The short bar over it is how full its context is. A blue arc goes round while it works, and a stopped one has the table's own sign for
   why: `◐` a limit, `▲` cut off, `○` unanswered, `×` an error. One that asks you something has a white
   speech bubble with its question, or only a `?` when the question cannot be read (a click on it goes to its
   tab); a red ring with `!` means it needs your OK. A still green ring means its turn is over and it waits
   for you, the small green sign alone that it rests.
-- **A team** is its lead with the members round it, those who talk most side by side. It has
-  its own place and colour, kept between starts, and no other team or session stands among its members.
-  Drag the lead or the team's name to move all of it.
+- **Everyone stays where you put them**, also after a restart. Drag a face anywhere; a lead or the team's name
+  takes the whole team along, `Alt` the lead alone. Put one down on another and only the one under it goes aside,
+  to the nearest free spot. A new member comes up near its lead and moves nobody. `Tidy up` in the ground's menu
+  lays everyone out afresh, only when you ask.
 - **You** have a spot of your own, tied to the sessions you wrote to. Sessions of their own stand
   outside the teams, those of one project together.
 - **A link** is wider the more the two said to each other and brighter the more recently, with small
   arrows the way the last message went. Hover a session for the numbers: `12 · 3m ago` is twelve
-  messages, the last one three minutes ago. Teams that talk to each other are joined by an arc that goes
-  from the one's colour to the other's.
+  messages, the last one three minutes ago. A line inside a team fades
+  ten minutes after its last word and is back when you hover one of the two. All that two teams say to each
+  other is one line between them, from the one's colour to the other's: hover it to see who talks to whom.
 
 A click on a face opens it in the Preview at the side; a click on a team's name shows that team. Drop one
 session on another to tie them with a dashed line of your own, or to make them a team.
 
 | Key or click | In Space |
 |---|---|
+| drag | put it anywhere, it stays there; a lead or a team's name takes the team along, `Alt` the lead alone |
+| `Shift`+drag on the ground | a frame round those to pick together |
 | arrows | pick the nearest session that way; the Preview follows |
 | `Shift`+arrows, `Shift`+click | pick several together (on a team's name: all its open members) |
 | `Ctrl+Enter` | write one message to all those picked |
@@ -268,7 +272,7 @@ Space shows a message as it goes from one session to another, once tabmancer has
 - **In a team** it is a comet along the link of the two members.
 - **Between two teams**, or between a team and a session of its own, it is a small letter. It
   leaves in its sender's colour and comes into the receiver's on the way: from `shop/api` to
-  `blog/lead`, say. It goes along the arc between the two, or, where they have none yet, over a
+  `blog/lead`, say. It goes along the line between the two, or, where they have none yet, over a
   dashed one that fades after it. Such a message never pulls the two teams together.
 - **Your own words** fly from "you" to the session you wrote to, also those you type while it is
   still working. An answer to you flies back.
