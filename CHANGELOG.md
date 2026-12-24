@@ -14,6 +14,8 @@
   window, so a member at 79 % of its cap read 24 %.
 - **The small Teams panel is easier to read.** A team's name keeps clear of its lead's antenna and context bar, the fit
   leaves the hint's line free, and a hint too long for the panel is one part shorter, not cut in the middle.
+- **A click on an earlier report in the stats is safe.** The page it was made in was deleted while the click was still
+  being handled.
 - **Your own message's pixels have no lines between them** on a screen at 110, 125 or 150 %.
 - **The find box shows all its words**, and the new-team dialog opens tall enough for a team of four.
 - **Claude Code Wrapped is called tabmancer Wrapped**, as its cards already said: in the window, the terminal and

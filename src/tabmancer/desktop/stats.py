@@ -1805,7 +1805,10 @@ class StatsDialog(QDialog):
         for widget in widgets:
             column.addWidget(widget)
         column.addStretch(1)
-        scroll.setWidget(inside)  # the old one deleted with it
+        before = scroll.takeWidget()  # setWidget would delete it at once: a click in it may be what asked for the new one
+        if before is not None:
+            before.deleteLater()
+        scroll.setWidget(inside)
         scroll.verticalScrollBar().setValue(at)
 
     def _drawn(self, report: Report, sessions: dict[str, Session], use: teamstats.PeriodUse) -> Drawn:

@@ -14,10 +14,11 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import statsworld
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QFont, QFontMetricsF
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from shiboken6 import isValid
 
 from tabmancer import history, stats, statsmodel, teams, teamstats, usage
 from tabmancer import report as reports
@@ -324,6 +325,21 @@ def test_the_report_page_tells_the_report_as_it_was_written(window):
     assert "The search began." in QApplication.clipboard().text()
     next(b for b in scroll.findChildren(QPushButton) if b.text().startswith("Back")).click()
     assert "155M" in words(scroll) and window.report_open == ""
+
+
+def test_the_row_clicked_outlives_its_own_click(window, qapp):
+    """Picking an earlier report puts a new page in place of the one clicked in: that one goes afterwards."""
+    day = date(2026, 12, 24)
+    write_json(reports.FILE, {"14": entry(day, day, "2026-12-24T10:00:00", "14", "# Now\n"),
+                              reports.EARLIER: [entry(day, day, "2026-12-10T10:00:00", "14", "# Older\n")]})
+    page_of(window, "report")
+    window.show_side()
+    row = window.scrolls["report"].findChildren(statsreport.Written)[1]
+    QTest.mousePress(row, Qt.MouseButton.LeftButton)
+    assert "Older" in words(window.scrolls["report"]) and isValid(row)
+    QTest.mouseRelease(row, Qt.MouseButton.LeftButton)
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not isValid(row)
 
 
 def test_a_report_without_our_table_is_told_all_the_same(window):
