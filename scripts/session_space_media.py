@@ -1,8 +1,7 @@
 """docs/session-space.webp: Canvas Space (GraphSpace itself, offscreen) for some ten seconds: two teams of mixed CLIs
-in their formations (Claude Code circles, Antigravity squares, Codex hexagons) and lone sessions beside them; a
-message in a team, a letter from one team to another along their arc, a member's question and your answer, and a
-letter that waits at its reader's dot until it is read. Demo names only. It is all played once before it is
-filmed, so the film starts as it ends.
+(Claude Code circles, Antigravity squares, Codex hexagons) and lone sessions beside them; a message in a team, a
+letter from one team to another, a member's question answered in its card, and a letter that waits at its reader's
+dot until it is read. Demo names only. It is all played once before it is filmed, so the film starts as it ends.
 
 usage: uv run --with pillow python scripts/session_space_media.py [out.webp [preview.png]]"""
 
@@ -14,28 +13,32 @@ import time
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image, ImageDraw
-from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRegion
+from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tabmancer.desktop import look, signs
+from tabmancer import asking
+from tabmancer.asking import Asking, Option, Question
+from tabmancer.desktop import look, signs, spacebubble
 from tabmancer.desktop.graphspace import YOU, GraphSpace, Member, pair
+from tabmancer.desktop.spacebubble import AnswerCard
 from tabmancer.desktop.spacemessages import Wire
 
 WIDTH, HEIGHT = 960, 480
 HEADER_H = 34
 FPS = 20
 DT = 1.0 / FPS
-TOTAL_SECONDS = 9.6  # whole turns of everything that breathes, so the last picture goes over into the first
+TOTAL_SECONDS = 12.8  # whole turns of everything that breathes, so the last picture goes over into the first
 TOTAL_FRAMES = round(TOTAL_SECONDS * FPS)
 
 
-def grab_frame(space: GraphSpace, caption: str) -> Image.Image:
+def grab_frame(space: GraphSpace, caption: str, pointer: QPointF | None = None) -> Image.Image:
     """Render the live GraphSpace widget inside a crisp Look 2 panel frame with a live stage header."""
     img = QImage(WIDTH, HEIGHT, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(QColor(look.GROUND))
@@ -72,6 +75,12 @@ def grab_frame(space: GraphSpace, caption: str) -> Image.Image:
 
     # Render live GraphSpace into the card body
     space.render(p, QPoint(5, HEADER_H + 6), QRegion(), QWidget.RenderFlag.DrawChildren)
+    if pointer is not None:
+        p.translate(QPointF(5, HEADER_H + 6) + pointer)
+        p.setPen(QPen(QColor(look.GROUND), 1.2))
+        p.setBrush(QColor("#ffffff"))
+        p.drawPolygon(QPolygonF([QPointF(x, y) for x, y in ((0, 0), (0, 15), (3.6, 11.8), (6.2, 17.4), (8.6, 16.3),
+                                                            (6.1, 10.9), (10.9, 10.6))]))
     p.end()
 
     rgba = img.convertToFormat(QImage.Format.Format_RGBA8888)
@@ -87,7 +96,7 @@ def demo_world() -> tuple[list[Member], dict[tuple[str, str], Wire]]:
         Member("shop", "api", state="working", cli="claude", model="sonnet 5.6",
                session="s-shop-api", context=0.52, activity="Edit payments.py"),
         Member("shop", "ui", state="idle", cli="agy", model="Neon (High)", session="s-shop-ui", context=0.34),
-        Member("shop", "qa", state="idle", cli="codex", model="gpt-5.4", session="s-shop-qa", context=0.38),
+        Member("shop", "qa", state="idle", cli="claude", model="sonnet 5.6", session="s-shop-qa", context=0.38),
         Member("docs-site", "lead", lead=True, state="working", cli="claude", model="sonnet 5.6",
                session="s-docs-lead", context=0.58, activity="Plan guide"),
         Member("docs-site", "writer", state="working", cli="agy", model="Neon (High)",
@@ -115,9 +124,12 @@ def demo_world() -> tuple[list[Member], dict[tuple[str, str], Wire]]:
     return members, links
 
 
-# Where each lives: the teams side by side, so the picture is filled.
-HOMES = {"team:shop": (-209, 0), "team:docs-site": (209, 0), "project:web-app": (0, 122),
-         "project:api-server": (0, -146)}
+# Where each stands: no letter's way goes over a word, and the question's card has room by its head.
+HOMES = {"shop/lead": (-280, -20), "shop/api": (-110, 60), "shop/ui": (-400, 80), "shop/qa": (-390, -130),
+         "docs-site/lead": (140, -10), "docs-site/writer": (300, 70), "docs-site/examples": (400, 0),
+         "/s-web": (170, 150), "/s-api": (-60, -140), YOU: (20, 150)}
+ASKED = Asking("0" * 32, "s-shop-qa", 0.0, (Question("How should customers sign in?", "Auth method?", (
+    Option("A code by mail (Recommended)", "No password to forget."), Option("A password", "What most shops do."))),))
 
 # What happens, by the second: a message, a member's state (and its question), the mail that waits; the words over it.
 EVENTS: list[tuple[float, str, tuple]] = [
@@ -125,21 +137,40 @@ EVENTS: list[tuple[float, str, tuple]] = [
     (1.1, "send", ("shop/api", "shop/ui")),
     (2.1, "send", ("shop/api", "docs-site/lead")),
     (3.9, "state", ("shop/qa", "asks", "Auth method?")),
-    (5.4, "send", (YOU, "shop/qa")),
-    (6.4, "state", ("shop/qa", "working")),
-    (6.7, "send", ("docs-site/writer", "docs-site/examples")),
-    (7.6, "mail", ({"docs-site/examples": 1},)),
-    (8.6, "mail", ({},)),
-    (8.6, "state", ("docs-site/examples", "working")),
-    (8.9, "state", ("shop/qa", "idle")),
-    (9.2, "state", ("docs-site/examples", "idle")),
+    (4.9, "open", ()),
+    (6.5, "pick", ()),
+    (6.9, "answered", ("shop/qa",)),
+    (9.7, "send", ("docs-site/writer", "docs-site/examples")),
+    (10.6, "mail", ({"docs-site/examples": 1},)),
+    (11.7, "mail", ({},)),
+    (11.7, "state", ("docs-site/examples", "working")),
+    (12.0, "state", ("shop/qa", "idle")),
+    (12.4, "state", ("docs-site/examples", "idle")),
 ]
-CAPTIONS = [(0.0, "In a team, a message flies along the link"), (2.0, "To another team, it is a letter along their arc"),
-            (3.8, "A session asks you..."), (5.3, "...and your answer goes to it"),
-            (6.6, "Not read yet: a small letter waits at the dot..."), (8.6, "...until its member reads it")]
+CAPTIONS = [(0.0, "In a team, a message flies along the link"), (2.0, "To another team, it is a letter along their line"),
+            (3.8, "A session asks you..."), (4.9, "...a click on its bubble, and you answer right there"),
+            (6.9, "Your answer goes to it, and it works on"),
+            (9.6, "Not read yet: a small letter waits at the dot..."), (11.7, "...until its member reads it")]
+POINTER = [(4.2, None), (4.85, "bubble"), (5.2, "bubble"), (6.2, "option"), (6.8, "option")]  # where your pointer is
 
 
-def play(space: GraphSpace, clock: list[float], members: list[Member], links: dict[tuple[str, str], Wire]) -> Iterator[float]:
+def pointing(space: GraphSpace, card: AnswerCard, at: float) -> QPointF | None:
+    """Your pointer now, gliding from one of POINTER to the next; None: not in the picture."""
+    def spot(what: str | None) -> QPointF:
+        if what == "bubble":
+            return space.bubbles["shop/qa"].box.center()
+        return QPointF(card.rows[0].mapTo(space, QPoint(120, 26))) if what and card.rows else QPointF(420, 330)
+
+    for (since, a), (till, b) in pairwise(POINTER):
+        if since <= at < till:
+            share = (at - since) / (till - since)
+            share = share * share * (3 - 2 * share)
+            return spot(a) * (1 - share) + spot(b) * share
+    return None
+
+
+def play(space: GraphSpace, card: AnswerCard, clock: list[float], members: list[Member],
+         links: dict[tuple[str, str], Wire]) -> Iterator[float]:
     """All of EVENTS once, a frame at a time: each frame's moment."""
     due = list(EVENTS)
     now = {m.key: m for m in members}
@@ -148,11 +179,32 @@ def play(space: GraphSpace, clock: list[float], members: list[Member], links: di
         now[key] = replace(now[key], state=state, asks=asks)
         space.set_members(list(now.values()), links, teams_known=2)
 
+    def open_card() -> None:
+        n = space.space.nodes["shop/qa"]
+        head, r = space.to_screen(n.x, n.y).toPoint(), round(n.radius * space.cam.s)
+        space.set_opened(n.session)
+        card.drafts.clear()  # nothing picked yet, the second time round too
+        card.show_for(ASKED, "shop", n.session, "qa · shop", space.colour_of(n), QRect(head - QPoint(r, r), QSize(2 * r, 2 * r)),
+                      space.rect().adjusted(8, 8, -8, -8))
+        card.opening.pause()
+
+    def answered(key: str) -> None:
+        words = card.words()
+        card.state = "taken"
+        card.leave()
+        space.set_opened()
+        state(key, "working")
+        space.answer(key, "answer", words)
+
     for frame in range(TOTAL_FRAMES):
         at = frame * DT
         while due and due[0][0] <= at + 1e-9:
             _, kind, args = due.pop(0)
-            {"send": space.send, "state": state, "mail": space.set_mail}[kind](*args)
+            {"send": space.send, "state": state, "mail": space.set_mail, "open": open_card,
+             "pick": lambda: card.rows[0].click(), "answered": answered}[kind](*args)
+        if card.isVisible() and card.opening.currentTime() < spacebubble.OPENS:
+            card.opening.setCurrentTime(card.opening.currentTime() + round(DT * 1000))
+            card.place()
         clock[0] += DT
         space.on_frame()
         space.frames.stop()
@@ -173,17 +225,21 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     space.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     space.show()  # a space out of sight starts no flight of yours
     members, links = demo_world()
-    space.set_homes({key: {"x": x, "y": y, "order": [], "made": "", "seen": f"{date.today()}"}
+    # The question is a made-up one: nothing is written for it, nothing asks whether it still waits.
+    spacebubble.DEAF, asking.answer, asking.state = 0.0, lambda *_: "", lambda _: "waiting"
+    card = AnswerCard(look.accent(), space)
+    space.set_homes({f"spot:{key}": {"x": x, "y": y, "order": [], "made": "", "seen": f"{date.today()}"}
                      for key, (x, y) in HOMES.items()})
     space.set_members(members, links, teams_known=2)
     space.settle()
     space.snap_still()
     space.cache = None
 
-    for _ in play(space, clock, members, links):  # once unseen: the film starts as it ends
+    for _ in play(space, card, clock, members, links):  # once unseen: the film starts as it ends
         pass
-    frames = [grab_frame(space, next(words for since, words in reversed(CAPTIONS) if since <= at))
-              for at in play(space, clock, members, links)]
+    frames = [grab_frame(space, next(words for since, words in reversed(CAPTIONS) if since <= at),
+                         pointing(space, card, at))
+              for at in play(space, card, clock, members, links)]
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -199,7 +255,7 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     print(f"wrote {out} ({out.stat().st_size // 1024} KB, {len(frames)} frames, {TOTAL_SECONDS:.1f}s)")
 
     if preview_path is not None:
-        picks = [14, 58, 96, 116]  # a message, a letter between teams, a question, your answer on its way
+        picks = [14, 54, 124, 152]  # a message, a letter between teams, a question answered, your answer on its way
         tw, th = WIDTH // 2, HEIGHT // 2
         sheet = Image.new("RGB", (tw * 2, th * 2), (10, 11, 14))
         draw = ImageDraw.Draw(sheet)

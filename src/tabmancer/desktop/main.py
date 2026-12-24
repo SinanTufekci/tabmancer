@@ -3876,6 +3876,7 @@ class MainWindow(QMainWindow):
         session = self.snap.sessions.get(session_id) if self.snap is not None else None
         if session is not None:
             self.say(asking.why_not(session), 6)
+
     def canvas_answer_spot(self, session_id: str) -> tuple[QRect, QRect] | None:
         """Where a session's head is on the canvas, and the sky its question may take; None: not in sight."""
         space, canvas = self.teams.space, self.canvas
@@ -3887,6 +3888,7 @@ class MainWindow(QMainWindow):
             sky = space.rect().adjusted(8, 8, -8, -8)
         return (QRect(canvas.mapFromGlobal(head.topLeft()), head.size()),
                 QRect(canvas.mapFromGlobal(space.mapToGlobal(sky.topLeft())), sky.size()))
+
     def canvas_answer_follow(self, _mode: str = "") -> None:
         """The open question stays by its head while the view moves, and closes with the space."""
         if self.answer_card.isVisible():
@@ -3895,6 +3897,17 @@ class MainWindow(QMainWindow):
                 self.answer_card.leave()
             else:
                 self.answer_card.follow(*spot)
+
+    def canvas_spot_beside(self, session_id: str, size: QSize) -> QRect | None:
+        """A free place for Bit by a session's head in Space, on the screen (GraphSpace.spot_beside): off the canvas's
+        panels, the open question and the update's card as well. None: no Space, not in sight, or no room there."""
+        if not self.in_canvas_space():
+            return None
+        taken, card = self.canvas.panels(), self._update_card
+        if card is not None and card.isVisible():
+            taken.append(QRect(card.mapToGlobal(QPoint(0, 0)), card.size()))
+        return self.teams.space.spot_beside(session_id, size, taken)
+
     def canvas_answer_in_tab(self, team: str, session_id: str) -> None:
         self.canvas_node_action("focus", team, session_id)
 
@@ -3904,6 +3917,7 @@ class MainWindow(QMainWindow):
 
     def canvas_answered(self, _team: str, session_id: str, words: str) -> None:
         self.teams.answered_here(session_id, words)
+
     def canvas_answer_failed(self, _team: str, session_id: str) -> None:
         self.say(f"{self.teams.space.name_of(session_id)} did not take the answer. Please answer in its tab.", 8, look.RED)
 

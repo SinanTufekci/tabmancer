@@ -1823,6 +1823,11 @@ class SpaceCanvas(QWidget):
         """Floating glass HUD widgets Bit can land, walk, and nap on."""
         return (self.left_hud, self.activity_hud, self.right_hud, self.bottom_hud, self.zoom_hud)
 
+    def panels(self) -> list[QRect]:
+        """What lies over the space now, on the screen: the panels, the actions at a head, the open question."""
+        return [QRect(card.mapToGlobal(QPoint(0, 0)), card.size())
+                for card in self.findChildren(GlassCard, options=Qt.FindChildOption.FindDirectChildrenOnly) if card.isVisible()]
+
     def attach(self, teams_space: QWidget, sessions_shown: QWidget, rail_widget: QWidget,
                tokens_widget: QWidget, drawer_widget: QWidget) -> None:
         """Mount live desktop widgets into Canvas Mode without recreating state."""

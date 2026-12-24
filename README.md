@@ -113,7 +113,7 @@ installed (`tabmancer doctor` says when).
   something has a speech bubble with its question, and one that tabmancer opened takes your answer right there. Also available as one folded row in **List** view (or
   `tabmancer --terminal team watch` in the terminal).
 
-![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a prompt of yours on its way](docs/session-space.webp)
+![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a session's question answered in a card beside it](docs/session-space.webp)
 
 ![Classic List workspace: Teams graph, folded team row, and live team preview with message lanes](docs/team.png)
 

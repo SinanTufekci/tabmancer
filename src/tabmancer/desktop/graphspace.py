@@ -42,12 +42,12 @@ import math
 import random
 import time
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from itertools import pairwise
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -133,6 +133,8 @@ SAID_STATES = ("working", "aside", "needs", "asks")  # the line under the name s
 # A question's bubble (teamgraph.ASK: warm white, as nothing else here but you; dark words on it).
 BUBBLE_TALL, BUBBLE_MOST = 20.0, 30  # pixels; characters of the question in it
 BUBBLE_WAYS = ((0.8, -1.0), (-0.8, -1.0), (0.0, -1.0), (1.0, 0.0), (-1.0, 0.0))  # from the dot, the first clear one
+GUEST_WAYS = ((1.0, 0.0), (-1.0, 0.0), (0.8, -0.8), (-0.8, -0.8), (0.0, -1.0), (0.8, 0.8), (-0.8, 0.8))  # Bit's by a head
+GUEST_LIFTS = (4.0, 16.0, 32.0, 52.0)  # pixels from its rim
 BUBBLE_LIFTS = (0.0, 14.0, 30.0)  # farther off when nothing nearer is clear
 BOB, BOB_SECONDS, POP_SECONDS = 1.6, 2.8, 0.35
 STILL = Felt()  # a head nothing of yours comes to
@@ -590,6 +592,9 @@ class GraphSpace(Flights, QWidget):
         self.many: list[str] = []  # the sessions picked together
         self.bubbles: dict[str, Bubble] = {}  # the questions put to you, where they were drawn last
         self.opened = ""  # the session whose question is open over the space
+        self.said_at: list[QRectF] = []  # the words under the heads, where they were drawn last
+        self.said_cam = Camera(0.0, 0.0, 1.0)  # and the view it was
+        self.guest: tuple[str, int] = ("", 0)  # whom spot_beside was asked for last, and which of its places it had
         self.adding: str | None = None  # the dot (or 'team:name') Shift is held down on
         self.answering: str | None = None  # the dot whose question the button is down on
         self.before_hand: tuple[dict[str, Home], dict[str, tuple[float, float]]] = ({}, {})  # as a drag found them
@@ -2181,7 +2186,8 @@ class GraphSpace(Flights, QWidget):
         """Each question's bubble where it covers no dot, no word and no other bubble: the whole question at one of
         BUBBLE_WAYS, else farther off, else its '?' alone, small and round (so too when the view is far out, or its words cannot be read). One already clear
         stays where it is."""
-        before, self.bubbles = self.bubbles, {}
+        before, self.bubbles, self.said_at = self.bubbles, {}, words_at
+        self.said_cam = Camera(self.cam.x, self.cam.y, self.cam.s)
         self.let_go(self.now())
         asking = sorted((n for n in self.space.alive() if n.live and (n.state == "asks" or n.key in self.answered)),
                         key=lambda n: n.key)
@@ -2993,6 +2999,42 @@ class GraphSpace(Flights, QWidget):
         r = max(12, round(found.radius * self.cam.s))
         top_left = self.mapToGlobal(QPoint(round(pt.x() - r), round(pt.y() - r)))
         return QRect(top_left, QSize(r * 2, r * 2))
+
+    def spot_beside(self, session: str, size: QSize, taken: Collection[QRect] = ()) -> QRect | None:
+        """A free place of this size close by a session's head, on the screen, for a guest (Bit): off every head,
+        their words and bars, the teams' names, the questions and what else is taken (panels, on the screen too). Its
+        last place is kept while free. None: the session is not in sight, or there is no room by it. Cheap: ask again
+        as the view moves (viewport_changed) and now and then, for the others move too."""
+        n = next((n for n in self.space.alive() if n.session == session), None) if session and self.isVisible() else None
+        if n is None:
+            return None
+        s, spot, sky = self.cam.s, self.to_screen(n.x, n.y), self.open_sky()
+        if not sky.contains(spot):
+            return None
+        cam, was, full = self.cam, self.said_cam, []
+        for box in (*self.said_at, *self.labels.values(), *(bubble.reach() for bubble in self.bubbles.values())):
+            at = box.center()  # the view may have moved on since they were drawn
+            x, y = was.x + (at.x() - self.width() / 2) / was.s, was.y + (at.y() - self.view_height() / 2) / was.s
+            full.append(box.translated((x - cam.x) * s + self.width() / 2 - at.x(), (y - cam.y) * s + self.view_height() / 2 - at.y()))
+        full += [QRectF(QPointF(self.mapFromGlobal(box.topLeft())), QSizeF(box.size())) for box in taken]
+        for o in self.space.alive():
+            at, r = self.to_screen(o.x, o.y), (o.radius + 5.0) * s
+            full.append(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r))
+            if o.live and o.context is not None and o.context >= faces.HALF:
+                bar = faces.bar_box(QPointF(0, 0), o.radius, o.lead)
+                full.append(QRectF(at.x() + bar.left() * s, at.y() + bar.top() * s, bar.width() * s, bar.height() * s))
+        w, h, reach = size.width(), size.height(), (n.radius + 5.0) * s
+        places = [QRectF(spot.x() + dx * (reach + off + w / 2) - w / 2, spot.y() + dy * (reach + off + h / 2) - h / 2, w, h)
+                  for off in GUEST_LIFTS for dx, dy in GUEST_WAYS]
+        ways = list(range(len(places)))
+        if self.guest[0] == session:
+            ways.insert(0, self.guest[1])
+        for way in ways:
+            box = places[way]
+            if sky.contains(box) and not any(box.intersects(other) for other in full):
+                self.guest = session, way
+                return QRect(self.mapToGlobal(box.topLeft().toPoint()), size)
+        return None
 
     def cluster_ledges(self, window: QWidget) -> list[tuple[str, QRect, int, tuple[int, int]]]:
         """Floating spatial ledges over visible team labels so Bit can jetpack onto clusters in Canvas Mode."""

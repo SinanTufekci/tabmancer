@@ -433,7 +433,7 @@ class AnswerCard(GlassCard):
             right = a.right() + GAP + wide <= b.right()
             if right or a.left() - GAP - wide >= b.left():
                 x = a.right() + GAP if right else a.left() - GAP - wide
-        share = self.opening.currentValue() if self.opening.state() == QVariantAnimation.State.Running else 1.0
+        share = self.opening.currentValue() if self.opening.state() != QVariantAnimation.State.Stopped else 1.0
         w, h = round(wide * (0.55 + 0.45 * share)), round(tall * (0.12 + 0.88 * share))
         self.setGeometry(x + round((wide - w) * 0.25), y + (tall - h if above else 0), w, h)  # it grows out of the bubble
         self.body.move(0, 0)

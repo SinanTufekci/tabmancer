@@ -15,7 +15,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -410,3 +410,30 @@ def test_a_click_on_the_bubble_of_one_not_answered_from_here_opens_the_tab_as_en
                              teams=SimpleNamespace(space=SimpleNamespace(space=SimpleNamespace(alive=list))))
     desktop_main.MainWindow.canvas_answer(window, "shop", "shop-api")
     assert done == [("focus", "shop", "shop-api")]
+
+
+def test_a_guest_has_a_free_place_by_a_head_and_keeps_it(qapp):
+    """Bit's place beside a session (spot_beside): on nobody, on no word, no question, no panel."""
+    space, _ = made([*team("shop", "api", "ui", "docs", api="Which colour?"), *team("blog", "text"), lone("login")])
+    size = QSize(52, 52)
+    for n in [n for n in space.space.alive() if n.key != G.YOU]:
+        spot = space.spot_beside(n.session, size)
+        assert spot is not None and spot.size() == size
+        box = QRectF(space.mapFromGlobal(spot.topLeft()), size)
+        assert space.open_sky().contains(box)
+        assert not any(box.intersects(b.box) for b in space.bubbles.values())
+        assert not any(box.intersects(word) for word in (*space.labels.values(), *space.said_at))
+        for o in space.space.alive():
+            at = space.to_screen(o.x, o.y)
+            x, y = min(max(at.x(), box.left()), box.right()), min(max(at.y(), box.top()), box.bottom())
+            assert math.hypot(x - at.x(), y - at.y()) > o.radius * space.cam.s
+        other = space.spot_beside(n.session, size, [spot])  # a panel comes there: another place, and that one kept
+        assert other is not None and not other.intersects(spot) and space.spot_beside(n.session, size) == other
+    n = space.space.nodes["shop/ui"]
+    was, head = space.spot_beside("shop-ui", size), space.to_screen(n.x, n.y)
+    space.cam.x += 30.0 / space.cam.s  # the view moves on: it goes along on its side, drawn anew or not
+    now = space.spot_beside("shop-ui", size)
+    assert abs((now.x() - was.x()) - (space.to_screen(n.x, n.y).x() - head.x())) <= 1.0
+    assert space.spot_beside("nobody", size) is None
+    space.cam.x += 9000.0
+    assert space.spot_beside("shop-ui", size) is None  # out of sight

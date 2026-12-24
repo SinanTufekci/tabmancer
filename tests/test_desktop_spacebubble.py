@@ -18,7 +18,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -288,6 +288,18 @@ def test_one_that_cannot_be_answered_here_goes_to_its_tab_and_says_why(window, m
     window.canvas_answer(node.team, node.session)
     assert window.heard == [("focus", node.team, node.session)] and said == ["Answer in its tab."]
     assert not window.answer_card.isVisible()
+
+
+def test_bits_place_by_a_head_is_off_the_open_question_and_the_panels(window, hooks):
+    node = next(n for n in window.teams.space.space.alive() if n.session and n.live and n.state == "asks")
+    window.teams.space.grab()
+    hooks.asks(node.session, ONE)
+    window.canvas_answer(node.team, node.session)
+    spot, panels = window.canvas_spot_beside(node.session, QSize(52, 52)), window.canvas.panels()
+    card = QRect(window.answer_card.mapToGlobal(QPoint(0, 0)), window.answer_card.size())
+    assert spot is not None and card in panels and not any(spot.intersects(panel) for panel in panels)
+    window.canvas.set_mode("list")
+    assert window.canvas_spot_beside(node.session, QSize(52, 52)) is None
 
 
 def test_it_goes_with_its_head_and_closes_with_the_space(qapp, window, hooks):
