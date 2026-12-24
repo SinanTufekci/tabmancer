@@ -336,3 +336,5 @@ def test_an_arc_goes_round_a_teams_title(qapp):
     assert space.best_bow(link, a, b) == 0.0
     blog.y = space.space.place_of(a.key)[1] + blog.r + G.TEAM_PX * 0.75  # its title right on the line, its ring under it
     assert space.best_bow(link, a, b) != 0.0
+    blog.x = G.TITLE_HALF * 0.6  # off-center: still under the title's width, not a 1px centre point
+    assert space.best_bow(link, a, b) != 0.0

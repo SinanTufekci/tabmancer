@@ -15,7 +15,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
@@ -92,6 +92,17 @@ def test_an_arrow_picks_the_nearest_dot_that_way(qapp):
     assert told == ["east", "far-east", "east", "mid", "north", "mid", "south"]
 
 
+def test_arrows_prefer_on_axis_over_closer_off_axis_and_refocus_across_teams(qapp):
+    space = made([*team("shop", "api"), *lone("offaxis", "straight")])
+    for name, (x, y) in {"shop-lead": (0, 0), "shop-api": (0, 120), "offaxis": (20, 45), "straight": (130, 0)}.items():
+        n = next(n for n in space.space.alive() if n.session == name)
+        n.x, n.y = x, y
+    space.focus("shop")
+    space.chosen = "shop/lead"
+    QTest.keyClick(space, K.Key_Right)
+    assert picked(space) == "straight" and space.focused is None
+
+
 def test_the_arrows_reach_every_dot(qapp):
     space = made([*team("shop", "api", "ui", "tests"), *team("docs", "writer"), *lone("a", "b", "c", "d")])
     seen, todo = set(), [min(n.key for n in space.space.alive() if n.key != G.YOU)]
@@ -117,35 +128,47 @@ def test_the_first_arrow_picks_the_one_in_the_middle_of_the_view(qapp):
 
 def test_a_dot_picked_out_of_sight_comes_into_the_open_sky(qapp):
     space = made(lone("a", "b", "c", "d", "e", "f"), size=(1000, 700))
-    space.set_hud_margins(250.0, 0.0)
+    space.set_hud_margins(250.0, 220.0)
     space.zoom_by(3.0)
-    for key in (K.Key_Left, K.Key_Left, K.Key_Up, K.Key_Right, K.Key_Down):
+    for key in (K.Key_Left, K.Key_Left, K.Key_Up, K.Key_Right, K.Key_Right, K.Key_Down):
         QTest.keyClick(space, key)
         spot = at(space, picked(space))
-        assert 250 + 40 < spot.x() < 1000 - 40 and 60 < spot.y() < 640, (key, spot)
+        assert 250 + 40 < spot.x() < 1000 - 220 - 40 and 60 < spot.y() < 640, (key, spot)
 
 
 def test_home_brings_everyone_in_view_and_the_dock_leaves_the_arrows_alone(qapp):
     space = made([*team("shop", "api"), *lone("a", "b")])
+    asked = []
+    space.undo_asked.connect(lambda: asked.append("undo"))
+    space.message_asked.connect(lambda: asked.append("msg"))
     space.zoom_by(3.0)
     QTest.keyClick(space, K.Key_Home)
     assert space.fitting and all(space.rect().contains(at(space, n.session)) for n in space.space.alive() if n.session)
+    QTest.keyClick(space, K.Key_Return, M.ControlModifier)  # nothing picked together: no message box asked
+    assert not asked
     space.set_canvas_mode(False)
     QTest.keyClick(space, K.Key_Right)
-    assert space.chosen is None
+    QTest.keyClick(space, K.Key_Z, M.ControlModifier)
+    assert space.chosen is None and not asked
 
 
 # --- several at once -------------------------------------------------------------------------------------------
 
 
 def test_shift_click_picks_several_and_a_teams_name_all_of_it(qapp):
-    space = made([*team("shop", "api"), *lone("a", "b")])
+    space = made([*team("shop", "api"), G.Member("shop", "old", session="shop-old", live=False), *lone("a", "b")])
     told = []
     space.many_changed.connect(told.append)
     QTest.mouseClick(space, LEFT, pos=at(space, "a"))
+    QTest.mouseClick(space, LEFT, M.ShiftModifier, at(space, "a"))
+    assert space.many == ["a"]  # Shift+clicking the one already chosen never duplicates it
     QTest.mouseClick(space, LEFT, M.ShiftModifier, at(space, "b"))
     assert space.many == ["a", "b"]  # the one picked before is the first of them
     space.grab()  # the names' places
+    QTest.mouseClick(space, LEFT, M.ShiftModifier, space.labels["shop"].center().toPoint())
+    assert space.many == ["a", "b", "shop-lead", "shop-api"]  # closed team member left out
+    QTest.mouseClick(space, LEFT, M.ShiftModifier, space.labels["shop"].center().toPoint())
+    assert space.many == ["a", "b"]  # a second Shift+click on the team's name lets the whole team go
     QTest.mouseClick(space, LEFT, M.ShiftModifier, space.labels["shop"].center().toPoint())
     assert space.many == ["a", "b", "shop-lead", "shop-api"]
     QTest.mouseClick(space, LEFT, M.ShiftModifier, at(space, "a"))
@@ -288,10 +311,19 @@ def test_the_numbers_on_hover_cover_no_word_where_there_is_room(qapp, monkeypatc
     words.append(first.adjusted(-2, -2, 2, 2))  # words where the first number stood: it slides on
     drawn.clear()
     space.draw_talk(Recorder(p), "shop/lead", words)
-    p.end()
     assert len(drawn) == 2
     bare = [w.adjusted(G.HALO, G.HALO, -G.HALO, -G.HALO) for w in words]
     assert not [1 for box in drawn for w in bare if box.intersects(w)]
+    # A bystander dot sitting right on a link's midpoint also pushes the chip away, even with no words
+    api, lead, bystander = (space.space.nodes[k] for k in ("shop/api", "shop/lead", "shop/tests"))
+    bystander.x, bystander.y = (api.x + lead.x) / 2, (api.y + lead.y) / 2
+    drawn.clear()
+    space.draw_talk(Recorder(p), "shop/lead", [])
+    p.end()
+    bspot = space.to_screen(bystander.x, bystander.y)
+    reach = bystander.radius * space.cam.s
+    dot_box = QRectF(bspot.x() - reach, bspot.y() - reach, 2 * reach, 2 * reach)
+    assert len(drawn) == 2 and not any(box.intersects(dot_box) for box in drawn)
 
 
 # --- the window ----------------------------------------------------------------------------------------------------
@@ -381,6 +413,10 @@ def test_ctrl_z_puts_back_links_pins_and_moves_and_nothing_else(qapp, window):
     was = set(teams.load())
     undo()
     assert win.heard[-1] == "Nothing to undo in Space." and set(teams.load()) == was
+    for i in range(desktop_main.CANVAS_STEPS + 5):
+        win.canvas_did(desktop_main.CanvasStep(f"step {i}"))
+    assert len(win.canvas_steps) == desktop_main.CANVAS_STEPS
+    win.canvas_steps.clear()
 
 
 def test_undo_never_holds_a_message_or_a_team_change(qapp, window):
@@ -400,6 +436,10 @@ def test_a_link_right_clicked_offers_to_remove_that_one(qapp, window, monkeypatc
     mid = space.to_screen((nodes[a].x + nodes[b].x) / 2, (nodes[a].y + nodes[b].y) / 2)
     assert set(space.link_at(mid)) == {nodes[a].key, nodes[b].key}
     assert space.link_at(mid + QPointF(400, 400)) != space.link_at(mid)
+    # Non-rel links (team spokes) are never hit by link_at
+    team_link = next(link for link in space.space.links.values() if link.kind != "rel")
+    ta, tb = space.space.nodes[team_link.a], space.space.nodes[team_link.b]
+    assert space.link_at(space.to_screen((ta.x + tb.x) / 2, (ta.y + tb.y) / 2)) is None
     menus = []
     monkeypatch.setattr(QMenu, "popup", lambda menu, *_: menus.append(menu))
     space.link_menu_asked.emit(a, b, QPoint(0, 0))
@@ -413,20 +453,46 @@ def test_a_link_right_clicked_offers_to_remove_that_one(qapp, window, monkeypatc
     win.canvas_remove_link(a, c)
     win.canvas_node_action("unlink", "", a)  # one: gone at once
     assert not win.canvas_links and len(menus) == 2
+    # A team member with a visual link gets a menu offering both the link and leaving the team
+    member = next(n for n in space.space.alive() if n.team and n.session and not n.lead)
+    win.link_related_sessions(member.session, a)
+    win.canvas_node_action("unlink", member.team, member.session)
+    assert len(menus) == 3
+    assert f"Take it off team {member.team}" in [act.text() for act in menus[-1].actions()]
+    win.canvas_remove_link(member.session, a)
 
 
 def test_enter_in_the_box_sends_to_those_picked_and_opens_nothing(qapp, window, monkeypatch):
     win, space, hud = window, window.teams.space, window.canvas.many_hud
-    opened = []
+    opened, shots = [], []
     monkeypatch.setattr(win.opener, "open", lambda *a, **k: opened.append(a))
     monkeypatch.setattr(win.opener, "go_to", lambda *a, **k: opened.append(a))
+    real_shoot = space.shoot_to_session
+    monkeypatch.setattr(space, "shoot_to_session", lambda sid, *a, **k: (shots.append(sid), real_shoot(sid, *a, **k)))
     sids = open_lone(win)
+    heard_before = len(win.heard)
     space.pick_together(sids)
-    assert hud.isVisible() and hud.words.text() == f"{len(sids)} picked"
+    assert hud.isVisible() and hud.words.text() == f"{len(sids)} picked" and not shots and len(win.heard) == heard_before
     QTest.keyClick(space, K.Key_Return, M.ControlModifier)
     assert hud.box.hasFocus()
+    # Blank text or Esc in the box sends nothing; Esc lets go and returns focus to Space
+    QTest.keyClicks(hud.box, "   ")
+    QTest.keyClick(hud.box, K.Key_Return)
+    assert not shots and len(win.heard) == heard_before and space.many == sids
+    QTest.keyClick(hud.box, K.Key_Escape)
+    assert not shots and space.many == [] and not hud.isVisible() and not hud.box.text() and space.hasFocus()
+    # Window back() (Esc outside Space) clears many before closing an open Preview
+    space.pick_together(sids)
+    win.canvas.open_preview("preview")
+    win.back()
+    assert space.many == [] and win.canvas.preview_open and not shots
+    win.canvas.close_preview()
+    # Sending with Enter delivers once per picked session and opens nothing
+    space.pick_together(sids)
+    QTest.keyClick(space, K.Key_Return, M.ControlModifier)
     QTest.keyClicks(hud.box, "commit")
     QTest.keyClick(hud.box, K.Key_Return)
+    assert shots == sids and len(win.heard) == heard_before + 1
     assert win.heard[-1] == f"In real mode this would send to {len(sids)} sessions." and not opened
     assert space.many == [] and not hud.isVisible() and not hud.box.text() and space.hasFocus()
 
@@ -460,12 +526,26 @@ def test_one_message_goes_over_the_bus_and_into_the_tabs_once_each(qapp, window,
     ((notes),) = typed
     assert notes[a][1] == "first\n\nhello" and notes[b][1] == "hello" and set(notes) == {a, b}
     assert "1 over the team bus, 2 typed in" in win.heard[-1] and "1 closed, left out" in win.heard[-1]
+    assert space.many == []  # cleared after send so nothing goes twice
     win.front.notes().clear()
+    bus.clear()
+    typed.clear()
+    # All closed: nothing sent anywhere
+    space.pick_together([closed])
+    win.canvas_message_many("hello")
+    assert not bus and not typed and win.heard[-1] == "None of them is open: nothing was sent."
+    # Bus write failure + clipboard fallback (types_in -> False): handled cleanly, nothing queued
+    monkeypatch.setattr(teambus, "send", lambda *_: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(win.front, "types_in", lambda sessions, words: False)
+    space.pick_together(["shop-api-id", a])
+    win.canvas_message_many("fallback")
+    assert not typed and not win.front.notes()
+    assert "for 1 it is on the clipboard, to paste" in win.heard[-1] and "1 could not be written" in win.heard[-1]
 
 
 def test_no_dot_stands_under_a_hud_at_any_width(qapp, window):
     win, space, canvas = window, window.teams.space, window.canvas
-    for wide in (960, 1100, 1300, 1600):
+    for wide in (860, 960, 1100, 1300, 1600):
         for folded in (False, True):
             win.resize(wide, 760)
             canvas.left_hud.set_collapsed(folded)
@@ -494,3 +574,9 @@ def test_every_key_of_space_is_in_the_keys_list(qapp, window):
     space.zoom_by(3.0)
     window.canvas_run_key("Home")
     assert space.fitting
+    # Outside Canvas Space (List mode), Space's own keys do nothing
+    window.toggle_canvas_mode()
+    space.zoom_by(3.0)
+    window.canvas_run_key("Home")
+    assert not space.fitting
+    window.toggle_canvas_mode()
