@@ -116,6 +116,17 @@ async def sessions_read(pilot, app, *ids: str) -> None:
     await wait_until(pilot, lambda: all(sid in app.sessions for sid in ids), "the sessions")
 
 
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item):
+    """The windows a test closed are let go now: deleteLater waits for an event loop, and no test runs one, so every
+    window stayed till the end (a file of Space tests held 640 MB for it, 210 without)."""
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    if widgets is not None and widgets.QApplication.instance() is not None:
+        from PySide6.QtCore import QEvent
+
+        widgets.QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
     """Keep tests off the real CLI (`claude agents --json`, `claude -p /usage`) and config folder."""
