@@ -147,9 +147,10 @@ def test_a_look_about_goes_one_way_to_its_end():
     bit = standing()
     bit.start("look", 40)
     bit.look("left", 20)
-    for n in range(38):
-        now = frame(bit)
-        assert n < 8 or (now.look[0] < -2 or now.eyes == "left") and now.tilt < -3, n
+    seen = [frame(bit) for _ in range(38)]
+    turned = [(now.turn + 180) % 360 - 180 for now in seen]
+    assert all(now.look[0] < -2 and turn < -8 for now, turn in zip(seen[12:28], turned[12:28], strict=True))
+    assert max(turned) < 2 and max(now.look[0] for now in seen) < 1  # its eyes back to normal before: never the other way
 
 
 def test_however_quick_it_answers_no_part_flies_off():
@@ -209,3 +210,21 @@ def test_with_no_motion_it_is_there_at_once():
     bit.at_once()
     seen = bit.picture(bitart.ACCENT).pose
     assert seen == bitfine.fine(bit.wanted().pose) and seen.prop == "laptop"
+
+
+def test_eyes_change_from_open_to_glad_behind_a_blink():
+    """An arc never grows out of a pane before your eyes: shut in between, it is the other one as it opens."""
+    bit = standing()
+    bit.start("wave", 40)
+    seen = [frame(bit).lids for _ in range(12)]
+    arched = [lids[0].thick > 0.5 for lids in seen if lids is not None]
+    turned = arched.index(True)
+    assert not any(arched[:turned]) and all(arched[turned:])
+    assert seen[turned][0].h < 2.5  # it was shut as it changed
+
+
+def test_a_smile_blinks_as_a_smile():
+    glad = bitfine.EYES["happy"]
+    shut = bitbody.shut(glad, 1.0)
+    assert shut.thick > 1 and shut.h < glad.h / 3
+    assert bitbody.shut(glad, 0.0) == glad

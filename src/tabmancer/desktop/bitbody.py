@@ -9,6 +9,7 @@ It costs nothing once everything is where it should be: Body.settled, and the ve
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from ..bitart import Arm, Pose
@@ -28,7 +29,7 @@ SPRINGS: dict[str, tuple[float, float]] = {
 }
 # a leap this large in what is wanted is taken slowly at first: so many seconds longer a unit of it, at most
 SOFT: dict[str, tuple[float, float, float]] = {
-    "left": (16, 0.0018, 0.50), "right": (16, 0.0018, 0.50), "turn": (12, 0.003, 0.26), "tilt": (4, 0.010, 0.24),
+    "left": (16, 0.0020, 0.52), "right": (16, 0.0020, 0.52), "turn": (12, 0.003, 0.26), "tilt": (4, 0.010, 0.24),
     "lean": (4, 0.010, 0.24), "lift": (3, 0.02, 0.22), "feet": (2.6, 0.02, 0.14),
 }
 CLOSE = {"turn": 0.4, "body": 0.4, "tilt": 0.2, "lean": 0.2, "left": 0.7, "right": 0.7, "squash": 0.002, "sit": 0.01,
@@ -75,6 +76,20 @@ def _eyes(pose: Fine) -> tuple[Numbers, Numbers]:
         return EYES["happy"].numbers(), EYES["open"].numbers()
     eye = EYES.get(pose.eyes, EYES["open"]).numbers()
     return eye, eye
+
+
+def shut(eye: bitfine.Eye, share: float) -> bitfine.Eye:
+    """An eye so far shut, whatever its shape: it goes flat, and a little down and wider. A smiling one stays one."""
+    k = 1 - 0.8 * share
+    return bitfine.Eye(eye.w + (5.0 - eye.w) * share, eye.h * k, eye.top * k, eye.tilt * k, eye.bow * k, eye.low * k,
+                       eye.lbow * k, eye.y + (1.9 - eye.y) * share, eye.r + (1.0 - eye.r) * share,
+                       eye.thick * (1 - 0.4 * share))
+
+
+def _arched(lids: Sequence[float]) -> tuple[bool, ...]:
+    """Which of the two eyes are an arc (glad, asleep), not a pane."""
+    half = len(lids) // 2
+    return tuple(bitfine.Eye(*eye).thick > 1.0 for eye in (lids[:half], lids[half:]))
 
 
 class Glide:
@@ -233,8 +248,15 @@ class Body:
             else:
                 aim = goal
                 self.eased.pop(name, None)
-            if name == "turn" and abs(goal[0] - self.wanted.get(name, goal)[0]) % 360 > 22 and wanted.eyes in EYES:
+            if name == "turn" and abs(goal[0] - self.wanted.get(name, goal)[0]) % 360 > 22 and wanted.eyes in EYES and not any(_arched(goals["lids"])):
                 self.blink()  # it blinks as it turns round
+            if name == "lids" and _arched(self.now[name]) != _arched(goal):  # from a pane to an arc: behind a blink
+                self.blink()
+                if self.beat == self.blinked:
+                    continue
+                if self.beat - self.blinked > 2:  # one was just opening: shut again
+                    self.blinked = self.beat - 1
+                self.now[name], self.speed[name] = list(goal), [0.0] * len(goal)
             self.wanted[name] = goal
             if name not in SPRINGS or name in hard:
                 self.now[name], self.speed[name] = list(aim), [0.0] * len(aim)
@@ -340,7 +362,7 @@ class Body:
         lids = (bitfine.Eye(*now["lids"][:half]), bitfine.Eye(*now["lids"][half:]))
         since = self.beat - self.blinked
         if 0 <= since < BLINK:
-            lids = (lids[0].to(EYES["blink"], SHUT[since]), lids[1].to(EYES["blink"], SHUT[since]))
+            lids = (shut(lids[0], SHUT[since]), shut(lids[1], SHUT[since]))
         at = wanted.prop_at
         if wanted.prop not in ("laptop", "bulb", "gear", "dots") and at != (0.0, 0.0):  # it goes where its hands are
             moved = [(got.to[0] - to[0], got.to[1] - to[1]) for side, arm, got in ((-1, wanted.left, left),

@@ -199,8 +199,8 @@ def test_three_quick_clicks_make_bit_dizzy_and_one_hops():
     heights = []
     for _ in range(20):
         bit.advance(WIDE, HIGH)
-        heights.append(bit.height)
-    assert max(heights) > 0  # off the ground, and down again
+        heights.append(bit.picture(ACCENT).pose.lift)
+    assert max(heights) > 5  # off the ground, and down again
     bit.click(10.0)
     bit.click(10.5)
     bit.click(11.0)
@@ -1716,10 +1716,13 @@ def test_head_petting_triggers_hearts_blush_and_works_while_hovering(qapp, stage
     for nx in (0.25, 0.75, 0.25, 0.75):
         pet.on_pet_move(nx, 0.25)
     assert pet.life.action == "petted"
-    pic = pet.life.picture(ACCENT)
-    assert pic.pose.eyes in ("heart", "happy") and pic.pose.blush is True
+    assert pet.life.picture(ACCENT).pose.blush is True
     pet.step()
     assert pet.speech is not None and pet.stage.glow.puffs  # rose sparkles + short quip
+    for _ in range(16):
+        pet.step()
+    pic = pet.life.picture(ACCENT)
+    assert pic.pose.eyes == "heart" and any(e.kind == "heart" for e in pic.effects)
     settle(qapp, pet)
     assert pet.life.resting()
 

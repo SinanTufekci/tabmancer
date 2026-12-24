@@ -90,7 +90,7 @@ from ..config import merge_json, read_json
 from ..rowwords import SPINNING
 from ..sessions import NO_WORDS, PLAN_READY, Exit, Session
 from ..viewmodel import at_limit, state_of
-from . import bitfine, look
+from . import bitacts, bitfine, look
 from .bitbody import Body, Glide
 
 if TYPE_CHECKING:
@@ -117,8 +117,8 @@ ASK_AGAIN_MS = 180_000  # a question of a session's still open: Bit wonders abou
 CALL_HELD = 20  # motion off: a call held still at this frame, its arms up
 LEAST_ROOM = 10  # octant pixels a stroll goes at least: a place picked nearer, and Bit looks about instead
 DOZE_MS = 90_000  # this long without news, nothing at work and nobody waiting: Bit dozes off (the terminal's)
-SLEEP_MS = 500  # asleep: a breath this often (bitmoves' sleep SLEEP_STEP frames on)
-SLEEP_STEP = 8
+SLEEP_MS = 200  # asleep: a picture of its breathing this often, SLEEP_STEP frames on
+SLEEP_STEP = 6
 JUMP_SPEED = 0.45
 FIDGETS = {"glance": 38, "toe": 30, "up": 26, "breath": 34}  # standing, small things it does (stand_about), in frames
 DIZZY_CLICKS = 3  # clicks this close together (CLICK_S) make Bit dizzy
@@ -128,15 +128,11 @@ RUN = 10 ** 6  # a run's frames: it ends where it goes, not by count
 CATCH = 10  # frames a card's picture takes to come up into Bit's hands...
 DROP = 8  # ...and to go down into its card's place
 DRAWN = {
-    "catch": "carry",
-    "drop": "carry",
     "held": "jump",
     "hop": "jump",
     "hover": "jump",
     "fall": "jump",
     "fling": "jump",
-    "petted": "idle",
-    "dangle": "sit",
 }  # the window's own
 HELD = (40, 22)  # the most a carried card's picture is across and down
 SAME = 4.0  # octant pixels: a card's place this near where it was is the same place (no carry)
@@ -985,7 +981,7 @@ class Life:
     def ask(self) -> None:
         """A session's question: curious, the head to one side and to the other, a question mark over it."""
         if not self.in_closeup() and not self._air_land_then("ask"):
-            self.start("ask", bitmoves.TRAITS["ask"].frames[0])
+            self.start("ask", bitacts.frames("ask")[0])
 
     def floor_for(self, wide: float, high: float) -> Ledge | None:
         """The floor it stands on, the area's bottom (the whole of it) standing in while it was told of none."""
@@ -1048,7 +1044,7 @@ class Life:
         way = (self.rng.uniform(here.left, here.right) - self.x) if here is not None else 0.0
         if bitmoves.TRAITS[action].speed and abs(way) < LEAST_ROOM:
             action = "look"  # no room to stroll
-        self.start(action, self.rng.randint(*bitmoves.TRAITS[action].frames))
+        self.start(action, self.rng.randint(*bitacts.frames(action)))
         if self.speed():
             self.heading = (1.0 if way > 0 else -1.0, 0.0)
             self.face(way)
@@ -1116,7 +1112,7 @@ class Life:
         if self.drowsy():
             self.eyes, self.eyes_left = "normal", 0
         how = self.rng.choice(bitmoves.CHEERS)
-        frames = bitmoves.TRAITS[how].frames[0]
+        frames = bitacts.frames(how)[0]
         self.start(how, frames)
         self.jumps_left = 2 if self.action == "cheer" else 0
         self.look("happy", frames)
@@ -1167,11 +1163,11 @@ class Life:
         self.antenna_speed += round(6 * self.land_impact) * self.rng.choice((-1, 1))
 
     def doze(self) -> None:
-        self.start("yawn", bitmoves.TRAITS["yawn"].frames[0])
+        self.start("yawn", bitacts.frames("yawn")[0])
 
     def rouse(self) -> None:
         """Woken from a doze: a start, and up."""
-        self.start("wake", bitmoves.TRAITS["wake"].frames[0])
+        self.start("wake", bitacts.frames("wake")[0])
         self.jumps_left = 1
         self.look("alarm", 8)
 
@@ -1200,9 +1196,9 @@ class Life:
         self.clicks = [t for t in self.clicks if now - t < CLICK_S] + [now]
         if len(self.clicks) >= DIZZY_CLICKS:
             self.clicks = []
-            self.start("dizzy", 40)
+            self.start("dizzy", bitacts.frames("dizzy")[0])
             return
-        self.start("jump", 20)
+        self.start("jump", bitacts.frames("jump")[0])
         self.jumps_left = 1
         self.look("happy", 20)
 
@@ -1225,7 +1221,7 @@ class Life:
     def ended(self) -> None:
         """A move done: a yawn nods off, a nod falls asleep; anything else stands still again."""
         if self.action == "yawn":
-            self.start("nod", bitmoves.TRAITS["nod"].frames[0])
+            self.start("nod", bitacts.frames("nod")[0])
         elif self.action == "nod":
             self.start("sleep", 0)
             self.eyes, self.eyes_left = "sleep", 0
@@ -1555,7 +1551,7 @@ class Life:
             self.x, self.y = clamp(self.x, wide), clamp(self.y, high)
         if self.goal is not None and math.dist(self.goal, (self.x, self.y)) < 1e-6 and abs(self.glide.off) < 0.5:
             self.arrive()
-        if self.calm:
+        if self.calm or self.action in bitacts.OWN_HOPS:
             self.jumps_left = 0
         if self.jumps_left and self.height == 0 and self.velocity == 0:
             self.velocity = JUMP_SPEED
@@ -1609,6 +1605,8 @@ class Life:
             self.body.blink()
         hard = (("squash",) if self.land_bounce >= LAND_FRAMES - 2 or self.wall_squash >= WALL_SQUASH_FRAMES - 1
                 else ("lift",) if self.height > 0 else ())
+        if self.action == "spin" and self.beat > 4:
+            hard += ("turn", "body")  # a whole turn as the move has it: its parts, a little behind, would take the short way
         self.body.step(pose, self.glide.step(gone) / (OCTANT * 2) * 12 / 1.08, QUICK.get(self.action, 1.0), hard)
 
     def seen(self) -> float:
@@ -1765,7 +1763,15 @@ class Life:
             beacon=(1.0 if self.frame % 10 < 5 or still else 0.15) if red else 0.6, beacon_red=red,
             working=bool(self.working),
             call="wave" if self.calm else bitmoves.CALLS[self.calls % len(bitmoves.CALLS)])
-        made = bitmoves.frame("idle" if still else DRAWN.get(self.action, self.action), context)
+        action = self.action
+        if action == "dangle" and (self.calm or (here := self.ledge()) is None or here.name == WINDOW_FLOOR):
+            action = "sit"  # the window's bottom has no edge to hang its legs over
+        if action in bitacts.ACTS:
+            now = bitacts.Now(self.beat / FPS, max(0, self.left) / FPS if self.action not in STILL else bitacts.LONG,
+                              self.frame / FPS, self.direction, self.side or self.direction, context.call, self.slim())
+            made = bitacts.frame(action, now, context)
+        else:
+            made = bitmoves.frame("idle" if still else DRAWN.get(self.action, self.action), context)
         pose, effects = bitart.themed(made.pose, accent), list(made.effects)
         if still and self.action == REST and not self.calm:
             pose = self.standing(pose)
@@ -1908,49 +1914,6 @@ class Life:
             ))
             if self.fling_bounces >= 1 and self.beat % 5 < 2:
                 effects.append(bitart.Effect("star", 55 - self.direction * 18, 18, size=0.85))
-        elif self.action == "petted" and not self.calm:
-            sway = math.sin(self.beat * 0.28)
-            purr = math.sin(self.beat * 0.56)
-            pose = bitmoves.steady(dataclasses.replace(
-                pose,
-                squash=0.97 + purr * 0.025,
-                head_y=1.2 - purr * 0.4,
-                tilt=sway * 8.0,
-                turn=sway * 10.0,
-                left=bitart.Arm("hang", 18 + purr * 6),
-                right=bitart.Arm("hang", 18 - purr * 6),
-                eyes="heart" if (self.beat // 10) % 2 == 0 else "happy",
-                blush=True,
-                antenna=sway * 14.0,
-                beacon=1.0,
-                beacon_colour=bitart.PINK,
-                chest=0.95,
-            ))
-            if self.beat % 9 < 5 and not self.slim():
-                rise_h = (self.beat % 9) * 2.2
-                effects.append(bitart.Effect("heart", 55 + sway * 14, 14 - rise_h, size=0.9))
-        elif self.action == "dangle" and not self.calm:
-            swing = math.sin(self.beat * 0.16)
-            breath = math.sin(self.beat * 0.10)
-            glance = round(math.sin(self.beat * 0.05) * 4) / 4
-            pose = bitmoves.steady(dataclasses.replace(
-                pose,
-                sitting=True,
-                lift=-1.8,
-                squash=1.0 + breath * 0.015,
-                head_y=-breath * 0.35,
-                lean=-4.0,
-                tilt=glance * 4.5,
-                turn=glance * 14.0,
-                left_foot=max(0.0, 2.2 + swing * 2.4),
-                right_foot=max(0.0, 2.2 - swing * 2.4),
-                left=bitart.Arm("hang", 14),
-                right=bitart.Arm("hang", 14),
-                eyes="happy" if (self.beat // 30) % 2 == 0 else "open",
-                look=(glance * 2.8, 1.8),
-                antenna=glance * 6.0 + breath * 3.0,
-                chest=0.65 + breath * 0.18,
-            ))
         elif still and self.land_bounce > 0:
             step = LAND_FRAMES - self.land_bounce
             t = step / max(1, LAND_FRAMES - 1)
@@ -2290,23 +2253,14 @@ class Life:
                 head_y=pose.head_y - breath * 0.35,
                 chest=max(0.4, min(1.0, 0.62 + breath * 0.22)),
             ))
-        elif self.action == "sleep" and not self.calm:
-            breath = math.sin(self.frame * 0.09)
-            pose = bitmoves.steady(dataclasses.replace(
-                pose,
-                squash=pose.squash + breath * 0.022,
-                chest=max(0.2, 0.35 + breath * 0.18),
-            ))
-        elif self.action == "wake" and not self.calm and self.beat < 8 and not self.slim():
-            effects.append(bitart.Effect("bang", 78, 12, size=0.9))
         if self.holding():
             pose = dataclasses.replace(pose, prop=None)  # the card's picture in its hands, not the box
         return bitart.Frame(pose, effects)
 
 
 def effects_key(frame: bitart.Frame) -> tuple:
-    return tuple((e.kind, round(e.x * 2) / 2, round(e.y * 2) / 2, e.size, round(e.alpha, 1), e.colour)
-                 for e in frame.effects)
+    return tuple((e.kind, round(e.x * 4) / 4, round(e.y * 4) / 4, round(e.size, 2), round(e.alpha * 20) / 20, e.colour,
+                  round(getattr(e, "turn", 0.0) / 2)) for e in frame.effects)
 
 
 class Sprites:
@@ -3424,7 +3378,7 @@ class Pet(QWidget):
             if life.calm:
                 life.look("happy", 24)
             else:
-                life.start("yes", bitmoves.TRAITS["yes"].frames[0])
+                life.start("yes", bitacts.frames("yes")[0])
             self.dozer.stop()
             self.draw()
         self.go()
@@ -3513,18 +3467,18 @@ class Pet(QWidget):
         self.awaited = None
         self.hush()
         if kind == "rush":
-            life.start("dizzy", 40)
+            life.start("dizzy", bitacts.frames("dizzy")[0])
             self._say_quip("mail_rush")
         elif kind == "all":
-            life.start("spin", bitmoves.TRAITS["spin"].frames[0])
+            life.start("spin", bitacts.frames("spin")[0])
             self._say_quip("mail_all")
         elif kind == "you":
-            life.start("wave", bitmoves.TRAITS["wave"].frames[0])
+            life.start("wave", bitacts.frames("wave")[0])
             life.look("happy", 36)
         else:
             at = there() if life.rng.random() < MAIL_FLY else None
             if at is None or not self.fly_to(at - QPoint(0, SPRITE_H // 2), quick=True, hold_frames=24):  # over its dot
-                life.start("jump", bitmoves.TRAITS["jump"].frames[0])
+                life.start("jump", bitacts.frames("jump")[0])
                 life.jumps_left = 1
                 life.look("happy", 20)
             self._say_quip("mail", to=to)
@@ -3761,12 +3715,12 @@ class Pet(QWidget):
             if life.on is None:
                 life._air_land_then("cheer")
             else:
-                life.start("dance", bitmoves.TRAITS["dance"].frames[0])
-                life.look("happy", bitmoves.TRAITS["dance"].frames[0])
+                life.start("dance", bitacts.frames("dance")[0])
+                life.look("happy", bitacts.frames("dance")[0])
             ok = True
         elif name == "coffee":
             if life.on is not None:
-                life.start("coffee", bitmoves.TRAITS["coffee"].frames[0])
+                life.start("coffee", bitacts.frames("coffee")[0])
                 ok = True
             else:
                 ok = False

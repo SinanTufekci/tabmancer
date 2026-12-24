@@ -54,6 +54,9 @@
 - **Bit has weight.** One move grows out of the last, each part at its own pace; it turns head first, with a blink; a
   foot it has set down stays where it is, and it sets off and stops in small steps. Standing, it now and then shifts its
   weight, glances aside, taps a foot or takes a breath, but not in calm mode nor while a session waits for you.
+- **Bit's moves are its own in the window**, 28 of them so far: it sinks before a hop and lands in its knees, types in
+  bursts and looks up from its laptop, takes its coffee to its face, frowns over what it reads, nods off a little at a
+  time and breathes as it sleeps. Its signs (`?`, `!`, Z, notes, hearts) are drawn as finely as it is.
 - **Bit sees the mail.** Its eyes follow a message; one between teams makes it hop or fly after it, one to
   everyone spin, too many at once make it dizzy, and yours get a wave. Never while a session needs you.
 - **Going on after a limit, and a note to a team member, now reach an Antigravity tab.** They were looked for

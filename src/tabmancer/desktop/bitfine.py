@@ -658,6 +658,7 @@ class Drawing:
             return
         p.translate(x, y)
         if f.prop == "mug":
+            p.rotate(f.prop_turn)
             handle = QPainterPath()
             handle.addEllipse(QPointF(3.6, 0), 2.2, 2.2)
             _line(p, handle, 1.5, _q(bitart.ACCENT))
@@ -809,26 +810,97 @@ def _rounded_eye(eye: Eye) -> Eye:
     return Eye(*(round(value * 20) / 20 if n != 3 else round(value, 2) for n, value in enumerate(eye.numbers())))
 
 
+@dataclass
+class Mark(Effect):
+    """An effect turned, in degrees: a Z that sways, a note that swings."""
+    turn: float = 0.0
+
+
+SIGN_HIGH = {"z": 8.6, "note": 11.5, "bang": 11.0, "ask": 9.5, "sweat": 9.0, "heart": 9.5, "star": 10.0}  # design pixels, at size 1
+
+
+@functools.lru_cache(maxsize=16)
+def _mark(kind: str) -> tuple[QPainterPath, ...]:
+    """A sign beside Bit, ten high about its middle, and the light on it."""
+    pen = QPainterPathStroker()
+    pen.setCapStyle(ROUND)
+    pen.setJoinStyle(JOIN)
+
+    def stroked(path: QPainterPath, wide: float) -> QPainterPath:
+        pen.setWidth(wide)
+        return pen.createStroke(path).simplified()
+
+    def ball(x: float, y: float, size: float) -> QPainterPath:
+        made = QPainterPath()
+        made.addEllipse(QPointF(x, y), size, size)
+        return made
+
+    if kind == "z":
+        return (stroked(_path((-2.9, -3.9), (2.9, -3.9), (-2.9, 3.9), (2.9, 3.9)), 2.1),)
+    if kind == "bang":
+        long = _shape(((-1.45, -4.6), (1.45, -4.6), (0.85, 1.5), (-0.85, 1.5)))
+        return (stroked(long, 0.9).united(long).united(ball(0, 4.0, 1.3)),)
+    if kind == "ask":
+        hook = QPainterPath(QPointF(-2.5, -2.3))
+        hook.cubicTo(-2.5, -6.0, 3.0, -5.8, 2.9, -2.4)
+        hook.cubicTo(2.8, -0.4, 0.1, -0.5, 0.1, 1.5)
+        return (stroked(hook, 1.9).united(ball(0.1, 4.2, 1.2)),)
+    if kind == "note":
+        head = QTransform().translate(-1.6, 3.4).rotate(-20).map(_box(2.3, 1.7, 1.6))
+        flag = QPainterPath(QPointF(0.4, -4.6))
+        flag.cubicTo(1.0, -2.6, 3.8, -2.8, 2.9, 0.4)
+        return (head.united(stroked(_path((0.4, 3.0), (0.4, -4.6)), 1.1)).united(stroked(flag, 1.3)),)
+    if kind == "sweat":
+        drop = QPainterPath(QPointF(0, -5))
+        drop.cubicTo(1.0, -2.2, 3.3, -0.4, 3.3, 1.8)
+        drop.cubicTo(3.3, 6.0, -3.3, 6.0, -3.3, 1.8)
+        drop.cubicTo(-3.3, -0.4, -1.0, -2.2, 0, -5)
+        return drop, ball(-1.1, 2.2, 0.9)
+    if kind == "heart":
+        return QTransform().translate(0, 0.6).scale(0.85, 0.85).map(_sign("heart")), ball(-2.3, -1.9, 1.0)
+    star = QTransform.fromScale(0.85, 0.85).map(_sign("star"))
+    return (stroked(star, 1.0).united(star),)
+
+
 def paint_effects(p: QPainter, effects: Iterable[Effect], k: float = 1.0) -> None:
-    """Z's, hearts, a question mark: whole square pixels of the screen, as they were; dust and steam soft and round."""
-    screen = p.deviceTransform()
-    ratio = k * math.hypot(screen.m11(), screen.m12())  # the screen's pixels a pixel of Bit's
+    """What goes with Bit (Z's, a question mark, hearts, notes, dust, sparks), drawn as finely as it is."""
     for e in effects:
-        colour = _q(e.colour or bitart.EFFECT_COLOUR.get(e.kind, bitart.EYE), 255 * max(0.0, min(1.0, e.alpha)))
-        x, y = (e.x - 55) * SX * k, (e.y - GROUND) * SY * k
+        clear = max(0.0, min(1.0, e.alpha))
+        if clear <= 0.02 or e.size <= 0:
+            continue
+        tone = e.colour or bitart.EFFECT_COLOUR.get(e.kind, bitart.EYE)
+        colour = _q(tone, 255 * clear)
         p.save()
-        if e.kind in ("dust", "steam"):
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            _disc(p, x, y, max(0.8, e.size * 1.2) * k, colour)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(SX * k, SY * k)
+        p.translate(e.x - 55, e.y - GROUND)
+        if e.kind in SIGN_HIGH:
+            high = SIGN_HIGH[e.kind] * (0.55 + 0.45 * e.size)
+            p.translate(high * 0.4, high * 0.5)  # x and y: its upper left corner
+            p.rotate(getattr(e, "turn", 0.0))
+            p.scale(high / 10, high / 10)
+            shape, *shine = _mark(e.kind)
+            _line(p, shape, 1.7, QColor(EDGE.red(), EDGE.green(), EDGE.blue(), round(EDGE.alpha() * clear)))
+            _fill(p, shape, colour)
+            for light in shine:
+                _fill(p, light, QColor(255, 255, 255, round(150 * clear)))
+        elif e.kind in ("dust", "steam"):  # soft: thick in its middle
+            size = max(1.5, e.size * 2.6)
+            soft = QRadialGradient(QPointF(0, 0), size)
+            soft.setColorAt(0.0, colour)
+            soft.setColorAt(0.45, _q(tone, 170 * clear))
+            soft.setColorAt(1.0, _q(tone, 0))
+            p.setPen(NO_PEN)
+            p.setBrush(soft)
+            p.drawEllipse(QPointF(0, 0), size, size)
+        elif e.kind == "spark":  # four thin points
+            far = 4.4 * e.size
+            near = far * 0.24
+            _fill(p, _shape(((0, -far), (near, -near), (far, 0), (near, near), (0, far), (-near, near), (-far, 0),
+                             (-near, -near))), colour)
         else:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            dot = max(1, round(max(1, round(e.size)) * 0.5 * ratio)) * k / ratio
-            at = screen.map(QPointF(x, y))
-            snap = screen.inverted()[0].map(QPointF(round(at.x()), round(at.y())))
-            for gy, row in enumerate(bitart.GLYPHS.get(e.kind, ("#",))):
-                for gx, mark in enumerate(row):
-                    if mark == "#":
-                        p.fillRect(QRectF(snap.x() + gx * dot, snap.y() + gy * dot, dot, dot), colour)
+            p.rotate(getattr(e, "turn", 0.0))
+            _fill(p, _box(1.7 * e.size, 1.1 * e.size, 0.4), colour)
         p.restore()
 
 
