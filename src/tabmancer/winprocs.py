@@ -14,9 +14,11 @@ Nothing here changes a process, and nothing of a command line is read. Not on Wi
 
 from __future__ import annotations
 
+import ctypes
 import sys
 import threading
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 ALL_AGAIN = 30.0  # seconds a remembered name is believed without a look at every process
@@ -28,11 +30,28 @@ _names: dict[int, str] = {}  # pid -> its executable's name, lower case
 _all_at = 0.0  # when every process was last read (monotonic), 0.0: not yet
 
 
+# Windows' own structures, each made once: ctypes keeps every type a pointer was made to for good, so one made
+# at each call is never let go (7 KB a call: at every poll for two and a half days, 0.8 GB).
+class Entry(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                ("szExeFile", ctypes.c_wchar * 260)]
+
+
+class Unique(ctypes.Structure):
+    _fields_ = [("pid", wintypes.DWORD), ("started", wintypes.FILETIME)]
+
+
+class Info(ctypes.Structure):
+    _fields_ = [("process", Unique), ("app", ctypes.c_wchar * 256), ("service", ctypes.c_wchar * 64),
+                ("kind", ctypes.c_int), ("status", wintypes.ULONG), ("session", wintypes.DWORD),
+                ("restartable", wintypes.BOOL)]
+
+
 def _enum() -> list[int] | None:
     """Every pid there is; None when Windows does not say."""
-    import ctypes
-    from ctypes import wintypes
-
     psapi = ctypes.WinDLL("psapi", use_last_error=True)
     room = 4096
     while room <= MOST_PIDS:
@@ -49,9 +68,6 @@ def _enum() -> list[int] | None:
 def _name(pid: int) -> str | None:
     """The file name of this process's executable, lower case; None where it cannot be opened (a
     protected one, or gone)."""
-    import ctypes
-    from ctypes import wintypes
-
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -72,16 +88,6 @@ def _name(pid: int) -> str | None:
 
 def _snapshot() -> dict[int, str] | None:
     """Every process's pid and executable name (lower case), from one Toolhelp snapshot; None when it fails."""
-    import ctypes
-    from ctypes import wintypes
-
-    class Entry(ctypes.Structure):
-        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
-                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
-                    ("szExeFile", ctypes.c_wchar * 260)]
-
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
@@ -148,17 +154,6 @@ def holders(path: Path) -> set[int] | None:
     None where it cannot be asked, or does not answer."""
     if sys.platform != "win32":
         return None
-    import ctypes
-    from ctypes import wintypes
-
-    class Unique(ctypes.Structure):
-        _fields_ = [("pid", wintypes.DWORD), ("started", wintypes.FILETIME)]
-
-    class Info(ctypes.Structure):
-        _fields_ = [("process", Unique), ("app", ctypes.c_wchar * 256), ("service", ctypes.c_wchar * 64),
-                    ("kind", ctypes.c_int), ("status", wintypes.ULONG), ("session", wintypes.DWORD),
-                    ("restartable", wintypes.BOOL)]
-
     try:
         manager = ctypes.WinDLL("rstrtmgr")
         session, key = wintypes.DWORD(), ctypes.create_unicode_buffer(33)

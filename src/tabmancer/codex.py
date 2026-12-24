@@ -623,18 +623,18 @@ def live_updates(known: dict[str, Session]) -> dict[str, Session]:
             fresh.live_state = "resting"  # store.rest's word for a team member's idle
         if old is None or fresh != old:
             changed[fresh.session_id] = fresh
+    for path in _read_last.keys() - paths.keys():
+        del _read_last[path]
     return changed
 
 
-_read_last: dict[Path, tuple[tuple[int, int], Session | None]] = {}  # the few a poll looks at -> as last read
+_read_last: dict[Path, tuple[tuple[int, int], Session | None]] = {}  # those the last poll looked at -> as last read
 
 
 def _read_again(path: Path, sig: tuple[int, int]) -> Session | None:
     """A rollout as it is now, a copy to mark: read only when it was written to since."""
     hit = _read_last.get(path)
     if hit is None or hit[0] != sig:
-        if len(_read_last) >= 128:
-            _read_last.clear()
         hit = _read_last[path] = (sig, read(path))
     return replace(hit[1], files=list(hit[1].files)) if hit[1] is not None else None
 

@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import ast
+import ctypes
+import gc
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
 from tabmancer import winprocs
 
 REAL_HOLDERS = winprocs.holders  # before conftest stands in for it
+REAL_SNAPSHOT = winprocs._snapshot
 
 
 class Machine:
@@ -139,3 +145,54 @@ def test_windows_says_who_has_a_file_open(tmp_path):
     assert initial == set()
     with path.open("rb"):
         assert os.getpid() in REAL_HOLDERS(path)
+
+
+# --- nothing kept for good at each call ---------------------------------------------------------------------
+
+def structures_made_in_functions(tree: ast.AST) -> list[str]:
+    """The ctypes structures a module makes inside a function, except one made once (functools.cache)."""
+    found = []
+
+    def look(node: ast.AST, inside: bool) -> None:
+        for child in ast.iter_child_nodes(node):
+            within = inside
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                within = not any("cache" in ast.unparse(d) for d in child.decorator_list)
+            elif isinstance(child, ast.ClassDef) and inside and any(
+                    ast.unparse(base).split(".")[-1] in ("Structure", "Union") for base in child.bases):
+                found.append(child.name)
+            look(child, within)
+
+    look(tree, False)
+    return found
+
+
+def test_no_structure_is_made_at_each_call():
+    """ctypes never lets go of a type a pointer was made to: one made at each poll took 0.8 GB in some days."""
+    package = Path(winprocs.__file__).parent
+    made = {str(path.relative_to(package)): names for path in package.rglob("*.py")
+            if (names := structures_made_in_functions(ast.parse(path.read_text(encoding="utf-8"))))}
+    assert made == {}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own calls")
+def test_asking_windows_many_times_keeps_no_new_type(tmp_path):
+    from tabmancer import actor, teambus, teamwatch
+
+    held = tmp_path / "held.txt"
+    held.write_text("x", encoding="utf-8")
+    asks = [REAL_SNAPSHOT, winprocs._enum, lambda: winprocs._name(os.getpid()), lambda: REAL_HOLDERS(held),
+            lambda: actor._windows_process(os.getpid()), lambda: teambus._windows_parent(os.getpid()),
+            teamwatch.second_screen]
+
+    def types() -> int:
+        gc.collect()
+        return len(ctypes.Structure.__subclasses__()) + len(ctypes.Union.__subclasses__())
+
+    for ask in asks:
+        ask()
+    before = types()
+    for ask in asks:
+        for _ in range(10):
+            ask()
+    assert types() == before

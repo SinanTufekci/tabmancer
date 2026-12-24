@@ -13,9 +13,11 @@ written to.
 
 from __future__ import annotations
 
+import ctypes
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 
 from .sessions import _registry_sessions
 
@@ -91,21 +93,21 @@ def _keys(text: str, enter: bool = False) -> list[tuple[bool, int, int, int]]:
     return [(down, vk, scan, char) for vk, scan, char in presses for down in (True, False)]
 
 
+class KeyEvent(ctypes.Structure):  # these are made once: see winprocs
+    _fields_ = [("down", wintypes.BOOL), ("repeat", wintypes.WORD), ("vk", wintypes.WORD),
+                ("scan", wintypes.WORD), ("char", wintypes.WCHAR), ("state", wintypes.DWORD)]
+
+
+class Event(ctypes.Union):
+    _fields_ = [("key", KeyEvent), ("whole", ctypes.c_byte * 16)]
+
+
+class InputRecord(ctypes.Structure):
+    _fields_ = [("kind", wintypes.WORD), ("event", Event)]
+
+
 def _write(pid: int, text: str) -> int:
     """Attach to the process's console and type into it. The exit code: 0 when every key went in."""
-    import ctypes
-    from ctypes import wintypes
-
-    class KeyEvent(ctypes.Structure):
-        _fields_ = [("down", wintypes.BOOL), ("repeat", wintypes.WORD), ("vk", wintypes.WORD),
-                    ("scan", wintypes.WORD), ("char", wintypes.WCHAR), ("state", wintypes.DWORD)]
-
-    class Event(ctypes.Union):
-        _fields_ = [("key", KeyEvent), ("whole", ctypes.c_byte * 16)]
-
-    class InputRecord(ctypes.Structure):
-        _fields_ = [("kind", wintypes.WORD), ("event", Event)]
-
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateFileW.restype = wintypes.HANDLE
     kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,

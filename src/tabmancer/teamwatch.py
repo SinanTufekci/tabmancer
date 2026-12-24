@@ -11,11 +11,13 @@ extra is installed; without it, the terminal monitor as ever.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import shlex
 import subprocess
 import sys
+from ctypes import wintypes
 
 from . import desktop, extras, focus
 from .config import config_dir, read_json
@@ -54,6 +56,11 @@ def command(team: str, tabs_window: str = "") -> list[str]:
     return [*_tabmancer_cmd(), TERMINAL, *told, "team", "watch", team]
 
 
+class MONITORINFO(ctypes.Structure):  # made once: see winprocs
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD)]
+
+
 def second_screen() -> tuple[int, int] | None:
     """The top-left corner of the work area of the first screen that is not the main one, in
     pixels on the desktop (left of the main screen they are negative); None with one screen, or off
@@ -61,13 +68,6 @@ def second_screen() -> tuple[int, int] | None:
     if sys.platform != "win32":
         return None
     try:
-        import ctypes
-        from ctypes import wintypes
-
-        class MONITORINFO(ctypes.Structure):
-            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
-                        ("dwFlags", wintypes.DWORD)]
-
         found: list[tuple[int, int]] = []
         proc = ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT),
                                   wintypes.LPARAM)

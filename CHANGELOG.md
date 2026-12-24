@@ -64,6 +64,9 @@
   follows Fit.
 - **`Enter` in the Preview's quick reply sends it.** The window's own `Enter` got there first and opened the
   session's tab instead, the words left in the box.
+- **The window's memory no longer grows by the day.** Each look at Windows' process list, every two seconds
+  with Antigravity on, left 7 KB behind for good: some 800 MB after two and a half days. Going to an
+  Antigravity tab, closing it or typing into it now does nothing when its `agy` has let go of the conversation.
 
 ## 0.3.5
 

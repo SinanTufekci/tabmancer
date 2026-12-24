@@ -465,6 +465,16 @@ def test_codex_exec_runs_are_not_put_in_the_list(home, poll):
     assert poll.again() == {}
 
 
+def test_a_day_of_many_codex_exec_runs_is_read_once_and_let_go_with_the_day(home, poll, monkeypatch):
+    for i in range(140):
+        today(home, f"{i:08d}-2222-3333-4444-555555555555", *DONE_TURN, source="exec")
+    assert poll.again() == {} and len(poll.reads) == 140
+    assert poll.again() == {} and len(poll.reads) == 140  # not one of them again
+    monkeypatch.setattr(codex, "_today", list)  # two days on
+    poll.again()
+    assert codex._read_last == {}
+
+
 def test_a_team_members_rest_is_kept(home, poll):
     poll.has[today(home, LIVE, *DONE_TURN).name] = {7}
     poll.again()

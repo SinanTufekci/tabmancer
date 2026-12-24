@@ -15,12 +15,14 @@ always be), or it cannot be opened at all: the holder is always one of your own 
 from __future__ import annotations
 
 import atexit
+import ctypes
 import json
 import os
 import subprocess
 import sys
 import time
 import uuid
+from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
 
@@ -40,11 +42,12 @@ _registered = False
 
 # --- which process is it ---------------------------------------------------------------------------
 
+class UnicodeString(ctypes.Structure):  # made once: see winprocs
+    _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort), ("Buffer", ctypes.c_void_p)]
+
+
 def _windows_process(pid: int) -> tuple[str, str] | None:
     """(start time, command line) of a running process, or None: gone, or it cannot be opened."""
-    import ctypes
-    from ctypes import wintypes
-
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     ntdll = ctypes.WinDLL("ntdll")
     kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -55,9 +58,6 @@ def _windows_process(pid: int) -> tuple[str, str] | None:
     ntdll.NtQueryInformationProcess.restype = ctypes.c_long
     ntdll.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong,
                                                 ctypes.POINTER(ctypes.c_ulong)]
-
-    class UnicodeString(ctypes.Structure):
-        _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort), ("Buffer", ctypes.c_void_p)]
 
     handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:

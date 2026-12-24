@@ -30,6 +30,7 @@ untracked files in the project repository.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import stat
@@ -346,8 +347,10 @@ def _alive(info: dict) -> bool:
     return started is None or not expected or str(expected) == str(started)
 
 
-def _windows_parent(pid: int) -> tuple[int, str] | None:
-    """(parent pid, executable name) from a Toolhelp snapshot, or None."""
+@functools.cache
+def _entry_type() -> type:
+    """Windows' PROCESSENTRY32W, made once: ctypes never lets go of a type a pointer was made to. Not at the
+    top of the file: a bus copy also runs where there is no ctypes."""
     import ctypes
     from ctypes import wintypes
 
@@ -358,6 +361,15 @@ def _windows_parent(pid: int) -> tuple[int, str] | None:
                     ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
                     ("szExeFile", ctypes.c_wchar * 260)]
 
+    return Entry
+
+
+def _windows_parent(pid: int) -> tuple[int, str] | None:
+    """(parent pid, executable name) from a Toolhelp snapshot, or None."""
+    import ctypes
+    from ctypes import wintypes
+
+    Entry = _entry_type()
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]

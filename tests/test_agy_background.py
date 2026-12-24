@@ -5,6 +5,7 @@ Transcript lines are in the shape agy writes them (ids and paths made up); no ag
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -158,6 +159,30 @@ def test_without_a_certain_agy_or_its_start_nothing_is_said_to_run(home, monkeyp
     monkeypatch.setattr(agy, "_agy_processes", lambda: None)  # processes not listed here
     assert agy.background_work(SID) == []
     listed(monkeypatch)  # none runs
+    assert agy.background_work(SID) == []
+
+
+def test_a_poll_asks_windows_once_who_has_it_open_and_again_once_it_was_written_to(home, monkeypatch):
+    from tabmancer import winprocs
+
+    asked, holding = [], {SID: {10}, OTHER: {11}}
+    write(home, start(3, "npm run dev"))
+    for sid in (SID, OTHER):
+        steps(home, 3, sid)
+    listed(monkeypatch, (10, SID), (11, OTHER))
+    monkeypatch.setattr(agy, "_rows", lambda: [{"conversation_id": sid, "not_fully_idle": 1} for sid in (SID, OTHER)])
+    monkeypatch.setattr(agy, "_held", {})
+    monkeypatch.setattr(winprocs, "may_wait", lambda: True)
+    monkeypatch.setattr(winprocs, "holders", lambda path: asked.append(path.stem) or holding[path.stem])
+    long_ago = datetime.now().timestamp() - 600
+    for sid in (SID, OTHER):
+        os.utime(home / "conversations" / f"{sid}.db", (long_ago, long_ago))
+    assert [agy.background_work(SID) for _ in range(4)] == [["npm run dev"]] * 4
+    assert sorted(asked) == sorted([SID, OTHER])
+    assert agy.pid_for(SID) == 10 and len(asked) == 4  # to type into it, asked now
+    holding[SID] = set()
+    later = datetime.now().timestamp() + 5
+    os.utime(home / "conversations" / f"{SID}.db", (later, later))
     assert agy.background_work(SID) == []
 
 

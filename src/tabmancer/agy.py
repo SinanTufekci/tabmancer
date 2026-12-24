@@ -821,13 +821,13 @@ def choose_pid(processes: list[tuple[int, str]], session_id: str, loaded: set[st
     return fresh[0] if unnamed == {session_id} else None
 
 
-def _holds_another(session_id: str, pids: set[int], holding: set[int]) -> bool:
+def _holds_another(session_id: str, pids: set[int], holding: set[int], fresh: bool = True) -> bool:
     """Whether the agy that has this conversation open has another top-level one open too, or that cannot
     be told. Its own subagents' conversations are not another."""
     rows = _rows()
     others = _loaded_live([row for row in rows if not row.get("nesting_depth")]) - {session_id}
     for other in others:
-        held = _agys_holding(other, pids, fresh=True)
+        held = _agys_holding(other, pids, fresh=fresh)
         if held is None or held & holding:
             return True
     return False
@@ -857,14 +857,19 @@ def _member_pid(session_id: str, pids: set[int]) -> int | None:
 
 
 def pid_for(session_id: str, processes: list[tuple[int, str]] | None = None,
-            loaded: set[str] | None = None) -> int | None:
+            loaded: set[str] | None = None, kept: bool = False) -> int | None:
     """The pid of the agy running this conversation, None where it is not certain or processes are not
     listed here: words are typed into its tab and its tab is closed by it, so never a guess.
 
     Its team's runner knows it (_member_pid), or its command line names it; Windows then says who has the
     conversation's db open, asked now, and must not say another. With neither, Windows alone says it, when
     one agy has it open. Either way that agy must have no other conversation open: one gone to with /resume
-    is then on its screen, or it is left unsaid which is. Where Windows cannot be asked (a window's own thread), choose_pid as before."""
+    is then on its screen, or it is left unsaid which is. Told of but open in none: gone from it to a new
+    conversation, which no file tells of yet. Where Windows cannot be asked (a window's own thread),
+    choose_pid as before.
+
+    kept: for a poll, which types nothing: Windows' last answers serve (_agys_holding), asked again once this
+    conversation was written to."""
     procs = _agy_processes() if processes is None else processes
     if not procs or not session_id:
         return None
@@ -875,12 +880,11 @@ def pid_for(session_id: str, processes: list[tuple[int, str]] | None = None,
         told.add(runner)
     if len(told) > 1:
         return None
-    holding = _agys_holding(session_id, pids, fresh=True)
+    holding = _agys_holding(session_id, pids, fresh=not kept or _written_since_asked(session_id))
     if holding is not None:
-        one = holding if holding or not told else told  # told of, and nobody has it open just now
-        if len(one) != 1 or (told and one != told) or _holds_another(session_id, pids, one):
+        if len(holding) != 1 or (told and holding != told) or _holds_another(session_id, pids, holding, fresh=not kept):
             return None
-        return next(iter(one))
+        return next(iter(holding))
     if told:
         return told.pop()
     if loaded is None:
@@ -915,7 +919,7 @@ def background_work(session_id: str, processes: list[tuple[int, str]] | None = N
     tasks = _read_transcript(transcript_path(session_id)).get("tasks")
     if not tasks:
         return []
-    pid = pid_for(session_id) if processes is None else pid_for(session_id, processes=processes)
+    pid = pid_for(session_id, processes=processes, kept=True)
     started = _started(pid) if pid else None
     if started is None:
         return []
@@ -1062,6 +1066,13 @@ def _agys_holding(session_id: str, pids: Iterable[int], fresh: bool = False) -> 
         _held.clear()
     _held[session_id] = (time.monotonic(), agys, answer)
     return answer
+
+
+def _written_since_asked(session_id: str) -> bool:
+    """Whether this conversation was written to since Windows was last asked who has it open."""
+    kept, touched = _held.get(session_id), _db_touched(session_id)
+    return kept is not None and touched is not None and (
+        touched > datetime.now() - timedelta(seconds=time.monotonic() - kept[0]))
 
 
 def _left_marked(session_id: str, since: datetime, pids: Iterable[int]) -> bool:

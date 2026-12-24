@@ -446,5 +446,14 @@ def test_an_agy_opened_on_it_that_went_to_another_with_resume_is_not_typed_into(
     assert agy.pid_for(SID) is None  # its command line still names SID, its screen shows OTHER
     two_agys[SID] = {11}
     assert agy.pid_for(SID) is None  # both open: which is on the screen is not known
-    two_agys.update({SID: set(), OTHER: {10}})
+    two_agys.update({SID: {11}, OTHER: {10}})
     assert agy.pid_for(SID) == 11  # it has no other
+
+
+def test_an_agy_that_let_go_of_its_conversation_is_not_typed_into(two_agys, monkeypatch):
+    """/clear in it: a new conversation is on its screen, with no file yet to tell of it."""
+    monkeypatch.setattr(agy, "_agy_processes", lambda: [(10, ""), (11, SID)])
+    two_agys.update({SID: set(), OTHER: {10}})
+    assert agy.pid_for(SID) is None
+    bound(monkeypatch, updated="2026-12-24T10:00:05+03:00", started="2026-12-24T10:00:00+03:00")
+    assert agy.pid_for(SID) is None  # nor when its team's runner started it on SID
