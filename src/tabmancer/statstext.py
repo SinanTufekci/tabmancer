@@ -8,6 +8,7 @@ dashboard (statsview.py) draws the same parts, and a desktop window can too.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -409,9 +410,10 @@ def render_tokens(report: Report, sessions: dict[str, Session], accent: str) -> 
     return in_text(tokens_parts(report, sessions, accent), accent)
 
 
-def tokens_parts(report: Report, sessions: dict[str, Session], accent: str, cli_split: bool = False) -> list:
+def tokens_parts(report: Report, sessions: dict[str, Session], accent: str, cli_split: bool = False,
+                 change: Callable[[float, float], str] = stats.change) -> list:
     """The tokens tab, in order: lines of text, and its charts (BarChart). `cli_split` as in overview_parts:
-    BY CLI, and each session's CLI in its table."""
+    BY CLI, and each session's CLI in its table. `change`: this week against the last in words; "" says nothing."""
     window = report.total()
     out: list = [
         Text.assemble(("TOKENS", f"bold {TEXT}"), (f" · {stats.span(report)}", MUTED)),
@@ -434,8 +436,8 @@ def tokens_parts(report: Report, sessions: dict[str, Session], accent: str, cli_
         cells: list[Text] = []
         for label, key, show in (("tokens", "tokens", human), ("output", "output", human),
                                  ("at work", "seconds", duration), ("sessions", "sessions", str)):
-            delta = f"{now[key] - before[key]:+d}" if key == "sessions" else stats.change(now[key], before[key])
-            cells.append(Text.assemble((f"{label} {show(now[key])} ", TEXT), (f"({delta})", MUTED)))
+            delta = f"{now[key] - before[key]:+d}" if key == "sessions" else change(now[key], before[key])
+            cells.append(Text.assemble((f"{label} {show(now[key])} ", TEXT), (f"({delta})" if delta else "", MUTED)))
         for _ in cells:
             line.add_column(no_wrap=True)
         line.add_row(*cells)

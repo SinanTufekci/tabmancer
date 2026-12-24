@@ -84,6 +84,14 @@
   faces stand in the Teams panel and a team's picture. The rings and glows round teams and dots are gone, and
   everything is drawn sharp at any zoom.
 
+- **New stats.** `u` opens on a timeline: a lane for each team, blocks where it worked, thicker where it used
+  more, your own sessions in grey under them. A day opens in place into its hours and what was done, a team into
+  its members, and the pointer says the exact numbers. The Teams page shows the period as Space does, every member
+  a head as large as what it used, and plays it day by day. Teams you have removed since are counted too. A team
+  has its Space colour, orange is only what you picked, and the other pages lost their boxes. A comparison with a
+  period that had next to nothing in it (`+1040%`) is left out. The terminal dashboard's stats are as they were.
+- **The history keeps whose work a day was**, by team, member and hour, so a long period will tell it too. Days kept
+  before this have only their sum, and the stats say since when teams are known.
 - **An idle Claude Code member of a team on the bus wakes by itself for a message**, also when it ended its turn
   without its listen: a hook waits beside it, with no model and no tokens, and starts a turn with the message.
   Never one you stopped with `Esc`, until you write to it again, and at most 10 times an hour without a word from

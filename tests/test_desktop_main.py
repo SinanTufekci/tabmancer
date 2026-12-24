@@ -671,7 +671,10 @@ def test_u_and_w_open_the_stats_and_wrapped_over_the_counted_tokens(qapp, window
     wait(qapp, lambda: asked)  # what it was given shown, the period is counted again off the window's thread
     shown.settle()  # that count waited for too, as the window's own reads
     assert asked[0] == report.days and not any(thread.is_alive() for thread in stats[0].worker.workers)
-    stats[0].reject()
+    session = next(s for s in shown.snap.sessions.values() if not s.title.startswith("shop-"))
+    shown.set_project(sessions.folder_key(next(s.cwd for s in shown.snap.sessions.values() if s.cwd != session.cwd)))
+    stats[0].pick_session(session.session_id)  # picked there: closed, and shown in the list, the filter that hid it off
+    assert not stats[0].isVisible() and not shown.narrowed() and shown.board.pick == session.session_id
     shown.actions_by_key["W"].trigger()
     cards = [dialog for dialog in shown.findChildren(WrappedDialog) if dialog.isVisible()]
     assert len(cards) == 1 and cards[0].week.last == report.last  # the last seven days of the store's count

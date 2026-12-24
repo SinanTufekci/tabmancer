@@ -69,7 +69,7 @@ Reports are welcome.
 
 The pictures are of the window (Qt, offscreen) over made-up sessions:
 `uv run --with pillow --extra desktop python scripts/window_media.py <folder>` makes the PNGs and
-`demo.webp`. The terminal dashboard's are of a real Windows Terminal window over the same sessions:
+`demo.webp`; `scripts/stats_media.py`, run the same way, makes the pictures of the stats. The terminal dashboard's are of a real Windows Terminal window over the same sessions:
 `uv run --with pillow python scripts/window_shots.py <folder>` takes them and
 `scripts/readme_media.py <folder>` turns them into PNGs and a moving picture;
 `uv run --with pillow --with websockets python scripts/promo.py` draws the banner.

@@ -131,11 +131,12 @@ installed (`tabmancer doctor` says when).
   session is where most of a limit goes. The sessions tabmancer starts keep to a context cap
   (300k unless you pick another), and `Ctrl+R` in `n` suggests the cheapest CLI, model, effort and
   cap that will do the work well. [The context cap](docs/handover.md#the-context-cap).
-- **Counts across every CLI.** Tokens, time at work, tools and files, plan limits with a forecast
+- **Counts across every CLI, by team.** Who worked when, and on what, as a timeline and as a picture that
+  plays; tokens, time at work, tools and files, plan limits with a forecast
   (Claude Code, Codex and Antigravity together), and a written report of the week to share — kept
   past the day transcripts are deleted.
 
-![Stats overview: tokens, time at work, daily chart, top projects, models, and records](docs/stats-overview.png)
+![The stats' timeline: a lane for each team, a day opening in place into its hours](docs/stats-timeline.webp)
 
 - **Wraps your week up.** [Claude Code Wrapped](#claude-code-wrapped): your week, month or all
   time as slides to post on X, Bluesky, Threads or your Instagram story, still or moving.
@@ -232,7 +233,7 @@ keeps, with each account, the browser profile each
 one's sign-in page opens in: for that it reads your browsers' list of profiles (each one's name
 and the Google account it syncs with), never their cookies or passwords; and the ids of the sessions it
 opened again, to count them on your week's card (`W`). It keeps a summary of each day's work
-(`history.json`: tokens, time at work, sessions, tools, project folders) so the stats reach back
+(`history.json`: tokens, time at work, sessions, tools, project folders, teams and their members) so the stats reach back
 past the day Claude Code deletes a transcript, and reads Claude Code's own `stats-cache.json` for
 the days before. Once a day it asks PyPI which version of
 tabmancer is the latest, to tell you of a newer one (`tabmancer updates off` stops it), and, only

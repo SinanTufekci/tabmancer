@@ -29,7 +29,7 @@ uv run ruff check .
 - tabmancer is read-only by design: it reads the transcripts the agents keep and writes under
   `~/.claude` only when you ask it to clean up. Please keep it that way.
 - The README pictures are of the window (Qt, offscreen) over made-up sessions: `scripts/window_media.py`
-  makes the PNGs and the moving demo. The terminal dashboard's pictures are of a real Windows Terminal
+  makes the PNGs and the moving demo, `scripts/stats_media.py` the stats'. The terminal dashboard's pictures are of a real Windows Terminal
   window over the same sessions (`scripts/demo_data.py`): `scripts/window_shots.py` takes them and
   `scripts/readme_media.py` makes the PNGs and the moving demo; `scripts/promo.py` draws the banner. The
   usage line at the top of each says how to run it.

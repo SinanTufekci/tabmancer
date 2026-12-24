@@ -372,7 +372,7 @@ def called(session: Session) -> str:
 def _placed(sessions: dict[str, Session], saved: dict[str, teams.Team]) -> dict[str, _At]:
     """session id -> whose it was, for each one that was a team's."""
     out: dict[str, _At] = {}
-    rest: list[tuple[Session, str]] = []
+    named: list[tuple[Session, str, _At | None]] = []  # the session, its name, the saved team it fits as one that left
     longest = sorted(saved.values(), key=lambda t: -len(t.name))
     for sid, session in sessions.items():
         found = teams.member_of(session, saved)
@@ -384,22 +384,23 @@ def _placed(sessions: dict[str, Session], saved: dict[str, teams.Team]) -> dict[
             continue
         was = next((t for t in longest if name.startswith(t.name + "-") and teams.in_team_folder(t, session.cwd)
                     and teams.since_made(t, session)), None)
-        if was is not None:
-            out[sid] = _At(was.name, was.cwd, name[len(was.name) + 1:], left=True)
-        else:
-            rest.append((session, name))
+        named.append((session, name, _At(was.name, was.cwd, name[len(was.name) + 1:], left=True) if was else None))
     leads = {(name[:-len(LEAD) - 1], folder_key(s.cwd)): teams.Team(name[:-len(LEAD) - 1], s.cwd, "")
-             for s, name in rest if name.endswith(f"-{LEAD}") and s.cwd}
-    gone: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
-    for session, name in rest:
+             for s, name, _ in named if name.endswith(f"-{LEAD}") and s.cwd}
+    gone: dict[tuple[str, str], list[tuple[str, str, _At | None]]] = defaultdict(list)
+    for session, name, was in named:
         at = max((key for key, team in leads.items() if name.startswith(key[0] + "-")
                   and teams.in_team_folder(team, session.cwd)), key=lambda key: (len(key[0]), len(key[1])), default=None)
-        if at is not None:
-            gone[at].append((session.session_id, name[len(at[0]) + 1:]))
+        # both fit "shop-web-ui": the removed team shop-web is meant, not a member web-ui of shop
+        if at is not None and (was is None or len(at[0]) > len(was.team)):
+            gone[at].append((session.session_id, name[len(at[0]) + 1:], was))
+        elif was is not None:
+            out[session.session_id] = was
     for at, those in gone.items():
-        if len({member for _, member in those}) < 2:
-            continue  # one session that happens to be called so is no team
-        for sid, member in those:
+        if len({member for _, member, _ in those}) < 2:  # one session that happens to be called so is no team
+            out.update((sid, was) for sid, _, was in those if was is not None)
+            continue
+        for sid, member, _ in those:
             out[sid] = _At(leads[at].name, leads[at].cwd, member, saved=False)
     return out
 

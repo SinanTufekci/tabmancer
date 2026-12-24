@@ -26,7 +26,7 @@
   keeps its own limits: `A` shows how the others stood when last read, and at a limit Bit
   says whether another account has room.
   Antigravity keeps its sign-in in the system's credential store, which tabmancer does not read.
-- **Stats.** Where the tokens went, when you work (a map of the hours of the week), which
+- **Stats.** Which team and member worked when and what it used, where the tokens went, when you work (a map of the hours of the week), which
   tools and files, and how fast your plan limits fill, with a forecast of when they run
   out. Over 7 to 90 days, this week against the last, and an export to JSON and CSV.
   Counted from the session files on disk; no model call.

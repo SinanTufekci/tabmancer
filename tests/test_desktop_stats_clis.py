@@ -16,12 +16,9 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
-from rich.table import Table
-from rich.text import Text
 
 from tabmancer import usage
 from tabmancer.desktop import stats as S
-from tabmancer.statstext import BarChart, Card, Kpi, Kpis, Trend
 
 ACCENT = "#d97757"
 FIRST = date(2026, 11, 19)
@@ -47,56 +44,6 @@ def column_of(widgets) -> QWidget:
     return box
 
 
-def overview(with_projects=True, with_cli=True) -> list:
-    last = FIRST + timedelta(days=13)
-    grid = Table.grid()
-    for _ in range(3):
-        grid.add_column()
-    grid.add_row(Text("Busiest day"), Text("16.5M"), Text("Tue 01 Dec"))
-    cards = [Card("EVERY DAY", [Text("tokens"), Trend([0, 2e6, 4e6], FIRST, last, ACCENT, dates=False),
-                                Text("at work"), Trend([0.0, 2200.0, 3100.0], FIRST, last, ACCENT, rows=2)])]
-    if with_projects:
-        cards.append(Card("TOP PROJECTS", [BarChart("", [Text("site"), Text("parts")], [12e6, 4e6],
-                                                    [("75%", "12M"), ("25%", "4M")]),
-                                           Text("and 5 more: the Tokens tab has them")], half=True))
-    if with_cli:
-        cards.append(Card("BY CLI", [
-            BarChart("", [Text("Claude Code"), Text("Antigravity"), Text("Codex")], [12e6, 3e6, 1e6],
-                     [("75%", "12M", Text("9 sessions · 12h")), ("19%", "3M", Text("2 sessions · 1h 5m")),
-                      ("6%", "1M", Text("1 session · 20m"))]),
-            Text("The days from the history are not split by CLI: only sessions counted from their files "
-                 "are here.")], half=True))
-    cards.append(Card("MODELS", [BarChart("", [Text("opus-5-5")], [12e6], [("75%", "12M")])], half=True))
-    return [Text("OVERVIEW · last 14 days"),
-            Kpis([Kpi("TOKENS", "16", "million", "", ""), Kpi("AT WORK", "17", "hours", "", ""),
-                  Kpi("SESSIONS", "12", "", "", ""), Kpi("PROJECTS", "2", "", "", "")]),
-            cards[0], *cards[1:]]
-
-
-def test_by_cli_sits_under_the_top_projects_with_all_its_figures_and_the_card_is_one(qapp):
-    box = column_of(S.overview_widgets(overview(), ACCENT))
-    shown = texts(box)
-    for figure in ("TOP PROJECTS", "site", "and 5 more", "BY CLI", "Claude Code", "Antigravity", "Codex", "12M",
-                   "75%", "9 sessions · 12h", "3M", "19%", "2 sessions · 1h 5m", "1 session · 20m", "6%",
-                   "not split by CLI"):
-        assert figure in shown, figure
-    assert shown.index("TOP PROJECTS") < shown.index("BY CLI") < shown.index("MODELS")
-    assert len(box.findChildren(S.Meter)) == 5  # a bar for each project and each CLI
-    assert not box.grab().isNull()
-
-
-def test_one_project_has_no_top_projects_but_its_clis_are_still_there(qapp):
-    box = column_of(S.overview_widgets(overview(with_projects=False), ACCENT))
-    shown = texts(box)
-    assert "TOP PROJECTS" not in shown and "BY CLI" in shown and "Antigravity" in shown
-    assert len(box.findChildren(S.Meter)) == 3
-
-
-def test_without_a_by_cli_card_the_overview_is_as_it_was(qapp):
-    box = column_of(S.overview_widgets(overview(with_cli=False), ACCENT))
-    assert "BY CLI" not in texts(box) and len(box.findChildren(S.Meter)) == 2
-
-
 def reading(label: str, percent: int, at: datetime, resets=None) -> usage.Reading:
     return usage.Reading(at, label, percent, resets)
 
@@ -110,13 +57,13 @@ def test_antigravitys_quota_is_rings_of_its_own_named_for_it_and_old_reads_say_s
     box = column_of(S.limits_widgets(mine, ACCENT, NOW, agy_readings=away))
     shown = texts(box)
     assert [r.percent for r in box.findChildren(S.Ring)] == [40, 20, 23, 7]  # the newest read of agy's quota only
-    for words in ("ANTIGRAVITY · how full its quota is", "Last read Mon 23 Nov 17:00", "Gemini models 5h",
+    for words in ("Antigravity: how full its quota is", "Last read Mon 23 Nov 17:00", "Gemini models 5h",
                   "Gemini models week", "Antigravity", "read 9d ago", "Its reset time has passed", "Claude",
-                  "PLAN LIMITS"):
+                  "How full each limit is"):
         assert words in shown, words
     assert "agy " not in shown  # the label's prefix is not shown: Antigravity is the word
-    assert len(box.findChildren(S.LimitHistory)) == 2 and "Antigravity · 7 days" not in shown  # no read in the week
-    assert box.layout().count() == 8  # Claude's five (note, read, rings, HOW THEY FILLED, charts), Antigravity's three: no empty row
+    assert len(box.findChildren(S.LimitHistory)) == 2 and "Antigravity, 7 days" not in shown  # no read in the week
+    assert box.layout().count() == 8  # Claude's five (note, read, rings, How they filled, charts), Antigravity's three: no empty row
     assert shown.count("read 9d ago") == 2  # both rings of that read; Claude's current ones say nothing of age
     assert not box.grab().isNull()
 
@@ -127,8 +74,8 @@ def test_a_recent_antigravity_read_gives_no_age_and_a_forecast_where_it_has_a_pa
             reading("agy Gemini models week", 20, now - timedelta(minutes=30), now + timedelta(days=5))]
     shown = texts(column_of(S.limits_widgets([], ACCENT, now, agy_readings=away)))
     assert " ago" not in shown and "Readings come every five minutes" not in shown  # no Claude readings: no Claude part
-    assert "PLAN LIMITS" in shown and "Antigravity" in shown and "At 2" in shown  # the pace of its two reads
-    assert "Antigravity · 7 days" in shown  # its reads in the last week: charted
+    assert "How full each limit is" in shown and "Antigravity" in shown and "At 2" in shown  # the pace of its two reads
+    assert "Antigravity, 7 days" in shown  # its reads in the last week: charted
 
 
 def test_with_no_claude_or_antigravity_readings_the_window_says_there_are_none(qapp):
@@ -210,16 +157,3 @@ def test_ring_and_limit_ring_100_percent_fit_inside_inner_diameter(qapp):
     l_cx = limit_ring.width() // 2
     l_cy = 6 + (limit_ring.width() - 24) // 2
     assert any(limit_img.pixel(x, y) != l_bg for x in range(l_cx - 24, l_cx + 25) for y in range(l_cy - 8, l_cy + 9))
-
-    donut = S.Donut([100], S.shades(ACCENT), "100%")
-    d_inset = S.Donut.THICK / 2 + 1
-    d_inner = (S.Donut.SIZE - 2 * d_inset) - S.Donut.THICK
-    d_font = S.ring_font("100%", d_inner * 0.86, size=13)
-    d_fm = QFontMetricsF(d_font)
-    assert d_fm.horizontalAdvance("100%") <= d_inner
-    assert d_fm.tightBoundingRect("100%").width() <= d_inner
-    donut_img = donut.grab().toImage()
-    assert not donut_img.isNull()
-    d_bg = donut_img.pixel(0, 0)
-    d_cx, d_cy = donut.width() // 2, donut.height() // 2
-    assert any(donut_img.pixel(x, y) != d_bg for x in range(d_cx - 22, d_cx + 23) for y in range(d_cy - 8, d_cy + 9))

@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import history, stats, summarize
+from . import history, stats, summarize, teamstats
 from . import report as reports
 from .actions import Note
 from .palette import MUTED, TEXT
-from .sessions import Session
+from .sessions import Session, find_sessions
 from .statstext import overview_parts, tokens_parts, tools_parts, work_parts
 from .tokens import Report
 
@@ -100,6 +100,45 @@ def recount(period: int, project: str, sessions: dict[str, Session], accent: str
     shown, before = narrowed(report, longer, project, sessions)
     return Counted(period, report, longer, shown, before, projects,
                    tab_parts(shown, sessions, before, dict(projects).get(project, ""), accent, cli_split))
+
+
+# --- the window's: whose work it was (teamstats) in place of the overview ---------------------------------
+
+@dataclass
+class WindowCounted:
+    """A period counted for the window: as Counted, with whose work it was and when, and the sessions known."""
+
+    period: int
+    report: Report
+    longer: Report | None
+    shown: Report
+    before: stats.Before | None
+    projects: Projects
+    known: dict[str, Session]  # the list's and the rest of the period's: their names say whose they were
+    use: teamstats.PeriodUse
+    parts: dict[str, list]
+
+
+def window_parts(shown: Report, sessions: dict[str, Session], before: stats.Before | None,
+                 accent: str) -> tuple[teamstats.PeriodUse, dict[str, list]]:
+    """What the window's pages show: whose work it was, and the parts of the tabs of charts."""
+    return teamstats.period(shown, sessions, before=before), {
+        "tokens": tokens_parts(shown, sessions, accent, True, teamstats.against),
+        "work": work_parts(shown, sessions, accent, True),
+        "tools": tools_parts(shown, sessions, accent, True)}
+
+
+def window_count(period: int, project: str, sessions: dict[str, Session], accent: str) -> WindowCounted:
+    """The period counted with the kept days, and the one before it as long, for the project picked. The list has
+    the sessions of its own days (--days) only: the older ones of the period are read too, or a team that is done
+    would have no name."""
+    all_time = period == stats.ALL_TIME
+    report = history.collect(None if all_time else period)
+    longer = None if all_time else history.collect(period * 2)
+    known = {s.session_id: s for s in find_sessions(report.days, quick=True)} | sessions
+    shown, before = narrowed(report, longer, project, known)
+    return WindowCounted(period, report, longer, shown, before, project_list(report, known), known,
+                         *window_parts(shown, known, before, accent))
 
 
 def latest(report: Report, sessions: dict[str, Session]) -> tuple[dict | None, bool]:

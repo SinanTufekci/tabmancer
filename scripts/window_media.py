@@ -218,19 +218,14 @@ def scene_live(shown) -> None:
 
 
 def scene_stats(shown) -> None:
-    """The stats dialog's tabs (u): overview, tokens, work, limits, report."""
+    """The stats (u), for the moving picture; its own pictures are stats_media.py's, over a longer made-up period."""
     key(shown, "u")
     dialog = next((d for d in shown.findChildren(QWidget) if type(d).__name__ == "StatsDialog"), None)
     if dialog is None:
         print("no stats dialog (the report is not counted yet)")
         return
     settle(3.0)
-    for index, name in enumerate(("stats-overview", "stats-tokens", "stats-work", "stats-limits", "stats-report")):
-        dialog.tabs.setCurrentIndex(index)
-        settle(0.8)
-        still(name, grab(dialog))
-        if index == 0:
-            frame_of(grab(dialog), "u  ·  the stats: what the work cost, and when")
+    frame_of(grab(dialog), "u  ·  the stats: what the work cost, whose it was, and when")
     dialog.close()
     settle(0.3)
 

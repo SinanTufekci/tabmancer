@@ -2569,7 +2569,14 @@ class MainWindow(QMainWindow):
         if snap is None or snap.report is None:
             self.say(NOT_COUNTED.format(key="u"))
             return
-        StatsDialog(self, snap.report, snap.sessions, self.accent).open()
+        tints = {team: tint for team, tint in self.teams.space.tints.items() if tint}  # the colours Space shows now
+        dialog = StatsDialog(self, snap.report, snap.sessions, self.accent, tints=tints)
+        dialog.picked.connect(self.show_picked)
+        dialog.open()
+
+    def show_picked(self, sid: str) -> None:
+        """A session picked in the stats: shown in the list, as one picked with Ctrl+K."""
+        self.run_command(commands.Command("session", sid, target=sid))
 
     def wrapped_key(self) -> None:
         """W: Claude Code Wrapped (WrappedDialog: wrappedwords.py's words, wrapped.py's card), over the

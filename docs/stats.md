@@ -6,49 +6,62 @@
 
 Press `u` for the stats. `1` to `4` look back 7, 14, 30 or 90 days and `5` over all the time
 kept (see [all time](#all-time)), `p` shows one project only (`P` the one before, again until
-all of them), `←` `→` move between the six tabs, and `x` saves everything as JSON and CSV in
-your Downloads folder. The tabs are counted in the background: the screen opens at once, says
-*counting…* while it works, and you can move between tabs meanwhile.
+all of them), `Tab` goes to the next page, and `x` saves everything as JSON and CSV in
+your Downloads folder. The stats are counted in the background: the window opens at once and you can
+move about meanwhile. A colour means one thing here: a team has the one it has in Space, your own work
+outside teams is grey, and orange is only what you picked.
 
-**Overview.** The first tab, the period at a glance. Four cards across the top: the tokens,
-the time at work, the sessions and the projects (with one project picked, the days at work in
-it), each against the period before it, as long (`▲ 24%` on the 14 days before). Under them
-every day of the period (a bar a day, a week or a month, as the period is long), then, in cards
-side by side, the top projects, the models, where the tokens went (cache reads, cache writes,
-fresh input, output) and **records**: the busiest day, the longest day at work, the most days
-in a row, the longest session, the busiest hour and the tool called most.
+**Timeline.** The first page: a lane for each team and one for your own sessions, a block for each time
+it was at work, thicker where it used more tokens. Rest on a day, or go to it with `←` `→`, and it opens in
+place: its hours, who worked in them, and what was done outside teams. A click on a team, or `↑` `↓` and
+`Enter`, opens it into its members. Over the lanes stand the period's figures (each against the period
+before it, as long, where that one had enough to compare with), under them the time at work each day, the
+models, the tools, the projects and the records: the most days in a row, the busiest hour, the longest
+session. The pointer says the exact numbers of anything it is on. A team you have removed since is still there,
+known by its sessions' names.
 
-![The overview: tokens, time at work, sessions and projects, every day, the top projects and the models](stats-overview.png)
+![The timeline: a lane for each team, a day opening in place into its hours](stats-timeline.webp)
+
+**Teams.** The same period as a picture in Space's own language: every member a head as large as what it
+used. `Space` plays it from the first day with work, and all on the page, the figures too, is as it was at
+that moment; `←` `→` go by days. A click on a team goes onto it, a click on a head says what it used, how
+long it worked, on which days and with what; `Esc` steps back out.
+
+![The Teams page: the days played, then one team and one of its members](stats-teams.webp)
+
+In the terminal dashboard the first tab is an **overview** instead, and `←` `→` move between the tabs: the
+tokens, the time at work, the sessions and the projects against the period before; every day of the period (a
+bar a day, a week or a month, as the period is long); then the top projects, the models, where the tokens went
+and the records.
 
 Where the period before is not all counted, the comparison says so rather than be wrong: with
 nothing in it, one line says there is nothing to set the numbers against; where only Claude
 Code's own record covers it (see below), the tokens and sessions are compared and the time and
 projects are not.
 
-In the window the bar charts, the map of the hours of the week and the days' trend are
-painted. In the terminal dashboard, where the terminal draws Bit in real pixels (Sixel or kitty
-graphics), the bar charts and the map are drawn in them too: bars of any length with round
+In the terminal dashboard, where the terminal draws Bit in real pixels (Sixel or kitty
+graphics), the bar charts and the map of the hours are drawn in them: bars of any length with round
 ends, a tile for each hour with a gap around it. Scrolled partly out of sight, the part in sight
 is drawn; elsewhere, and under a dialog, they are block characters, as `tabmancer stats` prints
 them.
 
 **Tokens.** Today, this week and the whole period; this week against the last (tokens,
 output, time at work, sessions); then by day (by week or by month over a long period), project,
-session and model, each in a card of its own.
+session and model.
 
 ![Tokens by day, project, session and model](stats-tokens.png)
 
-**When you work.** Time at work over the period and per day, a map of the hours of the
+**Hours** (*When you work* in the terminal). Time at work over the period and per day, a map of the hours of the
 week, how long sessions run, and the longest ones. Time at work counts the minutes in
 which the agent replied; a gap of more than five minutes is a break, and sessions running
 side by side count once on the clock.
 
 ![Hours of the week, time at work per day, longest sessions](stats-work.png)
 
-**Tools and files.** Which tools were called most (MCP tools count per server), the
+**Tools.** Which tools were called most (MCP tools count per server), the
 files edited most, and lines added and removed per project.
 
-**Plan limits.** While the dashboard is open it reads your limits every five minutes and
+**Limits.** While the dashboard is open it reads your limits every five minutes and
 keeps each reading. This tab charts the session limit over the last day and the weekly
 one over the last week, and says how fast each one fills: "At 0.7% an hour it is full
 around Sat 07:54, before it resets", or where it will stand at the reset.
@@ -75,13 +88,15 @@ about, so look it over before it goes beyond your team.
 Claude Code deletes a session's transcript some weeks after it was last used (30 days unless
 `cleanupPeriodDays` says otherwise), and its token counts go with it. So tabmancer keeps each
 finished day as a summary in `history.json` in its own folder: the tokens by model and by
-project folder, the time at work and in which hours, the sessions and the tools, a few kilobytes
-a day. The stats count with those days where the files no longer tell the whole day.
+project folder, the time at work and in which hours, the sessions and the tools, and which team and member
+did it, a few kilobytes a day. The stats count with those days where the files no longer tell the whole day.
 
 The days before tabmancer kept any come from Claude Code's own record, `~/.claude/stats-cache.json`
 (what its `/stats` shows as all time). It has the tokens by model, not split into cache reads,
 writes and the rest, and the sessions and tool calls; no time at work and no projects. Such days
 count in the tokens and sessions, and the stats say how much of a period comes from that record.
+They name no teams either, nor do the days an earlier tabmancer kept: the Timeline and the Teams page show
+those days as one grey row and say since when teams and hours are known.
 
 From a shell:
 

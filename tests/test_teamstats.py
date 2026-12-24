@@ -61,6 +61,21 @@ def test_one_session_that_is_called_like_a_member_is_no_team():
     assert "search" not in {t.name for t in teamstats.period(report, sessions, saved).teams}
 
 
+def test_a_removed_team_whose_name_begins_with_a_saved_ones_is_its_own():
+    report, sessions, saved = statsworld.world()
+    for sid, name in (("search-lead-id", "shop-web-lead"), ("search-index-id", "shop-web-copy"), ("alone-0-id", "shop-old")):
+        sessions[sid].title, sessions[sid].cwd = name, saved["shop"].cwd
+    use = teamstats.period(report, sessions, saved)
+    teams = {t.name: t for t in use.teams}
+    assert {m.name for m in teams["shop-web"].members} == {"lead", "copy"} and not teams["shop-web"].saved
+    assert {m.name for m in teams["shop"].members} == {"lead", "api", "ui", "tests", "old"}  # one that left
+    rows = teamstats.kept(report, sorted({day for _, day in report.cells}), sessions, saved)
+    assert {r["team"] for day in rows.values() for r in day["rows"] if r["member"] == "copy"} == {"shop-web", "launch-page"}
+    sessions["search-index-id"].title = "Something else"  # one alone is no team: shop's again, as before
+    teams = {t.name: t for t in teamstats.period(report, sessions, saved).teams}
+    assert "shop-web" not in teams and "web-lead" in {m.name for m in teams["shop"].members}
+
+
 def test_one_project_keeps_the_kept_days_of_its_teams():
     report, sessions, saved = statsworld.world(kept=6)
     whole = {t.name: t.use.total for t in teamstats.period(report, sessions, saved).teams}

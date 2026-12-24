@@ -5,6 +5,7 @@ writer faked, every config folder in tmp. Skipped without the desktop extra (pip
 
 import importlib
 import os
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -16,19 +17,21 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
+import statsworld
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel
 from rich.style import Style
 from rich.text import Text
 
-from tabmancer import history, stats, statsmodel, usage
+from tabmancer import history, stats, statsmodel, teams, usage
 from tabmancer import report as reports
 from tabmancer.desktop import stats as S
-from tabmancer.statstext import TABS, BarChart, Trend, WeekChart
+from tabmancer.statstext import BarChart, WeekChart
 from tabmancer.tokens import Report
 
 ACCENT = "#d97757"
+PAGES = [key for key, _ in S.PAGES]
 
 
 def empty(days: int) -> Report:
@@ -80,10 +83,11 @@ def test_rich_words_become_html_in_their_colours():
 def test_it_shows_what_it_was_given_then_counts_the_period_again(qapp, faked):
     dialog = opened(qapp)
     assert faked == [14, 28] and not dialog.counting and dialog.period == 14
-    assert "14 days" in dialog.head.text() and "counting" not in dialog.head.text()
-    assert dialog.tabs.count() == len(TABS) and dialog.scrolls["overview"].widget().findChildren(QLabel)
+    assert dialog.pills[1].isChecked() and dialog.count_words.text() == ""
+    assert dialog.tabs.count() == len(PAGES) and dialog.timeline.use.days == 14 and dialog.space.story is not None
+    dialog.tabs.setCurrentIndex(PAGES.index("report"))
     assert "Press&nbsp;r" in shown_words(dialog.scrolls["report"])  # no report yet: how to get one
-    dialog.recounted(dialog.turn - 1, None)  # an older count, back late: dropped, never read
+    dialog.recounted(dialog.turn - 1, None, None)  # an older count, back late: dropped, never read
     assert dialog.period == 14
     dialog.close()
 
@@ -93,22 +97,27 @@ def test_the_keys_pick_a_period_a_tab_and_a_project(qapp, faked):
     faked.clear()
     QTest.keyClick(dialog, "1")
     settle(qapp, dialog)
-    assert faked == [7, 14] and dialog.period == 7 and "7 days" in dialog.head.text()
+    assert faked == [7, 14] and dialog.period == 7 and dialog.pills[0].isChecked()
     faked.clear()
     QTest.keyClick(dialog, "5")
     settle(qapp, dialog)
     assert faked == [None] and dialog.period == stats.ALL_TIME and dialog.longer is None
-    QTest.keyClick(dialog, Qt.Key.Key_Left)
-    assert dialog.tabs.currentIndex() == len(TABS) - 1
+    QTest.keyClick(dialog, Qt.Key.Key_Backtab)
+    assert dialog.seen() == "report" and "scroll" in dialog.keys.text()
+    QTest.keyClick(dialog, Qt.Key.Key_Right)  # the arrows turn the pages where the page has no use for them
+    assert dialog.seen() == "timeline" and "lanes" in dialog.keys.text()
     QTest.keyClick(dialog, Qt.Key.Key_Right)
-    QTest.keyClick(dialog, Qt.Key.Key_Right)
-    assert dialog.tabs.currentIndex() == 1
+    assert dialog.seen() == "timeline"  # here they step the days
+    QTest.keyClick(dialog, Qt.Key.Key_Tab)
+    assert dialog.seen() == "teams" and "play" in dialog.keys.text()
+    QTest.keyClick(dialog, Qt.Key.Key_Tab)
+    assert dialog.seen() == "tokens"
     QTest.keyClick(dialog, Qt.Key.Key_End)
     QTest.keyClick(dialog, Qt.Key.Key_Home)
     dialog.projects = [("c--work-shop", "shop")]
     QTest.keyClick(dialog, "p")
     settle(qapp, dialog)
-    assert dialog.project == "c--work-shop" and "shop" in dialog.head.text() and not dialog.counting
+    assert dialog.project == "c--work-shop" and dialog.project_btn.text() == "shop" and not dialog.counting
     QTest.keyClick(dialog, "p")
     settle(qapp, dialog)
     assert dialog.project == ""
@@ -133,7 +142,7 @@ def test_export_the_report_and_copying_it(qapp, faked, monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "write", lambda sessions, report: {"text": "words"})
     monkeypatch.setattr(reports, "save", lambda entry: Path("r.md"))
     QTest.keyClick(dialog, "r")
-    assert dialog.tabs.currentIndex() == TABS.index("report")
+    assert dialog.seen() == "report"
     settle(qapp, dialog)
     assert not dialog.writing and "Report saved as r.md" in dialog.note.text()
     dialog.close()
@@ -151,13 +160,18 @@ def test_clickable_action_buttons_and_queued_recount(qapp, faked, monkeypatch, t
     dialog.pills[3].click()  # 90d
     assert dialog._queued_period == statsmodel.PERIODS[3]
     settle(qapp, dialog)
-    assert dialog.period == statsmodel.PERIODS[3] and "90 days" in dialog.head.text()
+    assert dialog.period == statsmodel.PERIODS[3] and dialog.pills[3].isChecked()
     # Queuing project step while counting applies cleanly once active recount completes
     dialog.projects = [("c--work-shop", "shop")]
     dialog.counting = True
     dialog.project_btn.click()
+    menu = dialog.project_menu
+    assert [a.text() for a in menu.actions()] == ["all projects", "shop"] and menu.actions()[0].isChecked()
+    menu.actions()[1].trigger()
+    menu.close()
     assert dialog._queued_project == "c--work-shop"
-    dialog.recounted(dialog.turn, statsmodel.recount(30, "", dialog.sessions, ACCENT, True))
+    counted = statsmodel.window_count(30, "", dialog.sessions, ACCENT)
+    dialog.recounted(dialog.turn, counted, dialog._drawn(counted.shown, counted.known, counted.use))
     settle(qapp, dialog)
     assert dialog.project == "c--work-shop" and "shop" in dialog.project_btn.text()
     # Clickable Export button triggers export
@@ -193,8 +207,124 @@ def test_clickable_action_buttons_and_queued_recount(qapp, faked, monkeypatch, t
 def test_the_charts_are_painted(qapp):
     bars = S.BarsChart(BarChart("BY DAY", ["a", "b"], [3, 0], [("3",), ("0",)], justify=("right", "right")), ACCENT)
     week = S.WeekGrid(WeekChart([[1] * 24] + [[0] * 24] * 6, "HOURS"), ACCENT)
-    trend = S.TrendChart(Trend([0, 2, 5], date(2026, 11, 1), date(2026, 11, 3), ACCENT, 2))
-    for widget in (bars, week, trend):
+    for widget in (bars, week):
         widget.resize(400, 160)
         assert not widget.grab().isNull()
     assert "BY DAY" in shown_words(bars)
+
+
+# --- the seams: what one page picks, the window does ---------------------------------------------------------
+
+@pytest.fixture
+def lived(faked, monkeypatch):
+    """The made-up period of statsworld.py as the machine's own: its history, its session files, its teams."""
+    _, sessions, saved = statsworld.world(last=date.today())
+    monkeypatch.setattr(history, "collect", lambda days=None: statsworld.world(days=days or 90, last=date.today())[0])
+    monkeypatch.setattr(statsmodel, "find_sessions", lambda days, quick=False: list(sessions.values()))
+    monkeypatch.setattr(teams, "load", lambda: saved)
+    return sessions
+
+
+def lively(qapp, sessions) -> S.StatsDialog:
+    dialog = S.StatsDialog(None, history.collect(14), sessions, ACCENT, tints={"shop": "#12ab34"})
+    dialog.show()
+    settle(qapp, dialog)
+    return dialog
+
+
+def test_both_painted_pages_show_one_count_and_the_colours_of_space(qapp, lived):
+    dialog = lively(qapp, lived)
+    use, story = dialog.timeline.use, dialog.space.story
+    assert {t.name for t in use.teams} == {"shop", "billing", "search", "launch-page"}  # the removed ones too
+    assert dialog.timeline.tints["shop"] == "#12ab34" and len(set(dialog.timeline.tints.values())) == 4
+    heads = {(group.name, head.name): head.total for group, head in story.heads()}
+    for team in use.teams:
+        for member in team.members:
+            assert heads[team.name, member.name] == member.use.total > 0
+    dialog.close()
+
+
+def test_a_project_picked_on_a_page_narrows_every_page(qapp, lived):
+    dialog = lively(qapp, lived)
+    key = next(key for key, name, _ in dialog.timeline.use.projects if name == "api-server")
+    whole = dialog.timeline.use.total.total
+    dialog.timeline.act("project", key)
+    settle(qapp, dialog)
+    assert dialog.project == key and dialog.project_btn.text() == "api-server"
+    assert [t.name for t in dialog.timeline.use.teams] == ["search"]
+    assert 0 < dialog.timeline.use.total.total < whole
+    assert [group.name for group in dialog.space.story.groups if group.team] == ["search"]
+    QTest.keyClick(dialog, "2")  # the period it shows: nothing is counted again
+    assert not dialog.counting
+    dialog.close()
+
+
+def test_a_session_picked_closes_the_window_and_one_not_in_the_list_says_so(qapp, lived):
+    listed = dict(list(lived.items())[:3])
+    dialog = lively(qapp, listed)
+    got = []
+    dialog.picked.connect(got.append)
+    older = next(sid for sid in dialog.timeline.use.sessions if sid not in listed)
+    dialog.timeline.act("session", older)
+    assert dialog.isVisible() and not got and "older than the days the list shows" in dialog.note.text()
+    dialog.timeline.act("session", next(iter(listed)))
+    assert got == [next(iter(listed))] and dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_esc_steps_back_on_the_page_first_and_then_closes(qapp, lived):
+    dialog = lively(qapp, lived)
+    QTest.keyClick(dialog, Qt.Key.Key_Left)
+    assert dialog.timeline.kept
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    assert dialog.isVisible() and not dialog.timeline.kept
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    assert not dialog.isVisible()
+
+
+def test_the_tokens_page_compares_only_with_a_week_that_had_something():
+    report, sessions, _ = statsworld.world()
+    said = " ".join(str(cell) for part in statsmodel.window_parts(report, sessions, None, ACCENT)[1]["tokens"]
+                    if hasattr(part, "columns") for col in part.columns for cell in col.cells)
+    assert "tokens" in said and "▲" in said  # as the first page says it
+    report.cells = {cell: use for cell, use in report.cells.items() if cell[1] > report.last.toordinal() - 7}
+    first = next(iter(report.cells))
+    report.cells[first[0], report.first.toordinal()] = type(report.cells[first])(output=1000)
+    parts = statsmodel.window_parts(report, sessions, None, ACCENT)[1]["tokens"]
+    said = " ".join(str(cell) for part in parts if hasattr(part, "columns") for col in part.columns for cell in col.cells)
+    assert "tokens" in said and "%" not in said.split("output")[0] and "×" not in said.split("output")[0]
+    assert S.tokens_widgets(parts, S.NEUTRAL)  # laid out without the words too
+
+
+def test_a_count_that_fails_says_so_and_another_can_be_picked(qapp, lived, monkeypatch):
+    dialog = lively(qapp, lived)
+    real = S.story_of
+
+    def broken(*args):
+        raise ValueError("a file read half")
+
+    monkeypatch.setattr(S, "story_of", broken)
+    dialog.pick_period(30)
+    settle(qapp, dialog)
+    assert not dialog.counting and dialog.count_words.text() == "" and "a file read half" in dialog.note.text()
+    assert dialog.period == 14 and dialog.pills[1].isChecked() and dialog.timeline.use.days == 14  # what it showed
+    key = dialog.timeline.use.projects[0][0]
+    dialog.pick_project(key)
+    settle(qapp, dialog)
+    assert dialog.project == "" and dialog.project_btn.text() == "all projects"  # and can be picked again
+    monkeypatch.setattr(S, "story_of", real)
+    dialog.pick_period(30)
+    settle(qapp, dialog)
+    assert dialog.period == 30 and dialog.timeline.use.days == 30
+    dialog.close()
+
+
+def test_no_page_holds_the_window_for_long(qapp, lived):
+    dialog = lively(qapp, lived)
+    slow = {}
+    for at, key in enumerate(PAGES):
+        start = time.perf_counter()
+        dialog.tabs.setCurrentIndex(at)
+        qapp.processEvents()
+        slow[key] = time.perf_counter() - start
+    assert max(slow.values()) < 0.5, slow  # 0.1 s here; a busy CI machine is given room
+    dialog.close()
