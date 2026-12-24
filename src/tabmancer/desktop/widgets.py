@@ -1,14 +1,14 @@
 """The desktop monitor's parts, drawn with QPainter: member cards, the hours chart, the limit
-rings, the key bar and Bit (the conversation's lanes: conversation.py). Charts are painted by
+rings and the key bar (the conversation's lanes: conversation.py). Charts are painted by
 hand: Qt Charts and Qt Graphs are GPL add-ons, not in the extra."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from .. import bitart, clis, teamwords
+from .. import clis, teamwords
 from .. import viewmodel as VM
 from ..tokens import human
 from ..viewmodel import model_words  # the Model column's and the team view's words, for every front end
@@ -346,18 +346,3 @@ class KeyBar(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._reflow()
-
-
-def bit_pixmap(pose: bitart.Pose, scale: float = 1.0) -> QPixmap:
-    """Bit in a pose, from bitart's rows of colours (the dashboard's own drawing)."""
-    rows = bitart.figure(pose, cell=bitart.WT_CELL)
-    high, wide = len(rows), len(rows[0]) if rows else 0
-    image = QImage(max(1, wide), max(1, high), QImage.Format.Format_ARGB32)
-    image.fill(Qt.GlobalColor.transparent)
-    for y, row in enumerate(rows):
-        for x, colour in enumerate(row):
-            if colour is not None:
-                image.setPixelColor(x, y, QColor(*colour))
-    size = QSize(int(wide * scale), int(high * scale))
-    return QPixmap.fromImage(image.scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
-                                          Qt.TransformationMode.SmoothTransformation))

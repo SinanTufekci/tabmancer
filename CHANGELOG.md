@@ -47,6 +47,10 @@
   prompts to Codex members; before, only a team's own messages did. One between teams is a letter that takes on
   the colour of the team it goes to. Many at once are drawn as fewer, thicker ones, and one to a closed
   session lands quietly.
+- **Bit is drawn finer.** The same Bit in smooth lines at your screen's own sharpness, with legs and shoes, soft elbows,
+  white hands and eyelids: in the window, by the clock, in the first reading, in Wrapped and on the update's card. The
+  window used to cut its jetpack's flames off at its edge; now they are seen whole, long and hot on the way, short and
+  blue while it floats, with a line behind them that cools and thins out. A click still counts only on Bit itself.
 - **Bit sees the mail.** Its eyes follow a message; one between teams makes it hop or fly after it, one to
   everyone spin, too many at once make it dizzy, and yours get a wave. Never while a session needs you.
 - **Going on after a limit, and a note to a team member, now reach an Antigravity tab.** They were looked for

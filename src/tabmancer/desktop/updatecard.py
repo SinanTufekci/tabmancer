@@ -16,8 +16,8 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, QSize, Qt, QTim
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QPushButton, QWidget
 
-from .. import __version__, bitart, bitmoves, updates, updating
-from . import bitpet, look
+from .. import __version__, bitart, updates, updating
+from . import bitfine, bitpet, look
 from .statslook import DIM, INK, SEMI, SOFT, font
 
 WIDE = 296  # as wide as the panel over it
@@ -108,11 +108,11 @@ class Scene(QWidget):
         up = self.stage in ("trying", "restarting", "restart_waits")
         arm = bitart.Arm("raise", 0) if up else bitart.Arm("hang", 12)
         pose = bitart.Pose(eyes=EYES.get(self.stage, "open"), left=arm, right=arm)
-        picture = bitpet.sprite(bitart.Frame(bitart.themed(bitmoves.steady(pose), bitpet.rgb(self.accent))))
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        w, h = bitpet.SPRITE_W * 2.4, bitpet.SPRITE_H * 2.4
-        p.drawPixmap(QRectF((self.width() - w) / 2, self.height() - h - 14, w, h), picture, QRectF(picture.rect()))
+        p.save()
+        p.translate(self.width() / 2, self.height() - 14)
+        bitfine.paint(p, bitart.Frame(bitart.themed(pose, bitpet.rgb(self.accent))), 2.4)
+        p.restore()
         p.setPen(QPen(QColor(look.EDGE_STRONG), 1))
         p.drawLine(QPointF(self.width() / 2 - 70, self.height() - 14.5), QPointF(self.width() / 2 + 70, self.height() - 14.5))
         p.end()

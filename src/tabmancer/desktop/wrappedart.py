@@ -41,7 +41,7 @@ from PySide6.QtGui import (
 from .. import bitart, bitmoves, card, wrapped
 from ..bitart import Colour
 from ..tokens import duration, human
-from . import bitpet, look
+from . import bitfine, look
 
 WIDE_SIZE = (wrapped.SHAPES["wide"][0] * wrapped.UNIT, wrapped.SHAPES["wide"][1] * wrapped.UNIT)    # 1200x675
 STORY_SIZE = (wrapped.SHAPES["story"][0] * wrapped.UNIT, wrapped.SHAPES["story"][1] * wrapped.UNIT)  # 1080x1920
@@ -340,27 +340,9 @@ def _slide_bit_frame(slide: str, persona_name: str, accent: Colour, tick: int,
         prev_action, prev_dur = routine[(idx - 1) % len(routine)]
         prev = bitmoves.frame(prev_action, _bitmoves_ctx(prev_action, max(0, prev_dur - 1), tick - beat - 1))
         k = bitmoves.ease((beat + 1) / (BIT_BLEND_FRAMES + 1))
-        pose = bitmoves.steady(bitart.between(prev.pose, pose, k))
+        pose = bitart.between(prev.pose, pose, k)
 
     return bitart.Frame(bitart.themed(pose, accent), effects), None, False
-
-
-_BIT_CACHE: dict[tuple, QImage] = {}
-_BIT_CACHE_MAX = 512
-
-
-def _hidpi_bit_image(slide: str, persona_name: str, accent: Colour, tick: int, night: bool = False) -> QImage:
-    frame, jetpack, airborne = _slide_bit_frame(slide, persona_name, accent, tick, night=night)
-    key = (frame.pose, bitpet.effects_key(frame), jetpack, airborne)
-    cached = _BIT_CACHE.get(key)
-    if cached is not None:
-        return cached
-    base_img, _ = bitpet._base_sprite(frame, airborne)
-    img = base_img
-    if len(_BIT_CACHE) >= _BIT_CACHE_MAX:
-        _BIT_CACHE.pop(next(iter(_BIT_CACHE)))
-    _BIT_CACHE[key] = img
-    return img
 
 
 def _draw_spotlight_bit(
@@ -379,7 +361,7 @@ def _draw_spotlight_bit(
 ) -> None:
     """Draw Bit standing freely in a warm atmospheric studio spotlight — NO circle cage."""
     tick = int(max(0.0, t) * BIT_FPS)
-    img = _hidpi_bit_image(slide, persona_name, accent, tick, night=night)
+    frame, jet, airborne = _slide_bit_frame(slide, persona_name, accent, tick, night=night)
     pop = 0.88 + 0.12 * _ease_out_back(_clamp01(progress / 0.45)) if progress < 0.45 else 1.0
 
     p.save()
@@ -409,13 +391,10 @@ def _draw_spotlight_bit(
     p.setPen(QPen(_alpha(glow_col, 56), 1.0))
     p.drawEllipse(QPointF(cx, foot_y + 2.0), scale_h * 0.40, scale_h * 0.07)
 
-    # Draw crisp 2x HiDPI Bit centered above the plinth
-    aspect = img.width() / max(1.0, float(img.height()))
-    target_h = scale_h * pop
-    target_w = target_h * aspect
-    dst = QRectF(cx - target_w / 2.0, cy - target_h / 2.0, target_w, target_h)
-    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-    p.drawImage(dst, img)
+    # Bit over the plinth, its box's middle at (cx, cy), drawn at the size it is
+    k = scale_h * pop / bitfine.BOX[1]
+    p.translate(cx, cy + (bitfine.BOX[1] / 2 - 1) * k)
+    bitfine.paint(p, frame, k, jet=jet, shadow=not airborne)
     p.restore()
 
 

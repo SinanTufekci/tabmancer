@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QStatusBar
 
 from tabmancer import bitart, bitmoves
 from tabmancer.config import merge_json, read_json
-from tabmancer.desktop import bitpet, look
+from tabmancer.desktop import bitfine, bitpet, look
 from tabmancer.sessions import Exit, Session
 
 look.fonts_for_offscreen()
@@ -454,8 +454,9 @@ def test_a_still_bit_is_one_picture_made_once(qapp):
     again_key, again = sprites.get(bit.picture(ACCENT))
     assert again_key == key and again is first and len(sprites.kept) == 1
     logical = first.deviceIndependentSize()
-    assert (round(logical.width()), round(logical.height())) == (bitpet.SPRITE_W, bitpet.SPRITE_H) == (66, 48)
-    assert first.devicePixelRatio() == float(bitpet.RENDER_SCALE)
+    box = QRect(0, 0, bitpet.SPRITE_W, bitpet.SPRITE_H)  # its own; its picture reaches out of it, for light and flames
+    assert box.size() == QSize(66, 48) and logical.toSize() == bitfine.around(box).size()
+    assert first.devicePixelRatio() == bitpet.RENDER_SCALE
     image = first.toImage()
     assert image.pixelColor(0, 0).alpha() == 0  # clear where nothing is drawn
     assert any(image.pixelColor(x, y).alpha() == 255 for x in range(image.width()) for y in range(image.height()))
@@ -621,7 +622,7 @@ def test_bit_starts_on_the_sessions_floor_drawn_over_the_window_with_no_panel_of
     assert feet(pet) == floor_of(host, "Sessions") and pet.at.left() == panel.left() and pet.life.on == "dock-sessions"
     assert pet.size() == QSize(0, 0) and pet.parentWidget() is host  # no panel, nothing of it to see
     kids = [kid for kid in host.children() if isinstance(kid, QWidget)]
-    assert kids[-4:] == [pet.stage.glow, bit, pet.stage.card, pet.stage.speech]  # over everything else, its words over all
+    assert kids[-5:] == [pet.stage.glow, pet.stage.picture, bit, pet.stage.card, pet.stage.speech]  # over everything else, its words over all
 
 
 def test_bits_words_are_a_bubble_in_the_ui_font_numbers_and_all(qapp, stage):
@@ -1035,7 +1036,7 @@ def test_the_light_is_under_bit_and_over_the_panels_and_drawn_in_the_accent_on_t
     pet.set_motion("off")
     handle, own = lift(host, pet)
     kids = [kid for kid in host.children() if isinstance(kid, QWidget)]
-    assert kids[-4:] == [pet.stage.glow, pet.stage.bit, pet.stage.card, pet.stage.speech]
+    assert kids[-5:] == [pet.stage.glow, pet.stage.picture, pet.stage.bit, pet.stage.card, pet.stage.speech]
     teams = in_window(host, host.docks["Teams"])
     over = hold(host, own, teams.center().x(), floor_of(host, "Teams"))
     QTest.mouseMove(handle, over)
@@ -1283,8 +1284,8 @@ def test_a_panel_raised_brings_its_tab_to_the_front_and_only_then_is_bit_raised_
         sessions.raise_()
         qapp.processEvents()
         assert seen[-1:] == [True]  # its tab to the front
-        assert [kid for kid in host.children() if isinstance(kid, QWidget)][-4:] == [
-            stage.glow, stage.bit, stage.card, stage.speech]
+        assert [kid for kid in host.children() if isinstance(kid, QWidget)][-5:] == [
+            stage.glow, stage.picture, stage.bit, stage.card, stage.speech]
         moved = []
         stage.moved.connect(lambda: moved.append(1))
         host.resize(600, 450)  # the window resized: drawn again, once the layout settled
@@ -1310,15 +1311,12 @@ _columns: dict = {}
 
 
 def drawn(frame) -> tuple[int, int]:
-    """The first and last logical column of Bit's picture with anything drawn on it."""
-    key = (frame.pose, bitpet.effects_key(frame))
-    if key not in _columns:
-        pm = bitpet.sprite(frame)
-        dpr = max(1, round(pm.devicePixelRatio()))
-        image = pm.toImage()
-        cols = [x // dpr for x in range(image.width()) if any(image.pixelColor(x, y).alpha() for y in range(image.height()))]
-        _columns[key] = (min(cols), max(cols)) if cols else (bitpet.SPRITE_W, -1)
-    return _columns[key]
+    """The first and last column of its box Bit itself is drawn on (its light and its Z's go a little further). Its own
+    pixels have one round them, to be caught more easily: that one is taken off."""
+    if frame.pose not in _columns:
+        own = bitfine.Sprite(frame.pose, 1.0).own.boundingRect().translated(-bitfine.OVER[0], 0)
+        _columns[frame.pose] = (own.left() + 1, own.right() - 1)
+    return _columns[frame.pose]
 
 
 def test_the_slim_moves_are_the_ones_that_stay_in_their_columns(qapp):
@@ -2072,3 +2070,41 @@ def test_a_questions_words(asked, said):
 def test_a_session_idle_or_at_work_is_no_reason_to_call(state):
     at_rest = Session("s", Path("s.jsonl"), exit=Exit.RUNNING, live_state=state)
     assert bitpet.mood([at_rest])[1] == 0 and bitpet.questions([at_rest]) == {}
+
+
+def test_in_the_air_its_flames_are_seen_under_bit_and_take_no_click(qapp, stage):
+    """They reach out of Bit's own box, and the window shows all of them (they were cut off at Bit's own pixels: hardly
+    anything was left of them); what is under them still gets its clicks."""
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    wide, high = pet.room()
+    assert pet.life.start_hover(wide, high, air_spot=(wide * 0.6, high * 0.5), hold_frames=60)
+    for _ in range(30):
+        pet.step()
+        pet.ticker.stop()
+    assert pet.life.jetpack_state()[0] > 0.9  # under way
+    pet.stage.glow.clear_puffs()
+    image, own = host.grab().toImage(), pet.stage.bit.mask().translated(pet.at.topLeft())
+    flames = [QPoint(x, y) for y in range(pet.at.bottom() - 8, pet.at.bottom() + 14)
+              for x in range(pet.at.left() - 6, pet.at.right() + 6)
+              if not own.contains(QPoint(x, y)) and image.pixelColor(x, y).red() > 200
+              and image.pixelColor(x, y).red() - image.pixelColor(x, y).blue() > 90]
+    assert len(flames) > 20
+    picture = pet.stage.picture
+    assert picture.geometry() == bitfine.around(pet.at) and pet.stage.bit.geometry() == pet.at
+    assert picture.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    assert not {host.childAt(at) for at in flames} & {picture, pet.stage.bit}
+
+
+def test_under_way_a_line_comes_out_of_each_flame_and_goes_on_from_where_it_was(qapp, stage):
+    _host, pet, _ = stage()
+    settle(qapp, pet)
+    wide, high = pet.room()
+    assert pet.life.start_hover(wide, high, air_spot=(wide * 0.9, high * 0.3), hold_frames=60)
+    for _ in range(60):
+        pet.step()
+        pet.ticker.stop()
+    hot = [line for line in pet.stage.glow.trails if line[6] == 3.0]
+    assert len(hot) >= 10 and len(hot) % 2 == 0
+    assert all(tuple(old[2:4]) == tuple(new[0:2]) for old, new in zip(hot, hot[2:], strict=False))  # two unbroken ones
+    assert hot[0][4] < hot[-1][4] and hot[0][5] < hot[-1][5]  # cooler and thinner the older

@@ -70,7 +70,6 @@ from PySide6.QtGui import (
     QFontMetrics,
     QHideEvent,
     QHoverEvent,
-    QImage,
     QLinearGradient,
     QMouseEvent,
     QPainter,
@@ -83,7 +82,6 @@ from PySide6.QtGui import (
     QRegion,
     QShowEvent,
     QTransform,
-    qRgba,
 )
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QWidget
 
@@ -92,16 +90,15 @@ from ..config import merge_json, read_json
 from ..rowwords import SPINNING
 from ..sessions import NO_WORDS, PLAN_READY, Exit, Session
 from ..viewmodel import at_limit, state_of
-from . import look
+from . import bitfine, look
 
 if TYPE_CHECKING:
     from .peek import Peek
 
 FPS = 30
 FRAME_MS = 1000 // FPS
-CELL = (6, 12)  # the window's Bit, 66x48 logical (bitart.size), rendered at 2x HiDPI for crispness
-RENDER_SCALE = 2
-RENDER_CELL = (CELL[0] * RENDER_SCALE, CELL[1] * RENDER_SCALE)
+CELL = bitfine.CELL  # the window's Bit: its own box is 66x48 (bitart.size), its picture larger (bitfine.OVER)
+RENDER_SCALE = 2.0  # a picture for no one screen: twice as sharp as it is large
 SPRITE_W, SPRITE_H = bitart.size(CELL)
 LAND_FRAMES = 7  # frames of landing squash & rebound after a hop or drop (not in calm / motion off)
 OCTANT = CELL[0] / 2  # screen pixels a terminal octant pixel, which bitmoves' speeds go in
@@ -151,7 +148,7 @@ FLOOR_PROPERTY = "bitFloor"  # a panel's own floor, when it says (a dock propert
 ROOM_LEFT, ROOM_RIGHT = "bitLeft", "bitRight"  # the room its title strip leaves Bit (dock properties: x in the dock)
 WINDOW_FLOOR = "window"  # the window's bottom, over the key bar, all across: always a floor
 HOME = ("dock-sessions", 0.0)  # where Bit is before it was ever dropped: the Sessions panel's floor, at its left end
-SLIM_FROM, SLIM_TO = 11, 55  # the columns of its 66 px picture a slim move draws on (measured over every pose)
+SLIM_FROM, SLIM_TO = 10, 55  # the columns of its 66 px box a slim move draws Bit on (measured over every pose; its light goes on)
 SLIM = frozenset(("idle", "look", "tap", "coffee", "sit", "walk", "carry", "work", "think", "read", "fix", "spin",
                   "worried", "nod", "sleep"))  # the moves that stay in those columns: the others reach out past them
 SLIM_INSTEAD = {"yawn": "nod", "wake": "look", "jump": "look", "dizzy": "worried", "stretch": "idle",
@@ -2227,381 +2224,48 @@ def effects_key(frame: bitart.Frame) -> tuple:
 
 
 class Sprites:
-    """Bit's pictures, each made once: a still Bit, a blink and the poses a move comes round to are drawn again
-    from here (bitmoves.steady makes poses repeat). Base figures (with rim, glows and hit-mask) are kept apart
-    from jetpack flame overlays so flame phases reuse the base render with zero extra SDF or mask work."""
+    """Bit's pictures (bitfine), each made once: a still Bit, a blink and the poses a move comes round to are drawn again
+    from here (bitmoves.steady makes poses repeat). A pose itself, and which of its pixels are Bit's own, is kept apart
+    from what goes round it (flames, a shadow, Z's), so a flame's flicker does not draw Bit again."""
 
-    def __init__(self, most: int = 900) -> None:
+    def __init__(self, most: int = 240) -> None:
         self.most = most
         self.kept: dict[tuple, QPixmap] = {}
         self.masks: dict[tuple, QRegion] = {}
-        self.bases: dict[tuple, tuple[QImage, QRegion]] = {}
+        self.bases: dict[tuple, bitfine.Sprite] = {}
 
-    def get(
-        self,
-        frame: bitart.Frame,
-        jetpack: tuple[float, int, int] | None = None,
-        *,
-        airborne: bool = False,
-    ) -> tuple[tuple, QPixmap]:
-        ekey = effects_key(frame)
+    def get(self, frame: bitart.Frame, jetpack: bitfine.Jet | None = None, *, airborne: bool = False,
+            ratio: float = RENDER_SCALE) -> tuple[tuple, QPixmap]:
+        """A frame as a picture for a screen with so many pixels a pixel (ratio), larger than Bit's own box
+        (bitfine.around says where it goes)."""
         hide_shadow = airborne or (jetpack is not None and frame.pose.lift >= 5.0)
-        key = (frame.pose, ekey, jetpack, hide_shadow)
+        key = (frame.pose, effects_key(frame), jetpack, hide_shadow, ratio)
         pixmap = self.kept.get(key)
         if pixmap is not None:
             return key, pixmap
-        bkey = (frame.pose, ekey, hide_shadow)
-        base = self.bases.get(bkey)
+        base = self.bases.get((frame.pose, ratio))
         if base is None:
             if len(self.bases) >= self.most:
                 del self.bases[next(iter(self.bases))]
-            base = self.bases[bkey] = _base_sprite(frame, hide_shadow)
-        base_image, base_mask = base
-        if jetpack is not None:
-            image = base_image.copy()
-            _paint_jetpack(image, frame.pose, jetpack)
-        else:
-            image = base_image
-        pixmap = QPixmap.fromImage(image)
-        pixmap.setDevicePixelRatio(float(RENDER_SCALE))
+            base = self.bases[frame.pose, ratio] = bitfine.Sprite(frame.pose, ratio)
         if len(self.kept) >= self.most:
             old = next(iter(self.kept))
             del self.kept[old]
             self.masks.pop(old, None)
-        self.kept[key] = pixmap
-        self.masks[key] = base_mask
+        pixmap = self.kept[key] = base.picture(frame.effects, jetpack, not hide_shadow)
+        self.masks[key] = base.own.translated(-bitfine.OVER[0], -bitfine.OVER[1])
         return key, pixmap
 
     def mask(self, key: tuple) -> QRegion:
-        """Bit's own pixels in a picture made here, in logical sprite pixels (a click beside them goes to what is
+        """Bit's own pixels in a picture made here, from its box's corner (a click beside them goes to what is
         under it)."""
-        made = self.masks.get(key)
-        if made is None:
-            pixmap = self.kept.get(key)
-            made = self.masks[key] = _logical_mask(pixmap) if pixmap is not None else QRegion()
-        return made
+        return self.masks.get(key, QRegion())
 
 
-def _inv_affine(m: tuple[float, float, float, float, float, float], u: float, v: float) -> tuple[float, float]:
-    """Invert a bitart._Space affine map (screen -> design) to get exact screen coords under tilt & lean."""
-    ax, bx, cx, ay, by, cy = m
-    det = ax * by - bx * ay
-    du, dv = u - cx, v - cy
-    return (by * du - bx * dv) / det, (-ay * du + ax * dv) / det
-
-
-def _face_screen(space: bitart._Space, fx: float, fy: float) -> tuple[float, float] | None:
-    """Exact screen coords of a point (fx, fy) on Bit's curved front visor."""
-    u = max(-1.0, min(1.0, (fx - 55.0) / 35.0))
-    at = math.asin(u)
-    if math.cos(at + space.head_round) < 0.05:
-        return None
-    hx = 55.0 + 35.0 * math.sin(at + space.head_round) * space.head_across
-    return _inv_affine(space._head, hx, fy)
-
-
-def _paint_glows(image: QImage, pose: bitart.Pose) -> None:
-    """Soft additive glows on the 2x HiDPI desktop sprite: beacon orb, chest LED, visor eye halo, and laptop
-    screen reflection on the lower visor."""
-    space = bitart._Space(pose, RENDER_CELL)
-    painter = QPainter(image)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
-    painter.setPen(Qt.PenStyle.NoPen)
-
-    facing_front = abs(pose.turn % 360) < 82 or abs(pose.turn % 360) > 278
-
-    # Soft eye halo inside the visor
-    if facing_front and pose.eyes not in ("closed", "blink", "x"):
-        lx, ly = pose.look
-        shift = {"left": (-3, 0), "right": (3, 0), "up": (0, -3), "down": (0, 4)}.get(pose.eyes, (0, 0))
-        kind = {"left": "open", "right": "open", "up": "open", "down": "open"}.get(pose.eyes, pose.eyes)
-        eye_col = (244, 112, 148) if kind == "heart" else (255, 214, 88) if kind == "star" else (110, 210, 255)
-        rad = 8.0 if kind in ("wide", "star", "heart") else 6.5
-        for ex in (45.0, 65.0):
-            pt = _face_screen(space, ex + lx + shift[0], 41.0 + ly + shift[1])
-            if pt is None:
-                continue
-            grad = QRadialGradient(QPointF(*pt), rad)
-            grad.setColorAt(0.0, QColor(*eye_col, 48))
-            grad.setColorAt(0.55, QColor(*eye_col, 16))
-            grad.setColorAt(1.0, QColor(*eye_col, 0))
-            painter.setBrush(grad)
-            painter.drawEllipse(QPointF(*pt), rad, rad)
-
-    # Soft cyan laptop screen glow on lower visor
-    if facing_front and pose.prop == "laptop":
-        vp = _face_screen(space, 55.0, 50.5)
-        if vp is not None:
-            pulse = 0.72 + 0.28 * pose.chest
-            grad = QRadialGradient(QPointF(vp[0], vp[1] + 2.0), 17.0)
-            grad.setColorAt(0.0, QColor(110, 210, 255, round(64 * pulse)))
-            grad.setColorAt(0.55, QColor(80, 185, 240, round(24 * pulse)))
-            grad.setColorAt(1.0, QColor(80, 185, 240, 0))
-            painter.setBrush(grad)
-            painter.drawEllipse(QPointF(*vp), 18.0, 9.0)
-
-    # Antenna beacon halo
-    tip = bitart._antenna_tip(pose)
-    tip = (55 + space.turned(tip[0] - 55)[0], tip[1])
-    bx, by = _inv_affine(space._head, tip[0], tip[1])
-    if pose.beacon > 0.15:
-        rad = 13.0 * (0.65 + 0.5 * pose.beacon)
-        grad = QRadialGradient(QPointF(bx, by), rad)
-        grad.setColorAt(0.0, QColor(*pose.beacon_colour, round(125 * pose.beacon)))
-        grad.setColorAt(0.45, QColor(*pose.beacon_colour, round(48 * pose.beacon)))
-        grad.setColorAt(1.0, QColor(*pose.beacon_colour, 0))
-        painter.setBrush(grad)
-        painter.drawEllipse(QPointF(bx, by), rad, rad)
-
-    # Chest LED halo
-    if pose.chest > 0.2 and facing_front:
-        cx_d = 55.0 + 17.5 * math.sin(space.body_round) * space.body_across
-        cx, cy = _inv_affine(space._body, cx_d, 66.0)
-        rad = 9.5 * (0.6 + 0.45 * pose.chest)
-        grad = QRadialGradient(QPointF(cx, cy), rad)
-        grad.setColorAt(0.0, QColor(*pose.chest_colour, round(85 * pose.chest)))
-        grad.setColorAt(0.5, QColor(*pose.chest_colour, round(30 * pose.chest)))
-        grad.setColorAt(1.0, QColor(*pose.chest_colour, 0))
-        painter.setBrush(grad)
-        painter.drawEllipse(QPointF(cx, cy), rad, rad)
-
-    painter.end()
-
-
-def _logical_mask(pixmap: QPixmap) -> QRegion:
-    """Hit-test mask in logical sprite coords (SPRITE_W x SPRITE_H), ignoring faint outer glow halos."""
-    image = pixmap.toImage().convertToFormat(QImage.Format.Format_Alpha8)
-    dpr = max(1, round(pixmap.devicePixelRatio()))
-    w, h = image.width() // dpr, image.height() // dpr
-    stride = image.bytesPerLine()
-    raw = bytes(image.constBits())
-    mask_data = bytearray(w * h)
-    for ly in range(h):
-        for lx in range(w):
-            y0, x0 = ly * dpr, lx * dpr
-            hit = False
-            for dy in range(dpr):
-                off = (y0 + dy) * stride + x0
-                for dx in range(dpr):
-                    if raw[off + dx] >= 150:
-                        hit = True
-                        break
-                if hit:
-                    break
-            if hit:
-                mask_data[ly * w + lx] = 1
-    mask_img = QImage(bytes(mask_data), w, h, w, QImage.Format.Format_Indexed8)
-    mask_img.setColorTable([qRgba(0, 0, 0, 0), qRgba(255, 255, 255, 255)])
-    return QRegion(QPixmap.fromImage(mask_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)).mask())
-
-
-def _paint_jetpack(image: QImage, pose: bitart.Pose, jetpack: tuple[float, int, int]) -> None:
-    """Draw Bit's twin-nozzle metallic jetpack with smooth 3D-projected pods and thrust-reactive plasma/fire plumes."""
-    thrust, phase_i, _direction = jetpack
-    phase = phase_i * 1.4
-    space = bitart._Space(pose, RENDER_CELL)
-    painter = QPainter(image)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-    lean_rad = math.radians(pose.lean)
-    down_x, down_y = -math.sin(lean_rad), math.cos(lean_rad)
-    right_x, right_y = math.cos(lean_rad), math.sin(lean_rad)
-    accent = pose.chest_colour
-    hover_mode = thrust <= 0.78
-
-    # Project both pods smoothly in 3D behind Bit's torso so turns and 360-degree spins never pop
-    pods: list[tuple[float, float, float]] = []
-    for pod_x in (-12.5, 12.5):
-        tx, tz = space.turned(pod_x, -14.5)
-        px, py = _inv_affine(space._body, 55.0 + tx, 64.5)
-        pods.append((tz, px, py))
-    pods.sort(key=lambda item: item[0])  # draw farther pod first
-
-    nozzles: list[tuple[float, float, float]] = []
-    for tz, px, py in pods:
-        mode = (QPainter.CompositionMode.CompositionMode_SourceOver
-                if tz > 2.5 else QPainter.CompositionMode.CompositionMode_DestinationOver)
-        painter.setCompositionMode(mode)
-        painter.save()
-        painter.translate(px, py)
-        painter.rotate(pose.lean)
-        painter.setPen(QColor(14, 17, 23, 240))
-        painter.setBrush(QColor(138, 149, 164))
-        painter.drawRoundedRect(QRectF(-4.6, -7.8, 9.2, 14.0), 3.0, 3.0)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(*accent))
-        painter.drawRect(QRectF(-3.6, -2.0, 7.2, 2.8))
-        painter.setBrush(QColor(220, 229, 240, 185))
-        painter.drawRect(QRectF(-3.0, -6.5, 1.8, 10.6))
-        painter.setPen(QColor(14, 17, 23, 245))
-        painter.setBrush(QColor(64, 72, 86))
-        bell = QPolygonF([QPointF(-2.8, 5.8), QPointF(2.8, 5.8), QPointF(4.2, 9.2), QPointF(-4.2, 9.2)])
-        painter.drawPolygon(bell)
-        painter.restore()
-        nozzles.append((tz, px + down_x * 9.2, py + down_y * 9.2))
-
-    if thrust > 0.05:
-        for idx, (tz, nx, ny) in enumerate(nozzles):
-            mode = (QPainter.CompositionMode.CompositionMode_SourceOver
-                    if tz > 2.5 else QPainter.CompositionMode.CompositionMode_DestinationOver)
-            painter.setCompositionMode(mode)
-            flicker = 0.86 + 0.22 * math.sin(phase * 3.1 + idx * 2.1)
-            flame_len = (9.0 + 13.0 * thrust) * flicker
-            flame_w = (3.4 + 2.3 * thrust) * (0.92 + 0.1 * math.cos(phase * 2.3 + idx))
-            tip_x, tip_y = nx + down_x * flame_len, ny + down_y * flame_len
-            mid_x, mid_y = nx + down_x * (flame_len * 0.45), ny + down_y * (flame_len * 0.45)
-
-            rad = 9.5 + 8.5 * thrust
-            glow = QRadialGradient(QPointF(mid_x, mid_y), rad)
-            if hover_mode:
-                glow.setColorAt(0.0, QColor(125, 220, 255, round(155 * min(1.0, thrust))))
-                glow.setColorAt(0.5, QColor(255, 165, 85, round(65 * min(1.0, thrust))))
-                glow.setColorAt(1.0, QColor(90, 195, 255, 0))
-            else:
-                glow.setColorAt(0.0, QColor(255, 165, 85, round(160 * min(1.0, thrust))))
-                glow.setColorAt(0.5, QColor(235, 105, 55, round(78 * min(1.0, thrust))))
-                glow.setColorAt(1.0, QColor(90, 195, 255, 0))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(glow)
-            painter.drawEllipse(QPointF(mid_x, mid_y), rad, rad)
-
-            outer = QPolygonF([
-                QPointF(nx - right_x * flame_w, ny - right_y * flame_w),
-                QPointF(nx + right_x * flame_w, ny + right_y * flame_w),
-                QPointF(tip_x + right_x * math.sin(phase * 4 + idx) * 1.4,
-                        tip_y + right_y * math.sin(phase * 4 + idx) * 1.4),
-            ])
-            painter.setBrush(QColor(255, 148, 72, 230) if hover_mode else QColor(255, 124, 52, 242))
-            painter.drawPolygon(outer)
-
-            iw = flame_w * 0.65
-            mid_poly = QPolygonF([
-                QPointF(nx - right_x * iw, ny - right_y * iw),
-                QPointF(nx + right_x * iw, ny + right_y * iw),
-                QPointF(nx + down_x * (flame_len * 0.68), ny + down_y * (flame_len * 0.68)),
-            ])
-            painter.setBrush(QColor(150, 232, 255, 245) if hover_mode else QColor(255, 224, 118, 250))
-            painter.drawPolygon(mid_poly)
-
-            cw = flame_w * 0.38
-            core_poly = QPolygonF([
-                QPointF(nx - right_x * cw, ny - right_y * cw),
-                QPointF(nx + right_x * cw, ny + right_y * cw),
-                QPointF(nx + down_x * (flame_len * 0.40), ny + down_y * (flame_len * 0.40)),
-            ])
-            painter.setBrush(QColor(238, 252, 255, 255))
-            painter.drawPolygon(core_poly)
-    painter.end()
-
-
-def _rows_mask(out_rows: list[bytearray], shadow_idx: int, w: int, h: int, y0: int, y1: int) -> QRegion:
-    """Fast logical hit-test mask (SPRITE_W x SPRITE_H) built directly from rimmed palette rows (skips
-    QPixmap->QImage Alpha8 roundtrip and ignores ground shadow & faint outer glow halos)."""
-    dpr = RENDER_SCALE
-    lw, lh = w // dpr, h // dpr
-    mask_data = bytearray(lw * lh)
-    ly0, ly1 = max(0, y0 // dpr), min(lh, (y1 + dpr - 1) // dpr)
-    for ly in range(ly0, ly1):
-        r0 = out_rows[ly * dpr]
-        r1 = out_rows[ly * dpr + 1] if ly * dpr + 1 < h else r0
-        row_off = ly * lw
-        for lx in range(lw):
-            x0 = lx * dpr
-            p0 = r0[x0]
-            p1 = r0[x0 + 1]
-            p2 = r1[x0]
-            p3 = r1[x0 + 1]
-            if ((p0 and p0 != shadow_idx) or (p1 and p1 != shadow_idx)
-                    or (p2 and p2 != shadow_idx) or (p3 and p3 != shadow_idx)):
-                mask_data[row_off + lx] = 1
-    # 1px 4-neighbor dilation around Bit's silhouette makes grabbing while flying/moving much more forgiving
-    dilated = bytearray(mask_data)
-    for ly in range(ly0, ly1):
-        row_off = ly * lw
-        for lx in range(lw):
-            if mask_data[row_off + lx]:
-                if lx > 0:
-                    dilated[row_off + lx - 1] = 1
-                if lx + 1 < lw:
-                    dilated[row_off + lx + 1] = 1
-                if ly > 0:
-                    dilated[row_off - lw + lx] = 1
-                if ly + 1 < lh:
-                    dilated[row_off + lw + lx] = 1
-    mask_img = QImage(bytes(dilated), lw, lh, lw, QImage.Format.Format_Indexed8)
-    mask_img.setColorTable([qRgba(0, 0, 0, 0), qRgba(255, 255, 255, 255)])
-    return QRegion(QPixmap.fromImage(mask_img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)).mask())
-
-
-def _base_sprite(frame: bitart.Frame, hide_shadow: bool) -> tuple[QImage, QRegion]:
-    """Base 2x HiDPI image (silhouette rim, ground shadow, additive glows) and its logical hit-test mask."""
-    palette, rows = bitart.indexed(frame, RENDER_CELL)
-    w, h = len(rows[0]), len(rows)
-    shadow_idx = next((i for i, colour in enumerate(palette) if colour == bitart.SHADOW), -1)
-    rim_idx = len(palette)
-    blank = bytes(w)
-
-    non_empty = [y for y, row in enumerate(rows) if row != blank]
-    out_rows = [bytearray(row) for row in rows]
-    if non_empty:
-        y_first, y_last = max(0, non_empty[0] - 1), min(h - 1, non_empty[-1] + 1)
-        x_bounds: list[tuple[int, int]] = []
-        for row in rows:
-            if row == blank:
-                x_bounds.append((w, 0))
-            else:
-                x_bounds.append((len(row) - len(row.lstrip(b"\x00")), len(row.rstrip(b"\x00"))))
-        for y in range(y_first, y_last + 1):
-            row = rows[y]
-            out = out_rows[y]
-            prev_row = rows[y - 1] if y > 0 else None
-            next_row = rows[y + 1] if y + 1 < h else None
-            lo, hi = x_bounds[y]
-            if prev_row is not None:
-                plo, phi = x_bounds[y - 1]
-                lo, hi = min(lo, plo), max(hi, phi)
-            if next_row is not None:
-                nlo, nhi = x_bounds[y + 1]
-                lo, hi = min(lo, nlo), max(hi, nhi)
-            if lo >= hi:
-                continue
-            xa, xb = max(0, lo - 1), min(w, hi + 1)
-            for x in range(xa, xb):
-                if row[x] == 0 and (
-                    (x > 0 and (nb := row[x - 1]) != 0 and nb != shadow_idx)
-                    or (x + 1 < w and (nb := row[x + 1]) != 0 and nb != shadow_idx)
-                    or (prev_row is not None and (nb := prev_row[x]) != 0 and nb != shadow_idx)
-                    or (next_row is not None and (nb := next_row[x]) != 0 and nb != shadow_idx)
-                ):
-                    out[x] = rim_idx
-        hit_mask = _rows_mask(out_rows, shadow_idx, w, h, y_first, y_last + 1)
-    else:
-        hit_mask = QRegion()
-
-    shadow_rgba = 0 if hide_shadow else qRgba(4, 6, 10, 105)
-    table = [
-        qRgba(0, 0, 0, 0) if colour is None else (shadow_rgba if i == shadow_idx else qRgba(*colour, 255))
-        for i, colour in enumerate(palette)
-    ]
-    table.append(qRgba(14, 17, 23, 185))
-    indexed = QImage(b"".join(out_rows), w, h, w, QImage.Format.Format_Indexed8)
-    indexed.setColorTable(table)
-    image = indexed.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
-    _paint_glows(image, frame.pose)
-    return image, hit_mask
-
-
-def sprite(frame: bitart.Frame, jetpack: tuple[float, int, int] | None = None) -> QPixmap:
-    """A frame as a 2x HiDPI picture (66x48 logical, 132x96 physical), clear where nothing is drawn: crisp
-    silhouette rim, soft translucent ground shadow, subtle beacon/chest/visor glows, and optional jetpack."""
+def sprite(frame: bitart.Frame, jetpack: bitfine.Jet | None = None) -> QPixmap:
+    """A frame as a picture (Sprites.get), not kept."""
     hide_shadow = jetpack is not None and frame.pose.lift >= 5.0
-    image, _ = _base_sprite(frame, hide_shadow)
-    if jetpack is not None:
-        _paint_jetpack(image, frame.pose, jetpack)
-    pixmap = QPixmap.fromImage(image)
-    pixmap.setDevicePixelRatio(float(RENDER_SCALE))
-    return pixmap
+    return bitfine.Sprite(frame.pose, RENDER_SCALE).picture(frame.effects, jetpack, not hide_shadow)
 
 
 def held_picture(card: QPixmap) -> QPixmap:
@@ -2803,9 +2467,36 @@ def single(owner: QObject, then) -> QTimer:
     return made
 
 
+class BitPicture(QWidget):
+    """Bit as it is seen over the window: its picture, with its light and its flames, larger than Bit's own box. Never
+    taking a click (BitSprite does)."""
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.pixmap: QPixmap | None = None
+        self.shown: tuple | None = None
+        self.hide()
+
+    def show_at(self, at: QRect, pixmap: QPixmap, key: tuple) -> None:
+        if key != self.shown:
+            self.shown, self.pixmap = key, pixmap
+            self.update()
+        if self.geometry() != at:
+            self.setGeometry(at)
+        self.show()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if self.pixmap is not None:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            painter.drawPixmap(QRectF(self.rect()), self.pixmap, QRectF(self.pixmap.rect()))
+            painter.end()
+
+
 class BitSprite(QWidget):
-    """Bit over the window: as big as its picture, and there only on Bit's own pixels (its mask), so a click
-    beside Bit goes to what is under it. Pressed, dragged and let go with the left button (where on the screen):
+    """Bit to the mouse: its own box, and there only on Bit's own pixels (its mask), so a click beside Bit goes to
+    what is under it; what is seen of it is BitPicture's. Pressed, dragged and let go with the left button (where on the screen):
     the pet tells a click from a drag."""
 
     pressed = Signal(QPoint)
@@ -2818,30 +2509,22 @@ class BitSprite(QWidget):
 
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)
-        self.pixmap: QPixmap | None = None
         self.shown: tuple | None = None
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.hide()
 
-    def show_at(self, at: QRect, pixmap: QPixmap, key: tuple, mask: QRegion) -> None:
+    def show_at(self, at: QRect, key: tuple, mask: QRegion) -> None:
         if key != self.shown:
-            self.shown, self.pixmap = key, pixmap
+            self.shown = key
+            mask = mask.intersected(QRect(QPoint(0, 0), at.size()))
             if mask.isEmpty():
                 self.clearMask()
             else:
                 self.setMask(mask)
-            self.update()
         if self.geometry() != at:
             self.setGeometry(at)
         self.show()
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        if self.pixmap is not None:
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            painter.drawPixmap(self.rect(), self.pixmap)
-            painter.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
@@ -2903,6 +2586,7 @@ class CardPicture(QWidget):
 
 
 GLOW_MS = {"full": 160, "calm": 280}  # the floors' light fades in and out this long (motion off: at once)
+HOT = 170.0  # how clear a flame's line is as it leaves it
 GLOW_REACH = 16  # pixels the soft edge goes up from the line Bit's feet would go on
 GLOW_SIDE = 12  # ...and out to each side of where they would go
 GLOW_TONES = {"strip": (20, 28), "line": (120, 130), "feet": 240, "edge": 150}  # alphas: the floors, the one it lands on
@@ -2936,7 +2620,7 @@ class Glow(QWidget):
         self.colour = QColor(look.ACCENT)
         self.level = 0.0
         self.puffs: list[list[float]] = []  # world-space smoke/sparks: [x, y, r, alpha, vx, vy, kind]
-        self.trails: list[list[float]] = []  # speed streaks: [x0, y0, x1, y1, alpha, width, kind]
+        self.trails: list[list[float]] = []  # its flames' lines, and speed streaks: [x0, y0, x1, y1, alpha, width, kind]
         self.rings: list[list[float]] = []  # expanding shock-rings: [x, y, rad, max_rad, alpha, kind]
         self._puff_rect = QRect()
         self._lights_rect = QRect()
@@ -3033,12 +2717,16 @@ class Glow(QWidget):
             self.show()
         self.update(box)
 
-    def trail(self, x0: float, y0: float, x1: float, y1: float, *, plasma: bool = False, wind: bool = False) -> None:
-        """Spawn a sleek tapered motion streak behind Bit during glides, throws, or fast falls."""
+    def trail(self, x0: float, y0: float, x1: float, y1: float, *, plasma: bool = False, wind: bool = False,
+              hot: bool = False) -> None:
+        """Spawn a sleek tapered motion streak behind Bit during throws or fast falls; hot: a piece of the line a flame
+        of its jetpack leaves, which cools and thins out behind it."""
         self._ensure_canvas()
-        if len(self.trails) >= 22:
+        if len(self.trails) >= 56:
             del self.trails[0]
-        if wind:
+        if hot:
+            width, alpha, kind = 2.6, HOT, 3.0
+        elif wind:
             width, alpha, kind = 1.4, 130.0, 2.0
         elif plasma:
             width, alpha, kind = 3.0, 160.0, 1.0
@@ -3087,8 +2775,12 @@ class Glow(QWidget):
 
         alive_trails: list[list[float]] = []
         for tr in self.trails:
-            tr[4] -= 20.0
-            tr[5] = max(0.8, tr[5] * 0.88)
+            if tr[6] > 2.5:
+                tr[4] -= 9.0
+                tr[5] = max(0.5, tr[5] * 0.93)
+            else:
+                tr[4] -= 20.0
+                tr[5] = max(0.8, tr[5] * 0.88)
             if tr[4] > 10.0:
                 alive_trails.append(tr)
         self.trails = alive_trails
@@ -3198,6 +2890,18 @@ class Glow(QWidget):
                 if max(y0, y1) + pad < c_top or min(y0, y1) - pad > c_bottom:
                     continue
                 a = max(0, min(255, round(alpha)))
+                if kind > 2.5:  # from the flame's yellow to its orange as it cools
+                    warm = alpha / HOT
+                    col = QColor(255, round(118 + 104 * warm), round(58 + 76 * warm * warm), a)
+                    pen = QPen(QColor(255, 128, 58, round(a * 0.2)), width * 2.6)
+                    pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+                    painter.setPen(pen)
+                    painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+                    pen = QPen(col, width)
+                    pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+                    painter.setPen(pen)
+                    painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+                    continue
                 if kind > 1.5:
                     col = QColor(218, 232, 248, a)
                 elif kind > 0.5:
@@ -3220,14 +2924,16 @@ class Glow(QWidget):
                 if rx + rad + 3 < c_left or rx - rad - 3 > c_right or ry + rad + 3 < c_top or ry - rad - 3 > c_bottom:
                     continue
                 a = max(0, min(255, round(alpha)))
-                if kind > 1.5:
-                    # Perspective elliptical hover-cushion ripple beneath Bit's thrusters
-                    painter.setPen(QPen(QColor(135, 226, 255, a), 1.3))
-                    painter.drawEllipse(QPointF(rx, ry), rad, rad * 0.36)
-                else:
-                    col = QColor(140, 230, 255, a) if kind > 0.5 else QColor(255, 186, 98, a)
-                    painter.setPen(QPen(col, 1.6))
-                    painter.drawEllipse(QPointF(rx, ry), rad, rad)
+                # on the floor or on the air under its flames a ring lies flat, on a wall it stands; the wider, the
+                # thinner, a second one inside it
+                flat = rad * 0.34 if kind > 0.5 else rad
+                col = QColor(150, 224, 255, a) if kind > 0.5 else QColor(255, 186, 98, a)
+                painter.setPen(QPen(col, max(0.6, (1.3 if kind > 1.5 else 1.9) * (1 - 0.6 * rad / max(1.0, _max_r)))))
+                painter.drawEllipse(QPointF(rx, ry), rad, flat)
+                if rad > 9.0:
+                    col.setAlpha(round(a * 0.4))
+                    painter.setPen(QPen(col, 0.7))
+                    painter.drawEllipse(QPointF(rx, ry), rad * 0.66, flat * 0.66)
         if self.puffs:
             painter.setPen(Qt.PenStyle.NoPen)
             for px, py, rad, alpha, _vx, _vy, kind in self.puffs:
@@ -3236,13 +2942,22 @@ class Glow(QWidget):
                 a = max(0, min(255, round(alpha)))
                 if kind > 2.5:
                     painter.setBrush(QColor(246, 118, 156, a))
-                elif kind > 1.5:
-                    painter.setBrush(QColor(135, 228, 255, a))
-                elif kind > 0.5:
-                    painter.setBrush(QColor(255, 192, 92, a))
-                else:
-                    painter.setBrush(QColor(186, 198, 214, a))
-                painter.drawEllipse(QPointF(px, py), rad, rad)
+                    painter.drawEllipse(QPointF(px, py), rad, rad)
+                elif kind > 0.5:  # a spark: a short line the way it flies
+                    far = math.hypot(_vx, _vy) or 1.0
+                    long = 1.2 + rad * 1.3
+                    pen = QPen(QColor(150, 228, 255, a) if kind > 1.5 else QColor(255, 206, 112, a), max(0.7, rad * 0.62))
+                    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    painter.setPen(pen)
+                    painter.drawLine(QPointF(px, py), QPointF(px - _vx / far * long, py - _vy / far * long))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                else:  # smoke: thick in its middle, soft at its edge
+                    soft = QRadialGradient(QPointF(px, py - rad * 0.2), rad * 1.15)
+                    soft.setColorAt(0.0, QColor(206, 216, 230, a))
+                    soft.setColorAt(0.5, QColor(178, 190, 208, round(a * 0.7)))
+                    soft.setColorAt(1.0, QColor(150, 162, 182, 0))
+                    painter.setBrush(soft)
+                    painter.drawEllipse(QPointF(px, py), rad * 1.15, rad * 1.15)
         if has_lights:
             painter.setOpacity(self.level)
             quiet = look.qcolor(look.TEXT)
@@ -3320,6 +3035,7 @@ class Stage(QObject):
             (weakref.WeakMethod(extra_floors) if inspect.ismethod(extra_floors) else (lambda: extra_floors))
             if extra_floors is not None else None
         )
+        self.picture = BitPicture(window)
         self.bit = BitSprite(window)
         self.card = CardPicture(window)
         self.speech = Speech(window)
@@ -3388,7 +3104,8 @@ class Stage(QObject):
 
     def show(self, at: QRect, pixmap: QPixmap, key: tuple, mask: QRegion,
              held: tuple[QRect, float] | None, carried: QPixmap | None) -> None:
-        self.bit.show_at(at, pixmap, key, mask)
+        self.picture.show_at(bitfine.around(at, at.width() / SPRITE_W), pixmap, key)
+        self.bit.show_at(at, key, mask)
         if held is not None and carried is not None:
             self.card.show_at(held[0], carried, held[1])
         else:
@@ -3396,18 +3113,18 @@ class Stage(QObject):
         self.raise_all()
 
     def raise_all(self) -> None:
-        """Over the panels: spotlight backdrop behind Bit, floors' light, Bit over it, the picture in front of Bit,
+        """Over the panels: the floors' light, Bit over it, the picture in front of Bit,
         its words in front of all; keep floating interactive overlays (Quick Tour, Bit UpdateBubble) clickable
         above Bit's glow layer."""
         kids = [kid for kid in self.window().children() if isinstance(kid, QWidget)]
-        backdrops = [w for w in kids if w.isVisible() and w.objectName() == "bit-update-spotlight"]
         overlays = [w for w in kids if w.isVisible() and w.objectName() in OVER_BIT]
-        want = [*backdrops, self.glow, self.bit, self.card, self.speech, *overlays]
+        want = [self.glow, self.picture, self.bit, self.card, self.speech, *overlays]
         if kids[-len(want):] != want:
             for w in want:
                 w.raise_()
 
     def hide(self) -> None:
+        self.picture.hide()
         self.bit.hide()
         self.card.hide()
 
@@ -3464,7 +3181,7 @@ class Pet(QWidget):
         self._pet_strokes = 0
         self._pet_last_t = 0.0
         self._pet_cooldown_t = 0.0
-        self._prev_center: QPointF | None = None  # last drawn sprite center for smooth motion trails
+        self.burnt: list[QPointF] = []  # where its flames ended last frame: their lines go on from there
         self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
         self.speech: tuple[str, str] | None = None  # what it says now: words, and the colour they come in
         self.hush_timer = single(self, self.hush)
@@ -4248,6 +3965,7 @@ class Pet(QWidget):
 
     def step(self) -> None:
         prev_center = QPointF(self.at.center()) if not self.at.isNull() else None
+        burnt, self.burnt = self.burnt, []
         self.life.advance(*self.room())
         if self.life.landed_place is not None:
             name, along = self.life.landed_place
@@ -4275,7 +3993,7 @@ class Pet(QWidget):
                         for sx in (-1.3, 1.3):
                             glow.puff(px + sx * 6.0, py, sx * 1.1, -0.5, spark=False)
                     elif kind == "ring":
-                        glow.ring(px, py + 12.0, max_rad=26.0, plasma=True)
+                        glow.ring(px, area.y() + oy * OCTANT + SPRITE_H - 2.0, max_rad=30.0, plasma=True)
                     elif kind == "heart":
                         for k in (-1, 0, 1):
                             glow.puff(px + k * 8.0, py - 10.0, k * 0.45, -1.05 - abs(k) * 0.15, rose=True)
@@ -4284,39 +4002,7 @@ class Pet(QWidget):
                             glow.puff(px, py, math.cos(ang) * 1.4, math.sin(ang) * 1.4, plasma=True)
             jet = self.life.jetpack_state()
             if jet is not None and not self.at.isNull():
-                thrust, phase, direc = jet
-                lean_rad = math.radians(self.life.posed.lean if self.life.posed is not None else 0.0)
-                ex_x, ex_y = -math.sin(lean_rad), math.cos(lean_rad)
-                hovering = thrust <= 0.82
-                if hovering:
-                    # Buoyant mid-air cushion: twin soft downward plasma wisps + periodic perspective ripple
-                    cx_h = float(self.at.center().x())
-                    by_h = float(self.at.bottom()) - 5.0
-                    if phase % 2 == 0:
-                        spread_dir = -1.0 if (self.life.beat // 2) % 2 == 0 else 1.0
-                        glow.puff(cx_h + spread_dir * 6.0 + ex_x * 6.0, by_h,
-                                  spread_dir * 0.45 + ex_x * 0.5, 0.82, spark=False)
-                    if phase == 1:
-                        glow.puff(cx_h + ex_x * 6.0 + self.life.rng.uniform(-4.5, 4.5), by_h - 1.0,
-                                  ex_x * 0.8 + self.life.rng.uniform(-0.35, 0.35), 1.05, plasma=True)
-                    if self.life.action == "hover" and self.life.beat % 22 == 0:
-                        glow.ring(cx_h, by_h + 7.0, max_rad=max(18.0, self.at.width() * 0.34), cushion=True)
-                else:
-                    if phase % 2 == 0:
-                        nx = self.at.center().x() + ex_x * 10.0 - direc * 4.0
-                        ny = self.at.bottom() - 7.0
-                        glow.puff(nx + self.life.rng.uniform(-4.0, 4.0), ny,
-                                  ex_x * 1.1 + self.life.rng.uniform(-0.25, 0.25),
-                                  ex_y * 0.75, spark=False)
-                    if phase == 1:
-                        nx = self.at.center().x() + ex_x * 9.0 + self.life.rng.uniform(-4.0, 4.0)
-                        ny = self.at.bottom() - 8.0
-                        glow.puff(nx, ny, ex_x * 1.5, ex_y * 1.35, spark=True, plasma=False)
-                if (not hovering and prev_center is not None
-                        and math.hypot(self.life.vel_x, self.life.vel_y) >= 0.55):
-                    now_c = QPointF(self.at.center())
-                    glow.trail(prev_center.x(), prev_center.y(), now_c.x(), now_c.y(),
-                               plasma=(self.life.action != "fall"))
+                self.burn(jet[0], burnt)
             elif self.life.action == "fall" and not self.at.isNull() and self.life.fall_speed >= 1.1:
                 # Crisp upward wind-rush lines streaming past Bit's shoulders during fast free-fall
                 cx_f, cy_f = float(self.at.center().x()), float(self.at.center().y())
@@ -4334,6 +4020,41 @@ class Pet(QWidget):
                     glow.puff(self.at.center().x(), self.at.center().y(),
                               -self.life.fling_vx * 0.25, -self.life.fling_vy * 0.25, spark=False)
         self.go()
+
+    def burn(self, thrust: float, burnt: list[QPointF]) -> None:
+        """What its two flames leave in the air this frame. Under way: a line behind each, which cools as it thins out
+        (from where they ended a frame ago: burnt), a spark now and then and a little smoke. Floating: smoke straight
+        down, a blue spark, and a ripple under it."""
+        life, glow, posed = self.life, self.stage.glow, self.life.posed
+        if posed is None:
+            return
+        lean = math.radians(posed.lean)
+        down_x, down_y = -math.sin(lean), math.cos(lean)
+        floating, rng, beat = thrust <= 0.82, life.rng, life.beat
+        scale = self.at.width() / SPRITE_W
+        long = (4.0 + 5.0 * thrust) * scale  # the lines start inside the flames
+        ends = [QPointF(self.at.left() + at.x() * scale + down_x * long, self.at.top() + at.y() * scale + down_y * long)
+                for at in bitfine.nozzles(posed)]
+        self.burnt = ends
+        one = ends[beat // 3 % 2]
+        if floating:
+            if beat % 3 == 0:
+                glow.puff(one.x(), one.y() + 3.0, rng.uniform(-0.25, 0.25) + down_x * 0.5, 0.75)
+            if beat % 5 == 1:
+                glow.puff(one.x() + rng.uniform(-2.0, 2.0), one.y(), rng.uniform(-0.5, 0.5), 1.2, plasma=True)
+            if life.action == "hover" and beat % 22 == 0:
+                middle = (ends[0] + ends[1]) / 2
+                glow.ring(middle.x(), middle.y() + 9.0, max_rad=max(18.0, self.at.width() * 0.34), cushion=True)
+            return
+        if beat % 3 == 0:
+            glow.puff(one.x() + down_x * 6, one.y() + down_y * 6, down_x * 0.7 + rng.uniform(-0.2, 0.2), down_y * 0.6)
+        if beat % 4 == 1:
+            glow.puff(one.x() + rng.uniform(-1.5, 1.5), one.y(), down_x * 1.7 + rng.uniform(-0.6, 0.6),
+                      down_y * 1.5, spark=True)
+        if len(burnt) == len(ends) and math.hypot(life.vel_x, life.vel_y) >= 0.55:
+            for was, now in zip(burnt, ends, strict=True):
+                if (now - was).manhattanLength() < 60:
+                    glow.trail(was.x(), was.y(), now.x(), now.y(), hot=True)
 
     def blink(self) -> None:
         if self.life.resting():
@@ -4493,13 +4214,15 @@ class Pet(QWidget):
         key, pixmap, at, held = None, None, QRect(), None
         stage = self.stage
         if stage is not None and self.way != "away" and self.isVisible() and self.settle_in() is not None:
+            jet = self.life.jetpack_state()
+            scale = self.life.scale()
             key, pixmap = self.sprites.get(
                 self.life.picture(self.accent),
-                jetpack=self.life.jetpack_state(),
+                jetpack=None if jet is None else (jet[0], self.life.beat, jet[2]),  # flames flicker by the frame
                 airborne=self.life.action in AIR,
+                ratio=stage.window().devicePixelRatioF(),
             )
             area = stage.area()
-            scale = self.life.scale()
             base_x = area.x() + round(self.life.x * OCTANT)
             base_y = area.y() + round(self.life.y * OCTANT)
             if abs(scale - 1.0) > 0.01:
@@ -4532,11 +4255,10 @@ class Pet(QWidget):
         life, card = self.life, self.carried
         if card is None or not life.holding() or at.isNull():
             return None
-        hands = life.posed.prop_at if life.posed is not None else (55.0, 66.0)
-        across, down = bitart.scale(CELL)
+        hands = bitfine.within(*(life.posed.prop_at if life.posed is not None else (55.0, 66.0)))
         size = card.deviceIndependentSize()
         w, h = round(size.width()), round(size.height())
-        rest = QRect(at.x() + round(hands[0] * across) - w // 2, at.y() + round(hands[1] * down) - 2 - h // 2, w, h)
+        rest = QRect(at.x() + round(hands.x()) - w // 2, at.y() + round(hands.y()) - h // 2, w, h)
         if life.action == "catch":
             done = bitmoves.ease(min(1.0, (life.beat + 1) / CATCH))
             return rest.translated(0, round(RISE * (1 - done))), round(done, 2)

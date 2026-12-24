@@ -12,7 +12,6 @@ A reading that failed: why, and Try again, where Up Next is (Failure). It stays 
 from __future__ import annotations
 
 import bisect
-import functools
 import math
 import time
 import zlib
@@ -25,7 +24,7 @@ from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QVBoxLa
 
 from .. import bitart, bitmoves
 from ..store import SESSIONS_STEP, Read
-from . import bitpet, look, teamgraph
+from . import bitfine, look, teamgraph
 from .graphspace import LONE_TINT, LONE_TINTS
 from .paint import clamp, tinted
 
@@ -196,37 +195,22 @@ class Way:
         return "", 0.0
 
 
-@functools.lru_cache(maxsize=96)
-def _body(turn: int, look_x: int, look_y: int, eyes: str, arms: int):
-    """Bit in the air in one stance, its flames not yet (some 13 ms each: few stances, each made once)."""
-    pose = bitmoves.steady(bitart.Pose(
-        lift=9.5, squash=1.04, turn=float(turn % 360), tilt=look_x * 5.0, tucked=True, left_foot=2.4, right_foot=1.8,
+def flying(turn: float, ahead: float, down: float, eyes: str, arms: int) -> bitart.Frame:
+    """Bit in the air, on its way ahead and down (each -1 to 1). arms: how far out they hang, -1 one waving."""
+    return bitart.Frame(bitart.Pose(
+        lift=9.5, squash=1.04, turn=turn % 360, tilt=ahead * 5.0, tucked=True, left_foot=2.4, right_foot=1.8,
         left=bitart.Arm("raise", -24.0) if arms < 0 else bitart.Arm("hang", float(arms)),
         right=bitart.Arm("hang", 36.0 if arms < 0 else float(arms)),
-        eyes=eyes, look=(look_x * 1.8, look_y * 1.0), antenna=-look_x * 12.0, beacon=1.0, chest=1.0))
-    return pose, bitpet._base_sprite(bitart.Frame(pose), True)[0]
+        eyes=eyes, look=(ahead * 1.8, down), antenna=-ahead * 12.0, beacon=1.0, chest=1.0))
 
 
-@functools.lru_cache(maxsize=192)
-def flier(turn: int, look_x: int, look_y: int, eyes: str, arms: int, flames: int) -> QPixmap:
-    """Bit in the air, its jetpack burning. arms: how far out they hang, -1 one waving."""
-    pose, image = _body(turn, look_x, look_y, eyes, arms)
-    image = image.copy()
-    bitpet._paint_jetpack(image, pose, (1.0, flames, 1))
-    made = QPixmap.fromImage(image)
-    made.setDevicePixelRatio(float(bitpet.RENDER_SCALE))
-    return made
+def on_floor(action: str, beat: int) -> bitart.Frame:
+    return bitmoves.frame(action, bitmoves.Context(beat=beat, frame=beat))
 
 
-@functools.lru_cache(maxsize=64)
-def on_floor(action: str, beat: int) -> QPixmap:
-    return bitpet.sprite(bitmoves.frame(action, bitmoves.Context(beat=beat, frame=beat)))
-
-
-@functools.lru_cache(maxsize=2)
-def touched_down(eyes: str) -> QPixmap:
-    return bitpet.sprite(bitart.Frame(bitmoves.steady(bitart.Pose(
-        squash=0.88, eyes=eyes, left=bitart.Arm("hang", 26.0), right=bitart.Arm("hang", 26.0), antenna=8.0))))
+def touched_down(eyes: str) -> bitart.Frame:
+    return bitart.Frame(bitart.Pose(
+        squash=0.88, eyes=eyes, left=bitart.Arm("hang", 26.0), right=bitart.Arm("hang", 26.0), antenna=8.0))
 
 
 class Loading(QWidget):
@@ -793,9 +777,9 @@ class Loading(QWidget):
             return
         if t < way.start or t >= way.down_at:
             x, y = way.home if t < way.start else way.floor
-            picture = on_floor("wake", min(20, int((t - way.start + WAKING) * 50))) if t < way.start else (
+            frame = on_floor("wake", min(20, int((t - way.start + WAKING) * 50))) if t < way.start else (
                 touched_down("worried" if self.error else "happy"))
-            self.put(p, picture, x, y, 0.0, 1.0)
+            self.put(p, frame, x, y, 0.0, 1.0)
             return
         (x, y), (vx, vy) = way.at(t), way.velocity(t + 0.14)
         far = math.hypot(vx, vy) or 1.0
@@ -803,26 +787,25 @@ class Loading(QWidget):
         turn = self.turned(t)
         if what == "wave":
             turn *= 1 - math.sin(math.pi * u)
-        turn = round(turn / 24) * 24 if what == "roll" else round(turn / 15) * 15
         ahead, down = vx / far, vy / far
         eyes = "star" if what in ("roll", "flip") else "happy" if what == "wave" else "open"
         arms = -1 if what == "wave" else 62 if what else 40
-        flat = what == "roll"  # a turn's stances are many: one look for all of them
-        picture = flier(turn % 360, 0 if flat else round(ahead * 1.2), 0 if flat else round(down * 0.9), eyes, arms,
-                        int(t * 12) % 4)
+        calm = 1 - math.sin(math.pi * u) if what == "roll" else 1.0  # it looks ahead of it, but for a roll
+        frame = flying(turn, ahead * calm, down * calm, eyes, arms)
         edge = min(1.0, (t - way.start) / 0.16, (way.down_at - t) / 0.16)
         spin = -360 * ease(u) if what == "flip" else 0.0
-        self.put(p, picture, x, y, self.lean * edge + spin, self.scale(t))
+        self.put(p, frame, x, y, self.lean * edge + spin, self.scale(t), (1.0, int(t * 30), 1))
 
     @staticmethod
-    def put(p: QPainter, picture: QPixmap, x: float, y: float, angle: float, k: float) -> None:
-        """Bit with its middle at (x, y)."""
-        w, h = bitpet.SPRITE_W, bitpet.SPRITE_H
+    def put(p: QPainter, frame: bitart.Frame, x: float, y: float, angle: float, k: float,
+            jet: bitfine.Jet | None = None) -> None:
+        """Bit with its middle at (x, y); jet: in the air, its jetpack burning."""
         p.save()
         p.translate(x, y)
         if angle:
             p.rotate(angle)
-        p.drawPixmap(QRectF(-w / 2 * k, (BODY - h) * k, w * k, h * k), picture, QRectF(picture.rect()))
+        p.translate(0, (BODY - 1) * k)
+        bitfine.paint(p, frame, k, jet=jet, shadow=jet is None)
         p.restore()
 
 

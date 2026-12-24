@@ -35,7 +35,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from .. import bitmoves
-from . import bitpet, look
+from . import bitfine, bitpet, look
 
 PEEK_SHOW = 30  # rows of Bit in sight while it peeks: its antenna, and its head down to its eyes
 CLIMB_UP = bitpet.SPRITE_H - PEEK_SHOW  # pixels it climbs to stand on the edge
@@ -308,7 +308,7 @@ class Peek(QWidget):
     def draw(self) -> None:
         """Bit as its life has it, as far up as it climbed (what is below its window's bottom, the taskbar's edge,
         out of sight); its shape its pixels in sight. Up and calling: its bubble over it."""
-        key, pixmap = self.sprites.get(self.life.picture(self.accent))
+        key, pixmap = self.sprites.get(self.life.picture(self.accent), ratio=self.devicePixelRatioF())
         top = self.height() - PEEK_SHOW - round(self.lift)
         if key != self.key or top != self.top:
             self.key, self.pixmap, self.top = key, pixmap, top
@@ -327,7 +327,7 @@ class Peek(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:
         if self.pixmap is not None:
             painter = QPainter(self)
-            painter.drawPixmap(0, self.top, self.pixmap)
+            painter.drawPixmap(bitfine.around(QRect(0, self.top, bitpet.SPRITE_W, bitpet.SPRITE_H)), self.pixmap)
             painter.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
