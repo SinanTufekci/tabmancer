@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-Space, the stats, Bit and updating are gone over from end to end, and Antigravity and Codex sessions are followed
-much more closely.
-
 **From 0.3.5 or older, update by hand this once: do not press its "Update now".** On Windows it can lose tabmancer's
 commands (uv) or tabmancer itself (pip). Close tabmancer, and terminals in which a team listens, then run the one you
 installed it with (those of uv and pip also bring back what was lost):
@@ -15,6 +12,9 @@ installed it with (those of uv and pip also bring back what was lost):
 - pip: `pip install --upgrade tabmancer`, in its environment
 
 From 0.4.0 on the window does it, or changes nothing and says what to run.
+
+Space, the stats, Bit and updating are gone over from end to end, and Antigravity and Codex sessions are followed
+much more closely.
 
 ### Space
 
