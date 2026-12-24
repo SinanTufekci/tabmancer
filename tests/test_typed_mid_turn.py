@@ -34,8 +34,11 @@ def test_words_typed_mid_turn_are_the_last_prompt(tmp_path):
 
 
 def test_what_is_not_yours_is_not_taken_for_your_words(tmp_path):
+    other_attachment = {"type": "attachment", "timestamp": stamp(2), "attachment": {
+        "type": "hook_note", "prompt": "not queued", "origin": {"kind": "human"}}}
     others = (typed("a member's words", origin="peer"), typed("<task-notification>x</task-notification>"),
-              typed("done", origin="task-notification"), typed(""), dict(typed("a subagent's"), isSidechain=True))
+              typed("done", origin="task-notification"), typed(""), dict(typed("a subagent's"), isSidechain=True),
+              other_attachment)
     assert [S.typed_mid_turn(r) for r in others] == [""] * len(others)
     assert S.read_session(log(tmp_path, asked("build it"), *others)).last_prompt == "build it"
 

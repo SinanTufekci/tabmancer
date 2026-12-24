@@ -83,6 +83,35 @@ def test_two_lone_sessions_of_one_name_get_neither_ones_messages():
     assert seen.new(snap, [*members, Member("", "notes", session="n2")]) == []
 
 
+def test_open_lone_session_beats_closed_one_of_same_name_and_broadcasts_are_per_team():
+    # Open lone session 'notes' (/n) wins over a closed lone session (/n2) with the same title.
+    seen = SM.Messages()
+    snap0, members0 = world()
+    snap0.sessions["n2"] = SimpleNamespace(title="notes", last_prompt="")
+    all_members = [*members0, Member("", "notes", session="n2", live=False)]
+    assert seen.new(snap0, all_members) == []
+    snap1, _ = world(shop=[msg("api", "notes", "to live", 1)])
+    snap1.sessions["n2"] = SimpleNamespace(title="notes", last_prompt="")
+    assert seen.new(snap1, all_members) == [("shop/api", "/n")]
+
+    # Identical broadcast from the same sender ('you') to 'all' in two different teams flies in both teams.
+    snap2, _ = world(
+        shop=[msg("api", "notes", "to live", 1), msg("you", "all", "sync", 2)],
+        blog=[msg("you", "all", "sync", 2)],
+    )
+    snap2.sessions["n2"] = SimpleNamespace(title="notes", last_prompt="")
+    emitted = seen.new(snap2, all_members)
+    assert ("you", "shop/lead") in emitted and ("you", "shop/api") in emitted
+    assert ("you", "blog/lead") in emitted and ("you", "blog/post") in emitted
+
+    # Same-length said list whose last message changed is not skipped by the short-key cache.
+    seen2 = SM.Messages()
+    s0, m0 = world(shop=[msg("lead", "api", "first", 0)])
+    assert seen2.new(s0, m0) == []
+    s1, m1 = world(shop=[msg("lead", "api", "replaced", 1)])
+    assert seen2.new(s1, m1) == [("shop/lead", "shop/api")]
+
+
 def test_your_prompt_to_a_codex_member_flies_but_not_its_teams_mail():
     seen = SM.Messages()
     seen.new(*world(prompts={"blog-post-id": "start"}))

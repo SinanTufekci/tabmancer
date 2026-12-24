@@ -19,7 +19,7 @@ import random
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import (
@@ -245,6 +245,14 @@ class Flight:
         return min(1.9, 1.0 + 0.22 * (self.weight - 1))
 
 
+class Passing(NamedTuple):
+    """The way between two that no link ties, as _link_path takes one."""
+
+    a: str
+    b: str
+    kind: str = "cross"
+
+
 @dataclass
 class Still:
     """Calm motion's message: its way and its receiver lit for a moment, nothing moving."""
@@ -378,7 +386,7 @@ class Flights:
         def can_move(self) -> bool: ...
         def mapToGlobal(self, spot: QPoint) -> QPoint: ...
         def update(self, *where) -> None: ...
-        def _link_path(self, link: Link, a: Node, b: Node) -> QPainterPath: ...
+        def _link_path(self, link: Link | Passing, a: Node, b: Node) -> QPainterPath: ...
 
     mail: Mapping[str, int] = MappingProxyType({})  # the dots with mail not read yet (set_mail)
     # Told of each message as it leaves (Bit's bitpet.Pet.mail): its kind ("team", "cross", "you": yours, "back": to
@@ -486,32 +494,19 @@ class Flights:
         self.on_mail(kind, a, (dst.team or dst.project or dst.name) if kind == "cross" else dst.name, where, there)
 
     def way_of(self, a: str, b: str) -> list[Point]:
-        """The way from one dot to another: their link's, else an arc of its own, bent away from the middle."""
+        """The way from one dot to another: their link's, else the one a link between teams would go (_link_path:
+        clear of the dots and words in between)."""
         src, dst = self.space.nodes.get(a), self.space.nodes.get(b)
         if src is None or dst is None:
             return []
-        link = self.space.links.get(pair(a, b))
-        if link is not None:
-            path = self._link_path(link, self.space.nodes[link.a], self.space.nodes[link.b])
-            if path.elementCount() <= 2:  # straight
-                return [(src.x, src.y), (dst.x, dst.y)]
-            spots = [path.pointAtPercent(i / WAY_POINTS) for i in range(WAY_POINTS + 1)]
-            way = [(spot.x(), spot.y()) for spot in spots]
-            return way if link.a == a else way[::-1]
-        dx, dy = dst.x - src.x, dst.y - src.y
-        long = max(1e-4, math.hypot(dx, dy))
-        nx, ny = -dy / long, dx / long
-        mx, my = (src.x + dst.x) / 2, (src.y + dst.y) / 2
-        if (nx * mx + ny * my, nx, ny) < (0.0, 0.0, 0.0):
-            nx, ny = -nx, -ny
-        bend = 2 * min(90.0, long * 0.22)
-        cx, cy = mx + nx * bend, my + ny * bend
-        out = []
-        for i in range(WAY_POINTS + 1):
-            u = i / WAY_POINTS
-            v = 1 - u
-            out.append((v * v * src.x + 2 * v * u * cx + u * u * dst.x, v * v * src.y + 2 * v * u * cy + u * u * dst.y))
-        return out
+        ends = pair(a, b)
+        link = self.space.links.get(ends) or Passing(*ends)
+        path = self._link_path(link, self.space.nodes[link.a], self.space.nodes[link.b])
+        if path.elementCount() <= 2:  # straight
+            return [(src.x, src.y), (dst.x, dst.y)]
+        spots = [path.pointAtPercent(i / WAY_POINTS) for i in range(WAY_POINTS + 1)]
+        way = [(spot.x(), spot.y()) for spot in spots]
+        return way if link.a == a else way[::-1]
 
     def set_mail(self, waiting: dict[str, int]) -> None:
         """The dots with mail not read yet (a dot's key: how many): a small letter at each until it is read."""

@@ -3502,6 +3502,7 @@ class Pet(QWidget):
         self.mails: list[tuple[str, str, str, Callable[[], QPoint | None], Callable[[], QPoint | None]]] = []
         self.mail_times: list[float] = []  # when the last ones flew...
         self.mail_told: dict[str, float] = {}  # ...and when it last did something about which kind
+        self.mail_words: tuple[str, str] | None = None  # what it said about it
         self.watched_mail: tuple[Callable[[], QPoint | None], float] | None = None  # what its eyes go after, till when
         self.sorter = single(self, self.sort_mail)
         self.sorter.setInterval(0)
@@ -3639,7 +3640,7 @@ class Pet(QWidget):
                 self.draw()
                 self.go()
             return
-        if self.speech is None:
+        if self.speech is None or self.speech == self.mail_words:  # its own last word on mail may be cut short
             self.react_to_mail(kind, sender, to, there, mails)
         self.watched_mail = (where, time.monotonic() + MAIL_EYES_MOST)
         self.mail_eyes.start()
@@ -3654,6 +3655,7 @@ class Pet(QWidget):
             return
         self.mail_told[kind] = now
         self.awaited = None
+        self.hush()
         if kind == "rush":
             life.start("dizzy", 40)
             self._say_quip("mail_rush")
@@ -3665,11 +3667,12 @@ class Pet(QWidget):
             life.look("happy", 36)
         else:
             at = there() if life.rng.random() < MAIL_FLY else None
-            if at is None or not self.fly_to(at, quick=True, hold_frames=45):
+            if at is None or not self.fly_to(at - QPoint(0, SPRITE_H // 2), quick=True, hold_frames=24):  # over its dot
                 life.start("jump", bitmoves.TRAITS["jump"].frames[0])
                 life.jumps_left = 1
                 life.look("happy", 20)
             self._say_quip("mail", to=to)
+        self.mail_words = self.speech
         self.dozer.stop()
         self.draw()
         self.go()

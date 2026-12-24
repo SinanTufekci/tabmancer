@@ -117,6 +117,13 @@ def test_your_prompt_sent_here_is_not_flown_again_when_its_session_tells_of_it(s
     assert space.user_shots == []
     space.send(G.YOU, "shop/api")  # the next one was typed in its tab
     assert len(space.user_shots) == 1
+    run(space)
+    # Once SHOT_ECHO expires, a new prompt from the session is no longer swallowed as an echo.
+    assert space.shoot_to_session("s2", "#d97757")
+    run(space)
+    space.clock.at += F.SHOT_ECHO + 1.0
+    space.send(G.YOU, "shop/api")
+    assert len(space.user_shots) == 1
 
 
 def test_a_closed_receiver_has_one_quiet_ring(space):
@@ -247,6 +254,13 @@ def test_in_a_team_only_its_eyes_yours_a_wave_all_a_spin_and_too_many_dizzy(pet)
     settle(pet)
     post(pet, "team", times=2)
     assert pet.life.action == "dizzy"
+
+
+def test_too_many_cut_its_own_word_on_mail_short_but_nobody_elses(pet):
+    post(pet, "cross")
+    assert "blog" in pet.speech[0]
+    post(pet, "cross", times=bitpet.MAIL_RUSH[0] - 1)  # while it still says so
+    assert pet.life.action == "dizzy" and pet.speech[0] in bitpet.QUIPS["mail_rush"]
 
 
 def test_the_news_and_the_hand_come_before_mail(pet):
