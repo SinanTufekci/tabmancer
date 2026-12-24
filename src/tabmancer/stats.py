@@ -408,5 +408,8 @@ def only(report: Report, sessions: dict[str, Session], key: str) -> Report:
                 tools=dict(kept.tools) if sole else {},
                 calls=kept.calls if sole else round(kept.calls * share),
                 source=kept.source,
+                teams=None if kept.teams is None else {
+                    "rows": [row for row in kept.teams["rows"] if folder_key(row["folder"]) == key],
+                    "walls": [wall for wall in kept.teams["walls"] if folder_key(wall["at"]) == key]},
             )
     return out

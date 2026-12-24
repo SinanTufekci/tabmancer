@@ -127,6 +127,7 @@ class Day:
     tools: dict[str, int] = field(default_factory=dict)
     calls: int = 0  # tool calls, where only their number is known
     source: str = "tabmancer"  # or "claude": from ~/.claude/stats-cache.json
+    teams: dict | None = None  # whose work it was and in which hours (teamstats.kept); None: not kept
 
 
 @dataclass

@@ -3,7 +3,7 @@
 Claude Code deletes a session's transcript some weeks after it was last used (cleanupPeriodDays,
 30 by default), and the token counts went with it. So each finished day is kept here as a summary
 (history.json in tabmancer's folder): its tokens by model and by project folder, the time at work
-and in which hours, the sessions and the tools. A day is written once it is over, and again only
+and in which hours, the sessions and the tools, and whose work it was (team and member). A day is written once it is over, and again only
 if a later count finds more in it; a few kilobytes a day.
 
 The days before tabmancer kept any come from Claude Code's own record, ~/.claude/stats-cache.json,
@@ -22,7 +22,7 @@ from datetime import date
 
 from . import tokens
 from .config import read_json, write_json
-from .sessions import claude_dir
+from .sessions import claude_dir, find_sessions
 from .tokens import Day, Report, Tokens
 
 FILE = "history.json"
@@ -54,7 +54,26 @@ def _to_json(day: Day) -> dict:
     return {"use": _counts(day.use), "models": {m: _counts(u) for m, u in day.models.items()},
             "projects": {f: [_counts(u), n, round(s)] for f, (u, n, s) in day.projects.items()},
             "seconds": round(day.seconds), "hours": [round(h) for h in day.hours], "sessions": day.sessions,
-            "tools": day.tools, "calls": day.calls, "source": day.source}
+            "tools": day.tools, "calls": day.calls, "source": day.source} | (
+                {} if day.teams is None else {"teams": day.teams})
+
+
+def _teams(data) -> dict | None:
+    """Whose work a kept day was (teamstats.kept), as far as it reads; None: the day was kept without."""
+    if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
+        return None
+
+    def of(entry: dict, *names: str) -> dict:
+        return {name: str(entry.get(name) or "") for name in names}
+
+    walls = data.get("walls") if isinstance(data.get("walls"), list) else []
+    return {"rows": [of(row, "team", "at", "member", "cli", "model", "folder") | {
+                "use": _counts(_use(row.get("use"))), "seconds": _seconds(row.get("seconds")),
+                "sessions": _number(row.get("sessions")),
+                "hours": {hour: _number(n) for hour, n in (row["hours"] if isinstance(row.get("hours"), dict) else {}).items()
+                          if hour.isdecimal() and int(hour) < 24}} for row in data["rows"] if isinstance(row, dict)],
+            "walls": [of(wall, "team", "at") | {"seconds": _seconds(wall.get("seconds"))}
+                      for wall in walls if isinstance(wall, dict)]}
 
 
 def _from_json(data) -> Day | None:
@@ -74,7 +93,8 @@ def _from_json(data) -> Day | None:
         sessions=_number(data.get("sessions")),
         tools={str(name): _number(n) for name, n in tools.items() if _number(n)},
         calls=_number(data.get("calls")),
-        source="claude" if data.get("source") == "claude" else "tabmancer")
+        source="claude" if data.get("source") == "claude" else "tabmancer",
+        teams=_teams(data.get("teams")))
 
 
 def load() -> dict[int, Day]:
@@ -101,22 +121,31 @@ def save(days: dict[int, Day]) -> None:
 
 def record(report: Report) -> bool:
     """The finished days of a count into the history: a day new there, or one the count finds more
-    in than was kept (its files only grow, until Claude Code deletes them). True when it changed."""
+    in than was kept (its files only grow, until Claude Code deletes them). Each with whose work it was
+    (teamstats.kept: a session's name goes with its files), a day kept before that was, too, while its files
+    still tell all of it. True when it changed."""
     today = date.today().toordinal()
     days = load()
-    changed = False
+    fresh: list[int] = []
     for index, use in enumerate(report.daily()):
         ordinal = report.first.toordinal() + index
         if ordinal >= today or ordinal in report.archive or not use.total:
             continue
         kept = days.get(ordinal)
-        if kept is not None and kept.source == "tabmancer" and kept.use.total >= use.total:
+        if kept is not None and kept.source == "tabmancer" and (
+                kept.use.total > use.total or kept.use.total == use.total and kept.teams is not None):
             continue
+        fresh.append(ordinal)
+    if not fresh:
+        return False
+    from . import teamstats  # it counts with this module's days: imported here, not at the top
+
+    named = teamstats.kept(report, fresh, {s.session_id: s for s in find_sessions(report.days, quick=True)})
+    for ordinal in fresh:
         days[ordinal] = report.day(ordinal)
-        changed = True
-    if changed:
-        save(days)
-    return changed
+        days[ordinal].teams = named[ordinal]
+    save(days)
+    return True
 
 
 # --- Claude Code's own record ----------------------------------------------------------------
