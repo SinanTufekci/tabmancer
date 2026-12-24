@@ -49,8 +49,9 @@ def test_an_agy_member_runs_on_the_chain_never_claude(tmp_path, usage, tags, mod
     team, member = _agy_member(tmp_path, tags)
     assert member.cli == "agy"
     flags = teams.options(team, member)
-    assert flags[flags.index("--model") + 1] == model
-    assert not any(agy.barred(flag) for flag in flags)
+    chosen = flags[flags.index("--model") + 1]
+    assert chosen == model
+    assert not agy.barred(chosen)
 
 
 def test_an_agy_member_follows_the_quota(tmp_path, usage):

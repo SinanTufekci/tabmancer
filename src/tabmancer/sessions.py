@@ -618,6 +618,16 @@ def _read_on(path: Path, stat: os.stat_result, followed: _Followed) -> Session:
     return session
 
 
+# What Claude Code (seen on 2.1.358) puts after a message whose sender had read Artifact content by others, to
+# the very end of it: its own note, not the sender's words.
+RELAY_NOTE = re.compile(r"\n\n<artifact-content-authored-by-others/>\nThe session that sent this message [^\n]*\Z")
+
+
+def as_sent(body: str) -> str:
+    """A message from another session as its sender wrote it: without the note Claude Code may end it with."""
+    return RELAY_NOTE.sub("", body)
+
+
 def _peer_text(record: dict) -> str:
     """What another session said, when the record is its message coming in (a team member's); ''
     otherwise, and for a subagent of the session handing its report back."""
@@ -630,7 +640,7 @@ def _peer_text(record: dict) -> str:
         return ""
     if origin.get("kind") != "peer" or origin.get("senderTaskId"):
         return ""
-    return str(origin.get("body") or _text((record.get("message") or {}).get("content")))
+    return as_sent(str(origin.get("body") or _text((record.get("message") or {}).get("content"))))
 
 
 def _read_head(f, size: int, session: Session) -> bool:

@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import time
 import unicodedata
+from collections import Counter, deque
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
@@ -43,6 +44,7 @@ from .sessions import (
     _registry_sessions,
     _shorten,
     _text,
+    as_sent,
     folder_key,
     sanitize,
 )
@@ -1953,7 +1955,7 @@ def _events(path: Path) -> list[dict]:
                 continue
             taken.add(origin.get("msg_id"))
             found.append({"kind": "in", "at": at, "from": str(origin.get("name") or origin.get("from") or "?"),
-                          "text": str(origin.get("body") or ""), "id": origin.get("msg_id")})
+                          "text": as_sent(str(origin.get("body") or "")), "id": origin.get("msg_id")})
         elif record.get("type") == "user" and _is_real_prompt(record):
             found.append({"kind": "you", "at": at, "text": _text((record.get("message") or {}).get("content"))})
         elif record.get("type") == "assistant":
@@ -2008,23 +2010,24 @@ def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str
                 target = event["to"].removeprefix("uds:")
                 to = team.member_of(pipes.get(target, pipes.get(event["to"], event["to"])))
                 sent.append(Message(event["at"], member, to, event["text"], event["summary"], delivered=False))
-    # A message read by its receiver is shown once, as read; the rest are still on their way.
-    read = {(m.sender, m.receiver, m.text) for m in received}
-    pending = [m for m in sent if (m.sender, m.receiver, m.text) not in read]
-    said = {(m.sender, m.receiver, m.text): m for m in sent}
-    for message in received:  # in the order things were said, not read
-        original = said.get((message.sender, message.receiver, message.text))
-        if original is not None:
+    # A message read by its receiver is shown once, as read; the rest are still on their way. The same words
+    # sent again are another message: each one read is the oldest one sent and not read yet.
+    waiting: dict[tuple[str, str, str], deque[Message]] = {}
+    for message in sorted(sent, key=lambda m: m.at):
+        waiting.setdefault((message.sender, message.receiver, message.text), deque()).append(message)
+    for message in sorted(received, key=lambda m: m.at):  # in the order things were said, not read
+        if originals := waiting.get((message.sender, message.receiver, message.text)):
+            original = originals.popleft()
             message.summary, message.at = original.summary, original.at
-    combined = received + pending
+    combined = received + [m for originals in waiting.values() for m in originals]
     if team.uses_bus or (teambus.team_dir(team.name) / "messages.jsonl").is_file():
-        seen = {(m.sender, m.receiver, m.text) for m in combined}
+        known = Counter((m.sender, m.receiver, m.text) for m in combined)  # in a transcript too: once
         for row in teambus.messages(team.name, since=_made(team.created)):
             sender = team.member_of(row["from"])
             receiver = team.member_of(row["to"])
-            if (sender, receiver, row["text"]) in seen:
+            if known[(sender, receiver, row["text"])] > 0:
+                known[(sender, receiver, row["text"])] -= 1
                 continue
-            seen.add((sender, receiver, row["text"]))
             combined.append(Message(row["at"], sender, receiver, row["text"], row["summary"],
                                     delivered=bool(row["delivered"])))
     return sorted(combined, key=lambda m: m.at)

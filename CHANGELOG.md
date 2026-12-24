@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A team's messages are no longer counted twice, nor left "on its way" for good.** Claude Code may end a
+  message with a note of its own when the receiver gets it (seen on 2.1.358), and tabmancer matched a
+  message sent with the same one read by its exact words: each one showed twice, once as still on its
+  way, and the counts on the wires were double. The note is taken off, so a team's counts can drop by
+  half. The same words sent again ("go on") are a message of their own now.
 - **Open sessions no longer look finished in the window's list.** A session open in a terminal had its
   project and title dimmed, as in the terminal dashboard, where it means there is no box to tick; the
   sessions at work read fainter than the ones that had ended. They are in the plain ink now.
