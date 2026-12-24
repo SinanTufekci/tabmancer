@@ -19,9 +19,9 @@
 - **The window no longer hitches while the tokens are counted.** A frame drawn during the count, once a minute,
   could wait over 120 ms for it; the reading threads now let the window in sooner, and `tokens.json` is
   written a part at a time.
-- **Space: every team keeps a shape and a place of its own.** The lead stands in the middle with its members on
-  a ring round it, those who talk most side by side; two teams never overlap, and nobody else stands
-  inside a team's ring. You have your own clear spot, and lone sessions gather by project outside the rings.
+- **Space: every team keeps a shape and a place of its own.** The lead stands in the middle with its members
+  round it, those who talk most side by side; two teams never overlap, and nobody else stands among a
+  team's members. You have your own clear spot, and lone sessions gather by project outside the teams.
   Places, order and colours are kept, so a restart or a member leaving moves nobody. Drag the lead or the
   team's name to move the whole team. A message or a change of state no longer redraws all of it.
 - **Transcripts are read a line at a time.** The teams' messages and `/` search read a whole transcript into
@@ -78,6 +78,11 @@
   calls every few seconds for a question. A permission still gets the call.
 - **Your own message in Space is a slim light** that takes on the session's colour on the way and is taken in
   by its ring, in about a second, for an eighth of the drawing it cost. The glow behind the teams is gone.
+- **Every session in Space is a small face.** Round for Claude Code, square for Antigravity, six-sided for Codex,
+  in its team's colour, the lead with an antenna. The eyes tell its state: looking about at work, wide open at a
+  permission, half shut while it waits for you, closed at rest; and they turn to a message that comes in. The same
+  faces stand in the Teams panel and a team's picture. The rings and glows round teams and dots are gone, and
+  everything is drawn sharp at any zoom.
 
 - **A member that is idle and does not listen no longer leaves its mail lying unseen.** `tabmancer team send` and
   the `team_send` tool tell the sender that nobody has read it, and the member's card and its dot's menu in Space

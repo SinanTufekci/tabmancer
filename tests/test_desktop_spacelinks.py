@@ -334,7 +334,9 @@ def test_an_arc_goes_round_a_teams_title(qapp):
     blog, link = bodies["team:blog"], G.Link(a.key, b.key, "you", 0.0)
     blog.x, blog.y = 0.0, 9000.0
     assert space.best_bow(link, a, b) == 0.0
-    blog.y = space.space.place_of(a.key)[1] + blog.r + G.TEAM_PX * 0.75  # its title right on the line, its ring under it
+    above = min(y - space.space.nodes[key].radius for key, (_, y) in blog.offsets.items()) - G.TEAM_CLEAR
+    title = above - (G.TEAM_ABOVE - G.TEAM_PX * 0.6) / space.cam.s
+    blog.y = space.space.place_of(a.key)[1] - title  # its title right on the line, its dots under it
     assert space.best_bow(link, a, b) != 0.0
     blog.x = G.TITLE_HALF * 0.6  # off-center: still under the title's width, not a 1px centre point
     assert space.best_bow(link, a, b) != 0.0

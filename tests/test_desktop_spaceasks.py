@@ -314,7 +314,8 @@ def test_a_bubble_bobs_at_the_slow_beat_and_not_at_all_in_calm_or_without_motion
         looks = set()
         for _ in range(6):
             clock.at += 0.45
-            looks.add(bytes(space.grab(area).toImage().constBits()))
+            image = space.grab(area).toImage()  # kept while its bytes are read
+            looks.add(bytes(image.constBits()))
         return len(looks)
 
     assert not space.frames.isActive() and space.breathing() and seen() > 1
@@ -358,25 +359,6 @@ def mates(*states):
 def test_a_teams_name_counts_them_apart(qapp, states, said):
     space, _clock = made(mates(*states))
     assert words_over(space, "shop").endswith(said)
-
-
-@pytest.mark.parametrize("zoom", [1.6, 1.0, 0.45])
-def test_the_ring_is_open_where_its_name_stands(qapp, zoom):
-    """No dash in the letters, and the rest of the ring still there."""
-    space, clock = made([*mates("asks", "needs", "working", "idle"), *team("docs", "writer", "examples")])
-    space.zoom_by(zoom)
-    settle(space, clock)
-    for name, box in space.labels.items():
-        alive = [n for n in space.space.alive() if n.team == name]
-        path = space.ring_path(name, alive)
-        points = [path.pointAtPercent(i / 400) for i in range(401)]
-        on_screen = [space.to_screen(q.x(), q.y()) for q in points]
-        assert not any(box.contains(q) for q in on_screen), name
-        cx, cy, reach = space.ring_of(name, alive)
-        middle, r = space.to_screen(cx, cy), reach * space.cam.s
-        assert all(abs(math.hypot(q.x() - middle.x(), q.y() - middle.y()) - r) < 0.5 for q in on_screen)
-        assert max(q.y() for q in on_screen) == pytest.approx(middle.y() + r, abs=0.5)  # its foot
-        assert any(q.x() < middle.x() - r * 0.85 for q in on_screen) and any(q.x() > middle.x() + r * 0.85 for q in on_screen)
 
 
 # --- the team view, the rail, the window ---------------------------------------------------------------------

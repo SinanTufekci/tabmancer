@@ -174,7 +174,7 @@ def test_your_prompt_is_a_slim_light_its_receivers_ring_takes_in(space):
     n, you = space.space.nodes["shop/api"], space.space.nodes[G.YOU]
     shot = shot_at(space, 0.1)
     assert shot.colour == space.colour_of(n) and shot.over - shot.start <= 1.2
-    out, into = space.shot_rims(shot)
+    out, into = space.rims(shot)
     assert space.shot_span(shot, space.clock.at) == (out, out)  # not left yet: at your ring's rim
     x, y, *_ = F.on_way(shot.way, out)
     assert math.dist((x, y), (you.x, you.y)) == pytest.approx(you.radius + 2.0, abs=2.0)  # on an arc, nearly
@@ -266,6 +266,91 @@ def test_your_prompt_is_drawn_only_where_it_says_it_is(space, zoom, you):
 def space_painter(space, p):
     space.world(p)
     return p
+
+
+@pytest.mark.parametrize("burst", ["_spawn_arrival_fx", "_spawn_departure_fx", "_spawn_needs_ping", "_spawn_team_join_fx"])
+def test_a_burst_is_thin_rings_and_sparks_and_lights_no_ground(space, burst):
+    """He wants no aura and no cloud behind a dot: of a square round it, most stays as it was all along."""
+    n = space.space.nodes["shop/api"]
+    start = space.clock.at
+    getattr(space, burst)(n, start)
+    assert space.smoke and space.space_rings
+    for step in range(1, 8):
+        space.clock.at = start + step * 0.08
+        space.step_flights(space.clock.at, 0.08)
+        image = QImage(space.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        p = QPainter(image)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        space.world(p)
+        space.draw_rings(p, space.clock.at)
+        space.draw_flights(p, space.clock.at)
+        p.end()
+        at, reach = space.to_screen(n.x, n.y), round(30 * space.cam.s)
+        spots = [image.pixelColor(x, y).alpha() for x in range(round(at.x()) - reach, round(at.x()) + reach)
+                 for y in range(round(at.y()) - reach, round(at.y()) + reach)]
+        assert sum(a > 6 for a in spots) < 0.25 * len(spots), step
+
+
+@pytest.mark.parametrize("who", ["shop/lead", "blog/lead", G.YOU])
+def test_a_head_looks_at_the_message_that_comes_to_it_and_is_glad_of_it(space, who):
+    """From a moment before it lands, toward where it is; then a short glad blink; then nothing. A head nothing comes
+    to, the sender's, and yours: none."""
+    space.send(who, "shop/api")
+    (flight,) = space.flights or space.user_shots
+    a, n = space.space.nodes[who], space.space.nodes["shop/api"]
+
+    def at(moment: float):
+        space.clock.at = moment
+        space.on_frame()
+        space.frames.stop()
+        return space.gaze_of("shop/api", moment)
+    assert at(flight.lands - F.LOOKS - 0.05) is None
+    dx, dy, glad = at(flight.lands - 0.1)
+    assert math.hypot(dx, dy) == pytest.approx(1.0) and glad == 0.0
+    assert dx * (a.x - n.x) + dy * (a.y - n.y) > 0  # toward it, not away
+    assert at(flight.lands + F.GLAD / 2)[2] == pytest.approx(1.0, abs=0.05)
+    spot = space.to_screen(n.x, n.y).toPoint()
+    assert any(r.contains(spot) for r in space.flight_rects())
+    assert space.gaze_of(who, space.clock.at) is None and space.gaze_of("blog/post", space.clock.at) is None
+    assert at(flight.lands + F.GLAD + 0.02) is None
+
+
+@pytest.mark.parametrize("a, b", [("shop/lead", "shop/api"), ("shop/api", "blog/lead"), (G.YOU, "blog/post")])
+def test_what_flies_goes_from_ring_to_ring_and_never_over_a_face(space, a, b):
+    """Nothing of a message is drawn on either head, nor any light on them, from its leaving to its last bit."""
+    space.send(a, b)
+    (f,) = space.flights or space.user_shots
+    leaves, seen = getattr(f, "leaves", f.start), 0
+    for step in range(12):
+        space.clock.at = leaves + (f.lands + F.SOAK - leaves) * step / 11
+        space.on_frame()
+        space.frames.stop()
+        image = QImage(space.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        p = QPainter(image)
+        space.draw_flights(p, space.clock.at)
+        p.end()
+        seen += any(image.pixelColor(x, y).alpha() for x in range(0, image.width(), 2) for y in range(0, image.height(), 2))
+        for key in {a, b} - {G.YOU}:  # you have no face
+            n = space.space.nodes[key]
+            spot, r = space.to_screen(n.x, n.y), n.radius * space.cam.s
+            for turn in range(48):
+                for far in (0.3, 0.7, 1.0):
+                    x = round(spot.x() + math.cos(turn * math.pi / 24) * r * far)
+                    y = round(spot.y() + math.sin(turn * math.pi / 24) * r * far)
+                    assert image.pixelColor(x, y).alpha() < 40, (key, step, turn, far)
+    assert seen > 8
+
+
+def test_no_head_looks_when_nobody_is_in_or_in_calm(space):
+    space.send("shop/lead", "shop/gone")
+    space.clock.at = space.flights[0].lands
+    space.on_frame()
+    assert space.gaze_of("shop/gone", space.clock.at) is None
+    space.set_motion("calm")
+    space.send("shop/lead", "shop/api")
+    assert space.gaze_of("shop/api", space.clock.at) is None
 
 
 def test_a_closed_receiver_has_one_quiet_ring(space):

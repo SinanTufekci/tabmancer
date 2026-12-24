@@ -12,12 +12,11 @@ surrounded by elevated frosted-glass HUD surfaces that also act as real perches 
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -31,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import clis
-from . import bitpet, look
+from . import bitpet, faces, look
 
 GLASS_HOVER = look.LIFTED
 PILL_BG = look.RAISED
@@ -1111,8 +1110,10 @@ class BottomHud(GlassCard):
 
 
 class CliLegend(QWidget):
-    """Vector-painted Live/Closed + CLI shape legend (solid=Live, hollow=Closed; ● Claude ■ agy ⬡ Codex).
+    """The key to the heads: an open session's and a closed one's, then each CLI's shape (faces: as in the Space).
     Supports compact mode (Live/Closed only) on narrower windows so the legend stays visible at 1280px."""
+
+    HEAD = 5.5  # a head's radius: small, its eyes there
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1133,11 +1134,11 @@ class CliLegend(QWidget):
         fm = QFontMetrics(self._font)
         w = 4
         for lbl in ("Live", "Closed"):
-            w += 8 + 4 + fm.horizontalAdvance(lbl) + 7
+            w += round(self.HEAD * 2) + 5 + fm.horizontalAdvance(lbl) + 7
         if show_clis:
             w += 6  # divider
             for lbl in (clis.short("claude"), clis.short("agy"), clis.short("codex")):
-                w += 8 + 4 + fm.horizontalAdvance(lbl) + 7
+                w += round(self.HEAD * 2) + 5 + fm.horizontalAdvance(lbl) + 7
             return max(240, w)
         return max(92, w)
 
@@ -1148,60 +1149,30 @@ class CliLegend(QWidget):
         p.setFont(self._font)
         fm = QFontMetrics(self._font)
         cy = self.height() / 2.0
-        x = 4.0
-        r = 3.6
+        x, r = 4.0, self.HEAD
 
-        # 1. Live (clean solid green dot, no neon halo)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(look.GREEN))
-        p.drawEllipse(QPointF(x + r, cy), r, r)
-        x += r * 2 + 4.0
-        p.setPen(QColor("#e8ecf5"))
-        tw = fm.horizontalAdvance("Live")
-        p.drawText(QRectF(x, 0, tw + 2, self.height()), int(Qt.AlignmentFlag.AlignVCenter), "Live")
-        x += tw + 7
-
-        # 2. Closed (hollow dark-centered ring)
-        p.setBrush(QColor("#0b0d14"))
-        p.setPen(QPen(QColor("#8c93a6"), 1.4))
-        p.drawEllipse(QPointF(x + r, cy), r - 0.2, r - 0.2)
-        x += r * 2 + 4.0
-        p.setPen(QColor("#8c93a6"))
-        tw = fm.horizontalAdvance("Closed")
-        p.drawText(QRectF(x, 0, tw + 2, self.height()), int(Qt.AlignmentFlag.AlignVCenter), "Closed")
-        x += tw + 5
-
-        if not self._show_clis:
-            p.end()
-            return
-
-        # Vertical hairline divider
-        p.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
-        p.drawLine(QPointF(x, 6.0), QPointF(x, self.height() - 6.0))
-        x += 6
-
-        # 3. CLI shapes
-        for kind in ("claude", "agy", "codex"):
-            label = clis.short(kind)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#b8c0d4"))
-            if kind == "claude":
-                p.drawEllipse(QPointF(x + r, cy), r, r)
-            elif kind == "agy":
-                p.drawRoundedRect(QRectF(x, cy - r, r * 2, r * 2), 1.8, 1.8)
+        def entry(label: str, ink: str, cli: str, shut: bool = False) -> None:
+            nonlocal x
+            at = QPointF(x + r, cy)
+            if shut:
+                faces.closed(p, at, r, cli, "#8c93a6", 255.0, seen=r)
             else:
-                hr = r * 1.25
-                poly = QPolygonF([
-                    QPointF(x + r + hr * math.cos(math.radians(60 * k - 30)),
-                            cy + hr * math.sin(math.radians(60 * k - 30)))
-                    for k in range(6)
-                ])
-                p.drawPolygon(poly)
-            x += r * 2 + 4.0
-            p.setPen(QColor("#a6adc0"))
-            tw = fm.horizontalAdvance(label)
-            p.drawText(QRectF(x, 0, tw + 2, self.height()), int(Qt.AlignmentFlag.AlignVCenter), label)
-            x += tw + 7
+                faces.head(p, at, r, cli, "#b8c0d4", "working", seen=r)
+                faces.eyes(p, at, r, "working", seen=r)
+            x += r * 2 + 5.0
+            p.setPen(QColor(ink))
+            wide = fm.horizontalAdvance(label)
+            p.drawText(QRectF(x, 0, wide + 2, self.height()), int(Qt.AlignmentFlag.AlignVCenter), label)
+            x += wide + 7
+
+        entry("Live", "#e8ecf5", "claude")
+        entry("Closed", "#8c93a6", "claude", shut=True)
+        if self._show_clis:
+            p.setPen(QPen(QColor(255, 255, 255, 34), 1.0))
+            p.drawLine(QPointF(x - 2, 6.0), QPointF(x - 2, self.height() - 6.0))
+            x += 6
+            for cli in ("claude", "agy", "codex"):
+                entry(clis.short(cli), "#a6adc0", cli)
         p.end()
 
 

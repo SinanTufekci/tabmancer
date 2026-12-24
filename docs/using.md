@@ -218,20 +218,23 @@ the front, to paste. Team members keep their names, since the team finds them by
 
 ## Space
 
-Space is the window's first view (`v` switches between it and the List): every open session is a dot,
-and what they have to do with each other is drawn between them. The button beside the switch in the
-bar above says what is shown, `Live only` or `All nodes`: a click adds the closed ones, as rings, or
-takes them away.
+Space is the window's first view (`v` switches between it and the List): every open session is a
+small face, and what they have to do with each other is drawn between them. The button beside the switch in the
+bar above says what is shown, `Live only` or `All nodes`: a click adds the closed ones, as outlines
+with their eyes shut, or takes them away.
 
-- **A dot** is round for Claude Code, square for Antigravity and six-sided for Codex. Under its name
+- **A face** is round for Claude Code, square for Antigravity and six-sided for Codex, in its team's colour;
+  a lead is larger, with an antenna. Its eyes say what it is at: they look about while it works, open wide at a
+  permission, one goes up at a question, they are half shut while it waits for you and closed while it rests,
+  and crossed out when it stopped. It looks at a message that comes to it. Under its name
   stands what it is doing now (`Edit src/payments.py`), or else its model. The short bar over it is how
   full its context is. A blue arc goes round while it works, and a stopped one has the table's own sign for
   why: `◐` a limit, `▲` cut off, `○` unanswered, `×` an error. One that asks you something has a white
   speech bubble with its question, or only a `?` when the question cannot be read (a click on it goes to its
   tab); a red ring with `!` means it needs your OK. A still green ring means its turn is over and it waits
   for you, the small green sign alone that it rests.
-- **A team** is its lead with the members on a ring round it, those who talk most side by side. It has
-  its own place and colour, kept between starts, and no other team or session stands inside its ring.
+- **A team** is its lead with the members round it, those who talk most side by side. It has
+  its own place and colour, kept between starts, and no other team or session stands among its members.
   Drag the lead or the team's name to move all of it.
 - **You** have a spot of your own, tied to the sessions you wrote to. Sessions of their own stand
   outside the teams, those of one project together.
@@ -240,7 +243,7 @@ takes them away.
   messages, the last one three minutes ago. Teams that talk to each other are joined by an arc that goes
   from the one's colour to the other's.
 
-A click on a dot opens it in the Preview at the side; a click on a team's name shows that team. Drop one
+A click on a face opens it in the Preview at the side; a click on a team's name shows that team. Drop one
 session on another to tie them with a dashed line of your own, or to make them a team.
 
 | Key or click | In Space |
@@ -274,7 +277,7 @@ Space shows a message as it goes from one session to another, once tabmancer has
 Several messages between the same two in the same moment are one thicker comet. When a great many
 come at once, some only light up their receiver.
 
-A **small letter at a member's dot** is mail it has not read yet, up to three on the pile. It goes
+A **small letter beside a member** is mail it has not read yet, up to three on the pile. It goes
 once the member reads it, and after twelve hours in any case. Messages to everyone are not counted
 there, nor is mail for a session outside a team: tabmancer cannot tell whether those were read.
 

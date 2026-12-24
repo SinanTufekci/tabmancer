@@ -24,8 +24,8 @@ from PySide6.QtWidgets import QApplication
 
 from tabmancer import teams
 from tabmancer import viewmodel as VM
+from tabmancer.desktop import faces, look, rail, teamgraph
 from tabmancer.desktop import graphspace as G
-from tabmancer.desktop import look, rail, teamgraph
 from tabmancer.sessions import Exit
 
 look.fonts_for_offscreen()
@@ -759,10 +759,11 @@ def test_a_lone_session_takes_its_projects_own_bright_hue(qapp):
     assert not set(G.LONE_TINTS) & set(G.TINTS) and look.RED not in G.LONE_TINTS
     for tone in G.LONE_TINTS:  # none near the red of needs-you
         assert sum(abs(QColor(tone).getRgb()[i] - QColor(look.RED).getRgb()[i]) for i in range(3)) > 120, tone
-    image = space.grab().toImage()  # the idle one drawn in its hue, as bright as one at work
+    image = space.grab().toImage()  # drawn in its hue
     a = screen(space, "/a")
-    drawn = image.pixelColor(round(a.x() * image.devicePixelRatio()), round(a.y() * image.devicePixelRatio()))
-    want = G.mixed(hue["a"], look.GROUND, 0.12)
+    under = a.y() + nodes["/a"].radius * space.cam.s * 0.55  # its head, under its face
+    drawn = image.pixelColor(round(a.x() * image.devicePixelRatio()), round(under * image.devicePixelRatio()))
+    want = QColor(faces.head_colour(hue["a"], nodes["/a"].state))
     assert sum(abs(x - y) for x, y in zip(drawn.getRgb()[:3], want.getRgb()[:3], strict=True)) < 30
     rows[2] = lone_row("c", "Docs pass", "working", project="web-app")  # moved to web-app: its hue goes with it
     told, links = G.members_of(snapshot(lone=rows))
@@ -1435,8 +1436,8 @@ def test_unstarted_hover_click_pill_lock_and_live_refresh(qapp):
     assert hovers[-1] == ("shop", "id-api", False)
 
 
-def test_constellation_directional_ticks_and_high_context_halo(qapp):
-    """Multi-member teams render lead->member energy ticks; >=85% live context breathes."""
+def test_constellation_directional_ticks_and_a_high_context_at_rest(qapp):
+    """Multi-member teams render lead->member energy ticks; a context at 85% is a bar that stands still."""
     view = team_view("shop", member_view("lead", tone="idle"), member_view("api", tone="idle"))
     snap = snapshot(view)
     told, links = G.members_of(snap, include_recent=False)
@@ -1449,7 +1450,7 @@ def test_constellation_directional_ticks_and_high_context_halo(qapp):
     space.set_canvas_mode(True)
     run(space, clock)
 
-    assert space.breathing() is True
+    assert space.breathing() is False  # nobody works: nothing moves
     assert not space.grab().isNull()
 
     space.set_motion("calm")

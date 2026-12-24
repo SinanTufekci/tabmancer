@@ -416,9 +416,9 @@ def test_the_preview_picture_is_laid_out_at_its_width_as_high_as_that_asks(qapp)
         for mode in ("full", "off"):  # the still picture (only breathing) and a frame drawn whole: as laid out
             shown.set_motion(mode)
             drawn = shown.grab().toImage()
-            for one in shown.view.members:  # inside its ring, under its initial: its colour, dark
+            for one in shown.view.members:  # its head, under its face: its colour
                 spot, r = shown.drawn[one.name], shown.radius[one.name]
-                assert drawn.pixelColor(round(spot.x()), round(spot.y() + r * 0.6)) == shown.fill_of(one) \
+                assert drawn.pixelColor(round(spot.x()), round(spot.y() + r * 0.5)) == shown.fill_of(one) \
                     != QColor(look.CARD), (mode, one.name)
         shown.set_motion("full")
         lead = shown.drawn["lead"].toPoint()
@@ -855,8 +855,8 @@ def test_the_line_at_the_foot_says_the_latest_message(graph, monkeypatch):
 @pytest.mark.parametrize("panel", [False, True])
 def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(graph, panel):
     """Full motion with nothing flying: the still picture has everyone but the members at work or needing
-    you; their rings and words are drawn once on a clear picture laid over their glows, and a breath draws
-    only the glows. Both are drawn again only when something changes."""
+    you; their heads and words are drawn once on a clear picture laid over their pulses, and a breath draws
+    only their eyes and rings. Both are drawn again only when something changes."""
     g = graph(panel=panel)
     g.set(busy_team(), [], COLOURS)  # the lead at work, tests needs you
     members, glows = [], []
@@ -868,7 +868,7 @@ def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(g
     still, over = g.still.toImage(), g.over.toImage()
     for m in busy_team().members:
         spot = g.drawn[m.name]
-        at = QRectF(spot.x(), spot.y() + 0.6 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
+        at = QRectF(spot.x(), spot.y() + 0.5 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
         fill = g.fill_of(m).name()
         if m.name in ("lead", "tests"):
             assert still.pixelColor(at) == QColor(g.ground()) and over.pixelColor(at).name() == fill, m.name
@@ -880,11 +880,11 @@ def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(g
     glows.clear()
     g.clock.at += 0.4
     g.grab()
-    assert members == [] and sorted(glows) == ["lead", "tests"]  # a breath: the glows alone
+    assert members == [] and sorted(glows) == ["lead", "tests"]  # a breath: their pulses (and eyes) alone
     shown = g.grab().toImage()
     for m in busy_team().members:  # the rings over the glows, as in the still picture for the rest
         spot = g.drawn[m.name]
-        at = QRectF(spot.x(), spot.y() + 0.6 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
+        at = QRectF(spot.x(), spot.y() + 0.5 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
         assert shown.pixelColor(at).name() == g.fill_of(m).name(), m.name
     asked = []
     g.update = lambda *rect: asked.append(rect[0])
@@ -1095,7 +1095,7 @@ def test_in_the_teams_dock_no_words_meet_a_ring_a_wire_or_other_words(qapp, monk
                 spot = plan.spots[name]
                 if name in plan.rows:  # a row's words: ROW_GAP past its ring
                     assert box.left() >= spot.x() + plan.radius[name] + teamgraph.ROW_GAP, (n, width, name)
-                reach = max(r for centre, r in rings if centre == spot)
+                reach = max((r for centre, r in rings if centre == spot), default=plan.radius[name])
                 assert spot.x() + reach + 1 <= box.left(), (n, width, name, reach)  # a pixel clear at least
             said_now = " ".join(drawn)
             assert "★ lead" in drawn, (n, width)
@@ -1138,7 +1138,7 @@ def test_the_rows_stand_beside_the_lead_while_every_name_fits_there_else_they_st
                 g.grab()
             for name in others:
                 spot, box = plan.spots[name], plan.words[name][0]
-                assert spot.x() + max(r for centre, r in rings if centre == spot) + 1 <= box.left(), (kind, name)
+                assert spot.x() + max((r for centre, r in rings if centre == spot), default=plan.radius[name]) + 1 <= box.left(), (kind, name)
             rings.clear()
             if kind == "rows":
                 assert plan.spots["lead"].x() + 40 < min(plan.spots[name].x() for name in others)

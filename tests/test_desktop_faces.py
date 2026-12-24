@@ -1,0 +1,456 @@
+"""The sessions' faces: the CLI by their shape, the state by their eyes and ring, the same in the Space, on the Teams
+cards and in a team's picture; still without motion; nothing drawn round a team, no light round anyone. Skipped without
+the desktop extra."""
+
+import importlib
+import math
+import os
+from types import SimpleNamespace
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):  # the CI job with the extra: Qt missing fails it, never skips
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from tabmancer import viewmodel as VM
+from tabmancer.desktop import faces, look, spacecanvas, teamgraph
+from tabmancer.desktop import graphspace as G
+from tabmancer.sessions import Exit
+
+look.fonts_for_offscreen()
+STATES = ("working", "aside", "needs", "asks", "waiting", "stopped", "idle")
+CLIS = ("claude", "agy", "codex")
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-tests"])
+
+
+@pytest.fixture(autouse=True)
+def motion(monkeypatch, qapp):
+    said = SimpleNamespace(now="full")
+    monkeypatch.setattr(G, "motion", lambda: said.now)
+    yield said
+    for left in QApplication.topLevelWidgets():
+        if isinstance(left, G.GraphSpace | teamgraph.TeamGraph):
+            left.close()
+            left.deleteLater()
+    qapp.processEvents()
+
+
+class Clock:
+    at = 100.0
+
+    def __call__(self) -> float:
+        return self.at
+
+
+def mates(*states, name="shop", **more):
+    """A team: its lead at rest, then one for each state, named by it."""
+    return [G.Member(name, "lead", True, session=f"{name}-lead"),
+            *(G.Member(name, f"{state}{i}", state=state, session=f"{name}-{i}", **more) for i, state in enumerate(states))]
+
+
+def lone(name, state="idle", **more):
+    return G.Member("", name, session=name, project=name, state=state, **more)
+
+
+def settle(space, clock):
+    for _ in range(4000):
+        clock.at += 0.016
+        space.on_frame()
+        if not space.frames.isActive():
+            break
+    clock.at += 3
+    space.on_frame()
+    space.grab()
+
+
+def made(members, size=(1200, 800), canvas=True, mode="full", links=None):
+    clock = Clock()
+    space = G.GraphSpace(now=clock)
+    space.set_canvas_mode(canvas)
+    space.set_hud_margins(0.0, 0.0)
+    space.set_motion(mode)
+    space.resize(*size)
+    space.show()
+    space.set_members(members, links or {})
+    space.fit()
+    settle(space, clock)
+    return space, clock
+
+
+def painted(draw, side=80):
+    """What draw(painter) leaves on a black square."""
+    image = QImage(side, side, QImage.Format.Format_ARGB32)
+    image.fill(QColor("black"))
+    p = QPainter(image)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    draw(p)
+    p.end()
+    return image
+
+
+def raw(image):
+    return bytes(image.constBits())  # (the image is held by its caller while they are read)
+
+
+def look_of(state, seen=99.0, now=None, key="", gaze=None, r=30.0):
+    return raw(painted(lambda p: faces.eyes(p, QPointF(40, 40), r, state, key=key, now=now, seen=seen, gaze=gaze)))
+
+
+# --- a face --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("seen", [40.0, faces.PLAIN - 0.5])
+def test_every_state_has_eyes_of_its_own_near_and_far(qapp, seen):
+    looks = {state: look_of(state, seen) for state in STATES}
+    assert len(set(looks.values())) == len(STATES)
+
+
+def test_every_state_but_rest_has_a_ring_in_its_colour(qapp):
+    rings = {}
+    for state in STATES:
+        image = painted(lambda p, state=state: faces.ring(p, QPointF(40, 40), 30.0, state, size=2.0))
+        rings[state] = max((image.pixelColor(x, y) for x in range(80) for y in range(80)), key=QColor.value)
+    assert rings["idle"] == QColor("black") and len({c.name() for c in rings.values()}) == len(STATES)
+    for state, colour in rings.items():
+        if state != "idle":
+            want = QColor(faces.STATES[state])
+            assert max(range(3), key=lambda i: colour.getRgb()[i]) == max(range(3), key=lambda i: want.getRgb()[i]), state
+
+
+def test_only_a_lead_has_an_antenna_and_only_near(qapp):
+    def over(**how):
+        image = painted(lambda p: faces.head(p, QPointF(40, 50), 20.0, "claude", "#4db6a8", "working", **how))
+        return any(image.pixelColor(x, y) != QColor("black") for x in range(80) for y in range(28))
+
+    assert over(lead=True) and not over() and not over(lead=True, seen=faces.PLAIN - 0.1)
+
+
+def test_far_out_the_eyes_stay_as_long_as_they_can_be_seen(qapp):
+    blank = raw(painted(lambda p: None))
+    assert look_of("working", faces.TINY + 0.1) != blank and look_of("working", faces.TINY - 0.1) == blank
+
+
+def test_no_two_blink_or_look_about_in_step(qapp):
+    keys = [f"shop/{name}" for name in ("api", "ui", "tests", "docs", "pay", "lead")]
+    times = [i / 50 for i in range(int(faces.BLINK * 50))]
+    shut = [frozenset(t for t in times if faces.openness(key, t) < 0.5) for key in keys]
+    assert all(shut) and len(set(shut)) == len(keys)  # each blinks, each at a time of its own
+    ways = {tuple(faces.looking(key, t) for t in range(0, 20, 2)) for key in keys}
+    assert len(ways) == len(keys)
+    assert all(abs(d) <= 1.0 for key in keys for t in range(60) for d in faces.looking(key, t / 3))
+
+
+def test_a_message_coming_turns_every_eye_also_a_sleeping_ones(qapp):
+    left, right = look_of("idle", gaze=(-1.0, 0.0, 0.0)), look_of("idle", gaze=(1.0, 0.0, 0.0))
+    glad = look_of("idle", gaze=(1.0, 0.0, 1.0))
+    assert len({look_of("idle"), left, right, glad}) == 4
+    image = painted(lambda p: faces.eyes(p, QPointF(40, 40), 30.0, "idle", gaze=(1.0, 0.0, 1.0)))
+    assert sum(image.pixelColor(x, y).lightness() > 180 for x in range(80) for y in range(80)) > 40  # two arches, not lines
+
+
+# --- the same everywhere -------------------------------------------------------------------------------------
+
+
+def member(name, cli="claude", lead=False, **said):
+    said = {"state": "idle", "label": "idle", "tone": "open"} | said
+    return VM.MemberView(name, lead, "", f"id-{name}", said.pop("state"), said.pop("label"), said.pop("tone"), cli=cli, **said)
+
+
+CREW = [member("lead", lead=True, state="working", label="● working", tone="working"),
+        member("api", "claude", state="question", label="asks: Auth method", tone="your-turn", needs_you=True, asks="Auth method"),
+        member("tests", "codex", state="permission", label="● needs your OK", tone="your-turn-now", needs_you=True),
+        member("ui", "agy", state="your-turn", label="your turn", tone="your-turn"),
+        member("docs"),
+        member("build", "codex", state="shell", label="bg: pytest", tone="aside"),
+        member("schema", "agy", state="limit", label="◐ at its limit", tone="to-continue")]
+
+
+def test_a_member_has_the_same_face_in_the_space_on_the_cards_and_in_the_teams_picture(qapp, monkeypatch):
+    drawn = []
+    head, ring, badge = faces.head, faces.ring, faces.badge
+    monkeypatch.setattr(faces, "head", lambda p, at, r, cli, tint, state, *a, lead=False, **k: (
+        drawn.append((cli, tint, state, lead)), head(p, at, r, cli, tint, state, *a, lead=lead, **k))[1])
+    signs = []
+    monkeypatch.setattr(faces, "ring", lambda p, at, reach, state, *a, **k: (
+        signs.append(("ring", state)), ring(p, at, reach, state, *a, **k))[1])
+    monkeypatch.setattr(faces, "badge", lambda p, at, r, state, mark="", *a, **k: (
+        signs.append(("badge", state, mark)), badge(p, at, r, state, mark, *a, **k))[1])
+    team = VM.TeamView("shop", "shop", "", 7, 0, list(CREW), [], [], lead="lead")
+    at_limit = SimpleNamespace(exit=Exit.RUNNING, aside=None, last_action="", asks="", context=None)
+    snap = SimpleNamespace(view=SimpleNamespace(teams=[team], sessions=[]), sessions={"id-schema": at_limit}, teams=[])
+    told, _links = G.members_of(snap)
+    seen = {}
+    for where, canvas in (("space", True), ("cards", False)):
+        space, _clock = made(told, canvas=canvas, mode="off")
+        tint = space.tint("shop")
+        drawn.clear()
+        signs.clear()
+        space.cache = None
+        space.grab()
+        if not canvas:  # the key to the shapes at its foot is of faces too
+            assert drawn[-3:] == [(cli, look.MUTED, "working", False) for cli in reversed(G.CLIS)]
+            del drawn[-3:]
+        seen[where] = sorted(drawn), set(signs)
+    picture = teamgraph.TeamGraph(now=Clock(), panel=True)
+    picture.set(team, [], {m.name: tint for m in CREW})
+    picture.resize(600, picture.heightForWidth(600))
+    picture.set_motion("off")
+    picture.show()
+    drawn.clear()
+    signs.clear()
+    picture.grab()
+    seen["picture"] = sorted(drawn), set(signs)
+    assert seen["space"] == seen["cards"] == seen["picture"]
+    assert {(cli, state) for cli, _, state, _ in drawn} == {
+        ("claude", "working"), ("claude", "asks"), ("codex", "needs"), ("agy", "waiting"), ("claude", "idle"),
+        ("codex", "aside"), ("agy", "stopped")}
+    assert [state for _, _, state, lead in drawn if lead] == ["working"] and ("badge", "stopped", "◐") in signs
+
+
+def test_the_key_to_the_shapes_is_of_the_same_faces(qapp, monkeypatch):
+    drawn = []
+    monkeypatch.setattr(faces, "head", lambda p, at, r, cli, *a, **k: drawn.append((cli, at.x(), r)))
+    monkeypatch.setattr(faces, "closed", lambda p, at, r, cli, *a, **k: drawn.append(("closed", at.x(), r)))
+    key = spacecanvas.CliLegend()
+    key.grab()
+    assert [cli for cli, _, _ in drawn] == ["claude", "closed", "claude", "agy", "codex"]
+    assert all(x - r >= 0 and x + r <= key.width() for _, x, r in drawn)
+    drawn.clear()
+    key.set_show_clis(False)
+    key.grab()
+    assert [cli for cli, _, _ in drawn] == ["claude", "closed"]
+    key.deleteLater()
+
+
+# --- motion --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["calm", "off"])
+def test_without_motion_the_eyes_are_still_and_still_the_states(qapp, mode):
+    space, clock = made(mates(*STATES), mode=mode)
+    before = space.grab().toImage()
+    clock.at += 1.37
+    assert space.grab().toImage() == before and not space.breathing()
+    assert not space.frames.isActive() and not space.breaths.isActive()
+    drawn = []
+    space.cache = None
+    real, faces.eyes = faces.eyes, lambda p, at, r, state, *a, now=None, **k: drawn.append((state, now))
+    try:
+        space.grab()
+    finally:
+        faces.eyes = real
+    assert sorted(drawn) == sorted([("idle", None), *((state, None) for state in STATES)])
+
+
+@pytest.mark.parametrize("mode", ["calm", "off"])
+def test_the_teams_picture_is_still_without_motion_too(qapp, mode):
+    clock = Clock()
+    picture = teamgraph.TeamGraph(now=clock, panel=True)
+    picture.set(VM.TeamView("shop", "shop", "", 7, 0, list(CREW), [], [], lead="lead"), [], {m.name: "#4db6a8" for m in CREW})
+    picture.resize(600, picture.heightForWidth(600))
+    picture.set_motion("full")
+    picture.show()
+    clock.at += 5
+    first = picture.grab().toImage()
+    clock.at += 0.7
+    assert picture.grab().toImage() != first and picture.breathing()
+    picture.set_motion(mode)
+    first = picture.grab().toImage()
+    clock.at += 0.7
+    assert picture.grab().toImage() == first and not picture.breathing()
+
+
+def test_a_beat_draws_only_the_heads_that_move_and_keeps_the_still_picture(qapp):
+    space, clock = made(mates(*STATES))
+    space.show()
+    kept, asked = space.cache, []
+    space.update = lambda *rect: asked.append(rect)
+    clock.at += 0.066
+    space.on_breath()
+    del space.update
+    assert asked and all(asked)  # never the whole
+    for n in space.space.alive():
+        spot = space.to_screen(n.x, n.y).toPoint()
+        assert any(rect[0].contains(spot) for rect in asked) == (n.state in faces.ALIVE), n.key
+    before = space.grab().toImage()
+    clock.at += 0.7
+    after = space.grab().toImage()
+    assert space.cache is kept and before != after
+    for n in space.space.alive():
+        spot, r = space.to_screen(n.x, n.y), n.radius * space.cam.s
+        same = all(before.pixelColor(round(spot.x() + dx * r), round(spot.y() + dy * r)) == after.pixelColor(
+            round(spot.x() + dx * r), round(spot.y() + dy * r)) for dx in (-0.4, 0.0, 0.4) for dy in (0.6, -0.6))
+        assert same, n.key  # a head itself never moves
+
+
+def test_what_a_beat_draws_is_the_picture_drawn_whole(qapp):
+    space, clock = made(mates(*STATES))
+    for full in (True, False):
+        space.full = full
+        clock.at = 500.0
+        shot = space.grab().toImage()
+        if full:
+            whole = shot
+    spots = [(space.to_screen(n.x, n.y), n.radius * space.cam.s) for n in space.space.alive()]
+    for spot, r in spots:
+        for k in range(24):
+            x = round(spot.x() + math.cos(k) * r * (k % 5) / 4)
+            y = round(spot.y() + math.sin(k) * r * (k % 5) / 4)
+            a, b = whole.pixelColor(x, y).getRgb(), shot.pixelColor(x, y).getRgb()
+            assert max(abs(i - j) for i, j in zip(a, b, strict=True)) <= 40
+
+
+def test_a_resting_head_opens_its_eyes_for_a_message_in_full_motion_only(qapp, monkeypatch):
+    space, _clock = made(mates("idle"))
+    asleep = space.grab().toImage()
+    monkeypatch.setattr(space, "gaze_of", lambda key, now: (1.0, 0.0, 0.0) if key == "shop/idle0" else None)
+    assert space.grab().toImage() != asleep
+    space.set_motion("calm")
+    calm = space.grab().toImage()
+    monkeypatch.undo()
+    monkeypatch.setattr(G, "motion", lambda: "calm")
+    assert space.grab().toImage() == calm
+
+
+# --- nothing round anyone ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("canvas", [True, False])
+def test_nothing_is_drawn_round_a_team_and_no_light_round_anyone(qapp, canvas):
+    """With its links left out, the ground beside its heads and words is bare, right up to each ring, in every state."""
+    space, _clock = made([*mates(*STATES), *(lone(f"solo-{state}", state) for state in STATES)], canvas=canvas, mode="off")
+    space._draw_canvas_grid = lambda p: p.fillRect(space.rect(), QColor(look.GROUND))
+    space.space.links.clear()
+    space.cache = None
+    image = space.grab().toImage()
+    bare, s = QColor(look.GROUND), space.cam.s
+    heads = [(space.to_screen(n.x, n.y), (n.radius + 7.0) * s + 1.5) for n in space.space.alive()]
+    words = [box.adjusted(-2, -2, 2, 2) for box in space.labels.values()]
+    words += [spot for _, _, spot, _ in space.word_spots(space.now(), list(space.space.nodes.values()), set())]
+    words += [bubble.reach() for bubble in space.bubbles.values()]
+    lead = space.to_screen(space.space.nodes["shop/lead"].x, space.space.nodes["shop/lead"].y)
+    words.append(QRectF(lead.x() - 14 * s, lead.y() - 32 * s, 20 * s, 20 * s))  # its antenna
+    body = space.space.discs["team:shop"]
+    middle, checked = space.to_screen(body[0], body[1]), 0
+    spots = [(middle.x() + math.cos(a / 50) * body[2] * s * share, middle.y() + math.sin(a / 50) * body[2] * s * share)
+             for a in range(314) for share in (0.35, 0.6, 0.8, 0.95, 1.0, 1.05)]
+    for at, reach in heads:  # close round every head: a light would show here
+        spots += [(at.x() + math.cos(a / 4) * reach, at.y() + math.sin(a / 4) * reach) for a in range(25)]
+    for x, y in spots:
+        q = QPointF(x, y)
+        if (not space.rect().adjusted(2, 2, -2, -24).contains(q.toPoint()) or any(box.contains(q) for box in words)
+                or any(math.hypot(x - at.x(), y - at.y()) < reach - 1.0 for at, reach in heads)):
+            continue
+        checked += 1
+        assert image.pixelColor(int(x), int(y)) == bare, (x, y)
+    assert checked > 600
+
+
+def test_a_lit_link_is_a_line_and_has_no_soft_band(qapp):
+    space, clock = made(mates("idle"), links={G.pair("shop/lead", "shop/idle0"): ("lead", 3)})
+    link = next(iter(space.space.links.values()))
+    link.lit_at, link.lit = clock.at, "#ffffff"
+    image = space.grab().toImage()
+    a, b = (space.to_screen(space.space.nodes[k].x, space.space.nodes[k].y) for k in (link.a, link.b))
+    far = math.hypot(b.x() - a.x(), b.y() - a.y())
+    mx, my, ux, uy = (a.x() + b.x()) / 2, (a.y() + b.y()) / 2, -(b.y() - a.y()) / far, (b.x() - a.x()) / far
+    wide = sum(1 for k in range(-40, 41) if image.pixelColor(round(mx + ux * k / 4), round(my + uy * k / 4)).lightness() > 25)
+    assert 4 <= wide <= 4 * ((space.width_of(link) + 1.8) * space.cam.s + 2.5)
+
+
+# --- a team held, its name -----------------------------------------------------------------------------------
+
+
+def test_a_teams_name_stands_close_over_its_heads_with_room_for_a_bubble(qapp):
+    space, _clock = made([*mates("idle", "asks", "needs", "working", "idle"), *mates("asks", name="docs")])
+    for team, box in space.labels.items():
+        alive = [n for n in space.space.alive() if n.team == team]
+        top = min(space.to_screen(n.x, n.y - n.radius).y() for n in alive)
+        assert 14 < top - box.bottom() < 60, team
+        assert not any(box.intersects(bubble.box) for bubble in space.bubbles.values()), team
+        for n in alive:
+            spot = space.to_screen(n.x, n.y)
+            assert not box.contains(spot), n.key
+
+
+def test_a_team_is_marked_only_while_a_session_is_held_over_it_or_it_is_dragged(qapp):
+    links = {G.pair("shop/lead", f"shop/idle{i}"): ("lead", 2) for i in range(2)}
+    space, _clock = made([*mates("idle", "idle"), lone("solo")], links=links)
+
+    def spoke():
+        a, b = space.space.nodes["shop/lead"], space.space.nodes["shop/idle0"]
+        at = space.to_screen((a.x + b.x) / 2, (a.y + b.y) / 2)
+        space.cache = None
+        image = space.grab().toImage()
+        return max(image.pixelColor(round(at.x()) + dx, round(at.y()) + dy).lightness() for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+
+    assert space.held_team() == ""
+    rest = spoke()
+    n, mate = space.space.nodes["/solo"], space.space.nodes["shop/idle1"]
+    QTest.mousePress(space, Qt.MouseButton.LeftButton, pos=space.to_screen(n.x, n.y).toPoint())
+    assert space.held_team() == ""  # taken up, not over it yet
+    QTest.mouseMove(space, space.to_screen(mate.x + 20, mate.y + 10).toPoint())
+    assert space.held_team() == "shop" and spoke() > rest + 15
+    space.drop_target = None
+    space.dragging = None
+    QTest.mouseRelease(space, Qt.MouseButton.LeftButton, pos=space.to_screen(n.x, n.y).toPoint())
+    space.carrying = ("team:shop", 0.0, 0.0)
+    assert space.held_team() == "shop"
+    space.carrying = ("/solo", 0.0, 0.0)
+    assert space.held_team() == ""
+
+
+# --- its context ---------------------------------------------------------------------------------------------
+
+
+def test_the_context_shows_from_half_and_its_colour_says_how_near_full_it_is(qapp, monkeypatch):
+    drawn, real = [], faces.bar
+    monkeypatch.setattr(faces, "bar", lambda p, box, share, *a: (drawn.append(share), real(p, box, share, *a)))
+    made([lone(f"at-{share}", context=share / 100) for share in (20, 49, 50, 80, 90)], mode="off")
+    assert set(drawn) == {0.5, 0.8, 0.9}
+
+    def colour(share):
+        image = painted(lambda p: real(p, faces.bar_box(QPointF(40, 60), 20.0, False), share, "#4db6a8", 255.0))
+        return image.pixelColor(24, 31).name()
+
+    assert colour(0.9) == faces.HOT and colour(0.8) == look.AMBER.lower() and colour(0.6) not in (faces.HOT, look.RED)
+    assert faces.bar_box(QPointF(0, 0), 15.0, True).bottom() < -1.59 * 15.0  # over a lead's antenna
+
+
+# --- the words beside the heads ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("aside", "said"), [(400.0, "needs your OK · 79%"), (60.0, "needs your OK"), (35.0, "needs…"), (12.0, "")])
+def test_the_line_under_a_name_stops_before_a_neighbours_head(qapp, aside, said):
+    """The percent goes first, then the words are cut; the hovered one's line is whole."""
+    told = [lone("api", "needs", context=0.79, activity="needs your OK"), lone("ui")]
+    space, _clock = made(told, size=(1000, 700))
+    space.cam.s = 1.0
+    api, ui = space.space.nodes["/api"], space.space.nodes["/ui"]
+
+    def line(lit=frozenset()):
+        spots = space.word_spots(space.now(), list(space.space.nodes.values()), set(lit))
+        return next((("".join(run[0] for run in runs), spot) for n, runs, spot, _ in spots if n is api and runs[0][3]), ("", None))
+
+    api.x, api.y = space.cam.x, space.cam.y
+    ui.x, ui.y = api.x + 5000.0, api.y
+    whole, spot = line()
+    assert whole == "needs your OK · 79%"
+    ui.x, ui.y = api.x + aside, api.y + spot.center().y() - space.to_screen(api.x, api.y).y()  # beside that line
+    cut, spot = line()
+    assert cut == said or (said == "needs…" and cut.startswith("need") and cut.endswith("…"))
+    if spot is not None:
+        assert spot.right() - G.HALO <= space.to_screen(ui.x, ui.y).x() - ui.radius
+    assert line({"/api"})[0] == whole

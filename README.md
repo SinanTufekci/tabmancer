@@ -25,7 +25,7 @@ Antigravity if you use them.
 > and every session back where it left off, all of them at once. *Sinan Tüfekci*
 
 <p align="center">
-  <img src="docs/canvas-space.png" alt="The window on Space: a team as its lead with the members on a ring round it, lone sessions by project, messages on their way, plan limits of Claude and Antigravity in the bar above, and Bit on the bottom bar" width="100%">
+  <img src="docs/canvas-space.png" alt="The window on Space: a team as its lead with the members round it, each session a small face, lone sessions by project, messages on their way, plan limits of Claude and Antigravity in the bar above, and Bit on the bottom bar" width="100%">
 </p>
 
 ## Try it
@@ -70,10 +70,10 @@ installed (`tabmancer doctor` says when).
 ## What it does
 
 - **Space: your sessions and teams as a picture, plus Table, Board and Live views.** The window opens
-  into Space. Each team stands as its lead with the members on a ring round it, in a place and a
-  colour it keeps. A link is wider the more two said to each other and brighter the more recently, and
-  teams that talk to each other are joined by an arc. A dot says what its session is doing, how full
-  its context is (amber at 75%, magenta at 85%) and, in red with a `!`, that it needs you. Messages fly
+  into Space. Each session is a small face whose eyes say what it is at, each team its lead with the
+  members round it, in a place and a colour it keeps. A link is wider the more two said to each other and brighter the more recently, and
+  teams that talk to each other are joined by an arc. Under a face stands what its session is doing, over
+  it how full its context is (amber at 75%, magenta at 85%), and a red ring with a `!` says that it needs your OK. Messages fly
   from one to the other, between teams too. Pick sessions with the arrow keys, several with `Shift`, and
   write to all of them at once; drag one onto another to tie them or make them a team, pin one in place,
   or light up one project from the rail; `Ctrl+Z` undoes a link, a pin or a move. Round it are the

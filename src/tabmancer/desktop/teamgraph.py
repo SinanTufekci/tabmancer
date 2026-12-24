@@ -2,14 +2,14 @@
 
 The lead in the middle, the members round it in the order whose wires cross least: a straight wire
 from the lead to each member it talked with, an arc between two members, thicker the more it carried.
-Each member is a ring in its own colour with its initial inside, and its words on a dark backing, never
+Each member is a face (faces) in its own colour, as in the Space, and its words on a dark backing, never
 past the picture's edge. A new message flies along its wire from the sender to the receiver (a dot with
 a short trail, eased, quicker over a short hop), the receiver catches it (a swell that settles, a
 ripple), and the wire glows in the sender's colour, then fades; the line at the foot says the latest
 message, who to whom and its words, the one before fading out under it. In the wide picture its first
 words may ride along too, and what it said show over the receiver for a moment (a bubble: words_over,
-off as it comes). Working members breathe a slow blue glow, a member that needs you pulses red, one at a
-limit has an amber ring, one at rest is quiet, a closed one dim. A member that joins grows in where it
+off as it comes). A working member looks about and its blue ring goes round, one that needs you pulses red,
+one at a limit has an amber ring, one at rest sleeps, a closed one is an outline. A member that joins grows in where it
 belongs while the others make room; one that leaves shrinks away. Hover says the words; a click asks for
 the member's tab and a right-click for its actions, which the window holding the widget answers
 (signals).
@@ -70,7 +70,8 @@ from .. import teams, teamwords
 from .. import viewmodel as VM
 from ..config import merge_json, read_json
 from ..sessions import NO_WORDS
-from . import look
+from . import faces, look
+from .paint import ASK, ASK_INK, ASK_PERIOD, ASK_SIGN, NEEDS_PERIOD, clamp, ease_out, mixed, tinted  # noqa: F401
 from .widgets import tone_colour
 
 MOTIONS = {"full": "Full motion", "calm": "Calm: fewer moves", "off": "No motion"}
@@ -90,14 +91,9 @@ HINT = "click: its tab · right-click: its actions"  # under a member's words (t
 MOVE_SECONDS = 0.5  # members making room, growing in, shrinking away
 FRAME_MS = 16  # 60 a second while something flies (a precise timer)
 BREATH_MS = 66  # 15 a second, only the members that breathe: a slow glow or pulse needs no more (Beat)
-BREATH_PERIOD = 3.2
-NEEDS_PERIOD = 1.6
-# A question put to you: warm white, as no state and no member is, with dark words on it; it pulses slower than a
-# permission.
-ASK, ASK_INK, ASK_SIGN, ASK_PERIOD = "#f3efe7", "#1a1a1f", "#b4491f", 3.0
 YOU = "you"  # the node your messages (and tabmancer's prompts) come from
 WIRE = "#2c2c33"
-QUIET = "#0e0e0e"  # a closed member's inside, and one leaving
+QUIET = "#0e0e0e"  # one leaving
 MOST_ORDERED = 6  # members round the lead: up to this many are put in the order whose wires cross least
 # The panel picture (look 2): sizes in the window's own points and pixels, never scaled.
 NAME_PT, STATE_PT, FACTS_PT, CAPTION_PT = 10.0, 8.5, 9.0, 9.0
@@ -172,10 +168,6 @@ class MotionMenu(QObject):
         self.show()
 
 
-def clamp(x: float) -> float:
-    return max(0.0, min(1.0, x))
-
-
 def ease(x: float) -> float:
     x = clamp(x)
     return x * x * (3 - 2 * x)
@@ -185,10 +177,6 @@ def in_out(x: float) -> float:
     """Cubic ease in and out: a message leaves gently, travels, and settles into its receiver."""
     x = clamp(x)
     return 4 * x * x * x if x < 0.5 else 1 - (-2 * x + 2) ** 3 / 2
-
-
-def ease_out(x: float) -> float:
-    return 1 - (1 - clamp(x)) ** 3
 
 
 def swell(x: float) -> float:
@@ -201,19 +189,6 @@ def flight_seconds(length: float) -> float:
     """How long a message is on its way along a wire this long (pixels): a short hop quick, a long one
     a little longer."""
     return max(FLY_SHORTEST, min(FLY_SECONDS, 0.45 + length / 900))
-
-
-def tinted(colour: str, alpha: float) -> QColor:
-    out = QColor(colour)
-    out.setAlpha(max(0, min(255, int(alpha))))
-    return out
-
-
-def mixed(colour: str, toward: str, share: float) -> QColor:
-    """colour moved share of the way toward another."""
-    a, b = QColor(colour), QColor(toward)
-    return QColor(round(a.red() + (b.red() - a.red()) * share), round(a.green() + (b.green() - a.green()) * share),
-                  round(a.blue() + (b.blue() - a.blue()) * share))
 
 
 def px_font(size: float, bold: bool = False) -> QFont:
@@ -295,6 +270,12 @@ def standing(member: VM.MemberView) -> str:
     if member.tone.startswith("to-continue"):
         return "stopped"
     return "resting" if member.state in RESTING or member.tone in ("open", "aside") else "closed"
+
+
+def face_of(member: VM.MemberView) -> str:
+    """Its face's state (faces.STATES, 'idle', or 'closed'): how it stands, and whether it runs a command aside."""
+    way = standing(member)
+    return way if way != "resting" else "aside" if member.tone == "aside" or member.state == "shell" else "idle"
 
 
 # Who wants something of you: each way a member can (standing), in words, and its colour.
@@ -768,10 +749,10 @@ class TeamGraph(QWidget):
         return bool(self.moving())
 
     def moving(self) -> set[str]:
-        """The members that breathe or pulse (full motion): drawn over the still picture of the rest."""
+        """The members whose eyes and rings move (full motion): drawn over the still picture of the rest."""
         if self.mode != "full" or self.view is None:
             return set()
-        return {m.name for m in self.view.members if standing(m) in ("working", "needs", "asks")}
+        return {m.name for m in self.view.members if face_of(m) in faces.ALIVE}
 
     def can_move(self) -> bool:
         """Shown, its window not minimized, and not behind another tab (a panel tabbed away stays
@@ -814,15 +795,15 @@ class TeamGraph(QWidget):
             self.wake()
 
     def on_breath(self) -> None:
-        """Only round the members that breathe: their glow or pulse, their ring and their words."""
+        """Only round the members that move: their eyes, their turning ring or pulse."""
         if self.view is None or not self.can_move():
             self.wake()
             return
         moving = self.moving()
         for name in (m.name for m in self.view.members if m.name in moving):
             if name in self.drawn:
-                # the glow reaches r + 12 x its scale, the pulse r + 2 + 12 x and its pen: only that changes on a
-                # breath (the rings and words over it are the still over layer, drawn again where it is asked)
+                # the pulse reaches r + 3 + 11 x its scale and its pen: only that changes on a breath (the heads and
+                # words over it are the still over layer, drawn again where it is asked)
                 spot, reach = self.drawn[name], self.radius.get(name, 20) + 4 + 14 * self.aura_scale(name)
                 self.update(QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect())
 
@@ -1391,6 +1372,9 @@ class TeamGraph(QWidget):
                 if member.name in moving and member.name in spots:
                     self.draw_aura(p, member, spots[member.name], 1.0, now)
             p.drawPixmap(0, 0, over)
+            for member in self.view.members:
+                if member.name in moving and member.name in spots:
+                    self.draw_alive(p, member, spots[member.name], 1.0, now)
         else:
             p.fillRect(event.rect(), QColor(self.ground()))
             self.draw_scene(p, spots, centre, grow, words, now)
@@ -1399,8 +1383,8 @@ class TeamGraph(QWidget):
 
     def still_picture(self, spots: dict[str, QPointF], centre: QPointF, words: dict, moving: set[str],
                       now: float) -> tuple[QPixmap, QPixmap]:
-        """The picture while only members breathe, without them, and their rings and words on clear (to lay
-        over their glows): drawn once for each set(), size and motion, so a breath draws only the glows."""
+        """The picture while only members' faces move, without them, and their heads and words on clear (to lay
+        over their pulses): drawn once for each set(), size and motion, so a breath draws only eyes and rings."""
         ratio = self.devicePixelRatioF()
         key = (self.version, self.width(), self.height(), ratio, frozenset(moving))
         if self.still is None or self.over is None or self.still_key != key:
@@ -1451,6 +1435,7 @@ class TeamGraph(QWidget):
             self.draw_aura(p, member, spots[member.name], grow.get(member.name, 1.0), now)
             caught = 1 + CATCH_SWELL * self.catch(member.name, now)
             self.draw_member(p, member, spots[member.name], grow.get(member.name, 1.0) * caught)
+            self.draw_alive(p, member, spots[member.name], grow.get(member.name, 1.0) * caught, now)
         for member in shown:
             if member.name in words:
                 self.draw_label(p, member.name, words[member.name])
@@ -1670,26 +1655,23 @@ class TeamGraph(QWidget):
         p.setPen(QColor(look.TEXT))
         p.drawText(box, Qt.AlignmentFlag.AlignCenter, "you")
 
+    def head_at(self, name: str, grow: float) -> tuple[float, float, float]:
+        """A member's head's radius, its state ring's, and how large its signs are."""
+        r = self.radius.get(name, 16) * grow
+        size = max(0.7, min(1.3, r / 13.0))
+        return max(0.0, r - 1.0), r + 2.6 * size, size
+
     def draw_aura(self, p: QPainter, member: VM.MemberView, spot: QPointF, grow: float, now: float) -> None:
-        """What shows round a member, under its ring: the slow blue glow of one at work (breathing), the red
-        pulse of one that needs your OK, the slower white one of one that asks you, the ripple of a message landing (full motion; calm and off: the glow
-        and one ring stand still)."""
-        name, way = member.name, standing(member)
+        """What goes out from a member, under its head and its words: the red pulse of one that needs your OK, the
+        slower white one of one that asks you, the ripple of a message landing (full motion only)."""
+        name = member.name
         r = self.radius.get(name, 16) * grow
         if r <= 0.5:
             return
         full = self.mode == "full"
         scale = self.aura_scale(name)
-        if way == "working":
-            b = self.breath(name, now) if full else 0.5
-            glow(p, spot, r, r + (7 + 5 * b) * scale, look.BLUE, 255 * (0.07 + 0.13 * b))
-        elif way in ("needs", "asks"):
-            period, colour, most = (NEEDS_PERIOD, look.RED, 200) if way == "needs" else (ASK_PERIOD, ASK, 150)
-            share = (now / period) % 1 if full else 0.35
-            reach = r + 2 + ease_out(share) * 12 * scale
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(tinted(colour, most * (1 - share) ** 1.4), 1.6))
-            p.drawEllipse(spot, reach, reach)
+        if full:
+            faces.pulse(p, spot, self.head_at(name, grow)[1], face_of(member), 255.0, now, scale)
         if full:
             p.setBrush(Qt.BrushStyle.NoBrush)
             for flight in self.flights:  # a message arriving: a ripple
@@ -1701,50 +1683,56 @@ class TeamGraph(QWidget):
                     p.drawEllipse(spot, reach, reach)
 
     def aura_scale(self, name: str) -> float:
-        """How large a member's glow, pulse and ripple are against the Preview's Orbit (a row's: in ROW_GAP)."""
+        """How large a member's pulse and ripple are against the Preview's Orbit (a row's: in ROW_GAP)."""
         return 0.6 if self.small else 0.5 if name in self.rows else self.sizes()[1]
 
     def fill_of(self, member: VM.MemberView) -> QColor:
-        """Inside a member's ring: its colour, dark; a closed one's quiet."""
-        if standing(member) == "closed":
-            return QColor(QUIET)
-        return mixed(self.colours.get(member.name, look.TEXT), self.ground(), 0.80 if self.panel else 0.82)
+        """A member's head's colour (under its face): its own, quieter at rest; a closed one's is empty."""
+        way = face_of(member)
+        return QColor(faces.FACE if way == "closed" else faces.head_colour(self.colours.get(member.name, look.TEXT), way))
 
     def draw_member(self, p: QPainter, member: VM.MemberView, spot: QPointF, grow: float) -> None:
-        """A member's ring in its colour with its initial inside (nothing here moves; its words apart)."""
-        name, way = member.name, standing(member)
-        r = self.radius.get(name, 16) * grow
+        """A member's face as in the Space, as it stands (its words apart); what moves of it is draw_alive's."""
+        name, way = member.name, face_of(member)
+        r, reach, size = self.head_at(name, grow)
         if r <= 0.5:
             return
-        closed = way == "closed"
         own = self.colours.get(name, look.TEXT)
-        p.setBrush(Qt.BrushStyle.NoBrush)
         if name == self.picked:
+            p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor(own), 1.4, Qt.PenStyle.DotLine))
-            p.drawEllipse(spot, r + 7, r + 7)
-        if way == "stopped":  # at a limit: an amber ring round its own
-            p.setPen(QPen(tinted(look.AMBER, 210), 1.6 if not self.panel else 1.4))
-            p.drawEllipse(spot, r + 3.5, r + 3.5)
-        elif way in ("waiting", "asks"):  # its turn over: closed and still; a question: the same in white
-            p.setPen(QPen(tinted(*((look.GREEN, 150) if way == "waiting" else (ASK, 215))), 1.4))
-            p.drawEllipse(spot, r + 3.0, r + 3.0)
-        p.setPen(QPen(QColor("#3a3a3a" if closed else own), 1.6 if self.small else 1.8 if self.panel else 2.2,
-                      Qt.PenStyle.DashLine if closed else Qt.PenStyle.SolidLine))
-        p.setBrush(self.fill_of(member))
-        p.drawEllipse(spot, r, r)
-        p.setFont(ui_px(round(r * (0.72 if self.panel else 0.78)), True))
-        p.setPen(QColor(look.DIM if closed else own))
-        p.drawText(QRectF(spot.x() - r, spot.y() - r, r * 2, r * 2), Qt.AlignmentFlag.AlignCenter, name[:1].upper())
+            p.drawEllipse(spot, r + 8, r + 8)
+        if way == "closed":
+            faces.closed(p, spot, r, member.cli, mixed(own, look.MUTED, 0.45).name(), 255.0)
+        else:
+            moves = self.mode == "full" and way in faces.ALIVE
+            faces.head(p, spot, r, member.cli, own, way, lead=member.lead and not (self.view is not None and self.view.peers))
+            if not moves:
+                faces.eyes(p, spot, r, way)
+            if not (moves and way in faces.TURNING):
+                faces.ring(p, spot, reach, way, size=size)
+                faces.badge(p, spot, r, way, faces.mark_of(member.label, member.tone), size=size)
         if way == "asks":  # at its side: its words are over it or under it
-            draw_question(p, QPointF(spot.x() - r, spot.y() - r * 0.2), clamp(r / 16.0) * 2.0 + 5.0)
+            draw_question(p, QPointF(spot.x() - r - 3.0, spot.y() - r * 0.2), clamp(r / 16.0) * 2.0 + 5.0)
         if member.unread:
-            badge = QPointF(spot.x() + r * 0.75, spot.y() - r * 0.75)
+            badge = QPointF(spot.x() + r * 0.8, spot.y() + r * 0.8)  # its state's sign is over it
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(look.ORANGE))
             p.drawEllipse(badge, 7, 7)
             p.setFont(px_font(9, True))
             p.setPen(QColor(look.BLACK))
             p.drawText(QRectF(badge.x() - 7, badge.y() - 7, 14, 14), Qt.AlignmentFlag.AlignCenter, str(member.unread))
+
+    def draw_alive(self, p: QPainter, member: VM.MemberView, spot: QPointF, grow: float, now: float) -> None:
+        """What moves of a member's face, over it (full motion): its eyes, its turning ring."""
+        way = face_of(member)
+        r, reach, size = self.head_at(member.name, grow)
+        if self.mode != "full" or way not in faces.ALIVE or r <= 0.5:
+            return
+        if way in faces.TURNING:
+            faces.ring(p, spot, reach, way, 255.0, now, size)
+            faces.badge(p, spot, r, way, size=size)
+        faces.eyes(p, spot, r, way, key=member.name, now=now)
 
     def draw_label(self, p: QPainter, name: str, words: tuple[QRectF, list[Line]]) -> None:
         """A member's words: a row in the panel's Rows, else lines on a backing."""
@@ -1825,10 +1813,6 @@ class TeamGraph(QWidget):
         p.setFont(font)
         p.setPen(QColor(tone))
         p.drawText(under, left, QFontMetricsF(font).elidedText(state, Qt.TextElideMode.ElideRight, box.width()))
-
-    def breath(self, name: str, now: float) -> float:
-        phase = (sum(map(ord, name)) % 10) / 10
-        return 0.5 + 0.5 * math.sin(2 * math.pi * (now / BREATH_PERIOD + phase))
 
     # --- the mouse ----------------------------------------------------------------------------------
 
