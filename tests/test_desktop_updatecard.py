@@ -15,6 +15,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tabmancer import updates, updating, whatsnew
@@ -321,6 +322,23 @@ def test_bits_words_are_over_its_seat_only_while_it_has_one(qapp, window):
     assert speech.isVisible() and abs(speech.geometry().center().x() - pet.seat.center().x()) < 6
     pet.seat = None
     pet.show()
+
+
+def test_bits_words_are_not_under_the_card(qapp, window):
+    shown = window(1200, 800)
+    shown.open_update_card(("9.9.9", NEWS))
+    pet, card = shown.pet, shown._update_card
+    qapp.processEvents()
+    for beside in (70, 50, 30):  # Bit so far left of the card
+        spot = card.geometry().bottomLeft()
+        at = QRect(spot.x() - beside, spot.y() - 40, bitpet.SPRITE_W, bitpet.SPRITE_H)
+        pet.stage.speak("Nothing here yet. Start one and it shows up here.", look.TEXT, at)
+        said = pet.stage.speech.geometry()
+        assert not said.intersects(card.geometry())
+        if at.center().x() < card.x():  # still over Bit; with half of it behind the card: beside it
+            assert said.left() <= at.center().x() <= said.right() and said.bottom() < at.top()
+    pet.stage.speak("Hello", look.TEXT, at.translated(-300, 0))
+    assert abs(pet.stage.speech.geometry().center().x() - at.center().x() + 300) <= 2  # clear of it: over Bit as ever
 
 
 def test_with_several_needing_you_in_space_bit_goes_up_to_one_and_says_how_many(qapp, window):
