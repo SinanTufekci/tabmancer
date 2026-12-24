@@ -1,0 +1,312 @@
+"""Bit off the floor: held by the mouse, falling, thrown, hopping from floor to floor, flying on its jetpack, and the
+moment it is down again. Where it goes is its life's (bitpet.Life); here is how it holds itself on the way, as bitacts
+has it for the moves on a floor. Every pose goes smoothly into the next: nothing here is in steps."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from ..bitart import PINK, RED, Arm, Effect, Frame
+from .bitacts import TAU, breath, during, dust, ease, eyes, hang, mix, up
+from .bitfine import Fine, Mark
+
+if TYPE_CHECKING:
+    from .bitpet import Life
+
+FPS = 30
+
+
+def within(value: float, most: float) -> float:
+    return max(-most, min(most, value))
+
+
+def base(b: Life, **more) -> Fine:
+    """What every pose in the air begins with: its lamps bright, red while a session waits for you."""
+    red = {"beacon_colour": RED} if b.waiting else {}
+    return replace(Fine(beacon=1.0, chest=0.95, blush=False), **red, **more)
+
+
+def trailing(lean: float, out: float) -> tuple[Arm, Arm]:
+    """Its arms swept back by the wind of its own flight."""
+    return hang(max(2.0, out + lean)), hang(max(2.0, out - lean))
+
+
+def loves(b: Life) -> dict:
+    """Its eyes as it is petted in the air: hearts for a while, then blissful."""
+    return {"eyes": "heart"} if 18 < b.hover_heart <= 40 else {"lids": eyes("happy")}
+
+
+def hearts(t: float, left: float) -> list[Effect]:
+    """Hearts going up from its head, one after the other."""
+    found: list[Effect] = []
+    for i in range(3):
+        a = (t * 0.9 + i / 3) % 1
+        side = 1 if i % 2 else -1
+        found.append(Mark("heart", 51 + side * (22 + 8 * a) + 2 * math.sin(a * 8), 16 - 24 * a, size=0.55 + 0.45 * a,
+                          alpha=min(1.0, 6 * a) * (1 - a) ** 0.6 * min(1.0, left * 4), turn=side * 10 * math.sin(a * 7)))
+    return found
+
+
+# --- in your hand -------------------------------------------------------------------------------------
+
+def held(b: Life) -> Frame:
+    """Held at its head: the rest of it hangs and swings after, its legs last. Left hanging still it looks up at you and
+    paddles; moved fast it holds on; shaken it sees stars."""
+    t, swing, pull = b.beat / FPS, b.drag_swing, b.drag_lift
+    shaken = b.drag_shake >= 2.0
+    fast = ease((max(abs(swing), abs(pull)) - 2.0) / 3.0)
+    paddle, sway = math.sin(t * TAU * mix(0.9, 2.6, fast)), math.sin(t * 2.1)
+    kick = mix(1.3, 3.2, fast)
+    pose = base(b, lift=4.5, squash=max(0.96, min(1.11, 1.05 - pull * 0.007)), lean=within(swing * 0.8 + 1.4 * sway, 18),
+                tilt=within(swing * 0.5 - 1.6 * sway, 14), turn=within(swing * 0.8, 18) + 4 * sway,
+                hip=(within(-swing * 0.10, 2.5), 0.0), steps=(within(-swing * 0.35, 6) + paddle * kick * 0.5,
+                                                             within(-swing * 0.35, 6) - paddle * kick * 0.5),
+                left_foot=max(0.0, kick + paddle * kick * 0.8), right_foot=max(0.0, kick - paddle * kick * 0.8),
+                pitch=(12.0 + 10 * paddle, -12.0 + 10 * paddle), look=(within(-swing * 0.2, 3.0), mix(-2.2, 0.8, fast)),
+                left=up(mix(2, -12, fast) + 10 * fast * paddle) if fast > 0.3 else hang(30 + 7 * paddle),
+                right=up(mix(2, -12, fast) - 10 * fast * paddle) if fast > 0.3 else hang(30 - 7 * paddle),
+                antenna=within(swing * 1.25 - pull * 0.6 + b.antenna, 28.0), blush=shaken)
+    if shaken:
+        stars = [Mark("star", 51 + 27 * math.cos(a), 8 + 5.5 * math.sin(a), size=0.75 + 0.2 * math.sin(a),
+                      alpha=0.62 + 0.38 * math.sin(a), turn=math.degrees(a)) for a in (t * 7 + k * TAU / 3 for k in range(3))]
+        return Frame(replace(pose, eyes="dizzy"), stars)
+    calm_now = fast < 0.2 and t > 1.0
+    return Frame(replace(pose, lids=eyes("wide" if fast > 0.5 or t < 0.35 else "happy" if calm_now and t % 3.4 < 1.5 else "open")))
+
+
+# --- falling and being thrown ---------------------------------------------------------------------------
+
+def fall(b: Life) -> Frame:
+    """Startled first; then the fall takes it, legs running on nothing; at the last its feet look for the floor (and
+    its jetpack catches it, from high up)."""
+    t = b.beat / FPS
+    fast = min(1.0, b.fall_speed / 4.0)
+    run, flap = math.sin(t * TAU * 2.6), math.sin(t * TAU * 3.1)
+    lean = within(b.air_lean, 14)
+    if b.fall_flare:
+        left, right = hang(56 + 5 * flap), hang(56 - 5 * flap)
+        return Frame(base(b, lift=4.0, squash=1.06, lean=lean * 0.6, tilt=-lean * 0.25, turn=lean * 0.7, steps=(-1.5, 1.5),
+                          left_foot=0.6, right_foot=1.2, pitch=(-8.0, 8.0), left=left, right=right, lids=eyes("wide"),
+                          look=(within(b.vel_x * 0.6, 2.0), 3.0), antenna=within(-18.0 - b.vel_x * 3.0, 28)),
+                     [Effect("spark", 55 + side * (13 + 6 * a), 72 + 6 * a, size=0.8 * (1 - 0.4 * a), alpha=0.9 * (1 - a))
+                      for side in (-1, 1) for a in ((t * 3.4 + (side + 1) / 4) % 1,)])
+    much = ease((fast - 0.15) / 0.5)
+    return Frame(base(b, lift=4.2, squash=1.03 + 0.09 * fast, lean=lean + 1.5 * flap * much, tilt=-lean * 0.25 + 3.0 * flap,
+                      turn=within(lean * 0.8 + 9 * run, 20), steps=(3.4 * run * much, -3.4 * run * much),
+                      left_foot=2.6 + 2.2 * run, right_foot=2.6 - 2.2 * run, pitch=(10.0 * run, -10.0 * run),
+                      left=up(-14 + mix(5, 15, much) * flap), right=up(-14 - mix(5, 15, much) * flap),
+                      eyes="surprised" if fast > 0.65 or t < 0.3 else "open", lids=None if fast > 0.65 or t < 0.3 else eyes("wide"),
+                      look=(within(b.vel_x * 0.6, 2.5), 3.0), antenna=within(-16.0 - 7 * flap - b.vel_x * 4.0, 28)))
+
+
+def fling(b: Life, wall_frames: int) -> Frame:
+    """Thrown: it goes round as it was let go, flat against a wall it meets, and off it again."""
+    t = b.beat / FPS
+    speed = math.hypot(b.fling_vx, b.fling_vy)
+    flail = math.sin(t * TAU * 2.9)
+    tight = ease((speed - 3.0) / 2.0) if not b.wall_squash else 0.0
+    eye = b.eyes if b.eyes in ("dizzy", "star", "surprised", "happy") else "surprised" if speed > 2.8 else "wide"
+    squash, head, lean = 1.02 + 0.05 * ease((speed - 1.5) / 2), 0.0, within(b.fling_vx * 4.2, 22)
+    marks: list[Effect] = []
+    if b.wall_squash > 0:
+        k, (wx, wy) = b.wall_squash / wall_frames, b.wall_dir
+        if wx:  # against its side: narrow and tall
+            squash, lean, head = 1.0 + 0.17 * k, -wx * 16.0 * k, -1.2 * k
+        elif wy > 0:  # its head on the ceiling: flat
+            squash, head = 1.0 - 0.18 * k, 2.8 * k
+        marks.append(Mark("bang", 51 - wx * 30, 10, size=0.9 + 0.3 * k, alpha=min(1.0, 2.5 * k), turn=-wx * 12))
+        marks += [Effect("spark", 51 - wx * 27 + 9 * (1 - k) * math.cos(a), 34 + 9 * (1 - k) * math.sin(a) - 14 * (wy > 0),
+                         size=0.7 + 0.5 * k, alpha=k) for a in (0.4, 2.1, 3.9, 5.4)]
+    if b.fling_bounces:
+        marks += [Mark("star", 51 + 26 * math.cos(a), 8 + 5 * math.sin(a), size=0.8, alpha=0.6 + 0.35 * math.sin(a),
+                       turn=math.degrees(a)) for a in (t * 7, t * 7 + math.pi)]
+    signed = eye in ("dizzy", "star", "surprised")
+    return Frame(base(b, lift=6.0, squash=squash, head_y=head, turn=b.fling_angle, lean=lean, tilt=within(b.fling_vy * 2.5, 13),
+                      knees=0.8 * tight, steps=(within(-b.fling_vx, 4) + 2 * flail, within(-b.fling_vx, 4) - 2 * flail),
+                      left_foot=(3.0 + 2.0 * flail) * (1 - tight), right_foot=(3.0 - 2.0 * flail) * (1 - tight),
+                      left=up(-14 + 15 * flail), right=up(-14 - 15 * flail), eyes=eye if signed else "open",
+                      lids=None if signed else eyes(eye), blush=b.fling_bounces >= 2,
+                      look=(within(b.fling_vx * 0.7, 3.0), within(b.fling_vy * 0.6, 2.5)), antenna=within(-b.fling_vx * 5.0, 28)),
+                 marks)
+
+
+def landed(b: Life, frames: int) -> tuple[dict, list[Effect]]:
+    """Down: it sinks into its knees as deep as it came from high, its arms go out to hold it, it comes up a little too
+    far, and dust goes off to both sides."""
+    step = frames - b.land_bounce
+    k, hard = step / max(1, frames - 1), b.land_impact
+    deep = min(0.17, 0.13 * hard)
+    squash = mix(1.0 - deep, 1.0 + 0.03 * hard, ease(k / 0.6)) if k < 0.6 else mix(1.0 + 0.03 * hard, 1.0, ease((k - 0.6) / 0.4))
+    out = 1 - ease(k / 0.9)
+    return ({"squash": squash, "head_y": 2.4 * hard * max(0.0, 1.0 - k * 2.0), "left": hang(10 + 34 * out * min(1.0, hard)),
+             "right": hang(10 + 34 * out * min(1.0, hard)), "look": (0.0, 1.6 * out)}, dust(k * 0.95, min(1.4, 0.95 * hard)))
+
+
+# --- from floor to floor ----------------------------------------------------------------------------------
+
+def hop(b: Life) -> Frame:
+    """A jump across, with no jetpack: off from its knees, legs drawn up at the top, feet ahead for the landing."""
+    u, d = min(1.0, b.beat / max(1, b.hop_for)), b.direction
+    top = math.sin(math.pi * u)
+    down = ease((u - 0.55) / 0.45)
+    push = 1 - ease(u / 0.25)
+    arms = {"left": hang(20 + 40 * (1 - push)), "right": hang(20 + 40 * (1 - push))} if u < 0.18 else {
+        "left": up(6 - 16 * top), "right": up(6 - 16 * top)} if u < 0.72 else {"left": hang(58), "right": hang(58)}
+    pose = base(b, squash=1.06 - 0.12 * max(0.0, 1 - b.beat / 2) - 0.03 * top, lift=0.0, knees=0.9 * top ** 0.8,
+                turn=d * (20 - 8 * down), body=d * 14.0, lean=d * mix(9, -5, down), tilt=d * mix(-3, 2.5, down),
+                steps=(d * 3.0 * down - d * 2 * push, d * 1.4 * down - d * 4 * push), pitch=(-9.0 * d * down, -9.0 * d * down),
+                lids=eyes("focused" if u < 0.12 else "happy" if u < 0.7 else "wide"), look=(d * 2.4, mix(-1.8, 2.4, down)),
+                antenna=-d * mix(12, -8, down), beacon=0.8, chest=0.75, **arms)
+    return Frame(pose)
+
+
+# --- on its jetpack -----------------------------------------------------------------------------------------
+
+def crouch(b: Life, k: float) -> Frame:
+    """Before it lifts off: down into its knees, eyes on where it is going, dust blown off to its sides."""
+    d = b.direction
+    low = ease(k / 0.55) * (1 - 0.55 * ease((k - 0.75) / 0.25))
+    return Frame(base(b, lift=1.0 * ease((k - 0.7) / 0.3), squash=1 - 0.14 * low, head_y=1.8 * low, turn=d * 13.0, body=d * 7.0,
+                      lean=d * 4.0 * low, left=hang(12 + 20 * low), right=hang(12 + 20 * low), lids=eyes("focused"),
+                      look=(d * 2.0, -2.0), antenna=-d * 8.0), dust(k * 0.9, 1.15))
+
+
+def cruise(b: Life, lean: float, t: float, *, high: float = 9.6, spin: float = 0.0) -> Fine:
+    """Under way: it lies into the wind, head up to see where it goes, arms swept back, its legs behind it."""
+    bob, flutter = math.sin(t * TAU * 0.9), math.sin(t * TAU * 2.4)
+    much = min(1.0, abs(lean) / 16)
+    left, right = trailing(lean * 1.15, mix(26, 34, much) + 1.6 * flutter)
+    trail = -lean * 0.42
+    return base(b, lift=high + 1.1 * bob, squash=1.02 + 0.03 * much, turn=within(lean * 1.45, 30) + spin, body=within(lean * 0.9, 20) + spin,
+                lean=lean, tilt=-lean * 0.38, head_y=-0.5 * much, hip=(-lean * 0.05, 0.0),
+                steps=(trail + 1.3 * flutter * much, trail * 0.75 - 1.3 * flutter * much), left_foot=2.2 + 0.8 * bob + 1.4 * much,
+                right_foot=1.8 - 0.6 * bob + 0.7 * much, pitch=(lean * 1.1, lean * 0.9), left=left, right=right,
+                look=(within(lean * 0.2, 3.0), -0.6), antenna=within(-lean * 1.1 - 2 * flutter * much, 28))
+
+
+def brake(b: Life, k: float) -> Fine:
+    """Coming down: back against its flames, feet ahead and reaching for the floor, arms out."""
+    d, wave_ = b.direction, math.sin(b.beat * 0.9)
+    return base(b, lift=mix(6.5, 1.2, ease(k)), squash=1.03, turn=d * mix(16, 6, k), body=d * mix(10, 4, k), lean=-d * mix(10, 2, ease(k)),
+                tilt=d * mix(5, 1, k), hip=(d * 1.2 * (1 - k), 0.0), steps=(d * mix(3.4, 0.4, k), d * mix(1.6, 0.0, k)),
+                left_foot=1.5 * (1 - k), right_foot=0.7 * (1 - k), pitch=(-d * 12.0 * (1 - k), -d * 12.0 * (1 - k)),
+                left=hang(46 + 3 * wave_), right=hang(46 - 3 * wave_), lids=eyes("wide" if k < 0.7 else "squint"),
+                look=(d * 1.4, 2.8), antenna=d * 13.0 * (1 - 0.5 * k))
+
+
+def round_(b: Life, frames: float) -> float:
+    """How far round it is in a turn on its own axis (0 when it is in none)."""
+    return b.direction * 360.0 * ease(1.0 - b.hover_spin / frames) if b.hover_spin > 0 else 0.0
+
+
+def glitter(b: Life, t: float) -> list[Effect]:
+    """Sparks it leaves, turning or doing its figure eight."""
+    d = b.direction
+    found: list[Effect] = []
+    for i in range(3):
+        a = (t * 1.5 + i / 3) % 1
+        found.append(Effect("spark", 51 - d * (24 + 12 * a) + 5 * math.sin(i * 2.4 + int(t * 1.5 + i / 3) * 1.7), 22 + 16 * i + 6 * a,
+                            size=1.0 - 0.6 * a, alpha=0.9 * (1 - a)))
+    return found
+
+
+def hover(b: Life) -> Frame:
+    asc, hold, desc = b.hover_phase
+    t = b.beat / FPS
+    if b.beat <= asc and not b.hover_from_air and b.beat <= 6:
+        return crouch(b, b.beat / 6)
+    if b.beat <= asc:
+        pose = cruise(b, within(b.air_lean, 20), t)
+        if b.hover_heart > 0:
+            return Frame(replace(pose, blush=True, beacon_colour=PINK, **loves(b)), hearts(t, b.hover_heart / FPS))
+        near = ease((b.beat / max(1, asc) - 0.8) / 0.2)
+        return Frame(replace(pose, lids=eyes("focused" if b.beat < asc * 0.3 else "happy"), look=(pose.look[0], mix(-2.0, 0.0, near))))
+    if b.beat <= asc + hold:
+        return floating(b, b.beat - asc, t)
+    k = min(1.0, (b.beat - asc - hold) / max(1, desc))
+    if k >= 0.72:
+        return Frame(brake(b, (k - 0.72) / 0.28))
+    spin = round_(b, 14.0)
+    pose = replace(cruise(b, within(b.air_lean, 22), t, high=9.6 - 2.5 * k, spin=spin), lids=eyes("happy"))
+    return Frame(replace(pose, look=(pose.look[0], 1.8)), glitter(b, t) if spin else [])
+
+
+def floating(b: Life, gone: int, t: float) -> Frame:
+    """In one place in the air, or doing its tricks there: it rides on its flames as on water, its legs a little after its
+    body, and looks about; at you, if your mouse is near."""
+    s = gone / FPS
+    near = b.hover_zoom > 1.3
+    greet = near and gone < 36
+    moving = bool(b.hover_trick) or (b.hover_follow and math.hypot(b.vel_x, b.vel_y) > 0.85)
+    loving = b.hover_heart > 0
+    spin = round_(b, 18.0)
+    if moving:
+        eight = s % 3.8
+        pose = cruise(b, within(b.air_lean, 22), t, spin=spin)
+        starry = bool(b.hover_trick) and 1.5 < eight < 2.2
+        pose = replace(pose, eyes="star" if starry or spin else "open", lids=None if starry or spin else eyes("happy"), blush=bool(b.hover_trick))
+        return Frame(pose, glitter(b, t) if b.hover_trick or spin else hearts(t, b.hover_heart / FPS) if loving else [])
+    seen = abs(b.gaze[0]) > 0.05 or abs(b.gaze[1]) > 0.05
+    if seen:
+        gx, gy = within(b.gaze[0], 1.0), within(b.gaze[1], 1.0)
+    else:  # it looks about by itself
+        gx, gy = 0.85 * math.sin(s * 1.35), 0.25 + 0.18 * math.sin(s * 1.95)
+    drift = within(b.air_lean, 12)
+    ride, after = math.sin(s * 4.2) + 0.45 * math.sin(s * 2.1), math.sin(s * 4.2 - 0.9)
+    alone = not seen and not loving and not near
+    turn_ = s % 3.7
+    peek = during(turn_, 0.7, 1.6, 0.22) * (1 if gx >= 0 else -1) if alone else 0.0
+    waving = greet or (alone and 1.95 < turn_ < 2.75)
+    blinks = alone and not waving and s % 2.6 > 2.5
+    paddle = math.sin(s * 2.6)
+    if loving:
+        mood = loves(b)
+    elif waving or b.hover_follow or near:
+        mood = {"lids": eyes("happy")}
+    elif blinks:
+        mood = {"lids": eyes("blink")}
+    elif b.eyes not in ("normal", "blink", "open"):
+        mood = {"eyes": b.eyes}
+    else:
+        mood = {"lids": eyes("open")}
+    if greet and gone < 14 or spin:
+        mood = {"eyes": "star"}
+    pose = base(b, lift=9.6 + 1.3 * ride, squash=1.02 + 0.014 * after, head_y=-0.6 * after, turn=gx * 20 + drift * 0.5 + spin,
+                body=gx * 9 + drift * 0.4 + spin, lean=drift + gx * 2.2 + 4.0 * peek, tilt=gx * 4.0 - drift * 0.25 + 5.5 * peek,
+                hip=(-drift * 0.05, 0.0), steps=(1.7 * paddle - drift * 0.2, -1.7 * paddle - drift * 0.2),
+                left_foot=max(0.0, 2.0 + 1.2 * after + 0.8 * paddle), right_foot=max(0.0, 2.0 + 1.2 * after - 0.8 * paddle),
+                pitch=(9 * paddle, -9 * paddle), left=hang(27 + 7 * after), right=up(4 + 22 * math.sin(s * TAU * 2.4)) if waving else hang(27 + 7 * after),
+                look=(gx * 3.0, gy * 2.2 + 1.0 * abs(peek)), antenna=within(-drift * 0.9 + gx * 5.0 + after * 3.8, 24),
+                blush=loving or greet, chest=0.9 + 0.06 * breath(s), **mood)
+    if loving:
+        return Frame(replace(pose, beacon_colour=PINK), hearts(t, b.hover_heart / FPS))
+    if greet:
+        a = s / (36 / FPS)
+        return Frame(pose, [Mark("star", 51 + side * (34 + 9 * a), 22 - 14 * a + 3 * side, size=0.8 + 0.25 * a, alpha=min(1.0, 6 * a) * (1 - a),
+                                 turn=side * 90 * a) for side in (-1, 1)])
+    return Frame(pose, glitter(b, t) if spin else [])
+
+
+def across(b: Life) -> Frame:
+    """Flown from one floor to another, its own way: an arc, a swoop, a look about halfway, a turn on its axis."""
+    raw, d, t = min(1.0, b.beat / max(1, b.hop_for)), b.direction, b.beat / FPS
+    u = max(0.0, (raw - 0.12) / 0.88)
+    if raw < 0.12:
+        return crouch(b, raw / 0.12)
+    if raw >= 0.84:
+        return Frame(brake(b, (raw - 0.84) / 0.16))
+    lean = within(b.air_lean, 22) if abs(b.air_lean) > 0.6 else d * 14.0
+    if b.jet_style == "hover":
+        stop = during(u, 0.26, 0.74, 0.07)
+        look_ = math.sin((u - 0.28) / 0.44 * TAU) * stop
+        pose = cruise(b, lean * (1 - 0.75 * stop), t)
+        return Frame(replace(pose, turn=pose.turn * (1 - stop) + 24 * look_, body=(pose.body or 0.0) * (1 - stop) + 10 * look_,
+                             lean=pose.lean + 4 * look_, tilt=pose.tilt + 5 * look_, look=(mix(d * 2.6, 3.0 * look_, stop), 1.0 * stop),
+                             lids=eyes("open" if stop > 0.4 else "happy")))
+    if b.jet_style == "loop" and 0.30 <= u <= 0.70:
+        pose = cruise(b, lean * 0.7, t, high=10.5, spin=d * 360.0 * ease((u - 0.30) / 0.40))
+        return Frame(replace(pose, eyes="star", left=hang(54), right=hang(54), knees=0.6), glitter(b, t))
+    pitch = 5.0 * math.cos(TAU * u) * d if b.jet_style == "swoop" else 0.0
+    return Frame(replace(cruise(b, within(lean + pitch, 24), t), lids=eyes("happy")))

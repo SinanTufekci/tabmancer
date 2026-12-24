@@ -96,8 +96,8 @@ def test_on_a_slim_floor_a_move_does_not_lean_out():
 
 def test_a_move_without_one_of_its_own_here_is_the_terminals():
     context = bitmoves.Context(beat=9, frame=9)
-    assert bitacts.frame("idea", Now(), context) == bitmoves.frame("idea", context)
-    assert bitacts.frames("idea") == bitmoves.TRAITS["idea"].frames
+    assert bitacts.frame("alarm", Now(), context) == bitmoves.frame("alarm", context)
+    assert bitacts.frames("alarm") == bitmoves.TRAITS["alarm"].frames
 
 
 def test_its_lamp_is_red_for_a_call_whatever_it_does():

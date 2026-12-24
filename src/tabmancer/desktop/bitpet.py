@@ -90,7 +90,7 @@ from ..config import merge_json, read_json
 from ..rowwords import SPINNING
 from ..sessions import NO_WORDS, PLAN_READY, Exit, Session
 from ..viewmodel import at_limit, state_of
-from . import bitacts, bitfine, look
+from . import bitacts, bitair, bitfine, look
 from .bitbody import Body, Glide
 
 if TYPE_CHECKING:
@@ -133,7 +133,7 @@ DRAWN = {
     "hover": "jump",
     "fall": "jump",
     "fling": "jump",
-}  # the window's own
+}  # the window's own, drawn calm (lively: bitair)
 HELD = (40, 22)  # the most a carried card's picture is across and down
 SAME = 4.0  # octant pixels: a card's place this near where it was is the same place (no carry)
 RISE = 36  # pixels a card's picture comes up from below Bit into its hands, and goes down at the next place
@@ -1605,7 +1605,8 @@ class Life:
             self.body.blink()
         hard = (("squash",) if self.land_bounce >= LAND_FRAMES - 2 or self.wall_squash >= WALL_SQUASH_FRAMES - 1
                 else ("lift",) if self.height > 0 else ())
-        if self.action == "spin" and self.beat > 4:
+        if (self.action == "spin" and self.beat > 4 or self.action == "fling" or self.hover_spin > 0
+                or self.action == "hop" and self.jetpack and self.jet_style == "loop" and self.beat > self.hop_for * 0.3):
             hard += ("turn", "body")  # a whole turn as the move has it: its parts, a little behind, would take the short way
         self.body.step(pose, self.glide.step(gone) / (OCTANT * 2) * 12 / 1.08, QUICK.get(self.action, 1.0), hard)
 
@@ -1708,10 +1709,19 @@ class Life:
         for name, side in (("left", 1), ("right", -1)):
             if getattr(pose, name).kind == "hang":
                 arms[name] = bitart.Arm("hang", (18.0 if fast else 10.0) + side * far * swing * on * way)
-        lift = 0.0
-        if self.action == "skip":
-            lift = 5.0 * abs(math.sin(math.tau * self.body.gait.at)) * on
-            arms = {"left": bitart.Arm("raise", 14.0 * swing), "right": bitart.Arm("hang", 34.0 + 16.0 * swing)}
+        lift, more = 0.0, {}
+        if self.action == "skip":  # from foot to foot, off the ground between, an arm up and the other out
+            air = abs(math.sin(math.tau * self.body.gait.at)) * on
+            lift = 5.0 * air
+            arms = {"left": bitart.Arm("raise", 4.0 + 12.0 * swing), "right": bitart.Arm("hang", 60.0 - 14.0 * swing)}
+            more = {"lids": bitacts.eyes("happy"), "blush": True, "squash": 0.97 + 0.07 * air}
+        elif self.action == "alarm":  # to and fro, its arms over its head
+            shake = math.sin(self.beat / FPS * math.tau * 3.0)
+            lean = way * 7.0 * on
+            arms = {"left": bitart.Arm("raise", 2.0 + 18.0 * shake), "right": bitart.Arm("raise", 2.0 - 18.0 * shake)}
+            more = {"lids": bitacts.eyes("wide"), "chest": 0.6 + 0.4 * abs(shake)}
+        elif fast:
+            more = {"lids": bitacts.eyes("focused")}
         elif self.action == "carry":  # what it holds pulls it forward: it leans back against it
             low = 64.0 - 0.8 * bob * on
             lean = -way * 4.0 * on if not self.calm else 0.0
@@ -1720,7 +1730,7 @@ class Life:
         return dataclasses.replace(
             bitfine.fine(pose), turn=turn, body=body, lean=lean, tilt=(1.6 * swing - way * 1.5) * on, lift=lift,
             head_y=-0.7 * bob * on, hip=(0.8 * swing * on, (0.9 * bob + 0.2) * on), left_foot=0.0, right_foot=0.0,
-            antenna=0.0, look=(1.8 * way, 0.3), **arms)
+            antenna=0.0, look=(1.8 * way, 0.3), **{**arms, **more})
 
     def standing(self, pose: bitart.Pose) -> bitart.Pose:
         """Standing about: its weight on one foot, and the small thing it does now, if any."""
@@ -1748,6 +1758,15 @@ class Life:
                                        right=bitart.Arm("hang", kept.right.angle + 7 * in_))
         return kept
 
+    def airborne(self) -> bitart.Frame | None:
+        """How it holds itself off the floor (bitair), if it is."""
+        if self.action == "hop":
+            return bitair.across(self) if self.jetpack else bitair.hop(self)
+        if self.action == "fling":
+            return bitair.fling(self, WALL_SQUASH_FRAMES)
+        how = {"held": bitair.held, "fall": bitair.fall, "hover": bitair.hover}.get(self.action)
+        return how(self) if how is not None else None
+
     def wanted(self, accent: bitart.Colour = bitart.ACCENT) -> bitart.Frame:
         """The pose of its move this frame, with what the life knows."""
         red = bool(self.waiting)
@@ -1770,463 +1789,18 @@ class Life:
             now = bitacts.Now(self.beat / FPS, max(0, self.left) / FPS if self.action not in STILL else bitacts.LONG,
                               self.frame / FPS, self.direction, self.side or self.direction, context.call, self.slim())
             made = bitacts.frame(action, now, context)
+        elif not self.calm and (made_ := self.airborne()) is not None:
+            made = made_
         else:
             made = bitmoves.frame("idle" if still else DRAWN.get(self.action, self.action), context)
         pose, effects = bitart.themed(made.pose, accent), list(made.effects)
         if still and self.action == REST and not self.calm:
             pose = self.standing(pose)
-        if self.action == "held" and not self.calm:
-            swing = self.drag_swing
-            v_pull = self.drag_lift
-            kick = math.sin(self.beat * 0.52)
-            idle_sway = math.sin(self.beat * 0.14)
-            moving_fast = abs(swing) > 3.2 or abs(v_pull) > 3.2
-            shaken = self.drag_shake >= 2.0
-            squash = max(0.95, min(1.13, 1.07 - v_pull * 0.008))
-            arm_lift = -14.0 + kick * (14.0 if moving_fast or shaken else 5.0) + max(-8.0, min(14.0, v_pull * 1.4))
-            eyes = "dizzy" if shaken else ("surprised" if moving_fast else "wide")
-            pose = bitmoves.steady(dataclasses.replace(
-                pose,
-                lift=4.5,
-                squash=squash,
-                lean=swing * 0.78 + idle_sway * 1.2,
-                tilt=swing * 0.65,
-                turn=swing * 0.8 + idle_sway * 3.0,
-                tucked=not (moving_fast or shaken),
-                left_foot=2.6 + kick * 2.5 if (moving_fast or shaken) else 0.8 + idle_sway * 0.7,
-                right_foot=2.6 - kick * 2.5 if (moving_fast or shaken) else 0.8 - idle_sway * 0.7,
-                left=bitart.Arm("raise", arm_lift + swing * 0.45),
-                right=bitart.Arm("raise", -arm_lift + swing * 0.45),
-                eyes=eyes,
-                blush=shaken,
-                look=(max(-3.0, min(3.0, -swing * 0.18)), 1.8 if not moving_fast else 0.6),
-                antenna=max(-28.0, min(28.0, swing * 1.25 - v_pull * 0.6 + self.antenna)),
-                beacon=0.95,
-            ))
-            if shaken and self.beat % 6 < 3:
-                effects.append(bitart.Effect("star", 55 + idle_sway * 20, 12, size=0.8))
-        elif self.action == "fall" and not self.calm:
-            fast = min(1.0, self.fall_speed / max(0.1, FALL_MOST))
-            flail = math.sin(self.beat * (0.72 + fast * 0.25))
-            if self.fall_flare:
-                # Stage 3: last-instant brace-for-impact & emergency mini-jetpack cushion flare!
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=4.0,
-                    squash=1.06,
-                    lean=max(-12.0, min(12.0, self.air_lean * 0.6)),
-                    tilt=-self.air_lean * 0.25,
-                    turn=self.air_lean * 0.7,
-                    tucked=False,
-                    left_foot=0.8,
-                    right_foot=1.4,
-                    left=bitart.Arm("hang", 44),
-                    right=bitart.Arm("hang", 44),
-                    eyes="wide",
-                    look=(max(-2.0, min(2.0, self.vel_x * 0.6)), 3.0),
-                    antenna=max(-28.0, min(28.0, -18.0 - self.vel_x * 3.0)),
-                    beacon=1.0,
-                    chest=1.0,
-                ))
-                if self.beat % 2 == 0:
-                    effects.append(bitart.Effect("spark", 55 + flail * 14, 72, size=0.85, alpha=0.88))
-            elif fast < 0.35:
-                # Stage 1: initial drop shock — arms fly overhead, antenna snaps up, wide surprised eyes
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=4.5,
-                    squash=1.04,
-                    lean=max(-10.0, min(10.0, self.air_lean * 0.7)),
-                    tilt=flail * 5.0,
-                    turn=flail * 10.0,
-                    tucked=False,
-                    left_foot=2.6 + flail * 1.9,
-                    right_foot=2.6 - flail * 1.9,
-                    left=bitart.Arm("raise", -24 + flail * 10),
-                    right=bitart.Arm("raise", 24 + flail * 10),
-                    eyes="surprised",
-                    look=(0.0, 2.4),
-                    antenna=max(-28.0, min(28.0, -18.0 - flail * 6.0)),
-                    beacon=1.0,
-                ))
-            else:
-                # Stage 2: high-speed free-fall rush — aerodynamic stretch, rapid bicycle-kick legs & fluttering arms
-                flutter = math.sin(self.beat * 1.15)
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=3.8,
-                    squash=1.05 + fast * 0.09,
-                    lean=max(-14.0, min(14.0, self.air_lean)),
-                    tilt=-self.air_lean * 0.25 + flail * 3.5,
-                    turn=max(-20.0, min(20.0, self.air_lean * 0.8 + flail * 9.0)),
-                    tucked=False,
-                    left_foot=2.8 + flutter * 2.1,
-                    right_foot=2.8 - flutter * 2.1,
-                    left=bitart.Arm("raise", -16 + flutter * 18),
-                    right=bitart.Arm("raise", 16 - flutter * 18),
-                    eyes="surprised" if fast > 0.65 else "wide",
-                    look=(max(-2.5, min(2.5, self.vel_x * 0.6)), 3.0),
-                    antenna=max(-28.0, min(28.0, -14.0 - flail * 8.0 - self.vel_x * 4.0)),
-                    beacon=0.98,
-                ))
-        elif self.action == "fling" and not self.calm:
-            flail = math.sin(self.beat * 0.85)
-            speed = math.hypot(self.fling_vx, self.fling_vy)
-            tumble = round(self.fling_angle / 15.0) * 15.0
-            lean_v = max(-24.0, min(24.0, self.fling_vx * 4.2))
-            eyes = self.eyes if self.eyes in ("dizzy", "star", "surprised", "happy") else (
-                "surprised" if speed > 2.8 else "wide"
-            )
-            squash_v = 1.06 if speed > 2.5 else 1.02
-            head_y_v = 0.0
-            if self.wall_squash > 0:
-                wt = self.wall_squash / float(WALL_SQUASH_FRAMES)
-                wx, wy = self.wall_dir
-                if wx != 0:
-                    # Compressed sideways against wall -> stretches vertically & rebounds!
-                    squash_v = 1.0 + 0.17 * wt
-                    lean_v = -wx * 16.0 * wt
-                    head_y_v = -1.2 * wt
-                elif wy > 0:
-                    # Bonked ceiling -> squashes flat downward!
-                    squash_v = 1.0 - 0.20 * wt
-                    head_y_v = 2.8 * wt
-                effects.append(bitart.Effect("bang", 55 - wx * 22, 16, size=0.9))
-            pose = bitmoves.steady(dataclasses.replace(
-                pose,
-                lift=6.0,
-                squash=squash_v,
-                head_y=head_y_v,
-                turn=tumble,
-                lean=lean_v,
-                tilt=max(-14.0, min(14.0, self.fling_vy * 2.5)),
-                tucked=speed > 3.8 and self.wall_squash == 0,
-                left_foot=3.0 + flail * 2.0,
-                right_foot=3.0 - flail * 2.0,
-                left=bitart.Arm("raise", -24 + flail * 16),
-                right=bitart.Arm("raise", 24 - flail * 16),
-                eyes=eyes,
-                blush=self.fling_bounces >= 2,
-                look=(max(-3.0, min(3.0, self.fling_vx * 0.7)), max(-2.5, min(2.5, self.fling_vy * 0.6))),
-                antenna=max(-28.0, min(28.0, -self.fling_vx * 5.0)),
-                beacon=1.0,
-                chest=0.95,
-            ))
-            if self.fling_bounces >= 1 and self.beat % 5 < 2:
-                effects.append(bitart.Effect("star", 55 - self.direction * 18, 18, size=0.85))
-        elif still and self.land_bounce > 0:
-            step = LAND_FRAMES - self.land_bounce
-            t = step / max(1, LAND_FRAMES - 1)
-            imp = self.land_impact
-            depth = 0.16 * imp
-            sq = (1.0 - depth) + (depth + 0.04 * imp) * bitmoves.ease(t / 0.55) if t < 0.55 else (
-                (1.0 + 0.04 * imp) - (0.04 * imp) * bitmoves.ease((t - 0.55) / 0.45)
-            )
-            dip = 2.2 * imp * max(0.0, 1.0 - t * 2.2)
-            pose = bitmoves.steady(dataclasses.replace(pose, squash=sq, head_y=dip))
-            if step < 3 and not self.slim():
-                spread = 11.0 + step * (2.5 + 0.8 * imp)
-                effects.extend((
-                    bitart.Effect("dust", 55 - spread, 76, size=min(1.2, (0.85 - step * 0.2) * imp),
-                                  alpha=0.88 - step * 0.25),
-                    bitart.Effect("dust", 55 + spread, 76, size=min(1.2, (0.85 - step * 0.2) * imp),
-                                  alpha=0.88 - step * 0.25),
-                ))
-        elif self.action == "hover" and self.jetpack and not self.calm:
-            asc, hold, desc = self.hover_phase
-            direc = self.direction
-            bob = math.sin((self.beat % 12) * (math.pi / 6.0))
-            if self.beat <= asc and not self.hover_from_air and self.beat <= 6:
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=1.5,
-                    squash=0.86,
-                    head_y=1.8,
-                    turn=direc * 12.0,
-                    lean=direc * 5.0,
-                    tucked=False,
-                    left=bitart.Arm("hang", 26),
-                    right=bitart.Arm("hang", 26),
-                    eyes="focused",
-                    look=(direc * 2.0, -1.5),
-                    antenna=-direc * 10.0,
-                    beacon=1.0,
-                    chest=1.0,
-                ))
-                effects.extend((
-                    bitart.Effect("dust", 43, 76, 0.85, 0.85),
-                    bitart.Effect("dust", 67, 76, 0.85, 0.85),
-                ))
-            elif self.beat <= asc:
-                # Smooth buoyant ascent into open sky with spring-damped aerodynamic banking
-                lean_v = max(-20.0, min(20.0, self.air_lean))
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=9.5 + bob * 1.1,
-                    squash=1.05,
-                    turn=max(-26.0, min(26.0, lean_v * 1.35)),
-                    lean=lean_v,
-                    tilt=-lean_v * 0.30,
-                    tucked=False,
-                    left_foot=2.5 + bob * 0.85,
-                    right_foot=1.8 - bob * 0.85,
-                    left=bitart.Arm("hang", 32),
-                    right=bitart.Arm("hang", 32),
-                    eyes="heart" if self.hover_heart > 0 else "happy",
-                    blush=self.hover_heart > 0,
-                    look=(direc * 2.0, -1.5),
-                    antenna=-lean_v * 0.9,
-                    beacon=1.0,
-                    beacon_colour=bitart.PINK if self.hover_heart > 0 else pose.beacon_colour,
-                    chest=0.95,
-                ))
-                if self.hover_zoom > 1.3 and self.beat % 3 == 0:
-                    effects.append(bitart.Effect("spark", 55 - direc * 16, 74, size=0.85, alpha=0.85))
-            elif self.beat <= asc + hold:
-                # Extended suspended mid-air hover: watches mouse cursor, bobs gently, spins on click!
-                if self.hover_spin > 0:
-                    spin_t = 1.0 - self.hover_spin / 18.0
-                    spin_deg = round(360.0 * bitmoves.ease(spin_t) / 10.0) * 10.0
-                    pose = bitmoves.steady(dataclasses.replace(
-                        pose,
-                        lift=10.5,
-                        squash=1.05,
-                        turn=(direc * spin_deg) % 360.0,
-                        lean=direc * 8.0,
-                        tucked=True,
-                        left=bitart.Arm("hang", 52),
-                        right=bitart.Arm("hang", 52),
-                        eyes="star",
-                        antenna=-direc * 14.0,
-                        beacon=1.0,
-                        chest=1.0,
-                    ))
-                    if self.beat % 3 == 0:
-                        effects.append(bitart.Effect("spark", 55 - direc * 20, 24, size=0.9))
-                else:
-                    elapsed = self.beat - asc
-                    has_gaze = abs(self.gaze[0]) > 0.05 or abs(self.gaze[1]) > 0.05
-                    if has_gaze:
-                        gx, gy = max(-1.0, min(1.0, self.gaze[0])), max(-1.0, min(1.0, self.gaze[1]))
-                    else:
-                        # Smooth continuous curious gaze sweep instead of jerky quantized snaps
-                        gx = math.sin(elapsed * 0.045) * 0.85
-                        gy = 0.25 + 0.18 * math.sin(elapsed * 0.065)
-                    zooming = bool(self.hover_trick) or (
-                        self.hover_follow and math.hypot(self.vel_x, self.vel_y) > 0.85
-                    )
-                    drift_lean = max(-22.0 if zooming else -12.0,
-                                     min(22.0 if zooming else 12.0, self.air_lean))
-                    float_bob = math.sin(elapsed * 0.14) * 1.35 + math.sin(elapsed * 0.07) * 0.65
-                    limb_lag = math.sin(elapsed * 0.14 - 0.55)
-                    arm_balance = 22.0 + math.sin(elapsed * 0.14 + 0.6) * 7.0
-                    closeup_greet = self.hover_zoom > 1.3 and elapsed < 36
-                    idle_hover = not has_gaze and not zooming and self.hover_heart == 0 and self.hover_zoom <= 1.3
-                    curious_peek = idle_hover and (22 <= elapsed % 110 <= 46)
-                    waving = closeup_greet or (idle_hover and (58 <= elapsed % 110 <= 82))
-                    natural_blink = idle_hover and not waving and (elapsed % 78 in (72, 73))
-                    right_arm = (bitart.Arm("raise", 18 + math.sin(elapsed * 0.5) * 16)
-                                 if waving else bitart.Arm("hang", 28 if zooming else arm_balance))
-                    if self.hover_heart > 0:
-                        eyes = "heart" if (self.beat // 8) % 2 == 0 else "happy"
-                    elif closeup_greet:
-                        eyes = "star" if elapsed < 14 else "happy"
-                    elif self.hover_trick:
-                        eyes = "star" if (self.beat // 8) % 2 == 0 else "happy"
-                    elif natural_blink:
-                        eyes = "blink"
-                    elif waving or self.hover_follow or self.hover_zoom > 1.3:
-                        eyes = "happy"
-                    else:
-                        eyes = self.eyes if self.eyes != "normal" else "open"
-                    peek_lean = 4.5 * (1.0 if gx >= 0 else -1.0) if curious_peek else 0.0
-                    peek_tilt = 5.5 * (1.0 if gx >= 0 else -1.0) if curious_peek else 0.0
-                    pose = bitmoves.steady(dataclasses.replace(
-                        pose,
-                        lift=9.6 + float_bob,
-                        squash=1.04 if zooming else 1.02 + float_bob * 0.015,
-                        turn=max(-26.0, min(26.0, drift_lean * 1.2)) if zooming else gx * 20.0 + drift_lean * 0.45,
-                        lean=drift_lean + (0.0 if zooming else gx * 2.5 + peek_lean),
-                        tilt=-drift_lean * 0.30 if zooming else gx * 4.5 - drift_lean * 0.22 + peek_tilt,
-                        tucked=False,
-                        left_foot=2.5 + float_bob * 0.7 if zooming else 2.0 + limb_lag * 1.3,
-                        right_foot=1.6 - float_bob * 0.7 if zooming else 2.0 - limb_lag * 1.2,
-                        left=bitart.Arm("hang", 28 if zooming else arm_balance + 2.0),
-                        right=right_arm,
-                        eyes=eyes,
-                        blush=self.hover_heart > 0 or closeup_greet,
-                        look=(direc * 2.8, -0.4) if zooming else (gx * 3.2, (gy + 0.55) * 2.2 if curious_peek else gy * 2.2),
-                        antenna=max(-24.0, min(24.0, -drift_lean * 0.9 + gx * 5.0 + limb_lag * 3.8)),
-                        beacon=1.0 if (zooming or self.hover_heart > 0 or closeup_greet) else 0.95,
-                        beacon_colour=bitart.PINK if self.hover_heart > 0 else pose.beacon_colour,
-                        chest=0.95 if zooming else 0.88 + 0.08 * (0.5 + 0.5 * math.sin(elapsed * 0.14)),
-                    ))
-                    if self.hover_heart > 0 and self.beat % 8 < 4:
-                        effects.append(bitart.Effect("heart", 55 + bob * 10, 14, size=0.85))
-                    elif closeup_greet and elapsed % 6 < 4:
-                        effects.extend((
-                            bitart.Effect("star", 18, 22, size=0.88, alpha=0.9),
-                            bitart.Effect("star", 92, 20, size=0.78, alpha=0.85),
-                        ))
-                    elif self.hover_trick and self.beat % 5 < 2:
-                        effects.append(bitart.Effect("spark", 55 - direc * 20, 26, size=0.85))
-            else:
-                # Smooth cruise & retro-braking touchdown
-                du = min(1.0, (self.beat - asc - hold) / max(1, desc))
-                if du < 0.72:
-                    lean_v = max(-22.0, min(22.0, self.air_lean))
-                    if self.hover_spin > 0:
-                        spin_t = 1.0 - self.hover_spin / 14.0
-                        desc_turn = (direc * round(360.0 * bitmoves.ease(spin_t) / 10.0) * 10.0) % 360.0
-                    else:
-                        desc_turn = max(-26.0, min(26.0, lean_v * 1.3))
-                    pose = bitmoves.steady(dataclasses.replace(
-                        pose,
-                        lift=9.5 - du * 2.5 + bob * 0.85,
-                        squash=1.04,
-                        turn=desc_turn,
-                        lean=lean_v,
-                        tilt=-lean_v * 0.30,
-                        tucked=self.hover_spin > 0,
-                        left_foot=2.5 + bob * 0.7,
-                        right_foot=1.5 - bob * 0.7,
-                        left=bitart.Arm("hang", 44 if self.hover_spin > 0 else 30),
-                        right=bitart.Arm("hang", 44 if self.hover_spin > 0 else 30),
-                        eyes="star" if self.hover_spin > 0 else "happy",
-                        look=(direc * 2.5, 1.0),
-                        antenna=-lean_v * 0.9,
-                        beacon=1.0,
-                        chest=0.95,
-                    ))
-                else:
-                    bt = (du - 0.72) / 0.28
-                    pose = bitmoves.steady(dataclasses.replace(
-                        pose,
-                        lift=max(1.5, 6.0 * (1.0 - bt * 0.65)),
-                        squash=1.03,
-                        turn=direc * (14.0 * (1.0 - bt * 0.5)),
-                        lean=-direc * (10.0 * (1.0 - bt * 0.4)),
-                        tilt=direc * 4.0,
-                        tucked=False,
-                        left_foot=1.4 * (1.0 - bt),
-                        right_foot=0.6 * (1.0 - bt),
-                        left=bitart.Arm("hang", 34),
-                        right=bitart.Arm("hang", 34),
-                        eyes="wide",
-                        look=(direc * 1.5, 2.2),
-                        antenna=direc * 12.0,
-                        beacon=1.0,
-                        chest=1.0,
-                    ))
-        elif self.action == "hop" and self.jetpack and not self.calm:
-            raw = min(1.0, self.beat / max(1, self.hop_for))
-            u = 0.0 if raw < 0.12 else min(1.0, (raw - 0.12) / 0.88)
-            direc = self.direction
-            bob = math.sin((self.beat % 8) * (math.pi / 4.0))
-            if raw < 0.12:
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=1.5,
-                    squash=0.86,
-                    head_y=1.8,
-                    turn=direc * 14.0,
-                    lean=direc * 6.0,
-                    tucked=False,
-                    left=bitart.Arm("hang", 26),
-                    right=bitart.Arm("hang", 26),
-                    eyes="focused",
-                    look=(direc * 2.0, -1.5),
-                    antenna=-direc * 10.0,
-                    beacon=1.0,
-                    chest=1.0,
-                ))
-                effects.extend((
-                    bitart.Effect("dust", 43, 76, 0.8, 0.8),
-                    bitart.Effect("dust", 67, 76, 0.8, 0.8),
-                ))
-            elif self.jet_style == "hover" and 0.28 <= u <= 0.72:
-                # Extended mid-air scout hover: gentle bob, curious glance left & right!
-                glance = round(math.sin((u - 0.28) / 0.44 * 2 * math.pi) * 4) / 4
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=9.5 + bob * 1.3,
-                    squash=1.02,
-                    turn=glance * 22.0,
-                    lean=glance * 4.5,
-                    tilt=glance * 5.0,
-                    tucked=False,
-                    left_foot=1.8 + bob * 0.9,
-                    right_foot=1.8 - bob * 0.9,
-                    left=bitart.Arm("hang", 24 + bob * 6),
-                    right=bitart.Arm("hang", 24 - bob * 6),
-                    eyes="open",
-                    look=(glance * 3.0, 1.0),
-                    antenna=glance * 10.0,
-                    beacon=0.95,
-                    chest=0.9,
-                ))
-            elif self.jet_style == "loop" and 0.30 <= u <= 0.70:
-                # Joyful 360-degree mid-air spin with star eyes (smooth 10° steps)!
-                spin_t = (u - 0.30) / 0.40
-                spin_deg = round(360.0 * bitmoves.ease(spin_t) / 10.0) * 10.0
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=10.5,
-                    squash=1.05,
-                    turn=(direc * 28.0 + direc * spin_deg) % 360.0,
-                    lean=direc * 10.0,
-                    tucked=True,
-                    left=bitart.Arm("hang", 54),
-                    right=bitart.Arm("hang", 54),
-                    eyes="star",
-                    antenna=-direc * 16.0,
-                    beacon=1.0,
-                    chest=1.0,
-                ))
-                if self.beat % 4 < 2:
-                    effects.append(bitart.Effect("spark", 55 - direc * 22, 26, size=0.9))
-            elif raw < 0.84:
-                wave_pitch = round(math.cos(2 * math.pi * u) * 2) * 2.5 if self.jet_style == "swoop" else 0.0
-                vel_lean = max(-22.0, min(22.0, self.air_lean)) if abs(self.air_lean) > 0.6 else direc * 16.0
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=10.0 + bob * 1.2,
-                    squash=1.05,
-                    turn=direc * 26.0,
-                    lean=vel_lean + direc * wave_pitch,
-                    tilt=-vel_lean * 0.28,
-                    tucked=False,
-                    left_foot=3.2 + bob * 0.8,
-                    right_foot=1.8 - bob * 0.8,
-                    left=bitart.Arm("hang", 32 - direc * 8),
-                    right=bitart.Arm("hang", 32 + direc * 8),
-                    eyes="star" if (self.beat // 8) % 3 == 0 else "happy",
-                    look=(direc * 3.0, -0.5),
-                    antenna=-direc * (22.0 + bob * 3.0),
-                    beacon=1.0,
-                    chest=0.95,
-                ))
-            else:
-                bt = (raw - 0.84) / 0.16
-                pose = bitmoves.steady(dataclasses.replace(
-                    pose,
-                    lift=max(2.0, 6.0 * (1.0 - bt * 0.55)),
-                    squash=1.03,
-                    turn=direc * (14.0 * (1.0 - bt * 0.4)),
-                    lean=-direc * (10.0 * (1.0 - bt * 0.35)),
-                    tilt=direc * 4.0,
-                    tucked=False,
-                    left_foot=1.5 * (1.0 - bt * 0.7),
-                    right_foot=0.5,
-                    left=bitart.Arm("hang", 36),
-                    right=bitart.Arm("hang", 36),
-                    eyes="wide",
-                    look=(direc * 1.5, 2.0),
-                    antenna=direc * 14.0,
-                    beacon=1.0,
-                    chest=1.0,
-                ))
-        elif self.action in ("walk", "hurry", "skip", "carry"):
+        if still and self.land_bounce > 0:
+            parts, puffs = bitair.landed(self, LAND_FRAMES)
+            pose = dataclasses.replace(bitfine.fine(pose), **parts)
+            effects.extend(() if self.slim() else puffs)
+        elif self.action in ("walk", "hurry", "skip", "carry", "alarm"):
             pose = self.walking(pose)
         elif ((still or self.action in ("idle", "sit"))
               and (abs(self.gaze[0]) > 0.05 or abs(self.gaze[1]) > 0.05)

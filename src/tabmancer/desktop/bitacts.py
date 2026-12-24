@@ -439,6 +439,29 @@ def think(n: Now) -> Frame:
                          antenna=5 * slow, chest=0.5 + 0.35 * abs(slow)))
 
 
+def idea(n: Now) -> Frame:
+    """It looks up, thinking; and there it is: a hop, a finger up, the lamp over its head, and it is proud of it."""
+    on = n.t - 0.42  # seconds since it came to it
+    if on < 0:
+        k = ease(n.t / 0.25)
+        return Frame(replace(_stand(n), look=(1.8 * k, -2.8 * k), tilt=-5 * k, turn=8 * k, right=reach(64, 59), lids=(EYES["small"], EYES["big"]),
+                             squash=1 - 0.09 * ease((on + 0.14) / 0.14)))
+    air = math.sin(math.pi * min(1.0, on / 0.36))
+    away = ease(n.left / 0.16)
+    glad = on > 0.5
+    lit = on > 0.05 and not 0.12 < on < 0.17 and n.left > 0.1  # it flickers as it comes on
+    rays = []
+    for i in range(6):
+        a, k = i * TAU / 6 + 0.26, (on % 0.9) / 0.6
+        if k < 1 and lit:
+            rays.append(Effect("spark", 80 + (10 + 7 * k) * math.cos(a), 9 + (10 + 7 * k) * math.sin(a), size=0.9 - 0.4 * k, alpha=(1 - k) * away))
+    return Frame(replace(_stand(n), lift=6.5 * air, knees=0.7 * air, squash=1.05 - 0.05 * ease(on / 0.4), right=up(0 + 5 * math.sin(on * 9)) if away > 0.5 else hang(12),
+                         left=reach(38, 69, front=False) if glad and away > 0.5 else hang(14 + 40 * air), blush=True,
+                         eyes="star" if not glad else "open", lids=eyes("proud") if glad else None, tilt=-4 * ease((on - 0.4) / 0.2) * away,
+                         look=(0.0, -1.4), prop="bulb" if lit else None, prop_at=(80.0, 13.0 - 4 * ease(on / 0.2)), antenna=8 * air, chest=1.0),
+                 rays)
+
+
 def read(n: Now) -> Frame:
     """Line by line, its head going along a little; at the page's end a nod, and the next one."""
     line, page = 0.95, 3
@@ -554,12 +577,12 @@ def wake(n: Now) -> Frame:
 ACTS: dict[str, Callable[[Now], Frame]] = {
     "wave": wave, "jump": jump, "coffee": coffee, "sit": sit, "work": work, "catch": catch, "drop": drop, "cheer": cheer,
     "dance": dance, "spin": spin, "dizzy": dizzy, "petted": petted, "call": call, "ask": ask, "yes": yes, "look": look, "tap": tap,
-    "stretch": stretch, "whistle": whistle, "dangle": dangle, "think": think, "read": read, "fix": fix, "worried": worried,
+    "stretch": stretch, "whistle": whistle, "dangle": dangle, "think": think, "idea": idea, "read": read, "fix": fix, "worried": worried,
     "yawn": yawn, "nod": nod, "sleep": sleep, "wake": wake,
 }
 OWN_HOPS = frozenset(("jump", "cheer", "wake"))  # moves that leave the floor by themselves
 FRAMES = {"jump": (24, 24), "cheer": (54, 54), "dance": (72, 72), "yawn": (48, 48), "wake": (30, 30),
-          "coffee": (76, 112), "stretch": (62, 62), "spin": (34, 34), "dizzy": (56, 56), "look": (44, 60), "read": (86, 115),
+          "coffee": (76, 112), "stretch": (62, 62), "spin": (34, 34), "dizzy": (56, 56), "look": (44, 60), "idea": (62, 62), "read": (86, 115),
           "fix": (93, 93)}  # how long, where it is not as long as the terminal's
 
 

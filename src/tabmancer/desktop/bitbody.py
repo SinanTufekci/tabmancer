@@ -331,7 +331,7 @@ class Body:
 
     def hold(self, wanted: Fine, goals: dict[str, Numbers]) -> None:
         """What it holds comes into sight with its hands there, not in the air before them."""
-        if wanted.prop is None or wanted.prop == self.held:
+        if wanted.prop in (None, "bulb", "gear", "dots") or wanted.prop == self.held:  # those are in no hand
             self.held, self.reached = wanted.prop, 0
             return
         self.reached += 1

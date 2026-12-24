@@ -1741,8 +1741,12 @@ def test_head_petting_triggers_hearts_blush_and_works_while_hovering(qapp, stage
         pet.ticker.stop()
     assert pet.life.petted()
     assert pet.life.action == "hover" and pet.life.hover_heart > 0
+    for _ in range(8):
+        pet.step()
+        pet.ticker.stop()
     hover_pic = pet.life.picture(ACCENT)
-    assert hover_pic.pose.eyes in ("heart", "happy") and hover_pic.pose.blush is True
+    assert hover_pic.pose.eyes == "heart" and hover_pic.pose.blush is True
+    assert any(e.kind == "heart" for e in hover_pic.effects) and pet.life.action == "hover"
     pet.go()
     settle(qapp, pet)
     assert pet.life.on is not None
