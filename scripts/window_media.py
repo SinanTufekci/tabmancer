@@ -195,11 +195,16 @@ def scene_team_rows(shown) -> None:
 
 
 def scene_team(shown) -> None:
-    """The team's picture, its members breathing and its messages flying."""
-    key(shown, "T")
+    """The List workspace whole: a team on its row, in the Teams panel and in the Preview."""
+    shown.apply_workspace("classic", save=False)
+    shown.view_actions["table"].trigger()
+    settle()
+    team = shown.snap.view.teams[0].name
+    shown.run_command(commands.Command("team", team, target=team))
     settle(1.5)
-    frame_of(grab(shown), "T  ·  the team's picture: who said what to whom")
-    still("team", grab(shown, region(shown, shown.docks["Team"], pad=4)))
+    bit_on(shown, "dock-sessions", 0.42)
+    frame_of(grab(shown), "a team  ·  its row, its picture, and who said what to whom")
+    still("team", grab(shown))
 
 
 def scene_live(shown) -> None:

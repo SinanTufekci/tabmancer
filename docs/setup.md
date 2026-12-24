@@ -189,14 +189,41 @@ differs:
 | How it ended, last prompt and reply | ✓ | ✓ | titles, folders & transcripts |
 | Resume, auto-continue, new | ✓ | ✓ | ✓ |
 | Fork | ✓ | ✓ | |
-| Open right now, background sessions | ✓ | | live state & tool traces |
+| Open right now | ✓ | ✓ (see below) | ✓ |
+| Background sessions | ✓ | | |
+| What it is doing now (`Edit panel.py`) | ✓ | ✓ | ✓ |
+| Model, and how full its context is | ✓ | ✓ | ✓ |
+| Typing into its tab from tabmancer (Windows) | ✓ | | ✓ (see below) |
 | Tokens, time at work, tools in the stats | ✓ | ✓ | ✓ |
 | AI summary | ✓ | ✓ | ✓ |
 
+Codex and Antigravity keep no list of what is open, so tabmancer works it out from their own files
+and processes, every two seconds, as for Claude Code.
+
+- **Codex.** A session is open while a running Codex has its session file open. This assumes that
+  Codex keeps that file open while it waits at its prompt, which has not been checked against a
+  running Codex yet. If it does not, a session shows as open only while it is at work, up to 90
+  seconds after its last write. This is asked of Windows; on Linux and macOS a session is open while
+  its id is on a Codex command line, or while it is at work.
+- **Antigravity.** A conversation is open while a running `agy` has it loaded. `agy` can leave that
+  mark behind when it is killed; on Windows, tabmancer then asks which process has the conversation
+  open, and shows it as closed when none has. One you go back to with `/resume` in an `agy` that is
+  already open can take up to five minutes to show, or until its next message.
+- **Going to a tab, closing it or typing into it.** With several `agy` open, tabmancer acts by process
+  only when it is certain which one has the conversation. When it is not (two have it, or one has two
+  open), it types nothing and says so.
+- **Context.** For Antigravity the percentage is of a 1M window, which tabmancer takes every Gemini
+  model to have. For Codex it is of the window Codex writes in its session file, and is left out when
+  there is none.
+
+Codex sessions started by `codex exec` are left out like `claude -p` ones; `--all` brings them in, and
+with them the one-shot `agy` runs a Claude Code session makes through an MCP tool (`antigravity_ask`
+and the like).
+
 ### Antigravity as the main CLI *(experimental)*
 
-Antigravity CLI (`agy`) support is **experimental**: unlike Claude Code, `agy` does not yet expose
-official lifecycle hooks, an active-session JSON endpoint, or per-model quota reset APIs.
+Antigravity CLI (`agy`) support is **experimental**: tabmancer reads the files `agy` keeps for itself,
+and those can change with an update of `agy`.
 
 tabmancer also runs without a Claude account, on Antigravity alone (with a Google AI plan,
 say). Press `m` in the `,` dialog, or run:
@@ -214,13 +241,12 @@ report. They run on the agy model chain (Neon, then Hydrogen, or `agy_models` in
 never on a Claude model, from a folder of their own that is left out of the list. Each takes some
 10 seconds and about 1% of the 5-hour Gemini quota.
 
-**Experimental live telemetry (off by default):** Undocumented internal probes — protobuf tool-action
-labels, `step_type=17` per-model quota scraping on closed conversation DBs, and `.db-shm` WAL sidecar
-scanning — are disabled by default so future `agy` schema changes cannot cause ghost sessions or
-broken status. You can opt in from the CLI settings dialog (`,`) or by setting
-`"agy_experimental_telemetry": true` in `config.json`.
+**Experimental live telemetry (off by default):** two probes of `agy`'s internals: the reset time of a
+single model's quota, read from the error a stopped conversation keeps, and a scan of the `.db-shm`
+files for open conversations. What a session is doing now no longer needs it. Turn it on in the `,`
+dialog, or with `"agy_experimental_telemetry": true` in `config.json`.
 
-They go to agy as well when Claude Code is not installed or not signed in, whatever the
+tabmancer's own calls go to agy as well when Claude Code is not installed or not signed in, whatever the
 main CLI. For a Claude Code session, the router still picks among Claude's models,
 whichever CLI answers it. Renaming a session and Claude's plan limits stay Claude Code's
 own. Codex cannot be the main CLI: it has no background run tabmancer can use.
@@ -228,13 +254,6 @@ own. Codex cannot be the main CLI: it has no background run tabmancer can use.
 With Codex on, its plan limits show beside Claude's: in the top bar, in the Plan limits
 tab and its forecast. Codex has no command to ask, so they come from what its latest turn
 wrote into its session files.
-
-Codex sessions started by `codex exec` are left out like `claude -p` ones; `--all`
-brings them in, and with them the one-shot `agy` runs a Claude Code session makes
-through an MCP tool (`antigravity_ask` and the like). Codex does not say when a session
-is open, so tabmancer cannot stop you from opening one twice. agy does not either, but
-on Windows tabmancer sees which conversation each running `agy` has open, by the id on
-its command line.
 
 ## Bit
 
