@@ -19,7 +19,21 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from datetime import time as clock_time
 
-from . import accounts, actions, actor, agy, clis, gitstate, marks, shutdowns, teambus, teams, tokens, usage
+from . import (
+    accounts,
+    actions,
+    actor,
+    agy,
+    clis,
+    codex,
+    gitstate,
+    marks,
+    shutdowns,
+    teambus,
+    teams,
+    tokens,
+    usage,
+)
 from . import viewmodel as VM
 from .config import read_json
 from .sessions import (
@@ -99,8 +113,9 @@ def fresh_sessions(known: dict[str, Session], live: dict[str, dict], full: bool)
             continue
         mark_live(fresh, live.get(sid))
         updates[sid] = fresh
-    # agy keeps no record of what is open: its own db says.
+    # agy and Codex keep no record of what is open: their own files and processes say.
     updates |= agy.live_updates({sid: s for sid, s in known.items() if sid not in updates})
+    updates |= codex.live_updates({sid: s for sid, s in known.items() if sid not in updates})
     return updates
 
 

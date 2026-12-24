@@ -378,3 +378,154 @@ def test_compressed_zst_codex_rollouts_work_in_tokens_usage_and_search(home, mon
     assert sid in idx.find("zstd cache", [sid])
     assert sid in idx.find("works cleanly", [sid])
     assert idx.update(sessions_list) is False  # cached: no redundant re-decompression!
+
+
+# --- in the two-second poll --------------------------------------------------------------------------------
+
+LIVE = "11111111-2222-3333-4444-555555555555"
+
+
+@pytest.fixture
+def poll(home, monkeypatch):
+    """The live poll over a home of its own. Set: codexes, the pids of the Codex processes running; has,
+    rollout name -> the pids that have it open (None: Windows does not say). asked: the rollouts asked about."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from tabmancer import clis, winprocs
+
+    world = SimpleNamespace(codexes={7}, has={}, asked=[], known={}, reads=[])
+    monkeypatch.setattr(clis, "enabled", lambda: ["claude", "codex"])
+    monkeypatch.setattr(codex, "_live_codex_processes", lambda: (bool(world.codexes), frozenset()))
+    monkeypatch.setattr(codex, "_windows_codexes", lambda: frozenset(world.codexes))
+    monkeypatch.setattr(codex, "_oldest_start", lambda pids: datetime.now() - timedelta(hours=1) if pids else None)
+    monkeypatch.setattr(codex, "_held", {})
+    monkeypatch.setattr(codex, "_read_last", {})
+    monkeypatch.setattr(winprocs, "may_wait", lambda: True)
+    monkeypatch.setattr(winprocs, "holders", lambda path: world.asked.append(path.name) or world.has.get(path.name, set()))
+    real = codex.read
+    monkeypatch.setattr(codex, "read", lambda path: world.reads.append(path.name) or real(path))
+
+    def again() -> dict:
+        changed = codex.live_updates(world.known)
+        world.known |= changed
+        return changed
+
+    world.again = again
+    return world
+
+
+def today(home: Path, sid: str, *records: dict, source: str = "cli") -> Path:
+    day = home / "sessions" / f"{datetime.now():%Y}" / f"{datetime.now():%m}" / f"{datetime.now():%d}"
+    day.mkdir(parents=True, exist_ok=True)
+    path = day / f"rollout-{datetime.now():%Y-%m-%d}T10-00-00-{sid}.jsonl"
+    first = meta(sid)
+    first["payload"]["source"] = source
+    path.write_text("".join(json.dumps(r) + "\n" for r in (first, *records)), encoding="utf-8")
+    return path
+
+
+DONE_TURN = (said("add tests"), line("event_msg", {"type": "task_complete", "last_agent_message": "ok"}))
+
+
+def test_a_new_codex_session_shows_at_the_next_poll_and_stays_open_at_its_prompt(home, poll):
+    from tabmancer.sessions import Exit
+
+    path = today(home, LIVE, *DONE_TURN)
+    poll.has[path.name] = {7}
+    fresh = poll.again()[LIVE]
+    assert (fresh.exit, fresh.live_state, fresh.first_prompt) == (Exit.RUNNING, "idle", "add tests")
+    assert [poll.again() for _ in range(3)] == [{}, {}, {}]  # nothing new: nothing to draw
+    assert len(poll.asked) == 1 and len(poll.reads) == 1  # nor asked or read again
+    with path.open("a", encoding="utf-8") as file:
+        file.write(json.dumps(line("event_msg", {"type": "exec_command_begin", "command": ["uv", "run", "pytest"]})) + "\n")
+    assert poll.again()[LIVE].last_action == "Run uv run pytest"
+
+
+def test_it_is_closed_when_its_codex_is_gone(home, poll):
+    from tabmancer.sessions import Exit
+
+    poll.has[today(home, LIVE, *DONE_TURN).name] = {7}
+    poll.again()
+    poll.codexes = set()
+    assert poll.again()[LIVE].exit is Exit.UNKNOWN
+    poll.reads.clear()
+    assert poll.again() == {} and poll.reads == []  # no Codex and none open: nothing is read
+
+
+def test_only_a_codex_that_has_it_open_makes_it_open(home, poll):
+    from tabmancer.sessions import Exit
+
+    poll.has[today(home, LIVE, *DONE_TURN).name] = {99}  # a backup, tabmancer itself
+    assert poll.again()[LIVE].exit is Exit.UNKNOWN
+
+
+def test_codex_exec_runs_are_not_put_in_the_list(home, poll):
+    poll.has[today(home, LIVE, *DONE_TURN, source="exec").name] = {7}
+    assert poll.again() == {}
+
+
+def test_a_team_members_rest_is_kept(home, poll):
+    poll.has[today(home, LIVE, *DONE_TURN).name] = {7}
+    poll.again()
+    poll.known[LIVE].live_state = "resting"  # store.rest: it waits for its lead
+    assert poll.again() == {}
+
+
+def test_one_nobody_wrote_to_since_codex_began_is_not_asked_about(home, poll):
+    import os
+    from datetime import timedelta
+
+    path = today(home, LIVE, *DONE_TURN)
+    old = (datetime.now() - timedelta(hours=5)).timestamp()
+    os.utime(path, (old, old))
+    poll.known = {s.session_id: s for s in codex.find(days=7)}
+    poll.asked.clear()
+    assert poll.again() == {} and poll.asked == []
+
+
+def test_with_codex_off_and_none_listed_no_process_is_looked_for(home, monkeypatch):
+    from tabmancer import clis
+
+    monkeypatch.setattr(clis, "enabled", lambda: ["claude"])
+    monkeypatch.setattr(codex, "_live_codex_processes", lambda: pytest.fail("Codex is off"))
+    assert codex.live_updates({}) == {}
+
+
+def test_codex_held_cache_invalidates_on_pid_change_and_skips_drawing_main_thread(home, poll, monkeypatch):
+    from tabmancer import winprocs
+
+    path = today(home, LIVE, *DONE_TURN)
+    poll.has[path.name] = {7}
+    assert codex._held_open(path, frozenset({7})) is True
+    assert len(poll.asked) == 1
+
+    # Running codex pid set changes -> cache invalidates immediately before HELD_FOR.
+    poll.has[path.name] = {8}
+    assert codex._held_open(path, frozenset({8})) is True
+    assert len(poll.asked) == 2
+
+    # On a drawing main thread (may_wait() == False), uncached path returns None without calling holders().
+    codex._held.clear()
+    monkeypatch.setattr(winprocs, "may_wait", lambda: False)
+    assert codex._held_open(path, frozenset({8})) is None
+    assert len(poll.asked) == 2
+
+
+def test_codex_oldest_start_picks_earliest_pid_and_handles_missing_process(monkeypatch):
+    from datetime import timedelta
+
+    from tabmancer import actor
+
+    def filetime(dt: datetime) -> str:
+        return str(int((dt.timestamp() + 11_644_473_600) * 10_000_000))
+
+    now = datetime.now().replace(microsecond=0)
+    older, newer = now - timedelta(hours=3), now - timedelta(minutes=10)
+    starts = {10: (filetime(older), "codex"), 11: (filetime(newer), "codex")}
+    monkeypatch.setattr(actor, "process", lambda pid: starts.get(pid))
+
+    got = codex._oldest_start(frozenset({10, 11}))
+    assert got is not None and abs((got - (older - timedelta(seconds=5))).total_seconds()) < 1.0
+    assert codex._oldest_start(frozenset()) is None
+    assert codex._oldest_start(frozenset({10, 99})) is None  # missing process start -> None

@@ -47,6 +47,9 @@
 - **Going on after a limit, and a note to a team member, now reach an Antigravity tab.** They were looked for
   among Claude Code's processes and never typed. After a `/resume` inside an `agy`, nothing is typed unless it
   is certain which conversation is on its screen.
+- **Codex sessions are followed every two seconds**, not once a minute: new ones appear, what they are doing
+  moves on, closed ones close, and one waiting at its prompt stays open (on Windows, while a running Codex has
+  its session file open; not yet checked against a live Codex).
 
 ## 0.3.5
 

@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -37,6 +38,7 @@ TAIL_BYTES = 2 * 1024 * 1024
 LIVE_ACTIVE_SECONDS = 90.0  # a rollout written within this window while codex runs is live
 _PROC_CACHE_TTL = 3.0  # seconds to cache live codex process probe across rapid dashboard polls
 _proc_cache: tuple[float, tuple[bool, frozenset[str]]] = (0.0, (False, frozenset()))
+CODEX_EXE = "codex"  # as winprocs reads a name: codex.exe too, and one that updated itself while it ran
 PATCHED = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$", re.MULTILINE)
 LIMIT_WORDS = re.compile(r"\b(?:rate[- ]?limit|usage[- ]?limit|quota|too many requests|429|limit reached)\b", re.IGNORECASE)
 WORK = {"agent_message", "agent_reasoning", "exec_command_begin", "exec_command_end", "patch_apply_begin",
@@ -432,34 +434,14 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.files = _relative(absolute, session.cwd)[:8]
 
 
-def _windows_has_codex() -> bool:
-    """Fast (<1ms) Win32 Toolhelp check for whether any codex.exe process is running."""
-    import ctypes
-    from ctypes import wintypes
+def _windows_codexes() -> frozenset[int]:
+    """The pids of the codex.exe processes running (winprocs); empty where they cannot be listed."""
+    from . import winprocs
 
-    class Entry(ctypes.Structure):
-        _fields_ = [
-            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
-            ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-            ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260),
-        ]
-
-    k32 = ctypes.windll.kernel32
-    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
-    if snap in (0, -1, ctypes.c_void_p(-1).value):
-        return False
     try:
-        entry = Entry(dwSize=ctypes.sizeof(Entry))
-        if not k32.Process32FirstW(snap, ctypes.byref(entry)):
-            return False
-        while True:
-            if entry.szExeFile.lower() in ("codex.exe", "codex"):
-                return True
-            if not k32.Process32NextW(snap, ctypes.byref(entry)):
-                return False
-    finally:
-        k32.CloseHandle(snap)
+        return frozenset(winprocs.pids(CODEX_EXE) or ())
+    except (OSError, ValueError, AttributeError):
+        return frozenset()
 
 
 def _live_codex_processes() -> tuple[bool, frozenset[str]]:
@@ -474,7 +456,7 @@ def _live_codex_processes() -> tuple[bool, frozenset[str]]:
     uuid_pat = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
     try:
         if sys.platform == "win32":
-            has_proc = _windows_has_codex()
+            has_proc = bool(_windows_codexes())
         elif sys.platform.startswith("linux") and Path("/proc").is_dir():
             for pdir in Path("/proc").iterdir():
                 if not pdir.name.isdigit():
@@ -528,6 +510,43 @@ def rollouts(days: float) -> list[Path]:
     return found
 
 
+HELD_FOR = 30.0  # seconds an answer on who has a rollout open is kept: asking takes some 30 ms
+_held: dict[str, tuple[float, frozenset[int], bool | None]] = {}  # rollout -> (asked at, the codexes then, held)
+
+
+def _held_open(path: Path, codexes: frozenset[int]) -> bool | None:
+    """Whether a Codex running now has this rollout open: Codex keeps the one it writes open for as long
+    as its session. None where that cannot be told (not Windows, or a window's own thread)."""
+    from . import winprocs
+
+    if not codexes:
+        return None
+    kept = _held.get(str(path))
+    if kept is not None and kept[1] == codexes and time.monotonic() - kept[0] < HELD_FOR:
+        return kept[2]
+    if not winprocs.may_wait():
+        return None
+    found = winprocs.holders(path)
+    held = None if found is None else bool(found & codexes)
+    if len(_held) >= 256:
+        _held.clear()
+    _held[str(path)] = (time.monotonic(), codexes, held)
+    return held
+
+
+def _mark_open(session: Session, resumed: frozenset[str], codexes: frozenset[int], now: datetime) -> None:
+    """While a Codex runs, whether this is one it has open, put on the session: named on a command line, its
+    rollout held open, or at work and written to a moment ago."""
+    if session.exit is Exit.RUNNING:
+        return
+    age = (now - session.last_active).total_seconds() if session.last_active else 9999.0
+    if (session.session_id.lower() in resumed
+            or (-5.0 <= age <= LIVE_ACTIVE_SECONDS and session.live_state in ("busy", "permission", "waiting"))
+            or (session.path is not None and _held_open(session.path, codexes))):
+        session.exit = Exit.RUNNING
+        session.live_state = session.live_state or "idle"
+
+
 def find(days: float = 14) -> list[Session]:
     sessions = _read_cached(rollouts(days), read)
     if not sessions:
@@ -535,18 +554,89 @@ def find(days: float = 14) -> list[Session]:
     has_proc, resumed_ids = _live_codex_processes()
     if not has_proc:
         return sessions
-    now = datetime.now()
+    now, codexes = datetime.now(), _windows_codexes()
+    since = _oldest_start(codexes)
     for session in sessions:
-        if session.exit is Exit.RUNNING:
-            continue
-        age = (now - session.last_active).total_seconds() if session.last_active else 9999.0
-        if session.session_id.lower() in resumed_ids or (
-            -5.0 <= age <= LIVE_ACTIVE_SECONDS and session.live_state in ("busy", "permission", "waiting")
-        ):
-            session.exit = Exit.RUNNING
-            if not session.live_state:
-                session.live_state = "idle"
+        written = session.last_active is None or since is None or session.last_active >= since
+        _mark_open(session, resumed_ids, codexes if written else frozenset(), now)
     return sessions
+
+
+def _oldest_start(codexes: frozenset[int]) -> datetime | None:
+    """When the first of these processes began (a little before, for the clocks), None where that is not
+    known: a rollout none of them wrote to since is not asked about."""
+    from . import actor
+
+    starts = []
+    for pid in codexes:
+        found = actor.process(pid)
+        try:
+            starts.append(datetime.fromtimestamp(int(found[0]) / 10_000_000 - 11_644_473_600))
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    return min(starts) - timedelta(seconds=5) if starts else None
+
+
+def _today() -> list[Path]:
+    """The rollouts begun today or yesterday: a new session's is one of them."""
+    found: list[Path] = []
+    for day in (datetime.now(), datetime.now() - timedelta(days=1)):
+        found += _glob(home() / "sessions" / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}", "rollout-*.jsonl")
+    return found
+
+
+def live_updates(known: dict[str, Session]) -> dict[str, Session]:
+    """For a live poll: session id -> the Codex sessions among `known` that changed (written to, opened,
+    closed), plus new ones. With no Codex running and none shown open, nothing is read."""
+    mine = {sid: s for sid, s in known.items() if s.cli == "codex"}
+    if not mine:
+        from . import clis
+
+        if "codex" not in clis.enabled():
+            return {}
+    has_proc, resumed = _live_codex_processes()
+    if not has_proc and not any(s.exit is Exit.RUNNING for s in mine.values()):
+        return {}
+    codexes = _windows_codexes() if has_proc else frozenset()
+    now = datetime.now()
+    since = _oldest_start(codexes) or now - timedelta(seconds=LIVE_ACTIVE_SECONDS)
+    paths = {s.path: s for s in mine.values() if s.path is not None}
+    if has_proc:
+        paths |= {path: None for path in _today() if path not in paths}
+    changed: dict[str, Session] = {}
+    for path, old in paths.items():
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        written = datetime.fromtimestamp(stat.st_mtime)
+        named = old is not None and old.session_id.lower() in resumed
+        if not (old is None or old.size != stat.st_size or old.exit is Exit.RUNNING or named
+                or (has_proc and written >= since)):
+            continue  # as it was, and nobody can have it open
+        fresh = _read_again(path, (stat.st_mtime_ns, stat.st_size))
+        if fresh is None or (old is None and fresh.entrypoint not in ("", "cli")):
+            continue
+        if has_proc:
+            _mark_open(fresh, resumed, codexes, now)
+        if old is not None and (old.live_state, fresh.live_state) == ("resting", "idle"):
+            fresh.live_state = "resting"  # store.rest's word for a team member's idle
+        if old is None or fresh != old:
+            changed[fresh.session_id] = fresh
+    return changed
+
+
+_read_last: dict[Path, tuple[tuple[int, int], Session | None]] = {}  # the few a poll looks at -> as last read
+
+
+def _read_again(path: Path, sig: tuple[int, int]) -> Session | None:
+    """A rollout as it is now, a copy to mark: read only when it was written to since."""
+    hit = _read_last.get(path)
+    if hit is None or hit[0] != sig:
+        if len(_read_last) >= 128:
+            _read_last.clear()
+        hit = _read_last[path] = (sig, read(path))
+    return replace(hit[1], files=list(hit[1].files)) if hit[1] is not None else None
 
 
 def digest(session: Session) -> str:
