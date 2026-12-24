@@ -171,6 +171,48 @@ def test_launchers_are_only_touched_for_a_uv_tool_on_windows(uv_tool, monkeypatc
     assert updates.mend_launchers() == [] and not (path / "tabmancer.exe").exists()
 
 
+def test_uv_and_pipx_are_known_by_their_own_file_in_a_folder_of_any_name(monkeypatch, tmp_path):
+    class Installed:
+        def read_text(self, name):
+            return None
+
+    monkeypatch.setattr(updates.metadata, "distribution", lambda name: Installed())
+    monkeypatch.setattr(updates.sys, "prefix", str(tmp_path))
+    for file, command in (("pipx_metadata.json", "pipx upgrade tabmancer"), ("uv-receipt.toml", "uv tool upgrade tabmancer")):
+        (tmp_path / file).touch()
+        assert updates.upgrade_command() == command
+
+
+def test_pip_is_not_run_over_a_launcher_in_use(monkeypatch, tmp_path):
+    """It would take the old version out, fail on the launcher and leave no tabmancer at all."""
+    from types import SimpleNamespace
+
+    names = ("tabmancer.exe", "tabmancer-desktop.exe", "METADATA")
+    for name in names:
+        (tmp_path / name).touch()
+    files = [SimpleNamespace(name=name, locate=lambda name=name: tmp_path / name) for name in names]
+    monkeypatch.setattr(updates.metadata, "distribution", lambda name: SimpleNamespace(files=files))
+    monkeypatch.setattr(updates, "WINDOWS", True)
+    monkeypatch.setattr(updates, "upgrade_command", lambda: "pip install --upgrade tabmancer")
+    ran = []
+    monkeypatch.setattr(updates.subprocess, "run",
+                        lambda argv, **_: ran.append(argv) or subprocess.CompletedProcess(argv, 0, "9.0.0", ""))
+    assert updates.upgrade("9.0.0") == updates.Upgraded(True, "9.0.0") and "pip" in ran[0]
+    assert sorted(f.name for f in tmp_path.iterdir()) == sorted(names)  # moved aside and back
+    ran.clear()
+    kept = updates.Path.rename
+
+    def rename(self, to):
+        if self.name == "tabmancer-desktop.exe":
+            raise PermissionError(32, "in use")
+        return kept(self, to)
+
+    monkeypatch.setattr(updates.Path, "rename", rename)
+    done = updates.upgrade("9.0.0")
+    assert not ran and not done.ok and "tabmancer-desktop.exe is running" in done.why
+    assert done.command == "pip install --upgrade tabmancer"
+
+
 def test_there_is_news_only_when_on_installed_and_newer(monkeypatch):
     monkeypatch.setattr(updates, "upgrade_command", lambda: "uv tool upgrade tabmancer")
     assert updates.news(ask=lambda: "9.0.0") == ("9.0.0", "uv tool upgrade tabmancer")

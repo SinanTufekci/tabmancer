@@ -119,9 +119,9 @@ def upgrade_command() -> str | None:
     except (ValueError, AttributeError):
         pass
     where = sys.prefix.replace("\\", "/").lower()
-    if "/uv/tools/" in where:
+    if "/uv/tools/" in where or (Path(sys.prefix) / "uv-receipt.toml").exists():  # UV_TOOL_DIR may be any folder
         return "uv tool upgrade tabmancer"
-    if "/pipx/" in where:
+    if "/pipx/" in where or (Path(sys.prefix) / "pipx_metadata.json").exists():  # and PIPX_HOME
         return "pipx upgrade tabmancer"
     if "/uv/cache/" in where or "/archive-v" in where:  # uvx: a passing environment
         from . import extras  # its extras kept: a bare tabmancer@latest has no dashboard since 0.2.0
@@ -224,6 +224,31 @@ def _step_aside() -> None:
             old.rename(there)
 
 
+def _held() -> str:
+    """The name of a launcher pip could not replace, "" for none: pip's own launchers keep their file shut while they
+    run (tabmancer-desktop.exe is the window), and pip has the old version taken out before it finds that out: nothing
+    would be left. Asked by moving each aside and back."""
+    if not WINDOWS:
+        return ""
+    try:
+        files = metadata.distribution("tabmancer").files or []
+    except metadata.PackageNotFoundError:
+        return ""
+    for file in files:
+        if not (file.name.startswith("tabmancer") and file.name.endswith(".exe")):
+            continue
+        own = Path(file.locate())
+        aside = own.with_name(f"{own.name}{ASIDE}try")
+        try:
+            own.rename(aside)
+            aside.rename(own)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return own.name
+    return ""
+
+
 def starts(python: Path | None = None) -> tuple[str, str]:
     """(the version installed now, "") from a fresh start of the window's code, or ("", why it does not start). python:
     another install's, such as one got ready aside (updating)."""
@@ -261,6 +286,9 @@ def upgrade(version: str) -> Upgraded:
     argv = upgrade_argv()
     if argv is None:
         return Upgraded(False, __version__, "This install is not one tabmancer can upgrade.", upgrade_command() or "")
+    hand = by_hand()  # read now: an upgrade cut short may leave nothing that says how tabmancer was installed
+    if "pip" in argv and (held := _held()):
+        return Upgraded(False, __version__, f"{held} is running, and pip cannot replace it. Nothing was changed.", hand)
     _step_aside()
     said = ""
     try:
@@ -275,12 +303,12 @@ def upgrade(version: str) -> Upgraded:
     found, broken = starts()
     lost = [there.stem for _, there in launchers() if not there.exists()]
     if not found:
-        return Upgraded(False, "", f"tabmancer does not start after the upgrade: {broken or said}"[:240], by_hand())
+        return Upgraded(False, "", f"tabmancer does not start after the upgrade: {broken or said}"[:240], hand)
     if newer(version, found):
         why = said or "The upgrade changed nothing: it may have been installed as one fixed version."
-        return Upgraded(False, found, f"Still at {found}. {why}"[:240], by_hand())
+        return Upgraded(False, found, f"Still at {found}. {why}"[:240], hand)
     if lost:
-        return Upgraded(False, found, f"{found} is installed, but {' and '.join(lost)} could not be put back.", by_hand())
+        return Upgraded(False, found, f"{found} is installed, but {' and '.join(lost)} could not be put back.", hand)
     return Upgraded(True, found)
 
 

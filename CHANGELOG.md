@@ -5,10 +5,16 @@
 Space, the stats, Bit and updating are gone over from end to end, and Antigravity and Codex sessions are followed
 much more closely.
 
-**From 0.3.5 or older, update by hand this once**, since the old "Update now" can lose its commands on Windows: close
-tabmancer, and terminals in which a team listens, then run `uv tool install --force "tabmancer[desktop]"`
-(`"tabmancer[desktop,terminal]"` with the terminal dashboard; uv keeps only the extras you name). With pipx:
-`pipx upgrade tabmancer`; with pip: `pip install --upgrade tabmancer` in its environment. From 0.4.0 on the window does it.
+**From 0.3.5 or older, update by hand this once: do not press its "Update now".** On Windows it can lose tabmancer's
+commands (uv) or tabmancer itself (pip). Close tabmancer, and terminals in which a team listens, then run the one you
+installed it with; each of them also mends one that was already lost:
+
+- uv: `uv tool install --force "tabmancer[desktop]"` (`"tabmancer[desktop,terminal]"` with the terminal dashboard; uv keeps
+  only the extras you name)
+- pipx: `pipx upgrade tabmancer`
+- pip: `pip install --upgrade tabmancer`, in its environment
+
+From 0.4.0 on the window does it, or changes nothing and says what to run.
 
 ### Space
 
@@ -142,6 +148,9 @@ tabmancer, and terminals in which a team listens, then run `uv tool install --fo
   the `tabmancer` command and the window's own were gone, and a second try said it had updated. The ones in use are
   moved aside first, "Updated" is said only when the new version is there and starts, and a command lost before is put
   back at the next start.
+- **With pip on Windows an update can no longer take tabmancer away.** pip took the old version out, then could not replace
+  the program that ran, and nothing was left. Now, if one of tabmancer's programs runs, pip is not started: the card
+  says so, with the command for when it is closed. uv and pipx are known wherever their folders are.
 - **In a venv made by uv, which has no pip,** the window shows the `uv pip install` line that works there; before, it
   tried pip and failed.
 
