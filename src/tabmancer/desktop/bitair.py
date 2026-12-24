@@ -238,8 +238,6 @@ def floating(b: Life, gone: int, t: float) -> Frame:
     """In one place in the air, or doing its tricks there: it rides on its flames as on water, its legs a little after its
     body, and looks about; at you, if your mouse is near."""
     s = gone / FPS
-    near = b.hover_zoom > 1.3
-    greet = near and gone < 36
     moving = bool(b.hover_trick) or (b.hover_follow and math.hypot(b.vel_x, b.vel_y) > 0.85)
     loving = b.hover_heart > 0
     spin = round_(b, 18.0)
@@ -256,15 +254,15 @@ def floating(b: Life, gone: int, t: float) -> Frame:
         gx, gy = 0.85 * math.sin(s * 1.35), 0.25 + 0.18 * math.sin(s * 1.95)
     drift = within(b.air_lean, 12)
     ride, after = math.sin(s * 4.2) + 0.45 * math.sin(s * 2.1), math.sin(s * 4.2 - 0.9)
-    alone = not seen and not loving and not near
+    alone = not seen and not loving
     turn_ = s % 3.7
     peek = during(turn_, 0.7, 1.6, 0.22) * (1 if gx >= 0 else -1) if alone else 0.0
-    waving = greet or (alone and 1.95 < turn_ < 2.75)
+    waving = alone and 1.95 < turn_ < 2.75
     blinks = alone and not waving and s % 2.6 > 2.5
     paddle = math.sin(s * 2.6)
     if loving:
         mood = loves(b)
-    elif waving or b.hover_follow or near:
+    elif waving or b.hover_follow:
         mood = {"lids": eyes("happy")}
     elif blinks:
         mood = {"lids": eyes("blink")}
@@ -272,7 +270,7 @@ def floating(b: Life, gone: int, t: float) -> Frame:
         mood = {"eyes": b.eyes}
     else:
         mood = {"lids": eyes("open")}
-    if greet and gone < 14 or spin:
+    if spin:
         mood = {"eyes": "star"}
     pose = base(b, lift=9.6 + 1.3 * ride, squash=1.02 + 0.014 * after, head_y=-0.6 * after, turn=gx * 20 + drift * 0.5 + spin,
                 body=gx * 9 + drift * 0.4 + spin, lean=drift + gx * 2.2 + 4.0 * peek, tilt=gx * 4.0 - drift * 0.25 + 5.5 * peek,
@@ -280,13 +278,9 @@ def floating(b: Life, gone: int, t: float) -> Frame:
                 left_foot=max(0.0, 2.0 + 1.2 * after + 0.8 * paddle), right_foot=max(0.0, 2.0 + 1.2 * after - 0.8 * paddle),
                 pitch=(9 * paddle, -9 * paddle), left=hang(27 + 7 * after), right=up(4 + 22 * math.sin(s * TAU * 2.4)) if waving else hang(27 + 7 * after),
                 look=(gx * 3.0, gy * 2.2 + 1.0 * abs(peek)), antenna=within(-drift * 0.9 + gx * 5.0 + after * 3.8, 24),
-                blush=loving or greet, chest=0.9 + 0.06 * breath(s), **mood)
+                blush=loving, chest=0.9 + 0.06 * breath(s), **mood)
     if loving:
         return Frame(replace(pose, beacon_colour=PINK), hearts(t, b.hover_heart / FPS))
-    if greet:
-        a = s / (36 / FPS)
-        return Frame(pose, [Mark("star", 51 + side * (34 + 9 * a), 22 - 14 * a + 3 * side, size=0.8 + 0.25 * a, alpha=min(1.0, 6 * a) * (1 - a),
-                                 turn=side * 90 * a) for side in (-1, 1)])
     return Frame(pose, glitter(b, t) if spin else [])
 
 

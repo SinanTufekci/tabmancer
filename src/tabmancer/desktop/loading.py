@@ -51,7 +51,7 @@ QUICK = 1.0  # a reading shorter than this lays no dots: the heads grow at their
 LAY_EVERY = 0.10  # seconds between two open sessions' dots, for those read before it was up
 DUST_APART, DUST_MOST = 5.0, 160  # the other transcripts' dots: none on another, and no more than this
 HUE_LASTS = 0.22  # seconds a colour stays in the threads, however fast the files go by
-BARS_GO, HEADS_IN = 0.35, 0.60  # seconds after the list is in: the quiet bars gone, the heads at their places
+HEADS_IN = 0.60  # seconds after the list is in: the heads at their places
 BAR, BAR_LIGHT = "#1e1e24", "#26262d"
 
 

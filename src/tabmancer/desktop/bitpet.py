@@ -83,7 +83,6 @@ from PySide6.QtGui import (
     QRadialGradient,
     QRegion,
     QShowEvent,
-    QTransform,
 )
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QWidget
 
@@ -470,9 +469,6 @@ class Life:
         self.visit_bow: Spot = (0.0, 0.0)  # its way up there, and home, goes round that
         self.follow_target: Spot | None = None  # live cursor anchor in octant coords
         self.hover_heart = 0  # frames of happy heart reaction if petted while hovering
-        self.hover_zoom = 1.0  # >1.0 when Bit flies close up to the screen (e.g. update announcement)
-        self.hover_zoom_from = 1.0  # <1.0 when Bit flies in from deep space (e.g. 0.14 -> 2.65)
-        self.hover_space_entry = False  # true during deep-space 3D perspective approach
         self.wall_squash = 0  # frames of directional squash right after a wall/ceiling bonk
         self.wall_dir: tuple[int, int] = (0, 0)
         self.skid_vx = 0.0  # brief floor slide after landing from a fast sideways throw
@@ -590,9 +586,6 @@ class Life:
         hold_frames: int | None = None,
         from_air: bool = False,
         asc_frames: int | None = None,
-        zoom_to: float = 1.0,
-        zoom_from: float = 1.0,
-        start_spot: Spot | None = None,
     ) -> bool:
         """Blast off with the jetpack and suspend in mid-air for several seconds before smoothly landing."""
         if self.calm or high < 18.0:
@@ -646,22 +639,17 @@ class Life:
         self.start("hover", asc + hold + desc)
         self.jetpack = True
         self.on = None
-        if start_spot is not None:
-            self.x, self.y = clamp(start_spot[0], wide), clamp(start_spot[1], high)
         self.hover_start = (self.x, self.y)
         self.hover_spot = air_spot
         self.hover_end = dest
         self.hover_phase = (asc, hold, desc)
-        self.hover_from_air = from_air or (start_spot is not None)
+        self.hover_from_air = from_air
         self.hover_spin = 0
         self.hover_trick = ""
         self.hover_follow = False
         self.visiting = ""
         self.follow_target = None
         self.hover_heart = 0
-        self.hover_zoom = max(1.0, zoom_to)
-        self.hover_zoom_from = max(0.08, zoom_from)
-        self.hover_space_entry = start_spot is not None and (self.hover_zoom_from < 0.85 or self.hover_zoom > 1.3)
         if asc_frames is not None:
             amp_x, amp_y = 2.5, 1.8  # stay centered right under a speech bubble
         else:
@@ -669,7 +657,7 @@ class Life:
             amp_y = min(self.rng.uniform(2.0, 4.5), max(1.0, min(air_spot[1], max(0.0, high - air_spot[1])) * 0.5))
         self.hover_drift = (amp_x, amp_y)
         self.face(air_spot[0] - self.x)
-        if not from_air or self.hover_space_entry:
+        if not from_air:
             self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
         if origin:
             self.last_flight_from = origin
@@ -720,7 +708,7 @@ class Life:
         bow = way_round(spot, (self.x, self.y), off, wide, high)
         far = math.dist((self.x, self.y), bow) + math.dist(bow, spot)
         count = max(VISIT_FRAMES[0], min(VISIT_FRAMES[1], round(0.8 * far / VISIT_PACE)))
-        if self.in_closeup() or not self.start_hover(wide, high, air_spot=spot, dest=home, hold_frames=VISITS[what],
+        if not self.start_hover(wide, high, air_spot=spot, dest=home, hold_frames=VISITS[what],
                                                      from_air=self.action in AIR, asc_frames=count):
             return False
         if self.drowsy() or self.eyes == "sleep":
@@ -777,55 +765,12 @@ class Life:
                 self._begin_hover_descent()
 
     def fly_to_spot(self, wide: float, high: float, spot: Spot, hold_frames: int = 135,
-                    asc_frames: int | None = None, zoom_to: float = 1.0,
-                    from_space: bool = False) -> bool:
-        """Jetpack directly to a chosen mid-air spot (from deep space with 3D 1/z perspective, or from Bit's
-        current ledge)."""
+                    asc_frames: int | None = None) -> bool:
+        """Jetpack directly to a chosen mid-air spot from Bit's current ledge."""
         if self.calm or high < 16.0:
             return False
-        safe_spot = (clamp(spot[0], wide), clamp(spot[1], high))
-        launch_spot = (clamp(wide * 0.55, wide), clamp(max(6.0, high * 0.14), high)) if from_space else None
-        return self.start_hover(
-            wide, high, air_spot=safe_spot, hold_frames=hold_frames,
-            from_air=self.action == "hover",
-            asc_frames=asc_frames or (34 if from_space else None),
-            zoom_to=zoom_to,
-            zoom_from=0.14 if from_space else 1.0,
-            start_spot=launch_spot,
-        )
-
-    def scale(self) -> float:
-        """Visual close-up scale (1.0 normally; 1/z perspective fly-in from deep space)."""
-        if self.action != "hover":
-            return 1.0
-        asc, hold, desc = self.hover_phase
-        if self.hover_zoom <= 1.01 and self.hover_zoom_from >= 0.99:
-            return 1.0
-        if self.beat < asc:
-            u = min(1.0, max(0.0, self.beat / max(1, asc)))
-            if self.hover_space_entry:
-                # True 3D perspective 1/z curve: starts tiny far in deep space, accelerates up to the glass!
-                z0 = 1.0 / self.hover_zoom_from
-                z1 = 1.0 / self.hover_zoom
-                z = z0 + (z1 - z0) * bitmoves.ease(u)
-                return 1.0 / max(0.1, z)
-            return self.hover_zoom_from + (self.hover_zoom - self.hover_zoom_from) * (1.0 - (1.0 - u) ** 3)
-        if self.beat < asc + hold:
-            # Subtle retro-brake overshoot right as Bit arrives into closeup (settles cleanly in 8 frames)
-            if (self.hover_space_entry or self.hover_zoom > 1.3) and (self.beat - asc) < 8:
-                t_b = (self.beat - asc) / 8.0
-                return self.hover_zoom + math.sin(math.pi * t_b) * 0.12
-            return self.hover_zoom
-        u = min(1.0, max(0.0, (self.beat - asc - hold) / max(1, desc)))
-        return self.hover_zoom - (self.hover_zoom - 1.0) * bitmoves.ease(u)
-
-    def in_closeup(self) -> bool:
-        """True while Bit is flying into or holding an interactive closeup announcement (e.g. update)."""
-        return self.action == "hover" and self.hover_zoom > 1.3
-
-    def arrived_at_hover(self) -> bool:
-        """True once Bit finishes its jetpack ascent and has reached its mid-air hover spot."""
-        return self.action == "hover" and self.beat >= self.hover_phase[0]
+        return self.start_hover(wide, high, air_spot=(clamp(spot[0], wide), clamp(spot[1], high)), hold_frames=hold_frames,
+                                from_air=self.action == "hover", asc_frames=asc_frames)
 
     def petted(self) -> bool:
         """Gentle head-petting reaction: heart eyes, blush, cozy tilt & floating hearts (even while hovering!)."""
@@ -967,9 +912,6 @@ class Life:
             self.visiting = ""
             self.follow_target = None
             self.hover_heart = 0
-            self.hover_zoom = 1.0
-            self.hover_zoom_from = 1.0
-            self.hover_space_entry = False
         if action != "fling":
             self.fling_vx = self.fling_vy = self.fling_spin = self.fling_angle = 0.0
             self.fling_bounces = 0
@@ -1042,7 +984,7 @@ class Life:
         news = (working, waiting, asking) != (self.working, self.waiting, self.asking)
         first = waiting and not self.waiting
         self.working, self.waiting, self.asking = working, waiting, asking
-        if first and not self.planned and self.action != "held" and not self.in_closeup():  # planned: it calls where it walks to
+        if first and not self.planned and self.action != "held":  # planned: it calls where it walks to
             self.call()
         elif not waiting and (self.action == "call" or self.then == "call"):
             self.rest()
@@ -1076,8 +1018,6 @@ class Life:
 
     def call(self) -> None:
         """A call: its arms up, waved (pointing, bouncing: each call another way) and down, eyes wide."""
-        if self.in_closeup():
-            return
         if self.go_wide("call") or self._air_land_then("call"):
             return
         self.start("call", CALL_FOR)
@@ -1085,12 +1025,12 @@ class Life:
 
     def ask(self) -> None:
         """A session's question: curious, the head to one side and to the other, a question mark over it."""
-        if not self.in_closeup() and not self._air_land_then("ask"):
+        if not self._air_land_then("ask"):
             self.start("ask", bitacts.frames("ask")[0])
 
     def worry(self) -> None:
         """A session stopped at a limit, or lost its connection."""
-        if not self.in_closeup() and not self._air_land_then("worried"):
+        if not self._air_land_then("worried"):
             self.start("worried", bitacts.frames("worried")[0])
 
     def floor_for(self, wide: float, high: float) -> Ledge | None:
@@ -1365,15 +1305,6 @@ class Life:
             if self.visiting:
                 self.x, self.y = (clamp(at, most) for at, most in
                                   zip(bowed((x0, y0), self.visit_bow, (x1, y1), u), (wide, high), strict=True))
-            elif self.hover_space_entry:
-                # Graceful cosmic swoop curving forward with zero velocity snap at start or arrival
-                swoop_amp = 7.0 if self.hover_zoom_from >= 0.4 else 14.0
-                swoop_x = math.sin(math.pi * u) * swoop_amp
-                arc = math.sin(math.pi * u) * 4.5
-                self.x = clamp(x0 + (x1 - x0) * u + swoop_x, wide)
-                self.y = clamp(y0 + (y1 - y0) * u - arc, high)
-                if self.beat == asc:
-                    self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
             else:
                 arc = 0.0 if self.hover_from_air else math.sin(math.pi * u) * 7.0
                 self.x = clamp(x0 + (x1 - x0) * u, wide)
@@ -1425,9 +1356,8 @@ class Life:
                 drift_y = math.sin(phase * 2.0) * self.hover_drift[1] * env + swell_y
                 self.x = clamp(self.hover_spot[0] + drift_x, wide)
                 self.y = clamp(self.hover_spot[1] + drift_y, high)
-                # Occasional spontaneous joyful mid-air twirl on long normal hovers (never during closeups)
-                if (not self.in_closeup() and hold >= 120 and elapsed == 92
-                        and self.hover_spin == 0 and self.hover_heart == 0):
+                # Occasional spontaneous joyful mid-air twirl on long hovers
+                if hold >= 120 and elapsed == 92 and self.hover_spin == 0 and self.hover_heart == 0:
                     self.hover_spin = 18
                     self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
             if self.hover_spin > 0:
@@ -3004,8 +2934,7 @@ class Pet(QWidget):
         if stage is None:
             return
         area = stage.area()
-        if (self.speech is None or not (self.isVisible() or self.seat) or area.isNull()
-                or self.life.in_closeup()):
+        if (self.speech is None or not (self.isVisible() or self.seat) or area.isNull()):
             stage.hush()
             return
         if self.seat:
@@ -3136,7 +3065,7 @@ class Pet(QWidget):
         in the air or dozing."""
         life = self.life
         return (self.lively() and self.hand is None and not self.dragging and not life.waiting and not life.drowsy()
-                and not life.planned and life.goal is None and life.action not in AIR and not life.in_closeup())
+                and not life.planned and life.goal is None and life.action not in AIR)
 
     def wonder(self) -> None:
         """Bit turns to the question that is due, once it is free to (arm asks again then)."""
@@ -3188,7 +3117,7 @@ class Pet(QWidget):
         mails, self.mails = self.mails, []
         life = self.life
         if (not mails or not self.lively() or self.hand is not None or self.dragging or life.waiting or life.drowsy()
-                or life.planned or life.goal is not None or life.action in AIR or life.in_closeup()):
+                or life.planned or life.goal is not None or life.action in AIR):
             return
         kind, sender, to, where, there = next((m for m in mails if m[0] == "cross"), mails[-1])
         if life.calm:  # its eyes only, once
@@ -3451,7 +3380,7 @@ class Pet(QWidget):
         return tx, ty
 
     def fly_to(self, global_pos: QPoint, *, exact: bool = False, quick: bool = False,
-               hold_frames: int = 135, zoom_to: float = 1.0, from_space: bool = False) -> bool:
+               hold_frames: int = 135) -> bool:
         """Send Bit flying with its jetpack to hover near (or centered at) global_pos in the window."""
         if not self.lively() or self.life.calm or self.dragging:
             return False
@@ -3462,37 +3391,12 @@ class Pet(QWidget):
             return False
         self.awaited = None
         if self.life.fly_to_spot(*self.room(), spot, hold_frames=hold_frames,
-                                 asc_frames=34 if from_space else 24 if quick else None,
-                                 zoom_to=zoom_to, from_space=from_space):
+                                 asc_frames=24 if quick else None):
             self.dozer.stop()
             self.draw()
             self.go()
             return True
         return False
-
-    def celebrate_closeup(self) -> None:
-        """Joyous star-eyed 360° twirl & sparkle burst when the user copies or finishes an update."""
-        life = self.life
-        if not self.lively() or life.calm or life.action != "hover":
-            return
-        life.hover_spin = 18
-        life.look("star", 26)
-        life.fx_events.append(("burst", life.x, life.y, 0.0, 0.0))
-        life.fx_events.append(("ring", life.x, life.y, 0.0, 0.0))
-        self.go()
-
-    def end_closeup(self) -> None:
-        """Give a cheerful goodbye twirl, then smoothly shrink Bit back down onto its home ledge."""
-        life = self.life
-        if life.action == "hover" and life.hover_zoom > 1.01:
-            asc, hold, desc = life.hover_phase
-            if life.beat < asc + hold:
-                life.look("happy", 24)
-                if not life.calm:
-                    life.hover_spin = 14
-                life.beat = asc + hold
-                life.left = max(1, desc)
-                self.go()
 
     def command(self, name: str, at: QPoint | None = None) -> bool:
         """Run a quick interaction command (from the right-click menu or programmatically)."""
@@ -4064,7 +3968,6 @@ class Pet(QWidget):
         stage = self.stage
         if stage is not None and self.way != "away" and self.isVisible() and self.settle_in() is not None:
             jet = self.life.jetpack_state()
-            scale = self.life.scale()
             key, pixmap = self.sprites.get(
                 self.life.picture(self.accent),
                 jetpack=None if jet is None else (jet[0], self.life.beat, jet[2]),  # flames flicker by the frame
@@ -4074,24 +3977,13 @@ class Pet(QWidget):
             area = stage.area()
             base_x = area.x() + round(self.life.seen() * OCTANT)
             base_y = area.y() + round(self.life.y * OCTANT)
-            if abs(scale - 1.0) > 0.01:
-                sw, sh = max(4, round(SPRITE_W * scale)), max(4, round(SPRITE_H * scale))
-                cx, cy = base_x + SPRITE_W // 2, base_y + SPRITE_H // 2
-                at = QRect(cx - sw // 2, cy - sh // 2, sw, sh)
-            else:
-                at = QRect(base_x, base_y, SPRITE_W, SPRITE_H)
+            at = QRect(base_x, base_y, SPRITE_W, SPRITE_H)
             held = self.held_place(at)
         if held is None and self.life.then != "catch":
             self.carried = None  # put down, or let go (none on its way to its hands)
         if stage is not None:
             if key is not None and pixmap is not None and not at.isNull():
-                scale = self.life.scale()
-                mask = self.sprites.mask(key)
-                draw_key = key
-                if abs(scale - 1.0) > 0.01:
-                    mask = QRegion() if scale < 0.45 else QTransform.fromScale(scale, scale).map(mask)
-                    draw_key = (key, round(scale, 2))
-                stage.show(at, pixmap, draw_key, mask, held, self.carried)
+                stage.show(at, pixmap, key, self.sprites.mask(key), held, self.carried)
             else:
                 stage.hide()
         self.at, self.shown, self.held = at, key, held
