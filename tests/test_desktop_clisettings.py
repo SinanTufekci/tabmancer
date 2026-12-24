@@ -30,6 +30,8 @@ from tabmancer.desktop import frame, look
 from tabmancer.desktop.clisettings import ROOM, CliSettingsDialog, Row, option_html, parts_html
 from tabmancer.desktop.formparts import keys_html
 
+look.fonts_for_offscreen()
+
 
 @pytest.fixture(scope="module")
 def qapp():

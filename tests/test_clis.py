@@ -13,6 +13,7 @@ from tabmancer.config import NOT_SAVED, config_dir
 from tabmancer.launch import Launch, Mode
 from tabmancer.sessions import Exit, Status
 
+REAL_OFF_WORDS = clis.off_words  # before conftest stands in for it
 
 def test_only_claude_is_on_until_you_choose():
     assert clis.enabled() == ["claude"]
@@ -235,3 +236,31 @@ def test_clis_command(capsys):
     assert clis.enabled() == ["claude"]
     with pytest.raises(SystemExit):
         main(["clis", "enable", "nope"])
+
+
+# --- installed but off ------------------------------------------------------------------------------
+
+def test_it_is_said_once_that_an_installed_cli_is_off(monkeypatch):
+    here = {"claude", "codex", "agy"}
+    monkeypatch.setattr(clis, "installed", lambda name: name if name in here else None)
+    clis.set_enabled(["claude", "agy"])
+    assert REAL_OFF_WORDS() == "Codex is installed but off here: press , to list its sessions"
+    assert REAL_OFF_WORDS() == ""
+    clis.set_enabled(["claude"])  # agy turned off since: a choice of yours, but said once too
+    assert REAL_OFF_WORDS() == "Antigravity is installed but off here: press , to list its sessions"
+    assert json.loads((config_dir() / "config.json").read_text(encoding="utf-8"))["clis"] == ["claude"]
+
+
+def test_both_off_are_said_together_and_nothing_where_none_is_installed(monkeypatch):
+    monkeypatch.setattr(clis, "installed", lambda name: None)
+    assert REAL_OFF_WORDS() == "" and not (config_dir() / "config.json").exists()
+    monkeypatch.setattr(clis, "installed", lambda name: name)
+    assert REAL_OFF_WORDS() == "Codex and Antigravity are installed but off here: press , to list their sessions"
+
+
+def test_where_it_cannot_be_noted_it_is_not_said_at_every_start(monkeypatch):
+    monkeypatch.setattr(clis, "installed", lambda name: name)
+    path = config_dir() / "config.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"theme": "da', encoding="utf-8")
+    assert REAL_OFF_WORDS() == "" and path.read_text(encoding="utf-8") == '{"theme": "da'

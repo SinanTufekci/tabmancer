@@ -1111,6 +1111,8 @@ class MainWindow(QMainWindow):
             self.show_bit()
         if starting and (unread := unreadable_words()):  # as the terminal says it once its list is up; after the hello
             self.front.show_bit(alerts.Bit("say", unread, tone="amber", seconds=15))
+        elif starting and not (self.demo or self.preselected) and self.engine.state.acts and (off := clis.off_words()):
+            self.front.show_bit(alerts.Bit("say", off, seconds=15))
         if starting and self.engine.state.acts:
             self.front.start_wrapped()  # after Bit's hello: Friday's word on the week
         came_up = self.opener.seen(snap.sessions)  # opened from here a while ago, and never showed open?

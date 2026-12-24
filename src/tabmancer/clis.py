@@ -35,7 +35,7 @@ CLIS: dict[str, Cli] = {cli.name: cli for cli in (
     Cli("codex", "Codex", "Codex", "codex", can_fork=True, can_background=False,
         reads="endings, live state & tool actions, approvals, limits, tokens, search, summaries, teams"),
     Cli("agy", "Antigravity", "Antigravity", "agy", can_fork=False, can_background=False,
-        reads="experimental (no official hooks yet): titles, folders, transcripts, models, tokens and mixed teams"),
+        reads="experimental: live state & tool actions, approvals, models, context, tokens, summaries, mixed teams"),
 )}
 
 AGY_EXPERIMENTAL_KEY = "agy_experimental_telemetry"
@@ -43,7 +43,7 @@ AGY_EXPERIMENTAL_KEY = "agy_experimental_telemetry"
 
 def agy_experimental() -> bool:
     """Whether opt-in experimental Antigravity SQLite/protobuf telemetry probes are enabled.
-    Off by default because agy has no official lifecycle hooks and internal DB schemas can change."""
+    Off by default because agy's internal DB schemas can change."""
     saved = read_json("config.json")
     return bool(saved.get(AGY_EXPERIMENTAL_KEY)) if isinstance(saved, dict) else False
 
@@ -74,6 +74,25 @@ def set_enabled(names: list[str]) -> list[str]:
 def installed(name: str) -> str | None:
     """Where the CLI's executable is, or None."""
     return shutil.which(CLIS[name].command)
+
+
+OFF_TOLD_KEY = "clis_off_told"  # the CLIs it was said of that they are installed and off
+
+
+def off_words() -> str:
+    """Said once of each CLI that is installed here but off, as nothing else says why its sessions are not
+    listed: "Codex is installed but off here: press , to list its sessions". "" with nothing new to say, or
+    where that it was said cannot be saved (it would be said at every start)."""
+    saved = read_json("config.json")
+    told = saved.get(OFF_TOLD_KEY) if isinstance(saved, dict) else None
+    told = [name for name in told if isinstance(name, str)] if isinstance(told, list) else []
+    on = enabled()
+    new = [name for name in CLIS if name not in on and name not in told and installed(name)]
+    if not new or not merge_json("config.json", **{OFF_TOLD_KEY: [*told, *new]}):
+        return ""
+    one = len(new) == 1
+    return (f"{' and '.join(label(name) for name in new)} {'is' if one else 'are'} installed but off here: "
+            f"press , to list {'its' if one else 'their'} sessions")
 
 
 # The CLI you mainly use: what n starts by default, what a team member with no CLI tag runs on, whose

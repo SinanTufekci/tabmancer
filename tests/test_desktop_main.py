@@ -2413,3 +2413,18 @@ def test_canvas_clear_filters_syncs_top_hud_search_and_keeps_space_focus(qapp, w
     qapp.processEvents()
     assert not shown.table.hasFocus() and not shown.board.hasFocus()
 
+
+
+def test_bit_says_at_the_start_that_an_installed_cli_is_off_but_never_over_the_demo(qapp, window, monkeypatch):
+    from tabmancer import clis
+
+    asked = []
+    monkeypatch.setattr(clis, "off_words", lambda: asked.append(1) or "Codex is installed but off here")
+    for demo_on, times in ((False, 1), (True, 0)):
+        asked.clear()
+        shown = window()
+        shown.demo, shown.engine.state.acts = demo_on, True
+        said = []
+        monkeypatch.setattr(shown.front, "show_bit", lambda bit, said=said: said.append(bit.words))
+        read(qapp, shown)
+        assert len(asked) == times and ("Codex is installed but off here" in said) == bool(times)

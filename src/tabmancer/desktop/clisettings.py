@@ -125,7 +125,7 @@ class CliSettingsDialog(QDialog):
         self.agy_exp.setStyleSheet(f"QCheckBox {{ color:{look.MUTED}; padding:2px 0; }}")
         self.agy_exp.setToolTip(
             "Reads Antigravity's undocumented internal SQLite WAL/SHM and protobuf step metadata "
-            "for live tool labels and individual model quota resets. May break across agy updates."
+            "for individual model quota resets and open-session detection. May break across agy updates."
         )
         self._agy_exp_initial = clis.agy_experimental()
         self.agy_exp.setChecked(self._agy_exp_initial)

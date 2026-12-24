@@ -54,6 +54,8 @@
   the brighter, with arrows the way the last message went; hover a session for the counts (`12 · 3m ago`). Teams
   that talk to each other are joined by an arc from one's colour to the other's, round whatever is in between. A
   small letter by a member is mail it has not read. A stopped session shows why, with the table's own sign.
+- **Bit says once when a CLI is installed but off**, as nothing else told why its sessions were not listed; the
+  `,` dialog says what works with each one as it is now.
 
 ## 0.3.5
 
