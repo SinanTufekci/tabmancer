@@ -19,6 +19,11 @@
 - **The window no longer hitches while the tokens are counted.** A frame drawn during the count, once a minute,
   could wait over 120 ms for it; the reading threads now let the window in sooner, and `tokens.json` is
   written a part at a time.
+- **Space: every team keeps a shape and a place of its own.** The lead stands in the middle with its members on
+  a ring round it, those who talk most side by side; two teams never overlap, and nobody else stands
+  inside a team's ring. You have your own clear spot, and lone sessions gather by project outside the rings.
+  Places, order and colours are kept, so a restart or a member leaving moves nobody. Drag the lead or the
+  team's name to move the whole team. A message or a change of state no longer redraws all of it.
 
 ## 0.3.5
 

@@ -660,6 +660,8 @@ class MainWindow(QMainWindow):
         self.teams.space.set_related_links(self.canvas_links)
         self.teams.space.set_pinned_positions(frame.load_canvas_pins())
         self.teams.space.pins_changed.connect(self.save_canvas_pins)
+        self.teams.space.set_homes(frame.load_canvas_homes())
+        self.teams.space.homes_changed.connect(self.save_canvas_homes)
         self.canvas.action_pill.action_triggered.connect(self.canvas_node_action)
         self.canvas.minimap_hud.navigate_world.connect(self.teams.space.pan_to_world)
         self.canvas.top_hud.needs_you_clicked.connect(self.jump_needs_you_canvas)
@@ -3077,6 +3079,9 @@ class MainWindow(QMainWindow):
 
     def save_canvas_pins(self, pins: dict[str, tuple[float, float]]) -> None:
         frame.save_canvas_pins(pins)
+
+    def save_canvas_homes(self, homes: dict) -> None:
+        frame.save_canvas_homes(homes)
 
     def canvas_toggle_pin(self, session_id: str) -> None:
         pinned = self.teams.space.toggle_pin_session(session_id)

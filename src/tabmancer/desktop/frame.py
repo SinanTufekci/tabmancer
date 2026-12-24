@@ -8,11 +8,13 @@ import base64
 import contextlib
 import gc
 import hashlib
+import math
 import os
 import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Generator, Mapping
+from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
 
@@ -258,6 +260,35 @@ def load_canvas_pins() -> dict[str, tuple[float, float]]:
 def save_canvas_pins(pins: dict[str, tuple[float, float]]) -> None:
     clean = {sid: [round(float(x), 1), round(float(y), 1)] for sid, (x, y) in pins.items() if sid}
     merge_json(LAYOUT_FILE, canvas_pins=clean)
+
+
+HOMES_DAYS, HOMES_MOST = 30, 300  # a home nobody came back to in this many days is let go; so many at the most
+
+
+def load_canvas_homes() -> dict[str, dict]:
+    """Where each team, project and lone session lives on the Canvas Space, and the order of its slots
+    ({"team:shop": {"x", "y", "order", "made", "tint", "seen"}}); a broken one is left out."""
+    raw = read_json(LAYOUT_FILE)
+    kept = raw.get("canvas_homes") if isinstance(raw, dict) else None
+    out: dict[str, dict] = {}
+    for key, home in (kept.items() if isinstance(kept, dict) else ()):
+        if not isinstance(home, dict):
+            continue
+        x, y, order = home.get("x"), home.get("y"), home.get("order")
+        if (isinstance(x, int | float) and isinstance(y, int | float) and not isinstance(x, bool)
+                and not isinstance(y, bool) and math.isfinite(x) and math.isfinite(y) and isinstance(order, list)):
+            out[key] = {"x": float(x), "y": float(y), "order": list(dict.fromkeys(n for n in order if isinstance(n, str))),
+                        "made": str(home.get("made") or ""), "tint": str(home.get("tint") or ""),
+                        "seen": str(home.get("seen") or "")}
+    return out
+
+
+def save_canvas_homes(homes: dict[str, dict]) -> None:
+    """The homes, the ones long empty left out: desktop.json does not grow with every session ever opened."""
+    since = (date.today() - timedelta(days=HOMES_DAYS)).isoformat()
+    lived = sorted(((key, home) for key, home in homes.items() if home["seen"] >= since),
+                   key=lambda item: item[1]["seen"], reverse=True)[:HOMES_MOST]
+    merge_json(LAYOUT_FILE, canvas_homes=dict(sorted(lived)))
 
 
 def load_tutorial_seen() -> bool:

@@ -852,7 +852,8 @@ def test_pinning_locks_node_in_place_and_drag_does_not_auto_pin(qapp):
     assert fresh.pinned_positions == {} and all(not n.pinned for n in fresh.space.nodes.values())
 
 
-def test_activity_msg_triggers_live_packet_pulse(qapp):
+def test_activity_msg_alone_does_not_fire_packet_pulse(qapp):
+    """Message flights come from Messages.new(), not from the 'Msg → peer' activity string alone."""
     space, clock = made(qapp, members(states={"api": "working"}))
     run(space, clock)
     assert space.flights == []
@@ -864,10 +865,8 @@ def test_activity_msg_triggers_live_packet_pulse(qapp):
         G.Member("shop", "tests", False, "idle", "claude", "opus", session="shop-tests-id"),
     ]
     space.set_members(updated)
-    assert len(space.flights) == 1
-    assert space.flights[0].a == "shop/api" and space.flights[0].b == "shop/ui"
-    clock.at += 0.1
-    space.on_frame()
+    assert space.flights == []
+    assert space.space.nodes["shop/api"].activity == "Msg → ui"
     assert not space.grab().isNull()
 
 
@@ -1115,7 +1114,7 @@ def test_send_from_you_fires_without_you_node_and_dedups_recent_shot(qapp):
 
 
 def test_messages_broadcast_to_all_fans_out_to_every_open_member(qapp):
-    """Broadcasts to 'all' in Messages.new() and 'Msg → all' activity fan out to every open peer."""
+    """Broadcasts to 'all' in Messages.new() fan out to every open peer; 'Msg → all' activity alone does not."""
     view = team_view("shop", member_view("lead"), member_view("api"), member_view("ui"), member_view("tests"))
     seen = G.Messages()
     told, _ = G.members_of(snapshot(view))
@@ -1129,7 +1128,7 @@ def test_messages_broadcast_to_all_fans_out_to_every_open_member(qapp):
         ("shop/lead", "shop/ui"),
     ]
 
-    # Live 'Msg -> all' activity pulse also fans out to all teammates
+    # Live 'Msg -> all' activity string alone must not fire duplicate flights
     space, clock = made(qapp, members())
     run(space, clock)
     space.set_members([
@@ -1138,11 +1137,7 @@ def test_messages_broadcast_to_all_fans_out_to_every_open_member(qapp):
         G.Member("shop", "ui", False, "idle", "agy", "Neon (High)", session="shop-ui-id"),
         G.Member("shop", "tests", False, "idle", "agy", "Neon (High)", session="shop-tests-id"),
     ])
-    assert {(f.a, f.b) for f in space.flights} == {
-        ("shop/lead", "shop/api"),
-        ("shop/lead", "shop/ui"),
-        ("shop/lead", "shop/tests"),
-    }
+    assert space.flights == []
     run(space, clock)
 
 
