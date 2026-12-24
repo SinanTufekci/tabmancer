@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -697,7 +698,7 @@ def _db_touched(session_id: str) -> datetime | None:
 # (--conversation <id>); one started fresh names none, and agy's index marks the conversation it has
 # loaded not_fully_idle (on 2026-11-30 the one row so marked, of some 700, was the one an agy.exe had
 # open). Only the id is taken from a command line; nothing else of it is kept. Processes are listed on
-# Windows only (one Toolhelp snapshot a poll); elsewhere nothing is known of them and agy's db alone
+# Windows only (winprocs); elsewhere nothing is known of them and agy's db alone
 # says, as before: open while its newest step is at work or waits for your OK.
 AGY_EXE = "agy.exe"
 CONVERSATION_ARG = re.compile(r'(?:^|\s)--conversation(?:=|\s+)"?([0-9A-Za-z][0-9A-Za-z-]{7,63})(?=["\s]|$)')
@@ -710,39 +711,10 @@ def conversation_arg(command: str) -> str:
 
 
 def _windows_pids(exe: str) -> list[int] | None:
-    """The pids of the processes running this executable (lower case), from one Toolhelp snapshot;
-    None when it fails."""
-    import ctypes
-    from ctypes import wintypes
+    """The pids of the processes running this executable (lower case); None when they cannot be listed."""
+    from . import winprocs
 
-    class Entry(ctypes.Structure):
-        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
-                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
-                    ("szExeFile", ctypes.c_wchar * 260)]
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
-    if not snapshot or snapshot == wintypes.HANDLE(-1).value:
-        return None
-    pids = []
-    try:
-        entry = Entry()
-        entry.dwSize = ctypes.sizeof(Entry)
-        more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
-        while more:
-            if entry.szExeFile.lower() == exe:
-                pids.append(int(entry.th32ProcessID))
-            more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
-    finally:
-        kernel32.CloseHandle(snapshot)
-    return pids
+    return winprocs.pids(exe)
 
 
 def _agy_processes() -> list[tuple[int, str]] | None:
@@ -884,12 +856,14 @@ def _active_shm(session_id: str, since: datetime | None = None, now: datetime | 
     return (now or datetime.now()) - mtime <= SHM_MAX_AGE
 
 
-def _active_wal(session_id: str, since: datetime | None = None, now: datetime | None = None) -> bool:
+def _active_wal(session_id: str, since: datetime | None = None, now: datetime | None = None,
+                experimental: bool | None = None) -> bool:
     """Whether this conversation holds an active SQLite WAL: an uncheckpointed non-empty .db-wal,
-    plus (when experimental telemetry is enabled) an open .db-shm index."""
+    plus (when experimental telemetry is enabled) an open .db-shm index. experimental: that setting,
+    from a caller that asks for many (None: read here)."""
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
         return False
-    if _experimental_telemetry() and _active_shm(session_id, since=since, now=now):
+    if (_experimental_telemetry() if experimental is None else experimental) and _active_shm(session_id, since=since, now=now):
         return True
     wal = home() / "conversations" / f"{session_id}.db-wal"
     try:
@@ -940,22 +914,72 @@ def _shm_open(rows: list[dict] | None = None, now: datetime | None = None, *,
     return found
 
 
+def _with_sidecars() -> set[str]:
+    """The conversations with a write-ahead log or its index beside their db: the few that can be open, by one
+    listing of the folder. Only the names are used: what a listing says of a file held open can be old."""
+    try:
+        with os.scandir(home() / "conversations") as entries:
+            return {entry.name[:-len(".db-wal")] for entry in entries if entry.name.endswith((".db-wal", ".db-shm"))}
+    except OSError:
+        return set()
+
+
+# agy marks a conversation loaded (not_fully_idle) and, when it is killed or its tab is closed at the wrong
+# moment, never takes the mark off: on 2026-12-24 two last written ten days before were still marked, and
+# showed as open whenever any agy ran. One last written before every agy now running began is in doubt, and
+# Windows says whether an agy has its db open. The answer is kept HELD_FOR, so no poll waits for it twice.
+HELD_FOR = 300.0  # seconds; a conversation gone back to with /resume in an open agy is seen then, or once it is written
+_held: dict[str, tuple[float, frozenset[int], set[int] | None]] = {}  # conversation -> (asked at, the agys then, holders)
+
+
+def _agys_holding(session_id: str, pids: Iterable[int], fresh: bool = False) -> set[int] | None:
+    """Which of these agys have this conversation's db open; None where that cannot be told. An answer kept
+    HELD_FOR serves while the same agys run; fresh: asked again now. A window's own thread is never held up:
+    it gets the kept answer, or None."""
+    from . import winprocs
+
+    agys = frozenset(pids)
+    kept = _held.get(session_id)
+    if kept is not None and not fresh and kept[1] == agys and time.monotonic() - kept[0] < HELD_FOR:
+        return kept[2]
+    if not _CONVERSATION_ID.fullmatch(session_id or "") or not winprocs.may_wait():
+        return None
+    found = winprocs.holders(home() / "conversations" / f"{session_id}.db")
+    answer = None if found is None else found & agys
+    if len(_held) >= 256:
+        _held.clear()
+    _held[session_id] = (time.monotonic(), agys, answer)
+    return answer
+
+
+def _left_marked(session_id: str, since: datetime, pids: Iterable[int]) -> bool:
+    """Whether a conversation marked loaded is only left so by an agy that is gone: last written before
+    every agy running now began (since), and none of them has it open."""
+    touched = _db_touched(session_id)
+    if touched is None or touched >= since - WAL_SLACK:
+        return False
+    return _agys_holding(session_id, pids) == set()
+
+
 def _loaded_live(rows: list[dict], processes: list[tuple[int, str]] | None = None) -> set[str]:
     """Conversations currently loaded in an unnamed agy.exe: rows marked not_fully_idle plus top-level,
     non-killed conversations that hold an active SQLite WAL/SHM (so an idle fresh agy waiting at
-    its prompt stays open instead of dropping to done)."""
+    its prompt stays open instead of dropping to done). A mark an agy that is gone left behind
+    (_left_marked) is not one."""
     found = _loaded(rows)
     since: datetime | None = None
     if processes:
         starts = [t for pid, sid in processes if not sid and (t := _started(pid)) is not None]
         if starts:
             since = min(starts)
-    now = datetime.now()
+            pids = [pid for pid, _ in processes]
+            found = {sid for sid in found if not _left_marked(sid, since, pids)}
+    now, experimental, sidecars = datetime.now(), _experimental_telemetry(), _with_sidecars()
     for row in rows:
         sid = str(row.get("conversation_id") or "")
-        if not sid or sid in found or row.get("nesting_depth") or row.get("killed"):
+        if sid not in sidecars or sid in found or row.get("nesting_depth") or row.get("killed"):
             continue
-        if _active_wal(sid, since=since, now=now):
+        if _active_wal(sid, since=since, now=now, experimental=experimental):
             found.add(sid)
     return found
 
@@ -1264,6 +1288,12 @@ def digest(session: Session, max_prompts: int = 40, keep_replies: int = 6) -> st
     return "\n".join(parts)
 
 
+# What is read of the index: never its raw_summary, which is most of its bytes. An older agy's index
+# may lack one of these: it is then left out, as if it were empty.
+INDEX_COLUMNS = ("conversation_id", "title", "preview", "step_count", "last_modified_time", "workspace_uris", "status",
+                 "parent_conversation_id", "nesting_depth", "not_fully_idle", "killed")
+
+
 def _rows() -> list[dict]:
     path = home() / INDEX
     if not path.exists():
@@ -1274,7 +1304,9 @@ def _rows() -> list[dict]:
         return []
     try:
         con.row_factory = sqlite3.Row
-        rows = con.execute("SELECT * FROM conversation_summaries").fetchall()
+        there = {str(row[1]) for row in con.execute("PRAGMA table_info(conversation_summaries)")}
+        wanted = ", ".join(name for name in INDEX_COLUMNS if name in there)
+        rows = con.execute(f"SELECT {wanted} FROM conversation_summaries").fetchall() if wanted else []
         return [dict(row) for row in rows]
     except sqlite3.Error:
         return []
@@ -1348,7 +1380,8 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         files=list(meta.get("files") or ()),
         context_size=agystatus.context_size(sid),  # the window agy told its status line, when tabmancer keeps that
     )
-    if row.get("killed") or row.get("not_fully_idle"):
+    turn_over = bool(meta) and not meta.get("busy") and status.endswith("IDLE")
+    if row.get("killed") or (row.get("not_fully_idle") and not turn_over):
         session.status = Status.CUT_OFF  # stopped while still working, unless an agy has it open (below)
     elif status.endswith("IDLE"):
         session.status = Status.DONE

@@ -7,6 +7,7 @@ made-up list of what the running agys resume in its place."""
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import tempfile
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from tabmancer import agy, store, teambus, teams, viewmodel
+from tabmancer import agy, store, teambus, teams, viewmodel, winprocs
 from tabmancer.sessions import Exit, Session, Status
 
 SID = "60652c6d-0000-4000-8000-000000000001"
@@ -352,3 +353,96 @@ def test_with_live_state_on_closed_wal_db_never_creates_shm_sidecar(agy_home, tm
         assert not (conv / f"{sid}.db-wal").exists()
 
 
+
+
+def test_the_setting_is_read_once_for_many_conversations_and_only_those_with_a_log_are_looked_at(
+        agy_home, tmp_path, monkeypatch):
+    conversations = tmp_path / "home" / "conversations"
+    conversations.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(agy, "home", lambda: tmp_path / "home")
+    (conversations / f"{SID}.db").write_bytes(b"db")
+    (conversations / f"{SID}.db-wal").write_bytes(b"written")
+    read, looked = [], []
+    real = agy._active_wal
+    monkeypatch.setattr(agy, "_experimental_telemetry", lambda: read.append(1) or False)
+    monkeypatch.setattr(agy, "_active_wal", lambda sid, **how: looked.append(sid) or real(sid, **how))
+    rows = [{"conversation_id": f"aaaaaaaa-{n:04d}"} for n in range(200)] + [{"conversation_id": SID}]
+    assert agy._loaded_live(rows) == {SID}
+    assert (len(read), looked) == (1, [SID])
+
+
+# --- marked loaded by an agy that is gone ----------------------------------------------------------------
+
+FRESH_AGYS = [(41, ""), (42, "")]  # two agys started fresh: neither names its conversation
+
+
+@pytest.fixture
+def marked(agy_home, tmp_path, monkeypatch):
+    """SID marked loaded and last written ten days ago; the agys running began an hour ago. Gives the
+    pids Windows says have its db open (to change), and every time it was asked."""
+    index(agy_home, (SID, [tmp_path], 1))
+    steps(agy_home, SID, [3])
+    old = (datetime.now() - timedelta(days=10)).timestamp()
+    os.utime(agy_home / "conversations" / f"{SID}.db", (old, old))
+    monkeypatch.setattr(agy, "_started", lambda pid: datetime.now() - timedelta(hours=1))
+    monkeypatch.setattr(agy, "_held", {})
+    running(monkeypatch, "", "")
+    holding: set[int] | None = set()
+    asked: list[Path] = []
+
+    class Windows:
+        by = holding
+        times = asked
+
+    monkeypatch.setattr(winprocs, "holders", lambda path: asked.append(path) or Windows.by)
+    monkeypatch.setattr(winprocs, "may_wait", lambda: True)
+    return Windows
+
+
+def opened() -> set[str] | None:
+    return agy.open_conversations(processes=FRESH_AGYS)
+
+
+def test_one_left_marked_by_an_agy_that_is_gone_is_not_open_and_windows_is_asked_once(marked, monkeypatch):
+    assert [opened() for _ in range(5)] == [set()] * 5
+    assert len(marked.times) == 1
+    now = agy.time.monotonic()
+    monkeypatch.setattr(agy.time, "monotonic", lambda: now + agy.HELD_FOR + 1)
+    marked.by = {42}  # gone back to with /resume since
+    assert opened() == {SID}
+
+
+@pytest.mark.parametrize("by", [{42}, None])
+def test_an_old_one_an_agy_has_open_stays_open_and_so_does_one_nobody_can_tell_of(marked, by):
+    marked.by = by
+    assert opened() == {SID}
+
+
+def test_only_an_agy_counts_as_having_it_open(marked):
+    marked.by = {99}  # a backup, an antivirus, tabmancer itself
+    assert opened() == set()
+
+
+def test_one_written_since_an_agy_began_is_open_and_windows_is_not_asked(marked, agy_home):
+    os.utime(agy_home / "conversations" / f"{SID}.db")
+    assert opened() == {SID}
+    assert marked.times == []
+
+
+def test_a_windows_own_thread_never_waits_for_the_answer(marked, monkeypatch):
+    monkeypatch.setattr(winprocs, "may_wait", lambda: False)
+    assert opened() == {SID}  # as it was before: nothing is known
+    assert marked.times == []
+
+
+@pytest.mark.parametrize(("last", "status"), [
+    ({"type": "PLANNER_RESPONSE", "status": "DONE", "content": "Waiting for the team."}, Status.DONE),
+    ({"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "run_command"}]}, Status.CUT_OFF),
+])
+def test_one_left_marked_whose_turn_was_over_is_done_not_cut_off(marked, last, status):
+    """What kept it 'not fully idle' was a command in the background (its listen), gone with its agy."""
+    path = agy.transcript_path(SID)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(last) + "\n", encoding="utf-8")
+    session = agy._session_from_row(agy._rows()[0], opened=opened(), processes=FRESH_AGYS)
+    assert (session.exit, session.status) == (Exit.UNKNOWN, status)

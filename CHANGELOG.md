@@ -12,6 +12,10 @@
   sessions at work read fainter than the ones that had ended. They are in the plain ink now.
 - **Stats: the cache pill counts what was written into the cache.** It said "Cache saved 100%" for nearly
   everyone, beside a card that said 95%. It now says how much of the input came from the cache.
+- **Antigravity: no more ghost sessions, and a much cheaper reading.** A conversation Antigravity left marked
+  as loaded showed as open for days after its tab was gone; Windows is asked now whether an `agy` holds it.
+  One left so after a finished turn reads `done`, not `cut off`. The reading every two seconds takes about
+  a tenth of the CPU it did (config, folder, index and processes are each read once).
 
 ## 0.3.5
 
