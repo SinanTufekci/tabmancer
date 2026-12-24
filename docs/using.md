@@ -214,6 +214,70 @@ in Claude Code's own `/resume` list too. A closed session runs `/rename` once wi
 turn would write the old name back: `/rename` goes to your clipboard and its tab comes to
 the front, to paste. Team members keep their names, since the team finds them by it.
 
+## Space
+
+Space is the window's first view (`v` switches between it and the List): every open session is a dot,
+and what they have to do with each other is drawn between them. The button beside the switch in the
+bar above says what is shown, `Live only` or `All nodes`: a click adds the closed ones, as rings, or
+takes them away.
+
+- **A dot** is round for Claude Code, square for Antigravity and six-sided for Codex. Under its name
+  stands what it is doing now (`Edit src/payments.py`), or else its model. The short bar over it is how
+  full its context is. A blue arc goes round while it works, a red ring with `!` means it needs you, and a
+  stopped one has the table's own sign for why: `◐` a limit, `▲` cut off, `○` unanswered, `×` an error.
+- **A team** is its lead with the members on a ring round it, those who talk most side by side. It has
+  its own place and colour, kept between starts, and no other team or session stands inside its ring.
+  Drag the lead or the team's name to move all of it.
+- **You** have a spot of your own, tied to the sessions you wrote to. Sessions of their own stand
+  outside the teams, those of one project together.
+- **A link** is wider the more the two said to each other and brighter the more recently, with small
+  arrows the way the last message went. Hover a session for the numbers: `12 · 3m ago` is twelve
+  messages, the last one three minutes ago. Teams that talk to each other are joined by an arc that goes
+  from the one's colour to the other's.
+
+A click on a dot opens it in the Preview at the side; a click on a team's name shows that team. Drop one
+session on another to tie them with a dashed line of your own, or to make them a team.
+
+| Key or click | In Space |
+|---|---|
+| arrows | pick the nearest session that way; the Preview follows |
+| `Shift`+arrows, `Shift`+click | pick several together (on a team's name: all its open members) |
+| `Ctrl+Enter` | write one message to all those picked |
+| `Home`, double click on the ground | everyone in view again |
+| `Ctrl+Z` | undo the last link, pin or move by hand (never a message sent or a tab closed) |
+| `Esc` | let those picked go; pressed again, what `Esc` does everywhere |
+| right click on a dashed line | remove that link only |
+| right click on the ground | the menu: new session or team, `Tidy up`, undo, unpin all, cluster by project |
+
+One message to several goes to a team's members over the team bus; it is typed into the tab of any
+other open session as soon as that one waits for you. Closed ones are left out, and tabmancer says so.
+
+### Messages in Space
+
+Space shows a message as it goes from one session to another, once tabmancer has read it:
+
+- **In a team** it is a comet along the link of the two members.
+- **Between two teams**, or between a team and a session of its own, it is a small letter. It
+  leaves in its sender's colour and comes into the receiver's on the way: from `shop/api` to
+  `blog/lead`, say. It goes along the arc between the two, or, where they have none yet, over a
+  dashed one that fades after it. Such a message never pulls the two teams together.
+- **Your own words** fly from "you" to the session you wrote to, also those you type while it is
+  still working. An answer to you flies back.
+- **One to everyone** goes to each member at once.
+
+Several messages between the same two in the same moment are one thicker comet. When a great many
+come at once, some only light up their receiver.
+
+A **small letter at a member's dot** is mail it has not read yet, up to three on the pile. It goes
+once the member reads it, and after twelve hours in any case. Messages to everyone are not counted
+there, nor is mail for a session outside a team: tabmancer cannot tell whether those were read.
+
+A member whose session is closed gets its message too, but it lands with one quiet dashed ring:
+nobody is in to read it yet.
+
+Views ▸ Reduce motion counts here. With **Calm** nothing travels: the way and the receiver light up
+for a moment. With **No motion** no message is shown on its way. The unread letters stay in both.
+
 ## Bit in the window
 
 In the window, Bit walks on floors: each panel's title strip (it stands in the strip, never over
@@ -232,6 +296,21 @@ session needing you it calls there; for one done it cheers, and on the board, wh
 to another lane, it carries a picture of the card from its old place to its new one first. A
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
 stands. Press b until it is away, or turn it off in Settings, and there is no Bit in the window.
+
+Bit sees the messages in Space too. Its eyes follow one while it flies, and now and then it does
+more:
+
+| What flies | What Bit does | At most |
+|---|---|---|
+| a message between two teams, or with a session of its own | hops and says whom it is for ("Mail for blog!"); about one time in four it flies after it | once a minute |
+| one to three members or more at once | spins | every 20 seconds |
+| five messages or more within ten seconds | gets dizzy | once a minute |
+| your own message | waves | every 8 seconds |
+
+News comes first: Bit leaves the mail alone while a session needs you, while it is saying something
+else, while you hold it, and while it runs somewhere or dozes. Messages that flew while the window
+was out of sight are not played again. When Bit is calm (`b`, or Views ▸ Reduce motion ▸ Calm) it
+only glances at a message. With No motion, or with Bit away, it does nothing about them.
 
 While the window is minimised or in the tray, Bit peeks over the taskbar by the clock, its head
 alone in sight. When a session needs you it climbs up onto the taskbar's edge and calls under a

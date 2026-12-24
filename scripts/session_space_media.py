@@ -1,16 +1,18 @@
-"""docs/session-space.webp: animated capture of the live 0.3.0 Canvas Space (GraphSpace)
-showing mixed-CLI teams (Claude Code circles, Antigravity rounded squares, Codex hexagons) alongside
-lone sessions over the spatial dot grid: N5 bioluminescent auras, non-red horizontal context bars,
-distinct straight lead spokes vs outward-curved dashed peer arcs, T8-B micro-comet particle rivers,
-M3-B luminous stardust user-sent messages with curling nebula mist, live tool activity traces, and
-smooth camera focus-in/out across teams in a seamless loop.
+"""docs/session-space.webp: Canvas Space (GraphSpace itself, offscreen) for some ten seconds: two teams of mixed CLIs
+in their formations (Claude Code circles, Antigravity squares, Codex hexagons) and lone sessions beside them; a
+message in a team, a letter from one team to another along their arc, your own prompt to a Codex member, and a
+letter that waits at its reader's dot until it is read. Demo names only. It is all played once before it is
+filmed, so the film starts as it ends.
 
-usage: uv run --with pillow python scripts/session_space_media.py [out.webp]"""
+usage: uv run --with pillow python scripts/session_space_media.py [out.webp [preview.png]]"""
 
 from __future__ import annotations
 
 import os
 import sys
+import time
+from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -20,14 +22,15 @@ from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tabmancer.desktop import look
+from tabmancer.desktop import look, signs
 from tabmancer.desktop.graphspace import YOU, GraphSpace, Member, pair
+from tabmancer.desktop.spacemessages import Wire
 
 WIDTH, HEIGHT = 960, 480
 HEADER_H = 34
 FPS = 20
 DT = 1.0 / FPS
-TOTAL_SECONDS = 10.0
+TOTAL_SECONDS = 9.6  # whole turns of everything that breathes, so the last picture goes over into the first
 TOTAL_FRAMES = round(TOTAL_SECONDS * FPS)
 
 
@@ -58,7 +61,7 @@ def grab_frame(space: GraphSpace, caption: str) -> Image.Image:
     p.setFont(f_title)
     p.setPen(QColor(look.TEXT))
     p.drawText(QRect(18, 6, 240, HEADER_H), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-               "CANVAS SPACE · LIVE GRAPH")
+               "Canvas Space")
 
     f_sub = QFont(look.font(9.0))
     p.setFont(f_sub)
@@ -75,117 +78,104 @@ def grab_frame(space: GraphSpace, caption: str) -> Image.Image:
     return Image.frombuffer("RGBA", (WIDTH, HEIGHT), raw, "raw", "RGBA", rgba.bytesPerLine(), 1).convert("RGB")
 
 
-def demo_world() -> tuple[list[Member], dict[tuple[str, str], tuple[str, int]]]:
-    """Two mixed-CLI demo teams + three lone sessions (demo names only)."""
+def demo_world() -> tuple[list[Member], dict[tuple[str, str], Wire]]:
+    """Two mixed-CLI demo teams and two lone sessions (demo names only), and who talked with whom."""
     members = [
-        # Team 1: shop (Claude Code + Antigravity + Codex)
         Member("shop", "lead", lead=True, state="working", cli="claude", model="opus 5.6",
-               session="s-shop-lead", context=0.81, activity="Review checkout API"),
+               session="s-shop-lead", context=0.61, activity="Review checkout"),
         Member("shop", "api", state="working", cli="claude", model="sonnet 5.6",
-               session="s-shop-api", context=0.52, activity="Edit src/payments.py"),
-        Member("shop", "ui", state="idle", cli="agy", model="Neon (High)",
-               session="s-shop-ui", context=0.64),
-        Member("shop", "qa", state="needs", cli="codex", model="gpt-5.4",
-               session="s-shop-qa", context=0.38),
-        # Team 2: docs-site (Claude Code + Antigravity + Codex)
+               session="s-shop-api", context=0.52, activity="Edit payments.py"),
+        Member("shop", "ui", state="idle", cli="agy", model="Neon (High)", session="s-shop-ui", context=0.34),
+        Member("shop", "qa", state="idle", cli="codex", model="gpt-5.4", session="s-shop-qa", context=0.38),
         Member("docs-site", "lead", lead=True, state="working", cli="claude", model="sonnet 5.6",
                session="s-docs-lead", context=0.58, activity="Plan guide"),
         Member("docs-site", "writer", state="working", cli="agy", model="Neon (High)",
-               session="s-docs-writer", context=0.88, activity="Edit docs/setup.md"),
-        Member("docs-site", "examples", state="idle", cli="codex", model="gpt-5.4-mini",
+               session="s-docs-writer", context=0.78, activity="Edit setup.md"),
+        Member("docs-site", "examples", state="idle", cli="codex", model="gpt-5.4",
                session="s-docs-ex", context=0.29),
-        # Lone open sessions
         Member("", "web-app", state="needs", cli="claude", model="opus 5.6",
                session="s-web", project="web-app", context=0.77),
         Member("", "api-server", state="working", cli="agy", model="Neon (High)",
                session="s-api", project="api-server", context=0.54, activity="Run pytest -q"),
-        Member("", "pcb-router", state="idle", cli="codex", model="gpt-5.4",
-               session="s-pcb", project="pcb-router", context=0.22),
     ]
-    links = {
-        pair("shop/lead", "shop/api"): ("lead", 6),
-        pair("shop/lead", "shop/ui"): ("lead", 4),
-        pair("shop/lead", "shop/qa"): ("lead", 3),
-        pair("shop/api", "shop/ui"): ("bus", 5),
-        pair("shop/api", "shop/qa"): ("bus", 2),
-        pair("shop/lead", YOU): ("you", 3),
-        pair("docs-site/lead", "docs-site/writer"): ("lead", 4),
-        pair("docs-site/lead", "docs-site/examples"): ("lead", 3),
-        pair("docs-site/writer", "docs-site/examples"): ("bus", 2),
-        pair("docs-site/lead", YOU): ("you", 2),
-        pair("/s-web", YOU): ("you", 1),
-        pair("/s-api", YOU): ("you", 1),
-        pair("/s-pcb", YOU): ("you", 1),
-    }
+    just, today = time.time() - 60, time.time() - 5 * 3600
+    links = {pair(a, b): Wire(kind, count, at, a) for a, b, kind, count, at in (
+        ("shop/lead", "shop/api", "lead", 14, just),
+        ("shop/lead", "shop/ui", "lead", 6, today),
+        ("shop/lead", "shop/qa", "lead", 3, today),
+        ("shop/api", "shop/ui", "bus", 5, just),
+        ("docs-site/lead", "docs-site/writer", "lead", 9, just),
+        ("docs-site/writer", "docs-site/examples", "bus", 2, just),
+        ("docs-site/lead", "docs-site/examples", "lead", 3, today),
+        ("shop/api", "docs-site/lead", "cross", 4, just),
+        (YOU, "shop/qa", "you", 2, just),
+        ("/s-web", YOU, "you", 1, just),
+    )}
     return members, links
+
+
+# Where each lives: the teams side by side, so the picture is filled.
+HOMES = {"team:shop": (-209, 0), "team:docs-site": (209, 0), "project:web-app": (0, 122),
+         "project:api-server": (0, -146)}
+
+# What happens, by the second: a message, a member's state, the mail that waits; and the words over it.
+EVENTS: list[tuple[float, str, tuple]] = [
+    (0.3, "send", ("shop/lead", "shop/api")),
+    (1.2, "send", ("shop/api", "shop/ui")),
+    (2.4, "send", ("shop/api", "docs-site/lead")),
+    (4.5, "send", (YOU, "shop/qa")),
+    (5.4, "state", ("shop/qa", "working")),
+    (6.0, "send", ("docs-site/writer", "docs-site/examples")),
+    (7.1, "mail", ({"docs-site/examples": 1},)),
+    (8.5, "mail", ({},)),
+    (8.5, "state", ("docs-site/examples", "working")),
+    (8.9, "state", ("shop/qa", "idle")),
+    (9.2, "state", ("docs-site/examples", "idle")),
+]
+CAPTIONS = [(0.0, "In a team, a message flies along the link"), (2.3, "To another team, it is a letter along their arc"),
+            (4.4, "Your own prompt, to a Codex member"), (5.9, "Not read yet: a small letter waits at the dot..."),
+            (8.5, "...until its member reads it")]
+
+
+def play(space: GraphSpace, clock: list[float]) -> Iterator[float]:
+    """All of EVENTS once, a frame at a time: each frame's moment."""
+    due = list(EVENTS)
+    for frame in range(TOTAL_FRAMES):
+        at = frame * DT
+        while due and due[0][0] <= at + 1e-9:
+            _, kind, args = due.pop(0)
+            {"send": space.send, "state": space.set_state, "mail": space.set_mail}[kind](*args)
+        clock[0] += DT
+        space.on_frame()
+        space.frames.stop()
+        space.breaths.stop()
+        yield at
 
 
 def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     look.fonts_for_offscreen()
     _app = QApplication.instance() or QApplication(["session-space-media"])
 
-    clock_t = [10.0]
-    space = GraphSpace(now=lambda: clock_t[0])
+    signs.TURN = 360 * 6 / TOTAL_SECONDS  # the working arc's own turn does not fit the film: a little slower here
+    clock = [10.0]
+    space = GraphSpace(now=lambda: clock[0])
     space.set_canvas_mode(True)
     space.set_motion("full")
     space.resize(WIDTH - 10, HEIGHT - HEADER_H - 12)
-    space.frames.stop()
-    space.breaths.stop()
-
+    space.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    space.show()  # a space out of sight starts no flight of yours
     members, links = demo_world()
+    space.set_homes({key: {"x": x, "y": y, "order": [], "made": "", "seen": f"{date.today()}"}
+                     for key, (x, y) in HOMES.items()})
     space.set_members(members, links, teams_known=2)
     space.settle()
     space.snap_still()
     space.cache = None
 
-    # Scheduled events keyed by frame index (0 .. TOTAL_FRAMES - 1)
-    events: dict[int, list[tuple[str, ...]]] = {
-        # Overview: M3-B user prompt shot + T8-B particle rivers across both teams
-        4: [("send", YOU, "shop/lead"), ("send", "docs-site/lead", "docs-site/writer")],
-        18: [("send", "shop/lead", "shop/api"), ("send", "shop/api", "shop/ui")],
-        34: [("send", YOU, "/s-api"), ("send", "docs-site/writer", "docs-site/examples")],
-        # Zoom onto shop team
-        54: [("focus", "shop")],
-        64: [("send", "shop/lead", "shop/api")],
-        76: [("state", "shop/ui", "working"), ("send", "shop/api", "shop/ui")],
-        90: [("state", "shop/qa", "working"), ("send", "shop/api", "shop/qa")],
-        106: [("send", "shop/ui", "shop/lead"), ("send", "shop/qa", "shop/lead")],
-        # Glide to docs-site team
-        124: [("focus", "docs-site")],
-        132: [("state", "docs-site/examples", "working"), ("send", "docs-site/lead", "docs-site/writer")],
-        144: [("send", "docs-site/writer", "docs-site/examples")],
-        154: [("send", "docs-site/examples", "docs-site/lead")],
-        # Ease back out to full Canvas Space for a seamless loop
-        164: [("fit",)],
-        174: [("state", "shop/qa", "needs"), ("state", "shop/ui", "idle"), ("state", "docs-site/examples", "idle")],
-        180: [("send", YOU, "/s-web"), ("send", "shop/lead", "shop/qa")],
-    }
-
-    frames: list[Image.Image] = []
-    for fi in range(TOTAL_FRAMES):
-        for ev in events.get(fi, ()):
-            kind = ev[0]
-            if kind == "send":
-                space.send(ev[1], ev[2])
-            elif kind == "focus":
-                space.focus(ev[1])
-            elif kind == "fit":
-                space.fit()
-            elif kind == "state":
-                space.set_state(ev[1], ev[2])
-
-        clock_t[0] += DT
-        space.on_frame()
-        space.frames.stop()
-        space.breaths.stop()
-
-        if space.focused == "shop":
-            cap = "focused: shop  ·  lead spokes · dashed peer bus · comet rivers"
-        elif space.focused == "docs-site":
-            cap = "focused: docs-site  ·  Claude · Antigravity · Codex"
-        else:
-            cap = "bioluminescent nodes · context bars · stardust user prompts"
-        frames.append(grab_frame(space, cap))
+    for _ in play(space, clock):  # once unseen: the film starts as it ends
+        pass
+    frames = [grab_frame(space, next(words for since, words in reversed(CAPTIONS) if since <= at))
+              for at in play(space, clock)]
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -201,7 +191,7 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     print(f"wrote {out} ({out.stat().st_size // 1024} KB, {len(frames)} frames, {TOTAL_SECONDS:.1f}s)")
 
     if preview_path is not None:
-        picks = [14, 78, 138, 184]
+        picks = [14, 66, 98, 158]  # each kind of message under way, and the letter that waits
         tw, th = WIDTH // 2, HEIGHT // 2
         sheet = Image.new("RGB", (tw * 2, th * 2), (10, 11, 14))
         draw = ImageDraw.Draw(sheet)

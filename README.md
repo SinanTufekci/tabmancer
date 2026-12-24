@@ -25,7 +25,7 @@ Antigravity if you use them.
 > and every session back where it left off, all of them at once. *Sinan Tüfekci*
 
 <p align="center">
-  <img src="docs/canvas-space.png" alt="tabmancer 0.3.0 Canvas Space desktop window: bioluminescent session nodes, team lead spokes and dashed peer links, live stardust and particle-river message animations, unified Claude and Antigravity quota bars, floating matte carbon HUDs, and Bit on the bottom action bar" width="100%">
+  <img src="docs/canvas-space.png" alt="The window on Space: a team as its lead with the members on a ring round it, lone sessions by project, messages on their way, plan limits of Claude and Antigravity in the bar above, and Bit on the bottom bar" width="100%">
 </p>
 
 ## Try it
@@ -69,18 +69,17 @@ installed (`tabmancer doctor` says when).
 
 ## What it does
 
-- **Infinite Canvas Space — plus Table, Kanban Board, and Live views.** The desktop window opens
-  into a full-bleed interactive constellation of your sessions and teams over a spatial dot grid,
-  framed by floating matte carbon HUDs (collapsible Projects & Tokens rail, top status/scope bar,
-  Up Next queue, session/team inspector with quick reply, zoom & fit controls, hover action pill,
-  and smart auto-hiding minimap). Each node renders with a soft bioluminescent aura, lifecycle halo
-  rings (spawn, close, `needs you`, team join), a non-red context fullness bar above it (amber at
-  75–84%, magenta at 85%+), a red ring and `!` badge reserved strictly for `needs you`, and live
-  working tool traces. Drag sessions onto each other to link them visually or fuse them directly into
-  a team, pin nodes in place, spotlight a project from the rail (whose **Tokens** panel shows a 7-day
-  summary and per-day hover breakdown, while **Up Next** groups actionable items by project), reply
-  inline from the inspector, or press `v` to switch between **Space** and **List** (Table, Kanban
-  Board, or Live views). First-time users (and `Help ▸ Quick Tour…`) get a 5-step interactive tour.
+- **Space: your sessions and teams as a picture, plus Table, Board and Live views.** The window opens
+  into Space. Each team stands as its lead with the members on a ring round it, in a place and a
+  colour it keeps. A link is wider the more two said to each other and brighter the more recently, and
+  teams that talk to each other are joined by an arc. A dot says what its session is doing, how full
+  its context is (amber at 75%, magenta at 85%) and, in red with a `!`, that it needs you. Messages fly
+  from one to the other, between teams too. Pick sessions with the arrow keys, several with `Shift`, and
+  write to all of them at once; drag one onto another to tie them or make them a team, pin one in place,
+  or light up one project from the rail; `Ctrl+Z` undoes a link, a pin or a move. Round it are the
+  Projects and Tokens rail (seven days, each by the day on hover), the Up Next queue by project, the
+  Preview with a quick reply, zoom, Fit and a minimap. `v` switches between **Space** and **List**
+  (Table, Kanban Board or Live view). First-time users (and `Help ▸ Quick Tour…`) get a 5-step tour.
 - **Shows what each one is doing.** Every open session, whichever terminal it is in: working,
   waiting for you or needing you, the model and effort it runs on, and how full its context is —
   with unified 8-cell quota bars for Claude Code, Codex and Antigravity side by side in the top
@@ -107,14 +106,12 @@ installed (`tabmancer doctor` says when).
 
 - **Runs teams with a live graph and living message animations.** Several sessions on one project
   with an orchestrator, or as peers on related topics side by side, talking through tabmancer's
-  team bus: member-to-lead links draw as straight glowing spokes while peer-to-peer messages draw
-  as outward-curved dashed arcs, large teams (>4 members) automatically expand to stay readable,
-  agent-to-agent messages stream as tapered micro-comet particle rivers, and prompts you send
-  (including inline Quick Replies from the inspector) launch as a luminous stardust core trailed by
-  orbiting comets and nebula mist. Also available as one folded row in **List** view (or
+  team bus: a message in a team is a comet along the link, one to another team a letter that takes on
+  that team's colour on the way, your own prompts (quick replies too) a core of stardust with comets
+  round it, and mail nobody has read yet waits as a small letter at its member. Also available as one folded row in **List** view (or
   `tabmancer --terminal team watch` in the terminal).
 
-![Interactive Canvas Space: mixed-CLI teams (Claude Code, Antigravity, Codex) with bioluminescent nodes, context bars, straight lead spokes vs dashed peer arcs, particle-river team messages, luminous stardust user prompts, and smooth team focus](docs/session-space.webp)
+![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a prompt of yours on its way](docs/session-space.webp)
 
 ![Classic List workspace: Teams graph, folded team row, and live team preview with message lanes](docs/team.png)
 
