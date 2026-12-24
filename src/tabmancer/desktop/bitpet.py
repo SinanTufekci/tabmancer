@@ -401,7 +401,6 @@ class Life:
         self.hover_zoom = 1.0  # >1.0 when Bit flies close up to the screen (e.g. update announcement)
         self.hover_zoom_from = 1.0  # <1.0 when Bit flies in from deep space (e.g. 0.14 -> 2.65)
         self.hover_space_entry = False  # true during deep-space 3D perspective approach
-        self.hover_sky_landing = False  # true during smooth loading-sky -> ledge landing glide
         self.wall_squash = 0  # frames of directional squash right after a wall/ceiling bonk
         self.wall_dir: tuple[int, int] = (0, 0)
         self.skid_vx = 0.0  # brief floor slide after landing from a fast sideways throw
@@ -588,7 +587,6 @@ class Life:
         self.hover_zoom = max(1.0, zoom_to)
         self.hover_zoom_from = max(0.08, zoom_from)
         self.hover_space_entry = start_spot is not None and (self.hover_zoom_from < 0.85 or self.hover_zoom > 1.3)
-        self.hover_sky_landing = False
         if asc_frames is not None:
             amp_x, amp_y = 2.5, 1.8  # stay centered right under a speech bubble
         else:
@@ -665,83 +663,27 @@ class Life:
 
     def fly_to_spot(self, wide: float, high: float, spot: Spot, hold_frames: int = 135,
                     asc_frames: int | None = None, zoom_to: float = 1.0,
-                    from_space: bool = False, start_spot: Spot | None = None,
-                    zoom_from: float | None = None) -> bool:
-        """Jetpack directly to a chosen mid-air spot (either from an explicit handoff coordinate,
-        from deep space with 3D 1/z perspective, or from Bit's current ledge)."""
+                    from_space: bool = False) -> bool:
+        """Jetpack directly to a chosen mid-air spot (from deep space with 3D 1/z perspective, or from Bit's
+        current ledge)."""
         if self.calm or high < 16.0:
             return False
         safe_spot = (clamp(spot[0], wide), clamp(spot[1], high))
-        if start_spot is not None:
-            launch_spot: Spot | None = (clamp(start_spot[0], wide), clamp(start_spot[1], high))
-            from_scale = zoom_from if zoom_from is not None else 1.05
-            asc = asc_frames or 26
-        elif from_space:
-            launch_spot = (clamp(wide * 0.55, wide), clamp(max(6.0, high * 0.14), high))
-            from_scale = zoom_from if zoom_from is not None else 0.14
-            asc = asc_frames or 34
-        else:
-            launch_spot = None
-            from_scale = zoom_from if zoom_from is not None else 1.0
-            asc = asc_frames
+        launch_spot = (clamp(wide * 0.55, wide), clamp(max(6.0, high * 0.14), high)) if from_space else None
         return self.start_hover(
             wide, high, air_spot=safe_spot, hold_frames=hold_frames,
-            from_air=self.action == "hover" or start_spot is not None,
-            asc_frames=asc,
+            from_air=self.action == "hover",
+            asc_frames=asc_frames or (34 if from_space else None),
             zoom_to=zoom_to,
-            zoom_from=from_scale,
+            zoom_from=0.14 if from_space else 1.0,
             start_spot=launch_spot,
         )
 
-    def land_from_sky(self, wide: float, high: float, start_spot: Spot, zoom_from: float = 0.8) -> bool:
-        """Seamlessly break out of the distant loading acrobatics when no update is waiting:
-        glide smoothly down from start_spot (scaling zoom_from -> 1.0) onto Bit's saved/home ledge."""
-        if self.calm or high < 16.0:
-            return False
-        roomy = [ledge for ledge in self.ledges if not ledge.slim] or list(self.ledges)
-        if not roomy:
-            return False
-        sx = clamp(start_spot[0], wide)
-        sy = clamp(start_spot[1], high)
-        # Preserve Bit's saved/home ledge & spot chosen by settle_in() when available
-        home_ledge = next((l for l in self.ledges if self.on is not None and l.name == self.on), None)
-        if home_ledge is not None:
-            tx = home_ledge.holds(self.x)
-            dest: tuple[Spot, str] = ((tx, home_ledge.y), home_ledge.name)
-        else:
-            target_ledge = min(
-                roomy,
-                key=lambda l: abs(l.holds(sx) - sx) * 0.85 + abs(l.y - high) * 0.25 - min(40.0, l.right - l.left) * 0.15,
-            )
-            tx = target_ledge.holds(sx)
-            dest = ((tx, target_ledge.y), target_ledge.name)
-        dist = math.dist((sx, sy), dest[0])
-        desc = max(22, min(34, round(dist / 3.4)))
-        self.start("hover", desc)
-        self.jetpack = True
-        self.on = None
-        self.x, self.y = sx, sy
-        self.hover_start = (sx, sy)
-        self.hover_spot = (sx, sy)
-        self.hover_end = dest
-        self.hover_phase = (0, 0, desc)
-        self.hover_from_air = True
-        self.hover_zoom = 1.0
-        self.hover_zoom_from = max(0.25, min(1.3, zoom_from))
-        self.hover_space_entry = False
-        self.hover_sky_landing = True
-        self.face(tx - sx)
-        return True
-
     def scale(self) -> float:
-        """Visual close-up scale (1.0 normally; 1/z perspective fly-in from deep space, or smooth
-        ease into 1.0 when gliding down from the distant loading sky)."""
+        """Visual close-up scale (1.0 normally; 1/z perspective fly-in from deep space)."""
         if self.action != "hover":
             return 1.0
         asc, hold, desc = self.hover_phase
-        if self.hover_sky_landing:
-            u = min(1.0, max(0.0, (self.beat - asc - hold) / max(1, desc)))
-            return self.hover_zoom_from + (1.0 - self.hover_zoom_from) * bitmoves.ease(u)
         if self.hover_zoom <= 1.01 and self.hover_zoom_from >= 0.99:
             return 1.0
         if self.beat < asc:
@@ -915,7 +857,6 @@ class Life:
             self.hover_zoom = 1.0
             self.hover_zoom_from = 1.0
             self.hover_space_entry = False
-            self.hover_sky_landing = False
         if action != "fling":
             self.fling_vx = self.fling_vy = self.fling_spin = self.fling_angle = 0.0
             self.fling_bounces = 0
@@ -965,10 +906,7 @@ class Life:
         first = waiting and not self.waiting
         self.working, self.waiting, self.asking = working, waiting, asking
         if first and not self.planned and self.action != "held" and not self.in_closeup():  # planned: it calls where it walks to
-            if self.hover_sky_landing:
-                self.then = "call"
-            else:
-                self.call()
+            self.call()
         elif not waiting and (self.action == "call" or self.then == "call"):
             self.rest()
         return news
@@ -1234,9 +1172,7 @@ class Life:
 
     def _hover_landed(self) -> None:
         """End of an extended jetpack hover: settle onto the chosen floor (or fall if it vanished)."""
-        pending_then = self.then if self.hover_sky_landing else None
         dest, self.hover_end, self.jetpack = self.hover_end, None, False
-        self.hover_sky_landing = False
         if dest is not None:
             (tx, _ty), name = dest
             ledge = next((l for l in self.ledges if l.name == name), None)
@@ -1244,10 +1180,7 @@ class Life:
                 self.x, self.y, self.on = ledge.holds(tx), ledge.y, ledge.name
                 if not self.calm:
                     self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
-                if pending_then == "call" and self.waiting:
-                    self.call()
-                else:
-                    self.land(impact=0.9)
+                self.land(impact=0.9)
                 return
         self.drop_down()
 
@@ -3575,7 +3508,7 @@ class Pet(QWidget):
             return
         area = stage.area()
         if (self.speech is None or not self.isVisible() or area.isNull()
-                or self.life.in_closeup() or self.life.hover_sky_landing):
+                or self.life.in_closeup()):
             stage.hush()
             return
         over = self.at if not self.at.isNull() else QRect(area.x() + 2 * BUBBLE_EDGE, area.bottom() + 1 - SPRITE_H,
@@ -3932,24 +3865,8 @@ class Pet(QWidget):
         ty = clamp((local.y() - SPRITE_H * 0.65) / OCTANT, max(0.0, high - 6.0))
         return tx, ty
 
-    def _seed_handoff_trail(self, trail_points: list[tuple[QPoint, bool]] | None) -> None:
-        """Carry LoadingCard's curved stardust comet wake into Stage.glow so the trail fades out
-        naturally across the loading -> flight handoff instead of disappearing in one frame."""
-        if not trail_points or self.stage is None:
-            return
-        pts = [self.stage.local(pt) for pt, _tr in trail_points]
-        glow = self.stage.glow
-        for i in range(1, len(pts)):
-            p0, p1 = pts[i - 1], pts[i]
-            is_tr = trail_points[i][1]
-            glow.trail(float(p0.x()), float(p0.y()), float(p1.x()), float(p1.y()), plasma=not is_tr)
-            if i % 2 == 0:
-                glow.puff(float(p1.x()), float(p1.y()), 0.0, -0.15, spark=True)
-
     def fly_to(self, global_pos: QPoint, *, exact: bool = False, quick: bool = False,
-               hold_frames: int = 135, zoom_to: float = 1.0, from_space: bool = False,
-               start_global: QPoint | None = None, zoom_from: float | None = None,
-               trail_points: list[tuple[QPoint, bool]] | None = None) -> bool:
+               hold_frames: int = 135, zoom_to: float = 1.0, from_space: bool = False) -> bool:
         """Send Bit flying with its jetpack to hover near (or centered at) global_pos in the window."""
         if not self.lively() or self.life.calm or self.dragging:
             return False
@@ -3958,33 +3875,10 @@ class Pet(QWidget):
         spot = self._cursor_air_spot(global_pos, exact=exact)
         if spot is None:
             return False
-        start_spot = self._cursor_air_spot(start_global, exact=True) if start_global is not None else None
         self.awaited = None
         if self.life.fly_to_spot(*self.room(), spot, hold_frames=hold_frames,
-                                 asc_frames=(26 if start_spot is not None else (34 if from_space else (24 if quick else None))),
-                                 zoom_to=zoom_to, from_space=from_space,
-                                 start_spot=start_spot, zoom_from=zoom_from):
-            self._seed_handoff_trail(trail_points)
-            self.dozer.stop()
-            self.draw()
-            self.go()
-            return True
-        return False
-
-    def land_from_sky(self, start_global: QPoint, *, zoom_from: float = 0.8,
-                      trail_points: list[tuple[QPoint, bool]] | None = None) -> bool:
-        """Smoothly glide Bit down from its distant loading acrobatic coordinate onto a home ledge
-        when initial discovery finishes with no update waiting."""
-        if not self.lively() or self.life.calm or self.dragging:
-            return False
-        if self.settle_in() is None:
-            return False
-        start_spot = self._cursor_air_spot(start_global, exact=True)
-        if start_spot is None:
-            return False
-        self.awaited = None
-        if self.life.land_from_sky(*self.room(), start_spot, zoom_from=zoom_from):
-            self._seed_handoff_trail(trail_points)
+                                 asc_frames=34 if from_space else 24 if quick else None,
+                                 zoom_to=zoom_to, from_space=from_space):
             self.dozer.stop()
             self.draw()
             self.go()
@@ -4524,6 +4418,29 @@ class Pet(QWidget):
             self.place()
         self.draw()
         self.resume()
+
+    def rest_spot(self) -> QPointF | None:
+        """Where its feet are on its floor, in the window, though it is not drawn yet (Loading flies it down there)."""
+        if self.stage is None or self.settle_in() is None:
+            return None
+        if not self.isVisible():  # no refloor meanwhile
+            life = self.life
+            life.set_ledges(self.ledges())
+            self.place()
+            put = life.under(life.x, life.y) if life.on is None else None
+            if put is not None:  # its floor gone meanwhile: on the one under it at once, no fall anyone could see
+                life.x, life.y, life.on = put.holds(life.x), put.y, put.name
+                life.rest()
+        area = self.stage.area()
+        return QPointF(area.x() + round(self.life.x * OCTANT) + SPRITE_W / 2,
+                       area.y() + round(self.life.y * OCTANT) + SPRITE_H)
+
+    def wait_on(self, panel: QWidget, along: float) -> bool:
+        """On this panel's floor for now, this far along: where there is something to do first. Not kept as its place."""
+        if self.settle_in() is None:
+            return False
+        self.life.set_ledges(self.ledges())
+        return self.life.put_on(panel.objectName(), along)
 
     def place(self) -> None:
         """Bit on the floor it was last dropped on, once (else home, the Sessions panel's, else the window's

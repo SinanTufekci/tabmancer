@@ -70,7 +70,6 @@ from tabmancer.desktop import (
     frame,
     graphspace,
     livedot,
-    loading,
     look,
     main,
     opening,
@@ -151,13 +150,8 @@ def wait(qapp, ok, seconds=30.0):
 def read(qapp, shown):
     shown.poll()
     wait(qapp, lambda: not shown.waiting)
-    # If loading ran long enough to launch a sky-to-ledge glide, settle touchdown before resting-floor checks
-    if shown.pet.life.hover_sky_landing:
-        for _ in range(45):
-            if not shown.pet.life.hover_sky_landing:
-                break
-            shown.pet.step()
-            shown.pet.ticker.stop()
+    if shown.loading is not None and shown.snap is not None:  # Bit still on its way down: on its floor now
+        shown.loading.skip()
     qapp.processEvents()
 
 
@@ -189,8 +183,7 @@ def test_a_breath_of_the_live_dot_draws_its_own_few_pixels_and_nothing_else(qapp
     """The top bar's live dot breathing: only its dot's pixels drawn again, never the bar, the window or a
     panel (a label given new words each tick drew them all, twice: 20 of the window's flushes a second)."""
     shown = window()
-    if shown.loading is not None:  # the loading stage animates while visible on start=False
-        shown.loading.hide()
+    shown.loading.hide()  # it draws over the window till the first reading is in
     painted: list[tuple[QWidget, QRect]] = []
 
     class Seen(QObject):
@@ -967,59 +960,41 @@ def gone(qapp, widget) -> bool:
     return not shiboken6.isValid(widget)
 
 
-def test_the_loading_card_is_over_the_sessions_till_the_list_and_teams_are_read_then_bit_steps_out(qapp, window):
-    """Sinan's pick A: the card (Bit, a line, the steps) over the empty Sessions panel while the first reading
-    goes, Bit itself put away meanwhile; the list and its teams in, the card goes and Bit is on its floors, the
-    tokens and the plan limits read on the same thread right after (one read: nothing else begun meanwhile)."""
+def test_the_first_reading_is_told_step_by_step_and_the_window_is_yours_once_the_list_and_teams_are_in(qapp, window):
+    """The list and its teams in, the window shows them, Bit still in the air or not; the tokens and the plan limits
+    are read on the same thread right after (one read: nothing else begun meanwhile)."""
     shown = window()
-    card = shown.loading
-    assert card is not None and card.isVisible() and card.parentWidget() is shown.docks["Sessions"].widget()
-    assert card.with_bit and shown.pet.isHidden() and shown.snap is None
+    loading = shown.loading
+    assert loading is not None and loading.isVisible() and loading.parentWidget() is shown
+    assert shown.pet.isHidden() and shown.snap is None
     assert not shown.teams.space.read  # the Teams panel says it reads them (graphspace.READING), not 'no teams'
-    sessions_card = card.parentWidget()
-    assert card.geometry().center().x() in range(sessions_card.width() // 2 - 2, sessions_card.width() // 2 + 3)
-    told: list[tuple[str, int, int]] = []
+    told: list[tuple] = []
     early: list[tuple] = []
     shown.relay.progress.connect(lambda *step: told.append(step))
-    shown.relay.early.connect(lambda store, snap: early.append((snap.report, shown.loading, shown.waiting)))
+    shown.relay.early.connect(lambda store, snap: early.append((snap.report, shown.info.text(), shown.waiting)))
     top = shown.menuWidget().height()
     read(qapp, shown)
     assert shown.menuWidget().height() == top and shown.usage.text()  # the limits in: no panel pushed down
     of = told[0][2]
-    assert of >= 3 and told == [("sessions", done, of) for done in range(of + 1)] + [("teams", 0, 0)]
-    assert early == [(None, None, True)]  # shown without the tokens, the card gone, the same read going on
+    assert of >= 3 and [step[:3] for step in told] == [("sessions", done, of) for done in range(of + 1)] + [
+        ("teams", 0, 0)]
+    whose = [step[3] for step in told if step[3] is not None]
+    assert whose and all(shown.snap.sessions[one.session].project == one.project for one in whose)
+    ((report, words, waiting),) = early
+    assert report is None and "sessions, last 14 days" in words and waiting  # shown without the tokens, the read going on
     assert shown.snap.report is not None and shown.store.polls == 2 and not shown.waiting
-    assert shown.loading is None and gone(qapp, card) and not shown.pet.isHidden() and shown.teams.space.read
-    shown.reading_told("sessions", 1, 2)  # a late word from the reading: no card to tell, nothing said
+    assert shown.loading is None and gone(qapp, loading) and not shown.pet.isHidden() and shown.teams.space.read
+    shown.reading_told("sessions", 1, 2)  # a late word from the reading: nothing said
     assert "of 2" not in shown.info.text()
 
 
-def test_the_loading_card_says_how_many_transcripts_are_read_and_draws_its_line_that_far(qapp, window):
+def test_the_top_bars_say_how_many_transcripts_are_read(qapp, window):
     shown = window()
-    card = shown.loading
     shown.reading_told("sessions", 3, 10)
-    assert (card.step, card.done_files, card.of) == ("sessions", 3, 10)
     assert shown.info.text() == "Reading your sessions…  3 of 10 transcripts"
-    assert card.sub_words().startswith("3 of 10 transcripts")
-    assert math.isclose(card.share(), loading.SESSIONS_SHARE * 0.3)
-    picture = card.grab().toImage()
-    line_y, left, right = card.progress_y(), card.text_left(), card.text_right()
-    assert picture.pixelColor(left + 4, line_y).name() == shown.accent.lower()  # filled to 0.85 × 3/10
-    assert picture.pixelColor(left + int((right - left) * 0.2), line_y).name() == shown.accent.lower()
-    assert picture.pixelColor(left + int((right - left) * 0.35), line_y).name() == look.LINE.lower()
-    assert picture.pixelColor(left - 6, line_y).name() not in (shown.accent.lower(), look.LINE.lower())  # frameless stage
+    assert shown.loading.words() == "Reading 3 of 10"
     shown.reading_told("teams", 0, 0)
-    assert card.step == "teams" and card.of == 10 and card.sub_words() == "10 of 10 transcripts read · now your teams"
-    assert math.isclose(card.share(), loading.SESSIONS_SHARE + (1 - loading.SESSIONS_SHARE) / 2)
-    assert shown.info.text() == "Reading your sessions…"
-    shown.reading_told("sessions", 0, 0)
-    assert card.sub_words().startswith(loading.transcripts_words(0, 0)) and card.share() == 0.0
-
-
-def test_with_bit_away_the_loading_card_has_no_bit(qapp, window, monkeypatch):
-    monkeypatch.setattr(bitpet, "saved_way", lambda: "away")
-    shown = window()
-    assert not shown.loading.with_bit and not shown.loading._anim_timer.isActive()
+    assert shown.info.text() == "Reading your sessions…" and shown.loading.words() == "Reading 3 of 10"
 
 
 def test_a_failed_reading_says_the_systems_words_and_the_path_as_it_is(qapp, window, monkeypatch):
@@ -1044,7 +1019,7 @@ def test_a_failed_reading_says_the_systems_words_and_the_path_as_it_is(qapp, win
 
 def test_a_first_reading_that_fails_says_why_with_try_again_and_bit_steps_out_meanwhile(qapp, window, monkeypatch):
     shown = window()
-    card, real = shown.loading, shown.store.poll
+    loading, real = shown.loading, shown.store.poll
     broken = [True]
 
     def poll():
@@ -1054,20 +1029,18 @@ def test_a_first_reading_that_fails_says_why_with_try_again_and_bit_steps_out_me
 
     monkeypatch.setattr(shown.store, "poll", poll)
     read(qapp, shown)
-    assert shown.loading is card and card.error == "OSError: the disk went away" and card.isVisible()
-    assert card.again.isVisibleTo(card) and card.sub_words() == loading.FAILED_SUB
-    assert not card.with_bit and not card._anim_timer.isActive()  # Bit on its floors, not twice
-    assert not shown.pet.isHidden() and shown.info.text().startswith("Could not read the sessions")
-    assert look.AMBER in shown.info.styleSheet()
-    assert card.grab().toImage().pixelColor(card.text_right() - 10, card.progress_y()).name() not in (
-        shown.accent.lower(),
-        look.LINE.lower(),
-    )  # no line
+    failure = loading.failure
+    assert shown.loading is loading and loading.error == "OSError: the disk went away" == failure.why.text()
+    assert failure.isVisible() and failure.again.isEnabled() and shown.rect().contains(failure.geometry())
+    wait(qapp, lambda: not shown.pet.isHidden())  # Bit down on a floor
+    assert shown.info.text().startswith("Could not read the sessions") and look.AMBER in shown.info.styleSheet()
+    read(qapp, shown)  # it tried again by itself, and failed again: the same panel, no flicker
+    assert loading.failure is failure and failure.isVisible()
     broken[0] = False
-    QTest.mouseClick(card.again, Qt.MouseButton.LeftButton)
-    assert shown.waiting  # Try again: read now
-    wait(qapp, lambda: not shown.waiting)
-    assert shown.snap is not None and shown.loading is None and gone(qapp, card) and not shown.pet.isHidden()
+    QTest.mouseClick(failure.again, Qt.MouseButton.LeftButton)
+    assert shown.waiting and not failure.again.isEnabled()  # Try again: read now
+    wait(qapp, lambda: not shown.waiting and shown.loading is None)
+    assert shown.snap is not None and gone(qapp, loading) and gone(qapp, failure) and not shown.pet.isHidden()
     assert shown.snap.report is not None  # the quick part, then the rest, as at a first reading that went well
 
 

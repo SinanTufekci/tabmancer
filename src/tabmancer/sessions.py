@@ -27,7 +27,8 @@ from .config import config_dir, read_json, write_json
 from .teambus import _alive, _windows_process_start  # noqa: F401  (one definition: teambus is stdlib-only)
 
 CACHE_FILE = "index.json"
-Progress = Callable[[int, int], None]  # told (read, of) as files are read
+# told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
+Progress = Callable[[int, int, "Session | None"], None]
 CACHE_FORMAT = 14  # bump when Session or the parser changes shape (14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
@@ -1304,15 +1305,18 @@ def _read_cached(paths: list[Path], reader=None, progress: Progress | None = Non
 
     The cache maps path -> size, mtime and the parsed session. Entries for
     transcripts that no longer exist are dropped, so it never outgrows ~/.claude.
-    progress is told how many of the files are read, of how many, before each and once all are.
+    progress is told how many of the files are read, of how many, and the session in the last one, before each
+    and once all are.
     """
     stamp = f"{CACHE_FORMAT}:{__version__}"  # a new parser version starts afresh
     cached = read_json(CACHE_FILE)
     entries = cached.get("entries", {}) if isinstance(cached, dict) and cached.get("stamp") == stamp else {}
     fresh, sessions = {}, []
+    last: Session | None = None  # in the file just read
     for done, path in enumerate(paths):
         if progress is not None:
-            progress(done, len(paths))
+            progress(done, len(paths), last)
+        last = None
         try:
             stat = path.stat()
         except OSError:
@@ -1340,10 +1344,11 @@ def _read_cached(paths: list[Path], reader=None, progress: Progress | None = Non
         fresh[str(path)] = {"size": stat.st_size, "mtime": stat.st_mtime_ns, "session": stored}
         if session is not None:
             sessions.append(session)
+            last = session
     # Keep what a wider --days run parsed, as long as the transcript is still there.
     fresh.update({key: hit for key, hit in entries.items() if key not in fresh and Path(key).exists()})
     if progress is not None:
-        progress(len(paths), len(paths))
+        progress(len(paths), len(paths), last)
     try:
         write_json(CACHE_FILE, {"stamp": stamp, "entries": fresh}, indent=None)
     except OSError:
@@ -1358,7 +1363,7 @@ def find_sessions(days: float = 14, include_all: bool = False, quick: bool = Fal
     include_all keeps non-terminal sessions too (claude -p, desktop app, IDE).
     quick takes open sessions from the pid files instead of waiting about a second
     for `claude agents --json`; refine with live_sessions() afterwards.
-    progress: how many of Claude Code's transcripts are read, of how many (_read_cached).
+    progress: how many of Claude Code's transcripts are read, of how many, and which one (_read_cached).
     """
     cutoff = (datetime.now() - timedelta(days=days)).timestamp()
     paths: list[Path] = []

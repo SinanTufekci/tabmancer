@@ -1,709 +1,856 @@
-"""Frameless full-stage acrobatic loading overlay over Space Canvas / Sessions while initial
-discovery runs: far out in open obsidian space, animated Bit performs sweeping figure-8 flights,
-3D depth swoops, barrel rolls, and 360° aerial spins leaving a luminous curved stardust comet
-trail — above a whisper-clean, completely frameless floating progress ribbon at lower-center.
+"""The first reading on the window (Sinan's pick, 2026-12-24: the eight). Bit goes up from its floor and flies a figure
+eight over the empty Space; every session read is left where it is as a dot in its project's colour, and two thin threads
+in those colours trail behind it. The list in, each dot flies to its place and is that session's head (GraphSpace.gather),
+Bit ends the eight it is in and lands; the window is yours from that moment. A key or a drag sends it down at once.
 
-When loading completes and an update is waiting, exposes Bit's exact live screen coordinate and
-distant depth scale so Bit breaks directly out of its acrobatic loop and rockets forward in 3D
-perspective into the update spotlight. Respects motion == 'off' and bit == 'away'."""
+The panels show quiet bars till they know something, the top bar how many transcripts are read. All of it is drawn over
+the window and takes no click; only the few pixels that change are drawn again (the reading's thread shares the GIL with
+this one). With no motion, calm, no Bit or no room there is no flight: the bars and the count, and the heads are there.
+
+A reading that failed: why, and Try again, where Up Next is (Failure). It stays till a reading goes through."""
 
 from __future__ import annotations
 
+import bisect
 import functools
 import math
+import time
+import zlib
 from collections import deque
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF, QRegion
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .. import bitart, bitmoves
-from ..store import SESSIONS_STEP, TEAMS_STEP
+from ..store import SESSIONS_STEP, Read
 from . import bitpet, look, teamgraph
+from .graphspace import LONE_TINT, LONE_TINTS
+from .paint import clamp, tinted
 
-TITLE = "Reading your sessions…"
+if TYPE_CHECKING:
+    from .main import MainWindow
+
 FAILED = "Could not read your sessions"
-FAILED_SUB = "The reading stopped; nothing was changed. tabmancer tries again by itself too."
-TRY_AGAIN = "Try again"
-STEPS = ((SESSIONS_STEP, "your sessions"), (TEAMS_STEP, "teams"))
-SESSIONS_SHARE = 0.85  # of the line, the transcripts' part; the teams the rest
-SIZE = (680, 360)  # fallback hint before parent resize
-HUD_WIDTH = 440
-BIT_SCALE = 1
-GAP = 28
-ANIM_MS = 33  # fluid ~30 FPS acrobatic aerial motion
-TRAIL_LEN = 26
+FAILED_SUB = "Nothing was changed. It tries again by itself too."
+TRY_AGAIN, TRYING = "Try again", "Trying again…"
+READING = "Reading…"
+
+FRAME_MS = 33
+LONGEST_FRAME = 0.05  # seconds: the thread held up longer than this, the flight goes on from where it was, no leap
+WAKING = 0.23  # on its floor, waking up, before it goes up
+LAP = 2.5  # seconds for one eight
+WIDE, TALL = 330.0, 150.0  # the eight's half width and half height, where there is room...
+LEAST_WIDE, LEAST_TALL = 120.0, 52.0  # ...and the least it is flown in
+BIG = 1.35  # Bit's size in the air
+BODY = 22.0  # from its feet to its middle, at size 1
+UP_SECONDS = 0.62
+HANG = 5200.0  # its weight, against which it leans into a turn
+TRAIL_SECONDS = 2.1
+QUICK = 1.0  # a reading shorter than this lays no dots: the heads grow at their places
+LAY_EVERY = 0.10  # seconds between two open sessions' dots, for those read before it was up
+DUST_APART, DUST_MOST = 5.0, 160  # the other transcripts' dots: none on another, and no more than this
+HUE_LASTS = 0.22  # seconds a colour stays in the threads, however fast the files go by
+BARS_GO, HEADS_IN = 0.35, 0.60  # seconds after the list is in: the quiet bars gone, the heads at their places
+BAR, BAR_LIGHT = "#1e1e24", "#26262d"
 
 
 def transcripts_words(done: int, of: int) -> str:
-    if not of:
-        return "Scanning your agent workspaces…"
-    return f"{done} of {of} transcripts"
+    return f"{done} of {of} transcripts" if of else "Scanning your agent workspaces…"
+
+
+def ease(t: float) -> float:
+    t = clamp(t)
+    return t * t * (3 - 2 * t)
+
+
+def back(t: float) -> float:
+    """Over its size a little, then back to it."""
+    t = clamp(t) - 1
+    return 1 + 2.2 * t ** 3 + 1.2 * t ** 2
+
+
+def mix(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def hue_of(project: str) -> str:
+    """A project's colour, as Space has it for a session of no team."""
+    return LONE_TINTS[zlib.crc32(project.encode("utf-8")) % len(LONE_TINTS)] if project else LONE_TINT
+
+
+Spot = tuple[float, float]
+
+
+def curve(p0: Spot, v0: Spot, p1: Spot, v1: Spot, took: float, u: float) -> Spot:
+    """From p0 to p1 in `took` seconds, leaving at the speed v0 and coming in at v1 (a cubic Hermite)."""
+    a, b, c, d = 2 * u ** 3 - 3 * u ** 2 + 1, u ** 3 - 2 * u ** 2 + u, -2 * u ** 3 + 3 * u ** 2, u ** 3 - u ** 2
+    return (a * p0[0] + b * took * v0[0] + c * p1[0] + d * took * v1[0],
+            a * p0[1] + b * took * v0[1] + c * p1[1] + d * took * v1[1])
+
+
+class Way:
+    """Where Bit is at each moment: up from its floor, eights, home. It leaves the eight only at its far end on the
+    floor's side, on the way up: so the eight it is in when the list comes is always ended, and none after it begun."""
+
+    STEPS = 720
+
+    def __init__(self, home: Spot, middle: Spot, wide: float, tall: float, start: float) -> None:
+        self.middle, self.wide, self.tall = middle, wide, tall
+        self.side = 1.0 if home[0] <= middle[0] else -1.0  # its floor at the right: the eight the other way round
+        n = self.STEPS
+        steps = [math.hypot(*self.slope(math.tau * i / n)) * math.tau / n / self.pace(math.tau * i / n)
+                 for i in range(n)]
+        self.speed = sum(steps) / LAP  # pixels a second, at pace 1
+        self.when = [0.0]
+        for step in steps:
+            self.when.append(self.when[-1] + step / self.speed)
+        self.start, self.home = start, home
+        self.in_at = start + UP_SECONDS  # in the eight from here on
+        self.out_at = self.down_at = math.inf  # out of it, and on its floor: known once it is told to land
+        self.out_from: tuple[Spot, Spot] = ((0.0, 0.0), (0.0, 0.0))
+        self.floor = home
+
+    @staticmethod
+    def pace(f: float) -> float:
+        """Slower over the tops, faster through the middle and falling: it has weight."""
+        return (1.0 - 0.34 * math.exp(-((math.sin(2 * f) + 1) / 0.55) ** 2)
+                + 0.20 * math.exp(-(math.sin(f) / 0.45) ** 2) + 0.12 * max(0.0, math.sin(2 * f)))
+
+    def place(self, f: float) -> Spot:
+        return self.middle[0] + self.side * self.wide * math.sin(f), self.middle[1] + self.tall * math.sin(2 * f)
+
+    def slope(self, f: float) -> Spot:
+        return self.side * self.wide * math.cos(f), 2 * self.tall * math.cos(2 * f)
+
+    def moving(self, f: float) -> Spot:
+        x, y = self.slope(f)
+        v = self.speed * self.pace(f) / max(1e-6, math.hypot(x, y))
+        return x * v, y * v
+
+    def time_of(self, f: float) -> float:
+        """Seconds into a lap it is at this phase."""
+        return self.when[int(f / math.tau * self.STEPS)]
+
+    def phase(self, t: float) -> float:
+        t = (t - self.in_at) % LAP
+        i = max(0, min(self.STEPS - 1, bisect.bisect_right(self.when, t) - 1))
+        a, b = self.when[i], self.when[i + 1]
+        return math.tau * (i + (t - a) / max(1e-9, b - a)) / self.STEPS
+
+    def at(self, t: float) -> Spot:
+        if t >= self.down_at:
+            return self.floor
+        if t >= self.out_at:
+            took = self.down_at - self.out_at
+            (x, y), v = self.out_from
+            return curve((x, y), v, self.floor, (-self.side * 120.0, 190.0), took, (t - self.out_at) / took)
+        if t < self.in_at:
+            return curve(self.home, (self.side * 260.0, -120.0), self.place(0.0), self.moving(0.0), UP_SECONDS,
+                         clamp((t - self.start) / UP_SECONDS))
+        return self.place(self.phase(t))
+
+    def velocity(self, t: float, over: float = 0.058) -> Spot:
+        (ax, ay), (bx, by) = self.at(t - over), self.at(t + over)
+        return (bx - ax) / (2 * over), (by - ay) / (2 * over)
+
+    def push(self, t: float, over: float = 0.058) -> Spot:
+        """Its acceleration, a moment's mean."""
+        (ax, ay), (x, y), (bx, by) = self.at(t - over), self.at(t), self.at(t + over)
+        return (ax - 2 * x + bx) / over ** 2, (ay - 2 * y + by) / over ** 2
+
+    def finish(self, t: float, floor: Spot) -> None:
+        """The list is in: home at the end of the eight it is in."""
+        if self.out_at < math.inf:
+            return
+        out = 1.5 * math.pi - 0.04
+        lap = max(0, math.ceil((t - self.in_at - self.time_of(out)) / LAP))
+        self.leave(self.in_at + lap * LAP + self.time_of(out), floor, self.place(out), self.moving(out))
+
+    def land(self, t: float, floor: Spot) -> None:
+        """Home now, from wherever it is."""
+        if t < self.out_at:
+            self.leave(t, floor, self.at(t), self.velocity(t, 0.01))
+
+    def leave(self, t: float, floor: Spot, spot: Spot, moving: Spot) -> None:
+        self.out_at, self.out_from = t, (spot, moving)
+        self.aim(floor)
+
+    def aim(self, floor: Spot) -> None:
+        """Its floor, moved or known at last: down there from where it leaves the eight."""
+        self.floor = floor
+        self.down_at = self.out_at + max(0.62, min(0.95, math.dist(self.out_from[0], floor) / 840.0))
+
+    def trick(self, t: float) -> tuple[str, float]:
+        """What it does for show at t, and how far into it: through the crossing a roll, over the far loop a flip, a
+        wave on the way; one an eight, never the same twice running."""
+        lap = math.floor((t - self.in_at) / LAP)
+        if lap < 0:
+            return "", 0.0
+        what = ("roll", "flip", "wave")[lap % 3]
+        a, b = {"roll": (0.80, 1.24), "flip": (0.60, 0.92), "wave": (0.30, 0.62)}[what]
+        begins, ends = (self.in_at + lap * LAP + self.time_of(x * math.pi) for x in (a, b))
+        if begins <= t <= ends and begins < self.out_at:
+            return what, (t - begins) / (ends - begins)
+        return "", 0.0
+
+
+@functools.lru_cache(maxsize=96)
+def _body(turn: int, look_x: int, look_y: int, eyes: str, arms: int):
+    """Bit in the air in one stance, its flames not yet (some 13 ms each: few stances, each made once)."""
+    pose = bitmoves.steady(bitart.Pose(
+        lift=9.5, squash=1.04, turn=float(turn % 360), tilt=look_x * 5.0, tucked=True, left_foot=2.4, right_foot=1.8,
+        left=bitart.Arm("raise", -24.0) if arms < 0 else bitart.Arm("hang", float(arms)),
+        right=bitart.Arm("hang", 36.0 if arms < 0 else float(arms)),
+        eyes=eyes, look=(look_x * 1.8, look_y * 1.0), antenna=-look_x * 12.0, beacon=1.0, chest=1.0))
+    return pose, bitpet._base_sprite(bitart.Frame(pose), True)[0]
 
 
 @functools.lru_cache(maxsize=192)
-def _bit_acrobatic_frame(
-    step: str,
-    turn_q: int,
-    lean_q: int,
-    trick: bool,
-    jet_phase: int,
-    blink: bool,
-    animated: bool,
-) -> QPixmap:
-    """Cached 2x HiDPI SDF Bit sprite tuned for sweeping distant aerial acrobatics & 360° spins."""
-    if not animated:
-        pose = bitart.Pose(
-            prop="gear",
-            look=(0.35, 0.15),
-            beacon=0.9,
-            chest=0.85,
-        )
-        return bitpet.sprite(bitart.Frame(pose))
-
-    turn_deg = float(turn_q * 10 % 360)
-    lean_deg = float(lean_q * 5)
-    is_teams = step == TEAMS_STEP
-
-    if trick or is_teams:
-        eyes = "star" if (trick or jet_phase in (0, 2)) else "happy"
-        arm_pose_l = bitart.Arm("raise", -24.0) if is_teams else bitart.Arm("hang", 54.0)
-        arm_pose_r = bitart.Arm("raise", 24.0) if is_teams else bitart.Arm("hang", 54.0)
-        pose = bitmoves.steady(bitart.Pose(
-            lift=10.5,
-            squash=1.06,
-            turn=turn_deg,
-            lean=lean_deg,
-            tilt=-lean_deg * 0.3,
-            tucked=True,
-            left_foot=2.5,
-            right_foot=1.5,
-            left=arm_pose_l,
-            right=arm_pose_r,
-            eyes=eyes,
-            blush=is_teams,
-            look=(0.0 if trick else (1.8 if lean_deg >= 0 else -1.8), -0.6),
-            antenna=-lean_deg * 0.8,
-            beacon=1.0,
-            chest=1.0,
-        ))
-        effects = [
-            bitart.Effect("star", 16.0, 22.0, size=0.95, alpha=0.92),
-            bitart.Effect("star", 94.0, 20.0, size=0.85, alpha=0.86),
-        ]
-        if trick:
-            effects.append(bitart.Effect("spark", 55.0 - lean_deg * 0.8, 72.0, size=0.95, alpha=0.9))
-        return bitpet.sprite(bitart.Frame(pose, effects), jetpack=(1.0, jet_phase % 4, 1))
-
-    # Sweeping acrobatic cruise: leans gracefully into every turn with bright jetpack thrusters
-    pose = bitmoves.steady(bitart.Pose(
-        lift=9.5,
-        squash=1.04,
-        turn=turn_deg,
-        lean=lean_deg,
-        tilt=-lean_deg * 0.28,
-        tucked=True,
-        left_foot=2.4,
-        right_foot=1.8,
-        left=bitart.Arm("hang", 36.0),
-        right=bitart.Arm("hang", 36.0),
-        eyes="blink" if blink else "happy",
-        look=(2.2 if lean_deg >= 0 else -2.2, -0.4),
-        antenna=-lean_deg * 0.9,
-        beacon=0.95,
-        chest=0.92,
-    ))
-    return bitpet.sprite(bitart.Frame(pose), jetpack=(0.92, jet_phase % 4, 1))
+def flier(turn: int, look_x: int, look_y: int, eyes: str, arms: int, flames: int) -> QPixmap:
+    """Bit in the air, its jetpack burning. arms: how far out they hang, -1 one waving."""
+    pose, image = _body(turn, look_x, look_y, eyes, arms)
+    image = image.copy()
+    bitpet._paint_jetpack(image, pose, (1.0, flames, 1))
+    made = QPixmap.fromImage(image)
+    made.setDevicePixelRatio(float(bitpet.RENDER_SCALE))
+    return made
 
 
-class LoadingCard(QWidget):
-    """Frameless full-stage transparent loading overlay: distant acrobatic Bit soaring & spinning
-    across the open canvas above a minimal floating progress ribbon."""
+@functools.lru_cache(maxsize=64)
+def on_floor(action: str, beat: int) -> QPixmap:
+    return bitpet.sprite(bitmoves.frame(action, bitmoves.Context(beat=beat, frame=beat)))
 
-    retry = Signal()  # Try again, after a reading failed
 
-    def __init__(self, over: QWidget, accent: str, with_bit: bool = True) -> None:
-        super().__init__(over)
-        self.setObjectName("loadingcard")
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.accent = accent
-        self.with_bit = with_bit
+@functools.lru_cache(maxsize=2)
+def touched_down(eyes: str) -> QPixmap:
+    return bitpet.sprite(bitart.Frame(bitmoves.steady(bitart.Pose(
+        squash=0.88, eyes=eyes, left=bitart.Arm("hang", 26.0), right=bitart.Arm("hang", 26.0), antenna=8.0))))
+
+
+class Loading(QWidget):
+    """The first reading, drawn over the whole window till the list is in and Bit is on its floor again."""
+
+    retry = Signal()  # Try again
+    landed = Signal()  # Bit is on its floor: the window's own from here (at once where it does not fly)
+    over = Signal()  # nothing left to draw
+
+    def __init__(self, window: MainWindow, with_bit: bool = True) -> None:
+        super().__init__(window)
+        self.setObjectName("loading")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.step, self.done_files, self.of = SESSIONS_STEP, 0, 0
         self.error = ""
-        self._tick = 0
-        # Continuous C1-smooth acrobatic flight state (zero phase/angle jumps across step transitions)
-        self._phase = 0.0
-        self._cur_speed = 0.050
-        self._scale_boost = 0.0
-        self._cur_roll = 0.0
-        self._cur_turn = 0.0
-        self._cur_bank = 0.0
-        self._trick_kind = 0  # 0=cruise, 1=360° flip-loop, 2=360° 3D barrel spin
-        self._trick_step = 0
-        self._trick_len = 26
-        self._trick_dir = 1.0
-        self._trick_next = 1
-        self._trick_cooldown = 16
-        self._cur_pos = QPointF(SIZE[0] / 2.0, SIZE[1] * 0.30)
-        self._cur_scale = 0.78
-        self._hide_bit_for_snapshot = False
-        self._trail: deque[tuple[float, float, float, bool]] = deque(maxlen=TRAIL_LEN)
-        self.bit = _bit_acrobatic_frame(
-            SESSIONS_STEP, 0, 0, False, 0, False, animated=(with_bit and teamgraph.motion() != "off")
-        )
-        self._anim_timer = QTimer(self)
-        self._anim_timer.setInterval(ANIM_MS)
-        self._anim_timer.timeout.connect(self._advance)
-
-        self.again = QPushButton(TRY_AGAIN, self)
-        self.again.setObjectName("tryagain")
-        self.again.setFont(look.ui_font(9.2, bold=True))
-        self.again.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.again.setStyleSheet(
-            f"QPushButton#tryagain {{ color:#0b0b0e; background:{accent};"
-            f" border:none; border-radius:{look.RADIUS_SMALL}px;"
-            f" padding:6px 18px; font-weight:600; }}"
-            f"QPushButton#tryagain:hover {{ background:#e88968; }}"
-        )
-        self.again.clicked.connect(self.retry)
-        self.again.hide()
-
-        self.resize(*SIZE)
-        over.installEventFilter(self)
-        self.place()
+        self.flies = with_bit and teamgraph.motion() == "full"
+        self.moves = teamgraph.motion() == "full"
+        self.t = 0.0
+        self.last: float | None = None
+        self.way: Way | None = None
+        self.down = False  # landed told
+        self.lean = 0.0  # degrees off upright, going into a turn
+        self.trail: deque[tuple[float, Spot, Spot, str]] = deque()  # (when, left and right flame, colour)
+        self.first_read: float | None = None
+        self.unlaid: deque[Read] = deque()  # read, no dot yet: Bit is not in the eight
+        self.dots: list[tuple[float, float, float, float, str]] = []  # (when, x, y, size, colour)
+        self.spots: dict[str, Spot] = {}  # a session's dot: where its head comes from
+        self.last_dot = (-1e9, (-1e9, -1e9))
+        self.hues: list[str] = []  # the projects read, the last one last
+        self.hue, self.hue_since = LONE_TINT, -1e9
+        self.in_at: float | None = None  # when the list was in
+        self.top_was: tuple[QRect, QPixmap] | None = None
+        self.top_now: tuple[QRect, QPixmap] | None = None
+        self.drawn = QRegion()  # what the last frame drew that moves
+        self.pressed: QPoint | None = None
+        self.listening: QObject | None = None
+        self.failure: Failure | None = None
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setInterval(FRAME_MS)
+        self.timer.timeout.connect(self.on_frame)
+        window.installEventFilter(self)
+        self.setGeometry(window.rect())
         self.raise_()
         self.show()
-        self._sync_anim()
 
-    # --- animation & lifecycle ------------------------------------------------------------------
+    def win(self) -> MainWindow:
+        return self.parentWidget()  # type: ignore[return-value]
 
-    def _animated(self) -> bool:
-        return bool(self.with_bit and not self.error and teamgraph.motion() != "off")
+    # --- what it is told ------------------------------------------------------------------------------------
 
-    def _sync_anim(self) -> None:
-        if self._animated() and self.isVisible():
-            if not self._anim_timer.isActive():
-                self._anim_timer.start()
-        elif self._anim_timer.isActive():
-            self._anim_timer.stop()
-
-    def _advance(self) -> None:
-        if not self._animated():
-            self._anim_timer.stop()
+    def told(self, step: str, done: int, of: int, read: Read | None = None) -> None:
+        """A step of the reading (DashboardStore.progress): how many transcripts, and whose was the last."""
+        if self.in_at is not None:
             return
-        self._tick = (self._tick + 1) % 36000
-        self._step_flight()
-        self._trail.append((self._cur_pos.x(), self._cur_pos.y(), self._cur_scale, self._trick_kind != 0))
+        if step == SESSIONS_STEP:
+            self.done_files, self.of = done, of
+        self.step = step
+        if self.first_read is None:
+            self.first_read = time.monotonic()
+        if read is not None and self.flies and not self.error and not self.down:
+            self.unlaid.append(read)
+            hue = hue_of(read.project)
+            if not self.hues or self.hues[-1] != hue:
+                self.hues.append(hue)
+        if not self.timer.isActive():
+            self.say_words()
+
+    def words(self) -> str:
+        """The top bar's, in place of the counts it does not have yet."""
+        if self.error:
+            return "Not read"
+        return f"Reading {self.done_files} of {self.of}" if self.of else READING
+
+    def say_words(self) -> None:
+        self.win().canvas.top_hud.set_reading(self.words())
+
+    def failed(self, error: str) -> None:
+        """The reading failed: why, and Try again. A later one failing too: the same panel, its words anew."""
+        self.error = error
+        self.unlaid.clear()
+        self.dots.clear()
+        self.spots.clear()
+        canvas = self.win().canvas
+        if self.failure is None and canvas.activity_hud.isVisible() and not canvas.activity_hud.collapsed:
+            self.win().pet.wait_on(canvas.activity_hud, 0.85)  # on the panel that says why
+            self.win().pet.life.look("worried", 150)
+        self.come_down()
+        if self.failure is None:
+            self.failure = Failure(self.win())
+            self.failure.again.clicked.connect(self.try_again)
+        self.failure.say(error)
+        self.place()
+        self.failure.show()
+        self.failure.raise_()
+        self.say_words()
+        self.update()
+
+    def try_again(self) -> None:
+        if self.failure is not None:
+            self.failure.again.setText(TRYING)
+            self.failure.again.setEnabled(False)
+        self.retry.emit()
+
+    def list_read(self) -> None:
+        """The list is in, the window about to show it: the top bar as it is now, for the way to the new one."""
+        top = self.win().canvas.top_hud
+        if self.moves and self.isVisible() and top.isVisible():
+            self.top_was = (self.rect_of(top), top.grab())
+        top.set_reading("")
+        if self.failure is not None:
+            self.failure.hide()
+            self.failure.deleteLater()
+            self.failure = None
+        self.error = ""
+
+    def list_shown(self) -> None:
+        """The window shows the list: the dots go home as its heads, Bit ends its eight (over a list you read: it
+        comes down at once), the quiet bars go."""
+        self.in_at = self.t
+        win = self.win()
+        if not self.isVisible() or not self.moves:
+            self.skip()
+            return
+        if self.top_was is not None and win.canvas.top_hud.isVisible():
+            top = win.canvas.top_hud
+            self.top_now = (self.rect_of(top), top.grab())
+        space = win.teams.space
+        if space.isVisible():
+            quick = self.first_read is None or time.monotonic() - self.first_read < QUICK
+            space.gather({} if quick else {sid: space.mapFrom(win, QPointF(*spot)) for sid, spot in self.spots.items()})
+        if self.over_space():
+            self.finish()
+        else:
+            self.come_down()
+        self.unlaid.clear()
+        if not self.timer.isActive():
+            self.timer.start()
+        self.update()
+
+    def over_space(self) -> bool:
+        win = self.win()
+        return win.workspace_mode == "canvas" and win.canvas.mode == "space"
+
+    # --- up, round and down ----------------------------------------------------------------------------------
+
+    def sky(self) -> tuple[Spot, float, float] | None:
+        """The eight's middle, half width and half height in the room there is; None where there is too little."""
+        win = self.win()
+        if win.workspace_mode == "canvas":
+            canvas = win.canvas
+            room = self.rect_of(canvas)
+            left, right = room.left(), room.right()
+            if canvas.left_hud.isVisible() and not canvas.left_hud.collapsed:
+                left = self.rect_of(canvas.left_hud).right()
+            if canvas.activity_hud.isVisible() and not canvas.activity_hud.collapsed:
+                right = self.rect_of(canvas.activity_hud).left()
+            top, bottom = room.top() + 56, self.rect_of(canvas.bottom_hud).top()
+        else:
+            room = self.rect_of(win.docks["Sessions"].widget())
+            left, right, top, bottom = room.left(), room.right(), room.top(), room.bottom()
+        wide = min(WIDE, (right - left) / 2 - min(90.0, (right - left) * 0.12))
+        tall = min(TALL, (bottom - top) / 2 - 78.0)
+        if wide < LEAST_WIDE or tall < LEAST_TALL:
+            return None
+        return ((left + right) / 2, top + (bottom - top) * 0.47), wide, tall
+
+    def floor(self) -> Spot | None:
+        """Bit's middle on its floor."""
+        feet = self.win().pet.rest_spot()
+        return None if feet is None else (feet.x(), feet.y() - BODY)
+
+    def finish(self) -> None:
+        home = self.floor()
+        if self.way is not None and home is not None:
+            self.way.finish(self.t, home)
+        elif not self.down:
+            self.touch_down()
+
+    def come_down(self) -> None:
+        home = self.floor()
+        if self.way is not None and home is not None and self.t > self.way.start:
+            self.way.land(self.t, home)
+        elif not self.down:
+            self.touch_down()
+
+    def touch_down(self) -> None:
+        self.way, self.flies, self.down = None, False, True
+        self.win().teams.space.watch(None)
+        self.trail.clear()
+        self.update(self.drawn)
+        self.landed.emit()
+
+    def skip(self) -> None:
+        """All of it at its end now."""
+        self.timer.stop()
+        if not self.down:
+            self.touch_down()
+        self.hush()
+        self.hide()
+        self.over.emit()
+
+    def on_frame(self) -> None:
+        now = time.monotonic()
+        dt = min(LONGEST_FRAME, now - self.last) if self.last is not None else 0.0
+        self.last = now
+        self.advance(dt)
+
+    def advance(self, dt: float) -> None:
+        """A frame, dt seconds on."""
+        self.t += dt
+        if self.in_at is None:
+            self.say_words()
+        if self.way is None and self.flies:
+            self.take_off()
+        elif not (self.flies or self.down):
+            self.touch_down()
+        moved = QRegion()
+        if self.way is not None:
+            moved = self.fly(dt)
+        since = self.t - self.in_at if self.in_at is not None else -1.0
+        if self.in_at is not None and since - dt < HEADS_IN:  # the bars, the dots and the top bar going
+            for rect in self.fading():
+                moved += rect
+        self.update(self.drawn + moved)
+        self.drawn = moved
+        if self.down and since >= HEADS_IN:
+            self.skip()
+        elif self.down and self.in_at is None:
+            self.timer.setInterval(100)  # only the count left to say
+
+    def take_off(self) -> None:
+        home, sky = self.floor(), self.sky()
+        if sky is None or home is None:
+            if self.t > 0.5 or sky is None:
+                self.touch_down()
+            return
+        self.way = Way(home, *sky, self.t + WAKING)
+        window = self.win().windowHandle()
+        if window is not None:  # a key, a drag: heard where the window system tells them, so nothing else is looked at
+            self.listening = window
+            window.installEventFilter(self)
+
+    def fly(self, dt: float) -> QRegion:
+        way, t = self.way, self.t
+        assert way is not None
+        if t >= way.down_at + 0.14:
+            self.touch_down()
+            return QRegion()
+        if t - dt < way.out_at <= t and (home := self.floor()) is not None:
+            way.aim(home)  # its floor may have moved while it flew the rest of the eight
+        if way.start <= t < way.down_at:
+            (ax, ay), vx = way.push(t), way.velocity(t)[0]
+            want = math.degrees(math.atan2(ax * 0.55 + vx * 2.0, max(900.0, HANG - ay * 0.55)))
+            was, self.lean = self.lean, max(-62.0, min(62.0, mix(self.lean, want, 1 - math.exp(-dt / 0.067))))
+            edge = min(1.0, (t - way.start) / 0.16, (way.down_at - t) / 0.16)
+            if t > way.start + 0.05:
+                for part in (0.5, 1.0):
+                    self.trail.append((t - dt * (1 - part), *self.flames(t - dt * (1 - part), mix(was, self.lean, part) * edge),
+                                       self.hue_now()))
+            self.lay()
+        while self.trail and self.t - self.trail[0][0] > TRAIL_SECONDS:
+            self.trail.popleft()
+        if self.in_at is not None and self.over_space():
+            space = self.win().teams.space
+            space.watch(space.mapFrom(self.win(), QPointF(*way.at(t))) if t < way.down_at - 0.1 else None)
+        return self.reach()
+
+    def reach(self) -> QRegion:
+        """Where the threads, Bit and the dots just laid are."""
+        found = QRegion()
+        points = [(a, b) for _, a, b, _ in self.trail]
+        for i in range(0, len(points), 8):
+            some = [p for pair in points[i:i + 9] for p in pair]
+            xs, ys = [x for x, _ in some], [y for _, y in some]
+            found += QRect(math.floor(min(xs)) - 4, math.floor(min(ys)) - 4,
+                           math.ceil(max(xs) - min(xs)) + 9, math.ceil(max(ys) - min(ys)) + 9)
+        if self.way is not None:
+            x, y = self.way.at(self.t)
+            r = math.ceil(46 * self.scale(self.t))
+            found += QRect(round(x) - r, round(y) - r, 2 * r, 2 * r)
+        for when, x, y, size, _ in reversed(self.dots):
+            if self.t - when > 0.4:
+                break
+            found += QRect(round(x - size) - 3, round(y - size) - 3, round(2 * size) + 6, round(2 * size) + 6)
+        return found
+
+    def scale(self, t: float) -> float:
+        way = self.way
+        if way is None or t < way.start or t >= way.down_at:
+            return 1.0
+        if t > way.out_at:
+            return mix(BIG, 1.0, ease((t - way.out_at) / (way.down_at - way.out_at)))
+        return mix(1.0, BIG, ease((t - way.start) / 0.4))
+
+    def turned(self, t: float) -> float:
+        """Its yaw: toward where it goes, all the way round in a roll."""
+        assert self.way is not None
+        vx, _ = self.way.velocity(t)
+        what, u = self.way.trick(t)
+        turn = max(-46.0, min(46.0, vx * 0.075))
+        return turn + (math.copysign(360 * ease(u), vx) if what == "roll" else 0.0)
+
+    def flames(self, t: float, lean: float) -> tuple[Spot, Spot]:
+        """Where its two flames end: where the threads begin."""
+        assert self.way is not None
+        (x, y), k = self.way.at(t), self.scale(t)
+        what, u = self.way.trick(t)
+        flip = what == "flip"
+        wide = 6.5 * k * math.cos(math.radians(self.turned(t)))
+        far = 13 * k * (1 - math.sin(math.pi * u) if flip else 1.0)  # head over heels: through its middle, no bump
+        up, a = math.radians(lean), math.radians(lean - (360 * ease(u) if flip else 0.0))
+        cx, cy = x - math.sin(up) * far, y + math.cos(up) * far
+        return (cx - math.cos(a) * wide, cy - math.sin(a) * wide), (cx + math.cos(a) * wide, cy + math.sin(a) * wide)
+
+    # --- what was read -------------------------------------------------------------------------------------
+
+    def hue_now(self) -> str:
+        """The threads' colour: the project being read; the list in, through the last ones once more."""
+        if self.hues and self.t - self.hue_since >= HUE_LASTS:
+            self.hue_since = self.t
+            if self.in_at is None:
+                self.hue = self.hues[-1]
+            else:
+                self.hues.insert(0, self.hues.pop())
+                self.hue = self.hues[-1]
+        return self.hue
+
+    def lay(self) -> None:
+        """A dot for each session read, where Bit is: an open one's larger, the others' as dust, some of them."""
+        way = self.way
+        if way is None or self.t < way.in_at - 0.12 or self.t > way.out_at or self.in_at is not None:
+            return
+        x, y = self.way.at(self.t)
+        while self.unlaid:
+            read = self.unlaid[0]
+            when, spot = self.last_dot
+            if read.open and self.t - when < LAY_EVERY:
+                return
+            self.unlaid.popleft()
+            r = zlib.crc32(read.session.encode("utf-8"))
+            at = (x + r % 9 - 4, y + 13 * BIG + r // 9 % 9 - 4)
+            self.spots[read.session] = at
+            if read.open:
+                self.dots.append((self.t, *at, 5.0, hue_of(read.project)))
+                self.last_dot = (self.t, at)
+            elif len(self.dots) < DUST_MOST and math.dist(at, spot) > DUST_APART:
+                self.dots.append((self.t, *at, 1.5, hue_of(read.project)))
+                self.last_dot = (when, at)
+
+    # --- the window under it -------------------------------------------------------------------------------
+
+    def rect_of(self, widget: QWidget) -> QRect:
+        return QRect(widget.mapTo(self.win(), QPoint(0, 0)), widget.size())
+
+    def quiet(self) -> list[tuple[QRect, str, bool]]:
+        """The panels that have nothing to say yet: where, their title, and whether folded to a pill."""
+        win = self.win()
+        if win.workspace_mode != "canvas":
+            return []
+        canvas = win.canvas
+        return [(self.rect_of(hud), title, hud.collapsed)
+                for hud, title in ((canvas.left_hud, "PROJECTS"), (canvas.activity_hud, "UP NEXT")) if hud.isVisible()]
+
+    def fading(self) -> list[QRect]:
+        out = [rect for rect, _, _ in self.quiet()]
+        out += [at[0] for at in (self.top_was, self.top_now) if at is not None]
+        out += [QRect(round(x - s) - 3, round(y - s) - 3, round(2 * s) + 6, round(2 * s) + 6)
+                for _, x, y, s, _ in self.dots]
+        return out
+
+    def place(self) -> None:
+        self.setGeometry(self.win().rect())
+        if self.failure is not None:
+            win = self.win()
+            canvas = win.canvas if win.workspace_mode == "canvas" else None
+            if canvas is not None and canvas.activity_hud.isVisible() and not canvas.activity_hud.collapsed:
+                box = self.rect_of(canvas.activity_hud)
+                self.failure.put(box.left(), box.top(), box.width())
+            else:
+                room = self.rect_of(canvas if canvas is not None else win.docks["Sessions"].widget())
+                wide = min(440, room.width() - 24)
+                self.failure.put(room.center().x() - wide // 2, room.top() + max(60, room.height() // 3), wide)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        kind = event.type()
+        if watched is self.listening:
+            if kind == QEvent.Type.KeyPress:
+                self.come_down()
+            elif kind == QEvent.Type.MouseButtonPress:
+                self.pressed = event.position().toPoint()  # type: ignore[attr-defined]
+            elif kind == QEvent.Type.MouseButtonRelease:
+                self.pressed = None
+            elif (kind == QEvent.Type.MouseMove and self.pressed is not None
+                  and (event.position().toPoint() - self.pressed).manhattanLength()  # type: ignore[attr-defined]
+                  >= QApplication.startDragDistance()):
+                self.pressed = None
+                self.come_down()
+        elif kind == QEvent.Type.Resize and watched is self.parentWidget():
+            self.resized()
+        return False
+
+    def resized(self) -> None:
+        """Another size: the eight in the room there is now, from the same place in it; the threads anew."""
+        self.place()
+        way, sky, home = self.way, self.sky(), self.floor()
+        if way is not None and self.t < way.out_at:
+            if sky is None or home is None:
+                self.touch_down()
+            else:
+                self.way = Way(home, *sky, way.start)
+                if self.in_at is not None:
+                    self.way.finish(self.t, home)
+            self.trail.clear()
+            self.dots.clear()
         self.update()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        self._sync_anim()
+        self.last = None
+        self.timer.start()
 
     def hideEvent(self, event) -> None:
-        self._anim_timer.stop()
         super().hideEvent(event)
+        self.timer.stop()
+        if self.in_at is not None and not self.down:  # the window put away in the middle of it
+            self.touch_down()
 
-    def closeEvent(self, event) -> None:
-        self._anim_timer.stop()
-        super().closeEvent(event)
+    def hush(self) -> None:
+        """Nothing listened to any more."""
+        if self.listening is not None:
+            self.listening.removeEventFilter(self)
+            self.listening = None
 
-    # --- what it says ---------------------------------------------------------------------------
-
-    def told(self, step: str, done: int, of: int) -> None:
-        """A step of the reading (DashboardStore.progress): transcripts read so far, or teams."""
-        if step == SESSIONS_STEP:
-            self.done_files, self.of = done, of
-        self.step, self.error = step, ""
-        self.again.hide()
-        self._sync_anim()
-        self.update()
-
-    def failed(self, error: str) -> None:
-        """The reading failed: why, and Try again (the window shows Bit on its floors meanwhile)."""
-        self.error = error
-        self.with_bit = False  # Bit is on its floors from now on (the window's): never two of it
-        self._trail.clear()
-        self._anim_timer.stop()
-        self.again.show()
-        self.place_button()
-        self.update()
-
-    def share(self) -> float:
-        """How much of the line is full: the transcripts read, then the teams."""
-        if self.step == TEAMS_STEP:
-            return SESSIONS_SHARE + (1 - SESSIONS_SHARE) / 2
-        return SESSIONS_SHARE * (self.done_files / self.of if self.of else 0.0)
-
-    def sub_words(self) -> str:
-        if self.error:
-            return FAILED_SUB
-        if self.step == TEAMS_STEP:
-            return f"{transcripts_words(self.of, self.of)} read · now your teams"
-        if not self.of:
-            return transcripts_words(0, 0)
-        return transcripts_words(self.done_files, self.of) + " · later starts read only what changed"
-
-    # --- layout & distant acrobatic trajectory --------------------------------------------------
-
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self.parent() and event.type() == QEvent.Type.Resize:
-            self.place()
-        return False
-
-    def place(self) -> None:
-        """Fill the host canvas/panel transparently so Bit has the entire sky for distant acrobatics."""
-        over = self.parentWidget()
-        if over is None:
-            return
-        prev_size = self.size()
-        self.setGeometry(over.rect())
-        if prev_size != self.size():
-            self._trail.clear()
-        self._sync_pose_now()
-        self.place_button()
-
-    def _hud_rect(self) -> QRectF:
-        """Minimal lower-center floating HUD region (frameless)."""
-        w = min(float(HUD_WIDTH), max(260.0, self.width() - 64.0))
-        x = (self.width() - w) / 2.0
-        # Sit cleanly in the lower-middle third so upper sky is wide open for Bit's acrobatics
-        if self.with_bit and not self.error and self.height() >= 340:
-            y = max(160.0, min(self.height() - 210.0, self.height() * 0.56))
-        else:
-            y = max(24.0, (self.height() - 160.0) / 2.0)
-        return QRectF(x, y, w, 152.0)
-
-    def text_left(self) -> int:
-        return round(self._hud_rect().left())
-
-    def text_right(self) -> int:
-        return round(self._hud_rect().right())
-
-    def progress_y(self) -> int:
-        """Exact center Y pixel of the floating progress ribbon."""
-        return round(self._hud_rect().top() + 79.0)
-
-    def place_button(self) -> None:
-        self.again.adjustSize()
-        hud = self._hud_rect()
-        self.again.move(round(hud.left()), round(hud.top() + 114.0))
-
-    def _sky_bounds(self) -> tuple[float, float, float, float]:
-        hud = self._hud_rect()
-        sky_top = max(56.0, self.height() * 0.13)
-        sky_bot = max(sky_top + 70.0, hud.top() - 42.0)
-        cx = self.width() / 2.0
-        cy = (sky_top + sky_bot) / 2.0
-        rx = max(72.0, min(self.width() * 0.28, 300.0))
-        ry = max(30.0, min((sky_bot - sky_top) * 0.42, 118.0))
-        return cx, cy, rx, ry
-
-    def _base_kinematics(self, phase: float, speed: float, scale_boost: float) -> tuple[float, float, float, float, float]:
-        cx, cy, rx, ry = self._sky_bounds()
-        x = cx + math.sin(phase) * rx
-        y = cy + math.sin(phase * 2.0) * ry * 0.62 - math.cos(phase) * ry * 0.28
-        vx = math.cos(phase) * rx * speed
-        vy = (2.0 * math.cos(phase * 2.0) * ry * 0.62 + math.sin(phase) * ry * 0.28) * speed
-        depth_u = 0.5 + 0.5 * math.cos(phase * 0.85 - 0.6)
-        # Logical scale in exact Pet SPRITE_W units (0.62..0.94 distant sky; ~0.72..1.02 during teams)
-        scale = 0.62 + 0.32 * depth_u + scale_boost
-        return x, y, vx, vy, scale
-
-    def _sync_pose_now(self) -> None:
-        """Compute current position & angles without advancing phase (used on init and resize)."""
-        cx, cy, _rx, ry = self._sky_bounds()
-        if not self._animated():
-            self._cur_pos = QPointF(cx, cy)
-            self._cur_scale = 0.86
-            self._cur_roll = 0.0
-            self._cur_turn = 0.0
-            self._cur_bank = 0.0
-            return
-        x, y, vx, vy, scale = self._base_kinematics(self._phase, self._cur_speed, self._scale_boost)
-        bank = max(-20.0, min(20.0, vx * 1.45))
-        base_roll = max(-16.0, min(16.0, math.degrees(math.atan2(vy, abs(vx) + 4.5)) * 0.42))
-        base_turn = max(-26.0, min(26.0, bank * 1.25))
-        roll_deg = base_roll
-        turn_deg = base_turn
-        if self._trick_kind != 0:
-            u = min(1.0, self._trick_step / float(max(1, self._trick_len)))
-            eased = bitmoves.ease(u)
-            if self._trick_kind == 1:
-                # 360° aerial flip-loop: C1-smooth additive rotation & loop lift (zero snap on entry/exit)
-                roll_deg = base_roll + self._trick_dir * 360.0 * eased
-                y -= math.sin(math.pi * u) * min(34.0, ry * 0.45)
-                x += self._trick_dir * math.sin(2.0 * math.pi * u) * 16.0
-            else:
-                # 360° 3D corkscrew barrel spin: C1-smooth additive yaw turn & gentle wing rock
-                turn_deg = (base_turn + self._trick_dir * 360.0 * eased) % 360.0
-                roll_deg = base_roll + self._trick_dir * 18.0 * math.sin(math.pi * u)
-        self._cur_pos = QPointF(x, y)
-        self._cur_scale = scale
-        self._cur_bank = bank
-        self._cur_roll = roll_deg
-        self._cur_turn = turn_deg
-
-    def _step_flight(self) -> None:
-        """Advance continuous acrobatic phase, smoothly ease speed/scale across loading phases,
-        and advance stateful aerial tricks without ever jumping phase or flipping spin direction."""
-        is_teams = self.step == TEAMS_STEP
-        target_speed = 0.068 if is_teams else (0.058 if self.of > 0 else 0.050)
-        target_boost = 0.09 if is_teams else 0.0
-        self._cur_speed += (target_speed - self._cur_speed) * 0.08
-        self._scale_boost += (target_boost - self._scale_boost) * 0.08
-        self._phase += self._cur_speed
-
-        if self._trick_kind != 0:
-            self._trick_step += 1
-            if self._trick_step >= self._trick_len:
-                self._trick_kind = 0
-                self._trick_step = 0
-                self._trick_cooldown = 40 if is_teams else 50
-        else:
-            self._trick_cooldown -= 1
-            if self._trick_cooldown <= 0:
-                _x, _y, vx, _vy, _sc = self._base_kinematics(self._phase, self._cur_speed, self._scale_boost)
-                self._trick_dir = 1.0 if vx >= 0 else -1.0
-                self._trick_kind = self._trick_next
-                self._trick_next = 2 if self._trick_next == 1 else 1
-                self._trick_step = 0
-                self._trick_len = 26
-
-        self._sync_pose_now()
-
-    def bit_center_local(self) -> QPointF:
-        """Current live acrobatic position of Bit inside LoadingCard coordinates."""
-        return QPointF(self._cur_pos)
-
-    def bit_scale(self) -> float:
-        """Current live distant depth scale of Bit in exact Pet SPRITE_W logical units."""
-        return self._cur_scale
-
-    def bit_center_global(self) -> QPoint:
-        """Global screen coordinates of Bit's current acrobatic spot for seamless handoff."""
-        return self.mapToGlobal(QPoint(round(self._cur_pos.x()), round(self._cur_pos.y())))
-
-    def bit_trail_global(self, limit: int = 10) -> list[tuple[QPoint, bool]]:
-        """Recent curved comet-trail points in global coordinates so Pet's Stage.glow can carry the
-        wake forward seamlessly across the loading -> flight handoff frame."""
-        pts = list(self._trail)[-limit:]
-        return [(self.mapToGlobal(QPoint(round(x), round(y))), bool(tr)) for x, y, _s, tr in pts]
-
-    # --- drawn (frameless open-space acrobatics + minimal floating HUD) -------------------------
-
-    def _draw_distant_acrobatics(self, p: QPainter) -> None:
-        """Distant Bit performing sweeping figure-8 swoops, barrel rolls & 360° spins with a glowing
-        curved stardust comet trail across open dark space."""
-        p.save()
-        anim = self._animated()
-        pos = self._cur_pos
-        scale = self._cur_scale
-        roll_deg = self._cur_roll
-        turn_deg = self._cur_turn
-        bank = self._cur_bank
-        trick = self._trick_kind != 0
-        is_teams = self.step == TEAMS_STEP
-        accent_c = QColor(look.AMBER if is_teams else self.accent)
-        gold_c = QColor(look.AMBER)
-        ice_c = QColor(look.BLUE)
-
-        # Build a short back-projected wake on the very first frames before _trail fills up
-        points = list(self._trail)
-        if anim and len(points) < 8:
-            seed = []
-            for back in range(14, 0, -1):
-                ph_prev = self._phase - back * self._cur_speed
-                px, py, _vx, _vy, ps = self._base_kinematics(ph_prev, self._cur_speed, self._scale_boost)
-                seed.append((px, py, ps, False))
-            points = seed[-(14 - len(points)):] + points
-
-        # 1) Curved luminous stardust comet ribbon trailing behind Bit
-        if len(points) >= 2:
-            n_pts = len(points)
-            for idx in range(1, n_pts):
-                x0, y0, _s0, _ = points[idx - 1]
-                x1, y1, s1, is_tr = points[idx]
-                age = idx / float(n_pts - 1)  # 0 oldest -> 1 newest
-                col = QColor(gold_c if (is_tr or is_teams) else (ice_c if idx % 5 == 0 else accent_c))
-                # Soft wide outer glow ribbon
-                col.setAlpha(int(58 * (age ** 1.6)))
-                p.setPen(QPen(col, max(2.0, 7.5 * s1 * age), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
-                # Crisp bright core thread
-                col.setAlpha(int(175 * (age ** 1.8)))
-                p.setPen(QPen(col, max(1.0, 2.4 * s1 * age), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
-
-            # Scattered twinkling stardust motes floating off the comet wake
-            p.setPen(Qt.PenStyle.NoPen)
-            for idx in range(2, n_pts - 1, 2):
-                tx, ty, ts, is_tr = points[idx]
-                age = idx / float(n_pts - 1)
-                jitter_x = math.sin(idx * 2.7 + self._tick * 0.2) * (9.0 * (1.0 - age) + 2.5)
-                jitter_y = math.cos(idx * 3.1 + self._tick * 0.17) * (7.0 * (1.0 - age) + 2.5)
-                mcol = QColor(gold_c if (is_tr or idx % 3 == 0) else accent_c)
-                mcol.setAlpha(int(210 * age * (0.65 + 0.35 * math.sin(self._tick * 0.3 + idx))))
-                mr = max(1.0, (2.2 if is_tr else 1.5) * ts * (0.5 + 0.5 * age))
-                p.setBrush(mcol)
-                p.drawEllipse(QPointF(tx + jitter_x, ty + jitter_y), mr, mr)
-
-        # 2) Soft distant atmospheric halo around Bit (scales naturally with depth!)
-        halo_r = 52.0 * scale
-        halo = QRadialGradient(pos, halo_r)
-        h0 = QColor(gold_c if (trick or is_teams) else accent_c)
-        h0.setAlpha(84 if (trick or is_teams) else 56)
-        h1 = QColor(h0)
-        h1.setAlpha(18)
-        halo.setColorAt(0.0, h0)
-        halo.setColorAt(0.52, h1)
-        halo.setColorAt(1.0, QColor(0, 0, 0, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(pos, halo_r, halo_r)
-
-        # Expanding subtle pulse ring during aerial tricks!
-        if anim and trick:
-            slot_u = min(1.0, self._trick_step / float(max(1, self._trick_len)))
-            ring_r = (18.0 + slot_u * 34.0) * scale
-            rc = QColor(gold_c if is_teams else accent_c)
-            rc.setAlpha(int(135 * (1.0 - slot_u)))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(rc, 1.3))
-            p.drawEllipse(pos, ring_r, ring_r)
-
-        # 3) Draw Bit at exact logical Pet SPRITE_W/SPRITE_H * scale (1:1 pixel match on handoff!)
-        turn_q = round(turn_deg / 10.0) % 36
-        lean_q = max(-4, min(4, round(bank / 5.0)))
-        jet_phase = (self._tick // 2) % 4
-        blink = anim and not trick and not is_teams and (self._tick % 72 in (68, 69))
-        sprite = _bit_acrobatic_frame(self.step, turn_q, lean_q, trick, jet_phase, blink, anim)
-
-        draw_w = bitpet.SPRITE_W * scale
-        draw_h = bitpet.SPRITE_H * scale
-        p.save()
-        p.translate(pos)
-        if abs(roll_deg) > 0.2:
-            p.rotate(roll_deg)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        p.drawPixmap(QRectF(-draw_w / 2.0, -draw_h / 2.0, draw_w, draw_h), sprite, QRectF(sprite.rect()))
-        p.restore()
-        p.restore()
+    # --- drawn ----------------------------------------------------------------------------------------------
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        since = self.t - self.in_at if self.in_at is not None else -1.0
+        self.draw_quiet(p, event.region(), since)
+        self.draw_top(p, since)
+        self.draw_dots(p, event.region(), since)
+        self.draw_trail(p)
+        self.draw_bit(p)
 
-        hud = self._hud_rect()
-        left = round(hud.left())
-        right = round(hud.right())
-        top = round(hud.top())
-
-        # Soft radial backdrop wash ONLY behind the minimal floating text so Space Canvas's
-        # empty placeholder text never bleeds through (zero box, zero border!)
-        wash_c = hud.center()
-        wash = QRadialGradient(wash_c, hud.width() * 0.68)
-        b0 = QColor(look.GROUND)
-        b0.setAlpha(246)
-        b1 = QColor(look.GROUND)
-        b1.setAlpha(210)
-        wash.setColorAt(0.0, b0)
-        wash.setColorAt(0.60, b1)
-        wash.setColorAt(1.0, QColor(0, 0, 0, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(wash)
-        p.drawEllipse(wash_c, hud.width() * 0.68, hud.height() * 0.85)
-
-        if self.with_bit and not self.error and not self._hide_bit_for_snapshot:
-            self._draw_distant_acrobatics(p)
-
-        # Eyebrow: live pulsing dot + TABMANCER · SYNCING
-        eyebrow_col = QColor(look.AMBER if self.error else self.accent)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(eyebrow_col)
-        p.drawEllipse(QPointF(left + 3.5, top + 15.5), 3.0, 3.0)
-        p.setFont(look.font(8.0, bold=True))
-        p.setPen(eyebrow_col)
-        p.drawText(left + 12, top + 19, "TABMANCER  ·  ATTENTION" if self.error else "TABMANCER  ·  SYNCING")
-
-        # Main title
-        p.setFont(look.ui_font(14.5, bold=True))
-        p.setPen(QColor(look.AMBER if self.error else look.TEXT))
-        p.drawText(QRect(left, top + 24, max(40, right - left), 26),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   p.fontMetrics().elidedText(FAILED if self.error else TITLE,
-                                              Qt.TextElideMode.ElideRight, max(40, right - left)))
-
-        # Subtitle + live percentage
-        pct_w = 0
-        if not self.error:
-            pct_text = f"{round(self.share() * 100)}%" if self.of > 0 else "···"
-            p.setFont(look.font(8.8, bold=True))
-            pct_w = int(p.fontMetrics().horizontalAdvance(pct_text)) + 10
-            p.setPen(QColor(self.accent if self.of > 0 else look.MUTED))
-            p.drawText(QRect(right - pct_w, top + 52, pct_w, 20),
-                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, pct_text)
-
-        p.setFont(look.ui_font(9.0))
-        p.setPen(QColor(look.MUTED))
-        sub_avail = max(40, right - left - pct_w)
-        p.drawText(QRect(left, top + 52, sub_avail, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   p.fontMetrics().elidedText(self.sub_words(), Qt.TextElideMode.ElideRight, sub_avail))
-
-        if self.error:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(look.AMBER))
-            p.drawRoundedRect(QRectF(left, top + 80, 3.0, 22.0), 1.5, 1.5)
-            p.setFont(look.font(8.6))
-            p.setPen(QColor(look.TEXT))
-            p.drawText(QRect(left + 11, top + 79, max(40, right - left - 11), 24),
-                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                       p.fontMetrics().elidedText(self.error, Qt.TextElideMode.ElideRight, max(40, right - left - 11)))
-            p.end()
+    def draw_quiet(self, p: QPainter, region: QRegion, since: float) -> None:
+        a, ink = 1 - ease((since - 0.10) / 0.24), 1 - ease(since / 0.14)
+        if a < 0.004:
             return
-
-        # Luminous floating progress ribbon (center Y == self.progress_y())
-        line_top = self.progress_y() - 3.0
-        line = QRectF(left, line_top, right - left, 6.0)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(look.LINE))
-        p.drawRoundedRect(line, 3.0, 3.0)
-
-        share = self.share()
-        anim = self._animated()
-        if share > 0:
-            fill = QRectF(line.x(), line.y(), line.width() * share, line.height())
-            p.setBrush(QColor(self.accent))
-            p.drawRoundedRect(fill, 3.0, 3.0)
-            if anim:
-                if fill.width() >= 20.0:
-                    sweep_u = (self._tick % 28) / 28.0
-                    sx = fill.left() + sweep_u * max(1.0, fill.width() - 24.0)
-                    sg = QLinearGradient(QPointF(sx, fill.top()), QPointF(sx + 24.0, fill.top()))
-                    sg.setColorAt(0.0, QColor(255, 255, 255, 0))
-                    sg.setColorAt(0.5, QColor(255, 255, 255, 110))
-                    sg.setColorAt(1.0, QColor(255, 255, 255, 0))
-                    p.setBrush(sg)
-                    p.drawRoundedRect(QRectF(sx, fill.top(), min(24.0, fill.right() - sx), 1.8), 1.0, 1.0)
-                head_pt = QPointF(fill.right(), line.center().y())
-                hg = QRadialGradient(head_pt, 10.0)
-                h0 = QColor(look.AMBER if self.step == TEAMS_STEP else self.accent)
-                h0.setAlpha(165)
-                hg.setColorAt(0.0, h0)
-                hg.setColorAt(1.0, QColor(0, 0, 0, 0))
-                p.setBrush(hg)
-                p.drawEllipse(head_pt, 10.0, 10.0)
-        elif anim:
-            span = min(116.0, line.width() * 0.32)
-            sweep_u = 0.5 - 0.5 * math.cos(self._tick * 0.11)
-            sx = line.left() + sweep_u * max(0.0, line.width() - span)
-            cg = QLinearGradient(QPointF(sx, line.top()), QPointF(sx + span, line.top()))
-            c_edge = QColor(self.accent)
-            c_edge.setAlpha(0)
-            c_mid = QColor(self.accent)
-            c_mid.setAlpha(235)
-            cg.setColorAt(0.0, c_edge)
-            cg.setColorAt(0.5, c_mid)
-            cg.setColorAt(1.0, c_edge)
-            p.setBrush(cg)
-            p.drawRoundedRect(QRectF(sx, line.top(), span, line.height()), 3.0, 3.0)
-
-        # Frameless inline step track connected by hairline bridge
-        step_y = top + 98
-        x, now_idx = left, [name for name, _ in STEPS].index(self.step)
-        p.setFont(look.ui_font(8.6, bold=True))
-        fm = p.fontMetrics()
-        for index, (_, words) in enumerate(STEPS):
-            if index > 0:
-                bridge_col = QColor(look.GREEN if index <= now_idx else look.LINE)
-                bridge_col.setAlpha(150 if index <= now_idx else 110)
-                p.setPen(QPen(bridge_col, 1.0))
-                p.drawLine(QPointF(x, step_y + 12.0), QPointF(x + 18.0, step_y + 12.0))
-                x += 24
-            said = ("✓ " if index < now_idx else "● " if index == now_idx else "○ ") + words
-            cw = int(fm.horizontalAdvance(said)) + 16
-            if x + cw > right:
-                break
-            chip = QRectF(x, step_y, cw, 24.0)
-            if index < now_idx:
-                bg, bd, fg = QColor(look.GREEN), QColor(look.GREEN), QColor(look.GREEN)
-                bg.setAlpha(24)
-                bd.setAlpha(95)
-            elif index == now_idx:
-                bg, bd, fg = QColor(self.accent), QColor(self.accent), QColor(look.TEXT)
-                bg.setAlpha(26)
-                bd.setAlpha(130)
+        for box, title, folded in self.quiet():
+            if not region.intersects(box):
+                continue
+            if self.error and title == "UP NEXT" and not folded:  # the failure's panel stands here
+                p.fillRect(box, QColor(look.GROUND))
+                continue
+            p.setPen(QPen(tinted(look.LINE, 255 * a), 1))
+            p.setBrush(tinted(look.CARD, 255 * a))
+            p.drawRoundedRect(QRectF(box).adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS, look.RADIUS)
+            p.setFont(look.font(8.2, bold=True))
+            p.setPen(tinted(look.MUTED, 255 * ink))
+            p.drawText(QPointF(box.left() + 12, box.top() + (21 if folded else 24)), title)
+            if folded:
+                continue
+            if title == "PROJECTS":
+                tokens = QRectF(box.left() + 10, box.bottom() - 165, box.width() - 20, 155)
+                if self.win().canvas.left_hud.tokens_folded or tokens.top() < box.top() + 150:
+                    tokens = QRectF()
+                bottom = tokens.top() - 14 if not tokens.isNull() else box.bottom() - 50.0
+                self.bars(p, QRectF(box.left() + 26, box.top() + 58, box.width() - 60, bottom - box.top() - 58), 28.0, ink)
+                if not tokens.isNull():
+                    p.setPen(QPen(tinted(look.LINE, 255 * a), 1))
+                    p.setBrush(tinted(look.GROUND, 255 * a))
+                    p.drawRoundedRect(tokens, look.RADIUS_SMALL, look.RADIUS_SMALL)
+                    p.setPen(tinted(look.MUTED, 255 * ink))
+                    p.drawText(QPointF(tokens.left() + 17, tokens.top() + 21), "TOKENS")
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(tinted(BAR, 255 * ink))
+                    step = min(28.0, (tokens.width() - 34) / 7)
+                    for i in range(7):
+                        p.drawRoundedRect(QRectF(tokens.left() + 17 + i * step, tokens.bottom() - 34, step * 0.6, 6), 2, 2)
             else:
-                bg, bd, fg = QColor(0, 0, 0, 0), QColor(0, 0, 0, 0), QColor(look.DIM)
-            p.setPen(QPen(bd, 1.0) if bd.alpha() > 0 else Qt.PenStyle.NoPen)
-            p.setBrush(bg)
-            p.drawRoundedRect(chip, look.RADIUS, look.RADIUS)
-            p.setPen(fg)
-            p.drawText(chip, Qt.AlignmentFlag.AlignCenter, said)
-            x += cw + 6
+                self.bars(p, QRectF(box.left() + 14, box.top() + 58, box.width() - 80, box.height() - 62), 24.0, ink)
 
-        # Quiet phase footer
-        footer = ("Mapping agent teams & message buses…" if self.step == TEAMS_STEP
-                  else "Discovering live & recent agent sessions…")
-        p.setFont(look.ui_font(8.2))
-        p.setPen(QColor(look.DIM))
-        p.drawText(QRect(left, top + 130, max(40, right - left), 18),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   p.fontMetrics().elidedText(footer, Qt.TextElideMode.ElideRight, max(40, right - left)))
-        p.end()
+    @staticmethod
+    def bars(p: QPainter, box: QRectF, step: float, ink: float) -> None:
+        p.setPen(Qt.PenStyle.NoPen)
+        i = 0
+        while box.top() + i * step + 8 <= box.bottom():
+            p.setBrush(tinted(BAR_LIGHT if i % 3 == 0 else BAR, 255 * ink))
+            wide = box.width() * (0.42 + zlib.crc32(b"%d" % i) % 40 / 100)
+            p.drawRoundedRect(QRectF(box.left(), box.top() + i * step, wide, 8), 2, 2)
+            i += 1
 
-    def spawn_hud_fade(self) -> QWidget | None:
-        """Leave a lightweight ~180ms click-through dissolve of the lower HUD ribbon as Bit flies off
-        on Pet, so the loading text fades out smoothly while LoadingCard itself deletes immediately."""
-        host = self.parentWidget()
-        if host is None or self.error or teamgraph.motion() == "off" or not self.isVisible():
-            return None
-        hud = self._hud_rect().adjusted(-24.0, -18.0, 24.0, 22.0).toAlignedRect().intersected(self.rect())
-        if hud.width() < 20 or hud.height() < 20:
-            return None
-        dpr = max(1.0, float(self.devicePixelRatioF()))
-        snap = QPixmap(round(hud.width() * dpr), round(hud.height() * dpr))
-        snap.setDevicePixelRatio(dpr)
-        snap.fill(Qt.GlobalColor.transparent)
-        self._hide_bit_for_snapshot = True
-        try:
-            self.render(snap, QPoint(0, 0), hud)
-        finally:
-            self._hide_bit_for_snapshot = False
-        return _HudDissolve(host, hud, snap)
-
-
-class _HudDissolve(QWidget):
-    """Short click-through opacity fade for the retired loading HUD ribbon (~180ms)."""
-
-    def __init__(self, parent: QWidget, geom: QRect, snap: QPixmap) -> None:
-        super().__init__(parent)
-        self.setObjectName("loading-hud-dissolve")
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self._snap = snap
-        self._alpha = 0.94
-        self.setGeometry(geom)
-        self.show()
-        self.raise_()
-        self._timer = QTimer(self)
-        self._timer.setInterval(30)
-        self._timer.timeout.connect(self._step)
-        self._timer.start()
-
-    def _step(self) -> None:
-        self._alpha = max(0.0, self._alpha - 0.17)
-        if self._alpha <= 0.01:
-            self._timer.stop()
-            self.hide()
-            self.deleteLater()
+    def draw_top(self, p: QPainter, since: float) -> None:
+        """The top bar widening from the few words it had to all it has to say."""
+        k = ease(since / 0.30)
+        if self.top_was is None or self.top_now is None or since < 0 or k >= 1:
             return
-        self.update()
+        (small, was), (big, now) = self.top_was, self.top_now
+        p.fillRect(small.united(big), QColor(look.GROUND))
+        box = QRectF(mix(small.left(), big.left(), k), big.top(), mix(small.width(), big.width(), k), big.height())
+        p.setPen(QPen(QColor(look.LINE), 1))
+        p.setBrush(QColor(look.CARD))
+        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS, look.RADIUS)
+        p.save()
+        p.setClipRect(box)
+        for (rect, picture), seen in (((small, was), 1 - ease(k * 2)), ((big, now), ease(k * 2 - 1))):
+            if seen > 0:
+                p.setOpacity(seen)
+                p.drawPixmap(rect.topLeft(), picture)
+        p.restore()
 
-    def paintEvent(self, _event) -> None:
-        if self._alpha <= 0.01 or self._snap.isNull():
+    def draw_dots(self, p: QPainter, region: QRegion, since: float) -> None:
+        gone = 1 - ease(since / 0.12) if since >= 0 else 1.0  # the heads are there from the first frame on, growing
+        dust = 1 - ease(since / 0.30)
+        if dust <= 0:
             return
-        p = QPainter(self)
-        p.setOpacity(self._alpha)
-        p.drawPixmap(0, 0, self._snap)
-        p.end()
+        p.setPen(Qt.PenStyle.NoPen)
+        box = QRectF(region.boundingRect()).adjusted(-8, -8, 8, 8)
+        for when, x, y, size, hue in self.dots:
+            seen = 255 * gone if size > 2 else 165 * dust
+            if seen > 1 and box.contains(x, y):
+                r = size * back((self.t - when) / 0.30)
+                p.setBrush(tinted(hue, seen))
+                p.drawEllipse(QPointF(x, y), r, r)
+
+    def draw_trail(self, p: QPainter) -> None:
+        """Two thin threads, one from each flame, thinner and fainter the longer ago; they cross where it rolled."""
+        points = list(self.trail)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        i = len(points) - 1
+        while i > 0:
+            j = i - 1  # a run of the same colour, three steps at the most
+            while j > 0 and i - j < 3 and points[j][3] == points[i][3]:
+                j -= 1
+            left = 1 - (self.t - points[i][0]) / TRAIL_SECONDS
+            colour = tinted(points[i][3], 235 * max(0.0, left) ** 1.1)
+            if colour.alpha() > 3:
+                pen = QPen(colour, 0.6 + 2.5 * left ** 1.5)
+                pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+                p.setPen(pen)
+                for side in (1, 2):
+                    p.drawPolyline(QPolygonF([QPointF(*points[n][side]) for n in range(j, i + 1)]))
+            i = j
+
+    def draw_bit(self, p: QPainter) -> None:
+        way, t = self.way, self.t
+        if way is None:
+            return
+        if t < way.start or t >= way.down_at:
+            x, y = way.home if t < way.start else way.floor
+            picture = on_floor("wake", min(20, int((t - way.start + WAKING) * 50))) if t < way.start else (
+                touched_down("worried" if self.error else "happy"))
+            self.put(p, picture, x, y, 0.0, 1.0)
+            return
+        (x, y), (vx, vy) = way.at(t), way.velocity(t + 0.14)
+        far = math.hypot(vx, vy) or 1.0
+        what, u = way.trick(t)
+        turn = self.turned(t)
+        if what == "wave":
+            turn *= 1 - math.sin(math.pi * u)
+        turn = round(turn / 24) * 24 if what == "roll" else round(turn / 15) * 15
+        ahead, down = vx / far, vy / far
+        eyes = "star" if what in ("roll", "flip") else "happy" if what == "wave" else "open"
+        arms = -1 if what == "wave" else 62 if what else 40
+        flat = what == "roll"  # a turn's stances are many: one look for all of them
+        picture = flier(turn % 360, 0 if flat else round(ahead * 1.2), 0 if flat else round(down * 0.9), eyes, arms,
+                        int(t * 12) % 4)
+        edge = min(1.0, (t - way.start) / 0.16, (way.down_at - t) / 0.16)
+        spin = -360 * ease(u) if what == "flip" else 0.0
+        self.put(p, picture, x, y, self.lean * edge + spin, self.scale(t))
+
+    @staticmethod
+    def put(p: QPainter, picture: QPixmap, x: float, y: float, angle: float, k: float) -> None:
+        """Bit with its middle at (x, y)."""
+        w, h = bitpet.SPRITE_W, bitpet.SPRITE_H
+        p.save()
+        p.translate(x, y)
+        if angle:
+            p.rotate(angle)
+        p.drawPixmap(QRectF(-w / 2 * k, (BODY - h) * k, w * k, h * k), picture, QRectF(picture.rect()))
+        p.restore()
+
+
+class Failure(QFrame):
+    """Why the sessions could not be read, and Try again."""
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.setObjectName("loading-failed")
+        self.setStyleSheet(
+            f"QFrame#loading-failed {{ background:{look.CARD}; border:1px solid {look.EDGE_STRONG};"
+            f" border-radius:{look.RADIUS_SMALL}px; }} QLabel {{ background:transparent; border:none; }}")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(16, 14, 16, 14)
+        column.setSpacing(8)
+        self.title, self.why, self.sub = QLabel(FAILED), QLabel(""), QLabel(FAILED_SUB)
+        for label, font, colour in ((self.title, look.ui_font(11, bold=True), look.TEXT),
+                                    (self.why, look.font(8.4), look.AMBER), (self.sub, look.ui_font(9), look.MUTED)):
+            label.setFont(font)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.setStyleSheet(f"color:{colour};")
+            column.addWidget(label)
+        self.why.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.again = QPushButton(TRY_AGAIN)
+        self.again.setObjectName("tryagain")
+        self.again.setFont(look.ui_font(9.5, bold=True))
+        self.again.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.again.setStyleSheet(
+            f"QPushButton {{ color:{look.TEXT}; background:{look.LIFTED}; border:1px solid {look.MUTED};"
+            f" border-radius:{look.RADIUS_SMALL}px; padding:5px 14px; }}"
+            f"QPushButton:hover {{ border-color:{look.TEXT}; }} QPushButton:disabled {{ color:{look.MUTED}; }}")
+        column.addWidget(self.again, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def say(self, error: str) -> None:
+        self.why.setText(error.replace("\\", "\\\u200b").replace("/", "/\u200b"))  # a long path breaks at its folders
+        self.again.setText(TRY_AGAIN)
+        self.again.setEnabled(True)
+
+    def put(self, x: int, y: int, wide: int) -> None:
+        self.setFixedWidth(wide)
+        self.setGeometry(x, y, wide, self.layout().heightForWidth(wide))

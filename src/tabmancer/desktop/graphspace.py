@@ -115,6 +115,7 @@ LONE_MOST = 22  # a lone session's title, in characters (its name under the dot)
 RADIUS = {"lead": 15.0, "member": 11.5, YOU: 9.5}  # a head's, in pixels at 1.0: its eyes read
 CLOSED = 0.84  # one whose session is closed is this much smaller
 APPEAR, VANISH = 0.6, 0.5  # seconds a member takes to grow in, to shrink away
+GATHER_SECONDS = 1.2  # the first reading's heads home (gather): the view waits for them
 FADE_SECONDS = 0.18  # hover: the rest fading, the lit coming up
 FADED = 0.16  # what is left of a dot hover leaves out
 # the springs to each dot's place (spaceformation): how hard they pull a frame, how much of a speed is kept
@@ -553,6 +554,8 @@ class GraphSpace(Flights, QWidget):
         self.mode = motion()
         self.space = Space()
         self.cam, self.aim = Camera(), Camera()
+        self.gathered_till = -math.inf  # the first reading's heads on their way home till then (gather)
+        self.watched: tuple[float, float] | None = None  # where Bit is on its way down, in the world (watch)
         self.canvas_mode = False  # True in Option B full-bleed Canvas Space (spatial dot grid, no legacy foot)
         self.zoom_told = 0  # the percent last told (zoom_changed)
         self.many: list[str] = []  # the sessions picked together
@@ -1118,6 +1121,44 @@ class GraphSpace(Flights, QWidget):
                 self.settle()
         self.redraw()
 
+    # --- the first reading over it (loading.py) -----------------------------------------------------------
+
+    def gather(self, spots: Mapping[str, QPointF]) -> None:
+        """The first reading shown: each session's head from where its dot was laid (session: where, in this
+        widget), growing on its way home; the others grow in their places. The view is at once where it will be.
+        Once, at the first reading; calm or no motion: all are there already."""
+        if not self.lively() or not self.isVisible() or not self.space.alive() or self.gathered_till > -math.inf:
+            return
+        self.aim_fit()
+        self.cam.x, self.cam.y, self.cam.s = self.aim.x, self.aim.y, self.aim.s
+        now = self.now()
+        self.gathered_till = now + GATHER_SECONDS
+        for n in self.space.alive():
+            if n.key == YOU:
+                continue
+            n.born = now
+            if n.session in spots and not n.pinned:
+                n.x, n.y = self.to_world(spots[n.session])
+        for link in self.space.links.values():
+            link.born = now + APPEAR / 2
+        self.cache = None
+        self.wake()
+        self.viewport_changed.emit()
+
+    def gathered(self, now: float) -> float:
+        """How far the words are up: none while the first heads fly home (gather), then all of them."""
+        return clamp((now - self.gathered_till) / 0.35 + 1.0)
+
+    def watch(self, point: QPointF | None) -> None:
+        """The heads at work or waiting for you look there (Bit on its way down, in this widget); None: no more."""
+        if point is None and self.watched is None:
+            return
+        self.watched = None if point is None else self.to_world(point)
+        if not self.full:  # else all of it is drawn each frame
+            for n in self.space.alive():
+                if n.live and n.state in faces.ALIVE:
+                    self.update(self.aura_rect(n))
+
     # --- the clock: frames while anything moves, the Beat while only auras do, else nothing --------------
 
     def moving(self, now: float) -> bool:
@@ -1132,6 +1173,8 @@ class GraphSpace(Flights, QWidget):
         shrinking away, hover's fade, the view moving. Each frame then draws the whole of it. Not a new link:
         it is in the picture at once, under the glow of the message that made it."""
         if self.dragging is not None or self.carrying is not None or (self.space.running() and self.space.alive()):
+            return True
+        if now < self.gathered_till:
             return True
         if any(now - n.born < APPEAR or n.gone is not None for n in self.space.nodes.values()):
             return True
@@ -1354,6 +1397,8 @@ class GraphSpace(Flights, QWidget):
     def aim_fit(self) -> None:
         """The boxes in view, and room over them for the teams' names (pixels: the same at any zoom); with a
         team in focus or project spotlighted, its own boxes only, nearer."""
+        if self.now() < self.gathered_till:  # they are coming home into the view as it will be (gather)
+            return
         focus = self.focus_on()
         spot = None if focus is not None else self.spotlight_on()
         if focus is not None:
@@ -1622,7 +1667,7 @@ class GraphSpace(Flights, QWidget):
         for team in self.teams():  # its name over it, how it stands after
             alive = [n for n in nodes.values() if n.team == team and n.gone is None]
             shade = max(n.shade for n in alive)
-            self.labels[team] = self.put(p, self.team_runs(team, alive), self.name_over(team, alive), (1.0 if team == held else 0.85) * shade)
+            self.labels[team] = self.put(p, self.team_runs(team, alive), self.name_over(team, alive), (1.0 if team == held else 0.85) * shade * self.gathered(now))
 
     def _blend(self, a: Node, b: Node, alpha: float, inside: float) -> QLinearGradient:
         """The one's colour going over into the other's along the way, so much of it seen on their own grounds."""
@@ -2096,6 +2141,7 @@ class GraphSpace(Flights, QWidget):
         model line first. Fading out farther than NAMES_FROM, the lit ones' kept."""
         s = self.cam.s
         far = words_fade(s, self.space.tuning.fade)
+        far *= self.gathered(now)
         taken = [(spot.left() - 2, spot.top() - 1, spot.right() + 2, spot.bottom() + 1) for spot in self.labels.values()]
         heads = [(o.key, spot.x(), spot.y(), (o.radius + 2.0) * s) for o in self.space.alive() for spot in (self.to_screen(o.x, o.y),)]
         out = []

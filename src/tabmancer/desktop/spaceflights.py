@@ -339,6 +339,7 @@ class Flights:
     now: Callable[[], float]
     rng: random.Random
     unlit: QTimer
+    watched: tuple[float, float] | None  # where Bit is on its way down, at the first reading
 
     if TYPE_CHECKING:
         def lively(self) -> bool: ...
@@ -594,7 +595,8 @@ class Flights:
 
     def gaze_of(self, key: str, now: float) -> tuple[float, float, float] | None:
         """Where a head looks for a message of its own, and how glad it is: a unit step from it toward the nearest one
-        coming in, and 0 to 1 and back once it is there. None: nothing comes, or nobody is in to look."""
+        coming in, and 0 to 1 and back once it is there; else toward Bit coming down, the awake ones (watch). None:
+        nothing comes, or nobody is in to look."""
         n = self.space.nodes.get(key)
         if n is None or key == YOU or not n.live or n.gone is not None or not self.lively():
             return None
@@ -602,7 +604,10 @@ class Flights:
         coming += [(s.lands, s.way, self.shot_span(s, now)[0]) for s in self.user_shots if s.b == key and s.way]
         coming = [c for c in coming if -LOOKS <= now - c[0] < GLAD]
         if not coming:
-            return None
+            if self.watched is None or n.state not in faces.ALIVE:
+                return None
+            far = max(1e-4, math.hypot(self.watched[0] - n.x, self.watched[1] - n.y))
+            return (self.watched[0] - n.x) / far, (self.watched[1] - n.y) / far, 0.0
         lands, way, head = min(coming, key=lambda c: abs(now - c[0]))
         x, y, *_ = on_way(way, min(head, 0.9))  # there: it still looks where it came from
         far = max(1e-4, math.hypot(x - n.x, y - n.y))

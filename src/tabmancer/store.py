@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from datetime import time as clock_time
+from typing import NamedTuple
 
 from . import (
     accounts,
@@ -38,6 +39,7 @@ from . import viewmodel as VM
 from .config import read_json
 from .sessions import (
     Exit,
+    Progress,
     Session,
     _registry_sessions,
     find_sessions,
@@ -51,6 +53,16 @@ from .sessions import (
 
 DAYS = 14  # the sessions read when the store starts, as the dashboard lists them
 SESSIONS_STEP, TEAMS_STEP = "sessions", "teams"  # the first reading's steps, as DashboardStore.progress is told them
+
+
+class Read(NamedTuple):
+    """A session just read, as DashboardStore.progress is told of it: enough to draw it by."""
+    session: str
+    project: str
+    open: bool  # a Claude Code process has it open
+
+
+Told = Callable[[str, int, int, "Read | None"], None]  # (step, read, of, the session just read) as a reading goes
 FULL_EVERY = 8  # every 8th poll asks `claude agents --json`; the others read the pid files
 OTHERS_SECONDS = 60  # Codex's and agy's sessions have no live feed: read again each minute
 TOKENS_SECONDS = 60
@@ -532,7 +544,7 @@ class DashboardStore(Polled):
 
     def __init__(self, *, days: float = DAYS, include_all: bool = False, ask_limits: bool = True,
                  clock: Callable[[], float] = time.monotonic, quick_first: bool = False,
-                 progress: Callable[[str, int, int], None] | None = None) -> None:
+                 progress: Told | None = None) -> None:
         super().__init__(clock)
         self.days = days
         self.include_all = include_all  # sessions started by tools too (claude -p), as `tabmancer --all`
@@ -564,7 +576,7 @@ class DashboardStore(Polled):
         # The first reading as soon as the list and its teams are read (the window's, a card over it till then): the
         # tokens and the plan limits (claude -p /usage: seconds) at the next one, which the window asks for at once.
         self.quick_first = quick_first
-        self.progress = progress  # told (step, read, of) as the first reading goes: STEPS; from the poll's thread
+        self.progress = progress  # told as the first reading goes (Told); from the poll's thread
 
     def take(self, session: Session) -> None:
         """A session as the window read it again after changing it itself (r renamed a closed one, which no
@@ -595,14 +607,22 @@ class DashboardStore(Polled):
     def list_sessions(self) -> None:
         """Every session of the last days, of the CLIs listed now."""
         told = self.progress
-        found = find_sessions(self.days, self.include_all, quick=True,
-                              progress=(lambda done, of: told(SESSIONS_STEP, done, of)) if told else None)
+        progress: Progress | None = None
+        if told is not None:
+            running = {str(entry["sessionId"]) for entry in _registry_sessions()}  # the pid files alone: a few ms
+
+            def progress(done: int, of: int, last: Session | None) -> None:
+                listed = last is not None and (self.include_all or last.entrypoint in ("", "cli"))
+                told(SESSIONS_STEP, done, of,
+                     Read(last.session_id, last.project, last.session_id in running) if listed else None)
+
+        found = find_sessions(self.days, self.include_all, quick=True, progress=progress)
         self.sessions = {s.session_id: s for s in found}
 
     def tell(self, step: str) -> None:
         """A step of the reading begun (STEPS), for the window's card."""
         if self.progress is not None:
-            self.progress(step, 0, 0)
+            self.progress(step, 0, 0, None)
 
     def read_live(self, full: bool) -> None:
         live, self.background = live_entries(full, self.background)

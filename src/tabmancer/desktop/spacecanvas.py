@@ -12,6 +12,7 @@ surrounded by elevated frosted-glass HUD surfaces that also act as real perches 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 
@@ -497,6 +498,12 @@ class TopHud(GlassCard):
         )
         self.open_lbl.clicked.connect(self.open_clicked)
 
+        self.reading_lbl = QLabel("")  # how far the first reading is, in the counts' place
+        self.reading_lbl.setObjectName("canvas-top-reading")
+        self.reading_lbl.setFont(look.ui_font(8.5, bold=True))
+        self.reading_lbl.setStyleSheet(f"color: {look.MUTED}; background: transparent; padding: 0px 7px;")
+        self.reading_lbl.hide()
+
         self.limit_btn = _hud_button("▲ 0 limit", look.AMBER, primary=False, tip="Continue limited sessions (c)")
         self.limit_btn.setObjectName("canvas-top-limit")
         self.limit_btn.setStyleSheet(
@@ -606,6 +613,7 @@ class TopHud(GlassCard):
         row.addWidget(self.left_sep)
         row.addWidget(self.needs_btn)
         row.addWidget(self.open_lbl)
+        row.addWidget(self.reading_lbl)
         row.addWidget(self.limit_btn)
         row.addSpacing(2)
         row.addWidget(self.sep)
@@ -721,6 +729,22 @@ class TopHud(GlassCard):
         if self.sizeHint().width() > max_w and self.filter_pill.isVisibleTo(self):
             self.filter_pill.hide()
             self.adjustSize()
+
+    def set_reading(self, words: str) -> None:
+        """How far the first reading is, in place of the counts it has not got yet; no words: the counts again. As
+        wide at the first transcript as at the last, so the bar stands still under it."""
+        if words == self.reading_lbl.text():
+            return
+        room = QFontMetrics(self.reading_lbl.font()).horizontalAdvance(re.sub(r"\d+", "000", words)) + 16
+        same = bool(words) == bool(self.reading_lbl.text()) and room <= self.reading_lbl.minimumWidth()
+        self.reading_lbl.setText(words)
+        if same:
+            return
+        self.reading_lbl.setMinimumWidth(room if words else 0)
+        self.reading_lbl.setVisible(bool(words))
+        self.open_lbl.setVisible(not words)
+        self.adjustSize()
+        self.layout_changed.emit()
 
     def set_counts(self, waiting: int, open_now: int, limited: int, total: int) -> None:
         self._total_count = max(0, int(total))

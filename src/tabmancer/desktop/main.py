@@ -125,7 +125,7 @@ from ..bgjobs import Job
 from ..config import NOT_SAVED, UI_TRIES, Busy
 from ..keys import KEYS, MONITOR_KEYS
 from ..sessions import Exit, Session, Status, folder_key, unreadable_words
-from ..store import DAYS, DashboardStore, DashSnapshot
+from ..store import DAYS, DashboardStore, DashSnapshot, Read
 from ..teamforms import JoinTeam, TellTeam
 from . import (
     bitpet,
@@ -153,7 +153,7 @@ from .frame import KeysDialog, made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
 from .livedot import LiveDot
-from .loading import LoadingCard, transcripts_words
+from .loading import Loading, transcripts_words
 from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
 from .rail import Rail, TokensPanel
@@ -234,6 +234,7 @@ STAYS_ARMED = "{names}: still set to continue at the reset in the dashboard that
 HANDOVER_ARMED = ("{names}: set to continue at the reset in the dashboard that acts, which would go on with the old "
                   "session too: c there takes that off, then hand it over here.")
 # What Bit says at rest, in its bubble: who acts (show_bit).
+NOTHING_YET = "Nothing here yet. Start one and it shows up here."
 ACTS_HERE = "This window acts: it continues sessions at their reset, sends the desktop notes and runs the updates."
 ACTS_THERE = "Another tabmancer dashboard acts: this window watches."
 NONE_ACTS = "No dashboard acts now: this window takes over in a few seconds."
@@ -311,7 +312,7 @@ def watching_store(days: float = DAYS, include_all: bool = False) -> DashboardSt
     # As the terminal dashboard that watches (another one acts): it asks for the plan limits when it
     # has no fresh reading of the acting dashboard's, and records neither them nor an account. days
     # and include_all as `tabmancer --days N --all` give them.
-    # The first reading as soon as the list and its teams are in (the loading card till then), the rest next.
+    # The first reading as soon as the list and its teams are in (loading.Loading till then), the rest next.
     return DashboardStore(days=days, include_all=include_all, ask_limits=True, quick_first=True)
 
 
@@ -329,7 +330,7 @@ def read_store(store: DashboardStore, relay: Relay) -> None:
     relay, never the window: a window gone meanwhile is never let go of here, off the GUI thread."""
     try:
         snap, error = store.poll(), ""
-        if store.quick_first and store.polls == 1:  # the list and its teams (the loading card goes): the rest now
+        if store.quick_first and store.polls == 1:  # the list and its teams (Loading ends): the rest now
             relay.early.emit(store, snap)
             snap = store.poll()
         first = bool(snap.agy_bar) and clis.main_cli() == "agy"  # agy the main CLI: its chain before the limits
@@ -400,7 +401,7 @@ class Relay(QObject):
     indexed = Signal(object, bool)  # the conversations' search.Index (None: it failed), whether it read more
     actor_seen = Signal(object)  # what a look at the actor lock found (engine.Look)
     shortcut_made = Signal(str, str)  # what came of Settings ▸ Desktop shortcut, and how loud ('' all well)
-    progress = Signal(str, int, int)  # the first reading's step, the transcripts read and of how many (loading card)
+    progress = Signal(str, int, int, object)  # the first reading's step, the transcripts read, of how many, whose (Read)
     early = Signal(object, object)  # the store asked, its first reading's quick part (no tokens or limits yet)
     update_checked = Signal(object, object, bool)  # (latest_version, command, is_newer) from Help ▸ Check for updates
     quick_typed = Signal(object, str, bool)  # (Session, words, sent_ok) from non-blocking Canvas Quick Reply typein
@@ -483,6 +484,7 @@ class MainWindow(QMainWindow):
         self._update_bubble: tour.UpdateBubble | None = None
         self._update_spotlight: tour.UpdateSpotlight | None = None
         self._pending_update: tuple[str, str] | None = None
+        self.nothing_yet = False  # the first reading found no session
         self.opener = Opener(self, update=not demo)  # Enter, j and m: what they keep, and their threads
         self.opener.said.connect(self.say_note)
         self.opener.opened.connect(self.took_open)
@@ -643,7 +645,7 @@ class MainWindow(QMainWindow):
         self.pet.way = bitpet.saved_way()
         self.pet.set_motion(teamgraph.motion())
         self.pet.asked.connect(self.bit_asked)
-        self.pet.hide()  # the loading card has Bit till the first reading is in (loaded: shown again, never earlier)
+        self.pet.hide()  # Loading has Bit till it is on its floor (bit_landed: shown again, never earlier)
         self.docks = {name: self.dock(name) for name in PANELS}
         self.setContentsMargins(10, 0, 10, 4)  # the cards off the window's edges, on its floor
         # The projects beside the board, the teams and the preview beside them both: in the side areas,
@@ -739,10 +741,10 @@ class MainWindow(QMainWindow):
                          Qt.Orientation.Horizontal)
         teams = round(self.height() * TEAMS_SHARE)
         self.resizeDocks([docks["Teams"], docks["Preview"]], [teams, self.height() - teams], Qt.Orientation.Vertical)
-        loading_host = self.canvas if self.workspace_mode == "canvas" else docks["Sessions"].widget()
-        self.loading: LoadingCard | None = LoadingCard(loading_host, self.accent,
-                                                       with_bit=self.pet.way != "away")
+        self.loading: Loading | None = Loading(self, with_bit=self.pet.way != "away")
         self.loading.retry.connect(self.poll)
+        self.loading.landed.connect(self.bit_landed)
+        self.loading.over.connect(self.loading_over)
         self.build_menus()
         self.keybar = KeyBar(KEY_BAR, "",
                              dim={key for key, _ in KEY_BAR if key not in HERE and key != commandbar.KEY})
@@ -794,7 +796,7 @@ class MainWindow(QMainWindow):
         self.usage.setToolTip("Click to open Stats (u)")
         self.usage.installEventFilter(self)
         # As tall from the start as with the plan limits in it (their ▰▱ from a fallback font where the UI's has
-        # none, a little taller): they come in a moment after the list (the loading card's quick first reading),
+        # none, a little taller): they come in a moment after the list (the quick first reading),
         # and the top bar growing then would push every panel, and Bit's floors, down under the eye.
         self.usage.setText(parts_html([("● ▲ ▰▱ · ", "muted"), ("0%", "bold muted")]))
         self.usage.setMinimumHeight(self.usage.sizeHint().height())
@@ -1130,15 +1132,15 @@ class MainWindow(QMainWindow):
             self.info.setText(f"Could not read the sessions: {error}")
             self.info.setStyleSheet(f"color:{look.AMBER}; background:transparent;")
             if self.loading is not None:
-                self.loading.failed(error)  # why, and Try again; never a card waiting on for nothing
-                self.pet.show()  # Bit on its floors meanwhile: the card's own is put away
+                self.loading.failed(error)  # why, and Try again; never waiting on for nothing
             return
         if self.remark is not None:  # read before the window changed the marks: as they are now (the file
             now = marks.Marks.read(tries=1)  # held or unreadable now: as this window saved them; no wait here)
             snap, self.remark = snap.with_marks(now if now is not None else self.remark), None
         starting, self.snap, self.agy_first = self.snap is None, snap, first
         if starting:  # the ones open at the last shutdown come ticked, as in the terminal dashboard
-            self.loaded()
+            if self.loading is not None:
+                self.loading.list_read()
             self.selected = VM.preselect(snap.sessions, snap.open_at_shutdown, lambda s: s.session_id in snap.hidden)
             self.preselected = set(self.selected)
         listed = snap.sessions.keys()
@@ -1172,51 +1174,46 @@ class MainWindow(QMainWindow):
             self.say_note(came_up.words, came_up.seconds or 4, came_up.severity)
         self.refilter()
         self.pick_new_team()
+        if starting:
+            self.loaded()
         if len(self.words.strip()) >= search.SHORTEST:
             self.index_words()  # what the sessions said since
 
-    def reading_told(self, step: str, done: int, of: int) -> None:
-        """The first reading under way (DashboardStore.progress): on the loading card and in the top bar."""
-        if self.loading is None:  # gone with the first reading
+    def reading_told(self, step: str, done: int, of: int, read: Read | None = None) -> None:
+        """The first reading under way (DashboardStore.progress): in Loading and in the top bar."""
+        if self.loading is None or self.snap is not None:  # over with the first reading
             return
-        self.loading.told(step, done, of)
+        self.loading.told(step, done, of, read)
         self.info.setText(f"Reading your sessions…  {transcripts_words(done, of)}" if of else "Reading your sessions…")
         self.info.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
 
     def loaded(self) -> None:
-        """The first reading in: the loading stage clears, and Bit breaks seamlessly out of its distant
-        acrobatic loop at its exact live coordinate & depth scale — either rocketing forward in 3D
-        perspective into the update spotlight if a release is waiting, or gliding smoothly down onto
-        its home ledge when no update is waiting."""
-        launch_from: QPoint | None = None
-        launch_scale: float | None = None
-        trail_points: list[tuple[QPoint, bool]] | None = None
-        had_sky_flight = False
+        """The first reading in and shown: the window is yours; Loading brings Bit down and goes by itself."""
+        loading = self.loading
+        if loading is None:
+            return
+        self.nothing_yet = self.snap is not None and not self.snap.sessions
+        if self.nothing_yet and self.workspace_mode == "canvas":
+            self.pet.wait_on(self.canvas.bottom_hud, 0.5)  # beside New Session
+        loading.list_shown()
+
+    def bit_landed(self) -> None:
+        """Bit on its floor, the first reading's flight over (or none flown): the window's own from here, with
+        what it had to say meanwhile."""
+        if self.closed:
+            return
+        self.pet.show()
+        if self.said_timer.isActive():
+            self.said_timer.start()  # its words from now on, as long as they were to stay
+        if self.nothing_yet:
+            self.say(NOTHING_YET, 20)
+        if self._pending_update is not None and self.snap is not None:
+            self.show_update_bubble(*self._pending_update)
+
+    def loading_over(self) -> None:
         if self.loading is not None:
-            if self.loading.with_bit and self.loading.isVisible():
-                had_sky_flight = self.loading._tick >= 4
-                if self.loading._tick >= 1 or self._pending_update is not None:
-                    launch_from = self.loading.bit_center_global()
-                    launch_scale = self.loading.bit_scale()
-                    trail_points = self.loading.bit_trail_global()
-                if had_sky_flight:
-                    self.loading.spawn_hud_fade()
-            self.loading.hide()
             self.loading.deleteLater()
             self.loading = None
-        self.pet.show()
-        if self._pending_update is not None:
-            ver, cmd = self._pending_update
-            self._pending_update = None
-            self.show_update_bubble(
-                ver, cmd, launch_from=launch_from, launch_scale=launch_scale, trail_points=trail_points
-            )
-        elif had_sky_flight and launch_from is not None:
-            self.pet.land_from_sky(
-                launch_from,
-                zoom_from=(launch_scale if launch_scale is not None else 0.8),
-                trail_points=trail_points,
-            )
 
     # --- narrowing --------------------------------------------------------------------------------
 
@@ -2976,16 +2973,12 @@ class MainWindow(QMainWindow):
         command: str,
         *,
         defer_while_loading: bool = False,
-        launch_from: QPoint | None = None,
-        launch_scale: float | None = None,
-        trail_points: list[tuple[QPoint, bool]] | None = None,
     ) -> None:
-        """Fly Bit into a warm spotlight close-up (breaking straight out of its distant acrobatic
-        loading flight if an update arrived during startup, or rushing in from deep space otherwise),
+        """Fly Bit into a warm spotlight close-up (once it is on its floor, if an update arrived during startup),
         then spring open the Obsidian UpdateBubble right above Bit's antenna."""
         if self.closed:
             return
-        if defer_while_loading and self.loading is not None and self.loading.isVisible():
+        if defer_while_loading and self.loading is not None and not self.loading.down:
             self._pending_update = (version, command)
             return
         self._pending_update = None
@@ -3010,10 +3003,7 @@ class MainWindow(QMainWindow):
             quick=True,
             hold_frames=460,
             zoom_to=zoom,
-            from_space=(launch_from is None),
-            start_global=launch_from,
-            zoom_from=(launch_scale if launch_scale is not None else (0.76 if launch_from is not None else None)),
-            trail_points=trail_points,
+            from_space=True,
         )
         sw, sh = round(bitpet.SPRITE_W * zoom), round(bitpet.SPRITE_H * zoom)
         anchor_rect = (QRect(target_local.x() - sw // 2, target_local.y() - sh // 2 + 4, sw, sh)

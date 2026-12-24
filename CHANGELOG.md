@@ -111,6 +111,11 @@
   have `Wake`: one line typed into its tab, at its prompt only, so that it listens again and reads its mail. Off,
   with the reason, where it is not certain which tab is its own. On Windows, for Claude Code and Antigravity.
 
+- **The first reading draws your Space.** Bit flies its figure eight over the empty window, and every session read is
+  left on it as a dot in its project's colour; with the list in, each dot flies to its place and becomes that
+  session's face, and Bit lands. The window is yours from that moment, and a key or a drag brings Bit down at once.
+  The panels show quiet bars meanwhile and the top bar how many are read; the old card, its percent and its glow are
+  gone. A reading that failed says why, with `Try again`. With motion off or Bit away nothing flies.
 - **"Update now" works with uv on Windows.** uv cannot write over a program that runs: the new version came, but
   the `tabmancer` command and the window's own were gone, and a second try said it had updated. The ones in use are
   moved aside first, "Updated" is said only when the new version is there and starts, and a command lost before is put

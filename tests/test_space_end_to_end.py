@@ -268,6 +268,7 @@ def test_space_end_to_end_mixed_teams_bus_codex_agy_and_bit(qapp, tmp_path, monk
         win.bit_asked()  # dismiss the non-acting startup banner so Bit is at rest for Poll 2
 
         space = win.teams.space
+        space.gathered_till = 0.0  # the first reading's heads are home: their words are up
         assert {"shop/lead", "shop/ui", "shop/api", "docs/lead", "docs/site", f"/{LONE_SID}"} <= set(space.space.nodes)
         assert space.flights == [] and space.user_shots == []
         assert space.mail == {}
