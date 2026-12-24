@@ -17,12 +17,13 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import marks
-from tabmancer.desktop import bitpet, frame, loading, main, teamgraph
+from tabmancer.desktop import bitpet, frame, loading, look, main, teamgraph
 from tabmancer.store import SESSIONS_STEP, TEAMS_STEP, Read
 
 STEP = 1 / 30
@@ -170,6 +171,23 @@ def flown_floor(shown):
 def feet(shown):
     at = shown.pet.at
     return at.center().x(), at.bottom() + 1
+
+
+def test_the_top_bar_is_seen_once_when_it_gets_its_width_after_the_list(qapp, window):
+    shown = window()
+    flown = shown.loading
+    step(shown, 1.0)
+    shown.reading_told(SESSIONS_STEP, 1, 9, Read("one", "blog", True))
+    shown.take(shown.store, snapshot(shown), False, "", more=True)
+    top = shown.canvas.top_hud
+    top.setGeometry(top.geometry().adjusted(-60, 0, 60, 0))  # its numbers came in
+    left = top.mapTo(shown, QPoint(4, top.height() // 2))
+    ground = shown.grab(QRect(left, QSize(1, 1))).toImage().pixelColor(0, 0)
+    assert ground.name() == QColor(look.GROUND).name()  # still the narrow one, widening, and nothing beside it
+    step(shown, STEP)
+    assert flown.top_now[0] == flown.rect_of(top)
+    step(shown, 0.4)
+    assert shown.grab(QRect(left, QSize(1, 1))).toImage().pixelColor(0, 0) != ground  # and there it is
 
 
 def test_a_reading_over_before_it_is_up_flies_one_eight_at_the_most(qapp, window):

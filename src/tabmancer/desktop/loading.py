@@ -445,6 +445,7 @@ class Loading(QWidget):
             self.take_off()
         elif not (self.flies or self.down):
             self.touch_down()
+        self.follow_top()
         moved = QRegion()
         if self.way is not None:
             moved = self.fly(dt)
@@ -579,6 +580,15 @@ class Loading(QWidget):
                 self.last_dot = (when, at)
 
     # --- the window under it -------------------------------------------------------------------------------
+
+    def follow_top(self) -> None:
+        """The top bar gets its last width a moment after the list is in: its picture as it is by now, or both show."""
+        if self.top_now is None:
+            return
+        top = self.win().canvas.top_hud
+        if self.rect_of(top) != self.top_now[0]:
+            self.update(self.top_now[0])
+            self.top_now = (self.rect_of(top), top.grab())
 
     def rect_of(self, widget: QWidget) -> QRect:
         return QRect(widget.mapTo(self.win(), QPoint(0, 0)), widget.size())
@@ -730,7 +740,8 @@ class Loading(QWidget):
         if self.top_was is None or self.top_now is None or since < 0 or k >= 1:
             return
         (small, was), (big, now) = self.top_was, self.top_now
-        p.fillRect(small.united(big), QColor(look.GROUND))
+        real = self.rect_of(self.win().canvas.top_hud)  # under the picture, wider or narrower till the next frame
+        p.fillRect(small.united(big).united(real), QColor(look.GROUND))
         box = QRectF(mix(small.left(), big.left(), k), big.top(), mix(small.width(), big.width(), k), big.height())
         p.setPen(QPen(QColor(look.LINE), 1))
         p.setBrush(QColor(look.CARD))
