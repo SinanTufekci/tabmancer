@@ -119,7 +119,7 @@ def test_a_very_long_message_is_left_to_its_listen(api, capfdbinary):
 
 def test_the_command_in_the_settings_wakes_with_exit_code_2_and_says_nothing_else(api, tmp_path):
     given = json.loads(teams.settings_file().read_text(encoding="utf-8"))["hooks"]
-    assert sorted(given) == ["Interrupt", "PreToolUse", "Stop"]
+    assert sorted(given) == ["Interrupt", "PermissionRequest", "PreToolUse", "Stop"]
     [hook] = given["Stop"][0]["hooks"]
     assert hook["asyncRewake"] is True and hook["timeout"] == wakehook.TIMEOUT
     assert given["Interrupt"][0]["matcher"] == "user"

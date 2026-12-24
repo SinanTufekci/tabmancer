@@ -12,7 +12,7 @@ import sys
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
@@ -557,6 +557,19 @@ COMMAND_BUILDERS = {
 SCRIPT_BUILDERS = {"iterm": iterm_script, "apple-terminal": apple_terminal_script}
 
 
+def _answerable(launch: Launch) -> Launch:
+    """The same, with the settings that let you answer its questions from tabmancer (asking); a team's member has them
+    in its own."""
+    from . import asking
+
+    if launch.cli != "claude" or launch.mode is Mode.ATTACH or launch.options[:1] == ("auth",) or "--settings" in launch.options:
+        return launch
+    try:
+        return replace(launch, options=(*launch.options, "--settings", str(asking.settings_file())))
+    except OSError:
+        return launch  # it opens all the same, and is answered in its tab
+
+
 def _note(launches: list[Launch]) -> None:
     """The caps of resumed sessions kept, so their next resume has the same (picks.note_opened)."""
     from .picks import note_opened  # picks builds on this module
@@ -580,11 +593,12 @@ def open_tabs(launches: list[Launch], window: str | None = None) -> list[str]:
     if any(launch.cli == "claude" for launch in launches):
         claudeupdate.before_opening()  # today's claude update first, when it is on
     _note(launches)
+    given = [_answerable(launch) for launch in launches]  # a line left to run by hand goes without
     kind = terminal_kind()
     if kind == "windows-terminal":
         fallback = window or _gui_window or ("0" if os.environ.get("WT_SESSION") else "new")
         grouped = _gui and not _gui_chosen and not window
-        windows = by_window(launches, fallback) if grouped else [(fallback, launches)]
+        windows = by_window(given, fallback) if grouped else [(fallback, given)]
         started = None
         for command in [line for name, group in windows for line in windows_terminal_commands(group, name)]:
             if started is not None:  # in their order: a team's lead, which comes last, opens last
@@ -599,7 +613,7 @@ def open_tabs(launches: list[Launch], window: str | None = None) -> list[str]:
         return []
     if kind in COMMAND_BUILDERS:
         failed = []
-        for launch, command in zip(launches, COMMAND_BUILDERS[kind](launches)):
+        for launch, command in zip(launches, COMMAND_BUILDERS[kind](given)):
             try:
                 ok = subprocess.run(command, check=False, capture_output=True, env=clean_env()).returncode == 0
             except OSError:
@@ -609,7 +623,7 @@ def open_tabs(launches: list[Launch], window: str | None = None) -> list[str]:
         return [shell_line(launch) for launch in failed]
     if kind in SCRIPT_BUILDERS:
         try:
-            result = subprocess.run(["osascript", "-e", SCRIPT_BUILDERS[kind](launches)], env=clean_env(),
+            result = subprocess.run(["osascript", "-e", SCRIPT_BUILDERS[kind](given)], env=clean_env(),
                                     check=False, capture_output=True)
             if result.returncode == 0:
                 return []
