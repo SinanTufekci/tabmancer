@@ -7,7 +7,7 @@ much more closely.
 
 **From 0.3.5 or older, update by hand this once: do not press its "Update now".** On Windows it can lose tabmancer's
 commands (uv) or tabmancer itself (pip). Close tabmancer, and terminals in which a team listens, then run the one you
-installed it with; each of them also mends one that was already lost:
+installed it with (those of uv and pip also bring back what was lost):
 
 - uv: `uv tool install --force "tabmancer[desktop]"` (`"tabmancer[desktop,terminal]"` with the terminal dashboard; uv keeps
   only the extras you name)
