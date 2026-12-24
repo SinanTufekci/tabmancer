@@ -309,10 +309,11 @@ class Legend(QWidget):
                 rows.append(row)
         return rows
 
+    def height_at(self, width: int) -> int:
+        return self.LINE * max(2, len(self._flow_lines(QFontMetricsF(look.ui_font(self.SIZE)), width))) + 6
+
     def _sync_height(self, width: int) -> None:
-        fm = QFontMetricsF(look.ui_font(self.SIZE))
-        rows = self._flow_lines(fm, width)
-        target = self.LINE * max(2, len(rows)) + 6
+        target = self.height_at(width)
         if self.minimumHeight() != target or self.maximumHeight() != target:
             self.setFixedHeight(target)
 
@@ -699,9 +700,10 @@ class Rail(QScrollArea):
 
     def height_in(self, most: int, width: int) -> int:
         """As tall as all its lines are at that width, or, where most is less, as the projects that fit whole are."""
-        sides = self.widget().layout().contentsMargins()
-        self.legend._sync_height(width - sides.left() - sides.right())
-        whole = self.widget().sizeHint().height()
+        column = self.widget().layout()
+        sides = column.contentsMargins()  # counted, not asked of the layout: it may still have an older width's height
+        whole = (sides.top() + int(self.projects.top_of(len(self.projects.rows))) + column.spacing()
+                 + self.legend.height_at(width - sides.left() - sides.right()) + sides.bottom())
         if whole <= most:
             return whole
         fit = [end for n in range(1, len(self.projects.rows) + 1) if (end := sides.top() + int(self.projects.top_of(n - 1)) + ROW) <= most]

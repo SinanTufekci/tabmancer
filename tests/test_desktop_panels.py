@@ -380,9 +380,19 @@ def test_a_project_wears_the_state_space_gives_its_most_urgent_session(qapp, wor
         qapp.processEvents()
 
 
-def test_projects_is_as_tall_as_its_lines_from_the_first_layout(qapp, world) -> None:
-    win = _open_window(qapp)
+@pytest.mark.parametrize("start", ["canvas", "classic"])
+def test_projects_is_as_tall_as_its_lines_from_the_first_layout(qapp, world, start) -> None:
+    win = _open_window(qapp, workspace=start)
     try:
+        if start == "classic":
+            win.resize(1660, 920)
+            qapp.processEvents()
+            win.apply_workspace("canvas", save=False)
+        for _ in range(3):  # the window lays the canvas out in one turn, the canvas its panels in the next
+            qapp.processEvents()
+        first = win.canvas.left_hud.height()
+        win.canvas.layout_huds()
+        assert first == win.canvas.left_hud.height()  # as the second layout has it
         for size in ((1660, 920), (1660, 1100)):
             win.resize(*size)
             qapp.processEvents()
