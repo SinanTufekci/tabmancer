@@ -55,6 +55,7 @@ from .. import (
     teams,
     toast,
     updates,
+    whatsnew,
 )
 from .. import viewmodel as VM
 from ..launch import Launch
@@ -460,6 +461,8 @@ class WindowFront(QObject):
         and the sessions to continue at their reset every DUE_SECONDS (Engine.due)."""
         window = self.window()
         window.engine.started()
+        if not window.demo and window.new_here is None:
+            window.new_here = whatsnew.first_start()  # before PyPI is asked: it tells an upgrade from a first install
         self.check_updates()
         window.every("check_updates", self.check_updates)
         window.engine.update_due()
@@ -503,7 +506,7 @@ class WindowFront(QObject):
         window = self.window()
         window.engine.newer(version, command)
         if not window.demo:
-            window.show_update_bubble(version, command, defer_while_loading=True)
+            window.show_update(version, command, defer_while_loading=True)
 
     def show_newer(self, version: str) -> None:
         """Beside the name in the top bar while the window is open, as the terminal's top bar has it."""

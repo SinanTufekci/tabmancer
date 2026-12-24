@@ -125,7 +125,7 @@ def test_what_goes_wrong_aside_leaves_the_installed_one_alone(world):
     world.fails = True
     world.updater.start()
     failed = world.until("failed")
-    assert failed.why == "no network" and failed.command == 'uv tool install --force "tabmancer[desktop]"'
+    assert not failed.touched and failed.why == "no network" and failed.command == 'uv tool install --force "tabmancer[desktop]"'
     world.fails, world.starts = False, ("", "ImportError: no Qt")
     world.said.clear()
     world.updater.start()
@@ -140,6 +140,7 @@ def test_a_swap_that_fails_keeps_the_window_open(world):
     world.updater.restart(lambda: pytest.fail("the window was closed"))
     failed = world.until("failed")
     assert (failed.why, failed.command) == ("Still at 0.3.3. denied", "the command")
+    assert failed.touched and failed.asked
 
 
 def test_the_folder_cleared_by_another_tabmancer_is_a_plain_failure(world):

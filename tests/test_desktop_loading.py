@@ -315,25 +315,16 @@ def test_a_failure_stays_through_the_tries_and_bit_stands_on_it(qapp, window):
 def test_an_update_found_meanwhile_is_told_once_bit_is_down(qapp, window):
     shown = window()
     step(shown, 1.6)
-    shown.show_update_bubble("0.9.0", "uv tool upgrade tabmancer", defer_while_loading=True)
-    assert shown._update_bubble is None
+    shown.show_update("0.9.0", "uv tool upgrade tabmancer", defer_while_loading=True)
+    assert shown._update_card is None
     shown.take(shown.store, snapshot(shown), False, "", more=True)
     step(shown, 0.5)
-    assert shown._update_bubble is None
+    assert shown._update_card is None
     step(shown, 4.0)
-    assert shown._pending_update is None and shown._update_bubble is not None
-    bubble = shown._update_bubble
-    bubble.pop_in(steps=4)
-    height = bubble.y()
-    bubble.anchor_over()
-    assert abs(bubble.y() - height) <= 2  # it never drops onto Bit
-    for _ in range(5):
-        bubble.step_pop()
-    assert bubble._pop == 1.0
-    bubble.celebrated.emit()
-    assert shown.pet.life.hover_spin == 18
-    bubble.dismiss()
-    assert shown._update_bubble is None and shown._update_spotlight is None
+    assert shown._pending_update is None and shown._update_card is not None
+    assert shown._update_card.telling().title == "tabmancer 0.9.0 is out"
+    shown._update_card.put_away()
+    assert shown._update_card is None
 
 
 def test_only_what_moves_is_drawn_again(qapp, window):

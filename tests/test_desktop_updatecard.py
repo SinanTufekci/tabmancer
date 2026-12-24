@@ -1,0 +1,251 @@
+"""The update's card (updatecard.py): what it says at each stage, where it stands, and Bit in it or on it."""
+
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):
+    import importlib
+
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QWidget
+
+from tabmancer import updates, updating, whatsnew
+from tabmancer.desktop import bitpet, frame, look, main, teamgraph, updatecard
+
+NEWS = ("Teams keep their places.", "Bit helps with the update.")
+BY_HAND = 'uv tool install --force "tabmancer[desktop]"'
+
+
+def now(stage: str, **more) -> updating.Progress:
+    return updating.Progress(stage, "9.9.9", **more)
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-tests"])
+
+
+@pytest.fixture(autouse=True)
+def quiet(monkeypatch, tmp_path):
+    """Nothing is upgraded, no page opened, no animation waited for."""
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(updates, "upgrade_argv", lambda: ["uv", "tool", "upgrade", "tabmancer"])
+    monkeypatch.setattr(updating.Updater, "start", lambda self: setattr(self, "progress", now("preparing", can_cancel=True)))
+    monkeypatch.setattr(teamgraph, "motion", lambda: "calm")
+
+
+@pytest.fixture
+def window(qapp):
+    made = []
+    with frame.made_up_world(True):
+        def make(width=1500, height=900, workspace="canvas"):
+            shown = main.MainWindow(start=False, demo=True, workspace=workspace)
+            made.append(shown)
+            shown.resize(width, height)
+            shown.show()
+            shown.poll()
+            deadline = time.monotonic() + 20
+            while (shown.waiting or shown.loading is not None) and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            assert shown.loading is None
+            return shown
+
+        yield make
+        for shown in made:
+            shown.settle()
+            shown.close()
+            shown.deleteLater()
+        qapp.processEvents()
+
+
+def test_what_it_says_at_each_stage():
+    def said(stage, **more):
+        return updatecard.telling(now(stage, **more), "the command")
+
+    offer = said("")
+    assert offer.title == "tabmancer 9.9.9 is out" and offer.buttons == ("Update", "What is new", "Later")
+    by_hand = updatecard.telling(now(""), "pip install -U tabmancer", can=False)
+    assert by_hand.buttons[0] == "Copy" and by_hand.command == "pip install -U tabmancer"
+    assert said("preparing", can_cancel=True).beside == ("Hide", "Cancel")
+    ready = said("ready", can_cancel=True, news=NEWS)
+    assert ready.title == "9.9.9 is ready" and ready.buttons[0] == "Restart now" and not ready.lines
+    assert said("ready").title == "9.9.9 is in place"  # pip and pipx put it there first
+    assert said("swapping", asked=True).beside == () and said("swapping").beside == ("Hide",)
+    early = said("failed", why="no network", command=BY_HAND)
+    assert early.why == "no network" and early.command == BY_HAND and "Nothing was changed" in early.under
+    late = said("failed", why="denied", command=BY_HAND, touched=True)
+    assert "could not be put in place" in late.title and "Nothing was changed" not in late.under
+    assert late.buttons == ("Copy", "Later")
+    assert "Nothing was changed" in said("cancelled").under and said("cancelled").buttons == offer.buttons
+
+
+def test_what_is_downloaded_is_told_in_few_words():
+    part = updating.Part
+    few = updatecard.small_ones((part("tabmancer", 1.0, True), part("pyside6-essentials", 78.0), part("shiboken6", 0.5, True),
+                                 part("textual", 2.0), part("rich", 0.3, True)))
+    assert few == (part("tabmancer", 1.0, True), part("Qt", 78.5), part("2 small ones", 2.3))
+    assert updatecard.small_ones((part("textual", 2.0),)) == (part("textual", 2.0),)
+
+
+def test_its_buttons_and_how_far_up_it_grows(qapp):
+    host = QWidget()
+    host.resize(340, 700)
+    updater = updating.Updater("9.9.9", lambda _now: None)
+    asked, called, closed = [], [], []
+    updater.cancel = lambda: called.append(True)
+    card = updatecard.UpdateCard(host, look.ACCENT, updater, command="the command", motion="off")
+    card.restart.connect(lambda: asked.append(True))
+    card.closed.connect(lambda: closed.append(True))
+    card.place(328, 688)
+    card.open()
+    host.show()
+    assert card.geometry().bottom() == 687 and card.scene is None
+    card.buttons["Update"].click()
+    assert card.now.stage == "preparing" and card.scene is not None  # Bit is in it now
+    card.buttons["Cancel"].click()
+    assert called == [True]
+    card.tell(now("ready", news=NEWS))
+    short = card.height()
+    card.buttons["What is new"].click()
+    assert card.height() > short and card.geometry().bottom() == 687  # upwards
+    card.buttons["Restart now"].click()
+    assert asked == [True]
+    card.tell(now("swapping", asked=True))
+    assert not card.buttons
+    card.put_away()
+    assert not closed  # not in these seconds
+    card.tell(now("failed", why="denied", command=BY_HAND, touched=True, asked=True))
+    card.buttons["Copy"].click()
+    assert QApplication.clipboard().text() == BY_HAND
+    assert not card.grab().isNull()
+    card.place(328, 688, 500)
+    assert card.scene is None  # no room for it: the words alone
+    card.buttons["Later"].click()
+    assert closed == [True] and not card.isVisible()
+    host.deleteLater()
+
+
+def test_it_stands_on_the_bar_under_the_right_column_and_beside_the_preview(qapp, window):
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    card, canvas = shown._update_card, shown.canvas
+    column = canvas.activity_hud.geometry()
+    assert (card.geometry().left(), card.geometry().right()) == (column.left(), column.right())
+    assert card.geometry().bottom() < canvas.zoom_hud.y() and card.y() > column.bottom()
+    canvas.open_preview()
+    qapp.processEvents()
+    qapp.processEvents()
+    assert card.geometry().right() < canvas.right_hud.x()
+    canvas.close_preview()
+    canvas.set_mode("list")
+    qapp.processEvents()
+    qapp.processEvents()
+    shown.update_told(now("ready"))
+    assert card.scene is None  # over the table's rows: the words alone
+
+
+def test_the_windows_bit_is_out_of_sight_while_it_is_in_the_card(qapp, window):
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    card, pet = shown._update_card, shown.pet
+    assert [floor[0] for floor in shown.canvas_extra_floors()] == [card.objectName()]
+    shown.update_told(now("ready"))
+    assert card.scene is not None and not pet.isVisible() and shown.canvas_extra_floors() == []
+    shown.say("Something to say.", 5)
+    speech = pet.stage.speech
+    assert speech.isVisible() and speech.geometry().bottom() <= card.y() + 1  # over the card
+    shown.bit_reacts("alert", next(iter(shown.snap.sessions)))
+    assert card.scene is None and pet.isVisible() and pet.seat is None  # it goes there
+    shown.update_told(now("restart_waits"))
+    assert card.scene is not None and not pet.isVisible()
+    shown.back()  # Esc
+    assert shown._update_card is None and pet.isVisible() and pet.seat is None and not shown.closed
+
+
+def test_put_away_it_comes_back_when_it_is_ready_and_when_asked(qapp, window, monkeypatch):
+    monkeypatch.setattr(updates, "check_now", lambda: pytest.fail("PyPI asked, with an update under way"))
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    shown._update_card.buttons["Update"].click()
+    shown._update_card.buttons["Hide"].click()
+    assert shown._update_card is None
+    shown.update_told(now("trying"))
+    assert shown._update_card is None
+    shown.updater.progress = now("ready", news=NEWS)
+    shown.update_told(shown.updater.progress)
+    assert shown._update_card.telling().title == "9.9.9 is in place"
+    shown._update_card.buttons["Later"].click()
+    assert "9.9.9" in shown.update_action.text()
+    shown.check_updates_now()
+    assert shown._update_card.now.stage == "ready"
+
+
+def test_restart_now_goes_through_the_window(qapp, window, monkeypatch):
+    placed = []
+    shown = window()
+    monkeypatch.setattr(shown, "quit_key", lambda: placed.append(shown.reopening))
+
+    def restart(close):
+        shown.updater.progress = now("swapping", asked=True)
+        close()
+
+    shown.show_update("9.9.9", "the command")
+    shown.updater.restart = restart
+    shown.update_told(now("ready"))
+    shown._update_card.buttons["Restart now"].click()
+    assert placed == [True] and shown._update_card.now.stage == "swapping"
+    shown.reopening = False
+
+
+def test_a_versions_first_start_tells_what_is_new_before_what_is_newer(qapp, window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(whatsnew, "first_start", lambda: asked.append("first") or ("9.9.8", NEWS))
+    shown = window()
+    monkeypatch.setattr(shown.front, "check_updates", lambda: asked.append("PyPI"))
+    monkeypatch.setattr(shown.engine, "started", lambda: None)
+    monkeypatch.setattr(shown.engine, "update_due", lambda: None)
+    monkeypatch.setattr(shown, "every", lambda *_: None)
+    monkeypatch.setattr(shown, "demo", False)
+    shown.front.start_acting()
+    monkeypatch.setattr(shown, "demo", True)
+    assert asked == ["first", "PyPI"] and shown.new_here == ("9.9.8", NEWS)
+    shown._pending_update = ("9.9.9", "the command")
+    shown.bit_landed()
+    card = shown._update_card
+    assert card.telling().title == "New in 9.9.8" and card.telling().lines == NEWS and card.scene is None
+    card.buttons["Got it"].click()
+    assert shown._update_card.telling().title == "tabmancer 9.9.9 is out"
+
+
+def test_with_bit_away_the_card_is_words_only(qapp, window):
+    bitpet.save_way("pixels")
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    shown.update_told(now("ready"))
+    assert shown._update_card.scene is not None
+    shown.pet.way = "away"
+    shown.motion_changed()
+    assert shown._update_card.scene is None
+
+
+def test_bits_words_are_over_its_seat_only_while_it_has_one(qapp, window):
+    shown = window()
+    pet, speech = shown.pet, shown.pet.stage.speech
+    pet.say("Hello.")
+    assert speech.isVisible()
+    pet.hide()
+    assert not speech.isVisible()  # hidden, with no seat: as ever
+    pet.seat = shown.canvas.bottom_hud.geometry()
+    pet.speak()
+    assert speech.isVisible() and abs(speech.geometry().center().x() - pet.seat.center().x()) < 6
+    pet.seat = None
+    pet.show()

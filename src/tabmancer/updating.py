@@ -52,6 +52,8 @@ class Progress:
     why: str = ""  # failed: one line
     command: str = ""  # failed: what to run by hand
     news: tuple[str, ...] = ()  # what is new, once the new version is here
+    asked: bool = False  # 'Restart now' was pressed: the window closes and comes back once it is in place
+    touched: bool = False  # the installed version was being replaced (failed: it may not be whole)
     since: float = field(default_factory=time.time, compare=False)  # when this stage began
 
     @property
@@ -96,7 +98,7 @@ class Updater:
             if self.progress.stage not in ("", "failed", "cancelled"):
                 return
             self._called_off = self._swapped = False
-            self.progress = replace(self.progress, stage="preparing", since=time.time())
+            self.progress = replace(self.progress, stage="preparing", since=time.time(), touched=False)
         self._thread(self._prepare)
 
     def cancel(self) -> None:
@@ -116,13 +118,14 @@ class Updater:
         with self._lock:
             if self.progress.stage not in ("ready", "restart_waits") or self._called_off:
                 return
-            self.progress = replace(self.progress, stage="restarting" if self._swapped else "swapping", since=time.time())
+            self.progress = replace(self.progress, stage="restarting" if self._swapped else "swapping", since=time.time(),
+                                    asked=True, touched=True)
         self._thread(self._put_in_place, close)
 
     def stayed(self) -> None:
         """The window was not closed after all (a handover waits in it)."""
         if self.progress.stage == "restarting":
-            self._say("restart_waits")
+            self._say("restart_waits", asked=False)
 
     # --- how it is done -------------------------------------------------------------------------------------------
 
@@ -153,11 +156,11 @@ class Updater:
             self._drop()
 
     def _get_ready(self) -> object:
-        clean = {"why": "", "command": "", "news": (), "parts": ()}
+        clean = {"why": "", "command": "", "news": (), "parts": (), "asked": False, "touched": False}
         if updates.upgrade_argv() is None:
             return self._failed("This install is not one tabmancer can upgrade.", updates.upgrade_command() or "")
         if not aside():
-            self._say("swapping", **clean)
+            self._say("swapping", **(clean | {"touched": True}))
             return self._upgraded("ready")
         if _fixed():
             return self._failed(f"tabmancer was installed as the fixed version {__version__}, so uv keeps it there.")

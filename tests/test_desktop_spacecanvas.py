@@ -671,8 +671,8 @@ def test_canvas_node_pins_persist_in_frame(tmp_path, monkeypatch) -> None:
     assert frame.load_canvas_pins() == {}
 
 
-def test_quick_tour_and_update_bubble_lifecycle(qapp, tmp_path, monkeypatch) -> None:
-    """Quick Tour steps cleanly through all cards and persists tutorial_seen; UpdateBubble opens and dismisses."""
+def test_quick_tour_and_update_card_lifecycle(qapp, tmp_path, monkeypatch) -> None:
+    """Quick Tour steps cleanly through all cards and persists tutorial_seen; the update's card opens, and Esc puts it away."""
     from tabmancer.desktop import frame, tour
     from tabmancer.desktop import main as desktop_main
 
@@ -696,12 +696,12 @@ def test_quick_tour_and_update_bubble_lifecycle(qapp, tmp_path, monkeypatch) -> 
             qapp.processEvents()
             assert win._tour is None
 
-            win.show_update_bubble("9.9.9", "uv tool upgrade tabmancer")
-            assert win._update_bubble is not None and win._update_bubble.isVisible()
-            assert "9.9.9" in win._update_bubble.title_lbl.text()
-            win._update_bubble.dismiss()
+            win.show_update("9.9.9", "uv tool upgrade tabmancer")
+            assert win._update_card is not None and win._update_card.isVisible()
+            assert "9.9.9" in win._update_card.telling().title
+            win.back()  # Esc
             qapp.processEvents()
-            assert win._update_bubble is None
+            assert win._update_card is None and not win.closed
         finally:
             win.settle()
             win.close()

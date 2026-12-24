@@ -3428,6 +3428,7 @@ class Pet(QWidget):
         self.way = "pixels"
         self.motion = "full"
         self.at = QRect()  # where Bit is drawn on the window: none away, out of sight or with no stage
+        self.seat: QRect | None = None  # hidden, but drawn there by another part of the window: its words are over it
         self.shown: tuple | None = None
         self.carried: QPixmap | None = None  # a card's picture Bit carries
         self.held: tuple[QRect, float] | None = None  # where it is drawn, and how clear
@@ -3507,9 +3508,12 @@ class Pet(QWidget):
         if stage is None:
             return
         area = stage.area()
-        if (self.speech is None or not self.isVisible() or area.isNull()
+        if (self.speech is None or not (self.isVisible() or self.seat) or area.isNull()
                 or self.life.in_closeup()):
             stage.hush()
+            return
+        if self.seat:
+            stage.speak(*self.speech, self.seat)
             return
         over = self.at if not self.at.isNull() else QRect(area.x() + 2 * BUBBLE_EDGE, area.bottom() + 1 - SPRITE_H,
                                                           SPRITE_W, SPRITE_H)

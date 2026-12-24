@@ -280,7 +280,6 @@ def test_tour_overlay_uses_dynamic_accent_and_left_rail_anchor(qapp, tmp_path, m
 def test_legend_wraps_when_narrow_and_tour_bubbles_clamp_to_narrow_parent(qapp) -> None:
     from PySide6.QtWidgets import QWidget
 
-    from tabmancer import updating
     from tabmancer.desktop import tour
 
     legend = rail.Legend()
@@ -304,24 +303,8 @@ def test_legend_wraps_when_narrow_and_tour_bubbles_clamp_to_narrow_parent(qapp) 
     assert overlay.width() <= 340 - 28
     assert overlay.x() >= 14 and overlay.x() + overlay.width() <= host.width() - 14
 
-    bubble = tour.UpdateBubble(host, look.ACCENT, "9.9.9", "uv tool upgrade tabmancer")
-    bubble.anchor_over()
-    assert bubble.width() <= 340 - 28
     assert not overlay.grab().isNull()
-    assert not bubble.grab().isNull()
-    by_hand = 'uv tool install --force "tabmancer[desktop]"'
-    bubble.show_progress(updating.Progress("failed", "9.9.9", why="Still at 0.3.3. no network", command=by_hand))
-    assert "did not work" in bubble.title_lbl.text() and "no network" in bubble.detail_lbl.text()
-    assert bubble.cmd_lbl.text() == bubble.command == by_hand and bubble.update_btn.text() == "Copy command"
-    bubble.show_progress(updating.Progress("preparing", "9.9.9", (updating.Part("pyside6-essentials", 78.1),), True))
-    assert "pyside6-essentials 78.1 MB" in bubble.detail_lbl.text() and bubble.update_btn.text() == "Cancel"
-    bubble.show_progress(updating.Progress("swapping", "9.9.9"))
-    assert not bubble.update_btn.isEnabled() and not bubble.later_btn.isEnabled()
-    bubble.show_progress(updating.Progress("ready", "9.9.9", news=("Teams keep their places.",)))
-    assert "is ready" in bubble.title_lbl.text() and "Teams keep their places." in bubble.detail_lbl.text()
-    assert bubble.update_btn.isEnabled() and bubble.update_btn.text() == "Restart now"
     overlay.deleteLater()
-    bubble.deleteLater()
     host.close()
     host.deleteLater()
     qapp.processEvents()

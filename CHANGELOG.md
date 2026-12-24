@@ -132,6 +132,10 @@
 - **An update is got ready while you work.** With uv, `Update now` fetches the new version into a folder aside and
   starts it there once, with `Cancel` all the way; only `Restart now` puts it in place, closes the window and opens it
   again. `Later` changes nothing. pip and pipx have no such folder: they upgrade first, then it waits for the restart.
+- **The update has a card of its own** at the lower right, over nothing you read: what is being fetched, `Hide` while it
+  goes on, `Restart now` or `Later` once it is ready, and what is new, before the restart and once after it. One that
+  did not come says why, whether anything was changed and the command to run by hand. Nothing is dimmed any more, and
+  Bit no longer flies up large to tell of it.
 - **An older Antigravity session no longer stays at work after it answered**: its transcript names a tool's result
   after the tool, and only two such names were known.
 - **"Update now" works with uv on Windows.** uv cannot write over a program that runs: the new version came, but

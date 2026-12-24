@@ -144,6 +144,7 @@ from . import (
     tour,
     tray,
     unifiednew,
+    updatecard,
 )
 from .backgrounds import OPEN, BackgroundDialog, Jobs
 from .board import Board
@@ -162,7 +163,7 @@ from .opening import Opener
 from .rail import Rail, TokensPanel
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .spacebubble import AnswerCard
-from .spacecanvas import ActivityItem, SpaceCanvas, session_project_name
+from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
 from .stats import StatsDialog
 from .summaries import Summarizer
 from .table import Table, drawer_key
@@ -452,6 +453,7 @@ class FilterBox(QLineEdit):
 
 class MainWindow(QMainWindow):
     update_moved = Signal(object)  # updating.Progress, from the update's thread
+    update_placed = Signal()  # the new version is in place, from there too: the window closes and comes back
     quit_now = Signal()  # tabmancer quit (the window closed for good, not to the tray): run ends the app
 
     def __init__(self, *, store: Callable[[], DashboardStore] = watching_store, poll_ms: int = POLL_MS,
@@ -490,10 +492,13 @@ class MainWindow(QMainWindow):
         self.shortcutter: threading.Thread | None = None  # Settings ▸ Desktop shortcut being made
         self._update_checker: threading.Thread | None = None
         self._tour: tour.TourOverlay | None = None
-        self._update_bubble: tour.UpdateBubble | None = None
-        self.updater: updating.Updater | None = None  # the update asked for: it outlives its bubble
+        self._update_card: updatecard.UpdateCard | None = None
+        self._update_command = ""  # what upgrades by hand
+        self.new_here: tuple[str, tuple[str, ...]] | None = None  # what is new, at a version's first start
+        self.updater: updating.Updater | None = None  # the update asked for: it outlives its card
+        self.update_moved.connect(self.update_told)
+        self.update_placed.connect(self.restart_for_update)
         self.reopening = False  # 'Restart now': once closed, the window opens again (run)
-        self._update_spotlight: tour.UpdateSpotlight | None = None
         self._pending_update: tuple[str, str] | None = None
         self.nothing_yet = False  # the first reading found no session
         self.opener = Opener(self, update=not demo)  # Enter, j and m: what they keep, and their threads
@@ -670,6 +675,7 @@ class MainWindow(QMainWindow):
             self, self.bit_area, [*docks.values(), *self.canvas.bit_perches()],
             extra_floors=self.canvas_extra_floors,
         ))
+        self.pet.stage.moved.connect(self.place_update_card)
         self.listing = False  # the Table being listed again (refilter): a pick it makes is its own
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
         docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
@@ -1108,6 +1114,7 @@ class MainWindow(QMainWindow):
         check_upd.setToolTip("Ask PyPI right now whether a newer tabmancer release is available")
         check_upd.triggered.connect(self.check_updates_now)
         helping.addAction(check_upd)
+        self.update_action = check_upd
         helping.addSeparator()
         about = QAction(f"tabmancer {__version__}", self)
         about.setEnabled(False)
@@ -1173,6 +1180,7 @@ class MainWindow(QMainWindow):
         new = self.pet.set_questions(asked, {s.session_id for s in snap.sessions.values() if s.exit is Exit.RUNNING},
                                      self.spot_of)
         if new:
+            self.free_bit()
             words = self.front.question_of(new[0]) if len(new) == 1 else f"{len(asked)} are asking you"
             if (self.pet.speech or ("",))[0] != words:  # not said yet: the note of one that was at work says it
                 self.say(words, 10)
@@ -1228,8 +1236,10 @@ class MainWindow(QMainWindow):
             self.said_timer.start()  # its words from now on, as long as they were to stay
         if self.nothing_yet:
             self.say(NOTHING_YET, 20)
-        if self._pending_update is not None and self.snap is not None:
-            self.show_update_bubble(*self._pending_update)
+        if self.new_here is not None:
+            self.open_update_card(self.new_here)  # a newer one found meanwhile: after it (update_card_closed)
+        elif self._pending_update is not None and self.snap is not None:
+            self.show_update(*self._pending_update)
 
     def loading_over(self) -> None:
         if self.loading is not None:
@@ -1634,7 +1644,7 @@ class MainWindow(QMainWindow):
 
     def back(self) -> None:
         """Esc: the words cleared, else those picked together in Space let go, else Canvas preview closed, else the
-        Teams panel's focus let go, else a card's narrowing, else the project's; with nothing to clear, the window closes."""
+        update's card put away, else the Teams panel's focus let go, else a card's narrowing, else the project's; with nothing to clear, the window closes."""
         step = VM.back_step(
             bool(self.words) or self.filter_box.hasFocus() or self.canvas.top_hud.search_input.hasFocus(),
             self.card,
@@ -1648,6 +1658,8 @@ class MainWindow(QMainWindow):
             self.canvas_let_go()
         elif self.workspace_mode == "canvas" and self.canvas.preview_open:
             self.canvas.close_preview()
+        elif self._update_card is not None:
+            self._update_card.put_away()  # not in the seconds it is put in place: nothing then
         elif self.teams.space.focused is not None:
             self.teams.space.fit()
         elif step == "card" and self.card is not None:
@@ -2271,6 +2283,8 @@ class MainWindow(QMainWindow):
         self.teams.set_motion(teamgraph.motion())
         self.table.set_motion(teamgraph.motion())
         self.pet.set_motion(teamgraph.motion())
+        if self._update_card is not None:
+            self._update_card.set_motion(teamgraph.motion(), self.pet.way != "away")
 
     def bit_key(self) -> None:
         """b: Bit lively, calm or away, in turn, as the terminal's b (one choice for both: config.json "mascot");
@@ -2290,6 +2304,7 @@ class MainWindow(QMainWindow):
         the ones in sight (bitpet.mood), as the terminal's."""
         if self.snap is not None and session_id in self.snap.hidden:
             return
+        self.free_bit()
 
         def where_now() -> QRect | None:
             return self.spot_of(session_id)
@@ -2934,12 +2949,7 @@ class MainWindow(QMainWindow):
         self.fit_accounts()
         if self._tour is not None and self._tour.isVisible():
             self._tour.reposition()
-        if self._update_spotlight is not None and self._update_spotlight.isVisible():
-            self._update_spotlight.setGeometry(self.rect())
-            if not self.pet.at.isNull():
-                self._update_spotlight.set_focus(QPointF(self.pet.at.center()))
-        if self._update_bubble is not None and self._update_bubble.isVisible():
-            self._update_bubble.anchor_over(self.pet.at if not self.pet.at.isNull() else None)
+        self.place_update_card()
 
     def start_tour(self) -> None:
         """Open (or reopen) the interactive 5-step Quick Tour over the window."""
@@ -2961,7 +2971,11 @@ class MainWindow(QMainWindow):
             frame.save_tutorial_seen(True)
 
     def check_updates_now(self) -> None:
-        """Help ▸ Check for updates…: ask PyPI on a worker thread and let Bit announce any newer release."""
+        """Help ▸ Check for updates…: ask PyPI on a worker thread and let Bit announce any newer release. One under way,
+        or ready: its card again."""
+        if self.updater is not None and self.updater.progress.stage not in updatecard.OVER:
+            self.open_update_card()
+            return
         if self._update_checker is not None and self._update_checker.is_alive():
             self.say("Already checking PyPI for updates…", 3)
             return
@@ -2984,100 +2998,140 @@ class MainWindow(QMainWindow):
             return
         if is_newer:
             self.front.show_newer(found)
-            self.show_update_bubble(found, cmd or "uv tool upgrade tabmancer")
+            self.show_update(found, cmd or "uv tool upgrade tabmancer")
             return
         self.say(f"You're on the latest tabmancer ({__version__}).", 5, look.GREEN)
 
-    def show_update_bubble(
-        self,
-        version: str,
-        command: str,
-        *,
-        defer_while_loading: bool = False,
-    ) -> None:
-        """Fly Bit into a warm spotlight close-up (once it is on its floor, if an update arrived during startup),
-        then spring open the Obsidian UpdateBubble right above Bit's antenna."""
+    def show_update(self, version: str, command: str, *, defer_while_loading: bool = False) -> None:
+        """A newer tabmancer is out: its card (updatecard), once Bit is on its floor (found during the first reading).
+        command: what upgrades by hand."""
         if self.closed:
             return
         if defer_while_loading and self.loading is not None and not self.loading.down:
             self._pending_update = (version, command)
             return
         self._pending_update = None
-        if self._update_bubble is not None:
-            self._update_bubble.dismiss()
-        if self._update_spotlight is not None:
-            self._update_spotlight.fade_out()
-            self._update_spotlight = None
-        if getattr(self, "_update_wait", None) is not None:
-            self._update_wait.stop()
-            self._update_wait = None
-        zoom = 2.35
-        target_local = QPoint(self.width() // 2, max(295, int(self.height() * 0.70)))
-        target_global = self.mapToGlobal(target_local)
-        spotlight = tour.UpdateSpotlight(self, self.accent)
-        spotlight.set_focus(QPointF(target_local))
-        self._update_spotlight = spotlight
-        spotlight.fade_in()
-        flew = self.pet.fly_to(
-            target_global,
-            exact=True,
-            quick=True,
-            hold_frames=460,
-            zoom_to=zoom,
-            from_space=True,
-        )
-        sw, sh = round(bitpet.SPRITE_W * zoom), round(bitpet.SPRITE_H * zoom)
-        anchor_rect = (QRect(target_local.x() - sw // 2, target_local.y() - sh // 2 + 4, sw, sh)
-                       if flew else (self.pet.at if not self.pet.at.isNull() else None))
-        if self.updater is None or self.updater.progress.stage in ("", "failed", "cancelled"):
+        if self.updater is None or self.updater.progress.stage in updatecard.OVER:
             self.updater = updating.Updater(version, self.update_moved.emit)
-        bubble = tour.UpdateBubble(self, self.accent, version, command, self.updater)
-        bubble.show_progress(self.updater.progress)  # one got ready before "Later"
-        self.update_moved.connect(bubble.show_progress)
-        bubble.restart.connect(self.restart_for_update)
-        bubble.closed.connect(self._update_bubble_closed)
-        bubble.celebrated.connect(self.pet.celebrate_closeup)
-        self._update_bubble = bubble
-        bubble.anchor_over(anchor_rect)
-        if not flew:
-            bubble.show()
-            bubble.raise_()
-            if self.pet.stage is not None:
-                self.pet.stage.raise_all()
-            return
+        self._update_command = command
+        self.open_update_card()
+
+    def open_update_card(self, new: tuple[str, tuple[str, ...]] | None = None) -> None:
+        """The card of the update there is, at the stage it is in; new: what is new in this version instead, told once."""
+        if self._update_card is not None:
+            if new is None and self._update_card.new is None and self._update_card.updater is self.updater:
+                self._update_card.raise_()
+                return
+            self._update_card.put_away()
+        card = updatecard.UpdateCard(self, self.accent, self.updater, command=self._update_command, new=new,
+                                     motion=teamgraph.motion(), with_bit=self.pet.way != "away")
+        card.restart.connect(self.put_update_in_place)
+        card.closed.connect(self.update_card_closed)
+        card.seated.connect(self.bit_seated)
+        card.moved.connect(self.update_card_moved)
+        card.grower.finished.connect(self.bit_to_update_card)
+        self._update_card = card
+        self.place_update_card()
+        card.open()
         if self.pet.stage is not None:
             self.pet.stage.raise_all()
-        wait = QTimer(self)
-        wait.setInterval(25)
+        if card.motion != "full":
+            self.bit_to_update_card()
 
-        def _check_arrival() -> None:
-            if self._update_bubble is not bubble or self.closed:
-                wait.stop()
-                return
-            if self.pet.life.arrived_at_hover() or self.pet.life.action != "hover":
-                wait.stop()
-                self._update_wait = None
-                if not self.pet.at.isNull():
-                    bubble.anchor_over(self.pet.at)
-                    if self._update_spotlight is not None:
-                        self._update_spotlight.set_focus(QPointF(self.pet.at.center()))
-                bubble.pop_in()
-                if self.pet.stage is not None:
-                    self.pet.stage.raise_all()
+    def place_update_card(self) -> None:
+        """In the empty part of the right column, on the bars under it; left of the Preview while that is open. Over the
+        list, and in the classic window's Sessions panel, only its words, in the lower corner: a scene would cover rows."""
+        card = self._update_card
+        if card is None:
+            return
+        if self.workspace_mode == "canvas":
+            canvas = self.canvas
+            at = canvas.mapTo(self, QPoint(0, 0))
+            right, floor, top = canvas.width() - MARGIN, canvas.height() - MARGIN, SKY_TOP
+            if canvas.right_hud.isVisibleTo(canvas):
+                right = canvas.right_hud.x() - MARGIN
+            for bar in (canvas.zoom_hud, canvas.bottom_hud, canvas.many_hud):
+                if bar.isVisibleTo(canvas) and bar.x() < right and bar.geometry().right() > right - card.wide:
+                    floor = min(floor, bar.y() - MARGIN)
+            up = canvas.activity_hud
+            if up.isVisibleTo(canvas) and up.geometry().right() > right - card.wide:
+                top = up.geometry().bottom() + 1 + MARGIN
+            if canvas.mode != "space":
+                top = floor
+            card.place(at.x() + right, at.y() + floor, at.y() + top)
+            return
+        dock = self.docks["Sessions"]
+        within = dock.geometry() if dock.isVisibleTo(self) and not dock.isFloating() else self.bit_area()
+        card.place(within.right() - MARGIN, within.bottom() - MARGIN, within.bottom() - MARGIN)
 
-        wait.timeout.connect(_check_arrival)
-        self._update_wait = wait
-        wait.start()
+    def update_card_moved(self) -> None:
+        """The card grows or moves: its upper edge is a floor for Bit, and Bit's words go with it."""
+        card = self._update_card
+        if card is None or self.pet.stage is None:
+            return
+        if card.scene is not None:
+            self.pet.seat = card.bit_at()
+            self.pet.speak()
+        else:
+            self.pet.stage.later.start()  # the floors read again
 
-    def _update_bubble_closed(self) -> None:
-        if getattr(self, "_update_wait", None) is not None:
-            self._update_wait.stop()
-            self._update_wait = None
-        self._update_bubble = None
-        if self._update_spotlight is not None:
-            self._update_spotlight.fade_out()
-            self._update_spotlight = None
-        self.pet.end_closeup()
+    def bit_to_update_card(self) -> None:
+        """Bit onto the card's upper edge, while it says something new and has no Bit in it."""
+        card, pet = self._update_card, self.pet
+        if (card is None or card.scene is not None or not (card.new or card.now.stage == "") or not pet.isVisible()
+                or pet.way == "away" or pet.settle_in() is None):
+            return
+        if card.motion == "off":
+            pet.wait_on(card, 0.9)
+            pet.draw()
+            return
+        pet.life.set_ledges(pet.ledges())
+        edge = next((ledge for ledge in pet.life.ledges if ledge.name == card.objectName()), None)
+        if edge is not None and not pet.life.holding():
+            pet.life.run_to((edge.holds(edge.right - 2), edge.y), "wave")
+            pet.resume()
+
+    def bit_seated(self, seated: bool) -> None:
+        """Bit in the card, and the window's own out of sight; or it is back, where the card's edge was."""
+        card, pet = self._update_card, self.pet
+        if seated and card is not None:
+            pet.seat = card.bit_at()
+            pet.hide()
+        elif not seated:
+            pet.seat = None
+            pet.show()
+            pet.refloor()
+
+    def free_bit(self) -> None:
+        """A session needs you, or is done: Bit out of the update's card, to go there."""
+        if self._update_card is not None and self._update_card.scene is not None:
+            self._update_card.fold()
+
+    def update_told(self, now: updating.Progress) -> None:
+        """Where the update is (updating.Updater, from its thread). Put away, its card comes back when it has something
+        to ask: the new version is ready, or did not come."""
+        waits = now.stage in ("ready", "restart_waits")
+        self.update_action.setText(f"tabmancer {now.version} is ready…" if waits else "Check for updates…")
+        if self.closed:
+            return
+        if self._update_card is not None and self._update_card.new is None:
+            self._update_card.tell(now)
+        elif waits or now.stage == "failed":
+            self.open_update_card()
+
+    def put_update_in_place(self) -> None:
+        """'Restart now': once the new version is in the old one's place, the window closes and comes back."""
+        if self.updater is not None:
+            self.updater.restart(self.update_placed.emit)
+            if self._update_card is not None:
+                self._update_card.tell(self.updater.progress)
+
+    def update_card_closed(self) -> None:
+        self._update_card = None
+        if self.pet.stage is not None:
+            self.pet.stage.later.start()  # its edge is no floor any more
+        if self._pending_update is not None and self.snap is not None:
+            self.show_update(*self._pending_update)
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
@@ -3462,8 +3516,13 @@ class MainWindow(QMainWindow):
         menu.popup(anchor.mapToGlobal(QPoint(0, anchor.height() + 4)))
 
     def canvas_extra_floors(self) -> list[tuple[str, QRect, int, tuple[int, int]]]:
-        """Extra canvas perches (team cluster headers are intentionally excluded so Bit never blocks them)."""
-        return []
+        """Extra canvas perches (team cluster headers are intentionally excluded so Bit never blocks them): the upper
+        edge of the update's card."""
+        card = self._update_card
+        if card is None or not card.isVisible() or card.scene is not None:
+            return []
+        at = card.geometry()
+        return [(card.objectName(), at, at.top(), (at.left() + 8, at.right() - 8))]
 
     def canvas_zoom_in(self) -> None:
         self.teams.space.zoom_by(1.22)
