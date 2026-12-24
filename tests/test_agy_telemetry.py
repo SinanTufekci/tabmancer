@@ -325,3 +325,113 @@ def test_default_safe_mode_disables_protobuf_and_step17_probes(tmp_path, monkeyp
     exp = agy.with_live_state(_session(), opened={SID})
     assert exp.last_action == "Edit app.py"
 
+
+
+# --- the live action by the transcript, with nothing switched on ----------------------------------------
+
+def _call(name: str, **args: str) -> dict:
+    """A tool call as agy writes it down: each argument is JSON itself."""
+    return {"name": name, "args": {key: json.dumps(value) for key, value in args.items()}}
+
+
+def _reply(*calls: dict, **more) -> dict:
+    return {"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": list(calls), **more}
+
+
+RESULT = {"type": "GENERIC", "status": "DONE", "content": "ok"}
+
+
+@pytest.fixture
+def written(tmp_path, monkeypatch):
+    """Adds records to SID's transcript, in a home of its own."""
+    monkeypatch.setattr(agy, "home", lambda: tmp_path)
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    path = agy.transcript_path(SID)
+    path.parent.mkdir(parents=True)
+
+    def write(*records: dict) -> Path:
+        with path.open("a", encoding="utf-8") as file:
+            file.writelines(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
+        return path
+
+    return write
+
+
+def _now_doing(tmp_path, status: int) -> str:
+    _make_db(tmp_path, [(0, agy.STEP_TOOL_CALL, status, None)])
+    agy._step_info_cache.clear()
+    return agy.with_live_state(_session(), opened={SID}).last_action
+
+
+def test_the_call_at_work_is_the_first_one_with_no_result_yet(tmp_path, written):
+    written(_reply(_call("read_file", Path="C:/work/demo/app.py"), _call("edit_file", Path="C:/work/demo/panel.py"),
+                   _call("run_command", CommandLine="uv run pytest -q")))
+    assert _now_doing(tmp_path, 2) == "Read app.py"
+    written(RESULT)
+    assert _now_doing(tmp_path, 2) == "Edit panel.py"
+    assert agy.live_action(SID) == "Edit panel.py"  # a team member's, by the same words
+    written(RESULT)
+    assert _now_doing(tmp_path, agy.STEP_WAITING) == "Run uv run pytest -q"  # held for your OK: that is what it asks
+    written(RESULT)
+    assert _now_doing(tmp_path, 2) == ""
+
+
+def test_writing_its_reply_and_at_rest(tmp_path, written):
+    written(_reply(_call("read_file", Path="C:/work/demo/app.py")))
+    assert _now_doing(tmp_path, agy.STEP_GENERATING) == "Replying"
+    assert _now_doing(tmp_path, 3) == ""
+
+
+def test_a_call_cut_off_by_your_next_message_is_not_at_work(tmp_path, written):
+    written(_reply(_call("run_command", CommandLine="sleep 100")),
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>stop</USER_REQUEST>"})
+    assert _now_doing(tmp_path, 2) == ""
+
+
+@pytest.mark.parametrize(("call", "words"), [
+    ({"name": "call_mcp_tool", "args": {"ServerName": '"tabmancer"', "ToolName": '"team_send"',
+                                        "Arguments": '{"to": "shop-lead", "message": "done"}'}}, "Msg → lead"),
+    ({"name": "call_mcp_tool", "args": {"ToolName": '"team_send"', "Arguments": '{"to": "shop-le'}}, "Messaging"),
+    (_call("run_command", CommandLine="tabmancer team listen shop ui"), ""),
+    ({"name": "", "args": None}, ""),
+    ("odd", ""),
+])
+def test_what_a_call_is_called(tmp_path, written, call, words):
+    written(_reply(call))
+    assert _now_doing(tmp_path, 2) == words
+
+
+# --- a transcript is read on from where it was read to --------------------------------------------------
+
+def test_only_what_was_added_is_read(written, monkeypatch):
+    taken = []
+    real = agy._Transcript.take
+    monkeypatch.setattr(agy._Transcript, "take", lambda self, record: taken.append(record["type"]) or real(self, record))
+    path = written(_reply(content="one"), RESULT)
+    first = agy._read_transcript(path)
+    written(_reply(content="two", model="gemini-4-neon-high", input_tokens=5))
+    second = agy._read_transcript(path)
+    assert taken == ["PLANNER_RESPONSE", "GENERIC", "PLANNER_RESPONSE"]
+    assert (first["last_reply"], second["last_reply"], second["context"]) == ("one", "two", 5)
+
+
+def test_a_record_half_written_is_taken_when_it_is_whole(written):
+    path = written(_reply(content="one"))
+    line = json.dumps(_reply(content="şöyle"), ensure_ascii=False).encode() + b"\n"
+    cut = line.index("ş".encode()) + 1  # inside the letter
+    with path.open("ab") as file:
+        file.write(line[:cut])
+    assert agy._read_transcript(path)["last_reply"] == "one"
+    with path.open("ab") as file:
+        file.write(line[cut:])
+    assert agy._read_transcript(path)["last_reply"] == "şöyle"
+
+
+@pytest.mark.parametrize("anew", ["short", "a longer one than what was there before, by far"])
+def test_one_written_anew_is_read_from_its_start(written, anew):
+    path = written({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "first"}, RESULT)
+    assert [event["text"] for event in agy.user_events(path)] == ["first"]
+    path.write_text("", encoding="utf-8")
+    written({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": anew}, RESULT, RESULT)
+    assert [event["text"] for event in agy.user_events(path)] == [anew]
+    assert agy._read_transcript(path)["first_prompt"] == anew

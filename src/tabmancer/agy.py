@@ -24,6 +24,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import unquote, urlparse
 
 from . import agystatus, clis, teambus
@@ -194,6 +195,106 @@ def _note_task(tasks: dict[str, tuple[datetime | None, str]], rtype: str, conten
         tasks.pop(found.group(1), None)
 
 
+class _Transcript:
+    """A transcript.jsonl read as far as it was written: agy only adds lines to it, so each read goes on
+    from where the last one stopped. One that was cut short or written anew is read from its start."""
+
+    TAIL = 64  # bytes before the stop that must still be there, or it is another file by now
+
+    def __init__(self) -> None:
+        self.stop = 0  # bytes read, always at the end of a record
+        self.tail = b""
+        self.info: dict = {"started": None, "model": "", "context": 0, "first_prompt": "", "last_prompt": "",
+                           "last_reply": "", "tag": ""}
+        self.tasks: dict[str, tuple[datetime | None, str]] = {}
+        self.files: list[str] = []
+        self.events: list[dict] = []
+        self.last_type = ""
+        self.last_status = ""
+        self.last_had_tools = False
+        self.calls: list[dict] = []  # the last reply's tool calls, and how many of them have their result
+        self.results = 0
+
+    def goes_on(self, file: BinaryIO, size: int) -> bool:
+        """Whether this file is the one read before, with nothing taken away."""
+        if size < self.stop:
+            return False
+        file.seek(self.stop - len(self.tail))
+        return file.read(len(self.tail)) == self.tail
+
+    def read(self, file: BinaryIO) -> None:
+        file.seek(self.stop)
+        for line in file:
+            whole = line.endswith(b"\n")
+            try:
+                record = json.loads(line.decode("utf-8", errors="replace")) if line.strip() else None
+            except ValueError:
+                if not whole:
+                    return  # still being written: the next read takes it
+                record = None
+            self.stop += len(line)
+            self.tail = (self.tail + line)[-self.TAIL:]
+            if isinstance(record, dict):
+                self.take(record)
+
+    def take(self, record: dict) -> None:
+        info = self.info
+        when = _when(record.get("created_at"))
+        if info["started"] is None and when is not None:
+            info["started"] = when
+        rtype = str(record.get("type") or "")
+        self.last_type, self.last_status = rtype, str(record.get("status") or "")
+        if rtype in TASK_RECORDS:
+            _note_task(self.tasks, rtype, str(record.get("content") or ""), when)
+        if rtype in RESULT_RECORDS:
+            self.results += 1
+        elif rtype == "USER_INPUT":
+            self.calls, self.results = [], 0  # what was cut off never gets its result
+            if record.get("source") == "USER_EXPLICIT":
+                text = _clean_user_text(str(record.get("content") or ""))
+                if text:
+                    info["first_prompt"] = info["first_prompt"] or text
+                    info["tag"] = info["tag"] or team_tag(text)
+                    info["last_prompt"] = text
+                    self.events.append({"kind": "you", "at": when or datetime.now(), "text": text})
+        elif rtype == "PLANNER_RESPONSE":
+            info["model"] = str(record.get("model") or "") or info["model"]
+            used = int(record.get("input_tokens") or 0) + int(record.get("cache_read_tokens") or 0)
+            if used > 0:
+                info["context"] = used
+            info["last_reply"] = str(record.get("content") or "").strip() or info["last_reply"]
+            calls = record.get("tool_calls") if isinstance(record.get("tool_calls"), list) else []
+            self.last_had_tools = bool(calls)
+            self.calls, self.results = [call if isinstance(call, dict) else {} for call in calls], 0
+            for call in self.calls:
+                if str(call.get("name") or "") in EDIT_TOOLS:
+                    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+                    target = _parse_arg_string(args.get("Path") or args.get("TargetFile") or args.get("path"))
+                    if target and target not in self.files:
+                        self.files.append(target)
+
+    def doing(self) -> str:
+        """The tool call at work, in a few words: agy writes a reply's calls down before it runs them, one
+        after another, so it is the first one with no result yet. "" when all have theirs."""
+        if self.results >= len(self.calls):
+            return ""
+        call = self.calls[self.results]
+        args = call.get("args")
+        return _call_action(str(call.get("name") or "").strip(), args if isinstance(args, dict) else {})
+
+    def summary(self, size: int) -> dict:
+        busy = (self.last_status not in ("", "DONE") or self.last_type == "USER_INPUT"
+                or (self.last_type == "PLANNER_RESPONSE" and self.last_had_tools))
+        return {**self.info, "files": self.files[-12:], "busy": busy, "size": size, "doing": self.doing(),
+                "tasks": dict(self.tasks),  # task id -> (when it started, its command in a few words): no end yet
+                "events": list(self.events)}
+
+
+RESULT_RECORDS = ("GENERIC", "RUN_COMMAND")  # one for each tool call, in the order of the calls
+_transcripts: dict[str, _Transcript] = {}  # path -> how far it was read
+_transcript_lock = threading.Lock()  # the poll's thread and one that opens a preview may both read
+
+
 def _read_transcript(path: Path) -> dict:
     """Read key metadata from an agy transcript.jsonl, cached by (mtime_ns, size)."""
     try:
@@ -202,83 +303,22 @@ def _read_transcript(path: Path) -> dict:
         return {}
     sig = (st.st_mtime_ns, st.st_size)
     key = str(path)
-    hit = _transcript_cache.get(key)
-    if hit is not None and hit[0] == sig:
-        return hit[1]
-
-    info: dict = {
-        "started": None,
-        "model": "",
-        "context": 0,
-        "first_prompt": "",
-        "last_prompt": "",
-        "last_reply": "",
-        "files": [],
-        "tag": "",
-        "busy": False,
-        "size": st.st_size,
-        "tasks": {},  # task id -> (when it started, its command in a few words): the ones with no end yet
-    }
-    tasks: dict[str, tuple[datetime | None, str]] = info["tasks"]
-    files: list[str] = []
-    last_type = ""
-    last_status = ""
-    last_had_tools = False
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(record, dict):
-                    continue
-                when = _when(record.get("created_at"))
-                if info["started"] is None and when is not None:
-                    info["started"] = when
-                rtype = str(record.get("type") or "")
-                rstatus = str(record.get("status") or "")
-                last_type, last_status = rtype, rstatus
-                if rtype in TASK_RECORDS:
-                    _note_task(tasks, rtype, str(record.get("content") or ""), when)
-                if rtype == "USER_INPUT" and record.get("source") == "USER_EXPLICIT":
-                    text = _clean_user_text(str(record.get("content") or ""))
-                    if text:
-                        if not info["first_prompt"]:
-                            info["first_prompt"] = text
-                        if not info["tag"]:
-                            info["tag"] = team_tag(text)
-                        info["last_prompt"] = text
-                elif rtype == "PLANNER_RESPONSE":
-                    model = str(record.get("model") or "")
-                    if model:
-                        info["model"] = model
-                    inp = int(record.get("input_tokens") or 0)
-                    cached = int(record.get("cache_read_tokens") or 0)
-                    if inp + cached > 0:
-                        info["context"] = inp + cached
-                    content = str(record.get("content") or "").strip()
-                    if content:
-                        info["last_reply"] = content
-                    calls = record.get("tool_calls") if isinstance(record.get("tool_calls"), list) else []
-                    last_had_tools = bool(calls)
-                    for call in calls:
-                        if not isinstance(call, dict):
-                            continue
-                        if str(call.get("name") or "") in EDIT_TOOLS:
-                            args = call.get("args") if isinstance(call.get("args"), dict) else {}
-                            target = _parse_arg_string(args.get("Path") or args.get("TargetFile") or args.get("path"))
-                            if target and target not in files:
-                                files.append(target)
-    except OSError:
-        return {}
-    info["files"] = files[-12:]
-    info["busy"] = last_status not in ("", "DONE") or (last_type == "PLANNER_RESPONSE" and last_had_tools) or last_type == "USER_INPUT"
-    _transcript_cache[key] = (sig, info)
-    return info
+    with _transcript_lock:
+        hit = _transcript_cache.get(key)
+        if hit is not None and hit[0] == sig:
+            return hit[1]
+        try:
+            with path.open("rb") as file:
+                reading = _transcripts.get(key)
+                if reading is None or not reading.goes_on(file, st.st_size):
+                    reading = _Transcript()
+                reading.read(file)
+        except OSError:
+            return {}
+        _transcripts[key] = reading
+        info = reading.summary(st.st_size)
+        _transcript_cache[key] = (sig, info)
+        return info
 
 
 # A conversation's steps (conversations/<id>.db, table steps) carry agy's CORTEX_STEP_STATUS_* as a
@@ -394,6 +434,58 @@ def _is_bus_listen(cmd: str) -> bool:
     return ("teambus_cli.py" in low and "listen" in low) or ("tabmancer" in low and " team listen " in low)
 
 
+def _call_action(tool: str, args: dict) -> str:
+    """Concise live action label (<=24 chars) of one tool call: "Edit app.py", "Msg → lead". "" for one
+    that is only waiting (the team bus's listen, a keep-warm sleep), or has no name."""
+    if not tool:
+        return ""
+    if tool in _EDIT_ACTION_TOOLS:
+        path = _arg_str(args, "Path", "TargetFile", "path", "file_path")
+        return _shorten(f"Edit {Path(path).name}", _ACTION_LIMIT) if path else "Editing"
+    if tool in _WRITE_ACTION_TOOLS:
+        path = _arg_str(args, "Path", "TargetFile", "path", "file_path")
+        return _shorten(f"Write {Path(path).name}", _ACTION_LIMIT) if path else "Writing"
+    if tool in _READ_ACTION_TOOLS:
+        path = _arg_str(args, "Path", "AbsolutePath", "path", "file_path")
+        return _shorten(f"Read {Path(path).name}", _ACTION_LIMIT) if path else "Reading"
+    if tool == "run_command":
+        cmd = " ".join(_arg_str(args, "CommandLine", "command").split())
+        if cmd and (_is_bus_listen(cmd) or keep_warm_seconds(cmd) is not None):
+            return ""
+        summary = " ".join(_arg_str(args, "toolSummary", "summary").split())
+        if summary:
+            return _shorten(summary, _ACTION_LIMIT)
+        return _shorten(f"Run {cmd}", _ACTION_LIMIT) if cmd else "Running"
+    if tool == "call_mcp_tool":
+        mcp_tool = _arg_str(args, "ToolName", "tool_name")
+        raw_mcp_args = args.get("Arguments")
+        mcp_args: dict = {}
+        if isinstance(raw_mcp_args, dict):
+            mcp_args = raw_mcp_args
+        elif isinstance(raw_mcp_args, str):
+            try:
+                decoded = json.loads(raw_mcp_args)
+                if isinstance(decoded, dict):
+                    mcp_args = decoded
+            except ValueError:
+                pass
+        if mcp_tool == "team_send":
+            to = str(mcp_args.get("to") or "").strip()
+            short_to = to.rsplit("-", 1)[-1] if "-" in to else to
+            return _shorten(f"Msg → {short_to}", _ACTION_LIMIT) if short_to else "Messaging"
+        return _shorten(mcp_tool.replace("_", " "), _ACTION_LIMIT) if mcp_tool else "MCP tool"
+    if tool in ("search_web", "read_url_content"):
+        q = " ".join(_arg_str(args, "query", "Url", "url").split())
+        return _shorten(f"Web {q}", _ACTION_LIMIT) if q else "Browsing"
+    if tool in ("grep_search", "find_by_name"):
+        pat = " ".join(_arg_str(args, "Query", "Pattern", "pattern", "query").split())
+        return _shorten(f"Search {pat}", _ACTION_LIMIT) if pat else "Searching"
+    if tool == "invoke_subagent":
+        role = " ".join(_arg_str(args, "Role", "role", "TypeName").split())
+        return _shorten(f"Agent {role}", _ACTION_LIMIT) if role else "Subagent"
+    return _shorten(tool.replace("_", " "), _ACTION_LIMIT)
+
+
 def _step_action(step_type: int, status: int, metadata: bytes | None) -> str:
     """Concise live action label (<=24 chars) decoded from a conversation DB step row."""
     if step_type == STEP_TOOL_CALL and isinstance(metadata, (bytes, bytearray, memoryview)) and metadata:
@@ -410,58 +502,13 @@ def _step_action(step_type: int, status: int, metadata: bytes | None) -> str:
                 pass
         if not tool:
             return "Replying" if status == STEP_GENERATING else ""
-        if tool in _EDIT_ACTION_TOOLS:
-            path = _arg_str(args, "Path", "TargetFile", "path", "file_path")
-            return _shorten(f"Edit {Path(path).name}", _ACTION_LIMIT) if path else "Editing"
-        if tool in _WRITE_ACTION_TOOLS:
-            path = _arg_str(args, "Path", "TargetFile", "path", "file_path")
-            return _shorten(f"Write {Path(path).name}", _ACTION_LIMIT) if path else "Writing"
-        if tool in _READ_ACTION_TOOLS:
-            path = _arg_str(args, "Path", "AbsolutePath", "path", "file_path")
-            return _shorten(f"Read {Path(path).name}", _ACTION_LIMIT) if path else "Reading"
-        if tool == "run_command":
-            cmd = " ".join(_arg_str(args, "CommandLine", "command").split())
-            if cmd and (_is_bus_listen(cmd) or keep_warm_seconds(cmd) is not None):
-                return ""
-            summary = " ".join(_arg_str(args, "toolSummary", "summary").split())
-            if summary:
-                return _shorten(summary, _ACTION_LIMIT)
-            return _shorten(f"Run {cmd}", _ACTION_LIMIT) if cmd else "Running"
-        if tool == "call_mcp_tool":
-            mcp_tool = _arg_str(args, "ToolName", "tool_name")
-            raw_mcp_args = args.get("Arguments")
-            mcp_args: dict = {}
-            if isinstance(raw_mcp_args, dict):
-                mcp_args = raw_mcp_args
-            elif isinstance(raw_mcp_args, str):
-                try:
-                    decoded = json.loads(raw_mcp_args)
-                    if isinstance(decoded, dict):
-                        mcp_args = decoded
-                except ValueError:
-                    pass
-            if mcp_tool == "team_send":
-                to = str(mcp_args.get("to") or "").strip()
-                short_to = to.rsplit("-", 1)[-1] if "-" in to else to
-                return _shorten(f"Msg → {short_to}", _ACTION_LIMIT) if short_to else "Messaging"
-            return _shorten(mcp_tool.replace("_", " "), _ACTION_LIMIT) if mcp_tool else "MCP tool"
-        if tool in ("search_web", "read_url_content"):
-            q = " ".join(_arg_str(args, "query", "Url", "url").split())
-            return _shorten(f"Web {q}", _ACTION_LIMIT) if q else "Browsing"
-        if tool in ("grep_search", "find_by_name"):
-            pat = " ".join(_arg_str(args, "Query", "Pattern", "pattern", "query").split())
-            return _shorten(f"Search {pat}", _ACTION_LIMIT) if pat else "Searching"
-        if tool == "invoke_subagent":
-            role = " ".join(_arg_str(args, "Role", "role", "TypeName").split())
-            return _shorten(f"Agent {role}", _ACTION_LIMIT) if role else "Subagent"
-        return _shorten(tool.replace("_", " "), _ACTION_LIMIT)
+        return _call_action(tool, args)
     if status == STEP_GENERATING:
         return "Replying"
     return ""
 
 
 _step_info_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int | None, str, datetime | None, str]]] = {}
-_user_events_cache: dict[str, tuple[tuple[int, int], list[dict]]] = {}
 _noted_limits: set[tuple[str, str]] = set()
 
 
@@ -643,9 +690,19 @@ def live_action(session_id: str, now: datetime | None = None) -> str:
     if touched is None or (now or datetime.now()) - touched > LIVE_WITHIN:
         return ""
     status, action = _newest_step_info(session_id)
-    if status in (*STEP_AT_WORK, STEP_WAITING):
+    return _action_now(session_id, status, action)
+
+
+def _action_now(session_id: str, status: int | None, action: str = "") -> str:
+    """What an agy conversation whose newest step is at this status is doing, in a few words: the action read
+    from its db when there is one (only with the experimental telemetry on), else by its transcript."""
+    if status not in (*STEP_AT_WORK, STEP_WAITING):
+        return ""
+    if action:
         return action
-    return ""
+    if status == STEP_GENERATING:
+        return "Replying"
+    return str(_read_transcript(transcript_path(session_id)).get("doing") or "")
 
 
 def waiting_for_you(session_id: str) -> bool:
@@ -1109,7 +1166,7 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
                 else background_work(session.session_id, processes=processes)) if state == "idle" and limit_reset is None else []
         if work:
             state = "aside"
-        last_action = action if state in LIVE_STATES else ""
+        last_action = _action_now(session.session_id, status, action)
         kept_state = session.live_state if (state, session.live_state) == ("idle", "resting") else state
         extra = _refresh_live_fields(session)
         if ((session.exit, session.status) == (Exit.RUNNING, Status.RUNNING) and session.aside == work
@@ -1142,7 +1199,7 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
                 return session  # transient SQLite lock while active: do not drop offline
             state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else ""
             if state:
-                last_action = action if state in LIVE_STATES else ""
+                last_action = _action_now(session.session_id, status, action)
                 extra = _refresh_live_fields(session)
                 if ((session.exit, session.status, session.live_state, session.last_action, session.resets)
                         == (Exit.RUNNING, Status.RUNNING, state, last_action, None) and not extra):
@@ -1203,41 +1260,8 @@ def live_updates(known: dict[str, Session], now: datetime | None = None) -> dict
 
 
 def user_events(path: Path) -> list[dict]:
-    """User prompts from an agy transcript.jsonl, cached by (mtime_ns, size), for team conversation logs."""
-    if path.suffix != ".jsonl":
-        return []
-    try:
-        st = path.stat()
-    except OSError:
-        return []
-    sig = (st.st_mtime_ns, st.st_size)
-    key = str(path)
-    hit = _user_events_cache.get(key)
-    if hit is not None and hit[0] == sig:
-        return hit[1]
-    out: list[dict] = []
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"USER_INPUT"' not in line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(record, dict) or record.get("type") != "USER_INPUT":
-                    continue
-                if record.get("source") != "USER_EXPLICIT":
-                    continue
-                text = _clean_user_text(str(record.get("content") or ""))
-                if text:
-                    out.append({"kind": "you", "at": _when(record.get("created_at")) or datetime.now(), "text": text})
-    except OSError:
-        return out
-    if len(_user_events_cache) >= 128:
-        _user_events_cache.clear()
-    _user_events_cache[key] = (sig, out)
-    return out
+    """User prompts from an agy transcript.jsonl, for team conversation logs."""
+    return _read_transcript(path).get("events", []) if path.suffix == ".jsonl" else []
 
 
 def digest(session: Session, max_prompts: int = 40, keep_replies: int = 6) -> str:

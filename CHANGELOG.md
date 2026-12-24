@@ -27,6 +27,9 @@
 - **Transcripts are read a line at a time.** The teams' messages and `/` search read a whole transcript into
   memory, and some are hundreds of megabytes: six large ones took 640 MB at their peak and held the window up
   for 0.2 s at a time; now 29 MB and 0.01 s.
+- **Antigravity: what it is doing now, with nothing switched on.** The preview, a team's rows and Space say
+  `Edit panel.py`, `Msg → lead` or `Replying` for an Antigravity session as they do for Claude Code, read from
+  its own transcript, from where the last reading ended. It no longer needs `agy_experimental_telemetry`.
 
 ## 0.3.5
 
