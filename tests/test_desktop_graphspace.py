@@ -896,11 +896,12 @@ def test_your_shot_flies_once_comes_to_rest_and_respects_motion(qapp):
     space.send(G.YOU, "shop/ui")
     assert len(space.user_shots) == 1 and space.flights == []
 
-    # Calm mode clears particles and lights wire quietly; off mode does nothing
+    # Calm mode clears what flies; your picture only comes up over its receiver; off mode does nothing
     space.set_motion("calm")
     assert space.user_shots == [] and space.smoke == []
     assert space.shoot_to_session("shop-tests-id", "#d97757") is True
-    assert space.user_shots == [] and space.space.links[G.pair(G.YOU, "shop/tests")].lit_at == clock.at
+    assert [s.still for s in space.user_shots] == [True]
+    assert space.space.links[G.pair(G.YOU, "shop/tests")].lit_at == -math.inf
 
     space.set_motion("off")
     assert space.shoot_to_session("shop-api-id", "#d97757") is False

@@ -66,7 +66,9 @@ from ..store import DashSnapshot
 from . import faces, look, signs
 from .faces import mark_of
 from .rail import NO_TEAMS, TeamsPanel
+from .spaceanswers import Answers
 from .spaceflights import (  # noqa: F401  (some only for those who import them from here)
+    FOLDS,
     Flight,
     Flights,
     SmokePuff,
@@ -76,6 +78,7 @@ from .spaceflights import (  # noqa: F401  (some only for those who import them 
 )
 from .spaceformation import Body, Dot, Home, forces, plan
 from .spacemessages import EVERYONE, Messages, Wire, cross_wires, key_of, pair, said_in, waiting_mail
+from .spacepixels import Felt
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
 from .teamgraph import (
@@ -132,6 +135,7 @@ BUBBLE_TALL, BUBBLE_MOST = 20.0, 30  # pixels; characters of the question in it
 BUBBLE_WAYS = ((0.8, -1.0), (-0.8, -1.0), (0.0, -1.0), (1.0, 0.0), (-1.0, 0.0))  # from the dot, the first clear one
 BUBBLE_LIFTS = (0.0, 14.0, 30.0)  # farther off when nothing nearer is clear
 BOB, BOB_SECONDS, POP_SECONDS = 1.6, 2.8, 0.35
+STILL = Felt()  # a head nothing of yours comes to
 ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 PICK_MORE = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier  # with a click: one more
 LINK_TIP = "Tied by hand. Right-click: remove this link"
@@ -602,6 +606,9 @@ class GraphSpace(Flights, QWidget):
         self.unlit = QTimer(self)  # calm: a link lit by a message goes back after LIT_SECONDS
         self.unlit.setSingleShot(True)
         self.unlit.timeout.connect(self.redraw)
+        self.unsaid = QTimer(self)  # calm, no motion: an answered question's bubble goes
+        self.unsaid.setSingleShot(True)
+        self.unsaid.timeout.connect(self.redraw)
         self.breaths = Breaths(self)  # on teamgraph's Beat with every other picture that breathes
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # T brings the keys here: T again makes a team
@@ -1810,61 +1817,10 @@ class GraphSpace(Flights, QWidget):
         moves while the space is still. In full motion the eyes and rings that do are draw_alive's."""
         self.world(p)
         lit = self.neighbours(self.hovered) if self.hovered else set()
-        lively = self.lively()
         order = sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.live, n.lead))
         for n in order:
-            g = self.grow(n, now)
-            r = n.radius * g
-            if r <= 0.3:
-                continue
-            spot = QPointF(n.x, n.y)
-            alpha = 255 * n.shade * min(1.0, g * 1.4)
-            if n.key == YOU:
-                faces.you(p, spot, r, alpha)
-                continue
-            tint, seen = self.colour_of(n), r * self.cam.s
-            if n.live:
-                moves = lively and n.state in faces.ALIVE
-                faces.head(p, spot, r, n.cli, tint, n.state, alpha, lead=n.lead, seen=seen)
-                if not moves:
-                    faces.eyes(p, spot, r, n.state, alpha, seen=seen)
-                if not (moves and n.state in faces.TURNING):
-                    faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, alpha)
-                    if g >= 0.6:
-                        faces.badge(p, spot, r, n.state, n.mark, alpha)
-                if n.key == self.hovered:
-                    faces.edge(p, spot, r, n.cli, "#ffffff", 0.95 * alpha, 1.5)
-                if n.context is not None and n.context >= faces.HALF and g >= 0.6:
-                    faces.bar(p, faces.bar_box(spot, r, n.lead), n.context, tint, alpha)
-            else:
-                r *= CLOSED
-                near = n.key in lit or n.key == self.chosen
-                ink = look.TEXT if n.key == self.hovered else tint if near else mixed(tint, look.MUTED, 0.45).name()
-                faces.closed(p, spot, r, n.cli, ink, (0.95 if near else 0.6) * alpha, seen=seen)
-                if n.state == "stopped":
-                    faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, 0.8 * alpha)
-                    if g >= 0.6:
-                        faces.badge(p, spot, r, n.state, n.mark, alpha)
-            if n.pinned and g >= 0.6:
-                p.setPen(Qt.PenStyle.NoPen)
-                for half, colour in ((4.6, QColor(look.GROUND)), (3.2, tinted(look.AMBER, alpha))):
-                    x, y = n.x - (r + 0.8) * 0.80, n.y - (r + 0.8) * 0.66  # left of a lead's antenna
-                    p.setBrush(colour)
-                    p.drawPolygon(QPolygonF([QPointF(x, y - half), QPointF(x + half, y), QPointF(x, y + half), QPointF(x - half, y)]))
-            if n.account and g >= 0.6:
-                p.setPen(Qt.PenStyle.NoPen)
-                at = QPointF(n.x - (r + 0.8) * 0.74, n.y + (r + 0.8) * 0.74)
-                for half, colour in ((4.4, QColor(look.GROUND)), (3.1, tinted(self._account_colour(n), alpha * (0.95 if n.live else 0.78)))):
-                    p.setBrush(colour)
-                    p.drawEllipse(at, half, half)
-            if self._is_search_match(n):
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(tinted(look.ACCENT, 225 * clamp(alpha / 255.0)), 1.6))
-                p.drawEllipse(spot, r + 6.4, r + 6.4)
-            if n.key == self.chosen:
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(tinted(look.TEXT, alpha), 1.2, Qt.PenStyle.DotLine))
-                p.drawEllipse(spot, r + 8.4, r + 8.4)
+            if n.key not in self.sprung:  # what your squares move is draw_alive's
+                self.draw_dot(p, n, now, lit)
         # A lone session held over another: a line to it and a thin ring round it, only while it is held there
         if self.dragging and self.drop_target:
             src = self.space.nodes.get(self.dragging)
@@ -1877,17 +1833,75 @@ class GraphSpace(Flights, QWidget):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(QPointF(tgt.x, tgt.y), tr, tr)
 
+    def draw_dot(self, p: QPainter, n: Node, now: float, lit: set[str]) -> None:
+        """A dot as it stands, in the world's coordinates."""
+        lively = self.lively()
+        g = self.grow(n, now)
+        r = n.radius * g
+        if r <= 0.3:
+            return
+        spot = QPointF(n.x, n.y)
+        alpha = 255 * n.shade * min(1.0, g * 1.4)
+        if n.key == YOU:
+            faces.you(p, spot, r, alpha)
+            return
+        tint, seen = self.colour_of(n), r * self.cam.s
+        if n.live:
+            moves = lively and n.state in faces.ALIVE
+            faces.head(p, spot, r, n.cli, tint, n.state, alpha, lead=n.lead, seen=seen)
+            if not moves:
+                faces.eyes(p, spot, r, n.state, alpha, seen=seen)
+            if not (moves and n.state in faces.TURNING):
+                faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, alpha)
+                if g >= 0.6:
+                    faces.badge(p, spot, r, n.state, n.mark, alpha)
+            if n.key == self.hovered:
+                faces.edge(p, spot, r, n.cli, "#ffffff", 0.95 * alpha, 1.5)
+            if n.context is not None and n.context >= faces.HALF and g >= 0.6:
+                faces.bar(p, faces.bar_box(spot, r, n.lead), n.context, tint, alpha)
+        else:
+            r *= CLOSED
+            near = n.key in lit or n.key == self.chosen
+            ink = look.TEXT if n.key == self.hovered else tint if near else mixed(tint, look.MUTED, 0.45).name()
+            faces.closed(p, spot, r, n.cli, ink, (0.95 if near else 0.6) * alpha, seen=seen)
+            if n.state == "stopped":
+                faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, 0.8 * alpha)
+                if g >= 0.6:
+                    faces.badge(p, spot, r, n.state, n.mark, alpha)
+        if n.pinned and g >= 0.6:
+            p.setPen(Qt.PenStyle.NoPen)
+            for half, colour in ((4.6, QColor(look.GROUND)), (3.2, tinted(look.AMBER, alpha))):
+                x, y = n.x - (r + 0.8) * 0.80, n.y - (r + 0.8) * 0.66  # left of a lead's antenna
+                p.setBrush(colour)
+                p.drawPolygon(QPolygonF([QPointF(x, y - half), QPointF(x + half, y), QPointF(x, y + half), QPointF(x - half, y)]))
+        if n.account and g >= 0.6:
+            p.setPen(Qt.PenStyle.NoPen)
+            at = QPointF(n.x - (r + 0.8) * 0.74, n.y + (r + 0.8) * 0.74)
+            for half, colour in ((4.4, QColor(look.GROUND)), (3.1, tinted(self._account_colour(n), alpha * (0.95 if n.live else 0.78)))):
+                p.setBrush(colour)
+                p.drawEllipse(at, half, half)
+        if self._is_search_match(n):
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(tinted(look.ACCENT, 225 * clamp(alpha / 255.0)), 1.6))
+            p.drawEllipse(spot, r + 6.4, r + 6.4)
+        if n.key == self.chosen:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(tinted(look.TEXT, alpha), 1.2, Qt.PenStyle.DotLine))
+            p.drawEllipse(spot, r + 8.4, r + 8.4)
+
     def draw_alive(self, p: QPainter, now: float, clip_world: QRectF | None = None) -> None:
         """What moves of the heads, over the still ones: eyes, a turning ring, a pulse; and any head's look at a
-        message coming to it (Flights.gaze_of)."""
+        message coming to it (Flights.gaze_of). A dot your squares move (sprung) is drawn here whole."""
         if not self.lively():
             return
         self.world(p)
+        lit = self.neighbours(self.hovered) if self.hovered and self.sprung else set()
         for n in self.space.alive():
-            if n.key == YOU or not n.live:
+            sprung = n.key in self.sprung
+            if not sprung and (n.key == YOU or not n.live):
                 continue
             gaze = self.gaze_of(n.key, now)
-            if gaze is None and n.state not in faces.ALIVE:
+            if gaze is None and n.state not in faces.ALIVE and not sprung:
                 continue
             g, pad = self.grow(n, now), n.radius + 20.0
             r = n.radius * g
@@ -1895,13 +1909,25 @@ class GraphSpace(Flights, QWidget):
                             and not clip_world.intersects(QRectF(n.x - pad, n.y - pad, 2 * pad, 2 * pad))):
                 continue
             spot, alpha = QPointF(n.x, n.y), 255 * n.shade * min(1.0, g * 1.4)
+            felt = self.felt(n.key, now) if sprung else STILL
+            if sprung:
+                p.save()
+                p.translate(spot)
+                p.scale(felt.big * felt.wide, felt.big * felt.tall)
+                p.translate(-spot)
+                self.draw_dot(p, n, now, lit)
+                if n.key == YOU or not n.live or (gaze is None and n.state not in faces.ALIVE):
+                    p.restore()
+                    continue
             if n.state in faces.TURNING:
                 faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, alpha, now)
                 if g >= 0.6:
                     faces.badge(p, spot, r, n.state, n.mark, alpha)
             else:
                 faces.pulse(p, spot, faces.ring_at(r, n.cli), n.state, alpha, now)
-            faces.eyes(p, spot, r, n.state, alpha, key=n.key, now=now, seen=r * self.cam.s, gaze=gaze)
+            faces.eyes(p, spot, r, n.state, alpha, key=n.key, now=now, seen=r * self.cam.s, gaze=gaze, smile=felt.smile)
+            if sprung:
+                p.restore()
 
     def draw_picks(self, p: QPainter) -> None:
         """A quiet ring round the dot picked; round those picked together, one in the window's colour and a tick."""
@@ -1969,7 +1995,9 @@ class GraphSpace(Flights, QWidget):
         BUBBLE_WAYS, else farther off, else its '?' alone, small and round (so too when the view is far out, or its words cannot be read). One already clear
         stays where it is."""
         before, self.bubbles = self.bubbles, {}
-        asking = sorted((n for n in self.space.alive() if n.state == "asks" and n.live), key=lambda n: n.key)
+        self.let_go(self.now())
+        asking = sorted((n for n in self.space.alive() if n.live and (n.state == "asks" or n.key in self.answered)),
+                        key=lambda n: n.key)
         if not asking:
             return
         s, now = self.cam.s, self.now()
@@ -1982,10 +2010,7 @@ class GraphSpace(Flights, QWidget):
                 box = faces.bar_box(QPointF(0, 0), r, n.lead)
                 bars[n.key] = QRectF(spot.x() + box.left() * s, spot.y() + box.top() * s, box.width() * s, box.height() * s)
                 boxes.append(bars[n.key])
-        left, right = self.hud_margins or (0.0, 0.0)
-        sky = QRectF(self.rect()).adjusted(4.0, 4.0, -4.0, -4.0)
-        if self.canvas_mode and self.width() - left - right > 200:
-            sky = QRectF(left + 4.0, 50.0, self.width() - left - right - 8.0, max(60.0, self.height() - 110.0))
+        sky = self.open_sky()
 
         def covered(box: QRectF) -> float:
             """How much of what is there it would sit on; what sticks out of the open sky counts too."""
@@ -2001,8 +2026,11 @@ class GraphSpace(Flights, QWidget):
             spot, reach = self.to_screen(n.x, n.y), (n.radius + 5.0) * s
             said = clip(" ".join(question(n.asks).split()), BUBBLE_MOST) if s >= LABEL_FROM else ""
             was, best, least = before.get(n.key), None, math.inf
+            if (told := self.answered.get(n.key)) is not None:  # as it was till your tick is in; then your answer
+                said = was.words if now < told.lands and was is not None else clip(
+                    " ".join(told.words.split()), BUBBLE_MOST) if s >= LABEL_FROM else ""
             for words in dict.fromkeys((said, "")):
-                wide = BUBBLE_TALL if not words else 24.0 + metrics.horizontalAdvance(words) + 7.0
+                wide = BUBBLE_TALL if not words else (24.0 if told is None else 27.0) + metrics.horizontalAdvance(words) + 7.0
                 ways = [(way, lift) for lift in range(len(BUBBLE_LIFTS)) for way in range(len(BUBBLE_WAYS))]
                 if was is not None:
                     ways.sort(key=lambda at: at != was.way)
@@ -2028,6 +2056,13 @@ class GraphSpace(Flights, QWidget):
                 self.bubbles[n.key] = best
                 boxes.append(best.box.adjusted(-3.0, -3.0, 3.0, 3.0))
 
+    def open_sky(self) -> QRectF:
+        """What of the space no panel lies on, on the screen."""
+        left, right = self.hud_margins or (0.0, 0.0)
+        if self.canvas_mode and self.width() - left - right > 200:
+            return QRectF(left + 4.0, 50.0, self.width() - left - right - 8.0, max(60.0, self.height() - 110.0))
+        return QRectF(self.rect()).adjusted(4.0, 4.0, -4.0, -4.0)
+
     @staticmethod
     def bubble_box(spot: QPointF, reach: float, wide: float, way: tuple[float, float], lift: float) -> QRectF:
         dx, dy = way
@@ -2040,7 +2075,8 @@ class GraphSpace(Flights, QWidget):
 
     def bubble_at(self, point: QPointF) -> Node | None:
         """Whose question is under the pointer."""
-        key = next((key for key, bubble in self.bubbles.items() if bubble.box.adjusted(-2, -3, 2, 3).contains(point)), None)
+        key = next((key for key, bubble in self.bubbles.items()
+                    if key not in self.answered and bubble.box.adjusted(-2, -3, 2, 3).contains(point)), None)
         return self.space.nodes.get(key) if key is not None else None
 
     def question_of(self, session: str) -> str:
@@ -2057,6 +2093,11 @@ class GraphSpace(Flights, QWidget):
                 continue
             box, tip = bubble.box, bubble.tip
             up = clamp((now - n.asked) / POP_SECONDS) if lively else 1.0
+            said = self.answered.get(key)
+            told = said is not None and now >= said.lands
+            folded = ease(clamp((now - said.leaves) / FOLDS)) if said is not None and told and said.folds else 0.0
+            if folded >= 1.0 or (said is not None and now >= said.over):
+                continue
             p.save()
             p.setOpacity(clamp(max(0.35, n.shade) * min(1.0, up * 2.0)))
             if up < 1.0:  # out of the dot, a little past its size and back
@@ -2066,20 +2107,42 @@ class GraphSpace(Flights, QWidget):
                 p.translate(-tip)
             if lively:
                 box = box.translated(0.0, BOB * math.sin(2 * math.pi * (now / BOB_SECONDS + i * 0.37)))
+            if said is not None and told and lively:  # it takes your answer in, says it, and goes into its head
+                at, home = box.center(), self.to_screen(n.x, n.y)
+                size = (1.0 + 0.09 * math.sin(math.pi * clamp((now - said.lands) / 0.28))) * (1.0 - folded)
+                p.translate(at + (home - at) * folded)
+                p.scale(size, size)
+                p.translate(-at)
             shape = speech(box, tip)
             p.setPen(QPen(QColor(look.GROUND), 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             p.setBrush(QColor(ASK))
             p.drawPath(shape)
             p.fillPath(shape, QColor(ASK))
-            p.setFont(ui_px(13, True))
-            p.setPen(QColor(ASK_SIGN))
-            p.drawText(QRectF(box.left(), box.top(), 20.0 if bubble.words else box.width(), box.height()), Qt.AlignmentFlag.AlignCenter, "?")
+            sign = QRectF(box.left(), box.top(), 20.0 if bubble.words else box.width(), box.height())
+            if said is not None and told:
+                self.draw_tick(p, sign.center(), clamp((now - said.lands) / 0.3) if lively else 1.0)
+            else:
+                p.setFont(ui_px(13, True))
+                p.setPen(QColor(ASK_SIGN))
+                p.drawText(sign, Qt.AlignmentFlag.AlignCenter, "?")
             if bubble.words:
                 p.setFont(ui_px(11))
                 p.setPen(QColor(ASK_INK))
-                p.drawText(box.adjusted(19.0, 0.0, 0.0, 0.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                p.drawText(box.adjusted(22.0 if told else 19.0, 0.0, 0.0, 0.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                            bubble.words)
             p.restore()
+
+    @staticmethod
+    def draw_tick(p: QPainter, at: QPointF, share: float) -> None:
+        """A tick as it is written, its short stroke first."""
+        x, y, down, up = at.x() - 5.0, at.y() + 0.5, clamp(share * 2.5), clamp(share * 1.67 - 0.67)
+        path = QPainterPath(QPointF(x, y))
+        path.lineTo(x + 3.6 * down, y + 3.6 * down)
+        if up > 0.0:
+            path.lineTo(x + 3.6 + 6.4 * up, y + 3.6 - 7.6 * up)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(ASK_INK), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawPath(path)
 
     def draw_tops(self, p: QPainter, now: float) -> None:
         """What nothing passes over, not even a message on its way: the dots' words, what a drop would do, the foot."""
@@ -2289,7 +2352,7 @@ class GraphSpace(Flights, QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        has_flights = bool(self.flights or self.user_shots or self.smoke)
+        has_flights = bool(self.flights or self.smoke)
         if self.full:  # reshaping: all of it, each frame
             self.draw_under(p, now)
             self.draw_auras(p, now)
@@ -2299,6 +2362,7 @@ class GraphSpace(Flights, QWidget):
                 self.draw_flights(p, now)
             self.draw_tops(p, now)
             self.draw_bubbles(p, now)
+            self.draw_yours(p, now)
             return
         if self.cache is None:  # still (messages may fly over it): the picture once, then only where asked
             self.cache = tuple(self.layer(draw, now) for draw in (self.draw_under, self.draw_over, self.draw_tops))
@@ -2320,6 +2384,7 @@ class GraphSpace(Flights, QWidget):
             p.setOpacity(1.0)
         p.drawPixmap(area, self.cache[2], source)
         self.draw_bubbles(p, now)
+        self.draw_yours(p, now)
 
     # --- the pointer -------------------------------------------------------------------------------------
 
@@ -3121,6 +3186,7 @@ class TeamsSpace(QWidget):
         self.narrow = NARROW
         self.include_recent = False
         self.messages = Messages()
+        self.answers = Answers()
         self.talks = Talks()
         self.snap: DashSnapshot | None = None
         self.fed: DashSnapshot | None = None  # the snapshot the cards were set with last (fed while shown)
@@ -3170,6 +3236,8 @@ class TeamsSpace(QWidget):
         self.space.set_mail(waiting_mail(snap, members))
         for a, b in self.messages.new(snap, members):
             self.space.send(a, b)
+        for said in self.answers.new(snap, members):
+            self.space.answer(said.key, said.kind, said.words)
         self.none.setVisible(not snap.view.teams)
         if self.cards_shown():
             self.feed_cards()

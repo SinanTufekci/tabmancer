@@ -16,7 +16,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QWidget
 
@@ -24,6 +24,7 @@ from tabmancer.config import merge_json
 from tabmancer.desktop import bitpet, look
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import spaceflights as F
+from tabmancer.desktop import spacepixels as P
 
 look.fonts_for_offscreen()
 
@@ -153,8 +154,11 @@ def test_your_prompts_do_not_pile_up_out_of_sight_or_all_at_once(space):
     assert len(told) == 50 and space.user_shots == [] and space.smoke == []
     space.show()
     for _ in range(50):
-        space._launch_user_shot(space.space.nodes["shop/api"], "#d97757", space.clock.at)
-    assert len(space.user_shots) == F.IN_AIR
+        for n in space.space.alive():
+            if n.key != G.YOU:
+                space._launch_user_shot(n, "#d97757", space.clock.at)
+    assert len(space.user_shots) <= F.YOURS_IN_AIR
+    assert max(sum(s.b == n.key for s in space.user_shots) for n in space.space.alive()) == 1 + F.YOURS_WAIT
 
 
 def shot_at(space, seconds: float):
@@ -168,91 +172,136 @@ def shot_at(space, seconds: float):
     return shot
 
 
-def test_your_prompt_is_a_slim_light_its_receivers_ring_takes_in(space):
-    """The charge at you, the light on its way in its receiver's own colour, one thin ring once it is in, no lit
-    link, no sparks; all within 1.2 s."""
+def test_your_prompt_goes_to_pieces_and_is_a_picture_over_its_receiver(space):
+    """Your dot bursts, its squares fly, stand as a picture over the head, and drop into it; no lit link, no rings,
+    no sparks; all of it within 2.8 s."""
     n, you = space.space.nodes["shop/api"], space.space.nodes[G.YOU]
-    shot = shot_at(space, 0.1)
-    assert shot.colour == space.colour_of(n) and shot.over - shot.start <= 1.2
-    out, into = space.rims(shot)
-    assert space.shot_span(shot, space.clock.at) == (out, out)  # not left yet: at your ring's rim
-    x, y, *_ = F.on_way(shot.way, out)
-    assert math.dist((x, y), (you.x, you.y)) == pytest.approx(you.radius + 2.0, abs=2.0)  # on an arc, nearly
-    shot_at(space, F.CHARGE + shot.seconds / 2)
-    head, tail = space.shot_span(shot, space.clock.at)
-    assert out <= tail < head < into and not shot.landed and space.space_rings == []
-    shot_at(space, F.CHARGE + shot.seconds + 0.01)
-    assert shot.landed and [r.key for r in space.space_rings] == ["shop/api"]
-    assert space.smoke == [] and space.ripples == []
+    shot = shot_at(space, 0.09)
+    count = sum(row.count("#") for row in shot.picture)
+    at = space.to_screen(you.x, you.y)
+    made = space.squares_of(shot, space.clock.at)
+    assert len(made) == count and all(math.dist((sq.x, sq.y), (at.x(), at.y())) < 15 for sq in made)
+    assert space.felt(G.YOU, space.clock.at).big < 0.6 and shot.over - shot.start <= 2.8
+    shot_at(space, 1.35)
+    made, head = space.squares_of(shot, space.clock.at), space.to_screen(n.x, n.y)
+    rows = sorted({round(sq.y, 3) for sq in made})
+    assert [round(b - a, 3) for a, b in itertools.pairwise(rows)] == [P.CELL] * 4  # the picture, square by square
+    assert max(sq.y for sq in made) < head.y() - n.radius * space.cam.s and {sq.size for sq in made} == {P.CELL}
+    assert sum(sq.x for sq in made) / count == pytest.approx(head.x(), abs=3)
+    assert space.felt(G.YOU, space.clock.at).big == 1.0 and not shot.landed
+    shot_at(space, P.LANDS + 0.05)
+    assert shot.landed and space.squares_of(shot, space.clock.at) == []
+    felt = space.felt("shop/api", space.clock.at)
+    assert felt.tall < 0.95 and felt.wide > 1.05  # it takes it in
+    assert space.space_rings == [] and space.smoke == [] and space.ripples == []
     assert space.space.links[G.pair(G.YOU, "shop/api")].lit_at == -math.inf
-    shot_at(space, F.CHARGE + shot.seconds + F.TAKEN + 0.01)
-    assert space.user_shots == []
+    shot_at(space, 2.8)
+    assert space.user_shots == [] and space.sprung == frozenset()
     run(space)
     assert not space.frames.isActive()
 
 
-def test_your_prompt_goes_along_its_link_round_what_is_in_between(space):
-    shot = shot_at(space, 0.0)
-    a, b = space.space.nodes[G.YOU], space.space.nodes["shop/api"]
-    dx, dy = b.x - a.x, b.y - a.y
-    bent = [(a.x + dx * i / 8 - dy * 0.3 * math.sin(math.pi * i / 8),
-             a.y + dy * i / 8 + dx * 0.3 * math.sin(math.pi * i / 8)) for i in range(9)]
-    space.way_of = lambda *_: bent
+def test_your_pictures_go_by_turns_and_wait_for_each_other_over_one_head(space):
+    space.shoot_to_session("s2")
+    space.shoot_to_session("s2")
+    space.shoot_to_session("b2")
+    one, two, other = space.user_shots
+    assert [s.picture for s in space.user_shots] == [P.HEART, P.TICK, P.SMILE]
+    assert other.start == one.start and two.start > one.start
+    first = two.start + min(p.leaves + p.flies for p in P.pieces(two.picture, two.seed))
+    assert first > one.start + P.FALLS  # its first square is there as the picture before drops
+
+
+def test_bits_eyes_follow_the_squares(space):
     where = []
-    space.on_mail = lambda kind, who, to, spot, there: where.append(spot)
-    space.tell_mail(G.YOU, "shop/api", shot)
-    shot_at(space, F.CHARGE + shot.seconds / 2)
-    assert shot.way == bent
-    x, y, *_ = F.on_way(bent, space.shot_span(shot, space.clock.at)[0])
-    assert where[0]() == space.mapToGlobal(space.to_screen(x, y).toPoint())  # Bit's eyes follow the light itself
-    shot_at(space, F.CHARGE + shot.seconds)
-    assert where[0]() is None
+    space.on_mail = lambda kind, who, to, spot, there: where.append((kind, spot))
+    shot = shot_at(space, 0.0)
+    shot_at(space, 0.6)
+    made, (kind, spot) = space.squares_of(shot, space.clock.at), where[0]
+    x, y = (sum(getattr(sq, axis) for sq in made) / len(made) for axis in "xy")
+    assert kind == "you" and spot() == space.mapToGlobal(QPoint(round(x), round(y)))
+    shot_at(space, P.LANDS)
+    assert spot() is None
 
 
-def test_one_message_to_several_leaves_one_after_the_other(space):
-    for sid in ("s1", "s2", "s3"):
+def test_one_message_to_several_splits_into_a_picture_each(space):
+    for sid in ("s1", "s2", "n1"):
         space.shoot_to_session(sid)
-    starts = [s.start for s in space.user_shots]
-    assert len(starts) == 3 and [b - a for a, b in itertools.pairwise(starts)] == pytest.approx([F.SHOT_GAP] * 2)
+    shots = list(space.user_shots)
+    assert len({s.start for s in shots}) == 1 and len({s.picture for s in shots}) == 3
+    space.clock.at += 1.35
+    for shot in shots:
+        n, made = space.space.nodes[shot.b], space.squares_of(shot, space.clock.at)
+        assert sum(sq.x for sq in made) / len(made) == pytest.approx(space.to_screen(n.x, n.y).x(), abs=30)
 
 
 def test_your_prompt_with_no_dot_for_you_comes_from_the_bottom(space):
     space.space.nodes.pop(G.YOU)
     space.space.links = {k: v for k, v in space.space.links.items() if G.YOU not in k}
-    shot = shot_at(space, F.CHARGE + 0.1)
-    n = space.space.nodes["shop/api"]
-    assert shot.way == [(shot.ox, shot.oy), (n.x, n.y)]
-    assert space.to_screen(*shot.way[0]).y() > space.view_height() - 40
+    shot = shot_at(space, 0.05)
+    assert all(sq.y > space.view_height() - 50 for sq in space.squares_of(shot, space.clock.at))
     assert G.pair(G.YOU, "shop/api") not in space.space.links
 
 
 def test_a_receiver_gone_on_the_way_ends_your_prompt(space):
-    shot_at(space, F.CHARGE + 0.1)
+    shot_at(space, 0.3)
     space.space.nodes.pop("shop/api")
     space.clock.at += 0.03
     space.on_frame()
     assert space.user_shots == [] and not space.grab().isNull()
 
 
+@pytest.mark.parametrize("to", [(0, -5000), (5000, 0), (-5000, 0), (0, 5000)])
+def test_a_receiver_out_of_sight_has_its_picture_at_the_edge_of_the_open_sky(space, to):
+    n = space.space.nodes["shop/api"]
+    n.x, n.y = to
+    shot = shot_at(space, 0.0)
+    (x, y), into = space.picture_at(shot)
+    sky = space.open_sky()
+    assert sky.contains(x - 20, y - 20) and sky.contains(x + 20, y + 20)
+    assert (into[0] - x) * to[0] >= 0 and (into[1] - y) * to[1] >= 0  # it drops its receiver's way
+
+
+def test_a_picture_with_no_room_over_its_head_stands_beside_it(space):
+    n = space.space.nodes["shop/api"]
+    n.x, n.y = space.to_world(space.open_sky().topLeft() + QPoint(200, 12))
+    (x, y), _ = space.picture_at(shot_at(space, 0.0))
+    at = space.to_screen(n.x, n.y)
+    assert abs(x - at.x()) >= n.radius * space.cam.s + 20 and y - 20 >= space.open_sky().top()
+
+
+def test_calm_brings_the_picture_up_over_the_head_and_off_shows_nothing(space):
+    space.set_motion("calm")
+    n = space.space.nodes["shop/api"]
+    shot = shot_at(space, 0.05)
+    you = space.to_screen(space.space.nodes[G.YOU].x, space.space.nodes[G.YOU].y)
+    for seconds in (0.05, 0.5, 0.95):  # never on a way from you
+        shot_at(space, seconds)
+        made, at = space.squares_of(shot, space.clock.at), space.to_screen(n.x, n.y)
+        assert made and all(abs(sq.x - at.x()) < 24 and math.dist((sq.x, sq.y), (you.x(), you.y())) > 40 for sq in made)
+    assert space.sprung == frozenset() and space.gaze_of("shop/api", space.clock.at) is None
+    fly(space, 1.0)
+    assert space.user_shots == [] and not space.frames.isActive()
+    space.set_motion("off")
+    space.send(G.YOU, "shop/api")
+    assert space.user_shots == []
+
+
 @pytest.mark.parametrize("zoom", [0.3, 1.0, 2.5])
-@pytest.mark.parametrize("you", [True, False])
-def test_your_prompt_is_drawn_only_where_it_says_it_is(space, zoom, you):
-    """Only flight_rects is drawn anew each frame: a light, its glow or its rings out of it would leave a trace."""
-    if not you:
-        space.space.nodes.pop(G.YOU)
-        space.space.links = {k: v for k, v in space.space.links.items() if G.YOU not in k}
+@pytest.mark.parametrize("motion", ["full", "calm"])
+def test_your_prompt_is_drawn_only_where_it_says_it_is(space, zoom, motion):
+    """Only flight_rects is drawn anew each frame: a square out of it would leave a trace."""
+    space.set_motion(motion)
     space.cam.s = zoom
     space.shoot_to_session("s2")
     space.cam.s = zoom
     shot, seen = space.user_shots[0], 0
     for step in range(24):
-        now = space.clock.at = shot.start + 0.01 + step * 0.05
+        now = space.clock.at = shot.start + 0.01 + step * 0.07
         image = QImage(space.size(), QImage.Format.Format_ARGB32_Premultiplied)
         image.fill(0)
         p = QPainter(image)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if now < shot.over:
-            space._draw_shot(space_painter(space, p), shot, now)
+        space.draw_yours(p, now)
         p.end()
         rects = space.flight_rects()
         for y in range(0, image.height(), 2):
@@ -263,9 +312,71 @@ def test_your_prompt_is_drawn_only_where_it_says_it_is(space, zoom, you):
     assert seen > 50
 
 
-def space_painter(space, p):
-    space.world(p)
-    return p
+def asking(space, asks="Which blue?"):
+    """shop/api asks; its bubble is up."""
+    members = [G.Member("shop", "lead", True, "idle", session="s1"),
+               G.Member("shop", "api", state="asks" if asks else "working", session="s2", asks=asks)]
+    space.set_members(members)
+    run_still(space)
+    space.grab()
+
+
+def run_still(space):
+    for _ in range(400):
+        space.clock.at += 0.016
+        space.on_frame()
+
+
+@pytest.mark.parametrize("mode", ["full", "calm", "off"])
+def test_an_answer_drops_its_tick_into_the_bubble_which_says_it_and_goes(space, mode):
+    space.set_motion(mode)
+    asking(space)
+    box = QRectF(space.bubbles["shop/api"].box)
+    asking_words = space.bubbles["shop/api"].words
+    space.set_members([G.Member("shop", "lead", True, "idle", session="s1"),
+                       G.Member("shop", "api", state="working", session="s2")])
+    space.answer("shop/api", "answer", "The dark one")
+    said = space.answered["shop/api"]
+    space.grab()
+    if mode == "off":
+        assert space.user_shots == []
+    else:
+        (shot,) = space.user_shots
+        assert shot.picture == P.TICK and shot.still == (mode == "calm")
+        assert space.bubbles["shop/api"].words == asking_words  # the question stands till the tick is in
+        (_, y), into = space.picture_at(shot)
+        assert y < box.top() and box.contains(*into)
+    space.clock.at = said.lands + 0.1
+    space.on_frame()
+    space.redraw()
+    space.grab()
+    assert space.bubbles["shop/api"].words == "The dark one" and space.bubble_at(space.bubbles["shop/api"].box.center()) is None
+    space.clock.at = said.over + 0.05
+    space.on_frame()
+    space.redraw()
+    space.grab()
+    assert space.answered == {} and space.bubbles == {}
+
+
+def test_a_question_asked_again_takes_the_bubble_of_the_one_answered(space):
+    asking(space)
+    space.answer("shop/api", "answer", "The dark one")  # it asks still: the next one
+    space.grab()
+    assert space.answered == {} and space.bubbles["shop/api"].words
+
+
+def test_a_permission_is_a_small_tick_and_a_refusal_a_small_cross_that_does_not_fly(space):
+    space.answer("shop/api", "given")
+    space.answer("shop/lead", "refused")
+    given, refused = space.user_shots
+    assert (given.picture, given.cell, given.still) == (P.TICK, P.SMALL, False)
+    assert (refused.picture, refused.cell, refused.still) == (P.CROSS, P.SMALL, True)
+    space.clock.at += 0.6
+    at = space.to_screen(space.space.nodes["shop/lead"].x, space.space.nodes["shop/lead"].y)
+    assert all(abs(sq.x - at.x()) < 20 for sq in space.squares_of(refused, space.clock.at))
+    assert space.turn == 0 and space.answered == {}  # your next message is the heart still
+    run(space)
+    assert space.user_shots == []
 
 
 @pytest.mark.parametrize("burst", ["_spawn_arrival_fx", "_spawn_departure_fx", "_spawn_needs_ping", "_spawn_team_join_fx"])
@@ -292,12 +403,12 @@ def test_a_burst_is_thin_rings_and_sparks_and_lights_no_ground(space, burst):
         assert sum(a > 6 for a in spots) < 0.25 * len(spots), step
 
 
-@pytest.mark.parametrize("who", ["shop/lead", "blog/lead", G.YOU])
+@pytest.mark.parametrize("who", ["shop/lead", "blog/lead"])
 def test_a_head_looks_at_the_message_that_comes_to_it_and_is_glad_of_it(space, who):
     """From a moment before it lands, toward where it is; then a short glad blink; then nothing. A head nothing comes
     to, the sender's, and yours: none."""
     space.send(who, "shop/api")
-    (flight,) = space.flights or space.user_shots
+    (flight,) = space.flights
     a, n = space.space.nodes[who], space.space.nodes["shop/api"]
 
     def at(moment: float):
@@ -316,11 +427,23 @@ def test_a_head_looks_at_the_message_that_comes_to_it_and_is_glad_of_it(space, w
     assert at(flight.lands + F.GLAD + 0.02) is None
 
 
-@pytest.mark.parametrize("a, b", [("shop/lead", "shop/api"), ("shop/api", "blog/lead"), (G.YOU, "blog/post")])
+def test_a_head_looks_up_at_your_squares_and_is_glad_of_them(space):
+    shot = shot_at(space, 0.2)
+    assert space.gaze_of("shop/api", space.clock.at) is None
+    shot_at(space, 1.2)
+    dx, dy, glad = space.gaze_of("shop/api", space.clock.at)
+    assert (dx, dy, glad) == (0.0, -1.0, 0.0)
+    shot_at(space, P.MEETS + 0.3)
+    assert shot.landed and space.gaze_of("shop/api", space.clock.at)[2] == 1.0
+    assert space.felt("shop/api", space.clock.at).smile > 0.3
+    assert space.gaze_of("blog/post", space.clock.at) is None
+
+
+@pytest.mark.parametrize("a, b", [("shop/lead", "shop/api"), ("shop/api", "blog/lead")])
 def test_what_flies_goes_from_ring_to_ring_and_never_over_a_face(space, a, b):
     """Nothing of a message is drawn on either head, nor any light on them, from its leaving to its last bit."""
     space.send(a, b)
-    (f,) = space.flights or space.user_shots
+    (f,) = space.flights
     leaves, seen = getattr(f, "leaves", f.start), 0
     for step in range(12):
         space.clock.at = leaves + (f.lands + F.SOAK - leaves) * step / 11
@@ -332,7 +455,7 @@ def test_what_flies_goes_from_ring_to_ring_and_never_over_a_face(space, a, b):
         space.draw_flights(p, space.clock.at)
         p.end()
         seen += any(image.pixelColor(x, y).alpha() for x in range(0, image.width(), 2) for y in range(0, image.height(), 2))
-        for key in {a, b} - {G.YOU}:  # you have no face
+        for key in (a, b):
             n = space.space.nodes[key]
             spot, r = space.to_screen(n.x, n.y), n.radius * space.cam.s
             for turn in range(48):

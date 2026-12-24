@@ -246,14 +246,20 @@ def openness(key: str, now: float) -> float:
 
 
 def eyes(p: QPainter, at: QPointF, r: float, state: str, alpha: float = 255.0, *, key: str = "", now: float | None = None,
-         seen: float = 99.0, gaze: tuple[float, float, float] | None = None) -> None:
+         seen: float = 99.0, gaze: tuple[float, float, float] | None = None, smile: float = 0.0) -> None:
     """Its dark face and its two eyes. now: they blink, and look about at work (None: still, the right ones for the
     state). gaze: a message comes from there (a unit step), and how glad it is of it (0 to 1): then every head looks,
-    a sleeping one too."""
+    a sleeping one too. smile: how much of one shows, its face a little higher for it."""
     if seen < TINY:
         return
     begin(p, at, r)
     plain = seen < PLAIN
+    if smile > 0.05 and not plain:
+        p.setBrush(NONE)
+        p.setPen(line(FACE, alpha, 0.11))
+        r_ = 0.27 * smile
+        p.drawArc(QRectF(-r_, 0.42 - r_, 2 * r_, 2 * r_), -27 * 16, -126 * 16)
+        p.translate(0.0, -0.12 * smile)
     p.setPen(NO)
     p.setBrush(tinted(FACE, alpha))
     if plain:

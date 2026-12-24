@@ -107,8 +107,8 @@ installed (`tabmancer doctor` says when).
 - **Runs teams with a live graph and living message animations.** Several sessions on one project
   with an orchestrator, or as peers on related topics side by side, talking through tabmancer's
   team bus: a message in a team is a comet along the link, one to another team a letter that takes on
-  that team's colour on the way, your own prompts (quick replies too) a slim light the session's ring
-  takes in, and mail nobody has read yet waits as a small letter at its member. A session that asks you
+  that team's colour on the way, your own prompts (quick replies too) white pixels that
+  stand over the session as a heart, a tick or a smile and drop in, and mail nobody has read yet waits as a small letter at its member. A session that asks you
   something has a speech bubble with its question. Also available as one folded row in **List** view (or
   `tabmancer --terminal team watch` in the terminal).
 

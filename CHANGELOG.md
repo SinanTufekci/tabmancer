@@ -76,8 +76,12 @@
   Code writes a question down only with its answer, so any other session's bubble is a plain `?`.
 - **Bit goes to a session that asks**, says its question once, and nods when you have answered; it no longer
   calls every few seconds for a question. A permission still gets the call.
-- **Your own message in Space is a slim light** that takes on the session's colour on the way and is taken in
-  by its ring, in about a second, for an eighth of the drawing it cost. The glow behind the teams is gone.
+- **Your own message in Space is made of pixels.** Your dot falls apart into white squares; they hop over to the
+  session, stand over it as a heart, a tick or a smile, and drop into its head, which looks up and smiles. The glow
+  behind the teams is gone.
+- **An answer of yours is seen too.** Answer a session's question and a tick of the same squares drops into its
+  speech bubble, which says your answer for a moment and goes into the head. A permission you give is a small tick,
+  one you refuse a small cross. Read from the session's own file, so a question sent away with `Esc` shows nothing.
 - **Every session in Space is a small face.** Round for Claude Code, square for Antigravity, six-sided for Codex,
   in its team's colour, the lead with an antenna. The eyes tell its state: looking about at work, wide open at a
   permission, half shut while it waits for you, closed at rest; and they turn to a message that comes in. The same

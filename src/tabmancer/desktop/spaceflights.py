@@ -4,10 +4,13 @@ thin and crisp all of it, nothing that lights the ground behind a dot or a team.
 A message goes along the link of its two dots, as a comet in its sender's colour. One between two teams (or a lone
 session and a member) makes no link, which would pull the two together: it lights the link that stands there, or
 goes over a bridge of its own that fades after it, as a letter that comes into its receiver's colour on the way.
-Yours is a slim light: a thin ring draws in to you, the light goes from white into its receiver's colour, and the
-receiver's ring takes it in from where it comes, round both sides (UserShot). Its link does not light.
+Yours is made of squares (spacepixels): your dot goes to pieces, they put a small picture together over the
+receiver's head and drop into it. An answer to its question is a tick that drops into the question's bubble
+(answer). Yours are drawn over everything, words too (draw_yours). A receiver out of the open sky, or under a panel:
+the picture stands at the sky's edge nearest to it and drops its way.
 Mail nobody read yet stays as a small letter at its dot (set_mail), in every motion setting. Calm: nothing
-travels, the way lights and the receiver has a still ring for a moment; no motion: nothing.
+travels: the way of a message lights and its receiver has a still ring for a moment, your picture comes up over the
+head and drops in; no motion: nothing.
 
 Flights is GraphSpace's part for it: launching (send, shoot_to_session, the _spawn_ effects), stepping them each
 frame (step_flights), where they are on the screen (flight_rects) and drawing them (draw_rings under the dots,
@@ -38,7 +41,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from . import faces, look
+from . import faces, look, spacepixels
 from .paint import clamp, ease_out, mixed, tinted
 from .spacemessages import pair
 from .teamgraph import (
@@ -50,7 +53,7 @@ from .teamgraph import (
 )
 
 if TYPE_CHECKING:
-    from .graphspace import Camera, Link, Node, Space
+    from .graphspace import Bubble, Camera, Link, Node, Space
 
 WINDUP = 0.12  # seconds the sender's ring draws in before its message leaves
 JOIN = 0.6  # a message between the same two this soon after the last joins it: one comet, thicker
@@ -61,17 +64,13 @@ WAY_POINTS = 24  # a way is this many straight pieces
 BRIDGE_IN = 0.25  # seconds a bridge takes to come...
 BRIDGE_FADE = 1.4  # ...and to fade once its message is there
 SHOT_ECHO = 600.0  # seconds: a prompt sent from here flew at once; its session's own word of it, by then, does not
-CHARGE = 0.22  # seconds a ring draws in to you before your light leaves...
-CHARGE_FROM = 11.0  # ...from this far outside your rim
-SHOT_FAST, SHOT_SLOW, SHOT_SPEED = 0.34, 0.46, 900.0  # seconds a light takes at the least and the most; pixels a second
-SHOT_GAP = 0.035  # seconds between the lights of one message to several
-SHOT_LONG = 104.0  # how long a light and its tail are, in world units, and no more than...
-SHOT_SHARE = 0.55  # ...this much of its way
-SLIM, SLIM_LEAST = 3.1, 1.8  # how wide it is, in world units; and in pixels at the least
+YOURS_IN_AIR = 24  # yours at the most, all receivers together; and to one head, those that wait for their turn:
+YOURS_WAIT = 2
+YOURS_GAP = 0.75  # seconds between two to one head: the picture before has dropped in as the next one's squares come
+TOLD_FOR = 1.15  # seconds a bubble says your answer, then it folds into its head
+FOLDS = 0.28
 LOOKS = 0.35  # seconds before a message is there its receiver looks at it...
 GLAD = 0.40  # ...and after it, a short glad blink
-TAKE_IN = 0.20  # seconds it runs round its receiver's ring, both ways, to the far side
-TAKEN = 0.46  # seconds from its coming in till that ring has faded
 LETTER = 5.8  # half as wide as a letter is, in world units (never under LETTER_LEAST pixels)
 LETTER_LEAST = 4.2
 
@@ -272,29 +271,51 @@ def _draw_letter(p: QPainter, spot: QPointF, half: float, colour: str, alpha: fl
 
 @dataclass
 class UserShot:
-    """Your own message on its way to a session: a slim light."""
+    """Something of yours on its way to a session: a message, an answer to its question, a permission given or
+    refused."""
 
     a: str
     b: str
-    colour: str  # its receiver's: it comes in white and goes into it
-    start: float  # when its ring starts to draw in
-    seconds: float  # on its way
+    start: float
+    picture: tuple[str, ...]
+    seed: int
+    kind: str = ""  # "": a message; "answer", "given", "refused"
+    still: bool = False  # calm motion, or a refusal: it only comes up where it stands
     ox: float = 0.0  # where it leaves from when there is no dot for you
     oy: float = 0.0
     landed: bool = False
-    way: list[Point] = field(default_factory=list)  # as of the last frame; [] once an end of it is gone
+    gone: bool = False  # its receiver is
 
     @property
-    def leaves(self) -> float:
-        return self.start + CHARGE
+    def cell(self) -> float:
+        return spacepixels.SMALL if self.kind in ("given", "refused") else spacepixels.CELL
 
     @property
     def lands(self) -> float:
-        return self.leaves + self.seconds
+        return self.start + (spacepixels.CALM_LANDS if self.still else spacepixels.LANDS)
 
     @property
     def over(self) -> float:
-        return self.lands + TAKEN
+        return self.lands if self.still or self.kind else self.start + spacepixels.MEETS + spacepixels.FELT
+
+
+@dataclass
+class Answered:
+    """A question you answered: its bubble stays till your tick drops into it, says the answer for a moment, and
+    folds into its head."""
+
+    words: str  # yours, "" when they are not known
+    lands: float
+    folds: bool = True  # else it only goes (calm, no motion)
+
+    @property
+    def leaves(self) -> float:
+        return self.lands + TOLD_FOR
+
+    @property
+    def over(self) -> float:
+        """Once it has folded and its head was glad of it for a moment."""
+        return self.leaves + (FOLDS + GLAD if self.folds else 0.0)
 
 
 @dataclass
@@ -340,6 +361,9 @@ class Flights:
     rng: random.Random
     unlit: QTimer
     watched: tuple[float, float] | None  # where Bit is on its way down, at the first reading
+    bubbles: dict[str, Bubble]
+    cache: tuple[QPixmap, ...] | None
+    unsaid: QTimer  # calm, no motion: an answered question's bubble goes
 
     if TYPE_CHECKING:
         def lively(self) -> bool: ...
@@ -354,6 +378,8 @@ class Flights:
         def view_height(self) -> float: ...
         def width(self) -> int: ...
         def aura_rect(self, n: Node) -> QRect: ...
+        def open_sky(self) -> QRectF: ...
+        def devicePixelRatioF(self) -> float: ...
         def can_move(self) -> bool: ...
         def mapToGlobal(self, spot: QPoint) -> QPoint: ...
         def update(self, *where) -> None: ...
@@ -368,6 +394,8 @@ class Flights:
         """Nothing in the air: at the start, and when the motion setting goes to calm or none."""
         self.flights: list[Flight] = []
         self.user_shots: list[UserShot] = []  # yours, on their way or being taken in
+        self.answered: dict[str, Answered] = {}  # the questions you answered whose bubbles still stand
+        self.sprung: frozenset[str] = frozenset()  # the dots your squares move, YOU too: drawn anew each frame
         self.smoke: list[SmokePuff] = []  # the sparks of bursts
         self.ripples: list[tuple[str, float, str]] = []  # receiver, when, colour
         self.stills: list[Still] = []
@@ -461,7 +489,9 @@ class Flights:
                 return None
             if isinstance(flying, Flight):
                 return on_screen(*on_way(flying.way, flying.head)[:2]) if len(flying.way) > 1 else there()
-            return on_screen(*on_way(flying.way, self.shot_span(flying, self.now())[0])[:2]) if flying.way else None
+            made = self.squares_of(flying, self.now())
+            return self.mapToGlobal(QPoint(round(sum(sq.x for sq in made) / len(made)),
+                                           round(sum(sq.y for sq in made) / len(made)))) if made and self.can_move() else None
 
         self.on_mail(kind, a, (dst.team or dst.project or dst.name) if kind == "cross" else dst.name, where, there)
 
@@ -511,7 +541,7 @@ class Flights:
         return max(LETTER, LETTER_LEAST / max(0.05, self.cam.s))
 
     def shoot_to_session(self, session_id: str, colour: str = "") -> bool:
-        """Your message to a session, sent from here: its light leaves at once. `colour`: its link's in calm motion."""
+        """Your message to a session, sent from here: it leaves at once. `colour`: its link's when many fly already."""
         if not session_id or self.mode == "off":
             return False
         target = next((n for n in self.space.alive() if n.session == session_id), None)
@@ -523,42 +553,122 @@ class Flights:
         self._launch_user_shot(target, colour or look.accent(), now)
         return True
 
-    def _launch_user_shot(self, target: Node, colour: str, now: float) -> None:
-        nodes = self.space.nodes
-        you = nodes.get(YOU)
+    def _launch_user_shot(self, target: Node, colour: str, now: float, kind: str = "") -> UserShot | None:
+        """Yours to a dot (UserShot.kind): None when it is not seen on its way, and only its link lights (colour)."""
+        you = self.space.nodes.get(YOU)
         if you is not None and you.gone is None:
             ox, oy = you.x, you.y
-            link = self.tie(YOU, target.key, "you", 0.12)
+            link = self.tie(YOU, target.key, "you", 0.12) if not kind else None
         else:
             ox, oy = self.to_world(QPointF(self.width() / 2.0, max(24.0, self.view_height() - 28.0)))
             link = None
-        if not self.lively():  # calm: light the link quietly without particles
-            if link is not None:
-                link.lit_at, link.lit = now, colour
-                self.unlit.start(int(LIT_SECONDS * 1000) + 30)
-            self.redraw()
-            return
-        if not self.can_move() or sum(1 for s in self.user_shots if not s.landed) >= IN_AIR:
+        ours = [shot for shot in self.user_shots if shot.b == target.key]
+        waiting = [shot for shot in ours if shot.start > now]
+        if (not self.can_move() or len(waiting) >= YOURS_WAIT
+                or sum(1 for shot in self.user_shots if not shot.landed) >= YOURS_IN_AIR):
             if link is not None:  # out of sight, or many at once: none pile up
                 link.lit_at, link.lit = now, colour
-            self.tell_mail(YOU, target.key)
+            if not kind:
+                self.tell_mail(YOU, target.key)
             self.wake(physics=False)
-            return
-        far = math.hypot(target.x - ox, target.y - oy) * self.cam.s
-        nth = sum(1 for s in self.user_shots if s.start >= now)  # one message to several: one after the other
-        shot = UserShot(YOU, target.key, self.colour_of(target), now + nth * SHOT_GAP,
-                        max(SHOT_FAST, min(SHOT_SLOW, 0.2 + far / SHOT_SPEED)), ox, oy)
-        shot.way = self.shot_way(shot)
+            return None
+        start = max([now, *(shot.start + YOURS_GAP for shot in ours)])  # one after the other over one head
+        if kind:
+            picture = spacepixels.CROSS if kind == "refused" else spacepixels.TICK
+        else:
+            picture = spacepixels.TURNS[self.turn % len(spacepixels.TURNS)]
+            self.turn += 1
+        shot = UserShot(YOU, target.key, start, picture, self.rng.randrange(1 << 30), kind,
+                        kind == "refused" or not self.lively(), ox, oy)
         self.user_shots.append(shot)
-        self.tell_mail(YOU, target.key, shot)
+        self.spring(now)
+        if not kind:
+            self.tell_mail(YOU, target.key, shot)
         self.wake(physics=False)
+        return shot
 
-    def shot_way(self, shot: UserShot) -> list[Point]:
-        """A light's way: its link's, or straight from the bottom of the space when there is no dot for you."""
-        src, dst = self.space.nodes.get(shot.a), self.space.nodes.get(shot.b)
-        if dst is None:
+    turn = 0  # which picture your next message is
+
+    def answer(self, key: str, kind: str, words: str = "") -> None:
+        """You answered a session's question ("answer", in these words), gave it a permission ("given") or refused it
+        ("refused")."""
+        n, now = self.space.nodes.get(key), self.now()
+        if n is None or n.gone is not None:
+            return
+        shot = self._launch_user_shot(n, look.accent(), now, kind) if self.mode != "off" else None
+        if kind != "answer" or key not in self.bubbles or not self.can_move():
+            return
+        said = self.answered[key] = Answered(words, now if shot is None else shot.lands, self.lively())
+        if not self.lively():
+            self.unsaid.start(int((said.over - now) * 1000) + 30)
+        self.redraw()
+
+    def spring(self, now: float) -> None:
+        """The dots your squares move are drawn anew each frame, the rest stay as they stand. All of them till the last
+        one is still: the still picture is made again for each change, and never in the middle of a flight."""
+        moved: set[str] = set()
+        if self.lively():
+            for shot in self.user_shots:
+                if shot.still:
+                    continue
+                if now < shot.start + 1.0:
+                    moved.add(YOU)
+                n = self.space.nodes.get(shot.b)
+                if not shot.kind and n is not None and n.live and now < shot.over:
+                    moved.add(shot.b)
+        if moved:
+            moved |= self.sprung
+        if moved != self.sprung:
+            for n in (self.space.nodes.get(key) for key in moved | self.sprung):
+                if n is not None:
+                    self.update(self.aura_rect(n))
+            self.sprung = frozenset(moved)
+            self.cache = None
+
+    def felt(self, key: str, now: float) -> spacepixels.Felt:
+        """What a dot does of your message: its size, its squash, its smile."""
+        if key == YOU:
+            size = min((spacepixels.yours(now - shot.start) for shot in self.user_shots if shot.start <= now and not shot.still), default=1.0)
+            return spacepixels.Felt(size)
+        ours = [shot.start for shot in self.user_shots if shot.b == key and shot.start <= now and not shot.kind and not shot.still]
+        out = [spacepixels.felt(now - start) for start in ours]
+        return max(out, key=lambda f: abs(f.big - 1.0) + abs(f.tall - 1.0) + f.smile, default=spacepixels.Felt())
+
+    def picture_at(self, shot: UserShot) -> tuple[Point, Point]:
+        """Where a picture of yours stands and what it drops into, on the screen: over its head (over the bubble it
+        answers, or one that is in its way), inside the open sky, never on the head itself."""
+        n = self.space.nodes[shot.b]
+        spot, r = self.to_screen(n.x, n.y), n.radius * self.cam.s
+        half = spacepixels.high(shot.picture, shot.cell) / 2
+        x, y, into = spot.x(), spot.y() - r - (27.0 if n.lead else 17.0) - half, (spot.x(), spot.y() - 0.1 * r)
+        bubble = self.bubbles.get(shot.b)
+        if bubble is not None and shot.kind == "answer":
+            x, y = bubble.box.center().x(), bubble.box.top() - 9.0 - half
+            into = bubble.box.center().x(), bubble.box.center().y()
+        elif bubble is not None and bubble.box.adjusted(-half, -half, half, half).contains(QPointF(x, y)):
+            y = bubble.box.top() - 9.0 - half
+        sky = self.open_sky()
+        room = half + 4.0
+        at_x = min(max(x, sky.left() + room), max(sky.left() + room, sky.right() - room))
+        at_y = min(max(y, sky.top() + room), max(sky.top() + room, sky.bottom() - room))
+        if (at_x, at_y) != (x, y) and math.hypot(at_x - spot.x(), at_y - spot.y()) < r + half + 6.0:  # no room over it
+            at_x = spot.x() + (r + half + 12.0) * (1.0 if spot.x() < sky.center().x() else -1.0)
+        return (at_x, at_y), into
+
+    def squares_of(self, shot: UserShot, now: float) -> list[spacepixels.Square]:
+        """Its squares on the screen now."""
+        if shot.b not in self.space.nodes:
             return []
-        return self.way_of(shot.a, shot.b) if src is not None and src.gone is None else [(shot.ox, shot.oy), (dst.x, dst.y)]
+        over, into = self.picture_at(shot)
+        t = now - shot.start
+        if shot.still:
+            return spacepixels.standing(t, shot.picture, over, None if shot.kind == "refused" else into, cell=shot.cell)
+        src = self.space.nodes.get(shot.a)
+        you = self.to_screen(src.x, src.y) if src is not None and src.gone is None else self.to_screen(shot.ox, shot.oy)
+        part = None
+        if any(other is not shot and abs(other.start - shot.start) < 0.1 for other in self.user_shots):  # to several
+            part = math.atan2(over[1] - you.y(), over[0] - you.x()) / math.tau, 0.3
+        return spacepixels.squares(t, shot.picture, shot.seed, (you.x(), you.y()), over, into, cell=shot.cell, part=part)
 
     @staticmethod
     def rim(n: Node | None) -> float:
@@ -567,7 +677,7 @@ class Flights:
             return 0.0
         return n.radius + 2.0 if n.key == YOU else faces.ring_at(n.radius, n.cli)
 
-    def rims(self, f: Flight | UserShot) -> tuple[float, float]:
+    def rims(self, f: Flight) -> tuple[float, float]:
         """Where on its way it leaves its sender's ring and where it comes to its receiver's (0 to 1): never over a
         face."""
         long = way_long(f.way)
@@ -579,30 +689,35 @@ class Flights:
         out, into = self.rims(f)
         return [on_way(f.way, out + (into - out) * i / WAY_POINTS)[:2] for i in range(WAY_POINTS + 1)]
 
-    def glow_room(self, f: Flight | UserShot, x: float, y: float) -> float:
+    def glow_room(self, f: Flight, x: float, y: float) -> float:
         """How large a glow at this spot can be and not light up the ring of either end."""
         ends = (self.space.nodes.get(key) for key in (f.a, f.b))
         return max(0.0, min((math.dist((x, y), (n.x, n.y)) - self.rim(n) for n in ends if n is not None), default=99.0))
 
-    def shot_span(self, shot: UserShot, now: float) -> tuple[float, float]:
-        """Where a light's head and the end of its tail are on its way (0 to 1)."""
-        t = clamp((now - shot.leaves) / shot.seconds)
-        out, into = self.rims(shot)
-        long = way_long(shot.way)
-        head = out + (into - out) * in_out(t)
-        tail = max(out, head - min(SHOT_SHARE, SHOT_LONG / long) * math.sin(math.pi * (0.12 + 0.5 * t)))
-        return head, tail + (into - tail) * clamp((now - shot.lands) / 0.13)
-
     def gaze_of(self, key: str, now: float) -> tuple[float, float, float] | None:
         """Where a head looks for a message of its own, and how glad it is: a unit step from it toward the nearest one
-        coming in, and 0 to 1 and back once it is there; else toward Bit coming down, the awake ones (watch). None:
-        nothing comes, or nobody is in to look."""
+        coming in, and 0 to 1 and back once it is there; up at the squares of yours; else toward Bit coming down, the
+        awake ones (watch). None: nothing comes, or nobody is in to look."""
         n = self.space.nodes.get(key)
         if n is None or key == YOU or not n.live or n.gone is not None or not self.lively():
             return None
         coming = [(f.lands, f.way, f.head) for f in self.flights if f.b == key and f.way]
-        coming += [(s.lands, s.way, self.shot_span(s, now)[0]) for s in self.user_shots if s.b == key and s.way]
         coming = [c for c in coming if -LOOKS <= now - c[0] < GLAD]
+        said = self.answered.get(key)
+        if said is not None and said.folds and now >= said.leaves + FOLDS / 2:  # your answer is in
+            return 0.0, -1.0, 1.0
+        for shot in self.user_shots:
+            t = now - shot.start
+            if shot.b != key or shot.still or not 0.3 < t < spacepixels.MEETS + 1.0:
+                continue
+            if t >= spacepixels.MEETS:
+                if shot.kind:
+                    continue
+                return 0.0, -1.0, 1.0
+            you = self.space.nodes.get(YOU)
+            x, y = 0.3 * ((you.x if you is not None else shot.ox) - n.x) * self.cam.s if t < 0.8 else 0.0, -60.0
+            far = math.hypot(x, y)
+            return x / far, y / far, 0.0
         if not coming:
             if self.watched is None or n.state not in faces.ALIVE:
                 return None
@@ -612,9 +727,6 @@ class Flights:
         x, y, *_ = on_way(way, min(head, 0.9))  # there: it still looks where it came from
         far = max(1e-4, math.hypot(x - n.x, y - n.y))
         return (x - n.x) / far, (y - n.y) / far, math.sin(math.pi * clamp((now - lands) / GLAD))
-
-    def slim(self) -> float:
-        return max(SLIM, SLIM_LEAST / max(0.05, self.cam.s))
 
     def _add_ring(self, ring: SpaceRing) -> None:
         if len(self.space_rings) < 48:
@@ -734,7 +846,8 @@ class Flights:
         """A message on its way, yours too, a burst's sparks, a glowing link, or a ripple."""
         return (
             any(f.lands + self.flight_after(f) > now for f in self.flights)
-            or any(s.over > now for s in self.user_shots)
+            or bool(self.user_shots)  # one frame more lets go those that were over while nobody looked
+            or (self.lively() and bool(self.answered))
             or any(now - sp.born < sp.life for sp in self.smoke)
             or any(now - t < RIPPLE_SECONDS for _, t, _ in self.ripples)
             or any(sr.born + sr.life > now for sr in self.space_rings)
@@ -767,12 +880,13 @@ class Flights:
                 f.landed = True
                 self._land(f)
         for shot in self.user_shots:
-            shot.way = self.shot_way(shot)
-            if shot.way and now >= shot.lands and not shot.landed:
-                n = self.space.nodes[shot.b]
-                self._add_ring(SpaceRing(n.x, n.y, self.rim(n), n.radius + 15.0, shot.lands + TAKE_IN * 0.8, 0.38,
-                                         shot.colour, width=1.1, alpha=200.0, key=shot.b))
-            shot.landed = shot.landed or not shot.way or now >= shot.lands
+            n = self.space.nodes.get(shot.b)
+            shot.gone = n is None or n.gone is not None
+            if now >= shot.lands and not shot.landed:
+                shot.landed = True
+                if shot.kind == "answer":
+                    self.cache = None  # its bubble says the answer from here
+        self.let_go(now)
         drag = math.exp(-dt * 2.1)
         for sp in self.smoke:
             sp.x += sp.vx * dt
@@ -785,10 +899,19 @@ class Flights:
                 if n is not None:
                     sr.x, sr.y = n.x, n.y
         self.flights = [f for f in self.flights if f.lands + self.flight_after(f) > now]
-        self.user_shots = [s for s in self.user_shots if s.way and s.over > now]
+        self.user_shots = [s for s in self.user_shots if not s.gone and s.over > now]
+        self.spring(now)
         self.smoke = [sp for sp in self.smoke if now - sp.born < sp.life]
         self.ripples = [r for r in self.ripples if now - r[1] < RIPPLE_SECONDS]
         self.space_rings = [sr for sr in self.space_rings if sr.born + sr.life > now]
+
+    def let_go(self, now: float) -> None:
+        """The answered questions' bubbles that have had their time go; one that asks again has its new question."""
+        for key, said in list(self.answered.items()):
+            n = self.space.nodes.get(key)
+            if now >= said.over or n is None or n.gone is not None or n.state == "asks":
+                del self.answered[key]
+                self.cache = None
 
     def _land(self, f: Flight) -> None:
         """A message there: a ring, a second one a moment later, its link glowing. At a closed session's dot, one
@@ -835,21 +958,16 @@ class Flights:
             out.append(QRectF(self.to_screen(min(xs), min(ys)), self.to_screen(max(xs), max(ys)))
                        .adjusted(-reach, -reach, reach, reach).toAlignedRect())
         for shot in self.user_shots:
-            if not shot.way or now < shot.start:
-                continue
-            head, tail = self.shot_span(shot, now)
-            spots = [self.to_screen(*on_way(shot.way, tail + (head - tail) * i / 4)[:2]) for i in range(5)]
-            reach = 11.0 * self.slim() / SLIM * s + 4  # its glow
-            for one, two in itertools.pairwise(spots):  # a bent way: no rect around all of it
-                out.append(QRectF(one, two).normalized().adjusted(-reach, -reach, reach, reach).toAlignedRect())
-            you, n = self.space.nodes.get(shot.a), self.space.nodes[shot.b]
-            for x, y, wide, on in ((*shot.way[0], (you.radius if you is not None else 0.0) + 2.0 + CHARGE_FROM,
-                                    now < shot.leaves + 0.2),
-                                   (n.x, n.y, n.radius + 7.0, now >= shot.lands - 0.05)):
-                if on:
-                    spot, reach = self.to_screen(x, y), wide * s + 4
-                    out.append(QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect())
-        for key in {f.b for f in self.flights} | {s.b for s in self.user_shots}:
+            out += [QRectF(sq.x - sq.size / 2 - 3, sq.y - sq.size / 2 - 3, sq.size + 6, sq.size + 6).toAlignedRect()
+                    for sq in self.squares_of(shot, now)]
+        for key in self.sprung:
+            if (n := self.space.nodes.get(key)) is not None:
+                out.append(self.aura_rect(n))
+        for key in self.answered:
+            if (bubble := self.bubbles.get(key)) is not None and (n := self.space.nodes.get(key)) is not None:
+                spot = self.to_screen(n.x, n.y)
+                out.append(bubble.reach().united(QRectF(spot.x() - 2, spot.y() - 2, 4, 4)).toAlignedRect())
+        for key in {f.b for f in self.flights} | {s.b for s in self.user_shots} | self.answered.keys():
             if self.gaze_of(key, now) is not None:  # its eyes move
                 n = self.space.nodes[key]
                 spot, reach = self.to_screen(n.x, n.y), 1.3 * n.radius * s + 4
@@ -988,49 +1106,18 @@ class Flights:
             rad = max(0.8, sp.r + sp.grow * age)
             spot = QPointF(sp.x, sp.y)
             _draw_star(p, spot, rad * 2.5, mixed(sp.colour, "#ffffff", 0.55).name(), 235 * vis, rot=age * 110.0)
-        # 3. Yours: a slim light, and the ring that takes it in
-        for shot in self.user_shots:
-            if shot.way and now >= shot.start:
-                self._draw_shot(p, shot, now)
 
-    def _draw_shot(self, p: QPainter, shot: UserShot, now: float) -> None:
-        wide = self.slim()
-        if now < shot.leaves + 0.12:  # the charge: a thin ring draws in to your rim and is the light
-            you, spot = self.space.nodes.get(shot.a), QPointF(*shot.way[0])
-            rim = you.radius if you is not None and you.gone is None else 0.0
-            t, left = clamp((now - shot.start) / CHARGE), 1.0 - clamp((now - shot.leaves) / 0.12)
-            r = rim + 2.0 + CHARGE_FROM * (1.0 - ease_out(t))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(tinted("#ffffff", 235 * t * left), 0.8 + 1.1 * t))
-            p.drawEllipse(spot, r, r)
-        if now < shot.leaves:
+    def draw_yours(self, p: QPainter, now: float) -> None:
+        """Your squares, over everything, in screen pixels."""
+        if not self.user_shots:
             return
-        head, tail = self.shot_span(shot, now)
-        there = clamp((now - shot.leaves) / shot.seconds)
-        body = mixed("#ffffff", shot.colour, in_out(there)).name()
-        if head - tail > 1e-4:
-            pts = [QPointF(*on_way(shot.way, tail + (head - tail) * i / 10)[:2]) for i in range(11)]
-            for i in range(10):  # thin and in its receiver's colour at the end, full at the head
-                f = (i + 1) / 10
-                p.setPen(QPen(tinted(mixed(shot.colour, body, f).name(), 255 * f ** 1.6), wide * max(0.16, f ** 0.8),
-                              Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap if i == 9 else Qt.PenCapStyle.FlatCap))
-                p.drawLine(pts[i], pts[i + 1])
-        if now < shot.lands:
-            spot = QPointF(*on_way(shot.way, head)[:2])
-            _draw_glow(p, spot, 1.0, min(10.0 * wide / SLIM, self.glow_room(shot, spot.x(), spot.y())), body, 170)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(mixed("#ffffff", shot.colour, 0.35 * there))
-            p.drawEllipse(spot, wide * 0.72, wide * 0.72)
-            return
-        n = self.space.nodes[shot.b]
-        r, (x, y, *_) = self.rim(n), on_way(shot.way, self.rims(shot)[1])
-        k = in_out(clamp((now - shot.lands) / TAKE_IN))
-        left = 1.0 - in_out(clamp((now - shot.lands - TAKE_IN) / (TAKEN - TAKE_IN)))
-        comes = -math.degrees(math.atan2(y - n.y, x - n.x))
-        colour = mixed("#ffffff", shot.colour, 0.35 + 0.65 * k).name()
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(tinted(colour, 255 * left), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawArc(QRectF(n.x - r, n.y - r, 2 * r, 2 * r), round((comes - 180 * k) * 16), round(360 * k * 16))
+        p.save()
+        p.resetTransform()
+        p.setOpacity(1.0)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        for shot in self.user_shots:
+            spacepixels.draw(p, self.squares_of(shot, now), self.devicePixelRatioF())
+        p.restore()
 
     @staticmethod
     def _draw_bridge(p: QPainter, way: list[Point], colour: str, into: str, alpha: float) -> None:
