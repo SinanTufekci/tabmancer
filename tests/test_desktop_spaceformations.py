@@ -544,3 +544,24 @@ def test_calm_and_no_motion_stand_in_the_shape_at_once(qapp, monkeypatch, mode):
 def test_a_team_of_one_has_no_shape(qapp):
     space, _ = made([*team("shop"), *alone("login")])
     assert not space.can_shape("shop") and not space.can_shape() and not space.shape("ring", "shop") and not space.unshape()
+
+
+@pytest.mark.parametrize("shape", F.SHAPES)
+def test_the_lines_bow_for_where_the_heads_will_stand_not_for_where_they_set_out(qapp, shape):
+    ends = ("shop/api", "docs-site/writer", "mobile-app/part-3", "data-pipeline/a")
+    space, clock = made(world(), {G.pair(a, b): ("cross", 4) for a, b in combinations(ends, 2)})
+    space.shape(shape)
+    clock[0] += 0.016
+    space.on_frame()
+    space.grab()  # on their way: the lines' ways are chosen now
+    chosen = {k: bow for k, bow in space.bows.items() if k in space.space.links}
+    while space.frames.isActive():
+        clock[0] += 0.016
+        space.on_frame()
+        space.grab()
+    settled, drawn = dict(space.bows), dict(space.bowed)
+    space.clear_ways()
+    space.cache = None
+    space.grab()
+    assert chosen.items() <= space.bows.items()
+    assert settled == space.bows and drawn == pytest.approx(settled)  # the lines between teams too

@@ -1505,6 +1505,14 @@ class NodeActionPill(GlassCard):
         self.shapes.setVisible(on)
         self.layout().activate()
 
+    def _measure(self) -> None:
+        """Its size for the buttons shown now: the inner row's told to the outer one at once, not with the next event."""
+        self._row.invalidate()
+        self._row.activate()
+        self.layout().invalidate()
+        self.layout().activate()
+        self.adjustSize()
+
     def _on_shape(self, shape: str) -> None:
         """It stays open: another shape, or the way back, is one click on."""
         if self.team:
@@ -1591,7 +1599,7 @@ class NodeActionPill(GlassCard):
                 f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
             )
 
-        self.adjustSize()
+        self._measure()
         max_w = max(80, bounds.width() - 16)
         if self.sizeHint().width() > max_w:
             self._row.setSpacing(2)
@@ -1605,13 +1613,13 @@ class NodeActionPill(GlassCard):
                 self.handover_btn.setText(f"HO · {round(context * 100)}%")
             else:
                 self.handover_btn.setText("HO")
-            self.adjustSize()
+            self._measure()
             if self.sizeHint().width() > max_w:
                 for sec in (self.status_lbl, self.introduce_btn, self.unlink_btn, self.summary_btn,
                             self.arrange_btn, self.pin_btn, self.reply_btn):
                     if sec.isVisibleTo(self):
                         sec.hide()
-                        self.adjustSize()
+                        self._measure()
                         if self.sizeHint().width() <= max_w:
                             break
         pw = min(max_w, self.sizeHint().width())

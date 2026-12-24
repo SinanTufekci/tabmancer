@@ -141,6 +141,7 @@ GLIDE = 0.17  # a share of its way to its place a head makes each frame
 PLAIN_SKY = (1200.0, 760.0)  # the ground the first layout fills, till the window's own is known
 SKY_ABOVE = 136.0  # what the canvas's bars take of its height
 ONE_BY_ONE = 2  # frames between two heads of a team setting out for its new shape, fewer when they are many
+NEARLY = 8.0  # and nearer than this it is nearly there: how a line between teams goes round them can be told
 AT_REST = 0.05  # world units: nearer its place than this is there
 SAID_STATES = ("working", "aside", "needs", "asks")  # the line under the name says what it does, or needs, not its model
 # A question's bubble (teamgraph.ASK: warm white, as nothing else here but you; dark words on it).
@@ -465,6 +466,7 @@ class Space:
     spots: dict[str, tuple[float, float]] = field(default_factory=dict)  # where each head stands, or is going
     homes: dict[str, Home] = field(default_factory=dict)  # where each lives, here now or not; each team's colour
     rosters: dict[str, tuple[str, list[str]]] = field(default_factory=dict)  # a team: when made, everyone on it
+    far: float = 0.0  # how far the farthest of them still has to go
     waits: dict[str, int] = field(default_factory=dict)  # frames till a head sets out (GraphSpace.shape)
 
     def alive(self) -> list[Node]:
@@ -542,6 +544,7 @@ class Space:
             n.x += dx * GLIDE
             n.y += dy * GLIDE
             far = max(far, abs(dx), abs(dy))
+        self.far = far
         if far < AT_REST and self.target == 0:
             self.rest()  # still to the eye: still in fact (nothing runs after)
 
@@ -606,6 +609,7 @@ class GraphSpace(Flights, QWidget):
         self.clock: Callable[[], float] = time.time  # the time of day messages are told in
         self.bows: dict[tuple[str, str], float] = {}  # how far each link bows round what is in its way
         self.bowed: dict[tuple[str, str], float] = {}  # and how far it does now, on its way there
+        self.unsure: set[tuple[str, str]] | None = None  # those between teams, chosen anew once all are nearly there
         self.boxes: dict[str, tuple[tuple[float, float], Dot]] = {}  # every head and its words, for the ways round them
         self.mode = motion()
         self.space = Space()
@@ -1378,6 +1382,8 @@ class GraphSpace(Flights, QWidget):
         self.last_frame = now
         if self.space.running():
             self.space.tick()
+            if self.unsure is None and self.space.far < NEARLY:
+                self.unsure = self.bows.keys() - self.space.links.keys()
         self.ease_bows(1 - math.exp(-dt / 0.11))
         for n in [n for n in self.space.nodes.values() if n.gone is not None and now - n.gone > VANISH]:
             self.drop(n.key)
@@ -2015,6 +2021,7 @@ class GraphSpace(Flights, QWidget):
     def clear_ways(self) -> None:
         """Someone stands elsewhere now: the links' ways and the names' places chosen anew."""
         self.bows.clear()
+        self.unsure = None
         self.boxes.clear()
         self.name_at.clear()
         self.threads.clear()
@@ -2030,7 +2037,11 @@ class GraphSpace(Flights, QWidget):
                turn: tuple[float, float] | None = None) -> float:
         """How far a line bows now: chosen once for where everyone stands (a drag passing by does not make it jump),
         and gone over to while the space moves."""
-        if k not in self.bows:
+        if k not in self.bows or k in (self.unsure or ()):
+            if self.unsure:
+                self.unsure.discard(k)
+            if turn is None:  # from where the two will stand, as those in the way are taken (boxes): not from on their way
+                a, b = (self.space.place_of(key) or now for key, now in zip(k, (a, b), strict=True))
             self.bows[k] = self.best_bow(a, b, but, turn)
         return self.bowed.setdefault(k, self.bows[k])
 

@@ -18,7 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication, QMenu, QPushButton
 
 from tabmancer import teambus, teams
 from tabmancer.desktop import frame, look
@@ -609,6 +609,11 @@ def test_a_team_is_arranged_from_its_actions_the_menus_and_the_palette(qapp, win
     pill.hide()
     space._emit_hover(lead.key)
     assert pill.focus_btn.isVisible() and not pill.shapes.isVisible()
+    for n in [n for n in space.space.alive() if n.team] * 2:  # as wide as its own buttons, not the last head's
+        space._emit_hover(n.key)
+        assert pill.width() == pill.sizeHint().width()
+        qapp.processEvents()
+        assert all(b.width() >= b.sizeHint().width() for b in pill.actions.findChildren(QPushButton) if b.isVisible())
 
     def shapes_in(menu):
         return next(a.menu() for a in menu.actions() if a.menu() is not None and a.text().startswith("Arrange"))
