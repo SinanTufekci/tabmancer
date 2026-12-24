@@ -8,7 +8,10 @@ Bit is the window's own (desktop/bitfine.py, moved by desktop/bitpet.py's Life a
 (bit_vectors.py); the heads are Space's (desktop/faces.py), your message its squares (desktop/spacepixels.py). An SVG that
 GitHub shows as a picture: no script, no font or file from outside. Where less motion is asked for: a still picture.
 
-usage: uv run python scripts/banner_svg.py [out.svg]   (needs the desktop extra)"""
+--without-bit: the same without Bit, for a page that has it elsewhere: the name large, and Space in its room, two teams and
+a question that you answer.
+
+usage: uv run python scripts/banner_svg.py [out.svg | --without-bit out.svg]   (needs the desktop extra)"""
 
 from __future__ import annotations
 
@@ -24,63 +27,29 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import bit_vectors
+from bit_stage import FPS, MIDDLE, K, Spot, Step, bit, follow, in_air, way
 from bit_vectors import Clock, Pen, Seen, moved, num, row
 from PySide6.QtCore import QPointF
 
-from tabmancer import bitart
 from tabmancer.desktop import bitair, bitfine, bitpet, faces, look, spacepixels
 from tabmancer.desktop.bitacts import ease, eyes, hang
 from tabmancer.desktop.bitbody import Body
 from tabmancer.desktop.graphspace import TINTS
-from tabmancer.desktop.paint import mixed
+from tabmancer.desktop.paint import ASK, ASK_INK, ASK_SIGN, mixed
 from tabmancer.desktop.statshues import FILLS
 
 W, H = 1720, 340
 MONO = "ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace"
 SANS = "'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif"
 ACCENT = (217, 119, 87)
-FPS = 30
 FRAMES = 825  # 27.5 seconds
-K = 4.0  # how many times as large as in the window Bit is, near
 HOME_X, LEDGE_Y = 198.0, 268.0
-MIDDLE = 82.0  # from its feet's middle up to its own, at K
 STILL = 4.1  # the second that stands for the whole where nothing may move: it waves
 TEAM = TINTS[0]
 LONE = TINTS[1]
 
 
 # --- Bit's 27.5 seconds ---------------------------------------------------------------------------------------------
-
-@dataclass
-class Step:
-    seen: Seen
-    x: float = 34.0  # its middle, in the banner
-    y: float = 40.0
-    size: float = 0.16
-    clear: float = 0.0
-
-
-Spot = tuple[float, float, float, float]  # when (seconds), x, y, size
-
-
-def way(spots: list[Spot], t: float) -> tuple[float, float, float]:
-    """Where it is on a way through these spots: a smooth one, each reached at its time."""
-    i = max(0, min(len(spots) - 2, sum(t >= s[0] for s in spots) - 1))
-
-    def slope(n: int, axis: int) -> float:
-        a, b = spots[max(0, n - 1)], spots[min(len(spots) - 1, n + 1)]
-        return (b[axis] - a[axis]) / (b[0] - a[0]) if n not in (0, len(spots) - 1) else 0.0
-
-    (t0, *a), (t1, *b) = spots[i], spots[i + 1]
-    long = t1 - t0
-    u = max(0.0, min(1.0, (t - t0) / long))
-    out = []
-    for axis in range(3):
-        m0, m1 = slope(i, axis + 1) * long, slope(i + 1, axis + 1) * long
-        out.append((2 * u ** 3 - 3 * u ** 2 + 1) * a[axis] + (u ** 3 - 2 * u ** 2 + u) * m0
-                   + (3 * u ** 2 - 2 * u ** 3) * b[axis] + (u ** 3 - u ** 2) * m1)
-    return out[0], out[1], max(0.08, out[2])
-
 
 STAGE = LEDGE_Y - MIDDLE
 COMES: list[Spot] = [(0.0, 34, 40, 0.10), (0.55, 92, 74, 0.26), (1.1, 196, 112, 0.50), (1.65, 268, 98, 0.74), (2.2, 226, 128, 0.94),
@@ -101,15 +70,6 @@ def goes() -> list[Spot]:
 ACTS = [(0.5, "wave", 1.6, {}), (2.75, "walk", 0.75, {"way": 1}), (3.75, "work", 3.0, {}), (6.8, "think", 1.6, {}), (8.45, "idea", 2.07, {}),
         (10.55, "cheer", 1.75, {"jumps": 2, "eyes": "happy"}), (12.5, "walk", 0.75, {"way": -1}), (13.6, "dance", 2.3, {"eyes": "happy"}),
         (16.0, "look", 1.1, {"eyes": "up"})]
-
-
-def in_air(spots: list[Spot], t: float, before: float) -> tuple[bitfine.Fine, list, float]:
-    """How it holds itself on a way at a moment, and how hard its rockets push."""
-    (x0, _, s0), (x1, _, s1) = way(spots, t - 0.05), way(spots, t + 0.05)
-    lean = bitair.within((x1 - x0) / 0.1 / (0.5 * (s0 + s1)) * 0.055, 21)
-    b = SimpleNamespace(waiting=False, direction=1 if lean >= 0 else -1, beat=round(before * FPS), hover_spin=0)
-    pose = replace(bitair.cruise(b, lean, t), lids=eyes("happy"))
-    return pose, b, 1.12
 
 
 def performance() -> list[Step]:
@@ -177,64 +137,6 @@ def performance() -> list[Step]:
     return out
 
 
-def follow(body: Body, pose: bitfine.Fine) -> tuple[bitfine.Fine, list]:
-    """The pose a frame on, each part after its own fashion (bitbody)."""
-    pose = bitart.themed(pose, ACCENT)
-    if body.now:
-        body.step(pose, quick=1.15, hard=("lift",))
-    else:
-        body.snap(pose)
-    return bitfine.fine(body.show(pose)), []
-
-
-def trail(steps: list[Step], clock: Clock) -> str:
-    """The line its two flames leave in the air: hot, and cooling behind it."""
-    ends: list[list[tuple[float, float]] | None] = []
-    for step in steps:
-        if step.seen.jet is None or step.seen.jet < 0.9 or not step.seen.shown or step.clear < 0.3:
-            ends.append(None)
-            continue
-        lean, big = math.radians(step.seen.pose.lean), step.size * K
-        long = 7.5
-        ends.append([(step.x + (at.x() - bitfine.BOX[0] / 2 - math.sin(lean) * long) * big,
-                      step.y + MIDDLE * step.size + (at.y() - bitfine.BOX[1] + 1 + math.cos(lean) * long) * big)
-                     for at in bitfine.nozzles(step.seen.pose)])
-    out, every = [], 3
-    for i in range(0, len(steps) - every, every):
-        spots = ends[i:i + every + 1]
-        if any(spot is None for spot in spots) or math.dist(spots[0][0], spots[-1][0]) < 2.0 or steps[i].size > 0.93:
-            continue
-        line = "".join("M" + "L".join(row(spot[side], 1) for spot in spots) for side in (0, 1))
-        a, wide = (i + 1) / clock.frames, steps[i].size * 7.0
-        lasts = 2.6 / clock.seconds
-        when = ";".join(num(v, 4) for v in (0, a, a + 0.0004, a + lasts * 0.35, a + lasts, 1) if v <= 1)
-        n = when.count(";") + 1
-        shown = ";".join(["0", "0", ".9", ".5", "0", "0"][:n])
-        tones = ";".join(["#ffe08a", "#ffe08a", "#ffd070", "#ff8a3c", "#c8402c", "#c8402c"][:n])
-        thin = ";".join(num(v, 1) for v in (wide, wide, wide, wide * 0.7, wide * 0.25, wide * 0.25)[:n])
-        out.append(f'<path d="{line}" opacity="0"><animate attributeName="opacity" values="{shown}" keyTimes="{when}" {clock.tail()}/>'
-                   f'<animate attributeName="stroke" values="{tones}" keyTimes="{when}" {clock.tail()}/>'
-                   f'<animate attributeName="stroke-width" values="{thin}" keyTimes="{when}" {clock.tail()}/></path>')
-    return f'<g fill="none" stroke-linejoin="round">{"".join(out)}</g>'
-
-
-def bit(steps: list[Step]) -> tuple[str, str, str]:
-    """(gradients, Bit moving, Bit still)."""
-    clock = Clock(len(steps), FPS)
-    defs, inner = bit_vectors.film([s.seen for s in steps], FPS)
-
-    def placed(inner: str, some: list[Step], clock: Clock) -> str:
-        made = f'<g transform="translate(0 {num(MIDDLE)})scale({num(K)})">{inner}</g>'
-        made = moved(clock, made, "scale", [(s.size, s.size) for s in some], 0.004)
-        return moved(clock, made, "translate", [(s.x, s.y) for s in some], 0.4)
-
-    made = placed(inner, steps, clock)
-    fades = clock.animate("opacity", [(s.clear,) for s in steps], 0.03, lambda v: num(v[0]))
-    one = steps[round(STILL * FPS)]
-    more, stands = bit_vectors.film([one.seen], FPS, "s")
-    return defs + more, trail(steps, clock) + f'<g opacity="0">{fades}{made}</g>', placed(stands, [one], Clock(1, FPS))
-
-
 # --- the sessions ---------------------------------------------------------------------------------------------------
 
 def head_shape(cli: str, x: float, y: float, r: float, colour: str) -> str:
@@ -243,7 +145,9 @@ def head_shape(cli: str, x: float, y: float, r: float, colour: str) -> str:
     return f'<path transform="translate({num(x)} {num(y)})scale({num(r)})" d="{bit_vectors.words_of(verbs, tuple(points), True)}" fill="{colour}"/>'
 
 
-def sessions(px: int, py: int, pw: int, ph: int) -> str:
+def sessions(px: int, py: int, pw: int, ph: int, at: tuple[int, int, int] = (110, 232, 656), name: str = "") -> str:
+    """at: where a row's project, title and state begin; name: its own, where tabmancer's stands beside it."""
+    project_at, title_at, state_at = at
     rows = [
         ("claude", "web-app", "Fix the login redirect loop", "waiting for you", look.RED, "dot"),
         ("agy", "api-server", "Rate limiting for the public API", "working", look.BLUE, "arc"),
@@ -253,18 +157,18 @@ def sessions(px: int, py: int, pw: int, ph: int) -> str:
     ]
     lines = []
     for i, (cli, project, title, words, colour, glyph) in enumerate(rows):
-        y, sx = py + 102 + i * 37, px + 656
+        y, sx = py + 102 + i * 37, px + state_at
         if i == 1:
             lines.append(f'<rect x="{px + 14}" y="{y - 24}" width="{pw - 28}" height="34" rx="3" fill="#d97757" fill-opacity=".14"/>'
                          f'<rect x="{px + 14}" y="{y - 24}" width="3" height="34" fill="#d97757"/>')
         if cli == "team":
             lines.append("".join(head_shape(one, px + 31 + n * 6, y - 5, 4.6, tone) for n, (one, tone) in
                                  enumerate((("claude", "#2f7a70"), ("agy", "#3e9a8d"), ("codex", TEAM)))))
-            name = 53
+            aside = 53
         else:
             lines.append(head_shape(cli, px + 32, y - 5, 5.6, "#8f8f98"))
-            name = 45
-        lines.append(f'<text x="{px + name}" y="{y - 1}" fill="#9aa3ad" font-size="12.5">{cli}</text>')
+            aside = 45
+        lines.append(f'<text x="{px + aside}" y="{y - 1}" fill="#9aa3ad" font-size="12.5">{cli}</text>')
         if glyph == "dot":
             point = f'<circle cx="{sx + 5}" cy="{y - 5}" r="4.6" fill="{colour}"'
             mark = either(f'{point}><animate attributeName="opacity" values="1;.35;1" dur="2.4s" repeatCount="indefinite"/></circle>', f"{point}/>")
@@ -275,24 +179,27 @@ def sessions(px: int, py: int, pw: int, ph: int) -> str:
             mark = f'<g transform="translate({sx + 5} {y - 5})">{either(f"<g>{arc}{turns}</g>", arc)}</g>'
         else:
             mark = f'<text x="{sx}" y="{y}" fill="{colour}" font-size="15">{glyph}</text>'
-        lines.append(f'<text x="{px + 110}" y="{y}" fill="#e6e3dd" font-size="15" font-weight="600">{project}</text>'
-                     f'<text x="{px + 232}" y="{y}" fill="#9aa3ad" font-size="15">{title}</text>'
+        lines.append(f'<text x="{px + project_at}" y="{y}" fill="#e6e3dd" font-size="15" font-weight="600">{project}</text>'
+                     f'<text x="{px + title_at}" y="{y}" fill="#9aa3ad" font-size="15">{title}</text>'
                      f'{mark}<text x="{sx + 18}" y="{y}" fill="{colour}" font-size="14.5">{words}</text>')
     heads = "".join(f'<text x="{px + x}" y="{py + 67}" font-size="11.5" font-weight="600" letter-spacing="1.4" fill="#6e7681">{words}</text>'
-                    for x, words in ((26, "CLI"), (110, "PROJECT"), (232, "SESSION"), (656, "STATUS")))
+                    for x, words in ((26, "CLI"), (project_at, "PROJECT"), (title_at, "SESSION"), (state_at, "STATUS")))
     return f'''{panel(px, py, pw, ph)}
 <path d="M{px} {py + 44}V{py + 4}a4 4 0 0 1 4-4H{px + pw - 4}a4 4 0 0 1 4 4V{py + 44}Z" fill="#19191d"/>
 <path d="M{px} {py + 44}H{px + pw}" stroke="#fff" stroke-opacity=".07"/>
 <g font-family="{MONO}">
-<text x="{px + 24}" y="{py + 28}" font-size="16" font-weight="700" fill="#e6e3dd"><tspan fill="#d97757">◆</tspan> tabmancer</text>
+<text x="{px + 24}" y="{py + 28}" font-size="16" font-weight="700" fill="#e6e3dd">{name or MARK}</text>
 <text x="{px + 166}" y="{py + 28}" font-size="13.5" fill="#8b949e">3 open · 13 sessions</text>
-<text x="{px + 522}" y="{py + 28}" font-size="13" fill="#8b949e">5h</text>
-<rect x="{px + 546}" y="{py + 18}" width="78" height="9" rx="2" fill="#2a2a31"/><rect x="{px + 546}" y="{py + 18}" width="28" height="9" rx="2" fill="{look.GREEN}"/>
-<text x="{px + 632}" y="{py + 28}" font-size="13" fill="{look.GREEN}">36%</text>
-<circle cx="{px + 754}" cy="{py + 23}" r="4.2" fill="{look.GREEN}"><animate attributeName="opacity" values="1;.35;1" dur="2.6s" repeatCount="indefinite"/></circle>
-<text x="{px + 766}" y="{py + 28}" font-size="13.5" fill="#8b949e">live</text>
+<text x="{px + pw - 320}" y="{py + 28}" font-size="13" fill="#8b949e">5h</text>
+<rect x="{px + pw - 296}" y="{py + 18}" width="78" height="9" rx="2" fill="#2a2a31"/><rect x="{px + pw - 296}" y="{py + 18}" width="28" height="9" rx="2" fill="{look.GREEN}"/>
+<text x="{px + pw - 210}" y="{py + 28}" font-size="13" fill="{look.GREEN}">36%</text>
+<circle cx="{px + pw - 88}" cy="{py + 23}" r="4.2" fill="{look.GREEN}"><animate attributeName="opacity" values="1;.35;1" dur="2.6s" repeatCount="indefinite"/></circle>
+<text x="{px + pw - 76}" y="{py + 28}" font-size="13.5" fill="#8b949e">live</text>
 {heads}{"".join(lines)}
 </g>'''
+
+
+MARK = '<tspan fill="#d97757">◆</tspan> tabmancer'
 
 
 def panel(x: int, y: int, w: int, h: int) -> str:
@@ -314,6 +221,7 @@ class Head:
     state: str
     tint: str = TEAM
     lead: bool = False
+    r: float = R
 
 
 @dataclass
@@ -328,6 +236,20 @@ class Message:
 SENT = [Message("lead", "api", 0.6, 1.0), Message("api", "lead", 3.2, 1.0), Message("lead", "ui", 4.7, 1.0), Message("docs", "lead", 6.4, 1.3, True),
         Message("ui", "qa", 8.3, 0.9), Message("qa", "lead", 12.0, 1.0)]
 YOURS = 9.9  # when your own message leaves
+
+
+@dataclass
+class Scene:
+    """What goes on between the heads, over and over."""
+
+    seconds: float
+    sent: list[Message]
+    yours: float  # when your own message leaves...
+    to: str  # ...and whose it is
+    asks: float = 0.0  # when that one put its question to you (0: it did not)
+
+
+SMALL = Scene(SPACE, SENT, YOURS, "lead")
 POINT = f'<circle r="7" fill="{look.GROUND}" stroke="#fff" stroke-opacity=".9" stroke-width="1.8"/><circle r="3.2" fill="#fff"/>'  # you
 
 
@@ -352,47 +274,50 @@ def on_off(clock: Clock, inner: str, times: list[tuple[float, float]], other: bo
 
 def stands_there(head: Head) -> str:
     """A head with the eyes of its state."""
-    at = QPointF(0, 0)
-    return (pictured(lambda p: faces.head(p, at, R, head.cli, head.tint, head.state, lead=head.lead))
-            + pictured(lambda p: faces.eyes(p, at, R, head.state)))
+    at, r = QPointF(0, 0), head.r
+    return (pictured(lambda p: faces.head(p, at, r, head.cli, head.tint, head.state, lead=head.lead))
+            + pictured(lambda p: faces.eyes(p, at, r, head.state)))
 
 
-def face(head: Head, heads: dict[str, Head], clock: Clock) -> str:
+def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene = SMALL) -> str:
     """A head, its eyes after what it does, on what comes to it, and glad as it is there."""
-    at = QPointF(0, 0)
-    out = pictured(lambda p: faces.head(p, at, R, head.cli, head.tint, head.state, lead=head.lead))
+    at, r = QPointF(0, 0), head.r
+    out = pictured(lambda p: faces.head(p, at, r, head.cli, head.tint, head.state, lead=head.lead))
     plate = pictured(lambda p: (p.setPen(faces.NO), p.setBrush(faces.tinted(faces.FACE, 255)),
-                                p.drawRoundedRect(faces.QRectF(-0.70 * R, -0.46 * R, 1.40 * R, 0.86 * R), 0.36 * R, 0.36 * R)))
-    comes = [(m.at + m.long, heads[m.a]) for m in SENT if m.b == head.name]
+                                p.drawRoundedRect(faces.QRectF(-0.70 * r, -0.46 * r, 1.40 * r, 0.86 * r), 0.36 * r, 0.36 * r)))
+    comes = [(m.at + m.long, heads[m.a]) for m in scene.sent if m.b == head.name]
     glad = [(t, t + 1.0) for t, _ in comes]
     looks = [(t - 1.0, t, math.atan2(other.y - head.y, other.x - head.x)) for t, other in comes]
-    if head.name == "lead":
-        lands = YOURS + spacepixels.MEETS
+    if head.name == scene.to:
+        lands = scene.yours + spacepixels.MEETS
         glad.append((lands, lands + 1.1))
-        looks.append((YOURS + 0.6, lands, -math.pi / 2))
+        looks.append((scene.yours + 0.6, lands, -math.pi / 2))
     gaze, wide = [], []
     for i in range(clock.frames):
         t = i / FPS
         coming = next((a for start, end, a in looks if start <= t < end), None)
         if coming is not None:
-            spot = math.cos(coming) * 0.16 * R, math.sin(coming) * 0.14 * R
-        elif head.state == "working" and t < SPACE - 0.3:
+            spot = math.cos(coming) * 0.16 * r, math.sin(coming) * 0.14 * r
+        elif head.state == "working" and t < scene.seconds - 0.3:
             dx, dy = faces.looking(head.name, t)
-            spot = dx * 0.15 * R, dy * 0.12 * R
+            spot = dx * 0.15 * r, dy * 0.12 * r
         else:
             spot = 0.0, 0.0
         gaze.append(spot)
-        wide.append((1.0, max(0.12, faces.openness(head.name, t)) if 0.3 < t < SPACE - 0.3 else 1.0))
+        wide.append((1.0, max(0.12, faces.openness(head.name, t)) if 0.3 < t < scene.seconds - 0.3 else 1.0))
     open_ = [(a, b) for a, b, _ in looks]
     own = head.state
-    pair = "".join(f'<ellipse cx="{num(side * 0.31 * R)}" rx="{num(0.15 * R)}" ry="{num(0.19 * R)}" fill="{faces.EYE}"/>' for side in (-1, 1))
-    pair = f'<g transform="translate(0 {num(-0.03 * R)})">{moved(clock, pair, "scale", wide, 0.08)}</g>'
+    pair = "".join(f'<ellipse cx="{num(side * 0.31 * r)}" rx="{num(0.15 * r)}" ry="{num(0.19 * r)}" fill="{faces.EYE}"/>' for side in (-1, 1))
+    pair = f'<g transform="translate(0 {num(-0.03 * r)})">{moved(clock, pair, "scale", wide, 0.08)}</g>'
     pair = moved(clock, pair, "translate", gaze, 0.12)
-    arches = pictured(lambda p: faces.eyes(p, at, R, own, gaze=(0, 0, 1.0), smile=1.0))
-    if own == "working":
+    arches = pictured(lambda p: faces.eyes(p, at, r, own, gaze=(0, 0, 1.0), smile=1.0))
+    if scene.asks and head.name == scene.to:  # its question's eyes, till it has your answer
+        waits = [(scene.asks, scene.yours + 0.6)]
+        out += plate + on_off(clock, pair, glad + waits, other=True) + on_off(clock, pictured(lambda p: faces.eyes(p, at, r, "asks")), waits)
+    elif own == "working":
         out += plate + on_off(clock, pair, glad, other=True)
     else:  # its own eyes, till something comes
-        stands = pictured(lambda p: faces.eyes(p, at, R, own))
+        stands = pictured(lambda p: faces.eyes(p, at, r, own))
         out += on_off(clock, stands, open_ + glad, other=True) + on_off(clock, plate + pair, open_)
     out += on_off(clock, arches, glad)
     hops = []
@@ -411,7 +336,7 @@ def wire(a: Head, b: Head, bend: float = 0.0) -> tuple[str, float]:
     """The way between two, from edge to edge, bent aside; and how long it is."""
     far = math.dist((a.x, a.y), (b.x, b.y))
     ux, uy = (b.x - a.x) / far, (b.y - a.y) / far
-    x0, y0, x1, y1 = a.x + ux * (R + 3), a.y + uy * (R + 3), b.x - ux * (R + 3), b.y - uy * (R + 3)
+    x0, y0, x1, y1 = a.x + ux * (a.r + 3), a.y + uy * (a.r + 3), b.x - ux * (b.r + 3), b.y - uy * (b.r + 3)
     cx, cy = (x0 + x1) / 2 - uy * bend, (y0 + y1) / 2 + ux * bend
     spots = [((1 - u) ** 2 * x0 + 2 * u * (1 - u) * cx + u * u * x1, (1 - u) ** 2 * y0 + 2 * u * (1 - u) * cy + u * u * y1)
              for u in (n / 40 for n in range(41))]
@@ -421,13 +346,13 @@ def wire(a: Head, b: Head, bend: float = 0.0) -> tuple[str, float]:
 BENDS = {("lead", "api"): 7, ("lead", "ui"): -7, ("ui", "qa"): 8, ("lead", "qa"): 6}
 
 
-def flight(m: Message, heads: dict[str, Head], clock: Clock) -> str:
+def flight(m: Message, heads: dict[str, Head], clock: Clock, bends: dict[tuple[str, str], int] = BENDS, seconds: float = SPACE) -> str:
     """A message on its way: a bright line that runs along it, a white point at its head, a letter between two teams."""
     a, b = heads[m.a], heads[m.b]
-    bend = BENDS.get((m.a, m.b)) or -BENDS.get((m.b, m.a), 0) or 9
+    bend = bends.get((m.a, m.b)) or -bends.get((m.b, m.a), 0) or 9
     path, long = wire(a, b, bend)
     into = b.tint
-    start, end, over = m.at / SPACE, (m.at + m.long) / SPACE, (m.at + m.long + 0.3) / SPACE
+    start, end, over = (s / seconds for s in (m.at, m.at + m.long, m.at + m.long + 0.3))
     when = ";".join(num(v, 4) for v in (0, start, end, over, 1))
     out = ""
     for tail, wide, tone, clear in ((0.42, 3.4, a.tint, 0.4), (0.30, 1.9, a.tint, 0.8), (0.16, 1.5, "#ffffff", 0.95)):
@@ -449,11 +374,11 @@ def flight(m: Message, heads: dict[str, Head], clock: Clock) -> str:
     return out + on_off(clock, f"<g>{go}{tip}</g>", [(m.at, m.at + m.long)])
 
 
-def yours(you: Head, lead: Head, clock: Clock) -> str:
+def yours(you: Head, lead: Head, clock: Clock, leaves: float = YOURS) -> str:
     """Your own message: your point goes to pieces, they put a heart together over the lead's head, it drops in."""
     cell, picture = 4.0, spacepixels.HEART
-    over, into = (lead.x, lead.y - R - 25), (lead.x, lead.y - 2)
-    films = [spacepixels.squares(i / FPS - YOURS, picture, 5, (you.x, you.y), over, into, cell=cell) for i in range(clock.frames)]
+    over, into = (lead.x, lead.y - lead.r - 25), (lead.x, lead.y - 2)
+    films = [spacepixels.squares(i / FPS - leaves, picture, 5, (you.x, you.y), over, into, cell=cell) for i in range(clock.frames)]
     count = max(len(film) for film in films)
     out = ""
     for n in range(count):
@@ -462,9 +387,9 @@ def yours(you: Head, lead: Head, clock: Clock) -> str:
         low = next(film[n].low for film in films if film)
         square = f'<rect x="-2" y="-2" width="4" height="4" fill="{"#c3c8d6" if low else "#fff"}"/>'
         out += moved(clock, moved(clock, square, "scale", sizes, 0.08), "translate", ways, 0.5)
-    left = [(spacepixels.yours(max(0.0, i / FPS - YOURS)),) * 2 for i in range(clock.frames)]
+    left = [(spacepixels.yours(max(0.0, i / FPS - leaves)),) * 2 for i in range(clock.frames)]
     return (f'<g transform="translate({num(you.x)} {num(you.y)})">{moved(clock, POINT, "scale", left, 0.04)}</g>'
-            + on_off(clock, out, [(YOURS + 0.03, YOURS + spacepixels.LANDS)]))
+            + on_off(clock, out, [(leaves + 0.03, leaves + spacepixels.LANDS)]))
 
 
 def team(rx: int, gy: int, rw: int, gh: int) -> str:
@@ -477,7 +402,7 @@ def team(rx: int, gy: int, rw: int, gh: int) -> str:
     ties = "".join(f'<path d="{wire(heads[a], heads[b], bend)[0]}" fill="none" stroke="{TEAM}" stroke-opacity=".42" stroke-width="1.5"/>'
                    for (a, b), bend in BENDS.items())
     ties += f'<path d="{wire(you, heads["lead"], 4)[0]}" fill="none" stroke="#fff" stroke-opacity=".2" stroke-width="1.2"/>'
-    names = "".join(f'<text x="{num(h.x)}" y="{num(h.y + R + 13)}" fill="{"#e6e3dd" if h.lead else "#b9bfc8"}"'
+    names = "".join(f'<text x="{num(h.x)}" y="{num(h.y + h.r + 13)}" fill="{"#e6e3dd" if h.lead else "#b9bfc8"}"'
                     f'{" font-weight=" + chr(34) + "600" + chr(34) if h.lead else ""}>{h.name}</text>' for h in heads.values())
     return f'''{panel(rx, gy, rw, gh)}
 <text x="{rx + 20}" y="{gy + 26}" font-family="{SANS}" font-size="12" font-weight="600" letter-spacing="2" fill="#8b949e">TEAMS</text>
@@ -496,8 +421,9 @@ DAYS = ((), (), (0.4, 0, 0.3), (0.8, 0.4, 0, 0.3), (0.5, 0, 0.7), (0, 0, 0, 0.2)
 
 
 def tokens(rx: int, ty: int, rw: int, th: int) -> str:
-    """A colour is a project."""
-    cx, cy, cw, ch = rx + 22, ty + 36, rw - 44, 54
+    """A colour is a project. (A narrow one has their names on a line of their own.)"""
+    narrow = rw < 400
+    cx, cy, cw, ch = rx + 22, ty + (50 if narrow else 36), rw - 44, th - (64 if narrow else 50)
     peak, pitch = max(sum(day) for day in DAYS), cw / len(DAYS)
     bars = ""
     for n, day in enumerate(DAYS):
@@ -508,10 +434,10 @@ def tokens(rx: int, ty: int, rw: int, th: int) -> str:
                 y -= high
                 bars += (f'<rect x="{num(cx + n * pitch + 2.5, 1)}" y="{num(y, 1)}" width="{num(pitch - 5, 1)}" '
                          f'height="{num(max(1.5, high - 1.2), 1)}" rx="1" fill="{colour}"/>')
-    x, names = rx + 158, ""
-    for name, colour in PROJECTS[:3]:
-        names += (f'<rect x="{num(x, 1)}" y="{ty + 16}" width="7" height="7" rx="1" fill="{colour}"/>'
-                  f'<text x="{num(x + 11, 1)}" y="{ty + 23.5}" fill="#8b949e">{name}</text>')
+    x, names, down = rx + 20 if narrow else rx + 158, "", 18 if narrow else 0
+    for name, colour in PROJECTS if narrow else PROJECTS[:3]:
+        names += (f'<rect x="{num(x, 1)}" y="{ty + 16 + down}" width="7" height="7" rx="1" fill="{colour}"/>'
+                  f'<text x="{num(x + 11, 1)}" y="{ty + 23.5 + down}" fill="#8b949e">{name}</text>')
         x += 22 + len(name) * 6.2
     return f'''{panel(rx, ty, rw, th)}
 <text x="{rx + 20}" y="{ty + 24}" font-family="{SANS}" font-size="11.5" font-weight="600" letter-spacing="1.6" fill="#8b949e">TOKENS · 14 DAYS</text>
@@ -520,30 +446,115 @@ def tokens(rx: int, ty: int, rw: int, th: int) -> str:
 {bars}<path d="M{cx} {cy + ch + 1}H{cx + cw}" stroke="#fff" stroke-opacity=".1"/>'''
 
 
-def main(out_path: str | Path) -> None:
-    defs, moving, stands = bit(performance())
+# --- without Bit: Space has its room ------------------------------------------------------------------------------------------
+
+QUESTION = "Dark or light?"
+WIDE = Scene(16.0, [Message("lead", "api", 0.5, 1.0), Message("guide", "pages", 1.5, 0.9), Message("lead", "ui", 2.1, 0.9), Message("review", "guide", 4.4, 0.9),
+                    Message("guide", "lead", 5.9, 1.5, True), Message("lead", "qa", 7.7, 0.8), Message("api", "lead", 9.0, 1.0), Message("pages", "review", 9.6, 1.0),
+                    Message("ui", "lead", 11.2, 0.9), Message("lead", "guide", 12.5, 1.5, True), Message("guide", "review", 14.4, 0.9)], 7.6, "ui", 4.1)
+WIDE_BENDS = {("lead", "api"): 9, ("lead", "ui"): -8, ("ui", "qa"): 26, ("lead", "qa"): 8, ("guide", "pages"): -8, ("guide", "review"): 8,
+              ("pages", "review"): -22, ("guide", "lead"): 16, ("lead", "guide"): 16}
+
+
+def question(at: Head, clock: Clock, scene: Scene) -> str:
+    """The bubble of what a session asks you: up from its head, till your answer is there."""
+    wide, high = 122.0, 23.0
+    x, y = 26.0, -at.r - 31.0  # its left and top, from the head's middle
+    shape = (f'<path d="M{num(x)} {num(y + 4)}q0-4 4-4h{num(wide - 8)}q4 0 4 4v{num(high - 8)}q0 4-4 4h{num(-wide + 22)}l-15 8l6-8h-5q-4 0-4-4Z" '
+             f'fill="{ASK}"/><text x="{num(x + 9)}" y="{num(y + 16.5)}" font-size="14" font-weight="700" fill="{ASK_SIGN}">?</text>'
+             f'<text x="{num(x + 22)}" y="{num(y + 16)}" font-size="13" fill="{ASK_INK}">{QUESTION}</text>')
+    ends, sizes = scene.yours + spacepixels.MEETS, []
+    for i in range(clock.frames):
+        t = i / FPS
+        up = max(0.0, min(1.0, (t - scene.asks) / 0.3))
+        big = 1.0 + 2.2 * (up - 1.0) ** 3 + 1.2 * (up - 1.0) ** 2 if up else 0.0
+        big *= 1.0 - max(0.0, min(1.0, (t - ends) / 0.22))
+        sizes.append((max(0.001, big),) * 2)
+    return (f'<g transform="translate({num(at.x)} {num(at.y)})" font-family="{SANS}">'
+            + either(on_off(clock, moved(clock, shape, "scale", sizes, 0.02), [(scene.asks, ends + 0.25)]), shape) + "</g>")
+
+
+def two_teams(rx: int, gy: int, rw: int, gh: int) -> str:
+    """Two teams in Space, a question, and your answer to it."""
+    clock, scene = Clock(round(WIDE.seconds * FPS), FPS), WIDE
+    heads = {h.name: h for h in (
+        Head("lead", "claude", rx + 164, gy + 150, "working", lead=True, r=20), Head("api", "agy", rx + 62, gy + 92, "working", r=17),
+        Head("ui", "claude", rx + 262, gy + 92, "working", r=17), Head("qa", "codex", rx + 252, gy + 214, "idle", r=17),
+        Head("guide", "claude", rx + 428, gy + 158, "working", LONE, lead=True, r=20), Head("pages", "agy", rx + 520, gy + 88, "waiting", LONE, r=17),
+        Head("review", "codex", rx + 524, gy + 216, "working", LONE, r=17))}
+    you = Head("you", "", rx + 72, gy + 222, "")
+    ties = "".join(f'<path d="{wire(heads[a], heads[b], bend)[0]}" fill="none" stroke="{heads[a].tint}" stroke-opacity=".42" stroke-width="1.7"/>'
+                   for (a, b), bend in WIDE_BENDS.items() if heads[a].tint == heads[b].tint)
+    names = "".join(f'<text x="{num(h.x)}" y="{num(h.y + h.r + 16)}" fill="{"#e6e3dd" if h.lead else "#b9bfc8"}"'
+                    f'{" font-weight=" + chr(34) + "600" + chr(34) if h.lead else ""}>{h.name}</text>' for h in heads.values())
+    still = "".join(f'<g transform="translate({num(h.x)} {num(h.y)})">{stands_there(replace(h, state="asks") if h.name == scene.to else h)}</g>'
+                    for h in heads.values())
+    return f'''{panel(rx, gy, rw, gh)}
+<text x="{rx + 24}" y="{gy + 30}" font-family="{SANS}" font-size="13" font-weight="600" letter-spacing="2" fill="#8b949e">TEAMS</text>
+<text x="{rx + rw - 24}" y="{gy + 30}" text-anchor="end" font-family="{MONO}" font-size="13" fill="#6e7681"><tspan fill="{TEAM}">shop</tspan> · <tspan fill="{LONE}">docs</tspan> · live</text>
+{ties}{either("".join(flight(m, heads, clock, WIDE_BENDS, scene.seconds) for m in scene.sent) + "".join(face(h, heads, clock, scene) for h in heads.values()), still)}
+<g font-family="{MONO}" font-size="13" text-anchor="middle">{names}<text x="{num(you.x)}" y="{num(you.y + 25)}" fill="#8b949e">you</text></g>
+{question(heads[scene.to], clock, scene)}
+{either(yours(you, heads[scene.to], clock, scene.yours), f'<g transform="translate({num(you.x)} {num(you.y)})">{POINT}</g>')}'''
+
+
+def brand(x: int, y: int) -> str:
+    """The name, large, and the CLIs by their heads' shapes."""
+    at, clis = x, ""
+    for cli, words in (("claude", "Claude Code"), ("agy", "Antigravity"), ("codex", "Codex")):
+        clis += f'{head_shape(cli, at + 6, y + 60.5, 5.8, "#8f8f98")}<text x="{num(at + 17)}" y="{y + 65}">{words}</text>'
+        at += 34 + len(words) * 7.9
+    return (f'<path d="M{x + 14} {y - 30}l14 14l-14 14l-14-14Z" fill="#d97757"/>'
+            f'<text x="{x + 42}" y="{y}" font-family="{MONO}" font-size="52" font-weight="700" fill="#e6e3dd" textLength="274">tabmancer</text>'
+            f'<text x="{x}" y="{y + 34}" font-family="{SANS}" font-size="13" font-weight="600" letter-spacing="2.4" fill="#7d8590">DESKTOP &amp; CLI</text>'
+            f'<g font-family="{MONO}" font-size="13.5" fill="#9aa3ad">{clis}</g>')
+
+
+def with_bit() -> tuple[str, str, str]:
+    """(what it says to who cannot see it, its gradients, the picture)."""
+    defs, moving, stands = bit(performance(), STILL)
     rx, rw = 1284, 408
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-labelledby="t d">
-<title id="t">tabmancer</title>
-<desc id="d">Bit, tabmancer's robot, comes flying on its jetpack, lands, waves, works at its laptop, has an idea, cheers and dances, then flies a figure eight and away, over and over; beside it a list of Claude Code, Antigravity and Codex sessions, a team in Space whose members send each other messages, and a chart of 14 days of tokens, a colour a project.</desc>
-<style>@media (prefers-reduced-motion:reduce){{.still{{display:inline!important}}.moving{{display:none!important}}}}</style>
-<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0e11"/><stop offset="1" stop-color="#08080a"/></linearGradient>
-<pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#fff" stroke-opacity=".022"/></pattern>
-<clipPath id="over"><path d="M0 0H420V{num(LEDGE_Y + 1)}H0Z"/></clipPath>
-{defs}</defs>
-<rect width="{W}" height="{H}" fill="url(#bg)"/><rect width="{W}" height="{H}" fill="url(#grid)"/>
-<path d="M42 {num(LEDGE_Y)}H386" stroke="#3a3a44" stroke-width="1.5"/>
+    said = "Bit, tabmancer's robot, comes flying on its jetpack, lands, waves, works at its laptop, has an idea, cheers and dances, then flies a figure eight and away, over and over; beside it a list of Claude Code, Antigravity and Codex sessions, a team in Space whose members send each other messages, and a chart of 14 days of tokens, a colour a project."
+    return (said,
+            f'<clipPath id="over"><path d="M0 0H420V{num(LEDGE_Y + 1)}H0Z"/></clipPath>\n{defs}', f'''<path d="M42 {num(LEDGE_Y)}H386" stroke="#3a3a44" stroke-width="1.5"/>
 <text x="214" y="302" text-anchor="middle" font-family="{SANS}" font-size="11.5" font-weight="600" letter-spacing="2.2" fill="#7d8590">DESKTOP &amp; CLI</text>
 <text x="214" y="322" text-anchor="middle" font-family="{MONO}" font-size="12.5" fill="#9aa3ad">Claude Code · Antigravity · Codex</text>
 {either(f'<g clip-path="url(#over)">{moving}</g>', stands)}
 {sessions(420, 28, 842, 284)}
 {team(rx, 28, rw, 166)}
-{tokens(rx, 208, rw, 104)}
+{tokens(rx, 208, rw, 104)}''')
+
+
+def without_bit() -> tuple[str, str, str]:
+    """The same three: for where Bit stands elsewhere on the page."""
+    said = ("tabmancer: a list of Claude Code, Antigravity and Codex sessions, two teams in Space whose members send each other messages, one of them "
+            "with a question that you answer, and a chart of 14 days of tokens, a colour a project.")
+    return (said, "", f'''{brand(34, 92)}
+{tokens(28, 184, 352, 128)}
+{sessions(396, 28, 690, 284, (100, 206, 524), "Sessions")}
+{two_teams(1102, 28, 590, 284)}''')
+
+
+def main(out_path: str | Path, bit_too: bool = True) -> None:
+    said, defs, picture = with_bit() if bit_too else without_bit()
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-labelledby="t d">
+<title id="t">tabmancer</title>
+<desc id="d">{said}</desc>
+<style>@media (prefers-reduced-motion:reduce){{.still{{display:inline!important}}.moving{{display:none!important}}}}</style>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0e11"/><stop offset="1" stop-color="#08080a"/></linearGradient>
+<pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#fff" stroke-opacity=".022"/></pattern>
+{defs}</defs>
+<rect width="{W}" height="{H}" fill="url(#bg)"/><rect width="{W}" height="{H}" fill="url(#grid)"/>
+{picture}
 </svg>
 '''
     Path(out_path).write_text(svg, encoding="utf-8", newline="\n")
-    print(f"wrote {out_path} ({len(svg.encode()) // 1024} KB, {FRAMES / FPS:g} s; Bit {len(moving) // 1024} KB)")
+    print(f"wrote {out_path} ({len(svg.encode()) // 1024} KB)")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "docs" / "banner.svg")
+    asked = [a for a in sys.argv[1:] if a != "--without-bit"]
+    whole = len(asked) == len(sys.argv) - 1
+    if not whole and not asked:
+        sys.exit("--without-bit: say where to")
+    main(asked[0] if asked else Path(__file__).resolve().parent.parent / "docs" / "banner.svg", whole)

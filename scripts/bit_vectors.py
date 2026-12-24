@@ -58,15 +58,16 @@ def row(values: Iterable[float], places: int = 2) -> str:
 
 # --- a way, in as few keys as it takes ----------------------------------------------------------------------------
 
-def keys(values: Sequence[Numbers], near: float) -> list[int]:
-    """Which frames a way needs: straight between them, it is nowhere further off than near."""
+def keys(values: Sequence[Numbers], near: float, slack: Sequence[float] = ()) -> list[int]:
+    """Which frames a way needs: straight between them, it is nowhere further off than near (slack: times that, a frame)."""
     kept, at, last = [0], 0, len(values) - 1
 
     def fits(a: int, b: int) -> bool:
         first, end = values[a], values[b]
         for i in range(a + 1, b):
             u = (i - a) / (b - a)
-            if any(abs(p + (q - p) * u - v) > near for p, q, v in zip(first, end, values[i], strict=True)):
+            most = near * slack[i] if slack else near
+            if any(abs(p + (q - p) * u - v) > most for p, q, v in zip(first, end, values[i], strict=True)):
                 return False
         return True
 
@@ -94,10 +95,10 @@ def held(values: Sequence[Numbers | None]) -> list[Numbers]:
 
 
 class Clock:
-    """The film's own: how many frames, how long it all takes."""
+    """The film's own: how many frames, how long it all takes; slack: how much further off a frame may be (keys)."""
 
-    def __init__(self, frames: int, fps: float) -> None:
-        self.frames, self.seconds = frames, frames / fps
+    def __init__(self, frames: int, fps: float, slack: Sequence[float] = ()) -> None:
+        self.frames, self.seconds, self.slack = frames, frames / fps, slack
 
     def times(self, kept: Sequence[int]) -> str:
         return ";".join([num(i / self.frames, 4) for i in kept] + ["1"])
@@ -107,7 +108,7 @@ class Clock:
 
     def animate(self, name: str, values: Sequence[Numbers], near: float, words: Callable[[Numbers], str], kind: str = "") -> str:
         """The element for a way; kind: a transform's."""
-        kept = keys(values, near)
+        kept = keys(values, near, self.slack)
         listed = [words(values[i]) for i in kept]
         what = f'<animateTransform attributeName="transform" type="{kind}"' if kind else f'<animate attributeName="{name}"'
         return f'{what} values="{";".join([*listed, listed[-1]])}" keyTimes="{self.times(kept)}" {self.tail()}/>'
@@ -611,9 +612,10 @@ def piece_of(track: Track, clock: Clock, burning: dict[str, str]) -> tuple[str, 
     return inner, unwound, there
 
 
-def film(frames: Sequence[Seen], fps: float, prefix: str = "b") -> tuple[str, str]:
-    """Bit's frames as one moving drawing. (The gradients it needs, itself.)"""
-    clock, gradients = Clock(len(frames), fps), {}
+def film(frames: Sequence[Seen], fps: float, prefix: str = "b", slack: Sequence[float] = ()) -> tuple[str, str]:
+    """Bit's frames as one moving drawing. (The gradients it needs, itself.) slack: where it is seen small, a frame may
+    be that many times further off."""
+    clock, gradients = Clock(len(frames), fps, slack), {}
     burning = flames(gradients, prefix) if any(seen.jet for seen in frames) else {}
     drawn: list[dict[tuple, Shape]] = []
     with steady():
