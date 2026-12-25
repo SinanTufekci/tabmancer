@@ -31,7 +31,6 @@ from PySide6.QtCore import QEvent, QModelIndex, QPoint, QPointF, QRect, QRectF, 
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
-    QCursor,
     QHelpEvent,
     QPainter,
     QPixmap,
@@ -124,7 +123,8 @@ class Table(QTreeView):
         self.tops: list[int] = [0]  # where each row begins, and where the last one ends
         self.by_state = True  # OPEN NOW by what is going on (VM.group's by_state_too); off, the terminal's order
         self.pick: str | None = None  # the key of the row picked
-        self.hovered = ""  # the key of the one under the pointer
+        self.hovered = ""  # the key of the one under the pointer...
+        self.pointer: QPoint | None = None  # ...which is here
         self.row = 0
         self.width_now, self.model_shown = listrows.WHOLE, True  # letters of a title: all, cut only as it is drawn
         self.places = listrows.columns(800)
@@ -224,7 +224,8 @@ class Table(QTreeView):
 
     def show_rows(self) -> None:
         """The rows again: in place where they are the same rows, else made anew; the pick kept on its row,
-        or on the one that took its place (VM.kept_row)."""
+        or on the one that took its place (VM.kept_row). What is read stays where it is: the list follows the pick
+        only while that is in sight."""
         self.listing = listing = self.listing_now()
         if listing is None:
             return
@@ -235,9 +236,12 @@ class Table(QTreeView):
             return bright(said) if self.by_state and session is not None and session.exit is Exit.RUNNING else said
 
         was = {row.key: (row, self.top_now(row.key, self.tops[at])) for at, row in enumerate(self.drawn)}
+        offset, read = self.verticalOffset(), {self.keys[at]: self.tops[at] for at in self.in_sight()}
+        follows = self.pick in read or not read
         before, self.drawn = self.drawn, listrows.rows(listing, words)
         keys = [key for key, _ in listed]
         same, high = keys == self.keys, [row.height for row in self.drawn]
+        moved = not same or high != [row.height for row in before]
         self.keys, self.sessions = keys, [session for _, session in listed]
         self.tops = [0, *accumulate(high)]
         if same:
@@ -245,7 +249,7 @@ class Table(QTreeView):
             for at, row in enumerate(self.drawn):
                 if row != before[at]:
                     self.tell(at, row)
-            if high != [row.height for row in before]:
+            if moved:
                 self.scheduleDelayedItemsLayout()
                 self.redraw()
         else:
@@ -261,7 +265,6 @@ class Table(QTreeView):
                 self.grid.appendRow(items)
                 self.tell(at, row)
             self.redraw()
-        self.see_changes(was)
         place = VM.kept_row(keys, self.pick, self.row, True)
         place = self.off_heading(place if place is not None else 0, 1)
         picked = self.pick
@@ -271,7 +274,16 @@ class Table(QTreeView):
         else:
             self.pick, self.row = keys[place], place
             if self.currentIndex().row() != place:
+                self.setAutoScroll(follows)
                 self.setCurrentIndex(self.grid.index(place, 0))
+                self.setAutoScroll(True)
+        if moved and self.isVisible():
+            self.executeDelayedItemsLayout()
+            if not follows and offset:
+                went = sorted(top - read[key] for key, top in zip(keys, self.tops, strict=False) if key in read)
+                self.verticalScrollBar().setValue(offset + (went[len(went) // 2] if went else 0))
+            self.point_again()
+        self.see_changes(was, self.verticalOffset() - offset)
         if self.pick != picked:
             self.redraw({picked or "", self.pick or ""})
             self.picked.emit(drawer_key(self.pick or ""))
@@ -372,6 +384,8 @@ class Table(QTreeView):
             if anew:
                 listdraw.draw_row(painter, row, box, see)
             awake = row.text("sel") == "[x]"
+            painter.save()
+            painter.setClipRect(box)  # a face's edge does not reach into its neighbour's row
             for seat in listdraw.seats(row, box, see.columns):
                 tint = see.tint(row)
                 if seat.head.opened and self.motion != "off":
@@ -382,6 +396,7 @@ class Table(QTreeView):
                 listdraw.draw_round(painter, seat, row.mark)
                 if not seat.head.opened or self.motion == "off":
                     listdraw.draw_face(painter, seat, tint, awake=awake)
+            painter.restore()
         painter.end()
         self.moving, self.stale = moving, set()
         self.spots = {seat.key: (seat, tint) for seat, tint in moving}
@@ -582,7 +597,12 @@ class Table(QTreeView):
 
     def mouseMoveEvent(self, event) -> None:
         super().mouseMoveEvent(event)
-        index = self.indexAt(event.position().toPoint())
+        self.pointer = event.position().toPoint()
+        self.point_again()
+
+    def point_again(self) -> None:
+        """Another row may have come under the pointer."""
+        index = self.indexAt(self.pointer) if self.pointer is not None else QModelIndex()
         self.point_at(self.keys[index.row()] if index.isValid() and index.row() < len(self.keys) else "")
 
     def scrollTo(self, index: QModelIndex, hint=QAbstractItemView.ScrollHint.EnsureVisible) -> None:
@@ -593,13 +613,12 @@ class Table(QTreeView):
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
         super().scrollContentsBy(dx, dy)
-        if self.hovered:  # another row came under the pointer
-            index = self.indexAt(self.viewport().mapFromGlobal(QCursor.pos()))
-            self.point_at(self.keys[index.row()] if index.isValid() and index.row() < len(self.keys) else "")
+        self.point_again()
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
-        self.point_at("")
+        self.pointer = None
+        self.point_again()
 
     def viewportEvent(self, event) -> bool:
         if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
@@ -619,8 +638,10 @@ class Table(QTreeView):
     def top_now(self, key: str, top: float) -> float:
         return top if self.glide is None else self.glide.top(key, top, self.clock())
 
-    def see_changes(self, was: Mapping[str, tuple[listrows.Row, float]]) -> None:
-        """The rows were made again: those that belong elsewhere go there, a face in another state turns to it."""
+    def see_changes(self, was: Mapping[str, tuple[listrows.Row, float]], scrolled: float) -> None:
+        """The rows were made again: those that belong elsewhere go there from where they were seen (the list may have
+        been scrolled meanwhile), a face in another state turns to it."""
+        was = {key: (row, top + scrolled) for key, (row, top) in was.items()} if scrolled else was
         states = {}
         for row in self.drawn:
             states.update({head.session or f"{row.team}/{head.name}": head.state for head in row.heads if head.opened})

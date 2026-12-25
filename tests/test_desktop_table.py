@@ -16,7 +16,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QAccessible, QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -539,6 +539,72 @@ def test_a_message_flies_between_two_faces_in_sight_and_its_receiver_feels_it(qa
     clock.on(5.0)
     clock.on(0.1)
     assert not shown.notes and not shown.runs.isActive()
+
+
+def many(count: int = 80):
+    """A long list of closed ones."""
+    sessions = [made(f"s{n}", title=f"Title {n}", minutes=10 + n, project="web") for n in range(count)]
+    return SimpleNamespace(sessions={s.session_id: s for s in sessions}, team_states={}, hidden=set(), pinned=set(),
+                           armed={}, queued={}, session_tokens={})
+
+
+def a_new_one(snap) -> None:
+    snap.sessions["new"] = made("new", title="New", project="web")
+
+
+def the_last_moves_up(snap) -> None:
+    snap.sessions["s79"].last_active = datetime.now()
+
+
+@pytest.mark.parametrize("change", [a_new_one, the_last_moves_up])
+@pytest.mark.parametrize("pick", ["s0", "s79"])
+def test_what_is_read_stays_where_it_is_when_a_row_comes_or_goes_far_from_the_pick(qapp, shown_table, change, pick):
+    snap = many()
+    shown = shown_table(snap)
+    shown.show_key(pick)
+    bar = shown.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    qapp.processEvents()
+    read = shown.keys[list(shown.in_sight())[2]]
+    at = shown.box(shown.keys.index(read)).top()
+    change(snap)
+    shown.set(snap, shown_of(snap))
+    qapp.processEvents()
+    assert shown.box(shown.keys.index(read)).top() == at and shown.pick == pick
+    assert shown.top_now(read, shown.tops[shown.keys.index(read)]) - shown.verticalOffset() == pytest.approx(at, abs=0.5)
+
+
+def test_at_the_top_a_new_row_is_seen_and_the_pick_in_sight_is_followed(qapp, shown_table):
+    snap = many()
+    shown = shown_table(snap)
+    a_new_one(snap)
+    shown.set(snap, shown_of(snap))
+    qapp.processEvents()
+    assert shown.verticalOffset() == 0
+    shown.show_key("s40")
+    qapp.processEvents()
+    assert shown.keys.index("s40") in shown.in_sight()
+    snap.sessions["s40"].last_active = datetime.now() + timedelta(minutes=1)
+    shown.set(snap, shown_of(snap))  # it goes to the top, and he with it
+    qapp.processEvents()
+    assert shown.pick == "s40" and shown.keys.index("s40") in shown.in_sight()
+
+
+def test_the_row_that_comes_under_a_still_pointer_is_the_one_lit(qapp, shown_table):
+    snap = many()
+    shown = shown_table(snap)
+    spot = QPoint(300, 200)
+
+    def under() -> str:
+        return shown.keys[shown.indexAt(spot).row()]
+
+    QTest.mouseMove(shown.viewport(), spot)
+    assert shown.hovered == under()
+    a_new_one(snap)
+    shown.set(snap, shown_of(snap))
+    assert shown.hovered == under()
+    shown.verticalScrollBar().setValue(100)
+    assert shown.hovered == under()
 
 
 def test_no_more_than_a_few_messages_fly_at_once(qapp, shown_table):
