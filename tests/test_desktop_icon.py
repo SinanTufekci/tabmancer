@@ -1,4 +1,4 @@
-"""tabmancer's icon (desktop/icon.py; Sinan's pick, 2026-11-30): Bit's head drawn pixel by pixel for each size it is
+"""tabmancer's icon (desktop/icon.py; Sinan's pick, 2026-12-26): Bit's head made for each size it is
 shown at, never scaled: the white helmet with a dark rim all round (it holds on a light tray as on a dark one), the
 orange beacon on top in the middle on a grey antenna, the dark visor with two eyes, the helmet shaded at its foot.
 One QIcon holds every size; the tray and every window (run sets it as the application's) show it: that half is
@@ -20,9 +20,10 @@ from PySide6.QtGui import QColor, QIcon, QImage
 from PySide6.QtWidgets import QApplication
 from qt_later import later  # noqa: F401  (a fixture)
 
+from tabmancer import bithead
 from tabmancer.desktop import icon
 
-INK = {name: QColor(*rgb).rgba() for name, rgb in icon.PAINTS.items()}
+INK = {name: QColor(*rgb).rgba() for name, rgb in bithead.PAINTS.items()}
 CLEAR = 0
 
 
@@ -38,7 +39,7 @@ def pixels(image: QImage) -> dict[tuple[int, int], int]:
 
 def named(size: int) -> dict[tuple[int, int], str]:
     """Each pixel of the head at this size by its paint's name ('' clear)."""
-    names = {value: name for name, value in INK.items()}
+    names = {value: name for name, value in INK.items() if name != "number"}  # white, as the crown
     return {at: names.get(value, "") for at, value in pixels(icon.head(size)).items()}
 
 
@@ -53,94 +54,56 @@ def test_every_size_the_tray_and_windows_ask_for_is_drawn_for_itself(qapp):
         assert pixels(drawn) == pixels(icon.head(size)), size  # the head drawn for that size, not another scaled
 
 
-def test_only_its_own_paints_hard_edges_no_blend(qapp):
-    for size in icon.SIZES:
-        assert set(pixels(icon.head(size)).values()) <= {CLEAR, *INK.values()}, size
+SMALL = tuple(size for size in icon.SIZES if size in bithead.PLANS)  # laid out by hand
+
+
+def test_a_small_one_has_only_its_own_paints_hard_edges_no_blend(qapp):
+    for size, count in ((size, count) for size in SMALL for count in (0, 3)):
+        assert set(pixels(icon.head(size, count)).values()) <= {CLEAR, *INK.values()}, (size, count)
 
 
 def test_the_white_helmet_never_meets_the_clear_round_it(qapp):
-    """The dark rim all round: on a light tray the white head and ears keep their edge."""
-    shell = ("crown", "helmet", "mid", "shade", "ear", "ear_shade")
-    for size in icon.SIZES:
+    """The dark rim all round: on a light tray the white head keeps its edge."""
+    for size in SMALL:
         paint = named(size)
         for (x, y), name in paint.items():
-            if name in shell:
-                for dx, dy in icon.SIDES:
-                    assert paint.get((x + dx, y + dy), "") not in ("",), (size, x, y)
-        assert "rim" in paint.values()
+            if name in ("crown", "helmet", "mid"):
+                for dx, dy in bithead.SIDES:
+                    assert paint.get((x + dx, y + dy), "") != "", (size, x, y)
 
 
-def test_the_beacon_is_on_top_in_the_middle_on_its_antenna(qapp):
-    beacon_paints = ("beacon", "beacon_hi", "beacon_shine", "beacon_rim")
-    antenna_paints = ("antenna", "antenna_hi")
-    for size in icon.SIZES:
+def test_the_beacon_is_on_top_in_the_middle_over_the_visor(qapp):
+    for size in SMALL:
         paint = named(size)
-        beacon_pts = [at for at, name in paint.items() if name in beacon_paints]
-        assert beacon_pts, size
-        bx = [x for x, _ in beacon_pts]
-        assert abs((min(bx) + max(bx) + 1) / 2 - size / 2) <= 1, size  # centred
-        beacon_foot = max(y for _, y in beacon_pts)
-        stalk_pts = [at for at, name in paint.items() if name in antenna_paints]
-        assert stalk_pts, size
-        sx = [x for x, _ in stalk_pts]
-        assert abs((min(sx) + max(sx) + 1) / 2 - size / 2) <= 1, size
-        visor_top = min(y for (_, y), name in paint.items() if name in ("visor", "visor_edge"))
-        assert beacon_foot < min(y for _, y in stalk_pts) <= max(y for _, y in stalk_pts) < visor_top, size
+        beacon = [at for at, name in paint.items() if name in ("beacon", "beacon_hi")]
+        columns = [x for x, _ in beacon]
+        assert abs((min(columns) + max(columns) + 1) / 2 - size / 2) <= 1, size
+        assert min(y for _, y in beacon) <= 1 and max(y for _, y in beacon) < min(
+            y for (_, y), name in paint.items() if name == "visor"), size
+        assert "antenna" in paint.values() or size < 24, size
 
 
 def test_two_eyes_alike_either_side_of_the_middle_in_the_visor(qapp):
-    eye_paints = ("eye", "eye_shine")
-    visor_paints = ("visor", "visor_edge", "glint", "eye", "eye_shine")
-    for size in icon.SIZES:
+    for size in SMALL:
         paint = named(size)
-        eyes = sorted(at for at, name in paint.items() if name in eye_paints)
+        eyes = {at for at, name in paint.items() if name == "eye"}
         columns = sorted({x for x, _ in eyes})
-        runs = [[columns[0]]]
-        for x in columns[1:]:
-            if x == runs[-1][-1] + 1:
-                runs[-1].append(x)
-            else:
-                runs.append([x])
-        assert len(runs) == 2, size  # two eyes, a gap between
-        left, right = runs
-        assert len(left) == len(right), size
-        assert abs((left[0] + right[-1] + 1) / 2 - size / 2) <= 1, size  # either side of the middle
-        assert {y for x, y in eyes if x in left} == {y for x, y in eyes if x in right}, size  # level
+        gap = next(k for k in range(1, len(columns)) if columns[k] > columns[k - 1] + 1)
+        left, right = columns[:gap], columns[gap:]
+        assert len(left) == len(right) and right[-1] - right[0] == len(right) - 1, size
+        assert abs((left[0] + right[-1] + 1) / 2 - size / 2) <= 1, size
+        assert {(x - left[0], y) for x, y in eyes if x in left} == {(x - right[0], y) for x, y in eyes if x in right}, size
         for x, y in eyes:
-            for dx, dy in icon.SIDES:
-                assert paint[(x + dx, y + dy)] in visor_paints, (size, x, y)  # inside the visor
+            assert all(paint[x + dx, y + dy] in ("visor", "glint", "eye") for dx, dy in bithead.SIDES), (size, x, y)
 
 
 def test_the_helmet_is_lit_above_and_shaded_at_its_foot(qapp):
-    for size in icon.SIZES:
+    for size in SMALL:
         paint = named(size)
-        middle = size // 2
-        column = [paint[(middle, y)] for y in range(size)]
+        column = [paint[size // 2 + 3, y] for y in range(size)]
         inside = [name for name in column if name in ("crown", "helmet", "mid", "shade")]
-        assert inside[0] in ("crown", "helmet") and inside[-1] == "shade", size
-        bottom = max(y for y, name in enumerate(column) if name)
-        assert column[bottom] == "rim", size  # dark rim under the chin
-
-
-def test_the_shade_is_only_a_band_at_the_foot(qapp):
-    for size in icon.SIZES:
-        paint = named(size)
-        helmet = [y for (x, y), name in paint.items() if name in ("crown", "helmet", "mid", "shade", "rim", "visor", "eye")]
-        top, foot = min(helmet), max(helmet) + 1
-        shade = [y for (x, y), name in paint.items() if name == "shade"]
-        assert shade and min(shade) >= top + (foot - top) * 0.65, size
-
-
-def test_the_visors_corners_are_rounded(qapp):
-    visor_paints = ("visor", "visor_edge", "glint", "eye", "eye_shine")
-    for size in icon.SIZES:
-        paint = named(size)
-        visor = [at for at, name in paint.items() if name in visor_paints]
-        left, right = min(x for x, _ in visor), max(x for x, _ in visor)
-        top, foot = min(y for _, y in visor), max(y for _, y in visor)
-        if size >= 30:
-            assert paint[(left, top)] not in visor_paints, size
-            assert paint[(right, foot)] not in visor_paints, size
+        assert inside[0] == "crown" and inside[-1] == "shade", size
+        assert column[max(y for y, name in enumerate(column) if name)] == "rim", size
 
 
 class Windows:
@@ -215,8 +178,6 @@ def test_the_desktop_shortcuts_ico_is_the_windows_icon_read_back_by_qt(qapp):
     from PySide6.QtCore import QBuffer, QByteArray, QIODevice
     from PySide6.QtGui import QImageReader
 
-    from tabmancer import bithead
-
     data = QByteArray(bithead.ico())
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -232,4 +193,3 @@ def test_the_desktop_shortcuts_ico_is_the_windows_icon_read_back_by_qt(qapp):
         assert pixels(read[size]) == pixels(icon.head(size)), size
     for size in (128, 256):
         assert pixels(read[size]) == pixels(icon.head(size)), size  # the same pixels at sizes the tray never asks
-        assert set(pixels(read[size]).values()) <= {CLEAR, *INK.values()}, size

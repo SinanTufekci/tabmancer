@@ -143,6 +143,7 @@ from . import (
     newsession,
     panelpeople,
     peek,
+    taskbar,
     teamgraph,
     teamkeysdialogs,
     tour,
@@ -624,6 +625,7 @@ class MainWindow(QMainWindow):
             self.tray = tray.Tray(self)
             self.tray.opened.connect(self.come_forward)
             self.tray.quit.connect(self.quit_key)
+        self.sign = taskbar.Sign()  # how many need you, on its button in the taskbar
         self.tick()
         if self.workspace_mode == "canvas":
             self.teams.space.setFocus()
@@ -1213,6 +1215,7 @@ class MainWindow(QMainWindow):
         starting, before, self.snap, self.agy_first = self.snap is None, self.snap, snap, first
         facemarks.meet(snap.team_states.values(), keep=not self.demo)
         self.pet.set_wanting(bitpet.wanting(snap.sessions.values(), snap.hidden))
+        self.tell_sign()
         if starting:  # the ones open at the last shutdown come ticked, as in the terminal dashboard
             if self.loading is not None:
                 self.loading.list_read()
@@ -3006,6 +3009,15 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         self.peek_now()
+        self.tell_sign()
+
+    def tell_sign(self) -> None:
+        """How many need you, whatever the list shows: on the taskbar's button and in the tray."""
+        snap = self.snap
+        count = 0 if snap is None else sum(VM.needs_attention(s) for sid, s in snap.sessions.items() if sid not in snap.hidden)
+        self.sign.tell(self, count)
+        if self.tray is not None:
+            self.tray.tell(count)
 
     def peek_now(self) -> None:
         """Bit by the clock (desktop.peek) while the window is away, minimised or in the tray (b away: it knows,

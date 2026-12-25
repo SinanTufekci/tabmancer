@@ -1,187 +1,251 @@
-"""Bit's head, tabmancer's icon, as pixels and as an .ico file, with no Qt: the window draws its icon
-from these pixels (desktop/icon.py) and the desktop shortcut shows the .ico (shortcuts), so the two
-are one picture. Each size is drawn for itself, hard edges, never scaled: Bit's rounded squircle
-helmet with side ear pods and a dark outer rim (it holds on a light background as on a dark one),
-curved three-tone shading with a crown highlight, a metallic antenna stalk topped by a round
-highlighted orange beacon, and a dark glass visor with diagonal glint and two rounded pill eyes."""
+"""Bit's head, tabmancer's icon (Sinan's pick, 2026-12-26), as pixels and as an .ico file, with no Qt: the window draws
+its icon from these pixels (desktop/icon.py) and the desktop shortcut shows the .ico (shortcuts), so the two are one
+picture. Up to 40 px each size is laid out by hand in whole pixels: the white helmet with a dark rim (it holds on a light
+background as on a dark one), a large visor with two tall eyes, the orange beacon on its antenna. From 48 px on it is
+Bit as the window draws it, kept as pictures in icons/ (scripts/icon_art.py makes them). While someone needs you its
+beacon is red and its eyes are wide; sign() is the red mark with how many."""
 
 from __future__ import annotations
 
 import ctypes
 import functools
-import math
 import struct
 import sys
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import bitart
 from .config import config_dir
 
 APP_ID = "Tabmancer.Desktop"  # the taskbar's name for the app, as Windows' AppUserModelID wants it: Company.Product
-RIM: bitart.Colour = (24, 28, 34)          # dark outer outline: holds on both light and dark trays/desktops
-CROWN: bitart.Colour = (253, 254, 255)     # bright top helmet rim light
-ANTENNA: bitart.Colour = (154, 163, 173)   # metallic grey antenna stalk (shaded side)
-ANTENNA_HI: bitart.Colour = (192, 200, 212)  # metallic grey antenna stalk (lit side)
-BEACON_HI: bitart.Colour = (244, 144, 100)   # lit upper beacon tone
-BEACON_SHINE: bitart.Colour = (255, 234, 214)  # crisp beacon specular dot
-BEACON_RIM: bitart.Colour = (176, 86, 56)      # rich warm lower beacon edge
-GLINT: bitart.Colour = (46, 58, 74)        # diagonal glass reflection on visor
-EYE: bitart.Colour = (220, 244, 255)       # friendly cyan-white rounded pill eyes
-EYE_SHINE: bitart.Colour = (255, 255, 255)  # crisp eye catchlight dot
-EAR_HI: bitart.Colour = (210, 217, 226)    # ear pod outer ring
-EAR_SHADE: bitart.Colour = (180, 189, 201)  # ear pod recessed center
-
 PAINTS: dict[str, bitart.Colour] = {
-    "crown": CROWN,
-    "helmet": bitart.HELMET,
-    "mid": bitart.HELMET_MID,
-    "shade": bitart.HELMET_SHADE,
-    "ear": EAR_HI,
-    "ear_shade": EAR_SHADE,
-    "rim": RIM,
-    "visor": bitart.VISOR,
-    "visor_edge": bitart.VISOR_EDGE,
-    "glint": GLINT,
-    "eye": EYE,
-    "eye_shine": EYE_SHINE,
-    "antenna": ANTENNA,
-    "antenna_hi": ANTENNA_HI,
-    "beacon": bitart.ACCENT,
-    "beacon_hi": BEACON_HI,
-    "beacon_shine": BEACON_SHINE,
-    "beacon_rim": BEACON_RIM,
-}
+    "rim": (24, 28, 34), "crown": (255, 255, 255), "helmet": bitart.HELMET, "mid": (211, 217, 224), "shade": (173, 182, 193),
+    "visor": (11, 15, 20), "glint": (44, 56, 70), "eye": (220, 244, 255), "antenna": (143, 153, 166), "beacon": bitart.ACCENT,
+    "beacon_hi": (245, 154, 114), "alert": (240, 82, 79), "alert_hi": (255, 138, 128), "sign": (217, 58, 55),
+    "number": (255, 255, 255)}
 SIDES = ((1, 0), (-1, 0), (0, 1), (0, -1))
-# The .ico's sizes: the desktop at 100 to 200 % (32 to 64), the taskbar and lists (16 to 40), Explorer's large
-# and extra large icons (128, 256; 256 kept as PNG, as Windows wants it there).
-ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+# The .ico's sizes: the desktop at 100 to 200 % (32 to 64), the taskbar and lists (16 to 40, also at 125 and 150 %),
+# Explorer's large and extra large icons (128, 256; 256 kept as PNG, as Windows wants it there).
+ICO_SIZES = (16, 20, 24, 30, 32, 36, 40, 48, 64, 128, 256)
 # Versioned filename busts Windows Explorer's persistent per-path iconcache_*.db when the art changes.
-ICO_NAME = "tabmancer-v2.ico"
+ICO_NAME = "tabmancer-v3.ico"
+ART = Path(__file__).with_name("icons")
+LARGE = (48, 64, 128, 256)
+
+Box = tuple[int, int, int, int]  # its first and its last column and row: left, top, right, foot
+Cut = tuple[int, ...]  # how many pixels its corners leave out, row by row from its edge
 
 
-def _rrect(x: float, y: float, cx: float, cy: float, hx: float, hy: float, r: float) -> float:
-    qx, qy = abs(x - cx) - hx + r, abs(y - cy) - hy + r
-    return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - r
+@dataclass(frozen=True)
+class Plan:
+    """Where everything is at one size."""
+
+    helmet: Box
+    round: Cut
+    visor: Box
+    visor_round: Cut
+    eyes: tuple[int, int, int, int, int]  # the left one's column, the right one's, their row, how wide, how high
+    beacon: Box
+    beacon_round: Cut
+    ear: int  # how high; 0: none but a shade at its sides
 
 
-def _circle(x: float, y: float, cx: float, cy: float, r: float) -> float:
-    return math.hypot(x - cx, y - cy) - r
+PLANS = {
+    16: Plan((1, 4, 14, 15), (2, 1), (3, 7, 12, 12), (1,), (5, 9, 8, 2, 3), (5, 0, 10, 4), (1,), 0),
+    20: Plan((2, 6, 17, 19), (3, 1), (4, 9, 15, 16), (1,), (6, 12, 11, 2, 4), (7, 0, 12, 4), (1,), 6),
+    24: Plan((2, 8, 21, 23), (3, 2, 1), (5, 11, 18, 20), (1,), (7, 14, 13, 3, 5), (9, 0, 14, 5), (2, 1), 7),
+    30: Plan((3, 9, 26, 29), (4, 2, 1, 1), (6, 13, 23, 25), (2, 1), (9, 17, 16, 4, 6), (11, 0, 18, 6), (2, 1), 9),
+    32: Plan((3, 9, 28, 31), (4, 2, 1, 1), (7, 14, 24, 27), (2, 1), (10, 18, 17, 4, 7), (12, 0, 19, 6), (2, 1), 9),
+    36: Plan((3, 11, 32, 35), (5, 3, 2, 1, 1), (7, 16, 28, 30), (2, 1), (11, 20, 19, 5, 8), (14, 0, 21, 7), (2, 1), 11),
+    40: Plan((3, 12, 36, 39), (5, 3, 2, 1, 1), (8, 17, 31, 34), (3, 1, 1), (12, 23, 21, 5, 9), (15, 0, 24, 8), (3, 2, 1), 12),
+}
 
 
-def _seg(x: float, y: float, ax: float, ay: float, bx: float, by: float, r: float) -> float:
-    px, py, vx, vy = x - ax, y - ay, bx - ax, by - ay
-    h = max(0.0, min(1.0, (px * vx + py * vy) / (vx * vx + vy * vy or 1.0)))
-    return math.hypot(px - vx * h, py - vy * h) - r
+class Sheet:
+    """Whole pixels, by their paint's name."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.at: dict[tuple[int, int], str] = {}
+
+    def dot(self, x: int, y: int, paint: str) -> None:
+        if 0 <= x < self.size and 0 <= y < self.size:
+            self.at[x, y] = paint
+
+    def box(self, box: Box, paint: str, cut: Cut = ()) -> None:
+        left, top, right, foot = box
+        for y in range(top, foot + 1):
+            deep = min(y - top, foot - y)
+            off = cut[deep] if deep < len(cut) else 0
+            for x in range(left + off, right - off + 1):
+                self.dot(x, y, paint)
 
 
-def _sample(u: float, v: float, size: int) -> str:
-    """Paint name at normalized coords u, v in [0, 1] for Bit's on-model head, or '' where clear."""
-    rim_w = max(0.032, 1.15 / size)
-
-    # 1. Round highlighted orange beacon
-    db = _circle(u, v, 0.5, 0.125, 0.092)
-    if db <= rim_w * 0.75:
-        if db > 0:
-            return "rim"
-        if _circle(u, v, 0.465, 0.095, 0.028) <= 0:
-            return "beacon_shine"
-        if db > -0.022 and v > 0.11:
-            return "beacon_rim"
-        return "beacon_hi" if v < 0.125 else "beacon"
-
-    # 2. Metallic antenna stalk (keep at least 1 crisp metallic pixel wide on tiny tray icons)
-    stalk_r = max(0.026, 0.55 / size)
-    ds = _seg(u, v, 0.5, 0.195, 0.5, 0.32, stalk_r)
-    if ds <= rim_w * 0.65:
-        if ds > 0:
-            return "rim"
-        return "antenna_hi" if u < 0.5 else "antenna"
-
-    # 3. Rounded squircle helmet + side ear pods
-    dh = _rrect(u, v, 0.5, 0.625, 0.375, 0.295, 0.145)
-    de_l = _circle(u, v, 0.11, 0.63, 0.072)
-    de_r = _circle(u, v, 0.89, 0.63, 0.072)
-    du = min(dh, de_l, de_r)
-    if du <= rim_w:
-        if du > 0:
-            return "rim"
-
-        # Curved dark glass visor
-        dv = _rrect(u, v, 0.5, 0.635, 0.265, 0.175, 0.098)
-        if dv <= 0:
-            eye_l = _rrect(u, v, 0.395, 0.635, 0.055, 0.078, 0.036)
-            eye_r = _rrect(u, v, 0.605, 0.635, 0.055, 0.078, 0.036)
-            if min(eye_l, eye_r) <= 0:
-                if size >= 32 and (
-                    _circle(u, v, 0.38, 0.595, 0.018) <= 0 or _circle(u, v, 0.59, 0.595, 0.018) <= 0
-                ):
-                    return "eye_shine"
-                return "eye"
-            if size >= 24:
-                glint = (u - 0.28) + (v - 0.48) * 0.9
-                if 0.0 <= glint <= 0.055 and v < 0.59:
-                    return "glint"
-                if dv > -0.022 and v < 0.62:
-                    return "visor_edge"
-            return "visor"
-
-        # Ear pods
-        if dh > 0:
-            ear_c = de_l if u < 0.5 else de_r
-            return "ear_shade" if ear_c < -0.028 else "ear"
-
-        # Helmet 3-tone curved shading + bright top crown highlight
-        if dh > -0.026 and v < 0.47:
-            return "crown"
-        curve = (v - 0.33) / 0.59 + ((u - 0.5) ** 2) * 0.45
-        if curve > 0.74:
-            return "shade"
-        if curve > 0.48:
-            return "mid"
-        return "helmet"
-
-    return ""
+def inside(box: Box, by: int = 1) -> Box:
+    return box[0] + by, box[1] + by, box[2] - by, box[3] - by
 
 
 @functools.cache
-def pixels(size: int) -> dict[tuple[int, int], str]:
-    """Bit's head drawn for this size: each painted pixel (x, y) by its paint's name (PAINTS); the rest clear."""
-    drawn: dict[tuple[int, int], str] = {}
-    for y in range(size):
-        v = (y + 0.5) / size
-        for x in range(size):
-            paint = _sample((x + 0.5) / size, v, size)
-            if paint:
-                drawn[x, y] = paint
+def pixels(size: int, alert: bool = False) -> dict[tuple[int, int], str]:
+    """Bit's head laid out for this size (PLANS): each painted pixel (x, y) by its paint's name (PAINTS); the rest
+    clear. alert: someone needs you."""
+    plan, sheet = PLANS[size], Sheet(size)
+    left, top, right, foot = plan.helmet
+    glass = plan.visor
+    if plan.ear:
+        y = (glass[1] + glass[3] - plan.ear) // 2 + 1
+        sheet.box((left - 2, y, right + 2, y + plan.ear - 1), "rim", (1,))
+        sheet.box((left - 1, y + 1, right + 1, y + plan.ear - 2), "shade")
+    middle, under = (plan.beacon[0] + plan.beacon[2]) // 2, plan.beacon[3]
+    large = size >= 24
+    sheet.box((middle - large, under, middle + 1 + large, top + 1), "rim")
+    if top - under > 1 or large:
+        sheet.box((middle, under, middle + 1, top), "antenna")
+    sheet.box(plan.helmet, "rim", plan.round)
+    sheet.box(inside(plan.helmet), "helmet",
+              (plan.round[0] - 1, *plan.round[1:]) if large else plan.round[:1] if size >= 20 else (1,))
+    high = foot - top
+    for x, y in [at for at, paint in sheet.at.items() if paint == "helmet"]:
+        if y > foot - 1 - max(1, round(high * 0.08)):
+            sheet.dot(x, y, "shade")
+        elif y > foot - 1 - max(2, round(high * 0.21)) or x > right - 1 - max(1, round(size / 28)):
+            sheet.dot(x, y, "mid")
+        elif sheet.at.get((x, y - 1), "rim") == "rim" and y < glass[1]:
+            sheet.dot(x, y, "crown")
+    if large:
+        sheet.box(inside(glass, -1), "shade", (plan.visor_round[0], *plan.visor_round))
+    sheet.box(glass, "visor", plan.visor_round)
+    if large:  # the shine across it
+        long = max(3, size // 7)
+        for step in range(long):
+            for wide in range(1 + (size >= 30)):
+                x, y = glass[0] + plan.visor_round[0] + long - 1 - step + wide, glass[1] + 1 + step
+                if sheet.at.get((x, y)) == "visor":
+                    sheet.dot(x, y, "glint")
+    draw_eyes(sheet, plan.eyes, alert)
+    if not plan.ear:
+        for y in range(8, 12):
+            sheet.dot(0, y, "shade")
+            sheet.dot(size - 1, y, "shade")
+    lamp, lit = ("alert", "alert_hi") if alert else ("beacon", "beacon_hi")
+    sheet.box(plan.beacon, "rim", plan.beacon_round)
+    sheet.box(inside(plan.beacon), lamp, plan.beacon_round[1:] if large else ())
+    x, y = plan.beacon[0] + 1 + large, plan.beacon[1] + 1 + (size >= 36)
+    sheet.dot(x, y, lit)
+    if large:
+        more = size >= 36
+        sheet.dot(x + more, y, lit)
+        sheet.dot(x - 1 + more, y + 1, lit)
+    return sheet.at
 
-    # Guarantee no light helmet/ear pixel ever touches clear background even on tiny tray sizes (16/20 px).
-    shell = ("crown", "helmet", "mid", "shade", "ear", "ear_shade")
-    to_rim = [
-        (x, y) for (x, y), name in drawn.items()
-        if name in shell and any((x + dx, y + dy) not in drawn for dx, dy in SIDES)
-    ]
-    for at in to_rim:
-        drawn[at] = "rim"
-    return drawn
+
+def draw_eyes(sheet: Sheet, eyes: tuple[int, int, int, int, int], alert: bool) -> None:
+    size = sheet.size
+    one, other, y, wide, high = eyes
+    if alert:  # wide open, and to the left of the sign
+        high, y = high + (1 if size < 30 else 2), y - 1
+        aside = 2 if 20 <= size < 30 else 1
+        one, other = one - aside, other - (aside if size < 30 else 0)
+        wide += size >= 30
+    for x in (one, other):
+        sheet.box((x, y, x + wide - 1, y + high - 1), "eye", (1,) if wide >= 4 else ())
+        if alert and size >= 30:
+            sheet.box((x + wide // 2 - (wide % 2 == 0), y + high // 2 - 1, x + wide // 2, y + high // 2), "visor")
 
 
-def rgba(size: int) -> list[bytes]:
-    """The head's rows, top first, each pixel R G B A (clear: 0 0 0 0)."""
-    drawn = pixels(size)
-    clear = bytes(4)
-    return [b"".join(bytes((*PAINTS[drawn[x, y]], 255)) if (x, y) in drawn else clear for x in range(size))
-            for y in range(size)]
+DIGITS = {"1": " # ##  #  # ###", "2": "##   # # #  ###", "3": "##   # #   ### ", "4": "# ## ####  #  #", "5": "####  ##   ### ",
+          "6": " ###  #### ####", "7": "###  # #  #  # ", "8": "#### ##### ####", "9": "#### ####  ### ", "+": "    # ### #    "}  # each three wide and five high, row after row
 
 
-def png(size: int) -> bytes:
-    """The head at this size as a PNG (8-bit RGBA, no filter)."""
+def number(count: int) -> str:
+    return str(count) if count < 10 else "9+"
+
+
+def label(sheet: Sheet, words: str, x: int, y: int, unit: int) -> None:
+    """The red sign with its number, from its left upper corner on, each of its squares unit pixels large."""
+    wide, high = 4 * len(words) + 3, 9
+    for column in range(wide):
+        for row in range(high):
+            if (column in (0, wide - 1)) and (row in (0, high - 1)):
+                continue
+            letter, across = divmod(column - 2, 4)
+            on = (0 <= letter < len(words) and across < 3 and 0 <= row - 2 < 5
+                  and DIGITS[words[letter]][3 * (row - 2) + across] == "#")
+            left, top = x + column * unit, y + row * unit
+            sheet.box((left, top, left + unit - 1, top + unit - 1), "number" if on else "sign")
+
+
+@functools.cache
+def sign(size: int, count: int) -> dict[tuple[int, int], str]:
+    """The red sign over a head of this size: how many need you, at its lower right corner, a dark line round it. Under
+    20 px there is no room for a number: a red corner."""
+    sheet, last = Sheet(size), size - 1
+    if size < 20:
+        for box, paint in (((last - 6, last - 5, last, last), "rim"), ((last - 5, last - 6, last, last), "rim"),
+                           ((last - 5, last - 4, last, last - 1), "alert"), ((last - 4, last - 5, last - 1, last), "alert"),
+                           ((last - 4, last - 4, last - 3, last - 4), "alert_hi")):
+            sheet.box(box, paint)
+        return sheet.at
+    unit, words = max(1, round(size / 26)), number(count)
+    x, y = size - (4 * len(words) + 3) * unit, size - 9 * unit
+    sheet.box((x - unit, y, last, last), "rim")
+    sheet.box((x, y - unit, last, last), "rim")
+    label(sheet, words, x, y, unit)
+    return sheet.at
+
+
+@functools.cache
+def badge(size: int, count: int) -> dict[tuple[int, int], str]:
+    """The sign alone, at the lower right corner: what the taskbar lays over the button's icon."""
+    sheet, words = Sheet(size), number(count)
+    unit = max(1, round(size * 1.5 / 26))  # as over a head: the taskbar's icon is half as large again as its overlay
+    wide, high = (4 * len(words) + 3) * unit, 9 * unit
+    label(sheet, words, size - wide, size - high, unit)
+    return sheet.at
+
+
+@functools.cache
+def art(size: int, alert: bool = False) -> tuple[bytes, ...]:
+    """A large head's rows as icons/ has them."""
+    data = (ART / f"bit{'-needs' if alert else ''}-{size}.png").read_bytes()
+    at, packed = 8, b""
+    while at < len(data):
+        (long,) = struct.unpack_from(">I", data, at)
+        if data[at + 4:at + 8] == b"IDAT":
+            packed += data[at + 8:at + 8 + long]
+        at += 12 + long
+    raw, row = zlib.decompress(packed), 4 * size + 1  # each row after a 0: no filter (packed_png)
+    return tuple(raw[row * y + 1:row * (y + 1)] for y in range(size))
+
+
+def rgba(size: int, count: int = 0, signed: bool = True) -> list[bytes]:
+    """The head's rows, top first, each pixel R G B A (clear: 0 0 0 0). count: how many need you, on the sign (signed)."""
+    over = sign(size, count) if count and signed else {}
+    if size in PLANS:
+        drawn = pixels(size, count > 0) | over
+        clear = bytes(4)
+        return [b"".join(bytes((*PAINTS[drawn[x, y]], 255)) if (x, y) in drawn else clear for x in range(size))
+                for y in range(size)]
+    rows = [bytearray(row) for row in art(size, count > 0)]
+    for (x, y), paint in over.items():
+        rows[y][4 * x:4 * x + 4] = bytes((*PAINTS[paint], 255))
+    return [bytes(row) for row in rows]
+
+
+def packed_png(rows: list[bytes]) -> bytes:
+    """Rows of R G B A as a PNG (8 bits each, no filter)."""
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    raw = b"".join(b"\0" + row for row in rgba(size))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+    raw = b"".join(b"\0" + row for row in rows)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(rows[0]) // 4, len(rows), 8, 6, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def png(size: int) -> bytes:
+    """The head at this size as a PNG."""
+    return packed_png(rgba(size))
 
 
 def dib(size: int) -> bytes:
@@ -239,9 +303,21 @@ def write_ico() -> Path:
     """The .ico in tabmancer's config folder, where a shortcut points (written again only when it differs, so a
     shortcut's icon is not re-read for nothing). On Windows, notifies Explorer when the file changes."""
     path = ico_path()
-    made = ico()
-    if not path.is_file() or path.read_bytes() != made:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(made)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if _written(path):
         _notify_shell()
     return path
+
+
+def _written(path: Path) -> bool:
+    if path.is_file() and path.read_bytes() == ico():
+        return False
+    path.write_bytes(ico())
+    return True
+
+
+def refresh_icos() -> None:
+    """The .ico files a shortcut of ours may point at, one of an older name too, have the head as it is now."""
+    news = [path for path in config_dir().glob("tabmancer*.ico") if _written(path)]
+    if news:
+        _notify_shell()

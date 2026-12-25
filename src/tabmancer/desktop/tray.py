@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon, QWidget
 
-from . import icon
+from . import icon, taskbar
 
 TIP = "tabmancer"
 OPEN = "Open tabmancer"
@@ -34,6 +34,7 @@ class Tray(QObject):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.told = False  # where the window went, said once a run
+        self.count = 0  # how many need you, as it shows it
         self.menu = QMenu(parent)
         opening = QAction(OPEN, self.menu)
         opening.triggered.connect(self.open_picked)
@@ -48,6 +49,14 @@ class Tray(QObject):
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(self.clicked)
         self.icon.show()
+
+    def tell(self, count: int) -> None:
+        """How many need you: on Bit's head, and in what the mouse on it says."""
+        if count == self.count:
+            return
+        self.count = count
+        self.icon.setIcon(icon.app_icon(count))
+        self.icon.setToolTip(f"{TIP}: {taskbar.words(count)}" if count else TIP)
 
     def open_picked(self) -> None:
         self.opened.emit()

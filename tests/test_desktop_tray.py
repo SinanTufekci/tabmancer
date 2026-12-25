@@ -90,8 +90,9 @@ def x(qapp, shown) -> None:
 
 def test_x_puts_the_window_in_the_tray_and_tabmancer_goes_on(qapp, window, icons):
     shown = window()
-    assert shown.tray is not None and icons.shown == [shown.tray.icon] and shown.tray.icon.toolTip() == tray.TIP
-    assert shown.tray.icon.icon().cacheKey() == icon.app_icon().cacheKey()  # Bit's head (icon.py)
+    assert shown.tray is not None and icons.shown == [shown.tray.icon]
+    assert shown.tray.icon.toolTip() == f"{tray.TIP}: 2 need you"  # of what the demo has
+    assert shown.tray.icon.icon().cacheKey() == icon.app_icon(2).cacheKey()  # Bit's head (icon.py), with the red sign
     assert [a.text() for a in shown.tray.menu.actions() if a.text()] == [tray.OPEN, tray.QUIT]
     assert shown.engine.state.acts and actor.holds()
     dock = next(iter(shown.docks.values()))
