@@ -73,6 +73,7 @@ from .faces import mark_of
 from .rail import NO_TEAMS, Face, TeamsPanel
 from .spaceacts import LINK_STEP, Ground, boxed
 from .spaceanswers import Answers
+from .spacearrive import Arrivals
 from .spaceflights import (  # noqa: F401  (some only for those who import them from here)
     FOLDS,
     NO_LETTERS,
@@ -669,6 +670,8 @@ class GraphSpace(Flights, QWidget):
         self.teams_known = 0  # teams in the view, open members or not (the words when none is open)
         self.read = False  # told the teams once: till then it is reading them (never 'no teams yet')
         self.rng = random.Random(7)
+        self.arrivals = Arrivals()  # a team just made: its heads on their way here, and dozing till their sessions open
+        self.last_set: tuple = ([], None, 0, None)  # what set_members was told last
         self.unplaced: set[str] = set()  # new dots with nobody of their team here: at their place once it is known
         self.threads: dict[tuple[str, str], Thread] = {}  # what is said between two teams, as one line (thread_of)
         self.thread_over: tuple[str, str] | None = None  # the one the pointer is on: opened into who talks to whom
@@ -720,14 +723,17 @@ class GraphSpace(Flights, QWidget):
         if not team:  # a lone session: no team's tint
             return LONE_TINT
         if team not in self.tints:
-            used = {self.tints[t] for t in self.teams() if t in self.tints}
-            home = self.canvas_homes.get(f"team:{team}")
-            free = [t for t in TINTS if t not in used]
-            if home is not None and home.tint in free:  # the one it had before the restart
-                self.tints[team] = home.tint
-            else:
-                self.tints[team] = free[0] if free else TINTS[len(self.tints) % len(TINTS)]
+            self.tints[team] = self.next_tint(team)
         return self.tints[team]
+
+    def next_tint(self, team: str = "") -> str:
+        """The colour a team new here gets (one of this name its own of before, where it is free); not given yet."""
+        used = {self.tints[t] for t in self.teams() if t in self.tints}
+        home = self.canvas_homes.get(f"team:{team}")
+        free = [t for t in TINTS if t not in used]
+        if home is not None and home.tint in free:  # the one it had before the restart
+            return home.tint
+        return free[0] if free else TINTS[len(self.tints) % len(TINTS)]
 
     def colour_of(self, n: Node) -> str:
         """A dot's colour: its team's tint; a lone session's, its project's hue (grey with none)."""
@@ -750,6 +756,11 @@ class GraphSpace(Flights, QWidget):
             self.read = True
             self.redraw()
         now, nodes = self.now(), self.space.nodes
+        self.last_set = (members, links, teams_known, rosters)
+        if self.arrivals.expected:
+            members = [*members, *self.arrivals.still({m.key for m in members}, rosters, now)]
+            if rosters is not None:
+                rosters = {t: self.space.rosters[t] for t in {m.team for m in members} if t in self.space.rosters} | rosters
         self.teams_known = len({m.team for m in members}) if teams_known is None else teams_known
         wanted = {m.key: m for m in members}
         animate = self.lively() and (self.shown_once or (was_read and bool(wanted)))
@@ -809,13 +820,14 @@ class GraphSpace(Flights, QWidget):
                     m.account, m.account_color, m.mark, m.asks)
                 node.measure()
                 restyled = True
-                if animate:
+                coming = self.arrivals.flying(key, now)  # it takes its new face once it is there
+                if animate and not coming:
                     node.turn(prev_face, now)
                 if (key == self.hovered
                         and (prev_live != m.live or prev_state != m.state
                              or prev_session != m.session or prev_ctx != m.context)):
                     hover_refresh = True
-                if animate:
+                if animate and not coming:
                     if not prev_live and m.live:
                         self._spawn_arrival_fx(node, now, resumed=True)
                     elif prev_live and not m.live:
@@ -903,6 +915,49 @@ class GraphSpace(Flights, QWidget):
         node.measure()
         nodes[m.key] = node
         self.tint(m.team)
+
+    # --- a team just made -----------------------------------------------------------------------------------
+
+    def arrive(self, team, heads: Collection[tuple[str, QPointF, float]], tint: str = "") -> None:
+        """A team (teams.Team) just made in a window over this one: its members are here at once, dozing till their
+        sessions are open (spacearrive). heads: those seen there, as (name, its middle on the screen, its radius):
+        they fly from there to their places in this order, the lead last. tint: the colour they had there."""
+        now, lead = self.now(), team.lead
+        made = [Member(team.name, m.name, m is lead, "idle", m.cli, "opening", look.MUTED, live=False) for m in team.members]
+        if tint and not any(self.tint(t) == tint for t in self.teams() if t != team.name):
+            self.tints[team.name] = tint
+        self.space.rosters = {**self.space.rosters, team.name: (team.created, [m.name for m in team.members])}
+        self.arrivals.expect(made, now)
+        before = {n.key for n in self.space.alive()}
+        self.set_members(*self.last_set)
+        nodes, new = self.space.nodes, {m.key: m for m in made if m.key not in before}
+        if self.lively() and self.isVisible():
+            spots = [(f"{team.name}/{name}", QPointF(self.mapFromGlobal(at)), radius) for name, at, radius in heads]
+            spots = [one for one in spots if one[0] in new]
+            self.arrivals.send(sorted(spots, key=lambda one: new[one[0]].lead), now)
+            for key, _, _ in spots:
+                node, landing = nodes[key], self.arrivals.coming[key].lands
+                node.born, node.before, node.turned = -math.inf, "working", landing  # awake till it is there
+                for link in self.space.links.values():
+                    if key in (link.a, link.b):
+                        link.born, link.lit_at = max(link.born, landing), -math.inf  # drawn once both are there
+            self.bring_in(now)
+        self.fitting = self.fitting or self.focused == team.name
+        self.cache = None
+        self.wake()
+
+    def bring_in(self, now: float) -> None:
+        """Those on their way a frame further, whatever the view does meanwhile."""
+        for key, one in list(self.arrivals.coming.items()):
+            node, home = self.space.nodes.get(key), self.space.place_of(key)
+            if node is None or node.gone is not None or home is None or one.over_with(now):
+                del self.arrivals.coming[key]
+            elif now < one.lands:
+                node.fx, node.fy = self.to_world(one.spot(now, self.to_screen(*home)))
+                node.x, node.y = node.fx, node.fy
+            elif node.fx is not None and key != self.dragging:
+                node.fx = node.fy = None
+                node.x, node.y = home
 
     # --- the bodies: where the teams stand ------------------------------------------------------------------
 
@@ -1290,6 +1345,10 @@ class GraphSpace(Flights, QWidget):
             self.clear_flights()
             for n in [n for n in self.space.nodes.values() if n.gone is not None]:
                 self.drop(n.key)
+            for key in self.arrivals.coming:
+                self.space.nodes[key].fx = self.space.nodes[key].fy = None
+                self.space.wake()
+            self.arrivals.coming.clear()
             for n in self.space.nodes.values():
                 n.born = -math.inf
             for link in self.space.links.values():
@@ -1385,7 +1444,7 @@ class GraphSpace(Flights, QWidget):
             return True
         if any(abs(self.bowed.get(k, bow) - bow) > 0.004 for k, bow in self.bows.items()):
             return True
-        if now < self.gathered_till:
+        if now < self.gathered_till or self.arrivals.coming:
             return True
         if any(now - n.born < APPEAR or n.gone is not None for n in self.space.nodes.values()):
             return True
@@ -1463,6 +1522,7 @@ class GraphSpace(Flights, QWidget):
             or abs(self.cam.y - old_cy) > 0.25
             or abs(self.cam.s - old_cs) > 0.002
         )
+        self.bring_in(now)
         full = self.reshaping(now)
         self.look_alive(now)
         if full or self.full:
@@ -1979,7 +2039,8 @@ class GraphSpace(Flights, QWidget):
             runs = self.team_runs(team, alive)
             half = max(40.0, self.spot_of(runs, QPointF())[0].deviceIndependentSize().width() / 2 - HALO)
             self.labels[team] = self.put(p, runs, self.name_over(team, alive, half),
-                                         (1.0 if team == held else 0.85) * shade * self.gathered(now))
+                                         (1.0 if team == held else 0.85) * shade * self.gathered(now)
+                                         * min(self.arrivals.words(n.key, now) for n in alive))
 
     @staticmethod
     def pair_of(a: Node, b: Node) -> tuple[str, str]:
@@ -2238,6 +2299,8 @@ class GraphSpace(Flights, QWidget):
 
     def dot_at(self, n: Node, now: float) -> tuple[QPointF, float, float]:
         """Where a dot is, its radius and how much of it shows (0 to 255), in the world's coordinates."""
+        if self.arrivals.flying(n.key, now):
+            return QPointF(n.x, n.y), self.arrivals.coming[n.key].size(now, n.radius * self.cam.s) / self.cam.s, 255.0
         g = self.grow(n, now)
         return QPointF(n.x, n.y), n.radius * g, 255 * n.shade * min(1.0, g * 1.4)
 
@@ -2315,7 +2378,8 @@ class GraphSpace(Flights, QWidget):
         """How a head holds itself now: its own way, a change of state, the messages it sends and gets; and its eyes on
         your squares, or on Bit coming down (gaze_of)."""
         said = self.letters_of(n.key, now)
-        q = poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=now - n.turned,
+        since = now - n.turned if now >= n.turned else 99.0  # on its way here it turns only once it is there
+        q = poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=since,
                        came=said.came, way=said.way, went=said.went, out=said.out)
         gaze = self.gaze_of(n.key, now) if said.came > poses.FELT else None
         if gaze is None:
@@ -2675,6 +2739,7 @@ class GraphSpace(Flights, QWidget):
             on = n.key in lit or self._is_search_match(n)
             live_boost = 1.0 if (n.live or n.key == YOU or on) else 0.72
             seen = n.shade * min(1.0, g * 1.4) * (1.0 if n.lead or n.key == YOU or on else 0.88) * live_boost * (1.0 if on else far)
+            seen *= self.arrivals.words(n.key, now)
             if seen < 0.02:
                 continue
             r_vis = n.radius * g * (1.0 if (n.live or n.key == YOU) else CLOSED)
