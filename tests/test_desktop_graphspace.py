@@ -1506,3 +1506,9 @@ def test_search_matches_spotlight_dims_non_matches_and_rings_matches(qapp):
 
 
 
+
+
+def test_a_sentence_beside_a_command_says_what_the_work_is():
+    said = {"Test the checkout": "testing", "Build the app": "building", "Check the types": "checking",
+            "Install the packages": "installing", "Edit auth.ts": "editing", "Ponder it": "working", "": ""}
+    assert {words: G.plain_words(words) for words in said} == said

@@ -254,7 +254,9 @@ def draw_shape(p: QPainter, cli: str, spot: QPointF, r: float) -> None:
 # What a working one does, in a plain word, by the tool in its last action (sessions.last_action: 'Edit auth.ts').
 PLAIN = {"edit": "editing", "write": "writing", "read": "reading", "run": "running", "search": "searching",
          "grep": "searching", "glob": "searching", "web": "browsing", "msg": "messaging", "agent": "delegating",
-         "task": "delegating", "workflow": "delegating", "todowrite": "planning", "bash": "running", "powershell": "running"}
+         "task": "delegating", "workflow": "delegating", "todowrite": "planning", "bash": "running", "powershell": "running",
+         # the first word of a sentence written beside a command
+         "test": "testing", "build": "building", "check": "checking", "install": "installing"}
 TESTS = ("pytest", "unittest", "vitest", "jest", "go test", "cargo test", "npm test", "npm run test")
 
 
