@@ -251,6 +251,7 @@ class Drawer(QScrollArea):
         self.pictures: dict[Act, QIcon] = {}  # the buttons' pictures; none shown where one is too wide
         self.pictured = True  # the pictures are on the buttons (not while a panel is too narrow for the widest)
         self.rows: tuple[list[sessionwords.Row], list[sessionwords.Row]] = ([], [])  # a session's: said, facts
+        self.now, self.ends = "", ""  # what it does or wants now; the question its last reply ends with
         self.reply: sessionwords.Row | None = None  # its last reply, said again among what came before where it is cut above
         self.before_rows: list[sessionwords.Row] = []
         self.wanting: list[CrewLine] = []  # a team's: who wants something of you
@@ -423,7 +424,7 @@ class Drawer(QScrollArea):
         for part, air in ((self.want_rule, 10), (self.want_box, 11), (self.askers_box, 11), (self.talk_rule, 11)):
             part.layout().setContentsMargins(0, air - 4 if few else air, 0, 0)
         self.grid.setContentsMargins(0, 8 if few else 12, 0, 0)
-        self.want_last.say(self.want_last.words, most=FEW_LINES if few else LINES)
+        self.fit_last(FEW_LINES if few else LINES)
         if self.wanting:
             self.askers.set(self.wanting, self.in_space, most=1 if few else Askers.WORDS)
         self.say_before(self.room())
@@ -679,11 +680,20 @@ class Drawer(QScrollArea):
         self.want_head.setStyleSheet(f"color: {colour}; background: transparent;")
         self.want.setStyleSheet(f"QFrame#drawerwant {{ background: transparent; border: none; border-left: 2px solid {colour}; }}")
         self.want_to.say(to)
-        self.want_now.say(" ".join((now or "").split()))
+        self.now = " ".join((now or "").split())
+        self.ends = session.closing if state == "waiting" and session.closing.rstrip(")]").endswith("?") else ""
+        self.want_now.say(self.now)  # fit says that question there where its last words are cut before it
         self.want_last.say(last)
         shown = bool(last or self.want_now.words or state in ("needs", "asks"))
         self.want_box.setVisible(shown)
         self.want_rule.show()
+
+    def fit_last(self, most: int) -> None:
+        """Its last words in so many lines; the question they end with over them where those lines do not reach it."""
+        lines, _cut = lines_of(self.want_last.words, self.want_last.font(), self.room() - 12, most)
+        ends = "" if self.ends.strip("…") in " ".join(lines) else self.ends
+        self.want_now.say(ends or self.now)
+        self.want_last.say(self.want_last.words, most=max(1, most - 1) if ends else most)
 
     def say_before(self, width: int) -> None:
         """What was said before its last words; these too, whole, where the lines over the acts do not say all of them."""

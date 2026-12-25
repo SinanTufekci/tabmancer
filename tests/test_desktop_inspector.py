@@ -193,6 +193,29 @@ def test_a_reply_cut_over_the_acts_is_whole_among_what_was_said(qapp, win):
     assert "Done." not in side.before.text() and side.want_last.words == "Done."
 
 
+def test_the_question_a_long_reply_ends_with_is_over_its_first_lines(qapp, win):
+    side, sid = win.drawer, titled(win, "Rate limiting")
+    session = win.snap.sessions[sid]
+    asks = "Shall I open a pull request?"
+
+    def shown(reply, closing):
+        session.last_reply, session.closing = reply, closing
+        win.show_pick(sid)
+        turns(qapp)
+        return side.want_now.words, side.want_last.words.startswith("word0")
+
+    win.pick_member("", sid)
+    long = " ".join(f"word{n}" for n in range(90))
+    assert shown(f"{long} {asks}", asks) == (asks, True)
+    assert not side.want_now.isHidden() and side.want_now.y() < side.want_last.y()
+    assert "word89" in side.before.text()  # the whole of it is still among what was said
+    assert shown(f"word0. {asks}", asks) == ("", True) and asks in side.want_last.text()  # it is among the lines: said once
+    assert shown(long, "word0 word1.") == ("", True)  # it ends with no question
+    session.live_state = "busy"  # it went on: that question is over
+    next(view for view in win.snap.view.sessions if view.id == sid).tone = "working"
+    assert shown(f"{long} {asks}", asks)[0] != asks
+
+
 def test_a_teams_panel_keeps_delete_apart_and_quiet(qapp, win):
     side = win.drawer
     win.pick_team("shop")
