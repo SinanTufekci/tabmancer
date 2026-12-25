@@ -211,6 +211,8 @@ def test_router_can_switch_from_session_to_mixed_team_with_auto_name(qapp, world
     drawn = text_of(dialog.team_drawn)
     assert "Antigravity · Neon (High)" in drawn and "Codex · gpt-5.4" in drawn and "Claude · opus" in drawn
     assert "Router → New team" in text_of(dialog.route_banner)
+    assert "a lead and 3 members" in text_of(dialog.route_banner)  # and four tabs, said below it
+    assert "Opens 4 tabs" in text_of(dialog.team_preview_card.title)
     key(dialog.team_name, Qt.Key.Key_S, CTRL)
     assert len(opened.teams) == 1 and isinstance(opened.teams[0], teams.Team)
     created = opened.teams[0]

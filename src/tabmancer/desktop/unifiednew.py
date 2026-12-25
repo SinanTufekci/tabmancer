@@ -478,6 +478,12 @@ NOTE_SECONDS = 6  # a note that names no time of its own
 KEPT = Note("What you typed is kept: it is there again the next time you open New session or team.", seconds=6)
 
 
+def plan_size(plan: unirouter.Plan) -> str:
+    """'a lead and 3 members': the router counts the lead apart, the tabs that open count it in."""
+    members = f"{plan.count} member{'s' * (plan.count != 1)}"
+    return f"a lead and {members}" if plan.lead else f"{members}, as peers"
+
+
 @dataclass
 class Drafts:
     """What stood in the New window as it was closed without starting, for its next opening while the dashboard
@@ -1697,9 +1703,8 @@ class UnifiedNewDialog(QDialog):
                 self.route_banner.show_tone(html, tone_accent, tone_bg)
                 return
             if plan.kind == unirouter.NEW_TEAM:
-                lead_word = "with lead" if plan.lead else "as peers"
                 html = (look.span(f"{prefix}New team ", f"bold {tone_accent}")
-                        + look.span(f"({plan.team_name} · {plan.count} {lead_word})", f"bold {look.CYAN}", mono=True)
+                        + look.span(f"({plan.team_name} · {plan_size(plan)})", f"bold {look.CYAN}", mono=True)
                         + look.span(why, look.TEXT) + retry)
                 self.route_banner.show_tone(html, tone_accent, tone_bg)
                 return
@@ -1862,10 +1867,10 @@ class UnifiedNewDialog(QDialog):
             if plan.lines:
                 self.members.setPlainText(plan.lines)
             if plan.guessed:
-                self.say(Note(f"Fallback suggests a team ({plan.count} members) — Ctrl+R retries or edit freely.",
+                self.say(Note(f"Fallback suggests a team ({plan_size(plan)}) — Ctrl+R retries or edit freely.",
                               "warning", 8))
             else:
-                self.say(Note(f"Router recommends a team ({plan.count} members) — edit anything or Ctrl+S to start.",
+                self.say(Note(f"Router recommends a team ({plan_size(plan)}) — edit anything or Ctrl+S to start.",
                               "done", 8))
             self.refresh_view()
             return
