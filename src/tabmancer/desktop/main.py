@@ -5,7 +5,7 @@ can drag, split, float and close (Panels puts them back), menus that name every 
 key bar under the window. The top bar says what the terminal dashboard's says, in the same words
 (viewmodel): the sessions listed, who each CLI is signed in as, the plan limits and agy's chain,
 a live dot and the clock. The Sessions panel opens on the Table (table.py), the terminal dashboard's list
-row for row (its teams unfold under their rows), with no switch over it (Sinan's call, 2026-11-30: the
+row for row, drawn with Space's faces (its teams unfold in their blocks), with no switch over it (Sinan's call, 2026-11-30: the
 window was too busy). The Board (board.py), as cards in lanes by what they want from you, and the Live
 view, the open sessions by what each does (l, as in the terminal, and l again goes back), are in the Views
 menu and Ctrl+K. The pick is one across them: the row or card picked stays picked when the view changes.
@@ -987,6 +987,7 @@ class MainWindow(QMainWindow):
             made.titleBarWidget().set_count(self.token_panel.count)  # 'counting…' till the first count
         elif title == "Teams":
             self.teams = TeamsSpace(self.accent)
+            self.table.tint_of_team = self.teams.space.tint  # a team has one colour in the list and in Space
             box.setContentsMargins(10, 2, 8, 0)
             box.addWidget(self.teams)
         elif title == "Preview":

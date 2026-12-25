@@ -36,31 +36,12 @@ TIMES = re.compile(r"\b\d+h\d{2}m\b|\b\d+[dhms]\b")  # "3m" then "4m": the two r
 TURNING = re.compile(f"[{re.escape(STAR)}]")  # a member at work's star, in the frame of the moment it was drawn
 
 
-# soon as its condition holds, however late the terminal's poll threads land with other suites running beside
-WIDENINGS = 20  # the window resized toward the terminal's cells at most this often (the panels beside take a share)
-
-
-def as_wide_as(qapp, shown, table, cells: int) -> None:
-    """The window's table as many of the terminal's cells wide as its list (the same rowwords.title_room):
-    a runner's monospace font measures its own, so the window is sized by cells, not pixels (a team's
-    members are cut to the room there is: '! tes…  +2' where the terminal names all four)."""
-    want = title_room(cells, False)
-    for _ in range(WIDENINGS):
-        qapp.processEvents()
-        if (table.width_now, table.model_shown) == want:
-            return
-        space = table.cells.cell()  # one of the terminal's cells, as the window's title font has them
-        have = int((table.viewport().width() - spare(table, space)) // space)
-        shown.resize(shown.width() + (cells - have) * space, shown.height())
-    raise AssertionError(f"the window's table never had the terminal's room {want}: "
-                         f"{(table.width_now, table.model_shown)}")
-
-
-def spare(table, cell: float) -> float:
-    """The room the window's columns take beyond the terminal's one cell either side (Table.fit)."""
-    from tabmancer.desktop import table as drawn
-
-    return len(COLUMNS) * 2 * (drawn.PAD - cell) + 2 * drawn.PILL_PAD + drawn.FIRST + 2 * drawn.BAND_IN
+def as_wide_as(table, cells: int) -> None:
+    """The window's words with the room of a terminal's list this many cells wide (rowwords.title_room): a team's
+    members are cut to the room there is ('! tes…  +2' where the terminal names all four), which the window's own
+    rows, whole till they are drawn, are not."""
+    table.width_now, table.model_shown = title_room(cells, False)
+    table.show_rows()
 
 
 def tui_keys(app) -> list[str]:
@@ -186,7 +167,7 @@ async def test_the_windows_table_lists_the_terminals_rows_row_for_row(qapp, side
         assert shown.selected == app.selected == app.preselected != set()  # open at the made-up shutdown: ticked
         shown.set_view("table")
         table = shown.table
-        as_wide_as(qapp, shown, table, app.table.size.width)  # its Model column too, whatever the font measures
+        as_wide_as(table, app.table.size.width)
         await rows_agree(pilot, qapp, app, table)
         assert any(key.startswith(HEADING) for key in table.keys) and app.model_shown and table.model_shown
         team = next(iter(shown.snap.team_states))

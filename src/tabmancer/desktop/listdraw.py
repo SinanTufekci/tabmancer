@@ -7,12 +7,25 @@ import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 
 from .. import rowwords
 from . import faces, look, signs, spaceacts
-from .listrows import FOOT, GAP, HEAD_H, LINE_H, RANK, TEAM_H, Columns, Head, Row, Second, count_words
+from .listrows import (
+    COUNTED,
+    FOOT,
+    GAP,
+    HEAD_H,
+    LINE_H,
+    RANK,
+    TEAM_H,
+    Columns,
+    Head,
+    Row,
+    Second,
+    count_words,
+)
 from .paint import ASK, clamp, mixed, tinted
 from .poses import Pose, pose
 
@@ -43,6 +56,7 @@ class See:
     picked: str = ""
     hovered: str = ""
     live: bool = False
+    lit: Callable[[str], float] = lambda _key: 0.0  # how much light is on a row whose state just changed
 
     def tint(self, row: Row) -> str:
         return self.team_tint(row.team) if row.team else self.lone_tint(row.key)
@@ -325,10 +339,14 @@ def _status(p: QPainter, row: Row, mid: float, see: See) -> None:
     if row.state in ("needs", "asks"):
         _loud(p, x, mid, row.status, row.state, room + 8)
         return
+    kind = STATUS_BOLD if row.state in ("waiting", "working") else STATUS
+    lit = see.lit(row.key)
+    if lit > 0.02:
+        long = min(room, wide(row.status, kind) + (16 if row.mark else 0)) + 16
+        plate(p, QRectF(x - 8, round(mid - 11), long, 22), mixed(look.CARD, HUE[row.state], 0.42 * lit).name())
     if row.mark:
         signs.draw(p, row.mark, x + 5, mid, 12, HUE[row.state])
         x, room = x + 16, room - 16
-    kind = STATUS_BOLD if row.state in ("waiting", "working") else STATUS
     shorter = row.status.removeprefix("limit · ").replace("background command", "background")  # its sign says 'limit'
     say(p, x, mid, fitting(kind, room, row.status, shorter), HUE[row.state], kind, room)
 
@@ -456,6 +474,32 @@ def _second(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
         long = say(p, x, mid, second.words, READ if second.kind == "needs" else SOFT, SECOND, room) + 9
         x, room = x + long, room - long
     say(p, x, mid, second.what, "#6d6e78" if second.words else look.QUIET, (8.2, False, True), room)
+
+
+def hint(row: Row, box: QRectF, see: See, at: QPointF) -> tuple[str, QRect]:
+    """What the pointer is told there, and for which place: who a face is, or the words that are cut."""
+    columns = see.columns
+    if row.kind == "team":
+        for seat in strip(row, box, columns)[0]:
+            if (seat.at - at).manhattanLength() < seat.r * 1.8:
+                return (f"{seat.head.name}: {COUNTED[seat.head.state][0]}",
+                        QRectF(seat.at.x() - seat.r, seat.at.y() - seat.r, 2 * seat.r, 2 * seat.r).toRect())
+    title = columns["title"]
+    if row.kind == "group" or not title.left <= at.x() < title.left + title.width:
+        return "", QRect()
+    first, second = lines(row, box)
+    under = row.second is not None and at.y() > (first + second) / 2
+    if under:
+        said = row.second
+        assert said is not None
+        words = " · ".join(filter(None, (said.words, said.what)))
+        cut = wide(words, SECOND) + (wide(said.who, SECOND_BOLD) + 9 if said.who else 0) > end_of(row, columns) - title.left
+    elif row.kind == "team":
+        return "", QRect()
+    else:
+        words = row.text("title")
+        cut = wide(words, (10.2, True, False) if row.opened else (9.4, False, False)) > title.width - 20
+    return (words, QRectF(title.left, box.top(), title.width, box.height()).toRect()) if cut else ("", QRect())
 
 
 # --- its faces ----------------------------------------------------------------------------------------------

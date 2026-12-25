@@ -1349,8 +1349,7 @@ def test_a_row_whose_state_changed_since_the_last_reading_is_lit(qapp, window):
     shown.view_actions["table"].trigger()
     shown.tick()
     table = shown.table
-    parts = table.grid.item(table.keys.index(plane), COLUMN["status"]).data(PARTS)
-    assert parts and all(look.ink(style).background for _, style in parts)  # lit behind its words
+    assert table.lit(plane) > 0.5 and table.lit(new.session_id) == 0  # lit behind its words (test_desktop_table)
 
 
 def test_space_ticks_f_pins_and_x_hides_as_marks_json_keeps_them(qapp, window):

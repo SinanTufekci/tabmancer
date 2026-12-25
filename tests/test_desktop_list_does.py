@@ -40,6 +40,7 @@ from test_desktop_main import (
 
 from tabmancer import rowwords, teams
 from tabmancer import viewmodel as VM
+from tabmancer.desktop import listdraw
 from tabmancer.desktop.table import COLUMN, KEY, PARTS, drawer_key
 from tabmancer.launch import Mode
 from tabmancer.sessions import Exit, Status
@@ -142,7 +143,8 @@ class Listed:
         last, table = len(COLUMN) - 1, self.table
         index = table.grid.index(self.at(key), last)
         rect = table.visualRect(index)
-        rect.setWidth(int(table.cells.wide(index.data(PARTS) or [], last)))
+        words = "".join(part for part, _ in index.data(PARTS) or [])
+        rect.setWidth(int(listdraw.wide(words, listdraw.MONO)))
         return table.viewport().rect().contains(rect)
 
 

@@ -231,7 +231,7 @@ def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ..
 
 def rows(listing: rowwords.Listing, words: Callable[[str, Session | None], rowwords.RowWords] | None = None,
          asked: Mapping[str, Asking] | None = None, today: date | None = None) -> list[Row]:
-    """The List's rows from the top. words: a row's, where the window has its own (table.said_now), else rowwords';
+    """The List's rows from the top. words: a row's, where the window has its own (Table.show_rows), else rowwords';
     asked: the questions that can be answered from here (asking.waiting), by session. The words are whole."""
     listing = replace(listing, width=WHOLE)
     words = words or (lambda key, session: rowwords.row(listing, key, session))
@@ -251,7 +251,7 @@ def rows(listing: rowwords.Listing, words: Callable[[str, Session | None], rowwo
             team = listing.grouped.members.get(key, ("",))[0]
             after = listed[at + 1][0] if at + 1 < len(listed) else ""
             row = session_row(listing, key, session, cells, asked.get(key),
-                              last=bool(team) and listing.grouped.members.get(after, ("",))[0] != team)
+                              last=bool(team) and not listing.live and listing.grouped.members.get(after, ("",))[0] != team)
         if group == "rest" and not listing.live and row.kind != "member":
             times = [session.last_active] if session is not None else [
                 s.last_active for _, s in rowwords.team_members(listing, row.team)]
