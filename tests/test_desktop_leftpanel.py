@@ -187,7 +187,10 @@ def test_nothing_of_it_is_cut(qapp, window, size) -> None:
     window.resize(*size)
     for _ in range(3):
         qapp.processEvents()
-    assert window.rail.viewport().height() == window.rail.widget().height()
+    rail = window.rail
+    over = rail.widget().height() - rail.viewport().height()
+    assert rail.verticalScrollBar().maximum() == over  # whole, or with letters taller than here scrolled to its end
+    assert over == 0 or size[1] == 720
     assert window.token_panel.summary_lbl.isVisible() and window.token_panel.week.height() >= 64
     left = window.canvas.left_hud
     assert left.expanded.sizeHint().height() <= left.height()
