@@ -650,7 +650,7 @@ def test_a_ticks_every_closed_one_shown_then_none(shown, listed):
     ("cli-tool", "Add --json output", ["Enter", "s", "p", "h", "f"]),
     ("web-app", "Fix the login", ["Enter", "s", "p", "h", "f", "x"]),
     ("ml", "Compare three", ["Enter", "s", "p", "h", "c", "f", "x"]),
-    (SHOP, "Team shop", ["Enter", "s", "h", "x", "a", "g", "Del"])])
+    (SHOP, "Team shop", ["Enter", "s", "h", "a", "g", "x", "Del"])])
 def test_a_right_click_offers_what_can_be_done_with_that_row_and_each_does_its_key(shown, listed, monkeypatch, key,
                                                                                    name, acts):
     ran = []
