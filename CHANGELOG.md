@@ -32,6 +32,9 @@
   its own session, and stays on that side. Nothing is gone from it.
 - **The sessions' faces are finer, everywhere they stand.** The face is set into the head, the ring follows the head's own
   shape, small ones have eyes of whole pixels, and a closed session is a dim head, not an empty outline.
+- **Every session has a face of its own.** Eyes, a mark in a lighter shade and something on its head (a cap, a band, two nubs)
+  are its own for good. In a team no two of the first six have the same mark, and nobody's changes when another one leaves.
+  It is the same face in Space, the List, the panels, the stats and Wrapped.
 - They read while they work, hop for your OK, lean towards a message and are glad of it, and sleep with a z. From one state
   to the next the eyes go over, they no longer jump. With nobody at work Space stands still, and costs nothing.
 - A team's name no longer lies on the face of a session that is in no team: those get their places beside it, and where one
