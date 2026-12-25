@@ -1722,6 +1722,10 @@ class TeamGraph(QWidget):
         """How large a member's pulse and ripple are against the Preview's Orbit (a row's: in ROW_GAP)."""
         return 0.6 if self.small else 0.5 if name in self.rows else self.sizes()[1]
 
+    def whose(self, name: str) -> str:
+        """Whose face a member's is (facemarks)."""
+        return f"{self.view.name}/{name}" if self.view is not None else name
+
     def fill_of(self, member: VM.MemberView) -> QColor:
         """A member's head's colour (under its face): its own, darker at rest, and more so closed."""
         way = face_of(member)
@@ -1741,11 +1745,12 @@ class TeamGraph(QWidget):
         if name in self.moving():  # its face is draw_alive's, here what stands round it
             (faces.track if way in faces.TURNING else faces.ring)(p, spot, reach, way, 255.0, size=size, cli=member.cli, lead=lead)
         elif way == "closed":
-            faces.closed(p, spot, r, member.cli, self.closed_ink(member), 255.0, lead=lead)
+            faces.closed(p, spot, r, member.cli, self.closed_ink(member), 255.0, lead=lead, key=self.whose(name))
         else:
             faces.ring(p, spot, reach, way, size=size, cli=member.cli, lead=lead)
-            faces.head(p, spot, r, member.cli, self.colours.get(name, look.TEXT), way, lead=lead)
-            faces.eyes(p, spot, r, way)
+            faces.head(p, spot, r, member.cli, self.colours.get(name, look.TEXT), way, lead=lead,
+                       key=self.whose(name))
+            faces.eyes(p, spot, r, way, key=self.whose(name))
             faces.badge(p, spot, r, way, faces.mark_of(member.label, member.tone), size=size, cli=member.cli)
         if way == "asks":  # at its side: its words are over it or under it
             draw_question(p, QPointF(spot.x() - r - 3.0, spot.y() - r * 0.2), clamp(r / 16.0) * 2.0 + 5.0)
@@ -1774,8 +1779,9 @@ class TeamGraph(QWidget):
         q = poses.pose(way, name, now, stir=self.stir(now), since=since, **self.letters_of(name, now))
         if way in faces.TURNING:
             faces.ring(p, spot, reach, way, 255.0, now, size, cli=member.cli, lead=lead)
-        faces.head(p, spot, r, member.cli, tint, way, lead=lead, q=q, before=before, part=part)
-        faces.eyes(p, spot, r, way, 255 * (1 - 0.2 * shut), q=q, before=before, since=since, ink=tint if way == "closed" else "")
+        faces.head(p, spot, r, member.cli, tint, way, lead=lead, q=q, before=before, part=part, key=self.whose(name))
+        faces.eyes(p, spot, r, way, 255 * (1 - 0.2 * shut), q=q, before=before, since=since,
+                   ink=tint if way == "closed" else "", key=self.whose(name))
         if way == "idle":
             faces.zs(p, spot, r, name, now, 255.0 * self.stir(now))
         if way != "closed":

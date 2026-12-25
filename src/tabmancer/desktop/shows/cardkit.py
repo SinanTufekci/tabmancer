@@ -215,7 +215,7 @@ def face(p: QPainter, x: float, y: float, r: float, who: Who, now: float, state:
         p.translate(x, y)
         p.rotate(turn)
         at = QPointF(0, 0)
-        faces.head(p, at, r, who.cli, who.tint, state, lead=who.lead)
+        faces.head(p, at, r, who.cli, who.tint, state, lead=who.lead, key=who.key, kept=True)
         looks = (*gaze, glad) if glad or gaze != (0.0, 0.0) else None
         faces.eyes(p, at, r, state, key=who.key, now=now, gaze=looks, smile=glad if smile is None else smile)
 

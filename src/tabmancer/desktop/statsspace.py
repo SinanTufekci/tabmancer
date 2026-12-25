@@ -431,8 +431,8 @@ class StatsSpace(QWidget):
             if group.key != self.near:
                 p.setOpacity(much * self.inside(at, r))
             state = self.state_of(group, head)
-            faces.head(p, at, r, head.cli, head.tint, state, lead=head.lead, seen=r)
-            faces.eyes(p, at, r, state, seen=r, key=head.key, now=now if state == "working" else None)
+            faces.head(p, at, r, head.cli, head.tint, state, lead=head.lead, seen=r, key=head.face, kept=True)
+            faces.eyes(p, at, r, state, seen=r, key=head.face, now=now if state == "working" else None)
             if head.key in (self.picked, self.hover):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(tinted("#ffffff", 235 if head.key == self.picked else 110), 1.3))
@@ -518,8 +518,8 @@ class StatsSpace(QWidget):
             shown = head or next((h for h in group.heads if h.lead), group.heads[0])
             state = self.state_of(group, shown)
             at = QPointF(x + 13, y + 1)
-            faces.head(p, at, 13, shown.cli, shown.tint, state, lead=shown.lead, seen=13)
-            faces.eyes(p, at, 13, state, seen=13)
+            faces.head(p, at, 13, shown.cli, shown.tint, state, lead=shown.lead, seen=13, key=shown.face)
+            faces.eyes(p, at, 13, state, seen=13, key=shown.face)
             name, more = (head.name, group.name if group.team or group.place else head.project) if head else (group.name, "")
             more = more if more != name else ""
             room = SIDE - 40 - (wide(more, 14) + 10 if more else 0)

@@ -589,7 +589,8 @@ class Drawer(QScrollArea):
         self.rows = (view.said, view.facts)
         member = members.get(session.session_id)
         live = session.exit is Exit.RUNNING
-        face = next(iter(self.faces_of(snap, session.session_id)), None) or Face(member[1] if member else "", session.cli, live=live)
+        face = next(iter(self.faces_of(snap, session.session_id)), None) or Face(
+            member[1] if member else "", session.cli, live=live, key=session.session_id)
         state = snap.team_states.get(member[0]) if member else None
         self.nothing.hide()
         # whose it is, and how it stands
@@ -731,7 +732,8 @@ class Drawer(QScrollArea):
         space_mode = self.in_space if in_space is None else bool(in_space)
         crew = {face.name: face for face in self.faces_of(snap, VM.TEAM_CARD + name)}
         for member in view.members:
-            crew.setdefault(member.name, Face(member.name, member.cli, live=member.state not in ("closed", "not-started")))
+            crew.setdefault(member.name, Face(member.name, member.cli, live=member.state not in ("closed", "not-started"),
+                                               key=f"{name}/{member.name}"))
         colours = teamwords.colours(state.team, self.accent)
         open_now = VM.members_open(state, snap.sessions)  # as the list has them, the count its row goes by
         words = teamwords.team_detail(state, state.tokens(snap.session_tokens), self.accent, open_now)

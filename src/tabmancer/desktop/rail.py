@@ -82,6 +82,11 @@ class Face:
     state: str
     tint: str
 
+    @property
+    def key(self) -> str:
+        """Whose face it is (facemarks)."""
+        return f"{self.team}/{self.name}" if self.team else self.session
+
 
 FACE_WORDS = {"needs": "needs your OK", "asks": "asks you something", "waiting": "your turn", "working": "at work",
               "aside": "a command in the background", "stopped": "stopped"}
@@ -311,8 +316,8 @@ class ProjectList(QWidget):
                 p.setPen(QColor(look.QUIET))
                 p.drawText(numbers, right, f"+{more}")
             for spot, one in spots:
-                faces.head(p, spot, FACE, one.cli, one.tint, one.state, seen=SEEN)
-                faces.eyes(p, spot, FACE, one.state, seen=SEEN)
+                faces.head(p, spot, FACE, one.cli, one.tint, one.state, seen=SEEN, key=one.key)
+                faces.eyes(p, spot, FACE, one.state, seen=SEEN, key=one.key)
                 if one == self._face:
                     faces.edge(p, spot, FACE + 1.6, one.cli, look.TEXT, 255.0, 1.2)
             p.setFont(plain)

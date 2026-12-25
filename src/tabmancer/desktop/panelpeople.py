@@ -29,7 +29,7 @@ def faces_for(space: GraphSpace, snap: DashSnapshot, key: str) -> list[Face]:
         "stopped" if lone.tone.startswith("to-continue") else "idle")
     tint = space.colour_of(Member("", "", session=key, project=lone.project or ""))
     return [Face(lone.project or lone.title, lone.cli, state, lone.open, False, tint, mark_of(lone.label, lone.tone),
-                 needs_words(lone.label) if state == "needs" else "")]
+                 needs_words(lone.label) if state == "needs" else "", key)]
 
 
 def member_face(space: GraphSpace, snap: DashSnapshot, view: VM.TeamView, member: VM.MemberView) -> Face:
@@ -40,7 +40,7 @@ def member_face(space: GraphSpace, snap: DashSnapshot, view: VM.TeamView, member
     if live and state == "idle" and (member.tone == "aside" or member.state == "shell" or bool(getattr(session, "aside", None))):
         state = "aside"
     return Face(member.name, member.cli, state, live, member.lead and not view.peers, space.tint(view.name),
-                mark_of(member.label, member.tone), needs_words(member.label) if state == "needs" else "")
+                mark_of(member.label, member.tone), needs_words(member.label) if state == "needs" else "", f"{view.name}/{member.name}")
 
 
 def pressing(crew: list[Face]) -> Face | None:

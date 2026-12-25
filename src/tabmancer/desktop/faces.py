@@ -1,6 +1,6 @@
 """A session's face, the same in the Space, in a team's picture and on the Teams cards: a small head in its team's (or
-its own) colour, in its CLI's shape (round, square, six-sided), whose eyes say how it stands. At work they read, wide
-open they need your OK, one raised asks you something, half shut its turn is over and it waits for you, closed it
+its own) colour, in its CLI's shape (round, square, six-sided), with marks of its own (facemarks), whose eyes say how
+it stands. At work they read, wide open they need your OK, one raised asks you something, half shut its turn is over and it waits for you, closed it
 rests, crossed out it stopped; a command in the background has them look aside. A lead has an antenna. Round it goes
 the state's ring in the head's own shape, in a gap of it the state's sign.
 
@@ -12,11 +12,25 @@ from __future__ import annotations
 
 import functools
 import math
+import time
 from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTransform
+from PySide6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPainterPathStroker,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QTransform,
+)
 
+from .. import facemarks
+from ..facemarks import PLAIN as NOBODY
+from ..facemarks import Own
 from . import look, signs
 from .paint import ASK, ASK_PERIOD, NEEDS_PERIOD, clamp, ease_out, mixed, tinted
 from .poses import (
@@ -39,7 +53,10 @@ RING = 3.8  # the ring from the head, and a hexagon's corners a little more
 FACE, EYE, DOZE = "#0c0e13", "#eef4ff", "#9fb0c4"
 HOT, FULL, HIGH, HALF = "#e879c0", 0.85, 0.75, 0.5  # a context's colour and shares: nearly full, high, shown from
 PLAIN, STEM, TINY = 10.0, 6.5, 3.2  # a head smaller than this on the screen (pixels): eyes of whole pixels; no antenna; no eyes
-KEPT = 26.0  # a moving head up to this size is a kept picture, turned and squashed
+KEPT = 200.0  # a moving head up to this size is a kept picture, turned and squashed
+MOST_KEPT = 48e6  # bytes of them
+ZOOM = 0.1  # seconds: another size as soon as this after the last, and one of about that size does
+EDGED, FINE, FINEST = 16.0, 20.0, 34.0  # from these on: a dark line round it; its ears and the frame of its glass; its seams
 MORPH = 0.34  # seconds its eyes take from one state's to the next's
 NO, NONE, ROUND = Qt.PenStyle.NoPen, Qt.BrushStyle.NoBrush, Qt.PenCapStyle.RoundCap
 
@@ -65,13 +82,6 @@ def shape(cli: str) -> QPainterPath:
     else:
         out.addEllipse(QPointF(0, 0), 1.0, 1.0)
     return out
-
-
-@functools.cache
-def chin(cli: str) -> QPainterPath:
-    """The part of a head in its own shade, under its face."""
-    whole = QTransform.fromScale(100, 100).map(shape(cli))  # cut large: its curves stay curves
-    return QTransform.fromScale(0.01, 0.01).map(whole.subtracted(QTransform.fromTranslate(0, -26).map(whole)))
 
 
 @functools.lru_cache(maxsize=512)
@@ -113,13 +123,6 @@ def mark_of(label: str, tone: str) -> str:
 
 
 @functools.cache
-def crown(cli: str) -> QPainterPath:
-    """The top of a head, a little lighter: a plane, not a light."""
-    whole = QTransform.fromScale(100, 100).map(shape(cli))
-    return QTransform.fromScale(0.01, 0.01).map(whole.subtracted(QTransform.fromTranslate(0, 13).map(whole)))
-
-
-@functools.cache
 def visor(cli: str, plain: bool) -> QPainterPath:
     """The dark face: in a disc rounder, in a square squarer, in a hexagon with its corners cut."""
     out = QPainterPath()
@@ -140,6 +143,116 @@ def visor(cli: str, plain: bool) -> QPainterPath:
     return out.translated(0.0, -0.03)
 
 
+def large(path: QPainterPath) -> QPainterPath:
+    """To cut one shape out of another: cut large, its curves stay curves."""
+    return QTransform.fromScale(100, 100).map(path)
+
+
+def back(path: QPainterPath) -> QPainterPath:
+    return QTransform.fromScale(0.01, 0.01).map(path)
+
+
+@functools.cache
+def frame(cli: str) -> QPainterPath:
+    """What its glass sits in."""
+    pen = QPainterPathStroker()
+    pen.setWidth(19)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    glass = large(visor(cli, False))
+    return back(glass.united(pen.createStroke(glass)).simplified())
+
+
+def left_of(path: QPainterPath, dx: float, dy: float) -> QPainterPath:
+    """What of a shape is left beside itself moved so far: a crisp edge of light or of shade."""
+    whole = large(path)
+    return back(whole.subtracted(whole.translated(100 * dx, 100 * dy)))
+
+
+@functools.cache
+def beside(cli: str, what: str, dx: float, dy: float) -> QPainterPath:
+    return left_of({"head": shape, "glass": lambda c: visor(c, False), "frame": frame}[what](cli), dx, dy)
+
+
+@functools.cache
+def slants(cli: str, at: int) -> tuple[QPainterPath, QPainterPath]:
+    """The shine across its glass: it stays where it is while the face looks about."""
+    glass, out = large(visor(cli, False)), []
+    for x, wide in ((-52 - at, 11), (-35 - at, 4)):
+        band = QPainterPath(QPointF(x, -60))
+        for spot in ((x + wide, -60), (x + wide - 34, -2), (x - 34, -2)):
+            band.lineTo(*spot)
+        band.closeSubpath()
+        out.append(back(band.intersected(glass)))
+    return out[0], out[1]
+
+
+@functools.cache
+def mark_path(cli: str, mark: str) -> QPainterPath:
+    """Its own mark, as far as it is on its head."""
+    out = QPainterPath()
+    if mark == "half":
+        out.addPolygon(QPolygonF([QPointF(130, -130), QPointF(130, 130), QPointF(-30, 130), QPointF(30, -130)]))
+    elif mark == "cheeks":
+        for side in (-1, 1):
+            for x, y in ((0, 0), (12, 0), (6, 12)):
+                out.addRect(QRectF(side * 40 - 11 + x, 62 + y, 11, 11))
+    else:
+        for x, y, w, h in {"stripe": [(-15, -130, 30, 260)], "two": [(-34, -130, 17, 260), (17, -130, 17, 260)],
+                           "side": [(34, -130, 26, 260)], "chin": [(-130, 62, 260, 90)]}.get(mark, ()):
+            out.addRect(QRectF(x, y, w, h))
+    return back(out.intersected(large(shape(cli))))
+
+
+def block(x: float, y: float, w: float, h: float, round_: float) -> QPainterPath:
+    """A box round its middle, half as wide and half as high as said."""
+    out = QPainterPath()
+    out.addRoundedRect(QRectF(x - w, y - h, 2 * w, 2 * h), round_, round_)
+    return out
+
+
+SIDE = {"claude": 1.0, "agy": 0.88, "codex": 0.97}  # how far its side is
+
+
+@functools.cache
+def worn(cli: str, top: str) -> tuple[tuple[QPainterPath, QPainterPath], ...]:
+    """What stands on its head, each with its shaded edge: no higher than its ring lets it (RING, at a lead's size)."""
+    parts: tuple[QPainterPath, ...] = ()
+    if top == "nubs":
+        y = {"claude": -0.87, "agy": -0.84, "codex": -0.88}[cli]
+        parts = tuple(block(side * (0.34 if cli == "claude" else 0.40), y, 0.09, 0.17, 0.06) for side in (-1, 1))
+    elif top == "fin":
+        y, wide = {"claude": (-0.94, 0.33), "agy": (-0.87, 0.34), "codex": (-1.10, 0.20)}[cli]
+        parts = (block(0.0, y, wide, 0.13, 0.09),)
+    return tuple((one, left_of(one, -0.03, -0.05)) for one in parts)
+
+
+@functools.cache
+def cap(cli: str) -> tuple[QPainterPath, QPainterPath]:
+    """A cap, and its rim."""
+    whole = large(shape(cli))
+    cloth, rim = block(0, -1.05, 1.3, 0.47, 0.01), block(0, -0.60, 1.2, 0.035, 0.0)
+    return back(whole.intersected(large(cloth))), back(whole.intersected(large(rim)))
+
+
+@functools.cache
+def ears(cli: str, band: bool) -> tuple[tuple[QPainterPath, QPainterPath], ...]:
+    """Its two ears, each with its lit edge; larger, with a shaded one, under a band."""
+    out = []
+    for side in (-1, 1):
+        out_, w, h, round_ = (0.01, 0.105, 0.27, 0.09) if band else (0.01, 0.10, 0.25, 0.08)
+        one = block(side * (SIDE[cli] + out_), -0.03, w, h, round_)
+        out.append((one, left_of(one, *((-0.03, -0.05) if band else (0.02, 0.04)))))
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=512)
+def second_of(tint: str, state: str) -> str:
+    """The lighter shade its marks are in."""
+    if state in ("idle", "closed"):
+        return mixed(mixed(tint, "#fff6e6", 0.42).name(), look.GROUND, 0.30 if state == "idle" else 0.66).name()
+    return mixed(tint, "#fff6e6", 0.70).name()
+
+
 # --- the head -----------------------------------------------------------------------------------------------
 
 
@@ -152,77 +265,278 @@ def hold(p: QPainter, q: Pose) -> None:
 
 
 def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, alpha: float = 255.0, *, lead: bool = False,
-         seen: float = 99.0, q: Pose | None = None, before: str = "", part: float = 1.0) -> bool:
+         seen: float = 99.0, q: Pose | None = None, before: str = "", part: float = 1.0, key: str = "",
+         own: Own | None = None, kept: bool | None = None) -> bool:
     """A head and its dark face, without eyes. seen: its radius in pixels on the screen. q: how it holds itself (None: it
-    stands still). before, part: the state its colour comes from, and how far it has come. True when its eyes are there
-    too: a kept picture of one whose eyes rest somewhere has them."""
-    own, top, under, lip = shades(tint, state)
+    stands still). before, part: the state its colour comes from, and how far it has come. key: whose it is, "team/member"
+    or a session's id, for the marks it has of its own (own: these instead). kept: as a kept picture, where many are drawn
+    again and again (None: when it holds itself in some way). True when its eyes are there too: a kept picture of one
+    whose eyes rest somewhere has them."""
+    own = own or facemarks.of(key)
+    base, top, under, lip = shades(tint, state)
+    second = second_of(tint, state)
     if before and part < 1 and shades(tint, before) != shades(tint, state):
-        own, top, under, lip = (mixed(a, b, part).name() for a, b in zip(shades(tint, before), (own, top, under, lip)))
+        was = *shades(tint, before), second_of(tint, before)
+        base, top, under, lip, second = (mixed(a, b, part).name() for a, b in zip(was, (base, top, under, lip, second)))
     else:
         part = 1.0
-    plain = seen < PLAIN
-    kept = q is not None and part >= 1 and PLAIN <= seen < KEPT
+    if kept and seen >= 99:
+        t = p.combinedTransform()
+        seen = r * math.hypot(t.m21(), t.m22())
+    kept = (q is not None if kept is None else kept) and part >= 1 and PLAIN <= seen < KEPT
+    gaze = gaze_at(q) if q is not None and state != "closed" else None
     if q is None:
         q = still(state, seen)
+    rests = state in ("idle", "closed")
     begin(p, at, r)
     hold(p, q)
     if lead and seen >= STEM:  # only a lead has an antenna
-        tip = QPointF(-0.30 + q.wag, -1.38 + 0.35 * abs(q.wag))
-        stem = QPainterPath(QPointF(-0.16, -0.86))
-        stem.quadTo(QPointF(-0.26, -1.12), tip)
-        p.setBrush(NONE)
-        p.setPen(line(under if state in ("idle", "closed") else own, alpha, 0.13))
-        p.drawPath(stem)
-        p.setPen(NO)
-        p.setBrush(tinted(mixed(own, "#ffffff", 0.55).name(), alpha))
-        p.drawEllipse(tip, 0.17, 0.17)
+        draw_antenna(p, cli, base, under, rests, seen, alpha, q)
     if kept:
         t = p.combinedTransform()
-        gaze = gaze_at(q) if state != "closed" else None
         size = round(4 * math.hypot(t.m21(), t.m22()) / q.tall)  # its radius, in quarters of the screen's pixels
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.setOpacity(p.opacity() * clamp(alpha / 255.0))
-        p.drawPixmap(QRectF(-1.25, -1.25, 2.5, 2.5), stamp(cli, tint, state, size, gaze), QRectF(0, 0, 0.625 * size, 0.625 * size))
+        size, picture = STAMPS.take((cli, tint, state, gaze, replace(own, top="") if lead else own), size)
+        p.drawPixmap(QRectF(-ROOM, -ROOM, 2 * ROOM, 2 * ROOM), picture, QRectF(0, 0, ROOM * size / 2, ROOM * size / 2))
         p.restore()
         return gaze is not None
-    p.setPen(NO)
-    for colour, path in ((own, shape(cli)), (under, chin(cli))) + (() if plain else ((top, crown(cli)),)):
-        p.setBrush(tinted(colour, alpha))
-        p.drawPath(path)
-    p.translate(q.look_x * 0.065, q.look_y * 0.05)
-    face = visor(cli, plain)
-    if not plain:  # set in: a darker lip over it, a lighter one under it
-        p.setBrush(tinted(lip, alpha))
-        p.drawPath(face.translated(0.0, -0.05))
-        p.setBrush(tinted(top, alpha))
-        p.drawPath(face.translated(0.0, 0.045))
-    p.setBrush(tinted(FACE, alpha))
-    p.drawPath(face)
+    p.setOpacity(p.opacity() * clamp(alpha / 255.0))
+    draw_head(p, cli, (base, top, under, lip, second), state, seen, own, lead, q)
     p.restore()
     return False
 
 
-@functools.lru_cache(maxsize=512)
-def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] | None) -> QPixmap:
+def fill(p: QPainter, path: QPainterPath, colour: str | QColor | QLinearGradient) -> None:
+    p.setPen(NO)
+    p.setBrush(QColor(colour) if isinstance(colour, str) else colour)
+    p.drawPath(path)
+
+
+def trace(p: QPainter, path: QPainterPath, colour: str | QColor, width: float) -> None:
+    p.setBrush(NONE)
+    p.setPen(QPen(QColor(colour), width, Qt.PenStyle.SolidLine, ROUND, Qt.PenJoinStyle.RoundJoin))
+    p.drawPath(path)
+
+
+def darker(colour: str, share: float) -> QColor:
+    return mixed(colour, look.GROUND, share)
+
+
+def white(alpha: int) -> QColor:
+    return QColor(255, 255, 255, alpha)
+
+
+def dark(alpha: int) -> QColor:
+    return QColor(9, 9, 11, alpha)
+
+
+COOL = "#a9bde0"  # the lower edge of an eye
+EDGE = QColor(14, 17, 23, 190)  # the line round it
+
+
+def draw_antenna(p: QPainter, cli: str, base: str, under: str, rests: bool, seen: float, alpha: float, q: Pose) -> None:
+    """A lead's: it swings, so it is never in a kept picture."""
+    p.save()
+    p.setOpacity(p.opacity() * clamp(alpha / 255.0))
+    tip = QPointF(-0.30 + q.wag, -1.38 + 0.35 * abs(q.wag))
+    stem = QPainterPath(QPointF(-0.16, -0.86))
+    stem.quadTo(QPointF(-0.26, -1.12), tip)
+    if seen >= EDGED:
+        trace(p, stem, EDGE, 0.20)
+        p.setPen(NO)
+        p.setBrush(EDGE)
+        p.drawEllipse(tip, 0.225, 0.225)
+    trace(p, stem, under if rests or seen >= FINE else base, 0.12)
+    if seen >= FINE:  # what it stands on
+        foot = block(-0.17, {"claude": -0.985, "agy": -0.91, "codex": -1.0}[cli], 0.15, 0.075, 0.05)
+        trace(p, foot, EDGE, 0.07)
+        fill(p, foot, darker(base, 0.22))
+    lamp = mixed(base, "#ffffff", 0.55)
+    p.setPen(NO)
+    if seen >= EDGED:
+        for colour, x, y, wide, high in ((mixed(base, "#ffffff", 0.18), 0.0, 0.0, 0.175, 0.175), (lamp, -0.02, -0.025, 0.14, 0.14),
+                                         (white(90 if rests else 230), -0.055, -0.065, 0.045, 0.04)):
+            p.setBrush(colour)
+            p.drawEllipse(tip + QPointF(x, y), wide, high)
+    else:
+        p.setBrush(lamp)
+        p.drawEllipse(tip, 0.17, 0.17)
+    p.restore()
+
+
+def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen: float, own: Own, lead: bool, q: Pose) -> None:
+    """The head itself, in its own space: what it wears, its shell lit from the upper left in crisp planes, its glass."""
+    base, top, _, lip, second = colours
+    rests, plain, edged, fine = state in ("idle", "closed"), seen < PLAIN, seen >= EDGED, seen >= FINE
+    whole, wears = shape(cli), "" if lead else own.top
+    if not plain:
+        for one, rim in worn(cli, wears):
+            if edged:
+                trace(p, one, EDGE, 0.07)
+            fill(p, one, second)
+            if edged:
+                fill(p, rim, darker(second, 0.28))
+    band = wears == "band" and edged
+    if fine or band:
+        for side, (one, rim) in zip((-1, 1), ears(cli, band)):
+            trace(p, one, EDGE, 0.07)
+            fill(p, one, second if band else darker(base, 0.16 if side < 0 else 0.34))
+            fill(p, rim, darker(second, 0.28) if band else mixed(base, "#ffffff", 0.30 if side < 0 else 0.08))
+    if band:  # over its top, from ear to ear
+        p.save()
+        p.setClipRect(QRectF(-2, -2, 4, 1.97))
+        trace(p, whole, EDGE, 0.24)
+        trace(p, whole, second, 0.17)
+        p.restore()
+    if edged:
+        trace(p, whole, EDGE, 0.075)
+    if plain:
+        fill(p, whole, base)
+    else:
+        light = QLinearGradient(-0.55, -0.95, 0.55, 0.95)
+        light.setColorAt(0, mixed(top, "#ffffff", 0.06 if rests else 0.12))
+        light.setColorAt(0.45, QColor(base))
+        light.setColorAt(1, darker(base, 0.10))
+        fill(p, whole, light)
+    if own.mark and (fine or own.mark != "cheeks"):
+        fill(p, mark_path(cli, own.mark), second)
+    if wears == "cap":
+        whole_cap, rim = cap(cli)
+        fill(p, whole_cap, second)
+        if edged:
+            fill(p, rim, darker(second, 0.40))
+    if plain:
+        fill(p, beside(cli, "head", 0.0, -0.26), dark(84))
+        fill(p, beside(cli, "head", 0.02, 0.15), white(34 if rests else 66))
+    else:
+        fill(p, beside(cli, "head", -0.08, -0.25), dark(44))
+        fill(p, beside(cli, "head", -0.045, -0.13), dark(52))
+        fill(p, beside(cli, "head", 0.022, 0.055), white(66 if rests else 150))
+    if seen >= FINEST:
+        draw_seams(p, cli, base, rests)
+    p.translate(q.look_x * 0.065, q.look_y * 0.05)
+    glass = visor(cli, plain)
+    if plain:
+        fill(p, glass, FACE)
+        return
+    if fine:
+        fill(p, frame(cli).translated(0.012, 0.035), dark(120))
+        light = QLinearGradient(-0.5, -0.6, 0.5, 0.6)
+        light.setColorAt(0, mixed(top, "#ffffff", 0.05 if rests else 0.16))
+        light.setColorAt(0.5, QColor(base))
+        light.setColorAt(1, darker(base, 0.22))
+        fill(p, frame(cli), light)
+        fill(p, beside(cli, "frame", 0.012, 0.028), white(55 if rests else 135))
+        fill(p, glass.translated(-0.008, -0.03), darker(base, 0.62))
+        fill(p, glass.translated(0.006, 0.022), mixed(base, "#ffffff", 0.10 if rests else 0.30))
+    else:  # set in: a darker lip over it, a lighter one under it
+        fill(p, glass.translated(0.0, -0.05), lip)
+        fill(p, glass.translated(0.0, 0.045), top)
+    fill(p, glass, FACE)
+    if edged:
+        fill(p, beside(cli, "glass", 0.0, 0.034), QColor(30, 38, 48))
+        fill(p, beside(cli, "glass", 0.0, -0.028), QColor(40, 49, 62))
+    if state != "closed":
+        for one, alpha in zip(slants(cli, round(9 * q.look_x)), (255, 150)):
+            fill(p, one, QColor(58, 70, 88, alpha))
+
+
+def draw_seams(p: QPainter, cli: str, base: str, rests: bool) -> None:
+    """Near: the seam of its crown, two bolts, the seams of its jaw."""
+    x, y = {"claude": 0.74, "agy": 0.9, "codex": 0.79}[cli], -0.665
+    seam = QPainterPath(QPointF(-x, y + 0.045))
+    seam.quadTo(0, y - 0.05, x, y + 0.045)
+    p.save()
+    p.setClipPath(shape(cli), Qt.ClipOperation.IntersectClip)
+    trace(p, seam.translated(0, 0.022), white(26 if rests else 60), 0.016)
+    trace(p, seam, dark(120), 0.022)
+    p.restore()
+    across, down = {"claude": (0.40, -0.785), "agy": (0.68, -0.765), "codex": (0.36, -0.80)}[cli]
+    jaw_x = {"claude": 0.46, "agy": 0.52, "codex": 0.44}[cli]
+    for side in (-1, 1):
+        jaw = QPainterPath(QPointF(side * jaw_x, 0.56))
+        jaw.lineTo(side * (jaw_x - 0.05), 0.885 if cli == "claude" else 0.90)
+        trace(p, jaw, dark(105), 0.022)
+        p.setPen(NO)
+        for colour, dy, r in ((dark(120), 0.008, 0.046), (mixed(base, "#ffffff", 0.10 if rests else 0.28), 0.0, 0.036)):
+            p.setBrush(colour)
+            p.drawEllipse(QPointF(side * across, down + dy), r, r)
+        slot = QPainterPath(QPointF(side * across - 0.02, down + 0.012))
+        slot.lineTo(side * across + 0.02, down - 0.012)
+        trace(p, slot, dark(150), 0.012)
+
+
+ROOM = 1.4  # half as wide as a kept picture is, in heads: with its ears and what it wears
+
+
+def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] | None, own: Own = NOBODY) -> QPixmap:
     """A head of size / 4 pixels and its face (gaze: and its eyes, looking there), standing straight, kept: only turning
     it costs."""
-    out = QPixmap(math.ceil(0.625 * size), math.ceil(0.625 * size))
+    out = QPixmap(math.ceil(ROOM * size / 2), math.ceil(ROOM * size / 2))
     out.fill(Qt.GlobalColor.transparent)
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    middle, q = QPointF(0.3125 * size, 0.3125 * size), Pose(look_x=gaze[0], look_y=gaze[1]) if gaze else Pose()
-    head(p, middle, size / 4, cli, tint, state, q=q)
+    middle, q = QPointF(ROOM * size / 4, ROOM * size / 4), Pose(look_x=gaze[0], look_y=gaze[1]) if gaze else Pose()
+    seen = max(PLAIN, size / 4)
+    begin(p, middle, size / 4)
+    draw_head(p, cli, (*shades(tint, state), second_of(tint, state)), state, seen, own, False, q)
+    p.restore()
     if gaze is not None:
-        eyes(p, middle, size / 4, state, q=q)
+        eyes(p, middle, size / 4, state, q=q, seen=seen, own=own)
     p.end()
     return out
 
 
-def closed(p: QPainter, at: QPointF, r: float, cli: str, ink: str, alpha: float, *, seen: float = 99.0, lead: bool = False) -> None:
+class Stamps:
+    """The kept pictures, each of the size it is seen in. While that size changes from one frame to the next (a zoom) one
+    of about that size does, so that a zoom does not draw every head anew in every frame."""
+
+    def __init__(self) -> None:
+        self.kept: dict[tuple, dict[int, QPixmap | None]] = {}  # by what is on it, then by size (None: asked for once)
+        self.asked: dict[tuple, tuple[int, float, int]] = {}  # its last size, when, how often running that was another
+        self.weight = 0
+        self.spent = 0.0, 0.0  # since when, and how many seconds of it went on making pictures
+
+    def take(self, what: tuple, size: int) -> tuple[int, QPixmap]:
+        now = time.monotonic()
+        before, when, turns = self.asked.get(what, (size, 0.0, 0))
+        turns = turns + 1 if size != before and now - when < ZOOM else 0
+        self.asked[what] = size, now, turns
+        sizes = self.kept.pop(what, {})
+        self.kept[what] = sizes  # the last used come last
+        if turns and size not in sizes:
+            sizes[size] = None
+            if now - self.spent[0] > 0.03:
+                self.spent = now, 0.0
+            least = size if turns < 3 or self.spent[1] < 0.005 else size / 1.4  # a few new ones in a frame, not all of them at once
+            near = [one for one, picture in sizes.items() if picture is not None and least < one <= size * 1.5]
+            size = min(near, key=lambda one: (one < size, abs(one - size))) if near else round(size * 1.25) if size > before else size  # growing: one that does for a while
+        picture = sizes.get(size)
+        if picture is None:
+            picture = sizes[size] = stamp(*what[:3], size, *what[3:])
+            self.spent = self.spent[0], self.spent[1] + time.monotonic() - now
+            self.weight += 4 * picture.width() * picture.height()
+            while self.weight > MOST_KEPT and len(self.kept) > 1:
+                oldest = next(iter(self.kept))
+                self.asked.pop(oldest, None)
+                self.weight -= sum(4 * one.width() * one.height() for one in self.kept.pop(oldest).values() if one is not None)
+        return size, picture
+
+    def clear(self) -> None:
+        self.kept.clear()
+        self.asked.clear()
+        self.weight = 0
+
+
+STAMPS = Stamps()
+
+
+def closed(p: QPainter, at: QPointF, r: float, cli: str, ink: str, alpha: float, *, seen: float = 99.0, lead: bool = False,
+           key: str = "", own: Own | None = None) -> None:
     """One whose session is closed: the same head switched off, dark in its own colour (ink), its eyes two short lines."""
-    head(p, at, r, cli, ink, "closed", alpha, seen=seen, lead=lead)
-    eyes(p, at, r, "closed", alpha * 0.8, seen=seen, ink=ink)
+    head(p, at, r, cli, ink, "closed", alpha, seen=seen, lead=lead, key=key, own=own)
+    eyes(p, at, r, "closed", alpha * 0.8, seen=seen, ink=ink, key=key, own=own)
 
 
 def edge(p: QPainter, at: QPointF, r: float, cli: str, colour: str, alpha: float, width: float, *,
@@ -301,6 +615,22 @@ def lidded(e: Eye, lid: float) -> Eye:
     return replace(e, up=rest + (e.up - rest) * lid, down=rest + (e.down - rest) * lid, black=e.black * lid)
 
 
+def curve(e: Eye) -> QPainterPath:
+    """From one corner over its upper line to the other, and back along the lower one."""
+    c = 4 / 3
+    path = QPainterPath(QPointF(e.x - e.w, e.y))
+    path.cubicTo(QPointF(e.x - e.w, e.y + c * e.up), QPointF(e.x + e.w, e.y + c * e.up), QPointF(e.x + e.w, e.y))
+    path.cubicTo(QPointF(e.x + e.w, e.y + c * e.down), QPointF(e.x - e.w, e.y + c * e.down), QPointF(e.x - e.w, e.y))
+    return path
+
+
+def draw_brow(p: QPainter, e: Eye, alpha: float) -> None:
+    if e.brow > 0.05:
+        p.setBrush(NONE)
+        p.setPen(line(EYE, alpha * clamp(e.brow), 0.095))
+        p.drawArc(QRectF(e.x - 0.22, e.y - 0.34 - 0.04 * e.brow, 0.44, 0.30), 35 * 16, 110 * 16)
+
+
 def draw_eye(p: QPainter, e: Eye, alpha: float) -> None:
     """An eye, with its pupil and its brow."""
     pen = line(e.ink, alpha, e.thick)
@@ -310,10 +640,7 @@ def draw_eye(p: QPainter, e: Eye, alpha: float) -> None:
             a = way * e.cross * math.pi / 4
             p.drawLine(QPointF(e.x - e.w * math.cos(a), e.y - e.w * math.sin(a)), QPointF(e.x + e.w * math.cos(a), e.y + e.w * math.sin(a)))
         return
-    c = 4 / 3
-    path = QPainterPath(QPointF(e.x - e.w, e.y))
-    path.cubicTo(QPointF(e.x - e.w, e.y + c * e.up), QPointF(e.x + e.w, e.y + c * e.up), QPointF(e.x + e.w, e.y))
-    path.cubicTo(QPointF(e.x + e.w, e.y + c * e.down), QPointF(e.x - e.w, e.y + c * e.down), QPointF(e.x - e.w, e.y))
+    path = curve(e)
     p.setBrush(tinted(e.ink, alpha) if e.down - e.up > 0.02 else NONE)
     p.setPen(pen)
     p.drawPath(path)
@@ -321,10 +648,7 @@ def draw_eye(p: QPainter, e: Eye, alpha: float) -> None:
         p.setPen(NO)
         p.setBrush(tinted(FACE, alpha))
         p.drawEllipse(QPointF(e.x, e.y + (e.up + e.down) / 2), e.black, min(e.black * 1.1, (e.down - e.up) / 2))
-    if e.brow > 0.05:
-        p.setBrush(NONE)
-        p.setPen(line(EYE, alpha * clamp(e.brow), 0.095))
-        p.drawArc(QRectF(e.x - 0.22, e.y - 0.34 - 0.04 * e.brow, 0.44, 0.30), 35 * 16, 110 * 16)
+    draw_brow(p, e, alpha)
 
 
 SMALL = {  # each eye in whole pixels, rows from the top; the second where it is not the first's like; from the middle: down
@@ -365,13 +689,62 @@ def pixel_eyes(p: QPainter, state: str, alpha: float, ink: str) -> None:
     p.restore()
 
 
+WAYS = {"oval": (1.0, 1.0), "round": (1.28, 0.92), "tall": (0.80, 1.26), "square": (1.12, 0.92)}  # an eye's own width and height
+
+
+def own_eye(e: Eye, kind: str) -> Eye:
+    """An eye as wide and as high as its own kind is; a line or a cross stays as it is."""
+    if e.cross >= 0.02:
+        return e
+    wide, tall = WAYS[kind]
+    if e.down - e.up <= 0.2:
+        tall = 1.0
+    return replace(e, w=e.w * (1 + (wide - 1) * (0.5 if e.black > 0.01 else 1)), up=e.up * tall, down=e.down * tall)
+
+
+def eye_path(e: Eye, square: bool) -> QPainterPath:
+    """An open eye with its own edge."""
+    t = e.thick / 2
+    if square:
+        out, w, high = QPainterPath(), e.w + t, e.down - e.up + e.thick
+        round_ = min(0.055, high / 2)
+        out.addRoundedRect(QRectF(e.x - w, e.y + e.up - t, 2 * w, high), round_, round_)
+        return out
+    return curve(replace(e, w=e.w + t, up=e.up - t, down=e.down + t))
+
+
+def draw_open(p: QPainter, e: Eye, alpha: float, square: bool, near: bool) -> None:
+    """An eye with what is finer about it: a square one's own shape; near, its lower edge a shade cooler, a spark on its pupil."""
+    wide = e.cross < 0.02 and e.down - e.up > 0.09
+    lit = near and wide and e.down - e.up > 0.12
+    if lit:  # the cooler edge is a whole eye under one that ends a little higher
+        fill(p, eye_path(e, square), tinted(COOL, alpha))
+        whole, e = e, replace(e, down=e.down - 0.045)
+    if wide and (square or lit):
+        fill(p, eye_path(e, square), tinted(e.ink, alpha))
+        e = whole if lit else e
+        if e.black > 0.01:
+            p.setBrush(tinted(FACE, alpha))
+            if square:
+                p.drawRoundedRect(QRectF(e.x - e.black, e.y - e.black, 2 * e.black, 2 * e.black), 0.03, 0.03)
+            else:
+                p.drawEllipse(QPointF(e.x, e.y + (e.up + e.down) / 2), e.black, min(e.black * 1.1, (e.down - e.up) / 2))
+        draw_brow(p, e, alpha)
+    else:
+        draw_eye(p, e, alpha)
+    if lit and e.black > 0.05:
+        p.setBrush(tinted(EYE, alpha))
+        p.drawEllipse(QPointF(e.x - 0.035, e.y - 0.045), 0.032, 0.032)
+
+
 def eyes(p: QPainter, at: QPointF, r: float, state: str, alpha: float = 255.0, *, key: str = "", now: float | None = None,
          seen: float = 99.0, gaze: tuple[float, float, float] | None = None, smile: float = 0.0, q: Pose | None = None,
-         before: str = "", since: float = 99.0, ink: str = "") -> None:
+         before: str = "", since: float = 99.0, ink: str = "", own: Own | None = None) -> None:
     """Its two eyes, over its face. q: the pose its head is drawn in. Without one the head stands still, and now has the
     eyes alone move: they blink, and look about (None: still). gaze: something is there (a unit step), and how glad it is
     of it (0 to 1): then every head looks, a sleeping one too. smile: how much of one shows. before, since: the state
-    whose eyes these were, and how many seconds ago. ink: a colour of its own for them."""
+    whose eyes these were, and how many seconds ago. ink: a colour of its own for them. key: whose they are, as head's, for
+    their shape (own: these marks instead)."""
     if seen < TINY:
         return
     if q is None:
@@ -394,16 +767,17 @@ def eyes(p: QPainter, at: QPointF, r: float, state: str, alpha: float = 255.0, *
         p.setBrush(NONE)
         p.setPen(line(FACE, alpha, 0.10))
         s = 0.21 * q.glad
-        p.drawArc(QRectF(-s, 0.50 - s * 0.7, 2 * s, 1.4 * s), -20 * 16, -140 * 16)
+        p.drawArc(QRectF(-s, 0.53 - s * 0.7, 2 * s, 1.4 * s), -20 * 16, -140 * 16)
     p.translate(q.look_x * 0.18, q.look_y * 0.13)
     was = EYES.get(before) if since < MORPH else None
+    kind = (own or facemarks.of(key)).eye
     for k, one in enumerate(EYES.get(state, EYES["idle"])):
         if ink:
             one = replace(one, ink=ink)
         if was is not None:  # from one to the other through a half blink
             one = lidded(between(was[k], one, smooth(since / MORPH)), 1 - 0.55 * math.sin(math.pi * clamp(since / 0.30)))
         one = lidded(between(one, EYES["working"][k], awake), q.lid)
-        draw_eye(p, between(one, GLAD[k], q.glad), alpha)
+        draw_open(p, own_eye(between(one, GLAD[k], q.glad), kind), alpha, kind == "square", seen >= FINE)
     p.restore()
 
 

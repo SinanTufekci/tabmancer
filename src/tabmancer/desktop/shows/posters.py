@@ -222,7 +222,7 @@ def head(p: QPainter, x: float, y: float, r: float, who: Face, now: float, state
         p.translate(at)
         p.rotate(turn)
         p.translate(-at)
-    faces.head(p, at, r, who.cli, tint or who.tint, state, lead=who.lead)
+    faces.head(p, at, r, who.cli, tint or who.tint, state, lead=who.lead, key=who.key, kept=True)
     faces.eyes(p, at, r, state, key=who.key, now=now, gaze=gaze, smile=smile)
     p.restore()
 

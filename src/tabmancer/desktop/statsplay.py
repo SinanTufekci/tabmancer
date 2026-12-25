@@ -221,9 +221,15 @@ class Head:
     lead: bool = False
     session: str = ""  # the one to show in the list; "" where none is there any more
     project: str = ""
+    who: str = ""  # "team/member"
     x: float = 0.0
     y: float = 0.0
     r: float = 0.0
+
+    @property
+    def face(self) -> str:
+        """Whose face it is (facemarks)."""
+        return self.who or self.session or self.key
 
 
 @dataclass
@@ -415,7 +421,8 @@ def stories_of(report: Report, sessions: dict[str, Session], use: PeriodUse, tin
         for m in team.members:
             own = tally(m.ids, [(team.name, at, m.name)])
             sid = next((sid for sid in m.ids if use.sessions[sid].known), "")
-            heads.append(Head(f"{team.key}/{m.name}", m.name, own, m.use.total, m.cli, tint, m.lead, sid))
+            heads.append(Head(f"{team.key}/{m.name}", m.name, own, m.use.total, m.cli, tint, m.lead, sid,
+                              who=f"{team.name}/{m.name}"))
         walls: dict[int, Day] = {}  # its members side by side counted once: kept for the team, not to be summed
         for ordinal, day in report.archive.items():
             for row in day.teams["walls"] if day.teams else ():

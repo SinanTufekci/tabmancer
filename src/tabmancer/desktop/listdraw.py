@@ -529,14 +529,14 @@ def draw_face(p: QPainter, seat: Seat, tint: str, now: float | None = None, *, q
     (None: it stands still). awake: a closed one that is ticked, to be opened. before: the state it had, since seconds ago."""
     head, at, r, full = seat.head, seat.at, seat.r, 255.0 * alpha
     if not head.opened and not awake:
-        faces.closed(p, at, r, head.cli, tint, full, seen=r, lead=head.lead)
+        faces.closed(p, at, r, head.cli, tint, full, seen=r, lead=head.lead, key=seat.key)
         return
     state = head.state if head.opened else "waiting"
     if head.opened and state in faces.TURNING:
         reach, size = reach_of(seat)
         faces.ring(p, at, reach, state, full, now or 0.0, size, cli=head.cli, lead=head.lead)
     if not faces.head(p, at, r, head.cli, tint, state, full, lead=head.lead, seen=r, q=q, before=before,
-                      part=clamp(since / 0.4)):
+                      part=clamp(since / 0.4), key=seat.key):
         faces.eyes(p, at, r, state, full, key=seat.key, now=now, seen=r, q=q, before=before, since=since)
 
 

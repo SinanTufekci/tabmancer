@@ -384,7 +384,7 @@ def top_of(text: str) -> float:
 
 
 @functools.lru_cache(maxsize=512)
-def _head(cli: str, tint: str, lead: bool, state: str, size: int, eyes: str = "") -> QPixmap:
+def _head(cli: str, tint: str, lead: bool, state: str, size: int, key: str, eyes: str = "") -> QPixmap:
     """A head without its eyes (a closed one with them), size pixels of the screen large: forty of them, and only their
     eyes move. A very small one with them, "open" or "glad": there they only blink."""
     side = 2 * math.ceil(1.75 * size)
@@ -394,11 +394,12 @@ def _head(cli: str, tint: str, lead: bool, state: str, size: int, eyes: str = ""
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     middle = QPointF(side / 2, side / 2)
     if state == "closed":
-        faces.closed(p, middle, size, cli, mixed(tint, SKY, 0.35).name(), 255.0)
+        faces.closed(p, middle, size, cli, mixed(tint, SKY, 0.35).name(), 255.0, key=key, seen=max(faces.PLAIN, size))
     else:
-        faces.head(p, middle, size, cli, tint, state, lead=lead)
+        faces.head(p, middle, size, cli, tint, state, lead=lead, key=key, seen=max(faces.PLAIN, size))
     if eyes:
-        faces.eyes(p, middle, size, state, gaze=(0, 0, 1) if eyes == "glad" else None, smile=eyes == "glad", seen=size)
+        faces.eyes(p, middle, size, state, gaze=(0, 0, 1) if eyes == "glad" else None, smile=eyes == "glad", seen=size,
+                   key=key)
     p.end()
     return kept
 
@@ -1127,7 +1128,7 @@ class Sky:
         if size > 14:  # while the camera moves a few sizes do for all
             size = math.ceil(14 * 1.09 ** math.ceil(math.log(size / 14, 1.09)))
         small = state != "closed" and size <= SMALL and (still or glad > 0.35 or faces.openness(who.key, now) >= 1)
-        kept = _head(who.cli, who.tint, who.lead, state, size, ("glad" if glad > 0.35 else "open") if small else "")
+        kept = _head(who.cli, who.tint, who.lead, state, size, who.key, ("glad" if glad > 0.35 else "open") if small else "")
         half = kept.width() / 2 * r / size
         p.setOpacity(alpha)
         p.drawPixmap(QRectF(x - half, y - half, 2 * half, 2 * half), kept, QRectF(kept.rect()))
@@ -1259,8 +1260,8 @@ class Sky:
             if kind == "face" and story.cast:
                 who = next((f for f in story.cast if not f.lead), story.cast[0])
                 p.save()
-                faces.head(p, QPointF(mx, my), 19 * k, who.cli, who.tint, "working")
-                faces.eyes(p, QPointF(mx, my), 19 * k, "working", gaze=(0, 0, 1), smile=1.0)
+                faces.head(p, QPointF(mx, my), 19 * k, who.cli, who.tint, "working", key=who.key)
+                faces.eyes(p, QPointF(mx, my), 19 * k, "working", gaze=(0, 0, 1), smile=1.0, key=who.key)
                 p.restore()
             elif kind == "line":
                 p.setPen(QPen(QColor(self._tint()), 4 * k))

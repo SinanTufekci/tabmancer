@@ -2270,8 +2270,9 @@ class GraphSpace(Flights, QWidget):
         q = poses.still(n.face, seen)
         if n.live:
             faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli, lead=n.lead)
-            if not faces.head(p, spot, r, n.cli, self.colour_of(n), n.state, alpha, lead=n.lead, seen=seen, q=q):
-                faces.eyes(p, spot, r, n.state, alpha, seen=seen, q=q)
+            if not faces.head(p, spot, r, n.cli, self.colour_of(n), n.state, alpha, lead=n.lead, seen=seen, q=q,
+                              key=n.key):
+                faces.eyes(p, spot, r, n.state, alpha, seen=seen, q=q, key=n.key)
             self.draw_context(p, n, spot, r, alpha)
         else:
             r *= CLOSED
@@ -2279,7 +2280,7 @@ class GraphSpace(Flights, QWidget):
             ink = self.colour_of(n) if near else self.closed_ink(n)
             if n.state == "stopped":
                 faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, 0.8 * alpha, cli=n.cli, lead=n.lead)
-            faces.closed(p, spot, r, n.cli, ink, alpha, seen=seen, lead=n.lead)
+            faces.closed(p, spot, r, n.cli, ink, alpha, seen=seen, lead=n.lead, key=n.key)
         self.draw_marks(p, n, spot, r, alpha, q)
 
     def draw_marks(self, p: QPainter, n: Node, spot: QPointF, r: float, alpha: float, q: poses.Pose) -> None:
@@ -2371,9 +2372,10 @@ class GraphSpace(Flights, QWidget):
             if n.state in faces.TURNING:
                 faces.ring(p, spot, reach, n.state, alpha, now, cli=n.cli, lead=n.lead)
             faces.pulse(p, spot, reach, n.state, alpha, now, cli=n.cli)
-        if not faces.head(p, spot, r, n.cli, tint, way, alpha, lead=n.lead, seen=seen, q=q, before=n.before, part=part):
+        if not faces.head(p, spot, r, n.cli, tint, way, alpha, lead=n.lead, seen=seen, q=q, before=n.before, part=part,
+                          key=n.key):
             faces.eyes(p, spot, r, way, alpha * (1 - 0.2 * shut), seen=seen, q=q, before=n.before, since=since,
-                       ink=tint if way == "closed" else "")
+                       ink=tint if way == "closed" else "", key=n.key)
         if way == "idle":
             faces.zs(p, spot, r, n.key, now, alpha * self.stir_of(n, now))
         self.draw_marks(p, n, spot, r, alpha, q)

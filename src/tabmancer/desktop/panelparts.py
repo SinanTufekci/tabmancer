@@ -34,6 +34,7 @@ class Face:
     tint: str = GREY
     mark: str = ""  # why it stopped (graphspace.Member.mark)
     activity: str = ""  # what it does now, in a few words
+    key: str = ""  # whose it is: "team/member", or a lone session's id (facemarks)
 
 
 def draw_face(p: QPainter, face: Face, at: QPointF, r: float, *, ring: bool = True, badge: bool = True,
@@ -41,14 +42,15 @@ def draw_face(p: QPainter, face: Face, at: QPointF, r: float, *, ring: bool = Tr
     """A face at rest: ring, its state's round it; badge, the sign of one that needs you or stopped."""
     small = r < 14
     if not face.live:
-        faces.closed(p, at, r, face.cli, face.tint, 255.0, seen=max(r, 8.0))
+        faces.closed(p, at, r, face.cli, face.tint, 255.0, seen=max(r, 8.0), key=face.key)
     else:
         if ring:
             size, signed = 0.8 if small else 1.0, badge and face.state in ("needs", "stopped")
             faces.ring(p, at, faces.ring_at(r, face.cli, size), face.state, size=size, cli=face.cli,
                        lead=face.lead if lead is None else lead, sign=signed)
-        faces.head(p, at, r, face.cli, face.tint, face.state, lead=face.lead if lead is None else lead, seen=max(r, 8.0))
-        faces.eyes(p, at, r, face.state, seen=max(r, 8.0))
+        faces.head(p, at, r, face.cli, face.tint, face.state, lead=face.lead if lead is None else lead,
+                   seen=max(r, 8.0), key=face.key)
+        faces.eyes(p, at, r, face.state, seen=max(r, 8.0), key=face.key)
     if badge and face.state in ("needs", "stopped"):
         faces.badge(p, at, r, face.state, face.mark, size=0.75 if small else 1.1, cli=face.cli)
 

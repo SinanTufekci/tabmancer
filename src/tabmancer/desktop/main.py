@@ -101,6 +101,7 @@ from .. import (
     diskclean,
     engine,
     errorlog,
+    facemarks,
     handoverwords,
     limitwords,
     marks,
@@ -502,6 +503,8 @@ class MainWindow(QMainWindow):
         self.collected = frame.collector().hold(self)  # Python's cycle collector on this thread while it is up
         self.store = store()
         self.demo = demo  # over the made-up sessions: nothing opens, and Bit says what would have
+        if not demo:
+            facemarks.load()  # who joined which team in which order: whose face has what
         self.peek: peek.Peek | None = None  # Bit by the clock while the window is away (peek_now)
         self.hidden_in_tray = False  # X put it in the tray (to_tray), till it comes forward
         self.snap: DashSnapshot | None = None
@@ -1207,6 +1210,7 @@ class MainWindow(QMainWindow):
             now = marks.Marks.read(tries=1)  # held or unreadable now: as this window saved them; no wait here)
             snap, self.remark = snap.with_marks(now if now is not None else self.remark), None
         starting, before, self.snap, self.agy_first = self.snap is None, self.snap, snap, first
+        facemarks.meet(snap.team_states.values(), keep=not self.demo)
         self.pet.set_wanting(bitpet.wanting(snap.sessions.values(), snap.hidden))
         if starting:  # the ones open at the last shutdown come ticked, as in the terminal dashboard
             if self.loading is not None:

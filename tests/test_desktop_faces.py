@@ -21,6 +21,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from tabmancer import facemarks
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import faces, look, poses, spacecanvas, teamgraph
 from tabmancer.desktop import graphspace as G
@@ -179,10 +180,10 @@ CREW = [member("lead", lead=True, state="working", label="● working", tone="wo
 
 
 def test_a_member_has_the_same_face_in_the_space_on_the_cards_and_in_the_teams_picture(qapp, monkeypatch):
-    drawn = []
+    drawn, whose, keys = [], [], {}
     head, ring, badge = faces.head, faces.ring, faces.badge
     monkeypatch.setattr(faces, "head", lambda p, at, r, cli, tint, state, *a, lead=False, **k: (
-        drawn.append((cli, tint, state, lead)), head(p, at, r, cli, tint, state, *a, lead=lead, **k))[1])
+        drawn.append((cli, tint, state, lead)), whose.append(k.get("key", "")), head(p, at, r, cli, tint, state, *a, lead=lead, **k))[2])
     signs = []
     monkeypatch.setattr(faces, "ring", lambda p, at, reach, state, *a, **k: (
         signs.append(("ring", state)), ring(p, at, reach, state, *a, **k))[1])
@@ -197,23 +198,26 @@ def test_a_member_has_the_same_face_in_the_space_on_the_cards_and_in_the_teams_p
         space, _clock = made(told, canvas=canvas, mode="off")
         tint = space.tint("shop")
         drawn.clear()
+        whose.clear()
         signs.clear()
         space.cache = None
         space.grab()
         if not canvas:  # the key to the shapes at its foot is of faces too
             assert drawn[-3:] == [(cli, look.MUTED, "working", False) for cli in reversed(G.CLIS)]
             del drawn[-3:]
-        seen[where] = sorted(drawn), set(signs)
+        seen[where], keys[where] = (sorted(drawn), set(signs)), set(whose) - {""}
     picture = teamgraph.TeamGraph(now=Clock(), panel=True)
     picture.set(team, [], {m.name: tint for m in CREW})
     picture.resize(600, picture.heightForWidth(600))
     picture.set_motion("off")
     picture.show()
     drawn.clear()
+    whose.clear()
     signs.clear()
     picture.grab()
     seen["picture"] = sorted(drawn), set(signs)
     assert seen["space"] == seen["cards"] == seen["picture"]
+    assert keys["space"] == keys["cards"] == set(whose) == {f"shop/{m.name}" for m in CREW}  # and so the same marks
     assert {(cli, state) for cli, _, state, _ in drawn} == {
         ("claude", "working"), ("claude", "asks"), ("codex", "needs"), ("agy", "waiting"), ("claude", "idle"),
         ("codex", "aside"), ("agy", "stopped")}
@@ -392,23 +396,68 @@ def test_no_pose_jumps(state):
             assert max(steps) <= far, (own, name, max(steps), steps.index(max(steps)) / 60)
 
 
-def test_a_moving_heads_kept_picture_is_the_head_it_would_draw(qapp):
+def test_a_moving_heads_kept_picture_is_the_head_it_would_draw(qapp, monkeypatch):
     for ratio in (1.0, 1.5, 2.0):
         shots = []
-        for seen in (15.0 * ratio, 99.0):  # over KEPT: drawn as it is
+        for kept in (99.0, 0.0):  # under it: a kept picture; else drawn as it is
+            monkeypatch.setattr(faces, "KEPT", kept)
             image = QImage(round(60 * ratio), round(60 * ratio), QImage.Format.Format_ARGB32)
             image.setDevicePixelRatio(ratio)
             image.fill(QColor("black"))
             p = QPainter(image)
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             q = poses.pose("idle", "a", 3.0)
-            if not faces.head(p, QPointF(30, 30), 15.0, "agy", "#a08ce0", "idle", q=q, seen=min(seen, 25.0) if seen < 99 else seen):
-                faces.eyes(p, QPointF(30, 30), 15.0, "idle", q=q, seen=seen)
+            if not faces.head(p, QPointF(30, 30), 15.0, "agy", "#a08ce0", "idle", q=q, seen=15.0 * ratio,
+                              key="a"):
+                faces.eyes(p, QPointF(30, 30), 15.0, "idle", q=q, seen=15.0 * ratio, key="a")
             p.end()
             shots.append(image)
         far = [max(abs(a - b) for a, b in zip(shots[0].pixelColor(x, y).getRgb(), shots[1].pixelColor(x, y).getRgb(), strict=True))
                for x in range(shots[0].width()) for y in range(shots[0].height())]
         assert sum(far) / len(far) < 2.5 and sum(one > 90 for one in far) < len(far) * 0.01, ratio
+
+
+def test_a_zoom_makes_do_with_pictures_of_about_that_size_and_one_that_stands_has_its_own(qapp, monkeypatch):
+    clock = SimpleNamespace(at=100.0)
+    monkeypatch.setattr(faces, "time", SimpleNamespace(monotonic=lambda: clock.at))
+    store, what = faces.Stamps(), ("claude", "#4db6a8", "working", (0.0, 0.0), facemarks.PLAIN)
+    made, stamp = [], faces.stamp
+    monkeypatch.setattr(faces, "stamp", lambda cli, tint, state, size, *more: (made.append(size), stamp(cli, tint, state, size, *more))[1])
+
+    def ask(size, later=1 / 60):
+        clock.at += later
+        return store.take(what, size)[0]
+
+    assert ask(60) == 60 and ask(60) == 60 and made == [60]
+    got = [ask(size) for size in range(61, 121)]
+    assert len(made) < 7 and all(size <= one for size, one in zip(range(61, 121), got, strict=True))
+    assert ask(120) == 120 and ask(120) == 120  # it stands: its own size
+    was = len(made)
+    assert ask(100, later=1.0) == 100 and len(made) == was + 1  # a step now and then is none
+    monkeypatch.setattr(faces, "MOST_KEPT", 1)
+    store.take(("agy", *what[1:]), 60)
+    assert list(store.kept) == [("agy", *what[1:])] and store.weight == sum(4 * p.width() * p.height() for p in store.kept[("agy", *what[1:])].values())
+
+
+def test_every_mark_is_seen_from_a_list_rows_size_on_and_nothing_reaches_out_of_the_kept_picture(qapp):
+    def shot(own, cli, r, **more):
+        def draw(p):
+            faces.head(p, QPointF(40, 40), r, cli, "#4db6a8", "working", seen=r, own=own, **more)
+            faces.eyes(p, QPointF(40, 40), r, "working", seen=r, own=own)
+        return painted(draw)
+
+    for cli, r in itertools.product(G.CLIS, (11.0, 24.0)):
+        marks = [mark for mark in facemarks.MARKS if mark != "cheeks" or r > faces.FINE]  # those only near
+        tops = [top for top in facemarks.TOPS if top != "band" or r > faces.EDGED]
+        owns = [facemarks.Own("oval", mark) for mark in ["", *marks]] + [facemarks.Own("oval", "", top) for top in tops[1:]]
+        assert len({raw(shot(own, cli, r)) for own in owns}) == len(owns), (cli, r)
+        for top in facemarks.TOPS:
+            box = faces.stamp(cli, "#4db6a8", "working", round(4 * r), (0.0, 0.0), facemarks.Own("oval", "two", top)).toImage()
+            w, h = box.width(), box.height()
+            edge = [(x, y) for x in range(w) for y in (0, h - 1)] + [(x, y) for y in range(h) for x in (0, w - 1)]
+            assert all(box.pixelColor(*spot).alpha() == 0 for spot in edge), (cli, r, top)
+    assert raw(shot(facemarks.Own("oval", "", "fin"), "claude", 24.0, lead=True)) == raw(  # a lead has its antenna there
+        shot(facemarks.Own("oval", "", ""), "claude", 24.0, lead=True))
 
 
 @pytest.mark.parametrize("tint", ["#e9c46a", "#ffd54f", "#4db6a8", "#a08ce0", "#e58fa8"])

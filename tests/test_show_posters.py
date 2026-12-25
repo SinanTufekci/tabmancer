@@ -23,7 +23,7 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
-from tabmancer.desktop import look
+from tabmancer.desktop import faces, look
 from tabmancer.desktop.shows import POST, STAGE, TALL, demo, posters
 from tabmancer.wrapstory import Story
 
@@ -46,6 +46,12 @@ def drawn(size: tuple[int, int], paint: Callable[[QPainter], None]) -> QImage:
     paint(p)
     p.end()
     return out
+
+
+def same(one: QImage, other: QImage) -> bool:
+    """To the eye: drawn in a clip, a face's shading may be one step of 255 off in a pixel or two of an edge."""
+    a, b = bytes(one.constBits()), bytes(other.constBits())
+    return a == b or max(abs(x - y) for x, y in zip(a, b, strict=True) if x != y) <= 1
 
 
 def full(image: QImage) -> bool:
@@ -119,15 +125,16 @@ def test_names_only_when_they_are_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("name", ["week", "huge"])
-def test_a_page_comes_without_a_jump(name: str) -> None:
+def test_a_page_comes_without_a_jump(name: str, monkeypatch) -> None:
     """The old page stands as it was when the sheet set off; once the sheet is there, all of it is the new page."""
+    monkeypatch.setattr(faces, "ZOOM", 0.0)  # every head at its own size at once
     show = posters.Posters(demo.STORIES[name]())
     for k, stop in enumerate(show.stops[:-1]):
         assert drawn(STAGE, lambda p, k=k, at=stop: show.stood(p, k, at)) == drawn(STAGE, lambda p, at=stop: show.paint(p, at, at))
         there = stop + posters.WIPE
         page = show.pages[k + 1][0]
-        assert drawn(STAGE, lambda p, k=k, at=there: show.sheet(p, k + 1, 1.0, at)) == drawn(
-            STAGE, lambda p, page=page, at=there: page(show, p, posters.WIPE - posters.LATE, at)), (name, page.__name__)
+        assert same(drawn(STAGE, lambda p, k=k, at=there: show.sheet(p, k + 1, 1.0, at)), drawn(
+            STAGE, lambda p, page=page, at=there: page(show, p, posters.WIPE - posters.LATE, at))), (name, page.__name__)
 
 
 def test_words_come_to_rest_where_plain_words_stand() -> None:

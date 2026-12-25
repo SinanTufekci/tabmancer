@@ -494,9 +494,11 @@ class StatsTimeline(QWidget):
             r = 8.5 if self.slim else 11
             state = "idle" if not team.saved else "working" if team.last == use.days - 1 else "waiting"
             lead = team.members[0]
-            self._face(p, SIDE + 12, mid + (1 if self.slim else 0), r, lead.cli, row.tint, state, lead.lead)
+            self._face(p, SIDE + 12, mid + (1 if self.slim else 0), r, lead.cli, row.tint, state, lead.lead,
+                       f"{team.name}/{lead.name}")
         elif row.kind == "member":
-            self._face(p, SIDE + 42, mid, 7.5, member.cli, row.tint, "waiting" if team.saved else "idle", member.lead)
+            self._face(p, SIDE + 42, mid, 7.5, member.cli, row.tint, "waiting" if team.saved else "idle", member.lead,
+                       f"{team.name}/{member.name}")
         elif row.kind in ("project", "minor"):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(row.tint))
@@ -555,10 +557,10 @@ class StatsTimeline(QWidget):
                 NORMAL if small else SEMI, RIGHT if early else Qt.AlignmentFlag.AlignLeft)
 
     @staticmethod
-    def _face(p: QPainter, x: float, y: float, r: float, cli: str, tint: str, state: str, lead: bool) -> None:
+    def _face(p: QPainter, x: float, y: float, r: float, cli: str, tint: str, state: str, lead: bool, key: str) -> None:
         p.save()
-        faces.head(p, QPointF(x, y), r, cli, tint, state, 255, lead=lead, seen=r)
-        faces.eyes(p, QPointF(x, y), r, state, 255, seen=r)
+        faces.head(p, QPointF(x, y), r, cli, tint, state, 255, lead=lead, seen=r, key=key)
+        faces.eyes(p, QPointF(x, y), r, state, 255, seen=r, key=key)
         p.restore()
 
     def _row_said(self, row: Row) -> str:

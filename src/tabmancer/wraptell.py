@@ -246,8 +246,10 @@ def _cast(use: PeriodUse, calls: Mapping[str, list[int]], size: int, each: int, 
         tokens = [0] * each
         for day, much in one.days.items():
             tokens[day // size] += much
-        faces.append(Face(one.id, one.cli, _tint(tints, folder_key(one.folder)) if crew is None else crews[crew].tint, k in leads,
-                          crew, one.project if crew is None else one.member, tuple(tokens), tuple(calls.get(one.id, [0] * each)),
+        whose = one.id if crew is None else f"{crews[crew].name}/{one.member}"  # its face, as everywhere (facemarks)
+        tint = _tint(tints, folder_key(one.folder)) if crew is None else crews[crew].tint
+        faces.append(Face(whose, one.cli, tint, k in leads, crew, one.project if crew is None else one.member,
+                          tuple(tokens), tuple(calls.get(one.id, [0] * each)),
                           one.seconds, one.id in back))
     return tuple(faces), tuple(crews), place
 

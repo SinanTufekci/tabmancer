@@ -21,7 +21,7 @@ from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tabmancer import teams, teamwords
+from tabmancer import facemarks, teams, teamwords
 from tabmancer import viewmodel as VM
 from tabmancer.config import read_json
 from tabmancer.desktop import look, poses, teamgraph
@@ -43,6 +43,11 @@ class Clock:
 
     def __call__(self) -> float:
         return self.at
+
+
+def close(one, other):
+    """The same colour but for a head's shading, from light at its top to a little darker at its foot."""
+    return all(abs(a - b) <= 16 for a, b in zip(one.getRgb(), other.getRgb(), strict=True))
 
 
 def member(name, state="idle", label="idle", tone="done", **more):
@@ -394,10 +399,11 @@ def test_its_window_minimized_rests_it_and_back_wakes_it(qapp):
 
 
 
-def test_the_preview_picture_is_laid_out_at_its_width_as_high_as_that_asks(qapp):
+def test_the_preview_picture_is_laid_out_at_its_width_as_high_as_that_asks(qapp, monkeypatch):
     """The Preview's (panel): laid out at the panel's own width, its words at the window's size, never
     scaled; as high as the Orbit asks for that width (a line for two others or fewer), or the Rows where
     it is too narrow; on the Preview's card; the mouse on it as drawn."""
+    monkeypatch.setattr(facemarks, "of", lambda key: facemarks.PLAIN)  # no mark where the colour is looked at
     shown = teamgraph.TeamGraph(now=Clock(), panel=True)
     try:
         assert shown.hasHeightForWidth() and shown.minimumWidth() == teamgraph.PANEL_LEAST and shown.compact
@@ -418,8 +424,8 @@ def test_the_preview_picture_is_laid_out_at_its_width_as_high_as_that_asks(qapp)
             drawn = shown.grab().toImage()
             for one in shown.view.members:  # its head, under its face: its colour
                 spot, r = shown.drawn[one.name], shown.radius[one.name]
-                assert drawn.pixelColor(round(spot.x()), round(spot.y() + r * 0.6)) == shown.fill_of(one) \
-                    != QColor(look.CARD), (mode, one.name)
+                here = drawn.pixelColor(round(spot.x() - r * 0.2), round(spot.y() + r * 0.6))
+                assert close(here, shown.fill_of(one)) and not close(here, QColor(look.CARD)), (mode, one.name)
         shown.set_motion("full")
         lead = shown.drawn["lead"].toPoint()
         QTest.mouseMove(shown, lead)
@@ -857,6 +863,7 @@ def test_only_the_faces_are_drawn_over_a_still_picture_of_the_rest(graph, panel,
     """Full motion with nothing flying: while one member does something every face moves, one that is closed does not.
     What stands (the wires, the rings that do not turn, the words) is drawn once, in a still picture and one laid
     over the pulses; a breath draws only the faces. Both are drawn again only when something changes."""
+    monkeypatch.setattr(facemarks, "of", lambda key: facemarks.PLAIN)  # no mark where the colour is looked at
     g = graph(panel=panel)
     busy = busy_team()
     shut = "ui"
@@ -873,12 +880,13 @@ def test_only_the_faces_are_drawn_over_a_still_picture_of_the_rest(graph, panel,
 
     def chin(m):
         spot = g.drawn[m.name]
-        return QRectF(spot.x(), spot.y() + 0.6 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
+        r = g.radius[m.name]  # beside its own mark
+        return QRectF(spot.x() - 0.2 * r, spot.y() + 0.6 * r, 1, 1).toAlignedRect().topLeft()
 
     for m in busy.members:
         there = still.pixelColor(chin(m))
         assert (there == QColor(g.ground())) == (m.name in moves) and over.pixelColor(chin(m)).alpha() == 0, m.name
-        assert m.name in moves or there == g.fill_of(m), m.name
+        assert m.name in moves or close(there, g.fill_of(m)), m.name
     for name in moves:  # their words are over the glows too, on their backing
         assert over.pixelColor(g.boxes[name].toAlignedRect().center()).alpha() > 0, name
     members.clear()
@@ -888,8 +896,9 @@ def test_only_the_faces_are_drawn_over_a_still_picture_of_the_rest(graph, panel,
     assert members == [] and set(glows) == moves  # a breath: their pulses (and faces) alone
     shown = g.grab().toImage()
     for m in busy.members:
-        want, got = g.fill_of(m).getRgb(), shown.pixelColor(chin(m)).getRgb()
-        assert max(abs(a - b) for a, b in zip(want, got, strict=True)) < 24, m.name
+        got, want = shown.pixelColor(chin(m)), g.fill_of(m)  # its colour, or that in the shade of its foot, for it leans
+        assert abs(got.hue() - want.hue()) < 6 and want.value() * 0.55 < got.value() < want.value() + 16, m.name
+        assert not close(got, QColor(g.ground())), m.name
     asked = []
     g.update = lambda *rect: asked.append(rect[0])
     g.on_breath()

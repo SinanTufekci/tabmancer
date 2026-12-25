@@ -78,14 +78,14 @@ def key(points: Sequence[tuple[float, ...]], t: float) -> tuple[float, ...]:
 
 
 @functools.lru_cache(maxsize=96)
-def _head(cli: str, tint: str, lead: bool, state: str, r: float) -> QImage:
+def _head(cli: str, tint: str, lead: bool, state: str, r: float, key: str) -> QImage:
     """A head without its eyes, r pixels of the screen large: there can be forty of them, and only their eyes move."""
     side = 2 * math.ceil(1.75 * r)
     out = px.blank(side, side)
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     faces.edge(p, QPointF(side / 2, side / 2), r, cli, DARK, 190, 3.0 * r / 27)
-    faces.head(p, QPointF(side / 2, side / 2), r, cli, tint, state, lead=lead)
+    faces.head(p, QPointF(side / 2, side / 2), r, cli, tint, state, lead=lead, key=key, seen=max(faces.PLAIN, r))
     p.end()
     return out
 
@@ -112,7 +112,7 @@ class Scene:
         if drawn:
             screen = p.deviceTransform()
             size = screen.m11()  # pixels of the screen a square is
-            head = _head(who.cli, who.tint, who.lead, state, round(r * size * 2) / 2)
+            head = _head(who.cli, who.tint, who.lead, state, round(r * size * 2) / 2, who.key)
             x, y = (round(x * size + screen.dx()) - screen.dx()) / size, (round(y * size + screen.dy()) - screen.dy()) / size
             half = head.width() / 2 / size
             p.drawImage(QRectF(x - half, y - half, 2 * half, 2 * half), head)
@@ -123,11 +123,11 @@ class Scene:
             p.rotate(turn)
         o, r = QPointF(0, 0), r / unit
         if shut:
-            faces.closed(p, o, r, who.cli, who.tint, 255)
+            faces.closed(p, o, r, who.cli, who.tint, 255, key=who.key)
         else:
             if not drawn:
                 faces.edge(p, o, r, who.cli, DARK, 190, r / 9, q=faces.still(state, 99.0))  # it nods as the head does
-                faces.head(p, o, r, who.cli, who.tint, state, lead=who.lead)
+                faces.head(p, o, r, who.cli, who.tint, state, lead=who.lead, key=who.key, kept=True)
             seen = (*gaze, 0.0) if gaze is not None and glad < 0.5 else (1.0, 0.0, 1.0) if glad >= 0.5 else None
             faces.eyes(p, o, r, state, key=who.key, now=now, gaze=seen, smile=glad)
         p.restore()

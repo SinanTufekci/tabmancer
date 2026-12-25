@@ -1,0 +1,117 @@
+"""What each session's face has of its own: the shape of its eyes, a mark in a lighter shade, something on its head. By
+its id, the same for ever. In a team they are handed out in the order its members joined, so that no two of the first six
+have the same mark; the order is remembered (faces.json), so that nobody's face changes when another one leaves."""
+
+from __future__ import annotations
+
+import functools
+import zlib
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from .config import merge_json, read_json
+
+FILE = "faces.json"
+EYES = ("oval", "round", "tall", "square")
+MARKS = ("stripe", "two", "half", "chin", "cheeks", "side")
+TOPS = ("", "cap", "nubs", "fin", "band")
+
+
+@dataclass(frozen=True)
+class Own:
+    eye: str = "oval"
+    mark: str = ""
+    top: str = ""  # not drawn on a lead: that has its antenna
+
+
+PLAIN = Own()  # nobody's in particular: a sign's, a legend's
+
+
+@functools.lru_cache(maxsize=4096)
+def own_of(key: str) -> Own:
+    """By its id alone."""
+    n = zlib.crc32(b"face" + key.encode())
+    return Own(EYES[n % 4], MARKS[n // 4 % 6], TOPS[n // 24 % 5])
+
+
+def handed(keys: Iterable[str]) -> dict[str, Own]:
+    """What each of a team has, in the order they joined: its own by its id if that is free, else the next that is. No mark
+    twice among the first six, none twice with the same thing on the head among thirty. One more changes nobody's."""
+    out: dict[str, Own] = {}
+    marks: set[int] = set()
+    pairs: set[tuple[int, int]] = set()
+    for key in keys:
+        own = own_of(key)
+        if len(marks) == len(MARKS):  # all are out: a second round, with something else on the head
+            marks = set()
+        first, many = MARKS.index(own.mark), len(MARKS)
+        free = [i % many for i in range(first, first + many) if i % many not in marks]
+        mark = next((i for i in free if MARKS[i] != "cheeks"), free[0])  # cheeks are not seen on a small one: the last to go
+        first, many = TOPS.index(own.top), len(TOPS)
+        top = next((i % many for i in range(first, first + many) if (mark, i % many) not in pairs), first)
+        marks.add(mark)
+        pairs.add((mark, top))
+        out[key] = Own(own.eye, MARKS[mark], TOPS[top])
+    return out
+
+
+class Book:
+    """Who joined which team, in which order, and so who has what."""
+
+    def __init__(self, kept: object = None) -> None:
+        self.teams: dict[str, tuple[str, list[str]]] = {}  # a team's name: when it was made, who joined it, also who left
+        self.owns: dict[str, Own] = {}  # "team/member"
+        self.members: dict[str, str] = {}  # a session's id: its "team/member"
+        for name, row in kept.items() if isinstance(kept, dict) else ():
+            if isinstance(row, dict) and isinstance(row.get("joined"), list):
+                self.hand(str(name), str(row.get("made") or ""), [str(who) for who in row["joined"]])
+
+    def hand(self, team: str, made: str, joined: list[str]) -> None:
+        self.teams[team] = made, joined
+        self.owns.update(handed(f"{team}/{who}" for who in joined))
+
+    def meet(self, team: str, made: str, members: Iterable[str]) -> bool:
+        """A team as it is now: who is new comes last. Whether that is news."""
+        members = list(members)
+        was, joined = self.teams.get(team, ("", []))
+        if was != made:  # another team of that name
+            joined = []
+        new = [who for who in members if who not in joined]
+        if not new and was == made:
+            return False
+        self.hand(team, made, [*joined, *new])
+        return True
+
+    def told(self) -> dict[str, dict]:
+        return {name: {"made": made, "joined": joined} for name, (made, joined) in self.teams.items()}
+
+
+BOOK = Book()
+
+
+def of(key: str) -> Own:
+    """A face's own things. key: "team/member", or a session's id; "" for nobody's."""
+    if not key:
+        return PLAIN
+    key = key.removeprefix("/")  # a lone one's in the Space
+    return BOOK.owns.get(BOOK.members.get(key, key)) or own_of(key)
+
+
+def load() -> None:
+    """The order of joining as it was kept."""
+    global BOOK
+    kept = read_json(FILE)
+    BOOK = Book(kept.get("teams") if isinstance(kept, dict) else None)
+
+
+def meet(states: Iterable, keep: bool = True) -> None:
+    """The teams of a reading (teams.TeamState): new members are handed theirs. keep: and that is written down."""
+    news = False
+    for state in states:
+        team = state.team
+        news = BOOK.meet(team.name, team.created, [m.name for m in team.members]) or news
+        for who, session in state.sessions.items():
+            if session is not None:
+                BOOK.members[session.session_id] = f"{team.name}/{who}"
+    if news and keep:
+        merge_json(FILE, teams=BOOK.told())
