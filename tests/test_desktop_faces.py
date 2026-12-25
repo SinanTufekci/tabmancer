@@ -6,6 +6,7 @@ import importlib
 import itertools
 import math
 import os
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -431,20 +432,21 @@ def test_a_zoom_makes_few_pictures_a_frame_and_a_head_that_stands_has_its_own_si
     monkeypatch.setattr(faces, "STAMPS", store)
     crowd = [("claude", tint, "working", (0.0, 0.0), facemarks.PLAIN) for tint in ("#4db6a8", "#a08ce0", "#d977a5", "#9ac24d", "#6ab4e8")]
     updates = []
+    widget = SimpleNamespace(update=lambda: updates.append(True))
 
     def frame(size):
         got, was = [], len(made)
         faces.framed(lambda _widget, _event: got.extend(store.take(what, size)[0] for what in crowd))(
-            SimpleNamespace(update=lambda: updates.append(size)), None)
-        assert store.left is None
+            widget, None)
+        assert store.left is None and store.asked is None
         return got, len(made) - was
 
     assert frame(60) == ([60] * 5, 5) and not updates  # nothing to show in their place: all at once
     assert frame(60) == ([60] * 5, 0)
     for size in range(62, 160, 3):
+        updates.clear()
         assert frame(size)[1] <= 3, size
-    assert len(made) < 40 and updates[-1] == 158 - (158 - 62) % 3
-    size = updates[-1]
+    assert len(made) < 40 and updates  # the zoom stops, and another frame is asked for
     for _ in range(3):  # it stands: more frames till each has its own
         got, _ = frame(size)
     assert got == [size] * 5
@@ -452,6 +454,28 @@ def test_a_zoom_makes_few_pictures_a_frame_and_a_head_that_stands_has_its_own_si
     assert frame(size) == ([size] * 5, 0) and not updates  # and then no more
     both = [store.take(crowd[0], 80)[0], store.take(crowd[0], 91)[0]]
     assert both == [80, 91]  # a picture drawn once (to save, to share): each in its own size
+
+
+@pytest.mark.parametrize("there", [80, 40, 200])
+def test_two_windows_drawn_by_turns_each_come_to_their_own_size_and_then_ask_for_no_more_frames(qapp, monkeypatch, there):
+    """Wrapped playing over Space, or Stats beside it: what the other asks for meanwhile does not count for this one."""
+    store = faces.Stamps()
+    monkeypatch.setattr(faces, "STAMPS", store)
+    monkeypatch.setattr(faces, "NEW", 1.0)
+    head = ("claude", "#4db6a8", "working", (0.0, 0.0), facemarks.PLAIN)
+    store.take(head, there)
+    wants, got = {"space": 60, "wrapped": 72}, {}
+    asked_again = set()
+    widgets = {name: SimpleNamespace(update=partial(asked_again.add, name)) for name in wants}
+
+    def turn(name):
+        asked_again.discard(name)
+        faces.framed(lambda _widget, _event: got.update({name: store.take(head, wants[name])[0]}))(widgets[name], None)
+
+    for _ in range(3):
+        for name in wants:
+            turn(name)
+    assert got == wants and not asked_again
 
 
 def test_the_oldest_kept_pictures_go_when_they_weigh_too_much(qapp, monkeypatch):

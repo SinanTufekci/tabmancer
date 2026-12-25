@@ -489,15 +489,22 @@ def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] 
     return out
 
 
+class Asked:
+    """What a window that is drawn frame after frame (framed) asked for: its own, as two may be drawn by turns."""
+
+    def __init__(self) -> None:
+        self.now: dict[tuple, set[int]] = {}  # by what is on the picture: the sizes, in this frame
+        self.last: dict[tuple, set[int]] = {}  # ...and in the one before
+
+
 class Stamps:
     """The kept pictures, each of the size it is seen in. In a window that is drawn frame after frame (framed) only a few
     new ones are made in a frame: until its own is there a head is the nearest other size of it, larger or smaller."""
 
     def __init__(self) -> None:
         self.kept: dict[tuple, dict[int, QPixmap]] = {}  # by what is on it, then by size
-        self.asked: dict[tuple, dict[int, int]] = {}  # the sizes it was asked for, and in which frame last
         self.weight = 0
-        self.frame = 0
+        self.asked: Asked | None = None  # the window whose frame this is; None: a picture drawn once
         self.left: float | None = None  # seconds this frame may still spend on new ones; None: as many as it takes
         self.owing = False  # one was shown in another size than its own
 
@@ -506,14 +513,10 @@ class Stamps:
         sizes = self.kept.pop(what, {})
         self.kept[what] = sizes  # the last used come last
         best = size
-        if self.left is not None:
-            asked = self.asked.setdefault(what, {})
-            lately = [one for one, frame in asked.items() if frame == self.frame - 1]
+        if self.asked is not None:
             if size not in sizes and sizes:
-                best = self.meanwhile(sizes, size, lately)
-            asked[size] = self.frame
-            if len(asked) > 8:
-                self.asked[what] = {one: frame for one, frame in asked.items() if frame >= self.frame - 1}
+                best = self.meanwhile(sizes, size, self.asked.last.get(what, set()))
+            self.asked.now.setdefault(what, set()).add(size)
         self.owing |= best != size
         if best not in sizes:
             start = time.perf_counter()
@@ -523,11 +526,10 @@ class Stamps:
                 self.left -= time.perf_counter() - start
             while self.weight > MOST_KEPT and len(self.kept) > 1:
                 oldest = next(iter(self.kept))
-                self.asked.pop(oldest, None)
                 self.weight -= sum(4 * one.width() * one.height() for one in self.kept.pop(oldest).values())
         return best, sizes[best]
 
-    def meanwhile(self, sizes: dict[int, QPixmap], size: int, lately: list[int]) -> int:
+    def meanwhile(self, sizes: dict[int, QPixmap], size: int, lately: set[int]) -> int:
         """Which size to show where its own is not there: one of about it while it changes, else its own as soon as this
         frame has time for it."""
         near = min(sizes, key=lambda one: (not size < one <= size * 1.5, abs(one - size)))
@@ -537,7 +539,6 @@ class Stamps:
 
     def clear(self) -> None:
         self.kept.clear()
-        self.asked.clear()
         self.weight = 0
 
 
@@ -549,12 +550,13 @@ def framed(paint: Callable) -> Callable:
     one in which a head was not in its own size yet."""
     @functools.wraps(paint)
     def event(widget, asked) -> None:
-        STAMPS.frame += 1
-        STAMPS.left, STAMPS.owing = NEW, False
+        asks = widget.__dict__.setdefault("heads_asked", Asked())
+        asks.last, asks.now = asks.now, {}
+        STAMPS.asked, STAMPS.left, STAMPS.owing = asks, NEW, False
         try:
             paint(widget, asked)
         finally:
-            STAMPS.left = None
+            STAMPS.asked = STAMPS.left = None
         if STAMPS.owing:
             widget.update()
     return event
