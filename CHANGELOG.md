@@ -37,6 +37,7 @@
   It is the same face in Space, the List, the panels, the stats and Wrapped.
 - They read while they work, hop for your OK, lean towards a message and are glad of it, and sleep with a z. From one state
   to the next the eyes go over, they no longer jump. With nobody at work Space stands still, and costs nothing.
+- Zooming in Space and in the stats no longer waits for the faces to be drawn anew at each size.
 - A team's name no longer lies on the face of a session that is in no team: those get their places beside it, and where one
   already stands there the name goes to the side or below. Nobody you placed yourself is moved.
 
@@ -71,6 +72,8 @@
 - A session's card shows where it opens and what every pick means, and three ticked projects are three faces.
 - **The foot says what the button will do** ("Opens 4 tabs in web-app"), or what is still needed. `?` lists every key.
 - What a team at work is told, who is added to it and what is wrong with a name stand on the team's own card.
+- **A new team flies from its cards to its places in Space**, the lead last, in the colour it keeps there. Its heads doze
+  until their sessions are open, where Space stayed empty until the first tab reported.
 
 ### What a session does, and what it asks
 
@@ -99,6 +102,8 @@
 - **The Quick Tour is five short cards with a small moving picture each.** Four of the five had cut their last line.
 - The menus and `Ctrl+K` name each key by words that stand alone (`Find by project, title or anything said`, where it said
   `Find by project`). The `?` list has the window's own keys too: `Ctrl+K`, `v`, `[`.
+- **One colour, one meaning, in the whole window.** Red needs you, white asks you, green is your turn, blue is at work, amber
+  is to be continued. The Board, the projects, Up next, the preview and the teams had red for your turn as well.
 - The Board's lane is `WAITING FOR YOU` and says how many of them need you: the top bar said 4 where it said `NEED YOU 7`.
 
 ## 0.4.0
