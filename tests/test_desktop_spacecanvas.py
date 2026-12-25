@@ -313,6 +313,41 @@ def test_faz2_project_spotlight_and_clustering(qapp) -> None:
     qapp.processEvents()
 
 
+def test_the_acts_at_a_head_stand_between_the_side_panels_where_they_fit(qapp, world) -> None:
+    from PySide6.QtCore import QPoint
+
+    win = _open_window(qapp)
+    canvas, pill = win.canvas, win.canvas.action_pill
+
+    def acts_at(x: int) -> None:
+        canvas.show_node_actions("shop", "shop-tests-id", QPoint(x, 380), live=True, context=0.2)
+
+    try:
+        win.resize(1660, 920)
+        qapp.processEvents()
+        left, right = canvas.between_panels()
+        assert left > canvas.left_hud.geometry().right() and right < canvas.activity_hud.x()
+        acts_at(left + 40)
+        assert pill.x() == left
+        acts_at(right - 40)
+        assert pill.geometry().right() + 1 == right
+        acts_at(left - 200)  # its head is under the panel: with its head, not beside it
+        assert pill.x() < left
+        win.resize(900, 700)  # no room between them: over a panel's edge, whole in the window
+        qapp.processEvents()
+        canvas.show_node_actions("shop", "shop-tests-id", QPoint(450, 380), live=True, context=0.9, can_unlink=True,
+                                 can_introduce=True, can_arrange=True)
+        assert pill.width() > canvas.between_panels()[1] - canvas.between_panels()[0]
+        assert canvas.rect().contains(pill.geometry())
+        canvas.left_hud.set_collapsed(True)
+        assert canvas.between_panels()[0] < 20
+    finally:
+        win.settle()
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
+
+
 def test_faz3_hover_quick_action_pill(qapp) -> None:
     """NodeActionPill adapts buttons to live vs closed sessions, highlights Handover at >=75% context,
     and emits clean action signals without leaks."""

@@ -1659,7 +1659,8 @@ class NodeActionPill(GlassCard):
 
     def show_for(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
                  can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
-                 team_has_closed: bool = False, bounds: QRect, status_text: str = "", can_arrange: bool = False,
+                 team_has_closed: bool = False, bounds: QRect, sky: tuple[int, int] | None = None,
+                 status_text: str = "", can_arrange: bool = False,
                  can_go_back: bool = False) -> None:
         self._hide_timer.stop()
         self.shapes.set_back(can_go_back)
@@ -1755,6 +1756,10 @@ class NodeActionPill(GlassCard):
         pw = min(max_w, self.sizeHint().width())
         ph = 28
         x = max(bounds.left() + 8, min(bounds.right() - pw - 8, anchor.x() - pw // 2))
+        if sky is not None and pw <= sky[1] - sky[0]:  # it has room between the side panels: over neither of them
+            between = max(sky[0], min(sky[1] - pw, x))
+            if between <= anchor.x() <= between + pw:
+                x = between
         y = anchor.y() - ph - 12
         if y < SKY_TOP + (22 if team else 6):
             y = min(bounds.bottom() - ph - 66, anchor.y() + 34)
@@ -2090,8 +2095,18 @@ class SpaceCanvas(QWidget):
             return
         self.action_pill.show_for(team, session_id, anchor, live=live, context=context,
                                   can_unlink=can_unlink, can_introduce=can_introduce, pinned=pinned,
-                                  team_has_closed=team_has_closed, bounds=self.rect(), status_text=status_text,
-                                  can_arrange=can_arrange, can_go_back=can_go_back)
+                                  team_has_closed=team_has_closed, bounds=self.rect(), sky=self.between_panels(),
+                                  status_text=status_text, can_arrange=can_arrange, can_go_back=can_go_back)
+
+    def between_panels(self) -> tuple[int, int]:
+        """Where the open sky begins and ends, from the left panel to the ones on the right as they will stand."""
+        left, right = MARGIN, self.width() - MARGIN
+        if not self.left_hud.collapsed:
+            left = self.left_hud.geometry().right() + 1 + 8
+        for hud, open_ in ((self.right_hud, self.preview_open), (self.activity_hud, not self.activity_hud.folded)):
+            if open_ and not (hud.isHidden() or self.slides[hud].leaving):
+                right = min(right, self.slides[hud].at.x() - 8)
+        return left, right
 
     def schedule_hide_node_actions(self) -> None:
         self.action_pill.schedule_hide()
