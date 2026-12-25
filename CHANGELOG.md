@@ -233,8 +233,8 @@ much more closely.
   project and title dimmed, as in the terminal dashboard, where it means there is no box to tick; the
   sessions at work read fainter than the ones that had ended. They are in the plain ink now.
 - **The find box shows all its words**, and the new-team dialog opens tall enough for a team of four.
-- **The window does not run with PySide6 6.12.0**, whose Linux build ends the program with Python 3.10 and 3.11; 6.12.1
-  is sound.
+- **PySide6 6.12.0 is left out for the window.** Its Linux build ends the program with Python 3.10 and 3.11; 6.12.1 does
+  not.
 
 ## 0.3.5
 
