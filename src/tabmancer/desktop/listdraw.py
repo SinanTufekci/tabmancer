@@ -38,6 +38,7 @@ IN, IN_MEMBER = 8, 16  # a row's plate, from the list's sides
 LONE_R, MEMBER_R, EARLY_R, STRIP_R = 11.5, 10.0, 8.0, 12.0  # how large a face is
 SLOT, TIGHT = 62.0, 25.0  # a face's room in its team's row, at its most and least
 NAME_LEAST = 30.0  # less room than this says nothing of a name
+RISES = 5.0  # a new second line comes up from so far under its place
 ARROW_X = 26  # a team's arrow, a closed one's box
 SAMPLE, SAMPLE_WIDE = "needs your OK, waiting for team", 169.0  # and how wide it is in the letters the columns were made for
 Say = tuple[float, bool, bool]  # a font: its size, bold, mono
@@ -57,6 +58,7 @@ class See:
     hovered: str = ""
     live: bool = False
     lit: Callable[[str], float] = lambda _key: 0.0  # how much light is on a row whose state just changed
+    come: Callable[[str], float] = lambda _key: 1.0  # how far a second line that just changed has come
 
     def tint(self, row: Row) -> str:
         return self.team_tint(row.team) if row.team else self.lone_tint(row.key)
@@ -235,7 +237,9 @@ def draw_row(p: QPainter, row: Row, box: QRectF, see: See, *, block: bool = True
         _ground(p, row, box, see)
         _session(p, row, first, see)
     if row.second is not None:
-        _second(p, row, box, second, see)
+        come = see.come(row.key)
+        p.setOpacity(p.opacity() * come)
+        _second(p, row, box, second + RISES * (1 - come), see)
     p.restore()
 
 

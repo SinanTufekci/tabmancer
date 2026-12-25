@@ -495,6 +495,35 @@ def test_a_teams_faces_go_to_rows_of_their_own_as_it_opens_and_back(qapp, shown_
     assert shown.spots["api-1"][0].at == side
 
 
+def test_a_second_line_that_says_something_new_comes_up_and_the_rest_stands_still(qapp, shown_table):
+    snap = world()
+    snap.sessions["busy"].last_action = "Edit main.py"
+    shown = shown_table(snap)
+    clock = Clock(shown)
+    shown.keep_still()
+    paints = Paints()
+    qapp.processEvents()
+    shown.viewport().installEventFilter(paints)
+    snap.sessions["busy"].last_action = "Edit pages.py"
+    shown.set(snap, shown_of(snap))
+    row = shown.box(shown.keys.index("busy")).toRect()
+    seen = []
+    for _ in range(4):
+        clock.now += 0.09
+        shown.go_on()
+        qapp.processEvents()
+        seen.append(shown.still.toImage().copy(row))
+    assert len({bytes(picture.constBits()) for picture in seen}) == 4  # it comes, a little more each time
+    assert paints.rects and all(row.contains(rect) for rect in paints.rects)
+    shown.redraw()
+    shown.keep_still()
+    assert shown.still.toImage().copy(row) == seen[-1] and not shown.news and not shown.runs.isActive()  # and is there
+    shown.set_motion("calm")
+    snap.sessions["busy"].last_action = "Edit words.py"
+    shown.set(snap, shown_of(snap))
+    assert not shown.news
+
+
 def test_another_view_or_another_list_ends_what_was_under_way(qapp, shown_table):
     snap = world()
     shown = shown_table(snap)

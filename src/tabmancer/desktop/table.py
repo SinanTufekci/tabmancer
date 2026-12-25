@@ -53,6 +53,7 @@ COLUMN = {name: index for index, name in enumerate(rowwords.COLUMNS)}
 SCROLL = 27  # pixels a step of the wheel's three
 FRAME_MS = 25  # between two pictures while something is on its way (listmotion); else the window's own beat
 TURNS = 0.6  # seconds a face takes to its new state
+COMES = 0.3  # and a second line that says something new
 
 
 def in_hidden(hidden: set[str], session: Session) -> bool:
@@ -141,6 +142,7 @@ class Table(QTreeView):
         self.notes: list[listmotion.Note] = []  # the messages on their way
         self.states: dict[str, str] = {}  # what each face showed at the last reading...
         self.turns: dict[str, tuple[str, float]] = {}  # ...and what one that changed did before, and when
+        self.news: dict[str, float] = {}  # the rows whose second line says something new, and since when
         self.runs = QTimer(self)  # while something is on its way
         self.runs.setInterval(FRAME_MS)
         self.runs.timeout.connect(self.go_on)
@@ -199,7 +201,7 @@ class Table(QTreeView):
     def set_motion(self, motion: str) -> None:
         self.motion = motion
         if motion != "full":
-            self.glide, self.notes, self.turns = None, [], {}
+            self.glide, self.notes, self.turns, self.news = None, [], {}, {}
             self.runs.stop()
         self.redraw()  # still now, or not any more
 
@@ -341,7 +343,11 @@ class Table(QTreeView):
         return 0.0 if left <= 0 else min(1.0, left / rowwords.FLASH_SECONDS) if self.motion == "full" else 1.0
 
     def see(self) -> listdraw.See:
-        return listdraw.See(self.places, self.team_tint, self.lone_tint, self.pick or "", self.hovered, self.live, self.lit)
+        return listdraw.See(self.places, self.team_tint, self.lone_tint, self.pick or "", self.hovered, self.live, self.lit, self.come)
+
+    def come(self, key: str) -> float:
+        """How far a second line that says something new has come."""
+        return poses.smooth((self.clock() - self.news[key]) / COMES) if key in self.news else 1.0
 
     # --- painting ---------------------------------------------------------------------------------
 
@@ -657,13 +663,15 @@ class Table(QTreeView):
             return
         self.turns = {key: turn for key, turn in self.turns.items() if now - turn[1] < poses.TURN and key in states}
         self.turns.update({key: (before[key], now) for key, state in states.items() if before.get(key, state) != state})
+        self.news.update({row.key: now for row in self.drawn if row.second is not None and row.key in was
+                          and was[row.key][0].kind == row.kind and was[row.key][0].second != row.second})
         on = listmotion.glide(was, self.drawn, self.tops, now)
         if on is not None:
             self.glide = on
             self.redraw()
         elif was.keys() != set(self.keys):  # another list altogether: what was under way in the old one is over
             self.glide = None
-        if on is not None or self.turns:
+        if on is not None or self.turns or self.news:
             self.runs.start()
 
     def tell_of(self, a: str, b: str) -> None:
@@ -706,8 +714,11 @@ class Table(QTreeView):
         for key in busy & self.spots.keys():
             room += self.round_of(self.spots[key][0]).adjusted(-3, -3, 3, 3)
         self.viewport().update(room)
+        if self.news:
+            self.redraw(self.news)
+            self.news = {key: when for key, when in self.news.items() if now - when < COMES}
         self.notes = [note for note in self.notes if not note.over(now)]
-        if self.glide is None and not busy:
+        if self.glide is None and not busy and not self.news:
             self.runs.stop()
 
     # --- motion -----------------------------------------------------------------------------------
