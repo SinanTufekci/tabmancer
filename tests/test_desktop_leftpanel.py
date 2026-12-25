@@ -196,6 +196,24 @@ def test_nothing_of_it_is_cut(qapp, window, size) -> None:
     assert left.expanded.sizeHint().height() <= left.height()
 
 
+@pytest.mark.parametrize("letters", [7.4, 8.2, 8.9, 9.6])
+def test_projects_whole_again_after_its_scroll_bar_was_in_sight(qapp, window, monkeypatch, letters) -> None:
+    """The bar takes room from the key, which then may need a line more: that line must not keep the bar there."""
+    monkeypatch.setattr(rail.Legend, "SIZE", letters)
+    shown = window.rail
+    shown.setParent(None)
+    shown.show()
+    for width in range(200, 250):
+        whole = shown.height_in(10_000, width)
+        for height in (whole - 60, whole):
+            shown.resize(width, height)
+            for _ in range(3):
+                qapp.processEvents()
+            assert shown.verticalScrollBar().isVisible() == (height < whole), (width, height)
+        inside = shown.widget()
+        assert shown.viewport().height() == inside.height() == inside.sizeHint().height() == whole, width
+
+
 def test_folded_it_counts_the_projects_of_each_mark(qapp, window) -> None:
     left, projects = window.canvas.left_hud, window.rail.projects
     left.set_collapsed(True)

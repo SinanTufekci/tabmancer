@@ -346,11 +346,18 @@ class Legend(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.in_space = False
+        self.room = 0  # the width its words wrap at, 0: its own
         self._sync_height(220)
 
     def set_in_space(self, on: bool) -> None:
         if on != self.in_space:
             self.in_space = on
+            self._sync_height(self.width())
+            self.update()
+
+    def set_room(self, width: int) -> None:
+        if width != self.room:
+            self.room = width
             self._sync_height(self.width())
             self.update()
 
@@ -385,7 +392,7 @@ class Legend(QWidget):
         return self.LINE * max(2, len(self._flow_lines(QFontMetricsF(look.ui_font(self.SIZE)), width))) + 6
 
     def _sync_height(self, width: int) -> None:
-        target = self.height_at(width)
+        target = self.height_at(self.room or width)
         if self.minimumHeight() != target or self.maximumHeight() != target:
             self.setFixedHeight(target)
 
@@ -400,7 +407,7 @@ class Legend(QWidget):
         fm = QFontMetricsF(made)
         p.setFont(made)
         s = signs.size_for(fm)
-        for line, row in enumerate(self._flow_lines(fm, self.width())):
+        for line, row in enumerate(self._flow_lines(fm, self.room or self.width())):
             y = self.LINE * line + self.LINE / 2 + 2
             baseline = y - fm.height() / 2 + fm.ascent()
             for kind, x, payload in row:
@@ -784,12 +791,22 @@ class Rail(QScrollArea):
             self.projects.in_space = on
             self.projects.update()
 
+    def key_room(self, width: int) -> int:
+        """The width the key's words wrap at in a rail that wide: beside the scroll bar, in sight or not. Else the bar
+        could make them a line longer, and that line keep the bar."""
+        sides = self.widget().layout().contentsMargins()
+        return width - sides.left() - sides.right() - self.verticalScrollBar().sizeHint().width()
+
+    def resizeEvent(self, event) -> None:
+        self.legend.set_room(self.key_room(self.width()))
+        super().resizeEvent(event)
+
     def height_in(self, most: int, width: int) -> int:
         """As tall as all its lines are at that width, or, where most is less, as the projects that fit whole are."""
         column = self.widget().layout()
         sides = column.contentsMargins()  # counted, not asked of the layout: it may still have an older width's height
         whole = (sides.top() + int(self.projects.top_of(len(self.projects.rows))) + column.spacing()
-                 + self.legend.height_at(width - sides.left() - sides.right()) + sides.bottom())
+                 + self.legend.height_at(self.key_room(width)) + sides.bottom())
         if whole <= most:
             return whole
         fit = [end for n in range(1, len(self.projects.rows) + 1) if (end := sides.top() + int(self.projects.top_of(n - 1)) + ROW) <= most]
