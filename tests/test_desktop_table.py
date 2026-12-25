@@ -571,14 +571,15 @@ def test_a_sessions_status_is_its_sign_and_words_and_its_context_one_bar(qapp, s
     picture = shown.viewport().grab().toImage()
     status = table.COLUMN["status"]
 
-    def row_colours(key: str, column: int) -> set[str]:
+    def row_colours(key: str, column: int) -> list[str]:
         rect = shown.visualRect(shown.grid.index(shown.keys.index(key), column))
-        return {picture.pixelColor(x, rect.center().y()).name() for x in range(rect.left(), rect.right())}
+        return [picture.pixelColor(x, rect.center().y()).name() for x in range(rect.left(), rect.right())]
 
     waits = rows_of(shown)[shown.keys.index("waits")][1][status]
     colour = look.ink(waits[0][1]).drawn()[0]
     assert not look.ink(waits[0][1]).background  # a quiet one: no box at all
-    assert mix(colour, look.CARD, 0.82) not in row_colours("waits", status) and colour in row_colours("waits", status)
+    seen = row_colours("waits", status)  # a letter's soft edge may have a box's shade by chance: a box is full of it
+    assert seen.count(mix(colour, look.CARD, 0.82)) < 5 and colour in seen
     rect = shown.visualRect(shown.grid.index(shown.keys.index("waits"), status))
     ink = {picture.pixelColor(x, y).name() for x in range(rect.left(), rect.left() + table.PAD)
            for y in range(rect.top() + 2, rect.bottom() - 2)}

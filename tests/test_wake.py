@@ -24,6 +24,7 @@ def team(tmp_path, monkeypatch) -> teams.Team:
     teams.save({"shop": made})
     monkeypatch.setattr(wake, "SETTLES", 0.0)
     monkeypatch.setattr(wake.sys, "platform", "win32")
+    monkeypatch.setattr(teambus, "_process_state", lambda pid: (teambus.RUNNING, None))  # off Windows there is no such call
     monkeypatch.setattr(wake, "_woken", {})
     return made
 

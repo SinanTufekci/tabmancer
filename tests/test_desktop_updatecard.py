@@ -277,7 +277,7 @@ def test_let_go_behind_the_card_bit_comes_up_onto_it(qapp, window):
     edge = floors[card.objectName()]
     under = floors.get("canvas-zoom-hud")  # the bar under it: only as far as Bit is not behind the card there
     assert under is None or under.right + bitpet.SPRITE_W / bitpet.OCTANT <= edge.left + 1e-6
-    assert "canvas-activity-hud" in floors
+    assert floors.keys() & {"canvas-activity-hud", "canvas-bottom-hud"}  # wide letters: the card may cover one
     pet.life.set_ledges(floors.values())
     middle = (edge.left + edge.right) / 2
     assert pet.life.under(middle, edge.y + edge.deep - 1) is edge

@@ -102,7 +102,8 @@ def test_a_message_that_comes_wakes_it_and_is_read_once(api, capfdbinary):
     assert len(teambus.read_wakes("shop", "api")["wakes"]) == 1
 
 
-def test_a_message_that_came_during_the_turn_wakes_it_at_its_end(api):
+def test_a_message_that_came_during_the_turn_wakes_it_at_its_end(api, monkeypatch):
+    monkeypatch.setattr(wakehook, "IDLE_WITHIN", 10.0)  # a slow machine is late with the pid file
     teambus.send("shop", "lead", "api", "next")
     api.is_("busy")  # the pid file is a moment behind
     threading.Timer(0.1, lambda: api.is_("idle")).start()
@@ -307,6 +308,7 @@ def test_the_card_the_sender_and_wake_know_of_a_held_member(api, monkeypatch):
 
     monkeypatch.setattr(wake, "SETTLES", 0.0)
     monkeypatch.setattr(wake.sys, "platform", "win32")
+    monkeypatch.setattr(teambus, "_process_state", lambda pid: (teambus.RUNNING, None))  # off Windows there is no such call
     monkeypatch.setattr(sessions, "_registry_sessions", lambda: [{"sessionId": SID, "name": "shop-api", "pid": 4242,
                                                                   "status": "idle"}])
     monkeypatch.setattr(wake.typein, "_registry_sessions", sessions._registry_sessions)

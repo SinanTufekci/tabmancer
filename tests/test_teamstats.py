@@ -181,6 +181,7 @@ def test_the_hours_page_counts_every_session_and_says_whose_length_it_knows(long
 
 
 def test_playing_a_long_period_leaves_the_count_as_it_was(long):
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
     from tabmancer.desktop.statsplay import story_of
 
     _, _, old, use = long

@@ -4,7 +4,7 @@ look, not of a question turned down or a session closed. Skipped without the des
 import importlib
 import json
 import os
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -23,7 +23,7 @@ NOW = 1_800_000_000.0
 
 
 def iso(at):
-    return datetime.fromtimestamp(at, UTC).isoformat().replace("+00:00", "Z")
+    return datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def claude(at, *, answers=None, error="", text="", sidechain=False):
