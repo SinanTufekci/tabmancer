@@ -6,6 +6,7 @@ diskclean._trash_one faked: nothing reaches the Recycle Bin. Offscreen. Skipped 
 import importlib
 import json
 import os
+import threading
 import time
 
 import pytest
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import QApplication
 
 from tabmancer import cleanupwords, diskclean
 from tabmancer.desktop.cleanup import CleanupDialog
+from tabmancer.desktop.formparts import keys_html
 
 
 @pytest.fixture(scope="module")
@@ -197,4 +199,21 @@ def test_a_move_that_fails_is_said_and_the_list_still_works(qapp, home, monkeypa
     assert dialog.table.rowCount() == 1 and "On disk:" in dialog.detail.text()
     press(qapp, dialog, "a")
     assert dialog.selected == set()  # the keys work again
+    dialog.close()
+
+
+def test_while_it_moves_it_says_so_and_shows_only_the_key_that_works(qapp, home, monkeypatch):
+    _, add = home
+    add("old", days_old=20)
+    gate = threading.Event()
+    monkeypatch.setattr(diskclean, "_trash_one", lambda path: gate.wait(10))
+    dialog = opened(qapp)
+    rest = dialog.keys.text()
+    press(qapp, dialog, "o", Qt.Key.Key_Return)
+    QTest.keyClicks(dialog.table, "y")
+    assert "Moving 1 session (" in dialog.note.text() and diskclean.BIN in dialog.note.text()
+    assert dialog.keys.text() == keys_html(cleanupwords.BUSY_KEYS) != rest
+    gate.set()
+    settled(qapp, dialog)
+    assert "Moved 1 sessions" in dialog.note.text() and dialog.keys.text() == rest
     dialog.close()

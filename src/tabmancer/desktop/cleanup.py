@@ -122,7 +122,7 @@ class CleanupDialog(QDialog):
         box.addWidget(self.detail)
         self.note = label("", wrap=True)
         box.addWidget(self.note)
-        self.keys = label(keys_html(cleanupwords.KEY_PAIRS))
+        self.keys = label(keys_html(cleanupwords.BUSY_KEYS))
         box.addWidget(self.keys)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QTableWidget {{ background:{look.CARD}; color:{look.TEXT}; border:1px solid {look.LINE}; outline:none;"
@@ -148,7 +148,7 @@ class CleanupDialog(QDialog):
         self.items = {item.session.session_id: item for item in items}
         self.order = list(self.items)
         self.selected &= set(self.items)
-        self.busy = False
+        self.at_rest()
         self.table.setRowCount(len(self.order))
         for at, sid in enumerate(self.order):
             self.draw_row(at)
@@ -156,6 +156,11 @@ class CleanupDialog(QDialog):
             sid = keep.session.session_id if keep is not None else None
             self.table.setCurrentCell(self.order.index(sid) if sid in self.items else 0, 0)
         self.draw()
+
+    def at_rest(self) -> None:
+        """Measured or moved: the keys work again, and are shown again."""
+        self.busy = False
+        self.keys.setText(keys_html(cleanupwords.KEY_PAIRS))
 
     def draw_row(self, at: int) -> None:
         for column, (words, style) in enumerate(cleanupwords.row_parts(self.items[self.order[at]], self.selected)):
@@ -187,7 +192,7 @@ class CleanupDialog(QDialog):
     def went_wrong(self, words: str) -> None:
         """Measuring or moving failed: said, and the keys work again on the list as it stands: drawn again,
         or, none measured, no detail (never left at "Measuring…", nor "No sessions on disk", not known)."""
-        self.busy = False
+        self.at_rest()
         if self.items:
             self.draw()
         else:
@@ -279,6 +284,8 @@ class CleanupDialog(QDialog):
         if asked is None:
             return
         self.busy = True
+        self.note.setText(look.span(cleanupwords.moving_words(asked.chosen), look.TEXT))
+        self.keys.setText(keys_html(cleanupwords.BUSY_KEYS))
         self.disk.trash(asked.chosen)
 
     def came(self, moved: list[Item], problems: list[str]) -> None:

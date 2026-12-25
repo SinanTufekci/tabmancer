@@ -24,6 +24,7 @@ MOVE_WORDS = f"Move to {BIN}"
 KEY_PAIRS = [("Space", "select"), ("o", f"older than {OLDER_DAYS} days"), ("a", "all/none"),
              ("Enter", f"move to the {BIN}"), ("Esc", "close")]
 ASK_KEYS = [("y", "yes"), ("n", "no"), ("Esc", "cancel")]
+BUSY_KEYS = [("Esc", "close")]  # while it measures or moves, no other key does anything
 COLUMNS = [("sel", ""), ("project", "Project"), ("title", "Title"), ("active", "Last active"), ("size", "Size")]
 
 
@@ -95,6 +96,12 @@ def ask(items: dict[str, Item], selected: Collection[str]) -> Ask | Note:
     size = human(sum(item.size for item in chosen))
     return Ask(chosen, f"Move {len(chosen)} sessions ({size}) to the {BIN}?\n"
                        "They disappear from Claude Code's /resume until restored.")
+
+
+def moving_words(chosen: list[Item]) -> str:
+    """While they move: how many, how much, where to."""
+    return (f"Moving {len(chosen)} session{'s' * (len(chosen) != 1)} ({human(sum(item.size for item in chosen))}) to the "
+            f"{BIN}…")
 
 
 def moved_notes(moved: list[Item], problems: list[str]) -> list[Note]:
