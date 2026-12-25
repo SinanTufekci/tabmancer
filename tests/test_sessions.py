@@ -347,3 +347,17 @@ def test_a_session_keeps_its_last_replys_closing_words(home):
     found = read(home, records)
     assert found.closing == "Shall I open a pull request for main?" and found.last_reply.startswith("Done.")
     assert S._from_cache(json.loads(json.dumps(S._to_cache(found)))).closing == found.closing
+
+
+def test_the_command_stands_beside_its_sentence_only_while_that_is_what_it_does(home):
+    def call(name, **given):
+        return assistant([{"type": "tool_use", "id": "t1", "name": name, "input": given}], stop="tool_use")
+
+    told = [user("go"), call("Bash", command="cd /w && pytest e2e -k offline", description="Try the maps without a network")]
+    one = read(home, told, "a")
+    assert (one.last_action, one.last_command) == ("Try the maps without a network", "pytest e2e -k offline")
+    kept = S._from_cache(json.loads(json.dumps(S._to_cache(one))))
+    assert kept.last_command == one.last_command
+    for name, after in (("b", call("Bash", command="make all")), ("c", call("Read", file_path="/w/a.py")),
+                        ("d", assistant([text("Done.")]))):
+        assert read(home, [*told, tool_result(), after], name).last_command == "", name

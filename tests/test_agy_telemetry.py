@@ -454,3 +454,20 @@ def test_a_long_replys_question_at_its_end_is_kept_by_the_quick_poll(tmp_path, m
     assert fresh.closing == "Shall I drop the old ones?" and "drop" not in fresh.last_reply
     written(long, "They are gone. All green.")
     assert agy.with_live_state(fresh, opened={SID}).closing == "They are gone."
+
+
+def test_a_command_stands_beside_its_sentence_while_it_is_at_work(tmp_path, monkeypatch):
+    monkeypatch.setattr(agy, "home", lambda: tmp_path)
+    _make_db(tmp_path, [(0, agy.STEP_TOOL_CALL, 2, b"")])
+    path = agy.transcript_path(SID)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    calls = [{"name": "run_command", "args": {"CommandLine": '"cd C:/w; npm test"', "toolSummary": '"Test the checkout"'}},
+             {"name": "edit_file", "args": {"Path": '"C:/w/a.ts"'}}]
+    path.write_text(json.dumps({"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": calls}) + "\n", encoding="utf-8")
+    at_work = agy.with_live_state(_session(size=0), opened={SID})
+    assert (at_work.last_action, at_work.last_command) == ("Test the checkout", "npm test")
+    assert agy.with_live_state(at_work, opened={SID}) is at_work
+    with path.open("a", encoding="utf-8") as file:
+        file.write(json.dumps({"type": "RUN_COMMAND", "status": "DONE"}) + "\n")
+    after = agy.with_live_state(at_work, opened={SID})
+    assert (after.last_action, after.last_command) == ("Edit a.ts", "")

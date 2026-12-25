@@ -161,10 +161,17 @@ class Session:
     # Its latest tool call in words, ACTION_MOST letters at most ("Edit auth.ts", "Run pytest", a command's own
     # sentence): who draws it cuts it to its room. "" once its turn is over.
     last_action: str = ""
+    ran: list[str] = field(default_factory=list)  # the last command that had a sentence beside it: [sentence, command]
     account: str = ""  # configured Claude account profile name (e.g. "Personal", "Work"), "" for default single-dir
     account_dir: str = ""  # CLAUDE_CONFIG_DIR folder this session came from when configured in claude_accounts
     asked: str = ""  # the question with no answer yet, in short (question_words), where its words are known; see asks
     waits_for: str = ""  # what an open Claude session says it waits for: INPUT_NEEDED, PERMISSION, ... (mark_live)
+
+    @property
+    def last_command(self) -> str:
+        """The command its last_action is the sentence of ("pytest e2e -k offline" for "Try the maps without a
+        network"). "" where last_action is no command's, says the command itself, or is over."""
+        return self.ran[1] if len(self.ran) == 2 and self.last_action and self.ran[0] == self.last_action else ""
 
     @property
     def asks(self) -> str:
@@ -207,19 +214,29 @@ SETTING_UP = re.compile(r"""\s*(?:\#[^\n]*(?:\n|$)
 COMMAND_MOST = 2000  # letters of a command looked at for that: a script written in one can be very long
 
 
-def command_words(command: str, sentence: str = "") -> str:
-    """A command being run, in words: the sentence its CLI wrote beside it, else 'Run ' and the command from where
-    its work begins. "" for one that only waits (a keep-warm sleep, the team bus's listen)."""
-    whole = " ".join(command.split())
-    if keep_warm_seconds(whole) is not None:
-        return ""
-    if sentence := " ".join(sentence.split()):
-        return _shorten(sentence, ACTION_MOST)
+def work_of(command: str) -> str:
+    """A command from where its work begins, on one line."""
     rest = command[:COMMAND_MOST]
     while rest.strip() and (found := SETTING_UP.match(rest)):
         rest = rest[found.end():]
-    first = " ".join(rest.split()) or whole  # nothing but setting up: that is what it does
+    return " ".join(rest.split()) or " ".join(command.split())  # nothing but setting up: that is what it does
+
+
+def command_words(command: str, sentence: str = "") -> str:
+    """A command being run, in words: the sentence its CLI wrote beside it, else 'Run ' and the command from where
+    its work begins. "" for one that only waits (a keep-warm sleep, the team bus's listen)."""
+    if keep_warm_seconds(" ".join(command.split())) is not None:
+        return ""
+    if sentence := " ".join(sentence.split()):
+        return _shorten(sentence, ACTION_MOST)
+    first = work_of(command)
     return _shorten(f"Run {first}", ACTION_MOST) if first else ""
+
+
+def command_beside(command: str, sentence: str) -> list[str]:
+    """Session.ran of a command: [its sentence as last_action has it, the command]; [] where it has none, or only waits."""
+    said = command_words(command, sentence) if sentence.strip() else ""
+    return [said, _shorten(work_of(command), ACTION_MOST)] if said else []
 
 
 CLOSING_MOST = 140  # letters kept of a reply's closing sentence
@@ -1119,6 +1136,8 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                     act = _tool_action(tname, tinp)
                     if act:
                         session.last_action = act
+                        if tname in ("Bash", "PowerShell"):
+                            session.ran = command_beside(str(tinp.get("command") or ""), str(tinp.get("description") or ""))
                     if tname in EDIT_TOOLS:
                         target = tinp.get("file_path") or tinp.get("notebook_path")
                         if target:

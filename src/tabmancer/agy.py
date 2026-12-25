@@ -36,6 +36,7 @@ from .sessions import (
     Status,
     _shorten,
     closing_words,
+    command_beside,
     command_words,
     keep_warm_seconds,
     question_words,
@@ -301,6 +302,14 @@ class _Transcript:
         args = call.get("args")
         return _call_action(str(call.get("name") or "").strip(), args if isinstance(args, dict) else {})
 
+    def ran(self) -> list[str]:
+        """Session.ran of the call at work: agy's sentence beside a command, and the command."""
+        call = self.calls[self.results] if self.results < len(self.calls) else {}
+        args = call.get("args")
+        if str(call.get("name") or "").strip() != "run_command" or not isinstance(args, dict):
+            return []
+        return command_beside(_arg_str(args, "CommandLine", "command"), _arg_str(args, "toolSummary", "summary"))
+
     def asked(self) -> str:
         """The question put to you with no answer yet, in short: the call at work is agy's ask_question. Its plans
         are not one: agy leaves plan mode by itself (76 of 76 went on within 4 seconds, on 2026-12-24)."""
@@ -319,7 +328,7 @@ class _Transcript:
         busy = (self.last_status not in ("", "DONE") or self.last_type == "USER_INPUT"
                 or (self.last_type == "PLANNER_RESPONSE" and self.last_had_tools))
         return {**self.info, "files": self.files[-12:], "busy": busy, "size": size, "doing": self.doing(),
-                "asked": self.asked(), "closing": closing_words(self.info["last_reply"]),
+                "ran": self.ran(), "asked": self.asked(), "closing": closing_words(self.info["last_reply"]),
                 "tasks": dict(self.tasks),  # task id -> (when it started, its command in a few words): no end yet
                 "listens": dict(self.listens),
                 "events": list(self.events)}
@@ -1244,6 +1253,9 @@ def _refresh_live_fields(session: Session) -> dict:
             closing = str(meta.get("closing") or "")
             if closing and closing != session.closing:
                 updates["closing"] = closing
+            ran = list(meta.get("ran") or ())
+            if ran and ran != session.ran:
+                updates["ran"] = ran
             asked = str(meta.get("asked") or "")
             if asked != session.asked:
                 updates["asked"] = asked
@@ -1517,6 +1529,7 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         last_prompt=_shorten(meta.get("last_prompt") or "", 300),
         last_reply=_shorten(meta.get("last_reply") or "", 400),
         closing=str(meta.get("closing") or ""),
+        ran=list(meta.get("ran") or ()),
         asked=str(meta.get("asked") or ""),
         entrypoint="tool-call" if _is_tool_call(folder) else "cli",
         started=meta.get("started"),
