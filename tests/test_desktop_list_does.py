@@ -8,6 +8,7 @@ they are. Their colours, fonts and motion are test_desktop_table's. Skipped with
 import dataclasses
 import importlib
 import os
+import time
 from datetime import timedelta
 
 import pytest
@@ -128,6 +129,14 @@ class Listed:
     def has_keys(self) -> bool:
         return self.table.hasFocus()
 
+    def refresh(self) -> None:
+        """The list told of the same reading again."""
+        self.table.set(self.shown.snap, self.shown.shown(), self.shown.selected)
+
+    def paint(self) -> None:
+        """All of it that is in sight, drawn once."""
+        assert not self.table.viewport().grab().isNull()
+
     def in_sight(self, key: str) -> bool:
         """The row between the list's edges, all of its last words too."""
         last, table = len(COLUMN) - 1, self.table
@@ -181,6 +190,32 @@ def with_site(shown) -> None:
     site = teams.new_team("site", docs.cwd, "A new site", teams.parse_members("pages: the pages"))
     state = teams.TeamState(site, {"lead": docs, "pages": mobile}, [])
     taking(shown, team_states={**snap.team_states, "site": state})
+
+
+def a_busy_day(shown) -> list[str]:
+    """156 sessions: five teams at work (13, 6, 5, 4 and 3), five alone, 120 earlier ones; the teams' names."""
+    snap = shown.snap
+    sessions, states = {}, {}
+    doing = ("busy", "idle", "busy", "blocked", "busy", "shell")
+    for name, many in (("atlas", 13), ("shop", 6), ("billing", 5), ("search", 4), ("launch", 3)):
+        team = teams.new_team(name, f"C:/work/{name}", f"What {name} is for",
+                              teams.parse_members("; ".join(f"part-{n}: its part {n}" for n in range(1, many))))
+        members = {}
+        for n, member in enumerate(team.members):
+            one = dataclasses.replace(snap.sessions[API], session_id=f"{name}-{n}", title=f"{name}-{member.name}",
+                                      cwd=team.cwd, live_state=doing[n % len(doing)])
+            members[member.name] = sessions[one.session_id] = one
+        states[name] = teams.TeamState(team, members, [])
+    for n in range(5):
+        sessions[f"alone-{n}"] = dataclasses.replace(snap.sessions["cli-tool"], session_id=f"alone-{n}",
+                                                     cwd=f"C:/work/alone-{n}", live_state=doing[n])
+    for n in range(120):
+        was = snap.sessions[list(CLOSED)[n % len(CLOSED)]]
+        sessions[f"earlier-{n}"] = dataclasses.replace(was, session_id=f"earlier-{n}", title=f"{n}: {was.title}",
+                                                       last_active=was.last_active - timedelta(hours=n))
+    shown.take(shown.store, dataclasses.replace(snap, sessions=sessions, team_states=states), False, "")
+    QApplication.processEvents()
+    return list(states)
 
 
 # --- what a row says ----------------------------------------------------------------------------------
@@ -413,6 +448,62 @@ def test_a_low_window_scrolls_to_the_pick_and_a_reading_leaves_it_in_sight(shown
     assert listed.pick == rows[-1] and listed.in_sight(rows[-1])
     taking(shown, now(shown, "cli-tool", "blocked"))  # the rows in another order
     assert listed.pick == rows[-1] and listed.in_sight(rows[-1])
+
+
+def test_a_page_at_a_time_and_to_either_end(shown, listed):
+    shown.resize(1660, 620)
+    a_busy_day(shown)
+    rows = listed.rows()
+    listed.go(rows[0])
+    for page, end, way in ((Qt.Key.Key_PageDown, Qt.Key.Key_Home, 1), (Qt.Key.Key_PageUp, Qt.Key.Key_End, -1)):
+        far, steps = rows[::way][-1], []
+        while listed.pick != far:
+            was = rows.index(listed.pick)
+            QTest.keyClick(focused(), page)
+            steps.append((rows.index(listed.pick) - was) * way)
+            assert steps[-1] > 0 and listed.in_sight(listed.pick)  # a row each time, never a heading, never stuck
+        assert max(steps) > 5 and len(steps) < len(rows) / 3
+        QTest.keyClick(focused(), end)  # back where it began,
+        assert listed.pick == rows[::way][0] and listed.in_sight(listed.pick)
+        QTest.keyClick(focused(), Qt.Key.Key_End if way == 1 else Qt.Key.Key_Home)  # and to the far end at once
+        assert listed.pick == far and listed.in_sight(far)
+
+
+def test_down_in_the_search_box_goes_to_the_list(shown, listed):
+    press(shown, "/")
+    box = focused()
+    QTest.keyClicks(box, "rate")
+    assert listed.rows() == ["api-server"] and not listed.has_keys()
+    QTest.keyClick(box, Qt.Key.Key_Down)
+    assert listed.has_keys() and shown.words == "rate" and listed.rows() == ["api-server"]
+
+
+def test_a_long_day_lists_every_session_once_and_says_how_long_it_takes(shown, listed):
+    """156 sessions. The times are printed to be compared, not held to a limit (pytest -rP shows them)."""
+    names = a_busy_day(shown)
+    assert len(shown.snap.sessions) == 156 and len(listed.rows()) == 5 + 5 + 120
+
+    def least(act) -> float:
+        """The quickest of ten, in milliseconds: what the machine does beside it left out."""
+        took = []
+        for _ in range(10):
+            began = time.perf_counter()
+            act()
+            took.append((time.perf_counter() - began) * 1000)
+        return min(took)
+
+    for state in ("folded", "unfolded"):
+        print(f"{shown.workspace_mode}, 156 sessions, teams {state}: refresh {least(listed.refresh):.1f} ms, "
+              f"full paint {least(listed.paint):.1f} ms")
+        if state == "folded":
+            press(shown, "E")
+    rows = listed.rows()
+    assert len(rows) == len(set(rows)) == 156 + len(names)
+    assert set(rows) == {*shown.snap.sessions, *(VM.TEAM_CARD + name for name in names)}
+    for name in names:  # each team's members right under its row
+        at = rows.index(VM.TEAM_CARD + name)
+        many = len(shown.snap.team_states[name].sessions)
+        assert {row.rpartition("-")[0] for row in rows[at + 1:at + 1 + many]} == {name}
 
 
 def test_enter_opens_a_closed_one_and_goes_to_an_open_ones_tab(qapp, shown, listed, monkeypatch):  # noqa: F811

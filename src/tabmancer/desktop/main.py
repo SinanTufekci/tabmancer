@@ -154,6 +154,7 @@ from .board import Board
 from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
 from .closing import CloseDialog
+from .columns import Columns
 from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer, member_ids
 from .frame import KeysDialog, made_up_world, sequences
@@ -752,6 +753,7 @@ class MainWindow(QMainWindow):
         self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
         self.canvas.top_hud.search_changed.connect(self.words_changed)
         self.canvas.top_hud.search_closed.connect(self.back_to_board)
+        self.canvas.top_hud.search_input.installEventFilter(self)  # its ↓
         self.canvas.set_motion(teamgraph.motion())
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
@@ -777,6 +779,7 @@ class MainWindow(QMainWindow):
         self.splitDockWidget(docks["Teams"], docks["Preview"], Qt.Orientation.Vertical)  # the preview under them
         self.resizeDocks([docks["Projects"], docks["Sessions"], docks["Teams"]], [210, 900, 390],
                          Qt.Orientation.Horizontal)
+        self.columns = Columns(self, list(docks.values()))  # their widths, kept over a narrower window
         teams = round(self.height() * TEAMS_SHARE)
         self.resizeDocks([docks["Teams"], docks["Preview"]], [teams, self.height() - teams], Qt.Orientation.Vertical)
         self.loading: Loading | None = Loading(self, with_bit=self.pet.way != "away")
@@ -1572,6 +1575,10 @@ class MainWindow(QMainWindow):
             if watched is self.usage and self.usage.text():
                 self.stats_key()
                 return True
+        elif (event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Down
+              and watched is self.canvas.top_hud.search_input):
+            self.back_to_board()  # ↓ from the words to the list, as in the classic window's box
+            return True
         return super().eventFilter(watched, event)
 
     def show_pills(self) -> None:
@@ -2983,6 +2990,7 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self.columns.resized()
         self.fit_accounts()
         if self._tour is not None and self._tour.isVisible():
             self._tour.reposition()
@@ -4194,6 +4202,7 @@ class MainWindow(QMainWindow):
         for dock in self.docks.values():
             dock.setFloating(False)
             dock.show()
+        self.columns.soon.start()  # these widths now
 
     def closeEvent(self, event) -> None:
         """With a tray, X (or Alt+F4: the window system's own close, spontaneous) puts the window there and
