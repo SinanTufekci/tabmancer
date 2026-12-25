@@ -29,7 +29,17 @@ from urllib.parse import unquote, urlparse
 
 from . import agystatus, clis, teambus
 from .config import read_json, write_json
-from .sessions import Exit, Session, Status, _shorten, keep_warm_seconds, question_words, questions_asked
+from .sessions import (
+    ACTION_MOST,
+    Exit,
+    Session,
+    Status,
+    _shorten,
+    command_words,
+    keep_warm_seconds,
+    question_words,
+    questions_asked,
+)
 
 INDEX = "conversation_summaries.db"
 USER_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
@@ -370,7 +380,6 @@ _DB_LOCKED = -1  # transient SQLite read contention during checkpoint/write: pre
 _EDIT_ACTION_TOOLS = {"edit_file", "replace_file_content", "multi_replace_file_content"}
 _WRITE_ACTION_TOOLS = {"write_file", "write_to_file"}
 _READ_ACTION_TOOLS = {"read_file", "view_file"}
-_ACTION_LIMIT = 24
 
 
 def _pb_raw(blob: bytes, wanted: tuple[int, ...]) -> dict[int, bytes]:
@@ -462,27 +471,25 @@ def _is_bus_listen(cmd: str) -> bool:
 
 
 def _call_action(tool: str, args: dict) -> str:
-    """Concise live action label (<=24 chars) of one tool call: "Edit app.py", "Msg → lead". "" for one
+    """One tool call in words (ACTION_MOST letters at most): "Edit app.py", "Msg → lead". "" for one
     that is only waiting (the team bus's listen, a keep-warm sleep), or has no name."""
     if not tool:
         return ""
     if tool in _EDIT_ACTION_TOOLS:
         path = _arg_str(args, "Path", "TargetFile", "path", "file_path")
-        return _shorten(f"Edit {Path(path).name}", _ACTION_LIMIT) if path else "Editing"
+        return _shorten(f"Edit {Path(path).name}", ACTION_MOST) if path else "Editing"
     if tool in _WRITE_ACTION_TOOLS:
         path = _arg_str(args, "Path", "TargetFile", "path", "file_path")
-        return _shorten(f"Write {Path(path).name}", _ACTION_LIMIT) if path else "Writing"
+        return _shorten(f"Write {Path(path).name}", ACTION_MOST) if path else "Writing"
     if tool in _READ_ACTION_TOOLS:
         path = _arg_str(args, "Path", "AbsolutePath", "path", "file_path")
-        return _shorten(f"Read {Path(path).name}", _ACTION_LIMIT) if path else "Reading"
+        return _shorten(f"Read {Path(path).name}", ACTION_MOST) if path else "Reading"
     if tool == "run_command":
-        cmd = " ".join(_arg_str(args, "CommandLine", "command").split())
-        if cmd and (_is_bus_listen(cmd) or keep_warm_seconds(cmd) is not None):
+        cmd = _arg_str(args, "CommandLine", "command")
+        if _is_bus_listen(" ".join(cmd.split())):
             return ""
-        summary = " ".join(_arg_str(args, "toolSummary", "summary").split())
-        if summary:
-            return _shorten(summary, _ACTION_LIMIT)
-        return _shorten(f"Run {cmd}", _ACTION_LIMIT) if cmd else "Running"
+        said = command_words(cmd, _arg_str(args, "toolSummary", "summary"))
+        return said if said or cmd else "Running"
     if tool == "call_mcp_tool":
         mcp_tool = _arg_str(args, "ToolName", "tool_name")
         raw_mcp_args = args.get("Arguments")
@@ -499,18 +506,18 @@ def _call_action(tool: str, args: dict) -> str:
         if mcp_tool == "team_send":
             to = str(mcp_args.get("to") or "").strip()
             short_to = to.rsplit("-", 1)[-1] if "-" in to else to
-            return _shorten(f"Msg → {short_to}", _ACTION_LIMIT) if short_to else "Messaging"
-        return _shorten(mcp_tool.replace("_", " "), _ACTION_LIMIT) if mcp_tool else "MCP tool"
+            return _shorten(f"Msg → {short_to}", ACTION_MOST) if short_to else "Messaging"
+        return _shorten(mcp_tool.replace("_", " "), ACTION_MOST) if mcp_tool else "MCP tool"
     if tool in ("search_web", "read_url_content"):
         q = " ".join(_arg_str(args, "query", "Url", "url").split())
-        return _shorten(f"Web {q}", _ACTION_LIMIT) if q else "Browsing"
+        return _shorten(f"Web {q}", ACTION_MOST) if q else "Browsing"
     if tool in ("grep_search", "find_by_name"):
         pat = " ".join(_arg_str(args, "Query", "Pattern", "pattern", "query").split())
-        return _shorten(f"Search {pat}", _ACTION_LIMIT) if pat else "Searching"
+        return _shorten(f"Search {pat}", ACTION_MOST) if pat else "Searching"
     if tool == "invoke_subagent":
         role = " ".join(_arg_str(args, "Role", "role", "TypeName").split())
-        return _shorten(f"Agent {role}", _ACTION_LIMIT) if role else "Subagent"
-    return _shorten(tool.replace("_", " "), _ACTION_LIMIT)
+        return _shorten(f"Agent {role}", ACTION_MOST) if role else "Subagent"
+    return _shorten(tool.replace("_", " "), ACTION_MOST)
 
 
 def _step_action(step_type: int, status: int, metadata: bytes | None) -> str:

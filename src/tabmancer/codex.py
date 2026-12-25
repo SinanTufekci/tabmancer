@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .sessions import (
+    ACTION_MOST,
     Exit,
     Session,
     Status,
@@ -29,7 +30,7 @@ from .sessions import (
     _read_cached,
     _relative,
     _shorten,
-    keep_warm_seconds,
+    command_words,
     question_words,
     questions_asked,
 )
@@ -244,9 +245,12 @@ def _resets_from_rate_limits(rate_limits: object, now: datetime | None = None) -
 
 def _cmd_text(raw: object) -> str:
     if isinstance(raw, list):
-        return " ".join(str(part) for part in raw if part is not None).strip()
+        parts = [str(part) for part in raw if part is not None]
+        if len(parts) == 3 and parts[1].lower() in ("-lc", "-c", "-command", "/c"):  # run in a shell: what it runs
+            return parts[2].strip()
+        return " ".join(parts).strip()
     if isinstance(raw, str):
-        return " ".join(raw.split())
+        return raw.strip()
     return ""
 
 
@@ -272,9 +276,7 @@ def _tool_action(name: str, args: object) -> str:
         return f"Edit {leaf}" if leaf else "Editing"
     if low in ("shell", "shell_command", "exec_command", "local_shell", "container.exec"):
         cmd = _cmd_text(parsed.get("command") or parsed.get("cmd") or (args if isinstance(args, str) and not parsed else ""))
-        if not cmd or keep_warm_seconds(cmd) is not None:
-            return ""
-        return _shorten(f"Run {cmd}", 24)
+        return command_words(cmd)
     if low in ("read_file", "view_file", "cat"):
         leaf = _path_leaf(str(parsed.get("path") or parsed.get("file_path") or ""))
         return f"Read {leaf}" if leaf else "Reading"
@@ -283,10 +285,10 @@ def _tool_action(name: str, args: object) -> str:
         return f"Edit {leaf}" if leaf else "Editing"
     if low in ("grep", "glob", "grep_search", "find_by_name", "rg"):
         pat = str(parsed.get("pattern") or parsed.get("query") or "")
-        return _shorten(f"Search {pat}", 24) if pat else "Searching"
+        return _shorten(f"Search {pat}", ACTION_MOST) if pat else "Searching"
     if low in ("web_search", "search_web", "web_fetch"):
         q = str(parsed.get("query") or parsed.get("q") or parsed.get("url") or "")
-        return _shorten(f"Web {q}", 24) if q else "Browsing"
+        return _shorten(f"Web {q}", ACTION_MOST) if q else "Browsing"
     if low == "team_send" or low.endswith("__team_send"):
         to = str(parsed.get("to") or "")
         short_to = to.rsplit("-", 1)[-1] if "-" in to else to
@@ -301,9 +303,7 @@ def _event_action(kind: str, payload: dict) -> str:
     """Compact live action label from a Codex event_msg begin/approval event."""
     if kind in ("exec_command_begin", "exec_approval_request"):
         cmd = _cmd_text(payload.get("command") or payload.get("parsed_cmd") or payload.get("cmd"))
-        if not cmd or keep_warm_seconds(cmd) is not None:
-            return ""
-        return _shorten(f"Run {cmd}", 24)
+        return command_words(cmd)
     if kind in ("patch_apply_begin", "apply_patch_approval_request"):
         changes = payload.get("changes")
         if isinstance(changes, dict) and changes:
@@ -321,7 +321,7 @@ def _event_action(kind: str, payload: dict) -> str:
         return _tool_action(tool, args)
     if kind == "web_search_begin":
         q = str(payload.get("query") or "")
-        return _shorten(f"Web {q}", 24) if q else "Browsing"
+        return _shorten(f"Web {q}", ACTION_MOST) if q else "Browsing"
     return ""
 
 

@@ -121,12 +121,12 @@ def test_step_action_decodes_nested_field4_step_metadata():
     ("search_web", {"query": "sqlite wal shm"}, "Web sqlite wal shm"),
     ("grep_search", {"Query": "with_live_state"}, "Search with_live_state"),
     ("find_by_name", {"Pattern": "*.py"}, "Search *.py"),
-    ("invoke_subagent", {"Role": "Codebase Researcher"}, "Agent Codebase Research…"),
+    ("invoke_subagent", {"Role": "Codebase Researcher"}, "Agent Codebase Researcher"),
 ])
 def test_step_action_formats_all_tool_types_concisely(tool, args, expected):
     label = agy._step_action(agy.STEP_TOOL_CALL, 2, _tool_blob(tool, args))
     assert label == expected
-    assert len(label) <= 24
+    assert len(label) <= agy.ACTION_MOST
 
 
 def test_step_action_replying_when_generating_without_tool():

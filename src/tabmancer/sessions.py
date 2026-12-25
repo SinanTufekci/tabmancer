@@ -29,7 +29,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 14  # bump when Session or the parser changes shape (14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 15  # bump when Session or the parser changes shape (15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -157,7 +157,9 @@ class Session:
     # organisation sends the conversation there.
     org: str = ""
     sensitive: list[str] = field(default_factory=list)  # what its tool calls read: "mail", "browser"... (SENSITIVE)
-    last_action: str = ""  # compact label of the latest tool call (e.g. "Edit auth.ts", "Run pytest")
+    # Its latest tool call in words, ACTION_MOST letters at most ("Edit auth.ts", "Run pytest", a command's own
+    # sentence): who draws it cuts it to its room. "" once its turn is over.
+    last_action: str = ""
     account: str = ""  # configured Claude account profile name (e.g. "Personal", "Work"), "" for default single-dir
     account_dir: str = ""  # CLAUDE_CONFIG_DIR folder this session came from when configured in claude_accounts
     asked: str = ""  # the question with no answer yet, in short (question_words), where its words are known; see asks
@@ -195,8 +197,32 @@ def _path_leaf(path: str) -> str:
     return cleaned.rsplit("/", 1)[-1] if cleaned else ""
 
 
+ACTION_MOST = 80  # letters kept of what a session does now
+# What a command line starts with that says nothing of what it does: a folder gone to, a variable set, a comment.
+SETTING_UP = re.compile(r"""\s*(?:\#[^\n]*(?:\n|$)
+    |(?:cd|pushd|set-location|export|source|set)\s(?:"[^"]*"|'[^']*'|[^;&|\n"'])*(?:&&|;|\n|$)
+    |\$?[A-Za-z_][\w:]*\s?=\s?(?:"[^"]*"|'[^']*'|\$\([^)]*\)|[^\s;&|"']*)(?:\s*(?:&&|;|\n)|\s|$))""",
+                        re.IGNORECASE | re.VERBOSE)
+COMMAND_MOST = 2000  # letters of a command looked at for that: a script written in one can be very long
+
+
+def command_words(command: str, sentence: str = "") -> str:
+    """A command being run, in words: the sentence its CLI wrote beside it, else 'Run ' and the command from where
+    its work begins. "" for one that only waits (a keep-warm sleep, the team bus's listen)."""
+    whole = " ".join(command.split())
+    if keep_warm_seconds(whole) is not None:
+        return ""
+    if sentence := " ".join(sentence.split()):
+        return _shorten(sentence, ACTION_MOST)
+    rest = command[:COMMAND_MOST]
+    while rest.strip() and (found := SETTING_UP.match(rest)):
+        rest = rest[found.end():]
+    first = " ".join(rest.split()) or whole  # nothing but setting up: that is what it does
+    return _shorten(f"Run {first}", ACTION_MOST) if first else ""
+
+
 def _tool_action(name: str, inp: dict) -> str:
-    """Compact human label for a tool_use block (e.g. 'Edit auth.ts', 'Run pytest', 'Msg -> api')."""
+    """A tool call in words (e.g. 'Edit auth.ts', 'Run pytest', 'Msg -> api')."""
     if not name:
         return ""
     if name in EDIT_TOOLS:
@@ -207,17 +233,14 @@ def _tool_action(name: str, inp: dict) -> str:
         path = str(inp.get("file_path") or "")
         leaf = _path_leaf(path)
         return f"Read {leaf}" if leaf else "Reading"
-    if name == "Bash":
-        cmd = " ".join(str(inp.get("command") or "").split())
-        if not cmd or keep_warm_seconds(cmd) is not None:
-            return ""
-        return _shorten(f"Run {cmd}", 24)
+    if name in ("Bash", "PowerShell"):  # Claude Code writes a sentence of its own beside many of them
+        return command_words(str(inp.get("command") or ""), str(inp.get("description") or ""))
     if name in ("Grep", "Glob"):
         pat = str(inp.get("pattern") or "")
-        return _shorten(f"Search {pat}", 24) if pat else "Searching"
+        return _shorten(f"Search {pat}", ACTION_MOST) if pat else "Searching"
     if name in ("WebFetch", "WebSearch"):
         q = str(inp.get("query") or inp.get("url") or "")
-        return _shorten(f"Web {q}", 24) if q else "Browsing"
+        return _shorten(f"Web {q}", ACTION_MOST) if q else "Browsing"
     if name == "SendMessage":
         to = str(inp.get("to") or "")
         short_to = to.rsplit("-", 1)[-1] if "-" in to else to
@@ -1084,6 +1107,8 @@ def _finish_tail(f, size: int, session: Session, tail: _Tail) -> None:
         session.status = Status.DROPPED  # "Can't reach the API server", "Connection dropped" and the like
     session.exit = Exit.CLEAN if tail.last_cost > tail.last_activity else Exit.KILLED
     session.turn_over = session.status in (Status.DONE, Status.STOPPED)
+    if session.turn_over:  # nothing is being done: a message sent an hour ago stood there as if it were
+        session.last_action = ""
     session.fell_back = tail.fell_back
     _background_now(session, tail)
     if tail.cost_state:

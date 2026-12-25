@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -254,3 +255,42 @@ def test_whole_lines_leaves_the_one_still_being_written_and_never_reads_a_transc
     lines = Watched(b'{"a":1}\n\n{"b":2}\n{"c":')
     assert list(S.whole_lines(lines)) == [b'{"a":1}\n', b"\n", b'{"b":2}\n']
     assert list(S.whole_lines(io.BytesIO(b""))) == []
+
+
+@pytest.mark.parametrize(("command", "sentence", "words"), [
+    ("pytest -q", "", "Run pytest -q"),
+    ("cd C:/work/shop && npm test", "Test the checkout", "Test the checkout"),
+    ("cd C:/work/shop; S=C:/temp/x\nuv run pytest tests -q", "", "Run uv run pytest tests -q"),
+    ('cd "C:/my work" && FOO=1 BAR="two words" make all', "", "Run make all"),
+    ("# first look\nexport A=1\ngit status", "", "Run git status"),
+    ("$env:TABMANCER_CONFIG_DIR = 'C:/x'; $S = 'y'; Get-ChildItem", "", "Run Get-ChildItem"),
+    ("A=$(date +%s); echo $A", "", "Run echo $A"),
+    ("cd C:/work/shop", "", "Run cd C:/work/shop"),  # that is all it does
+    ("cdrecord --help", "", "Run cdrecord --help"),
+    ("sleep 3300", "Keep the cache warm", ""),
+    ("tabmancer team listen shop api", "Listen for messages", ""),
+    ("", "", ""),
+])
+def test_a_command_in_words(command, sentence, words):
+    """Its own sentence, else the command from where its work begins: 'Run cd C:/Users/…' said nothing."""
+    assert S.command_words(command, sentence) == words
+
+
+def test_a_long_command_in_words_is_cut_and_soon_told():
+    assert len(S.command_words("python run.py " + "x" * 5000)) == S.ACTION_MOST
+    for heavy in ("A=" * 50_000, "cd " + "a " * 50_000, "cd '" + "a" * 50_000, "$(" * 50_000):
+        begun = time.perf_counter()
+        S.command_words(heavy)
+        assert time.perf_counter() - begun < 0.5
+
+
+def test_what_it_does_is_told_only_while_its_turn_lasts(home):
+    """A message sent was still told as its doing an hour after its turn was over (36 of 78 sessions, 2026-12-25)."""
+    def call(name, given):
+        return {"type": "tool_use", "id": "t1", "name": name, "input": given}
+
+    begun = [user("go"), assistant([call("Bash", {"command": "cd /w && make", "description": "Build the app"})], stop="tool_use")]
+    assert read(home, begun, "a").last_action == "Build the app"
+    sent = [*begun, tool_result(), assistant([call("SendMessage", {"to": "shop-api"})], stop="tool_use")]
+    assert read(home, sent, "b").last_action == "Msg → api"
+    assert read(home, [*sent, tool_result(), assistant([text("Done.")])], "c").last_action == ""
