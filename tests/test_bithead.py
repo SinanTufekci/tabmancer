@@ -143,3 +143,13 @@ def test_the_ico_is_written_in_the_config_folder_and_only_again_when_it_differs(
     bithead.write_ico()
     assert path.read_bytes() == bithead.ico()
     assert len(notified) == 2
+
+
+def test_a_large_head_has_a_dark_edge_all_round_so_it_holds_on_a_light_ground():
+    """The small ones' rim is guarded in test_desktop_icon; these are pictures with soft edges."""
+    for size, count in ((size, count) for size in bithead.LARGE for count in (0, 3)):
+        rows = bithead.rgba(size, count)
+        solid = {(x, y): tuple(row[4 * x:4 * x + 3]) for y, row in enumerate(rows) for x in range(size) if row[4 * x + 3] > 200}
+        seen = {(x, y) for y, row in enumerate(rows) for x in range(size) if row[4 * x + 3] >= 40}
+        edge = [at for at in solid if any((at[0] + dx, at[1] + dy) not in seen for dx, dy in bithead.SIDES)]
+        assert len(edge) > size // 2 and not [at for at in edge if min(solid[at]) > 150], (size, count)
