@@ -8,9 +8,10 @@ tokens are one blue, the brighter the more such a token costs."""
 
 from __future__ import annotations
 
+import functools
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -19,7 +20,8 @@ from PySide6.QtGui import QPainter, QPainterPath, QPaintEvent
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from .. import clis
-from ..sessions import folder_key
+from ..sessions import Session, folder_key
+from ..stats import folder_of, project_name
 from ..statstext import TOP
 from ..teamstats import PeriodUse
 from ..tokens import Report
@@ -53,18 +55,24 @@ def project_tints(use: PeriodUse, teams: Mapping[str, str], known: dict[str, str
     (`known`, which learns the new ones), else its biggest team's in Space (`teams`: name -> tint), else as its lone
     sessions have it there, else a free one. No two of a period share one, but the folders of one name (moved, or
     cloned twice) do: they are one project to whoever reads the page."""
+    return tints_of([(lane.key, lane.name, lane.use.total) for lane in use.project_lanes],
+                    [(team.name, team.folder, team.use.total) for team in use.teams], teams, known)
+
+
+def tints_of(projects: Iterable[tuple[str, str, int]], crews: Iterable[tuple[str, str, int]], teams: Mapping[str, str],
+             known: dict[str, str]) -> dict[str, str]:
+    """project_tints, of (folder key, name, tokens) a project and (name, folder, tokens) a team."""
     named: dict[str, list[str]] = {}
-    for lane in use.project_lanes:
-        if lane.key and lane.use.total:
-            named.setdefault(lane.name, []).append(lane.key)
-    much = Counter({lane.name: 0 for lane in use.project_lanes})
-    for lane in use.project_lanes:
-        much[lane.name] += lane.use.total
+    much: Counter[str] = Counter()
+    for key, name, total in projects:
+        if key and total:
+            named.setdefault(name, []).append(key)
+        much[name] += total
     shown = sorted(named, key=lambda name: -much[name])[:SHOWN]
     whose: dict[str, str] = {}
-    for team in sorted(use.teams, key=lambda t: t.use.total):  # the biggest last
-        if teams.get(team.name) in FILLS:
-            whose[folder_key(team.folder)] = teams[team.name]
+    for team, folder, _ in sorted(crews, key=lambda crew: crew[2]):  # the biggest last
+        if teams.get(team) in FILLS:
+            whose[folder_key(folder)] = teams[team]
     out: dict[str, str] = {}
     for of in (known, whose):
         for name in shown:
@@ -83,6 +91,59 @@ def project_tints(use: PeriodUse, teams: Mapping[str, str], known: dict[str, str
 
 
 Parts = list[tuple[str, float]]  # what a bar is made of: (colour, how much)
+
+
+@dataclass
+class Week:
+    """The last days by project, for the Tokens panel (rail.py), in the pages' colours."""
+
+    days: list[list[tuple[str, str, int]]]  # a day's parts: (colour, project, tokens), the week's biggest first, the
+    # others together last, as OTHERS_WORDS
+    hues: dict[str, str]  # folder key -> its colour; not here: one of the others
+
+
+OTHERS_WORDS = "other projects"
+
+
+def week_of(report: Report, sessions: Mapping[str, Session], crews: Iterable[tuple[str, str, int]],
+            teams: Mapping[str, str], known: dict[str, str], days: int = 7) -> Week:
+    """One pass over what the report has counted: nothing is read. crews, teams, known: as tints_of has them."""
+    days = min(days, report.days)
+    last = report.last.toordinal()
+    first = last - days + 1
+    keys: dict[str, tuple[str, str]] = {}  # a session -> its project's folder key and name
+    whole: Counter[tuple[str, str]] = Counter()
+    by_day: list[Counter[str]] = [Counter() for _ in range(days)]
+
+    @functools.cache  # many sessions, few folders
+    def place(folder: str) -> tuple[str, str]:
+        return folder_key(folder), project_name(folder)
+
+    def add(day: int, where: tuple[str, str], much: int) -> None:
+        by_day[day - first][where[0]] += much
+        whole[where] += much
+
+    for (sid, day), use in report.cells.items():
+        if first <= day <= last:
+            if sid not in keys:
+                keys[sid] = place(folder_of(sid, report, sessions))
+            add(day, keys[sid], use.total)
+    for day, kept in report.archive.items():
+        if first <= day <= last:
+            for folder, (use, *_) in kept.projects.items():
+                add(day, place(folder), use.total)
+    tints = tints_of(((key, name, much) for (key, name), much in whole.most_common()), crews, teams, known)
+    hues = {key: FILLS[tint] for key, tint in tints.items()}
+    called = {key: name for key, name in whole}
+    out = []
+    for amounts, use in zip(by_day, report.daily()[-days:], strict=True):
+        own: dict[str, tuple[str, int]] = {}
+        for key, hue in hues.items():  # folders of one name are one project
+            if amounts[key]:
+                own[hue] = called[key], own.get(hue, ("", 0))[1] + amounts[key]
+        rest = use.total - sum(much for _, much in own.values())
+        out.append([(hue, name, much) for hue, (name, much) in own.items()] + ([(OTHERS, OTHERS_WORDS, rest)] if rest > 0 else []))
+    return Week(out, hues)
 
 
 @dataclass

@@ -791,13 +791,14 @@ def test_canvas_huds_list_controls_collapsed_left_clearance_and_team_start_butto
 
 
 def test_minimap_docks_beside_preview_and_detects_asymmetric_hud_occlusion(qapp) -> None:
-    """Opening Preview (RightHud) must keep MinimapHud visible and count nodes behind RightHud as cropped."""
+    """With the Preview open the nodes behind it count as cropped, and the minimap stands at a side, over no panel; a
+    window too small for that has none till there is room again."""
     from PySide6.QtCore import QRectF
 
     from tabmancer.desktop.spacecanvas import SpaceCanvas
 
     canvas = SpaceCanvas("#d97757")
-    canvas.resize(1200, 640)  # height forces expanded LeftHud to fill bottom-left so preview slot is tested
+    canvas.resize(1700, 640)  # so low that Projects fills the left side: the place beside it is tested
     canvas.show()
     qapp.processEvents()
 
@@ -805,7 +806,7 @@ def test_minimap_docks_beside_preview_and_detects_asymmetric_hud_occlusion(qapp)
     qapp.processEvents()
     assert canvas.preview_open and canvas.right_hud.isVisible()
 
-    # Place one node cleanly centered and another behind RightHud (~20% from right edge of 1200px viewport)
+    # One node in the middle, another behind RightHud
     view = QRectF(-600, -320, 1200, 640)
     pts = [(0.0, 0.0, "#4db6a8", True), (360.0, 0.0, "#a08ce0", True)]
     bounds = QRectF(-40, -40, 440, 80)
@@ -817,6 +818,13 @@ def test_minimap_docks_beside_preview_and_detects_asymmetric_hud_occlusion(qapp)
     assert mini_geo.right() < canvas.right_hud.geometry().left()
     assert not mini_geo.intersects(canvas.left_hud.geometry())
     assert not mini_geo.intersects(canvas.bottom_hud.geometry())
+
+    canvas.resize(1100, 640)
+    qapp.processEvents()
+    assert not canvas.minimap_hud.isVisible()
+    canvas.resize(1700, 640)
+    qapp.processEvents()
+    assert canvas.minimap_hud.isVisible()  # by itself
 
     canvas.close()
     canvas.deleteLater()

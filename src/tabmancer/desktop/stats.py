@@ -1546,12 +1546,14 @@ class StatsDialog(QDialog):
     picked = Signal(str)  # a session's id: closed, and the window shows it in its list
 
     def __init__(self, parent: QWidget | None, report: Report, sessions: dict[str, Session], accent: str,
-                 worker: Worker | None = None, tints: dict[str, str] | None = None) -> None:
+                 worker: Worker | None = None, tints: dict[str, str] | None = None,
+                 had: dict[str, str] | None = None) -> None:
         super().__init__(parent)
         self.report, self.sessions, self.accent = report, dict(sessions), accent
         self.known = self.sessions  # and those of the whole period, once it is counted: the list has only its days
         self.tints = tints or {}  # the colours the teams have in Space now
-        self.projects_had: dict[str, str] = {}  # folder key -> its tint: a project keeps it from period to period
+        self.projects_had = {} if had is None else had  # folder key -> its tint: a project keeps it from period to
+        # period, and has the same in the window's Tokens panel
         self.drawn: Drawn | None = None
         self.report_open = ""  # when the report picked from those written before was written; "": the period's own
         self.by = ""  # how the first two pages were asked to be cut, teams or projects; "": as the period is known (seen_by)

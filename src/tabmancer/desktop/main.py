@@ -693,6 +693,8 @@ class MainWindow(QMainWindow):
         self.drawer.extra_action.connect(self._drawer_extra_action)
         self.drawer.summarizer = self.summarizer  # the summaries it shows, and the ones being written
         self.rail.projects.picked.connect(self.set_project)
+        self.rail.projects.face_picked.connect(self.canvas_face_picked)
+        self.teams.faces_worn.connect(self.rail.set_faces)
         self.teams.teams.picked.connect(self.pick_team)
         self.teams.space.team_picked.connect(self.pick_team)
         self.teams.space.picked.connect(self.pick_member)
@@ -1308,8 +1310,8 @@ class MainWindow(QMainWindow):
             self._sync_list_widget(shown)
         self.rail.set_in_space(self.in_canvas_space())
         self.rail.set(snap, self.project, self.show_hidden)
-        self.token_panel.set(snap, self.project, self.rail.project_name(self.project))
-        self.teams.set(snap)
+        self.teams.set(snap)  # first: it gives the teams their colours, which Tokens wears too
+        self.token_panel.set(snap, self.project, self.rail.project_name(self.project), self.teams.space.tints)
         self.teams.space.set_search_matches({s.session_id for s in shown} if self.words.strip() else None)
         self.count_heads(shown)
         if self.workspace_mode == "canvas" and not self.canvas.preview_open:
@@ -2628,7 +2630,7 @@ class MainWindow(QMainWindow):
             self.say(NOT_COUNTED.format(key="u"))
             return
         tints = {team: tint for team, tint in self.teams.space.tints.items() if tint}  # the colours Space shows now
-        dialog = StatsDialog(self, snap.report, snap.sessions, self.accent, tints=tints)
+        dialog = StatsDialog(self, snap.report, snap.sessions, self.accent, tints=tints, had=self.token_panel.had)
         dialog.picked.connect(self.show_picked)
         dialog.open()
 
@@ -3852,6 +3854,12 @@ class MainWindow(QMainWindow):
                 intro_act = menu.addAction("Make real team && introduce live")
                 intro_act.triggered.connect(partial(self.merge_into_team, source_sid, "", target_sid, introduce=True))
         menu.popup(at)
+
+    def canvas_face_picked(self, team: str, session: str) -> None:
+        """A small face in Projects clicked: that session picked, as its head in Space is, and Space goes to it."""
+        self.pick_member(team, session)
+        if self.in_canvas_space():
+            self.teams.space.focus_session(session)
 
     def canvas_node_hovered(self, team: str, session_id: str, pos: QPointF, live: bool, context: float,
                             can_unlink: bool, can_introduce: bool) -> None:

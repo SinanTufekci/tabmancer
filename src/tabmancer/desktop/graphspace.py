@@ -69,7 +69,7 @@ from ..sessions import Exit
 from ..store import DashSnapshot
 from . import faces, look, signs
 from .faces import mark_of
-from .rail import NO_TEAMS, TeamsPanel
+from .rail import NO_TEAMS, Face, TeamsPanel
 from .spaceanswers import Answers
 from .spaceflights import (  # noqa: F401  (some only for those who import them from here)
     FOLDS,
@@ -3528,6 +3528,8 @@ def rosters_of(snap: DashSnapshot) -> dict[str, tuple[str, list[str]]]:
 class TeamsSpace(QWidget):
     """The Teams panel: the graph space, and the Teams cards in its place while it is too narrow for it."""
 
+    faces_worn = Signal(object)  # faces(), after each set
+
     def __init__(self, accent: str) -> None:
         super().__init__()
         self.setObjectName("teamsspace")
@@ -3591,8 +3593,15 @@ class TeamsSpace(QWidget):
         for said in self.answers.new(snap, members):
             self.space.answer(said.key, said.kind, said.words)
         self.none.setVisible(not snap.view.teams)
+        self.faces_worn.emit(self.faces())
         if self.cards_shown():
             self.feed_cards()
+
+    def faces(self) -> list[Face]:
+        """The open sessions as they stand in the space, for the projects' lines (rail.py): a team's together, its lead
+        first, then the lone ones."""
+        shown = sorted((n for n in self.space.space.alive() if n.live and n.session), key=lambda n: (not n.team, n.team, not n.lead))
+        return [Face(n.session, n.team, n.name, n.cli, n.state, self.space.colour_of(n)) for n in shown]
 
     def answered_here(self, session: str, words: str) -> None:
         """A session has the answer you gave it in this window (spacebubble): at work at once, your tick into its bubble."""

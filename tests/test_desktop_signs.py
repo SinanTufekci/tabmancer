@@ -123,7 +123,7 @@ def test_the_rail_paints_its_marks_and_its_picked_line_is_a_band_with_the_accent
     projects.set(rows, "a")
     picture = projects.grab().toImage()
     top = int(projects.top_of(1))
-    assert picture.pixelColor(5, top + rail.ROW // 2).name() == QColor(look.ACCENT).name()  # the bar
+    assert picture.pixelColor(1, top + rail.ROW // 2).name() == QColor(look.ACCENT).name()  # the bar, at its edge
     picked_px = picture.pixelColor(30, top + 3)
     s = signs.size_for(QFontMetricsF(look.ui_font(9)))
     centre = (int(12 + s / 2), top + rail.ROW // 2)

@@ -5,8 +5,9 @@ the Teams panel: the teams, each as a small live picture (TeamsPanel).
 The lines are the terminal dashboard's sidebar (viewmodel.project_rows): All projects first, then one
 per project in a stable alphabetical order, marked by its most urgent session (over Space in Space's colours, project_ways: red
 needs you, green your turn, blue at work, a ring open, amber to continue; beside the table in the table's: red waiting
-for you, green open, amber to continue), ± changes not committed and ↑ commits not pushed, and how many sessions
-it has in sight (with X, the hidden ones too). The project the list is narrowed to is lit; a click on it
+for you, green open, amber to continue), ± changes not committed and ↑ commits not pushed, and the small faces of its
+open sessions as Space has them (a click on one picks that session; '+2' where not all fit), or, with none open, how
+many sessions it has in sight (with X, the hidden ones too). The project the list is narrowed to is lit; a click on it
 again (or on All projects) shows every project. Tab puts the keys on the list, as on the terminal's
 sidebar: ↑ ↓ narrow to the project above or below, Enter or → go back to the sessions, and x hides the
 project (main.py).
@@ -16,7 +17,8 @@ name, how many members are open and how many need you, and the team's picture dr
 (teamgraph, compact). A click picks its card on the board and eases the Teams panel onto it. A panel of its own
 over Preview (look 2, Sinan's pick C 2026-12-02), so the projects keep the left column's height as teams come.
 
-The Tokens panel's chart is the terminal's sidebar chart over the last seven days, today's bar in the accent, and
+The Tokens panel's chart is the terminal's sidebar chart over the last seven days, its bars made of the projects in
+the colours Stats gives them (statshues.week_of), and
 follows the project picked as that one does (viewmodel.token_ids); today's tokens are its head's count. A panel of
 its own under Projects (Sinan, 2026-12-02), not part of the projects' list: it stays when Projects is closed, keeps
 its height as the list grows, and moves and closes as the other panels do.
@@ -24,24 +26,30 @@ its height as the list grows, and moves and closes as the other panels do.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import html
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from .. import teams, teamwords, tokens
 from .. import viewmodel as VM
 from ..sessions import Exit, Session, folder_key
 from ..store import DashSnapshot
-from . import look, signs
+from . import faces, look, signs
 from .teamgraph import TeamGraph, calls
 from .widgets import text_label
 
+if TYPE_CHECKING:
+    from . import statshues
+
 ROW = 28  # a project's line
-RULE = 10  # the room of the rule under All projects
+RULE = 8  # the room under All projects
 TABLE_MARKS = {"waiting": ("●", look.RED, "one waiting for you"), "open": ("●", look.GREEN, "open"),
                "continue": ("▲", look.AMBER, "one to continue")}  # beside the table
 MARKS = {"needs": ("●", look.RED, "one needs you"), "waiting": ("●", look.GREEN, "one waiting for you"),
@@ -50,13 +58,33 @@ MARKS = {"needs": ("●", look.RED, "one needs you"), "waiting": ("●", look.GR
 WAYS = {"your-turn!": "needs", "your-turn": "waiting", "working": "working"}  # an open session's tone -> its mark
 SIGNS = {"±": (look.AMBER, "changes not committed"), "↑": (look.CYAN, "commits not pushed")}
 LEGEND = ((("needs", "needs you"), ("waiting", "your turn")),
-          (("working", "at work"), ("continue", "to continue")))  # its lines: MARKS (an open one at rest says so in its tip), then git
+          (("working", "at work"), ("continue", "to continue")))  # MARKS (an open one at rest says so in its tip), then git
+GIT_WORDS = "not committed"  # ±; ↑ is said in its line's tip
 TABLE_LEGEND = (("waiting", "your turn"), ("open", "open")), (("continue", "to continue"),)
 TEAM_HINT = "a click: its card on the board"
 NO_TEAMS = "No teams yet: T makes one."
 WEEK_DAYS = 7
-PAST_BAR = look.BAR_MUTED  # the days before today; today's is the accent
+FACE, FACE_STEP = 7.5, 18.0  # a small face's radius, and from one to the next
+SEEN = 8.0  # drawn as one of that size in Space: with its eyes, and as clear
+PRESSING = ("needs", "asks", "stopped", "waiting", "working")  # where not all fit, these have their face first
+LETTERS = 15  # the room of the days' letters under the bars
 COUNTING = "counting…"  # the Tokens panel's count till the first count is in
+
+
+@dataclass(frozen=True)
+class Face:
+    """An open session as Space has it now (graphspace.TeamsSpace.faces), small in its project's line."""
+
+    session: str
+    team: str
+    name: str
+    cli: str
+    state: str
+    tint: str
+
+
+FACE_WORDS = {"needs": "needs your OK", "asks": "asks you something", "waiting": "your turn", "working": "at work",
+              "aside": "a command in the background", "stopped": "stopped"}
 
 
 def tab_tip(view: VM.TeamView) -> str:
@@ -93,11 +121,15 @@ class ProjectList(QWidget):
 
     picked = Signal(str)  # a project's folder key, or VM.ALL_PROJECTS
     left = Signal()
+    face_picked = Signal(str, str)  # a face clicked: its team ('' for a lone one) and its session
 
     def __init__(self, accent: str) -> None:
         super().__init__()
         self.accent = accent
         self.rows: list[VM.ProjectRow] = []
+        self.faces: dict[str, list[Face]] = {}  # folder key -> its open sessions' faces, a team's together, its lead first
+        self.open: dict[str, int] = {}  # folder key -> its open sessions in sight, those without a face too
+        self._face: Face | None = None  # under the pointer
         self.ways: dict[str, str] = {}
         self.in_space = False  # it lies over Space, not beside the table
         self.pick = VM.ALL_PROJECTS
@@ -114,6 +146,17 @@ class ProjectList(QWidget):
         self.rows, self.pick, self.ways = rows, pick, ways
         self.setFixedHeight(int(self.top_of(len(rows))))
         self.update()
+
+    def set_faces(self, worn: dict[str, list[Face]], open_: dict[str, int]) -> None:
+        if (worn, open_) != (self.faces, self.open):
+            self.faces, self.open, self._face = worn, open_, None
+            self.update()
+
+    def counted(self) -> list[tuple[str, str, int]]:
+        """How many projects have each mark: (sign, colour, how many), the most urgent first."""
+        marks = [mark[:2] for row in self.rows if row.key != VM.ALL_PROJECTS and (mark := self.mark(row))]
+        order = [mark[:2] for mark in (MARKS if self.in_space else TABLE_MARKS).values()]
+        return [(*mark, marks.count(mark)) for mark in order if mark in marks]
 
     def mark(self, row: VM.ProjectRow) -> tuple[str, str, str] | None:
         """The sign before it, its colour and what it says; None for none."""
@@ -132,21 +175,23 @@ class ProjectList(QWidget):
 
     def mousePressEvent(self, event) -> None:
         index = self.row_at(event.position().y())
-        if index is not None:
+        if one := self.face_at(event.position()):
+            self.face_picked.emit(one.team, one.session)
+        elif index is not None:
             key = self.rows[index].key
             self.picked.emit(VM.ALL_PROJECTS if key == self.pick else key)
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        nxt = self.row_at(event.position().y())
-        if nxt != self._hovered:
-            self._hovered = nxt
+        nxt, one = self.row_at(event.position().y()), self.face_at(event.position())
+        if (nxt, one) != (self._hovered, self._face):
+            self._hovered, self._face = nxt, one
             self.update()
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event) -> None:
         if self._hovered is not None:
-            self._hovered = None
+            self._hovered = self._face = None
             self.update()
         super().leaveEvent(event)
 
@@ -175,12 +220,18 @@ class ProjectList(QWidget):
     def event(self, event) -> bool:
         if event.type() == QEvent.Type.ToolTip:
             index = self.row_at(event.pos().y())
-            if index is not None:
+            if one := self.face_at(QPointF(event.pos())):
+                QToolTip.showText(event.globalPos(), self.face_tip(one), self)
+            elif index is not None:
                 QToolTip.showText(event.globalPos(), self.tip(self.rows[index]), self)
             else:
                 QToolTip.hideText()
             return True
         return super().event(event)
+
+    def face_tip(self, one: Face) -> str:
+        whose = f"{one.name} of team {one.team}" if one.team else one.name
+        return f"{whose}: {FACE_WORDS.get(one.state, 'open')}. A click picks this session"
 
     def tip(self, row: VM.ProjectRow) -> str:
         words = [f"{row.count} session{'s' if row.count != 1 else ''} in sight"]
@@ -192,59 +243,84 @@ class ProjectList(QWidget):
         what = "a click shows every project again" if row.key == self.pick else "a click shows only its sessions"
         return f"{row.name}: {' · '.join(words)}. {what}"
 
+    def places(self, index: int) -> tuple[list[tuple[QPointF, Face]], int, float]:
+        """A line's faces (each with its middle), how many more there are than fit, and where its words must end."""
+        row = self.rows[index]
+        faces_, middle = self.faces.get(row.key, []), self.top_of(index) + ROW / 2
+        right = self.width() - 10.0
+        plain = QFontMetricsF(look.ui_font(9))
+        git = sum(plain.horizontalAdvance(sign) + 4 for sign in row.git) + (4 if row.git else 0)
+        some = self.open.get(row.key, 0)
+        if not faces_:
+            return [], 0, right - QFontMetricsF(look.font(8.2)).horizontalAdvance(str(row.count)) - 4 - git
+        name = QFontMetricsF(look.ui_font(9, True)).horizontalAdvance(row.name) + 10
+        left = 12.0 + signs.room_for(plain)
+        room = right - left - git - min(name, max(56.0, (right - left - git) * 0.5))  # a long name gives up half at most
+        more_w = QFontMetricsF(look.font(8.2)).horizontalAdvance(f"+{some}") + 3
+        fit = max(1, int(room / FACE_STEP))
+        if some > min(fit, len(faces_)):
+            fit = max(1, min(len(faces_), int((room - more_w) / FACE_STEP)))
+        shown = faces_[:fit]
+        if len(shown) < len(faces_):  # no room for all: those that want something of you first, in the same order still
+            first = sorted(faces_, key=lambda one: PRESSING.index(one.state) if one.state in PRESSING else len(PRESSING))[:fit]
+            shown = [one for one in faces_ if one in first]
+        more = max(0, some - len(shown))
+        end = right - (more_w if more else 0)
+        spots = [(QPointF(end - FACE - (len(shown) - 1 - k) * FACE_STEP, middle), one) for k, one in enumerate(shown)]
+        return spots, more, spots[0][0].x() - FACE - 5 - git
+
+    def face_at(self, at: QPointF) -> Face | None:
+        index = self.row_at(at.y())
+        if index is None:
+            return None
+        return next((one for spot, one in self.places(index)[0] if abs(at.x() - spot.x()) <= FACE_STEP / 2), None)
+
     def paintEvent(self, event) -> None:
-        """Obsidian Hairline project list: active/urgent projects stand out, quiet ones recede,
-        picked row gets a warm subtle tint and accent edge."""
+        """A line a project: its mark, its name, git's signs, and the faces of its open sessions as Space has them; one
+        with none open has its number of sessions, quiet. The picked line is a band with the accent's edge."""
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         plain, bold, mono = look.ui_font(9), look.ui_font(9, True), look.font(8.2)
-        fm, mm = QFontMetricsF(plain), QFontMetricsF(mono)
+        fm = QFontMetricsF(plain)
         width = self.width()
-        accent_col = QColor(self.accent)
-        tint_fill = QColor(accent_col.red(), accent_col.green(), accent_col.blue(), 26)
-        tint_edge = QColor(accent_col.red(), accent_col.green(), accent_col.blue(), 90)
         for index, row in enumerate(self.rows):
             top = self.top_of(index)
             box = QRectF(0, top, width, ROW)
             picked = row.key == self.pick
             first = row.key == VM.ALL_PROJECTS
-            active = row.mark in ("waiting", "open")
+            loud = first or picked or row.mark in ("waiting", "open")
             if picked:
-                p.setPen(QPen(accent_col if self.hasFocus() else tint_edge, 1.0))
-                p.setBrush(tint_fill)
-                p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(accent_col)
-                p.drawRoundedRect(QRectF(4, top + 6.5, 2.5, ROW - 13), 1.25, 1.25)
+                band = QColor(self.accent)
+                p.setPen(QPen(QColor(self.accent), 1.0) if self.hasFocus() else Qt.PenStyle.NoPen)
+                band.setAlpha(28)
+                p.setBrush(band)
+                p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
+                p.fillRect(QRectF(0, top + 5, 2, ROW - 10), QColor(self.accent))
             elif index == self._hovered:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(look.HOVER))
-                p.drawRoundedRect(box.adjusted(0.5, 1.5, -2.5, -1.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
-            right = box.right() - 8
+                p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
+            spots, more, end = self.places(index)
             p.setFont(mono)
-            count = str(row.count)
-            count_w = mm.horizontalAdvance(count)
-            if picked or active or first:
-                pill_w = max(20.0, count_w + 10.0)
-                pill_h = 16.0
-                pill_rect = QRectF(right - pill_w, top + (ROW - pill_h) / 2, pill_w, pill_h)
-                p.setPen(QPen(QColor(look.LINE), 1.0))
-                p.setBrush(QColor(look.RAISED if picked else look.GLASS))
-                p.drawRoundedRect(pill_rect, look.RADIUS_SMALL, look.RADIUS_SMALL)
-                p.setPen(QColor(look.TEXT if (picked or row.mark == "waiting") else look.QUIET))
-                p.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, count)
-                right -= pill_w + (6 if row.git else 0)
-            else:
-                p.setPen(QColor(look.DIM))
-                p.drawText(QRectF(right - count_w, top, count_w + 1, ROW), Qt.AlignmentFlag.AlignVCenter, count)
-                right -= count_w + (6 if row.git else 0)
+            numbers = QRectF(0, top, width - 10, ROW)
+            right = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            if not spots:
+                p.setPen(QColor(look.TEXT if picked or first else look.DIM))
+                p.drawText(numbers, right, str(row.count))
+            elif more:
+                p.setPen(QColor(look.QUIET))
+                p.drawText(numbers, right, f"+{more}")
+            for spot, one in spots:
+                faces.head(p, spot, FACE, one.cli, one.tint, one.state, seen=SEEN)
+                faces.eyes(p, spot, FACE, one.state, seen=SEEN)
+                if one == self._face:
+                    faces.edge(p, spot, FACE + 1.6, one.cli, look.TEXT, 255.0, 1.2)
             p.setFont(plain)
-            for sign in reversed(row.git):
-                colour = SIGNS.get(sign, (look.MUTED, ""))[0]
-                sign_w = fm.horizontalAdvance(sign)
-                p.setPen(QColor(colour))
-                p.drawText(QRectF(right - sign_w, top, sign_w + 1, ROW), Qt.AlignmentFlag.AlignVCenter, sign)
-                right -= sign_w + 2
+            x = end + 4
+            for sign in row.git:
+                p.setPen(QColor(SIGNS.get(sign, (look.MUTED, ""))[0]))
+                p.drawText(QRectF(x, top, fm.horizontalAdvance(sign) + 1, ROW), Qt.AlignmentFlag.AlignVCenter, sign)
+                x += fm.horizontalAdvance(sign) + 4
             left = 12.0
             if mark := self.mark(row):
                 glyph, colour, _ = mark
@@ -252,18 +328,12 @@ class ProjectList(QWidget):
                 signs.draw(p, glyph, left + s / 2, top + ROW / 2, s, colour)
             if not first:
                 left += signs.room_for(fm)
-            p.setFont(bold if (first or picked or row.mark == "waiting") else plain)
-            name_colour = (
-                self.accent if (picked and not first)
-                else look.TEXT if (first or active or row.mark == "continue" or index == self._hovered)
-                else look.MUTED
-            )
-            p.setPen(QColor(name_colour))
-            room = right - left - 8
-            p.drawText(QRectF(left, top, max(0.0, room), ROW), Qt.AlignmentFlag.AlignVCenter,
-                       QFontMetricsF(p.font()).elidedText(row.name, Qt.TextElideMode.ElideRight, max(0.0, room)))
-            if first and len(self.rows) > 1:
-                p.fillRect(QRectF(8, top + ROW + RULE / 2 - 0.5, width - 16, 1), QColor(look.SUBLINE))
+            p.setFont(bold if loud else plain)
+            p.setPen(QColor(self.accent if picked and not first
+                            else look.TEXT if loud or row.mark == "continue" or index == self._hovered else look.MUTED))
+            room = max(0.0, end - left - 2)
+            p.drawText(QRectF(left, top, room, ROW), Qt.AlignmentFlag.AlignVCenter,
+                       QFontMetricsF(p.font()).elidedText(row.name, Qt.TextElideMode.ElideRight, room))
         p.end()
 
 
@@ -288,23 +358,25 @@ class Legend(QWidget):
         """Lay out mark items + atomic git suffix into rows that wrap instead of clipping off the right."""
         max_x = max(80.0, float(width) - 8.0)
         mark_pad = signs.room_for(fm) - 2
-        git_w = sum(fm.horizontalAdvance(sign) + 4 for sign in SIGNS) + 2 + fm.horizontalAdvance("git")
+        git_w = fm.horizontalAdvance("±") + 4 + fm.horizontalAdvance(GIT_WORDS)
         groups: list[list[tuple[str, float, object]]] = [
             [("mark", mark_pad + fm.horizontalAdvance(words), (mark, words)) for mark, words in items]
             for items in (LEGEND if self.in_space else TABLE_LEGEND)
         ]
         groups[-1].append(("git", git_w, None))
+        if self.in_space:  # flowing: a line takes as many as fit
+            groups = [[item for group in groups for item in group]]
         rows: list[list[tuple[str, float, object]]] = []
         for group in groups:
-            x = 8.0
+            x = 12.0
             row: list[tuple[str, float, object]] = []
             for kind, item_w, payload in group:
                 if row and x + item_w > max_x:
                     rows.append(row)
                     row = []
-                    x = 8.0
+                    x = 12.0
                 row.append((kind, x, payload))
-                x += item_w + 14.0
+                x += item_w + 11.0
             if row:
                 rows.append(row)
         return rows
@@ -339,13 +411,10 @@ class Legend(QWidget):
                     p.setPen(QColor(look.QUIET))
                     p.drawText(QPointF(x + signs.room_for(fm) - 2, baseline), words)
                 else:
-                    gx = x
-                    for sign, (colour, _) in SIGNS.items():
-                        p.setPen(QColor(colour))
-                        p.drawText(QPointF(gx, baseline), sign)
-                        gx += fm.horizontalAdvance(sign) + 4
+                    p.setPen(QColor(SIGNS["±"][0]))
+                    p.drawText(QPointF(x, baseline), "±")
                     p.setPen(QColor(look.QUIET))
-                    p.drawText(QPointF(gx + 2, baseline), "git")
+                    p.drawText(QPointF(x + fm.horizontalAdvance("±") + 4, baseline), GIT_WORDS)
         p.end()
 
 
@@ -515,25 +584,31 @@ def _build_summary(days: list[VM.DayTokens], details: list[tokens.Tokens], where
 
 
 class WeekChart(QWidget):
-    """Tokens a day over the week, a bar a day, today's in the accent, the day's letters under them."""
+    """Tokens a day over the week, a bar a day, made of its projects in Stats' colours (statshues.week_of), the small
+    ones together in grey; the days' letters under them, today's bright. With the pointer on a part its project stays
+    lit in every day and the rest goes quiet; what it is goes to `pointed` and into the tip."""
+
+    pointed = Signal(str, str)  # a part's colour and words; '' and '' off them
 
     def __init__(self, accent: str) -> None:
         super().__init__()
         self.accent = accent
         self.days: list[VM.DayTokens] = []
+        self.parts: list[list[tuple[str, str, int]]] = []  # by day: (colour, project, tokens), from the bottom up
         self._details: list[tokens.Tokens] = []
         self.where = ""  # the project counted, when one is picked
         self._hovered: int | None = None
+        self._part: tuple[str, str] | None = None  # the colour and project under the pointer
         self.setMinimumHeight(64)  # taller in a taller Tokens panel
         self.setMouseTracking(True)
 
-    def set(self, days: list[VM.DayTokens], where: str = "",
-            details: list[tokens.Tokens] | None = None) -> None:
+    def set(self, days: list[VM.DayTokens], where: str = "", details: list[tokens.Tokens] | None = None,
+            parts: list[list[tuple[str, str, int]]] | None = None) -> None:
         next_details = list(details) if details is not None else []
-        if (days, where, next_details) != (self.days, self.where, self._details):
-            self.days, self.where, self._details = days, where, next_details
-            if self._hovered is not None and not (0 <= self._hovered < len(days)):
-                self._hovered = None
+        parts = parts or []
+        if (days, where, next_details, parts) != (self.days, self.where, self._details, self.parts):
+            self.days, self.where, self._details, self.parts = days, where, next_details, parts
+            self._point(None, None)
             self.update()
 
     def bar_at(self, x: float) -> int | None:
@@ -542,22 +617,62 @@ class WeekChart(QWidget):
         index = int(x / (self.width() / len(self.days)))
         return index if 0 <= index < len(self.days) else None
 
+    def boxes(self, index: int) -> list[tuple[QRectF, str, str, int]]:
+        """A day's parts as they are drawn: (where, colour, project, tokens), from the bottom up."""
+        most = max((entry.total for entry in self.days), default=0)
+        entry = self.days[index]
+        if entry.total <= 0:
+            return []
+        step, base = self.width() / len(self.days), self.height() - LETTERS
+        high = max(3.0, (base - 2.0) * entry.total / most)
+        parts = (self.parts[index] if index < len(self.parts) else []) or [(look.BAR_MUTED, self.where, entry.total)]
+        out, y = [], base
+        for k, (colour, name, much) in enumerate(parts):
+            part = high * much / entry.total
+            gap = 1.0 if k < len(parts) - 1 and part > 2.0 else 0.0
+            out.append((QRectF(index * step + step * 0.18, y - part + gap, step * 0.64, part - gap), colour, name, much))
+            y -= part
+        return out
+
+    def part_at(self, at: QPointF) -> tuple[int, str, str, int] | None:
+        """(day, colour, project, tokens) under the pointer; a thin part is found a little beside it too."""
+        index = self.bar_at(at.x())
+        if index is None:
+            return None
+        near = [(abs(at.y() - box.center().y()) - box.height() / 2, k) for k, (box, *_) in enumerate(self.boxes(index))
+                if box.left() - 2 <= at.x() <= box.right() + 2]
+        if not near or min(near)[0] > 3.0:
+            return None
+        _, colour, name, much = self.boxes(index)[min(near)[1]]
+        return index, colour, name, much
+
+    def _point(self, index: int | None, found: tuple[int, str, str, int] | None) -> None:
+        part = None if found is None else (found[1], found[2])
+        if (index, part) == (self._hovered, self._part):
+            return
+        self._hovered, self._part = index, part
+        if index is None:
+            self.pointed.emit("", "")
+        elif found is None or not found[2]:
+            self.pointed.emit("", f"{self.day_words(index)} · {tokens.human(self.days[index].total)}")
+        else:
+            self.pointed.emit(found[1], f"{found[2]} · {tokens.human(found[3])} · {self.day_words(index)}")
+        self.update()
+
     def mouseMoveEvent(self, event) -> None:
-        hovered = self.bar_at(event.position().x())
-        if hovered != self._hovered:
-            self._hovered = hovered
-            self.update()
+        self._point(self.bar_at(event.position().x()), self.part_at(event.position()))
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event) -> None:
-        if self._hovered is not None:
-            self._hovered = None
-            self.update()
+        self._point(None, None)
         super().leaveEvent(event)
+
+    def day_words(self, index: int) -> str:
+        day = self.days[index].day
+        return "today" if day == date.today() else f"{day:%a} {day.day} {day:%b}"
 
     def tip(self, index: int) -> str:
         entry = self.days[index]
-        when = "today" if entry.day == date.today() else f"{entry.day:%a} {entry.day.day} {entry.day:%b}"
         where = f" in {self.where}" if self.where else ""
         week_total = sum(d.total for d in self.days)
         extras: list[str] = []
@@ -570,13 +685,27 @@ class WeekChart(QWidget):
             if det.cache_read > 0 and det.total > 0:
                 extras.append(f"{round(100 * det.cache_read / det.total)}% cache")
         detail = f" ({' · '.join(extras)})" if extras else ""
-        return f"{when}{detail}: {tokens.human(entry.total)} tokens{where}"
+        return f"{self.day_words(index)}{detail}: {tokens.human(entry.total)} tokens{where}"
+
+    def tip_at(self, at: QPointF) -> str:
+        """The part under the pointer, its day, and how the days are: the average and the most."""
+        index = self.bar_at(at.x())
+        if index is None:
+            return ""
+        lines = [self.tip(index)]
+        found = self.part_at(at)
+        if found is not None and found[2] and not self.where:
+            lines.insert(0, f"{found[2]}: {tokens.human(found[3])} tokens, {round(100 * found[3] / self.days[index].total)}% of the day")
+        most = max(self.days, key=lambda entry: entry.total)
+        if most.total > 0:
+            average = round(sum(entry.total for entry in self.days) / len(self.days))
+            lines.append(f"average {tokens.human(average)} a day · peak {tokens.human(most.total)}, {self.day_words(self.days.index(most))}")
+        return "\n".join(lines)
 
     def event(self, event) -> bool:
         if event.type() == QEvent.Type.ToolTip:
-            index = self.bar_at(event.pos().x())
-            if index is not None:
-                QToolTip.showText(event.globalPos(), self.tip(index), self)
+            if words := self.tip_at(QPointF(event.pos())):
+                QToolTip.showText(event.globalPos(), words, self)
             else:
                 QToolTip.hideText()
             return True
@@ -586,80 +715,21 @@ class WeekChart(QWidget):
         if not self.days:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w = float(self.width())
-        h = float(self.height())
-        most = max(entry.total for entry in self.days)
-        avg_val = sum(entry.total for entry in self.days) / len(self.days)
-        top_pad = 14.0 if h >= 64 else 2.0
-        room = h - 16.0
-        bar_area = max(8.0, room - top_pad)
-
-        # Compact top readout: hovered day & count, or 7d daily avg + peak
-        if top_pad >= 12.0:
-            small = look.font(7.0)
-            p.setFont(small)
-            fm_s = QFontMetricsF(small)
-            left_txt = ""
-            left_col = look.MUTED
-            if self._hovered is not None and 0 <= self._hovered < len(self.days):
-                hovered = self.days[self._hovered]
-                day_lbl = "today" if hovered.day == date.today() else f"{hovered.day:%a}"
-                left_txt = f"{day_lbl} · {tokens.human(hovered.total)}"
-                left_col = self.accent if self._hovered == len(self.days) - 1 else look.TEXT
-            elif avg_val > 0:
-                left_txt = f"avg {tokens.human(round(avg_val))}/d"
-            right_txt = f"peak {tokens.human(most)}" if most > 0 else ""
-            left_w = fm_s.horizontalAdvance(left_txt) if left_txt else 0.0
-            right_w = fm_s.horizontalAdvance(right_txt) if right_txt else 0.0
-            if left_txt:
-                p.setPen(QColor(left_col))
-                p.drawText(QRectF(2.0, 0.0, w - 4.0, top_pad), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, left_txt)
-            if right_txt and (not left_txt or left_w + right_w + 10.0 < w):
-                p.setPen(QColor(look.MUTED))
-                p.drawText(QRectF(2.0, 0.0, w - 4.0, top_pad), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, right_txt)
-
-        # Subtle baseline and 7-day average guide
-        p.fillRect(QRectF(2.0, room, max(0.0, w - 4.0), 1.0), QColor(look.LINE))
-        if most > 0 and avg_val > 0 and bar_area >= 22.0:
-            avg_y = room - (bar_area * avg_val / most)
-            p.setPen(QPen(QColor(look.TRACK), 1.0, Qt.PenStyle.DashLine))
-            p.drawLine(QPointF(2.0, avg_y), QPointF(max(2.0, w - 2.0), avg_y))
-
-        p.setFont(look.font(7))
-        step = w / len(self.days)
+        step, base = self.width() / len(self.days), self.height() - LETTERS
+        letters = look.font(7), look.font(7, True)
         for index, entry in enumerate(self.days):
-            last = index == len(self.days) - 1
-            hovered = index == self._hovered
-            bar_x = index * step + step * 0.20
-            bar_w = max(4.0, step * 0.60)
-            # Subtle recessed column track for clean architectural rhythm
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(255, 255, 255, 9 if hovered else 5))
-            p.drawRoundedRect(QRectF(bar_x, top_pad + 2.0, bar_w, max(4.0, bar_area - 2.0)), 2.5, 2.5)
-            if entry.total > 0 and most > 0:
-                high = max(bar_area * entry.total / most, 3.0)
-                bar_rect = QRectF(bar_x, room - high, bar_w, high)
-                grad = QLinearGradient(bar_rect.topLeft(), bar_rect.bottomLeft())
-                if last:
-                    top_c = QColor(self.accent).lighter(122 if hovered else 112)
-                    bot_c = QColor(self.accent).darker(118)
-                elif hovered:
-                    top_c = QColor(look.TEXT)
-                    bot_c = QColor(look.QUIET)
-                else:
-                    top_c = QColor("#585866")
-                    bot_c = QColor("#363640")
-                grad.setColorAt(0.0, top_c)
-                grad.setColorAt(1.0, bot_c)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(grad)
-                p.drawRoundedRect(bar_rect, 2.5, 2.5)
-            else:
-                p.setBrush(QColor(look.MUTED if hovered else look.LINE))
-                p.drawRoundedRect(QRectF(bar_x, room - 2.0, bar_w, 2.0), 1.0, 1.0)
-            p.setPen(QColor(self.accent if last else look.TEXT if hovered else look.DIM))
-            p.drawText(QRectF(index * step, room + 2, step, 14), Qt.AlignmentFlag.AlignCenter, f"{entry.day:%a}"[:2])
+            last, hovered = index == len(self.days) - 1, index == self._hovered
+            boxes = self.boxes(index)
+            if not boxes:
+                p.fillRect(QRectF(index * step + step * 0.18, base - 1.0, step * 0.64, 1.0), QColor(look.LINE))
+            for box, colour, name, _ in boxes:
+                ink = QColor(colour)
+                if self._part is not None and self._part != (colour, name):
+                    ink.setAlpha(80)
+                p.fillRect(box, ink)
+            p.setFont(letters[last])
+            p.setPen(QColor(look.TEXT if last or hovered else look.DIM))
+            p.drawText(QRectF(index * step, base + 2, step, LETTERS - 2), Qt.AlignmentFlag.AlignCenter, f"{entry.day:%a}"[:2])
         p.end()
 
 
@@ -669,6 +739,8 @@ class Rail(QScrollArea):
     def __init__(self, accent: str) -> None:
         super().__init__()
         self.setObjectName("rail")
+        self._open: dict[str, str] = {}  # an open session in sight -> its project's folder key
+        self._faces: list[Face] = []
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -690,6 +762,20 @@ class Rail(QScrollArea):
     def set(self, snap: DashSnapshot, project: str, show_hidden: bool = False) -> None:
         shown = VM.in_sight(snap.sessions.values(), lambda s: s.session_id in snap.hidden, show_hidden)
         self.projects.set(project_rows(snap, show_hidden), project, project_ways(shown))
+        self._open = {s.session_id: folder_key(s.cwd) or "?" for s in shown if s.exit is Exit.RUNNING}
+        self._share_faces()
+
+    def set_faces(self, worn: list[Face]) -> None:
+        """Space's faces as they are now: each goes to its session's project."""
+        self._faces = worn
+        self._share_faces()
+
+    def _share_faces(self) -> None:
+        by_project: dict[str, list[Face]] = {}
+        for one in self._faces:
+            if key := self._open.get(one.session):
+                by_project.setdefault(key, []).append(one)
+        self.projects.set_faces(by_project, dict(Counter(self._open.values())))
 
     def set_in_space(self, on: bool) -> None:
         """Over Space the marks are Space's colours, beside the table the table's."""
@@ -735,8 +821,20 @@ class TokensPanel(QWidget):
         self.summary_lbl.setObjectName("tokens-summary")
         self.summary_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.summary_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.usual_lbl = text_label("", look.MUTED, 7.6)  # today against the days before it
+        self.usual_lbl.setObjectName("tokens-usual")
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 0, 0, 0)
+        foot.setSpacing(6)
+        foot.addWidget(self.summary_lbl, 1)
+        foot.addWidget(self.usual_lbl)
         self.summary_lbl.hide()
-        column.addWidget(self.summary_lbl)
+        self.usual_lbl.hide()
+        column.addLayout(foot)
+        self.week.pointed.connect(self._say_part)
+        self._said = ("", "")  # what the pointer is on, in the footer's place
+        self.had: dict[str, str] = {}  # a project's hue once given, the same in the window's stats (statshues.tints_of)
+        self._hues: tuple[tokens.Report, tuple, statshues.Week] | None = None  # what it was made of, the week by project
         self.count = COUNTING
         self.summary = TokenSummary()
         self._summary_full = ""
@@ -747,13 +845,26 @@ class TokensPanel(QWidget):
         show = bool(self._summary_full) and self.height() >= 86
         if self.summary_lbl.isVisible() != show:
             self.summary_lbl.setVisible(show)
+        colour, said = self._said
+        words = said or self._summary_full
+        fm, avail = QFontMetricsF(self.summary_lbl.font()), max(40.0, float(self.width() - 12))
+        delta = self.summary.delta_pct
+        usual = f"{delta:+d}% to usual" if delta is not None and not said else ""
+        if usual and fm.horizontalAdvance(words) + fm.horizontalAdvance(usual) + 12 > avail:
+            usual = f"{delta:+d}%"  # narrow: its tip says to what
+        self.usual_lbl.setText(usual)
+        self.usual_lbl.setToolTip("Today against the average of the six days before it")
+        self.usual_lbl.setVisible(show and bool(usual))
         if show:
-            avail = max(40.0, float(self.width() - 12))
-            elided = QFontMetricsF(self.summary_lbl.font()).elidedText(
-                self._summary_full, Qt.TextElideMode.ElideRight, avail,
-            )
-            if elided != self.summary_lbl.text():
-                self.summary_lbl.setText(elided)
+            avail -= fm.horizontalAdvance(usual) + 8 if usual else 0
+            words = html.escape(fm.elidedText(words, Qt.TextElideMode.ElideRight, avail - (12 if colour else 0)))
+            text = f"<span style='color:{colour}'>■</span> <span style='color:{look.TEXT}'>{words}</span>" if colour else words
+            if text != self.summary_lbl.text():
+                self.summary_lbl.setText(text)
+
+    def _say_part(self, colour: str, words: str) -> None:
+        self._said = colour, words
+        self._sync_footer_visibility()
 
     def minimumSizeHint(self) -> QSize:
         base = super().minimumSizeHint()
@@ -767,7 +878,18 @@ class TokensPanel(QWidget):
         self.stats_requested.emit()
         super().mouseDoubleClickEvent(event)
 
-    def set(self, snap: DashSnapshot, project: str, where: str = "") -> None:
+    def _by_project(self, snap: DashSnapshot, tints: Mapping[str, str]) -> statshues.Week:
+        """The week by project in Stats' colours; made again only for a new count, or when a team's tint changed."""
+        from . import statshues  # not at the top: it needs graphspace, which needs this file
+
+        report, made_of = snap.report, (len(snap.sessions), dict(tints))
+        if self._hues is None or self._hues[0] is not report or self._hues[1] != made_of:
+            crews = [(team.name, team.folder, team.tokens) for team in snap.view.teams if team.folder]
+            self._hues = report, made_of, statshues.week_of(report, snap.sessions, crews, tints, self.had, WEEK_DAYS)
+        return self._hues[2]
+
+    def set(self, snap: DashSnapshot, project: str, where: str = "", tints: Mapping[str, str] | None = None) -> None:
+        """tints: a team's name -> its colour in Space."""
         report = snap.report
         if report is None:
             if self._last_key != (None, "", ""):
@@ -780,14 +902,19 @@ class TokensPanel(QWidget):
                 self._sync_footer_visibility()
                 self.setToolTip(f"Tokens a day, the last {WEEK_DAYS}")
             return
-        key = (id(report), project, where, len(snap.sessions))
+        key = (id(report), project, where, len(snap.sessions), tuple(sorted((tints or {}).items())))
         if key == self._last_key:
             return
         self._last_key = key
         ids = VM.token_ids(report, snap.sessions, project)
         daily_uses = report.daily(ids)[-WEEK_DAYS:]
         days = VM.week_tokens(report, ids, WEEK_DAYS)
-        self.week.set(days, where, daily_uses)
+        week = self._by_project(snap, tints or {})
+        parts = week.days
+        if ids is not None:  # one project's: all in its colour
+            hue = week.hues.get(project, look.BAR_MUTED)
+            parts = [[(hue, where, entry.total)] if entry.total else [] for entry in days]
+        self.week.set(days, where, daily_uses, parts)
         summary = _build_summary(days, daily_uses, where)
         self.summary = summary
         self.count = f"today {tokens.human(summary.today)}" + (f" · {where}" if where else "")

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -31,8 +31,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import clis
-from . import bitpet, faces, look
-from .rail import Rail
+from . import bitpet, faces, look, signs
+from .rail import COUNTING, Rail
 from .spaceshapes import ShapeRow
 
 GLASS_HOVER = look.LIFTED
@@ -49,6 +49,8 @@ SCROLLBAR_CSS = (
 MARGIN = 12
 SKY_TOP = 64  # clean runway above LeftHud / ActivityHud / RightHud for Bit
 LEFT_WIDTH = 248
+TOKENS_TALL, TOKENS_LOW = 136, 90  # the week's bars with their footer: with room, and in a low window
+ANY = 100_000  # as tall as it likes
 ACTIVITY_WIDTH = 296
 RIGHT_WIDTH = 376
 
@@ -139,6 +141,55 @@ def _hud_button(text: str, accent: str = "", primary: bool = False, mono: bool =
     return btn
 
 
+class ProjectsPill(QPushButton):
+    """Projects folded: how many there are, and how many of them have each mark (rail.ProjectList.counted)."""
+
+    def __init__(self) -> None:
+        super().__init__("»  Projects")  # its words for a screen reader; what is seen is painted
+        self.number = ""
+        self.marks: list[tuple[str, str, int]] = []
+        self.setFont(look.ui_font(9.0, bold=True))
+
+    def set(self, number: int, marks: list[tuple[str, str, int]]) -> None:
+        if (str(number), marks) != (self.number, self.marks):
+            self.number, self.marks = str(number), marks
+            self.setText(f"»  Projects {number}")
+            self.updateGeometry()
+            self.update()
+
+    def _run(self, p: QPainter | None) -> float:
+        """Its parts one beside the other, painted on p; where they end."""
+        bold, plain = QFontMetricsF(self.font()), QFontMetricsF(look.ui_font(8.8))
+        middle, x = self.height() / 2, 12.0
+        for words, colour, gap in (("»", look.MUTED, 8), ("Projects", look.TEXT, 5), (self.number, look.MUTED, 10)):
+            if p is not None:
+                p.setFont(self.font())
+                p.setPen(QColor(colour))
+                p.drawText(QPointF(x, middle - bold.height() / 2 + bold.ascent()), words)
+            x += bold.horizontalAdvance(words) + gap
+        for sign, colour, much in self.marks:
+            if p is not None:
+                signs.draw(p, sign, x + 5, middle, 11, colour)
+                p.setFont(look.ui_font(8.8))
+                p.setPen(QColor(look.TEXT))
+                p.drawText(QPointF(x + 13, middle - plain.height() / 2 + plain.ascent()), str(much))
+            x += 13 + plain.horizontalAdvance(str(much)) + 9
+        return x
+
+    def sizeHint(self) -> QSize:
+        return QSize(int(self._run(None)) + 2, 34)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.underMouse():
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(look.HOVER))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), look.RADIUS_SMALL, look.RADIUS_SMALL)
+        self._run(p)
+        p.end()
+
+
 class LeftHud(GlassCard):
     """Left floating frosted-glass capsule holding Projects + foldable Tokens; collapses to a pill."""
 
@@ -157,17 +208,11 @@ class LeftHud(GlassCard):
         self.root.setSpacing(0)
 
         # Collapsed button
-        self.pill = QPushButton("»  Projects")
+        self.pill = ProjectsPill()
         self.pill.setObjectName("canvas-left-pill")
         self.pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.pill.setFont(look.ui_font(9.0, bold=True))
         self.pill.setToolTip("Expand Projects & Tokens ([)")
-        self.pill.setStyleSheet(
-            f"QPushButton#canvas-left-pill {{ background: transparent; color: {look.TEXT};"
-            f" border: none; padding: 8px 12px; text-align: left; }}"
-            f"QPushButton#canvas-left-pill:hover {{ background: {look.HOVER}; border-radius: {look.RADIUS_SMALL}px; }}"
-        )
         self.pill.clicked.connect(self.toggle_collapsed)
         self.pill.hide()
         self.root.addWidget(self.pill)
@@ -176,19 +221,18 @@ class LeftHud(GlassCard):
         self.expanded = QWidget()
         self.expanded.setStyleSheet("background: transparent;")
         col = QVBoxLayout(self.expanded)
-        col.setContentsMargins(10, 9, 10, 10)
-        col.setSpacing(8)
+        col.setContentsMargins(0, 10, 0, 10)
+        col.setSpacing(0)
 
         head = QHBoxLayout()
-        head.setContentsMargins(2, 0, 0, 0)
+        head.setContentsMargins(14, 0, 8, 0)
         self.title = QLabel("PROJECTS")
         self.title.setFont(look.font(8.2, bold=True))
         self.title.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.7px; background: transparent;")
         self.proj_count = QLabel("")
         self.proj_count.setFont(look.font(8.0, bold=True))
         self.proj_count.setStyleSheet(
-            f"color: {look.TEXT}; background: {look.RAISED}; border: 1px solid {look.LINE};"
-            f" border-radius: {look.RADIUS_SMALL}px; padding: 1px 6px;"
+            f"color: {look.TEXT}; background: transparent;"
         )
         self.collapse_btn = QToolButton()
         self.collapse_btn.setObjectName("canvas-left-collapse")
@@ -199,9 +243,9 @@ class LeftHud(GlassCard):
         self.collapse_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.collapse_btn.setToolTip("Collapse sidebar ([)")
         self.collapse_btn.setStyleSheet(
-            f"QToolButton {{ background: {look.RAISED}; color: {look.MUTED}; border: 1px solid {look.LINE};"
+            f"QToolButton {{ background: transparent; color: {look.MUTED}; border: none;"
             f" border-radius: {look.RADIUS_SMALL}px; }}"
-            f"QToolButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; }}"
+            f"QToolButton:hover {{ background: {look.HOVER}; color: {look.TEXT}; }}"
         )
         self.collapse_btn.clicked.connect(self.toggle_collapsed)
         head.addWidget(self.title)
@@ -213,19 +257,18 @@ class LeftHud(GlassCard):
         self.head = head
 
         self.rail_slot = QVBoxLayout()
-        self.rail_slot.setContentsMargins(0, 0, 0, 0)
+        self.rail_slot.setContentsMargins(4, 0, 2, 0)
         self.rail_slot.setSpacing(0)
         col.addLayout(self.rail_slot, 1)
 
-        # Flat inset Tokens section
+        # Tokens, under a hairline from edge to edge
         tok_card = QFrame()
         tok_card.setObjectName("canvas-tokens-card")
         tok_card.setStyleSheet(
-            f"QFrame#canvas-tokens-card {{ background: #101013;"
-            f" border: 1px solid {look.LINE}; border-radius: {look.RADIUS_SMALL}px; }}"
+            f"QFrame#canvas-tokens-card {{ background: transparent; border: none; border-top: 1px solid {look.LINE}; }}"
         )
         tok_col = QVBoxLayout(tok_card)
-        tok_col.setContentsMargins(8, 6, 8, 6)
+        tok_col.setContentsMargins(5, 9, 8, 0)
         tok_col.setSpacing(4)
 
         tok_head = QHBoxLayout()
@@ -240,20 +283,12 @@ class LeftHud(GlassCard):
         self.tokens_btn.setToolTip("Collapse or expand weekly tokens chart")
         self.tokens_btn.setStyleSheet(
             f"QToolButton {{ background: transparent; color: {look.MUTED}; border: none; padding: 2px 2px; }}"
-            f"QToolButton:hover {{ color: {accent}; }}"
+            f"QToolButton:hover {{ color: {look.TEXT}; }}"
         )
         self.tokens_btn.clicked.connect(self.toggle_tokens)
-        self.tokens_delta = QLabel("")
-        self.tokens_delta.setObjectName("canvas-tokens-delta")
-        self.tokens_delta.setFont(look.font(7.4, bold=True))
-        self.tokens_delta.setStyleSheet(
-            f"color: {look.MUTED}; background: {look.RAISED}; border: 1px solid {look.LINE};"
-            f" border-radius: 2px; padding: 0px 4px;"
-        )
-        self.tokens_delta.hide()
         self.tokens_count = QLabel("")
-        self.tokens_count.setFont(look.font(8.3, bold=True))
-        self.tokens_count.setStyleSheet(f"color: {accent}; background: transparent;")
+        self.tokens_count.setFont(look.ui_font(9, bold=True))
+        self.tokens_count.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
         self.tokens_stats_btn = QToolButton()
         self.tokens_stats_btn.setObjectName("canvas-tokens-stats")
         self.tokens_stats_btn.setText("↗")
@@ -263,24 +298,24 @@ class LeftHud(GlassCard):
         self.tokens_stats_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.tokens_stats_btn.setToolTip("Open detailed token & usage stats (u)")
         self.tokens_stats_btn.setStyleSheet(
-            f"QToolButton {{ background: {look.RAISED}; color: {look.MUTED}; border: 1px solid {look.LINE};"
+            f"QToolButton {{ background: transparent; color: {look.MUTED}; border: none;"
             f" border-radius: {look.RADIUS_SMALL}px; }}"
-            f"QToolButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; border-color: {accent}; }}"
+            f"QToolButton:hover {{ background: {look.HOVER}; color: {look.TEXT}; }}"
         )
         self.tokens_stats_btn.clicked.connect(self.stats_requested)
         tok_head.addWidget(self.tokens_btn)
         tok_head.addStretch(1)
-        tok_head.addWidget(self.tokens_delta)
         tok_head.addWidget(self.tokens_count)
         tok_head.addWidget(self.tokens_stats_btn)
         tok_col.addLayout(tok_head)
+        self.tokens_head = tok_head
 
         self.tokens_box = QWidget()
         self.tokens_box.setStyleSheet("background: transparent;")
         self.tokens_slot = QVBoxLayout(self.tokens_box)
-        self.tokens_slot.setContentsMargins(2, 2, 2, 4)
+        self.tokens_slot.setContentsMargins(5, 0, 0, 0)
         self.tokens_slot.setSpacing(0)
-        self.tokens_box.setFixedHeight(118)
+        self.tokens_box.setFixedHeight(TOKENS_TALL)
         tok_col.addWidget(self.tokens_box)
         col.addWidget(tok_card)
         self.tokens_card = tok_card
@@ -301,49 +336,44 @@ class LeftHud(GlassCard):
 
     def set_summary(self, project_count: int, token_words: str, waiting: int = 0,
                     summary: object | None = None) -> None:
-        self.proj_count.setText(str(project_count) if project_count else "0")
-        head_tok = token_words.split(" · ", 1)[0].strip()
-        short_tok = token_words.replace("today ", "").strip()
-        if head_tok == "counting…":
-            self.tokens_count.setText("counting…")
-            self.tokens_count.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
-            self.tokens_delta.hide()
-        else:
-            self.tokens_count.setText(head_tok)
-            self.tokens_count.setStyleSheet(f"color: {self.accent}; background: transparent;")
-            delta = getattr(summary, "delta_pct", None)
-            if delta is not None:
-                sign = "+" if delta >= 0 else ""
-                self.tokens_delta.setText(f"{sign}{delta}%")
-                d_col = look.GREEN if delta > 0 else look.MUTED
-                self.tokens_delta.setStyleSheet(
-                    f"color: {d_col}; background: {look.RAISED}; border: 1px solid {look.LINE};"
-                    f" border-radius: 2px; padding: 0px 4px;"
-                )
-                self.tokens_delta.setToolTip("Today vs prior 6-day daily average")
-                self.tokens_delta.show()
-            else:
-                self.tokens_delta.hide()
+        self.proj_count.setText(str(project_count))
+        words = token_words.split(" · ", 1)[0].strip()
+        counting = words == COUNTING
+        self.tokens_count.setText(words)
+        self.tokens_count.setStyleSheet(f"color: {look.MUTED if counting else look.TEXT}; background: transparent;")
         where = getattr(summary, "where", "") if summary is not None else ""
         self.tokens_count.setToolTip(f"Today's tokens in {where}" if where else "Today's tokens across all projects")
-        dot = "● " if waiting else ""
-        parts = [f"»  {dot}Projects"]
-        if project_count:
-            parts.append(str(project_count))
-        if short_tok and short_tok != "counting…":
-            parts.append(short_tok)
-        self.pill.setText(" · ".join(parts))
+        rail = self._rail_widget
+        self.pill.set(project_count, rail.projects.counted() if isinstance(rail, Rail) else [])
+        tip = [f"{waiting} waiting for you"] * bool(waiting) + [f"{token_words.replace(' · ', ' in ', 1)} tokens"] * (not counting)
+        self.pill.setToolTip("\n".join(["Expand Projects & Tokens ([)", *tip]))
 
-    def height_in(self, most: int, width: int) -> int:
-        """As tall as its projects need at that width, and no taller than most: then the last one in sight is a whole one."""
+    def _shared(self, most: int, width: int) -> tuple[int, int]:
+        """(its height, the tokens' box's) at that width, no taller than most: as tall as its projects need; where that
+        is too much the bars give way first, then the last project in sight is a whole one."""
         rail = self._rail_widget
         if not isinstance(rail, Rail):
-            return min(most, 554 if not self.tokens_folded else 412)
-        column = self.expanded.layout()
-        sides = column.contentsMargins()
-        rest = (sides.top() + sides.bottom() + 2 * column.spacing() + self.head.sizeHint().height()
-                + self.tokens_card.sizeHint().height())
-        return rest + rail.height_in(most - rest, width - sides.left() - sides.right())
+            return min(most, 554 if not self.tokens_folded else 412), TOKENS_TALL
+        column, card, slot = self.expanded.layout().contentsMargins(), self.tokens_card.layout(), self.rail_slot.contentsMargins()
+        sides = card.contentsMargins()
+        rest = (column.top() + column.bottom() + self.head.sizeHint().height()
+                + sides.top() + sides.bottom() + self.tokens_head.sizeHint().height() + 1)  # 1: the hairline
+        inside = width - slot.left() - slot.right()
+        box = 0
+        if not self.tokens_folded:
+            rest += card.spacing()
+            box = max(TOKENS_LOW, min(TOKENS_TALL, most - rest - rail.height_in(ANY, inside)))
+        return rest + box + rail.height_in(most - rest - box, inside), box
+
+    def height_in(self, most: int, width: int) -> int:
+        return self._shared(most, width)[0]
+
+    def fit(self, most: int, width: int) -> int:
+        """height_in, with the bars as tall as it has them."""
+        height, box = self._shared(most, width)
+        if box and self.tokens_box.height() != box:
+            self.tokens_box.setFixedHeight(box)
+        return height
 
     def set_collapsed(self, collapsed: bool) -> None:
         if self.collapsed == collapsed:
@@ -2000,7 +2030,7 @@ class SpaceCanvas(QWidget):
             lh = 34
         else:
             lw = min(LEFT_WIDTH, max(206, int(w * 0.22)))
-            lh = self.left_hud.height_in(max(240, h - SKY_TOP - 76), lw)
+            lh = self.left_hud.fit(max(240, h - SKY_TOP - 76), lw)
         left_rect = QRect(MARGIN, SKY_TOP, lw, lh)
         place(self.left_hud, left_rect)
         left_room = max(0, min(lw, top_band.left() - left_rect.left()))
@@ -2074,33 +2104,31 @@ class SpaceCanvas(QWidget):
         if self.minimap_hud._has_data:
             self._minimap_wanted = occ_wanted
 
-        # Smart Auto Minimap: bottom-left below LeftHud, beside LeftHud, left of RightHud, or above ZoomHud
+        # The minimap stands at a side: under Projects or beside it, under Up next or beside the Preview, down by the
+        # window's edge, and never over a panel; where no such place is free it is hidden, till there is one again.
+        spot = None
         if self.mode == "space" and self._minimap_wanted:
             mw, mh = self.minimap_hud.width(), self.minimap_hud.height()
             my = h - mh - MARGIN - 1
-            placed = False
-            if MARGIN + mw + 10 < bx and my > SKY_TOP + lh + 6:
-                place(self.minimap_hud, QRect(MARGIN, my, mw, mh))
-                placed = True
-            elif MARGIN + lw + 10 + mw + 10 < bx:
-                place(self.minimap_hud, QRect(MARGIN + lw + 10, my, mw, mh))
-                placed = True
-            elif self.preview_open and rw > 0:
-                rx = w - rw - MARGIN - mw - MARGIN
-                ry = my if rx >= bx + bw + 10 else (h - bh - MARGIN - mh - 8)
-                if rx > MARGIN and (rx >= MARGIN + lw + 10 or ry > SKY_TOP + lh + 6) and ry > SKY_TOP:
-                    place(self.minimap_hud, QRect(rx, ry, mw, mh))
-                    placed = True
-            elif not self.preview_open:
-                zh_eff = self.zoom_hud.height() + 8 if self.zoom_hud.isVisible() else 0
-                ry = h - mh - MARGIN - zh_eff - 1
-                act_bottom = (SKY_TOP + self.activity_hud.height() + 8) if self.activity_hud.isVisible() else SKY_TOP
-                if ry > act_bottom:
-                    place(self.minimap_hud, QRect(w - mw - MARGIN, ry, mw, mh))
-                    placed = True
-            show_if(self.minimap_hud, placed)
-        else:
-            show_if(self.minimap_hud, False)
+            taken = [left_rect, top_rect, QRect(bx, h - bh - MARGIN, bw, bh)]
+            if self.activity_hud.isVisibleTo(self):
+                taken.append(act_rect)
+            if rw:
+                taken.append(right_rect)
+            over = 0  # on the right it stands over the zoom
+            if self.zoom_hud.isVisibleTo(self):
+                taken.append(self.zoom_hud.geometry())
+                over = self.zoom_hud.height() + 8
+            if self.many_hud.count:
+                taken.append(self.many_hud.geometry())
+            spots = [(MARGIN, my), (MARGIN + left_rect.width() + 10, my), (w - mw - MARGIN, my - over)]
+            if rw:
+                spots.append((w - rw - 2 * MARGIN - mw, my))
+            spot = next((at for x, y in spots if y > SKY_TOP and not any(
+                (at := QRect(x, y, mw, mh)).adjusted(-6, -6, 6, 6).intersects(other) for other in taken)), None)
+            if spot is not None:
+                place(self.minimap_hud, spot)
+        show_if(self.minimap_hud, spot is not None)
 
         # Push asymmetric HUD margins into GraphSpace so aim_fit() centers in the open sky
         if self.mode == "space" and self._teams_space is not None:
