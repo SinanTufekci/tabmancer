@@ -126,7 +126,7 @@ def test_it_comes_by_jetpack_from_where_the_window_was_and_catches_the_edge(by_c
     assert shown.high == peek.LOW and shown.part == "quiet"
     screen = QGuiApplication.primaryScreen()
     end, bottom, _ = peek.edge(screen.geometry(), screen.availableGeometry())
-    assert shown.geometry().bottom() + 1 == bottom + peek.HANDS  # its hands on the edge
+    assert shown.geometry().bottom() + 1 == bottom  # no taskbar here: on the bottom of the screen
     picture = shown.drawn()
     seen = [(x, y) for x in range(picture.width()) for y in range(picture.height()) if picture.pixelColor(x, y).alpha() > 40]
     assert max(shown.x() + x for x, _y in seen) < end - peek.BY_CLOCK + 6
@@ -135,6 +135,57 @@ def test_it_comes_by_jetpack_from_where_the_window_was_and_catches_the_edge(by_c
         assert shown.windowFlags() & flag
     assert shown.bubble.windowFlags() & Qt.WindowType.WindowTransparentForInput  # never takes a click
     assert not shown.ticker.isActive() and shown.nudger.isActive()  # still: a blink to come, no frames
+
+
+class Screen:
+    def __init__(self, whole: QRect, free: QRect) -> None:
+        self.geometry, self.availableGeometry = (lambda: QRect(whole)), (lambda: QRect(free))
+
+
+@pytest.mark.parametrize(("whole", "free", "bare"), [
+    ((0, 0, 1920, 1080), (0, 0, 1920, 1032), False),
+    ((0, 0, 1920, 1080), (0, 0, 1920, 1080), True),  # one that hides itself, or none
+    ((0, 0, 1920, 1080), (62, 0, 1858, 1080), True),  # at the left
+    ((0, 0, 1920, 1080), (0, 0, 1858, 1080), True),  # at the right
+    ((1920, 0, 2560, 1440), (1920, 0, 2560, 1392), False),  # a second screen
+    ((0, -1080, 1920, 1080), (0, -1080, 1920, 1080), True),  # one above another
+])
+def test_on_any_screen_and_wherever_the_taskbar_is_it_stays_on_that_screen_whole(by_clock, whole, free, bare):
+    whole, free = QRect(*whole), QRect(*free)
+    one = by_clock()
+    shown = one.peek
+    shown.set_away(True, Screen(whole, free), whole.topLeft() + QPoint(700, 600))
+    while shown.flight is not None:
+        assert whole.contains(shown.geometry())
+        one.go(0.016)
+    one.still()
+    assert whole.contains(shown.geometry()) and shown.bare is bare
+    picture = shown.drawn()
+    hand = picture.pixelColor(peek.AIR[0] - 25, peek.AIR[1] - (3 if bare else -2))
+    assert hand.alpha() == 255 and hand.lightness() > 200  # its hands in sight
+    shown.know((ADA, KIT, MOSS), (), True)
+    shown.set_mood(0, 3)
+    one.go(0.5)
+    assert free.contains(shown.bubble.geometry())
+
+
+def test_a_program_that_fills_the_screen_meanwhile_is_not_flown_over(by_clock, monkeypatch):
+    one = by_clock()
+    shown = one.peek
+    monkeypatch.setattr(peek, "busy", lambda: True)
+    shown.set_away(True, None, START)
+    assert not shown.isVisible() and shown.flight is None  # there already: it does not set off
+    monkeypatch.setattr(peek, "busy", lambda: False)
+    shown.place()
+    assert shown.isVisible() and shown.flight is None  # gone: up from behind the edge
+    shown.set_away(False)
+    one.go(1.0)
+    shown.set_away(True, None, START)
+    one.go(0.3)
+    assert shown.flight is not None
+    monkeypatch.setattr(peek, "busy", lambda: True)
+    one.go(0.05)
+    assert not shown.isVisible() and shown.watch.isActive()
 
 
 def test_the_window_back_it_goes_down_behind_the_edge(by_clock):

@@ -6,8 +6,9 @@ sleeps there. The pointer on it: who needs you and what for, a click on one its 
 goes down behind the edge.
 
 No icon lookup: the taskbar's edge is where the screen's free area ends (QScreen.availableGeometry against its
-geometry). Windows 11 keeps its taskbar at the bottom; anywhere, Bit holds on to the free area's bottom, at its right end
-(its left end when the taskbar is on the left, whose clock is at its bottom). Out of sight while a full-screen app or a
+geometry), on the screen the window is on. Windows 11 keeps its taskbar at the bottom; anywhere, Bit holds on to the free
+area's bottom, at its right end (its left end when the taskbar is on the left, whose clock is at its bottom): with none
+there, or one that hides itself, the screen's own. Out of sight while a full-screen app or a
 presentation runs or the screen is locked (busy, read every BUSY_MS while it would be in sight), with b away, and with
 Bit's panel closed (the window says: set_away).
 
@@ -51,11 +52,11 @@ from .peeknews import Say, Who
 
 LOW, NIGHT_LOW, LEAN_LOW, UP, GONE = 30.0, 32.0, 34.0, 48.0, -42.0  # pixels of Bit over the edge: holding on, asleep,
 # holding on with a worry, standing on the edge, and behind it
-AIR = (65, 100, 50)  # its window round where it stands: to either side, over it, and under it (its flames)
+AIR = (57, 100, 50)  # its window round where it stands: to either side, over it, and under it (its flames)
 HANDS = 8  # of that under it while it is there: its hands on the edge
 BY_CLOCK = 24  # pixels between the free area's end (the clock's side) and Bit
 CARD_UP, NOTE_OUT = 66, 8  # a card's foot over the edge; how far it stands out past Bit
-BUSY_MS = 2_000  # a full-screen app looked for this often while Bit would be in sight
+BUSY_MS = 1_000  # a full-screen app looked for this often while Bit would be in sight
 CALL_S, CALLS_FOR = bitpet.CALL_GAP_MS / 1000, 1.7  # from one call to the next, and how long one is
 CARD_S = 14.0  # who needs you and what for stands so long, then how many alone
 NOTES = {"yes": 1.6, "done": 8.0, "stopped": 9.0, "week": 60.0}  # how long each part lasts
@@ -295,6 +296,7 @@ class Peek(QWidget):
         self.away = False  # the window minimised or in the tray, Bit's panel open (the window says)
         self.screen_now: QScreen | None = None  # the window's screen, where its taskbar is
         self.left = False  # Bit at the free area's left end (a taskbar on the left)
+        self.bare = False  # no taskbar under it (at a side, or one that hides itself): it stands on the screen's own bottom
         # what it knows
         self.working = self.waiting = 0
         self.needs: tuple[Who, ...] = ()
@@ -416,6 +418,7 @@ class Peek(QWidget):
         if screen is None:
             return None
         across, bottom, self.left = edge(screen.geometry(), screen.availableGeometry())
+        self.bare = bottom > screen.geometry().bottom()
         aside = BY_CLOCK + bitpet.SPRITE_W // 2
         return QPoint(across + aside if self.left else across - aside, bottom)
 
@@ -443,8 +446,9 @@ class Peek(QWidget):
         elif self.flight is not None:
             self.flight.end = QPointF(spot)
         self.settle_in(spot)
-        self.show()
-        self.raise_()  # its hands are over the taskbar, which comes up over it at a click
+        if not self.isVisible() or not self.bare:
+            self.show()
+            self.raise_()  # its hands are over the taskbar, which comes up over it at a click; one that hides itself may
         self.step()
 
     def settle_in(self, spot: QPoint) -> None:
@@ -453,6 +457,8 @@ class Peek(QWidget):
         if self.flight is not None:
             spot = self.flight.at(self.time()).toPoint()
         where = QRect(spot.x() - wide, spot.y() - over, 2 * wide, over + (under if self.flight is not None else HANDS))
+        if self.bare and (screen := self.screen_now or QGuiApplication.primaryScreen()) is not None:
+            where.setBottom(min(where.bottom(), screen.geometry().bottom()))  # not onto a screen below this one
         if self.geometry() != where:
             self.setGeometry(where)
 
@@ -618,6 +624,9 @@ class Peek(QWidget):
         spot = self.spot()
         self.half = not self.half
         if self.half:
+            if busy():  # one filled the screen meanwhile
+                self.out_of_sight()
+                return
             self.frame = self.in_the_air(now)
             self.body.step(self.frame.pose)
         if spot is None or self.flight.share(now) >= 1.0:
@@ -768,10 +777,10 @@ class Peek(QWidget):
             return
         wide, over, _under = AIR
         for side in (-1, 1):
-            x, y = wide + side * 25, over + 1.5 - 7 * (1 - much)  # down onto it, and up off it
+            x, y = wide + side * 25, over + (-5.5 if self.bare else 1.5) - 7 * (1 - much)  # down onto it, and up off it
             p.save()
             p.setOpacity(much)
-            p.setClipRect(QRectF(0, 0, 2 * wide, over + 6.5))
+            p.setClipRect(QRectF(0, 0, 2 * wide, over + (0 if self.bare else 6.5)))
             box(p, QRectF(x - 6.5, y - 4.6, 13, 9.6), 4.6, "#0e1117")
             box(p, QRectF(x - 5.3, y - 3.4, 10.6, 7.2), 3.6, "#d6dbe1")
             box(p, QRectF(x - 5.3, y - 3.4, 10.0, 5.4), 2.7, "#fcfdff")
