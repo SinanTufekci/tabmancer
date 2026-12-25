@@ -111,7 +111,7 @@ class Table(QTreeView):
         self.flash: dict[str, float] = {}  # session id -> when its row's light goes out
         self.snap: DashSnapshot | None = None
         self.shown: list[Session] = []
-        self.live = False
+        self.live = self.read_live = False  # now, and when the rows were last given
         self.unfolded: set[str] = set()  # teams whose members are listed under them
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked (Space), by id
         self.modes: Mapping[str, Mode] = {}  # how a session opens, where m changed it (the window's)
@@ -181,6 +181,9 @@ class Table(QTreeView):
         if ticked is not None:
             self.ticked = frozenset(ticked)
         self.show_rows()
+        if self.live != self.read_live:  # the first rows of the other view: there at once
+            self.read_live, self.glide = self.live, None
+            self.redraw()
 
     def set_ticked(self, ids: Collection[str]) -> None:
         if frozenset(ids) != self.ticked:
@@ -191,6 +194,7 @@ class Table(QTreeView):
         if live != self.live:
             self.live = live
             self.fit(force=True)
+            self.glide = None
 
     def set_motion(self, motion: str) -> None:
         self.motion = motion
@@ -657,6 +661,8 @@ class Table(QTreeView):
         if on is not None:
             self.glide = on
             self.redraw()
+        elif was.keys() != set(self.keys):  # another list altogether: what was under way in the old one is over
+            self.glide = None
         if on is not None or self.turns:
             self.runs.start()
 

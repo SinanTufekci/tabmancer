@@ -86,7 +86,7 @@ def draw_glide(p: QPainter, on: Glide, now: float, rows: Sequence[Row], tops: Se
     far_ones = [far for far, *_ in things[-2:]]
     lifted = things[-1][2] if not on.turned and far_ones and far_ones[-1] > max(FAR, 1.2 * far_ones[0]) else None
     for _far, top, row, share in things:
-        if row.team in on.turned:
+        if row.kind in ("team", "open_team") and row.team in on.turned:
             _turning(p, on, u, rows, tops, row, top - offset, high, see, face)
             continue
         box = QRectF(0, round(top - offset), wide, row.height)

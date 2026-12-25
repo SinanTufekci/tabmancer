@@ -495,6 +495,23 @@ def test_a_teams_faces_go_to_rows_of_their_own_as_it_opens_and_back(qapp, shown_
     assert shown.spots["api-1"][0].at == side
 
 
+def test_another_view_or_another_list_ends_what_was_under_way(qapp, shown_table):
+    snap = world()
+    shown = shown_table(snap)
+    clock = Clock(shown)
+    shown.fold("shop")
+    clock.on(0.1)
+    shown.set_live(True)
+    shown.set(snap, shown_of(snap, live=True))
+    assert shown.glide is None and not clock.on(0.1).isNull()
+    shown.set_live(False)
+    shown.set(snap, shown_of(snap))
+    shown.fold("shop")
+    clock.on(0.1)
+    shown.set(snap, shown_of(snap))  # the same rows, read again: they go on
+    assert shown.glide is not None and not clock.on(0.1).isNull()
+
+
 def test_another_filter_or_less_motion_puts_the_rows_there_at_once(qapp, shown_table):
     snap = world()
     shown = shown_table(snap)
