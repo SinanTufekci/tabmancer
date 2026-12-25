@@ -184,8 +184,9 @@ def test_a_line_too_long_for_its_room_is_written_smaller():
 
 
 def test_whoever_gets_a_letter_of_yours_smiles(monkeypatch):
-    show = made("sky")(demo.week())
+    show = made("sky")(replace(demo.week(), back=0))  # nobody restarted: then the glad ones rest their smile now and then
     (start, end, ones), = show.film.mail
+    assert all(one.dark == float("inf") for one in ones)
     seen = []
     monkeypatch.setattr(show, "_face", lambda p, x, y, r, who, state, now, glad=0.0, *more: seen.append((who, now, glad)))
     image = QImage(sky.W, sky.H, QImage.Format.Format_RGB32)  # kept: the painter does not hold it

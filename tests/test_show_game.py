@@ -130,3 +130,27 @@ def test_letters() -> None:
     assert pixels.plain("日本") == ""
     assert pixels.cut("a very long name", 40) and pixels.wide(pixels.cut("a very long name", 40)) <= 40
     assert [game.short(n) for n in (0, 950, 1400, 62_400_000, 900e6, 1.2e9)] == ["0", "950", "1k", "62.4M", "900M", "1.2B"]
+
+
+@pytest.mark.parametrize("how", pixels.WAYS)
+@pytest.mark.parametrize("closing", [True, False])
+def test_each_way_from_scene_to_scene_goes_from_clear_to_dark(how: str, closing: bool) -> None:
+    def dark(much: float) -> float:
+        image = drawn((game.W, game.H), lambda p: pixels.shut(p, game.W, game.H, much, closing, how, (300.0, 150.0)))
+        there = [image.pixelColor(x, y).name() == pixels.DARK for x in range(1, game.W, 7) for y in range(1, game.H, 7)]
+        return sum(there) / len(there)
+
+    shares = [dark(n / 8) for n in range(9)]
+    assert shares[0] == 0 and shares[-1] == 1 and shares == sorted(shares)
+    assert 0.1 < shares[4] < 0.95
+
+
+def test_what_a_number_means_is_written_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    said = []
+    real = game.write
+    monkeypatch.setattr(game, "write", lambda p, x, y, words, s=1, *more, **named: (said.append((words, s)), real(p, x, y, words, s, *more, **named)))
+    show = game.Game(demo.week())
+    for stop in show.stops:
+        drawn(STAGE, lambda p, stop=stop: show.paint(p, stop, stop))
+    for words in ("sessions", "messages to each other", "between just these two", "questions you", "at once."):
+        assert any(words in one and s == 2 for one, s in said), words

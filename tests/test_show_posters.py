@@ -157,3 +157,22 @@ def test_a_day_of_a_month_is_in_english_whatever_the_system_speaks() -> None:
     from tabmancer.desktop import shows
     for file in Path(shows.__file__).parent.glob("*.py"):
         assert not re.search(r"%[aAbB]\b", file.read_text(encoding="utf-8")), file.name
+
+
+@pytest.mark.parametrize("name", ["week", "huge", "month"])
+def test_the_page_never_flashes(name: str) -> None:
+    """The light comes back part by part: a whole page that turns bright at once is hard on the eyes."""
+    show = posters.Posters(demo.STORIES[name]())
+    k = [page.__name__ for page, _ in show.pages].index("returned")
+    begin, was = show.stops[k - 1], b""
+    for n in range(round((show.stops[k] - begin) * 10)):
+        now = begin + n / 10
+        image = QImage(160, 90, QImage.Format.Format_RGB32)
+        p = QPainter(image)
+        p.scale(0.125, 0.125)
+        show.paint(p, now, now)
+        p.end()
+        seen = bytes(image.constBits())
+        if was:
+            assert sum(abs(a - b) for a, b in zip(was[::5], seen[::5], strict=True)) / len(seen[::5]) < 45, now
+        was = seen
