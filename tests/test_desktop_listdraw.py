@@ -74,8 +74,8 @@ def test_no_word_reaches_the_next_columns_words_or_leaves_the_list(width, live, 
     said = []
     plain = D.say
 
-    def noted(p, x, mid, words, colour, kind, room=9999.0, *, alpha=1.0, middle=False):
-        long = plain(p, x, mid, words, colour, kind, room, alpha=alpha, middle=middle)
+    def noted(p, x, mid, words, colour, kind, room=9999.0, *, alpha=1.0, middle=False, name=False):
+        long = plain(p, x, mid, words, colour, kind, room, alpha=alpha, middle=middle, name=name)
         if long:
             said.append((round(x - (long / 2 if middle else 0)), round(x + (long / 2 if middle else long)), mid, words))
         return long

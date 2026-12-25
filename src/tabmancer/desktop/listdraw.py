@@ -67,13 +67,14 @@ def scale() -> float:
 
 
 def say(p: QPainter, x: float, mid: float, words: str, colour: str, kind: Say, room: float = 9999.0, *,
-        alpha: float = 1.0, middle: bool = False) -> float:
-    """Words in one line round a height, cut to their room; how wide they came."""
+        alpha: float = 1.0, middle: bool = False, name: bool = False) -> float:
+    """Words in one line round a height, cut to their room; how wide they came. name: a member's, cut in its middle,
+    as those of one team often begin the same."""
     if not words or room < 8 or alpha <= 0.01:
         return 0.0
     made, metrics = font(kind)
     if metrics.horizontalAdvance(words) > room:
-        words = metrics.elidedText(words, Qt.TextElideMode.ElideRight, room)
+        words = metrics.elidedText(words, Qt.TextElideMode.ElideMiddle if name else Qt.TextElideMode.ElideRight, room)
     long = metrics.horizontalAdvance(words)
     p.setFont(made)
     p.setPen(tinted(colour, 255 * alpha))
@@ -275,7 +276,7 @@ def _session(p: QPainter, row: Row, mid: float, see: See) -> None:
     title, title_room = c["title"].left, c["title"].width - 20
     if row.kind == "member":
         say(p, c["project"].left + 6, mid, row.member, mixed(see.tint(row), "#ffffff" if open_ else look.CARD, 0.25).name(),
-            (9.6, True, False), room - 6)
+            (9.6, True, False), room - 6, name=True)
         _message(p, row, title, mid, title_room, see)
     else:
         say(p, c["project"].left, mid, row.text("project"), look.QUIET if open_ else FAINT,
@@ -388,7 +389,7 @@ def _team(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
             if seat.name:
                 loud = seat.head.state in ("needs", "asks")
                 say(p, seat.at.x(), seat.at.y() + 23, seat.head.name, HUE[seat.head.state] if loud else
-                    look.QUIET if seat.head.state == "idle" or not seat.head.opened else "#b4b5be", (8.4, seat.head.lead, False), seat.name, middle=True)
+                    look.QUIET if seat.head.state == "idle" or not seat.head.opened else "#b4b5be", (8.4, seat.head.lead, False), seat.name, middle=True, name=True)
         if more and shown:
             say(p, shown[-1].at.x() + shown[-1].r + 9, shown[-1].at.y(), f"+{more}", look.QUIET, STATUS)
     else:

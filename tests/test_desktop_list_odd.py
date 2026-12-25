@@ -39,9 +39,9 @@ def said_of(row, width, monkeypatch, live=False):
     """(left, right, middle, the words as they stand there, cut or not, their colour) of a row."""
     out, plain = [], D.say
 
-    def noted(p, x, mid, words, colour, kind, room=9999.0, *, alpha=1.0, middle=False):
-        long = plain(p, x, mid, words, colour, kind, room, alpha=alpha, middle=middle)
-        shown = D.font(kind)[1].elidedText(words, Qt.TextElideMode.ElideRight, room)
+    def noted(p, x, mid, words, colour, kind, room=9999.0, *, alpha=1.0, middle=False, name=False):
+        long = plain(p, x, mid, words, colour, kind, room, alpha=alpha, middle=middle, name=name)
+        shown = D.font(kind)[1].elidedText(words, Qt.TextElideMode.ElideMiddle if name else Qt.TextElideMode.ElideRight, room)
         out.append((x - (long / 2 if middle else 0), x + (long / 2 if middle else long), mid, shown, colour))
         return long
 
@@ -62,6 +62,13 @@ def test_names_of_two_neighbours_that_need_you_do_not_run_into_each_other(width,
     under = [one_ for one_ in names if sum(abs(one_[2] - other[2]) < 2 for other in names) > 1]
     for left, right in pairwise(under):
         assert left[1] <= right[0], (left, right)
+
+
+def test_two_names_that_begin_the_same_are_not_cut_to_the_same_words(monkeypatch):
+    listing = team({"lead": "busy", "checkout-service-api": "permission", "checkout-service-ui": "permission"}, {"shop"})
+    said = {row.member: said_of(row, round(700 * D.scale()), monkeypatch)[0][3] for row in L.rows(listing, today=TODAY) if row.member}
+    names = [said["checkout-service-api"], said["checkout-service-ui"]]
+    assert all("…" in name for name in names) and names[0] != names[1]
 
 
 def test_a_folded_team_counts_every_member_that_is_open(monkeypatch):
