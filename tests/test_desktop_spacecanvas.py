@@ -333,11 +333,12 @@ def test_the_acts_at_a_head_stand_between_the_side_panels_where_they_fit(qapp, w
         assert pill.geometry().right() + 1 == right
         acts_at(left - 200)  # its head is under the panel: with its head, not beside it
         assert pill.x() < left
-        win.resize(900, 700)  # no room between them: over a panel's edge, whole in the window
+        win.resize(900, 700)  # little room between them, and everything there is to do: still between them
         qapp.processEvents()
         canvas.show_node_actions("shop", "shop-tests-id", QPoint(450, 380), live=True, context=0.9, can_unlink=True,
                                  can_introduce=True, can_arrange=True)
-        assert pill.width() > canvas.between_panels()[1] - canvas.between_panels()[0]
+        left, right = canvas.between_panels()
+        assert left <= pill.x() and pill.geometry().right() < right and pill.width() < 330
         assert canvas.rect().contains(pill.geometry())
         canvas.left_hud.set_collapsed(True)
         assert canvas.between_panels()[0] < 20
@@ -382,6 +383,14 @@ def test_faz3_hover_quick_action_pill(qapp) -> None:
     assert not pill.start_team_btn.isVisible()
     pill.handover_btn.click()
     assert fired[-1] == ("handover", "shop", "shop-tests-id")
+
+    # In words: Focus, Reply, and Handover only while the context is nearly full; the others are pictures
+    canvas.show_node_actions("shop", "shop-tests-id", QPoint(600, 380), live=True, context=0.82)
+    assert not (pill.focus_btn.bare or pill.reply_btn.bare or pill.handover_btn.bare) and pill.summary_btn.bare
+    full = pill.width()
+    canvas.show_node_actions("shop", "shop-tests-id", QPoint(600, 380), live=True, context=0.3)
+    assert pill.handover_btn.bare and pill.handover_btn.isVisible() and pill.width() < full
+    assert pill.handover_btn.said() == "Handover · h"
 
     # Closed node: Resume + Reply + Summary + Hide (no Focus/Handover)
     canvas.show_node_actions("", "closed-sid", QPoint(600, 380), live=False, context=0.0)
@@ -1020,3 +1029,63 @@ def test_unified_top_chrome_signals_html_chips_and_node_pill_status_peek(qapp) -
 
 
 
+
+
+def test_the_menu_at_a_head_hides_the_least_and_says_what_each_picture_is(qapp) -> None:
+    """spaceacts: over its head where the sky is free, elsewhere where a head or a link is; never on its own head."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF
+    from PySide6.QtGui import QEnterEvent
+
+    from tabmancer.desktop import spaceacts as A
+    from tabmancer.desktop.graphspace import GraphSpace, Member
+    from tabmancer.desktop.spacecanvas import SpaceCanvas
+
+    head, words, room = QRectF(480, 280, 40, 50), QRectF(450, 332, 100, 34), QRect(8, 70, 984, 560)
+    way, at = A.best_way(A.Ground(head, words), 230, 60, room, None)
+    assert way == 0 and at == QPoint(385, 214)
+    other = QRectF(380, 200, 240, 70)  # someone stands over it
+    _, at = A.best_way(A.Ground(head, words, [other]), 230, 60, room, None)
+    box = QRectF(QPointF(at), QPointF(at.x() + 230, at.y() + 60))
+    assert not any(box.intersects(taken) for taken in (head, words, other))
+    links = [QPointF(500, y) for y in range(70, 280, 8)]  # a link goes up from it
+    _, at = A.best_way(A.Ground(head, words, [], links), 230, 60, room, None)
+    assert not any(QRectF(at.x(), at.y(), 230, 60).contains(spot) for spot in links)
+    low = A.Ground(QRectF(480, 72, 40, 50), QRectF(450, 124, 100, 34))  # no room over it
+    _, at = A.best_way(low, 230, 60, room, None)
+    assert at.y() >= 158
+    way, _ = A.best_way(A.Ground(head, words, [QRectF(380, 200, 20, 20)]), 230, 60, room, None, keep=0)
+    assert way == 0  # open there already: a little in the way does not send it round the head
+
+    canvas, space = SpaceCanvas("#d97757"), GraphSpace()
+    space.set_canvas_mode(True)
+    space.setParent(canvas)
+    canvas._teams_space = type("Host", (), {"space": space})()
+    canvas.resize(1200, 760)
+    space.resize(1200, 760)
+    canvas.show()
+    space.set_members([Member("shop", name, name == "lead", "working", "claude", "opus", session=f"s-{name}", live=True, activity="Edit a.py")
+                       for name in ("lead", "ui", "tests")])
+    space.settle()
+    space.snap_still()
+    pill = canvas.action_pill
+    for n in space.space.alive():
+        if not n.session:
+            continue
+        space.hovered = n.key
+        spot = space.to_screen(n.x, n.y)
+        canvas.show_node_actions(n.team, n.session, QPoint(round(spot.x()), round(spot.y())), live=True, context=0.2, can_unlink=True,
+                                 can_introduce=True, can_arrange=True, status_text="Edit a.py")
+        assert not pill.geometry().contains(round(spot.x()), round(spot.y())) and pill.width() < 260
+        assert not pill.status_lbl.isVisible() and pill.status_lbl.toolTip() == "Edit a.py"  # its head says it already
+    qapp.sendEvent(pill.unlink_btn, QEnterEvent(QPointF(4, 4), QPointF(4, 4), QPointF(4, 4)))
+    tag = canvas.findChild(A.Tag)
+    assert tag is not None and tag.isVisible() and tag.text() == "Unlink" and canvas.rect().contains(tag.geometry())
+    qapp.sendEvent(pill.unlink_btn, QEvent(QEvent.Type.Leave))
+    assert not tag.isVisible()
+    qapp.sendEvent(pill.close_btn, QEnterEvent(QPointF(4, 4), QPointF(4, 4), QPointF(4, 4)))
+    assert tag.isVisible() and tag.text() == "Close · x"
+    pill.hide()
+    assert not tag.isVisible()
+    canvas.close()
+    canvas.deleteLater()
+    qapp.processEvents()

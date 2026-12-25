@@ -36,6 +36,7 @@ from . import bitpet, faces, look, signs
 from .panelparts import Act, Face, draw_face, write
 from .panelslide import Slide
 from .rail import COUNTING, Rail
+from .spaceacts import ActButton, Ground, best_way
 from .spaceshapes import ShapeRow
 
 GLASS_HOVER = look.LIFTED
@@ -1522,7 +1523,8 @@ class ManyHud(GlassCard):
 
 
 class NodeActionPill(GlassCard):
-    """Floating hover quick-action pill over a Space node (zero-menu 1-click Focus/Resume/Reply/Handover/Close)."""
+    """The menu at a head in Space, two short rows: Focus and Reply in words, everything else as a picture with its word
+    and key on hover. It opens where it hides the least (spaceacts.best_way)."""
 
     action_triggered = Signal(str, str, str)  # action_id, team, session_id
     hover_changed = Signal(bool)
@@ -1539,79 +1541,82 @@ class NodeActionPill(GlassCard):
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self.hide)
 
-        whole = QHBoxLayout(self)
-        whole.setContentsMargins(4, 3, 4, 3)
+        whole = QVBoxLayout(self)
+        whole.setContentsMargins(4, 4, 4, 4)
         whole.setSpacing(0)
         self.actions = QWidget()
-        row = QHBoxLayout(self.actions)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
-        self._row = row
+        rows = QVBoxLayout(self.actions)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(3)
         self.shapes = ShapeRow(accent)  # in the actions' place once Arrange is clicked
         self.shapes.hide()
         whole.addWidget(self.actions)
         whole.addWidget(self.shapes)
         self.shapes.picked.connect(self._on_shape)
-        r = look.RADIUS_SMALL
-
-        def pill_btn(label: str, tip: str, slot, *, primary: bool = False, danger: bool = False) -> QPushButton:
-            b = QPushButton(label)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setFont(look.ui_font(8.2, bold=primary))
-            b.setToolTip(tip)
-            b.setFixedHeight(22)
-            if primary:
-                b.setStyleSheet(
-                    f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: 1px solid #383842;"
-                    f" border-radius: {r}px; padding: 0px 9px; font-weight: 600; }}"
-                    f"QPushButton:hover {{ background: #34343e; border-color: {accent}; }}"
-                )
-            elif danger:
-                b.setStyleSheet(
-                    f"QPushButton {{ background: {look.RAISED}; color: {look.MUTED};"
-                    f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; }}"
-                    f"QPushButton:hover {{ background: {look.LIFTED}; color: {look.RED};"
-                    f" border-color: #3a3a44; }}"
-                )
-            else:
-                b.setStyleSheet(
-                    f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT};"
-                    f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; }}"
-                    f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
-                )
-            b.clicked.connect(slot)
-            return b
 
         self.status_lbl = QLabel("")
         self.status_lbl.setObjectName("canvas-pill-status")
-        self.status_lbl.setFont(look.ui_font(8.0))
+        self.status_lbl.setFont(look.ui_font(8.6))
         self.status_lbl.setFixedHeight(20)
-        self.status_lbl.setStyleSheet(
-            f"QLabel {{ background: #101014; color: {look.MUTED}; border: 1px solid {look.LINE};"
-            f" border-radius: {r}px; padding: 0px 6px; }}"
-        )
         self.status_lbl.hide()
 
-        self.focus_btn = pill_btn("Focus", "Jump to this session's terminal tab (Enter)", self._on_focus, primary=True)
-        self.resume_btn = pill_btn("Resume", "Resume this closed session where it left off (Enter)", self._on_resume, primary=True)
-        self.start_team_btn = pill_btn("Resume team", "Start or resume closed members of this team (s)", self._on_start_team)
-        self.reply_btn = pill_btn("Reply", "Open Preview and focus Quick Reply", self._on_reply)
-        self.handover_btn = pill_btn("Handover", "Hand this session over to a fresh context (h)", self._on_handover)
-        self.summary_btn = pill_btn("Summary", "Write or view AI summary (s)", self._on_summary)
-        self.introduce_btn = pill_btn("Introduce", "Introduce open team members over the team bus so they can talk live", self._on_introduce)
-        self.arrange_btn = pill_btn("Arrange", "Put this team into a shape: a ring, a fan, a tree, rows… Everyone can be dragged "
-                                    "on from there", self._on_arrange)
-        self.pin_btn = pill_btn("Pin", "Pin or unpin this node's position in Canvas Space", self._on_pin)
-        self.unlink_btn = pill_btn("Unlink", "Detach from team or remove visual relation link", self._on_unlink)
-        self.close_btn = pill_btn("Close", "Close or hide this session (x)", self._on_close, danger=True)
+        def act(word: str, lines: str, tip: str, slot, **how) -> ActButton:
+            b = ActButton(word, tip, lines, **how)
+            b.clicked.connect(slot)
+            return b
 
-        row.addWidget(self.status_lbl)
-        for b in (self.focus_btn, self.resume_btn, self.start_team_btn, self.reply_btn, self.handover_btn,
-                  self.summary_btn, self.introduce_btn, self.arrange_btn, self.pin_btn, self.unlink_btn,
-                  self.close_btn):
-            row.addWidget(b)
+        self.focus_btn = act("Focus", "focus", "Jump to this session's terminal tab (Enter)", self._on_focus, kind="main", bare=False)
+        self.resume_btn = act("Resume", "resume", "Resume this closed session where it left off (Enter)", self._on_resume,
+                              kind="main", bare=False)
+        self.start_team_btn = act("Resume team", "team", "Start or resume closed members of this team (s)", self._on_start_team)
+        self.reply_btn = act("Reply", "reply", "Open Preview and focus Quick Reply", self._on_reply, bare=False)
+        self.handover_btn = act("Handover", "handover", "Hand this session over to a fresh context (h)", self._on_handover, key="h")
+        self.summary_btn = act("Summary", "summary", "Write or view AI summary (s)", self._on_summary, key="s")
+        self.introduce_btn = act("Introduce", "introduce", "Introduce open team members over the team bus so they can talk live",
+                                 self._on_introduce)
+        self.arrange_btn = act("Arrange", "arrange", "Put this team into a shape: a ring, a fan, a tree, rows… Everyone can be "
+                               "dragged on from there", self._on_arrange)
+        self.pin_btn = act("Pin", "pin", "Pin or unpin this node's position in Canvas Space", self._on_pin)
+        self.unlink_btn = act("Unlink", "unlink", "Detach from team or remove visual relation link", self._on_unlink)
+        self.close_btn = act("Close", "close", "Close or hide this session (x)", self._on_close, key="x", kind="danger")
+
+        self._words = QHBoxLayout()  # what is done most, in words
+        self._signs = QHBoxLayout()  # the others, a picture each
+        self._gaps: list[QFrame] = []
+        for row in (self._words, self._signs):
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(3)
+        for b in (self.focus_btn, self.resume_btn, self.reply_btn):
+            self._words.addWidget(b, 1)
+        for b in (self.handover_btn, self.summary_btn, self.pin_btn, None, self.arrange_btn, self.introduce_btn,
+                  self.start_team_btn, self.unlink_btn, None, self.close_btn):
+            if b is None:
+                gap = QFrame()
+                gap.setFixedSize(5, 16)
+                gap.setStyleSheet(f"QFrame {{ background: transparent; border: none; border-left: 1px solid {look.EDGE_STRONG};"
+                                  " margin-left: 2px; }")
+                if self._gaps:  # Close stands apart, at the end
+                    self._signs.addStretch(1)
+                self._gaps.append(gap)
+                b = gap
+            self._signs.addWidget(b)
+        rows.addWidget(self.status_lbl)
+        rows.addLayout(self._words)
+        rows.addLayout(self._signs)
+        self._way = -1  # which of its spots it is open at (spaceacts.spots)
         self.hide()
+
+    def _in_words(self, button: ActButton, on: bool) -> None:
+        """A button among those in words (Handover once the context is nearly full; Resume team where nobody has
+        started), or among the pictures."""
+        row = self._words if on else self._signs
+        if row.indexOf(button) < 0:
+            (self._signs if on else self._words).removeWidget(button)
+            if on:
+                self._words.addWidget(button, 1)
+            else:
+                self._signs.insertWidget(0 if button is self.handover_btn else self._signs.indexOf(self.unlink_btn), button)
+        button.set_bare(not on)
 
     def _emit(self, action: str) -> None:
         self._hide_timer.stop()
@@ -1642,10 +1647,14 @@ class NodeActionPill(GlassCard):
 
     def _on_arrange(self) -> None:
         """The shapes instead of the actions, under the pointer, till it goes: small, so that the team is seen."""
-        middle, room = self.arrange_btn.mapTo(self, self.arrange_btn.rect().center()).x() + self.x(), self.geometry()
+        middle, room = self.arrange_btn.mapTo(self.parentWidget() or self, self.arrange_btn.rect().center()), self.geometry()
         self._show_shapes(True)
-        wide = min(room.width(), self.sizeHint().width())
-        self.setGeometry(max(room.left(), min(room.right() + 1 - wide, middle - wide // 2)), room.y(), wide, room.height())
+        size = self.sizeHint()
+        left, right = room.center().x() - 400, room.center().x() + 400
+        if (canvas := self.parentWidget()) is not None:
+            left, right = 8, canvas.width() - 8
+        self.setGeometry(max(left, min(right - size.width(), middle.x() - size.width() // 2)), middle.y() - size.height() // 2,
+                         size.width(), size.height())
 
     def _show_shapes(self, on: bool) -> None:
         self.actions.setVisible(not on)
@@ -1653,9 +1662,11 @@ class NodeActionPill(GlassCard):
         self.layout().activate()
 
     def _measure(self) -> None:
-        """Its size for the buttons shown now: the inner row's told to the outer one at once, not with the next event."""
-        self._row.invalidate()
-        self._row.activate()
+        """Its size for the buttons shown now: the inner rows' told to the outer one at once, not with the next event."""
+        rows = self.actions.layout()
+        for row in (self._words, self._signs, rows):
+            row.invalidate()
+        rows.activate()
         self.layout().invalidate()
         self.layout().activate()
         self.adjustSize()
@@ -1678,110 +1689,54 @@ class NodeActionPill(GlassCard):
                  can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
                  team_has_closed: bool = False, bounds: QRect, sky: tuple[int, int] | None = None,
                  status_text: str = "", can_arrange: bool = False,
-                 can_go_back: bool = False) -> None:
+                 can_go_back: bool = False, ground: Ground | None = None) -> None:
+        """At a head: ground is what is to be seen round it (GraphSpace.round_head); none: only the head itself."""
         self._hide_timer.stop()
         self.shapes.set_back(can_go_back)
-        if can_arrange and self.shapes.isVisible() and (team, session_id) == (self.team, self.session_id):
+        same = self.isVisible() and (team, session_id) == (self.team, self.session_id)
+        if can_arrange and self.shapes.isVisible() and same:
             return  # shapes being tried: it stays where it is, however the head goes
         self._show_shapes(False)
-        self.arrange_btn.setVisible(can_arrange)
         self.team = team
         self.session_id = session_id
         self.live = live
-        has_sess = bool(session_id)
-        clean_status = " ".join((status_text or "").split())
-        if clean_status:
-            full_st = clean_status if len(clean_status) <= 28 else f"{clean_status[:27]}…"
-            self.status_lbl.setText(full_st)
-            self.status_lbl.setToolTip(clean_status)
-            self.status_lbl.show()
-        else:
-            self.status_lbl.setText("")
-            self.status_lbl.hide()
-        self.focus_btn.setVisible(has_sess and live)
-        self.resume_btn.setVisible(has_sess and not live)
-        self.start_team_btn.setVisible(bool(team) and team_has_closed)
-        self.reply_btn.setVisible(has_sess)
-        self.handover_btn.setVisible(has_sess and live)
-        self.summary_btn.setVisible(has_sess)
-        self.introduce_btn.setVisible(has_sess and can_introduce)
-        self.pin_btn.setVisible(has_sess)
+        has_sess, starts = bool(session_id), bool(team) and team_has_closed
+        if ground is None:
+            ground = Ground(QRectF(anchor.x() - 16, anchor.y() - 28, 32, 44), QRectF(anchor.x() - 34, anchor.y() + 16, 68, 34))
+
+        words = " ".join((status_text or "").split())
+        asks = ground.asks or words.startswith("? ")
+        shown = QFontMetrics(self.status_lbl.font()).elidedText(words, Qt.TextElideMode.ElideRight, 216)
+        self.status_lbl.setText(shown)
+        self.status_lbl.setToolTip(words)
+        self.status_lbl.setStyleSheet(f"QLabel {{ background: transparent; border: none; color: {'#ffb3b0' if asks else look.MUTED};"
+                                      " padding: 0px 4px; }")
+        told = ground.told or words.split(" · ")[0].casefold() in ground.says.casefold()
+        self.status_lbl.setVisible(bool(words) and (asks or not told))  # what its head says is not said twice
+
+        full = has_sess and live and context >= 0.75
+        for button, on in ((self.focus_btn, has_sess and live), (self.resume_btn, has_sess and not live), (self.start_team_btn, starts),
+                           (self.reply_btn, has_sess), (self.handover_btn, has_sess and live), (self.summary_btn, has_sess),
+                           (self.introduce_btn, has_sess and can_introduce), (self.arrange_btn, can_arrange), (self.pin_btn, has_sess),
+                           (self.unlink_btn, has_sess and can_unlink), (self.close_btn, has_sess)):
+            button.setVisible(on)
+        self._in_words(self.handover_btn, full)
+        self._in_words(self.start_team_btn, starts and not has_sess)
+        self.handover_btn.setText(f"Handover · {round(context * 100)}%" if full else "Handover")
+        self.handover_btn.set_colour((look.RED if context >= 0.85 else look.AMBER) if full else "")
         self.pin_btn.setText("Unpin" if pinned else "Pin")
-        r = look.RADIUS_SMALL
-        if pinned:
-            self.pin_btn.setStyleSheet(
-                f"QPushButton {{ background: {look.RAISED}; color: {look.AMBER};"
-                f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; font-weight: 600; }}"
-                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
-            )
-        else:
-            self.pin_btn.setStyleSheet(
-                f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT};"
-                f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; }}"
-                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
-            )
-        self.unlink_btn.setVisible(has_sess and can_unlink)
-        self.close_btn.setVisible(has_sess)
+        self.pin_btn.set_colour(look.AMBER if pinned else "")
         self.close_btn.setText("Close" if live else "Hide")
         self.close_btn.setToolTip("Close or hide this session (x)" if live else "Hide this closed session from list (x)")
-
-        self._row.setSpacing(4)
-        self.start_team_btn.setText("Resume team")
-        self.summary_btn.setText("Summary")
-        self.introduce_btn.setText("Introduce")
-        self.unlink_btn.setText("Unlink")
-
-        if has_sess and live and context >= 0.75:
-            col = look.RED if context >= 0.85 else look.AMBER
-            self.handover_btn.setText(f"Handover · {round(context * 100)}%")
-            self.handover_btn.setStyleSheet(
-                f"QPushButton {{ background: {look.RAISED}; color: {col};"
-                f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; font-weight: 600; }}"
-                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
-            )
-        else:
-            self.handover_btn.setText("Handover")
-            self.handover_btn.setStyleSheet(
-                f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT};"
-                f" border: 1px solid {look.LINE}; border-radius: {r}px; padding: 0px 8px; }}"
-                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
-            )
+        self._gaps[0].setVisible(has_sess and (can_introduce or can_arrange or can_unlink or starts))
+        self._gaps[1].setVisible(has_sess)
 
         self._measure()
-        max_w = max(80, bounds.width() - 16)
-        if self.sizeHint().width() > max_w:
-            self._row.setSpacing(2)
-            if clean_status and len(clean_status) > 16:
-                self.status_lbl.setText(f"{clean_status[:15]}…")
-            self.start_team_btn.setText("Team")
-            self.summary_btn.setText("Sum")
-            self.introduce_btn.setText("Intro")
-            self.unlink_btn.setText("Cut")
-            if has_sess and live and context >= 0.75:
-                self.handover_btn.setText(f"HO · {round(context * 100)}%")
-            else:
-                self.handover_btn.setText("HO")
-            self._measure()
-            if self.sizeHint().width() > max_w:
-                for sec in (self.status_lbl, self.introduce_btn, self.unlink_btn, self.summary_btn,
-                            self.arrange_btn, self.pin_btn, self.reply_btn):
-                    if sec.isVisibleTo(self):
-                        sec.hide()
-                        self._measure()
-                        if self.sizeHint().width() <= max_w:
-                            break
-        pw = min(max_w, self.sizeHint().width())
-        ph = 28
-        x = max(bounds.left() + 8, min(bounds.right() - pw - 8, anchor.x() - pw // 2))
-        if sky is not None and pw <= sky[1] - sky[0]:  # it has room between the side panels: over neither of them
-            between = max(sky[0], min(sky[1] - pw, x))
-            if between <= anchor.x() <= between + pw:
-                x = between
-        y = anchor.y() - ph - 12
-        if y < SKY_TOP + (22 if team else 6):
-            y = min(bounds.bottom() - ph - 66, anchor.y() + 34)
-        y = max(bounds.top() + 8, min(bounds.bottom() - ph - 8, y))
-        self.setGeometry(x, y, pw, ph)
+        size = self.sizeHint()
+        top = min(bounds.top() + SKY_TOP + 6, max(bounds.top() + 8, bounds.bottom() - 66 - size.height()))
+        room = QRect(QPoint(bounds.left() + 8, top), QPoint(bounds.right() - 8, max(top + size.height(), bounds.bottom() - 66)))
+        self._way, at = best_way(ground, size.width(), size.height(), room, sky, self._way if same else -1)
+        self.setGeometry(at.x(), at.y(), min(size.width(), room.width()), size.height())
         self.show()
         self.raise_()
 
@@ -2110,7 +2065,11 @@ class SpaceCanvas(QWidget):
         if self.mode != "space" or (not session_id and not (team and team_has_closed)):
             self.action_pill.hide()
             return
-        self.action_pill.show_for(team, session_id, anchor, live=live, context=context,
+        graph = getattr(self._teams_space, "space", None)
+        ground = graph.round_head(team, session_id, self) if hasattr(graph, "round_head") else None
+        if ground is not None and not ground.head.adjusted(-40, -40, 40, 40).contains(QPointF(anchor)):
+            ground = None  # it is asked for elsewhere than where its head is
+        self.action_pill.show_for(team, session_id, anchor, live=live, context=context, ground=ground,
                                   can_unlink=can_unlink, can_introduce=can_introduce, pinned=pinned,
                                   team_has_closed=team_has_closed, bounds=self.rect(), sky=self.between_panels(),
                                   status_text=status_text, can_arrange=can_arrange, can_go_back=can_go_back)

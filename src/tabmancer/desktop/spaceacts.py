@@ -1,0 +1,241 @@
+"""The buttons at a head in Space (spacecanvas.NodeActionPill) and the shapes beside them (spaceshapes.ShapeRow): small
+pictures drawn in thin lines, their word and key shown over them the moment the pointer is there; and where the menu
+opens so that it hides the least."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QLabel, QPushButton, QWidget
+
+from . import look
+
+TALL, SMALL = 24, 26  # a button's height; how wide one is that is only a picture
+SIDE = 14.0  # a picture's own square
+EDGE, EDGE_ON = look.LINE, look.EDGE_STRONG
+MAIN, MAIN_EDGE, MAIN_ON = "#33333c", "#474752", "#41414c"
+
+Line = tuple[tuple[float, float], ...]
+LINES: dict[str, tuple[Line, ...]] = {  # in a square of 14; one that ends where it began is closed
+    "focus": (((1.5, 2.5), (12.5, 2.5), (12.5, 11.5), (1.5, 11.5), (1.5, 2.5)), ((4, 5.5), (6, 7.3), (4, 9.1)), ((7.8, 9), (10.2, 9))),
+    "resume": (((4, 2.5), (4, 11.5), (11, 7), (4, 2.5)),),
+    "reply": (((1.5, 2.5), (12.5, 2.5), (12.5, 9.5), (6, 9.5), (3.5, 11.8), (3.5, 9.5), (1.5, 9.5), (1.5, 2.5)),),
+    "handover": (((1.5, 4), (5.5, 4), (5.5, 10), (1.5, 10), (1.5, 4)), ((8.5, 2.5), (12.5, 2.5), (12.5, 11.5), (8.5, 11.5)),
+                 ((5.5, 7), (11, 7)), ((9.5, 5.5), (11, 7), (9.5, 8.5))),
+    "summary": (((2, 3.5), (12, 3.5)), ((2, 7), (12, 7)), ((2, 10.5), (8, 10.5))),
+    "introduce": (((1.5, 4.5), (5.5, 4.5), (5.5, 9.5), (1.5, 9.5), (1.5, 4.5)), ((8.5, 4.5), (12.5, 4.5), (12.5, 9.5), (8.5, 9.5), (8.5, 4.5)),
+                  ((5.5, 7), (8.5, 7)), ((5, 2.5), (9, 2.5))),
+    "arrange": (((6, 6), (8, 6), (8, 8), (6, 8), (6, 6)), *(((x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1), (x, y))
+                                                             for x, y in ((6.5, 1.5), (6.5, 11.5), (1.5, 6.5), (11.5, 6.5)))),
+    "pin": (((4.5, 1.5), (9.5, 1.5)), ((5.5, 1.5), (5.5, 5.5), (3.5, 8), (10.5, 8), (8.5, 5.5), (8.5, 1.5)), ((7, 8), (7, 12.5))),
+    "unlink": (((5, 4), (1.5, 4), (1.5, 10), (5, 10)), ((9, 4), (12.5, 4), (12.5, 10), (9, 10)), ((5.5, 11.5), (8.5, 2.5))),
+    "close": (((3, 3), (11, 11)), ((11, 3), (3, 11))),
+    "team": (((2, 3), (2, 11), (6.5, 7), (2, 3)), ((7.5, 3), (7.5, 11), (12, 7), (7.5, 3))),
+    "back": (((4.5, 2), (1.5, 5), (4.5, 8)), ((1.5, 5), (9.5, 5), (12.5, 8), (9.5, 11), (5, 11))),
+}
+
+
+def draw_lines(p: QPainter, name: str, middle: QPointF, colour: str) -> None:
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.translate(middle.x() - SIDE / 2, middle.y() - SIDE / 2)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(colour), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin))
+    for line in LINES[name]:
+        points = QPolygonF([QPointF(x, y) for x, y in line])
+        if line[0] == line[-1]:
+            p.drawPolygon(points)
+        else:
+            p.drawPolyline(points)
+    p.restore()
+
+
+class Tag(QLabel):
+    """What the picture under the pointer is: its word and key, light on dark ground, over the button."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("canvas-act-tag")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFont(look.ui_font(8.6, bold=True))
+        self.setStyleSheet(f"QLabel {{ background: {look.TEXT}; color: {look.GROUND}; border: none;"
+                           f" border-radius: {look.RADIUS_SMALL}px; padding: 3px 7px; }}")
+        self.over: QWidget | None = None
+        self.hide()
+
+    def show_over(self, button: QWidget, words: str) -> None:
+        self.over = button
+        self.setText(words)
+        self.adjustSize()
+        room, at = self.parentWidget().rect(), button.mapTo(self.parentWidget(), QPoint(button.width() // 2, 0))
+        y = at.y() - self.height() - 5
+        if y < 4:
+            y = at.y() + button.height() + 5
+        self.move(max(4, min(room.width() - self.width() - 4, at.x() - self.width() // 2)), y)
+        self.show()
+        self.raise_()
+
+    def leave(self, button: QWidget) -> None:
+        if self.over is button:
+            self.over = None
+            self.hide()
+
+
+class ActButton(QPushButton):
+    """A thing to do at a head. bare: only its picture, its word on hover; its text() is the word either way."""
+
+    def __init__(self, word: str, tip: str, lines: str = "", *, key: str = "", kind: str = "", picture: QIcon | None = None,
+                 bare: bool = True, wide: int = SMALL) -> None:
+        super().__init__(word)
+        self.lines, self.key, self.kind, self.picture, self.wide = lines, key, kind, picture, wide
+        self.bare, self.colour = bare, ""  # colour: its own, for what it has to say
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFont(look.ui_font(9.0, bold=kind == "main"))
+        self.setToolTip(tip)
+        self.setFixedHeight(TALL)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
+    def set_bare(self, bare: bool) -> None:
+        if bare != self.bare:
+            self.bare = bare
+            self.updateGeometry()
+            self.update()
+
+    def set_colour(self, colour: str) -> None:
+        if colour != self.colour:
+            self.colour = colour
+            self.setFont(look.ui_font(9.0, bold=self.kind == "main" or bool(colour)))
+            self.updateGeometry()
+            self.update()
+
+    def sizeHint(self) -> QSize:
+        if self.bare:
+            return QSize(self.wide, TALL)
+        return QSize(QFontMetrics(self.font()).horizontalAdvance(self.text()) + (round(SIDE) + 6 if self.lines else 0) + 20, TALL)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def said(self) -> str:
+        return f"{self.text()} · {self.key}" if self.key else self.text()
+
+    def _tag(self) -> Tag | None:
+        """One for all the buttons of a canvas: its own child, over the menu."""
+        menu = self.parentWidget()
+        while menu is not None and menu.objectName() != "canvas-node-action-pill":
+            menu = menu.parentWidget()
+        ground = menu.parentWidget() if menu is not None else None
+        if ground is None:
+            return None
+        return ground.findChild(Tag, options=Qt.FindChildOption.FindDirectChildrenOnly) or Tag(ground)
+
+    def event(self, event) -> bool:
+        kind = event.type()
+        if self.bare and kind in (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.Hide) and (tag := self._tag()) is not None:
+            if kind == QEvent.Type.Enter:
+                tag.show_over(self, self.said())
+            else:
+                tag.leave(self)
+        return super().event(event)
+
+    def paintEvent(self, event) -> None:
+        on, able = self.underMouse() and self.isEnabled(), self.isEnabled()
+        main = self.kind == "main"
+        ground = (MAIN_ON if on or self.isDown() else MAIN) if main else look.LIFTED if on or self.isDown() else look.RAISED
+        edge = (EDGE_ON if on else MAIN_EDGE) if main else EDGE_ON if on else EDGE
+        ink = self.colour or (look.MUTED if self.kind == "danger" else look.TEXT)
+        if not able:
+            ink = look.DIM
+        elif on and self.kind == "danger":
+            ink = look.RED
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(edge), 1.0))
+        p.setBrush(QColor(ground))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS_SMALL, look.RADIUS_SMALL)
+        middle = QPointF(self.width() / 2, self.height() / 2)
+        if self.picture is not None:
+            size = self.iconSize()
+            self.picture.paint(p, QRect(round(middle.x() - size.width() / 2), round(middle.y() - size.height() / 2), size.width(), size.height()))
+        elif self.bare:
+            draw_lines(p, self.lines, middle, ink)
+        else:
+            wide = QFontMetrics(self.font()).horizontalAdvance(self.text())
+            x = middle.x() - (wide + (SIDE + 6 if self.lines else 0)) / 2
+            if self.lines:
+                draw_lines(p, self.lines, QPointF(x + SIDE / 2, middle.y()), ink)
+                x += SIDE + 6
+            p.setPen(QColor(ink))
+            p.setFont(self.font())
+            p.drawText(QRectF(x, 0, wide + 4, self.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        p.end()
+
+
+# --- where the menu opens ---------------------------------------------------------------------------------------
+
+
+@dataclass
+class Ground:
+    """What is to be seen round a head, on the canvas."""
+
+    head: QRectF  # the head itself, with what stands over it (its bar of context, its question)
+    words: QRectF  # its name and the line under it
+    heads: list[QRectF] = field(default_factory=list)  # the others, their names, the teams' names, questions
+    links: list[QPointF] = field(default_factory=list)  # a spot every LINK_STEP pixels along every link
+    told: bool = False  # whether the head's own line says what it does
+    asks: bool = False  # it waits for you
+    says: str = ""  # what is written at it
+
+
+LINK_STEP = 8.0
+GAP = 6
+
+
+def spots(ground: Ground, w: int, h: int) -> list[tuple[float, float]]:
+    """Where the menu's corner could be, the best liked first: over the head, under its words, beside it."""
+    head, x = ground.head, ground.head.center().x()
+    low = max(head.bottom(), ground.words.bottom()) + GAP
+    up, across = head.top() - h - GAP, (x - w / 2, x - 14, x - w + 14, x - 0.27 * w, x - 0.73 * w)
+    side = max(head.right(), ground.words.right()) + GAP + 2, min(head.left(), ground.words.left()) - w - GAP - 2
+    return [*((left, up) for left in across), *((left, low) for left in across),
+            *((left, head.center().y() - h / 2) for left in side)]
+
+
+def hidden(box: QRectF, ground: Ground) -> float:
+    """How much of what is there a menu here would hide: its own head and words first of all, then the others', then links."""
+
+    def under(other: QRectF) -> float:
+        hit = box.intersected(other)
+        return 0.0 if hit.isEmpty() else hit.width() * hit.height()
+
+    own = under(ground.head) + under(ground.words)
+    return (20.0 * own + (4000.0 if own > 1.0 else 0.0) + sum(under(other) + (250.0 if under(other) > 1.0 else 0.0) for other in ground.heads)
+            + 45.0 * sum(box.contains(spot) for spot in ground.links))
+
+
+def best_way(ground: Ground, w: int, h: int, room: QRect, sky: tuple[int, int] | None, keep: int = -1) -> tuple[int, QPoint]:
+    """Which of its spots hides the least, and where that is: whole inside the room, and between the side panels where the
+    head is. keep: the one it is at now, held unless another is much better: a reading must not send it round the head."""
+    best, least = (0, QPoint()), math.inf
+    x_of = ground.head.center().x()
+    for way, (x, y) in enumerate(spots(ground, w, h)):
+        x = max(room.left(), min(room.right() + 1 - w, x))
+        if sky is not None and w <= sky[1] - sky[0] and sky[0] - 20 <= x_of <= sky[1] + 20:
+            x = max(sky[0], min(sky[1] - w, x))
+        y = max(room.top(), min(room.bottom() + 1 - h, y))
+        cost = hidden(QRectF(x, y, w, h), ground) + 25.0 * way - (1500.0 if way == keep else 0.0)
+        if cost < least:
+            best, least = (way, QPoint(round(x), round(y))), cost
+    return best
+
+
+def boxed(boxes: Sequence[QRectF]) -> QRectF:
+    out = QRectF()
+    for box in boxes:
+        out = out.united(box)
+    return out

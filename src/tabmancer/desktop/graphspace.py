@@ -70,6 +70,7 @@ from ..store import DashSnapshot
 from . import faces, look, signs
 from .faces import mark_of
 from .rail import NO_TEAMS, Face, TeamsPanel
+from .spaceacts import LINK_STEP, Ground, boxed
 from .spaceanswers import Answers
 from .spaceflights import (  # noqa: F401  (some only for those who import them from here)
     FOLDS,
@@ -3106,6 +3107,44 @@ class GraphSpace(Flights, QWidget):
         r = max(12, round(found.radius * self.cam.s))
         top_left = self.mapToGlobal(QPoint(round(pt.x() - r), round(pt.y() - r)))
         return QRect(top_left, QSize(r * 2, r * 2))
+
+    def round_head(self, team: str, session: str, over: QWidget) -> Ground | None:
+        """What is to be seen round a head, in the pixels of a widget over the space: what its menu is to keep clear of."""
+        n = self.space.nodes.get(self.hovered) if self.hovered else None
+        if n is None or (n.team, n.session) != (team, session):
+            n = next((o for o in self.space.alive() if o.team == team and o.session == session), None)
+        if n is None:
+            return None
+        s, now, nodes, away = self.cam.s, self.now(), self.space.nodes, QPointF(self.mapTo(over, QPoint(0, 0)))
+
+        def head(o: Node) -> QRectF:
+            at, r = self.to_screen(o.x, o.y), (o.radius + 4.0) * s
+            box = QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r)
+            if o.live and o.context is not None and o.context >= faces.HALF:  # its bar of context over it
+                bar = faces.bar_box(QPointF(0, 0), o.radius, o.lead)
+                box = box.united(QRectF(at.x() + bar.left() * s, at.y() + bar.top() * s, bar.width() * s, bar.height() * s))
+            return box
+
+        lit = self.neighbours(n.key)
+        own, words, others = [head(n)], [], [head(o) for o in self.space.alive() if o.key != n.key]
+        says = ""
+        for o, runs, spot, _seen in self.word_spots(now, list(self.space.alive()), lit):
+            (words if o.key == n.key else others).append(spot)
+            if o.key == n.key:
+                says += " ".join(run[0] for run in runs) + " "
+        others += self.labels.values()
+        for key, bubble in self.bubbles.items():
+            (own if key == n.key else others).append(bubble.box)
+        ways = []
+        for link in self.space.live_links():
+            path = self._link_path(link, nodes[link.a], nodes[link.b])
+            many = max(2, round(path.length() * s / LINK_STEP))
+            spots = (path.pointAtPercent(i / many) for i in range(1, many))
+            ways += [self.to_screen(spot.x(), spot.y()) + away for spot in spots]
+        mine = boxed(own).translated(away)
+        return Ground(mine, boxed(words).translated(away) if words else QRectF(mine.center(), QSizeF(1.0, 1.0)),
+                      [box.translated(away) for box in others], ways,
+                      told=n.live and (n.state not in SAID_STATES or bool(n.activity)), asks=n.live and n.state in ("needs", "asks"), says=says)
 
     def spot_beside(self, session: str, size: QSize, taken: Collection[QRect] = ()) -> QRect | None:
         """A free place of this size close by a session's head, on the screen, for a guest (Bit): off every head,

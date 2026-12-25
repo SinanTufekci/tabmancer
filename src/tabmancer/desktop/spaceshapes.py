@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
 from . import look
+from .spaceacts import ActButton
 
 BACK = "back"  # beside the shapes: everyone where they were before
 BACK_WORDS = "As it was"
@@ -55,7 +56,7 @@ def shape_icon(shape: str) -> QIcon:
 
 
 class ShapeRow(QWidget):
-    """The shapes side by side, and the way back."""
+    """The shapes side by side, and the way back: pictures, each with its name on hover."""
 
     picked = Signal(str)  # one of SHAPES, or BACK
 
@@ -67,22 +68,9 @@ class ShapeRow(QWidget):
         row.setSpacing(3)
         self.buttons: dict[str, QPushButton] = {}
         for shape in (*NAMES, BACK):
-            b = QPushButton(BACK_WORDS if shape == BACK else "")
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setFont(look.ui_font(8.2))
-            b.setToolTip(TIPS.get(shape, BACK_TIP))
-            b.setAccessibleName(NAMES.get(shape, BACK_WORDS))
-            b.setFixedHeight(22)
-            if shape != BACK:
-                b.setIcon(shape_icon(shape))
-                b.setIconSize(PICTURE)
-                b.setFixedWidth(PICTURE.width() + 8)
-            b.setStyleSheet(
-                f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT}; border: 1px solid {look.LINE};"
-                f" border-radius: {look.RADIUS_SMALL}px; padding: 0px {8 if shape == BACK else 0}px; }}"
-                f"QPushButton:hover {{ background: {look.LIFTED}; border-color: {accent}; }}"
-                f"QPushButton:disabled {{ color: {look.DIM}; }}")
+            b = ActButton(NAMES.get(shape, BACK_WORDS), TIPS.get(shape, BACK_TIP), "back" if shape == BACK else "",
+                          picture=None if shape == BACK else shape_icon(shape), wide=PICTURE.width() + (4 if shape == BACK else 10))
+            b.setIconSize(PICTURE)
             b.clicked.connect(partial(self.pick, shape))
             row.addWidget(b)
             self.buttons[shape] = b
