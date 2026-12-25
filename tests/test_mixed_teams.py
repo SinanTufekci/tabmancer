@@ -210,7 +210,7 @@ def test_agy_transcript_parsing_tokens_digest_and_team_matching(tmp_path, monkey
     assert sess.model == "gemini-4-neon-high"
     assert sess.context == 15000
     assert "src/ui/checkout.tsx" in sess.files
-    assert sess.last_reply == "Working on checkout.tsx"
+    assert sess.last_reply == sess.closing == "Working on checkout.tsx"
 
     # Digest works for summarize / transcript handover
     dig = summarize.session_digest(sess)

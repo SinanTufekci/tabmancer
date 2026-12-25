@@ -234,8 +234,8 @@ SENTENCE_END = re.compile(r"""(?<=[.!?…])(?:["”’')\]]{0,2})\s+(?=["“‘'
 
 def closing_words(reply: str) -> str:
     """A reply in one sentence: the last question among its last few sentences ("Shall I open a pull request?"),
-    else its first sentence, with the next where that says little ("Done.", "What changed:"). Code, tables, headings and markdown's
-    signs are left out; a list's lines only where they ask, or where there is nothing else."""
+    else its first sentence, with the next where that says little ("Done.", "What changed:"). Code, tables,
+    headings and markdown's signs are left out; a list's lines only where they ask, or where there is nothing else."""
     if len(reply) > VERY_LONG:
         reply = f"{reply[:VERY_LONG // 2]}\n\n{reply[-VERY_LONG // 2:]}"
     parts: list[tuple[bool, str]] = []  # (in a list, its words): a paragraph or an item each

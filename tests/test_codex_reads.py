@@ -539,3 +539,14 @@ def test_codex_oldest_start_picks_earliest_pid_and_handles_missing_process(monke
     assert got is not None and abs((got - (older - timedelta(seconds=5))).total_seconds()) < 1.0
     assert codex._oldest_start(frozenset()) is None
     assert codex._oldest_start(frozenset({10, 99})) is None  # missing process start -> None
+
+
+@pytest.mark.parametrize("last", ["agent_message", "task_complete"])
+def test_a_long_replys_question_at_its_end_is_kept(home, last):
+    """last_reply keeps a reply's start: what it asks you at its end is its closing."""
+    long = "The tables are moved.\n\n```sql\nselect 1;\n```\n" + "One more line of what was done. " * 40 + "\n\n**Shall I drop the old ones?**"
+    ends = {"agent_message": [line("event_msg", {"type": "agent_message", "message": long})],
+            "task_complete": [line("event_msg", {"type": "agent_message", "message": "I look at it."}),
+                              line("event_msg", {"type": "task_complete", "last_agent_message": long})]}[last]
+    session = codex.read(rollout(home, [meta(), said("move the tables"), *ends]))
+    assert session.closing == "Shall I drop the old ones?" and "drop" not in session.last_reply

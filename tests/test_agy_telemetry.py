@@ -435,3 +435,22 @@ def test_one_written_anew_is_read_from_its_start(written, anew):
     written({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": anew}, RESULT, RESULT)
     assert [event["text"] for event in agy.user_events(path)] == [anew]
     assert agy._read_transcript(path)["first_prompt"] == anew
+
+
+def test_a_long_replys_question_at_its_end_is_kept_by_the_quick_poll(tmp_path, monkeypatch):
+    """last_reply keeps a reply's start: what it asks you at its end is its closing."""
+    monkeypatch.setattr(agy, "home", lambda: tmp_path)
+    long = "The tables are moved.\n\n```sql\nselect 1;\n```\n" + "One more line of what was done. " * 40 + "\n\n**Shall I drop the old ones?**"
+    path = agy.transcript_path(SID)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def written(*replies):
+        records = [{"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>Move the tables</USER_REQUEST>"},
+                   *({"type": "PLANNER_RESPONSE", "status": "DONE", "content": reply} for reply in replies)]
+        path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+    written(long)
+    fresh = agy.with_live_state(_session(size=0), opened={SID})
+    assert fresh.closing == "Shall I drop the old ones?" and "drop" not in fresh.last_reply
+    written(long, "They are gone. All green.")
+    assert agy.with_live_state(fresh, opened={SID}).closing == "They are gone."
