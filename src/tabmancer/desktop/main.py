@@ -2452,7 +2452,7 @@ class MainWindow(QMainWindow):
         asked.open()
 
     def new_sessions_key(self) -> None:
-        """n: unified New session / team dialog opened in Session mode; the rail's project comes ticked."""
+        """n: unified New session / team dialog opened in Session mode, on the rail's project."""
         ticked = {self.project} if self.project != VM.ALL_PROJECTS else set()
         self._open_unified(unifiednew.SESSION_MODE, ticked)
 

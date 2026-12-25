@@ -551,6 +551,14 @@ class UnifiedNewDialog(QDialog):
             first = next((folder_key(p.cwd) for p in projects if folder_key(p.cwd) in init_ticked),
                          next(iter(init_ticked)))
             init_ticked = {first}
+        # Session mode: the project it opens on is highlighted, not ticked. A tick is his: it stays and wins, while
+        # what the window picked gives way to the row he goes to (active_folders).
+        self.start_key = next(iter(init_ticked)) if len(init_ticked) == 1 else ""
+        if self.mode == SESSION_MODE and self.start_key:
+            init_ticked = set()
+        self.session_ticks: set[str] = set()  # Session's ticks while Team shows its one project
+        self.team_pick = ""  # Team's project as it was left
+        self.listed_for = ""  # the filter's words the list was last made for
 
         self.session_form = newforms.NewForm(found=projects, ticked=init_ticked)
         self.team_form = teamforms.TeamForm(set(taken), list(working))
@@ -878,6 +886,7 @@ class UnifiedNewDialog(QDialog):
         self.finished.connect(self.deleteLater)
 
         self.show_folders()
+        self.highlight(self.start_key)
         self.apply_mode_visibility()
         self.show_cli_rows()
         self.refresh_view()
@@ -902,6 +911,8 @@ class UnifiedNewDialog(QDialog):
             self.mode_choice.pick(mode)
         if mode == TEAM_MODE:
             self.enforce_single_folder()
+        else:
+            self.ticks_back()
         self.apply_mode_visibility()
         self.show_folders()
         self.refresh_view()
@@ -928,21 +939,37 @@ class UnifiedNewDialog(QDialog):
         return out
 
     def enforce_single_folder(self) -> None:
-        """Team mode targets one project: keep the first ticked project (or current highlighted one)."""
-        if len(self.session_form.ticked) > 1:
-            first = self._ordered_chosen()[0]
-            self.session_form.ticked = {folder_key(first)}
-            self.say(Note(f"Team mode uses one project: kept {Path(first).name or first}.", "information", 5))
-        elif not self.session_form.ticked:
-            cur = self.current_key()
-            if cur is not None and cur in self.session_form.shown:
-                self.session_form.ticked = {cur}
+        """Team mode targets one project: the one it was left with, else the first ticked (or the highlighted one).
+        Session's ticks are kept for the way back (ticks_back)."""
+        now = set(self.session_form.ticked)
+        if not self.team_pick or now != self.session_ticks:
+            chosen = self._ordered_chosen()
+            self.team_pick = folder_key(chosen[0]) if chosen else self.current_key() or ""
+            if len(now) > 1:
+                name = Path(chosen[0]).name or chosen[0]
+                self.say(Note(f"A team works in one project: {name}. Your {len(now)} ticks come back with Session.",
+                              "information", 6))
+        self.session_ticks = now
+        self.session_form.ticked = {self.team_pick} if self.team_pick else set()
+
+    def ticks_back(self) -> None:
+        """Session again: its ticks as they were left. Team's project is highlighted; one ticked alone moves to it."""
+        self.team_pick = next(iter(self.session_form.ticked), "")
+        if len(self.session_ticks) == 1 and self.team_pick:
+            self.session_ticks = {self.team_pick}
+        self.session_form.ticked = set(self.session_ticks)
+        self.highlight(self.team_pick)
 
     # --- Folders -----------------------------------------------------------------------------------------
 
     def current_key(self) -> str | None:
         item = self.folders.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def highlight(self, key: str) -> None:
+        """The row of key picked, when it is listed."""
+        if key in self.session_form.shown:
+            self.folders.setCurrentRow(list(self.session_form.shown).index(key))
 
     def primary_folder(self) -> str:
         chosen = self._ordered_chosen()
@@ -959,8 +986,11 @@ class UnifiedNewDialog(QDialog):
         return [cur] if cur else []
 
     def show_folders(self) -> None:
-        keep = max(self.folders.currentRow(), 0)
+        was = self.current_key() or ""
         typed = self.filter.text()
+        if typed.strip() and typed != self.listed_for:
+            was = ""  # other words: the best match first
+        self.listed_for = typed
         self.session_form.listed(typed)
         self.folders.clear()
         for key, project in self.session_form.shown.items():
@@ -970,7 +1000,8 @@ class UnifiedNewDialog(QDialog):
             self._paint_folder(item, key)
             self.folders.addItem(item)
         if self.session_form.shown:
-            self.folders.setCurrentRow(min(keep, self.folders.count() - 1))
+            self.folders.setCurrentRow(0)
+            self.highlight(was)
         else:
             words = (f"Nothing matches “{typed.strip()}”. A folder path works too." if typed.strip() else
                      "No recent projects. Type a folder path in the box above.")
@@ -1453,7 +1484,7 @@ class UnifiedNewDialog(QDialog):
             self.at_work.hide()
 
     def show_opens(self) -> None:
-        chosen = self._ordered_chosen()
+        chosen = self.active_folders()
         if not chosen:
             self.opens_card.set_title("Opens nothing yet")
             self.opens.setText(look.span(newforms.NO_FOLDERS, look.MUTED))
@@ -1592,8 +1623,19 @@ class UnifiedNewDialog(QDialog):
         elif self.mode == TEAM_MODE:
             words = "Space or double-click picks the team's project. Type to filter or enter a folder path."
         else:
-            words = "Space ticks projects (multi-select). Enter on a folder starts right away; Ctrl+M switches to Team."
+            words = self.enter_words()
         self.help.setText(look.span(words, look.MUTED))
+
+    def enter_words(self) -> str:
+        """What Enter on the list opens: the ticked ones, else the highlighted one."""
+        ticked = [Path(cwd).name or cwd for cwd in self._ordered_chosen()]
+        if not ticked:
+            return ("Enter opens the highlighted project right away; Space ticks projects to open several. "
+                    "Ctrl+M switches to Team.")
+        if len(ticked) == 1:
+            return f"Enter opens the ticked one: {ticked[0]}. Space ticks more, or takes the tick off."
+        names = ", ".join(ticked[:3]) + (f" and {len(ticked) - 3} more" if len(ticked) > 3 else "")
+        return f"Enter opens the {len(ticked)} ticked: {names}. Space ticks more, or takes a tick off."
 
     def focus_moved(self, _old: QWidget | None, new: QWidget | None) -> None:
         if new is not None and self.isAncestorOf(new):
@@ -1824,14 +1866,10 @@ class UnifiedNewDialog(QDialog):
             if blocked:
                 self.say(Note(f"Cannot open {agy.NAME}: {blocked}", "error", 8))
                 return
-            folders = self._ordered_chosen()
+            folders = self.active_folders()
             if not folders:
-                cur = self.current_key()
-                if cur is not None and cur in self.session_form.shown:
-                    folders = [self.session_form.shown[cur].cwd]
-                else:
-                    self.say(Note(newforms.TICK_FIRST, "warning", 5))
-                    return
+                self.say(Note(newforms.TICK_FIRST, "warning", 5))
+                return
             self.answered = True
             req = SessionRequest(
                 folders=folders,

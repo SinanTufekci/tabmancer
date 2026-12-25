@@ -618,3 +618,78 @@ def test_quiet_workers_defaults_on_toggles_with_ctrl_k_and_updates_role_preview(
     dialog.team_name.setFocus()
     key(dialog.team_name, Qt.Key.Key_S, CTRL)
     assert len(opened.teams) == 1 and opened.teams[0].quiet_workers is False
+
+
+# --- which project opens, and what the window says of it --------------------------------------------------
+
+
+def names(request) -> list[str]:
+    return [Path(folder).name for folder in request.folders]
+
+
+def test_enter_opens_the_highlighted_project_not_the_one_the_window_opened_on(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})  # as n opens it with the rail on shop
+    assert Path(dialog.primary_folder()).name == "shop" and not dialog.session_form.ticked
+    key(dialog.folders, Qt.Key.Key_Down)
+    assert "api" in text_of(dialog.opens) and "shop" not in text_of(dialog.opens)
+    assert "opens the highlighted project" in text_of(dialog.help)
+    key(dialog.folders, Qt.Key.Key_Return)
+    assert [names(r) for r in opened.sessions] == [["api"]] and closed(dialog)
+
+
+def test_it_opens_on_its_project_wherever_that_stands_in_the_list(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.api)})  # the second row
+    key(dialog.folders, Qt.Key.Key_Return)
+    assert [names(r) for r in opened.sessions] == [["api"]]
+
+
+def test_enter_in_the_filter_opens_the_only_one_it_leaves(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.filter.setFocus()
+    QTest.keyClicks(dialog.filter, "api")
+    assert [p.name for p in dialog.session_form.shown.values()] == ["api"]
+    key(dialog.filter, Qt.Key.Key_Return)
+    assert [names(r) for r in opened.sessions] == [["api"]]
+
+
+def test_projects_ticked_by_hand_win_over_the_highlighted_one_and_the_foot_says_so(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    key(dialog.folders, Qt.Key.Key_Space)
+    key(dialog.folders, Qt.Key.Key_Down)
+    assert "opens the ticked one: shop" in text_of(dialog.help)
+    key(dialog.folders, Qt.Key.Key_Space)
+    assert "opens the 2 ticked: shop, api" in text_of(dialog.help)
+    key(dialog.folders, Qt.Key.Key_Space)
+    key(dialog.folders, Qt.Key.Key_Return)
+    assert [names(r) for r in opened.sessions] == [["shop"]]
+
+
+def test_nothing_ticked_the_button_the_card_and_ctrl_s_agree(qapp, world, opened):
+    dialog = opened.make()
+    assert dialog.submit_btn.isEnabled() and "Open 1 session" in dialog.submit_btn.text()
+    assert "Opens 1 tab" in text_of(dialog.opens_card.title) and "shop" in text_of(dialog.opens)
+    dialog.filter.setText("no such project")
+    assert not dialog.submit_btn.isEnabled() and not text_of(dialog.ready)
+    assert "Opens nothing yet" in text_of(dialog.opens_card.title)
+    dialog.filter.clear()
+    key(dialog.prompt, Qt.Key.Key_S, CTRL)
+    assert [names(r) for r in opened.sessions] == [["shop"]]
+
+
+def test_session_to_team_and_back_keeps_every_tick(qapp, world, opened):
+    both = {folder_key(world.shop), folder_key(world.api)}
+    dialog = opened.make(ticked=both)
+    key(dialog.folders, Qt.Key.Key_M, CTRL)
+    assert dialog.session_form.ticked == {folder_key(world.shop)} and "2 ticks come back" in text_of(dialog.note)
+    dialog.toggle_folder(folder_key(world.api))  # the team in the other project
+    key(dialog.folders, Qt.Key.Key_M, CTRL)
+    assert dialog.session_form.ticked == both and "Open 2 sessions" in dialog.submit_btn.text()
+    key(dialog.folders, Qt.Key.Key_M, CTRL)
+    assert Path(dialog.primary_folder()).name == "api"  # as Team was left
+
+
+def test_a_project_picked_in_team_is_the_one_session_goes_on_with(qapp, world, opened):
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop)
+    dialog.toggle_folder(folder_key(world.api))
+    key(dialog.folders, Qt.Key.Key_M, CTRL)
+    assert Path(dialog.primary_folder()).name == "api" and not dialog.session_form.ticked

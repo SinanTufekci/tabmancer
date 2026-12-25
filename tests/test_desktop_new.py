@@ -1,5 +1,5 @@
 """n and T in the window (main.py): n's dialog (desktop/newsession.py) opens with the folders the sessions are
-in and the rail's project ticked, and what it asks for opens: a fresh session in each folder for each line, or
+in and the rail's project picked, and what it asks for opens: a fresh session in each folder for each line, or
 the lines linked as a team of peers; T brings the Team panel and T again makes a new team (desktop/newteam.py),
 saved, started and its tab picked once it shows. Nothing is saved while another tabmancer changes the teams:
 said, and nothing opens. Offscreen over the made-up world of `tabmancer --demo`, with made-up folders. Skipped
@@ -117,7 +117,7 @@ def test_n_starts_a_fresh_session_keeping_multiline_prompt_whole(qapp, window, w
     shown.set_project(folder_key(str(here)))
     asked = by_key(qapp, shown, "n", UnifiedNewDialog)
     assert asked.mode == unifiednew.SESSION_MODE
-    assert asked.session_form.ticked == {folder_key(str(here))} and asked.session_form.cli == "claude"
+    assert folder_key(asked.primary_folder()) == folder_key(str(here)) and asked.session_form.cli == "claude"
     assert asked.asker is shown.asker  # one for the window, settled with it
     asked.prompt.setPlainText("Fix the made-up login\nWrite the made-up docs")
     QTest.keyClick(asked.folders, Qt.Key.Key_S, CTRL)
