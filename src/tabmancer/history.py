@@ -3,8 +3,9 @@
 Claude Code deletes a session's transcript some weeks after it was last used (cleanupPeriodDays,
 30 by default), and the token counts went with it. So each finished day is kept here as a summary
 (history.json in tabmancer's folder): its tokens by model and by project folder, the time at work
-and in which hours, the sessions and the tools, and whose work it was (team and member). A day is written once it is over, and again only
-if a later count finds more in it; a few kilobytes a day.
+and in which hours, the sessions and the tools, and whose work it was (team and member). A day is written
+once it is over, and again only if a later count finds more in it; a few kilobytes a day. A few numbers more,
+who said how much and how many worked at once, take a slow read of the transcripts: wraptell.keep adds them.
 
 The days before tabmancer kept any come from Claude Code's own record, ~/.claude/stats-cache.json,
 which its /stats command keeps (an internal format, read with care: anything unexpected in it is
@@ -19,6 +20,7 @@ collect() counts a period with them, or all of it (days=None).
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import replace
 from datetime import date
 
@@ -30,6 +32,7 @@ from .tokens import Day, Report, Tokens, cut
 FILE = "history.json"
 FORMAT = 1
 CLAUDE_STATS = "stats-cache.json"
+_writing = threading.Lock()
 CLAUDE_TAKES_OVER = 0.5  # a day of Claude Code's record stands in when the files left hold less than this of it
 
 
@@ -57,7 +60,7 @@ def _to_json(day: Day) -> dict:
             "projects": {f: [_counts(u), n, round(s)] for f, (u, n, s) in day.projects.items()},
             "seconds": round(day.seconds), "hours": [round(h) for h in day.hours], "sessions": day.sessions,
             "tools": day.tools, "calls": day.calls, "source": day.source} | (
-                {} if day.teams is None else {"teams": day.teams})
+                {} if day.teams is None else {"teams": day.teams}) | ({} if day.said is None else {"said": day.said})
 
 
 def _teams(data) -> dict | None:
@@ -96,7 +99,8 @@ def _from_json(data) -> Day | None:
         tools={str(name): _number(n) for name, n in tools.items() if _number(n)},
         calls=_number(data.get("calls")),
         source="claude" if data.get("source") == "claude" else "tabmancer",
-        teams=_teams(data.get("teams")))
+        teams=_teams(data.get("teams")),
+        said={str(name): _number(n) for name, n in data["said"].items()} if isinstance(data.get("said"), dict) else None)
 
 
 def load() -> dict[int, Day]:
@@ -143,11 +147,23 @@ def record(report: Report) -> bool:
     from . import teamstats  # it counts with this module's days: imported here, not at the top
 
     named = teamstats.kept(report, fresh, {s.session_id: s for s in find_sessions(report.days, quick=True)})
-    for ordinal in fresh:
-        days[ordinal] = report.day(ordinal)
-        days[ordinal].teams = named[ordinal]
-    save(days)
+    with _writing:
+        days = load()  # as it is by now: keep_said writes too
+        for ordinal in fresh:
+            days[ordinal] = report.day(ordinal)
+            days[ordinal].teams = named[ordinal]
+        save(days)
     return True
+
+
+def keep_said(said: dict[int, dict[str, int]]) -> None:
+    """The few numbers of these days (wraptell.of_days), to the days already kept."""
+    with _writing:
+        days = load()
+        for ordinal, numbers in said.items():
+            if ordinal in days:
+                days[ordinal].said = numbers
+        save(days)
 
 
 # --- Claude Code's own record ----------------------------------------------------------------
@@ -240,7 +256,7 @@ def missing(kept: Day, counted: Day) -> Day:
         seconds=seconds, hours=[h * spread for h in hours], sessions=max(0, kept.sessions - counted.sessions),
         tools={name: n for name, had in kept.tools.items() if (n := had - counted.tools.get(name, 0)) > 0},
         calls=max(0, kept.calls - sum(counted.tools.values())) if kept.calls else 0,
-        source=kept.source, teams=kept.teams, part=True)
+        source=kept.source, teams=kept.teams, said=kept.said, part=True)
 
 
 def _over(kept: float, counted: float) -> float:

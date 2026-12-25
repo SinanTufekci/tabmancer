@@ -33,7 +33,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from functools import partial
 from typing import TYPE_CHECKING, cast
 
@@ -56,14 +56,18 @@ from .. import (
     toast,
     updates,
     whatsnew,
+    wrapped,
+    wrapstory,
 )
 from .. import viewmodel as VM
 from ..launch import Launch
 from ..sessions import Session, Status
 from ..store import DashSnapshot
+from ..wrapstory import Story
 from . import bitpet, look, opening
 from .handover import HandoverDialog
 from .teamhandover import TeamHandoverDialog
+from .wrapped import told_once
 
 if TYPE_CHECKING:
     from .main import MainWindow
@@ -138,6 +142,7 @@ class WindowFront(QObject):
     ended = Signal()  # a handover's thread is over, whatever came of it
     continued = Signal(object)  # c's continue prompt typed into the open ones' tabs: an actions.Continued
     told = Signal(object)  # a member's message typed into its tab, or not: an actions.Told
+    week_read = Signal()  # the finished week is told (read_week): now it can be said to be ready
     newer = Signal(str, str)  # a newer tabmancer: its version, the command that upgrades to it
     heard = Signal(str, float, str)  # a note said (words, seconds, severity): a team's monitor whose keys act here says it
 
@@ -146,6 +151,8 @@ class WindowFront(QObject):
         self.update = update
         self.members: dict[str, tuple[str, str]] = {}  # session id -> (team, member), as the last reading had them
         self.workers: list[threading.Thread] = []
+        self.reading_week: threading.Thread | None = None
+        self.week_read.connect(self.week_ready)
         self.handing: dict[threading.Thread, str] = {}  # the handovers being written: thread -> what is handed over
         self.waiting: list[tuple[str, float, str]] = []  # Bit's words waiting their turn: (words, seconds, colour)
         self.handed.connect(self.handover_ready)
@@ -470,8 +477,27 @@ class WindowFront(QObject):
 
     def start_wrapped(self) -> None:
         """Friday's word on the week (Engine.wrapped): after Bit's hello, then looked for again."""
+        self.window().every("tell_wrapped", self.tell_wrapped)
+
+    def tell_wrapped(self) -> None:
+        """The week is read before it is said to be ready, on a thread of its own: W then opens on it at once."""
         window = self.window()
-        window.every("tell_wrapped", window.engine.wrapped)
+        if not window.engine.state.acts or not wrapped.due(window.engine.clock()):
+            return
+        if self.reading_week is None or not self.reading_week.is_alive():
+            self.start(self.read_week, window.week_teller())
+            self.reading_week = self.workers[-1]
+
+    def read_week(self, tell: Callable[[date, str], Story]) -> None:
+        try:
+            told_once(tell, wrapstory.finished(date.today()), wrapstory.WEEK)
+        finally:
+            self.emit("week_read")  # not read, it is said all the same: W tells why
+
+    def week_ready(self) -> None:
+        """The week can be said to be ready (Engine.wrapped); said, Bit brings a present and opens it."""
+        if self.window().engine.wrapped():
+            self.window().pet.present()
 
     def stop_acting(self) -> None:
         """The lock is lost: what acting runs on a timer stops, and it no longer acts (Engine.stopped)."""

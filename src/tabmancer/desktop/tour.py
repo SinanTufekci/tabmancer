@@ -64,7 +64,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "Click any project in the left rail to spotlight and cluster its sessions ([ collapses the rail).\n\n"
         "• n — New session or team (Ctrl+R asks the cross-CLI router)\n"
         "• j — Jump straight to the next session that needs you\n"
-        "• W — Open your animated Wrapped story & stats\n"
+        "• W — Play your finished week: Wrapped, a new one every Friday\n"
         "• Ctrl+K — Search and run any command by name",
         "left",
     ),

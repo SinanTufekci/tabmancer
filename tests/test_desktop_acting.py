@@ -12,7 +12,7 @@ import importlib
 import os
 import threading
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -29,7 +29,20 @@ from PySide6.QtWidgets import QApplication, QWidget
 from test_desktop_front import busy_one, read, taking
 from test_desktop_handover import until
 
-from tabmancer import accounts, actions, actor, alerts, demo, engine, launch, shutdowns, store, toast, usage
+from tabmancer import (
+    accounts,
+    actions,
+    actor,
+    alerts,
+    demo,
+    engine,
+    launch,
+    shutdowns,
+    store,
+    toast,
+    usage,
+    wrapstory,
+)
 from tabmancer.config import merge_json
 from tabmancer.desktop import frame, front, main
 from tabmancer.desktop.limit import LimitDialog
@@ -100,8 +113,10 @@ def toasts_done() -> None:
 
 
 def test_at_its_start_a_free_lock_is_taken_and_what_acting_runs_starts(qapp, window, world, monkeypatch):
-    wrapped = []
-    monkeypatch.setattr(alerts, "wrapped_event", lambda at: wrapped.append(at))  # Friday or not: looked for
+    wrapped, read = [], []
+    monkeypatch.setattr(alerts, "wrapped_event", lambda at: wrapped.append(at))
+    monkeypatch.setattr(front.wrapped, "due", lambda now: True)  # Friday or not
+    monkeypatch.setattr(front, "told_once", lambda tell, last, period: read.append((last, period)))
     shown = window()
     assert shown.engine.state.acts and actor.holds()
     assert shown.actor_timer.isActive() and shown.actor_timer.interval() == main.ACTOR_MS == 10_000
@@ -112,9 +127,23 @@ def test_at_its_start_a_free_lock_is_taken_and_what_acting_runs_starts(qapp, win
     shown.front.settle()
     assert world.looked == ["tabmancer-front"]  # a newer tabmancer looked for at once, off the window's thread
     shown.acting["tell_wrapped"].timeout.emit()
+    shown.front.settle()
+    qapp.processEvents()
+    assert read == [(wrapstory.finished(date.today()), "week")]  # read first, off the window's thread; then said
     assert len(wrapped) == 1 and shown.acting["tell_wrapped"].interval() == engine.WRAPPED_SECONDS * 1000
     shown.show_bit()
     assert shown.bit_line.text() == main.ACTS_HERE
+
+
+def test_bit_brings_a_present_when_the_week_was_said_and_only_then(qapp, window, monkeypatch):
+    shown = window()
+    brought, said_ = [], [False, True]
+    monkeypatch.setattr(shown.pet, "present", lambda: brought.append(1))
+    monkeypatch.setattr(shown.engine, "wrapped", lambda: said_.pop(0))
+    shown.front.week_ready()
+    assert not brought
+    shown.front.week_ready()
+    assert brought == [1]
 
 
 def test_a_window_built_not_to_start_never_takes_the_lock_nor_looks(qapp, window, world):

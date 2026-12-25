@@ -57,38 +57,27 @@ class Shared:
     note: str  # what was done and what is left to you, in a line or two
 
 
-def _draw_card(week: wrapped.Week, accent: Colour, shape: str, slide: str, names: bool) -> card.Canvas:
-    """Use the Hi-Res Qt renderer when running inside the desktop window; pure-Python canvas otherwise."""
-    if "PySide6.QtGui" in sys.modules or "tabmancer.desktop.wrappedart" in sys.modules:
-        try:
-            from .desktop import wrappedart
-
-            rendered = wrappedart.draw_canvas_if_active(week, accent, shape=shape, slide=slide, names=names)
-            if rendered is not None:
-                return rendered
-        except ImportError:
-            pass
-    return wrapped.draw(week, accent, shape=shape, slide=slide, names=names)
-
-
 def share(place: Place, week: wrapped.Week, accent: Colour, folder: Path | None = None, slide: str = "summary",
           names: bool = False) -> Shared:
     """The slide (the card that sums it up by default) saved and copied in the place's shape, and the
     place's new post opened. Raises OSError when it cannot be saved."""
-    canvas = _draw_card(week, accent, place.shape, slide, names)
+    canvas = wrapped.draw(week, accent, shape=place.shape, slide=slide, names=names)
     path = card.save(canvas, wrapped.filename(week, place.shape, slide), folder)
     copied = card.copy_picture(canvas)
-    address = page(place, wrapped.words(week))
-    open_page(address)
+    words = wrapped.words(week)
+    return Shared(path, copied, page(place, words), taken(place, path, words, copied))
+
+
+def taken(place: Place, path: Path, words: str, copied: bool) -> str:
+    """The place's new post opened for a picture that is saved (and copied): what was done and what is left to you."""
+    open_page(page(place, words))
     if place.shape == "story":
         reveal(path)
-        note = (f"Instagram has no link for a new post: the story card is saved as {path.name} and its folder is "
+        return (f"Instagram has no link for a new post: the story card is saved as {path.name} and its folder is "
                 "open. Send it to your phone and add it to your story, or post it on instagram.com.")
-    elif copied:
-        note = f"{place.label} is open with the words. The card is on the clipboard: {PASTE} pastes it into the post."
-    else:
-        note = f"{place.label} is open with the words. Add the card to the post: it is saved as {path}."
-    return Shared(path, copied, address, note)
+    if copied:
+        return f"{place.label} is open with the words. The card is on the clipboard: {PASTE} pastes it into the post."
+    return f"{place.label} is open with the words. Add the card to the post: it is saved as {path}."
 
 
 def open_page(address: str) -> None:

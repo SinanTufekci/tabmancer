@@ -60,6 +60,7 @@ from tabmancer import (
     teambus,
     teams,
     usage,
+    wrapstory,
 )
 from tabmancer import viewmodel as VM
 from tabmancer.config import config_dir, merge_json, read_json
@@ -653,6 +654,8 @@ def test_u_and_w_open_the_stats_and_wrapped_over_the_counted_tokens(qapp, window
         return Report(date.today() - timedelta(days=(days or 60) - 1), days or 60)
 
     monkeypatch.setattr(history, "collect", collect)
+    told = []
+    monkeypatch.setattr(main.wraptell, "told", lambda last, period, **_: told.append((last, period)) or wrapstory.Story(period, ()))
     shown = window()
     read(qapp, shown)
     report = shown.snap.report
@@ -670,12 +673,13 @@ def test_u_and_w_open_the_stats_and_wrapped_over_the_counted_tokens(qapp, window
     assert not stats[0].isVisible() and not shown.narrowed() and shown.board.pick == session.session_id
     shown.actions_by_key["W"].trigger()
     cards = [dialog for dialog in shown.findChildren(WrappedDialog) if dialog.isVisible()]
-    assert len(cards) == 1 and cards[0].week.last == report.last  # the last seven days of the store's count
+    assert len(cards) == 1 and cards[0].last == wrapstory.finished(date.today())  # the week that ended on Thursday
+    wait(qapp, lambda: told)  # told off the window's thread
+    assert told == [(cards[0].last, "week")]
     cards[0].reject()
     shown.snap = dataclasses.replace(shown.snap, report=None)  # before the store's first count
-    for key in ("u", "W"):
-        shown.actions_by_key[key].trigger()
-        assert shown.bit_line.text() == main.NOT_COUNTED.format(key=key)
+    shown.actions_by_key["u"].trigger()
+    assert shown.bit_line.text() == main.NOT_COUNTED.format(key="u")
     assert not [dialog for dialog in shown.findChildren(QDialog) if dialog.isVisible()]
 
 

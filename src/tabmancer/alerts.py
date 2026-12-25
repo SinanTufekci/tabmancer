@@ -330,7 +330,7 @@ def wrapped_event(now: datetime | None = None) -> Event | None:
     The caller marks it told (wrapped.told)."""
     if not wrapped.due(now):
         return None
-    return Event(WRAPPED, note=Told("tabmancer Wrapped: your week as a card to share. W shows it.", seconds=15,
+    return Event(WRAPPED, note=Told("tabmancer Wrapped: your week is ready. W shows it.", seconds=15,
                                     title="Your week"),
                  bit=Bit("react", "Your week, wrapped! W shows it.", "lifted", tone="accent", seconds=10),
                  desktop=("Your week, wrapped", "tabmancer Wrapped is ready: W in the dashboard shows it."))

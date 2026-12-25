@@ -140,6 +140,7 @@ class Day:
     calls: int = 0  # tool calls, where only their number is known
     source: str = "tabmancer"  # or "claude": from ~/.claude/stats-cache.json
     teams: dict | None = None  # whose work it was and in which hours (teamstats.kept); None: not kept
+    said: dict | None = None  # who said how much and how many worked at once (wraptell.of_day); None: not kept
     # In a count's archive: this is what the files no longer tell of a day they still tell some of. `teams` is the
     # whole day's all the same (teamstats.period takes off what the files tell: that needs the sessions' names).
     part: bool = False

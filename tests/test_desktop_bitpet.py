@@ -8,7 +8,7 @@ import importlib
 import itertools
 import os
 import random
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -2298,3 +2298,97 @@ def test_on_its_way_up_and_home_it_flies_round_the_head_and_its_name(qapp, stage
         seen.add("there" if pet.life.there() else "home")
         assert not pet.at.adjusted(7, 0, -7, 0).intersects(taken), (pet.at, pet.life.beat, pet.life.hover_phase)
     assert seen == {"there", "home"} and pet.life.on == bitpet.WINDOW_FLOOR
+
+
+# --- the week's present (Wrapped, on Fridays) ----------------------------------------------------------------
+
+def test_a_present_comes_out_of_the_figure_eight_and_is_opened_where_bit_lands():
+    bit = on(BOTTOM, 40.0)
+    bit.present(WIDE, HIGH)
+    assert bit.action == "hover" and bit.hover_trick == "figure8" and not bit.quip_event
+    seen = []
+    while bit.moving():
+        bit.advance(WIDE, HIGH)
+        made = bit.picture(ACCENT)
+        seen.append((bit.action, made.pose.prop, sum(e.kind == "pixel" for e in made.effects), bit.jetpack_state() is not None))
+        assert len(seen) < 1000
+    flown = [one for one in seen if one[0] == "hover"]
+    opened = [one for one in seen if one[0] == "gift"]
+    assert flown[0][1] is None and flown[-1][1] == "present" and any(one[2] > 5 for one in flown)  # squares become a box
+    assert [prop for prop, _ in itertools.groupby(one[1] for one in opened)] == ["present", "opened", None]
+    assert max(one[2] for one in opened) >= 10 and not any(one[3] for one in opened)
+    assert bit.on is not None and bit.action == bitpet.REST and seen[-1][1] is None
+
+
+def test_a_present_is_let_go_for_a_session_that_needs_you():
+    bit = on(BOTTOM, 40.0)
+    bit.present(WIDE, HIGH)
+    for _ in range(60):
+        bit.advance(WIDE, HIGH)
+    bit.set_mood(0, 1)
+    bit.call()
+    seen = set()
+    while bit.moving():
+        bit.advance(WIDE, HIGH)
+        seen.add(bit.action)
+    assert "gift" not in seen and "call" in seen
+
+
+def test_calm_a_present_is_opened_where_bit_stands():
+    bit = on(BOTTOM, 40.0)
+    bit.calm = True
+    bit.present(WIDE, HIGH)
+    assert bit.action == "gift" and bit.quip_event == "gift"
+    live_out(bit)
+    assert (bit.x, bit.on) == (40.0, BOTTOM.name)
+
+
+def test_a_present_is_for_the_wrapped_only():
+    assert "gift" in bitacts.ACTS and "gift" not in {*bitoften.ABOUT, *bitoften.AT_WORK, *bitoften.FLIGHTS, *bitmoves.TRAITS}
+
+
+def test_a_present_waits_till_bit_is_free_that_day_only(qapp, stage):
+    _, pet, _ = stage()
+    pet.life.set_mood(0, 1)
+    pet.present()
+    assert pet.gift_due is not None and pet.life.action != "hover"
+    pet.life.set_mood(0, 0)
+    pet.life.rest()
+    pet.arm()
+    assert pet.gift_due is None and pet.life.action == "hover" and pet.life.gift and pet.ticker.isActive()
+    settle(qapp, pet)
+    assert pet.life.resting()
+    pet.gift_due = date.today() - timedelta(days=1)
+    pet.arm()
+    assert pet.gift_due is None and pet.life.resting()
+
+
+def test_a_present_does_not_wait_for_ever_for_those_who_need_you(qapp, stage, monkeypatch):
+    _, pet, _ = stage()
+    clock = [1000.0]
+    monkeypatch.setattr(bitpet.time, "monotonic", lambda: clock[0])
+    pet.set_wanting(["a"])
+    pet.life.set_mood(0, 1)
+    pet.present()
+
+    def comes(after: float) -> bool:
+        """Whether it does, asked between two calls."""
+        clock[0] += after
+        pet.life.rest()
+        pet.arm()
+        return pet.gift_due is None
+
+    assert not comes(bitpet.GIFT_WAITS - 5)
+    pet.set_wanting(["a", "b"])  # somebody new
+    assert not comes(10)
+    pet.set_wanting(["b"])  # one answered: nobody new
+    pet.life.call()
+    clock[0] += bitpet.GIFT_CALM
+    pet.arm()
+    assert pet.gift_due is not None  # not in the middle of a call
+    assert comes(0) and pet.life.action == "hover" and pet.life.gift
+    seen = set()
+    while pet.life.moving():
+        pet.life.advance(*pet.room())
+        seen.add(pet.life.action)
+    assert "gift" in seen  # and it is opened, though one is waiting

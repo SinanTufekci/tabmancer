@@ -61,7 +61,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 
@@ -122,6 +122,7 @@ from .. import (
     wakehook,
     workspaces,
     workspacewords,
+    wraptell,
 )
 from .. import viewmodel as VM
 from ..bgjobs import Job
@@ -130,6 +131,7 @@ from ..keys import KEYS, MONITOR_KEYS
 from ..sessions import Exit, Session, Status, folder_key, unreadable_words
 from ..store import DAYS, DashboardStore, DashSnapshot, Read
 from ..teamforms import JoinTeam, TellTeam
+from ..wrapstory import Story
 from . import (
     bitpet,
     commandbar,
@@ -162,6 +164,7 @@ from .loading import Loading, transcripts_words
 from .naming import NameDialog, PromptDialog, Renamer
 from .opening import Opener
 from .rail import Rail, TokensPanel
+from .shows import hues
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .spacebubble import AnswerCard
 from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
@@ -2646,13 +2649,13 @@ class MainWindow(QMainWindow):
         self.run_command(commands.Command("session", sid, target=sid))
 
     def wrapped_key(self) -> None:
-        """W: tabmancer Wrapped (WrappedDialog: wrappedwords.py's words, wrapped.py's card), over the
-        report the store counted; said while it has not counted yet."""
-        snap = self.snap
-        if snap is None or snap.report is None:
-            self.say(NOT_COUNTED.format(key="W"))
-            return
-        WrappedDialog(self, snap.report, snap.sessions, self.accent).open()
+        """W: tabmancer Wrapped (WrappedDialog), the finished week told by wraptell.told off this thread, its teams and
+        projects in the colours they have in Space and on the stats' pages now."""
+        WrappedDialog(self, self.week_teller(), self.accent, still=teamgraph.motion() == "off", first_time=not wraptell.album()).open()
+
+    def week_teller(self) -> Callable[[date, str], Story]:
+        """What tells a finished week or month, on another thread: (its last day, the period) -> its Story."""
+        return partial(wraptell.told, hues=hues.of_space(self.teams.space.tints, self.token_panel.had))
 
     def rename_key(self) -> None:
         """r: the picked session renamed, as the terminal dashboard's r does it and in its words (rename.py):

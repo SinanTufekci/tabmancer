@@ -13,7 +13,7 @@ import time
 from dataclasses import asdict
 from datetime import timedelta
 
-from . import claudeupdate, clis, shortcuts, workspaces, workspacewords
+from . import claudeupdate, clis, shortcuts, workspaces, workspacewords, wrapstory
 from .config import Busy, merge_json, read_json, write_json
 from .launch import Launch, continue_prompt, open_tabs
 from .picks import EFFORTS, NO_CAP, Pick, cap_tokens
@@ -176,7 +176,11 @@ def main(argv: list[str] | None = None) -> None:
     wrapping.add_argument("--slide", choices=["you", "tokens", "time", "sessions", "tools", "summary"],
                           default="summary", help="one slide, not the card that sums it up")
     wrapping.add_argument("--gif", action="store_true", help="a GIF, its numbers counting up, not a still PNG")
-    wrapping.add_argument("--names", action="store_true", help="the top project's name on the tools slide")
+    wrapping.add_argument("--names", action="store_true", help="the names of your projects (and teams) in the picture")
+    wrapping.add_argument("--show", nargs="?", const="turn", choices=["turn", *wrapstory.SHOWS],
+                          help="the desktop window's picture (the desktop extra), of the finished week or the last four "
+                               "(--period month): the sky, Bit's game, the posters or the card; none named: the one "
+                               "whose turn it is")
     windowing = sub.add_parser("desktop", parents=[filters], help="tabmancer in a desktop window (the desktop extra: "
                                                'pip install "tabmancer[desktop]"): the dashboard (what '
                                                "tabmancer opens), or a team's monitor")
@@ -242,6 +246,8 @@ def main(argv: list[str] | None = None) -> None:
         manage_claude_updates(args.action)
     elif args.command == "updates":
         manage_updates(args.action)
+    elif args.command == "wrapped" and args.show and not args.action:
+        save_show(args.show, args.out, args.story, args.share, args.period, args.names)
     elif args.command == "wrapped":
         save_wrapped(args.action, args.out, "story" if args.story else "wide", args.share, args.period, args.slide,
                      args.gif, args.names)
@@ -1069,6 +1075,42 @@ def save_wrapped(action: str | None, out: str | None, shape: str = "wide", where
     for what, number, note in wrapped.tiles(week):
         print(f"  {what.lower():<17}{number:<14}{note.lower()}")
     print(f"\nTo post it: tabmancer wrapped --share x (or bluesky, threads, instagram). The words:\n{wrapped.words(week)}")
+
+
+def save_show(show: str, out: str | None, tall: bool = False, where: str | None = None, period: str = "week",
+              names: bool = False) -> None:
+    """tabmancer wrapped --show: what W's window saves, without the window."""
+    from datetime import date
+    from pathlib import Path
+
+    if period == "all":
+        sys.exit("The window's Wrapped tells a week or a month: --period week or month.")
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"  # whatever is set: over ssh there is no screen to open, and Qt would end us
+    try:
+        from .desktop.shows import hues, pictures
+    except ImportError:
+        sys.exit('This picture needs the desktop extra: pip install "tabmancer[desktop]"')
+    from . import card, share, wraptell
+
+    story = wraptell.told(wrapstory.finished(date.today()), period, hues=hues.of_space({}), names=names)
+    if not story.sessions:
+        sys.exit(f"Nothing ran in that {period}: {wrapstory.dates(story)}.")
+    key = wrapstory.turn(story.last, period) if show == "turn" else show
+    place = next((one for one in share.PLACES if one.label.lower() == where), None)
+    shape = pictures.STORY if tall or (place is not None and place.shape == "story") else pictures.WIDE
+    data = pictures.without_a_window(story, key, shape)
+    target = Path(out).expanduser() if out else None
+    try:
+        if target is not None and target.suffix.lower() == ".png":
+            target.write_bytes(data)
+            path = target
+        else:
+            path = card.save_data(data, pictures.filename(story, key, shape), target)
+    except OSError as error:
+        sys.exit(f"The picture was not saved: {error}")
+    words = wrapstory.post(story)
+    print(f"tabmancer Wrapped, {wrapstory.dates(story)}: saved as {path}\n  I'm {story.title}: {story.why}")
+    print(share.taken(place, path, words, copied=False) if place is not None else f"\nThe words of a post:\n{words}")
 
 
 def print_stats(days: float | None, as_json: bool, as_csv: bool) -> None:

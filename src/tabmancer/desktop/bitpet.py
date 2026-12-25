@@ -50,6 +50,7 @@ import random
 import time
 import weakref
 from collections.abc import Callable, Collection, Iterable, Mapping
+from datetime import date
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
@@ -115,6 +116,8 @@ WORK_MOVE_MS = (5_000, 14_000)  # ...and at the laptop this often while sessions
 CALL_FOR = 48  # frames of a call (bitmoves' call: the arms up, waved and down again)
 CALL_GAP_MS = 8_000  # between two calls while a session needs you
 ASK_AGAIN_MS = 180_000  # a question of a session's still open: Bit wonders about it again, this seldom
+GIFT_WAITS = 600.0  # seconds the week's present waits for you to have answered everybody; then it comes all the same...
+GIFT_CALM = 60.0  # ...once nobody new has needed you for so long
 CALL_HELD = 20  # motion off: a call held still at this frame, its arms up
 LEAST_ROOM = 10  # octant pixels a stroll goes at least: a place picked nearer, and Bit looks about instead
 DOZE_MS = 90_000  # this long without news, nothing at work and nobody waiting: Bit dozes off (the terminal's)
@@ -150,7 +153,8 @@ SLIM = frozenset(("idle", "look", "tap", "coffee", "sit", "walk", "carry", "work
                   "worried", "nod", "sleep"))  # the moves that stay in those columns: the others reach out past them
 SLIM_INSTEAD = {"yawn": "nod", "wake": "look", "jump": "look", "dizzy": "worried", "stretch": "idle",
                 "whistle": "idle", "wave": "look", "skip": "walk", "hurry": "walk", "idea": "look", "alarm": "look",
-                "dance": "spin", "cheer": "spin", "call": "look", "petted": "idle", "dangle": "sit"}  # what a slim floor does instead of a wide move
+                "dance": "spin", "cheer": "spin", "call": "look", "petted": "idle", "dangle": "sit",
+                "gift": "look"}  # what a slim floor does instead of a wide move
 HOP_REACH = 24.0  # octant pixels: a floor whose end is this near the end Bit strolls to is one it may hop onto...
 HOP_UP_MOST = 32.0  # ...if it is no higher than this above
 HOP_CHANCE = 0.5
@@ -193,6 +197,7 @@ QUIPS: dict[str, tuple[str, ...]] = {
     "trick": ("wee!", "zoom!"),
     "follow": ("on it!", "zoom!"),
     "wake": ("yawn...", "awake!"),
+    "gift": ("Your week! W shows it.",),
     "mail": ("Mail for {to}!", "Express, to {to}!", "Off to {to} it goes!"),
     "mail_all": ("Hear ye!", "To everyone!"),
     "mail_rush": ("So much mail!", "Where do I look?"),
@@ -463,6 +468,7 @@ class Life:
         self.hover_from_air = False
         self.hover_spin = 0  # playful click-triggered mid-air twirl frames
         self.hover_trick = ""  # "", "figure8", or "barrel" aerobatic jetpack show
+        self.gift = False  # its flight brings the week's present, opened where it lands
         self.hover_follow = False  # true while steering alongside the mouse cursor
         self.visiting = ""  # in Space, up at a session's head for news: which (VISITS)...
         self.visit_to: Spot = (0.0, 0.0)  # ...where by it (its head moves: Pet.keep_beside)...
@@ -681,6 +687,21 @@ class Life:
         self.hover_drift = (amp_x, amp_y)
         self.quip_event = "trick"
         return True
+
+    def present(self, wide: float, high: float) -> None:
+        """The week's present (Wrapped): once round its figure eight, squares come together to a box in its hands, and it
+        opens it where it lands. Calm, or no room to fly: it has it in its hands where it stands."""
+        if self.drowsy() or self.eyes == "sleep":
+            self.eyes, self.eyes_left = "normal", 0
+        if self.start_trick(wide, high, "figure8"):
+            self.gift, self.quip_event = True, ""
+        else:
+            self.open_present()
+
+    def open_present(self) -> None:
+        self.start("gift", bitacts.frames("gift")[0])
+        if self.action == "gift":
+            self.quip_event = "gift"
 
     def start_follow(self, wide: float, high: float, target: Spot) -> bool:
         """Interactive jetpack follow-cursor mode: smoothly flies beside the user's pointer and hovers."""
@@ -927,6 +948,7 @@ class Life:
             self.drag_lift = self.drag_lift_vel = 0.0
             self.drag_shake = 0.0
             self._last_pull_dir = 0
+        self.gift = False
         self.action, self.left, self.beat = action, frames, 0
         self.land_bounce = 0
         if action != "fall":
@@ -1252,7 +1274,7 @@ class Life:
 
     def _hover_landed(self) -> None:
         """End of an extended jetpack hover: settle onto the chosen floor (or fall if it vanished)."""
-        dest, self.hover_end, self.jetpack = self.hover_end, None, False
+        dest, gift, self.hover_end, self.jetpack = self.hover_end, self.gift, None, False
         if dest is not None:
             (tx, _ty), name = dest
             ledge = next((l for l in self.ledges if l.name == name), None)
@@ -1261,6 +1283,8 @@ class Life:
                 if not self.calm:
                     self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
                 self.land(impact=0.9)
+                if gift:
+                    self.open_present()
                 return
         self.drop_down()
 
@@ -2915,6 +2939,8 @@ class Pet(QWidget):
         self.mail_words: tuple[str, str] | None = None  # what it said about it
         self.watched_mail: tuple[Callable[[], QPoint | None], float] | None = None  # what its eyes go after, till when
         self.questions: dict[str, str] = {}  # the sessions with a question open, and its words
+        self.gift_due: date | None = None  # the week's present is to be opened (present), this day only
+        self.gift_since = self.needed_at = -math.inf  # when it came due, and when somebody new last needed you (monotonic)
         self.ask_due: str | None = None  # Bit is to wonder about one: whose, "" for all of them where it stands
         self.place_of: Callable[[], Callable[[str], QRect | None] | None] = lambda: None  # where a session is, on the screen
         self.asker = single(self, self.ask_again)
@@ -3035,6 +3061,8 @@ class Pet(QWidget):
         """The sessions that need you now, a question or a permission, the longest there first. The ones known keep their
         places: they have waited longer than a new one."""
         now = list(ids)
+        if not set(now) <= set(self.wanting):
+            self.needed_at = time.monotonic()
         self.wanting = [sid for sid in self.wanting if sid in now] + [sid for sid in now if sid not in self.wanting]
         if len(now) < ALARM_FROM:
             self.alarmed = False
@@ -3113,6 +3141,32 @@ class Pet(QWidget):
             self.life.look("left" if self.stage.local(at.center()).x() < self.at.center().x() else "right", 24)
             self.draw()
             self.go()
+
+    def present(self) -> None:
+        """The week is ready (Wrapped, on Fridays): Bit brings a present and opens it, once it is free to and in sight,
+        that day (arm asks again)."""
+        self.gift_due, self.gift_since = date.today(), time.monotonic()
+        self.bring()
+
+    def bring(self) -> None:
+        life = self.life
+        if self.gift_due is None or not (self.free() or (self.lively() and life.drowsy() and not life.waiting) or self.may_bring()):
+            return
+        due, self.gift_due = self.gift_due, None
+        if due != date.today() or self.settle_in() is None:
+            return
+        self.life.present(*self.room())
+        self.dozer.stop()
+        self.draw()
+        self.go()
+
+    def may_bring(self) -> bool:
+        """Somebody nearly always needs you: the present waits for that only so long, then comes between two calls, a while
+        after the last one who began to."""
+        life, now = self.life, time.monotonic()
+        return (bool(life.waiting) and now - self.gift_since >= GIFT_WAITS and now - self.needed_at >= GIFT_CALM
+                and self.lively() and self.hand is None and not self.dragging and not life.planned and life.goal is None
+                and life.action in STILL)
 
     def ask_again(self) -> None:
         """A question open for a while: a small reminder where Bit stands."""
@@ -3728,6 +3782,8 @@ class Pet(QWidget):
         if self.questions:
             once(self.asker, ASK_AGAIN_MS)
             self.wonder()
+        if self.gift_due is not None:
+            self.bring()
         if not (life.working or life.waiting or life.asking or life.drowsy()):
             once(self.dozer, DOZE_MS)
         if asleep and not life.calm:

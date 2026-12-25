@@ -1,12 +1,20 @@
-"""W in the window (desktop/wrapped.py): the card shown as an image in its night sky; ← → the slides, 1 2 3 the
-period counted again off the window's thread, f the shape, n the names, s and g saved, c copied by the window's
-own clipboard, p the share menu; its words wrappedwords.py's. Offscreen, over an empty made-up week; the history,
-saving and the share pages faked, every config folder in tmp. Skipped without the desktop extra
-(pip install "tabmancer[desktop]")."""
+"""W in the window (desktop/wrapped.py) and what is taken from it (desktop/shows/pictures.py): the film goes from stop to
+stop by clicks and keys; the week, the month, the next show, names; words where there is no show; the picture, the film
+and the places it is shared at. A tiny show stands in for the real ones. Offscreen, with a clock and a teller of its own;
+nothing is opened, posted or saved outside tmp, and the clipboard is the offscreen platform's. Skipped without the desktop
+extra (pip install "tabmancer[desktop]")."""
+
+from __future__ import annotations
 
 import importlib
 import os
-from datetime import date, timedelta
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from datetime import date
+from io import BytesIO
+from itertools import pairwise
+from pathlib import Path
 
 import pytest
 
@@ -16,325 +24,638 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QScreen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 
-from tabmancer import card, history, share, wrapped, wrappedwords
-from tabmancer.desktop import wrapped as W
-from tabmancer.tokens import Report
+from tabmancer import card, cli, share, wrapstory, wraptell
+from tabmancer.desktop import look, wrapped
+from tabmancer.desktop.shows import POST, STAGE, TALL, demo, pictures, waiting
+from tabmancer.wrapstory import MONTH, SHOWS, WEEK, Story
 
-ACCENT = "#d97757"
-RGB = (217, 119, 87)
-
-
-def empty(days: int, whole: bool = False) -> Report:
-    return Report(date.today() - timedelta(days=days - 1), days, whole=whole)
+TODAY = date(2026, 12, 25)
+Key = Qt.Key
 
 
-@pytest.fixture(scope="module")
-def qapp():
+class Tiny:
+    """Three scenes, each one colour; its picture is green, red with names in it."""
+
+    stops = (0.3, 0.6, 0.9)
+    colours = ("#ff0000", "#00ff00", "#0000ff")
+
+    def __init__(self, story: Story) -> None:
+        self.story, self.keys, self.readied = story, [], []
+
+    def paint(self, p: QPainter, at: float, now: float) -> None:
+        p.fillRect(0, 0, *STAGE, QColor(self.colours[min(2, sum(at > stop for stop in self.stops))]))
+        p.fillRect(0, 0, 100 + round(now * 100) % 1000, 40, QColor("#ffffff"))
+
+    def post(self, p: QPainter) -> None:
+        p.fillRect(0, 0, *POST, QColor("#ff0000" if self.story.names else "#00ff00"))
+
+    def tall(self, p: QPainter) -> None:
+        p.fillRect(0, 0, *TALL, QColor("#ff0000" if self.story.names else "#00ff00"))
+
+
+class Jumps(Tiny):
+    def key(self, name: str, now: float) -> None:
+        self.keys.append(name)
+
+    def ahead(self, scene: int) -> None:
+        self.readied.append(scene)
+
+
+class Later:
+    """Work that is done when the test says so."""
+
+    def __init__(self) -> None:
+        self.waits: list[tuple[Callable, Callable]] = []
+
+    def run(self, work: Callable, then: Callable) -> None:
+        self.waits.append((work, then))
+
+    def go(self, which: int = 0) -> None:
+        work, then = self.waits.pop(which)
+        then(work())
+
+
+class Window:
+    """The dialog, its clock and its teller."""
+
+    def __init__(self, show: type[Tiny] = Tiny, stories: dict[str, Story | Exception] | None = None, **more: object) -> None:
+        self.clock, self.made, self.told, self.worker = 0.0, [], [], Later()
+        self.stories = stories or {WEEK: demo.week(), MONTH: demo.month()}
+
+        def tell(last: date, period: str) -> Story:
+            self.told.append((last, period))
+            if isinstance(story := self.stories[period], Exception):
+                raise story
+            return story
+
+        def made(key: str) -> Callable[[Story], Tiny]:
+            self.made.append(key)
+            return show
+
+        self.dialog = wrapped.WrappedDialog(None, tell, "#4db6ac", today=TODAY, worker=self.worker, made=made, **more)
+        self.stage = self.dialog.stage
+        self.stage.clock = lambda: self.clock
+        self.stage.last = 0.0
+
+    def open(self) -> Window:
+        self.dialog.show()
+        self.worker.go()
+        return self
+
+    def runs(self, seconds: float) -> None:
+        for _ in range(round(seconds / 0.02)):
+            self.clock += 0.02
+            self.stage.tick()
+
+    def rest(self) -> None:
+        self.runs(0.4)
+        assert self.stage.rests()
+
+    def key(self, key: Qt.Key | str) -> None:
+        QTest.keyClick(self.dialog, key)
+
+    def click(self) -> None:
+        QTest.mouseClick(self.stage, Qt.MouseButton.LeftButton)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def app() -> QApplication:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    look.fonts_for_offscreen()
     return QApplication.instance() or QApplication(["tabmancer-tests"])
 
 
+@pytest.fixture(autouse=True)
+def alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Nothing told before; Downloads is tmp; the pages and folders that would be opened, in a list."""
+    opened: list[object] = []
+    monkeypatch.setattr(wrapped, "SAID", {})
+    monkeypatch.setattr(card, "downloads", lambda: tmp_path)
+    monkeypatch.setattr(share, "open_page", opened.append)
+    monkeypatch.setattr(share, "reveal", opened.append)
+    return opened
+
+
 @pytest.fixture
-def faked(tmp_path, monkeypatch):
-    """Every config folder in tmp; the kept days faked. asked: the days history.collect was asked for."""
-    for name in ("TABMANCER_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
-        monkeypatch.setenv(name, str(tmp_path / name.lower()))
-    asked: list = []
-    monkeypatch.setattr(history, "collect", lambda days=None: asked.append(days) or
-                        empty(days or 60, whole=days is None))
-    return asked
+def window() -> Iterator[Callable[..., Window]]:
+    made: list[Window] = []
+
+    def one(*a: object, **k: object) -> Window:
+        made.append(Window(*a, **k))
+        return made[-1]
+    yield one
+    for each in made:
+        each.dialog.close()
 
 
-def opened(qapp) -> W.WrappedDialog:
-    dialog = W.WrappedDialog(None, empty(14), {}, ACCENT)
-    dialog.resize(1000, 720)
-    dialog.show()
-    qapp.processEvents()
-    return dialog
+def says(dialog: wrapped.WrappedDialog) -> str:
+    """What it says, beside the buttons or over the show's foot: as there is room."""
+    return dialog.note.text() + dialog.strip.text()
 
 
-def settle(qapp, dialog) -> None:
-    for _ in range(4):
-        dialog.worker.settle(20)
-        qapp.processEvents()
+def colour(image: QImage, x: int, y: int) -> str:
+    return image.pixelColor(x, y).name()
 
 
-def _img_bytes(image) -> bytes:
-    """Copy QImage pixel buffer while keeping the QImage instance alive."""
-    return bytes(image.constBits())
+# --- the film --------------------------------------------------------------------------------------------------------
 
 
-def test_a_card_becomes_an_image_pixel_for_pixel(qapp):
-    canvas = wrapped.draw(wrapped.week(empty(14), {}), RGB, unit=1)
-    image = W.image_of(canvas)
-    assert (image.width(), image.height()) == (canvas.width, canvas.height) == wrapped.SHAPES["wide"]
-    for x, y in ((0, 0), (canvas.width // 2, canvas.height // 2), (canvas.width - 1, canvas.height - 1)):
-        r, g, b = canvas.palette[canvas.rows[y][x]]
-        assert image.pixel(x, y) == 0xFF000000 | (r << 16) | (g << 8) | b
-    assert "● week" in W.pills_html(["week", "month"], "week") and "○ month" in W.pills_html(["week", "month"], "week")
+def test_it_plays_to_a_stop_and_a_click_moves_it_on(window: Callable[..., Window]) -> None:
+    w = window().open()
+    stage, hint = w.stage, w.dialog.hint
+    assert stage.scene == 0 and not stage.rests() and wrapped.GO_ON not in hint.text()
+    w.runs(2.0)
+    assert stage.at == 0.3 and stage.scene == 0 and stage.now > 1.9  # it stands, and lives on
+    assert wrapped.GO_ON in hint.text()
+    w.click()
+    assert stage.scene == 1 and not stage.rests()
+    w.rest()
+    w.click()
+    w.rest()
+    assert stage.ended() and stage.at == 0.9 and "The end" in hint.text()
+    w.click()
+    assert stage.scene == 2 and stage.ended()
 
 
-def test_the_keys_turn_the_slides_the_shape_the_names_and_the_period(qapp, faked):
-    dialog = opened(qapp)
-    assert dialog.slide == wrapped.SLIDES[0] and dialog.shape == "wide" and "Wrapped" in dialog.heading.text()
-    assert not dialog.view.grab().isNull() and dialog.view.unit() >= 1
-    QTest.keyClick(dialog, Qt.Key.Key_Right)
-    assert dialog.slide == wrapped.SLIDES[1]
-    QTest.keyClick(dialog, Qt.Key.Key_Left)
-    QTest.keyClick(dialog, Qt.Key.Key_Left)
-    assert dialog.slide == wrapped.SLIDES[-1]
-    QTest.keyClick(dialog, "f")
-    assert dialog.shape == "story" and "● story" in dialog.shapes.text()
-    assert not dialog.view.grab().isNull()
-    QTest.keyClick(dialog, "n")
-    assert dialog.names and "n leaves it off" in dialog.about.text()
-    QTest.keyClick(dialog, "2")
-    assert dialog.counting
-    settle(qapp, dialog)
-    assert faked == [60] and dialog.period == 30 and not dialog.counting and "● month" in dialog.heading.text()
-    QTest.keyClick(dialog, "3")
-    settle(qapp, dialog)
-    assert faked == [60, None] and dialog.period == 0 and dialog.week.whole
-    QTest.keyClick(dialog, "W")
-    assert dialog.result() == QDialog.DialogCode.Rejected
+@pytest.mark.parametrize("key", [Key.Key_Space, Key.Key_Return, Key.Key_Enter, Key.Key_Right])
+def test_keys_move_it_on_too(window: Callable[..., Window], key: Qt.Key) -> None:
+    w = window().open()
+    w.rest()
+    w.key(key)
+    assert w.stage.scene == 1
 
 
-def test_saving_copying_and_sharing(qapp, faked, monkeypatch, tmp_path):
-    dialog = opened(qapp)
-    monkeypatch.setattr(card, "save", lambda canvas, name, folder=None: tmp_path / name)
-    QTest.keyClick(dialog, "s")
-    assert f"Saved as {tmp_path / wrapped.filename(dialog.week, slide=dialog.slide)}" in dialog.note.text()
-    dialog.note.setText("")
-    dialog.save_btn.click()
-    assert f"Saved as {tmp_path / wrapped.filename(dialog.week, slide=dialog.slide)}" in dialog.note.text()
+def test_a_click_while_it_plays_hurries_it_to_its_stop(window: Callable[..., Window]) -> None:
+    w = window().open()
+    w.click()
+    assert w.stage.rush and w.stage.scene == 0
+    w.runs(0.06)
+    assert w.stage.rests() and not w.stage.rush and w.stage.scene == 0
+    w.click()
+    w.runs(0.06)
+    assert not w.stage.rests()  # the next one at its own pace
 
-    monkeypatch.setattr(wrapped, "moving", lambda week, accent, shape, slide, names=False: b"GIF89a")
-    monkeypatch.setattr(card, "save_data", lambda data, name, folder=None: tmp_path / name)
-    QTest.keyClick(dialog, "g")
-    settle(qapp, dialog)
-    assert "a GIF, for a post that takes one" in dialog.note.text()
-    dialog.note.setText("")
-    dialog.gif_btn.click()
-    assert dialog._exporting and not dialog.gif_btn.isEnabled() and not dialog.reel_btn.isEnabled()
-    dialog.save_moving()  # second call ignored while exporting
-    settle(qapp, dialog)
-    assert not dialog._exporting and dialog.gif_btn.isEnabled()
-    assert "a GIF, for a post that takes one" in dialog.note.text()
 
+def test_back_and_again(window: Callable[..., Window]) -> None:
+    w = window().open()
+    w.rest()
+    w.click()
+    w.rest()
+    w.key(Key.Key_Left)
+    assert (w.stage.scene, w.stage.at) == (0, 0.0)
+    w.key(Key.Key_Left)
+    assert w.stage.scene == 0
+    w.stage.go(2)
+    assert w.stage.at == 0.6
+    w.key("r")
+    assert (w.stage.scene, w.stage.at) == (0, 0.0)
+
+
+def test_a_thread_held_up_does_not_make_it_leap(window: Callable[..., Window]) -> None:
+    w = window().open()
+    w.clock += 9.0
+    w.stage.tick()
+    assert w.stage.at == pytest.approx(wrapped.LONGEST)
+
+
+def test_a_show_with_a_key_gets_space_while_it_plays(window: Callable[..., Window]) -> None:
+    w = window(Jumps).open()
+    w.key(Key.Key_Space)
+    assert w.stage.play.keys == ["space"] and not w.stage.rush
+    w.rest()
+    w.key(Key.Key_Space)
+    assert w.stage.play.keys == ["space"] and w.stage.scene == 1
+
+
+def test_what_the_next_scene_needs_is_asked_for_at_rest(window: Callable[..., Window]) -> None:
+    w = window(Jumps).open()
+    w.rest()
+    QTest.qWait(200)
+    assert w.stage.play.readied == [1]
+
+
+def test_the_bars_fill_up_and_take_you_to_a_scene(window: Callable[..., Window]) -> None:
+    w = window().open()
+    bars = w.dialog.scenes
+    assert bars.isVisible() and bars.count() == 3
+    w.rest()
+    w.click()
+    w.runs(0.14)
+    seen, step = bars.grab().toImage(), bars.WIDE + bars.GAP
+    lit = [colour(seen, x, 7) == QColor(look.TEXT).name() for x in (bars.WIDE - 2, step + 3, step + bars.WIDE - 2, 2 * step + 3)]
+    assert lit == [True, True, False, False]
+    QTest.mouseClick(bars, Qt.MouseButton.LeftButton, pos=QPoint(2 * step + 4, 7))
+    assert w.stage.scene == 2
+
+
+def test_the_show_is_drawn_whole_in_a_window_of_another_shape(window: Callable[..., Window]) -> None:
+    w = window().open()
+    w.stage.resize(1000, 900)
+    seen = w.stage.grab().toImage()
+    assert colour(seen, 500, 450) == "#ff0000"
+    assert colour(seen, 500, 5) == colour(seen, 500, 895) == QColor(look.GROUND).name()
+
+
+def test_motion_off_goes_from_stop_to_stop(window: Callable[..., Window]) -> None:
+    w = window(still=True).open()
+    assert w.stage.at == 0.3 and w.stage.rests() and not w.stage.timer.isActive()
+    w.click()
+    assert (w.stage.scene, w.stage.at) == (1, 0.6) and not w.stage.timer.isActive()
+    w.key(Key.Key_Left)
+    assert w.stage.at == 0.3
+
+
+def test_hidden_it_costs_nothing(window: Callable[..., Window]) -> None:
+    w = window().open()
+    assert w.stage.timer.isActive()
+    w.dialog.hide()
+    assert not w.stage.timer.isActive()
+
+
+# --- what is told ----------------------------------------------------------------------------------------------------
+
+
+def test_the_week_the_month_and_whose_turn_it_is(window: Callable[..., Window]) -> None:
+    w = window().open()
+    last = date(2026, 12, 24)
+    assert w.told == [(last, WEEK)] and w.dialog.show_key == wrapstory.turn(last) == w.made[-1]
+    assert "18 – 24 December 2026" in w.dialog.heading.text()
+    w.key("2")
+    assert w.stage.words == wrapped.READING[MONTH] and w.stage.play is None
+    w.worker.go()
+    assert w.told[-1] == (last, MONTH) and w.stage.play.story.period == MONTH
+    assert w.dialog.show_key == wrapstory.turn(last, MONTH)
+    w.key("1")
+    assert w.stage.play.story.period == WEEK and len(w.told) == 2 and not w.worker.waits  # told already
+    w.key("1")
+    assert len(w.told) == 2
+
+
+def test_the_next_show_and_any_of_them(window: Callable[..., Window]) -> None:
+    w = window().open()
+    w.rest()
+    seen = [w.dialog.show_key]
+    for _ in SHOWS:
+        w.key("t")
+        seen.append(w.dialog.show_key)
+    assert sorted(seen[:-1]) == sorted(SHOWS) and seen[-1] == seen[0] and w.made == seen
+    assert w.stage.scene == 0 and w.stage.at == 0.0
+    other = SHOWS[(SHOWS.index(seen[0]) + 2) % len(SHOWS)]
+    w.dialog.ways[other].click()
+    assert w.made[-1] == other
+    before = len(w.made)
+    w.dialog.ways[other].click()  # the one that is on goes on
+    assert len(w.made) == before
+
+
+def test_names_are_off_until_you_turn_them_on_and_the_film_stays_where_it_is(window: Callable[..., Window]) -> None:
+    w = window(stories={WEEK: replace(demo.week(), names=True), MONTH: demo.month()}).open()
+    assert w.stage.play.story.names is False  # whatever the teller said
+    w.rest()
+    w.click()
+    w.key("n")
+    assert w.stage.play.story.names is True and w.stage.scene == 1
+    w.key("t")
+    assert w.stage.play.story.names is True
+    w.dialog.names_button.click()
+    assert w.stage.play.story.names is False
+
+
+def test_while_it_reads_a_click_does_nothing_and_nothing_is_told_twice(window: Callable[..., Window]) -> None:
+    w = window(first_time=True)
+    w.dialog.show()
+    assert (w.stage.words, w.stage.more, w.stage.mood) == (wrapped.READING[WEEK], wrapped.FIRST_TIME, waiting.READING)
+    w.click()
+    for key in (Key.Key_Space, Key.Key_Left, "t", "n", "s", "a", "c", "v", "p"):
+        w.key(key)
+    assert w.stage.play is None and w.dialog.filming is None and not w.dialog.names and not w.made
+    assert not w.dialog.save_button.isEnabled() and not w.dialog.share_button.isEnabled() and not w.dialog.scenes.isVisible()
+    w.dialog.periods[WEEK].click()
+    assert len(w.worker.waits) == 1
+    w.key("2")
+    w.key("1")
+    assert len(w.worker.waits) == 2  # the week and the month, once each
+    w.worker.go()
+    assert w.stage.play is not None and w.dialog.save_button.isEnabled()
+
+
+def test_a_week_that_comes_after_the_month_was_asked_for(window: Callable[..., Window]) -> None:
+    w = window()
+    w.dialog.show()
+    w.key("2")
+    w.worker.go(0)
+    assert w.stage.play is None and w.stage.words == wrapped.READING[MONTH]
+    w.worker.go(0)
+    assert w.stage.play.story.period == MONTH
+    w.key("1")
+    assert w.stage.play.story.period == WEEK and len(w.told) == 2
+
+
+def test_nothing_ran_and_not_read(window: Callable[..., Window]) -> None:
+    w = window(stories={WEEK: replace(demo.week(), sessions=0, cast=()), MONTH: OSError("no such disk")}).open()
+    assert (w.stage.words, w.stage.mood) == (wrapped.EMPTY[WEEK], waiting.EMPTY)
+    assert w.stage.play is None and not w.dialog.save_button.isEnabled()
+    w.key("2")
+    w.worker.go()
+    assert (w.stage.words, w.stage.more, w.stage.mood) == (wrapped.FAILED, "OSError: no such disk", waiting.FAILED)
+    w.stories[MONTH] = demo.month()
+    w.key("1")
+    w.key("2")
+    w.worker.go()  # what failed is tried again
+    assert w.stage.play.story.period == MONTH
+
+
+def test_what_failed_is_read_again_by_its_own_key(window: Callable[..., Window]) -> None:
+    w = window(stories={WEEK: OSError("busy"), MONTH: demo.month()}).open()
+    assert w.stage.mood == waiting.FAILED
+    w.stories[WEEK] = demo.week()
+    w.key("1")
+    w.worker.go()
+    assert w.stage.play is not None and w.stage.play.story.period == WEEK
+
+
+# --- the picture -----------------------------------------------------------------------------------------------------
+
+
+def test_saved_pictures_have_no_names_unless_they_are_on(window: Callable[..., Window], tmp_path: Path) -> None:
+    w = window().open()
+    show = w.dialog.show_key
+    w.key("s")
+    w.key("a")
+    wide, tall = tmp_path / f"tabmancer-wrapped-2026-12-24-{show}.png", tmp_path / f"tabmancer-wrapped-2026-12-24-{show}-tall.png"
+    assert wide.name in says(w.dialog) or tall.name in says(w.dialog)
+    for path, size in ((wide, POST), (tall, TALL)):
+        image = QImage(str(path))
+        assert image.size().toTuple() == size and colour(image, 50, 50) == "#00ff00"
+    w.key("n")
+    w.key("s")
+    assert colour(QImage(str(wide)), 50, 50) == "#ff0000"
+
+
+def test_a_picture_leaves_the_film_where_it_is(window: Callable[..., Window]) -> None:
+    w = window().open()
+    w.rest()
+    w.click()
+    play = w.stage.play
+    w.key("s")
+    assert w.stage.play is play and w.stage.scene == 1
+
+
+def test_copied(window: Callable[..., Window]) -> None:
+    w = window().open()
     QApplication.clipboard().clear()
-    QTest.keyClick(dialog, "c")
-    copied = QApplication.clipboard().image()
-    assert (copied.width(), copied.height()) == tuple(side * wrapped.UNIT for side in wrapped.SHAPES["wide"])
-    assert wrappedwords.COPIED.words.split(":")[0] in dialog.note.text()
+    w.key("c")
+    image = QApplication.clipboard().image()
+    assert image.size().toTuple() == POST and colour(image, 9, 9) == "#00ff00" and "Copied" in says(w.dialog)
 
-    menu = dialog.share_menu()
-    keys = [action.data() for action in menu.actions() if action.data()]
-    assert keys == [key for key, _, _ in wrappedwords.share_choices()]
-    texts = " ".join(action.text() for action in menu.actions())
-    assert all(place.label in texts for place in share.PLACES) and wrapped.words(dialog.week) in texts
+
+def test_a_disk_that_takes_nothing_is_said(window: Callable[..., Window], monkeypatch: pytest.MonkeyPatch, alone: list[object]) -> None:
+    def full(*_: object) -> Path:
+        raise OSError("no room left")
+    monkeypatch.setattr(card, "save_data", full)
+    w = window().open()
+    w.key("s")
+    assert "not saved" in says(w.dialog) and "no room left" in says(w.dialog)
+    w.dialog.note.setText("")
+    w.dialog.share_to("x")
+    assert "not saved" in says(w.dialog) and not alone
+
+
+def test_the_places_it_is_shared_at(window: Callable[..., Window], alone: list[object], tmp_path: Path) -> None:
+    w = window().open()
+    menu = w.dialog.share_menu()
+    said = " ".join(action.text() for action in menu.actions())
+    assert all(place.label in said for place in share.PLACES)
     menu.deleteLater()
-
-    dialog.share(wrappedwords.WORDS)
-    assert QApplication.clipboard().text() == wrapped.words(dialog.week)
-    monkeypatch.setattr(share, "share", lambda place, week, accent, slide="summary", names=False:
-                        share.Shared(tmp_path / "card.png", True, "page", f"{place.label} is open."))
-    dialog.share("x")
-    assert "Wrapped for X: X is open." in dialog.note.text()
-    dialog.share("nowhere")
-    assert "Wrapped for X" in dialog.note.text()  # nothing said for a key with no place
-    dialog.close()
-
-
-def test_option_a_renderer_covers_all_slides_shapes_and_gif(qapp):
-    from tabmancer.desktop import wrappedart
-
-    wk = wrapped.week(empty(14), {})
-    for shape, expected_size in (("wide", wrappedart.WIDE_SIZE), ("story", wrappedart.STORY_SIZE)):
-        for slide in wrapped.SLIDES:
-            img = wrappedart.render_image(wk, RGB, shape=shape, slide=slide)
-            assert (img.width(), img.height()) == expected_size
-
-    canvas = wrappedart.draw_canvas(wk, RGB, shape="wide", slide="summary")
-    assert isinstance(canvas, card.Canvas)
-    assert canvas.png()[:8] == b"\x89PNG\r\n\x1a\n"
-    assert W.image_of(canvas).size().toTuple() == wrappedart.WIDE_SIZE
-    assert len(canvas.rgb(0, 0)) == 3
-
-    gif_bytes = wrappedart.moving(wk, RGB, shape="wide", slide="tokens", frames=4, scale=0.25)
-    assert gif_bytes[:6] == b"GIF89a" and len(gif_bytes) > 200
-
-    # Living animation actually updates frames across time t (dancing Bit + drifting ribbons)
-    f0 = wrappedart.render_image(wk, RGB, shape="wide", slide="summary", progress=1.0, t=0.0, scale=0.35)
-    f1 = wrappedart.render_image(wk, RGB, shape="wide", slide="summary", progress=1.0, t=0.35, scale=0.35)
-    assert bytes(f0.constBits()) != bytes(f1.constBits())
-
-    # Live timer inside WrappedDialog runs while shown and stops cleanly on hide
-    dlg = opened(qapp)
-    assert dlg.view._timer.isActive()
-    dlg.hide()
-    qapp.processEvents()
-    assert not dlg.view._timer.isActive()
-    dlg.close()
-
-    assert wrappedart._pretty_line("CLAUDE WROTE 1.1M · ~9 NOVELS") == "Claude wrote 1.1M · ~9 novels"
-    assert wrappedart._pretty_line("OVER 7 DAYS · 2H 16M A DAY") == "Over 7 days · 2h 16m a day"
-    assert wrappedart._pretty_line("OPUS 87% · SONNET 11% · HAIKU 3%") == "Opus 87% · Sonnet 11% · Haiku 3%"
-    assert wrappedart._pretty_line("BUSIEST DAY 2 DEC · 16.5M") == "Busiest day 2 Dec · 16.5M"
+    for place in share.PLACES:
+        alone.clear()
+        w.dialog.share_to(place.key)
+        size = TALL if place.shape == "story" else POST
+        copied = QApplication.clipboard().image()
+        assert copied.size().toTuple() == size and colour(copied, 9, 9) == "#00ff00", place.label
+        assert str(alone[0]).startswith(place.page.split("?")[0]) and place.label in says(w.dialog)
+    assert len(list(tmp_path.glob("*.png"))) == 2  # one wide, one tall
+    alone.clear()
+    w.dialog.share_to("w")
+    assert QApplication.clipboard().text() == wrapstory.post(demo.week()) and not alone
 
 
-def test_a_gifs_dark_ground_keeps_its_own_shades(qapp):
-    """A soft light on the dark ground, in the GIF's 256 colours: no rings of other colours round it."""
-    from PySide6.QtGui import QColor, QImage
-
-    from tabmancer.desktop import wrappedart
-
-    ground = QImage(120, 90, QImage.Format.Format_RGB32)
-    for x in range(120):
-        for y in range(90):
-            ground.setPixelColor(x, y, QColor(10 + x // 6, 10 + x // 12, 13 + y // 15))
-    ground.setPixelColor(5, 5, QColor("#f5f4f0"))
-    table = wrappedart._build_palette(ground, pinned=[RGB])
-    assert RGB in table and len(table) <= 256
-    drawn = wrappedart.to_canvas(ground, color_table=table)
-    for x, y in ((0, 0), (40, 30), (80, 60), (119, 89)):
-        there = ground.pixelColor(x, y)
-        got = drawn.palette[drawn.rows[y][x]]
-        assert max(abs(a - b) for a, b in zip(got, (there.red(), there.green(), there.blue()))) <= 1
+def test_a_posts_words_are_short_and_name_nobody() -> None:
+    for tell in demo.STORIES.values():
+        story = tell()
+        words = wrapstory.post(replace(story, names=True))
+        assert len(words) <= 280
+        assert not any(name in words.split() for name in [f.name for f in story.cast] + [c.name for c in story.crews] if name)
 
 
-def test_wrapped_v2_distinct_slides_story_poster_and_story_reel(qapp, faked, monkeypatch, tmp_path):
-    from tabmancer.desktop import wrappedart
-
-    wk = wrapped.week(empty(14), {})
-
-    # Every one of the 6 slides renders a visually distinct layout/palette
-    rendered = {
-        slide: _img_bytes(wrappedart.render_image(wk, RGB, shape="wide", slide=slide, scale=0.25))
-        for slide in wrapped.SLIDES
-    }
-    assert len(set(rendered.values())) == len(wrapped.SLIDES)
-
-    # Story Reel renders all 6 slides with crossfades and exports cleanly via zero-dep GIF fallback
-    frames = wrappedart.render_reel_frames(wk, RGB, shape="story", fps=10, per_slide_frames=3, scale=0.15)
-    assert len(frames) >= len(wrapped.SLIDES) * 3
-    monkeypatch.setattr(wrappedart.shutil, "which", lambda _cmd: None)
-    reel_path, fmt = wrappedart.export_story_reel(frames, wk, RGB, shape="story", fps=10, folder=tmp_path)
-    assert reel_path.is_file() and reel_path.read_bytes()[:6] == b"GIF89a"
-    assert "GIF" in fmt
-
-    # Dialog 'a' shortcut saves & copies the 1080x1920 All-in-One Story Poster and reveals its folder
-    revealed: list = []
-    monkeypatch.setattr(share, "reveal", lambda p: revealed.append(p))
-    monkeypatch.setattr(card, "save", lambda canvas, name, folder=None: tmp_path / name)
-    dialog = opened(qapp)
-    QApplication.clipboard().clear()
-    QTest.keyClick(dialog, "a")
-    assert "Story Poster" in dialog.note.text()
-    assert QApplication.clipboard().image().size().toTuple() == wrappedart.STORY_SIZE
-    assert revealed and revealed[-1].name.endswith(".png")
-
-    # Dialog 'v' shortcut runs whole-story reel export off-thread, copies caption, and reveals file
-    monkeypatch.setattr(wrappedart, "render_reel_frames", lambda *a, **kw: frames[:4])
-    monkeypatch.setattr(wrappedart, "export_story_reel",
-                        lambda *a, **kw: (tmp_path / "story-reel.mp4", "MP4 Story Video"))
-    QApplication.clipboard().clear()
-    QTest.keyClick(dialog, "v")
-    settle(qapp, dialog)
-    assert "MP4 Story Video" in dialog.note.text()
-    assert QApplication.clipboard().text() == wrapped.words(dialog.week)
-    assert revealed[-1].name == "story-reel.mp4"
-    assert dialog.reel_btn.isEnabled()
-
-    # Share menu advertises both whole-story options while preserving data keys
-    menu = dialog.share_menu()
-    texts = " ".join(action.text() for action in menu.actions())
-    assert "Story Video" in texts and "Story Poster" in texts
-    menu.deleteLater()
-    dialog.close()
+def test_the_command_line_saves_it_or_says_why_not(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("QT_QPA_PLATFORM", "xcb")  # as set for a desktop: without a screen Qt would end the program
+    monkeypatch.setattr(wraptell, "told", lambda *_, **__: demo.week())
+    cli.save_show("card", str(tmp_path / "mine.png"))
+    assert QImage(str(tmp_path / "mine.png")).size().toTuple() == POST and os.environ["QT_QPA_PLATFORM"] == "offscreen"
+    assert "The Comeback Kid" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="The picture was not saved"):
+        cli.save_show("card", str(tmp_path / "no such folder" / "mine.png"))
 
 
-def test_wrapped_new_slides_full_period_series_and_clickable_controls(qapp, faked):
-    from tabmancer import tokens as T
-    from tabmancer.desktop import wrappedart
+# --- the film taken with you -----------------------------------------------------------------------------------------
 
-    # Full-period token series never truncates 30-day or 120-day histories to 10 days
-    month_wk = wrapped.week(empty(60), {}, days=30)
-    title_m, vals_m, _lbls_m = wrappedart._token_series(month_wk)
-    assert "30-DAY" in title_m and len(vals_m) == 30
 
-    long_wk = wrapped.week(empty(120, whole=True), {}, days=None)
-    title_l, vals_l, _lbls_l = wrappedart._token_series(long_wk)
-    assert "MONTHLY" in title_l and 1 <= len(vals_l) <= 16
+class Ffmpeg:
+    """Takes the frames and writes a file."""
 
-    # Populated report with multiple projects, extensions, and CLIs renders distinct privacy-toggled cards
-    today_ord = date.today().toordinal()
-    now_ts = int(W.time.time()) if hasattr(W.time, "time") else 1_796_891_365
-    rep = empty(14)
-    rep.clis = {"s1": "claude", "s2": "agy"}
-    rep.folders = {"s1": "/demo/falcon", "s2": "/demo/nebula"}
-    rep.cells = {
-        ("s1", today_ord): T.Tokens(input=400, cache_write=1_000, cache_read=80_000, output=120_000),
-        ("s2", today_ord): T.Tokens(input=200, cache_write=500, cache_read=10_000, output=15_000),
-    }
-    rep.events = [
-        T.Event("s1", now_ts - 600, "claude-opus-4-6",
-                T.Tokens(input=400, cache_write=1_000, cache_read=80_000, output=120_000),
-                ["Bash", "Edit"], ["/demo/falcon/core.py"]),
-        T.Event("s2", now_ts - 300, "gemini-4-hydrogen-high",
-                T.Tokens(input=200, cache_write=500, cache_read=10_000, output=15_000),
-                ["run_command"], ["/demo/nebula/view.ts"]),
-    ]
-    rich_wk = wrapped.week(rep, {}, opened=[])
-    for shape in ("wide", "story"):
-        imgs = {s: _img_bytes(wrappedart.render_image(rich_wk, RGB, shape=shape, slide=s, scale=0.2))
-                for s in wrapped.SLIDES}
-        assert len(set(imgs.values())) == len(wrapped.SLIDES)
-    anon = _img_bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=False, scale=0.25))
-    named = _img_bytes(wrappedart.render_image(rich_wk, RGB, "wide", "projects", names=True, scale=0.25))
-    assert anon != named
+    runs: list[Ffmpeg]
+    fails = False
 
-    # Dialog slide tabs, names button, save/GIF buttons, dynamic hover styling, and links all work cleanly
-    dialog = W.WrappedDialog(None, empty(14), {}, "#3b82f6")
-    dialog.resize(1000, 720)
-    dialog.show()
-    qapp.processEvents()
-    assert dialog.windowTitle() == "tabmancer Wrapped"
-    assert "#f0906c" not in dialog.styleSheet()
-    assert dialog.save_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
-    assert dialog.gif_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
-    assert dialog.save_btn.isVisibleTo(dialog) and dialog.gif_btn.isVisibleTo(dialog)
-    assert dialog.save_btn.geometry().right() < dialog.gif_btn.geometry().left()
-    assert dialog.minimumSizeHint().width() <= dialog.width()
-    assert set(dialog.slide_btns) == set(wrapped.SLIDES)
-    dialog.slide_btns["projects"].click()
-    assert dialog.slide == "projects"
-    dialog.slide_btns["highlights"].click()
-    assert dialog.slide == "highlights"
-    dialog.names_btn.click()
-    assert dialog.names and "On" in dialog.names_btn.text()
+    def __init__(self, args: list[str], **_: object) -> None:
+        self.args, self.returncode, self.killed, self.bytes = args, None, False, 0
+        self.stdin = self
+        self.runs.append(self)
 
-    # Live vertical 1080x1920 Story Poster preview toggle & Cache Shield / Multi-CLI summary badges
-    assert dialog.preview_poster_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
-    dialog.preview_poster_btn.click()
-    assert dialog.poster_preview is True
-    assert dialog.active_view() == ("story", "summary")
-    assert "1080×1920" in dialog.about.text()
-    poster_img = dialog.view.picture()
-    assert poster_img.size().toTuple() == wrappedart.STORY_SIZE
-    dialog.slide_btns["you"].click()
-    assert dialog.poster_preview is False and dialog.slide == "you"
+    def write(self, data: bytes) -> None:
+        self.bytes += len(data)
 
-    rich_summary = _img_bytes(wrappedart.render_image(rich_wk, RGB, "wide", "summary", scale=0.3))
-    plain_wk = wrapped.week(empty(14), {}, opened=[])
-    plain_summary = _img_bytes(wrappedart.render_image(plain_wk, RGB, "wide", "summary", scale=0.3))
-    assert rich_summary != plain_summary  # Cache Shield & multi-CLI summary badges render distinctly
+    def close(self) -> None:
+        self.returncode = 1 if self.fails else 0
+        Path(self.args[-1]).write_bytes(b"film")
 
-    dialog._on_link("shape:story")
-    assert dialog.shape == "story"
-    dialog._on_link("period:30")
-    settle(qapp, dialog)
-    assert dialog.period == 30
-    dialog.close()
+    def wait(self, _: float = 0) -> int | None:
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+@pytest.fixture
+def ffmpeg(monkeypatch: pytest.MonkeyPatch) -> type[Ffmpeg]:
+    kind = type("One", (Ffmpeg,), {"runs": []})
+    monkeypatch.setattr(pictures.shutil, "which", lambda _: "ffmpeg")
+    monkeypatch.setattr(pictures.subprocess, "Popen", kind)
+    monkeypatch.setattr(pictures, "HOLD", 0.1)
+    monkeypatch.setattr(pictures, "LAST", 0.2)
+    return kind
+
+
+def until(done: Callable[[], bool]) -> None:
+    end = time.monotonic() + 20
+    while not done() and time.monotonic() < end:
+        QTest.qWait(10)
+    assert done()
+
+
+def test_the_films_clocks() -> None:
+    frames = list(pictures.clocks(Tiny(demo.week()), 30))
+    ats, nows = zip(*frames, strict=True)
+    assert list(ats) == sorted(ats) and all(b > a for a, b in pairwise(nows))
+    assert [ats.count(stop) for stop in Tiny.stops[:2]] == [round(pictures.HOLD * 30) + 1] * 2
+    assert ats[-1] == 0.9 and nows[-1] == pytest.approx(0.9 + 2 * pictures.HOLD + pictures.LAST, abs=0.15)
+
+
+def test_the_whole_film_with_ffmpeg(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, alone: list[object]) -> None:
+    w = window().open()
+    w.key("v")
+    first = w.dialog.filming
+    w.key("v")  # one at a time
+    assert w.dialog.filming is first and len(first.frames) > 27
+    until(lambda: w.dialog.filming is None)
+    assert len(ffmpeg.runs) == 1 and ffmpeg.runs[0].bytes == len(first.frames) * STAGE[0] * STAGE[1] * 4
+    path = tmp_path / f"tabmancer-wrapped-2026-12-24-{w.dialog.show_key}.mp4"
+    assert path.is_file() and alone == [path] and path.name in says(w.dialog)
+    assert first.show_.story.names is False
+    w.key("v")  # and another after it
+    assert w.dialog.filming is not None
+
+
+def test_a_film_ffmpeg_could_not_write(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, alone: list[object]) -> None:
+    ffmpeg.fails = True
+    w = window().open()
+    w.key("v")
+    until(lambda: w.dialog.filming is None)
+    assert "not made" in says(w.dialog) and not list(tmp_path.iterdir()) and not alone
+
+
+def test_an_ffmpeg_that_dies_on_the_way(window: Callable[..., Window], ffmpeg: type[Ffmpeg], monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(self: Ffmpeg, data: bytes) -> None:
+        raise BrokenPipeError("gone")
+    monkeypatch.setattr(ffmpeg, "write", broken)
+    w = window().open()
+    w.key("v")
+    until(lambda: w.dialog.filming is None)
+    assert ffmpeg.runs[0].killed and "not made" in says(w.dialog)
+
+
+def test_a_film_made_before_stays_till_the_new_one_is_there(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path) -> None:
+    w = window().open()
+    before = tmp_path / f"tabmancer-wrapped-2026-12-24-{w.dialog.show_key}.mp4"
+    before.write_bytes(b"the first")
+    w.key("v")
+    film = w.dialog.filming
+    QTest.qWait(20)
+    w.dialog.close()
+    film.thread_.join(5)
+    assert list(tmp_path.iterdir()) == [before] and before.read_bytes() == b"the first"
+
+
+def test_a_film_that_is_open_in_a_player_is_left_and_the_new_one_put_beside_it(
+        window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alone: list[object]) -> None:
+    w = window().open()
+    before, move = tmp_path / f"tabmancer-wrapped-2026-12-24-{w.dialog.show_key}.mp4", Path.replace
+
+    def held(self: Path, target: Path) -> Path:
+        if target == before:
+            raise PermissionError("open in a player")
+        return move(self, target)
+    monkeypatch.setattr(Path, "replace", held)
+    w.key("v")
+    until(lambda: w.dialog.filming is None)
+    assert [path.read_bytes() for path in alone] == [b"film"] and alone != [before] and len(list(tmp_path.iterdir())) == 1
+
+
+def test_whatever_goes_wrong_with_the_film_is_said(window: Callable[..., Window], ffmpeg: type[Ffmpeg], monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(self: Ffmpeg, data: bytes) -> None:
+        raise ValueError("no such thing")
+    monkeypatch.setattr(ffmpeg, "write", broken)
+    w = window().open()
+    w.key("v")
+    until(lambda: w.dialog.filming is None)
+    assert "no such thing" in w.dialog.note.text()
+
+
+def test_without_ffmpeg_a_gif_of_how_it_ends(window: Callable[..., Window], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pictures.shutil, "which", lambda _: None)
+    monkeypatch.setattr(pictures, "LAST", 0.2)
+    monkeypatch.setattr(pictures, "GIF_SCALE", 0.1)
+    w = window().open()
+    assert any("GIF" in action.text() for action in w.dialog.save_menu().actions())
+    w.key("v")
+    assert {at > 0.59 for at, _ in w.dialog.filming.frames} == {True}
+    until(lambda: w.dialog.filming is None)
+    data = (tmp_path / f"tabmancer-wrapped-2026-12-24-{w.dialog.show_key}.gif").read_bytes()
+    assert data[:6] == b"GIF89a"
+    image = QImage.fromData(data)
+    assert image.size().toTuple() == (128, 72)
+    assert max(abs(a - b) for a, b in zip(image.pixelColor(100, 60).getRgb()[:3], (0, 255, 0), strict=True)) <= 8  # it sets off from the scene before
+
+
+def test_a_png_and_its_colours() -> None:
+    image = QImage(40, 30, QImage.Format.Format_RGB32)
+    image.fill(QColor("#336699"))
+    p = QPainter(image)
+    p.fillRect(QRect(0, 0, 10, 30), QColor("#ffcc00"))
+    p.end()
+    assert QImage.fromData(pictures.png(image)).pixelColor(20, 20).name() == "#336699"
+    assert BytesIO(pictures.png(image)).read(4) == b"\x89PNG"
+    table = pictures.colours([image])
+    assert len(table) <= 256 and max(abs(a - b) for a, b in zip(table[0], (0x33, 0x66, 0x99), strict=True)) <= 8
+
+
+# --- closing ---------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", [Key.Key_Escape, "W", "q"])
+def test_closing_gives_the_film_up(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, key: Qt.Key | str) -> None:
+    w = window().open()
+    w.key("v")
+    film = w.dialog.filming
+    QTest.qWait(20)
+    w.key(key)
+    assert w.dialog.result() == QDialog.DialogCode.Rejected and film.over.is_set()
+    film.thread_.join(5)
+    assert not film.thread_.is_alive() and not list(tmp_path.iterdir()) and not w.stage.timer.isActive()
+
+
+def test_a_long_note_stands_over_the_shows_foot_and_never_widens_the_window(window: Callable[..., Window]) -> None:
+    it = window().open()
+    dialog = it.dialog
+    QApplication.processEvents()
+    dialog.resize(dialog.minimumSizeHint().width() + 60, 480)
+    wide = dialog.width()
+    dialog.say(wrapped.Note("Hm"))
+    assert "Hm" in dialog.note.text() and not dialog.strip.isVisible()
+    words = "Instagram has no link for a new post: " + "the story card is saved and its folder is open. " * 4
+    dialog.say(wrapped.Note(words))
+    QApplication.processEvents()
+    assert dialog.strip.isVisible() and not dialog.note.text()
+    assert dialog.width() == wide and dialog.minimumSizeHint().width() <= wide
+    box, strip = dialog.stage.box().toRect(), dialog.strip.geometry()
+    assert box.contains(strip) and strip.bottom() == box.bottom()
+    dialog.resize(wide + 200, 600)
+    assert dialog.strip.width() == dialog.stage.box().toRect().width()
+    QTest.mouseClick(dialog.strip, Qt.MouseButton.LeftButton)
+    assert not dialog.strip.isVisible() and dialog.stage.scene == 0  # put away, and the film has not gone on
+    dialog.say(wrapped.Note(words))
+    dialog.stage.go(1)
+    assert not dialog.strip.isVisible()
+
+
+@pytest.mark.parametrize("room", [(1366, 720), (1092, 576), (910, 480), (1920, 1032)])
+def test_the_window_opens_inside_the_screen(window: Callable[..., Window], monkeypatch: pytest.MonkeyPatch, room: tuple[int, int]) -> None:
+    monkeypatch.setattr(QScreen, "availableSize", lambda self: QSize(*room))
+    size = window().dialog.fitting()
+    assert size.width() <= room[0] - 16 and size.height() <= room[1] - 40  # its title bar and edges too
+    assert size.width() - 28 == 1280 or size.height() > room[1] - 60  # and no smaller than it must be

@@ -102,7 +102,8 @@ def write_text(name: str, text: str) -> None:
     path = config_dir() / name
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
+    # Half a character (a folder's name that is not UTF-8, on Linux) has no UTF-8: written as the escape JSON has for it.
+    tmp.write_text(text, encoding="utf-8", errors="backslashreplace")
     for attempt in range(BUSY_TRIES):
         try:
             os.replace(tmp, path)

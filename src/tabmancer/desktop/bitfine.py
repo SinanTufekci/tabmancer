@@ -47,6 +47,7 @@ OVER = (16, 16, 16, 24)  # how far a picture reaches out of the box: left, top, 
 UP = 4.4  # design pixels the body stands higher than bitart's, for its legs
 
 EDGE = QColor(14, 17, 23, 185)  # the thin dark line round every part: it holds on a light ground too
+PRESENT, RIBBON = (149, 117, 205), (255, 213, 79)  # the week's present
 SOLID, NO_PEN, NO_BRUSH = Qt.PenStyle.SolidLine, Qt.PenStyle.NoPen, Qt.BrushStyle.NoBrush
 ROUND, JOIN = Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin
 PLUS = QPainter.CompositionMode.CompositionMode_Plus
@@ -112,6 +113,7 @@ class Fine(Pose):
     dangle: bool = False  # sitting on an edge, its legs hanging over it...
     swing: tuple[float, float] = (0.0, 0.0)  # ...and swinging, degrees
     body: float | None = None  # the body's own turn, behind the head's (none: with it)
+    lid: float = 0.0  # a present on the floor: how far its lid is off, 0 to 1
 
 
 _POSE = tuple(f.name for f in fields(Pose))
@@ -423,7 +425,7 @@ class Drawing:
             for i, side in enumerate((-1, 1)):
                 self.hanging(p, i, side) if f.dangle else self.sitting(p, i, side)
         self.head_and_face(p)
-        carried = f.prop == "box"  # its hands round what it carries, else what it holds before them
+        carried = f.prop in ("box", "present", "opened")  # its hands round what it carries, else what it holds before them
         if carried:
             self.prop(p)
         for side in (-1, 1):
@@ -652,7 +654,7 @@ class Drawing:
         (x, y), a = f.prop_at, math.radians(f.prop_turn)
         if f.prop is None:
             return
-        self.on(p, self.legs if f.prop == "laptop" else self.head if f.prop in ("bulb", "gear", "dots") else self.body)
+        self.on(p, self.legs if f.prop in ("laptop", "opened") else self.head if f.prop in ("bulb", "gear", "dots") else self.body)
         if f.prop == "laptop":
             _line(p, _box(13, 5.6, 1.8, 55, 70), 2.0, EDGE)
             _fill(p, _box(13, 5.6, 1.8, 55, 70), _q(bitart.LID_EDGE))
@@ -691,6 +693,25 @@ class Drawing:
             _fill(p, _box(12, 6.8, 1.2, 0, -1.7), _q(bitart.CARD))
             _fill(p, _box(12, 1.1, 0.9, 0, -7.4), _q(_mix(bitart.CARD, (255, 236, 200), 0.35)))
             _fill(p, _box(1.7, 5.1, 0.2, 0, -3.4), _q((222, 196, 150)))
+        elif f.prop in ("present", "opened"):  # in its hands; and on the floor before it, its lid coming off
+            p.rotate(f.prop_turn)
+            _line(p, _box(11, 7.5, 0.8, 0, 1.2), 2.0, EDGE)
+            _fill(p, _box(11, 7.5, 0.8, 0, 1.2), _q(PRESENT))
+            _fill(p, _box(11, 1.6, 0.8, 0, 7.1), _q(_mix(PRESENT, (0, 0, 0), 0.22)))
+            _fill(p, _box(2.0, 7.5, 0.1, 0, 1.2), _q(RIBBON))
+            if f.lid > 0:
+                _fill(p, _box(9.6, 1.5, 0.3, 0, -5.0), _q(bitart.VISOR))  # open: dark inside
+            if f.lid < 1:
+                p.setOpacity(p.opacity() * min(1.0, 3 * (1 - f.lid)))
+                p.translate(46 * f.lid, -40 * f.lid + 26 * f.lid * f.lid)
+                p.rotate(110 * f.lid)
+                _line(p, _box(12.4, 2.2, 0.8, 0, -6.6), 2.0, EDGE)
+                _fill(p, _box(12.4, 2.2, 0.8, 0, -6.6), _q(_mix(PRESENT, (255, 255, 255), 0.22)))
+                _fill(p, _box(2.0, 2.2, 0.1, 0, -6.6), _q(RIBBON))
+                for side in (-1, 1):  # its bow: two squares and a knot, pixels as everything of the Wrapped's
+                    _line(p, _box(2.0, 1.7, 0.4, side * 3.2, -10.4), 1.4, EDGE)
+                    _fill(p, _box(2.0, 1.7, 0.4, side * 3.2, -10.4), _q(RIBBON))
+                _fill(p, _box(1.4, 1.2, 0.2, 0, -9.7), _q(_mix(RIBBON, (0, 0, 0), 0.18)))
         elif f.prop == "bulb":
             _fill(p, _box(2.4, 1.9, 0.7, 0, 5), _q(bitart.STEEL))
             _disc(p, 0, -1.5, 5.0, _q(bitart.YELLOW))
@@ -898,6 +919,8 @@ def paint_effects(p: QPainter, effects: Iterable[Effect], k: float = 1.0) -> Non
             p.setPen(NO_PEN)
             p.setBrush(soft)
             p.drawEllipse(QPointF(0, 0), size, size)
+        elif e.kind == "pixel":
+            _fill(p, _box(2.6 * e.size, 2.6 * e.size, 0.1), colour)
         elif e.kind == "spark":  # four thin points
             far = 4.4 * e.size
             near = far * 0.24

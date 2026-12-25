@@ -482,12 +482,12 @@ def test_wrapped_once_a_week_by_the_clock_given(monkeypatch, desktop):
     monkeypatch.setattr(toast, "enabled", lambda: desktop)
     front = Front()
     eng = made(front, acts=True)
-    eng.wrapped()  # a Wednesday: not yet
+    assert not eng.wrapped()  # a Wednesday: not yet
     assert front.calls == []
     friday = datetime(2026, 11, 27, 13, 0)
     eng.clock = lambda: friday
-    eng.wrapped()
-    eng.wrapped()  # told this week
+    assert eng.wrapped()
+    assert not eng.wrapped()  # told this week
     event = alerts.wrapped_event(friday - timedelta(days=7))
     assert event is not None
     assert front.calls == [("show_bit", event.bit), ("say_note", event.note)] + (

@@ -363,19 +363,19 @@ def _copy_windows(canvas: Canvas) -> bool:
         user32.CloseClipboard()
 
 
+def downloads() -> Path:
+    """Your Downloads, or your home where there is none."""
+    folder = Path.home() / "Downloads"
+    return folder if folder.is_dir() else Path.home()
+
+
 def save(canvas: Canvas, name: str, folder: Path | None = None) -> Path:
     """The picture as a PNG in your Downloads (or the folder given)."""
-    if folder is None:
-        downloads = Path.home() / "Downloads"
-        folder = downloads if downloads.is_dir() else Path.home()
     return save_data(canvas.png(), name, folder)
 
 
 def save_data(data: bytes, name: str, folder: Path | None = None) -> Path:
     """A picture's bytes (a PNG, a GIF) in your Downloads (or the folder given)."""
-    if folder is None:
-        downloads = Path.home() / "Downloads"
-        folder = downloads if downloads.is_dir() else Path.home()
-    path = folder / name
+    path = (folder or downloads()) / name
     path.write_bytes(data)
     return path

@@ -47,7 +47,7 @@ def step_of(share: float) -> int:
 
 def space_tint(name: str) -> str:
     """The hue Space gives lone sessions of a project, as near as the fills have it."""
-    return NEAR[LONE_TINTS[zlib.crc32(name.encode("utf-8")) % len(LONE_TINTS)]]
+    return NEAR[LONE_TINTS[zlib.crc32(name.encode("utf-8", "replace")) % len(LONE_TINTS)]]
 
 
 def project_tints(use: PeriodUse, teams: Mapping[str, str], known: dict[str, str]) -> dict[str, str]:

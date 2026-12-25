@@ -17,6 +17,7 @@ from . import bitfine
 from .bitfine import EYES, Eye, Fine, Mark
 
 TAU = math.tau
+PIXELS = ((77, 182, 172), (255, 213, 79), (149, 117, 205), (79, 195, 247), (240, 98, 146))  # a present's squares
 LONG = 10.0 ** 6  # seconds: a move that ends when something else begins
 
 
@@ -208,6 +209,50 @@ def drop(n: Now) -> Frame:
     whole = n.t + n.left
     k = ease(n.t / max(0.1, whole * 0.85))
     return Frame(replace(box(n, mix(63.6, 71.5, k), mix(1.0, 0.89, k), 4.0, eyes("soft")), head_y=2.8 * k))
+
+
+def pixels(t: float, count: int, born: Callable[[int], float], out: Callable[[int], tuple[float, float]], lasts: float = 1.1,
+           colours: tuple[tuple[int, int, int], ...] = PIXELS) -> list[Effect]:
+    """Squares that jump out of the present's middle and fall: when each does, and how fast it goes across and up."""
+    found = []
+    for i in range(count):
+        k = t - born(i)
+        if 0 <= k < lasts:
+            (across, high), wall = out(i), 1 - k / lasts
+            found.append(Effect("pixel", 55 + across * k, 64 - high * k + 125 * k * k, size=0.75 + 0.35 * (i * 7 % 3) / 2,
+                                alpha=min(1.0, 2.5 * wall), colour=colours[i % len(colours)]))
+    return found
+
+
+def gift(n: Now) -> Frame:
+    """The week's present (Wrapped): it has one in its hands, puts it down, cannot wait, and the lid flies off; squares
+    jump out, and at the end the box goes in squares itself."""
+    t = n.t
+    if t < 0.95:  # down with it, from the knees
+        k = ease((t - 0.45) / 0.45)
+        pose = replace(box(n, mix(62.5, 67.8, k), mix(1.0, 0.9, k), mix(1.5, 4.0, k), eyes("happy" if t < 0.4 else "soft")),
+                       prop="present", head_y=2.6 * k, blush=True)
+        return Frame(pose)
+    down = (55.0, 68.6)
+    if t < 1.75:  # what is in it: it rattles
+        k = (t - 0.95) / 0.8
+        shake = math.sin(t * TAU * 7) * 5 * k
+        return Frame(replace(_stand(n), prop="opened", prop_at=down, prop_turn=shake, squash=mix(0.92, 0.88, k), head_y=2.2 + k,
+                             left=reach(36 - 2 * k, 60), right=reach(74 + 2 * k, 60), look=(0.0, 4.0), lids=eyes("wide"), tilt=0.5 * shake))
+    u = t - 1.75
+    fx = pixels(u, 22, lambda i: 0.0 if i < 10 else 0.12 * (i - 9), lambda i: ((1 if i % 2 else -1) * (38.0 + (i * 37) % 11 * 3.6), 120.0 + (i * 23) % 7 * 11))  # past its face, to both sides
+    kept = u < 1.85
+    if not kept:  # the box itself, in squares
+        fx += pixels(u - 1.85, 9, lambda i: 0.0, lambda i: ((i % 3 - 1) * 26.0 + i, 22.0 + i // 3 * 16), 0.5, (bitfine.PRESENT, bitfine.PRESENT, bitfine.RIBBON))
+    back = max(0.0, 1 - u / 0.35)  # it starts back
+    s = math.sin(u * TAU * 1.9)
+    joy = n.left > 0.35
+    lids = None if 0.1 < u < 0.75 else eyes("happy")
+    pose = replace(_stand(n), prop="opened" if kept else None, prop_at=down, lid=min(1.0, u / 0.6 + 0.02), blush=True, lids=lids,
+                   eyes="star" if lids is None else "open", squash=1.0 + 0.05 * back + 0.02 * abs(s), lean=0.0, head_y=-1.6 * back - 0.8 * abs(s),
+                   tilt=3.0 * s * (1 - back), look=(0.0, -2.5 if u < 0.9 else 0.0), hip=(1.2 * s * (1 - back), 0.0),
+                   left=up(-2 + 14 * s) if joy else hang(12), right=up(-2 - 14 * s) if joy else hang(12))
+    return Frame(pose, fx)
 
 
 # --- things that happen -------------------------------------------------------------------------------
@@ -578,12 +623,12 @@ ACTS: dict[str, Callable[[Now], Frame]] = {
     "wave": wave, "jump": jump, "coffee": coffee, "sit": sit, "work": work, "catch": catch, "drop": drop, "cheer": cheer,
     "dance": dance, "spin": spin, "dizzy": dizzy, "petted": petted, "call": call, "ask": ask, "yes": yes, "look": look, "tap": tap,
     "stretch": stretch, "whistle": whistle, "dangle": dangle, "think": think, "idea": idea, "read": read, "fix": fix, "worried": worried,
-    "yawn": yawn, "nod": nod, "sleep": sleep, "wake": wake,
+    "yawn": yawn, "nod": nod, "sleep": sleep, "wake": wake, "gift": gift,
 }
 OWN_HOPS = frozenset(("jump", "cheer", "wake"))  # moves that leave the floor by themselves
 FRAMES = {"jump": (24, 24), "cheer": (54, 54), "dance": (72, 72), "yawn": (48, 48), "wake": (30, 30),
           "coffee": (76, 112), "stretch": (62, 62), "spin": (34, 34), "dizzy": (56, 56), "look": (44, 60), "idea": (62, 62), "read": (86, 115),
-          "fix": (93, 93)}  # how long, where it is not as long as the terminal's
+          "fix": (93, 93), "gift": (130, 130)}  # how long, where it is not as long as the terminal's
 
 
 def frames(name: str) -> tuple[int, int]:

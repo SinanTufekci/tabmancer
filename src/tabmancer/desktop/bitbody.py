@@ -331,7 +331,7 @@ class Body:
 
     def hold(self, wanted: Fine, goals: dict[str, Numbers]) -> None:
         """What it holds comes into sight with its hands there, not in the air before them."""
-        if wanted.prop in (None, "bulb", "gear", "dots") or wanted.prop == self.held:  # those are in no hand
+        if wanted.prop in (None, "bulb", "gear", "dots", "opened") or wanted.prop == self.held:  # those are in no hand
             self.held, self.reached = wanted.prop, 0
             return
         self.reached += 1
@@ -364,7 +364,7 @@ class Body:
         if 0 <= since < BLINK:
             lids = (shut(lids[0], SHUT[since]), shut(lids[1], SHUT[since]))
         at = wanted.prop_at
-        if wanted.prop not in ("laptop", "bulb", "gear", "dots") and at != (0.0, 0.0):  # it goes where its hands are
+        if wanted.prop not in ("laptop", "bulb", "gear", "dots", "opened") and at != (0.0, 0.0):  # it goes where its hands are
             moved = [(got.to[0] - to[0], got.to[1] - to[1]) for side, arm, got in ((-1, wanted.left, left),
                                                                                   (1, wanted.right, right))
                      if arm.kind != "hang" and arm.front for to in (bitfine.limb(side, arm, wanted)[1],)]

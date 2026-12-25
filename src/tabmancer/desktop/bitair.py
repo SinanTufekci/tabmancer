@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ..bitart import PINK, RED, Arm, Effect, Frame
-from .bitacts import TAU, breath, during, dust, ease, eyes, hang, mix, reach, up
+from .bitacts import PIXELS, TAU, breath, during, dust, ease, eyes, hang, mix, reach, up
 from .bitfine import Fine, Mark
 
 if TYPE_CHECKING:
@@ -212,6 +212,27 @@ def glitter(b: Life, t: float) -> list[Effect]:
     return found
 
 
+COME = 26  # frames the week's present takes to come together in its hands
+
+
+def with_present(pose: Fine) -> Fine:
+    return replace(pose, prop="present", prop_at=(55.0, 63.0), left=reach(43, 64), right=reach(67, 64), look=(pose.look[0], 1.6))
+
+
+def coming(b: Life, k: float, made: Frame) -> Frame:
+    """The end of its figure eight: squares fly in from all round, and are a present in its hands."""
+    pose = with_present(made.pose)
+    if k < 0.8:
+        pose = replace(pose, prop=None)
+    middle, found = 63.0 - pose.lift, []
+    for i in range(12):
+        u = k * 1.35 - 0.03 * i
+        if 0 < u < 1:
+            far, a = 62 * (1 - u * u), i * 2.4 + 1.4 * u
+            found.append(Effect("pixel", 55 + far * math.cos(a), middle + far * 0.75 * math.sin(a), alpha=min(1.0, 3 * u), colour=PIXELS[i % len(PIXELS)]))
+    return Frame(replace(pose, eyes="open", lids=eyes("happy"), blush=True), found)
+
+
 def hover(b: Life) -> Frame:
     asc, hold, desc = b.hover_phase
     t = b.beat / FPS
@@ -225,8 +246,13 @@ def hover(b: Life) -> Frame:
         mood = "worried" if b.visiting == "worried" else "focused" if b.beat < asc * 0.3 or b.visiting not in ("", "cheer") else "happy"
         return Frame(replace(pose, lids=eyes(mood), look=(pose.look[0], mix(-2.0, 0.0, near))))
     if b.beat <= asc + hold:
+        if b.gift and asc + hold - b.beat < COME:
+            return coming(b, 1 - (asc + hold - b.beat) / COME, floating(b, b.beat - asc, t))
         return guest(b, (b.beat - asc) / FPS, (asc + hold - b.beat) / FPS) if b.visiting else floating(b, b.beat - asc, t)
     k = min(1.0, (b.beat - asc - hold) / max(1, desc))
+    if b.gift:
+        way_down = brake(b, (k - 0.72) / 0.28) if k >= 0.72 else cruise(b, within(b.air_lean, 12), t, high=9.6 - 2.5 * k)
+        return Frame(replace(with_present(way_down), lids=eyes("happy"), blush=True))
     if k >= 0.72:
         return Frame(brake(b, (k - 0.72) / 0.28))
     spin = round_(b, 14.0)

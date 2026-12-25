@@ -878,21 +878,22 @@ class Engine:
         self.front.show_newer(version)
         self.tell(alerts.newer_event(version, command))
 
-    def wrapped(self) -> None:
+    def wrapped(self) -> bool:
         """On Fridays from noon, or the weekend after, once a week: the week is ready (W). Only the one
         that acts: wrapped.told is shared, and the desktop note goes out of the window, so one that
-        watches does neither, whatever runs this."""
+        watches does neither, whatever runs this. Whether it was said."""
         if not self.state.acts:
-            return
+            return False
         at = self.clock()
         event = alerts.wrapped_event(at)
         if event is None:
-            return
+            return False
         wrapped.told(at)
         self.front.show_bit(event.bit)
         self.front.say_note(event.note)
         if event.desktop and toast.enabled():
             self.front.send_toast(*event.desktop)
+        return True
 
     # --- the plan limits, who is signed in, what a team said ---------------------------------------------
 
