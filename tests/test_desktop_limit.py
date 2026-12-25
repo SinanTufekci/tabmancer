@@ -176,3 +176,20 @@ def test_many_stopped_sessions_scroll_and_the_foot_stays_on_the_screen(qapp, mon
     assert 0 <= top and top + last.height() <= dialog.listed.viewport().height()
     dialog.reject()
     parent.deleteLater()
+
+
+def test_the_button_names_what_the_picked_way_does_to_how_many(qapp):
+    parent = QWidget()
+    dialog = LimitDialog(parent, asked(), look.ORANGE, acts=True, types=True)
+    seen = []
+    for _ in dialog.ways:
+        seen.append((dialog.ways[dialog.way][0], dialog.confirm_btn.text()))
+        QTest.keyClick(dialog, Qt.Key.Key_Down)
+    assert seen == [("lift", "Continue 2 when it lifts  Enter"), ("now", "Continue 2 now  Enter"),
+                    ("handover", "Hand 2 over  Enter"), ("off", "Leave 2 waiting  Enter")]
+    dialog.click_way(2)
+    dialog.click_session(0)
+    assert dialog.confirm_btn.text() == "Hand 1 over  Enter"
+    dialog.click_session(1)
+    assert dialog.confirm_btn.text() == "Hand over  Enter"
+    parent.deleteLater()

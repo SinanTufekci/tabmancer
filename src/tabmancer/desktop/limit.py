@@ -23,6 +23,7 @@ from .handover import label
 
 TICKED, UNTICKED = "[x] ", "[ ] "
 LIST_BOX = f"background:{look.CARD}; border:1px solid {look.LINE}; border-radius:{look.RADIUS}px;"
+DOES = {"lift": "Continue {}when it lifts", "now": "Continue {}now", "handover": "Hand {}over", "off": "Leave {}waiting"}
 SESSIONS, WAYS = "sessions", "ways"  # where ↑↓ and Space go: Tab moves between them
 
 
@@ -108,7 +109,7 @@ class LimitDialog(QDialog):
         foot.addStretch(1)
         self.cancel_btn = self._button("Cancel", primary=False)
         self.cancel_btn.clicked.connect(self.reject)
-        self.confirm_btn = self._button("Continue  Enter", primary=True)
+        self.confirm_btn = self._button("", primary=True)  # what it says: draw
         self.confirm_btn.clicked.connect(lambda: self.choose_way())
         foot.addWidget(self.cancel_btn)
         foot.addWidget(self.confirm_btn)
@@ -168,6 +169,8 @@ class LimitDialog(QDialog):
         for at, ((_, parts), row) in enumerate(zip(self.ways, self.way_rows, strict=True)):
             row.setText(parts_html(parts))
             self.light(row, at == self.way, self.place == WAYS)
+        does = DOES[self.ways[self.way][0]].format(f"{len(self.ticked)} " if self.ticked else "")
+        self.confirm_btn.setText(f"{does}  Enter")
         cost = limitwords.cost_parts(limitwords.ticked_total(self.asked.stopped, self.ticked))
         self.cost.setText(parts_html([(words, style or look.MUTED) for words, style in cost]))
         self.cost.setVisible(bool(cost))
