@@ -1365,6 +1365,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         card.show(value, caption=f"{unit} · {human(today.output)} output", short=unit,
                   beside=HourBars(report.hourly()), line=Text(f"{human(today.output)} output", style=MUTED), unit=unit)
         self.update_chart()
+        self.update_team_rows()  # drawn before the count was there, they had no tokens until something else changed
         self.update_detail()
 
     def update_chart(self) -> None:

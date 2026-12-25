@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import io
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from rich.console import Console
 from rich.text import Text
 from teamworld import shop, transcript
 
 from tabmancer import app as app_module
-from tabmancer import sessions, teams, teamtree
+from tabmancer import sessions, teams, teamtree, tokens
 from tabmancer.app import HEADING, TEAM_ROW, SessionPicker
 from tabmancer.handoverview import HandoverDialog
 from tabmancer.sessions import Exit, Session
@@ -65,6 +65,21 @@ async def test_a_team_is_one_row_of_chips_till_unfolded(fake_home, tmp_path, mon
         app.table.move_cursor(row=app.table.get_row_index(f"{TEAM_ROW}shop"))
         await pilot.press("e")
         assert app.table.get_row(f"{TEAM_ROW}shop")[0].plain == "▾" and "lead-1" in app.table.rows
+
+
+async def test_a_team_row_has_its_tokens_as_soon_as_they_are_counted(fake_home, tmp_path, monkeypatch):
+    """Counted after the rows were drawn, they stayed out till something else changed (seen on Linux)."""
+    shop(fake_home, tmp_path, monkeypatch)
+    monkeypatch.setattr(SessionPicker, "refresh_tokens", lambda self: None)  # no count of its own meanwhile
+    app = SessionPicker(days=14)
+    async with app.run_test(size=(150, 44)) as pilot:
+        await ready(pilot, app)
+        assert "341k" not in " ".join(str(cell) for cell in app.table.get_row(f"{TEAM_ROW}shop"))
+        report = tokens.Report(date.today() - timedelta(days=13), 14)
+        monkeypatch.setattr(tokens.Report, "per_session",
+                            lambda self, whole_life=False: {"api-1": tokens.Tokens(output=341_000)})
+        app.show_tokens(report)
+        assert "341k" in " ".join(str(cell) for cell in app.table.get_row(f"{TEAM_ROW}shop"))
 
 
 async def test_e_capital_unfolds_every_team_and_folds_them_again(fake_home, tmp_path, monkeypatch):
