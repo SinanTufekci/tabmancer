@@ -23,7 +23,7 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
-from tabmancer.desktop import faces, look
+from tabmancer.desktop import look
 from tabmancer.desktop.shows import POST, STAGE, TALL, demo, posters
 from tabmancer.wrapstory import Story
 
@@ -125,9 +125,8 @@ def test_names_only_when_they_are_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("name", ["week", "huge"])
-def test_a_page_comes_without_a_jump(name: str, monkeypatch) -> None:
+def test_a_page_comes_without_a_jump(name: str) -> None:
     """The old page stands as it was when the sheet set off; once the sheet is there, all of it is the new page."""
-    monkeypatch.setattr(faces, "ZOOM", 0.0)  # every head at its own size at once
     show = posters.Posters(demo.STORIES[name]())
     for k, stop in enumerate(show.stops[:-1]):
         assert drawn(STAGE, lambda p, k=k, at=stop: show.stood(p, k, at)) == drawn(STAGE, lambda p, at=stop: show.paint(p, at, at))

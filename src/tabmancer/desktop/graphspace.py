@@ -2811,6 +2811,7 @@ class GraphSpace(Flights, QWidget):
         p.end()
         return out
 
+    @faces.framed
     def paintEvent(self, event) -> None:
         self.paints += 1
         now = self.now()

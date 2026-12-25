@@ -417,26 +417,50 @@ def test_a_moving_heads_kept_picture_is_the_head_it_would_draw(qapp, monkeypatch
         assert sum(far) / len(far) < 2.5 and sum(one > 90 for one in far) < len(far) * 0.01, ratio
 
 
-def test_a_zoom_makes_do_with_pictures_of_about_that_size_and_one_that_stands_has_its_own(qapp, monkeypatch):
-    clock = SimpleNamespace(at=100.0)
-    monkeypatch.setattr(faces, "time", SimpleNamespace(monotonic=lambda: clock.at))
-    store, what = faces.Stamps(), ("claude", "#4db6a8", "working", (0.0, 0.0), facemarks.PLAIN)
-    made, stamp = [], faces.stamp
-    monkeypatch.setattr(faces, "stamp", lambda cli, tint, state, size, *more: (made.append(size), stamp(cli, tint, state, size, *more))[1])
+def test_a_zoom_makes_few_pictures_a_frame_and_a_head_that_stands_has_its_own_size(qapp, monkeypatch):
+    clock = SimpleNamespace(at=0.0)
+    monkeypatch.setattr(faces, "time", SimpleNamespace(perf_counter=lambda: clock.at))
+    store, made, stamp = faces.Stamps(), [], faces.stamp
 
-    def ask(size, later=1 / 60):
-        clock.at += later
-        return store.take(what, size)[0]
+    def slow(cli, tint, state, size, *more):
+        made.append(size)
+        clock.at += faces.NEW / 2.5  # so three in a frame
+        return stamp(cli, tint, state, size, *more)
 
-    assert ask(60) == 60 and ask(60) == 60 and made == [60]
-    got = [ask(size) for size in range(61, 121)]
-    assert len(made) < 7 and all(size <= one for size, one in zip(range(61, 121), got, strict=True))
-    assert ask(120) == 120 and ask(120) == 120  # it stands: its own size
-    was = len(made)
-    assert ask(100, later=1.0) == 100 and len(made) == was + 1  # a step now and then is none
-    monkeypatch.setattr(faces, "MOST_KEPT", 1)
-    store.take(("agy", *what[1:]), 60)
-    assert list(store.kept) == [("agy", *what[1:])] and store.weight == sum(4 * p.width() * p.height() for p in store.kept[("agy", *what[1:])].values())
+    monkeypatch.setattr(faces, "stamp", slow)
+    monkeypatch.setattr(faces, "STAMPS", store)
+    crowd = [("claude", tint, "working", (0.0, 0.0), facemarks.PLAIN) for tint in ("#4db6a8", "#a08ce0", "#d977a5", "#9ac24d", "#6ab4e8")]
+    updates = []
+
+    def frame(size):
+        got, was = [], len(made)
+        faces.framed(lambda _widget, _event: got.extend(store.take(what, size)[0] for what in crowd))(
+            SimpleNamespace(update=lambda: updates.append(size)), None)
+        assert store.left is None
+        return got, len(made) - was
+
+    assert frame(60) == ([60] * 5, 5) and not updates  # nothing to show in their place: all at once
+    assert frame(60) == ([60] * 5, 0)
+    for size in range(62, 160, 3):
+        assert frame(size)[1] <= 3, size
+    assert len(made) < 40 and updates[-1] == 158 - (158 - 62) % 3
+    size = updates[-1]
+    for _ in range(3):  # it stands: more frames till each has its own
+        got, _ = frame(size)
+    assert got == [size] * 5
+    updates.clear()
+    assert frame(size) == ([size] * 5, 0) and not updates  # and then no more
+    both = [store.take(crowd[0], 80)[0], store.take(crowd[0], 91)[0]]
+    assert both == [80, 91]  # a picture drawn once (to save, to share): each in its own size
+
+
+def test_the_oldest_kept_pictures_go_when_they_weigh_too_much(qapp, monkeypatch):
+    store = faces.Stamps()
+    monkeypatch.setattr(faces, "MOST_KEPT", 2.5 * (4 * 84 * 84))
+    for tint in ("#4db6a8", "#a08ce0", "#d977a5"):
+        store.take(("claude", tint, "working", (0.0, 0.0), facemarks.PLAIN), 120)
+    assert [what[1] for what in store.kept] == ["#a08ce0", "#d977a5"]
+    assert store.weight == sum(4 * one.width() * one.height() for sizes in store.kept.values() for one in sizes.values())
 
 
 def test_every_mark_is_seen_from_a_list_rows_size_on_and_nothing_reaches_out_of_the_kept_picture(qapp):

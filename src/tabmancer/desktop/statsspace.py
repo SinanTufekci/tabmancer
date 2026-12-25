@@ -328,6 +328,7 @@ class StatsSpace(QWidget):
 
     # --- drawing -------------------------------------------------------------------------------------------
 
+    @faces.framed
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)

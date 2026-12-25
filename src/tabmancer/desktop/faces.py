@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -55,7 +56,7 @@ HOT, FULL, HIGH, HALF = "#e879c0", 0.85, 0.75, 0.5  # a context's colour and sha
 PLAIN, STEM, TINY = 10.0, 6.5, 3.2  # a head smaller than this on the screen (pixels): eyes of whole pixels; no antenna; no eyes
 KEPT = 200.0  # a moving head up to this size is a kept picture, turned and squashed
 MOST_KEPT = 48e6  # bytes of them
-ZOOM = 0.1  # seconds: another size as soon as this after the last, and one of about that size does
+NEW = 0.006  # seconds of a frame that may go on new ones (framed)
 EDGED, FINE, FINEST = 16.0, 20.0, 34.0  # from these on: a dark line round it; its ears and the frame of its glass; its seams
 MORPH = 0.34  # seconds its eyes take from one state's to the next's
 NO, NONE, ROUND = Qt.PenStyle.NoPen, Qt.BrushStyle.NoBrush, Qt.PenCapStyle.RoundCap
@@ -489,39 +490,50 @@ def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] 
 
 
 class Stamps:
-    """The kept pictures, each of the size it is seen in. While that size changes from one frame to the next (a zoom) one
-    of about that size does, so that a zoom does not draw every head anew in every frame."""
+    """The kept pictures, each of the size it is seen in. In a window that is drawn frame after frame (framed) only a few
+    new ones are made in a frame: until its own is there a head is the nearest other size of it, larger or smaller."""
 
     def __init__(self) -> None:
-        self.kept: dict[tuple, dict[int, QPixmap | None]] = {}  # by what is on it, then by size (None: asked for once)
-        self.asked: dict[tuple, tuple[int, float, int]] = {}  # its last size, when, how often running that was another
+        self.kept: dict[tuple, dict[int, QPixmap]] = {}  # by what is on it, then by size
+        self.asked: dict[tuple, dict[int, int]] = {}  # the sizes it was asked for, and in which frame last
         self.weight = 0
-        self.spent = 0.0, 0.0  # since when, and how many seconds of it went on making pictures
+        self.frame = 0
+        self.left: float | None = None  # seconds this frame may still spend on new ones; None: as many as it takes
+        self.owing = False  # one was shown in another size than its own
 
     def take(self, what: tuple, size: int) -> tuple[int, QPixmap]:
-        now = time.monotonic()
-        before, when, turns = self.asked.get(what, (size, 0.0, 0))
-        turns = turns + 1 if size != before and now - when < ZOOM else 0
-        self.asked[what] = size, now, turns
+        """The picture to show, and the size it was made for."""
         sizes = self.kept.pop(what, {})
         self.kept[what] = sizes  # the last used come last
-        if turns and size not in sizes:
-            sizes[size] = None
-            if now - self.spent[0] > 0.03:
-                self.spent = now, 0.0
-            least = size if turns < 3 or self.spent[1] < 0.005 else size / 1.4  # a few new ones in a frame, not all of them at once
-            near = [one for one, picture in sizes.items() if picture is not None and least < one <= size * 1.5]
-            size = min(near, key=lambda one: (one < size, abs(one - size))) if near else round(size * 1.25) if size > before else size  # growing: one that does for a while
-        picture = sizes.get(size)
-        if picture is None:
-            picture = sizes[size] = stamp(*what[:3], size, *what[3:])
-            self.spent = self.spent[0], self.spent[1] + time.monotonic() - now
-            self.weight += 4 * picture.width() * picture.height()
+        best = size
+        if self.left is not None:
+            asked = self.asked.setdefault(what, {})
+            lately = [one for one, frame in asked.items() if frame == self.frame - 1]
+            if size not in sizes and sizes:
+                best = self.meanwhile(sizes, size, lately)
+            asked[size] = self.frame
+            if len(asked) > 8:
+                self.asked[what] = {one: frame for one, frame in asked.items() if frame >= self.frame - 1}
+        self.owing |= best != size
+        if best not in sizes:
+            start = time.perf_counter()
+            sizes[best] = one = stamp(*what[:3], best, *what[3:])
+            self.weight += 4 * one.width() * one.height()
+            if self.left is not None:
+                self.left -= time.perf_counter() - start
             while self.weight > MOST_KEPT and len(self.kept) > 1:
                 oldest = next(iter(self.kept))
                 self.asked.pop(oldest, None)
-                self.weight -= sum(4 * one.width() * one.height() for one in self.kept.pop(oldest).values() if one is not None)
-        return size, picture
+                self.weight -= sum(4 * one.width() * one.height() for one in self.kept.pop(oldest).values())
+        return best, sizes[best]
+
+    def meanwhile(self, sizes: dict[int, QPixmap], size: int, lately: list[int]) -> int:
+        """Which size to show where its own is not there: one of about it while it changes, else its own as soon as this
+        frame has time for it."""
+        near = min(sizes, key=lambda one: (not size < one <= size * 1.5, abs(one - size)))
+        if self.left <= 0 or size not in lately and size < near <= size * 1.5:
+            return near
+        return round(size * 1.25) if lately and size > max(lately) else size  # growing: one that does for a while
 
     def clear(self) -> None:
         self.kept.clear()
@@ -530,6 +542,22 @@ class Stamps:
 
 
 STAMPS = Stamps()
+
+
+def framed(paint: Callable) -> Callable:
+    """For the paintEvent of a window that zooms or plays: a few new pictures of heads a frame, and another frame after
+    one in which a head was not in its own size yet."""
+    @functools.wraps(paint)
+    def event(widget, asked) -> None:
+        STAMPS.frame += 1
+        STAMPS.left, STAMPS.owing = NEW, False
+        try:
+            paint(widget, asked)
+        finally:
+            STAMPS.left = None
+        if STAMPS.owing:
+            widget.update()
+    return event
 
 
 def closed(p: QPainter, at: QPointF, r: float, cli: str, ink: str, alpha: float, *, seen: float = 99.0, lead: bool = False,

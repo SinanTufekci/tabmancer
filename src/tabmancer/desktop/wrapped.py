@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 from .. import card, share, wrapstory
 from ..actions import Note
 from ..wrapstory import MONTH, SHOWS, WEEK, Story
-from . import look, shows
+from . import faces, look, shows
 from .handover import label
 from .shows import STAGE, Show, pictures, waiting
 from .stats import Worker
@@ -168,6 +168,7 @@ class Stage(QWidget):
         w, h = STAGE[0] * k, STAGE[1] * k
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
+    @faces.framed
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(look.GROUND))
