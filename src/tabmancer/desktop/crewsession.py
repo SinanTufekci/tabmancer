@@ -252,6 +252,7 @@ class SessionCard(Painted):
         self.first = ""  # the prompt's first line
         self.aside = ""  # said under the rows
         self.names: dict[str, str] = {}
+        self.keys: dict[str, str] = {}  # a row's key, under its name
         self.rows: dict[str, Segments] = {}
         self.now: float | None = None
         self.turn, self.before, self.glad = 1.0, "", 0.0
@@ -323,6 +324,7 @@ class SessionCard(Painted):
         step, y = self.step_and_top()
         for name in self.shown_rows():
             say(p, LEFT + 28, y, self.names[name], look.QUIET, 9.6)
+            say(p, LEFT + 28, y + 25, self.keys.get(name, ""), look.DIM, 8.6)
             y += step
         if self.aside:
             for line in wrap(self.aside, 9.2, r.width() - 16 - LEFT - 28, 2):

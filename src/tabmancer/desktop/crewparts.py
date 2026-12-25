@@ -224,7 +224,7 @@ class Painted(QWidget):
     def event(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
             key = self.place(QPointF(event.pos()))
-            words = self.tips.get(key) or self.tips.get(key.partition("=")[0], "")
+            words = self.tips.get(key) or self.tips.get(key.partition("=")[0], "") or self.toolTip()
             if words:
                 QToolTip.showText(event.globalPos(), words, self)
             else:

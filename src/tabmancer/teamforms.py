@@ -428,7 +428,7 @@ class TeamForm:
         return TowardView(("Tell a team at work", toward.team), f"To {toward.to}", team,
                           (f"{toward.team} has this goal", "amber"),
                           [(f"{toward.team} is at work on this goal already: no new team needed. ", "amber"),
-                           ((f"Ctrl+S sends the message on the left to {toward.to}: typed into its tab once it "
+                           ((f"Ctrl+S sends the message in the box to {toward.to}: typed into its tab once it "
                             "waits for you. Ctrl+N: a new team anyway."), "muted")],
                           "Ctrl+S sends it", missing, self.tried)
 
@@ -562,7 +562,7 @@ class TeamForm:
         if suggestion.kind == teams.HAS_IT:  # a team at work has it: the goal, as a prompt for its lead
             self.toward, self.before_toward = suggestion, fields.members
             return Suggested(Note(f"{suggestion.team} is at work on this goal already. Ctrl+S sends it to "
-                                  f"{suggestion.to}: the message is on the left, yours to change. Ctrl+N makes a new "
+                                  f"{suggestion.to}: the message is in the box, yours to change. Ctrl+N makes a new "
                                   "team anyway.", "warning", 15), box=suggestion.message)
         if self.deciding(fields.members):  # the lead picks the members: the size is what is asked for, its limit
             count = min(max(count, 1), teams.SUGGEST_MOST)  # the box takes one digit

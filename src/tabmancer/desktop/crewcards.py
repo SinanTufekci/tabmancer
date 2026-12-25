@@ -244,8 +244,8 @@ class MemberCard(Painted):
         say(p, x, 48, f"leads · {cli.split()[0]}" if m.lead else cli, look.QUIET, 8.8, alpha=alpha, room=right - x)
         if lit:
             self.draw_tools(p, r.right(), 18, alpha)
-        y, most = (82, 2) if roomy else (74, 1)
-        self.spots["area"] = QRectF(8, y - 11, r.width() - 16, 22 if most == 1 else 39)
+        y, most = (82, 2) if roomy else (70, 1)
+        self.spots["area"] = QRectF(8, y - 11, r.width() - 16, 20 if most == 1 else 39)
         if self.hot == "area":
             box(p, self.spots["area"], mixed(look.CARD, tint, .2).name(), "", 3, alpha)
         for line in wrap(m.focus or "what is it to do?", 9.4, r.width() - 24, most):

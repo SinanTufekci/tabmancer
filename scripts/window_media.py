@@ -317,7 +317,7 @@ def scene_new(shown) -> None:
         lines=("lead: hands out the work and checks it together @opus @high\napi: payment intents and webhooks [src/api] @sonnet @medium\n"
                "ui: checkout pages and their states [src/ui] @agy\nreview: reads the changes for security holes @codex")))
     settle(0.8)
-    asked.where_path.setText("▸ C:\\dev\\web-app")  # not where this machine keeps its temporary folders
+    asked.projects.path = "C:\\dev\\web-app"  # not where this machine keeps its temporary folders
     still("new-dialog", grab(asked))
     asked.close()
     settle(0.2)

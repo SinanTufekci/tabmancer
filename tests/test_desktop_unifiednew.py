@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 import os
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -30,7 +31,7 @@ from shiboken6 import isValid
 from test_desktop_handover import until
 
 from tabmancer import agy, clis, improve, picks, teamforms, teams, unirouter
-from tabmancer.desktop import newsession, unifiednew
+from tabmancer.desktop import look, newsession, unifiednew
 from tabmancer.newforms import Note, Project
 from tabmancer.sessions import folder_key
 from tabmancer.teamforms import JoinTeam, TellTeam
@@ -140,6 +141,17 @@ def opened(qapp, world):
     qapp.processEvents()
 
 
+def foot(dialog) -> str:
+    """What the foot says opens, or is still needed."""
+    return text_of(dialog.now)
+
+
+def noted(dialog) -> str:
+    """The note in the foot's second line, '' for none."""
+    assert dialog.noted is None or dialog.keys.text() == dialog.noted.words
+    return dialog.noted.words if dialog.noted is not None else ""
+
+
 def text_of(widget) -> str:
     doc = QTextDocument()
     doc.setHtml(widget.text())
@@ -158,13 +170,13 @@ def key(widget, which, modifier=Qt.KeyboardModifier.NoModifier) -> None:
 def test_session_mode_keeps_multiline_prompt_as_one_session_and_supports_multi_project(qapp, world, opened):
     dialog = opened.make(ticked={folder_key(world.shop), folder_key(world.api)})
     assert dialog.mode == unifiednew.SESSION_MODE
-    assert dialog.session_card.isVisible() and not dialog.team_card.isVisible()
+    assert dialog.card.isVisible() and not dialog.stage.isVisible()
     dialog.prompt.setFocus()
     QTest.keyClicks(dialog.prompt, "Line one")
     key(dialog.prompt, Qt.Key.Key_Return)
     QTest.keyClicks(dialog.prompt, "Line two")
     assert opened.sessions == [] and dialog.prompt.toPlainText() == "Line one\nLine two"
-    assert "Opens 2 tabs" in text_of(dialog.opens_card.title)
+    assert "Opens 2 tabs, one a project" in foot(dialog) and "shop, api" in foot(dialog)
     key(dialog.prompt, Qt.Key.Key_S, CTRL)
     assert len(opened.sessions) == 1
     req = opened.sessions[0]
@@ -191,9 +203,9 @@ def test_switching_to_team_mode_keeps_one_project_and_ctrl_o_changes_meaning(qap
     key(dialog.folders, Qt.Key.Key_M, CTRL)  # toggles to Team mode
     assert dialog.mode == unifiednew.TEAM_MODE
     assert len(dialog.session_form.ticked) == 1 and dialog.primary_folder() == world.shop
-    assert dialog.team_card.isVisible() and dialog.runs_card.isVisible() and not dialog.session_card.isVisible()
+    assert dialog.stage.isVisible() and not dialog.card.isVisible()
     key(dialog.team_name, Qt.Key.Key_O, CTRL)  # Team mode: toggles worktrees
-    assert dialog.team_form.worktrees and "[x] Own git worktrees" in dialog.wt_btn.text()
+    assert dialog.team_form.worktrees and dialog.stage.worktrees.on
 
 
 def test_router_can_switch_from_session_to_mixed_team_with_auto_name(qapp, world, opened):
@@ -203,16 +215,16 @@ def test_router_can_switch_from_session_to_mixed_team_with_auto_name(qapp, world
     key(dialog.prompt, Qt.Key.Key_R, CTRL)
     until(qapp, lambda: world.routed)
     assert world.routed[0][3] is not MAIN
-    assert dialog.route_banner.isVisible() and "Routing" in text_of(dialog.route_banner)
+    assert dialog.goal.told.isVisible() and "Bit reads it" in dialog.goal.told.text()
     world.gate.set()
     until(qapp, lambda: not dialog.routing)
     assert dialog.mode == unifiednew.TEAM_MODE
     assert dialog.team_name.text() == "checkout-flow"
-    drawn = text_of(dialog.team_drawn)
-    assert "Antigravity · Neon (High)" in drawn and "Codex · gpt-5.4" in drawn and "Claude · opus" in drawn
-    assert "Router → New team" in text_of(dialog.route_banner)
-    assert "a lead and 3 members" in text_of(dialog.route_banner)  # and four tabs, said below it
-    assert "Opens 4 tabs" in text_of(dialog.team_preview_card.title)
+    assert [(c.member.name, c.member.cli, c.model) for c in dialog.crew.cards] == [
+        ("lead", "claude", "opus"), ("api", "claude", "sonnet"), ("ui", "agy", "Neon (High)"),
+        ("review", "codex", "gpt-5.4")]
+    assert "A lead and 3 members. API, UI and review can run in parallel." in dialog.goal.told.text()
+    assert "Opens 4 tabs in shop" in foot(dialog)  # the lead's counted in
     key(dialog.team_name, Qt.Key.Key_S, CTRL)
     assert len(opened.teams) == 1 and isinstance(opened.teams[0], teams.Team)
     created = opened.teams[0]
@@ -233,7 +245,7 @@ def test_router_can_switch_from_team_to_single_codex_session(qapp, world, opened
     until(qapp, lambda: not dialog.routing and dialog.mode == unifiednew.SESSION_MODE)
     assert dialog.session_form.cli == "codex"
     assert dialog.session_pick() == picks.Pick("gpt-5.4")
-    assert "Router → Session" in text_of(dialog.route_banner)
+    assert "One session: Codex · gpt-5.4." in dialog.goal.told.text()
     key(dialog.prompt, Qt.Key.Key_S, CTRL)
     assert len(opened.sessions) == 1
     assert opened.sessions[0].cli == "codex" and opened.sessions[0].pick == picks.Pick("gpt-5.4")
@@ -253,12 +265,15 @@ def test_router_add_to_and_has_it_active_team_and_ctrl_n_resets(qapp, world, ope
     )
     dialog = opened.make(mode=unifiednew.SESSION_MODE, ticked={folder_key(world.shop)},
                          working=[(shop_team, {"lead", "api"})])
-    assert dialog.at_work.isVisible() and "shop" in text_of(dialog.at_work)
+    assert "shop (2 open) at work here" in dialog.goal.aside[0]
     dialog.prompt.setPlainText("Add end-to-end checkout tests for shop")
     key(dialog.prompt, Qt.Key.Key_R, CTRL)
     until(qapp, lambda: not dialog.routing)
     assert dialog.mode == unifiednew.TEAM_MODE and dialog.team_form.toward is not None
-    key(dialog.members, Qt.Key.Key_S, CTRL)
+    assert [c.member.name for c in dialog.crew.cards] == ["tests"] and "Adds 1 to shop" in foot(dialog)
+    assert dialog.submit_btn.text() == "Add them" and not dialog.team_name.isVisible()
+    assert "Tests joins for checkout." in dialog.stage.how.text()  # what its lead is told
+    key(dialog.crew.cards[0], Qt.Key.Key_S, CTRL)
     assert len(opened.teams) == 1 and isinstance(opened.teams[0], JoinTeam)
 
     # HAS_IT + Ctrl+N leaves toward
@@ -268,9 +283,10 @@ def test_router_add_to_and_has_it_active_team_and_ctrl_n_resets(qapp, world, ope
     dialog2.prompt.setPlainText("Handle Stripe refund webhooks in shop")
     key(dialog2.prompt, Qt.Key.Key_R, CTRL)
     until(qapp, lambda: not dialog2.routing)
-    assert dialog2.team_form.toward is not None
+    assert dialog2.team_form.toward is not None and dialog2.members.isVisible()  # a message is words, not cards
+    assert dialog2.members.toPlainText() == "Handle refunds too" and "Sends it to shop-lead" in foot(dialog2)
     key(dialog2.members, Qt.Key.Key_N, CTRL)
-    assert dialog2.team_form.toward is None
+    assert dialog2.team_form.toward is None and dialog2.crew.isVisible() and not dialog2.members.isVisible()
     dialog2.reject()
     qapp.processEvents()
     assert not isinstance(opened.teams[-1], TellTeam)
@@ -296,11 +312,12 @@ def test_team_features_preserved_presets_lead_decides_background_and_role_dialog
     dialog.prompt.setPlainText("Add Stripe checkout with tests")
     while dialog.team_form.picked() != teams.DECIDE:
         key(dialog.team_name, Qt.Key.Key_T, CTRL)
-    assert dialog.most_row.isVisible() and dialog.members.toPlainText() == teamforms.LEAD_LINE
-    dialog.most.setText("3")
+    assert dialog.crew.later.isVisible() and dialog.members.toPlainText() == teamforms.LEAD_LINE
+    key(dialog.crew.later, Qt.Key.Key_3)
+    assert dialog.most == 3
     key(dialog.team_name, Qt.Key.Key_B, CTRL)
     assert dialog.team_form.background
-    key(dialog.members, Qt.Key.Key_G, CTRL)
+    key(dialog.crew.cards[0], Qt.Key.Key_G, CTRL)
     roles = [w for w in qapp.topLevelWidgets() if isinstance(w, unifiednew.RoleDialog) and w.isVisible()]
     assert roles
     for role_dlg in roles:
@@ -334,12 +351,11 @@ def test_agy_model_discovery_and_effort_selector_in_unified_dialog(qapp, world, 
     dialog = opened.make(ticked={folder_key(world.shop)})
     dialog.cli_picked("agy")
     qapp.processEvents()
-    assert dialog.row_widgets["agy-model"].isVisible()
-    assert dialog.row_widgets["agy-effort"].isVisible()
+    assert dialog.card.shown_rows() == ["cli", "agy-model", "agy-effort"]
     assert dialog.rows["agy-model"].words == ["chain", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"]
     assert not any(agy.is_claude(w) for w in dialog.rows["agy-model"].words)
     assert "auto (High)" in dialog.rows["agy-effort"].labels.values()
-    assert "Antigravity · Neon (High)" in text_of(dialog.opens_card.title)
+    assert dialog.rows["agy-effort"].about[0] == "Now: Neon (High)"
 
     # Picking Carbon switches effort row to Carbon's own tiers (no XHigh)
     dialog.rows["agy-model"].pick("gemini-4-carbon")
@@ -348,8 +364,8 @@ def test_agy_model_discovery_and_effort_selector_in_unified_dialog(qapp, world, 
     dialog.rows["agy-effort"].pick("medium")
     qapp.processEvents()
     assert dialog.session_pick() == picks.Pick("gemini-4-carbon-medium")
-    assert "Antigravity · Carbon (Medium)" in text_of(dialog.opens_card.title)
-    assert "Carbon (Medium)" in text_of(dialog.pick_words)
+    assert dialog.rows["agy-effort"].about[0] == "Now: Carbon (Medium)"
+    assert dialog.rows["agy-model"].about[0] == "Carbon (Medium)"
 
     # Picking chain + xhigh uses Neon XHigh
     dialog.rows["agy-model"].pick("chain")
@@ -357,7 +373,7 @@ def test_agy_model_discovery_and_effort_selector_in_unified_dialog(qapp, world, 
     dialog.rows["agy-effort"].pick("xhigh")
     qapp.processEvents()
     assert dialog.session_pick() == picks.Pick("gemini-4-neon-xhigh")
-    assert "Antigravity · Neon (XHigh)" in text_of(dialog.opens_card.title)
+    assert dialog.rows["agy-effort"].about[0] == "Now: Neon (XHigh)"
 
 
 def test_stale_route_discarded_when_prompt_changes_and_fallback_banner_shown(qapp, world, opened):
@@ -368,7 +384,7 @@ def test_stale_route_discarded_when_prompt_changes_and_fallback_banner_shown(qap
     until(qapp, lambda: world.routed)
     # User edits prompt while router is in flight -> cancels pending route
     dialog.prompt.setPlainText("Fix one small typo in docs")
-    assert not dialog.routing and not dialog.route_banner.isVisible()
+    assert not dialog.routing and not dialog.goal.told.isVisible()
     world.gate.set()
     opened.asker.settle()
     qapp.processEvents()
@@ -389,65 +405,118 @@ def test_stale_route_discarded_when_prompt_changes_and_fallback_banner_shown(qap
     until(qapp, lambda: not dialog.routing and dialog.last_plan is not None)
     assert dialog.rows["model"].value == "haiku"
     assert dialog.rows["effort"].value == picks.DEFAULT  # reset, not stuck at 'max'
-    assert "Fallback → Session" in text_of(dialog.route_banner)
+    assert "A guess, no answer came: One session" in dialog.goal.told.text()
+    assert dialog.goal.told.head[1] == look.AMBER
 
 
-def test_unified_dialog_layout_has_no_overlaps_or_clipping_in_team_mode(qapp, world, opened):
+def shown_parts(dialog) -> list:
+    """What stands on the window's ground, by itself or on its cards."""
+    stage, goal = dialog.stage, dialog.goal
+    return [part for part in (goal.prompt, goal.improve, goal.route, goal.told, stage.name, stage.presets, stage.keep,
+                              stage.text_btn, stage.instead, stage.how, stage.crew, stage.members, stage.runs,
+                              stage.worktrees, stage.quiet, stage.cap) if part.isVisible()]
+
+
+@pytest.mark.parametrize("size", [(1200, 760), (1060, 600)])
+@pytest.mark.parametrize("what", ["team", "toward", "text"])
+def test_nothing_stands_on_anything_else_in_team_mode(qapp, world, opened, size, what):
     shop_team = teams.new_team("shop", world.shop, "Storefront",
                                teams.parse_members("lead: lead\napi: api", lead_ok=True))
-    dialog = opened.make(
-        mode=unifiednew.TEAM_MODE,
-        ticked={folder_key(world.shop)},
-        working=[(shop_team, {"lead", "api"})],
-    )
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, ticked={folder_key(world.shop)},
+                         working=[(shop_team, {"lead", "api"})])
     dialog.prompt.setPlainText("Line 1\nLine 2\nLine 3\nLine 4\nLine 5")
-    dialog.improve_note.outcome = ("✓ improved (132 → 149 words) · Ctrl+Z puts yours back", "#22c55e")
-    dialog.improve_note.about = dialog.prompt.toPlainText()
-    dialog.apply_plan(unirouter.Plan(
-        kind=unirouter.NEW_TEAM,
-        why="Backend, frontend, panels, wrapped, and space can run cleanly in parallel",
-        team_name="demo-upgrade",
-        lines=(
-            "lead: coordinates upgrade @opus @high\n"
-            "api: backend endpoints [src/api] @sonnet @medium\n"
-            "ui: desktop panels [src/ui] @agy\n"
-            "tests: automated test suite [tests] @codex @gpt-5.4\n"
-            "docs: user guides [docs] @haiku @low"
-        ),
-        count=4,
-        lead=True,
-    ))
-    dialog.resize(1140, 740)
+    if what == "toward":
+        world.plan = unirouter.Plan(kind=unirouter.ADD_TO, why="It adds to it", lines="tests: checkout tests", count=1,
+                                    team="shop", to="shop-lead", message="Tests joins for checkout. " * 20)
+    dialog._routed_prompt = dialog.prompt.toPlainText()
+    dialog.apply_plan(replace(world.plan, why="Backend, frontend, panels and docs can run cleanly in parallel. " * 5))
+    if what == "text":
+        dialog.toggle_text()
+    dialog.resize(*size)
     qapp.processEvents()
+    parts = [(part, QRect(part.mapTo(dialog, QPoint(0, 0)), part.size())) for part in shown_parts(dialog)]
+    for i, (one, r) in enumerate(parts):
+        assert dialog.scroll.geometry().contains(r), one
+        for two, q in parts[i + 1:]:
+            assert not r.intersects(q), (one, two)
+    assert dialog.goal.geometry().bottom() < dialog.stage.geometry().top()
+    assert dialog.projects.geometry().right() < dialog.goal.geometry().left()
+    assert (what == "text") == dialog.members.isVisible() == (not dialog.crew.isVisible())
 
-    # 1. Zero overlap inside Goal card: prompt -> prompt_bar_holder -> at_work -> route_banner
-    prompt_rect = dialog.prompt.geometry()
-    bar_rect = dialog.prompt_bar_holder.geometry()
-    at_work_rect = dialog.at_work.geometry()
-    banner_rect = dialog.route_banner.geometry()
-    assert dialog.at_work.isVisible() and dialog.route_banner.isVisible()
-    assert prompt_rect.bottom() < bar_rect.top()
-    assert bar_rect.bottom() < at_work_rect.top()
-    assert at_work_rect.bottom() < banner_rect.top()
-    assert not prompt_rect.intersects(bar_rect)
 
-    # 2. Banners are tall enough for their wrapped label content (not vertically clipped)
-    assert dialog.at_work.height() >= dialog.at_work.label.sizeHint().height()
-    assert dialog.route_banner.height() >= dialog.route_banner.label.sizeHint().height()
+def test_a_project_is_ticked_at_its_tick_and_picked_at_its_name(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
 
-    # 3. Project list disables horizontal scrollbar and fits Antigravity without clipping
-    assert dialog.folders.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-    api_row = dialog.folders.item(1).text()
-    assert "Antigravity" in api_row
+    def click(row: int, x: int) -> None:
+        r = dialog.folders.visualItemRect(dialog.folders.item(row))
+        QTest.mouseClick(dialog.folders.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(x, r.center().y()))
 
-    # 4. Preview card uses a QScrollArea, right column fits horizontally without clipping, and cards do not overlap
-    assert dialog.team_drawn_scroll.widget() is dialog.team_drawn
-    assert dialog.folders_card.width() >= 400
-    assert dialog.right_scroll.width() >= 560
-    assert dialog.right_pane.width() <= dialog.right_scroll.viewport().width()
-    assert dialog.prompt_card.geometry().bottom() < dialog.team_card.geometry().top()
-    assert dialog.team_card.geometry().bottom() < dialog.team_preview_card.geometry().top()
-    assert "Antigravity · Neon (High)" in text_of(dialog.team_drawn)
+    click(1, 80)
+    assert not dialog.session_form.ticked and [Path(f).name for f in dialog.active_folders()] == ["api"]
+    click(0, 17)
+    click(1, 17)
+    assert dialog.session_form.ticked == {folder_key(world.shop), folder_key(world.api)}
+    assert dialog.projects.many == "2 ticked"
+    click(1, 17)
+    assert dialog.session_form.ticked == {folder_key(world.shop)}
+    key(dialog.folders, Qt.Key.Key_M, CTRL)
+    click(1, 80)  # a team works in one: anywhere on its row picks it
+    assert Path(dialog.primary_folder()).name == "api" and "2 sessions" in dialog.folders.item(1).text()
+
+
+def test_the_cards_and_the_text_are_one_line_up(qapp, world, opened):
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop)
+    dialog.set_team_name("checkout", auto=False)
+    dialog.prompt.setPlainText("Add a made-up checkout")
+    dialog.members.setPlainText("lead: hands out the work\napi: the endpoints @opus")
+    assert dialog.stage.presets.value == teamforms.OWN and dialog.stage.about[0] == "2 members, one leads"
+    card = dialog.crew.cards[1]
+    card.setFocus()
+    dialog.crew.put_on(card, "codex")
+    dialog.crew.advisor_changed.emit("opus")
+    key(card, Qt.Key.Key_P, CTRL)
+    assert dialog.members.isVisible() and dialog.members.toPlainText() == ("lead: hands out the work\n"
+                                                                           "api: the endpoints @codex")
+    dialog.members.appendPlainText("ui: the screens @agy")
+    key(dialog.members, Qt.Key.Key_P, CTRL)
+    assert [c.member.cli for c in dialog.crew.cards] == ["claude", "codex", "agy"] and dialog.crew.isVisible()
+    key(dialog.crew.cards[0], Qt.Key.Key_S, CTRL)
+    (made,) = opened.teams
+    assert [(m.name, m.cli, m.advisor) for m in made.members] == [
+        ("lead", "claude", "opus"), ("api", "codex", ""), ("ui", "agy", "")]
+
+
+def test_what_is_wrong_with_the_team_stands_beside_its_name(qapp, world, opened):
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop, taken={"checkout"})
+    dialog.set_team_name("checkout", auto=False)
+    dialog.members.setPlainText("lead: hands out the work\n: nobody\napi: the endpoints")
+    words, ink = dialog.stage.about
+    assert "checkout exists already" in words and "1 line without a card" in words and ink == look.AMBER
+    dialog.submit(force=True)
+    assert "Still needed: the goal" in foot(dialog) or "another name" in foot(dialog)
+    dialog.set_team_name("checkout-2", auto=False)
+    dialog.members.setPlainText("lead: hands out the work @fable\napi: the endpoints")
+    dialog.set_team_advisor("opus")
+    assert "opus cannot advise" in dialog.stage.about[0]
+
+
+def test_question_mark_shows_every_key_but_not_while_writing(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+
+    def lists() -> list:
+        return [d for d in dialog.findChildren(unifiednew.AllKeys) if d.isVisible()]
+
+    dialog.prompt.setFocus()
+    QTest.keyClicks(dialog.prompt, "why?")
+    assert dialog.prompt.toPlainText() == "why?" and not lists()
+    dialog.folders.setFocus()
+    QTest.keyClicks(dialog.folders, "?")
+    (keys,) = lists()
+    assert not dialog.filter.text()
+    keys.reject()
+    qapp.processEvents()
+    said = " ".join(name for name, _ in unifiednew.KEYS)
+    assert all(made.key().toString() in f"{said} F1" for made in dialog.shortcuts)
 
 
 def test_improve_and_route_labels_reflect_active_backend_dynamically(qapp, world, opened, monkeypatch):
@@ -457,20 +526,20 @@ def test_improve_and_route_labels_reflect_active_backend_dynamically(qapp, world
     dialog.prompt.setPlainText("Refactor the session parser cleanly")
 
     monkeypatch.setattr(summarize, "backend", lambda: "claude")
-    dialog.improve_note.since = dialog.clock()
-    dialog.show_improving()
-    assert f"improving with {improve.MODEL}" in text_of(dialog.improve_line)
+    dialog.improving, dialog.improve_note.since = "x", dialog.clock()
+    dialog.show_told()
+    assert f"Improving it with {improve.MODEL}" in dialog.goal.told.text()
 
     # Switching main CLI / backend after dialog opened updates both improve and route labels dynamically
     monkeypatch.setattr(summarize, "backend", lambda: "agy")
-    dialog.show_improving()
-    assert "improving with Antigravity · Neon (High)" in text_of(dialog.improve_line)
-    dialog.improve_note.since = None
+    dialog.show_told()
+    assert "Improving it with Antigravity · Neon (High)" in dialog.goal.told.text()
+    dialog.improving = dialog.improve_note.since = None
 
     dialog.routing = True
     dialog.route_since = dialog.clock()
-    dialog.show_route_banner()
-    assert "Routing with Antigravity · Neon (High)" in text_of(dialog.route_banner)
+    dialog.show_told()
+    assert "asks Antigravity · Neon (High) who fits" in dialog.goal.told.text()
 
 
 def test_agy_out_of_quota_or_not_installed_blocks_submit_and_keeps_prompt(qapp, world, opened, monkeypatch):
@@ -482,19 +551,19 @@ def test_agy_out_of_quota_or_not_installed_blocks_submit_and_keeps_prompt(qapp, 
     # All chain models out of quota: ready pill shows unavailable and submit does not close dialog.
     monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: ("", "Neon and Hydrogen out"))
     dialog.refresh_view()
-    assert "unavailable" in text_of(dialog.ready)
+    assert "unavailable" in foot(dialog)
     dialog.submit(force=True)
     assert not dialog.answered and dialog.isVisible() and opened.sessions == []
-    assert "Neon and Hydrogen out" in text_of(dialog.note)
+    assert "Neon and Hydrogen out" in noted(dialog)
     assert "Keep this multi-line prompt intact" in dialog.prompt.toPlainText()
 
     # Antigravity not installed: also blocks submit cleanly and keeps prompt.
     monkeypatch.setattr(agy, "installed", lambda: False)
     dialog.refresh_view()
-    assert "unavailable" in text_of(dialog.ready)
+    assert "unavailable" in foot(dialog)
     dialog.submit(force=True)
     assert not dialog.answered and dialog.isVisible() and opened.sessions == []
-    assert "not installed" in text_of(dialog.note)
+    assert "not installed" in noted(dialog)
     assert "Keep this multi-line prompt intact" in dialog.prompt.toPlainText()
 
 
@@ -529,10 +598,10 @@ def test_quota_answer_updates_ready_indicator_and_relative_initial_folder_ticks(
     dialog.cli_picked("agy")
     monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: ("", "Neon out"))
     dialog.refresh_view()
-    assert "unavailable" in text_of(dialog.ready)
+    assert "unavailable" in foot(dialog)
     monkeypatch.setattr(agy, "resolve", lambda model="", usage=None, now=None: ("gemini-4-neon-high", "40% left"))
     dialog.answered_by(dialog, "quota", True)
-    assert "ready" in text_of(dialog.ready)
+    assert "Opens 1 tab in extra-proj" in foot(dialog)
 
 
 def test_quota_headroom_badge_shows_cached_claude_and_agy_headroom(qapp, world, opened, monkeypatch):
@@ -547,8 +616,8 @@ def test_quota_headroom_badge_shows_cached_claude_and_agy_headroom(qapp, world, 
         ],
     )
     dialog = opened.make(ticked={folder_key(world.shop)})
-    assert "session 65% left" in text_of(dialog.quota_headroom)
-    assert "week 28% left" in text_of(dialog.quota_headroom)
+    assert "session 65% left" in dialog.cli_choice.about[1]
+    assert "week 28% left" in dialog.cli_choice.about[1]
 
     # Switching to Antigravity surfaces cached chain model headroom (or out-of-quota pill).
     monkeypatch.setattr(
@@ -556,14 +625,14 @@ def test_quota_headroom_badge_shows_cached_claude_and_agy_headroom(qapp, world, 
         lambda quota=None, now=None: {"chain": [{"name": "Neon", "left": 74.0, "back": None}]},
     )
     dialog.cli_picked("agy")
-    assert "Neon 74% left" in text_of(dialog.quota_headroom)
+    assert "Neon 74% left" in dialog.cli_choice.about[1]
 
     monkeypatch.setattr(
         agy, "quota_view",
         lambda quota=None, now=None: {"chain": [{"name": "Neon", "left": 0.0, "back": "18:00"}]},
     )
     dialog.show_session_pick()
-    assert "chain out" in text_of(dialog.quota_headroom)
+    assert "chain out" in dialog.cli_choice.about[1]
 
 
 def test_quiet_workers_defaults_on_toggles_with_ctrl_k_and_updates_role_preview(qapp, world, opened):
@@ -571,29 +640,31 @@ def test_quiet_workers_defaults_on_toggles_with_ctrl_k_and_updates_role_preview(
     dialog.set_team_name("checkout", auto=False)
     dialog.prompt.setPlainText("Add Stripe checkout with tests")
     assert dialog.team_form.quiet_workers is True
-    assert dialog.quiet_btn.isEnabled() and dialog.quiet_btn.text() == "[x] Quiet workers"
+    quiet = dialog.stage.quiet
+    assert quiet.isEnabled() and quiet.on
 
     # Toggle off with Ctrl+K and check role preview on a worker line omits the quiet rule.
     key(dialog.team_name, Qt.Key.Key_K, CTRL)
-    assert dialog.team_form.quiet_workers is False and dialog.quiet_btn.text() == "[ ] Quiet workers"
-    lines = dialog.members.toPlainText().splitlines()
-    worker_idx = next(i for i, line in enumerate(lines) if not line.startswith("lead"))
-    cursor = dialog.members.textCursor()
-    cursor.setPosition(sum(len(ln) + 1 for ln in lines[:worker_idx]))
-    dialog.members.setTextCursor(cursor)
-    key(dialog.members, Qt.Key.Key_G, CTRL)
+    assert dialog.team_form.quiet_workers is False and not quiet.on
+    key(dialog.crew.cards[1], Qt.Key.Key_G, CTRL)
     roles = [w for w in qapp.topLevelWidgets() if isinstance(w, unifiednew.RoleDialog) and w.isVisible()]
     assert roles and "not your tab" not in roles[0].role.toPlainText()
     for r in roles:
         r.reject()
     qapp.processEvents()
 
-    # Toggle back on via button click and check role preview includes it.
-    QTest.mouseClick(dialog.quiet_btn, Qt.MouseButton.LeftButton)
+    # Toggle back on by a click, and the role of the line the cursor is on, as text, includes it.
+    QTest.mouseClick(quiet, Qt.MouseButton.LeftButton)
     qapp.processEvents()
-    assert dialog.team_form.quiet_workers is True and dialog.quiet_btn.text() == "[x] Quiet workers"
+    assert dialog.team_form.quiet_workers is True and quiet.on
     dialog.activateWindow()
-    dialog.members.setFocus()
+    qapp.processEvents()
+    key(dialog.crew.cards[0], Qt.Key.Key_P, CTRL)
+    assert dialog.members.hasFocus() and not dialog.crew.isVisible()
+    lines = dialog.members.toPlainText().splitlines()
+    cursor = dialog.members.textCursor()
+    cursor.setPosition(len(lines[0]) + 1)
+    dialog.members.setTextCursor(cursor)
     qapp.processEvents()
     key(dialog.members, Qt.Key.Key_G, CTRL)
     roles = [w for w in qapp.topLevelWidgets() if isinstance(w, unifiednew.RoleDialog) and w.isVisible()]
@@ -607,13 +678,13 @@ def test_quiet_workers_defaults_on_toggles_with_ctrl_k_and_updates_role_preview(
     dialog.activateWindow()
     dialog.team_name.setFocus()
     qapp.processEvents()
-    assert not dialog.quiet_btn.isEnabled() and dialog.quiet_btn.text() == "[ ] Quiet workers"
+    assert not quiet.isEnabled() and not quiet.on
     key(dialog.team_name, Qt.Key.Key_K, CTRL)
-    assert "Peers each talk to you directly" in text_of(dialog.note)
+    assert "Peers each talk to you directly" in noted(dialog)
 
     # Back to a lead team with quiet_workers off: created team carries quiet_workers=False.
     dialog.members.setPlainText(f"{teamforms.LEAD_LINE}\napi: endpoints")
-    dialog.quiet_btn.click()
+    QTest.mouseClick(quiet, Qt.MouseButton.LeftButton)
     qapp.processEvents()
     assert dialog.team_form.quiet_workers is False
     dialog.activateWindow()
@@ -633,8 +704,8 @@ def test_enter_opens_the_highlighted_project_not_the_one_the_window_opened_on(qa
     dialog = opened.make(ticked={folder_key(world.shop)})  # as n opens it with the rail on shop
     assert Path(dialog.primary_folder()).name == "shop" and not dialog.session_form.ticked
     key(dialog.folders, Qt.Key.Key_Down)
-    assert "api" in text_of(dialog.opens) and "shop" not in text_of(dialog.opens)
-    assert "opens the highlighted project" in text_of(dialog.help)
+    assert "Opens 1 tab in api." in foot(dialog) and dialog.card.projects == ["api"]
+    assert "opens the highlighted project" in dialog.keys.text()
     key(dialog.folders, Qt.Key.Key_Return)
     assert [names(r) for r in opened.sessions] == [["api"]] and closed(dialog)
 
@@ -658,9 +729,9 @@ def test_projects_ticked_by_hand_win_over_the_highlighted_one_and_the_foot_says_
     dialog = opened.make(ticked={folder_key(world.shop)})
     key(dialog.folders, Qt.Key.Key_Space)
     key(dialog.folders, Qt.Key.Key_Down)
-    assert "opens the ticked one: shop" in text_of(dialog.help)
+    assert "opens the ticked one: shop" in dialog.keys.text()
     key(dialog.folders, Qt.Key.Key_Space)
-    assert "opens the 2 ticked: shop, api" in text_of(dialog.help)
+    assert "opens the 2 ticked: shop, api" in dialog.keys.text()
     key(dialog.folders, Qt.Key.Key_Space)
     key(dialog.folders, Qt.Key.Key_Return)
     assert [names(r) for r in opened.sessions] == [["shop"]]
@@ -669,10 +740,9 @@ def test_projects_ticked_by_hand_win_over_the_highlighted_one_and_the_foot_says_
 def test_nothing_ticked_the_button_the_card_and_ctrl_s_agree(qapp, world, opened):
     dialog = opened.make()
     assert dialog.submit_btn.isEnabled() and "Open 1 session" in dialog.submit_btn.text()
-    assert "Opens 1 tab" in text_of(dialog.opens_card.title) and "shop" in text_of(dialog.opens)
+    assert "Opens 1 tab in shop." in foot(dialog)
     dialog.filter.setText("no such project")
-    assert not dialog.submit_btn.isEnabled() and not text_of(dialog.ready)
-    assert "Opens nothing yet" in text_of(dialog.opens_card.title)
+    assert not dialog.submit_btn.isEnabled() and foot(dialog) == "Still needed: a project"
     dialog.filter.clear()
     key(dialog.prompt, Qt.Key.Key_S, CTRL)
     assert [names(r) for r in opened.sessions] == [["shop"]]
@@ -682,7 +752,7 @@ def test_session_to_team_and_back_keeps_every_tick(qapp, world, opened):
     both = {folder_key(world.shop), folder_key(world.api)}
     dialog = opened.make(ticked=both)
     key(dialog.folders, Qt.Key.Key_M, CTRL)
-    assert dialog.session_form.ticked == {folder_key(world.shop)} and "2 ticks come back" in text_of(dialog.note)
+    assert dialog.session_form.ticked == {folder_key(world.shop)} and "2 ticks come back" in noted(dialog)
     dialog.toggle_folder(folder_key(world.api))  # the team in the other project
     key(dialog.folders, Qt.Key.Key_M, CTRL)
     assert dialog.session_form.ticked == both and "Open 2 sessions" in dialog.submit_btn.text()
@@ -705,23 +775,23 @@ def test_a_note_goes_once_what_it_asks_for_is_there(qapp, world, opened):
     for which in (Qt.Key.Key_E, Qt.Key.Key_R):
         dialog.prompt.clear()
         key(dialog.prompt, which, CTRL)
-        assert dialog.note.isVisible() and "needs a prompt" in text_of(dialog.note)
+        assert "needs a prompt" in noted(dialog)
         dialog.prompt.setPlainText("Fix")
-        assert dialog.note.isVisible()  # one word is not enough yet
+        assert noted(dialog)  # one word is not enough yet
         dialog.prompt.setPlainText("Fix the made-up login")
-        assert not dialog.note.isVisible() and not dialog.note.text()
+        assert not noted(dialog)
     assert not world.improves and not world.routed
 
 
 def test_a_note_goes_after_its_seconds(qapp, world, opened):
     dialog = opened.make()
     dialog.say(Note("a moment", seconds=0.05))
-    assert dialog.note.isVisible() and dialog.note_timer.isActive()
-    until(qapp, lambda: not dialog.note.isVisible())
+    assert noted(dialog) == "a moment" and dialog.note_timer.isActive()
+    until(qapp, lambda: not noted(dialog))
     dialog.say(Note("no time named"))
     assert dialog.note_timer.interval() == unifiednew.NOTE_SECONDS * 1000
     dialog.say(Note("longer", "error", 8))  # the next one's own time
-    assert dialog.note_timer.interval() == 8000 and "longer" in text_of(dialog.note)
+    assert dialog.note_timer.interval() == 8000 and noted(dialog) == "longer"
 
 
 # --- a small screen ---------------------------------------------------------------------------------------
@@ -736,10 +806,9 @@ def test_on_a_small_screen_its_middle_scrolls_and_the_title_and_the_foot_stand(q
     assert dialog.height() <= room.height() and dialog.width() <= room.width()
     for shown in (dialog.title, dialog.submit_btn, dialog.cancel_btn, dialog.keys):
         assert dialog.rect().contains(shown.rect().translated(shown.mapTo(dialog, QPoint(0, 0))))
-    for area in (dialog.left_scroll, dialog.right_scroll):  # nothing cut at a side, all of it to be reached
-        assert area.widget().width() <= area.viewport().width()
-        reach = area.verticalScrollBar().maximum()
-        assert area.widget().height() <= area.viewport().height() + reach
+    area = dialog.scroll  # nothing cut at a side, all of it to be reached
+    assert area.widget().width() <= area.viewport().width()
+    assert area.widget().height() <= area.viewport().height() + area.verticalScrollBar().maximum()
     dialog.reject()
 
 
@@ -805,7 +874,8 @@ def test_a_team_closed_unstarted_comes_back_whole_and_a_session_started_meanwhil
     assert [r.prompt for r in opened.sessions] == ["Something else first"]
     dialog, _ = again(opened, drafts, **team)
     assert dialog.prompt.toPlainText() == "Add a made-up checkout" and dialog.team_name.text() == "checkout"
-    assert dialog.user_named and not dialog.team_form.quiet_workers
+    assert dialog.user_named and not dialog.team_form.quiet_workers and not dialog.stage.quiet.on
+    assert [c.member.name for c in dialog.crew.cards] == ["lead", "api"]
     assert dialog.members.toPlainText() == "lead: hands out the work\napi: the endpoints @opus"
     key(dialog.members, Qt.Key.Key_S, CTRL)
     assert opened.teams[0].name == "checkout" and not drafts
