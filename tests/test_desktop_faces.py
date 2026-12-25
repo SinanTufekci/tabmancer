@@ -476,7 +476,7 @@ def test_a_teams_name_stands_close_over_its_heads_with_room_for_a_bubble(qapp):
     for team, box in space.labels.items():
         alive = [n for n in space.space.alive() if n.team == team]
         under = [(space.to_screen(n.x, n.y - n.radius), n.room) for n in alive]  # those it stands over
-        top = min(at.y() for at, room in under if abs(at.x() - box.center().x()) < G.TITLE_HALF + room * space.cam.s + 1 or len(alive) == 2)
+        top = min(at.y() for at, room in under if abs(at.x() - box.center().x()) < box.width() / 2 + room * space.cam.s + 1 or len(alive) == 2)
         assert 14 < top - box.bottom() < 60, team
         assert not any(box.intersects(bubble.box) for bubble in space.bubbles.values()), team
         for n in alive:
