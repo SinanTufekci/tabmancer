@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Space
+
+- **What you can do at a session is a small menu now.** Two short rows, 150 to 280 pixels wide, not one of up to 726: `Focus` and
+  `Reply` in words, the rest as pictures that say their word and key the moment the pointer is on them, the handover in
+  words with its share once the context fills up. It opens where it hides the fewest faces, names and links, never on
+  its own session, and stays on that side. Nothing is gone from it.
+
 ## 0.4.0
 
 **From 0.3.5 or older, update by hand this once: do not press its "Update now".** On Windows it can lose tabmancer's
