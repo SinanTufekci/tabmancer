@@ -2,12 +2,39 @@
 
 ## Unreleased
 
+### tabmancer Wrapped, made anew
+
+- **Your week is a little film now, and there are four of them.** A flight through your week's sky, a game Bit runs
+  through, posters in letters as large as the page, and a collector's card for your album. They take turns, a
+  different one each week; `T`, or their names at the top, shows the same week in another.
+- **You click it on.** A scene plays to its end and waits, alive, for a click (`Space`, `Enter`, `→`); `←` goes one back.
+  `Space` makes Bit jump in its game.
+- **It tells the week that is finished**, Friday to Thursday, or the last four (`2`), and tells what is worth telling: how many
+  worked at once, what they said to each other and to you, the two who talked most, the questions you answered, who
+  came back after a restart. What is not known is left out. The old slides' models, tools and hours are in the stats (`u`).
+- **Twelve titles**, each for what the week did most of, with the number that earned it; one you just had has to be
+  earned by more.
+- **Taking it with you:** `S` the picture, `A` the tall one for a story, `V` the film, `P` to X, Bluesky, Threads or Instagram.
+  Names of teams and projects are off until you press `N`, and off again the next time.
+- On Fridays the week is read before Bit says that it is ready, so `W` opens on it at once. The very first reading goes
+  through all your weeks and takes about a minute; Bit wakes your sessions meanwhile.
+- `tabmancer wrapped --show` saves the window's picture without opening the window (`--show sky`, `game`, `posters` or
+  `card`). Without `--show`, and in the terminal dashboard, the pixel card stays as it was.
+- The numbers of a day (messages, words, questions, never what was said) are kept with the finished days from now on, so
+  a week can be told after its transcripts are gone.
+
 ### Space
 
 - **What you can do at a session is a small menu now.** Two short rows, 150 to 280 pixels wide, not one of up to 726: `Focus` and
   `Reply` in words, the rest as pictures that say their word and key the moment the pointer is on them, the handover in
   words with its share once the context fills up. It opens where it hides the fewest faces, names and links, never on
   its own session, and stays on that side. Nothing is gone from it.
+- **The sessions' faces are finer, everywhere they stand.** The face is set into the head, the ring follows the head's own
+  shape, small ones have eyes of whole pixels, and a closed session is a dim head, not an empty outline.
+- They read while they work, hop for your OK, lean towards a message and are glad of it, and sleep with a z. From one state
+  to the next the eyes go over, they no longer jump. With nobody at work Space stands still, and costs nothing.
+- A team's name no longer lies on the face of a session that is in no team: those get their places beside it, and where one
+  already stands there the name goes to the side or below. Nobody you placed yourself is moved.
 
 ## 0.4.0
 

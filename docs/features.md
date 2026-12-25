@@ -31,13 +31,10 @@
   Counted from the session files on disk; no model call.
 - **A report to share.** Claude writes up what got done and what is open in each
   project over the week, with the numbers, as Markdown you can paste anywhere.
-- **tabmancer Wrapped.** Your week, month or all time across Claude Code, Codex and Antigravity
-  as **8 animated slides**: collector persona (with Chronotype & RPG Class badges), tokens (with
-  cache/input/output anatomy), 24-hour chronotype dial + weekday rhythm, parallel sessions orbit +
-  depth, top 5 tool XP bars + models, top projects & file types (`n` reveals project names),
-  unlocked milestones, and an all-in-one summary poster; wide for posts, tall for stories. Click
-  slide tabs or use `←` `→`; `a` saves a 1080×1920 Story Poster, `v` exports an 8-slide Story Video
-  (MP4 or GIF), and `p` shares to X, Bluesky, Threads or Instagram.
+- **tabmancer Wrapped.** Your finished week, or the last four, as a little film you click through: a flight through its
+  sky, a game Bit runs through, posters or a collector's card, one after another from week to week. A title for the week,
+  the picture to save (wide or tall), the film, and `P` to share it on X, Bluesky, Threads or Instagram. Names of teams
+  and projects only when you turn them on.
 - **Find any conversation.** `/` finds a session by anything you or Claude said in it,
   and the preview shows where.
 - **Where each project stands in git.** `±` on the Projects rail when a project's folder has

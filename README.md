@@ -140,8 +140,8 @@ installed (`tabmancer doctor` says when).
 
 ![The stats' timeline: a lane for each team, a day opening in place into its hours](docs/stats-timeline.webp)
 
-- **Wraps your week up.** [tabmancer Wrapped](#tabmancer-wrapped): your week, month or all
-  time as slides to post on X, Bluesky, Threads or your Instagram story, still or moving.
+- **Wraps your week up.** [tabmancer Wrapped](#tabmancer-wrapped): on Fridays your week as a little film, a different
+  one each week, to post on X, Bluesky, Threads or your Instagram story.
 - **Finds.** `/` finds a session by anything you or the agent said in it.
 - **Codex and Antigravity (experimental) too**, alongside Claude Code: what each session is doing,
   its model and how full its context is. Antigravity support is marked experimental because
@@ -157,30 +157,24 @@ status means, every key, writing to a session, background sessions, workspaces) 
 ## tabmancer Wrapped
 
 <p align="center">
-  <img src="docs/wrapped-slides.png" alt="tabmancer Wrapped's eight slides from the demo's week: The Comeback Kid with Bit, 62.4M tokens by day, 15h 52m at work on a 24-hour dial, 14 sessions up to 4 at once, the top tools and models, 11 projects, the milestones, and the summary card" width="100%">
+  <img src="docs/wrapped-moving.gif" alt="A moment of each of the four: the week as a sky, as a game Bit runs through, as posters, as a collector's card" width="68%">
 </p>
 <p align="center">
-  <img src="docs/wrapped-moving.gif" alt="The tokens slide as a GIF: the numbers and the bars count up, then hold" width="64%">
-  <img src="docs/wrapped-story.png" alt="The same week as a story card: Bit, tokens, time at work, sessions, how many at once, the top model and tool, and the hours of the day the work was done in" width="20%">
+  <img src="docs/wrapped-slides.png" alt="The last picture of each, of a made-up week: The Comeback Kid, 62.4M tokens, 14 sessions, 4 of them at work at once" width="78%">
+  <img src="docs/wrapped-story.png" alt="The same week as a tall picture for a story: the collector's card" width="20%">
 </p>
 
-Your week, month or all time across Claude Code, Codex and Antigravity as **8 animated slides**
-worth posting, with Bit in a pose of its own. On Fridays Bit says it is ready, and `W` shows it any
-day: who the week made you (the Conductor, the Night Owl, the Marathoner, the Comeback Kid and
-more, with Chronotype & RPG Class badges), then slides for **tokens** (full-period bars and cache /
-input / output anatomy), **time** (24-hour chronotype dial and weekday rhythm), **sessions**
-(parallel orbit constellation and depth), **tools & models** (top 5 XP bars and model affinity),
-**projects & stack** (top projects, file extensions and multi-CLI mix), **milestones** (earned
-achievements and weekday intensity), and an all-in-one **summary** poster. Click any slide pill
-or use `←` `→`; `2` makes it your month and `3` all of your time. `f` turns a slide into a 1080×1920
-story card, `a` saves an all-in-one Story Poster, `v` stitches all 8 slides into a vertical Story
-Video (MP4 via `ffmpeg` or animated GIF fallback), and `g` saves a single slide as a counting-up
-GIF. `p` shares on X, Bluesky, Threads or Instagram. Nothing is posted until you post it, and the
-cards keep project names hidden unless `n` turns them on.
+On Friday your week is a little film, and `W` plays it. There are **four of them and they take turns**: a flight through
+your week's sky, a game Bit runs through, posters in letters as large as the page, and a collector's card for your
+album. You click it on at your own pace. It tells who the week made you (the Conductor, the Night Owl, the Comeback Kid and
+nine more), how many sessions worked and how many at once, what they said to each other and to you, and who came back
+after a restart. `2` makes it your last four weeks. `S` saves the picture, `V` the film, and `P` takes it to X, Bluesky,
+Threads or Instagram. Nothing is posted until you post it, and the names of your teams and projects stay out unless
+`N` puts them in.
 
 ```sh
-tabmancer wrapped --share x    # or bluesky, threads, instagram; --story saves the tall card
-tabmancer wrapped --period month --gif   # the last 30 days, moving
+tabmancer wrapped --show             # the picture without opening the window; --story the tall one
+tabmancer wrapped --show --share x   # or bluesky, threads, instagram
 ```
 
 ## Keys

@@ -150,86 +150,74 @@ count stays current every minute at next to no cost.
 
 ## tabmancer Wrapped
 
-Your week, your month or all of your time across Claude Code, Codex and Antigravity as **8
-animated slides** to share (drawn in 24-bit HiDPI in the desktop window, and in pixels in the
-terminal). `1` shows the last seven days, `2` the last thirty, `3` all the days kept (see
-[all time](#all-time)); click any slide tab or period/shape pill, or use `←` `→` to step through
-the slides: **who you were** (persona, Chronotype & RPG Class badges, and Bit in its pose), **the
-tokens** (full-period bars, prior-period delta, and cache / input / output token anatomy), **the
-time** at work (24-hour chronotype dial and weekday rhythm), **the sessions** (parallel orbit
-constellation, session depth, and daily pulse), **tools and models** (top 5 tool XP bars and model
-affinity across CLIs), **projects and stack** (top projects, file extensions, and multi-CLI mix),
-**rhythm and milestones** (unlocked achievements from your real metrics, cache hit rate, and
-weekday intensity), and the all-in-one **summary** poster. Each slide has a theme of its own and
-is saved, copied or shared as it is shown.
+`W` plays your finished week as a little film: Friday to Thursday, ready on Friday. There are **four of them and they take
+turns**, so it is a different one each week:
 
-**Who the week made you.** Across the top, a name and the number behind it, the strongest of
-these, each against the bar it has to clear: *the Conductor* (4 or more sessions at work at
-once), *the Night Owl* (30% of the time at work between 22:00 and 5:00), *the Early Bird* (25%
-before 9:00), *the Weekend Warrior* (35% on Saturday and Sunday), *the Marathoner* (one session
-at work for 4 hours or more), *the Comeback Kid* (3 or more sessions brought back), *the Steady
-Hand* (7 days in a row), *the Toolsmith* (10,000 tool calls). None cleared: *the Builder*. The
-shares need 2 hours at work to count.
+- **The sky.** Your week as Space: a camera flies through your teams, day by day, and draws back until the whole week
+  is one picture.
+- **Bit's game.** The week as a level Bit runs through, its days the ground: a bridge built of messages, a gate where you
+  answer the questions, those who fell in a restart fetched from the pit. `Space` makes Bit jump.
+- **Posters.** Each fact a page of one colour, in letters as large as the page, with your sessions' faces among them.
+- **The card.** Bit brings the week's collector's card: it is turned over, filled in, held against last week's and put in
+  your album.
 
-**The numbers.** The tokens and how they compare with the week before; the time at work; the
-sessions and in how many projects; how many worked **side by side** at most (each in its own
-tab, at work at the same time); what **Claude wrote**, its output tokens (its thinking among
-them) and what that comes to in novels (about 120,000 tokens a novel of 90,000 words) or pages;
-the **files edited** and the tool calls; the **models** it ran on, by share of the tokens; the
-sessions tabmancer **brought back** where they left off (opened again, or told to carry on after
-a reboot or a usage limit), or else the days at work in a row, or else the busiest day; the
-**longest session** (its time at work in the week); and the tool called most.
+**You move it on.** A scene plays, stops and waits, alive, till you click (or `Space`, `Enter`, `→`); `←` goes one back, `R`
+starts again. `1` is the week, `2` the last four weeks. `T`, or the names at the top, shows the same time in another of
+the four.
 
-**Two shapes.** The wide card (1200x675, for posts) has the name, Bit, a bar for each day and
-six of the numbers, roomy enough to read at half size in a feed. The story card (1080x1920, for
-Instagram and other stories; `f` turns the card) has all of them and a bar for each hour of the
-day: when you worked.
+**What it tells**, each only when there is something to tell: the sessions, the tokens and the largest day, how many
+worked at once and when, the time at work, the messages between your sessions and yours to them, the two who wrote each
+other most, the questions of theirs you answered, the longest at work without a long pause, those that came back where
+they left off. A fact that is not known (a day kept by an older tabmancer has no messages counted) is left out, not told
+as nothing.
 
-**Bit's pose** says the name: the Conductor with both arms up, the Night Owl with a mug and a
-moon, the Early Bird with a coffee, the Weekend Warrior in confetti, the Marathoner out of
-breath, the Steady Hand with a clipboard, the Toolsmith with a wrench, the Builder with a box.
+**The week's title.** One of twelve, for what the week did most of, with the number that earned it: *the Comeback Kid*
+(3 or more sessions brought back), *the Conductor* (5 at work at once), *the Go-Between* (150 messages between
+sessions), *the Marathoner* (one at work for 3 hours), *the Night Owl* (30% of the work after ten at night), *the Early
+Bird* (25% before nine), *the Weekend Warrior* (40% on Saturday and Sunday), *the Record Breaker* (more tokens than any
+week before), *the Regular* (at work on all seven days), *the Quiet One*, *the Builder* and *the Explorer*. One you had
+in the last three weeks has to be earned by more, so a busy year is not one title.
 
-On Fridays from noon, or the first time the dashboard is open over the weekend after, Bit
-says your week is ready, once a week. `W` shows the slides at any time: `s` saves the one shown
-as a PNG in your Downloads, `g` as a GIF with its numbers counting up, `a` saves a 1080×1920
-all-in-one Story Poster, `v` exports all 8 slides as a vertical Story Video (MP4 via `ffmpeg`, or
-animated GIF fallback), and `c` copies the slide shown. The cards hold counts only; `n` (or the
-Names button) reveals project names on the tools and projects slides, and it is off again the next
-time. In the terminal dashboard, in a terminal that draws no pictures (or a window too small for
-the story card), the numbers are shown in words; `s` still saves the picture.
+**Your names stay out of it.** The faces and colours are your sessions', the names of teams and projects are not shown;
+`N` puts them in, and they are off again the next time.
 
-```sh
-tabmancer wrapped                                  # the week's card, in your Downloads
-tabmancer wrapped --period month --slide tokens    # one slide of the last 30 days
-tabmancer wrapped --period all --gif --story       # all time, moving, for a story
-```
-
-**Sharing it.** `p` lists the places, and a letter goes straight there:
+**Taking it with you.** `S` saves the picture (1600x900, for posts), `A` the tall one (1080x1920, for stories), `C` copies
+it, `V` makes the film (an MP4 where `ffmpeg` is installed, else a GIF of how it ends). `P` lists the places to share it:
 
 | Key | Place | What happens |
 |---|---|---|
-| `x` | X | the wide card saved and copied; a new post opens in your browser with the words in it; paste the card in (`Ctrl+V`) |
-| `b` | Bluesky | the same, in Bluesky's new post |
-| `t` | Threads | the same, in Threads' new post |
-| `i` | Instagram | the story card saved and copied, and its folder opened, with instagram.com: Instagram has no link for a new post, and stories are mostly posted from the phone |
-| `w` | the words | copies what the post says, for anywhere else |
+| `X` | X | the picture saved and copied; a new post opens in your browser with the words in it; paste the picture in (`Ctrl+V`) |
+| `B` | Bluesky | the same, in Bluesky's new post |
+| `T` | Threads | the same, in Threads' new post |
+| `I` | Instagram | the tall picture saved, copied and its folder opened, with instagram.com: Instagram has no link for a new post, and stories are mostly posted from the phone |
+| `W` | the words | copies what the post says, for anywhere else |
 
-The words say the week in a line and the name it gave you, with `#tabmancerWrapped` and where
-the card comes from; they fit X's 280 characters and Bluesky's 300. No platform takes a
-picture through a link, which is why the card goes on the clipboard. Nothing is posted until you
-post it. LinkedIn is not in the list: it has no documented way to start a post with words in it
-(save the card with `s` and copy the words with `p` `w`).
+The words say the week in a line, with `#tabmancerWrapped`; they fit X's 280 characters and Bluesky's 300, and have no
+names in them. Nothing is posted until you post it. LinkedIn is not in the list: it has no documented way to start a
+post with words in it.
+
+On Fridays from noon, or the first time the window is open over the weekend after, tabmancer reads the week and Bit says
+that it is ready, once a week. The very first time it looks through all the weeks it can still find, which takes about a
+minute; after that a few seconds.
+
+What it counts is kept with the [finished days](#all-time): numbers only, never what was said. Your weeks so far, for the
+album and for "last week", are in `wrapped-weeks.json` beside it, without names.
+
+**Without the window.** The terminal dashboard's `W` and the plain command have a card of their own, drawn in pixels, of
+the last seven days, thirty days or all time:
 
 ```sh
-tabmancer wrapped                  # save this week's card (--out a folder or a .png)
-tabmancer wrapped --story          # the story card
-tabmancer wrapped --share x        # or bluesky, threads, instagram
-tabmancer wrapped off              # no word on Fridays (on again with: on)
+tabmancer wrapped                                  # that card, in your Downloads (--out a folder or a .png)
+tabmancer wrapped --period month --slide tokens    # one slide of the last 30 days
+tabmancer wrapped --story --gif                    # the tall one, its numbers counting up
+tabmancer wrapped --show                           # the window's picture instead (needs the desktop extra)
+tabmancer wrapped --show card --period month       # of the four weeks, as the card (sky, game, posters)
+tabmancer wrapped --share x                        # or bluesky, threads, instagram
+tabmancer wrapped off                              # no word on Fridays (on again with: on)
 ```
 
-The card holds counts only: no project names, no titles, nothing said in a session. The
-sessions brought back are counted from when tabmancer opens them (it keeps their ids, in its
-own folder, for two months), so a first week counts only what it has seen.
+The sessions brought back are counted from when tabmancer opens them (it keeps their ids, in its own folder, for two
+months), so a first week counts only what it has seen.
 
 ## AI summaries
 
