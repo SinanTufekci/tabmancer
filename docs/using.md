@@ -143,14 +143,13 @@ the preview says `clean`) and says `killed` when it died without cleaning up (a 
 power loss, killed from Task Manager). **Open as** is shown only when a session would not
 simply be resumed.
 
-Each colour means one thing everywhere: red is your turn (a session waiting for you, and
-the NEED YOU lane), amber is work to continue (cut off, unanswered, and the TO CONTINUE
-lane), blue is at work, green is open, grey is done. A state that wants you (needs you, cut
-off, unanswered, a limit lifted) is a badge on its own colour; the rest are plain words. In Space
-and in a team's picture red is kept for a permission; a session that only waits for your next message
-is green there, and one that asks a question has a bubble. The
+Each colour means one thing in the whole window, in Space, the List, the Board and the panels: red needs you
+(it wants your OK), white asks you a question, green is your turn (its reply is done and it waits for you), blue is
+at work, amber is work to continue (cut off, unanswered, at a limit), grey is done. The Board's **WAITING FOR YOU** lane holds
+all three that want you and says how many of them need you, a question counted too; its title is red only while one does. The
 picked card or row takes the accent colour. Under the projects, a legend says what their marks
-mean. Beside each lane's number is what it counts: the open sessions by what they are doing,
+mean. (The terminal dashboard has your turn in red too, and calls that lane NEED YOU.)
+Beside each lane's number is what it counts: the open sessions by what they are doing,
 and the projects waiting for you or with work to continue. The top bar shows what the list is
 narrowed to and how many sessions are ticked as pills.
 
@@ -166,14 +165,18 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 
 | Key | Action |
 |---|---|
-| `?` | every key, explained; `Enter` runs the one picked |
+| `?` | every key, explained; type to find one, `Enter` runs the one picked |
+| `Ctrl+K` | in the window: find a command, a view, a team, a project or a session by its name, and run it |
+| `v` | in the window: from Space to the List, or back |
+| `[` | in the window: fold the projects and the tokens away, or bring them back |
+| `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` the next lane of the Board |
 | `Space`, click `[ ]` | tick / untick a session; on a closed team's row, all its members |
 | `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team, its tab in the Team panel |
 | `j` | go to the next open session that needs you (a question, a permission), again for the one after; when none does, the ones waiting for you |
 | `m` | cycle how it opens: resume → auto-continue → fork → new |
 | `a` | tick / untick everything visible; on a team's row, add members |
 | `/` | find by project, title, or anything said in a session (`Esc` clears) |
-| `1` `2` `3`, click a lane's heading | only what OPEN NOW, NEED YOU or TO CONTINUE counts; again (or `Esc`) shows all |
+| `1` `2` `3`, click a lane's heading | only what OPEN NOW, WAITING FOR YOU or TO CONTINUE counts; again (or `Esc`) shows all |
 | `w` | save the ticked sessions' folders as a workspace |
 | `o` | open a workspace (`d` deletes one) |
 | `s` | AI summary of the highlighted session; on a team's row, start every member not open |
@@ -183,6 +186,10 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `p` | write a prompt to the highlighted session |
 | `n` | start fresh sessions in several projects at once |
 | `T` | teams: several sessions on one project with an orchestrator, talking to each other: the Team panel to the front, and `T` again there (or its New team button) a new team |
+| `g` | on a team: change its goal |
+| `d` | on a member of a team: take it off the team (twice) |
+| `H` | on a member of a team: hand that one over alone |
+| `Del` | in the window: the saved teams, to delete one |
 | `M` | in the terminal dashboard: open the team's monitor in a terminal window of its own ([Teams](teams.md#in-the-terminal-dashboard)) |
 | `h` | hand a session over to a fresh one; an open one is closed |
 | `c` | the sessions stopped at a usage limit: continue them now (signed in with another account) or when the limit lifts |
@@ -193,6 +200,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `u` | stats: a timeline of your teams, the teams as a picture that plays, tokens, when you work, tools and files, plan limits, a written report; `5` all time, `p` one project, `b` by team or by project |
 | `W` | Wrapped: your finished week as a film, a different one each week; click it on, `2` the last four weeks, `T` another of the four, `S` saves, `P` shares ([stats](stats.md#tabmancer-wrapped)) |
 | `B` | background sessions: attach, stop, remove, clean up |
+| `A` | your Claude accounts, their plans and limits: sign in with another ([above](#another-account)) |
 | `,` | which CLIs to list: Claude Code, Codex, Antigravity |
 | `t` | in the terminal dashboard: next colour theme (remembered) |
 | `b` | Bit lively, calm, or away; in the terminal dashboard also in block characters (remembered) |
@@ -375,6 +383,10 @@ News comes first: Bit leaves the mail alone while a session needs you, while it 
 else, while you hold it, and while it runs somewhere or dozes. Messages that flew while the window
 was out of sight are not played again. When Bit is calm (`b`, or Views ▸ Reduce motion ▸ Calm) it
 only glances at a message. With No motion, or with Bit away, it does nothing about them.
+
+The window's icon is Bit's head. While someone needs you its beacon is red, its eyes are wide and a small red sign says
+how many need you or ask you something, on the window's button in the taskbar and in the tray (`9+` for more than nine). It goes when nobody does. A
+session that only waits for your next message does not count there.
 
 While the window is minimised or in the tray, Bit peeks over the taskbar by the clock, its head
 alone in sight. When a session needs you it climbs up onto the taskbar's edge and calls under a

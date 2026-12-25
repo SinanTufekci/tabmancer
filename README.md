@@ -81,7 +81,8 @@ installed (`tabmancer doctor` says when).
   projects with the faces of their open sessions, the week's tokens in a colour for each project, who is up
   next, and the one you picked: what it wants of you, what you can do with it, and a box to write to it; and
   zoom, Fit and a minimap. `v` switches between **Space** and **List**
-  (Table, Kanban Board or Live view). First-time users (and `Help ▸ Quick Tour…`) get a tour of five short cards.
+  (Table, Kanban Board or Live view): in the Table a session is its face and a team one block of faces, with a second
+  line for what each wants, asks or runs, and a simple question's answers as buttons in its row. First-time users (and `Help ▸ Quick Tour…`) get a tour of five short cards.
 - **Shows what each one is doing.** Every open session, whichever terminal it is in: working,
   waiting for you or needing you, the model and effort it runs on, and how full its context is —
   with unified 8-cell quota bars for Claude Code, Codex and Antigravity side by side in the top
@@ -118,7 +119,7 @@ installed (`tabmancer doctor` says when).
 
 ![The List workspace: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
 
-- **Kanban Board & Bit, your desktop companion.** Switch to Board view (**NEED YOU**, **OPEN NOW**,
+- **Kanban Board & Bit, your desktop companion.** Switch to Board view (**WAITING FOR YOU**, **OPEN NOW**,
   **TO CONTINUE**, **DONE**) anytime, while Bit walks your panels and HUDs, follows your cursor,
   reacts to head petting, swings like a 2D spring pendulum when grabbed, bounces off walls and
   catches itself with its twin-nozzle jetpack when flung, hovers mid-air, performs aerobatics, and
@@ -186,14 +187,14 @@ tabmancer wrapped --show --share x   # or bluesky, threads, instagram
 | `m` | how it opens: resume → auto-continue → fork → new |
 | `p` | write a prompt to a session (an open one: go to its tab) |
 | `j` | the next open session that needs you, else the next one waiting for you |
-| `v` | toggle between **Canvas Space** and **List** workspace (`[` collapses/expands the left rail) |
+| `v` | from Space to the List, or back (`[` folds the projects and the tokens away, or brings them back) |
 | `/` | find by project, title, or anything said in a session |
 | `n` | unified New session / New team dialog: pick projects, improve prompt (`Ctrl+E`), or let the cross-CLI router (`Ctrl+R`) choose Session or Team, CLI and models |
 | `T` | the teams: in the window the Teams panel, and `T` again (or its New team button) opens the unified dialog in Team mode; in the terminal dashboard their list |
 | `h` | hand a session over to a fresh one; on a team, the whole team (twice) |
 | `c` | continue the sessions stopped at a usage limit |
 | `u` | stats; `5` all time, `p` one project |
-| `W` | Wrapped: 8 slides across week/month/all time; `←` `→` or click tabs, `v` Story Video, `a` Story Poster, `p` share |
+| `W` | Wrapped: your finished week as a film; click it on, `2` the last four weeks, `T` another of the four, `S` saves, `P` shares |
 | `?` | every key, explained; `Enter` runs the one picked (in the window `Ctrl+K` finds one by a few words) |
 
 In the window the menus name every key too, and `Ctrl+K` finds and runs any of them by a few
@@ -245,7 +246,7 @@ and enabled CLIs/quotas to pick a single session or team line-up), and `Ctrl+E` 
 the prompt or goal (with the folders' names) to Sonnet to have it rewritten clearer. It types into
 an open session only when you have it continue the ones stopped at a usage limit (`c`), or send
 a team at work's lead the message `Ctrl+R` wrote for it (`Ctrl+S`).
-Sharing your week's card (`p` on it) opens the platform's own page for a new post in your
+Sharing your week's picture (`P` on it) opens the platform's own page for a new post in your
 browser, with the words written in: you post it, or not.
 Nothing is sent anywhere else, and there is no telemetry.
 

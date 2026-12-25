@@ -7,11 +7,19 @@
 - **A dashboard in a window of its own, or in your terminal.** Canvas Space shows your sessions
   and teams as faces that stay where you put them, and round it your projects, the week's tokens
   by project, who is up next, and the one you picked with a box to write to it. Switch to List
-  view (`v`) for Kanban lanes (needs you, open now, to continue, done), a table, or live view;
+  view (`v`) for a table, Kanban lanes (waiting for you, open now, to continue, done), or live view;
   panels for your projects, your teams and the week's tokens float or dock where you leave them.
   First-time users (and `Help ▸ Quick Tour…`) get five short cards, each with a small moving picture of what it tells. The terminal
   dashboard (the `terminal` extra, kept as it is) has live counters over one list, a project
   sidebar with a 14-day token chart, and colour themes (`t` cycles them).
+- **A List that tells you what each one is at.** A session is its face, a team one block with its members' faces side
+  by side. Under a title stands what is worth a second line: what a session wants your OK for, the question it asks,
+  the last sentence of one that waits for you, the command of one at work. A simple question has its answers there as
+  buttons. Rows move only when something happens, and what you read stays where it is.
+- **One colour, one meaning.** Red needs you, white asks you, green is your turn, blue is at work, amber is to be
+  continued: the same in Space, the List, the Board and the panels.
+- **It tells you from the taskbar.** While someone needs you, Bit's head on the taskbar and in the tray turns its beacon red
+  and wears a small red sign that says how many.
 - **Your plan limits at a glance.** The top bar shows how full the current session and
   weekly limits are and when they reset. It reads Claude Code's own `/usage` every five
   minutes; that is a local command, not a model call. With Codex on, its limits show too.
@@ -102,7 +110,9 @@
   sessions join the list and open in tabs the same way, with their model, how full their context is
   and what they are doing now. Only Claude Code is on at first; Bit says once when another one is
   installed but off. One-shot `agy` calls made from a Claude Code session show only with `--all`.
-- **Hands off your setup.** No hooks and no background service. It writes under
+- **Hands off your setup.** Your own Claude Code settings are not touched and there is no background service. The sessions
+  tabmancer starts get a settings file of their own, with a few hooks: to tell what a session asks, to
+  let you answer it from here, and to wake a team member when a message comes ([teams](teams.md)). It writes under
   `~/.claude` only when you ask `tabmancer cleanup` to remove sessions. Its own files
   (workspaces, caches) live in `%APPDATA%\tabmancer`, or in `~/.config/tabmancer` on macOS
   and Linux.
