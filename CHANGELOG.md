@@ -51,6 +51,15 @@
 
 - The classic window's list has its width back when the window was made narrow and is wide again.
 - `↓` goes from the search box to the list in the canvas window too.
+- **New session: `Enter` opens the project you are on.** It opened the one that came ticked. The window ticks nothing by
+  itself any more; ticks you make win, and the foot names them. They come back after a look at Team.
+- **`Esc` keeps what you typed** in New session and New team, with the ticks and picks, until you start it or close tabmancer.
+- `d` on a workspace asks for a second press, as everywhere else.
+- The New window, the limit's, the workspaces' and a team's handover fit a small screen: the middle scrolls, the title
+  and the buttons stand.
+- The limit's button names what it does (`Continue 2 when it lifts`), Clean up says that it moves, a note at the foot of the New
+  window goes away, and the router counts a team's lead as the tabs do.
+- **The Quick Tour is five short cards with a small moving picture each.** Four of the five had cut their last line.
 
 ## 0.4.0
 
