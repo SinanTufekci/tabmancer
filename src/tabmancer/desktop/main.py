@@ -1123,7 +1123,7 @@ class MainWindow(QMainWindow):
         keys.triggered.connect(self.show_keys)
         helping.addAction(keys)
         quick_tour = QAction("Quick Tour…", self)
-        quick_tour.setToolTip("Interactive 5-step tour of Canvas Space, teams, shortcuts, and Bit")
+        quick_tour.setToolTip("Five short cards: Space, a session, teams, keys and Bit")
         quick_tour.triggered.connect(self.start_tour)
         helping.addAction(quick_tour)
         check_upd = QAction("Check for updates…", self)
@@ -2999,7 +2999,7 @@ class MainWindow(QMainWindow):
         self.place_update_card()
 
     def start_tour(self) -> None:
-        """Open (or reopen) the interactive 5-step Quick Tour over the window."""
+        """The Quick Tour over the window, from its first card; in the canvas window over Space, which it speaks of."""
         if self.closed:
             return
         if self._tour is not None:

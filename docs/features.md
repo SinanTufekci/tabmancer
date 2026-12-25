@@ -9,7 +9,7 @@
   by project, who is up next, and the one you picked with a box to write to it. Switch to List
   view (`v`) for Kanban lanes (needs you, open now, to continue, done), a table, or live view;
   panels for your projects, your teams and the week's tokens float or dock where you leave them.
-  First-time users (and `Help ▸ Quick Tour…`) get a 5-step interactive tour. The terminal
+  First-time users (and `Help ▸ Quick Tour…`) get five short cards, each with a small moving picture of what it tells. The terminal
   dashboard (the `terminal` extra, kept as it is) has live counters over one list, a project
   sidebar with a 14-day token chart, and colour themes (`t` cycles them).
 - **Your plan limits at a glance.** The top bar shows how full the current session and

@@ -1,21 +1,19 @@
-"""First-run Quick Tour overlay (TourOverlay), over the window in Look 2 matte carbon style, without blocking Bit or
-the Canvas Space under it."""
+"""The Quick Tour (TourOverlay): five small cards over the window, each with a picture of what it speaks of, drawn as the
+window draws it. Shown at the first start, and from Help."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
+from typing import ClassVar
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QKeyEvent, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from . import look
+from .. import bitmoves
+from . import bitfine, faces, look, poses, teamgraph
+from .paint import ease_out
 
 
 @dataclass(frozen=True)
@@ -24,60 +22,172 @@ class TourStep:
     title: str
     body: str
     anchor: str  # "center", "top", "left", "bottom"
+    picture: str = ""  # Picture's: faces, menu, team, keys or bit
 
 
 TOUR_STEPS: tuple[TourStep, ...] = (
     TourStep(
-        "CANVAS SPACE",
-        "All your coding agents in one living constellation",
-        "Each glowing node is a session — circles are Claude Code, squares are Antigravity, "
-        "hexagons are Codex.\n\n"
-        "• Blue spinning arc — working now\n"
-        "• Red ring & ! — needs your input\n"
-        "• Cyan dashed ring & ▸ — running a background command\n"
-        "• Dimmed ring — closed or paused at a limit\n\n"
-        "Drag empty space to pan, scroll to zoom, or double-click to fit everything.",
-        "center",
+        "SPACE",
+        "Every session is a face",
+        "Round is Claude Code, square is Antigravity, six-sided is Codex, and the eyes and the ring say what it is doing. "
+        "Red wants something of you: a click on a face shows what.\n\n"
+        "Drag the ground to move, scroll to come closer, double-click for everyone. Drag a face where you like: it stays there.",
+        "center", "faces",
     ),
     TourStep(
-        "QUICK ACTIONS & VIEWS",
-        "Hover, click, pin — or switch to List anytime",
-        "Hover over any node for instant actions (Open, Reply, Pin), click to inspect and send a "
-        "quick reply, or right-click for the full menu.\n\n"
-        "Use the top bar — or press v — to switch between Canvas Space and List. In List mode, "
-        "pick Table, Kanban Board, or Live from Views (☰) or Ctrl+K. Toggle All nodes / Live only "
-        "whenever you want less clutter.",
-        "top",
+        "ONE SESSION",
+        "Point at a face for what you can do",
+        "Focus goes to its tab, Reply writes to it. A click opens its panel at the right, a right click has everything.\n\n"
+        "v, or the top bar, goes from Space to the List and back. In the List, Views in the menu has the Board and Live.",
+        "top", "menu",
     ),
     TourStep(
-        "TEAMS & LINKS",
-        "Drag sessions together to link or build a team",
-        "Drag any lone session onto another session or team to either create a visual relation "
-        "link (dashed line) or fuse them directly into a real collaborating team.\n\n"
-        "Straight glowing spokes connect members to their lead; curved dashed arcs show peer "
-        "messages, with live particle rivers flying as agents talk.",
-        "center",
+        "TEAMS",
+        "Several of them, on one goal",
+        "+ Team asks for the goal and suggests who it takes. Or drag a lone face onto another: link the two, or make them a team.\n\n"
+        "The one with the antenna leads. When they write to each other you see the letter fly, between teams too. Arrange, on a team's "
+        "face, stands it in a ring, a row or a tree.",
+        "center", "team",
     ),
     TourStep(
-        "POWER KEYS",
-        "Projects, smart routing, and instant jumps",
-        "Click any project in the left rail to spotlight and cluster its sessions ([ collapses the rail).\n\n"
-        "• n — New session or team (Ctrl+R asks the cross-CLI router)\n"
-        "• j — Jump straight to the next session that needs you\n"
-        "• W — Play your finished week: Wrapped, a new one every Friday\n"
-        "• Ctrl+K — Search and run any command by name",
-        "left",
+        "KEYS",
+        "Five worth knowing",
+        "A click on a project at the left shows its sessions alone; [ folds that panel away. Every other key is under ?.",
+        "left", "keys",
     ),
     TourStep(
-        "MEET BIT",
-        "Your desktop companion",
-        "Bit walks your HUDs, follows your cursor, alerts you when a session needs you, and flies "
-        "over to let you know when a new tabmancer release is ready.\n\n"
-        "Try petting Bit's head, grabbing and flinging it across the window, or right-clicking Bit "
-        "for jetpack hover, tricks, and cursor-follow mode!",
-        "bottom",
+        "BIT",
+        "And this is Bit",
+        "Bit lives in this window: walks along its panels, flies about, comes to you when a session needs you, and brings new versions.\n\n"
+        "Pet Bit's head, pick Bit up and throw, or right-click for tricks and for how lively Bit should be.",
+        "bottom", "bit",
     ),
 )
+
+KEYS = (("n", "a new session or a team"), ("j", "to the next one that needs you"), ("/", "find by what was said in it"),
+        ("Ctrl+K", "any command by its name"), ("W", "your week as a film, new every Friday"))
+STATES = (("working", "at work"), ("needs", "needs your OK"), ("asks", "asks you"), ("waiting", "your turn"), ("aside", "command runs"))
+TINTS = ("#4db6ac", "#b39ddb", "#4fc3f7", "#e8c468", "#9ccc65")
+
+
+class Picture(QWidget):
+    """What a card speaks of, drawn with Space's own faces and Bit. It lives a little; with motion off it stands."""
+
+    TALL: ClassVar[dict[str, int]] = {"faces": 78, "menu": 66, "team": 104, "keys": 126, "bit": 84}
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.shown = ""
+        self.began = time.monotonic()
+        self.clock = QTimer(self)
+        self.clock.setInterval(50)
+        self.clock.timeout.connect(self.update)
+
+    def show_picture(self, name: str) -> None:
+        self.shown, self.began = name, time.monotonic()
+        self.setVisible(bool(name))
+        self.setFixedHeight(self.TALL.get(name, 0))
+        self.go_on()
+        self.update()
+
+    def go_on(self) -> None:
+        """Move only where there is something to move, someone to see it, and motion is on."""
+        if self.isVisible() and self.shown not in ("", "keys") and teamgraph.motion() != "off":
+            self.clock.start()
+        else:
+            self.clock.stop()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.go_on()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.clock.stop()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        now = time.monotonic() - self.began if self.clock.isActive() else None
+        if self.shown:
+            getattr(self, f"draw_{self.shown}")(p, now)
+        p.end()
+
+    def face(self, p: QPainter, at: QPointF, r: float, tint: str, state: str, now: float | None, *, cli: str = "claude",
+             lead: bool = False, glad: float = 0.0) -> None:
+        pose = poses.still(state, r) if now is None else poses.pose(state, tint, now, seen=r)
+        if glad:
+            pose = poses.turned_to(pose, None, glad)
+        faces.ring(p, at, faces.ring_at(r, cli), state, now=now, cli=cli, lead=lead)
+        faces.head(p, at, r, cli, tint, state, lead=lead, seen=r, q=pose)
+        faces.eyes(p, at, r, state, key=tint, now=now, seen=r, q=pose)
+        faces.badge(p, at, r, state, cli=cli)
+
+    def say(self, p: QPainter, x: float, y: float, words: str, colour: str = look.MUTED, *, middle: bool = False, mono: bool = False) -> float:
+        font = look.font(9.0, bold=True) if mono else look.ui_font(9.0)
+        wide = QFontMetricsF(font).horizontalAdvance(words)
+        p.setFont(font)
+        p.setPen(QColor(colour))
+        p.drawText(QPointF(x - wide / 2 if middle else x, y), words)
+        return wide
+
+    def draw_faces(self, p: QPainter, now: float | None) -> None:
+        step = self.width() / len(STATES)
+        for k, ((state, words), cli) in enumerate(zip(STATES, ("claude", "agy", "claude", "codex", "claude"), strict=True)):
+            x = step * (k + 0.5)
+            self.face(p, QPointF(x, 30), 17, TINTS[k], state, now, cli=cli)
+            self.say(p, x, 72, words, middle=True)
+
+    def draw_menu(self, p: QPainter, now: float | None) -> None:
+        self.face(p, QPointF(34, 33), 19, TINTS[2], "waiting", now)
+        x = 78.0
+        for words, key in (("Focus", "Enter"), ("Reply", "p"), ("Space  List", "v")):
+            wide = QFontMetricsF(look.ui_font(9.0)).horizontalAdvance(words) + 22
+            p.setPen(QPen(QColor(look.EDGE_STRONG), 1))
+            p.setBrush(QColor(look.RAISED))
+            p.drawRoundedRect(QRectF(x + 0.5, 12.5, wide, 25), look.RADIUS_SMALL, look.RADIUS_SMALL)
+            self.say(p, x + 11, 29, words, look.TEXT)
+            self.say(p, x + wide / 2, 56, key, middle=True, mono=True)
+            x += wide + (26 if key == "p" else 8)
+
+    def draw_team(self, p: QPainter, now: float | None) -> None:
+        """A lead and three members on their lines; a letter goes from the lead to one of them after another."""
+        lead, others = QPointF(self.width() / 2, 40), (QPointF(self.width() / 2 - 128, 62), QPointF(self.width() / 2 + 6, 84), QPointF(self.width() / 2 + 128, 58))
+        turn, share = (0, 0.55) if now is None else (int(now / 1.6) % 3, min(1.0, now % 1.6 / 1.0))
+        p.setPen(QPen(QColor(TINTS[0]).darker(190), 1.4))
+        for at in others:
+            p.drawLine(lead, at)
+        for k, (at, cli) in enumerate(zip(others, ("claude", "codex", "agy"), strict=True)):
+            glad = max(0.0, 1.0 - (now % 1.6 - 1.0) * 1.4) if now is not None and k == turn and share >= 1 else 0.0
+            self.face(p, at, 14, TINTS[0], "working" if k != turn else "waiting", now, cli=cli, glad=glad)
+        self.face(p, lead, 17, TINTS[0], "working", now, lead=True)
+        if share < 1:
+            to = others[turn]
+            here = lead + (to - lead) * ease_out(share)
+            sheet = QRectF(here.x() - 7, here.y() - 5, 14, 10)
+            p.setPen(QPen(QColor(look.GROUND), 1))
+            p.setBrush(QColor("#f1efe8"))
+            p.drawRoundedRect(sheet, 1.5, 1.5)
+            flap = QPainterPath(sheet.topLeft())
+            flap.lineTo(sheet.center() + QPointF(0, 1.5))
+            flap.lineTo(sheet.topRight())
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(flap)
+
+    def draw_keys(self, p: QPainter, _now: float | None) -> None:
+        for k, (key, words) in enumerate(KEYS):
+            y = 25.0 * k
+            wide = max(24.0, QFontMetricsF(look.font(9.0, bold=True)).horizontalAdvance(key) + 14)
+            p.setPen(QPen(QColor(look.EDGE_STRONG), 1))
+            p.setBrush(QColor(look.RAISED))
+            p.drawRoundedRect(QRectF(0.5, y + 0.5, wide, 20), look.RADIUS_SMALL, look.RADIUS_SMALL)
+            self.say(p, wide / 2, y + 15, key, look.TEXT, middle=True, mono=True)
+            self.say(p, 72, y + 15, words, look.TEXT)
+
+    def draw_bit(self, p: QPainter, now: float | None) -> None:
+        p.translate(self.width() / 2, self.height() - 4)
+        beat = 0 if now is None else int(now * 30)
+        bitfine.paint(p, bitmoves.frame("wave" if beat < 90 else "idle", bitmoves.Context(beat if beat < 90 else beat - 90)), 1.4)
 
 
 def _btn_style(accent: str, *, primary: bool = False, quiet: bool = False) -> str:
@@ -104,7 +214,7 @@ def _btn_style(accent: str, *, primary: bool = False, quiet: bool = False) -> st
 
 
 class TourOverlay(QWidget):
-    """5-step floating Quick Tour card anchored gracefully over the main window."""
+    """The card of the step it is at, over the window near what it speaks of."""
 
     finished = Signal()
 
@@ -144,10 +254,13 @@ class TourOverlay(QWidget):
         self.title_lbl.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
         root.addWidget(self.title_lbl)
 
+        self.picture = Picture()
+        root.addWidget(self.picture)
+
         self.body_lbl = QLabel("")
-        self.body_lbl.setFont(look.ui_font(9.4))
+        self.body_lbl.setFont(look.ui_font(9.8))
         self.body_lbl.setWordWrap(True)
-        self.body_lbl.setStyleSheet("color: #c9ccd6; background: transparent; line-height: 1.4;")
+        self.body_lbl.setStyleSheet("color: #c9ccd6; background: transparent;")
         root.addWidget(self.body_lbl)
 
         self.dots_lbl = QLabel("")
@@ -191,6 +304,7 @@ class TourOverlay(QWidget):
         self.counter_lbl.setText(f"{self.step + 1} / {total}")
         self.title_lbl.setText(info.title)
         self.body_lbl.setText(info.body)
+        self.picture.show_picture(info.picture)
         dots = "  ".join(
             f'<span style="color:{self.accent};">●</span>' if i == self.step
             else f'<span style="color:{look.LINE};">●</span>'
@@ -199,7 +313,6 @@ class TourOverlay(QWidget):
         self.dots_lbl.setText(dots)
         self.back_btn.setVisible(self.step > 0)
         self.next_btn.setText("Got it!" if self.step == total - 1 else "Next →")
-        self.adjustSize()
         self.reposition()
 
     def reposition(self) -> None:
@@ -210,7 +323,8 @@ class TourOverlay(QWidget):
         cw = min(452, max(280, w - 28))
         if self.width() != cw:
             self.setFixedWidth(cw)
-        ch = self.sizeHint().height()
+        self.layout().activate()
+        ch = max(self.layout().totalHeightForWidth(cw), self.layout().totalMinimumSize().height())  # sizeHint counts wrapped words at another width
         self.resize(cw, ch)
         anchor = TOUR_STEPS[self.step].anchor
         if anchor == "top":
