@@ -248,14 +248,32 @@ with their eyes shut, or takes them away.
   ten minutes after its last word and is back when you hover one of the two. All that two teams say to each
   other is one line between them, from the one's colour to the other's: hover it to see who talks to whom.
 
-A click on a face opens it in the Preview at the side; a click on a team's name shows that team. Drop one
+A click on a face opens it at the right side; a click on a team's name shows that team. Drop one
 session on another to tie them with a dashed line of your own, or to make them a team.
+
+**The panels at the sides.** Projects and Up next fold to a button (`«`, `»`); `Esc` or `×` closes the one you picked.
+
+- **Projects** has a line for each project: its mark, its name, and the faces of its open sessions as they are in
+  Space. A click on a face picks that session and goes to it; a click on the rest of the line shows that project
+  alone. `+2` stands for those that do not fit, and one that needs you is always among those shown. A project with
+  none open has its number of sessions.
+- **Tokens** has a bar for each of the last seven days, made of your projects in the colours the stats (`u`) give them,
+  the small ones together in grey. Point at a part for its project, its number and its day; the average and the
+  busiest day are in the tip.
+- **Up next** has the four who come first: who needs you, who waits for you, who stopped at a limit or was cut off, then
+  the latest. `+3 more` counts the others that want something, and goes to the list. With a session picked it stays
+  over that one's panel, a line each.
+- **The one you picked** says from the top who it is and how full its context is, what it wants of you or said last,
+  what you can do with it (each with its key), its messages, and its details. In a low window the details fold to one
+  line; a click opens them. At the foot is a box to write to it.
+- **The minimap** comes when some of Space is out of sight, at a side where it covers no panel. In a small window
+  with no such place it stays away.
 
 | Key or click | In Space |
 |---|---|
 | drag | put it anywhere, it stays there; a lead or a team's name takes the team along, `Alt` the lead alone |
 | `Shift`+drag on the ground | a frame round those to pick together |
-| arrows | pick the nearest session that way; the Preview follows |
+| arrows | pick the nearest session that way; the panel at the right follows |
 | `Shift`+arrows, `Shift`+click | pick several together (on a team's name: all its open members) |
 | `Ctrl+Enter` | write one message to all those picked |
 | `Home`, double click on the ground | everyone in view again |
@@ -365,7 +383,7 @@ without moving.
 ## Write to a session
 
 Press `p` on a session and type what Claude should do next (or use the inline **Quick Reply**
-bar in the Canvas Space inspector, which delivers over the team bus for bus members, types into a
+box under the session you picked in Space, which delivers over the team bus for bus members, types into a
 running Claude or Antigravity tab, or resumes a closed session).
 
 - **Enter** opens the session in a new tab with your prompt already sent
@@ -382,8 +400,8 @@ its window to the front, ready for you to type: in Windows Terminal, in tmux (th
 whose title is the session's), and on macOS in iTerm2 and Terminal. The tab is found by
 its title, which Claude Code sets to the session's name.
 
-Pick a session and the Preview panel shows how it stands, what was said in it last and its
-facts; `s` adds the AI summary.
+Pick a session and the panel at the right shows how it stands, what it wants or said last, what was said
+before that, and its facts; `s` adds the AI summary.
 
 ## Live view
 

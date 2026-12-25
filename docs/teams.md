@@ -131,10 +131,9 @@ team's members. In the window a member idle while a teammate works says `waiting
 (grey, quiet: it does not wait for you, and counts as resting); once nobody works the lead says
 `waiting for you` again and the others `idle`, and a member whose last word went to you, or that
 waits at a permission prompt, says what it did before. A session in no team still waits for you.
-With the team or one of its members picked, the team's picture tops the
-Preview panel, as wide as it (its words grow with it; a panel narrower than its least size
-scrolls sideways): who talks to whom, as the Team panel draws it (below), a message flying
-along its wires as it is sent, and the member picked ringed.
+With the team picked, the Preview panel says who of it wants something of you and what, lists
+its members with their state, and has all it said under them, as lanes: who wrote to whom, newest
+first. With one of its members picked it has that member's messages.
 
 `Enter` on the team brings its tab in the Team panel. In the Table, `e` unfolds the team: its
 members hang under its row as a tree, the lead first, each with the latest message to or from
@@ -148,9 +147,9 @@ the lead) and `x` twice closes the members' tabs.
 ### Watching a team live
 
 In the desktop window, teams live directly in **Canvas Space** and the **Team panel** (no
-separate monitor window is needed): Canvas Space shows bioluminescent member nodes, straight lead
-spokes vs dashed peer arcs, live tool traces, particle-river team messages, and inline Quick
-Replies from the inspector.
+separate monitor window is needed): each member is a face whose eyes tell its state, with what it is
+doing under it; messages fly from one to the other along the links; and the panel at the right has
+what they said and a box to write to the lead or to the one you picked.
 
 #### In the terminal dashboard
 

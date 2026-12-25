@@ -71,10 +71,21 @@ much more closely.
 - **`Enter` in the Preview's quick reply sends it.** The window's own `Enter` got there first and opened the
   session's tab instead, the words left in the box.
 - **Your own message's pixels have no lines between them** on a screen at 110, 125 or 150 %.
+- **The panel of the one you picked is in a better order.** Its face, name, state, model and context come first, then
+  what it wants of you or said last, what you can do with it, its messages, and its details; so all you can do with it is
+  in sight without scrolling, in a small window too. A team's shows who of it wants something, and what. No boxes in boxes,
+  `Delete team` stands apart, `Send` lights up when there are words, and orange is only on what you picked.
+- **Up next stays while a session is picked**, over it in four lines with their faces, the picked one marked; `+3 more`
+  says how many others want something, and opens the list.
+- **Projects shows who is open.** Each open session's face as it is in Space, in its project's line: a click picks it
+  and goes to it. The panel is as tall as its rows and cuts none in half.
+- **Tokens has your projects' colours**, the same as in the stats: each day's bar is made of its projects; point at a
+  part for its name and number. The average and the busiest day are in the tip.
 - **The panels beside Space speak its colours.** One waiting for your next message was red in Projects and in the
-  Inspector and green in Space; now it is green in all of them, red is one that needs you, blue one at work. Beside the
-  table they keep the table's. Projects is as tall as its rows and cuts none in half, the glows round its dots are gone,
-  and the Inspector names the member you picked, not its project.
+  panel and green in Space; now it is green in all of them, red is one that needs you, blue one at work. Beside the
+  table they keep the table's.
+- **The side panels glide in and out** in a sixth of a second; not in calm mode or with motion off. The minimap no longer
+  covers a panel: where there is no free place at a side it stays away until there is one.
 
 ### Bit
 

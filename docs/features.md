@@ -5,9 +5,8 @@
 ![The table: projects, open and earlier sessions, how each one ended, and a Preview with the AI summary](picker.png)
 
 - **A dashboard in a window of its own, or in your terminal.** Canvas Space shows your sessions
-  and teams on an interactive spatial canvas with lifecycle halo rings (spawn, leave, `needs you`,
-  team join), inline Quick Reply, an Up Next queue grouped by canonical project name, and a
-  left-rail Tokens panel with a 7-day summary strip and per-day hover breakdown. Switch to List
+  and teams as faces that stay where you put them, and round it your projects, the week's tokens
+  by project, who is up next, and the one you picked with a box to write to it. Switch to List
   view (`v`) for Kanban lanes (needs you, open now, to continue, done), a table, or live view;
   panels for your projects, your teams and the week's tokens float or dock where you leave them.
   First-time users (and `Help ▸ Quick Tour…`) get a 5-step interactive tour. The terminal

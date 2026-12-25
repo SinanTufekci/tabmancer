@@ -77,9 +77,10 @@ installed (`tabmancer doctor` says when).
   it how full its context is (amber at 75%, magenta at 85%), and a red ring with a `!` says that it needs your OK. Messages fly
   from one to the other, between teams too. Pick sessions with the arrow keys, several with `Shift`, and
   write to all of them at once; drag one onto another to tie them or make them a team, pin one in place,
-  or light up one project from the rail; `Ctrl+Z` undoes a link, a pin or a move. Round it are the
-  Projects and Tokens rail (seven days, each by the day on hover), the Up Next queue by project, the
-  Preview with a quick reply, zoom, Fit and a minimap. `v` switches between **Space** and **List**
+  or light up one project from the rail; `Ctrl+Z` undoes a link, a pin or a move. Round it stand your
+  projects with the faces of their open sessions, the week's tokens in a colour for each project, who is up
+  next, and the one you picked: what it wants of you, what you can do with it, and a box to write to it; and
+  zoom, Fit and a minimap. `v` switches between **Space** and **List**
   (Table, Kanban Board or Live view). First-time users (and `Help ▸ Quick Tour…`) get a 5-step tour.
 - **Shows what each one is doing.** Every open session, whichever terminal it is in: working,
   waiting for you or needing you, the model and effort it runs on, and how full its context is —
