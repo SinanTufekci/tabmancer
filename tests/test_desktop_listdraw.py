@@ -117,7 +117,7 @@ def test_a_folded_team_with_little_room_counts_its_quietest_and_keeps_its_lead_a
     shown, more = D.strip(row, QRectF(0, 0, 487, row.height), seen(487).columns)
     kept = [seat.head.name for seat in shown]
     assert more == 13 - len(kept) > 0 and kept[0] == "lead" and kept[-1] == "member11"
-    assert [seat.head.name for seat in shown if seat.named] == ["member11"]
+    assert [seat.head.name for seat in shown if seat.name] == ["member11"]
     shown, more = D.strip(row, QRectF(0, 0, 1376, row.height), seen(1376).columns)
     assert len(shown) == 13 and more == 0
 

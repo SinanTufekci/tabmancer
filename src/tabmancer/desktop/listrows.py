@@ -13,7 +13,7 @@ from datetime import date, datetime
 from .. import rowwords
 from .. import viewmodel as VM
 from ..asking import Asking
-from ..sessions import INTERRUPTED, Exit, Session
+from ..sessions import INTERRUPTED, NO_WORDS, Exit, Session
 from .graphspace import plain_words
 
 GROUP_H, DAY_H = 40, 24  # a group's heading; a day's name, over the first row of that day
@@ -30,6 +30,7 @@ COUNTED = {"needs": ("needs you", "need you"), "asks": ("asks you", "ask you"),
            "working": ("at work", "at work"), "aside": ("in background", "in background"),
            "idle": ("resting", "resting"), "closed": ("closed", "closed")}
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+WHOLE = 10_000  # letters: rowwords cuts nothing for the window, whose columns are pixels
 ANSWERS = 3  # options at most, to be buttons in a row
 # A tool's own label in Session.last_action, whose second word on is a file, a command or what is looked for.
 LABELS = re.compile(r"(?:Edit|Read|Run|Search|Web) (?=\S)")
@@ -84,6 +85,7 @@ class Row:
     lead: bool = False
     last: bool = False  # the last of its team's block
     share: float | None = None  # how full its context is
+    crowded: bool = False  # so full that a handover is worth it
     second: Second | None = None
     heads: tuple[Head, ...] = ()
     counts: tuple[tuple[str, int], ...] = ()  # (state, how many) of a team's open members, the most urgent first
@@ -139,7 +141,7 @@ def second_of(session: Session, state: str, asked: Asking | None = None, who: st
         if asked is not None and asked.questions:
             first = asked.questions[0]
             return Second("asks", first.text, who=who, short=first.header or session.asks, options=options_of(asked))
-        return Second("asks", session.asks, who=who)
+        return Second("asks", session.asks, who=who) if session.asks != NO_WORDS else None
     if state == "waiting":
         said = session.closing or session.last_reply
         return Second("said", said, who=who) if said else None
@@ -169,19 +171,20 @@ def day_words(day: date, today: date) -> str:
     return "Last week" if ago < 14 else "Older"
 
 
-def heads_of(listing: rowwords.Listing, name: str) -> tuple[Head, ...]:
-    """Every member of a team, in the team's order, the lead first, the closed ones too."""
+def crew_of(listing: rowwords.Listing, name: str) -> list[tuple[Head, Session | None]]:
+    """Every member of a team with its session, in the team's order, the lead first, the closed ones too."""
     state = listing.team_states.get(name)
     if state is None:
-        return ()
+        return []
     listed = dict(rowwords.team_members(listing, name))
     out = []
     for member in state.team.ordered:
         session = listed.get(member.name) or state.sessions.get(member.name)
-        out.append(Head(member.name, state_of(session), session.cli if session is not None else member.cli or "claude",
-                        session.session_id if session is not None else "", member.lead,
-                        session is not None and session.exit is Exit.RUNNING))
-    return tuple(out)
+        head = Head(member.name, state_of(session), session.cli if session is not None else member.cli or "claude",
+                    session.session_id if session is not None else "", member.lead,
+                    session is not None and session.exit is Exit.RUNNING)
+        out.append((head, session))
+    return out
 
 
 def session_row(listing: rowwords.Listing, key: str, session: Session, cells: tuple[rowwords.Cell, ...],
@@ -197,36 +200,40 @@ def session_row(listing: rowwords.Listing, key: str, session: Session, cells: tu
     else:
         height = OPEN_H if opened else EARLY_H
     mark, status = status_of(session, state, cells[rowwords.COLUMNS.index("status")])
+    context = cells[rowwords.COLUMNS.index("mode" if listing.live else "exit")]
+    crowded = opened and any("%" in words and style != rowwords.MUTED for words, style in context)
     return Row(key, "member" if team else "session", cells, height, state, status, mark, session.cli, opened,
                team=team, member=name,
                lead=lead is not None and lead.name == name, last=last, second=second,
-               share=VM.context_share(session, rowwords.cap_of(listing, session)) if opened else None)
+               share=VM.context_share(session, rowwords.cap_of(listing, session)) if opened else None,
+               crowded=crowded)
 
 
 def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ...],
              asked: Mapping[str, Asking]) -> Row:
     """A team's: folded its heads, and one line, of the member that needs you or asks, if any does."""
     name = key.removeprefix(rowwords.TEAM_ROW)
-    heads, folded = heads_of(listing, name), name not in listing.unfolded
-    sessions = {s.session_id: s for _, s in rowwords.team_members(listing, name)}
-    running = [h for h in heads if h.opened]
-    counts = tuple(sorted(Counter(h.state for h in running).items(), key=lambda one: RANK[one[0]]))
+    crew, folded = crew_of(listing, name), name not in listing.unfolded
+    heads = tuple(head for head, _ in crew)
+    counts = tuple(sorted(Counter(h.state for h in heads if h.opened).items(), key=lambda one: RANK[one[0]]))
     second = None
     if folded:
-        calls = min((h for h in running if h.state in ("needs", "asks")), key=lambda h: RANK[h.state], default=None)
+        calls = min(((h, s) for h, s in crew if h.opened and s is not None and h.state in ("needs", "asks")),
+                    key=lambda one: RANK[one[0].state], default=None)
         if calls is not None:
-            session = sessions.get(calls.session) or listing.sessions[calls.session]
-            second = second_of(session, calls.state, asked.get(calls.session), calls.name)
+            head, session = calls
+            second = second_of(session, head.state, asked.get(head.session), head.name)
     state = counts[0][0] if counts else "stopped" if any(h.state == "stopped" for h in heads) else "closed"
     height = GAP + (TEAM_H + (LINE_H if second is not None else 0) + GAP if folded else HEAD_H)
-    return Row(key, "team" if folded else "open_team", cells, height, state, opened=bool(running), team=name,
+    return Row(key, "team" if folded else "open_team", cells, height, state, opened=bool(counts), team=name,
                second=second, heads=heads, counts=counts)
 
 
 def rows(listing: rowwords.Listing, words: Callable[[str, Session | None], rowwords.RowWords] | None = None,
          asked: Mapping[str, Asking] | None = None, today: date | None = None) -> list[Row]:
     """The List's rows from the top. words: a row's, where the window has its own (table.said_now), else rowwords';
-    asked: the questions that can be answered from here (asking.waiting), by session."""
+    asked: the questions that can be answered from here (asking.waiting), by session. The words are whole."""
+    listing = replace(listing, width=WHOLE)
     words = words or (lambda key, session: rowwords.row(listing, key, session))
     asked, today = asked or {}, today or datetime.now().date()
     listed = rowwords.keys(listing)
@@ -280,7 +287,7 @@ class Columns:
 # (its least width, the most it wants), in pixels at the window's own font; the title takes what is left.
 SIZES = {"sel": (62, 86), "project": (56, 142), "status": (98, 176), "model": (0, 138), "exit": (42, 108),
          "active": (34, 56), "mode": (46, 86)}
-LIVE_SIZES = {**SIZES, "exit": (66, 90), "active": (56, 112), "mode": (42, 108)}
+LIVE_SIZES = {**SIZES, "exit": (66, 90), "active": (66, 112), "mode": (42, 108)}
 MODEL_LEAST = 112  # narrower than this it is left out, and first of all
 TITLE_LEAST, TITLE_GOOD = 112, 300
 
@@ -291,6 +298,8 @@ def columns(width: int, live: bool = False, scale: float = 1.0) -> Columns:
     wanted = LIVE_SIZES if live else SIZES
     scale = min(scale, width / (sum(least for least, _ in wanted.values()) + TITLE_LEAST))
     sizes = {name: (least * scale, most * scale) for name, (least, most) in wanted.items()}
+    if scale < 1:  # its box and its face are as large as ever
+        sizes["sel"] = wanted["sel"]
     least = sum(low for low, _ in sizes.values()) + TITLE_LEAST * scale
     growth = sum(high - low for name, (low, high) in sizes.items() if name != "model")
     room = max(0.0, width - least)
@@ -305,4 +314,4 @@ def columns(width: int, live: bool = False, scale: float = 1.0) -> Columns:
     for name in rowwords.COLUMNS:
         places[name] = Column(round(left), round(left + wide[name]) - round(left))
         left += wide[name]
-    return Columns(places, round(wide["sel"] * 0.66), width)
+    return Columns(places, max(44, round(wide["sel"] * 0.66)), width)

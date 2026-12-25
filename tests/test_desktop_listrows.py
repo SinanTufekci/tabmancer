@@ -181,6 +181,19 @@ def test_wider_letters_take_wider_columns():
     assert far["mode"].left + far["mode"].width == 487 and far["title"].width >= L.TITLE_LEAST - 20
 
 
+def test_a_context_is_crowded_by_its_own_words_and_no_percent_in_a_title():
+    sessions = [replace(one("a", "busy", model="claude-opus-5-6", context=50_000), title="Raise the cover to 90%"),
+                one("b", "busy", model="claude-opus-5-6", context=900_000)]
+    for live in (False, True):
+        rows = by_key(L.rows(listing_of(sessions, live=live), today=TODAY))
+        assert (rows["a"].crowded, rows["b"].crowded) == (False, True)
+
+
+def test_a_question_of_unknown_words_is_said_once():
+    row = L.rows(listing_of([one("s", "waiting", waits_for=INPUT_NEEDED)]), today=TODAY)[-1]
+    assert (row.state, row.status, row.second) == ("asks", "asks you", None)
+
+
 def test_the_words_may_be_the_windows_own():
     listing = listing_of([one("x", "busy")])
     empty = SimpleNamespace(cells=tuple([("same", "")] for _ in rowwords.COLUMNS))

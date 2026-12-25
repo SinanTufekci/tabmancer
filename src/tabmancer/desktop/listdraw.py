@@ -23,11 +23,13 @@ READ, SOFT, FAINT = "#c3c4cc", "#9c9da8", "#74747e"  # words to read; a second l
 IN, IN_MEMBER = 8, 16  # a row's plate, from the list's sides
 LONE_R, MEMBER_R, EARLY_R, STRIP_R = 11.5, 10.0, 8.0, 12.0  # how large a face is
 SLOT, TIGHT = 62.0, 25.0  # a face's room in its team's row, at its most and least
+NAME_LEAST = 30.0  # less room than this says nothing of a name
 ARROW_X = 26  # a team's arrow, a closed one's box
 SAMPLE, SAMPLE_WIDE = "needs your OK, waiting for team", 169.0  # and how wide it is in the letters the columns were made for
 Say = tuple[float, bool, bool]  # a font: its size, bold, mono
-STATUS, STATUS_BOLD, SECOND, SECOND_BOLD, MONO = ((9.2, False, False), (9.2, True, False), (8.8, False, False),
-                                                  (8.8, True, False), (8.4, False, True))
+STATUS, STATUS_BOLD, SECOND, SECOND_BOLD, MONO, COUNT = ((9.2, False, False), (9.2, True, False), (8.8, False, False),
+                                                  (8.8, True, False), (8.4, False, True),
+                                                         (8.6, False, False))
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,11 @@ def say(p: QPainter, x: float, mid: float, words: str, colour: str, kind: Say, r
     return long
 
 
+def fitting(kind: Say, room: float, *words: str) -> str:
+    """The first of these ways to say it that has room; the last where none has."""
+    return next((said for said in words if wide(said, kind) <= room), words[-1])
+
+
 def plate(p: QPainter, box: QRectF, fill: str, edge: str = "") -> None:
     p.setPen(QPen(QColor(edge), 1.0) if edge else Qt.PenStyle.NoPen)
     p.setBrush(QColor(fill))
@@ -103,13 +110,13 @@ def lines(row: Row, box: QRectF) -> tuple[float, float]:
 
 @dataclass(frozen=True)
 class Seat:
-    """A face in a row: whose, where, how large; named: with its name under it."""
+    """A face in a row: whose, where, how large; name: how much room its name has under it (0: it has none)."""
 
     key: str  # its session, or team/member for one that never started
     head: Head
     at: QPointF
     r: float
-    named: bool = False
+    name: float = 0.0
 
 
 def strip(row: Row, box: QRectF, columns: Columns) -> tuple[list[Seat], int]:
@@ -121,11 +128,17 @@ def strip(row: Row, box: QRectF, columns: Columns) -> tuple[list[Seat], int]:
     if slot * fits > room + 1:
         fits = max(1, int((room - wide("+99", STATUS) - 8) // slot))
     kept = sorted(sorted(range(len(heads)), key=lambda i: (not heads[i].lead, RANK[heads[i].state], i))[:fits])
-    named = all(wide(h.name, (8.4, h.lead, False)) < slot - 5 for h in heads)  # else those that need you alone
+    all_named = all(wide(h.name, (8.4, h.lead, False)) < slot - 5 for h in heads)  # else those that need you alone
     y = lines(row, box)[0] - TEAM_H / 2 + 21
-    seats = [Seat(heads[i].session or f"{row.team}/{heads[i].name}", heads[i],
-                  QPointF(title.left + slot * (n + 0.5), y), min(STRIP_R, slot * 0.27 + 1.5),
-                  named or heads[i].state in ("needs", "asks")) for n, i in enumerate(kept)]
+    named = [n for n, i in enumerate(kept) if all_named or heads[i].state in ("needs", "asks")]
+    seats = []
+    for n, i in enumerate(kept):
+        x, long = title.left + slot * (n + 0.5), 0.0
+        if n in named:  # as far as the next one with a name, and not out of its column
+            apart = min((abs(n - other) for other in named if other != n), default=len(kept)) * slot
+            long = min(apart - 5, 2 * (x - title.left) + 8, 2 * (title.left + title.width - 8 - x))
+        seats.append(Seat(heads[i].session or f"{row.team}/{heads[i].name}", heads[i], QPointF(x, y),
+                          min(STRIP_R, slot * 0.27 + 1.5), long if long >= NAME_LEAST else 0.0))
     return seats, len(heads) - fits
 
 
@@ -313,7 +326,9 @@ def _status(p: QPainter, row: Row, mid: float, see: See) -> None:
     if row.mark:
         signs.draw(p, row.mark, x + 5, mid, 12, HUE[row.state])
         x, room = x + 16, room - 16
-    say(p, x, mid, row.status, HUE[row.state], STATUS_BOLD if row.state in ("waiting", "working") else STATUS, room)
+    kind = STATUS_BOLD if row.state in ("waiting", "working") else STATUS
+    shorter = row.status.removeprefix("limit · ").replace("background command", "background")  # its sign says 'limit'
+    say(p, x, mid, fitting(kind, room, row.status, shorter), HUE[row.state], kind, room)
 
 
 def _facts(p: QPainter, row: Row, mid: float, see: See) -> None:
@@ -335,6 +350,8 @@ def _facts(p: QPainter, row: Row, mid: float, see: See) -> None:
         else:
             plain = "".join(value for kind, value in signs.pieces(words) if kind == "text").strip()
             late = "quiet" in words and see.live
+            if late:
+                plain = fitting(MONO, place.width - 6, plain, plain.replace(" · ", " "), "quiet")
             say(p, place.left, mid, plain, look.AMBER if late else look.DIM if quiet and name == "active" else look.QUIET,
                 MONO if name == "active" else (9.0, False, False), place.width - 6)
 
@@ -342,13 +359,13 @@ def _facts(p: QPainter, row: Row, mid: float, see: See) -> None:
 def _context(p: QPainter, row: Row, x: float, mid: float, room: float, see: See) -> None:
     """How full its context is: a bar and its share; another CLI's name stands where the bar would."""
     said = f"{row.share:.0%}" if row.share is not None else ""
-    hue = look.QUIET if row.share is None or row.share < faces.HIGH else faces.HOT if row.share >= faces.FULL else look.AMBER
+    hue = faces.HOT if (row.share or 0) >= faces.FULL else look.AMBER if row.crowded else look.QUIET
     named = "" if row.cli == "claude" else next((words for words, _ in row.cell("exit") if "%" not in words), "").strip()
     if room >= 84:
         if named and not see.live:
             x += say(p, x, mid, named, look.QUIET, MONO, room - 34) + 7
         elif row.share is not None:
-            faces.bar(p, QRectF(x, mid - 1.5, 44, 3), row.share, see.tint(row), 255)
+            faces.bar(p, QRectF(x, mid - 1.5, 44, 3), row.share, look.AMBER if row.crowded else see.tint(row), 255)
             x += 53
     say(p, x, mid, said or ("" if room >= 84 else named), hue, MONO, room)
 
@@ -368,10 +385,10 @@ def _team(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
         say(p, left, mid + 10, f"{many} member{'' if many == 1 else 's'}", look.QUIET, (8.6, False, False), room)
         shown, more = strip(row, box, c)
         for seat in shown:
-            if seat.named:
+            if seat.name:
                 loud = seat.head.state in ("needs", "asks")
                 say(p, seat.at.x(), seat.at.y() + 23, seat.head.name, HUE[seat.head.state] if loud else
-                    look.QUIET if seat.head.state == "idle" or not seat.head.opened else "#b4b5be", (8.4, seat.head.lead, False), middle=True)
+                    look.QUIET if seat.head.state == "idle" or not seat.head.opened else "#b4b5be", (8.4, seat.head.lead, False), seat.name, middle=True)
         if more and shown:
             say(p, shown[-1].at.x() + shown[-1].r + 9, shown[-1].at.y(), f"+{more}", look.QUIET, STATUS)
     else:
@@ -401,12 +418,17 @@ def _counts(p: QPainter, row: Row, mid: float, folded: bool, see: See) -> None:
     else:
         long = say(p, x, mid - up, words, HUE[state], (9.4, RANK[state] <= RANK["working"], False), end - x) + 14
     x, y = (x, mid + 11) if below else (x + long, mid)
-    for state, many in row.counts[1:4]:
-        words = count_words(state, many)
-        if x + wide(words, (8.6, False, False)) > end:
+    left = row.counts[1:]
+    while left:
+        (state, many), rest = left[0], left[1:]
+        words, more = count_words(state, many), sum(many for _, many in left)
+        after = wide(f"+{more}", COUNT) + 12 if rest else 0.0  # room to say how many are not told of
+        if x + wide(words, COUNT) + after > end and x + sum(wide(count_words(*one), COUNT) + 12 for one in left) - 12 > end:
+            if folded:  # open, each has a row of its own
+                say(p, x, y, f"+{more}", look.QUIET, COUNT, end - x + 6)
             break
         ink = mixed(HUE[state], look.CARD, 0.25).name() if state != "idle" else look.QUIET
-        x += say(p, x, y, words, ink, (8.6, False, False)) + 12
+        x, left = x + say(p, x, y, words, ink, COUNT) + 12, rest
 
 
 def _second(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
