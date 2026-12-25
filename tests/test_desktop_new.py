@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication
 from test_desktop_front import read, taking
 from test_desktop_handover import until
 
-from tabmancer import claudeupdate, config, demo, launch, shutdowns, teams, workspaces
+from tabmancer import claudeupdate, config, demo, facemarks, launch, shutdowns, teams, workspaces
 from tabmancer.desktop import frame, look, unifiednew
 from tabmancer.desktop.unifiednew import UnifiedNewDialog
 from tabmancer.sessions import Exit, folder_key
@@ -222,6 +222,38 @@ def test_the_teams_panels_new_team_button_opens_the_dialog(qapp, window):
     asked.reject()
     qapp.processEvents()
     assert not shown.docks["Teams"].visibleRegion().isEmpty() and not open_of(shown, UnifiedNewDialog)
+
+
+def test_a_new_teams_heads_go_from_its_cards_to_their_places_in_space(qapp, window, world, tmp_path, monkeypatch):
+    from tabmancer.desktop import graphspace
+
+    monkeypatch.setattr(graphspace.GraphSpace, "lively", lambda self: True)
+    here = made_up_lab(tmp_path)
+    shown = window()
+    shown.show_teams()
+    qapp.processEvents()
+    space = shown.teams.space
+    asked = by_key(qapp, shown, "T", UnifiedNewDialog)
+    assert asked.crew.tint == space.next_tint()  # the cards have the colour the team will have
+    asked.filter.setText(str(here))
+    asked._enter_filter()
+    asked.set_team_name("made-up-team", auto=False)
+    asked.prompt.setPlainText("Add a made-up checkout with tests")
+    asked.members.setPlainText("lead: plans it\napi: the made-up endpoints\nui: the made-up screens")
+    qapp.processEvents()
+    marks, stood = dict(asked.crew.owns), {head.name: head.at for head in asked.crew.heads()}
+    came: list = []
+    arrive = space.arrive
+    monkeypatch.setattr(space, "arrive", lambda team, heads, tint: (came.append((team, heads, tint)), arrive(team, heads, tint)))
+    QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
+    [(team, heads, tint)] = came
+    assert not asked.isVisible() and team.name == "made-up-team" and tint == space.tint("made-up-team")
+    assert {name: at for name, at, _ in heads} == stood and set(stood) == {"lead", "api", "ui"}
+    assert set(space.arrivals.coming) == {f"made-up-team/{name}" for name in stood}
+    for name, coming in ((key.rpartition("/")[2], one) for key, one in space.arrivals.coming.items()):
+        assert (coming.at - space.mapFromGlobal(stood[name])).manhattanLength() < 1  # from the very pixels they stood on
+    read(qapp, shown)
+    assert {name: facemarks.of(f"made-up-team/{name}") for name in stood} == marks  # and the same faces
 
 
 def test_a_new_team_while_another_tabmancer_changes_the_teams_is_not_made_and_said(qapp, window, world, tmp_path):

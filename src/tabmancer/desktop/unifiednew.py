@@ -35,7 +35,7 @@ from ..newforms import ADVISOR_SHORT, CAP_SHORT, Project, home_as_tilde
 from ..sessions import folder_key
 from ..teamforms import JoinTeam, TellTeam
 from . import look
-from .crewcards import Crew, Head, MemberCard
+from .crewcards import Crew, MemberCard
 from .crewmoves import Moves
 from .crewsession import HEADS, STEPS, Segments, SessionCard
 from .crewview import GoalCard, ModeSwitch, ProjectsCard, TeamStage, WideAct
@@ -218,6 +218,7 @@ class UnifiedNewDialog(House):
 
     session_requested = Signal(object)  # SessionRequest
     team_made = Signal(object)          # teams.Team | teamforms.JoinTeam | teamforms.TellTeam
+    heads_go = Signal(object, str)      # just before a new Team: its heads as they stand (crewcards.Head), their colour
     said = Signal(object)               # a Note for the dashboard to say, as the window closes
 
     def __init__(self, parent: QWidget, found: list[Project], ticked: set[str], taken: set[str],
@@ -345,7 +346,6 @@ class UnifiedNewDialog(House):
         self.moves = Moves(self, self.beat)
         self.finished.connect(self.moves.stop)  # not in hideEvent: that also comes while it is being deleted
         self.crew.moves = self.card.moves = self.mode_choice.moves = self.moves
-        self.heads: list[Head] = []  # where the new team's heads stood when it was started
         self.has_idea = False  # Bit, just after an answer
 
         # --- the three of them ---
@@ -1545,6 +1545,9 @@ class UnifiedNewDialog(House):
         self.answered = True
         self.name_the_crew()
         self.keep_drafts(started=self.mode)
-        self.heads = self.crew.heads() if isinstance(made, teams.Team) and self.crew.isVisible() else []
+        self.moves.settle()
+        heads = self.crew.heads() if self.crew.isVisible() else []
         self.accept()
+        if isinstance(made, teams.Team):
+            self.heads_go.emit(heads, self.crew.tint)
         self.team_made.emit(made)

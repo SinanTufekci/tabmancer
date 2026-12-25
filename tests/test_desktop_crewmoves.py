@@ -15,7 +15,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
 from tabmancer import facemarks
@@ -99,6 +99,23 @@ def test_cards_are_dealt_turned_and_never_left_half_way(qapp, monkeypatch, tmp_p
     assert (ui.here, api.turn, api.before, api.glad) == (1.0, 1.0, "", 0.0)
     crew.put_on(ui, "claude")  # from a card: nobody is dealt anew
     assert [card.here for card in crew.cards] == [1.0, 1.0, 1.0]
+    crew.hide()
+
+
+def test_a_card_taken_away_while_it_comes_is_moved_no_further(qapp, monkeypatch, tmp_path, clock):
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path))
+    text = QPlainTextEdit("lead: leads")
+    crew = crewcards.Crew(text, look.ACCENT, "#d08ac0")
+    made, _parent = moves(monkeypatch, "full", [])
+    crew.moves = made
+    crew.show()
+    text.setPlainText("lead: leads\napi: endpoints\nui: screens")
+    assert len(made.ways) == 2
+    text.setPlainText("lead: leads")
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+    assert not made.ways
+    clock[0] += .1
+    made.tick()
     crew.hide()
 
 

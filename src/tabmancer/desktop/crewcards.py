@@ -500,6 +500,8 @@ class Crew(QScrollArea):
             card.large = len(shown) <= LARGE
             card.show_member(part.member, part.note, model_called(part.member))
         for card in gone:
+            if self.moves is not None:
+                self.moves.settle(card)  # it is not there to be moved any further
             card.hide()
             card.deleteLater()
         if had:

@@ -157,6 +157,7 @@ from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
 from .closing import CloseDialog
 from .columns import Columns
+from .crewcards import Head
 from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer, member_ids
 from .frame import KeysDialog, made_up_world, sequences
@@ -554,6 +555,7 @@ class MainWindow(QMainWindow):
         self.summarizer = Summarizer(self)  # s on a session: its summary written on a thread, shown in the drawer
         self.summarizer.said.connect(self.tell_note)
         self.summarizer.done.connect(self.summary_came)
+        self.new_heads: tuple[list[Head], str] = ([], "")  # where a new team's heads stood in its window, their colour
         self.new_team_shown: tuple[str, float] | None = None  # a team just made, its tab picked until then
         self.view = view if view in dict(VIEWS) else "table"  # what the Sessions panel shows (VIEWS)
         self.before_live = self.view if self.view != "live" else "table"  # the view l goes back to
@@ -2485,9 +2487,11 @@ class MainWindow(QMainWindow):
         asked = unifiednew.UnifiedNewDialog(
             self, found, ticked, set(teams.load(UI_TRIES)), self._working_teams(),
             self.asker, self.accent, initial_mode=initial_mode, initial_folder=initial_folder, drafts=self.drafts,
+            tint=self.teams.space.next_tint(),
         )
         asked.said.connect(self.tell_note)
         asked.session_requested.connect(self.start_unified_sessions)
+        asked.heads_go.connect(self.keep_heads)  # just before team_made
         asked.team_made.connect(self.team_made)
         asked.open()
 
@@ -2539,6 +2543,9 @@ class MainWindow(QMainWindow):
             found = picked.cwd if picked is not None else ""
         return found or str(Path.home())
 
+    def keep_heads(self, heads: object, tint: str) -> None:
+        self.new_heads = heads, tint
+
     def team_made(self, made: object) -> None:
         """The new team's Ctrl+S: saved under the teams' lock (UI_TRIES), started, its members first and the
         lead last, and shown in the Teams panel; not made, and that is said, while another tabmancer changes the
@@ -2561,6 +2568,7 @@ class MainWindow(QMainWindow):
             return
         if not isinstance(made, teams.Team):
             return
+        (heads, tint), self.new_heads = self.new_heads, ([], "")
         try:
             teams.make(made, UI_TRIES)  # a team of that name made meanwhile: Taken
         except Busy as error:
@@ -2568,6 +2576,7 @@ class MainWindow(QMainWindow):
             return
         self.front.open_team(made, teams.start(made, {}))
         self.show_new_team(made.name)
+        self.teams.space.arrive(made, [(head.name, head.at, head.r) for head in heads], tint)
 
     def show_new_team(self, name: str) -> None:
         """A team just made: the Teams panel to the front, on that team as soon as a member of it is open, and its
