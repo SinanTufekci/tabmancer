@@ -75,11 +75,21 @@ def test_the_second_line_says_what_the_row_does_not():
     assert second("busy", last_action="Try the checkout in a browser") == L.Second("does", "Try the checkout in a browser")
     assert second("busy", last_action="Read the logs", ran=["Read the logs", "tail app.log"]) == L.Second(
         "does", "Read the logs", "tail app.log")
+    assert second("busy", last_action="make all", ran=["make all", "make all"]) == L.Second("does", what="make all")
     assert second("permission", last_action="Run npm publish") == L.Second("needs", what="npm publish")
     assert second("idle", last_reply="Done. It has a test.", closing="Shall I open a pull request?") == L.Second(
         "said", "Shall I open a pull request?")
     assert second("busy", last_action="Msg -> api") is None  # its message is in its row
     assert second("busy") is second("idle") is second("teamwait", last_reply="Done.") is second("aside") is None
+
+
+def test_the_status_says_what_one_at_work_does_and_a_closed_ones_sign_apart():
+    sessions = [one("w", "busy", last_action="Edit auth.ts"), one("p", "permission"), one("i", "idle"), one("d"),
+                one("c", status=Status.CUT_OFF, exit=Exit.KILLED), one("n", "busy")]
+    rows = by_key(L.rows(listing_of(sessions), today=TODAY))
+    assert {sid: (rows[sid].mark, rows[sid].status) for sid in rows if sid in "wpidcn"} == {
+        "w": ("", "editing"), "n": ("", "working"), "p": ("", "needs your OK"), "i": ("", "waiting for you"),
+        "d": ("✓", "done"), "c": ("▲", "cut off")}
 
 
 def test_a_question_is_said_whole_and_has_buttons_only_where_one_click_answers_it():
@@ -167,6 +177,8 @@ def test_the_columns_all_fit_whatever_the_width_and_the_model_goes_first(live):
 
 def test_wider_letters_take_wider_columns():
     assert L.columns(1376, scale=1.2)["status"].width > L.columns(1376)["status"].width
+    far = L.columns(487, scale=2.5)  # no room for that: all are still in the list
+    assert far["mode"].left + far["mode"].width == 487 and far["title"].width >= L.TITLE_LEAST - 20
 
 
 def test_the_words_may_be_the_windows_own():

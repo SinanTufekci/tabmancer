@@ -1,0 +1,474 @@
+"""The window's List drawn: a row of listrows.rows in its box, with the faces Space has. What stands still (row) is apart
+from what moves (faces), so that the words can be kept while the faces go on. Nothing glows; orange is what is chosen."""
+
+from __future__ import annotations
+
+import functools
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
+
+from .. import rowwords
+from . import faces, look, signs, spaceacts
+from .listrows import FOOT, GAP, HEAD_H, LINE_H, RANK, TEAM_H, Columns, Head, Row, Second, count_words
+from .paint import ASK, clamp, mixed, tinted
+
+HUE = {"needs": look.RED, "asks": ASK, "waiting": look.GREEN, "working": look.BLUE, "aside": look.CYAN,
+       "stopped": look.AMBER, "idle": look.QUIET, "closed": look.QUIET}
+GROUPS = {"open": "Open now", "pinned": "Pinned", "rest": "Earlier"}
+ALARM = "#a52a2a"  # behind the words of one that needs you
+READ, SOFT, FAINT = "#c3c4cc", "#9c9da8", "#74747e"  # words to read; a second line; an earlier one's project
+IN, IN_MEMBER = 8, 16  # a row's plate, from the list's sides
+LONE_R, MEMBER_R, EARLY_R, STRIP_R = 11.5, 10.0, 8.0, 12.0  # how large a face is
+SLOT, TIGHT = 62.0, 25.0  # a face's room in its team's row, at its most and least
+ARROW_X = 26  # a team's arrow, a closed one's box
+SAMPLE, SAMPLE_WIDE = "needs your OK, waiting for team", 169.0  # and how wide it is in the letters the columns were made for
+Say = tuple[float, bool, bool]  # a font: its size, bold, mono
+STATUS, STATUS_BOLD, SECOND, SECOND_BOLD, MONO = ((9.2, False, False), (9.2, True, False), (8.8, False, False),
+                                                  (8.8, True, False), (8.4, False, True))
+
+
+@dataclass(frozen=True)
+class See:
+    """How the list is seen now: its columns, the colours of teams and lone sessions, what is picked and pointed at."""
+
+    columns: Columns
+    team_tint: Callable[[str], str]
+    lone_tint: Callable[[str], str]  # by the session's id
+    picked: str = ""
+    hovered: str = ""
+    live: bool = False
+
+    def tint(self, row: Row) -> str:
+        return self.team_tint(row.team) if row.team else self.lone_tint(row.key)
+
+
+# --- words --------------------------------------------------------------------------------------------------
+
+
+@functools.lru_cache(maxsize=64)
+def font(kind: Say) -> tuple[QFont, QFontMetricsF]:
+    size, bold, mono = kind
+    made = look.font(size, bold) if mono else look.ui_font(size, bold)
+    return made, QFontMetricsF(made)
+
+
+def wide(words: str, kind: Say) -> float:
+    return font(kind)[1].horizontalAdvance(words)
+
+
+def scale() -> float:
+    """How wide the window's letters are against those the columns were made for (listrows.columns)."""
+    return max(1.0, wide(SAMPLE, STATUS) / SAMPLE_WIDE)
+
+
+def say(p: QPainter, x: float, mid: float, words: str, colour: str, kind: Say, room: float = 9999.0, *,
+        alpha: float = 1.0, middle: bool = False) -> float:
+    """Words in one line round a height, cut to their room; how wide they came."""
+    if not words or room < 8 or alpha <= 0.01:
+        return 0.0
+    made, metrics = font(kind)
+    if metrics.horizontalAdvance(words) > room:
+        words = metrics.elidedText(words, Qt.TextElideMode.ElideRight, room)
+    long = metrics.horizontalAdvance(words)
+    p.setFont(made)
+    p.setPen(tinted(colour, 255 * alpha))
+    p.drawText(QPointF(round(x - (long / 2 if middle else 0)), round(mid + (metrics.ascent() - metrics.descent()) / 2)),
+               words)
+    return long
+
+
+def plate(p: QPainter, box: QRectF, fill: str, edge: str = "") -> None:
+    p.setPen(QPen(QColor(edge), 1.0) if edge else Qt.PenStyle.NoPen)
+    p.setBrush(QColor(fill))
+    p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5) if edge else box, 4, 4)
+
+
+# --- where things are in a row ------------------------------------------------------------------------------
+
+
+def lines(row: Row, box: QRectF) -> tuple[float, float]:
+    """The middles of a row's first and second lines (the same where it has one)."""
+    top = box.top() + (24 if row.day else 0)
+    high = box.bottom() - top - (FOOT + GAP if row.last else 0)
+    if row.kind in ("team", "open_team"):
+        first = top + GAP + (TEAM_H if row.kind == "team" else HEAD_H) / 2
+        return first, top + GAP + TEAM_H + LINE_H / 2 - 2.5
+    if row.second is None:
+        return top + high / 2, top + high / 2
+    return top + 14.5, top + (30.0 if row.kind == "member" else 31.5)
+
+
+@dataclass(frozen=True)
+class Seat:
+    """A face in a row: whose, where, how large; named: with its name under it."""
+
+    key: str  # its session, or team/member for one that never started
+    head: Head
+    at: QPointF
+    r: float
+    named: bool = False
+
+
+def strip(row: Row, box: QRectF, columns: Columns) -> tuple[list[Seat], int]:
+    """A folded team's faces side by side, and how many had no room: the quietest, the lead never."""
+    title, heads = columns["title"], row.heads
+    room = title.width - 14.0
+    slot = min(SLOT, max(TIGHT, room / max(1, len(heads))))
+    fits = len(heads)
+    if slot * fits > room + 1:
+        fits = max(1, int((room - wide("+99", STATUS) - 8) // slot))
+    kept = sorted(sorted(range(len(heads)), key=lambda i: (not heads[i].lead, RANK[heads[i].state], i))[:fits])
+    named = all(wide(h.name, (8.4, h.lead, False)) < slot - 5 for h in heads)  # else those that need you alone
+    y = lines(row, box)[0] - TEAM_H / 2 + 21
+    seats = [Seat(heads[i].session or f"{row.team}/{heads[i].name}", heads[i],
+                  QPointF(title.left + slot * (n + 0.5), y), min(STRIP_R, slot * 0.27 + 1.5),
+                  named or heads[i].state in ("needs", "asks")) for n, i in enumerate(kept)]
+    return seats, len(heads) - fits
+
+
+def seats(row: Row, box: QRectF, columns: Columns) -> list[Seat]:
+    """The faces of a row."""
+    if row.kind == "team":
+        return strip(row, box, columns)[0]
+    if row.kind not in ("session", "member"):
+        return []
+    member = row.kind == "member"
+    first, second = lines(row, box)
+    mid = (first + second) / 2 - (0.75 if second != first else 0)
+    r = EARLY_R if not row.opened else MEMBER_R if member else LONE_R
+    return [Seat(row.key, Head(row.member, row.state, row.cli, row.key, row.lead, row.opened),
+                 QPointF(columns.face + (8 if member else 0), mid), r)]
+
+
+def box_of(row: Row, box: QRectF) -> QRectF | None:
+    """The square to tick, as large as it is easy to hit; None where there is none."""
+    if not row.text("sel").startswith("["):
+        return None
+    return QRectF(ARROW_X - 14, lines(row, box)[0] - 13, 28, 26)
+
+
+def end_of(row: Row, columns: Columns) -> float:
+    """How far a second line may go: under the columns that have one line, but not under a filled mark in its own row."""
+    loud = row.kind != "team" and row.state in ("needs", "asks")
+    return columns["status" if loud else "exit"].left - 20.0
+
+
+def answers(row: Row, box: QRectF, columns: Columns) -> list[tuple[str, QRectF]]:
+    """The buttons of a question that one click answers, right after its words; [] where they have no room."""
+    if row.second is None or not row.second.options:
+        return []
+    end = end_of(row, columns)
+    left, words, _ = asked(row.second, columns, end)
+    made, x = [], left + wide(words, SECOND) + 12
+    for option in row.second.options:
+        long = wide(option, SECOND_BOLD) + 18
+        made.append((option, QRectF(round(x), round(lines(row, box)[1] - 9.5), round(long), 19)))
+        x += long + 6
+    return made if x - 6 <= end + 8 else []
+
+
+def asked(second: Second, columns: Columns, end: float) -> tuple[float, str, float]:
+    """Where a question's words begin, the words there is room for (its short name beside its answers in little
+    room), and that room."""
+    left = columns["title"].left + (wide(second.who, SECOND_BOLD) + 9 if second.who else 0.0)
+    room = end - left
+    take = sum(wide(option, SECOND_BOLD) + 24 for option in second.options) + 6 if second.options else 0.0
+    if wide(second.words, SECOND) <= room - take:
+        return left, second.words, room - take
+    if second.options and second.short and wide(second.short, SECOND) <= room - take:
+        return left, second.short, room - take
+    return left, second.words, room
+
+
+# --- a row, but for its faces -------------------------------------------------------------------------------
+
+
+def draw_row(p: QPainter, row: Row, box: QRectF, see: See) -> None:
+    """Its ground and its words."""
+    p.save()
+    p.setClipRect(box, Qt.ClipOperation.IntersectClip)
+    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+    first, second = lines(row, box)
+    if row.day:
+        say(p, see.columns["title"].left, box.top() + 16, row.day, look.DIM, (8.6, True, False))
+    if row.kind == "group":
+        _group(p, row, box)
+    elif row.kind in ("team", "open_team"):
+        _block(p, row, box, see)
+        _team(p, row, box, first, see)
+    else:
+        if row.kind == "member":
+            _block(p, row, box, see)
+        _ground(p, row, box, see)
+        _session(p, row, first, see)
+    if row.second is not None:
+        _second(p, row, box, second, see)
+    p.restore()
+
+
+def _group(p: QPainter, row: Row, box: QRectF) -> None:
+    cell = row.cell("project")
+    name = row.key.removeprefix(rowwords.HEADING)
+    many = "".join(words for words, _ in cell[1:]).strip(" ·")
+    mid = box.bottom() - 15
+    long = say(p, 16, mid, GROUPS.get(name, name), look.TEXT, (12.0, True, False))
+    say(p, 16 + long + 9, mid + 1, many, look.QUIET, (9.4, False, True))
+
+
+def _block(p: QPainter, row: Row, box: QRectF, see: See) -> None:
+    """Its part of its team's one frame: a row in the middle has no upper or lower edge."""
+    tint = see.team_tint(row.team)
+    top = box.top() + (24 if row.day else 0) + (GAP if row.kind != "member" else -20)
+    bottom = box.bottom() - GAP if row.kind == "team" or row.last else box.bottom() + 20
+    hot = row.kind != "member" and see.hovered == row.key
+    plate(p, QRectF(IN, top, see.columns.wide - 2 * IN, bottom - top),
+          mixed(look.CARD, tint, 0.055 if hot else 0.035).name(), mixed(look.LINE, tint, 0.10).name())
+    if row.kind != "member" and see.picked == row.key:
+        _picked(p, QRectF(IN, top, see.columns.wide - 2 * IN, (box.bottom() - top) if row.kind == "open_team" else bottom - top),
+                0.5)
+
+
+def _picked(p: QPainter, plate_: QRectF, ground: float = 1.0) -> None:
+    p.save()
+    p.setOpacity(ground)
+    plate(p, plate_.adjusted(1, 1, -1, -1), look.RAISED)
+    p.restore()
+    p.fillRect(QRectF(plate_.left(), plate_.top() + 8, 3, max(8.0, plate_.height() - 16)), QColor(look.ACCENT))
+
+
+def _ground(p: QPainter, row: Row, box: QRectF, see: See) -> None:
+    left = IN_MEMBER if row.kind == "member" else IN
+    top = box.top() + (24 if row.day else 0)
+    whole = QRectF(left, top + 1, see.columns.wide - 2 * left, box.bottom() - top - 2 - (FOOT + GAP if row.last else 0))
+    if see.picked == row.key:
+        _picked(p, whole)
+    elif see.hovered == row.key:
+        plate(p, whole, "#1c1c22" if row.kind == "member" else look.HOVER)
+
+
+def _tick(p: QPainter, row: Row, mid: float) -> None:
+    words = row.text("sel")
+    if words.startswith("["):
+        signs.draw_box(p, words, ARROW_X, mid, 13, look.ACCENT if words != "[ ]" else "#4a4a54", look.CARD)
+
+
+def _session(p: QPainter, row: Row, mid: float, see: See) -> None:
+    c, open_ = see.columns, row.opened
+    _tick(p, row, mid)
+    room = c["project"].width - 14
+    title, title_room = c["title"].left, c["title"].width - 20
+    if row.kind == "member":
+        say(p, c["project"].left + 6, mid, row.member, mixed(see.tint(row), "#ffffff" if open_ else look.CARD, 0.25).name(),
+            (9.6, True, False), room - 6)
+        _message(p, row, title, mid, title_room, see)
+    else:
+        say(p, c["project"].left, mid, row.text("project"), look.QUIET if open_ else FAINT,
+            (9.2 if open_ else 9.0, False, False), room)
+        marks = row.cell("title")[:-1]  # '★ ' pinned, 'hidden · '
+        for words, _style in marks:
+            if words.startswith("★"):
+                signs.draw(p, "★", title + 6, mid, 12, look.ACCENT)
+                title, title_room = title + 17, title_room - 17
+            else:
+                long = say(p, title, mid, words, look.QUIET, (9.4, False, False), title_room)
+                title, title_room = title + long, title_room - long
+        words = row.cell("title")[-1][0] if row.cell("title") else ""
+        if open_:
+            say(p, title, mid, words, look.TEXT, (10.2, row.state in ("needs", "asks", "waiting"), False), title_room)
+        else:
+            loud = row.state == "stopped" or row.text("sel") == "[x]"
+            say(p, title, mid, words, "#d6d7dd" if loud else "#b4b5be", (9.4, False, False), title_room)
+    _status(p, row, mid, see)
+    _facts(p, row, mid, see)
+
+
+def _message(p: QPainter, row: Row, x: float, mid: float, room: float, see: See) -> None:
+    """A member's last message, to or from whom in its team's colour; else what it is on."""
+    cell = row.cell("title")
+    ink = READ if row.state not in ("idle", "closed") else look.QUIET
+    if len(cell) == 4:  # teamwords.message_parts: the arrow, who, ': ', the words
+        long = say(p, x, mid, cell[0][0] + cell[1][0], mixed(see.tint(row), look.QUIET, 0.35).name(), (9.4, False, False),
+                   room) + 8
+        say(p, x + long, mid, cell[3][0], ink, (9.4, False, False), room - long)
+    else:
+        say(p, x, mid, "".join(words for words, _ in cell), ink, (9.4, False, False), room)
+
+
+def _loud(p: QPainter, x: float, mid: float, words: str, state: str, room: float) -> float:
+    """What wants something of you: the one filled mark of a row."""
+    long = min(room, wide(words, STATUS_BOLD) + 16)
+    plate(p, QRectF(round(x - 8), round(mid - 11), round(long), 22), ALARM if state == "needs" else ASK)
+    say(p, x, mid, words, "#ffffff" if state == "needs" else "#1a1a1f", STATUS_BOLD, long - 15)
+    return long
+
+
+def _status(p: QPainter, row: Row, mid: float, see: See) -> None:
+    x, room = see.columns["status"].left, see.columns["status"].width - 12.0
+    if row.state in ("needs", "asks"):
+        _loud(p, x, mid, row.status, row.state, room + 8)
+        return
+    if row.mark:
+        signs.draw(p, row.mark, x + 5, mid, 12, HUE[row.state])
+        x, room = x + 16, room - 16
+    say(p, x, mid, row.status, HUE[row.state], STATUS_BOLD if row.state in ("waiting", "working") else STATUS, room)
+
+
+def _facts(p: QPainter, row: Row, mid: float, see: See) -> None:
+    """The model, the context (or how a closed one ended), when it last did something, how it opens."""
+    c, quiet = see.columns, not row.opened
+    model, _, effort = row.text("model").partition("·")
+    if c["model"].width:
+        room = c["model"].width - 10
+        long = say(p, c["model"].left, mid, model, look.QUIET if quiet else READ, MONO, room) + 7
+        say(p, c["model"].left + long, mid, effort, look.DIM if quiet else look.QUIET, MONO, room - long)
+    share_at = "mode" if see.live else "exit"
+    for name in ("exit", "active", "mode"):
+        cell, place = row.cell(name), c[name]
+        words = "".join(words for words, _ in cell).strip()
+        if name == share_at and row.opened:
+            _context(p, row, place.left, mid, place.width - 6, see)
+        elif name == "exit" and not see.live:
+            say(p, place.left, mid, words, look.AMBER if words == "killed" else look.DIM, MONO, place.width - 6)
+        else:
+            plain = "".join(value for kind, value in signs.pieces(words) if kind == "text").strip()
+            late = "quiet" in words and see.live
+            say(p, place.left, mid, plain, look.AMBER if late else look.DIM if quiet and name == "active" else look.QUIET,
+                MONO if name == "active" else (9.0, False, False), place.width - 6)
+
+
+def _context(p: QPainter, row: Row, x: float, mid: float, room: float, see: See) -> None:
+    """How full its context is: a bar and its share; another CLI's name stands where the bar would."""
+    said = f"{row.share:.0%}" if row.share is not None else ""
+    hue = look.QUIET if row.share is None or row.share < faces.HIGH else faces.HOT if row.share >= faces.FULL else look.AMBER
+    named = "" if row.cli == "claude" else next((words for words, _ in row.cell("exit") if "%" not in words), "").strip()
+    if room >= 84:
+        if named and not see.live:
+            x += say(p, x, mid, named, look.QUIET, MONO, room - 34) + 7
+        elif row.share is not None:
+            faces.bar(p, QRectF(x, mid - 1.5, 44, 3), row.share, see.tint(row), 255)
+            x += 53
+    say(p, x, mid, said or ("" if room >= 84 else named), hue, MONO, room)
+
+
+def _team(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
+    c, folded = see.columns, row.kind == "team"
+    if row.text("sel").startswith("["):
+        _tick(p, row, mid)
+    else:
+        signs.draw(p, "▸" if folded else "▾", ARROW_X, mid, 13, look.QUIET)
+    left = max(c.face - 12.0, ARROW_X + 12.0)
+    room = c["title"].left - left - 12
+    ink = mixed(see.team_tint(row.team), "#ffffff" if row.opened else look.CARD, 0.18 if row.opened else 0.35).name()
+    many = len(row.heads)
+    say(p, left, mid - (9 if folded else 0), row.team, ink, (11.2, True, False), room)
+    if folded:
+        say(p, left, mid + 10, f"{many} member{'' if many == 1 else 's'}", look.QUIET, (8.6, False, False), room)
+        shown, more = strip(row, box, c)
+        for seat in shown:
+            if seat.named:
+                loud = seat.head.state in ("needs", "asks")
+                say(p, seat.at.x(), seat.at.y() + 23, seat.head.name, HUE[seat.head.state] if loud else
+                    look.QUIET if seat.head.state == "idle" or not seat.head.opened else "#b4b5be", (8.4, seat.head.lead, False), middle=True)
+        if more and shown:
+            say(p, shown[-1].at.x() + shown[-1].r + 9, shown[-1].at.y(), f"+{more}", look.QUIET, STATUS)
+    else:
+        say(p, c["title"].left, mid, row.text("title"), look.QUIET, (9.0, False, False), c["title"].width - 20)
+    _counts(p, row, mid, folded, see)
+    tokens, last = row.text("exit"), row.text("active")
+    say(p, c["exit"].left, mid, tokens, look.QUIET, MONO, c["exit"].width - 6)
+    say(p, c["active"].left, mid, last, look.QUIET, MONO, c["active"].width - 6)
+
+
+def _counts(p: QPainter, row: Row, mid: float, folded: bool, see: See) -> None:
+    """What its members do, the most urgent first; the rest under it (beside it, while the team is open)."""
+    x, end = see.columns["status"].left, see.columns["exit"].left - 8.0
+    if not row.counts:  # nobody is open
+        words = row.text("status").strip()
+        mark = words[:1] if words[:1] and not words[:1].isalnum() else ""
+        if mark:
+            signs.draw(p, mark, x + 5, mid, 12, HUE[row.state])
+        say(p, x + (16 if mark else 0), mid, words.removeprefix(mark).strip(), HUE[row.state], STATUS, end - x - 16)
+        return
+    state, many = row.counts[0]
+    words, below = count_words(state, many), len(row.counts) > 1 and folded
+    loud = state in ("needs", "asks")
+    up = (11 if loud else 9) if below else 0
+    if loud:
+        long = _loud(p, x, mid - up, words, state, end - x + 8) - 8 + 14
+    else:
+        long = say(p, x, mid - up, words, HUE[state], (9.4, RANK[state] <= RANK["working"], False), end - x) + 14
+    x, y = (x, mid + 11) if below else (x + long, mid)
+    for state, many in row.counts[1:4]:
+        words = count_words(state, many)
+        if x + wide(words, (8.6, False, False)) > end:
+            break
+        ink = mixed(HUE[state], look.CARD, 0.25).name() if state != "idle" else look.QUIET
+        x += say(p, x, y, words, ink, (8.6, False, False)) + 12
+
+
+def _second(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
+    """The line under it: what it wants, asks, said or does; how it stands only the Status says."""
+    second, columns = row.second, see.columns
+    assert second is not None
+    x, end = float(columns["title"].left), end_of(row, columns)
+    if second.who:
+        say(p, x, mid, second.who, HUE[row.state], SECOND_BOLD, end - x)
+    if second.kind == "asks":
+        x, words, room = asked(second, columns, end)
+        say(p, x, mid, words, "#e2ded6", SECOND, room)
+        for option, button in answers(row, box, columns):
+            plate(p, button, spaceacts.MAIN, spaceacts.MAIN_EDGE)
+            say(p, button.left() + 9, mid, option, look.TEXT, SECOND_BOLD)
+        return
+    x += wide(second.who, SECOND_BOLD) + 9 if second.who else 0.0
+    room = end - x
+    if second.kind == "said":
+        say(p, x, mid, f"“{second.words}”", SOFT, SECOND, room)
+        return
+    if second.words:
+        long = say(p, x, mid, second.words, READ if second.kind == "needs" else SOFT, SECOND, room) + 9
+        x, room = x + long, room - long
+    say(p, x, mid, second.what, "#6d6e78" if second.words else look.QUIET, (8.2, False, True), room)
+
+
+# --- its faces ----------------------------------------------------------------------------------------------
+
+
+def draw_face(p: QPainter, seat: Seat, tint: str, now: float | None = None, *, mark: str = "", awake: bool = False,
+              alpha: float = 1.0, **pose) -> None:
+    """A face with its ring and sign, standing still without `now`. awake: a closed one that is ticked, to be opened."""
+    head, at, r = seat.head, seat.at, seat.r
+    full = 255.0 * alpha
+    if not head.opened and not awake:
+        faces.closed(p, at, r, head.cli, tint, full, seen=r, lead=head.lead)
+        return
+    state = head.state if head.opened else "waiting"
+    size = r / 13.0
+    ringed = head.opened and state != "idle"
+    reach = faces.ring_at(r, head.cli, size)
+    if ringed:
+        if now is not None:
+            faces.track(p, at, reach, state, full, size * 1.05, cli=head.cli, lead=head.lead)
+        faces.ring(p, at, reach, state, full, now, size * 1.05, cli=head.cli, lead=head.lead)
+    if not faces.head(p, at, r, head.cli, tint, state, full, lead=head.lead, seen=r, **pose):
+        faces.eyes(p, at, r, state, full, key=seat.key, now=now, seen=r, **{k: v for k, v in pose.items() if k != "part"})
+    if ringed and state in ("needs", "waiting", "stopped", "aside"):
+        faces.badge(p, at, r, state, mark, full, size * 1.05, cli=head.cli)
+
+
+def draw_faces(p: QPainter, row: Row, box: QRectF, see: See, now: float | None = None) -> None:
+    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+    tint = see.tint(row) if row.kind != "group" else ""
+    for seat in seats(row, box, see.columns):
+        draw_face(p, seat, tint, now, awake=row.text("sel") == "[x]")
+
+
+def draw_names(p: QPainter, box: QRectF, see: See) -> None:
+    """The columns' names, over the rows."""
+    p.fillRect(box, QColor(look.GROUND))
+    for name, words in zip(rowwords.COLUMNS, rowwords.labels(see.live, bool(see.columns["model"].width)), strict=True):
+        place = see.columns[name]
+        say(p, place.left, box.center().y(), words, look.QUIET, (8.6, False, False), clamp(place.width / 6) * (place.width - 4))
