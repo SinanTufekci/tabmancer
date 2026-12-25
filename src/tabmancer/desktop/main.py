@@ -4340,6 +4340,7 @@ def run(demo: bool = False, days: float = DAYS, include_all: bool = False, view:
     window's own."""
     look.fonts_for_offscreen()
     app = QApplication.instance() or QApplication(["tabmancer"])
+    look.english_days()
     icon.use(app)  # Bit's head on every window (title bar, Alt+Tab, taskbar), as in the tray
     last_closed_quits = app.quitOnLastWindowClosed()
     switched = sys.getswitchinterval()

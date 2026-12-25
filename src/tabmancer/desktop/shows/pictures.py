@@ -66,6 +66,7 @@ def without_a_window(story: Story, show: str, shape: str = WIDE) -> bytes:
     """The picture's PNG for the command line: Qt started only to draw it."""
     look.fonts_for_offscreen()
     app = QGuiApplication.instance() or QGuiApplication(["tabmancer"])
+    look.english_days()
     data = png(picture(made(show)(story), shape))
     del app
     return data

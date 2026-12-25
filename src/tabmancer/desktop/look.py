@@ -7,6 +7,7 @@ the window draws what the terminal monitor says, in its colours, from the same f
 from __future__ import annotations
 
 import functools
+import locale
 import os
 import re
 import sys
@@ -148,6 +149,15 @@ def fonts_for_offscreen() -> None:
     """Qt's offscreen platform finds no fonts on Windows unless told where they are (measured)."""
     if sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+
+
+def english_days() -> None:
+    """Right after Qt's application is made: on Linux and macOS that takes on the system's language, and with it %a and %b
+    ("15 Ara" in an English window). The days and months are English again, as all else in it."""
+    try:
+        locale.setlocale(locale.LC_TIME, "C")
+    except locale.Error:
+        pass  # they stay in the system's language
 
 
 @functools.cache

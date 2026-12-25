@@ -6,8 +6,10 @@ Skipped without the desktop extra (pip install "tabmancer[desktop]")."""
 
 import ast
 import importlib
+import locale
 import os
 import re
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -161,3 +163,48 @@ def test_sheet_styles_dialogs_and_keeps_desktop_accent(monkeypatch):
         assert selector in made
     for token in (look.TRACK, look.GRID_LINE, look.BAR_MUTED, look.TINT_DANGER, look.TINT_CYAN):
         assert QColor(token).isValid()
+
+
+@pytest.fixture
+def spoken():
+    """The days' language, put back after the test."""
+    before = locale.setlocale(locale.LC_TIME)
+    yield
+    locale.setlocale(locale.LC_TIME, before)
+
+
+def test_the_days_are_english_after_qt_took_on_the_systems_language(spoken):
+    """Qt does so on Linux where its application is made. Tried from another language, where the machine has one."""
+    for language in ("tr_TR.UTF-8", "tr_TR", "de_DE.UTF-8", "de_DE", "fr_FR.UTF-8"):
+        try:
+            locale.setlocale(locale.LC_TIME, language)
+        except locale.Error:
+            continue
+        if f"{date(2026, 12, 15):%b}" != "Dec":
+            break
+    look.english_days()
+    assert f"{date(2026, 12, 15):%a %d %b}" == "Tue 15 Dec"
+
+
+def test_a_system_that_refuses_keeps_its_own_days(monkeypatch):
+    asked = []
+
+    def refused(*which):
+        asked.append(which)
+        raise locale.Error("unsupported locale setting")
+
+    monkeypatch.setattr(look.locale, "setlocale", refused)
+    look.english_days()
+    assert asked == [(locale.LC_TIME, "C")]
+
+
+def test_wherever_qts_application_is_made_its_days_are_english():
+    """english_days on the line after it, or 63 places in the window speak the system's language on Linux."""
+    made = 0
+    for file in Path(look.__file__).parents[1].rglob("*.py"):
+        rows = file.read_text(encoding="utf-8").splitlines()
+        for row, after in zip(rows, [*rows[1:], ""]):
+            if re.search(r"\bQ(Gui|Core)?Application\(", row):
+                made += 1
+                assert after.strip() == "look.english_days()", f"{file.name}: {row.strip()}"
+    assert made == 2
