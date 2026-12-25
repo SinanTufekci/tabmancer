@@ -90,8 +90,8 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QWidget
 from .. import bitart, bitmoves
 from ..config import merge_json, read_json
 from ..rowwords import SPINNING
-from ..sessions import NO_WORDS, PLAN_READY, Exit, Session, Status
-from ..viewmodel import at_limit, needs_attention, state_of
+from ..sessions import Exit, Session, Status
+from ..viewmodel import asks_words, at_limit, needs_attention
 from . import bitacts, bitair, bitfine, bitoften, look
 from .bitbody import Body, Glide
 
@@ -267,12 +267,16 @@ def save_place(name: str, along: float) -> bool:
     return merge_json("config.json", bit_on=[name, round(min(1.0, max(0.0, along)), 4)])
 
 
+question_words = asks_words  # 'api asks: Auth method?', as the desktop note says it
+
+
 def mood(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> tuple[int, int]:
-    """(at work, needing you) among the open sessions in sight, as the terminal's Bit counts them."""
+    """(at work, needing you) among the open sessions in sight; one that asks you something is not at work,
+    whatever its state says."""
     out_of_sight = set(hidden)
     open_now = [s for s in sessions if s.exit is Exit.RUNNING and s.session_id not in out_of_sight]
-    return (sum(s.live_state.lower() in SPINNING for s in open_now),
-            sum(state_of(s)[2] == 0 for s in open_now))
+    return (sum(s.live_state.lower() in SPINNING and not needs_attention(s) for s in open_now),
+            sum(map(needs_attention, open_now)))
 
 
 def questions(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> dict[str, str]:
@@ -297,19 +301,6 @@ def stopped(before: Mapping[str, Session], now: Mapping[str, Session], hidden: I
     out_of_sight = set(hidden)
     return [sid for sid, session in now.items() if down(session) and sid not in out_of_sight
             and (was := before.get(sid)) is not None and was.exit is Exit.RUNNING and not down(was)]
-
-
-def question_words(who: str, asks: str) -> str:
-    """'api asks: Auth method? (+2)', 'api: plan ready, your OK?'; 'api asks you something' when the question's own
-    words cannot be read (NO_WORDS)."""
-    if asks == NO_WORDS:
-        return f"{who} asks you something"
-    if asks == PLAN_READY:
-        return f"{who}: plan ready, your OK?"
-    first, plus, more = asks.rpartition(" +")
-    if not (plus and more.isdigit()):
-        first, more = asks, ""
-    return f"{who} asks: {first.rstrip('? ')}?" + (f" (+{more})" if more else "")
 
 
 def rgb(colour: str) -> bitart.Colour:

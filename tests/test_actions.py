@@ -731,3 +731,10 @@ def test_a_stopped_antigravity_session_is_typed_into_as_one(monkeypatch):
     waits.cli = "agy"
     actions.type_continue([waits, one("c", resets=datetime.now())], 0)
     assert typed == [("r", "agy"), ("c", "claude")]
+
+
+@pytest.mark.parametrize("cli", ["codex", "agy"])
+def test_j_goes_to_another_clis_question_before_one_that_is_done(cli):
+    asks, done = one("z", state="busy", cli=cli, asked="Auth method"), one("a")
+    turn = actions.next_waiting([done, asks, one("b", state="busy", cli=cli)])
+    assert turn.session is asks and turn.group == "needs"

@@ -479,8 +479,8 @@ def next_waiting(sessions: Iterable[Session], group: str = "", turn: int = 0) ->
     """j: the next open session that needs you (a question, a permission), one after another; when none
     does, the next one waiting for you (its turn over). From the top of the ones that need you once
     there are some. `group` and `turn`: where the last j left off (the last Turn's)."""
-    open_ones = [s for s in sessions if s.exit is Exit.RUNNING and viewmodel.state_of(s)[2] < 2]
-    needs = [s for s in open_ones if viewmodel.state_of(s)[2] == 0]
+    open_ones = [s for s in sessions if viewmodel.urgency(s) < 2]
+    needs = [s for s in open_ones if viewmodel.needs_attention(s)]
     waiting = sorted(needs or open_ones, key=lambda s: (s.project.casefold(), s.session_id))
     if not waiting:
         return Turn(None, group, turn)

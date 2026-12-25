@@ -3507,7 +3507,7 @@ class MainWindow(QMainWindow):
             ordered = sorted(
                 shown,
                 key=lambda s: (
-                    0 if (s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2)
+                    0 if VM.urgency(s) < 2
                     else (1 if (VM.at_limit(s) or s.status is Status.LIMIT)
                           else (2 if s.exit is Exit.RUNNING else 3)),
                     -s.last_active.timestamp(),
@@ -3519,8 +3519,7 @@ class MainWindow(QMainWindow):
                     continue
                 if len(items) >= 4:
                     if s.session_id not in team_by_sid and (
-                            VM.at_limit(s) or s.status is Status.LIMIT
-                            or (s.exit is Exit.RUNNING and VM.state_of(s)[2] < 2)):
+                            VM.at_limit(s) or s.status is Status.LIMIT or VM.urgency(s) < 2):
                         more.append(s.project or actions.clip(s.title, 22))
                     continue
                 if s.exit is Exit.RUNNING:
@@ -3529,6 +3528,7 @@ class MainWindow(QMainWindow):
                     st_words, tone = VM.STATUS[s.status]
                 clean_st = st_words.lstrip("●▲◐✓‖○×? ").strip()
                 if s.exit is Exit.RUNNING and s.asks and not VM.at_limit(s):
+                    tone = "your-turn!"  # a Codex or Antigravity session that asks says 'working' itself
                     clean_st = f"asks: {s.asks}" if teamgraph.question(s.asks) else teamgraph.NO_WORDS
                 col = (look.RED if tone == "your-turn!" else look.GREEN if tone == "your-turn"
                        else (look.AMBER if tone.startswith("to-continue")
@@ -4097,8 +4097,7 @@ class MainWindow(QMainWindow):
             return
         waiting = next((s for s in self.shown() if VM.needs_attention(s)), None)
         if waiting is None:
-            waiting = next((s for s in self.shown()
-                            if s.exit is Exit.RUNNING and not VM.at_limit(s) and VM.state_of(s)[2] < 2), None)
+            waiting = next((s for s in self.shown() if VM.urgency(s) < 2), None)
         if waiting is None:
             self.next_waiting()
             return

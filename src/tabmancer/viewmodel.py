@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 
 from . import accounts, agy, context, picks, search, teambus, teams
-from .sessions import INTERRUPTED, Exit, Session, Status, folder_key
+from .sessions import INTERRUPTED, NO_WORDS, PLAN_READY, Exit, Session, Status, folder_key
 from .teams import TeamState, counts
 from .tokens import Report, duration
 from .usage import until
@@ -111,9 +111,22 @@ def state_of(session: Session) -> tuple[str, str, int]:
 
 
 def needs_attention(session: Session) -> bool:
-    """Whether an open session urgently needs user attention (blocked / waiting / permission prompt,
-    rank 0), matching Canvas Space's red `!` nodes 1-to-1."""
-    return session.exit is Exit.RUNNING and not at_limit(session) and state_of(session)[2] == 0
+    """Whether an open session needs you to go on: a permission prompt, or a question. By its state's rank
+    (0); a Codex or Antigravity session with a question stays 'busy', and says so by asks alone."""
+    return session.exit is Exit.RUNNING and not at_limit(session) and (state_of(session)[2] == 0 or bool(session.asks))
+
+
+def asks_words(who: str, asks: str) -> str:
+    """'api asks: Auth method? (+2)', 'api: plan ready, your OK?'; 'api asks you something' when the question's own
+    words cannot be read (NO_WORDS)."""
+    if asks == NO_WORDS:
+        return f"{who} asks you something"
+    if asks == PLAN_READY:
+        return f"{who}: plan ready, your OK?"
+    first, plus, more = asks.rpartition(" +")
+    if not (plus and more.isdigit()):
+        first, more = asks, ""
+    return f"{who} asks: {first.rstrip('? ')}?" + (f" (+{more})" if more else "")
 
 
 BUSY_STATES = ("busy", "working", "shell", "aside")  # a member at work (or on a command it left running)
@@ -304,8 +317,10 @@ def team_blocks(shown: list[Session], team_states: dict[str, TeamState]) -> list
 
 
 def urgency(session: Session) -> int:
-    """How soon a session in a team's block wants you: an open one's rank (state_of: 0 needs you ... 3),
-    a closed member after every open one."""
+    """How soon a session wants you: 0 needs you (needs_attention), else an open one's rank (state_of: 1 waiting for
+    you ... 3), a closed one after every open one."""
+    if needs_attention(session):
+        return 0
     return state_of(session)[2] if session.exit is Exit.RUNNING else 4
 
 
@@ -497,7 +512,7 @@ def session_view(session: Session, *, hidden: bool, pinned: bool, member: tuple[
         id=session.session_id, project=session.project, folder=folder_key(session.cwd), title=session.title,
         cli=session.cli, open=session.exit is Exit.RUNNING,
         kind="background" if session.status is Status.BACKGROUND else "terminal", state=state_id(session),
-        label=label, tone=tone, rank=state_of(session)[2] if session.exit is Exit.RUNNING else 9,
+        label=label, tone=tone, rank=urgency(session) if session.exit is Exit.RUNNING else 9,
         resets_at=session.resets, context=share, crowded=bool(share is not None and context.crowded(session, cap, default_cap)),
         last_active=session.last_active, started=session.started, hidden=hidden, pinned=pinned,
         team=member[0] if member else None, member=member[1] if member else None, lead=lead, git=git,
@@ -640,7 +655,7 @@ def team_view(state: TeamState, tokens: dict, sessions: dict[str, Session], *,
             if now.exit is Exit.RUNNING:
                 view.fell_back = now.fell_back or ""
                 view.warm_until = now.warm_until if now.turn_over else None
-                view.needs_you = not at_limit(now) and state_of(now)[2] < 2
+                view.needs_you = urgency(now) < 2
                 view.asks = "" if at_limit(now) else now.asks
         members.append(view)
     wires = [{"from": a, "to": b, "count": n} for (a, b), n in sorted(counts(state.between_members()).items())]
@@ -699,13 +714,13 @@ def build(sessions: dict[str, Session], *, hidden: set[str], pinned: set[str], g
         project.last_active = max(project.last_active, s.last_active)
         if s.exit is Exit.RUNNING:
             project.open += 1
-            project.waiting += state_of(s)[2] < 2
+            project.waiting += urgency(s) < 2
     open_now = [s for s in sessions.values() if s.exit is Exit.RUNNING and s.session_id not in hidden]
     doing: dict[str, int] = {}
     for s in open_now:
         doing[state_id(s)] = doing.get(state_id(s), 0) + 1
     cards = {"open": doing,
-             "need_you": by_project([s for s in open_now if state_of(s)[2] < 2]),
+             "need_you": by_project([s for s in open_now if urgency(s) < 2]),
              "to_continue": by_project([s for s in sessions.values() if s.session_id not in hidden
                                         and s.exit is not Exit.RUNNING and s.status in INTERRUPTED])}
     agy_usage = agy.load_quota()
@@ -889,7 +904,7 @@ def counted_by(session: Session, card: str) -> bool:
     if card == "open":
         return session.exit is Exit.RUNNING
     if card == "waiting":
-        return session.exit is Exit.RUNNING and state_of(session)[2] < 2
+        return urgency(session) < 2
     return session.exit is not Exit.RUNNING and session.status in INTERRUPTED
 
 

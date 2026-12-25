@@ -439,3 +439,28 @@ def test_several_sessions_that_start_to_ask_in_one_reading_are_one_line(qapp, wi
     still(shown)
     taking(shown, *asked)
     assert shown.bit_line.text() == f"{len(shown.pet.questions)} are asking you" and len(shown.pet.questions) >= 2
+
+
+@pytest.mark.parametrize("cli", ["codex", "agy"])
+def test_another_clis_question_is_said_once_without_a_call_and_counted_everywhere(qapp, window, cli):
+    """Its live state stays 'busy' while it asks."""
+    shown = window()
+    read(qapp, shown)
+    life = shown.pet.life
+    taking(shown, *[replace(s, live_state="idle") for s in shown.snap.sessions.values() if VM.needs_attention(s)])
+    busy = replace(busy_one(shown), cli=cli, live_state="busy", asked="")
+    taking(shown, busy)
+    still(shown)
+    reacted, said = [], []
+    shown.bit_reacts = lambda how, sid: reacted.append((how, sid))
+    say = shown.say
+    shown.say = lambda words, *more: (said.append(words), say(words, *more))
+    asks = replace(busy, asked="Auth method")
+    taking(shown, asks)
+    words = f"{asks.project} asks: Auth method?"
+    assert said.count(words) == 1 and shown.bit_line.text() == words
+    assert reacted == [] and (life.waiting, life.asking) == (0, 1) and shown.pet.planned[0] == "ask"
+    assert shown.canvas.top_hud.needs_btn.text() == "● 1 needs you"
+    assert shown.opener.next_waiting(shown.snap.sessions.values()).session_id == asks.session_id
+    taking(shown, asks)
+    assert said.count(words) == 1  # it stands: not again

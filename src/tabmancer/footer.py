@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Iterable
 from typing import NamedTuple
 
 from . import viewmodel as VM
-from .sessions import Exit, Session, Status
+from .sessions import Session, Status
 
 # The list's own keys: off in the live view (l), which lists processes, not sessions to pick.
 PICKER_ONLY = {"toggle", "cycle_mode", "toggle_all", "save_workspace", "open", "hide", "toggle_hidden",
@@ -46,7 +46,7 @@ NONE = Row("none", False, False)  # an empty list
 
 def waiting(sessions: Iterable[Session]) -> bool:
     """Whether some open session waits for you (needs you, or is done and waiting)."""
-    return any(s.exit is Exit.RUNNING and VM.state_of(s)[2] < 2 for s in sessions)
+    return any(VM.urgency(s) < 2 for s in sessions)
 
 
 def row(sessions: Iterable[Session], team: tuple[str, bool, bool] | None, session: Session | None,

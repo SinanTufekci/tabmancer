@@ -7,6 +7,9 @@ import subprocess
 import sys
 from datetime import datetime, timedelta
 
+import pytest
+
+from tabmancer import sessions
 from tabmancer import viewmodel as VM
 from tabmancer.sessions import Exit, Session, Status
 
@@ -131,3 +134,29 @@ def test_needs_attention_matches_only_rank_zero_open_non_limited_sessions():
     assert VM.needs_attention(session(Status.RUNNING, Exit.RUNNING, "idle", resets=soon)) is False
     assert VM.needs_attention(session(Status.LIMIT, Exit.CLEAN, "blocked", resets=soon)) is False
     assert VM.needs_attention(session(Status.DONE, Exit.CLEAN, "blocked")) is False
+
+
+@pytest.mark.parametrize("cli", ["codex", "agy"])
+def test_another_clis_session_that_asks_needs_you_though_it_says_it_works(cli):
+    """Codex and Antigravity keep 'busy' while a question of theirs stands: every count goes by the question."""
+    def one(live="busy", exit=Exit.RUNNING, **more):
+        return session(Status.RUNNING, exit, live, cli=cli, asked="Auth method", **more)
+
+    asks, works = one(), session(Status.RUNNING, Exit.RUNNING, "busy", cli=cli)
+    assert VM.needs_attention(asks) and VM.urgency(asks) == 0 and VM.counted_by(asks, "waiting")
+    assert VM.state_of(asks) == VM.state_of(works) == ("working", "working", 2)  # its own state stays as told
+    assert not VM.needs_attention(works) and VM.urgency(works) == 2 and not VM.counted_by(works, "waiting")
+    for over in (one("idle"), one("busy", Exit.CLEAN), one("idle", resets=datetime.now() + timedelta(hours=2))):
+        assert not VM.needs_attention(over) and VM.urgency(over) != 0
+
+
+@pytest.mark.parametrize("state", ["", "working", "blocked"])
+@pytest.mark.parametrize("turn", ["busy", "idle", "waiting", "shell"])
+@pytest.mark.parametrize("waits", ["", "input needed", "permission prompt"])
+@pytest.mark.parametrize("asked", ["", "Auth method", "plan ready"])
+def test_a_claude_session_that_asks_says_so_by_its_state_too(state, turn, waits, asked):
+    """Counted by its question or by its state alone, a Claude session comes to the same."""
+    claude = session(asked=asked)
+    sessions.mark_live(claude, {"pid": 0, "state": state, "status": turn, "waitingFor": waits})
+    assert VM.needs_attention(claude) == (VM.state_of(claude)[2] == 0)
+    assert not claude.asks or VM.state_of(claude)[2] == 0

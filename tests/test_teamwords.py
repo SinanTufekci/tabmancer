@@ -78,3 +78,9 @@ def test_a_member_done_for_now_says_until_when_its_cache_is_warm():
     assert teamwords.member_status_words(member("api", label="idle", warm_until=warm)) == "idle · warm to 14:32"
     assert teamwords.member_status_words(member("api", label="idle")) == "idle"
     assert teamwords.warm_words(None) == ""
+
+
+def test_a_member_of_another_cli_that_asks_says_what():
+    asks = VM.MemberView("api", False, "f", "s", "working", "working", "working", cli="agy", needs_you=True, asks="Auth method")
+    view = VM.TeamView("t", "t", "g", 1, 0, [asks], [], [])
+    assert (": asks: Auth method", "<your-turn!>") in teamwords.needs_parts(view, {}, lambda tone: f"<{tone}>")

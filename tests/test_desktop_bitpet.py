@@ -2392,3 +2392,11 @@ def test_a_present_does_not_wait_for_ever_for_those_who_need_you(qapp, stage, mo
         pet.life.advance(*pet.room())
         seen.add(pet.life.action)
     assert "gift" in seen  # and it is opened, though one is waiting
+
+
+@pytest.mark.parametrize("cli", ["codex", "agy"])
+def test_another_clis_session_that_asks_counts_as_asking_and_not_at_work(cli):
+    asks = Session("s", Path("s.jsonl"), exit=Exit.RUNNING, live_state="busy", cli=cli, asked="Auth method")
+    works = Session("w", Path("w.jsonl"), exit=Exit.RUNNING, live_state="busy", cli=cli)
+    assert bitpet.mood([asks, works]) == (1, 1) and bitpet.wanting([asks, works]) == ["s"]
+    assert bitpet.questions([asks, works]) == {"s": "Auth method"}

@@ -87,19 +87,25 @@ def fallback_event(session: Session, who: str) -> Event:
                  Bit("alert", session.project), bell=True)
 
 
+def question_of(session: Session) -> str:
+    """The question of a session whose state does not tell of it: Codex's and Antigravity's stay 'busy' while they ask."""
+    return session.asks if viewmodel.needs_attention(session) and viewmodel.state_of(session)[2] else ""
+
+
 def session_events(old: Session | None, fresh: Session, who: str = "") -> list[Event]:
     """What one session's change says: its model fell back; it was working and a usage limit stopped
-    it (the toast's); it was working and now needs you, or is done (a note, the bell, Bit, the toast)."""
+    it (the toast's); it was working and now needs you (a question in its words), or is done (a note, the bell, Bit, the toast)."""
     out: list[Event] = []
     sid = fresh.session_id
     if fresh.exit is Exit.RUNNING and fresh.fell_back and (old is None or old.fell_back != fresh.fell_back):
         out.append(fallback_event(fresh, who or fresh.project))
-    was = viewmodel.state_of(old)[2] if old and old.exit is Exit.RUNNING else None
-    now = viewmodel.state_of(fresh)[2] if fresh.exit is Exit.RUNNING else None
+    was = viewmodel.urgency(old) if old else None
+    now = viewmodel.urgency(fresh)
     if was == 2 and viewmodel.at_limit(fresh):
         out.append(Event(LIMIT, sid, toast=True))
     if was == 2 and now in (0, 1):  # it was working, now it needs you
-        words = f"{fresh.project}: {viewmodel.state_of(fresh)[0]}"
+        words = (viewmodel.asks_words(fresh.project, asks) if (asks := question_of(fresh))
+                 else f"{fresh.project}: {viewmodel.state_of(fresh)[0]}")
         if now == 0 and fresh.status is Status.BACKGROUND:  # nowhere to answer but in it
             words += f" ({fresh.title}). It runs in the background: Enter on its row attaches to it."
         out.append(Event(NEEDS_YOU if now == 0 else DONE, sid, Told(words, seconds=10),
@@ -160,10 +166,9 @@ def toast_words(turned: list[Session], others_note: Callable[[datetime | None], 
             title = f"{len(turned)} sessions finished"
         else:
             title = f"{len(turned)} sessions want you back"
-        body = ", ".join(
-            f"{s.project} ({'finished' if viewmodel.state_of(s)[2] == 1 else viewmodel.state_of(s)[0]})"
-            for s in turned
-        )
+        body = ", ".join(viewmodel.asks_words(s.project, asks) if (asks := question_of(s)) else
+                         f"{s.project} ({'finished' if viewmodel.state_of(s)[2] == 1 else viewmodel.state_of(s)[0]})"
+                         for s in turned)
         return title, body
     session = turned[0]
     if viewmodel.at_limit(session):
@@ -174,6 +179,8 @@ def toast_words(turned: list[Session], others_note: Callable[[datetime | None], 
         if note:
             body += f"\n{note}"
         return f"{session.project} stopped at the usage limit", body
+    if asks := question_of(session):
+        return viewmodel.asks_words(session.project, asks), session.title
     return f"{session.project}: {viewmodel.state_of(session)[0]}", session.title
 
 

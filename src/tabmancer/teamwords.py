@@ -79,7 +79,8 @@ def needs_parts(view: VM.TeamView, palette: dict[str, str], tone_style: Callable
         if i:
             out.append((" · ", MUTED))
         out.append((member.name, f"bold {palette.get(member.name, TEXT)}"))
-        out.append((f": {member.label}", tone_style(member.tone)))
+        asks = member.asks if member.state != "needs-you" else ""  # Codex and Antigravity stay 'working' while they ask
+        out.append((f": asks: {asks}", tone_style("your-turn!")) if asks else (f": {member.label}", tone_style(member.tone)))
     return [*out, ("   j picks them in turn", MUTED)]
 
 

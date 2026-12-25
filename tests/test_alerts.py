@@ -10,6 +10,8 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from tabmancer import alerts, claudeupdate, typein
 from tabmancer.actions import Note, Told
 from tabmancer.sessions import Exit, Session, Status
@@ -245,3 +247,28 @@ def test_a_note_to_an_antigravity_member_goes_to_its_own_tab(monkeypatch):
     session.cli = "agy"
     assert alerts.type_note(session, "ui", "second") == Told("Sent to ui.", seconds=5)
     assert typed == [("ready", "agy")]
+
+
+@pytest.mark.parametrize("cli", ["codex", "agy"])
+def test_another_clis_question_is_told_once_in_its_words(cli):
+    works, asks = s("a", cli=cli), s("a", cli=cli, asked="Auth method +2")  # 'busy', both
+    event, = alerts.session_events(works, asks)
+    assert (event.kind, event.bell, event.toast, event.bit.how) == (alerts.NEEDS_YOU, True, True, "alert")
+    assert event.note == Told("shop asks: Auth method? (+2)", seconds=10)
+    assert alerts.session_events(asks, asks) == []  # it stands: said already
+    assert alerts.session_events(asks, s("a", cli=cli, asked="Which database")) == []
+    assert alerts.session_events(asks, works) == []  # answered: at work again
+    done, = alerts.session_events(works, s("a", "idle", cli=cli))
+    assert done.kind == alerts.DONE
+
+
+def test_the_toast_has_another_clis_question_in_its_words():
+    asks = s("a", cli="codex", asked="Auth method")
+    other = s("b", cli="agy", cwd="C:/work/blog", asked="Which one?")
+    assert alerts.toast_words([asks], lambda _: "") == ("shop asks: Auth method?", "Title a")
+    assert alerts.toast_words([asks, other], lambda _: "") == (
+        "2 sessions need your input", "shop asks: Auth method?, blog asks: Which one?")
+    assert alerts.toast_words([asks, s("c", "idle", cwd="C:/work/api")], lambda _: "") == (
+        "2 sessions want you back", "shop asks: Auth method?, api (finished)")
+    claude = s("d", "waiting", waits_for="input needed", asked="Auth method")
+    assert alerts.toast_words([claude], lambda _: "") == ("shop: needs you", "Title d")  # by its state, as ever
