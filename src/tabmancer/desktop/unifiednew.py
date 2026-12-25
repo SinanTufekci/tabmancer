@@ -475,6 +475,20 @@ def _divider() -> QFrame:
 
 
 NOTE_SECONDS = 6  # a note that names no time of its own
+KEPT = Note("What you typed is kept: it is there again the next time you open New session or team.", seconds=6)
+
+
+@dataclass
+class Drafts:
+    """What stood in the New window as it was closed without starting, for its next opening while the dashboard
+    runs: the words by mode, and each mode's other fields where they were changed. Gone once started."""
+
+    words: dict[str, str] = field(default_factory=dict)
+    fields: dict[str, dict[str, Any]] = field(default_factory=dict)
+    told: bool = False  # KEPT is said once
+
+    def __bool__(self) -> bool:
+        return bool(self.words or self.fields)
 
 
 class UnifiedNewDialog(QDialog):
@@ -486,12 +500,14 @@ class UnifiedNewDialog(QDialog):
 
     session_requested = Signal(object)  # SessionRequest
     team_made = Signal(object)          # teams.Team | teamforms.JoinTeam | teamforms.TellTeam
+    said = Signal(object)               # a Note for the dashboard to say, as the window closes
 
     def __init__(self, parent: QWidget, found: list[Project], ticked: set[str], taken: set[str],
                  working: list[tuple[teams.Team, set[str]]], asker: Asker, accent: str,
                  initial_mode: str = SESSION_MODE, initial_folder: str = "",
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, drafts: Drafts | None = None) -> None:
         super().__init__(parent)
+        self.drafts = drafts if drafts is not None else Drafts()
         self.asker = asker
         self.accent = accent
         self.clock = clock
@@ -883,7 +899,96 @@ class UnifiedNewDialog(QDialog):
         self.highlight(self.start_key)
         self.apply_mode_visibility()
         self.show_cli_rows()
+        self.fresh = {mode: self.fields_of(mode) for mode in (SESSION_MODE, TEAM_MODE)}
+        self.words_of = {self.mode}  # the modes whose words the box holds
+        self.take_drafts()
         self.refresh_view()
+
+    # --- What was typed, kept over a closing -------------------------------------------------------------
+
+    def fields_of(self, mode: str) -> dict[str, Any]:
+        """A mode's fields as they stand, but for the prompt or goal (the box is one for both)."""
+        if mode == SESSION_MODE:
+            ticks = self.session_form.ticked if self.mode == SESSION_MODE else self.session_ticks
+            return {"cli": self.session_form.cli, "rows": {name: row.value for name, row in self.rows.items()},
+                    "ticks": (self.start_key, frozenset(ticks))}
+        form = self.team_form
+        return {"name": (self.team_name.text(), self.user_named), "members": self.members.toPlainText(),
+                "lineup": form.picked(), "most": self.most.text(), "cap": self.team_cap.value,
+                "advisor": self.team_advisor.value,
+                "runs": (form.background, form.worktrees, form.quiet_workers)}
+
+    def take_drafts(self) -> None:
+        """The words and fields left the last time put back, over the ones it opened with."""
+        self.prompt.setPlainText(self.drafts.words.get(self.mode, ""))
+        kept = self.drafts.fields.get(SESSION_MODE)
+        if kept is not None:
+            if kept["cli"] in clis.enabled():
+                self.session_form.cli = kept["cli"]
+            for name, value in kept["rows"].items():
+                if name == "codex-model":
+                    self.set_codex_model(value)
+                elif value in self.rows[name].words:
+                    self.rows[name].pick(value)
+                if name == "agy-model":
+                    self._sync_agy_efforts()  # the efforts are the model's
+            start, ticks = kept["ticks"]
+            if start == self.start_key and ticks:  # opened on another project since: that one counts
+                known = {folder_key(p.cwd) for p in self.session_form.everything()}
+                self.session_ticks = set(ticks) & known
+                if self.mode == SESSION_MODE:
+                    self.session_form.ticked = set(self.session_ticks)
+                    self.show_folders()
+            self.show_cli_rows()
+        kept = self.drafts.fields.get(TEAM_MODE)
+        if kept is not None:
+            form = self.team_form
+            if kept["lineup"] in form.lineups:
+                form.template = form.lineups.index(kept["lineup"])
+            form.background, form.worktrees, form.quiet_workers = kept["runs"]
+            self.members.setPlainText(kept["members"])
+            self.most.setText(kept["most"])
+            self.team_cap.pick(kept["cap"])
+            self.team_advisor.pick(kept["advisor"])
+            name, by_hand = kept["name"]
+            self.set_team_name(name)
+            self.user_named = by_hand
+
+    def keep_drafts(self, started: str = "") -> None:
+        """What was typed kept for the next opening; the mode started and its words taken away."""
+        if self.team_form.toward is not None:  # the team's own line-up, not the message to another
+            self.members.setPlainText(self.team_form.leave_toward(self.members.toPlainText()))
+        typed = self.prompt.toPlainText()
+        for mode in self.words_of:
+            if started or not typed.strip():
+                self.drafts.words.pop(mode, None)
+            else:
+                self.drafts.words[mode] = typed
+        for mode in (SESSION_MODE, TEAM_MODE):
+            now = self.fields_of(mode)
+            if mode == started or now == self.fresh[mode]:
+                self.drafts.fields.pop(mode, None)
+            else:
+                self.drafts.fields[mode] = now
+
+    def words_through(self, mode: str) -> None:
+        """The box's words go along to mode; an empty box takes the ones left there."""
+        there, here = self.drafts.words.get(mode, ""), self.prompt.toPlainText()
+        if there and not here.strip():
+            self.prompt.setPlainText(there)
+            self.words_of = {mode}
+        elif there in ("", here):
+            self.words_of.add(mode)
+
+    def reject(self) -> None:
+        """Esc, Cancel or its window's X: nothing starts, and what was typed is kept."""
+        if not self.answered:
+            self.answered = True
+            self.keep_drafts()
+            if self.drafts and not self.drafts.told:
+                self.drafts.told = True
+                self.said.emit(KEPT)
+        super().reject()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -907,6 +1012,7 @@ class UnifiedNewDialog(QDialog):
             self.enforce_single_folder()
         else:
             self.ticks_back()
+        self.words_through(mode)
         self.apply_mode_visibility()
         self.show_folders()
         self.refresh_view()
@@ -1881,6 +1987,7 @@ class UnifiedNewDialog(QDialog):
                 self.say(Note(newforms.TICK_FIRST, "warning", 5), until=lambda: bool(self.active_folders()))
                 return
             self.answered = True
+            self.keep_drafts(started=self.mode)
             req = SessionRequest(
                 folders=folders,
                 cli=self.session_form.cli,
@@ -1896,5 +2003,6 @@ class UnifiedNewDialog(QDialog):
             self.refresh_view()
             return
         self.answered = True
+        self.keep_drafts(started=self.mode)
         self.accept()
         self.team_made.emit(made)

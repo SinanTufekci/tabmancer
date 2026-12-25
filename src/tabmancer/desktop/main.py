@@ -521,6 +521,7 @@ class MainWindow(QMainWindow):
         self.looker: threading.Thread | None = None  # the actor lock being looked at (tick_actor)
         self.limits_read = 0  # the store's plan readings the Engine has heard of (Engine.usage)
         self.asker = newsession.Asker(self)  # n and T: the router's pick, a rewrite, a line-up, agy's quota
+        self.drafts = unifiednew.Drafts()  # what was typed in the New window as it was closed without starting
         self.summarizer = Summarizer(self)  # s on a session: its summary written on a thread, shown in the drawer
         self.summarizer.said.connect(self.tell_note)
         self.summarizer.done.connect(self.summary_came)
@@ -2445,8 +2446,9 @@ class MainWindow(QMainWindow):
         found = newforms.projects(list(snap.sessions.values()) if snap is not None else [])
         asked = unifiednew.UnifiedNewDialog(
             self, found, ticked, set(teams.load(UI_TRIES)), self._working_teams(),
-            self.asker, self.accent, initial_mode=initial_mode, initial_folder=initial_folder,
+            self.asker, self.accent, initial_mode=initial_mode, initial_folder=initial_folder, drafts=self.drafts,
         )
+        asked.said.connect(self.tell_note)
         asked.session_requested.connect(self.start_unified_sessions)
         asked.team_made.connect(self.team_made)
         asked.open()

@@ -119,10 +119,10 @@ def opened(qapp, world):
     sessions_out: list = []
     teams_out: list = []
 
-    def make(mode=unifiednew.SESSION_MODE, ticked=frozenset(), working=(), taken=frozenset(), folder=""):
+    def make(mode=unifiednew.SESSION_MODE, ticked=frozenset(), working=(), taken=frozenset(), folder="", drafts=None):
         dialog = unifiednew.UnifiedNewDialog(
             parent, world.found, set(ticked), set(taken), list(working), asker, "#00b4d8",
-            initial_mode=mode, initial_folder=folder,
+            initial_mode=mode, initial_folder=folder, drafts=drafts,
         )
         dialog.session_requested.connect(sessions_out.append)
         dialog.team_made.connect(teams_out.append)
@@ -738,4 +738,93 @@ def test_on_a_small_screen_its_middle_scrolls_and_the_title_and_the_foot_stand(q
         assert area.widget().width() <= area.viewport().width()
         reach = area.verticalScrollBar().maximum()
         assert area.widget().height() <= area.viewport().height() + reach
+    dialog.reject()
+
+
+# --- what was typed is kept over a closing ----------------------------------------------------------------
+
+
+def again(opened, drafts, **how):
+    """The window opened as the dashboard opens it, over the drafts it keeps."""
+    dialog = opened.make(drafts=drafts, **how)
+    notes: list = []
+    dialog.said.connect(notes.append)
+    return dialog, notes
+
+
+def test_esc_keeps_what_was_typed_for_the_next_opening_and_says_so_once(qapp, world, opened):
+    drafts = unifiednew.Drafts()
+    dialog, notes = again(opened, drafts, ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText("Fix the made-up login")
+    dialog.rows["model"].pick("opus")
+    key(dialog.folders, Qt.Key.Key_Down)
+    key(dialog.folders, Qt.Key.Key_Space)
+    key(dialog.folders, Qt.Key.Key_Escape)
+    assert closed(dialog) and notes == [unifiednew.KEPT] and not opened.sessions
+    dialog, notes = again(opened, drafts, ticked={folder_key(world.shop)})
+    assert dialog.prompt.toPlainText() == "Fix the made-up login" and dialog.rows["model"].value == "opus"
+    assert dialog.session_form.ticked == {folder_key(world.api)}
+    dialog.cancel_btn.click()
+    assert notes == []  # said already
+    dialog, _ = again(opened, drafts, ticked={folder_key(world.shop)})
+    key(dialog.prompt, Qt.Key.Key_S, CTRL)
+    assert opened.sessions[0].prompt == "Fix the made-up login" and opened.sessions[0].pick.model == "opus"
+    dialog, notes = again(opened, drafts, ticked={folder_key(world.shop)})  # started: nothing is left over
+    assert not drafts and dialog.prompt.toPlainText() == "" and dialog.rows["model"].value == picks.DEFAULT
+    dialog.reject()
+    assert notes == []
+
+
+def test_ticks_of_another_opening_do_not_come_back_on_another_project(qapp, world, opened):
+    drafts = unifiednew.Drafts()
+    dialog, _ = again(opened, drafts, ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText("Fix the made-up login")
+    key(dialog.folders, Qt.Key.Key_Space)
+    dialog.reject()
+    dialog, _ = again(opened, drafts, ticked={folder_key(world.api)})
+    assert dialog.prompt.toPlainText() == "Fix the made-up login"
+    assert not dialog.session_form.ticked and Path(dialog.primary_folder()).name == "api"
+    dialog.reject()
+
+
+def test_a_team_closed_unstarted_comes_back_whole_and_a_session_started_meanwhile_leaves_it(qapp, world, opened):
+    drafts = unifiednew.Drafts()
+    team = {"mode": unifiednew.TEAM_MODE, "folder": world.shop}
+    dialog, _ = again(opened, drafts, **team)
+    dialog.prompt.setPlainText("Add a made-up checkout")
+    dialog.set_team_name("checkout", auto=False)
+    dialog.members.setPlainText("lead: hands out the work\napi: the endpoints @opus")
+    key(dialog.members, Qt.Key.Key_K, CTRL)
+    dialog.reject()
+    dialog, _ = again(opened, drafts)  # n: a session, with words of its own
+    assert dialog.prompt.toPlainText() == ""
+    dialog.prompt.setPlainText("Something else first")
+    key(dialog.prompt, Qt.Key.Key_S, CTRL)
+    assert [r.prompt for r in opened.sessions] == ["Something else first"]
+    dialog, _ = again(opened, drafts, **team)
+    assert dialog.prompt.toPlainText() == "Add a made-up checkout" and dialog.team_name.text() == "checkout"
+    assert dialog.user_named and not dialog.team_form.quiet_workers
+    assert dialog.members.toPlainText() == "lead: hands out the work\napi: the endpoints @opus"
+    key(dialog.members, Qt.Key.Key_S, CTRL)
+    assert opened.teams[0].name == "checkout" and not drafts
+
+
+def test_words_go_along_through_the_switch_and_never_over_others_left_there(qapp, world, opened):
+    drafts = unifiednew.Drafts()
+    dialog, _ = again(opened, drafts)
+    dialog.prompt.setPlainText("Written in Session")
+    key(dialog.prompt, Qt.Key.Key_M, CTRL)
+    assert dialog.prompt.toPlainText() == "Written in Session"
+    dialog.reject()
+    assert drafts.words == {m: "Written in Session" for m in (unifiednew.SESSION_MODE, unifiednew.TEAM_MODE)}
+    drafts.words[unifiednew.SESSION_MODE] = "Another one"
+    dialog, _ = again(opened, drafts)
+    dialog.prompt.setPlainText("Another one, longer")
+    key(dialog.prompt, Qt.Key.Key_M, CTRL)
+    dialog.reject()
+    assert drafts.words == {unifiednew.SESSION_MODE: "Another one, longer", unifiednew.TEAM_MODE: "Written in Session"}
+    dialog, _ = again(opened, drafts)
+    dialog.prompt.clear()
+    key(dialog.prompt, Qt.Key.Key_M, CTRL)
+    assert dialog.prompt.toPlainText() == "Written in Session"  # an empty box takes the words left there
     dialog.reject()

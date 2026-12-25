@@ -277,3 +277,16 @@ def test_a_team_just_made_is_picked_once_a_reading_shows_it_for_a_while(qapp, wi
     assert picked == ["shop"] and shown.new_team_shown is None
     shown.show_new_team("shop")  # shown now: picked at once, and forgotten
     assert picked == ["shop", "shop"] and shown.new_team_shown is None
+
+
+def test_esc_keeps_the_words_for_the_next_n_and_bit_says_so(qapp, window, world, tmp_path):
+    made_up_lab(tmp_path)
+    shown = window()
+    asked = by_key(qapp, shown, "n", UnifiedNewDialog)
+    asked.prompt.setPlainText("Fix the made-up login")
+    QTest.keyClick(asked.prompt, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert shown.bit_line.text() == unifiednew.KEPT.words and not world.tabs
+    asked = by_key(qapp, shown, "n", UnifiedNewDialog)
+    assert asked.prompt.toPlainText() == "Fix the made-up login"
+    asked.reject()
