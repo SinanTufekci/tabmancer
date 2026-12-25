@@ -31,7 +31,7 @@ from test_desktop_handover import until
 
 from tabmancer import agy, clis, improve, picks, teamforms, teams, unirouter
 from tabmancer.desktop import newsession, unifiednew
-from tabmancer.newforms import Project
+from tabmancer.newforms import Note, Project
 from tabmancer.sessions import folder_key
 from tabmancer.teamforms import JoinTeam, TellTeam
 
@@ -693,3 +693,30 @@ def test_a_project_picked_in_team_is_the_one_session_goes_on_with(qapp, world, o
     dialog.toggle_folder(folder_key(world.api))
     key(dialog.folders, Qt.Key.Key_M, CTRL)
     assert Path(dialog.primary_folder()).name == "api" and not dialog.session_form.ticked
+
+
+# --- its notes --------------------------------------------------------------------------------------------
+
+
+def test_a_note_goes_once_what_it_asks_for_is_there(qapp, world, opened):
+    dialog = opened.make()
+    for which in (Qt.Key.Key_E, Qt.Key.Key_R):
+        dialog.prompt.clear()
+        key(dialog.prompt, which, CTRL)
+        assert dialog.note.isVisible() and "needs a prompt" in text_of(dialog.note)
+        dialog.prompt.setPlainText("Fix")
+        assert dialog.note.isVisible()  # one word is not enough yet
+        dialog.prompt.setPlainText("Fix the made-up login")
+        assert not dialog.note.isVisible() and not dialog.note.text()
+    assert not world.improves and not world.routed
+
+
+def test_a_note_goes_after_its_seconds(qapp, world, opened):
+    dialog = opened.make()
+    dialog.say(Note("a moment", seconds=0.05))
+    assert dialog.note.isVisible() and dialog.note_timer.isActive()
+    until(qapp, lambda: not dialog.note.isVisible())
+    dialog.say(Note("no time named"))
+    assert dialog.note_timer.interval() == unifiednew.NOTE_SECONDS * 1000
+    dialog.say(Note("longer", "error", 8))  # the next one's own time
+    assert dialog.note_timer.interval() == 8000 and "longer" in text_of(dialog.note)

@@ -496,6 +496,9 @@ def _divider() -> QFrame:
     return line
 
 
+NOTE_SECONDS = 6  # a note that names no time of its own
+
+
 class UnifiedNewDialog(QDialog):
     """Unified New session / New team dialog.
 
@@ -861,6 +864,11 @@ class UnifiedNewDialog(QDialog):
         self.spinner = QTimer(self)
         self.spinner.setInterval(SPIN_MS)
         self.spinner.timeout.connect(self.tick_spinner)
+
+        self.note_until: Callable[[], bool] | None = None
+        self.note_timer = QTimer(self)
+        self.note_timer.setSingleShot(True)
+        self.note_timer.timeout.connect(self.hush)
 
         self.improve_btn.clicked.connect(self.improve_text)
         self.route_btn.clicked.connect(self.route)
@@ -1430,6 +1438,7 @@ class UnifiedNewDialog(QDialog):
         else:
             self.show_team_view()
         self.show_help()
+        self.look_at_note()
 
     def _agy_unavailable_reason(self) -> str:
         """Non-empty reason why an Antigravity session cannot open right now, else ''."""
@@ -1641,13 +1650,23 @@ class UnifiedNewDialog(QDialog):
         if new is not None and self.isAncestorOf(new):
             self.show_help()
 
-    def say(self, note: Note | str, severity: str = "") -> None:
-        if isinstance(note, Note):
-            words, sev = note.words, note.severity
-        else:
-            words, sev = note, severity
-        self.note.setText(look.span(words, SEVERITY.get(sev, look.MUTED)))
-        self.note.setVisible(bool(words))
+    def say(self, note: Note, until: Callable[[], bool] | None = None) -> None:
+        """A note at the foot, for its seconds. until: whether what it asks for is there now; it goes at once then."""
+        self.note.setText(look.span(note.words, SEVERITY.get(note.severity, look.MUTED)))
+        self.note.setVisible(bool(note.words))
+        self.note_until = until
+        self.note_timer.start(round((note.seconds or NOTE_SECONDS) * 1000))
+
+    def hush(self) -> None:
+        """The note gone: its seconds are over, or what it asked for is there."""
+        self.note_timer.stop()
+        self.note_until = None
+        self.note.setText("")
+        self.note.hide()
+
+    def look_at_note(self) -> None:
+        if self.note_until is not None and self.note_until():
+            self.hush()
 
     # --- Ctrl+R (Unified Router) & Ctrl+E (Improve) ------------------------------------------------------
 
@@ -1673,7 +1692,8 @@ class UnifiedNewDialog(QDialog):
             return
         text = self.prompt.toPlainText()
         if not unirouter.worth_routing(text):
-            self.say(Note("Ctrl+R needs a prompt or goal (3 words or more) first.", "warning", 5))
+            self.say(Note("Ctrl+R needs a prompt or goal (3 words or more) first.", "warning", 5),
+                     until=lambda: unirouter.worth_routing(self.prompt.toPlainText()))
             return
         folders = self.active_folders()
         if self.team_form.toward is not None:
@@ -1772,7 +1792,8 @@ class UnifiedNewDialog(QDialog):
             return
         text = self.prompt.toPlainText()
         if not improve.worth_improving(text):
-            self.say(Note("Ctrl+E needs a prompt or goal (3 words or more) to improve.", "warning", 5))
+            self.say(Note("Ctrl+E needs a prompt or goal (3 words or more) to improve.", "warning", 5),
+                     until=lambda: improve.worth_improving(self.prompt.toPlainText()))
             return
         self.improving = text
         self.improve_note.since, self.improve_note.outcome = self.clock(), None
@@ -1864,11 +1885,12 @@ class UnifiedNewDialog(QDialog):
                 return
             blocked = self._agy_unavailable_reason()
             if blocked:
-                self.say(Note(f"Cannot open {agy.NAME}: {blocked}", "error", 8))
+                self.say(Note(f"Cannot open {agy.NAME}: {blocked}", "error", 8),
+                         until=lambda: not self._agy_unavailable_reason())
                 return
             folders = self.active_folders()
             if not folders:
-                self.say(Note(newforms.TICK_FIRST, "warning", 5))
+                self.say(Note(newforms.TICK_FIRST, "warning", 5), until=lambda: bool(self.active_folders()))
                 return
             self.answered = True
             req = SessionRequest(
