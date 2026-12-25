@@ -60,6 +60,9 @@
 - The limit's button names what it does (`Continue 2 when it lifts`), Clean up says that it moves, a note at the foot of the New
   window goes away, and the router counts a team's lead as the tabs do.
 - **The Quick Tour is five short cards with a small moving picture each.** Four of the five had cut their last line.
+- The menus and `Ctrl+K` name each key by words that stand alone (`Find by project, title or anything said`, where it said
+  `Find by project`). The `?` list has the window's own keys too: `Ctrl+K`, `v`, `[`.
+- The Board's lane is `WAITING FOR YOU` and says how many of them need you: the top bar said 4 where it said `NEED YOU 7`.
 
 ## 0.4.0
 

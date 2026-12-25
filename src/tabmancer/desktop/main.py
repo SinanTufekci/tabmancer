@@ -2202,7 +2202,7 @@ class MainWindow(QMainWindow):
         if self.clock.text() != clock:
             self.clock.setText(clock)
         if self.view != "board":
-            self.table.tick(now)  # its stars turn, its light sweeps, its red breathes
+            self.table.tick(now)  # the faces in sight move, a lit row fades
 
     def show_keys(self) -> None:
         KeysDialog(self, "Keys · tabmancer", [(OWN_GROUP, OWN_KEYS), *WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
