@@ -622,3 +622,27 @@ def test_a_head_put_where_a_name_was_stays_and_the_name_goes_elsewhere():
     node.x, node.y = spot
     assert space.space.place_of("/s-login") == pytest.approx(spot)
     assert "/s-login" not in on_the_names(space) and space.labels["shop"] != box
+
+
+@pytest.mark.parametrize("size", [(1130, 610), (1660, 920), (560, 700)])
+def test_a_teams_name_is_never_far_from_its_team_wherever_it_goes(size):
+    for seed in range(8):
+        rng, clock = random.Random(seed), [100.0]
+        space = G.GraphSpace(now=lambda clock=clock: clock[0])
+        space.set_canvas_mode(True)
+        space.set_motion("still")
+        space.resize(*size)
+        space.show()
+        space.set_members([*team("shop", *"abcd"[:rng.randint(1, 4)]), *team("space-overhaul", *"abcde"[:rng.randint(1, 5)]),
+                           *alone(*(f"a longer name {i}" for i in range(rng.randint(3, 10))))])
+        space.fit()
+        clock[0] += 3
+        space.grab()
+        for name, box in space.labels.items():
+            off = []
+            for n in space.space.alive():
+                if n.team == name:
+                    at = space.to_screen(n.x, n.y)
+                    dx, dy = abs(at.x() - box.center().x()) - box.width() / 2, abs(at.y() - box.center().y()) - box.height() / 2
+                    off.append(math.hypot(max(0.0, dx), max(0.0, dy)) - n.radius * space.cam.s)
+            assert min(off) < 60, (seed, name)
