@@ -14,7 +14,7 @@ from ..config import UI_TRIES
 from ..workspaces import Workspace
 from . import look
 from .clisettings import PickRow, parts_html
-from .formparts import keys_html
+from .formparts import Listed, fit_height, keys_html
 from .handover import label
 
 
@@ -43,7 +43,6 @@ class WorkspacesDialog(QDialog):
         self.heading = label(look.span(workspacewords.TITLE, f"bold {look.TEXT}"))
         box.addWidget(self.heading)
         listed = QFrame()
-        listed.setObjectName("listed")
         self.listed = QVBoxLayout(listed)
         self.listed.setContentsMargins(0, 4, 0, 4)
         self.listed.setSpacing(2)
@@ -54,12 +53,13 @@ class WorkspacesDialog(QDialog):
             row.chosen.connect(self.double_click)
             self.listed.addWidget(row)
             self.rows.append(row)
-        box.addWidget(listed)
+        self.area = Listed(listed, f"background:{look.BLACK}; border:none;")
+        box.addWidget(self.area)
         self.keys = label(keys_html(workspacewords.LIST_KEYS))
         box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
-                           f"QFrame#listed {{ background:{look.BLACK}; border:none; }}")
+        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}")
         self.finished.connect(self.deleteLater)
+        fit_height(self, self.area)  # many of them scroll: the keys always stand
         self.draw()
 
     def draw(self) -> None:
@@ -68,6 +68,8 @@ class WorkspacesDialog(QDialog):
             row.setText(parts_html(workspacewords.option_parts(self.saved[name])))
             edge, ground = (self.accent, look.PANEL) if at == self.at else ("transparent", "transparent")
             row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge};")
+            if at == self.at:
+                self.area.ensureWidgetVisible(row, 0, 0)
 
     def step(self, by: int) -> None:
         """↑↓: the next workspace, round the list."""

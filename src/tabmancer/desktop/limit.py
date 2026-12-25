@@ -18,10 +18,11 @@ from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QPushButton, QVBoxLa
 from .. import limitwords
 from . import look
 from .clisettings import PickRow, Row, parts_html
-from .formparts import fit_height, keys_html
+from .formparts import Listed, fit_height, keys_html
 from .handover import label
 
 TICKED, UNTICKED = "[x] ", "[ ] "
+LIST_BOX = f"background:{look.CARD}; border:1px solid {look.LINE}; border-radius:{look.RADIUS}px;"
 SESSIONS, WAYS = "sessions", "ways"  # where ↑↓ and Space go: Tab moves between them
 
 
@@ -88,7 +89,7 @@ class LimitDialog(QDialog):
         plan_box.addWidget(self.plan)
         self.plan_card.setVisible(bool(asked.plan))
         box.addWidget(self.plan_card)
-        self.session_rows = self.rows(box, len(self.sessions), self.click_session)
+        self.session_rows = self.rows(box, len(self.sessions), self.click_session, scrolls=True)
         self.cost = label("", wrap=True)
         box.addWidget(self.cost)
         self.away = label("", wrap=True)
@@ -114,11 +115,10 @@ class LimitDialog(QDialog):
         box.addLayout(foot)
         self.setStyleSheet(
             f"QDialog {{ background:{look.GROUND}; }}"
-            f"QFrame#listed {{ background:{look.CARD}; border:1px solid {look.LINE};"
-            f" border-radius:{look.RADIUS}px; }}"
+            f"QFrame#listed {{ {LIST_BOX} }}"
         )
         self.finished.connect(self.deleteLater)
-        fit_height(self)  # its picked row's lines whole at its smallest
+        fit_height(self, self.listed)  # its picked row's lines whole at its smallest, and never off its screen
         self.draw()
 
     def _button(self, text: str, *, primary: bool) -> QPushButton:
@@ -130,9 +130,10 @@ class LimitDialog(QDialog):
                                           pad="5px 14px" if primary else "5px 12px"))
         return btn
 
-    def rows(self, box: QVBoxLayout, count: int, click, pick: bool = False) -> list[Row]:
+    def rows(self, box: QVBoxLayout, count: int, click, pick: bool = False, scrolls: bool = False) -> list[Row]:
         listed = QFrame()
-        listed.setObjectName("listed")
+        if not scrolls:
+            listed.setObjectName("listed")
         lines = QVBoxLayout(listed)
         lines.setContentsMargins(0, 4, 0, 4)
         lines.setSpacing(2)
@@ -147,7 +148,11 @@ class LimitDialog(QDialog):
             row.clicked.connect(click)
             lines.addWidget(row)
             made.append(row)
-        box.addWidget(listed)
+        if scrolls:
+            self.listed = Listed(listed, LIST_BOX)
+            box.addWidget(self.listed)
+        else:
+            box.addWidget(listed)
         return made
 
     def draw(self) -> None:
@@ -156,7 +161,10 @@ class LimitDialog(QDialog):
         for at, (session, row) in enumerate(zip(self.sessions, self.session_rows, strict=True)):
             mark = TICKED if session.session_id in self.ticked else UNTICKED
             row.setText(look.span(mark, look.TEXT) + parts_html(limitwords.line_parts(session)))
-            self.light(row, self.place == SESSIONS and at == self.at)
+            here = self.place == SESSIONS and at == self.at
+            self.light(row, here)
+            if here:
+                self.listed.ensureWidgetVisible(row, 0, 0)
         for at, ((_, parts), row) in enumerate(zip(self.ways, self.way_rows, strict=True)):
             row.setText(parts_html(parts))
             self.light(row, at == self.way, self.place == WAYS)

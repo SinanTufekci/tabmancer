@@ -7,6 +7,7 @@ import html
 import importlib
 import os
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -17,13 +18,13 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from test_desktop_clisettings import squeezed, whole
 
 from tabmancer import limitwords
-from tabmancer.desktop import look
+from tabmancer.desktop import formparts, look
 from tabmancer.desktop.limit import LimitDialog
 from tabmancer.sessions import Exit, Session, Status
 
@@ -153,4 +154,25 @@ def test_clickable_confirm_and_cancel_buttons_keep_keyboard_focus(qapp):
     got2 = chosen_of(second)
     QTest.mouseClick(second.cancel_btn, Qt.MouseButton.LeftButton)
     assert got2 == [] and not second.isVisible()
+    parent.deleteLater()
+
+
+def test_many_stopped_sessions_scroll_and_the_foot_stays_on_the_screen(qapp, monkeypatch):
+    room = QSize(1264, 632)
+    monkeypatch.setattr(formparts, "screen_room", lambda widget: room)
+    parent = QWidget()
+    many = asked()
+    many.stopped[:] = [replace(many.stopped[0], session_id=f"s{at}") for at in range(14)]
+    dialog = LimitDialog(parent, many, look.ORANGE, acts=True, types=True)
+    dialog.show()
+    for _ in range(5):
+        qapp.processEvents()
+    assert dialog.height() <= room.height() and dialog.listed.verticalScrollBar().maximum() > 0
+    assert dialog.rect().contains(dialog.confirm_btn.geometry()) and all(whole(row) for row in dialog.way_rows)
+    QTest.keyClick(dialog, Qt.Key.Key_Tab)
+    QTest.keyClick(dialog, Qt.Key.Key_Up)  # round to the last: brought into sight
+    last = dialog.session_rows[-1]
+    top = last.mapTo(dialog.listed.viewport(), QPoint(0, 0)).y()
+    assert 0 <= top and top + last.height() <= dialog.listed.viewport().height()
+    dialog.reject()
     parent.deleteLater()

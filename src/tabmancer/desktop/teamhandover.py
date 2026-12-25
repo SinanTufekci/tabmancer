@@ -16,12 +16,13 @@ from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QPlainTextEdit, QPus
 from .. import handoverwords, picks, teams
 from ..newforms import CAP_SHORT
 from . import look
-from .formparts import Card, Choice, keys_html
+from .formparts import Card, Choice, keys_html, screen_room, scroll_area
 from .handover import label, parts_html
 
 HINT = (("Ctrl+S", "start the new team"), ("Tab", "next box"), ("←→", "the cap"),
         ("Esc", "not now: the team stays closed, h shows this again"))
 CAPS = (*picks.CAPS, picks.NO_CAP)
+LINEUP_LINES = 6  # of the line-up in sight at the least: it is the part to change
 
 
 def _divider() -> QFrame:
@@ -67,7 +68,8 @@ class TeamHandoverDialog(QDialog):
         self.team, self.then, self.answered = team, then, False
         self.setWindowTitle(f"Hand the team over · {team.name}")
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumSize(980, 600)
+        room = screen_room(parent)
+        self.setMinimumSize(min(980, room.width()), min(600, room.height()))
         box = QVBoxLayout(self)
         box.setContentsMargins(18, 14, 18, 12)
         box.setSpacing(8)
@@ -85,13 +87,16 @@ class TeamHandoverDialog(QDialog):
         body.addLayout(side, 9)
         lined = _hairline_card("Line-up", "the lead's suggestion" if suggested else "as it was: the lead suggested none")
         self.lineup = lined.add(text_box(lineup, read_only=False, accent=accent), 1)
-        side.addWidget(lined, 1)
+        self.lineup.setMinimumHeight(LINEUP_LINES * self.lineup.fontMetrics().lineSpacing() + 18)  # and its edges
+        side.addWidget(lined, 3)
         capped = _hairline_card("Context")
         self.cap = capped.add(Choice(CAPS, team.cap or picks.default_cap(), accent, CAP_SHORT))
         self.cap_words = capped.add(label("", wrap=True))
         side.addWidget(capped)
         self.preview = label("")
-        side.addWidget(self.preview)
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.preview_scroll = scroll_area(self.preview, min_height=70)
+        side.addWidget(self.preview_scroll, 2)
         self.warning = label("", wrap=True)
         self.warning.hide()
         box.addWidget(self.warning)

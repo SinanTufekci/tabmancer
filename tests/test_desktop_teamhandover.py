@@ -19,7 +19,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from test_desktop_front import read, taking
@@ -27,7 +27,7 @@ from test_desktop_handover import until
 
 from tabmancer import actions, alerts, claudeupdate, demo, handoverwords, launch, picks, shutdowns, teams
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import frame, look
+from tabmancer.desktop import frame, look, teamhandover
 from tabmancer.desktop.handover import parts_html
 from tabmancer.desktop.teamhandover import TeamHandoverDialog
 from tabmancer.sessions import Exit
@@ -310,4 +310,22 @@ def test_team_handover_dialog_clickable_start_and_cancel_buttons(qapp, world):
     qapp.processEvents()
     QTest.mouseClick(second.cancel_btn, Qt.MouseButton.LeftButton)
     assert answers == [None] and not second.isVisible()
+    parent.close()
+
+
+def test_many_members_scroll_in_the_preview_and_the_lineup_keeps_its_lines(qapp, world, monkeypatch):
+    room = QSize(1264, 632)
+    monkeypatch.setattr(teamhandover, "screen_room", lambda widget: room)
+    parent = QWidget()
+    parent.show()
+    lines = "\n".join(f"member{at}: area {at} @sonnet" for at in range(13))
+    dialog = TeamHandoverDialog(parent, made_up_team(), "# Done", lines, True, lambda _: None, look.ORANGE)
+    dialog.open()
+    qapp.processEvents()
+    assert dialog.height() <= room.height()
+    assert dialog.lineup.viewport().height() >= teamhandover.LINEUP_LINES * dialog.lineup.fontMetrics().lineSpacing()
+    area = dialog.preview_scroll
+    assert area.verticalScrollBar().maximum() > 0  # the last ones are there to scroll to, none cut away
+    assert dialog.preview.height() >= dialog.preview.sizeHint().height()
+    dialog.reject()
     parent.close()

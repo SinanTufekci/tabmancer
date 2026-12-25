@@ -22,7 +22,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -720,3 +720,22 @@ def test_a_note_goes_after_its_seconds(qapp, world, opened):
     assert dialog.note_timer.interval() == unifiednew.NOTE_SECONDS * 1000
     dialog.say(Note("longer", "error", 8))  # the next one's own time
     assert dialog.note_timer.interval() == 8000 and "longer" in text_of(dialog.note)
+
+
+# --- a small screen ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", [unifiednew.SESSION_MODE, unifiednew.TEAM_MODE])
+def test_on_a_small_screen_its_middle_scrolls_and_the_title_and_the_foot_stand(qapp, world, opened, monkeypatch, mode):
+    room = QSize(1264, 632)  # 1920 x 1080 at 150%, less the taskbar and the window's own title bar
+    monkeypatch.setattr(unifiednew, "screen_room", lambda widget: room)
+    dialog = opened.make(mode=mode, folder=world.shop)
+    qapp.processEvents()
+    assert dialog.height() <= room.height() and dialog.width() <= room.width()
+    for shown in (dialog.title, dialog.submit_btn, dialog.cancel_btn, dialog.keys):
+        assert dialog.rect().contains(shown.rect().translated(shown.mapTo(dialog, QPoint(0, 0))))
+    for area in (dialog.left_scroll, dialog.right_scroll):  # nothing cut at a side, all of it to be reached
+        assert area.widget().width() <= area.viewport().width()
+        reach = area.verticalScrollBar().maximum()
+        assert area.widget().height() <= area.viewport().height() + reach
+    dialog.reject()

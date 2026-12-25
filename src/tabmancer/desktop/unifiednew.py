@@ -34,7 +34,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -47,7 +46,7 @@ from ..newforms import ADVISOR_SHORT, CAP_SHORT, Project, home_as_tilde
 from ..sessions import folder_key
 from ..teamforms import JoinTeam, TellTeam
 from . import look
-from .formparts import Card, Choice, keys_html
+from .formparts import Card, Choice, keys_html, screen_room, scroll_area
 from .handover import label
 from .naming import NameDialog
 from .newsession import (
@@ -468,27 +467,6 @@ class Callout(QFrame):
         return self.label.text()
 
 
-def _scroll_area(widget: QWidget, min_height: int = 92) -> QScrollArea:
-    """Frameless vertical scroll container so preview lists stay readable without clipping."""
-    area = QScrollArea()
-    area.setWidget(widget)
-    area.setWidgetResizable(True)
-    area.setFrameShape(QFrame.Shape.NoFrame)
-    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-    area.setMinimumHeight(min_height)
-    area.setStyleSheet(
-        "QScrollArea { background:transparent; border:none; }"
-        "QScrollArea > QWidget > QWidget { background:transparent; }"
-        "QScrollBar:vertical { background:transparent; width:6px; margin:2px 0; }"
-        f"QScrollBar::handle:vertical {{ background:{look.LINE}; border-radius:3px; min-height:24px; }}"
-        f"QScrollBar::handle:vertical:hover {{ background:{look.MUTED}; }}"
-        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }"
-        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:none; }"
-    )
-    return area
-
-
 def _divider() -> QFrame:
     line = QFrame()
     line.setFixedHeight(1)
@@ -573,10 +551,10 @@ class UnifiedNewDialog(QDialog):
 
         self.setWindowTitle("New session or team")
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumSize(1140, 760)
-        screen = (parent or self).screen()
-        tall = screen.availableGeometry().height() - 60 if screen else 860
-        self.resize(1200, max(760, min(860, tall)))  # a team of four and what it opens as, without scrolling
+        room = screen_room(parent)  # on a smaller screen the two columns scroll: the title and the foot always stand
+        self.setMinimumSize(min(1140, room.width()), min(760, room.height()))
+        self.resize(min(1200, room.width()), min(860, room.height()))  # a team of four and what it opens as
+        self.narrow = room.width() < 1040  # no room for both columns whole: they scroll sideways too
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 14, 20, 14)
@@ -602,12 +580,16 @@ class UnifiedNewDialog(QDialog):
         root.addLayout(body, 1)
 
         # Left column: Projects + (in Team mode) Runs
-        left = QVBoxLayout()
+        self.left_pane = QWidget()
+        self.left_pane.setStyleSheet("background:transparent;")
+        left = QVBoxLayout(self.left_pane)
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(10)
-        body.addLayout(left, 5)
+        self.left_scroll = scroll_area(self.left_pane, min_height=200)
+        self.left_scroll.setMinimumWidth(360 if self.narrow else 420)
+        body.addWidget(self.left_scroll, 5)
 
         self.folders_card = _HairlineCard("Projects")
-        self.folders_card.setMinimumWidth(420)
         self.filter = FilterLine()
         self.filter.setPlaceholderText(newforms.FILTER_PLACEHOLDER)
         self.filter.setFont(look.ui_font(10))
@@ -620,6 +602,7 @@ class UnifiedNewDialog(QDialog):
         self.folders.setFont(look.font(9))
         self.folders.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.folders.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.folders.setMinimumHeight(130)  # four or five projects at the least: the column scrolls instead
         self.folders_card.add(self.folders, 1)
         self.folders_card.add(_divider())
         self.where_path = label("")
@@ -670,8 +653,11 @@ class UnifiedNewDialog(QDialog):
         right = QVBoxLayout(self.right_pane)
         right.setContentsMargins(0, 0, 2, 0)
         right.setSpacing(10)
-        self.right_scroll = _scroll_area(self.right_pane, min_height=200)
-        self.right_scroll.setMinimumWidth(560)
+        self.right_scroll = scroll_area(self.right_pane, min_height=200)
+        self.right_scroll.setMinimumWidth(440 if self.narrow else 560)
+        if self.narrow:
+            for area in (self.left_scroll, self.right_scroll):
+                area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         body.addWidget(self.right_scroll, 7)
 
         self.prompt_card = _HairlineCard("Prompt")
@@ -763,7 +749,7 @@ class UnifiedNewDialog(QDialog):
         self.opens_card = _HairlineCard("Opens")
         self.opens = label("", wrap=True)
         self.opens.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.opens_scroll = _scroll_area(self.opens, min_height=88)
+        self.opens_scroll = scroll_area(self.opens, min_height=88)
         self.opens_card.add(self.opens_scroll, 1)
         self.opens_card.add(label(look.span(newforms.CLEAN, look.DIM), wrap=True))
         right.addWidget(self.opens_card, 1)
@@ -802,7 +788,7 @@ class UnifiedNewDialog(QDialog):
         self.team_preview_card.add(self.team_preview_head)
         self.team_drawn = label("", wrap=True)
         self.team_drawn.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.team_drawn_scroll = _scroll_area(self.team_drawn, min_height=88)
+        self.team_drawn_scroll = scroll_area(self.team_drawn, min_height=88)
         self.team_preview_card.add(self.team_drawn_scroll, 1)
         right.addWidget(self.team_preview_card, 1)
 
@@ -932,6 +918,8 @@ class UnifiedNewDialog(QDialog):
         self.opens_card.setVisible(not is_team)
         self.team_card.setVisible(is_team)
         self.team_preview_card.setVisible(is_team)
+        if not self.narrow:  # Runs' pills are wider than the projects alone
+            self.left_scroll.setMinimumWidth(max(420, self.left_pane.minimumSizeHint().width() + 8))
         self.prompt_card.set_title("Goal" if is_team else "Prompt")
         self.keys.setText(keys_html(TEAM_KEYS if is_team else SESSION_KEYS))
 
