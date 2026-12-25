@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import bitmoves
+from ..backgroundwords import CONFIRM_SECONDS
 from . import bitfine, faces, look, poses, teamgraph
 from .formparts import screen_room
 from .paint import mixed, tinted
@@ -558,6 +559,48 @@ class Act(QAbstractButton):
         p.end()
 
 
+class Twice(QObject):
+    """What cannot be undone, asked in one way in every window: the first press turns the button into its own question
+    ('Really delete X?') and the foot says, in amber, what goes and what stays; the same again within CONFIRM_SECONDS
+    does it. Another row (back), or the time, takes the question back.
+
+    ask: the question, '' when there is nothing to do; says: the foot's words meanwhile; do: what it does; rest: draws
+    the button and the foot as they are otherwise; harmless: nothing is lost by it now, so it is done at once."""
+
+    def __init__(self, house: House, act: Act, ask: Callable[[], str], says: Callable[[], str], do: Callable[[], object],
+                 rest: Callable[[], object], harmless: Callable[[], bool] = lambda: False) -> None:
+        super().__init__(house)
+        self.house, self.act, self.ask, self.says, self.do, self.rest = house, act, ask, says, do, rest
+        self.harmless, self.armed, self.kind = harmless, False, act.kind
+        self.clock = QTimer(self)
+        self.clock.setSingleShot(True)
+        self.clock.setInterval(CONFIRM_SECONDS * 1000)
+        self.clock.timeout.connect(self.back)
+        act.clicked.connect(self.press)
+
+    def press(self) -> None:
+        """A click on the button, or its key."""
+        if self.armed:
+            self.disarm()
+            self.do()
+        elif self.harmless():
+            self.do()
+        elif question := self.ask():
+            self.armed, self.act.kind = True, "danger"
+            self.act.setText(question)
+            self.house.tell(self.says(), look.AMBER)
+            self.clock.start()
+
+    def disarm(self) -> None:
+        self.armed, self.act.kind = False, self.kind
+        self.clock.stop()
+
+    def back(self) -> None:
+        if self.armed:
+            self.disarm()
+            self.rest()
+
+
 class Bit(QWidget):
     """Bit at the end of the title line, doing what the window is about; with motion off one picture of it."""
 
@@ -684,12 +727,17 @@ class House(QDialog):
         inside.addWidget(rule)
         foot = QHBoxLayout()
         foot.setSpacing(8)
-        told = QVBoxLayout()
+        self.told = QWidget()  # with room for two lines and the keys from the start: the window never grows by its words
+        told = QVBoxLayout(self.told)
+        told.setContentsMargins(0, 0, 0, 0)
         told.setSpacing(1)
         self.now, self.keys = words("", look.GREEN, 9.8, bold=True), words("", look.DIM, 9)
+        told.addStretch(1)
         told.addWidget(self.now)
         told.addWidget(self.keys)
-        foot.addLayout(told, 1)
+        told.addStretch(1)
+        self.told.setMinimumHeight(2 * self.now.fontMetrics().lineSpacing() + self.keys.fontMetrics().lineSpacing() + 3)
+        foot.addWidget(self.told, 1)
         self.acts = QHBoxLayout()
         self.acts.setSpacing(8)
         foot.addLayout(self.acts)

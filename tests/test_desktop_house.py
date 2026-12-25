@@ -217,3 +217,50 @@ def test_bit_moves_only_in_sight_and_with_motion_on(window, monkeypatch) -> None
     monkeypatch.setattr(teamgraph, "motion", lambda: "off")
     dialog.show()
     assert not dialog.bit.clock.isActive() and not dialog.bit.grab().isNull()
+
+
+def test_its_height_stays_when_the_foot_has_more_to_say(window) -> None:
+    dialog, _ = rows_in(window)
+    before = dialog.height()
+    dialog.tell("Takes the place of the Morning you have, which opens 3 tabs, " + "and more " * 8)
+    QApplication.processEvents()
+    dialog.fit()
+    assert dialog.height() == before
+    assert dialog.now.height() >= dialog.now.heightForWidth(dialog.now.width())
+
+
+def test_what_cannot_be_undone_is_asked_once_and_taken_back(window) -> None:
+    dialog, rows = rows_in(window)
+    done: list[str] = []
+
+    def rest() -> None:
+        button.setText("Delete")
+        dialog.tell("Opens 3 tabs.")
+
+    button = dialog.act("Delete", "D", "danger")
+    twice = house.Twice(dialog, button, lambda: f"Really delete {rows.line().key}?", lambda: "Its tabs stay.",
+                        lambda: done.append(rows.line().key), rest)
+    rows.picked.connect(lambda _key: twice.back())
+    button.click()
+    assert button.text() == "Really delete k0?" and dialog.now.text() == "Its tabs stay." and done == []
+    rows.go_to("k1")  # another row: the question is taken back
+    assert button.text() == "Delete" and not twice.armed and not twice.clock.isActive()
+    button.click()
+    button.click()
+    assert done == ["k1"] and not twice.armed
+    button.click()
+    twice.clock.timeout.emit()  # its seconds are over
+    assert button.text() == "Delete" and done == ["k1"]
+
+
+def test_what_loses_nothing_is_done_at_once_and_nothing_to_do_asks_nothing(window) -> None:
+    dialog, _ = rows_in(window)
+    done: list[bool] = []
+    stop = dialog.act("Stop", "X")
+    house.Twice(dialog, stop, lambda: "Really stop it?", str, lambda: done.append(True), lambda: None, lambda: True)
+    stop.click()
+    assert done == [True]
+    empty = dialog.act("Clean up", "C")
+    twice = house.Twice(dialog, empty, lambda: "", str, lambda: done.append(False), lambda: None)
+    empty.click()
+    assert not twice.armed and done == [True]
