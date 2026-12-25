@@ -116,6 +116,11 @@ def needs_attention(session: Session) -> bool:
     return session.exit is Exit.RUNNING and not at_limit(session) and (state_of(session)[2] == 0 or bool(session.asks))
 
 
+def need_words(many: int) -> str:
+    """'1 needs you', '4 need you': how many needs_attention counts."""
+    return f"{many} need{'s' * (many == 1)} you"
+
+
 def asks_words(who: str, asks: str) -> str:
     """'api asks: Auth method? (+2)', 'api: plan ready, your OK?'; 'api asks you something' when the question's own
     words cannot be read (NO_WORDS)."""

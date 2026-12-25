@@ -606,6 +606,22 @@ def every_key(keys) -> list[tuple[str, str]]:
     return [(key, words) for _group, entries in keys for key, _action, words in entries]
 
 
+def test_the_menus_and_the_palette_name_a_key_by_words_that_stand_alone(qapp, window):
+    """Cut at its first comma, a key's sentence came to "This list", "Find by project" or "Bit lively" (26 Dec)."""
+    shown = window()
+    keys = {key: words for _group, entries in main.WINDOW_KEYS for key, _action, words in entries}
+    assert set(main.MENU_WORDS) <= set(keys)
+    said = {key: action.text().replace("&&", "&") for key, action in shown.actions_by_key.items()}
+    assert said["?"] == "All keys" and said["/"] == "Find by project, title or anything said"
+    cut = {key for key, words in keys.items() if key not in main.MENU_WORDS
+           and len(commands.short(words)) < len(words.split(" (")[0].split("; ")[0].split(": ")[0])}
+    assert not cut  # a key whose sense goes on past the cut has words of its own
+    views = [action.text() for action in shown.menus_by_group["Views"].actions() if action.text()]
+    assert len(views) == len(set(views)) and not [words for words in views if "live view" in words.lower()]
+    shown.open_commands()
+    assert {c.key: c.words for c in shown.command_bar.shown} == said
+
+
 def test_ctrl_k_lists_every_key_and_runs_the_menus_own_action(qapp, window):
     shown = window()
     read(qapp, shown)
@@ -758,8 +774,7 @@ def test_1_2_3_and_a_lane_heading_narrow_the_board_as_the_cards_count(qapp, wind
         QTest.keyClick(shown, key)
         assert shown.card == card and board.on == card
         assert lanes(board) == lanes_over(shown.snap, card=card)
-        title = VM.CARDS[card][1]
-        assert shown.pills.text() == f"only {title} · {key} shows all"
+        assert shown.pills.text() == f"only {main.title_of(card)} · {key} shows all"
         assert board.views[card].heading.on and "every lane again" in board.views[card].heading.toolTip()
         if card == "open":  # the open ones: those that need you too
             counts = {lane[0]: lane[2] for lane in lanes(board)}

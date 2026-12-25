@@ -104,7 +104,8 @@ def test_the_lanes_are_the_view_models_and_each_card_is_drawn(qapp, shown_board)
                                "done": []}  # DONE folded: a strip, no cards
     need = shown.views["waiting"]
     assert need.heading.isVisible() and need.heading.lane.count == 2
-    assert need.heading.lines() == ["asks · waits"]
+    assert need.heading.lines() == ["1 needs you · 1 your turn · asks · waits"]  # as the top bar and Bit count them
+    assert need.heading.lane.title == "WAITING FOR YOU"  # what its number, and key 2, count
     assert shown.views["open"].heading.lines() == ["3 working"]  # lead and api with busy, on the team's card here
     assert shown.views["done"].strip.lane.away == {"shop": 1}  # ui is closed: counted in DONE, on the card in OPEN NOW
     done = shown.views["done"]

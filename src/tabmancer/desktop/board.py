@@ -1,6 +1,6 @@
 """The Board: the main window's sessions as cards in lanes, by what they want from you.
 
-Lanes by the cards' rules (viewmodel.board): NEED YOU, OPEN NOW, TO CONTINUE, and DONE folded to a
+Lanes by the cards' rules (viewmodel.board): WAITING FOR YOU, OPEN NOW, TO CONTINUE, and DONE folded to a
 strip a click opens. A lane's heading has its card's number and what they are (the projects; the open
 ones by what they do). A team is one card, in the lane of its most urgent member, with its members
 as chips. The arrows and the mouse move the pick, one card, kept across reads as the list keeps its
@@ -13,7 +13,7 @@ that heading is lit while it is so. A card ticked with Space has a tick before i
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
@@ -36,6 +36,9 @@ from . import look
 from .widgets import tone_colour
 
 GAP = 8  # between cards, and between lanes
+# Card 2 counts those whose turn is over beside those that need you; the window says "need you" of the latter alone
+# (viewmodel.needs_attention: the top bar, Bit, Space), so its lane has a name of its own here.
+TITLES = {"waiting": "WAITING FOR YOU"}
 PAD_X, PAD_Y = 11, 9  # inside a card
 TITLE_LINES = 2  # a card's title wraps to two lines at most
 STRIP = 38  # a folded lane's width
@@ -45,6 +48,19 @@ HEAD = (8.6, True)  # (size, bold) of a card's first line
 TITLE = (9.6, True)
 META = (8.4, False)  # its project, model, git and context: mono
 CHIP = (8.2, True)
+
+
+def title_of(card: str) -> str:
+    """A lane's title in the window."""
+    return TITLES.get(card) or next(title for key, title, *_ in VM.LANES if key == card)
+
+
+def named(lane: VM.Lane, shown: Collection[Session]) -> VM.Lane:
+    """A lane under its title in the window; card 2's says how many of its sessions need you, before their projects."""
+    words = lane.words
+    if lane.key == "waiting" and (need := sum(VM.needs_attention(s) for s in shown)):
+        words = [VM.need_words(need), *([f"{lane.count - need} your turn"] if lane.count > need else []), *words]
+    return replace(lane, title=title_of(lane.key), words=words)
 
 
 def made(spec: tuple[float, bool]) -> QFont:
@@ -400,9 +416,9 @@ class Heading(QWidget):
         elif card is None:
             tip = ""
         elif on:
-            tip = f"only what {card[1]} counts: a click (or {card[0]}) shows every lane again"
+            tip = f"only what {lane.title} counts: a click (or {card[0]}) shows every lane again"
         else:
-            tip = f"a click (or {card[0]}): only what {card[1]} counts"
+            tip = f"a click (or {card[0]}): only what {lane.title} counts"
         self.setToolTip(tip)
         self.setCursor(Qt.CursorShape.PointingHandCursor if tip else Qt.CursorShape.ArrowCursor)
         self.update()
@@ -601,7 +617,7 @@ class Board(QWidget):
             self.ticked = frozenset(ticked)
         if shown is None:
             shown = VM.visible(snap.sessions.values(), lambda s: s.session_id in snap.hidden)
-        self.lanes = VM.board(shown, snap.team_states, snap.pinned)
+        self.lanes = [named(lane, shown) for lane in VM.board(shown, snap.team_states, snap.pinned)]
         self.show_lanes()
 
     def set_ticked(self, ids: Collection[str]) -> None:

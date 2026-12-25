@@ -26,6 +26,12 @@ def test_every_key_is_a_command_named_as_in_the_menus():
     assert made["h"].group == "Work with a session" and made["h"].words.startswith("Hand it over")
 
 
+def test_a_window_may_name_a_key_in_short_words_of_its_own():
+    made = {c.key: c for c in commands.commands(KEYS, set(), ELSEWHERE, named={"?": "All keys"})}
+    assert made["?"].words == "All keys" and made["?"].said == "this list"
+    assert made["r"].words == "Rename it"  # the rest as cut
+
+
 def test_what_the_window_does_not_do_is_greyed_and_says_where_it_is_done():
     made = {c.key: c for c in commands.commands(KEYS, {"?", "q", "T"}, ELSEWHERE)}
     assert made["T"].enabled and not made["T"].why

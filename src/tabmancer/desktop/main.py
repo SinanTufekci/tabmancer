@@ -150,7 +150,7 @@ from . import (
     updatecard,
 )
 from .backgrounds import OPEN, BackgroundDialog, Jobs
-from .board import Board
+from .board import TITLES, Board, title_of
 from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
 from .closing import CloseDialog
@@ -200,8 +200,23 @@ HERE = {"?", "q", "T", "/", "1", "2", "3", "l", "Space", "a", "e", "E", "x", "X"
 # The window's own words for a key it does its own way: b, Bit here has no pixels or blocks to pick between; T, the
 # Teams panel holds the teams (the terminal's list of them), and T again there makes a new one.
 OWN_WORDS = {"b": "Bit lively, calm, or away (remembered, for the terminal's Bit too)",
+             "2": f"only the sessions waiting for you, as the Board's {TITLES['waiting']} counts them; again shows all",
              "T": ("teams: several sessions on one project with an orchestrator, talking to each other: the Teams "
                    "panel to the front, and T again there (or New team in its head) a new team")}
+# A key's words in the menus and the palette, where keys.py's cut at their first comma lose their sense (commands.short):
+# half of what it does ("Find by project"), or none ("This list").
+MENU_WORDS = {
+    "Enter": "Open it: its tab, or the ticked ones", "Space": "Tick it, or untick it", "a": "Tick all shown (on a team: add members)",
+    "m": "Change how it opens", "e": "Unfold it: how it ended, or a team's members", "E": "Unfold every team, or fold them",
+    "/": "Find by project, title or anything said", "1": "Only the open ones, or all again",
+    "2": "Only those waiting for you, or all again", "3": "Only those to continue, or all again",
+    "Tab": "Between the projects and the sessions", "x": "Hide it, or bring it back", "X": "Show the hidden ones too, or not",
+    "f": "Pin it above the rest, or unpin it", "p": "Write to it", "j": "Go to the next that needs you",
+    "h": "Hand it over to a fresh session", "r": "Rename it", "c": "Continue those stopped at a limit", "s": "Summarize it (on a team: start it)",
+    "n": "New session", "g": "Change the team's goal", "l": "Switch to Live, or back", "u": "Stats and the report",
+    "W": "Wrapped: your week as a film", "T": "Teams: to the front, then a new one", "V": "The preview beside the list, or under it",
+    "o": "Open a workspace, or delete one", "A": "Claude accounts: sign in with another", "b": "Bit: lively, calm, or away",
+    "?": "All keys", "Esc": "Clear the filter, or quit"}
 TEAM_GROUP = "The team"
 # The terminal team view's own keys (keys.MONITOR_KEYS' "The team": its a, s, h and x are the dashboard's
 # too, on a team's card): g the team's goal; on a member, clicked in the Teams panel or its row in the Table, d
@@ -1030,7 +1045,7 @@ class MainWindow(QMainWindow):
             self.menus_by_group[group] = menu
             menu.setToolTipsVisible(True)
             for key, _action, words in keys:
-                made = QAction(commands.short(words), self)
+                made = QAction((MENU_WORDS.get(key) or commands.short(words)).replace("&", "&&"), self)
                 made.setShortcuts(sequences(key))
                 made.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
                 said = words if key in HERE else f"{words}. {done_where(key)}"
@@ -1599,7 +1614,7 @@ class MainWindow(QMainWindow):
             name = next((row.name for row in self.rail.projects.rows if row.key == self.project), self.project)
             parts.append(f"in {name}")
         if self.card is not None:
-            key, title = VM.CARDS[self.card]
+            key, title = VM.CARDS[self.card][0], title_of(self.card)
             parts.append(f"only {title} · {key} shows all")
         if self.words.strip():
             parts.append(f"“{self.words.strip()}”")
@@ -1633,7 +1648,7 @@ class MainWindow(QMainWindow):
         was, self.card = self.card, VM.toggle_card(self.card, card)
         if self.card is not None and self.snap is not None and not self.shown():
             self.card = was
-            self.say(f"Nothing for {VM.CARDS[card][1]} right now.", 3)
+            self.say(f"Nothing for {title_of(card)} right now.", 3)
             return
         self.refilter()
 
@@ -2197,7 +2212,7 @@ class MainWindow(QMainWindow):
         """Ctrl+K: the palette, over every key of the dashboard (the ones not done here greyed, saying
         why), the views, the teams, the projects and the sessions in sight."""
         entries = [replace(entry, why=done_where(entry.key)) if not entry.enabled and entry.key in TERMINALS else entry
-                   for entry in commands.commands(WINDOW_KEYS, HERE, ELSEWHERE)]
+                   for entry in commands.commands(WINDOW_KEYS, HERE, ELSEWHERE, named=MENU_WORDS)]
         entries += commands.view_jumps(VIEWS, VIEW_TIPS, self.view)
         if self.in_canvas_space():
             entries += [commands.Command("view", f"Arrange {f'team {team}' if team else 'all teams'}: {name.lower()}",

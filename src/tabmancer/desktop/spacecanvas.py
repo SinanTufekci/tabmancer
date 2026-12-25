@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import clis
+from .. import viewmodel as VM
 from . import bitpet, faces, look, signs
 from .panelparts import Act, Face, draw_face, write
 from .panelslide import Slide
@@ -807,7 +808,7 @@ class TopHud(GlassCard):
         self._total_count = max(0, int(total))
         self.needs_btn.setVisible(waiting > 0)
         if waiting > 0:
-            self.needs_btn.setText(f"● {waiting} needs you")
+            self.needs_btn.setText(f"● {VM.need_words(waiting)}")
         self.open_lbl.setText(f"● {open_now} open")
         self.limit_btn.setVisible(limited > 0)
         if limited > 0:

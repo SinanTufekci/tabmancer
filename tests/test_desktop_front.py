@@ -464,3 +464,10 @@ def test_another_clis_question_is_said_once_without_a_call_and_counted_everywher
     assert shown.opener.next_waiting(shown.snap.sessions.values()).session_id == asks.session_id
     taking(shown, asks)
     assert said.count(words) == 1  # it stands: not again
+
+
+def test_the_top_bar_counts_one_that_needs_you_and_several_that_need_you(qapp, window):
+    hud = window().canvas.top_hud
+    for many, words in ((1, "● 1 needs you"), (4, "● 4 need you")):
+        hud.set_counts(many, 9, 0, 20)
+        assert hud.needs_btn.text() == words

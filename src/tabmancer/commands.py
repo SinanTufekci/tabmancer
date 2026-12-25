@@ -14,7 +14,7 @@ and the key itself, typed as it is, still comes before any name. It imports neit
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -52,16 +52,17 @@ def short(words: str) -> str:
 
 
 def commands(keys: list[tuple[str, list[tuple[str, str, str]]]], here: Iterable[str], elsewhere: str, *,
-             needs_pick: Iterable[str] = (), picked: bool = True, pick_first: str = "") -> list[Command]:
+             needs_pick: Iterable[str] = (), picked: bool = True, pick_first: str = "",
+             named: Mapping[str, str] | None = None) -> list[Command]:
     """Every key of keys.py's list (KEYS or MONITOR_KEYS), in its order: the ones the window does (here),
     and the rest greyed with where they are done (elsewhere); one that acts on the picked one, greyed
-    with pick_first while nothing is picked."""
+    with pick_first while nothing is picked. named: a key's own short words, where short() would lose its sense."""
     here, needs_pick = set(here), set(needs_pick)
     made = []
     for group, entries in keys:
         for key, _action, words in entries:
             why = elsewhere if key not in here else pick_first if key in needs_pick and not picked else ""
-            made.append(Command("key", short(words), words, key, group, enabled=not why, why=why))
+            made.append(Command("key", (named or {}).get(key) or short(words), words, key, group, enabled=not why, why=why))
     return made
 
 
