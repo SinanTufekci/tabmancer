@@ -294,3 +294,56 @@ def test_what_it_does_is_told_only_while_its_turn_lasts(home):
     sent = [*begun, tool_result(), assistant([call("SendMessage", {"to": "shop-api"})], stop="tool_use")]
     assert read(home, sent, "b").last_action == "Msg → api"
     assert read(home, [*sent, tool_result(), assistant([text("Done.")])], "c").last_action == ""
+
+
+LONG_REPLY = """Done. The endpoint answers in 40 ms now.
+
+## What changed
+| file | lines |
+|---|---|
+| api.py | 12 |
+
+```python
+if ready?:  # not a question
+```
+- **Cache**: kept for a minute
+- see [the notes](docs/plan.md)
+
+Everything is green. Shall I open a pull request for `main`?"""
+
+
+@pytest.mark.parametrize(("reply", "words"), [
+    (LONG_REPLY, "Shall I open a pull request for main?"),
+    ("The fix is in and tested. It took a while.", "The fix is in and tested."),
+    ("Done. All 14 tests pass. Nothing else moved.", "Done. All 14 tests pass."),
+    ("**Hazır.** Değişiklik ana dalda. Şimdi yayınlayayım mı?", "Şimdi yayınlayayım mı?"),
+    ("Two things are open:\n1. Keep the old rows?\n2. Drop the index?", "Drop the index?"),
+    ("Want me to push it? (It is only on your disk.)", "Want me to push it?"),
+    ("Why did it fail? The port was taken. I freed it. Then I ran it again. It passed. It is in.", "Why did it fail?"),
+    ("I looked at it.\n\nWhy did it fail? The port was taken. I freed it. Then I ran it again. It passed. It is in.", "I looked at it."),
+    ("- one\n- two", "one"),
+    ("What changed:\n- the cache is kept for a minute\n- the log is shorter", "What changed: the cache is kept for a minute"),
+    ("snake_case_name and 2 * 3 * 4 stay. Fine.", "snake_case_name and 2 * 3 * 4 stay."),
+    ("Version 0.4.0 is out, e.g. for you. Good.", "Version 0.4.0 is out, e.g. for you."),
+    ("```\nonly code?\n```", ""),
+    ("", ""),
+])
+def test_a_reply_in_its_closing_sentence(reply, words):
+    """What it asks stands at a reply's end, and only its start was kept."""
+    assert S.closing_words(reply) == words
+
+
+def test_a_long_closing_question_keeps_its_end_and_a_long_reply_is_soon_told():
+    asked = S.closing_words("Since " + "this and that " * 30 + "is so, shall I go on?")
+    assert len(asked) <= S.CLOSING_MOST and asked.startswith("…") and asked.endswith("shall I go on?")
+    for heavy in ("a. " * 200_000, "*" * 400_000, "[" * 400_000, "- " * 200_000, "a\n" * 200_000, "_a" * 200_000):
+        begun = time.perf_counter()
+        S.closing_words(heavy)
+        assert time.perf_counter() - begun < 0.5
+
+
+def test_a_session_keeps_its_last_replys_closing_words(home):
+    records = [user("go"), assistant([text("I look at it. Is it the cache?")]), user("yes"), assistant([text(LONG_REPLY)])]
+    found = read(home, records)
+    assert found.closing == "Shall I open a pull request for main?" and found.last_reply.startswith("Done.")
+    assert S._from_cache(json.loads(json.dumps(S._to_cache(found)))).closing == found.closing

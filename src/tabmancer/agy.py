@@ -35,6 +35,7 @@ from .sessions import (
     Session,
     Status,
     _shorten,
+    closing_words,
     command_words,
     keep_warm_seconds,
     question_words,
@@ -318,7 +319,7 @@ class _Transcript:
         busy = (self.last_status not in ("", "DONE") or self.last_type == "USER_INPUT"
                 or (self.last_type == "PLANNER_RESPONSE" and self.last_had_tools))
         return {**self.info, "files": self.files[-12:], "busy": busy, "size": size, "doing": self.doing(),
-                "asked": self.asked(),
+                "asked": self.asked(), "closing": closing_words(self.info["last_reply"]),
                 "tasks": dict(self.tasks),  # task id -> (when it started, its command in a few words): no end yet
                 "listens": dict(self.listens),
                 "events": list(self.events)}
@@ -1240,6 +1241,9 @@ def _refresh_live_fields(session: Session) -> dict:
             last_reply = _shorten(str(meta.get("last_reply") or ""), 400)
             if last_reply and last_reply != session.last_reply:
                 updates["last_reply"] = last_reply
+            closing = str(meta.get("closing") or "")
+            if closing and closing != session.closing:
+                updates["closing"] = closing
             asked = str(meta.get("asked") or "")
             if asked != session.asked:
                 updates["asked"] = asked
@@ -1512,6 +1516,7 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         first_prompt=_shorten(first_prompt, 300),
         last_prompt=_shorten(meta.get("last_prompt") or "", 300),
         last_reply=_shorten(meta.get("last_reply") or "", 400),
+        closing=str(meta.get("closing") or ""),
         asked=str(meta.get("asked") or ""),
         entrypoint="tool-call" if _is_tool_call(folder) else "cli",
         started=meta.get("started"),

@@ -30,6 +30,7 @@ from .sessions import (
     _read_cached,
     _relative,
     _shorten,
+    closing_words,
     command_words,
     question_words,
     questions_asked,
@@ -341,6 +342,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     last_action = ""
     turn_over = False
     latest_rate_limits: dict | None = None
+    said = ""  # its last reply, as written
     asking: dict[str, list[str]] = {}  # questions put to you with no answer yet: call id -> each one's words
     for record in records:
         payload = record.get("payload")
@@ -422,14 +424,15 @@ def _read_tail(records: list[dict], session: Session) -> None:
                         files.pop(target, None)
                         files[target] = None
             if message and message[1]:
-                session.last_reply = _shorten(message[1], 500)
+                session.last_reply, said = _shorten(message[1], 500), message[1]
             if status is Status.UNANSWERED:
                 status = Status.CUT_OFF  # working on it, and nothing says it finished
         elif kind == "task_complete":
             status = Status.DONE
             live_state, turn_over, last_action = "idle", True, ""
             if payload.get("last_agent_message"):
-                session.last_reply = _shorten(str(payload["last_agent_message"]), 500)
+                said = str(payload["last_agent_message"])
+                session.last_reply = _shorten(said, 500)
         elif kind == "turn_aborted":
             status = Status.STOPPED
             live_state, turn_over, last_action = "idle", True, ""
@@ -444,6 +447,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.status = status
     session.live_state = live_state
     session.last_action = last_action
+    session.closing = closing_words(said)
     session.turn_over = turn_over
     session.asked = question_words([words for asked in asking.values() for words in asked])
     if status is Status.LIMIT and session.resets is None and latest_rate_limits is not None:

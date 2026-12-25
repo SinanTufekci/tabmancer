@@ -124,6 +124,7 @@ class Session:
     first_prompt: str = ""
     last_prompt: str = ""
     last_reply: str = ""
+    closing: str = ""  # what that reply comes to in one sentence: the question it ends with, else its first (closing_words)
     git_branch: str = ""
     entrypoint: str = ""
     started: datetime | None = None
@@ -219,6 +220,50 @@ def command_words(command: str, sentence: str = "") -> str:
         rest = rest[found.end():]
     first = " ".join(rest.split()) or whole  # nothing but setting up: that is what it does
     return _shorten(f"Run {first}", ACTION_MOST) if first else ""
+
+
+CLOSING_MOST = 140  # letters kept of a reply's closing sentence
+NEAR_END = 4  # sentences: a question further back than this was not what the reply ends with
+VERY_LONG = 20_000  # letters: of a longer reply only the start and the end are looked at
+FENCE = re.compile(r"\s*(?:```|~~~)")
+NO_PROSE = re.compile(r"\s*(?:\||#{1,6}\s|(?:[-*_]\s*){3,}$|:?-{2,}:?\s*\|)")  # a table's row, a heading, a rule
+ITEM = re.compile(r"\s*(?:[-*+•]|\d{1,3}[.)])\s+")
+MARKUP = re.compile(r"!?\[([^\[\]\n]{0,200})\]\([^)\s]{0,500}\)|(?<!\w)[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}(?!\w)|[`]+|\*\*")
+SENTENCE_END = re.compile(r"""(?<=[.!?…])(?:["”’')\]]{0,2})\s+(?=["“‘'(\[]?[^\Wa-z_])""")
+
+
+def closing_words(reply: str) -> str:
+    """A reply in one sentence: the last question among its last few sentences ("Shall I open a pull request?"),
+    else its first sentence, with the next where that says little ("Done.", "What changed:"). Code, tables, headings and markdown's
+    signs are left out; a list's lines only where they ask, or where there is nothing else."""
+    if len(reply) > VERY_LONG:
+        reply = f"{reply[:VERY_LONG // 2]}\n\n{reply[-VERY_LONG // 2:]}"
+    parts: list[tuple[bool, str]] = []  # (in a list, its words): a paragraph or an item each
+    fenced, going_on = False, False
+    for line in reply.splitlines():
+        if FENCE.match(line):
+            fenced, going_on = not fenced, False
+        elif fenced or not line.strip() or NO_PROSE.match(line):
+            going_on = False
+        elif item := ITEM.match(line):
+            parts.append((True, line[item.end():]))
+            going_on = True
+        elif going_on:
+            parts[-1] = (parts[-1][0], f"{parts[-1][1]} {line.strip()}")
+        else:
+            parts.append((False, line.lstrip(" >")))
+            going_on = True
+    said = [(listed, sentence) for listed, words in parts
+            for sentence in SENTENCE_END.split(" ".join(MARKUP.sub(lambda m: m[1] or "", words).split())) if sentence]
+    asked = next((sentence for _, sentence in reversed(said[-NEAR_END:]) if sentence.rstrip(")]").endswith("?")), "")
+    if asked:  # what it asks stands at its end: that is kept
+        return asked if len(asked) <= CLOSING_MOST else "…" + asked[-(CLOSING_MOST - 1):].split(" ", 1)[-1]
+    if not said:
+        return ""
+    at = next((k for k, (listed, _) in enumerate(said) if not listed), 0)
+    first, after = said[at][1], said[at + 1][1] if at + 1 < len(said) else ""
+    says_little = first.endswith(":") or (len(first) < 12 and first[-1] in ".!")
+    return _shorten(f"{first} {after}" if says_little else first, CLOSING_MOST)
 
 
 def _tool_action(name: str, inp: dict) -> str:
@@ -753,6 +798,7 @@ class _Tail:
     last_cost: int = -1
     cost_state: dict | None = None
     last_prompt_record: dict | None = None
+    said: str = ""  # the last reply as it was written, till _finish_tail made its closing words of it
     files: dict[str, None] = field(default_factory=dict)
     # Commands started in the background and not reported done: tool call id -> (command, started at)
     shells: dict[str, tuple[str, datetime | None]] = field(default_factory=dict)
@@ -1057,8 +1103,10 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                         session.context = sent
                         session.model = str(record["message"].get("model") or session.model)
                         session.effort = str(record.get("effort") or session.effort)
-                reply = _text(content).replace("**", "").replace("`", "").strip()
+                written = _text(content).strip()
+                reply = written.replace("**", "").replace("`", "")
                 if reply:
+                    tail.said = written
                     session.last_reply = _shorten(reply, 500)
                 for block in content if isinstance(content, list) else []:
                     if not isinstance(block, dict) or block.get("type") != "tool_use":
@@ -1097,6 +1145,8 @@ def _finish_tail(f, size: int, session: Session, tail: _Tail) -> None:
 
     session.title = _shorten(tail.custom_title or tail.ai_title or session.first_prompt, 80)
     session.asked = question_words([words for asked in tail.asking.values() for words in asked])
+    if tail.said:
+        session.closing, tail.said = closing_words(tail.said), ""
     session.files = _relative(list(reversed(tail.files)), session.cwd)[:8]
     last_conversation = tail.last_conversation or tail.last_local  # nothing but local commands: they are all there is
     session.status = _conversation_status(last_conversation) if last_conversation else Status.UNKNOWN
