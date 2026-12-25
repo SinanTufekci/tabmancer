@@ -22,6 +22,7 @@
   `card`). Without `--show`, and in the terminal dashboard, the pixel card stays as it was.
 - The numbers of a day (messages, words, questions, never what was said) are kept with the finished days from now on, so
   a week can be told after its transcripts are gone.
+- No page flashes from dark to light at once, and small words are large enough to be read from a chair.
 
 ### Space
 
@@ -35,6 +36,21 @@
   to the next the eyes go over, they no longer jump. With nobody at work Space stands still, and costs nothing.
 - A team's name no longer lies on the face of a session that is in no team: those get their places beside it, and where one
   already stands there the name goes to the side or below. Nobody you placed yourself is moved.
+
+### What a session does, and what it asks
+
+- **What a session does now is said in words.** A command is told by the sentence its CLI writes beside it (`Run the checkout
+  in a browser`), else by where its work begins: a leading `cd`, variables and comments are skipped. Nothing is told any
+  more once its turn is over, where `Msg → lead` could stand for an hour.
+- **A question from Codex or Antigravity counts as needing you.** It was seen in Space, but not in `need you` at the top, by
+  `j`, in the list's order, by Bit or by a note. Now it is, as Claude Code's.
+- A note, and the one on the desktop, says what is asked: `api asks: Auth method?`.
+- The preview has the question a long reply ends with over its first lines; it stood where the reply was cut.
+
+### The window
+
+- The classic window's list has its width back when the window was made narrow and is wide again.
+- `↓` goes from the search box to the list in the canvas window too.
 
 ## 0.4.0
 
