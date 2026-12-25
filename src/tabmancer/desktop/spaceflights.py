@@ -41,7 +41,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from . import faces, look, spacepixels
+from . import faces, look, poses, spacepixels
 from .paint import clamp, ease_out, mixed, tinted
 from .spacemessages import pair
 from .teamgraph import (
@@ -75,6 +75,18 @@ LETTER = 5.8  # half as wide as a letter is, in world units (never under LETTER_
 LETTER_LEAST = 4.2
 
 Point = tuple[float, float]
+
+
+class Letters(NamedTuple):
+    """Seconds since a message was there (under 0: until it is) and where it comes from; the same for one sent."""
+
+    came: float = 99.0
+    way: Point = (0.0, 0.0)
+    went: float = 99.0
+    out: Point = (0.0, 0.0)
+
+
+NO_LETTERS = Letters()
 
 
 def _draw_tapered_trail(p: QPainter, pts: list[tuple[float, float]], max_w: float, colour: str, alpha: float) -> None:
@@ -729,6 +741,27 @@ class Flights:
         far = max(1e-4, math.hypot(x - n.x, y - n.y))
         return (x - n.x) / far, (y - n.y) / far, math.sin(math.pi * clamp((now - lands) / GLAD))
 
+    def letters_of(self, key: str, now: float) -> Letters:
+        """The message coming to a head or just there, and the one it sends, while it holds itself for them (poses)."""
+        if not self.flights:
+            return NO_LETTERS
+        came, way, went, out = NO_LETTERS
+        n = self.space.nodes.get(key)
+        if n is None or key == YOU or not n.live or not self.lively():
+            return NO_LETTERS
+        for f in self.flights:
+            if not f.way:
+                continue
+            if f.b == key and -poses.COMES < now - f.lands < poses.FELT and abs(now - f.lands) < abs(came):
+                x, y, *_ = on_way(f.way, min(f.head, 0.9))  # there: it still knows where it came from
+                far = max(1e-4, math.hypot(x - n.x, y - n.y))
+                came, way = now - f.lands, ((x - n.x) / far, (y - n.y) / far)
+            if f.a == key and -poses.LEAVES < now - f.start < poses.SENT and abs(now - f.start) < abs(went):
+                x, y, *_ = on_way(f.way, max(f.head, 0.1))
+                far = max(1e-4, math.hypot(x - n.x, y - n.y))
+                went, out = now - f.start, ((x - n.x) / far, (y - n.y) / far)
+        return Letters(came, way, went, out) if min(came, went) < 99.0 else NO_LETTERS
+
     def _add_ring(self, ring: SpaceRing) -> None:
         if len(self.space_rings) < 48:
             self.space_rings.append(ring)
@@ -968,11 +1001,9 @@ class Flights:
             if (bubble := self.bubbles.get(key)) is not None and (n := self.space.nodes.get(key)) is not None:
                 spot = self.to_screen(n.x, n.y)
                 out.append(bubble.reach().united(QRectF(spot.x() - 2, spot.y() - 2, 4, 4)).toAlignedRect())
-        for key in {f.b for f in self.flights} | {s.b for s in self.user_shots} | self.answered.keys():
-            if self.gaze_of(key, now) is not None:  # its eyes move
-                n = self.space.nodes[key]
-                spot, reach = self.to_screen(n.x, n.y), 1.3 * n.radius * s + 4
-                out.append(QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect())
+        for key in {end for f in self.flights for end in (f.a, f.b)} | {s.b for s in self.user_shots} | self.answered.keys():
+            if self.gaze_of(key, now) is not None or self.letters_of(key, now) is not NO_LETTERS:  # it moves
+                out.append(self.aura_rect(self.space.nodes[key]))
         for sp in self.smoke:
             age = max(0.0, now - sp.born)
             rad = max(2.0, sp.r + sp.grow * age)

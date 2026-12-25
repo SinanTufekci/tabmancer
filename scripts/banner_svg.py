@@ -31,7 +31,7 @@ from bit_stage import FPS, MIDDLE, K, Spot, Step, bit, follow, in_air, way
 from bit_vectors import Clock, Pen, Seen, moved, num, row
 from PySide6.QtCore import QPointF
 
-from tabmancer.desktop import bitair, bitfine, bitpet, faces, look, spacepixels
+from tabmancer.desktop import bitair, bitfine, bitpet, faces, look, poses, spacepixels
 from tabmancer.desktop.bitacts import ease, eyes, hang
 from tabmancer.desktop.bitbody import Body
 from tabmancer.desktop.graphspace import TINTS
@@ -283,8 +283,6 @@ def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene = SMALL)
     """A head, its eyes after what it does, on what comes to it, and glad as it is there."""
     at, r = QPointF(0, 0), head.r
     out = pictured(lambda p: faces.head(p, at, r, head.cli, head.tint, head.state, lead=head.lead))
-    plate = pictured(lambda p: (p.setPen(faces.NO), p.setBrush(faces.tinted(faces.FACE, 255)),
-                                p.drawRoundedRect(faces.QRectF(-0.70 * r, -0.46 * r, 1.40 * r, 0.86 * r), 0.36 * r, 0.36 * r)))
     comes = [(m.at + m.long, heads[m.a]) for m in scene.sent if m.b == head.name]
     glad = [(t, t + 1.0) for t, _ in comes]
     looks = [(t - 1.0, t, math.atan2(other.y - head.y, other.x - head.x)) for t, other in comes]
@@ -299,7 +297,7 @@ def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene = SMALL)
         if coming is not None:
             spot = math.cos(coming) * 0.16 * r, math.sin(coming) * 0.14 * r
         elif head.state == "working" and t < scene.seconds - 0.3:
-            dx, dy = faces.looking(head.name, t)
+            dx, dy = poses.looking(head.name, t)
             spot = dx * 0.15 * r, dy * 0.12 * r
         else:
             spot = 0.0, 0.0
@@ -313,12 +311,12 @@ def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene = SMALL)
     arches = pictured(lambda p: faces.eyes(p, at, r, own, gaze=(0, 0, 1.0), smile=1.0))
     if scene.asks and head.name == scene.to:  # its question's eyes, till it has your answer
         waits = [(scene.asks, scene.yours + 0.6)]
-        out += plate + on_off(clock, pair, glad + waits, other=True) + on_off(clock, pictured(lambda p: faces.eyes(p, at, r, "asks")), waits)
+        out += on_off(clock, pair, glad + waits, other=True) + on_off(clock, pictured(lambda p: faces.eyes(p, at, r, "asks")), waits)
     elif own == "working":
-        out += plate + on_off(clock, pair, glad, other=True)
+        out += on_off(clock, pair, glad, other=True)
     else:  # its own eyes, till something comes
         stands = pictured(lambda p: faces.eyes(p, at, r, own))
-        out += on_off(clock, stands, open_ + glad, other=True) + on_off(clock, plate + pair, open_)
+        out += on_off(clock, stands, open_ + glad, other=True) + on_off(clock, pair, open_)
     out += on_off(clock, arches, glad)
     hops = []
     for i in range(clock.frames):

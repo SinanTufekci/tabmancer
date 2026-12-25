@@ -3,6 +3,7 @@ cards and in a team's picture; still without motion; nothing drawn round a team,
 the desktop extra."""
 
 import importlib
+import itertools
 import math
 import os
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import faces, look, spacecanvas, teamgraph
+from tabmancer.desktop import faces, look, poses, spacecanvas, teamgraph
 from tabmancer.desktop import graphspace as G
 from tabmancer.sessions import Exit
 
@@ -134,7 +135,7 @@ def test_only_a_lead_has_an_antenna_and_only_near(qapp):
         image = painted(lambda p: faces.head(p, QPointF(40, 50), 20.0, "claude", "#4db6a8", "working", **how))
         return any(image.pixelColor(x, y) != QColor("black") for x in range(80) for y in range(28))
 
-    assert over(lead=True) and not over() and not over(lead=True, seen=faces.PLAIN - 0.1)
+    assert over(lead=True) and not over() and not over(lead=True, seen=faces.STEM - 0.1)
 
 
 def test_far_out_the_eyes_stay_as_long_as_they_can_be_seen(qapp):
@@ -144,12 +145,12 @@ def test_far_out_the_eyes_stay_as_long_as_they_can_be_seen(qapp):
 
 def test_no_two_blink_or_look_about_in_step(qapp):
     keys = [f"shop/{name}" for name in ("api", "ui", "tests", "docs", "pay", "lead")]
-    times = [i / 50 for i in range(int(faces.BLINK * 50))]
+    times = [i / 50 for i in range(int(poses.BLINK * 50))]
     shut = [frozenset(t for t in times if faces.openness(key, t) < 0.5) for key in keys]
     assert all(shut) and len(set(shut)) == len(keys)  # each blinks, each at a time of its own
-    ways = {tuple(faces.looking(key, t) for t in range(0, 20, 2)) for key in keys}
+    ways = {tuple(poses.looking(key, t) for t in range(0, 20, 2)) for key in keys}
     assert len(ways) == len(keys)
-    assert all(abs(d) <= 1.0 for key in keys for t in range(60) for d in faces.looking(key, t / 3))
+    assert all(abs(d) <= 1.0 for key in keys for t in range(60) for d in poses.looking(key, t / 3))
 
 
 def test_a_message_coming_turns_every_eye_also_a_sleeping_ones(qapp):
@@ -246,12 +247,14 @@ def test_without_motion_the_eyes_are_still_and_still_the_states(qapp, mode):
     assert not space.frames.isActive() and not space.breaths.isActive()
     drawn = []
     space.cache = None
-    real, faces.eyes = faces.eyes, lambda p, at, r, state, *a, now=None, **k: drawn.append((state, now))
+    real, faces.head = faces.head, lambda p, at, r, cli, tint, state, *a, q=None, **k: drawn.append((state, q.tall, q.tilt)) or True
     try:
         space.grab()
     finally:
-        faces.eyes = real
-    assert sorted(drawn) == sorted([("idle", None), *((state, None) for state in STATES)])
+        faces.head = real
+    stands = {state: poses.still(state, 15.0 * space.cam.s) for state in STATES}
+    assert sorted(state for state, *_ in drawn) == sorted(["idle", *STATES])
+    assert all(tall == stands[state].tall for state, tall, _ in drawn)
 
 
 @pytest.mark.parametrize("mode", ["calm", "off"])
@@ -272,8 +275,9 @@ def test_the_teams_picture_is_still_without_motion_too(qapp, mode):
     assert picture.grab().toImage() == first and not picture.breathing()
 
 
-def test_a_beat_draws_only_the_heads_that_move_and_keeps_the_still_picture(qapp):
-    space, clock = made(mates(*STATES))
+def test_a_beat_draws_only_the_heads_and_keeps_the_still_picture(qapp, monkeypatch):
+    monkeypatch.setattr(poses, "beats", lambda *_: 1)
+    space, clock = made([*mates(*STATES), lone("gone", live=False)])
     space.show()
     kept, asked = space.cache, []
     space.update = lambda *rect: asked.append(rect)
@@ -283,16 +287,15 @@ def test_a_beat_draws_only_the_heads_that_move_and_keeps_the_still_picture(qapp)
     assert asked and all(asked)  # never the whole
     for n in space.space.alive():
         spot = space.to_screen(n.x, n.y).toPoint()
-        assert any(rect[0].contains(spot) for rect in asked) == (n.state in faces.ALIVE), n.key
+        assert any(rect[0].contains(spot) for rect in asked) == (n.live and n.key != G.YOU), n.key
     before = space.grab().toImage()
     clock.at += 0.7
     after = space.grab().toImage()
     assert space.cache is kept and before != after
     for n in space.space.alive():
-        spot, r = space.to_screen(n.x, n.y), n.radius * space.cam.s
-        same = all(before.pixelColor(round(spot.x() + dx * r), round(spot.y() + dy * r)) == after.pixelColor(
-            round(spot.x() + dx * r), round(spot.y() + dy * r)) for dx in (-0.4, 0.0, 0.4) for dy in (0.6, -0.6))
-        assert same, n.key  # a head itself never moves
+        box = space.aura_rect(n)
+        if n.state != "stopped":  # that one only tries now and then
+            assert (before.copy(box) == after.copy(box)) == (not n.live or n.key == G.YOU), n.key
 
 
 def test_what_a_beat_draws_is_the_picture_drawn_whole(qapp):
@@ -324,6 +327,99 @@ def test_a_resting_head_opens_its_eyes_for_a_message_in_full_motion_only(qapp, m
     assert space.grab().toImage() == calm
 
 
+def test_a_space_where_nobody_does_anything_is_still_again_soon_after_the_last_one_stops(qapp):
+    space, clock = made(mates("idle", "waiting", "stopped"))
+    assert not space.awake and not space.breaths.isActive() and not space.frames.isActive()
+    space.set_state("shop/idle0", "working")
+    clock.at += 0.1
+    space.on_breath()
+    assert space.awake and space.breaths.isActive()
+    space.set_state("shop/idle0", "waiting")
+    for _ in range(60):
+        clock.at += 0.05
+        space.on_frame() if space.frames.isActive() else space.on_breath()
+    assert not space.awake and not space.breaths.isActive() and not space.frames.isActive()
+    first = space.grab().toImage()
+    clock.at += 0.7
+    assert space.grab().toImage() == first
+
+
+def test_a_change_of_state_goes_over_from_the_old_face_and_a_closing_session_shuts_its_eyes(qapp):
+    told = mates("working", "idle")
+    space, clock = made(told)
+    n = space.space.nodes["shop/working0"]
+    assert n.turned == -math.inf  # nothing changed yet: nobody jumps as the window opens
+    told[1] = G.Member("shop", "working0", state="waiting", session="shop-0")
+    space.set_members(told, {})
+    assert (n.before, n.turned) == ("working", clock.at) and space.frames.isActive()
+    clock.at += 5
+    told[1] = G.Member("shop", "working0", state="idle", session="shop-0", live=False)
+    space.set_members(told, {})
+    space.on_breath()
+    assert (n.before, n.face) == ("waiting", "closed") and space.shutting == {n.key}
+    clock.at += poses.TURN + 0.1
+    space.on_breath()
+    assert not space.shutting
+
+
+def test_the_sender_leans_out_and_the_receiver_is_glad_of_a_message(qapp):
+    space, clock = made(mates("idle", "idle"))
+    a, b = space.space.nodes["shop/lead"], space.space.nodes["shop/idle0"]
+    asleep = space.pose_of(b, clock.at, 20.0)
+    space.send(a.key, b.key)
+    flight = space.flights[0]
+    clock.at = flight.start + 0.1
+    space.on_frame()
+    side = math.copysign(1, b.x - a.x)
+    assert space.awake and space.pose_of(a, clock.at, 20.0).look_x * side > 0
+    clock.at = flight.lands + 0.4
+    space.on_frame()
+    glad = space.pose_of(b, clock.at, 20.0)
+    assert glad.glad > 0.9 and glad.woken > 0.9 and asleep.woken == 0 and glad.look_x * side < 0
+
+
+@pytest.mark.parametrize("state", [*STATES, "closed"])
+def test_no_pose_jumps(state):
+    """From one frame to the next (60 a second) nothing goes further than the eye takes for a movement."""
+    most = {"x": 0.09, "y": 0.09, "tilt": 3.0, "tall": 0.08, "look_x": 0.6, "look_y": 0.5, "lid": 0.25, "wag": 0.12, "glad": 0.25,
+            "woken": 0.35}
+    ways = ({}, {"since": 0.0}, {"came": -1.0, "way": (-1.0, 0.0)}, {"went": -0.5, "out": (1.0, 0.0)})
+    for own in ways:
+        clocks = [name for name in ("since", "came", "went") if name in own]
+        poses_ = [poses.pose(state, "shop/api", 40 + i / 60, **own | {name: own[name] + i / 60 for name in clocks}) for i in range(600)]
+        for name, far in most.items():
+            steps = [abs(getattr(a, name) - getattr(b, name)) for a, b in itertools.pairwise(poses_)]
+            assert max(steps) <= far, (own, name, max(steps), steps.index(max(steps)) / 60)
+
+
+def test_a_moving_heads_kept_picture_is_the_head_it_would_draw(qapp):
+    for ratio in (1.0, 1.5, 2.0):
+        shots = []
+        for seen in (15.0 * ratio, 99.0):  # over KEPT: drawn as it is
+            image = QImage(round(60 * ratio), round(60 * ratio), QImage.Format.Format_ARGB32)
+            image.setDevicePixelRatio(ratio)
+            image.fill(QColor("black"))
+            p = QPainter(image)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            q = poses.pose("idle", "a", 3.0)
+            if not faces.head(p, QPointF(30, 30), 15.0, "agy", "#a08ce0", "idle", q=q, seen=min(seen, 25.0) if seen < 99 else seen):
+                faces.eyes(p, QPointF(30, 30), 15.0, "idle", q=q, seen=seen)
+            p.end()
+            shots.append(image)
+        far = [max(abs(a - b) for a, b in zip(shots[0].pixelColor(x, y).getRgb(), shots[1].pixelColor(x, y).getRgb(), strict=True))
+               for x in range(shots[0].width()) for y in range(shots[0].height())]
+        assert sum(far) / len(far) < 2.5 and sum(one > 90 for one in far) < len(far) * 0.01, ratio
+
+
+@pytest.mark.parametrize("tint", ["#e9c46a", "#ffd54f", "#4db6a8", "#a08ce0", "#e58fa8"])
+def test_a_resting_head_is_darker_and_keeps_its_hue(tint):
+    own = QColor(tint)
+    for state in ("idle", "closed"):
+        rests = QColor(faces.head_colour(tint, state))
+        assert abs(rests.hsvHue() - own.hsvHue()) <= 2 and rests.value() < own.value() and rests.saturation() >= own.saturation() - 2
+    assert QColor(faces.head_colour(tint, "working")) == own
+
+
 # --- nothing round anyone ------------------------------------------------------------------------------------
 
 
@@ -336,7 +432,7 @@ def test_nothing_is_drawn_round_a_team_and_no_light_round_anyone(qapp, canvas):
     space.cache = None
     image = space.grab().toImage()
     bare, s = QColor(look.GROUND), space.cam.s
-    heads = [(space.to_screen(n.x, n.y), (n.radius + 7.0) * s + 1.5) for n in space.space.alive()]
+    heads = [(space.to_screen(n.x, n.y), (n.radius + 8.2) * s + 1.5) for n in space.space.alive()]
     words = [box.adjusted(-2, -2, 2, 2) for box in space.labels.values()]
     words += [spot for _, _, spot, _ in space.word_spots(space.now(), list(space.space.nodes.values()), set())]
     words += [bubble.reach() for bubble in space.bubbles.values()]
@@ -458,3 +554,12 @@ def test_the_line_under_a_name_stops_before_a_neighbours_head(qapp, aside, said)
         assert spot.right() - G.HALO <= space.to_screen(ui.x, ui.y).x() - ui.radius
     space.hovered = "/api"
     assert line({"/api"})[0] == "needs your OK · 79%"
+
+
+def test_of_many_asleep_a_few_breathe_at_a_time_and_each_gets_its_turn_softly():
+    keys = [f"team/{i}" for i in range(40)]
+    share = {k: [poses.in_turn(k, 50 + i / 15, len(keys)) for i in range(15 * 21)] for k in keys}
+    at_once = [sum(share[k][i] > 0 for k in keys) for i in range(15 * 21)]
+    assert max(at_once) <= 2 * poses.TOGETHER and all(max(of) == 1.0 and min(of) == 0.0 for of in share.values())
+    assert max(abs(a - b) for of in share.values() for a, b in itertools.pairwise(of)) < 0.12
+    assert poses.in_turn("team/1", 50.0, poses.TOGETHER) == 1.0

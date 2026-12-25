@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from tabmancer import teams, teamwords
 from tabmancer import viewmodel as VM
 from tabmancer.config import read_json
-from tabmancer.desktop import look, teamgraph
+from tabmancer.desktop import look, poses, teamgraph
 
 look.fonts_for_offscreen()
 T0 = datetime(2026, 1, 5, 10, 0)
@@ -418,7 +418,7 @@ def test_the_preview_picture_is_laid_out_at_its_width_as_high_as_that_asks(qapp)
             drawn = shown.grab().toImage()
             for one in shown.view.members:  # its head, under its face: its colour
                 spot, r = shown.drawn[one.name], shown.radius[one.name]
-                assert drawn.pixelColor(round(spot.x()), round(spot.y() + r * 0.5)) == shown.fill_of(one) \
+                assert drawn.pixelColor(round(spot.x()), round(spot.y() + r * 0.6)) == shown.fill_of(one) \
                     != QColor(look.CARD), (mode, one.name)
         shown.set_motion("full")
         lead = shown.drawn["lead"].toPoint()
@@ -853,48 +853,54 @@ def test_the_line_at_the_foot_says_the_latest_message(graph, monkeypatch):
 
 
 @pytest.mark.parametrize("panel", [False, True])
-def test_only_the_breathing_members_are_drawn_over_a_still_picture_of_the_rest(graph, panel):
-    """Full motion with nothing flying: the still picture has everyone but the members at work or needing
-    you; their heads and words are drawn once on a clear picture laid over their pulses, and a breath draws
-    only their eyes and rings. Both are drawn again only when something changes."""
+def test_only_the_faces_are_drawn_over_a_still_picture_of_the_rest(graph, panel, monkeypatch):
+    """Full motion with nothing flying: while one member does something every face moves, one that is closed does not.
+    What stands (the wires, the rings that do not turn, the words) is drawn once, in a still picture and one laid
+    over the pulses; a breath draws only the faces. Both are drawn again only when something changes."""
     g = graph(panel=panel)
-    g.set(busy_team(), [], COLOURS)  # the lead at work, tests needs you
+    busy = busy_team()
+    shut = "ui"
+    busy = replace(busy, members=[replace(m, state="closed", tone="closed") if m.name == shut else m for m in busy.members])
+    g.set(busy, [], COLOURS)  # the lead at work, tests needs you
+    moves = {m.name for m in busy.members} - {shut}
     members, glows = [], []
     real_member, real_aura = g.draw_member, g.draw_aura
     g.draw_member = lambda p, member, *rest: (members.append(member.name), real_member(p, member, *rest))
     g.draw_aura = lambda p, member, *rest: (glows.append(member.name), real_aura(p, member, *rest))
     g.grab()
-    assert sorted(members) == ["api", "lead", "tests", "ui"]  # each once: in the still picture or over it
+    assert g.moving() == moves and sorted(members) == ["api", "lead", "tests", "ui"]  # each once: in the still picture or over it
     still, over = g.still.toImage(), g.over.toImage()
-    for m in busy_team().members:
+
+    def chin(m):
         spot = g.drawn[m.name]
-        at = QRectF(spot.x(), spot.y() + 0.5 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
-        fill = g.fill_of(m).name()
-        if m.name in ("lead", "tests"):
-            assert still.pixelColor(at) == QColor(g.ground()) and over.pixelColor(at).name() == fill, m.name
-        else:
-            assert still.pixelColor(at).name() == fill and over.pixelColor(at).alpha() == 0, m.name
-    for name in ("lead", "tests"):  # their words are over the glows too, on their backing
+        return QRectF(spot.x(), spot.y() + 0.6 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
+
+    for m in busy.members:
+        there = still.pixelColor(chin(m))
+        assert (there == QColor(g.ground())) == (m.name in moves) and over.pixelColor(chin(m)).alpha() == 0, m.name
+        assert m.name in moves or there == g.fill_of(m), m.name
+    for name in moves:  # their words are over the glows too, on their backing
         assert over.pixelColor(g.boxes[name].toAlignedRect().center()).alpha() > 0, name
     members.clear()
     glows.clear()
     g.clock.at += 0.4
     g.grab()
-    assert members == [] and sorted(glows) == ["lead", "tests"]  # a breath: their pulses (and eyes) alone
+    assert members == [] and set(glows) == moves  # a breath: their pulses (and faces) alone
     shown = g.grab().toImage()
-    for m in busy_team().members:  # the rings over the glows, as in the still picture for the rest
-        spot = g.drawn[m.name]
-        at = QRectF(spot.x(), spot.y() + 0.5 * g.radius[m.name], 1, 1).toAlignedRect().topLeft()
-        assert shown.pixelColor(at).name() == g.fill_of(m).name(), m.name
+    for m in busy.members:
+        want, got = g.fill_of(m).getRgb(), shown.pixelColor(chin(m)).getRgb()
+        assert max(abs(a - b) for a, b in zip(want, got, strict=True)) < 24, m.name
     asked = []
     g.update = lambda *rect: asked.append(rect[0])
     g.on_breath()
     del g.update, g.draw_member, g.draw_aura
-    for name in ("lead", "tests"):  # as far as its glow or its pulse and pen reach, and no farther: its words stay
+    for name in ("lead", "tests"):  # as far as its pulse and pen reach, or a z over it, and no farther: its words stay
         spot, reach = g.drawn[name], g.radius[name] + 2 + 12 * g.aura_scale(name) + 1
         aura = QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect()
-        assert any(rect.contains(aura) and rect.width() <= aura.width() + 8 for rect in asked), name
-    assert not any(rect.contains(g.drawn["ui"].toPoint()) for rect in asked)
+        most = max(aura.width() + 8, 4 * g.radius[name])
+        assert any(rect.contains(aura) and rect.width() <= most for rect in asked), name
+    assert not any(rect.contains(g.drawn[shut].toPoint()) for rect in asked)
+    monkeypatch.setattr(poses, "beats", lambda *_: 1)  # each time, one that waits or rests too
     for _ in range(4):  # what a breath asks, painted over the frame before it: the picture drawn whole, to the pixel
         frame = g.grab().toImage()
         g.clock.at += 0.3
@@ -926,6 +932,9 @@ def test_every_picture_breathes_on_one_clock(graph):
     a.hide()
     assert a not in beat.graphs and b in beat.graphs and beat.timer.isActive()
     b.set(resting_team(), [], COLOURS)
+    b.clock.at += teamgraph.CALMS + 0.1  # its faces come to a rest first
+    del b.on_breath
+    b.on_breath()
     assert b not in beat.graphs and not b.breaths.isActive()
     assert beat.graphs or not beat.timer.isActive()  # nobody breathing: the clock stops
     gone = teamgraph.TeamGraph(panel=True, now=Clock())

@@ -135,19 +135,30 @@ def test_a_box_is_as_wide_as_its_words(qapp):
     assert node.half > short.half >= short.radius + 2 and node.below > short.below  # a model line: lower too
 
 
-def test_at_rest_only_the_working_and_needs_you_dots_breathe_and_only_round_themselves(qapp):
+def test_at_rest_the_working_and_needs_you_dots_move_each_beat_the_others_now_and_then_and_only_round_themselves(qapp):
     space, clock = made(qapp, members(states={"api": "working", "tests": "needs"}))
     run(space, clock)
     assert not space.frames.isActive() and space.breaths.isActive()
     assert space in teamgraph.beat().graphs
-    asked = []
+    asked, busy = [], {space.face_rect(n, clock.at) for n in space.space.alive() if n.key != "you" and n.state != "idle"}
     space.update = lambda *rect: asked.append(rect)
-    space.on_breath()
-    assert len(asked) == 2 and all(len(r) == 1 for r in asked)
+    counts = []
+    for _ in range(12):
+        clock.at += 0.066
+        before = len(asked)
+        space.on_breath()
+        counts.append(len(asked) - before)
+        assert busy <= {rect for (rect,) in asked[before:]}
+    assert len(busy) == 2 and min(counts) == 2 and sum(counts) <= 12 * 3.4  # one that rests only breathes
+    assert all(len(r) == 1 for r in asked)
     for (rect,) in asked:  # its aura's square, a small share of the space
         assert rect.width() < space.width() / 5 and rect.height() < space.height() / 3
     space.update = lambda *rect: None
-    space.set_members(members())  # all quiet again: off the Beat
+    space.set_members(members())  # all quiet again: a moment later off the Beat
+    for _ in range(50):
+        clock.at += 0.05
+        space.on_breath()
+        space.on_frame()
     assert not space.breaths.isActive() and space not in teamgraph.beat().graphs
 
 

@@ -43,13 +43,14 @@ def draw_face(p: QPainter, face: Face, at: QPointF, r: float, *, ring: bool = Tr
     if not face.live:
         faces.closed(p, at, r, face.cli, face.tint, 255.0, seen=max(r, 8.0))
     else:
+        if ring:
+            size, signed = 0.8 if small else 1.0, badge and face.state in ("needs", "stopped")
+            faces.ring(p, at, faces.ring_at(r, face.cli, size), face.state, size=size, cli=face.cli,
+                       lead=face.lead if lead is None else lead, sign=signed)
         faces.head(p, at, r, face.cli, face.tint, face.state, lead=face.lead if lead is None else lead, seen=max(r, 8.0))
         faces.eyes(p, at, r, face.state, seen=max(r, 8.0))
-        if ring:
-            size = 0.8 if small else 1.0
-            faces.ring(p, at, faces.ring_at(r, face.cli, size), face.state, size=size)
     if badge and face.state in ("needs", "stopped"):
-        faces.badge(p, at, r, face.state, face.mark, size=0.75 if small else 1.1)
+        faces.badge(p, at, r, face.state, face.mark, size=0.75 if small else 1.1, cli=face.cli)
 
 
 def lines_of(words: str, font, width: float, most: int) -> tuple[list[str], bool]:

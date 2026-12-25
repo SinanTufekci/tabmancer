@@ -47,7 +47,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from itertools import permutations
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -70,7 +70,7 @@ from .. import teams, teamwords
 from .. import viewmodel as VM
 from ..config import merge_json, read_json
 from ..sessions import NO_WORDS
-from . import faces, look
+from . import faces, look, poses
 from .paint import ASK, ASK_INK, ASK_PERIOD, ASK_SIGN, NEEDS_PERIOD, clamp, ease_out, mixed, tinted  # noqa: F401
 from .widgets import tone_colour
 
@@ -82,6 +82,7 @@ MOST_FLYING = 6  # a burst read at once (after a sleep): its newest fly, the res
 GLOW_SECONDS = 1.4  # a wire's glow fading after its message lands
 LIT_SECONDS = 2.0  # calm and off: a wire lit, then not
 RIPPLE_SECONDS = 0.7
+CALMS = 1.2  # seconds the faces take to stand still once nothing goes on
 CATCH_SECONDS = 0.45  # the receiver's swell as a message lands
 CATCH_SWELL = 0.16  # how much larger its ring grows at most
 BUBBLE_SECONDS = 1.4  # what a message said, over its receiver once it lands (the wide picture)
@@ -620,6 +621,9 @@ class TeamGraph(QWidget):
         self.still_key: tuple = ()
         self.words_made: dict[str, tuple[QRectF, list[Line]]] = {}  # placed_words, while nobody moves
         self.words_key: tuple = ()
+        self.turned: dict[str, tuple[str, float]] = {}  # whose state changed: what its face was, and when
+        self.roused = self.last_stir = -math.inf  # since when the faces move, and when one last had a reason to
+        self.beat = 0
         self.frames = QTimer(self)
         self.frames.setTimerType(Qt.TimerType.PreciseTimer)
         self.frames.setInterval(FRAME_MS)
@@ -661,6 +665,9 @@ class TeamGraph(QWidget):
         order = self.arranged(view)
         if names != self.names or order != self.order:
             self.members_changed(names, order, now)
+        was = {m.name: face_of(m) for m in self.view.members} if self.view is not None and self.mode == "full" else {}
+        self.turned = {name: one for name, one in self.turned.items() if now - one[1] < poses.TURN}
+        self.turned |= {m.name: (was[m.name], now) for m in view.members if was.get(m.name, face_of(m)) != face_of(m)}
         self.view, self.colours, self.picked = view, colours, picked
         self.version += 1
         self.you = any(YOU in (node_of(m.sender, members), node_of(m.receiver, members)) for m in said)
@@ -699,6 +706,7 @@ class TeamGraph(QWidget):
     def clear(self) -> None:
         """Another team: nothing seen yet (its messages so far stay put), nothing flying, nobody drawn."""
         self.view, self.seen, self.flights, self.names, self.captions = None, None, [], [], []
+        self.turned = {}
         self.came, self.went, self.was, self.drawn, self.boxes = set(), {}, {}, {}, {}
         self.order = []
         self.moved_at = -math.inf
@@ -749,10 +757,24 @@ class TeamGraph(QWidget):
         return bool(self.moving())
 
     def moving(self) -> set[str]:
-        """The members whose eyes and rings move (full motion): drawn over the still picture of the rest."""
+        """The members whose faces move (full motion): all who are in, while one of them is at work or wants something
+        or a message flies, and till a moment after. Drawn over the still picture of the rest."""
         if self.mode != "full" or self.view is None:
             return set()
-        return {m.name for m in self.view.members if face_of(m) in faces.ALIVE}
+        now = self.now()
+        turned = {name for name, (_, at) in self.turned.items() if now - at < poses.TURN}
+        if (turned or any(face_of(m) in faces.ALIVE for m in self.view.members)
+                or any(f.start - poses.LEAVES <= now < f.lands + poses.FELT for f in self.flights)):
+            if now - self.last_stir > CALMS:
+                self.roused = now
+            self.last_stir = now
+        elif now - self.last_stir > CALMS:
+            return set()
+        return {m.name for m in self.view.members if face_of(m) != "closed"} | (turned & set(self.names))
+
+    def stir(self, now: float) -> float:
+        """How much of their own way the faces go: up as they wake, down before they stand still."""
+        return poses.smooth((now - self.roused) / 0.6) * (1.0 - poses.smooth((now - self.last_stir - 0.1) / (CALMS - 0.2)))
 
     def can_move(self) -> bool:
         """Shown, its window not minimized, and not behind another tab (a panel tabbed away stays
@@ -795,17 +817,30 @@ class TeamGraph(QWidget):
             self.wake()
 
     def on_breath(self) -> None:
-        """Only round the members that move: their eyes, their turning ring or pulse."""
+        """Only round the members that move; one that waits or rests not each time (poses.beats)."""
         if self.view is None or not self.can_move():
             self.wake()
             return
-        moving = self.moving()
-        for name in (m.name for m in self.view.members if m.name in moving):
+        now, moving = self.now(), self.moving()
+        if not moving:
+            self.wake()
+            self.update()  # they stand still from here
+            return
+        self.beat += 1
+        for i, member in enumerate(m for m in self.view.members if m.name in moving):
+            name, r = member.name, self.radius.get(member.name, 20)
+            if self.stir(now) >= 1.0 and name not in self.turned and (i + self.beat) % poses.beats(face_of(member), name, now, r):
+                continue
             if name in self.drawn:
                 # the pulse reaches r + 3 + 11 x its scale and its pen: only that changes on a breath (the heads and
                 # words over it are the still over layer, drawn again where it is asked)
-                spot, reach = self.drawn[name], self.radius.get(name, 20) + 4 + 14 * self.aura_scale(name)
+                spot, reach = self.drawn[name], max(1.95 * r, r + 4 + 14 * self.aura_scale(name))  # a z goes up as far
                 self.update(QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect())
+
+    def face_rect(self, name: str, spot: QPointF) -> QRect:
+        """As far as a face reaches, with all it does."""
+        reach = 1.95 * self.radius.get(name, 20)
+        return QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect()
 
     def showEvent(self, event) -> None:
         window = self.window()
@@ -1373,7 +1408,8 @@ class TeamGraph(QWidget):
                     self.draw_aura(p, member, spots[member.name], 1.0, now)
             p.drawPixmap(0, 0, over)
             for member in self.view.members:
-                if member.name in moving and member.name in spots:
+                if member.name in moving and member.name in spots and event.region().intersects(
+                        self.face_rect(member.name, spots[member.name])):
                     self.draw_alive(p, member, spots[member.name], 1.0, now)
         else:
             p.fillRect(event.rect(), QColor(self.ground()))
@@ -1671,7 +1707,7 @@ class TeamGraph(QWidget):
         full = self.mode == "full"
         scale = self.aura_scale(name)
         if full:
-            faces.pulse(p, spot, self.head_at(name, grow)[1], face_of(member), 255.0, now, scale)
+            faces.pulse(p, spot, self.head_at(name, grow)[1], face_of(member), 255.0, now, scale, cli=member.cli)
         if full:
             p.setBrush(Qt.BrushStyle.NoBrush)
             for flight in self.flights:  # a message arriving: a ripple
@@ -1687,9 +1723,9 @@ class TeamGraph(QWidget):
         return 0.6 if self.small else 0.5 if name in self.rows else self.sizes()[1]
 
     def fill_of(self, member: VM.MemberView) -> QColor:
-        """A member's head's colour (under its face): its own, quieter at rest; a closed one's is empty."""
+        """A member's head's colour (under its face): its own, darker at rest, and more so closed."""
         way = face_of(member)
-        return QColor(faces.FACE if way == "closed" else faces.head_colour(self.colours.get(member.name, look.TEXT), way))
+        return QColor(faces.head_colour(self.closed_ink(member) if way == "closed" else self.colours.get(member.name, look.TEXT), way))
 
     def draw_member(self, p: QPainter, member: VM.MemberView, spot: QPointF, grow: float) -> None:
         """A member's face as in the Space, as it stands (its words apart); what moves of it is draw_alive's."""
@@ -1697,21 +1733,20 @@ class TeamGraph(QWidget):
         r, reach, size = self.head_at(name, grow)
         if r <= 0.5:
             return
-        own = self.colours.get(name, look.TEXT)
         if name == self.picked:
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(own), 1.4, Qt.PenStyle.DotLine))
+            p.setPen(QPen(QColor(self.colours.get(name, look.TEXT)), 1.4, Qt.PenStyle.DotLine))
             p.drawEllipse(spot, r + 8, r + 8)
-        if way == "closed":
-            faces.closed(p, spot, r, member.cli, mixed(own, look.MUTED, 0.45).name(), 255.0)
+        lead = self.leads(member)
+        if name in self.moving():  # its face is draw_alive's, here what stands round it
+            (faces.track if way in faces.TURNING else faces.ring)(p, spot, reach, way, 255.0, size=size, cli=member.cli, lead=lead)
+        elif way == "closed":
+            faces.closed(p, spot, r, member.cli, self.closed_ink(member), 255.0, lead=lead)
         else:
-            moves = self.mode == "full" and way in faces.ALIVE
-            faces.head(p, spot, r, member.cli, own, way, lead=member.lead and not (self.view is not None and self.view.peers))
-            if not moves:
-                faces.eyes(p, spot, r, way)
-            if not (moves and way in faces.TURNING):
-                faces.ring(p, spot, reach, way, size=size)
-                faces.badge(p, spot, r, way, faces.mark_of(member.label, member.tone), size=size)
+            faces.ring(p, spot, reach, way, size=size, cli=member.cli, lead=lead)
+            faces.head(p, spot, r, member.cli, self.colours.get(name, look.TEXT), way, lead=lead)
+            faces.eyes(p, spot, r, way)
+            faces.badge(p, spot, r, way, faces.mark_of(member.label, member.tone), size=size, cli=member.cli)
         if way == "asks":  # at its side: its words are over it or under it
             draw_question(p, QPointF(spot.x() - r - 3.0, spot.y() - r * 0.2), clamp(r / 16.0) * 2.0 + 5.0)
         if member.unread:
@@ -1724,15 +1759,49 @@ class TeamGraph(QWidget):
             p.drawText(QRectF(badge.x() - 7, badge.y() - 7, 14, 14), Qt.AlignmentFlag.AlignCenter, str(member.unread))
 
     def draw_alive(self, p: QPainter, member: VM.MemberView, spot: QPointF, grow: float, now: float) -> None:
-        """What moves of a member's face, over it (full motion): its eyes, its turning ring."""
-        way = face_of(member)
-        r, reach, size = self.head_at(member.name, grow)
-        if self.mode != "full" or way not in faces.ALIVE or r <= 0.5:
+        """A member's face while it moves (full motion), over what stands round it: in its pose, going over from the one
+        it had, with its turning ring and its sign."""
+        name, way = member.name, face_of(member)
+        r, reach, size = self.head_at(name, grow)
+        if self.mode != "full" or r <= 0.5 or name not in self.moving():
             return
+        lead, own = self.leads(member), self.colours.get(name, look.TEXT)
+        before, at = self.turned.get(name, ("", -math.inf))
+        since = now - at
+        part = poses.smooth(since / 0.4)
+        shut = part if way == "closed" else 1 - part if before == "closed" else 0.0
+        tint = self.closed_ink(member, shut) if shut else own
+        q = poses.pose(way, name, now, stir=self.stir(now), since=since, **self.letters_of(name, now))
         if way in faces.TURNING:
-            faces.ring(p, spot, reach, way, 255.0, now, size)
-            faces.badge(p, spot, r, way, size=size)
-        faces.eyes(p, spot, r, way, key=member.name, now=now)
+            faces.ring(p, spot, reach, way, 255.0, now, size, cli=member.cli, lead=lead)
+        faces.head(p, spot, r, member.cli, tint, way, lead=lead, q=q, before=before, part=part)
+        faces.eyes(p, spot, r, way, 255 * (1 - 0.2 * shut), q=q, before=before, since=since, ink=tint if way == "closed" else "")
+        if way == "idle":
+            faces.zs(p, spot, r, name, now, 255.0 * self.stir(now))
+        if way != "closed":
+            faces.badge(p, spot, r, way, faces.mark_of(member.label, member.tone), size=size, cli=member.cli)
+
+    def leads(self, member: VM.MemberView) -> bool:
+        return member.lead and not (self.view is not None and self.view.peers)
+
+    def closed_ink(self, member: VM.MemberView, much: float = 1.0) -> str:
+        """The colour of one whose session is closed: its own, duller (much: how far it is there)."""
+        return mixed(self.colours.get(member.name, look.TEXT), look.MUTED, 0.45 * much).name()
+
+    def letters_of(self, name: str, now: float) -> dict:
+        """The message coming to a member or just there, and the one it sends, as poses.pose takes them."""
+        out: dict = {}
+        for flight in self.flights:
+            a, b = self.drawn.get(flight.sender), self.drawn.get(flight.receiver)
+            if a is None or b is None or name not in (flight.sender, flight.receiver):
+                continue
+            far = max(1e-4, math.hypot(b.x() - a.x(), b.y() - a.y()))
+            x, y = (b.x() - a.x()) / far, (b.y() - a.y()) / far
+            if name == flight.receiver and abs(now - flight.lands) < abs(out.get("came", 99.0)):
+                out |= {"came": now - flight.lands, "way": (-x, -y)}
+            elif name == flight.sender and abs(now - flight.start) < abs(out.get("went", 99.0)):
+                out |= {"went": now - flight.start, "out": (x, y)}
+        return out
 
     def draw_label(self, p: QPainter, name: str, words: tuple[QRectF, list[Line]]) -> None:
         """A member's words: a row in the panel's Rows, else lines on a backing."""

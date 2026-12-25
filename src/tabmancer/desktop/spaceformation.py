@@ -36,6 +36,7 @@ PASSES = 160
 SHAPE_PAD = 12.0  # between two heads' boxes in a shape
 BESIDE = 5.0  # and between a shape and those of others
 TITLE = 24.0  # the room a team's name takes over its heads
+NAME_HALF = 100.0  # and to each side of its middle, where the words after it are as long as they mostly are
 RING_MOST, FAN_MOST, TREE_MOST = 16, 7, 6  # more members than this: a second ring, arc, row
 ROW_MOST, COLUMN_MOST = 4, 3  # and two rows or columns, the lead between them
 
@@ -186,6 +187,34 @@ def free_near(dot: Dot, want: Spot, at: Mapping[str, Spot], dots: Mapping[str, D
             if free(spot):
                 return spot
     return want
+
+
+def names_over(at: Mapping[str, Spot], dots: Mapping[str, Dot], far: float = 1.0) -> tuple[dict[str, Spot], dict[str, Dot]]:
+    """The boxes of the teams' names, over the middle of their heads: where, and how large. far: how far out all of it
+    will be seen from (the words keep their size: farther out they take more of the ground)."""
+    teams: dict[str, list[str]] = {}
+    for key in at:
+        if dots[key].team:
+            teams.setdefault(dots[key].team, []).append(key)
+    where, boxes = {}, {}
+    for team, keys in teams.items():
+        x, half = sum(at[k][0] for k in keys) / len(keys), NAME_HALF * far
+        tops = {k: at[k][1] - dots[k].above for k in keys}
+        under = [tops[k] for k in keys if abs(at[k][0] - x) < half + dots[k].half]
+        where[f"name:{team}"] = x, min(under or tops.values())
+        boxes[f"name:{team}"] = Dot(f"name:{team}", team, team, half=half, above=TITLE * far, below=0.0)
+    return where, boxes
+
+
+def off_names(at: Mapping[str, Spot], dots: Mapping[str, Dot], keys: Iterable[str], far: float = 1.0) -> dict[str, Spot]:
+    """Those of these lone heads that stand on a team's name: the nearest free place off it. Only they are told."""
+    names, boxes = names_over(at, dots, far)
+    now, every, out = {**at, **names}, {**dots, **boxes}, {}
+    for key in sorted(k for k in keys if not dots[k].team and dots[k].pinned is None):
+        over = next((spot for name, spot in names.items() if overlap(at[key], dots[key], spot, boxes[name]) is not None), None)
+        if over is not None:
+            now[key] = out[key] = free_near(dots[key], at[key], now, every, away=over)
+    return out
 
 
 # --- a team's cloud ----------------------------------------------------------------------------------------------
@@ -374,6 +403,7 @@ def lay_out(dots: list[Dot], talks: Mapping[tuple[str, str], int], size: Spot, *
     if (you := next((d for d in dots if d.you), None)) is not None:
         out[you.key] = yours(you, fixed | out, every, talks, (half_w - OWN[0], half_h - OWN[1]))
     out |= make_room(fixed | out, {k: every[k] for k in fixed.keys() | out.keys()}, fixed)
+    out |= off_names(fixed | out, every, out, max(1.0, more))
     return {k: spot for k, spot in out.items() if k not in fixed}
 
 
@@ -747,6 +777,7 @@ def plan(dots: list[Dot], homes: dict[str, Home], standing: Mapping[str, Spot], 
                                                               max(abs(y) for _, y in out.values()) + 70.0))
             else:
                 out[dot.key] = beside(dot, out, every, away, cluster)
+                out |= off_names(out, every, [dot.key], 1.2)
         settle(homes, out, every, [d.key for d in fresh], by)
     for dot in dots:
         if dot.pinned is not None:

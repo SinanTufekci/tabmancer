@@ -565,3 +565,60 @@ def test_the_lines_bow_for_where_the_heads_will_stand_not_for_where_they_set_out
     space.grab()
     assert chosen.items() <= space.bows.items()
     assert settled == space.bows and drawn == pytest.approx(settled)  # the lines between teams too
+
+
+# --- the teams' names ----------------------------------------------------------------------------------------------
+
+
+def on_the_names(space):
+    """Which heads stand on a team's name as it is drawn."""
+    space.grab()
+    out = set()
+    for box in (box.adjusted(G.HALO, G.HALO, -G.HALO, -G.HALO) for box in space.labels.values()):
+        for n in space.space.alive():
+            at, r = space.to_screen(n.x, n.y), n.radius * space.cam.s
+            if box.adjusted(-r, -r, r, r).contains(at):
+                out.add(n.key)
+    return out
+
+
+def test_a_lone_head_on_a_teams_name_goes_to_the_nearest_place_off_it_and_nobody_else_moves():
+    dots = {d.key: d for d in [F.Dot("shop/lead", "lead", "shop", lead=True), F.Dot("shop/api", "api", "shop"),
+                               F.Dot("/on", "on"), F.Dot("/off", "off"), F.Dot("/pin", "pin", pinned=(60.0, -30.0))]}
+    at = {"shop/lead": (0.0, 0.0), "shop/api": (100.0, 0.0), "/on": (-30.0, -55.0), "/off": (0.0, 300.0), "/pin": (60.0, -30.0)}
+    moved = F.off_names(at, dots, at)
+    assert set(moved) == {"/on"} and math.dist(moved["/on"], at["/on"]) < 160
+    names, boxes = F.names_over(at, dots)
+    assert F.overlap(moved["/on"], dots["/on"], names["name:shop"], boxes["name:shop"]) is None
+    assert not any(F.overlap(moved["/on"], dots["/on"], spot, dots[k]) for k, spot in at.items() if k != "/on")
+
+
+@pytest.mark.parametrize("size", [(1130, 610), (1660, 920)])
+def test_nobody_laid_out_stands_on_a_teams_name(size):
+    for few in (3, 6, 9):
+        clock = [100.0]
+        space = G.GraphSpace(now=lambda clock=clock: clock[0])
+        space.set_canvas_mode(True)
+        space.set_motion("still")
+        space.resize(*size)
+        space.show()
+        space.set_members([*team("shop", "api", "ui", "tests"), *team("space-overhaul", "a", "b", "c", "d"), *team("docs", "site"),
+                           *alone(*(f"a longer name {i}" for i in range(few)))])
+        space.fit()
+        clock[0] += 3
+        assert not on_the_names(space)
+
+
+def test_a_head_put_where_a_name_was_stays_and_the_name_goes_elsewhere():
+    space = made([*team("shop", "api", "ui"), *alone("login")])[0]
+    space.set_motion("still")
+    space.grab()
+    box = space.labels["shop"]
+    spot = space.to_world(box.center())
+    space.space.put({"/s-login": spot})
+    space.changed()
+    space.clear_ways()
+    node = space.space.nodes["/s-login"]
+    node.x, node.y = spot
+    assert space.space.place_of("/s-login") == pytest.approx(spot)
+    assert "/s-login" not in on_the_names(space) and space.labels["shop"] != box
