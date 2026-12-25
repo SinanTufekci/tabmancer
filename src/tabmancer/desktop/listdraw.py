@@ -14,6 +14,7 @@ from .. import rowwords
 from . import faces, look, signs, spaceacts
 from .listrows import FOOT, GAP, HEAD_H, LINE_H, RANK, TEAM_H, Columns, Head, Row, Second, count_words
 from .paint import ASK, clamp, mixed, tinted
+from .poses import Pose, pose
 
 HUE = {"needs": look.RED, "asks": ASK, "waiting": look.GREEN, "working": look.BLUE, "aside": look.CYAN,
        "stopped": look.AMBER, "idle": look.QUIET, "closed": look.QUIET}
@@ -460,33 +461,49 @@ def _second(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
 # --- its faces ----------------------------------------------------------------------------------------------
 
 
-def draw_face(p: QPainter, seat: Seat, tint: str, now: float | None = None, *, mark: str = "", awake: bool = False,
-              alpha: float = 1.0, **pose) -> None:
-    """A face with its ring and sign, standing still without `now`. awake: a closed one that is ticked, to be opened."""
-    head, at, r = seat.head, seat.at, seat.r
-    full = 255.0 * alpha
+def reach_of(seat: Seat) -> tuple[float, float]:
+    """How far its ring is from its middle, and how large its lines are against Space's."""
+    size = seat.r / 13.0
+    return faces.ring_at(seat.r, seat.head.cli, size), size * 1.05
+
+
+def draw_round(p: QPainter, seat: Seat, mark: str = "", alpha: float = 1.0) -> None:
+    """What stands still round a face: its ring where that does not turn, else the track under it; its sign."""
+    head = seat.head
+    if not head.opened or head.state == "idle":
+        return
+    reach, size = reach_of(seat)
+    draw = faces.track if head.state in faces.TURNING else faces.ring
+    draw(p, seat.at, reach, head.state, 255 * alpha, size=size, cli=head.cli, lead=head.lead)
+    if head.state in ("needs", "waiting", "stopped", "aside"):
+        faces.badge(p, seat.at, seat.r, head.state, mark, 255 * alpha, size, cli=head.cli)
+
+
+def draw_face(p: QPainter, seat: Seat, tint: str, now: float | None = None, *, q: Pose | None = None, awake: bool = False,
+              alpha: float = 1.0, before: str = "", since: float = 99.0) -> None:
+    """The face, and its ring where that turns: what a beat draws again. now, q: the moment and how it holds itself then
+    (None: it stands still). awake: a closed one that is ticked, to be opened. before: the state it had, since seconds ago."""
+    head, at, r, full = seat.head, seat.at, seat.r, 255.0 * alpha
     if not head.opened and not awake:
         faces.closed(p, at, r, head.cli, tint, full, seen=r, lead=head.lead)
         return
     state = head.state if head.opened else "waiting"
-    size = r / 13.0
-    ringed = head.opened and state != "idle"
-    reach = faces.ring_at(r, head.cli, size)
-    if ringed:
-        if now is not None:
-            faces.track(p, at, reach, state, full, size * 1.05, cli=head.cli, lead=head.lead)
-        faces.ring(p, at, reach, state, full, now, size * 1.05, cli=head.cli, lead=head.lead)
-    if not faces.head(p, at, r, head.cli, tint, state, full, lead=head.lead, seen=r, **pose):
-        faces.eyes(p, at, r, state, full, key=seat.key, now=now, seen=r, **{k: v for k, v in pose.items() if k != "part"})
-    if ringed and state in ("needs", "waiting", "stopped", "aside"):
-        faces.badge(p, at, r, state, mark, full, size * 1.05, cli=head.cli)
+    if head.opened and state in faces.TURNING:
+        reach, size = reach_of(seat)
+        faces.ring(p, at, reach, state, full, now or 0.0, size, cli=head.cli, lead=head.lead)
+    if not faces.head(p, at, r, head.cli, tint, state, full, lead=head.lead, seen=r, q=q, before=before,
+                      part=clamp(since / 0.4)):
+        faces.eyes(p, at, r, state, full, key=seat.key, now=now, seen=r, q=q, before=before, since=since)
 
 
 def draw_faces(p: QPainter, row: Row, box: QRectF, see: See, now: float | None = None) -> None:
+    """All of a row's, with what is round them."""
     p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
     tint = see.tint(row) if row.kind != "group" else ""
     for seat in seats(row, box, see.columns):
-        draw_face(p, seat, tint, now, awake=row.text("sel") == "[x]")
+        draw_round(p, seat)
+        q = pose(seat.head.state, seat.key, now, seen=seat.r) if now is not None and seat.head.opened else None
+        draw_face(p, seat, tint, now, q=q, awake=row.text("sel") == "[x]")
 
 
 def draw_names(p: QPainter, box: QRectF, see: See) -> None:
