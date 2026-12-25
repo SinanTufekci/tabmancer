@@ -84,6 +84,9 @@ much more closely.
 - **The panels beside Space speak its colours.** One waiting for your next message was red in Projects and in the
   panel and green in Space; now it is green in all of them, red is one that needs you, blue one at work. Beside the
   table they keep the table's.
+- **Words you typed for one session no longer go to another.** Left unsent in the box while you picked another session,
+  they were sent to that one at `Enter`. Now they stay with the session they were written to, and are there again when
+  you come back to it; a reply that is refused stays in the box.
 - **The side panels glide in and out** in a sixth of a second; not in calm mode or with motion off. The minimap no longer
   covers a panel: where there is no free place at a side it stays away until there is one.
 

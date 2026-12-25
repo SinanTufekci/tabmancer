@@ -1421,8 +1421,8 @@ class MainWindow(QMainWindow):
             if woken is not None:
                 extras.insert(0, ("wake", woken.label if not woken.why else f"{woken.label} (not now)", woken.tip))
         self.drawer.set_extra_actions(extras)
-        if key and self.workspace_mode == "canvas" and self.canvas.preview_open:
-            self._sync_right_hud(key)  # another picked in the list: the reply goes to that one
+        if self.workspace_mode == "canvas" and self.canvas.preview_open:
+            self._sync_right_hud(key or "")  # another picked in the list: the reply goes to that one; none: to nobody
 
     def _drawer_extra_action(self, action_id: str) -> None:
         snap = self.snap
@@ -1941,6 +1941,7 @@ class MainWindow(QMainWindow):
                 self._drawer_dirty = False
                 self.show_pick(self.picked_now())
             self.canvas.open_preview()
+            self._sync_right_hud(self.picked_now())  # picked while it was closed
         else:
             dock = self.docks["Preview"]
             dock.show()
@@ -3660,9 +3661,9 @@ class MainWindow(QMainWindow):
                     placeholder = f"Message {team_name} lead…"
                 else:
                     placeholder = f"Message {team_name} lead (opens in new tab)…"
-                self.canvas.right_hud.set_target(f"Team {team_name}", can_reply=True, placeholder=placeholder)
+                self.canvas.right_hud.set_target(f"Team {team_name}", can_reply=True, placeholder=placeholder, key=key)
             else:
-                self.canvas.right_hud.set_target(f"Team {team_name}", can_reply=False)
+                self.canvas.right_hud.set_target(f"Team {team_name}", can_reply=False, key=key)
             return
         session = snap.sessions.get(key)
         if session is None:
@@ -3678,9 +3679,9 @@ class MainWindow(QMainWindow):
                 placeholder = f"Send to {title} (or focus tab)…"
             else:
                 placeholder = f"Write prompt (copies & focuses {title}'s tab)…"
-            self.canvas.right_hud.set_target(title, can_reply=True, placeholder=placeholder)
+            self.canvas.right_hud.set_target(title, can_reply=True, placeholder=placeholder, key=key)
         else:
-            self.canvas.right_hud.set_target(title, can_reply=True,
+            self.canvas.right_hud.set_target(title, can_reply=True, key=key,
                                              placeholder=f"Reply to {title} (opens in new tab)…")
 
     def sync_canvas_minimap(self, force: bool = False) -> None:
@@ -4107,12 +4108,13 @@ class MainWindow(QMainWindow):
         """Inline Quick Reply inside RightHud: deliver directly over team bus (bus members), type into
         running Claude/Antigravity console (or copy + focus tab without losing text), or resume closed session."""
         snap = self.snap
-        picked = self.picked_now()
-        if snap is not None and picked.startswith(VM.TEAM_CARD):
-            session = self._team_lead_session(picked[len(VM.TEAM_CARD):])
+        whose = self.canvas.right_hud.key  # the card it was written to, whatever is picked by now
+        if snap is not None and whose.startswith(VM.TEAM_CARD):
+            session = self._team_lead_session(whose[len(VM.TEAM_CARD):])
         else:
-            session = snap.sessions.get(picked) if snap is not None else None
+            session = snap.sessions.get(whose) if snap is not None else None
         if session is None:
+            self.canvas.right_hud.put_back(whose, words)
             self.say("Pick a session first to send a prompt.")
             return
         if session.status is Status.RUNNING:
@@ -4147,6 +4149,7 @@ class MainWindow(QMainWindow):
             return
         refused = prompting.refusal(session)
         if refused:
+            self.canvas.right_hud.put_back(whose, words)
             self.say_note(refused, 6, "warning")
             return
         self.writing_to = session

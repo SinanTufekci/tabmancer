@@ -292,6 +292,71 @@ def test_send_lights_up_when_there_are_words_and_they_stay(qapp, win):
     assert accent not in hud.send_btn.styleSheet()
 
 
+def test_words_written_to_one_session_are_never_sent_to_another(qapp, win, monkeypatch):
+    hud, box = win.canvas.right_hud, win.canvas.right_hud.reply_input
+    tests, api, lone = member(win, "tests"), member(win, "api"), titled(win, "Rate limiting")
+    monkeypatch.setattr(win, "demo", False)
+    monkeypatch.setattr(win, "_bus_member", lambda sid: ("shop", {tests: "tests", api: "api"}.get(sid, "lead")))
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(main.teambus, "send", lambda team, who, to, words, **more: sent.append((to, words)))
+    win.pick_member("shop", tests)
+    box.setText("use the test key")
+    for team, key in (("shop", api), ("", lone)):
+        win.pick_member(team, key)
+        assert box.text() == ""
+        QTest.keyClick(box, Qt.Key.Key_Return)
+    win.pick_team("shop")
+    assert box.text() == "" and sent == []  # a team's card is one of its own, though its lead reads it
+    box.setText("to the lead")
+    win.canvas.close_preview()
+    win.pick_member("shop", tests)
+    assert box.text() == "use the test key"  # with its own session again
+    QTest.keyClick(box, Qt.Key.Key_Return)
+    assert sent == [("tests", "use the test key")] and box.text() == ""
+    win.pick_team("shop")
+    assert box.text() == "to the lead"
+    QTest.keyClick(box, Qt.Key.Key_Return)
+    assert sent[1:] == [("lead", "to the lead")]
+    win.pick_member("shop", tests)
+    win.pick_team("shop")
+    assert box.text() == "" and hud.drafts == {}  # sent: nothing of it is kept
+
+
+def test_the_reply_goes_to_the_card_the_box_names_even_when_the_pick_has_moved(qapp, win, monkeypatch):
+    tests, sent = member(win, "tests"), []
+    monkeypatch.setattr(win, "demo", False)
+    monkeypatch.setattr(win, "_bus_member", lambda sid: ("shop", "tests") if sid == tests else ("shop", "another"))
+    monkeypatch.setattr(main.teambus, "send", lambda team, who, to, words, **more: sent.append(to))
+    win.pick_member("shop", tests)
+    monkeypatch.setattr(win, "picked_now", lambda: member(win, "api"))
+    win.canvas.right_hud.reply_input.setText("go on")
+    QTest.keyClick(win.canvas.right_hud.reply_input, Qt.Key.Key_Return)
+    assert sent == ["tests"]
+
+
+def test_opened_by_its_key_the_box_is_the_picked_ones(qapp, win):
+    win.canvas.set_mode("list")
+    win.pick_member("shop", member(win, "tests"))
+    win.canvas.right_hud.reply_input.setText("for tests")
+    win.canvas.close_preview()
+    lone = titled(win, "Compare three")
+    win.table.show_key(lone)
+    turns(qapp)
+    win.expand()
+    hud = win.canvas.right_hud
+    assert win.canvas.preview_open and win.drawer.key == hud.key == lone
+    assert hud.reply_input.text() == "" and "ml-experiments" in hud.reply_input.placeholderText()
+
+
+def test_refused_words_stay_in_the_box(qapp, win, monkeypatch):
+    key = titled(win, "Compare three")
+    win.pick_member("", key)
+    monkeypatch.setattr(main.prompting, "refusal", lambda session: "not now")
+    win.canvas.right_hud.reply_input.setText("try again")
+    QTest.keyClick(win.canvas.right_hud.reply_input, Qt.Key.Key_Return)
+    assert win.canvas.right_hud.reply_input.text() == "try again"
+
+
 class Heard(QObject):
     """The resizes a widget gets."""
 

@@ -1142,6 +1142,8 @@ class RightHud(GlassCard):
         self.setObjectName("canvas-right-hud")
 
         self.target = ""  # whose it is, as its reply says it
+        self.key = ""  # the card its reply goes to: a session's id, or a team's card
+        self.drafts: dict[str, str] = {}  # a card -> the words written to it and not sent yet
         col = QVBoxLayout(self)
         col.setContentsMargins(14, 12, 14, 12)
         col.setSpacing(8)
@@ -1215,8 +1217,14 @@ class RightHud(GlassCard):
             self.send_btn.setStyleSheet(look.button_qss("primary" if lit else "secondary", self.accent, pad="4px 12px")
                                         + ("" if lit else quiet))
 
-    def set_target(self, title: str, can_reply: bool = True, placeholder: str = "") -> None:
+    def set_target(self, title: str, can_reply: bool = True, placeholder: str = "", key: str = "") -> None:
+        """Whose panel it is: words not sent yet stay with the card they were written to, and are there again with it."""
         self.target = title
+        if key != self.key:
+            words, had = self.reply_input.text(), self.key
+            self.key = key
+            self.reply_input.setText(self.drafts.pop(key, ""))
+            self.put_back(had, words)
         self.reply_frame.setVisible(can_reply)
         if placeholder:
             self.reply_input.setPlaceholderText(placeholder)
@@ -1226,12 +1234,21 @@ class RightHud(GlassCard):
             return True
         return super().eventFilter(watched, event)
 
+    def put_back(self, key: str, words: str) -> None:
+        """Words not sent, or refused: in the box while their card is here, else kept for it."""
+        if not key or not words.strip():
+            return
+        if key == self.key:
+            self.reply_input.setText(words)
+        else:
+            self.drafts[key] = words
+
     def _send(self) -> None:
         words = self.reply_input.text().strip()
         if not words:
             return
         self.reply_input.clear()
-        self.reply_sent.emit(words)
+        self.reply_sent.emit(words)  # to the card of key
 
 
 class BottomHud(GlassCard):
