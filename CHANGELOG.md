@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 **From 0.3.5 or older, update by hand this once: do not press its "Update now".** On Windows it can lose tabmancer's
 commands (uv) or tabmancer itself (pip). Close tabmancer, and terminals in which a team listens, then run the one you
