@@ -37,7 +37,13 @@ class Member:
     def is_(self, status: str, **more: str) -> None:
         written = self.pid_file.with_suffix(".new")
         written.write_text(json.dumps({"pid": 4242, "sessionId": SID, "status": status, **more}), encoding="utf-8")
-        os.replace(written, self.pid_file)
+        for left in reversed(range(100)):
+            try:
+                return os.replace(written, self.pid_file)
+            except PermissionError:  # Windows: the hook reads it at this very moment
+                if not left:
+                    raise
+                time.sleep(0.01)
 
     def says(self, *records: dict) -> None:
         with self.transcript.open("a", encoding="utf-8") as file:
