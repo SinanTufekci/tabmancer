@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 from .. import teams
 from . import look
 from .msglanes import Lanes, is_broadcast
+from .panelparts import Face
 from .widgets import cut, text_label
 
 PAGE = 20  # lines shown at first, and more each time the Preview is scrolled to its end
@@ -51,9 +52,9 @@ class History(QWidget):
         self.me: str | None = None  # on a member's card, the member
         self.shown = PAGE
         box = QVBoxLayout(self)
-        box.setContentsMargins(0, 6, 0, 0)
+        box.setContentsMargins(0, 8, 0, 0)
         box.setSpacing(6)
-        self.heading = text_label(HEADING, look.MUTED, 8.5, bold=True)
+        self.heading = text_label(HEADING, look.MUTED, 7.6, bold=True, mono=True)
         box.addWidget(self.heading)
         self.lanes = Lanes()
         box.addWidget(self.lanes)
@@ -61,13 +62,14 @@ class History(QWidget):
         box.addWidget(self.nothing)
 
     def set(self, team: str, said: list[teams.Message], colours: dict[str, str],
-            now: datetime | None = None, me: str | None = None) -> None:
+            now: datetime | None = None, me: str | None = None, faces: dict[str, Face] | None = None) -> None:
         """A team's messages, oldest first as the team keeps them; with me, only those to or from that member
         (a broadcast by another too). Another team or member starts at PAGE again."""
         if (team, me) != (self.team, self.me):
             self.team, self.me, self.shown = team, me, PAGE
         self.said = [m for m in said if me is None or mine(m, me)]
         self.colours = dict(colours)
+        self.lanes.set_faces(faces or {})
         self.draw(now)
 
     def more(self, now: datetime | None = None) -> bool:

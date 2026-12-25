@@ -118,6 +118,7 @@ def test_canvas_space_list_switch_contextual_preview_and_classic_toggle(qapp, wo
         # Clicking blank canvas space dismisses contextual preview cleanly
         win.teams.space.background_clicked.emit()
         qapp.processEvents()
+        win.canvas.settle_panels()  # out to its edge
         assert not win.canvas.preview_open and win.canvas.right_hud.isHidden()
 
         # Picking again and pressing Esc (back) closes preview without closing window

@@ -138,6 +138,7 @@ from . import (
     limit,
     look,
     newsession,
+    panelpeople,
     peek,
     teamgraph,
     teamkeysdialogs,
@@ -692,6 +693,7 @@ class MainWindow(QMainWindow):
         self.drawer.act.connect(self.run_key)
         self.drawer.extra_action.connect(self._drawer_extra_action)
         self.drawer.summarizer = self.summarizer  # the summaries it shows, and the ones being written
+        self.drawer.faces = partial(panelpeople.faces_for, self.teams.space)  # as Space has them
         self.rail.projects.picked.connect(self.set_project)
         self.rail.projects.face_picked.connect(self.canvas_face_picked)
         self.teams.faces_worn.connect(self.rail.set_faces)
@@ -747,6 +749,7 @@ class MainWindow(QMainWindow):
         self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
         self.canvas.top_hud.search_changed.connect(self.words_changed)
         self.canvas.top_hud.search_closed.connect(self.back_to_board)
+        self.canvas.set_motion(teamgraph.motion())
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
         self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
@@ -1418,6 +1421,8 @@ class MainWindow(QMainWindow):
             if woken is not None:
                 extras.insert(0, ("wake", woken.label if not woken.why else f"{woken.label} (not now)", woken.tip))
         self.drawer.set_extra_actions(extras)
+        if key and self.workspace_mode == "canvas" and self.canvas.preview_open:
+            self._sync_right_hud(key)  # another picked in the list: the reply goes to that one
 
     def _drawer_extra_action(self, action_id: str) -> None:
         snap = self.snap
@@ -2306,6 +2311,7 @@ class MainWindow(QMainWindow):
         move as it says now."""
         self.teams.set_motion(teamgraph.motion())
         self.table.set_motion(teamgraph.motion())
+        self.canvas.set_motion(teamgraph.motion())
         self.pet.set_motion(teamgraph.motion())
         if self._update_card is not None:
             self._update_card.set_motion(teamgraph.motion(), self.pet.way != "away")
@@ -3075,13 +3081,13 @@ class MainWindow(QMainWindow):
             canvas = self.canvas
             at = canvas.mapTo(self, QPoint(0, 0))
             right, floor, top = canvas.width() - MARGIN, canvas.height() - MARGIN, SKY_TOP
-            if canvas.right_hud.isVisibleTo(canvas):
-                right = canvas.right_hud.x() - MARGIN
+            if canvas.preview_open:
+                right = canvas.slides[canvas.right_hud].at.x() - MARGIN  # where it stands, not where it glides now
             for bar in (canvas.zoom_hud, canvas.bottom_hud, canvas.many_hud):
                 if bar.isVisibleTo(canvas) and bar.x() < right and bar.geometry().right() > right - card.wide:
                     floor = min(floor, bar.y() - MARGIN)
             up = canvas.activity_hud
-            if up.isVisibleTo(canvas) and up.geometry().right() > right - card.wide:
+            if up.isVisibleTo(canvas) and not canvas.preview_open and up.geometry().right() > right - card.wide:
                 top = up.geometry().bottom() + 1 + MARGIN
             if canvas.mode != "space":
                 top = floor
@@ -3236,6 +3242,7 @@ class MainWindow(QMainWindow):
             self.dock_boxes["Tokens"].addWidget(self.token_panel)
             self.dock_boxes["Teams"].addWidget(self.teams)
             self.dock_boxes["Preview"].addWidget(self.drawer)
+            self.drawer.set_corner(0)
             for w in (self.sessions_shown, self.rail, self.token_panel, self.teams, self.drawer):
                 w.show()
             for name, dock in self.docks.items():
@@ -3488,8 +3495,9 @@ class MainWindow(QMainWindow):
                     state is not None
                     and actions.start_team(state.team, self.members_now(state), self.front.recent()).launches
                 )
+                face = panelpeople.pressing(panelpeople.faces_for(self.teams.space, snap, VM.TEAM_CARD + tv.name))
                 items.append(ActivityItem(tv.name, f"Team {tv.name}", sub, colour, "team", is_team=True,
-                                          tooltip=tip, can_start=can_start))
+                                          tooltip=tip, can_start=can_start, face=face))
                 shown_team_sids.update(m.session for m in tv.members if m.session)
             # Priority 2: Actionable / recent sessions (waiting, limit, cut off, then recent)
             ordered = sorted(
@@ -3501,10 +3509,15 @@ class MainWindow(QMainWindow):
                     -s.last_active.timestamp(),
                 ),
             )
+            more = [tv.name for tv in active_teams[2:]]  # after the four: who wants something too
             for s in ordered:
-                if len(items) >= 4:
-                    break
                 if s.session_id in shown_team_sids:
+                    continue
+                if len(items) >= 4:
+                    if s.session_id not in team_by_sid and (
+                            VM.at_limit(s) or s.status is Status.LIMIT
+                            or (s.exit is Exit.RUNNING and VM.state_of(s)[2] < 2)):
+                        more.append(s.project or actions.clip(s.title, 22))
                     continue
                 if s.exit is Exit.RUNNING:
                     st_words, tone = VM.state_of(s)[:2]
@@ -3522,8 +3535,9 @@ class MainWindow(QMainWindow):
                 title = proj or actions.clip(s.title, 22)
                 sub = f"{clean_st} · {s.title}" if s.title and s.title != title else clean_st
                 tip = "\n".join(p for p in (f"{title} · {clean_st}", s.title, s.cwd) if p)
-                items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active), tooltip=tip))
-            self.canvas.activity_hud.set_items(items)
+                face = next(iter(panelpeople.faces_for(self.teams.space, snap, s.session_id)), None)
+                items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active), tooltip=tip, face=face))
+            self.canvas.activity_hud.set_items(items, more)
         if snap is not None and self.workspace_mode == "canvas":
             self.canvas.layout_huds()
             self.sync_canvas_minimap(force=True)
@@ -3631,6 +3645,10 @@ class MainWindow(QMainWindow):
 
     def _sync_right_hud(self, key: str) -> None:
         snap = self.snap
+        team = key[len(VM.TEAM_CARD):] if key.startswith(VM.TEAM_CARD) else ""
+        if snap is not None and not team:
+            team = member_ids(snap.team_states).get(key, ("", ""))[0]
+        self.canvas.activity_hud.set_picked(team or key)
         if snap is None or not key:
             self.canvas.right_hud.set_target("Preview", can_reply=False)
             return

@@ -1083,7 +1083,7 @@ def test_the_drawer_shows_a_teams_card_and_its_buttons_wait_for_the_window(qapp,
     member = view.members[0]  # done for now, a keep-warm sleep keeping its cache: said till when
     member.warm_until = datetime(2026, 11, 27, 14, 32)
     side.show_team(snap, view.name)
-    assert f"{member.name}  ·  {member.label} · warm to 14:32  ·  " in side.plain()
+    assert f"{member.name}  ·  {member.label} · warm to 14:32" in side.plain()
 
 
 def test_the_windows_words_are_in_the_ui_family_and_its_clock_in_mono(qapp, window):
@@ -1117,7 +1117,7 @@ def test_the_drawers_buttons_wrap_where_the_panel_is_too_narrow_for_three(qapp, 
         assert shown.board.reveal(team)
         qapp.processEvents()
         room = side.viewport().width()
-        widths = [made.sizeHint().width() for made in side.made]
+        widths = [made.sizeHint().width() for made in side.made if not made.quiet]  # Delete team: under them
         most = drawer.fitting(widths, room - margins.left() - margins.right(), side.grid.horizontalSpacing())
         assert side.per_row == most and side.widget().width() <= room  # its lines wrap in the panel
         for made in side.made:
@@ -1138,13 +1138,13 @@ def test_the_preview_shows_no_team_picture_and_starts_at_the_teams_words(qapp, w
     name = shown.snap.view.teams[0].name
     assert shown.reveal(VM.TEAM_CARD + name)
     qapp.processEvents()
-    assert side.key == VM.TEAM_CARD + name and column.itemAt(0).widget() is side.status
+    assert side.key == VM.TEAM_CARD + name and column.itemAt(0).widget() is side.top
     listed = {s.session_id for s in shown.shown()}
     session = next(session for session in shown.snap.team_states[name].sessions.values()
                    if session is not None and session.session_id in listed)
     assert shown.reveal(session.session_id)  # one of its members: its session's words, as any other's
     qapp.processEvents()
-    assert side.key == session.session_id and column.itemAt(0).widget() is side.status
+    assert side.key == session.session_id and column.itemAt(0).widget() is side.top
     assert side.facts_heading.isVisible()
 
     def room():

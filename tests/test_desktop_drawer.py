@@ -1,5 +1,5 @@
-"""The Preview's buttons (desktop/drawer.py), look 2: raised on the card with small corners and no border, a
-shade lighter under the mouse, and the one Enter does in the accent.
+"""The Preview's buttons (desktop/drawer.py), look 2: raised on the card with small corners, a shade lighter
+under the mouse; the one Enter does stands a shade lighter too: the accent is for what is picked.
 Skipped without the desktop extra (pip install "tabmancer[desktop]")."""
 
 import importlib
@@ -39,7 +39,7 @@ def side(qapp):
     qapp.processEvents()
 
 
-def test_the_button_enter_runs_is_the_accent_one(qapp, side):
+def test_the_button_enter_runs_stands_out_and_is_not_orange(qapp, side):
     side.why = {"Enter": None, "s": None, "h": "not in the window yet"}  # the window does the first two
     side.offer([("Enter", "Open"), ("s", "Summary"), ("h", "Hand over")])
     assert [made.property("primary") for made in side.made] == [True, False, False]
@@ -49,7 +49,7 @@ def test_the_button_enter_runs_is_the_accent_one(qapp, side):
         picture = made.grab().toImage()
         return picture.pixelColor(4, picture.height() // 2).name()
 
-    assert ground(side.made[0]) == QColor(ACCENT).name()  # filled with it
+    assert ground(side.made[0]) == look.LIFTED.lower() != QColor(ACCENT).name()
     assert ground(side.made[1]) == look.RAISED.lower()
     assert ground(side.made[2]) == look.HOVER.lower()  # one it cannot do: sunk back toward the card
     side.why = {"Enter": "not in the window yet"}
@@ -58,12 +58,14 @@ def test_the_button_enter_runs_is_the_accent_one(qapp, side):
     assert ground(side.made[0]) == look.HOVER.lower()  # an Enter it cannot do is not lit
 
 
-def test_the_buttons_sheet_is_look_2s(side):
-    sheet = side.widget().styleSheet()
-    assert f"background: {look.RAISED}" in sheet and f"border: 1px solid {look.LINE}" in sheet
-    assert f"border-radius: {look.RADIUS_SMALL}px" in sheet
-    assert f"QPushButton#drawerbutton:hover {{ background: {look.LIFTED}; }}" in sheet
-    assert f'QPushButton#drawerbutton[primary="true"] {{ background: {ACCENT}; color: {look.CARD}; }}' in sheet
+def test_nothing_in_the_panel_is_orange_by_itself(qapp, side):
+    side.why = {key: None for key in ("Enter", "s", "Del")}
+    side.offer([("Enter", "Open"), ("s", "Summary"), ("Del", "Delete team…")])
+    side.set_extra_actions([("key:r", "Rename  r", "")])
+    qapp.processEvents()
+    picture = side.grab().toImage()
+    accent = QColor(ACCENT)
+    assert not any(picture.pixelColor(x, y) == accent for x in range(0, picture.width(), 2) for y in range(picture.height()))
 
 
 @pytest.fixture
@@ -95,7 +97,7 @@ def test_a_button_is_its_picture_then_its_words(font, side):
     assert [made.text() for made in side.made] == ["Open  Enter", "Summary  s", "Pin  f"]  # words kept
     assert all(not made.icon().isNull() for made in side.made)
     assert all(made.iconSize() == PICTURE for made in side.made)  # with air
-    assert glyph_colours(side.made[0], QIcon.Mode.Normal) == {look.CARD}  # on the accent: dark, as its words
+    assert glyph_colours(side.made[0], QIcon.Mode.Normal) == {look.TEXT}
     assert glyph_colours(side.made[1], QIcon.Mode.Normal) == {look.TEXT}
     assert glyph_colours(side.made[1], QIcon.Mode.Disabled) == {look.DIM}  # a button that cannot: dim
     assert drawer.AIR >= 3  # some air at all
@@ -142,8 +144,8 @@ def test_without_the_icon_font_a_button_is_its_words(side, monkeypatch):
 
 
 def test_a_panel_too_narrow_for_the_widest_button_shows_its_words_alone(font, qapp, side):
-    side.why = {key: None for key in ("Enter", "s", "Del")}
-    side.offer([("Enter", "Open"), ("s", "Summary"), ("Del", "Delete team")])
+    side.why = {key: None for key in ("Enter", "s", "h")}
+    side.offer([("Enter", "Open"), ("s", "Summary"), ("h", "Hand team over")])
     side.resize(420, 600)
     qapp.processEvents()
     assert all(not made.icon().isNull() for made in side.made) and side.pictured
@@ -157,14 +159,14 @@ def test_a_panel_too_narrow_for_the_widest_button_shows_its_words_alone(font, qa
     assert all(made.text() for made in side.made)  # the words stay
     assert all(made.mapTo(side.viewport(), QPoint(made.width(), 0)).x() <= room for made in side.made)
     assert side.widget().width() <= room
-    side.resize(190, 600)  # one a row, but the widest fits beside its picture: they stay
+    side.resize(narrow + PICTURE.width() + 12, 600)  # one a row, but the widest fits beside its picture: they stay
     qapp.processEvents()
     assert side.per_row == 1 and side.pictured and all(not made.icon().isNull() for made in side.made)
     side.resize(420, 600)  # room again: the pictures come back
     qapp.processEvents()
     assert side.pictured and all(not made.icon().isNull() for made in side.made)
     side.resize(narrow, 600)
-    side.offer([("Enter", "Open"), ("Del", "Delete team")])  # new buttons while narrow: they are measured again
+    side.offer([("Enter", "Open"), ("h", "Hand team over")])  # new buttons while narrow: they are measured again
     qapp.processEvents()
     assert not side.pictured and all(made.icon().isNull() for made in side.made)
 
@@ -242,7 +244,7 @@ def test_team_in_space_promotes_start_rest_and_extra_actions(qapp, side):
 def test_long_unbroken_metadata_wraps_within_narrow_drawer(qapp, side):
     long_path = "C:/Users/verylongusername/projects/tabmancer/worktrees/feature-super-long-unbroken-branch-name/file.py"
     side.resize(220, 500)
-    side.facts.setText(drawer.rows_html([("dir", long_path), ("branch", "feature/" + "x" * 60)]))
+    side.facts.set(drawer.facts_of([("dir", long_path), ("branch", "feature/" + "x" * 60)]))
     side.said.setText(drawer.rows_html([("said", "https://example.com/" + "segment/" * 8)]))
     qapp.processEvents()
     room = side.viewport().width()
@@ -269,10 +271,10 @@ def test_drawer_shows_hierarchy_headings_and_reflows_extra_pills(qapp, side):
     side.set(snap, "s-1", None, {**why, "r": None})
     side.set_extra_actions([("handover:agy", "Hand over to Antigravity", "Cross-CLI")])
     qapp.processEvents()
-    assert side.actions_heading.text() == "ACTIONS" and side.actions_heading.isVisible()
-    assert side.activity_heading.text() == "ACTIVITY" and side.activity_heading.isVisible()
+    tops = [part.mapTo(side.widget(), QPoint(0, 0)).y()
+            for part in (side.name, side.buttons, side.extra_box, side.talk, side.facts_heading)]
+    assert tops == sorted(tops) and side.before_heading.text() == "BEFORE THAT" and side.before.isVisible()
     assert side.facts_heading.text() == "DETAILS" and side.facts_heading.isVisible()
-    assert side.actions_divider.isVisible() and side.details_divider.isVisible()
     side.show_nothing()
     qapp.processEvents()
-    assert not side.actions_heading.isVisible() and not side.facts_heading.isVisible()
+    assert side.nothing.isVisible() and not side.buttons.isVisible() and not side.facts_heading.isVisible()

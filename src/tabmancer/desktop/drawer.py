@@ -24,23 +24,42 @@ the window does not do that key yet. Three a row, fewer where the panel is too n
 from __future__ import annotations
 
 import functools
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
+from datetime import datetime
 from html import escape
+from itertools import takewhile
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextDocument
-from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from .. import footer, picks, sessionwords, teamkeys, teams, teamwords
+from .. import footer, palette, picks, sessionwords, teamkeys, teams, teamwords
 from .. import viewmodel as VM
 from ..launch import Mode
 from ..sessions import Exit, Session, Status
 from ..store import DashSnapshot
+from ..tokens import human
 from . import look
-from .history import History
+from .history import History, when
+from .paint import ASK
+from .panelparts import (
+    Act,
+    Askers,
+    Crew,
+    CrewLine,
+    CutLabel,
+    Face,
+    FaceBox,
+    Fact,
+    Facts,
+    Fold,
+    Full,
+    Run,
+    lines_of,
+)
 from .summaries import Summarizer
-from .teamgraph import calls, state_line
-from .widgets import facts_html, last_words, text_label, tone_colour
+from .teamgraph import NO_WORDS, calls, counted, question, standing, state_line
+from .widgets import cut, text_label, tone_colour
 
 ROOM = 60  # the preview's room in characters, as the terminal's beside the list (said_rows clips to it)
 MORE = 3  # as much of each as the terminal's preview beside the list shows
@@ -58,6 +77,8 @@ TEAM_BUTTONS = (("a", "toggle_all", "Add members"), ("g", "goal", "Edit goal"),
 TEAM_ENTER = "focus it in Teams"  # what Enter does on a team's card: the Teams panel eases onto it
 TEAM_ENTER_BUTTON = "Focus in Teams"  # its button (the terminal's footer still says Team view: its own)
 PER_ROW = 3  # at most
+QUIET_KEYS = frozenset({"Del"})  # apart from the others and quiet: not a thing done by the way
+PLAIN_NEEDS = frozenset({"", "needs you", "needs your OK"})  # what the block's own heading says already
 # The buttons' pictures, left of their words: Segoe Fluent Icons' glyphs (Windows 11; Segoe MDL2 Assets, Windows
 # 10's, has the same codes), by key. Where neither font is installed (Linux, macOS) a button is its words alone.
 ICON_FAMILIES = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
@@ -141,29 +162,6 @@ def rows_html(rows: list[sessionwords.Row]) -> str:
     return f'<table cellspacing="0" cellpadding="0">{"".join(out)}</table>'
 
 
-def _status_badge_html(cell: sessionwords.Cell, tone: str = "") -> str:
-    """Render a session status cell as a refined semantic tinted pill badge. tone: the session's, over
-    Space: there one whose turn is over is green, and red is one that needs you."""
-    if isinstance(cell, str):
-        words, colour = cell, look.TEXT
-    else:
-        words = "".join(w for w, _ in cell)
-        colour = next((look.colour_of(s, look.TEXT)[0] for _, s in cell if s), look.TEXT)
-    if tone == "your-turn":
-        colour = look.GREEN
-    tone_bg = {
-        look.RED: look.BADGE_DANGER_BG,
-        look.BLUE: look.BADGE_INFO_BG,
-        look.GREEN: look.BADGE_OK_BG,
-        look.AMBER: look.BADGE_WARN_BG,
-        look.CYAN: look.TINT_CYAN,
-    }.get(colour, look.RAISED)
-    return (
-        f'<span style="background:{tone_bg}; color:{colour}; font-weight:600;">'
-        f'&nbsp;●&nbsp;{escape(words.strip())}&nbsp;</span>'
-    )
-
-
 def member_ids(team_states: dict[str, teams.TeamState]) -> dict[str, tuple[str, str]]:
     """The team members' sessions: session id -> (team, member)."""
     return {session.session_id: (name, member) for name, state in team_states.items()
@@ -187,7 +185,7 @@ def detail_of(snap: DashSnapshot, session: Session, members: dict[str, tuple[str
     return sessionwords.detail(session, inputs)
 
 
-def _divider() -> QFrame:
+def _rule() -> QFrame:
     rule = QFrame()
     rule.setFixedHeight(1)
     rule.setFrameShape(QFrame.Shape.NoFrame)
@@ -196,13 +194,36 @@ def _divider() -> QFrame:
 
 
 def _micro_heading(words: str) -> QLabel:
-    lbl = text_label(words, look.DIM, 7.8, bold=True)
-    lbl.setStyleSheet(f"color: {look.DIM}; background: transparent; letter-spacing: 0.7px;")
+    lbl = QLabel(words)
+    lbl.setFont(look.font(7.6, True))
+    lbl.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
     return lbl
 
 
+def plain_words(cell: sessionwords.Cell) -> str:
+    return cell if isinstance(cell, str) else "".join(words for words, _ in cell)
+
+
+def bare(label: str) -> str:
+    """A state's words without the table's sign before them: here the face, or the colour, says it."""
+    return label.lstrip("●▲◐✓‖○×!? ").strip()
+
+
+# What the block under the head is called, by how the session stands (graphspace.Member.state); LAST for any other
+WANTS = {"needs": "NEEDS YOUR OK", "asks": "ASKS YOU", "waiting": "IT SAID, AND WAITS", "working": "DOES NOW",
+         "aside": "IN THE BACKGROUND"}
+LAST = "LAST WORDS"
+SAID_AS = {"First prompt": "You asked", "Last prompt": "Then you"}  # what was said before, in the panel's words
+LINES, FEW_LINES = 5, 2  # of its last words; in a low panel
+LOW = 430  # a panel lower than this, in pixels, is a low one
+LEAST_TALK = 110  # the room the messages keep before the details fold to their line
+NO_TALK = 40  # with less than this left for them the whole panel scrolls as one
+
+
 class Drawer(QScrollArea):
-    """The picked card's preview, and buttons for what acts on it."""
+    """The picked card's preview, and buttons for what acts on it. In this order: whose it is and how it stands, what
+    it wants or said last, the acts, the messages (they scroll by themselves), the details (in a low panel folded to
+    their line)."""
 
     act = Signal(str)  # a button's key: the window runs its action
     extra_action = Signal(str)  # an extra contextual action button's action_id
@@ -214,81 +235,168 @@ class Drawer(QScrollArea):
         self.why: dict[str, str | None] = {}  # a key -> None when the window does it, else why not
         self.default_cap = picks.cap_tokens(picks.default_cap())  # as the terminal reads it, once
         self.summarizer: Summarizer | None = None  # the window's: the summaries shown, the ones being written
+        self.faces: Callable[[DashSnapshot, str], list[Face]] | None = None  # a card's faces, as Space has them (the window's)
         self.key: str | None = None  # the card shown: a session id, or VM.TEAM_CARD + a team's name
         self.modes: Mapping[str, Mode] = {}  # how a session opens, where m changed it (the window's)
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked in the window: Enter opens them
         self.offered: list[tuple[str, str]] = []  # the buttons shown: (key, words)
         self._primary_key = "Enter"
-        self.made: list[QPushButton] = []  # their buttons, in that order
+        self.made: list[Act] = []  # their buttons, in that order
         self._extra_actions: list[tuple[str, str, str]] = []
         self._builtin_extras: list[tuple[str, str, str]] = []
         self._rendered_extras: list[tuple[str, str, str]] = []
-        self.extra_made: list[QPushButton] = []
+        self.extra_made: list[Act] = []
         self.extra_per_row = 0
         self.per_row = 0  # how many a row they are placed (fitting), 0 before they are
-        self.pictures: dict[QPushButton, QIcon] = {}  # the buttons' pictures; none shown where one is too wide
+        self.pictures: dict[Act, QIcon] = {}  # the buttons' pictures; none shown where one is too wide
         self.pictured = True  # the pictures are on the buttons (not while a panel is too narrow for the widest)
         self.rows: tuple[list[sessionwords.Row], list[sessionwords.Row]] = ([], [])  # a session's: said, facts
+        self.reply: sessionwords.Row | None = None  # its last reply, said again among what came before where it is cut above
+        self.before_rows: list[sessionwords.Row] = []
+        self.wanting: list[CrewLine] = []  # a team's: who wants something of you
+        self.head_told = ""  # a team's first line, as the terminal says it (plain)
+        self.opened: bool | None = None  # the details opened or folded by hand; None: by the room there is
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         inside = QWidget()
         inside.setObjectName("drawerinside")
-        inside.setStyleSheet(
-            "QWidget#drawerinside { background: transparent; }"
-            f" QLabel#drawercard {{ background: {look.GLASS}; border: 1px solid {look.SUBLINE};"
-            f" border-radius: {look.RADIUS}px; padding: 7px 9px; }}"
-            f" QPushButton#drawerbutton {{ background: {look.RAISED}; color: {look.TEXT}; border: 1px solid {look.LINE};"
-            f" border-radius: {look.RADIUS_SMALL}px; padding: 5px 8px; }}"
-            f" QPushButton#drawerbutton:hover {{ background: {look.LIFTED}; }}"
-            f" QPushButton#drawerbutton[primary=\"true\"] {{ background: {accent}; color: {look.CARD}; }}"
-            f" QPushButton#drawerbutton:disabled {{ color: {look.DIM}; background: {look.HOVER}; border-color: {look.SUBLINE}; }}"
-            f" QPushButton#drawerextra {{ background: {look.CARD}; color: {look.TEXT}; border: 1px solid {look.LINE};"
-            f" border-radius: {look.RADIUS_SMALL}px; padding: 5px 10px; text-align: left; }}"
-            f" QPushButton#drawerextra:hover {{ background: {look.RAISED}; border-color: {accent}; }}"
-            f" QPushButton#drawerextra:pressed {{ background: {look.HOVER}; }}")
+        inside.setStyleSheet("QWidget#drawerinside, QWidget#drawertalk { background: transparent; }")
         column = QVBoxLayout(inside)
-        column.setContentsMargins(2, 2, 6, 8)
-        column.setSpacing(7)
-        self.status = self.label(column, 8.8)
-        self.name = self.label(column, 11.5, bold=True)
-        self.title = self.label(column, 9.2)
-        self.enter = self.label(column, 8.3)
-        self.actions_divider = _divider()
-        column.addWidget(self.actions_divider)
-        self.actions_heading = _micro_heading("ACTIONS")
-        column.addWidget(self.actions_heading)
-        self.buttons = QWidget()
-        self.grid = QGridLayout(self.buttons)
-        self.grid.setContentsMargins(0, 2, 0, 2)
-        self.grid.setSpacing(6)
-        column.addWidget(self.buttons)
-        self.extra_box = QWidget()
-        self.extra_layout = QGridLayout(self.extra_box)
-        self.extra_layout.setContentsMargins(0, 2, 0, 2)
-        self.extra_layout.setSpacing(6)
-        self.extra_box.hide()
-        column.addWidget(self.extra_box)
-        self.activity_divider = _divider()
-        column.addWidget(self.activity_divider)
-        self.activity_heading = _micro_heading("ACTIVITY")
-        column.addWidget(self.activity_heading)
-        self.said = self.label(column, 8.8)
-        self.said.setObjectName("drawercard")
-        self.history = History()  # a team's messages, under its members
-        self.history.follow(self)
-        self.history.hide()
-        column.addWidget(self.history)
-        self.details_divider = _divider()
-        column.addWidget(self.details_divider)
-        self.facts_heading = _micro_heading("DETAILS")
-        column.addWidget(self.facts_heading)
-        self.facts = self.label(column, 8.8)
-        self.facts.setObjectName("drawercard")
+        column.setContentsMargins(2, 2, 2, 2)
+        column.setSpacing(0)
+        self.make_top(column)
+        self.make_talk(column)
+        self.make_foot(column)
         column.addStretch(1)
         self.setWidget(inside)
         self.show_nothing()
+
+    # --- its parts, from the top ----------------------------------------------------------------------
+
+    def make_top(self, column: QVBoxLayout) -> None:
+        """Whose it is and how it stands, what it wants or said last, and the acts."""
+        self.top = QWidget()
+        box = QVBoxLayout(self.top)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        column.addWidget(self.top)
+        self.nothing = text_label(NOTHING, look.MUTED, 8.8, wrap=True)
+        box.addWidget(self.nothing)
+        person = QHBoxLayout()
+        person.setSpacing(12)
+        self.face = FaceBox()
+        person.addWidget(self.face, 0, Qt.AlignmentFlag.AlignTop)
+        self.who = QVBoxLayout()
+        self.who.setContentsMargins(0, 0, 0, 0)
+        self.who.setSpacing(1)
+        self.name = CutLabel(look.ui_font(12.5, True))
+        self.status = Run()
+        self.title = CutLabel(look.ui_font(9.0), look.MUTED)
+        for part in (self.name, self.status, self.title):
+            self.who.addWidget(part)
+        self.who.addStretch(1)
+        person.addLayout(self.who, 1)
+        box.addLayout(person)
+        self.goal = CutLabel(look.ui_font(9.4), look.TEXT, most=2)
+        self.counts = CutLabel(look.ui_font(8.4), look.MUTED)
+        self.line = QWidget()  # its model, and at the other end how full its context is
+        line = QHBoxLayout(self.line)
+        line.setContentsMargins(0, 4, 0, 4)
+        line.setSpacing(8)
+        self.model = CutLabel(look.ui_font(8.4), look.MUTED)
+        self.context = QLabel()
+        self.context.setFont(look.ui_font(8.4))
+        self.context.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
+        line.addWidget(self.model, 1)
+        line.addWidget(self.context)
+        self.full = Full()
+        self.hint = CutLabel(look.ui_font(8.4), look.AMBER)
+        for part, gap in ((self.goal, 6), (self.counts, 2), (self.line, 0), (self.full, 0), (self.hint, 5)):
+            box.addWidget(Under(part, gap) if gap else part)
+        self.want_rule = Under(_rule(), 10)
+        box.addWidget(self.want_rule)
+        self.want = QFrame()  # its state's colour down its left side
+        self.want.setObjectName("drawerwant")
+        want = QVBoxLayout(self.want)
+        want.setContentsMargins(10, 0, 0, 0)
+        want.setSpacing(2)
+        self.want_head = _micro_heading("")
+        self.want_to = CutLabel(look.ui_font(8.4), look.MUTED)
+        self.want_now = CutLabel(look.ui_font(10.0, True), look.TEXT, most=2)
+        self.want_last = CutLabel(look.ui_font(9.4), look.TEXT, most=LINES)
+        for part in (self.want_head, self.want_to, self.want_now, self.want_last):
+            want.addWidget(part)
+        self.want_box = Under(self.want, 11)
+        box.addWidget(self.want_box)
+        self.askers = Askers()
+        self.askers_box = Under(self.askers, 11)
+        box.addWidget(self.askers_box)
+        self.buttons = QWidget()
+        self.grid = QGridLayout(self.buttons)
+        self.grid.setContentsMargins(0, 12, 0, 0)
+        self.grid.setSpacing(6)
+        box.addWidget(self.buttons)
+        self.enter = CutLabel(look.ui_font(8.2), look.MUTED)
+        self.enter_box = Under(self.enter, 6)
+        box.addWidget(self.enter_box)
+        self.extra_box = QWidget()
+        self.extra_layout = QGridLayout(self.extra_box)
+        self.extra_layout.setContentsMargins(0, 7, 0, 0)
+        self.extra_layout.setSpacing(6)
+        self.extra_box.hide()
+        box.addWidget(self.extra_box)
+
+    def make_talk(self, column: QVBoxLayout) -> None:
+        """What was said: it scrolls by itself, so the head and the acts over it stay in sight."""
+        self.talk_rule = Under(_rule(), 11)
+        column.addWidget(self.talk_rule)
+        self.talk = QScrollArea()
+        self.talk.setWidgetResizable(True)
+        self.talk.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.talk.setFrameShape(QFrame.Shape.NoFrame)
+        self.talk.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.talking = QWidget()
+        self.talking.setObjectName("drawertalk")
+        box = QVBoxLayout(self.talking)
+        box.setContentsMargins(0, 2, 6, 6)  # each part has its air over it; at the right, the scroll bar's room
+        box.setSpacing(5)
+        self.said = self.label(box, 8.8)  # where the filter's words were said, its summary
+        self.said.setContentsMargins(0, 8, 0, 0)
+        self.crew_heading = _micro_heading("MEMBERS")
+        self.crew_heading.setContentsMargins(0, 8, 0, 0)
+        box.addWidget(self.crew_heading)
+        self.crew = Crew()
+        box.addWidget(self.crew)
+        self.history = History()  # a team's messages, under its members; on a member's card those to and from it
+        self.history.follow(self.talk)
+        self.history.follow(self)  # in a panel so low that all of it scrolls as one
+        self.history.hide()
+        box.addWidget(self.history)
+        self.before_heading = _micro_heading("BEFORE THAT")
+        self.before_heading.setContentsMargins(0, 8, 0, 0)
+        box.addWidget(self.before_heading)
+        self.before = self.label(box, 8.8)
+        box.addStretch(1)
+        self.talk.setWidget(self.talking)
+        self.talking.installEventFilter(self)
+        self.top.installEventFilter(self)
+        column.addWidget(self.talk)
+
+    def make_foot(self, column: QVBoxLayout) -> None:
+        self.foot = QWidget()
+        box = QVBoxLayout(self.foot)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(_rule())
+        self.facts_heading = Fold("DETAILS")
+        self.facts_heading.setToolTip("Open or fold the details")
+        self.facts_heading.clicked.connect(self.fold_details)
+        box.addWidget(Under(self.facts_heading, 5))
+        self.facts = Facts()
+        box.addWidget(Under(self.facts, 2))
+        column.addWidget(self.foot)
 
     @staticmethod
     def label(column: QVBoxLayout, size: float, bold: bool = False) -> QLabel:
@@ -298,10 +406,63 @@ class Drawer(QScrollArea):
         column.addWidget(made)
         return made
 
+    # --- the room there is ----------------------------------------------------------------------------
+
+    def fold_details(self) -> None:
+        """Opened, or folded to their line, by hand: so they stay, whatever the room."""
+        self.opened = not self.facts_heading.opened
+        self.fit()
+
+    def fit(self) -> None:
+        """The room shared out: the head, what it wants and the acts have theirs; the messages have what is left, and
+        scroll; the details fold to their line first."""
+        margins = self.widget().layout().contentsMargins()
+        width = self.viewport().width() - margins.left() - margins.right()
+        height = self.viewport().height() - margins.top() - margins.bottom()
+        few = self.viewport().height() < LOW
+        for part, air in ((self.want_rule, 10), (self.want_box, 11), (self.askers_box, 11), (self.talk_rule, 11)):
+            part.layout().setContentsMargins(0, air - 4 if few else air, 0, 0)
+        self.grid.setContentsMargins(0, 8 if few else 12, 0, 0)
+        self.want_last.say(self.want_last.words, most=FEW_LINES if few else LINES)
+        if self.wanting:
+            self.askers.set(self.wanting, self.in_space, most=1 if few else Askers.WORDS)
+        self.say_before(width)
+        said = self.talking.layout().heightForWidth(width) if not self.talk.isHidden() else 0
+        rule = self.talk_rule.sizeHint().height() if said else 0
+        left = height - self.top.layout().heightForWidth(width) - rule
+        has_facts = bool(self.facts.facts)
+        folded, whole = 26, 28 + self.facts.heightForWidth(width)
+        opened = self.opened if self.opened is not None else left - whole >= min(said, LEAST_TALK)
+        self.facts_heading.set_open(opened)
+        self.facts.parentWidget().setVisible(opened)
+        if said:
+            room = left - (0 if not has_facts else whole if opened else folded)
+            self.talk.setFixedHeight(min(said, room) if room >= NO_TALK else said)
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.LayoutRequest and watched in (self.talking, self.top):
+            # more messages, a longer summary; or the head's own height, known only now that its parts are laid out
+            self.fit()
+        return super().eventFilter(watched, event)
+
+    def viewportEvent(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize:  # the panel, or its scroll bar come or gone
+            self.place_buttons()
+            self.place_extras()
+            self.fit()
+        return super().viewportEvent(event)
+
+    def set_corner(self, room: int) -> None:
+        """The room its first line leaves at its right end, for the panel's own ×."""
+        self.who.setContentsMargins(0, 0, room, 0)
+
     # --- what it shows ------------------------------------------------------------------------------
 
     def set_in_space(self, in_space: bool) -> None:
         self.in_space = bool(in_space)
+
+    def faces_of(self, snap: DashSnapshot, key: str) -> list[Face]:
+        return self.faces(snap, key) if self.faces is not None else []
 
     def set_extra_actions(self, actions: list[tuple[str, str, str]]) -> None:
         """Render optional contextual actions (e.g. cross-CLI handover, resume on account) without altering offered."""
@@ -319,11 +480,9 @@ class Drawer(QScrollArea):
                     gone.deleteLater()
             self.extra_made = []
             for action_id, label_text, tip in items:
-                made = QPushButton(label_text)
+                words, _, key = label_text.partition("  ")
+                made = Act(words, key, slim=True)
                 made.setObjectName("drawerextra")
-                made.setFont(look.ui_font(8.4))
-                made.setCursor(Qt.CursorShape.PointingHandCursor)
-                made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 made.setProperty("action_id", action_id)
                 if tip:
                     made.setToolTip(tip)
@@ -337,21 +496,23 @@ class Drawer(QScrollArea):
             self.extra_per_row = 0
         self.extra_box.setVisible(bool(items))
         self.place_extras()
-        has_actions = bool(self.offered or items)
-        self.actions_divider.setVisible(has_actions)
-        self.actions_heading.setVisible(has_actions)
+        self.fit()
+
+    def room(self) -> int:
+        """The width its parts have."""
+        margins = self.widget().layout().contentsMargins()
+        return self.viewport().width() - margins.left() - margins.right()
 
     def place_extras(self) -> None:
         if not self.extra_made:
             return
-        inside = self.widget().layout()
-        margins = inside.contentsMargins() if inside is not None else None
-        room = self.viewport().width() - (margins.left() + margins.right() if margins is not None else 0)
-        count = fitting([b.sizeHint().width() for b in self.extra_made], room, self.extra_layout.horizontalSpacing())
+        count = fitting([b.sizeHint().width() for b in self.extra_made], self.room(), self.extra_layout.horizontalSpacing())
         if count == self.extra_per_row:
             return
         for made in self.extra_made:
             self.extra_layout.removeWidget(made)
+        for index in range(PER_ROW + 1):  # as wide as their words, from the left
+            self.extra_layout.setColumnStretch(index, 1 if index == count else 0)
         for index, made in enumerate(self.extra_made):
             self.extra_layout.addWidget(made, index // count, index % count)
         self.extra_per_row = count
@@ -363,6 +524,8 @@ class Drawer(QScrollArea):
         window does it, else why not (greyed, saying so; a key left out is greyed)."""
         if in_space is not None:
             self.in_space = bool(in_space)
+        if key != self.key:
+            self.talk.verticalScrollBar().setValue(0)
         self.key, self.why = key, dict(why or {})
         if snap is None or not key:
             self.show_nothing()
@@ -374,23 +537,23 @@ class Drawer(QScrollArea):
             self.show_nothing()
 
     def show_nothing(self) -> None:
-        self.rows = ([], [])
-        for made in (self.name, self.title, self.enter, self.said, self.facts):
-            made.setText("")
-        self.status.setText(look.span(NOTHING, look.MUTED))
+        self.rows, self.before_rows, self.reply, self.wanting, self.head_told = ([], []), [], None, [], ""
+        for made in (self.name, self.title, self.goal, self.counts, self.model, self.hint, self.enter):
+            made.say("")
+        self.status.say([])
+        self.said.setText("")
+        self.before.setText("")
+        self.facts.set([])
+        self.face.set([])
+        self.askers.set([], True)
+        self.crew.set([], True)
+        for made in (self.line, self.full, self.want_rule, self.want_box, self.askers_box, self.enter_box, self.talk_rule,
+                     self.talk, self.said, self.crew_heading, self.history, self.before_heading, self.before, self.foot):
+            made.hide()
+        self.nothing.show()
         self.offer([])
         self._builtin_extras = []
         self.set_extra_actions([])
-        self.place_buttons()
-        self.actions_divider.hide()
-        self.actions_heading.hide()
-        self.activity_divider.hide()
-        self.activity_heading.hide()
-        self.details_divider.hide()
-        self.facts_heading.hide()
-        self.facts.hide()
-        self.said.hide()
-        self.history.hide()
 
     def show_session(self, snap: DashSnapshot, session: Session, found: tuple[str, int, int] | None) -> None:
         members = member_ids(snap.team_states)
@@ -401,16 +564,35 @@ class Drawer(QScrollArea):
                          summaries=summarizer.summaries if summarizer is not None else {},
                          summarizing=summarizer.summarizing if summarizer is not None else frozenset(),
                          found=found, modes=self.modes, selected=self.ticked)
-        tone = VM.state_of(session)[1] if self.in_space and session.exit is Exit.RUNNING else ""
-        self.status.setText(_status_badge_html(view.status, tone) + look.span("   " + view.means, look.MUTED))
+        self.rows = (view.said, view.facts)
         member = members.get(session.session_id)
-        whose = f"{member[0]} · {member[1]}" if member else session.project
-        self.name.setText(look.span(whose, f"bold {look.TEXT}"))
-        redundant_title = member is not None and view.head.strip() == f"{member[0]}-{member[1]}"
-        self.title.setText("" if redundant_title else look.styled(view.head, look.MUTED))
-        self.title.setVisible(bool(view.head) and not redundant_title)
-        self.enter.setText(cell_html(view.enter))
-        self.enter.setVisible(bool(view.enter))
+        live = session.exit is Exit.RUNNING
+        face = next(iter(self.faces_of(snap, session.session_id)), None) or Face(member[1] if member else "", session.cli, live=live)
+        state = snap.team_states.get(member[0]) if member else None
+        self.nothing.hide()
+        # whose it is, and how it stands
+        self.face.set([face], rings=self.in_space)
+        self.name.say(member[1] if member else session.project or view.head, look.TEXT)
+        redundant_title = (view.head.strip() == f"{member[0]}-{member[1]}") if member else not session.project
+        self.title.say("" if redundant_title else view.head)
+        self.goal.say("")
+        self.counts.say("")
+        words, colour = self.standing(session, view, face)
+        parts = [(words, colour)]
+        if member:
+            parts += [("  ·  ", look.DIM), (member[0], face.tint if self.in_space else look.TEXT)]
+        parts.append((f"  ·  {VM.ago(session.last_active)} ago", look.DIM))
+        self.status.say(parts, tip=view.means)
+        self.say_context(session, view.facts, face, snap)
+        # what it wants of you, or said last
+        self.askers.set([], True)
+        self.askers_box.hide()
+        self.wanting = []
+        self.say_want(session, view.said, face, colour, [m for m in state.said if m.sender == member[1]] if state else [])
+        # what acts on it
+        self.enter.say(plain_words(view.enter), next((c for _, c in ((w, look.colour_of(s)[0]) for w, s in view.enter)
+                                                      if c == look.AMBER), look.MUTED))
+        self.enter_box.setVisible(bool(self.enter.words))
         row = footer.row(snap.sessions.values(), None, session, len(self.ticked), members)
         self.offer(self.offered_for(snap, row, pinned=session.session_id in snap.pinned, at_limit=VM.at_limit(session)))
         can_rename = (
@@ -420,25 +602,94 @@ class Drawer(QScrollArea):
             and self.why.get("r") is None
         )
         self._builtin_extras = [("key:r", "Rename  r", "Rename this session (r)")] if can_rename else []
-        self.set_extra_actions([])
-        self.place_buttons()
-        state = snap.team_states.get(member[0]) if member else None
-        self.rows = (view.said, view.facts)
-        # When the Messages lane timeline is shown below, omit the duplicate "Messages" summary row visually.
-        said_rows = [r for r in view.said if r[0] != "Messages"] if (state is not None and state.said) else view.said
-        self.said.setText(rows_html(said_rows))
-        self.said.setVisible(bool(said_rows))
+        # what was said, and the facts
+        first = [row for row in view.said if row[0] in ("Found", "Summary")]
+        self.said.setText(rows_html(first))
+        self.said.setVisible(bool(first))
+        self.crew.set([], True)
+        self.crew_heading.hide()
         if state is not None:  # a member's card: its messages, to and from it, under what it said
-            self.history.set(member[0], state.said, teamwords.colours(state.team, self.accent), me=member[1])
+            self.say_messages(snap, member[0], state, me=member[1])
         self.history.setVisible(state is not None)
-        has_activity = bool(said_rows or state is not None)
-        self.activity_divider.setVisible(has_activity)
-        self.activity_heading.setVisible(has_activity)
-        has_details = bool(view.facts)
-        self.details_divider.setVisible(has_details)
-        self.facts_heading.setVisible(has_details)
-        self.facts.setText(rows_html(self.rows[1]))
-        self.facts.setVisible(has_details)
+        self.before_rows = [row for row in view.said if row[0] not in ("Found", "Summary", "Messages", sessionwords.agent(session))]
+        self.facts.set(facts_of(view.facts))
+        self.foot.setVisible(bool(self.facts.facts))
+        self.set_extra_actions([])
+
+    def standing(self, session: Session, view: sessionwords.DetailView, face: Face) -> tuple[str, str]:
+        """How it stands, in words and their colour: over Space in Space's (one whose turn is over is green, red is one
+        that needs you), beside the table in the table's."""
+        words = bare(plain_words(view.status))
+        colour = next((look.colour_of(style, look.TEXT)[0] for _, style in view.status if style), look.TEXT)
+        if self.in_space and face.live:
+            if session.asks and not VM.at_limit(session):
+                words, colour = NO_WORDS, ASK
+            elif VM.state_of(session)[1] == "your-turn":
+                colour = look.GREEN
+        return words, colour
+
+    def say_context(self, session: Session, facts: list[sessionwords.Row], face: Face, snap: DashSnapshot) -> None:
+        """Its model, how full its context is, and what a full or a cold one costs."""
+        told = {name: plain_words(cell) for name, cell in facts if name}
+        self.model.say(told.get("Model", ""))
+        context = told.get("Context", "").replace(" (", "  ·  ").removesuffix(")")
+        self.context.setText(context)
+        self.line.setVisible(bool(self.model.words or context))
+        member = member_ids(snap.team_states).get(session.session_id)
+        cap = teams.cap_of(session.session_id, snap.team_states[member[0]].team if member else None) if session.cli == "claude" else 0
+        self.full.set(VM.context_share(session, cap) if context else None, face.tint)
+        at = next((k for k, row in enumerate(facts) if row[0] == "Context"), None)
+        hints = [] if at is None else [plain_words(cell) for _, cell in takewhile(lambda row: not row[0], facts[at + 1:])]
+        self.hint.say("  ·  ".join(hints))
+        self.hint.parentWidget().setVisible(bool(hints))
+
+    def say_want(self, session: Session, said: list[sessionwords.Row], face: Face, colour: str,
+                 sent: list[teams.Message]) -> None:
+        """What it wants of you or does now, and its last words: a member's to its team where that is whom it talks to."""
+        state = face.state if face.live else ""
+        self.reply = next((row for row in said if row[0] == sessionwords.agent(session)), None)
+        last, to = plain_words(self.reply[1]) if self.reply else "", ""
+        if sent and state != "waiting" and (face.live or not last):
+            message = sent[-1]
+            last, to = " ".join(message.text.split()), f"to {message.receiver}, {when(message.at, datetime.now())}"
+        now = question(session.asks) if state == "asks" else session.last_action if state == "working" else (
+            "" if face.activity in PLAIN_NEEDS else face.activity)
+        self.want_head.setText(WANTS.get(state, LAST))
+        self.want_head.setStyleSheet(f"color: {colour}; background: transparent;")
+        self.want.setStyleSheet(f"QFrame#drawerwant {{ background: transparent; border: none; border-left: 2px solid {colour}; }}")
+        self.want_to.say(to)
+        self.want_now.say(" ".join((now or "").split()))
+        self.want_last.say(last)
+        shown = bool(last or self.want_now.words or state in ("needs", "asks"))
+        self.want_box.setVisible(shown)
+        self.want_rule.show()
+
+    def say_before(self, width: int) -> None:
+        """What was said before its last words; these too, whole, where the lines over the acts do not say all of them."""
+        rows = list(self.before_rows)
+        if self.reply is not None:
+            words = plain_words(self.reply[1])
+            most = self.want_last.most
+            if self.want_last.words != " ".join(words.split()) and self.want_last.words != words or (
+                    lines_of(words, self.want_last.font(), width - 12, most)[1]):
+                files = next((k for k, row in enumerate(rows) if row[0] == "Files edited"), len(rows))
+                rows.insert(files, self.reply)
+        html = rows_html([(SAID_AS.get(name, name), cell) for name, cell in rows]) if rows else ""
+        if html != self.before.text():
+            self.before.setText(html)
+        for part in (self.before, self.before_heading):
+            part.setVisible(bool(rows))
+        some = bool(rows) or not (self.said.isHidden() and self.history.isHidden() and self.crew.isHidden())
+        self.talk.setVisible(some)
+        self.talk_rule.setVisible(some)
+
+    def say_messages(self, snap: DashSnapshot, name: str, state: teams.TeamState, me: str | None = None) -> None:
+        """Over Space the lanes are its members' faces, in the team's one colour; beside the table, the table's."""
+        colours = teamwords.colours(state.team, self.accent)
+        crew = {face.name: face for face in self.faces_of(snap, VM.TEAM_CARD + name)} if self.in_space else {}
+        if crew:
+            colours = {who: crew[who].tint if who in crew else colour for who, colour in colours.items()}
+        self.history.set(name, state.said, colours, me=me, faces=crew)
 
     def show_team(self, snap: DashSnapshot, name: str, *, in_space: bool | None = None) -> None:
         view = next((team for team in snap.view.teams if team.name == name), None)
@@ -447,23 +698,46 @@ class Drawer(QScrollArea):
             self.show_nothing()
             return
         space_mode = self.in_space if in_space is None else bool(in_space)
+        crew = {face.name: face for face in self.faces_of(snap, VM.TEAM_CARD + name)}
+        for member in view.members:
+            crew.setdefault(member.name, Face(member.name, member.cli, live=member.state not in ("closed", "not-started")))
         colours = teamwords.colours(state.team, self.accent)
         open_now = VM.members_open(state, snap.sessions)  # as the list has them, the count its row goes by
         words = teamwords.team_detail(state, state.tokens(snap.session_tokens), self.accent, open_now)
-        self.status.setText(cell_html(words.head))
-        self.name.setText(look.span("  ·  ", look.DIM).join(
-            look.span(f"{said}: {', '.join(names)}", f"bold {colour}") for _, said, colour, names in calls(view)))
-        self.title.setText(cell_html(words.goal))
-        self.title.setVisible(bool(words.goal))
+        self.nothing.hide()
+        # whose it is, how it stands, what for
+        self.face.set(list(crew.values()), rings=space_mode)
+        self.name.say(name, next(iter(crew.values())).tint if space_mode and crew else look.TEXT)
+        parts, names = [], []
+        for _, said, colour, who in calls(view):
+            parts += [(counted(who, said), colour), ("  ·  ", look.DIM)]
+            names.append(f"{said}: {', '.join(who)}")
+        busy = sum(1 for member in view.members if member.tone == "working")
+        parts += [(f"{busy} at work", look.BLUE)] if busy else []
+        self.status.say(parts[:-1] if parts and not busy else parts, tip="\n".join(names))
+        self.title.say("")
+        self.goal.say(" ".join((state.team.goal or "").split()))
+        self.goal.parentWidget().setVisible(bool(self.goal.words))
+        self.head_told = plain_words(words.head)
+        self.counts.say(self.head_told.partition("  ·  ")[2])
+        self.counts.parentWidget().show()
+        for made in (self.line, self.full, self.hint.parentWidget(), self.want_box):
+            made.hide()
+        self.model.say("")
+        self.context.setText("")
+        self.reply, self.before_rows = None, []
+        # who wants something of you
+        lines = [self.crew_line(member, crew[member.name], colours, space_mode) for member in view.members]
+        self.wanting = [line for line in lines if line.wants]
+        self.askers.set(self.wanting, space_mode)
+        self.askers_box.setVisible(bool(self.wanting))
+        self.want_rule.show()
+        # what acts on it
         if words.closed:
-            self.enter.setText(cell_html(words.closed))
-            self.enter.setVisible(True)
-        elif space_mode:
-            self.enter.setText("")
-            self.enter.setVisible(False)
+            self.enter.say(plain_words(words.closed), look.AMBER)
         else:
-            self.enter.setText(look.span("⏎ ", f"bold {self.accent}") + look.span(TEAM_ENTER, self.accent))
-            self.enter.setVisible(True)
+            self.enter.say("" if space_mode else f"⏎ {TEAM_ENTER}", look.MUTED)
+        self.enter_box.setVisible(bool(self.enter.words))
         at_work = bool(open_now)
         has_stopped = any(
             (sess := snap.sessions.get(m.session) if m.session else None) is None or sess.exit is not Exit.RUNNING
@@ -478,27 +752,38 @@ class Drawer(QScrollArea):
             offered = [item for item in offered if item[0] != "Enter"]
         self.offer(offered, primary_key="s" if promote_start else "Enter")
         self._builtin_extras = []
-        self.set_extra_actions([])
-        self.place_buttons()
-        lines = []
-        for member in view.members:
-            lines.append(look.span(member.name, f"bold {colours.get(member.name, look.TEXT)}")
-                         + look.span("  ·  ", look.DIM)
-                         + look.span(*(state_line(member) if space_mode else
-                                       (teamwords.member_status_words(member), tone_colour(member.tone))))
-                         + look.span("  ·  ", look.DIM) + facts_html(member, leave_out_model=False)
-                         + "<br>" + last_words(member, colours))
-        self.said.setText("<br><br>".join(lines))
-        self.said.setVisible(bool(lines))
-        self.history.set(name, state.said, colours)
+        # its members, and what they said
+        self.said.setText("")
+        self.said.hide()
+        self.crew.set(lines, space_mode)
+        self.crew_heading.setVisible(bool(lines))
+        self.say_messages(snap, name, state)
         self.history.show()
-        self.activity_divider.show()
-        self.activity_heading.show()
         self.rows = ([], [])
-        self.details_divider.hide()
-        self.facts_heading.hide()
-        self.facts.setText("")
-        self.facts.hide()
+        self.facts.set([])
+        self.foot.hide()
+        self.set_extra_actions([])
+
+    def crew_line(self, member: VM.MemberView, face: Face, colours: dict[str, str], space_mode: bool) -> CrewLine:
+        """A member's line: its state as Space or the table says it, its model and tokens, the rest of its facts as far as
+        they fit; whole on hover, with the last that was said to or by it."""
+        state, colour = state_line(member) if space_mode else (teamwords.member_status_words(member), tone_colour(member.tone))
+        told = [words for words, _ in teamwords.facts(member)]
+        brief = [VM.model_words(member), *([human(member.tokens)] if member.tokens else []),
+                 *(words for words in told[1:] if not words.startswith("context ") and not words.endswith(" tokens"))]
+        way, last, wants = standing(member), member.last, ""
+        if way in ("asks", "needs"):
+            said = " ".join(last.text.split()) if last is not None and last.sender == member.name else ""
+            wants = question(member.asks) if way == "asks" else said
+            state_short = NO_WORDS if way == "asks" else bare(member.label)
+            wants = wants or state_short
+            if space_mode:
+                state = state_short
+        whole = [f"{member.name}  ·  {teamwords.member_status_words(member)}", "  ·  ".join(told),
+                 f"{last.at:%H:%M}  {last.sender} → {last.receiver}: {cut(last.text, 220)}" if last is not None
+                 else f"Nothing said to or by {member.name} yet."]
+        return CrewLine(face, look.TEXT if space_mode else colours.get(member.name, look.TEXT), bare(state), colour,
+                        "  ·  ".join(brief), "\n".join(whole), wants)
 
     # --- the buttons --------------------------------------------------------------------------------
 
@@ -529,18 +814,14 @@ class Drawer(QScrollArea):
             self.made = []
             self.pictures = {}
             for key, words in offered:
-                made = QPushButton(f"{words}  {key}")
+                quiet = key in QUIET_KEYS
+                made = Act(words, key, primary=key == primary_key, quiet=quiet)
                 made.setObjectName("drawerbutton")
-                is_primary = key == primary_key
                 glyph = UNPIN if key == "f" and words == "Unpin" else ICONS.get(key, "")
-                if glyph and icon_family():
-                    self.pictures[made] = glyph_icon(glyph, look.CARD if is_primary else look.TEXT, look.DIM)
+                if glyph and icon_family() and not quiet:
+                    self.pictures[made] = glyph_icon(glyph, look.TEXT, look.DIM)
                     made.setIcon(self.pictures[made])
                     made.setIconSize(QSize(GLYPH + AIR, GLYPH))
-                made.setFont(look.ui_font(8.6))
-                made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-                made.setProperty("key", key)
-                made.setProperty("primary", is_primary)  # primary CTA in the accent
                 made.clicked.connect(self.clicked)
                 self.made.append(made)
             self.offered = offered
@@ -556,12 +837,11 @@ class Drawer(QScrollArea):
 
     def place_buttons(self) -> None:
         """The buttons in rows of as many as fit beside each other in the panel as it is now (PER_ROW at
-        most); placed again only when that changes."""
-        inside = self.widget().layout()
-        margins = inside.contentsMargins() if inside is not None else None
-        room = self.viewport().width() - (margins.left() + margins.right() if margins is not None else 0)
+        most), a quiet one under them by itself; placed again only when that changes."""
+        room = self.room()
         self.show_pictures(True)  # measured with them
-        widths = [made.sizeHint().width() for made in self.made]
+        acts = [made for made in self.made if not made.quiet]
+        widths = [made.sizeHint().width() for made in acts]
         count = fitting(widths, room, self.grid.horizontalSpacing())
         if count == 1 and max(widths, default=0) > room:  # the widest does not fit alone: its words, no picture
             self.show_pictures(False)
@@ -569,17 +849,13 @@ class Drawer(QScrollArea):
             return
         for made in self.made:
             self.grid.removeWidget(made)
-        primary_idx = next((i for i, m in enumerate(self.made) if m.property("primary")), None)
-        if count >= 2 and primary_idx is not None and len(self.made) > 1:
-            primary_btn = self.made[primary_idx]
-            rest = [m for i, m in enumerate(self.made) if i != primary_idx]
-            sec_cols = min(count, 2) if len(rest) <= 4 else count
-            self.grid.addWidget(primary_btn, 0, 0, 1, sec_cols)
-            for index, made in enumerate(rest):
-                self.grid.addWidget(made, 1 + index // sec_cols, index % sec_cols)
-        else:
-            for index, made in enumerate(self.made):
-                self.grid.addWidget(made, index // count, index % count)
+        for index in range(PER_ROW):
+            self.grid.setColumnStretch(index, 1 if index < count else 0)
+        for index, made in enumerate(acts):
+            self.grid.addWidget(made, index // count, index % count)
+        under = (len(acts) + count - 1) // count
+        for index, made in enumerate(made for made in self.made if made.quiet):
+            self.grid.addWidget(made, under + index, 0, 1, count, Qt.AlignmentFlag.AlignRight)
         self.per_row = count
 
     def show_pictures(self, shown: bool) -> None:
@@ -588,12 +864,6 @@ class Drawer(QScrollArea):
                 made.setIcon(picture if shown else QIcon())
             self.pictured = shown
 
-    def viewportEvent(self, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.Resize:  # the panel, or its scroll bar come or gone
-            self.place_buttons()
-            self.place_extras()
-        return super().viewportEvent(event)
-
     def clicked(self) -> None:
         made = self.sender()
         if made is not None:
@@ -601,12 +871,47 @@ class Drawer(QScrollArea):
 
     def plain(self) -> str:
         """What it says, as plain text (the tests read it)."""
-        parts = []
-        for made in (self.status, self.name, self.title, self.enter, self.said, self.facts):
+        if not self.nothing.isHidden():
+            return NOTHING
+
+        def rich(label: QLabel) -> str:
             document = QTextDocument()
-            document.setHtml(made.text())
-            parts.append(document.toPlainText())
-            if made is self.said and not self.history.isHidden():
-                parts.append(self.history.plain())
+            document.setHtml(label.text())
+            return document.toPlainText()
+
+        parts = [self.head_told if self.crew.lines else self.name.words, self.status.words(), self.status.more,
+                 self.title.words, self.goal.words, self.model.words, self.context.text(), self.hint.words]
+        if not self.want_box.isHidden():
+            parts += [self.want_head.text(), self.want_to.words, self.want_now.words, self.want_last.words]
+        parts += [self.enter.words, rich(self.said), *(line.whole for line in self.crew.lines)]
+        if not self.history.isHidden():
+            parts.append(self.history.plain())
+        parts += [rich(self.before), self.facts.plain()]
         return "\n".join(part for part in parts if part)
 
+
+class Under(QWidget):
+    """A part with some air over it; hidden, neither is there."""
+
+    def __init__(self, part: QWidget, air: int) -> None:
+        super().__init__()
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, air, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(part)
+
+
+def facts_of(rows: list[sessionwords.Row]) -> list[Fact]:
+    """The facts the head does not say: not its team, its model or its context (with what follows on from that)."""
+    out, over = [], ""
+    quiet = {look.MUTED, palette.MUTED}  # words that say less there: here their small name says less
+    for name, cell in rows:
+        over = name or over
+        if over in ("Team", "Model", "Context"):
+            continue
+        parts = [("", "")] if not cell else [(cell, "")] if isinstance(cell, str) else [part for part in cell if part[0]]
+        inks = {look.colour_of(style, look.TEXT)[0] for words, style in parts if words.strip()}
+        ink = inks.pop() if len(inks) == 1 else look.TEXT
+        out.append(Fact(name, " ".join(plain_words(parts).split()),
+                        look.MUTED if not name and ink in quiet else look.TEXT if ink in quiet else ink))
+    return out

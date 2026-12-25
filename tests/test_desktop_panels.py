@@ -370,7 +370,7 @@ def test_a_project_wears_the_state_space_gives_its_most_urgent_session(qapp, wor
         assert colours() == [look.RED, look.GREEN, look.BLUE]
         shop = next(state for name, state in win.snap.team_states.items() if name == "shop")
         win._sync_right_hud(shop.sessions["tests"].session_id)
-        assert "TESTS" in win.canvas.right_hud.title.text()
+        assert win.canvas.right_hud.target == "tests" and "tests" in win.canvas.right_hud.reply_input.placeholderText()
         left = win.canvas.left_hud
         need = left.height_in(10_000, left.width())
         assert left.height() == need == left.height_in(need, left.width()) > left.height_in(need - 60, left.width())

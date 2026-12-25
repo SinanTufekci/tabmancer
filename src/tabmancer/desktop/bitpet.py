@@ -215,6 +215,7 @@ GUEST_AT = QPoint((GUEST.width() - 66) // 2, 6)  # its box in there
 FLAMES, NAME = 16, 26  # pixels its flames reach under it, and a head's name under the head: it flies past clear of both
 GUEST_MS = 500  # the heads move, and the view: its place there asked for again this often
 UPDATE_CARD = "bit-update-bubble"
+TOP_BAR = "canvas-top-hud"  # Space's bar: what Bit says is often about a chip in it
 OVER_BIT = (UPDATE_CARD, "quick-tour-overlay")  # drawn over Bit (Stage.raise_all)
 AIR = ("held", "hop", "hover", "fall", "fling")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
@@ -1980,10 +1981,10 @@ class Speech(QWidget):
         self._fade_timer.stop()
         super().hideEvent(event)
 
-    def clear_of(self, off: QRect, over: QRect, top_bound: int) -> QRect | None:
+    def clear_of(self, off: QRect, over: QRect, top_bound: int, name: int = 26) -> QRect | None:
         """The bubble at Bit but off a head it is up at (and the name under that): over Bit, on its other side, or under it.
         Its shape; None where there is no such room, or none is needed."""
-        window, off = self.parentWidget(), off.adjusted(-6, -6, 6, 26)
+        window, off = self.parentWidget(), off.adjusted(-6, -6, 6, name)
         w, h = self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1]
         room = QRect(BUBBLE_EDGE, max(top_bound, BUBBLE_EDGE), window.width() - 2 * BUBBLE_EDGE, window.height() - top_bound - 2 * BUBBLE_EDGE)
         x = max(BUBBLE_EDGE, min(over.center().x() - w // 2, room.right() + 1 - w))
@@ -2015,6 +2016,14 @@ class Speech(QWidget):
                     return QRect(x, shape.y(), shape.width(), shape.height())
             return self.clear_of(there, over, top_bound) or shape
         return shape
+
+    def under_bar(self, shape: QRect, over: QRect, top_bound: int) -> QRect:
+        """The bubble off Space's bar: beside Bit or under it; where there is no such room, where it was."""
+        bar = self.parentWidget().findChild(QWidget, TOP_BAR)
+        if bar is None or not bar.isVisible():
+            return shape
+        there = QRect(bar.mapTo(self.parentWidget(), QPoint(0, 0)), bar.size())
+        return (self.clear_of(there, over, top_bound, name=6) or shape) if there.intersects(shape) else shape
 
     def say(self, words: str, colour: str, over: QRect, top_bound: int = 0, off: QRect | None = None) -> None:
         """words, at over (Bit's picture in the window, or where it would stand), staying below top_bound
@@ -2070,6 +2079,7 @@ class Speech(QWidget):
             y = over.top() - BUBBLE_GAP - high
             self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
         shape = (self.clear_of(off, over, top_bound) if off is not None else None) or QRect(x, y, wide, high)
+        shape = self.under_bar(shape, over, top_bound)
         shape = self.beside_card(shape, over, top_bound)
         state = (words, colour, shape, self.point, self.below, self.side)
         if self.isVisible() and state == self._last:

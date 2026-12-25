@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QToolTip, QWidge
 
 from .. import teams
 from . import look
+from .panelparts import Face, draw_face
 from .teamgraph import mixed
 from .widgets import cut
 
@@ -35,6 +36,7 @@ COPY = "Copy message"
 COPY_ALL = "Copy all shown"
 EDGE = 14.0  # the outer lanes from the sides
 DOT = 5.0  # a lane's dot, its radius
+FACE = 8.0  # its member's face in its place, over Space
 GAP = 10.0  # between two messages
 BAND = 16.0  # a message's arrow row, its words under it
 DAY_ROW = 22.0
@@ -102,6 +104,7 @@ class Lanes(QWidget):
         self.said: list[teams.Message] = []
         self.colours: dict[str, str] = {}
         self.me: str | None = None
+        self.faces: dict[str, Face] = {}  # the members' faces, over Space: at their lanes in place of the dots
         self.older = 0
         self.now = datetime.now()
         self.laid: Layout | None = None
@@ -120,6 +123,17 @@ class Lanes(QWidget):
         self.laid = None
         self.updateGeometry()
         self.update()
+
+    def set_faces(self, faces: dict[str, Face]) -> None:
+        if faces != self.faces:
+            self.faces, self.laid = dict(faces), None
+            self.updateGeometry()
+            self.update()
+
+    @property
+    def dot(self) -> float:
+        """A lane's head, its radius."""
+        return FACE if self.faces else DOT
 
     # --- fonts and colours ----------------------------------------------------------------------------------
 
@@ -192,9 +206,9 @@ class Lanes(QWidget):
                 shown = QFontMetricsF(self.name_font(self.bold(n))).elidedText(n, Qt.TextElideMode.ElideRight, room)
             w = QFontMetricsF(self.name_font(self.bold(n))).horizontalAdvance(shown)
             x = min(max(0.0, lanes[n] - w / 2), width - w)
-            top = 2 * DOT + 5 + (0 if one_row or k % 2 == 0 else line)
+            top = 2 * self.dot + 5 + (0 if one_row or k % 2 == 0 else line)
             out[n] = (shown, QRectF(x, top, w, line))
-        return out, 2 * DOT + 8 + line * (1 if one_row else 2)
+        return out, 2 * self.dot + 8 + line * (1 if one_row else 2)
 
     def bold(self, name: str) -> bool:
         """The card's own member's name, or on the team's card its lead's (first in its colours)."""
@@ -235,7 +249,7 @@ class Lanes(QWidget):
         """A lane's whole name over its name; a message's whole words, who to whom, over it."""
         laid = self.layout_for(self.width())
         for name, (_shown, box) in laid.labels.items():
-            if box.adjusted(-3, -2 * DOT - 4, 3, 2).contains(at):
+            if box.adjusted(-3, -2 * self.dot - 4, 3, 2).contains(at):
                 return name
         m = self.message_at(at)
         if m is None:
@@ -279,7 +293,11 @@ class Lanes(QWidget):
             own = name == self.me
             p.setPen(QPen(look.qcolor(look.TEXT), 1.6) if own else Qt.PenStyle.NoPen)
             p.setBrush(look.qcolor(self.colour(name)))
-            p.drawEllipse(QPointF(x, DOT + 1), DOT, DOT)
+            face = self.faces.get(name)
+            if face is not None:
+                draw_face(p, face, QPointF(x, FACE + 1), FACE - 0.5, ring=False, badge=False, lead=False)
+            else:
+                p.drawEllipse(QPointF(x, self.dot + 1), DOT, DOT)
             shown, box = laid.labels[name]
             p.setFont(self.name_font(self.bold(name)))
             p.setPen(look.qcolor(self.colour(name)))

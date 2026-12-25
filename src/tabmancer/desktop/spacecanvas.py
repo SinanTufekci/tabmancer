@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -32,6 +33,8 @@ from PySide6.QtWidgets import (
 
 from .. import clis
 from . import bitpet, faces, look, signs
+from .panelparts import Act, Face, draw_face, write
+from .panelslide import Slide
 from .rail import COUNTING, Rail
 from .spaceshapes import ShapeRow
 
@@ -53,6 +56,8 @@ TOKENS_TALL, TOKENS_LOW = 136, 90  # the week's bars with their footer: with roo
 ANY = 100_000  # as tall as it likes
 ACTIVITY_WIDTH = 296
 RIGHT_WIDTH = 376
+CLOSE = 24  # the inspector's ×
+LEAST_INSPECTOR = 372  # lower than this, Up next over it folds to its button, and then goes
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,12 @@ class ActivityItem:
     is_team: bool = False
     tooltip: str = ""
     can_start: bool = False
+    face: Face | None = None  # its own, or who of the team stands for it
+
+    def said(self) -> tuple[str, str]:
+        """How it stands, and what else is said of it: a session's title, a team's project."""
+        first, _, rest = self.subtitle.partition(" · ")
+        return (rest, first) if self.is_team and rest else (first, rest)
 
 
 def session_project_name(cwd: str, *, team_project: str = "", fallback_title: str = "") -> str:
@@ -846,30 +857,161 @@ class TopHud(GlassCard):
         self.adjustSize()
 
 
+class NextRows(QWidget):
+    """Who is up next, a row each, drawn: its face, its name and how it stands, how long ago; a team that has closed
+    members starts from its own button at the end. Low: one line each, over the inspector, the picked one marked."""
+
+    picked = Signal(str, bool)  # key, is_team
+    start_requested = Signal(str)  # a team's name
+    TALL, LOW = 46, 25
+
+    def __init__(self, accent: str) -> None:
+        super().__init__()
+        self.items: list[ActivityItem] = []
+        self.starts: dict[str, QPushButton] = {}
+        self.accent, self.low, self.at, self.hovered = accent, False, "", -1
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    @property
+    def row(self) -> int:
+        return self.LOW if self.low else self.TALL
+
+    def set(self, items: list[ActivityItem]) -> None:
+        self.items = items
+        for button in self.starts.values():
+            button.hide()
+            button.setParent(None)
+            button.deleteLater()
+        self.starts = {}
+        for item in items:
+            if item.is_team and item.can_start:
+                resumes = item.colour == look.AMBER or "to continue" in item.subtitle
+                button = QPushButton("▶ Resume" if resumes else "▶ Start", self)
+                button.setObjectName("canvas-activity-start")
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                button.setFont(look.ui_font(7.8, bold=True))
+                button.setToolTip(f"Start or resume closed members of {item.key} (s)")
+                button.setStyleSheet(look.button_qss("secondary", self.accent, pad="0px 7px"))
+                button.clicked.connect(lambda _=False, key=item.key: self.start_requested.emit(key))
+                button.show()
+                self.starts[item.key] = button
+        self.setVisible(bool(items))
+        self.place()
+
+    def set_low(self, low: bool) -> None:
+        if low != self.low:
+            self.low = low
+            self.place()
+
+    def set_picked(self, key: str) -> None:
+        if key != self.at:
+            self.at = key
+            self.update()
+
+    def place(self) -> None:
+        self.setFixedHeight(self.row * len(self.items))
+        for k, item in enumerate(self.items):
+            button = self.starts.get(item.key) if item.is_team else None
+            if button is not None:
+                wide, tall = button.sizeHint().width(), 18 if self.low else 20
+                button.setGeometry(self.width() - wide - 6, k * self.row + (4 if self.low else 6), wide, tall)
+        self.update()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.place()
+
+    def row_at(self, y: float) -> int:
+        k = int(y // self.row)
+        return k if 0 <= k < len(self.items) else -1
+
+    def mouseMoveEvent(self, event) -> None:
+        self.hover(self.row_at(event.position().y()))
+
+    def leaveEvent(self, event) -> None:
+        self.hover(-1)
+
+    def hover(self, k: int) -> None:
+        if k != self.hovered:
+            self.hovered = k
+            self.setToolTip((self.items[k].tooltip or f"{self.items[k].title}\n{self.items[k].subtitle}") if k >= 0 else "")
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        k = self.row_at(event.position().y())
+        if event.button() == Qt.MouseButton.LeftButton and k >= 0 and self.rect().contains(event.position().toPoint()):
+            self.picked.emit(self.items[k].key, self.items[k].is_team)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = self.width()
+        for k, item in enumerate(self.items):
+            top, on = k * self.row, self.low and item.key == self.at
+            if on or k == self.hovered:
+                ground = QColor(self.accent if on else look.RAISED)
+                ground.setAlpha(30 if on else 255)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(ground)
+                p.drawRoundedRect(QRectF(0, top + 0.5, w, self.row - 1), look.RADIUS_SMALL, look.RADIUS_SMALL)
+            if on:
+                p.fillRect(QRectF(0, top + 4, 2, self.row - 8), QColor(self.accent))
+            if k and not self.low:
+                p.fillRect(QRectF(40, top, w - 46, 1), QColor(look.SUBLINE))
+            if item.face is not None:
+                at = QPointF(17 if self.low else 20, top + self.row / 2)
+                draw_face(p, item.face, at, 7.5 if self.low else 11, ring=not self.low, badge=not self.low, lead=False)
+            name = item.title.removeprefix("Team ")
+            state, rest = item.said()
+            end = w - 8
+            button = self.starts.get(item.key) if item.is_team else None
+            if button is not None:
+                end = button.x() - 4
+            elif not item.is_team:
+                metrics = QFontMetricsF(look.font(7.8))
+                end -= metrics.horizontalAdvance(item.when)
+                write(p, item.when, look.font(7.8), look.DIM, end, top + (6 if self.low else 8), w - end)
+                end -= 8
+            if self.low:
+                x = write(p, name, look.ui_font(9, True), look.TEXT, 32, top + 4, min(150.0, end - 32))
+                write(p, state, look.ui_font(8.6), item.colour, x + 9, top + 4.5, end - x - 9)
+            else:
+                write(p, name, look.ui_font(9.2, True), look.TEXT, 40, top + 6, end - 40)
+                x = write(p, state, look.ui_font(8.4), item.colour, 40, top + 24, w - 48)
+                write(p, f"  ·  {rest}" if rest else "", look.ui_font(8.4), look.MUTED, x, top + 24, w - 8 - x)
+        p.end()
+
+
 class ActivityHud(GlassCard):
     """Top-right collapsible 'Up Next' panel showing top actionable/recent sessions (Bit perch!)."""
 
     item_clicked = Signal(str, bool)  # key, is_team
     team_start_requested = Signal(str)  # team_name
+    more_requested = Signal()  # '+3 more': all of them, in the list
     layout_changed = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(radius=float(look.RADIUS), bit_perch=True, parent=parent)
         self.accent = accent
         self.collapsed = False
+        self.short = self.insists = False
         self._items: list[ActivityItem] = []
+        self._more: list[str] = []
         self.setObjectName("canvas-activity-hud")
 
         self.root = QVBoxLayout(self)
         self.root.setContentsMargins(0, 0, 0, 0)
         self.root.setSpacing(0)
 
-        self.pill = QPushButton("«  Up Next")
+        self.pill = QPushButton("«  Up next")
         self.pill.setObjectName("canvas-activity-pill")
         self.pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.pill.setFont(look.ui_font(8.8, bold=True))
-        self.pill.setToolTip("Expand Up Next queue")
+        self.pill.setToolTip("Open Up next")
         self.pill.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {look.TEXT}; border: none; padding: 8px 12px; }}"
             f"QPushButton:hover {{ background: {look.HOVER}; border-radius: {look.RADIUS_SMALL}px; }}"
@@ -881,19 +1023,18 @@ class ActivityHud(GlassCard):
         self.expanded = QWidget()
         self.expanded.setStyleSheet("background: transparent;")
         col = QVBoxLayout(self.expanded)
-        col.setContentsMargins(10, 9, 10, 10)
-        col.setSpacing(6)
+        col.setContentsMargins(8, 8, 8, 7)
+        col.setSpacing(3)
 
         head = QHBoxLayout()
-        head.setContentsMargins(2, 0, 0, 2)
+        head.setContentsMargins(6, 0, 0, 0)
         lbl = QLabel("UP NEXT")
         lbl.setFont(look.font(8.2, bold=True))
         lbl.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.7px; background: transparent;")
         self.badge = QLabel("0")
         self.badge.setFont(look.font(8.0, bold=True))
         self.badge.setStyleSheet(
-            f"color: {look.TEXT}; background: {look.RAISED}; border: 1px solid {look.LINE};"
-            f" border-radius: {look.RADIUS_SMALL}px; padding: 1px 6px;"
+            f"color: {look.TEXT}; background: transparent; padding: 1px 2px;"
         )
         self.fold_btn = QToolButton()
         self.fold_btn.setText("»")
@@ -901,9 +1042,9 @@ class ActivityHud(GlassCard):
         self.fold_btn.setFixedSize(24, 22)
         self.fold_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fold_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.fold_btn.setToolTip("Collapse Up Next panel")
+        self.fold_btn.setToolTip("Fold Up next")
         self.fold_btn.setStyleSheet(
-            f"QToolButton {{ background: {look.RAISED}; color: {look.MUTED}; border: 1px solid {look.LINE};"
+            f"QToolButton {{ background: transparent; color: {look.MUTED}; border: none;"
             f" border-radius: {look.RADIUS_SMALL}px; }}"
             f"QToolButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; }}"
         )
@@ -915,10 +1056,15 @@ class ActivityHud(GlassCard):
         head.addWidget(self.fold_btn)
         col.addLayout(head)
 
-        self.rows_box = QVBoxLayout()
-        self.rows_box.setContentsMargins(0, 2, 0, 0)
-        self.rows_box.setSpacing(2)
-        col.addLayout(self.rows_box)
+        self.rows = NextRows(accent)
+        self.rows.picked.connect(self.item_clicked)
+        self.rows.start_requested.connect(self.team_start_requested)
+        col.addWidget(self.rows)
+        self.more_btn = Act("", slim=True, quiet=True)
+        self.more_btn.setObjectName("canvas-activity-more")
+        self.more_btn.clicked.connect(self.more_requested)
+        self.more_btn.hide()
+        head.insertWidget(3, self.more_btn)
 
         self.empty_lbl = QLabel("All quiet — click + New Session")
         self.empty_lbl.setFont(look.ui_font(8.8))
@@ -927,113 +1073,60 @@ class ActivityHud(GlassCard):
 
         self.root.addWidget(self.expanded)
 
-    def set_items(self, items: list[ActivityItem]) -> None:
-        if items == self._items:
+    def set_items(self, items: list[ActivityItem], more: list[str] | None = None) -> None:
+        """more: the names of those after them that want something too."""
+        more = list(more or [])
+        if items == self._items and more == self._more:
             return
-        self._items = list(items)
-        while self.rows_box.count():
-            child = self.rows_box.takeAt(0)
-            w = child.widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
+        self._items, self._more = list(items), more
         self.empty_lbl.setVisible(not items)
-        self.badge.setText(str(len(items)))
-        self.pill.setText(f"«  Up Next · {len(items)}" if items else "«  Up Next")
-        fm_title = QFontMetrics(look.ui_font(9.0, bold=True))
-        fm_sub = QFontMetrics(look.ui_font(8.2))
-        shown_items = items[:4]
-        for idx, item in enumerate(shown_items):
-            if idx > 0:
-                sep = QFrame()
-                sep.setFixedHeight(1)
-                sep.setStyleSheet(f"background: {look.SUBLINE}; border: none; margin: 0px 4px;")
-                self.rows_box.addWidget(sep)
-            btn = QPushButton()
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.setToolTip(item.tooltip or f"{item.title}\n{item.subtitle}")
-            btn.setStyleSheet(
-                f"QPushButton {{ background: transparent; border: 1px solid transparent;"
-                f" border-radius: {look.RADIUS_SMALL}px; padding: 0px; text-align: left; }}"
-                f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
-            )
-            outer = QHBoxLayout(btn)
-            outer.setContentsMargins(7, 5, 8, 5)
-            outer.setSpacing(9)
-
-            # Soft glowing status dot on left instead of bulky box border
-            dot = QLabel("●")
-            dot.setFont(look.font(8.0))
-            dot.setFixedWidth(12)
-            dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            dot.setStyleSheet(f"color: {item.colour}; background: transparent;")
-            outer.addWidget(dot)
-
-            inner = QVBoxLayout()
-            inner.setContentsMargins(0, 0, 0, 0)
-            inner.setSpacing(1)
-            top = QHBoxLayout()
-            top.setContentsMargins(0, 0, 0, 0)
-            top.setSpacing(6)
-            startable = item.is_team and (
-                item.can_start or item.colour == look.AMBER or "to continue" in item.subtitle
-            )
-            if startable:
-                act_lbl = "▶ Resume" if (item.colour == look.AMBER or "to continue" in item.subtitle) else "▶ Start"
-                start_btn = QPushButton(act_lbl)
-                start_btn.setObjectName("canvas-activity-start")
-                start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                start_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-                start_btn.setFont(look.ui_font(7.8, bold=True))
-                start_btn.setFixedHeight(20)
-                start_btn.setToolTip(f"Start or resume closed members of {item.key} (s)")
-                start_btn.setStyleSheet(look.button_qss("active", self.accent, pad="1px 7px"))
-                start_btn.clicked.connect(lambda _=False, k=item.key: self.team_start_requested.emit(k))
-                when_w = start_btn.sizeHint().width()
-                right_widget: QWidget = start_btn
-            else:
-                when = QLabel(item.when)
-                when.setFont(look.font(7.8, bold=item.is_team))
-                if item.is_team:
-                    when.setStyleSheet(
-                        f"color: {self.accent}; background: {look.GLASS}; border: 1px solid {look.LINE};"
-                        f" border-radius: {look.RADIUS_SMALL}px; padding: 1px 6px;"
-                    )
-                else:
-                    when.setStyleSheet(f"color: {look.DIM}; background: transparent; padding: 0px 2px;")
-                when_w = when.sizeHint().width()
-                right_widget = when
-            title_txt = fm_title.elidedText(item.title, Qt.TextElideMode.ElideRight, max(80, ACTIVITY_WIDTH - 58 - when_w))
-            name = QLabel(title_txt)
-            name.setFont(look.ui_font(9.0, bold=True))
-            name.setStyleSheet(f"color: {look.TEXT}; background: transparent;")
-            top.addWidget(name, 1)
-            top.addWidget(right_widget)
-            sub_txt = fm_sub.elidedText(item.subtitle, Qt.TextElideMode.ElideRight, ACTIVITY_WIDTH - 58)
-            sub = QLabel(sub_txt)
-            sub.setFont(look.ui_font(8.2))
-            sub.setStyleSheet(f"color: {look.MUTED}; background: transparent;")
-            inner.addLayout(top)
-            inner.addWidget(sub)
-            outer.addLayout(inner, 1)
-            btn.setFixedHeight(44)
-            btn.clicked.connect(lambda _=False, k=item.key, t=item.is_team: self.item_clicked.emit(k, t))
-            self.rows_box.addWidget(btn)
-        for index in range(self.rows_box.count()):
-            self.rows_box.itemAt(index).widget().show()  # now, not at the next turn of the loop: the panel is as tall as they are
+        self.badge.setText(str(len(items) + len(more)))
+        self.more_btn.words = f"+{len(more)} more"
+        self.more_btn.setText(self.more_btn.words)
+        self.more_btn.setToolTip("Also: " + ", ".join(more[:12]) + ("…" if len(more) > 12 else "") + "\nClick for the list")
+        self.more_btn.setVisible(bool(more))
+        self.pill.setText(f"«  Up next · {len(items) + len(more)}" if items else "«  Up next")
+        self.rows.set(self._items)
         self.layout_changed.emit()
+
+    def set_picked(self, key: str) -> None:
+        """The one in the inspector under it: a session's id, or its team's name."""
+        self.rows.set_picked(key)
+
+    @property
+    def folded(self) -> bool:
+        """Its button alone: folded by hand, or for want of room over the inspector."""
+        return self.collapsed or (self.short and not self.insists)
+
+    def set_short(self, short: bool) -> None:
+        """No room for its rows over the inspector: its button, until that is clicked."""
+        if not short:
+            self.insists = False
+        self.short = short
+        self.expanded.setVisible(not self.folded)
+        self.pill.setVisible(self.folded)
+
+    def set_low(self, low: bool) -> None:
+        """One line each, while the inspector stands under it."""
+        self.rows.set_low(low)
+
+    def folded_width(self) -> int:
+        return max(126, min(210, self.pill.sizeHint().width() + 12))
 
     def set_collapsed(self, collapsed: bool) -> None:
         if self.collapsed == collapsed:
             return
         self.collapsed = collapsed
-        self.expanded.setVisible(not collapsed)
-        self.pill.setVisible(collapsed)
+        self.expanded.setVisible(not self.folded)
+        self.pill.setVisible(self.folded)
         self.layout_changed.emit()
 
     def toggle_collapsed(self) -> None:
+        if self.short and not self.collapsed:
+            self.insists = not self.insists
+            self.set_short(True)
+            self.layout_changed.emit()
+            return
         self.set_collapsed(not self.collapsed)
 
 
@@ -1048,37 +1141,25 @@ class RightHud(GlassCard):
         self.accent = accent
         self.setObjectName("canvas-right-hud")
 
+        self.target = ""  # whose it is, as its reply says it
         col = QVBoxLayout(self)
-        col.setContentsMargins(12, 10, 12, 10)
+        col.setContentsMargins(14, 12, 14, 12)
         col.setSpacing(8)
 
-        head = QHBoxLayout()
-        head.setContentsMargins(2, 0, 0, 2)
-        self.title = QLabel("INSPECTOR")
-        self.title.setFont(look.font(8.2, bold=True))
-        self.title.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.7px; background: transparent;")
-        self.close_btn = QToolButton()
+        self.close_btn = QToolButton(self)  # over its first line: whose it is comes first, no heading over that
         self.close_btn.setObjectName("canvas-right-close")
         self.close_btn.setText("×")
-        self.close_btn.setFont(look.ui_font(11.0, bold=True))
-        self.close_btn.setFixedSize(24, 24)
+        self.close_btn.setFont(look.ui_font(13.0))
+        self.close_btn.setFixedSize(CLOSE, CLOSE)
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.close_btn.setToolTip("Close preview (Esc or click blank space)")
         self.close_btn.setStyleSheet(
-            f"QToolButton {{ background: {look.RAISED}; color: {look.MUTED}; border: 1px solid {look.LINE};"
+            f"QToolButton {{ background: {look.CARD}; color: {look.MUTED}; border: none;"
             f" border-radius: {look.RADIUS_SMALL}px; }}"
             f"QToolButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; }}"
         )
         self.close_btn.clicked.connect(self.closed)
-        head.addWidget(self.title, 1)
-        head.addWidget(self.close_btn)
-        col.addLayout(head)
-
-        head_rule = QFrame()
-        head_rule.setFixedHeight(1)
-        head_rule.setStyleSheet(f"background: {look.SUBLINE}; border: none;")
-        col.addWidget(head_rule)
 
         self.drawer_slot = QVBoxLayout()
         self.drawer_slot.setContentsMargins(0, 0, 0, 0)
@@ -1103,8 +1184,11 @@ class RightHud(GlassCard):
         )
         self.reply_input.returnPressed.connect(self._send)
         self.reply_input.installEventFilter(self)
-        self.send_btn = _hud_button("Send", accent, primary=True, tip="Send prompt to this session")
+        self.send_btn = _hud_button("Send", tip="Send prompt to this session")
         self.send_btn.setObjectName("canvas-reply-send")
+        self.reply_input.textChanged.connect(self._light_send)
+        self.lit: bool | None = None
+        self._light_send()
         self.send_btn.clicked.connect(self._send)
         rrow.addWidget(self.reply_input, 1)
         rrow.addWidget(self.send_btn)
@@ -1113,10 +1197,26 @@ class RightHud(GlassCard):
 
     def attach(self, drawer_widget: QWidget) -> None:
         self.drawer_slot.addWidget(drawer_widget)
+        if hasattr(drawer_widget, "set_corner"):
+            drawer_widget.set_corner(CLOSE)
         drawer_widget.show()
+        self.close_btn.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.close_btn.move(self.width() - CLOSE - 9, 9)
+
+    def _light_send(self) -> None:
+        """Lit once there are words to send."""
+        lit = bool(self.reply_input.text().strip())
+        if lit != self.lit:
+            self.lit = lit
+            quiet = f"QPushButton {{ color: {look.MUTED}; }}"
+            self.send_btn.setStyleSheet(look.button_qss("primary" if lit else "secondary", self.accent, pad="4px 12px")
+                                        + ("" if lit else quiet))
 
     def set_target(self, title: str, can_reply: bool = True, placeholder: str = "") -> None:
-        self.title.setText(f"INSPECTOR · {title.upper()}" if title else "INSPECTOR")
+        self.target = title
         self.reply_frame.setVisible(can_reply)
         if placeholder:
             self.reply_input.setPlaceholderText(placeholder)
@@ -1888,11 +1988,15 @@ class SpaceCanvas(QWidget):
         self.many_hud = ManyHud(accent, self)
         self._minimap_wanted = False
         self.right_hud.hide()
+        self.slides = {self.left_hud: Slide(self.left_hud, -1), self.activity_hud: Slide(self.activity_hud, 1),
+                       self.right_hud: Slide(self.right_hud, 1)}
+        self._folds: dict[QWidget, bool] = {}  # a panel folded to its button, or not, when it was placed last
 
         self.left_hud.layout_changed.connect(self.layout_huds)
         self.left_hud.stats_requested.connect(self.stats_requested)
         self.activity_hud.layout_changed.connect(self.layout_huds)
         self.activity_hud.team_start_requested.connect(self.team_start_requested)
+        self.activity_hud.more_requested.connect(lambda: self.set_mode("list"))
         self.top_hud.mode_picked.connect(self.set_mode)
         self.top_hud.list_view_picked.connect(self.list_view_requested)
         self.top_hud.open_clicked.connect(self.open_clicked)
@@ -1909,6 +2013,18 @@ class SpaceCanvas(QWidget):
         graph = getattr(self._teams_space, "space", None)
         if graph is not None and hasattr(graph, "set_pill_hovered"):
             graph.set_pill_hovered(hovered)
+
+    def set_motion(self, motion: str) -> None:
+        """teamgraph.motion()'s word: in full motion the side panels glide in and out, else they are there or gone."""
+        for slide in self.slides.values():
+            slide.motion = motion
+            if motion != "full":
+                slide.settle()
+
+    def settle_panels(self) -> None:
+        """Every side panel where it was going, now."""
+        for slide in self.slides.values():
+            slide.settle()
 
     def bit_perches(self) -> tuple[QWidget, ...]:
         """Floating glass HUD widgets Bit can land, walk, and nap on."""
@@ -1943,7 +2059,6 @@ class SpaceCanvas(QWidget):
         self.top_hud.set_mode(mode)
         self.bottom_hud.physics_btn.setVisible(mode == "space")
         self.zoom_hud.setVisible(mode == "space")
-        self.activity_hud.setVisible(mode == "space" and not self.preview_open)
         self.bottom_hud.adjustSize()
         if mode != "space":
             self.action_pill.hide()
@@ -1985,15 +2100,21 @@ class SpaceCanvas(QWidget):
         self.preview_open = True
         if title or placeholder:
             self.right_hud.set_target(title, can_reply=can_reply, placeholder=placeholder)
-        self.activity_hud.hide()
-        self.right_hud.show()
-        self.layout_huds()
+        self._glide_up_next()
+        self.slides[self.right_hud].come()
 
     def close_preview(self) -> None:
         self.preview_open = False
-        self.right_hud.hide()
-        self.activity_hud.setVisible(self.mode == "space")
+        self._glide_up_next()
+        self.slides[self.right_hud].leave()
+
+    def _glide_up_next(self) -> None:
+        """The panels laid out anew; Up next, wider or narrower now, glides from where its left edge was."""
+        slide = self.slides[self.activity_hud]
+        was, shown = slide.at.x(), self.activity_hud.isVisibleTo(self) and not slide.leaving
         self.layout_huds()
+        if shown and self.activity_hud.isVisibleTo(self) and slide.at.x() != was:
+            slide.come(was - slide.at.x())
 
     def sizeHint(self) -> QSize:
         return QSize(1200, 760)
@@ -2006,12 +2127,26 @@ class SpaceCanvas(QWidget):
 
         def place(widget: QWidget, rect: QRect) -> None:
             nonlocal changed
-            if widget.geometry() != rect:
-                widget.setGeometry(rect)
-                changed = True
+            slide = self.slides.get(widget)
+            if slide is None:
+                if widget.geometry() != rect:
+                    widget.setGeometry(rect)
+                    changed = True
+                return
+            changed = slide.put(rect) or changed
+            folded = bool(getattr(widget, "folded", getattr(widget, "collapsed", False)))
+            if folded != self._folds.get(widget, folded) and widget.isVisibleTo(self) and not slide.leaving:
+                slide.come(slide.whole())  # folded to its button, or opened again: in from its edge
+            self._folds[widget] = folded
 
         def show_if(widget: QWidget, visible: bool) -> None:
             nonlocal changed
+            slide = self.slides.get(widget)
+            if slide is not None:
+                if (widget.isVisibleTo(self) and not slide.leaving) != visible:
+                    (slide.come if visible else slide.leave)()
+                    changed = True
+                return
             if widget.isVisibleTo(self) != visible:
                 widget.setVisible(visible)
                 changed = True
@@ -2037,18 +2172,26 @@ class SpaceCanvas(QWidget):
         self.left_hud.setProperty(bitpet.ROOM_LEFT, 0)
         self.left_hud.setProperty(bitpet.ROOM_RIGHT, left_room)
 
-        # Top-Right Up Next Activity HUD (when in Space mode & Preview closed; y=SKY_TOP Bit runway!)
-        aw = 0
-        if self.mode == "space" and not self.preview_open:
-            show_if(self.activity_hud, True)
-            if self.activity_hud.collapsed:
-                aw = max(126, min(210, self.activity_hud.pill.sizeHint().width() + 12))
-                ah = 34
+        # Top-Right Up Next Activity HUD (y=SKY_TOP Bit runway!); while the inspector is open one line each, over it
+        aw, act_rect = 0, QRect()
+        rw = min(RIGHT_WIDTH, max(296, int(w * 0.30))) if self.preview_open else 0
+        right_top = SKY_TOP
+        room = h - SKY_TOP - 76  # the right column's height
+        if self.mode == "space" and (not self.preview_open or room - 42 >= LEAST_INSPECTOR - 72):
+            up = self.activity_hud
+            up.set_low(self.preview_open)
+            tall = up.expanded.sizeHint().height()
+            up.set_short(self.preview_open and room - tall - 8 < LEAST_INSPECTOR)
+            if up.folded:
+                aw, ah = up.folded_width(), 34
             else:
-                aw = min(ACTIVITY_WIDTH, max(244, int(w * 0.24)))
-                ah = min(max(126, h - SKY_TOP - 110), self.activity_hud.expanded.sizeHint().height())
+                aw = rw or min(ACTIVITY_WIDTH, max(244, int(w * 0.24)))
+                ah = min(max(126, h - SKY_TOP - 110), up.expanded.sizeHint().height())
             act_rect = QRect(w - aw - MARGIN, SKY_TOP, aw, ah)
             place(self.activity_hud, act_rect)
+            show_if(self.activity_hud, True)
+            if self.preview_open:
+                right_top = act_rect.bottom() + 1 + 8
             act_left = max(0, min(aw, top_band.right() + 1 - act_rect.left()))
             self.activity_hud.setProperty(bitpet.ROOM_LEFT, act_left)
             self.activity_hud.setProperty(bitpet.ROOM_RIGHT, aw)
@@ -2056,15 +2199,14 @@ class SpaceCanvas(QWidget):
             show_if(self.activity_hud, False)
 
         # Right contextual Preview drawer (starts at SKY_TOP for Bit roof!)
-        rw = 0
-        if self.preview_open and self.right_hud.isVisible():
-            rw = min(RIGHT_WIDTH, max(296, int(w * 0.30)))
-            rh = max(260, h - SKY_TOP - 76)
-            right_rect = QRect(w - rw - MARGIN, SKY_TOP, rw, rh)
+        if self.preview_open:
+            rh = max(260, h - right_top - 76)
+            right_rect = QRect(w - rw - MARGIN, right_top, rw, rh)
             place(self.right_hud, right_rect)
             right_left = max(0, min(rw, top_band.right() + 1 - right_rect.left()))
             self.right_hud.setProperty(bitpet.ROOM_LEFT, right_left)
-            self.right_hud.setProperty(bitpet.ROOM_RIGHT, rw)
+            # Up next stands on it: Bit has the room beside that alone
+            self.right_hud.setProperty(bitpet.ROOM_RIGHT, rw if right_top == SKY_TOP else max(right_left, rw - aw - 8))
 
         # Bottom action bar (wide central Bit runway!)
         bw = min(w - MARGIN * 2, self.bottom_hud.sizeHint().width() + 6)
@@ -2080,8 +2222,8 @@ class SpaceCanvas(QWidget):
 
         # Bottom-right Zoom & Legend bar (adapts legend detail to room beside BottomHud)
         if self.mode == "space":
-            room = w - (bx + bw + 10) - MARGIN
-            if room > 0 and self.zoom_hud.fit_budget(room):
+            beside = w - (bx + bw + 10) - MARGIN
+            if beside > 0 and self.zoom_hud.fit_budget(beside):
                 zw = self.zoom_hud.sizeHint().width() + 6
                 zh = 36
                 zx = w - zw - MARGIN
@@ -2135,8 +2277,8 @@ class SpaceCanvas(QWidget):
             graph = getattr(self._teams_space, "space", None)
             if graph is not None and hasattr(graph, "set_hud_margins"):
                 hud_left = (lw + MARGIN * 2) if not self.left_hud.collapsed else 0.0
-                if self.preview_open and self.right_hud.isVisible():
-                    hud_right = float(self.right_hud.width() + MARGIN * 2)
+                if self.preview_open:
+                    hud_right = float(rw + MARGIN * 2)
                 elif self.activity_hud.isVisibleTo(self) and not self.activity_hud.collapsed:
                     hud_right = float(aw + MARGIN * 2)
                 else:
@@ -2147,7 +2289,7 @@ class SpaceCanvas(QWidget):
         if self.mode == "list":
             left_pad = (lw + MARGIN * 2) if not self.left_hud.collapsed else MARGIN
             top_pad = (SKY_TOP + lh + 8) if self.left_hud.collapsed else SKY_TOP
-            right_pad = (self.right_hud.width() + MARGIN * 2) if self.preview_open else MARGIN
+            right_pad = (rw + MARGIN * 2) if self.preview_open else MARGIN
             cur_m = self.list_layout.contentsMargins()
             if (cur_m.left(), cur_m.top(), cur_m.right(), cur_m.bottom()) != (left_pad, top_pad, right_pad, bh + MARGIN * 2):
                 self.list_layout.setContentsMargins(left_pad, top_pad, right_pad, bh + MARGIN * 2)
