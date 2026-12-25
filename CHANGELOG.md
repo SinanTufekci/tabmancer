@@ -101,6 +101,10 @@
   window goes away, and the router counts a team's lead as the tabs do.
 - **A new icon: Bit's head, larger and finer, drawn for each size.** While someone needs you its beacon is red, and a red sign says
   how many, on the taskbar's button and in the tray.
+- **Bit comes to the taskbar by jetpack** when the window goes away, lands by the clock and holds on to the edge with both hands. One
+  needs you: it climbs up and calls, with a card. Once each it tells that all are done, that a limit was reached and when it
+  lifts, and that your week is ready. At night it sleeps there. `Settings ▸ Names at the taskbar` lets the card say who and what for;
+  it is off at first, and then no name stands over your other programs.
 - **The Quick Tour is five short cards with a small moving picture each.** Four of the five had cut their last line.
 - The menus and `Ctrl+K` name each key by words that stand alone (`Find by project, title or anything said`, where it said
   `Find by project`). The `?` list has the window's own keys too: `Ctrl+K`, `v`, `[`.

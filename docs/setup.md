@@ -263,7 +263,7 @@ real pixels. It moves a pixel at a time, squashes before a hop and stretches in 
 eyes change with what it does, and it handles things: a laptop, a mug, a clipboard, a box, a
 wrench. It walks along the panels' title strips and the window's bottom, hopping from one to
 the next (drag it anywhere and it falls to the floor below), with its line in its own panel, and
-while the window is minimised or in the tray it peeks over the taskbar by the
+while the window is minimised or in the tray it flies to the taskbar and holds on to its edge by the
 clock ([Bit in the window](using.md#bit-in-the-window)).
 
 What Bit does follows what the sessions do:

@@ -388,13 +388,20 @@ The window's icon is Bit's head. While someone needs you its beacon is red, its 
 how many need you or ask you something, on the window's button in the taskbar and in the tray (`9+` for more than nine). It goes when nobody does. A
 session that only waits for your next message does not count there.
 
-While the window is minimised or in the tray, Bit peeks over the taskbar by the clock, its head
-alone in sight. When a session needs you it climbs up onto the taskbar's edge and calls under a
-bubble saying how many sessions need you, and goes back down once none does. A click on Bit
-brings the window back; a click beside it reaches whatever is under it. It stays away during a
-full-screen app or a presentation, and with `b` set to away. Views ▸
-Reduce motion counts there too: Calm climbs without the bounce, No motion shows Bit up or down
-without moving.
+While the window is minimised or in the tray, Bit is at the taskbar. It flies there by jetpack from where the window was, lands by
+the clock and holds on to the edge, its eyes in sight:
+
+- **One needs you or asks you something:** it climbs up onto the edge and calls, again every eight seconds, under a card that says
+  how many. The pointer on Bit keeps it there. Settings ▸ **Names at the taskbar** lets the card say who and what for, and the
+  pointer list them all, a click on one going to its tab. That is off at first, as it stands over your other programs.
+- **Once each:** all done (nobody at work for twenty seconds), a usage limit and when it lifts, a lost connection, and your week
+  being ready (a click opens [Wrapped](stats.md#tabmancer-wrapped)).
+- **At night,** from 23 to 7 with nothing at work, it sleeps there.
+
+A click on Bit brings the window back, and Bit goes down behind the edge; a click beside it is for what is under it. There is no
+Bit while a full-screen app or a presentation runs or the screen is locked, nor with `b` set to away. With no taskbar at the
+bottom of that screen it holds on to the screen's own edge. Views ▸ Reduce motion counts there too: Calm comes without the flight and the
+bounce, No motion shows Bit up or down without moving.
 
 ## Write to a session
 
