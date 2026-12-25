@@ -3,8 +3,10 @@ message to them all, Ctrl+Z, one link removed, the open sky between the HUDs, th
 desktop extra."""
 
 import importlib
+import inspect
 import math
 import os
+import re
 import time
 
 import pytest
@@ -16,12 +18,12 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QAction, QPainter, QPixmap, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QPushButton
 
 from tabmancer import teambus, teams
-from tabmancer.desktop import frame, look
+from tabmancer.desktop import board, frame, look, rail
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import main as desktop_main
 from tabmancer.desktop.spaceshapes import BACK
@@ -581,6 +583,40 @@ def test_every_key_of_space_is_in_the_keys_list(qapp, window):
     window.canvas_run_key("Home")
     assert not space.fitting
     window.toggle_canvas_mode()
+
+
+def told_keys() -> list[tuple[str, str]]:
+    """(key, what it does) of every line in the ? list."""
+    groups = [("", desktop_main.OWN_KEYS), *desktop_main.WINDOW_KEYS, ("", desktop_main.SPACE_KEYS)]
+    return [(key, words) for _, keys in groups for key, _, words in keys]
+
+
+def test_every_key_bound_in_the_window_is_in_the_keys_list(qapp, window):
+    """A key bound and told nowhere is found by nobody: Ctrl+K, v and [ were (26 Dec)."""
+    told = {seq.toString() for key, _ in told_keys() for seq in desktop_main.sequences(key)}
+    bound = {seq.toString(): action.text() for action in window.findChildren(QAction) for seq in action.shortcuts()}
+    bound |= {made.key().toString(): "a QShortcut" for made in window.findChildren(QShortcut)}
+    assert {"Ctrl+K", "V", "[", "J", "Shift+T"} <= set(bound)
+    assert not {seq: words for seq, words in bound.items() if seq not in told}
+
+
+@pytest.mark.parametrize("where", [G.GraphSpace, board.Board, rail.ProjectList])
+def test_every_key_a_view_reads_itself_is_told_in_the_keys_list(where):
+    read = set(re.findall(r"Key\.Key_(\w+)", inspect.getsource(where.keyPressEvent)))
+    told = " ".join(f"{key} {words}" for key, words in told_keys())
+    names = {"Return": "Enter", "Escape": "Esc", "Up": "↑", "Down": "↓", "Left": "←", "Right": "→", "Z": "Ctrl+Z"}
+    assert read and not {key for key in read if names.get(key, key) not in told}
+
+
+def test_a_line_of_the_windows_own_keys_runs_it(qapp, window):
+    mode = window.canvas.mode
+    window.canvas_run_key("v")
+    assert window.canvas.mode != mode
+    window.canvas_run_key("v")
+    assert window.canvas.mode == mode
+    window.canvas_run_key("Ctrl+K")
+    assert window.command_bar.isVisible()
+    window.command_bar.hide()
 
 
 def test_a_team_is_arranged_from_its_actions_the_menus_and_the_palette(qapp, window):

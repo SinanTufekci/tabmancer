@@ -213,12 +213,21 @@ AFTER_SESSION = [group for group, _ in KEYS].index("Work with a session") + 1
 WINDOW_KEYS = [(group, [(key, action, OWN_WORDS.get(key, words)) for key, action, words in entries
                         if key not in LEFT_OUT])
                for group, entries in [*KEYS[:AFTER_SESSION], (TEAM_GROUP, TEAM_KEYS), *KEYS[AFTER_SESSION:]]]
+# The window's own keys, no dashboard's in the terminal: bound beside the menus (build_menus), first in the ? list.
+OWN_GROUP = "This window"
+OWN_KEYS = [
+    (commandbar.KEY, "find_command", "find a command, a view, a team, a project or a session by its name, and run it"),
+    ("v", "toggle_mode", "from Space to the List, or back"),
+    ("[", "toggle_rail", "fold the projects and the tokens away, or bring them back"),
+    ("↑ ↓", "", "the row or card above or below; Home and End: the first and the last; ← → the next lane of the Board"),
+    ("Menu key", "", "what can be done with the picked one, as a right click on it shows"),
+]
 # Space's own keys, there only (GraphSpace.keyPressEvent): in the ? list, not in the menus.
 SPACE_GROUP = "In Space"
 SPACE_KEYS = [
     ("Arrows", "space_step", "pick the nearest session that way; the Preview follows"),
     ("Shift+Arrows", "space_more", "pick that one too: several together, as Shift+click does (on a team's name: all of it)"),
-    ("Ctrl+Enter", "space_message", "write one message to all those picked together"),
+    ("Ctrl+Enter", "space_message", "write one message to all those picked together; Esc lets them go"),
     ("Drag", "space_drag", "put it anywhere, it stays there; a lead or a team's name takes the whole team along"),
     ("Alt+Drag", "space_drag_lead", "a lead alone, without its team"),
     ("Shift+Drag", "space_frame", "on the ground: a frame round those to pick together"),
@@ -2181,8 +2190,8 @@ class MainWindow(QMainWindow):
             self.table.tick(now)  # its stars turn, its light sweeps, its red breathes
 
     def show_keys(self) -> None:
-        KeysDialog(self, "Keys · tabmancer", [*WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
-                   HERE | {key for key, _, _ in SPACE_KEYS}, ELSEWHERE, own=TERMINALS, run=self.canvas_run_key).show()
+        KeysDialog(self, "Keys · tabmancer", [(OWN_GROUP, OWN_KEYS), *WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
+                   HERE | {key for key, _, _ in [*OWN_KEYS, *SPACE_KEYS]}, ELSEWHERE, own=TERMINALS, run=self.canvas_run_key).show()
 
     def open_commands(self) -> None:
         """Ctrl+K: the palette, over every key of the dashboard (the ones not done here greyed, saying
@@ -3388,8 +3397,12 @@ class MainWindow(QMainWindow):
         self.canvas_let_go()
 
     def canvas_run_key(self, key: str) -> None:
-        """A line of the ? list run: one of Space's own keys there, any other as its menu does."""
+        """A line of the ? list run: one of the window's own keys, one of Space's there, any other as its menu does."""
         space = self.teams.space
+        own = {commandbar.KEY: self.open_commands, "v": self.toggle_canvas_mode, "[": self.toggle_left_rail}
+        if key in {k for k, _, _ in OWN_KEYS}:
+            own.get(key, lambda: None)()
+            return
         does = {"Home": space.fit, "Ctrl+Z": self.canvas_undo, "Ctrl+Enter": self.canvas.many_hud.box.setFocus}
         if key in {k for k, _, _ in SPACE_KEYS}:
             if self.in_canvas_space():
