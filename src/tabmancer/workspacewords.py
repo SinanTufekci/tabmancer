@@ -42,6 +42,11 @@ def saved_note(workspace: Workspace) -> Note:
     return Note(f"Saved workspace '{workspace.name}': {workspace.summary}")
 
 
+def delete_again_words(name: str) -> str:
+    """The first d in the window's list: what a second one does."""
+    return f"Press d again to delete the workspace '{name}'. Its folders and sessions stay."
+
+
 def deleted_note(name: str) -> Note:
     return Note(f"Deleted workspace '{name}'.")
 

@@ -1,15 +1,16 @@
 """o, in the window: the workspaces saved (named sets of project folders that open together: workspaces.py),
 listed as the terminal dashboard's o lists them, in workspacewords.py's words. Enter opens one (the window
-resolves it and opens its tabs on a thread: opening.Opener.open_workspace); d deletes one at once
+resolves it and opens its tabs on a thread: opening.Opener.open_workspace); d twice deletes one
 (workspaces.drop). w, which saves one, asks for its name in naming.NameDialog."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QDialog, QFrame, QVBoxLayout, QWidget
 
 from .. import workspaces, workspacewords
+from ..backgroundwords import CONFIRM_SECONDS, Confirm
 from ..config import UI_TRIES
 from ..workspaces import Workspace
 from . import look
@@ -19,7 +20,7 @@ from .handover import label
 
 
 class WorkspacesDialog(QDialog):
-    """↑↓ pick a workspace, Enter (or a double click) opens it (chosen: its name, once), d or Delete deletes
+    """↑↓ pick a workspace, Enter (or a double click) opens it (chosen: its name, once), d or Delete twice deletes
     it (said: what came of it, an actions.Note; with the last one gone, it closes), Esc closes it.
     Window-modal, never waited on."""
 
@@ -55,6 +56,14 @@ class WorkspacesDialog(QDialog):
             self.rows.append(row)
         self.area = Listed(listed, f"background:{look.BLACK}; border:none;")
         box.addWidget(self.area)
+        self.confirm = Confirm()  # d asks twice, as for a team and a background session
+        self.note = label("", wrap=True)
+        self.note.hide()
+        box.addWidget(self.note)
+        self.waiting = QTimer(self)
+        self.waiting.setSingleShot(True)
+        self.waiting.setInterval(CONFIRM_SECONDS * 1000)
+        self.waiting.timeout.connect(self.disarm)
         self.keys = label(keys_html(workspacewords.LIST_KEYS))
         box.addWidget(self.keys)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}")
@@ -74,10 +83,19 @@ class WorkspacesDialog(QDialog):
     def step(self, by: int) -> None:
         """↑↓: the next workspace, round the list."""
         if self.names:
+            self.disarm()
             self.at = (self.at + by) % len(self.names)
             self.draw()
 
+    def disarm(self) -> None:
+        """A first d forgotten: another row, or its seconds over."""
+        self.waiting.stop()
+        self.confirm.disarm()
+        self.note.setText("")
+        self.note.hide()
+
     def click(self, at: int) -> None:
+        self.disarm()
         self.at = at
         self.draw()
 
@@ -95,12 +113,18 @@ class WorkspacesDialog(QDialog):
         self.chosen.emit(name)
 
     def delete(self) -> None:
-        """d: the picked workspace deleted at once (workspaces.drop: the file read again, the others kept), and
-        said; not deleted, said too, when workspaces.json could not be read or another tabmancer was changing
+        """d: said what a second one does; that one deletes the picked workspace (workspaces.drop: the file read
+        again, the others kept), and it is said; not deleted, said too, when workspaces.json could not be read or another tabmancer was changing
         it (UI_TRIES: ~75 ms at most on the window's thread)."""
         if not self.names:
             return
         name = self.names[self.at]
+        if not self.confirm.confirmed("delete", name):
+            self.note.setText(look.span(workspacewords.delete_again_words(name), look.AMBER))
+            self.note.show()
+            self.waiting.start()
+            return
+        self.disarm()
         if not workspaces.drop(name, UI_TRIES):
             self.said.emit(workspacewords.not_kept_note(name, deleting=True))
             return

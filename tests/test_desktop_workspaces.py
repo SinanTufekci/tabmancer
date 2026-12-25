@@ -1,9 +1,10 @@
 """w and o, in the window (desktop/workspacelist.py, main.py): w saves the ticked sessions' folders as a
 workspace, its name asked for; o lists the workspaces saved, Enter opens one's folders in new tabs (on a
-thread), d deletes one. In workspacewords.py's words, the terminal dashboard's. Offscreen over the made-up
+thread), d twice deletes one. In workspacewords.py's words, the terminal dashboard's. Offscreen over the made-up
 world of `tabmancer --demo`, with made-up folders. Skipped without the desktop extra
 (pip install "tabmancer[desktop]")."""
 
+import html
 import importlib
 import os
 
@@ -154,7 +155,7 @@ def test_o_with_none_saved_says_so(qapp, window):
     assert said(shown) == workspacewords.none_yet_note().words and not shown_of(shown, WorkspacesDialog)
 
 
-def test_o_lists_them_as_the_terminal_does_and_d_deletes_the_picked_one_at_once(qapp, window, tmp_path):
+def test_o_lists_them_as_the_terminal_does_and_d_twice_deletes_the_picked_one(qapp, window, tmp_path):
     shown = window()
     one, two = saved_two(tmp_path)
     shown.actions_by_key["o"].trigger()
@@ -167,10 +168,19 @@ def test_o_lists_them_as_the_terminal_does_and_d_deletes_the_picked_one_at_once(
     assert lit(asked) == [1]
     press(qapp, asked, Qt.Key.Key_Down)  # round the list
     assert lit(asked) == [0]
-    press(qapp, asked, Qt.Key.Key_Down, Qt.Key.Key_D)
+    press(qapp, asked, Qt.Key.Key_D)  # once: said what twice does, and forgotten on another row
+    assert asked.note.isVisible() and html.escape(workspacewords.delete_again_words("PCB work")) in asked.note.text()
+    press(qapp, asked, Qt.Key.Key_Down)
+    assert not asked.note.isVisible()
+    press(qapp, asked, Qt.Key.Key_D)
+    assert workspaces.load() == {"PCB work": one, "Web": two}
+    asked.waiting.timeout.emit()  # its seconds over: the next d is a first one again
+    press(qapp, asked, Qt.Key.Key_D)
+    assert workspaces.load() == {"PCB work": one, "Web": two}
+    press(qapp, asked, Qt.Key.Key_D)
     assert workspaces.load() == {"PCB work": one} and said(shown) == workspacewords.deleted_note("Web").words
     assert [row.text() for row in asked.rows] == [parts_html(workspacewords.option_parts(one))] and lit(asked) == [0]
-    press(qapp, asked, Qt.Key.Key_Delete)  # the last one gone: closed
+    press(qapp, asked, Qt.Key.Key_Delete, Qt.Key.Key_Delete)  # the last one gone: closed
     assert workspaces.load() == {} and not asked.isVisible()
 
 
@@ -182,7 +192,7 @@ def test_d_while_another_tabmancer_changes_workspaces_json_is_said_and_the_row_k
     path = config_dir() / workspaces.FILE
     before = path.read_text(encoding="utf-8")
     with config.locked(workspaces.FILE):
-        press(qapp, asked, Qt.Key.Key_D)
+        press(qapp, asked, Qt.Key.Key_D, Qt.Key.Key_D)
     assert said(shown) == workspacewords.not_kept_note("PCB work", deleting=True).words
     assert look.RED in shown.bit_line.styleSheet() and len(asked.rows) == 2 and path.read_text(encoding="utf-8") == before
     press(qapp, asked, Qt.Key.Key_Escape)
