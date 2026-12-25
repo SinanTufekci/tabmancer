@@ -217,7 +217,7 @@ SAID_AS = {"First prompt": "You asked", "Last prompt": "Then you"}  # what was s
 LINES, FEW_LINES = 5, 2  # of its last words; in a low panel
 LOW = 430  # a panel lower than this, in pixels, is a low one
 LEAST_TALK = 110  # the room the messages keep before the details fold to their line
-NO_TALK = 40  # with less than this left for them the whole panel scrolls as one
+SOME_TALK = 100  # with less than this left for them (or than the first message whole) the whole panel scrolls as one
 
 
 class Drawer(QScrollArea):
@@ -417,7 +417,7 @@ class Drawer(QScrollArea):
         """The room shared out: the head, what it wants and the acts have theirs; the messages have what is left, and
         scroll; the details fold to their line first."""
         margins = self.widget().layout().contentsMargins()
-        width = self.viewport().width() - margins.left() - margins.right()
+        width = self.wide()
         height = self.viewport().height() - margins.top() - margins.bottom()
         few = self.viewport().height() < LOW
         for part, air in ((self.want_rule, 10), (self.want_box, 11), (self.askers_box, 11), (self.talk_rule, 11)):
@@ -426,7 +426,7 @@ class Drawer(QScrollArea):
         self.want_last.say(self.want_last.words, most=FEW_LINES if few else LINES)
         if self.wanting:
             self.askers.set(self.wanting, self.in_space, most=1 if few else Askers.WORDS)
-        self.say_before(width)
+        self.say_before(self.room())
         said = self.talking.layout().heightForWidth(width) if not self.talk.isHidden() else 0
         rule = self.talk_rule.sizeHint().height() if said else 0
         left = height - self.top.layout().heightForWidth(width) - rule
@@ -437,7 +437,17 @@ class Drawer(QScrollArea):
         self.facts.parentWidget().setVisible(opened)
         if said:
             room = left - (0 if not has_facts else whole if opened else folded)
-            self.talk.setFixedHeight(min(said, room) if room >= NO_TALK else said)
+            if room >= min(said, self.least_talk(width)):
+                self.talk.setFixedHeight(min(said, room))
+            else:  # a window onto nothing: the whole panel scrolls instead
+                self.talk.setFixedHeight(self.talking.layout().heightForWidth(self.across()))
+
+    def least_talk(self, width: int) -> int:
+        """The least room the messages are worth scrolling in by themselves: their first one whole."""
+        margins = self.talking.layout().contentsMargins()
+        if self.history.isHidden() or not (self.said.isHidden() and self.crew.isHidden()):
+            return SOME_TALK
+        return max(SOME_TALK, margins.top() + self.history.least(width - margins.left() - margins.right()))
 
     def eventFilter(self, watched, event) -> bool:
         if event.type() == QEvent.Type.LayoutRequest and watched in (self.talking, self.top):
@@ -498,10 +508,20 @@ class Drawer(QScrollArea):
         self.place_extras()
         self.fit()
 
-    def room(self) -> int:
-        """The width its parts have."""
+    def across(self) -> int:
+        """The width its parts have now."""
         margins = self.widget().layout().contentsMargins()
         return self.viewport().width() - margins.left() - margins.right()
+
+    def wide(self) -> int:
+        """The width its parts have without its scroll bar, there or not: what fits is decided on it, so a bar that
+        comes does not undo what brought it."""
+        bar = self.verticalScrollBar()
+        return self.across() + (bar.width() if bar.isVisibleTo(self) else 0)
+
+    def room(self) -> int:
+        """The width its parts have with its scroll bar, there or not."""
+        return self.wide() - self.verticalScrollBar().sizeHint().width()
 
     def place_extras(self) -> None:
         if not self.extra_made:
@@ -526,6 +546,7 @@ class Drawer(QScrollArea):
             self.in_space = bool(in_space)
         if key != self.key:
             self.talk.verticalScrollBar().setValue(0)
+            self.verticalScrollBar().setValue(0)  # who it is and what it wants first
         self.key, self.why = key, dict(why or {})
         if snap is None or not key:
             self.show_nothing()

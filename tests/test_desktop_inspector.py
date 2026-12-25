@@ -86,15 +86,66 @@ def test_in_a_small_window_the_head_what_it_wants_and_every_act_are_in_sight(qap
         win.pick_member(team, key)
         turns(qapp)
         assert win.canvas.activity_hud.rows.low and len(win.canvas.activity_hud.rows.items) == 4  # all four over it
-        assert side.verticalScrollBar().maximum() == 0  # nothing of it has to be scrolled for
+        assert side.verticalScrollBar().value() == 0  # nothing of it has to be scrolled for
         assert [made.key for made in side.made] == [key for key, _ in side.offered] == [
             "Enter", "s", "p", "h", "f", *([] if team else ["x"])]  # an open one always shows
-        for part in (side.face, side.name, side.status, side.want, *side.made, side.facts_heading):
+        for part in (side.face, side.name, side.status, side.want, *side.made):
             assert in_sight(win, part), part
         assert hud.reply_frame.isVisible() and hud.rect().contains(hud.reply_frame.geometry())
         assert not side.facts_heading.opened and not side.facts.isVisible()  # the details gave way first
-    assert side.talk.verticalScrollBar().maximum() > 0  # then the messages scroll, by themselves
+        side.verticalScrollBar().setValue(60)
+        win.refilter()
+        turns(qapp)
+        assert side.verticalScrollBar().value() == min(60, side.verticalScrollBar().maximum())  # a reading leaves it there
 
+
+
+def test_the_messages_scroll_by_themselves_only_with_room_for_the_first_one(qapp, win):
+    side = win.drawer
+    alone, together = 0, 0
+    for team, key in (("shop", member(win, "tests")), ("shop", member(win, "lead")), ("", titled(win, "Rate limiting"))):
+        for height in range(640, 1000, 20):
+            win.resize(1180, height)
+            win.pick_member(team, key)
+            turns(qapp)
+            whole = side.talking.layout().heightForWidth(side.talk.viewport().width())
+            if side.talk.height() >= whole:  # all of it is there: the panel scrolls, if anything does
+                together += side.verticalScrollBar().maximum() > 0
+                continue
+            alone += 1
+            assert side.verticalScrollBar().maximum() == 0 and side.talk.height() >= drawer.SOME_TALK
+            if not side.history.isHidden():
+                assert side.talk.height() >= side.history.y() + side.history.least(side.history.width())
+    assert alone and together
+
+
+def test_the_panel_settles_at_every_size(qapp, win):
+    """The scroll bar that comes takes room, and its coming must not undo what brought it."""
+    side = win.drawer
+    alone = drawer.Drawer("#d97757")
+    alone.faces = side.faces
+    alone.show()
+    keys = [member(win, "tests"), titled(win, "Compare three"), titled(win, "Rate limiting"), "team:shop"]
+    fits: list[int] = []
+    fit = alone.fit
+    alone.fit = lambda: (fits.append(1), fit())[1]
+    for key in keys:
+        alone.resize(340, 500)
+        alone.set(win.snap, key, None, dict.fromkeys(("Enter", "s", "p", "h", "f", "x", "c")), in_space=True)
+        for width in (300, 311, 322, 344):
+            for height in range(280, 800, 9):
+                alone.resize(width, height)
+                turns(qapp, 6)
+                fits.clear()
+                was = (alone.viewport().width(), alone.talk.height(), alone.facts_heading.opened, alone.per_row)
+                turns(qapp, 4)
+                assert not fits, (key, width, height)  # nothing asks for another round
+                fit()
+                turns(qapp, 2)
+                assert was == (alone.viewport().width(), alone.talk.height(), alone.facts_heading.opened,
+                               alone.per_row), (key, width, height)
+    alone.close()
+    alone.deleteLater()
 
 def test_the_panel_says_whose_it_is_then_what_it_wants_then_the_acts_then_the_rest(qapp, win):
     win.resize(1660, 920)

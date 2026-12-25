@@ -91,6 +91,14 @@ class History(QWidget):
         self.nothing.setText(NONE_YET if self.me is None else NONE_WITH.format(self.me))
         self.nothing.setVisible(not newest)
 
+    def least(self, width: int) -> int:
+        """Its height down to the end of its newest message."""
+        box = self.layout()
+        top = box.contentsMargins().top() + self.heading.sizeHint().height() + box.spacing()
+        rows = self.lanes.layout_for(width).rows if not self.lanes.isHidden() else []
+        first = next((row for row in rows if row.message is not None), None)
+        return top + (int(first.top + first.height) + 1 if first is not None else self.nothing.heightForWidth(width))
+
     def follow(self, scroll: QScrollArea) -> None:
         """More lines each time that scroll area is scrolled to its end while this shows."""
         bar = scroll.verticalScrollBar()
