@@ -31,6 +31,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
+    QResizeEvent,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -94,6 +95,10 @@ PAGE_KEYS = {"timeline": (("b", "by team, by project"), ("← →", "days"), ("�
 OTHER_KEYS = (("↑ ↓", "scroll"), ("Esc", "close"))
 SIZE = QSize(1160, 820)
 EDGE = 40  # the margin at both sides, as the painted pages have it
+# How the head's words are fitted beside the pages' names, the first that fits: closer to each other or not, "counting…"
+# or its dots alone, the most pixels for the project's name.
+HEAD_FITS = ((False, True, 165), (True, True, 165), (True, False, 165), (True, False, 110), (True, False, 60))
+HEAD_GAP = 4  # the least between the last page's name and them
 # Colour means something here: a project has its own on every page (statshues), a team its Space one (statslook), the
 # accent is for what is picked. Everything else is neutral; what is neither (the tools), quiet tints.
 NEUTRAL = "#b4b9c2"
@@ -1632,10 +1637,12 @@ class StatsDialog(QDialog):
             f"QTabBar::tab {{ background:transparent; color:{DIM}; padding:6px 10px; border:none; }}"
             f"QTabBar::tab:selected {{ color:{INK}; font-weight:600; }}"
             f"QTabBar::tab:hover:!selected {{ color:{SOFT}; }}"
+            "QTabBar[close=\"true\"]::tab { padding:6px 6px; }"
             f"QPushButton#word, QPushButton#pill {{ background:transparent; color:{DIM}; border:none;"
             f" border-bottom:2px solid transparent; padding:3px 2px; margin:0 6px; }}"
             f"QPushButton#word:hover, QPushButton#pill:hover {{ color:{INK}; }}"
             f"QPushButton#word[on=\"true\"] {{ color:{INK}; font-weight:600; border-bottom:2px solid {accent}; }}"
+            "QPushButton#word[close=\"true\"], QPushButton#pill[close=\"true\"] { margin:0 3px; }"
             f"QPushButton#pill:checked {{ color:{INK}; font-weight:600; border-bottom:2px solid {accent}; }}"
             f"QScrollArea, QScrollArea > QWidget > QWidget {{ background:{look.GROUND}; border:none; }}"
             f"QScrollBar:vertical {{ background:{look.GROUND}; width:8px; border:none; }}"
@@ -1782,9 +1789,6 @@ class StatsDialog(QDialog):
 
     def show_head(self) -> None:
         name = statsmodel.project_name(self.projects, self.project)
-        self.count_words.setText("counting…" if self.counting else "")
-        shown = QFontMetricsF(self.project_btn.font()).elidedText(name or "all projects", Qt.TextElideMode.ElideRight, 165)
-        self.project_btn.setText(shown.replace("&", "&&"))  # a long name does not push the pages' names away
         if self.project_btn.property("on") != bool(name):
             self.project_btn.setProperty("on", bool(name))
             self.project_btn.style().unpolish(self.project_btn)
@@ -1795,6 +1799,29 @@ class StatsDialog(QDialog):
             pill.setChecked(by == self.seen_by())
             pill.setVisible(self.seen() in self.pages)
         self.by_gap.setVisible(self.seen() in self.pages)
+        self._fit_head(name or "all projects")
+
+    def _fit_head(self, project: str) -> None:
+        """The pages' names and the picks side by side. A long project's name is always cut; where the letters are wide
+        (other fonts than Windows') or the window narrow, the words come closer too, then they get shorter."""
+        bar, corner = self.tabs.tabBar(), self.tabs.cornerWidget()
+        metrics, counting = QFontMetricsF(look.ui_font(9)), "counting…" if self.counting else ""
+        for close, words, room in HEAD_FITS:
+            for widget in (bar, self.project_btn, *self.by_pills, *self.pills):
+                if bool(widget.property("close")) != close:
+                    widget.setProperty("close", close)
+                    widget.style().unpolish(widget)
+                    widget.style().polish(widget)
+                    widget.updateGeometry()  # its margins are part of its size: else its old room cuts it
+            self.count_words.setText(counting if words else counting[-1:])
+            self.project_btn.setText(metrics.elidedText(project, Qt.TextElideMode.ElideRight, room).replace("&", "&&"))
+            if EDGE - 10 + bar.sizeHint().width() + HEAD_GAP + corner.sizeHint().width() <= self.width():
+                return
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._fit_head(statsmodel.project_name(self.projects, self.project) or "all projects")
 
     def fill(self, key: str, widgets: list[QWidget]) -> None:
         """A tab's widgets, in place of what it showed; where it was scrolled to kept."""

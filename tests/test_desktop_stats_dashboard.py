@@ -398,3 +398,38 @@ def test_the_head_and_the_footer_fit_the_smallest_window(qapp, faked):
     assert bar.x() + bar.tabRect(bar.count() - 1).right() < corner.x()  # the pages' names and the picks side by side
     assert dialog.export_btn.y() > dialog.tabs.geometry().bottom()
     dialog.close()
+
+
+def test_the_heads_words_give_way_where_they_have_no_room_and_come_back(qapp, faked):
+    """Closer first, then shorter: on Linux the letters are wider. Nothing of the pages' names is lost."""
+    dialog = opened(qapp, faked)
+    dialog.projects, dialog.project, dialog.counting = [("k", "a-project-with-a-rather-long-name-of-its-own")], "k", True
+    dialog.resize(2400, 760)
+    dialog.show_head()
+    qapp.processEvents()
+    bar, corner = dialog.tabs.tabBar(), dialog.tabs.cornerWidget()
+
+    def head() -> tuple:
+        return dialog.project_btn.text(), dialog.count_words.text(), bar.sizeHint().width(), corner.sizeHint().width()
+
+    def needs() -> int:
+        return S.EDGE - 10 + bar.sizeHint().width() + S.HEAD_GAP + corner.sizeHint().width()
+
+    def whole() -> bool:  # each word the room it asks for now, not what it had with the other margins (cut, or too wide)
+        return all(word.width() == word.sizeHint().width() for word in corner.findChildren(S.Word) if word.isVisible())
+
+    roomy, seen = head(), [needs()]
+    assert roomy[1] == "counting…"
+    for _ in S.HEAD_FITS[1:]:  # each time a pixel less than it takes
+        dialog.setMinimumWidth(1)
+        dialog.resize(needs() - 1, 760)
+        qapp.processEvents()
+        seen.append(needs())
+        assert whole()
+        assert bar.sizeHint().width() <= bar.width() and bar.x() + bar.tabRect(bar.count() - 1).right() < corner.x()
+    assert seen == sorted(seen, reverse=True) and len(set(seen)) == len(S.HEAD_FITS)
+    assert dialog.count_words.text() == "…" and dialog.project_btn.text().startswith("a-") and head() != roomy
+    dialog.resize(2400, 760)
+    qapp.processEvents()
+    assert head() == roomy and whole()
+    dialog.close()

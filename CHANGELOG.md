@@ -134,6 +134,8 @@ much more closely.
   say since when teams are known.
 - **Stats: the cache pill counts what was written into the cache.** It said "Cache saved 100%" for nearly
   everyone, beside a card that said 95%. It now says how much of the input came from the cache.
+- **The stats' head fits a narrow window**, and wide letters as many a Linux has: the words come closer to each other, then
+  the project's name gets shorter, where the last page's name ran under them.
 - **A click on an earlier report in the stats is safe.** The page it was made in was deleted while the click was still
   being handled.
 - **Claude Code Wrapped is called tabmancer Wrapped**, as its cards already said: in the window, the terminal and
