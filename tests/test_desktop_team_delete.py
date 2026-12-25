@@ -15,6 +15,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from test_desktop_main import menu_items, read, right_click
@@ -91,6 +92,7 @@ def test_d_twice_in_the_list_deletes_the_picked_team_and_says_so(qapp):
         assert [dialog.teams.item(i).text() for i in range(dialog.teams.count())] == ["docs", "shop", "web"]
         assert dialog.picked() == "shop"  # the card's team first in view
         assert "d d" in shown_words(dialog) and "sessions kept" in shown_words(dialog)
+        assert not [made for made in dialog.findChildren(QShortcut) if made.autoRepeat()]  # held down: one press
         QTest.keyClick(dialog, Qt.Key.Key_D)
         assert teamkeys.delete_again("shop") in shown_words(dialog) and set(teams.load()) == {"docs", "shop", "web"}
         assert surface.said == [teamkeys.delete_again("shop")]  # on the window's line too

@@ -16,7 +16,8 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_desktop_clisettings import squeezed, whole
@@ -182,6 +183,20 @@ def test_o_lists_them_as_the_terminal_does_and_d_twice_deletes_the_picked_one(qa
     assert [row.text() for row in asked.rows] == [parts_html(workspacewords.option_parts(one))] and lit(asked) == [0]
     press(qapp, asked, Qt.Key.Key_Delete, Qt.Key.Key_Delete)  # the last one gone: closed
     assert workspaces.load() == {} and not asked.isVisible()
+
+
+def test_d_held_down_deletes_nothing(qapp, window, tmp_path):
+    """A held key comes again by itself: the first asked and the next, a moment later, did it (26 Dec)."""
+    shown = window()
+    one, two = saved_two(tmp_path)
+    shown.actions_by_key["o"].trigger()
+    (asked,) = shown_of(shown, WorkspacesDialog)
+    press(qapp, asked, Qt.Key.Key_D)
+    for _ in range(5):
+        QApplication.sendEvent(asked, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_D, Qt.KeyboardModifier.NoModifier, "d", True))
+    assert workspaces.load() == {"PCB work": one, "Web": two}
+    press(qapp, asked, Qt.Key.Key_D)  # let go, and pressed again
+    assert workspaces.load() == {"Web": two}
 
 
 def test_d_while_another_tabmancer_changes_workspaces_json_is_said_and_the_row_kept(qapp, window, tmp_path):

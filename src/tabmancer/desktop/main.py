@@ -1062,6 +1062,7 @@ class MainWindow(QMainWindow):
             for key, _action, words in keys:
                 made = QAction((MENU_WORDS.get(key) or commands.short(words)).replace("&", "&&"), self)
                 made.setShortcuts(sequences(key))
+                made.setAutoRepeat(False)  # held down it comes again by itself: never the second press x, d and h wait for
                 made.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
                 said = words if key in HERE else f"{words}. {done_where(key)}"
                 made.setToolTip(said)

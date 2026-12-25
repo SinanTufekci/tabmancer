@@ -148,7 +148,7 @@ def test_b_lists_the_background_sessions_read_on_a_thread(qapp, window, world):
     assert cells(listed, 3)[0] == "○ stopped" and listed.table.item(0, 0).font().bold()
     assert listed.table.item(0, 0).foreground().color().name() == look.colour_of(bgjobs.LABELS["needs"][1])[0].lower()
     assert listed.keys.text() == keys_html(backgroundwords.KEYS) and listed.focusWidget() is listed.table
-    assert listed.note.text() == ""
+    assert listed.note.text() == "" and not [made for made in listed.shortcuts if made.autoRepeat()]
 
 
 def test_x_stops_one_on_a_second_press_on_a_thread_and_moving_forgets_the_first(qapp, window, world, monkeypatch):

@@ -136,6 +136,7 @@ class DeleteTeamDialog(QDialog):
             self.said.setText(look.span(teamkeys.NO_TEAM_TO_DELETE, look.MUTED))
         for key in ("D", "Delete"):
             shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.setAutoRepeat(False)  # a key held down is no second press
             shortcut.activated.connect(self.delete)
         self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
                            f"QListWidget {{ color:{look.TEXT}; background:{look.BLACK}; border:1px solid {look.BORDER};"

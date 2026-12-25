@@ -622,6 +622,11 @@ def test_the_menus_and_the_palette_name_a_key_by_words_that_stand_alone(qapp, wi
     assert {c.key: c.words for c in shown.command_bar.shown} == said
 
 
+def test_a_key_held_down_is_one_press(qapp, window):
+    """x, d and h on a team wait for a second press; held down a key comes again by itself, and that did it (26 Dec)."""
+    assert not [key for key, action in window().actions_by_key.items() if action.autoRepeat()]
+
+
 def test_ctrl_k_lists_every_key_and_runs_the_menus_own_action(qapp, window):
     shown = window()
     read(qapp, shown)

@@ -144,6 +144,7 @@ class BackgroundDialog(QDialog):
         self.shortcuts: list[QShortcut] = []
         for key, act in (("x", self.stop), ("d", self.remove), ("Delete", self.remove), ("c", self.clean_up)):
             made = QShortcut(QKeySequence(key), self)
+            made.setAutoRepeat(False)  # a key held down is no second press
             made.activated.connect(act)
             self.shortcuts.append(made)
         self.ticker = QTimer(self)

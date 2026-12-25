@@ -149,6 +149,7 @@ class WorkspacesDialog(QDialog):
             self.choose()
         elif key == Qt.Key.Key_Delete or (key == Qt.Key.Key_D
                                           and event.modifiers() == Qt.KeyboardModifier.NoModifier):
-            self.delete()
+            if not event.isAutoRepeat():  # a key held down is no second press
+                self.delete()
         else:
             super().keyPressEvent(event)  # Esc: closed, nothing opened

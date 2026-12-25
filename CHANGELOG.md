@@ -93,6 +93,8 @@
   itself any more; ticks you make win, and the foot names them. They come back after a look at Team.
 - **`Esc` keeps what you typed** in New session and New team, with the ticks and picks, until you start it or close tabmancer.
 - `d` on a workspace asks for a second press, as everywhere else.
+- **A key held down is one press.** Where `x`, `d` or `h` waits for a second one, holding it closed a team's tabs, took a member
+  off or handed the whole team over by itself.
 - The New window, the limit's, the workspaces' and a team's handover fit a small screen: the middle scrolls, the title
   and the buttons stand.
 - The limit's button names what it does (`Continue 2 when it lifts`), Clean up says that it moves, a note at the foot of the New
