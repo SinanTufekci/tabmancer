@@ -131,8 +131,10 @@ def second_of(session: Session, state: str, asked: Asking | None = None, who: st
     doing = session.last_action
     if not doing or SENT.match(doing):  # a message sent stands in its row
         return None
-    label = LABELS.match(doing)
     kind = "needs" if state == "needs" else "does"
+    if session.last_command:  # a sentence written beside it: both
+        return Second(kind, doing, session.last_command, who=who)
+    label = LABELS.match(doing)
     return Second(kind, what=doing[label.end():], who=who) if label else Second(kind, doing, who=who)
 
 

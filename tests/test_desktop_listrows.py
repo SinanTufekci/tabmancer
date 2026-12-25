@@ -73,6 +73,8 @@ def test_the_second_line_says_what_the_row_does_not():
     assert second("busy", last_action="Edit auth.ts") == L.Second("does", what="auth.ts")
     assert second("busy", last_action="Run pytest -k pay") == L.Second("does", what="pytest -k pay")
     assert second("busy", last_action="Try the checkout in a browser") == L.Second("does", "Try the checkout in a browser")
+    assert second("busy", last_action="Read the logs", ran=["Read the logs", "tail app.log"]) == L.Second(
+        "does", "Read the logs", "tail app.log")
     assert second("permission", last_action="Run npm publish") == L.Second("needs", what="npm publish")
     assert second("idle", last_reply="Done. It has a test.", closing="Shall I open a pull request?") == L.Second(
         "said", "Shall I open a pull request?")
