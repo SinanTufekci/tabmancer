@@ -338,6 +338,38 @@ def button(p: QPainter, x: float, y: float, words: str, down: bool) -> None:
     write(p, x + 6, y + 3, words, 1, SIGN_INK, "")
 
 
+def fire(p: QPainter, x: float, y: float, now: float) -> None:
+    """A small camp fire, its foot at x, y: its flames change eight times a second, a spark goes up now and then."""
+    x, y, beat = round(x), round(y), int(now * 8)
+    for dx, w, tone in ((-8, 16, "#4a2f22"), (-6, 11, "#6f452c")):
+        p.fillRect(x + dx, y - (3 if w == 16 else 5), w, 2, QColor(tone))
+    for n, dx in enumerate((-5, -3, -1, 1, 3)):
+        high = (6, 10, 14, 11, 7)[n] + (beat * (n + 3) * 7 + n * 5) % 5 - 2
+        for share, tone in ((1.0, "#d9622b"), (0.7, "#f39a3d"), (0.38, "#ffe08a")):
+            p.fillRect(x + dx, y - 4 - round(high * share), 2, round(high * share), QColor(tone))
+    for n in range(4):
+        u = (now * 0.45 + n / 4) % 1
+        tone = QColor("#ffb65c")
+        tone.setAlphaF(1 - u)
+        square(p, x + 5 * math.sin(u * 7 + n * 2) + n - 2, y - 16 - 30 * u, 1, tone)
+
+
+def tent(p: QPainter, x: float, y: float) -> None:
+    """A small tent, its middle at x, a prompt on its cloth: somebody works from here."""
+    x, y = round(x), round(y)
+    for j in range(24):
+        half = 2 + j * 17 // 23
+        p.fillRect(x - half - 1, y - 24 + j, 2 * half + 2, 1, QColor(DARK))
+        p.fillRect(x - half, y - 24 + j, 2 * half, 1, QColor("#c9785a"))
+        p.fillRect(x - half, y - 24 + j, half // 2 + 1, 1, QColor("#e09a76"))
+        if j > 9:
+            open_ = (j - 9) * 6 // 14
+            p.fillRect(x - open_, y - 24 + j, 2 * open_, 1, QColor("#1b2038"))
+    p.fillRect(x - 1, y - 28, 2, 5, QColor(DARK))
+    for i, j in ((-2, -6), (-1, -5), (-2, -4), (1, -4), (2, -4)):
+        p.fillRect(x + i, y + j, 1, 1, QColor("#7fe0a8"))
+
+
 def pointer(p: QPainter, x: float, y: float, down: bool) -> None:
     """You, here: a mouse's arrow, its point at x, y."""
     x, y = round(x), round(y) + (1 if down else 0)
@@ -393,19 +425,50 @@ def burst(p: QPainter, s: float, x: float, y: float, tint: str, seed: int, count
         square(p, x + vx * s, y - vy * s + 150 * s * s, 2 if h % 3 else 1, tone)
 
 
-def shut(p: QPainter, w: int, h: int, much: float, from_left: bool = True) -> None:
-    """The change from one scene to the next: squares that grow till all is dark. much: 0 (open) to 1 (dark)."""
+WAYS = ("bars", "round", "squares", "fall")  # how one scene goes over into the next, by turns
+
+
+def shut(p: QPainter, w: int, h: int, much: float, closing: bool = True, how: str = "squares", at: tuple[float, float] | None = None) -> None:
+    """The change from one scene to the next. much: 0 (open) to 1 (dark). how: squares grow, a round hole closes about
+    `at` (Bit), a wall comes down in columns and goes on out below, or bars push in from both sides."""
     if much <= 0:
         return
     if much >= 1:
         p.fillRect(0, 0, w, h, QColor(DARK))
         return
-    size, dark = 20, QColor(DARK)
+    dark = QColor(DARK)
+    if how == "round":
+        x, y = at or (w / 2, h / 2)
+        x, y = max(24.0, min(w - 24.0, x)), max(24.0, min(h - 24.0, y))
+        r = math.hypot(max(x, w - x), max(y, h - y)) * (1 - much) ** 1.5
+        for top in range(0, h, 4):
+            dy = top + 2 - y
+            half = round(math.sqrt(r * r - dy * dy) / 4) * 4 if abs(dy) < r else 0
+            left, right = round(x) - half, round(x) + half
+            p.fillRect(QRect(0, top, max(0, left), 4), dark)
+            p.fillRect(QRect(right, top, max(0, w - right), 4), dark)
+        return
+    if how == "fall":
+        wide_ = 20
+        for i in range(math.ceil(w / wide_)):
+            late = 0.35 * (i * 7 % 5) / 4
+            k = max(0.0, min(1.0, ((much if closing else 1 - much) - late) / 0.65))
+            edge = round(h * k * k / 4) * 4
+            p.fillRect(QRect(i * wide_, 0 if closing else edge, wide_, edge if closing else h - edge), dark)
+        return
+    if how == "bars":
+        high = 20
+        for j in range(math.ceil(h / high)):
+            k = max(0.0, min(1.0, much * 1.4 - 0.4 * j * high / h))
+            long = round(w * (1 - (1 - k) ** 2) / 4) * 4
+            p.fillRect(QRect(0 if (j % 2 == 0) == closing else w - long, j * high, long, high), dark)
+        return
+    size = 20
     across, down = w // size + 1, h // size + 1
     for j in range(down):
         for i in range(across):
             a = (i + j) / (across + down)
-            k = max(0.0, min(1.0, much * 1.7 - 0.7 * (a if from_left else 1 - a)))
+            k = max(0.0, min(1.0, much * 1.7 - 0.7 * (a if closing else 1 - a)))
             s = math.ceil(size * k)
             if s > 0:
                 p.fillRect(QRect(i * size + (size - s) // 2, j * size + (size - s) // 2, s, s), dark)

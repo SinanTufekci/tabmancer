@@ -181,3 +181,35 @@ def test_a_line_too_long_for_its_room_is_written_smaller():
         patch.setattr(sky, "words", lambda p, x, y, text, px, *a, **k: seen.append((text, px)) or 0.0)
         drawn(lambda p: show.paint(p, 3.0, 3.0))
     assert (long, sky.size_of(long)) in seen
+
+
+def test_whoever_gets_a_letter_of_yours_smiles(monkeypatch):
+    show = made("sky")(demo.week())
+    (start, end, ones), = show.film.mail
+    seen = []
+    monkeypatch.setattr(show, "_face", lambda p, x, y, r, who, state, now, glad=0.0, *more: seen.append((who, now, glad)))
+    image = QImage(sky.W, sky.H, QImage.Format.Format_RGB32)  # kept: the painter does not hold it
+    p = painter(image)
+    at = (start + end) / 2
+    for n in range(120):
+        show._faces(p, sky.travelled(show.film.camera, at), at, n / 10, ())
+    p.end()
+    met = {(one.who, n / 10) for one in ones for n in range(120) if show._hop(one, at, n / 10)[1]}
+    assert met and all(glad == 1.0 for who, now, glad in seen if (who, now) in met)
+
+
+def test_the_small_world_leaves_the_words_free():
+    """It turns under the empty sky, beside the longest line there, whatever the font; after the first click it is gone."""
+    show = made("sky")(demo.week())
+    longest = max(sky.LEFT + sky.wide(line.text, sky.size_of(line.text)) for line in show.film.lines if line.end <= show.stops[0])
+
+    def world(at: float) -> list[int]:
+        image = QImage(sky.W, sky.H, QImage.Format.Format_RGB32)
+        image.fill(0)
+        p = painter(image)
+        show._ground(p, at, 1.0, show.stops[0])
+        p.end()
+        return [x for x in range(0, sky.W, 4) for y in range(sky.LOW - 40, sky.LOW + 14, 6) if image.pixelColor(x, y).blue()]
+
+    assert min(world(3.0)) > longest + 20
+    assert not world(show.stops[0] + 0.9)

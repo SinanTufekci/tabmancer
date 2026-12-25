@@ -585,15 +585,16 @@ def necks(s: Posters, p: QPainter, box: QRectF, here: float, now: float, *, r: f
 def tokens(s: Posters, p: QPainter, here: float, now: float) -> None:
     p.fillRect(CARD, QColor(s.grounds[tokens]))
     count = rolled(s.story.tokens, out(here / 1.5) if here < 1.5 else 1.0)
-    room = max(long(human(s.story.tokens), 232), long(f"tokens in a {s.of}.", 62)) + 60
+    best = s.story.steps[s.story.best]
+    what = f"The week to {best.last.day} {MONTHS[best.last.month - 1]}" if s.month else DAYS[best.first.weekday()]
+    alone = f"{what} alone: {human(best.tokens)}."
+    room = max(long(human(s.story.tokens), 232), long(f"tokens in a {s.of}.", 62), long(alone, 44, DEMI)) + 60
     side = necks(s, p, QRectF(30, 0, 1220, H), here - 0.1, now, r=52 if len(s.story.steps) > 4 else 66, top=352, room=room, labels=True)
     x, back_ = (48, 1) if side == "left" else (W - 48, -1)
     number(p, x, 232, count, 232, here, at=side, wide=760, hit=struck(here - 1.5))
     says(p, x + 10 * back_, 300, f"tokens in a {s.of}.", 62, here - 0.8, at=side)
-    best = s.story.steps[s.story.best]
     if here > 2.0 and sum(1 for step in s.story.steps if step.tokens) > 1:
-        what = f"The week to {best.last.day} {MONTHS[best.last.month - 1]}" if s.month else DAYS[best.first.weekday()]
-        small(p, x + 12 * back_, 346, f"{what} alone: {human(best.tokens)}.", 30, at=side, since=here - 2.0)
+        small(p, x + 12 * back_, 356, alone, 44, at=side, since=here - 2.0)
 
 
 def seats(many: int) -> list[tuple[float, float, float]]:
@@ -639,11 +640,12 @@ def together(s: Posters, p: QPainter, here: float, now: float) -> None:
     says(p, 48 + wide + 34, 146, "at work", 100, here - done)
     says(p, 48 + wide + 34, 232, "at once.", 100, here - done - 0.12)
     if here > done + 0.4 and (when := s.story.at_once_at) is not None:
-        small(p, W - 48, 84, f"{DAYS[when.weekday()]}, {when:%H:%M}" if not s.month else f"{when.day} {MONTHS[when.month - 1]}, {when:%H:%M}", 30, at="right", since=here - done - 0.5)
+        small(p, W - 48, 84, f"{DAYS[when.weekday()]}, {when:%H:%M}" if not s.month else f"{when.day} {MONTHS[when.month - 1]}, {when:%H:%M}", 42, at="right", since=here - done - 0.5)
 
 
 def talk(s: Posters, p: QPainter, here: float, now: float) -> None:
-    """Every message a square on a wall: yours, white, a short row; then theirs, and those who wrote them look over it."""
+    """Every message a square on a wall: yours, white, a short row; then theirs, and those who wrote them stand on it as
+    it grows."""
     p.fillRect(CARD, QColor(s.grounds[talk]))
     yours, theirs = s.story.yours or 0, s.story.between or 0
     per, across, size, gap = max(1, math.ceil((yours + theirs) / 372)), 62, 15.0, 4.0
@@ -652,14 +654,16 @@ def talk(s: Posters, p: QPainter, here: float, now: float) -> None:
     seen = math.ceil(laid)
     left = (W - across * (size + gap) + gap) / 2
     rows = math.ceil(all_ / across)
-    top = H - 34 - rows * (size + gap)
+    top = H - 34 - min(rows, laid / across + 1.0 * unit(here / 0.8)) * (size + gap)
     crowd = s.row[:8]
-    for k, who in enumerate(crowd):  # behind their wall, each up as the talk goes on
-        up = back((here - 1.0 - 0.14 * k) / 0.4)
-        if here > 1.0 + 0.14 * k:
-            turn = 1.0 if int(now * 1.1 + k * 0.6) % 2 else -1.0
-            head(p, 150 + k * (W - 300) / max(1, len(crowd) - 1) if len(crowd) > 1 else W / 2, top + 26 - 62 * up, 56, who, now,
-                 gaze=(turn, 0.0, 0.0), smile=0.6, squash=0.04 * math.sin(now * 8 + k))
+    last = left + min(across, laid % across) * (size + gap)
+    for k, who in enumerate(crowd):  # they are there first, and go up with it
+        came = here + 0.3 - 0.05 * k
+        if came > 0:
+            x = 150 + k * (W - 300) / max(1, len(crowd) - 1) if len(crowd) > 1 else W / 2
+            turn = 1.0 if (last > x if here < 2.5 else int(now * 1.1 + k * 0.6) % 2) else -1.0
+            head(p, x, top - 36 + 150 * (1 - back(came / 0.4)), 56, who, now, gaze=(turn, 0.5 if here < 2.5 else 0.0, 0.0),
+                 smile=0.6 * unit((here - 1.0) / 0.3), squash=0.04 * math.sin(now * 8 + k))
     p.setPen(Qt.PenStyle.NoPen)
     newest = int(now * 9) % max(1, all_ - mine)
     for k in range(min(seen, all_)):
@@ -668,13 +672,18 @@ def talk(s: Posters, p: QPainter, here: float, now: float) -> None:
         if here < 2.6 and (fresh := (laid - k) / (9 if k >= mine else 4)) < 1:  # each drops on the ones under it
             hop = 46 * (1 - max(0.0, fresh)) ** 2
         p.fillRect(QRectF(left + col * (size + gap), H - 34 - (row + 1) * (size + gap) - hop, size, size), QColor("#ffffff" if k < mine else INK))
-    number(p, 48, 150, f"{round(yours * unit(here / 0.8)):,}", 130, here + 0.1, "#ffffff", hit=0.7 * struck(here - 0.8))
-    small(p, 56, 196, "messages from you.", 34, "#ffffff", since=here - 0.3)
+    plate = max(long(f"{yours:,}", 130), long("messages from you.", 40, DEMI)) + 48  # white on dark, as its squares are white
+    p.fillRect(QRectF(36, 36, plate, 184), QColor(INK))
+    p.save()
+    p.setClipRect(QRectF(36, 36, plate, 184), Qt.ClipOperation.IntersectClip)
+    number(p, 60, 148, f"{round(yours * unit(here / 0.8)):,}", 130, here + 0.35, "#ffffff", hit=0.7 * struck(here - 0.8))
+    p.restore()
+    small(p, 60, 200, "messages from you.", 40, "#ffffff", since=here + 0.2)
     if here > 1.0:
         number(p, W - 48, 232, f"{round(theirs * out((here - 1.0) / 1.5)):,}", 232, here - 1.0, at="right", wide=800, hit=struck(here - 2.5))
         says(p, W - 56, 314, "between themselves.", 62, here - 1.6, at="right")
     if here > 2.8 and s.story.your_words and s.story.their_words and (each := round(s.story.their_words / s.story.your_words)) > 1:
-        small(p, W - 58, 360, f"One word of yours, {each} back.", 30, at="right", since=here - 2.8)
+        small(p, W - 58, 370, f"One word of yours, {each} back.", 42, at="right", since=here - 2.8)
 
 
 def pingpong(s: Posters, p: QPainter, here: float, now: float) -> None:
@@ -721,7 +730,7 @@ def longest(s: Posters, p: QPainter, here: float, now: float) -> None:
     while n < hours:  # the lines stand; the neck goes over them
         x = left + 60 + (right - left - 60) * n / hours
         p.fillRect(QRectF(x - 1.5, 420, 3, 210), QColor(mixed(ground, INK, 0.35 if x < tip else 0.16).name()))
-        small(p, x, 664, f"{n:g}h" if n >= 1 else f"{n * 60:g}m", 24, at="middle")
+        small(p, x, 672, f"{n:g}h" if n >= 1 else f"{n * 60:g}m", 34, at="middle")
         n += every
     neck = QPainterPath(QPointF(left, y))
     bend = [QPointF(left + (tip - left) * k / 4, y + 20 * math.sin(now * 2.4 + k * 1.7) * (0 if k in (0, 4) else 1)) for k in range(5)]
@@ -739,41 +748,52 @@ def longest(s: Posters, p: QPainter, here: float, now: float) -> None:
 
 
 def returned(s: Posters, p: QPainter, here: float, now: float) -> None:
-    """Dark; their eyes open pair by pair; then the light is on."""
+    """Dark, and they sleep; then one after another is back, and with each its part of the page has its light again."""
     who, whole = s.back[:6], s.story.back
-    begin = 1.15
-    lit = begin + 0.32 * len(who) + 0.35
-    if here > lit:
-        ground = s.grounds[returned]
-    else:
-        ground = NIGHT
-    p.fillRect(CARD, QColor(ground))
+    begin, ground = 1.0, s.grounds[returned]
+    lit = begin + 0.32 * len(who) + 0.45
+    p.fillRect(CARD, QColor(NIGHT if here <= lit else ground))
     r = 118.0 if len(who) <= 4 else 92.0
     room = W / (len(who) + 1)  # Bit has a place among them
     places = [room * (k + 0.5 + (k >= (len(who) + 1) // 2)) for k in range(len(who))]
+    mine = room * ((len(who) + 1) // 2 + 0.5)
     if here <= lit:
         n = sum(here > begin + 0.32 * k for k in range(len(who)))
-        first = "The computer restarted." if s.story.restart else "They had stopped."
-        if n:
-            newest = here - begin - 0.32 * (n - 1)
-            number(p, 60, 150, f"{whole if n == len(who) else n} back.", 84, 9.0, PAPER, wide=W - 120, hit=struck(newest))
-        else:
-            says(p, 60, 150, first, 84, here + 0.1, PAPER, wide=W - 120)
+        newest = here - begin - 0.32 * (n - 1)
+
+        def words(colour: str) -> None:
+            if n:
+                number(p, 60, 150, f"{whole if n == len(who) else n} back.", 84, 9.0, colour, wide=W - 120, hit=struck(newest))
+            else:
+                says(p, 60, 150, "The computer restarted." if s.story.restart else "They had stopped.", 84, here + 0.3, colour, wide=W - 120)
+        words(PAPER)
         for k, x in enumerate(places):
-            since = here - begin - 0.32 * k
-            if since <= 0:
-                continue
-            shut = 0.12 if since < 0.10 or 0.2 < since < 0.28 else 1.0
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(faces.EYE))
-            for side in (-1, 1):
-                p.drawEllipse(QPointF(x + side * 0.31 * r, 500 - 0.03 * r), 0.17 * r, 0.21 * r * shut)
+            head(p, x, 500 + 3 * math.sin(now * 1.6 + k), r, who[k], now, "closed", tint=mixed(who[k].tint, NIGHT, 0.6).name())
+        for k in range(8):  # it starts again
+            a = math.tau * k / 8
+            tone = QColor(mixed(PAPER, NIGHT, 0.15 + 0.8 * (((now * 1.2) % 1 * 8 - k) % 8) / 8).name())
+            p.fillRect(QRectF(mine + 34 * math.cos(a) - 7, 500 + 34 * math.sin(a) - 7, 14, 14), tone)
+        light, left = QPainterPath(), 0.0  # up from the foot of the page, one part each
+        for k in range(n):
+            right = places[k + 1] - room / 2 if k + 1 < len(who) else W
+            high = H * out((here - begin - 0.32 * k) / 0.4)
+            light.addRect(QRectF(left, H - high, right - left, high))
+            left = right
+        if n:
+            p.save()
+            p.setClipPath(light, Qt.ClipOperation.IntersectClip)
+            p.fillRect(CARD, QColor(ground))
+            words(INK)
+            for k, x in enumerate(places[:n]):
+                since = here - begin - 0.32 * k
+                head(p, x, 500 - 24 * abs(math.sin(now * 5 + k * 0.7)) * unit(since / 0.4), r, who[k], now, gaze=(0, 0, out(since / 0.3)),
+                     smile=out((since - 0.15) / 0.2), squash=-0.16 * struck(since, 0.35))
+            p.restore()
         return
     since = here - lit
     for k, x in enumerate(places):
-        head(p, x, 500 - 24 * abs(math.sin(now * 5 + k * 0.7)) * unit(since / 0.2), r, who[k], now, gaze=(0, 0, out(since / 0.3)), smile=1.0,
-             squash=-0.16 * struck(since, 0.35))
-    bit(p, room * ((len(who) + 1) // 2 + 0.5), 648, 3.4, now, "The Comeback Kid")
+        head(p, x, 500 - 24 * abs(math.sin(now * 5 + k * 0.7)) * unit(since / 0.2), r, who[k], now, gaze=(0, 0, 1.0), smile=1.0)
+    bit(p, mine, 648 + 260 * (1 - back(since / 0.4)), 3.4, now, "The Comeback Kid")
     number(p, W / 2, 190, f"{whole} came back.", 190, since, at="middle", wide=W - 90)
 
 

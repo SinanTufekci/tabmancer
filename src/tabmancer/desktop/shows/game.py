@@ -126,7 +126,7 @@ class Scene:
             faces.closed(p, o, r, who.cli, who.tint, 255)
         else:
             if not drawn:
-                faces.edge(p, o, r, who.cli, DARK, 190, r / 9)
+                faces.edge(p, o, r, who.cli, DARK, 190, r / 9, q=faces.still(state, 99.0))  # it nods as the head does
                 faces.head(p, o, r, who.cli, who.tint, state, lead=who.lead)
             seen = (*gaze, 0.0) if gaze is not None and glad < 0.5 else (1.0, 0.0, 1.0) if glad >= 0.5 else None
             faces.eyes(p, o, r, state, key=who.key, now=now, gaze=seen, smile=glad)
@@ -138,8 +138,9 @@ class Scene:
         return name if any(c.isalnum() for c in name) else ""
 
     def said(self, p: QPainter, s: float, number: str, label: str, since: float = 0.0, size: int = 5, right: bool = False,
-             gone: float = 0.0, colour: str = INK) -> None:
-        """The one large number of a scene, and what it is, dropping in from above."""
+             gone: float = 0.0, colour: str = INK, room: float = 296, beside: bool = False, more: str = "") -> None:
+        """The one large number of a scene, and what it is, dropping in from above. room: how wide a line of its words
+        may be; beside: they stand after the number, not under it; more: said in small letters below."""
         if s < since:
             return
         y = 12 - 80 * (1 - back((s - since) / 0.38)) - 90 * gone
@@ -147,8 +148,18 @@ class Scene:
             size -= 1
         x = W - 15 - px.wide(number, size) if right else 14
         write(p, x, y, number, size, colour)
-        for n, line in enumerate(px.lines(label, 170)):
-            write(p, W - 14 - px.wide(line) if right else 15, y + 8 * size + 2 + 11 * n, line, 1, GOLD if not right else QUIET)
+        left, top, big = 15.0, y + 8 * size + 2, 2
+        if beside:
+            left, top = x + px.wide(number, size) + 9, y + 1
+            room = min(room, W - 12 - left)
+        parts = label.split("|")  # where a line must end
+        rows = [row for part in parts for row in px.lines(part, round(room), 2)]
+        if len(rows) > 2 or any(px.wide(row, 2) > room for row in rows):
+            rows, big = px.lines(label.replace("|", " "), round(room)), 1
+        for n, row in enumerate(rows):
+            write(p, W - 14 - px.wide(row, big) if right else left, top + (19 if big == 2 else 11) * n, row, big, GOLD if not right else QUIET)
+        if more:
+            write(p, left, top + (19 if big == 2 else 11) * len(rows) + 1, more, 1, QUIET)
 
     def hopping(self, t: float, n: int, quick: float = 1.0) -> float:
         """How high one is as it hops along."""
@@ -192,7 +203,7 @@ class Open(Scene):
     say, out, opens = 1.2, 1.55, False
 
     def draw(self, p: QPainter, s: float, now: float) -> None:
-        self.backdrop(p, px.NIGHT)
+        self.backdrop(p, px.NIGHT, 90, 104)
         u = now / 6.5 % 1  # a star falls now and then
         if u < 0.09:
             for n in range(9):
@@ -201,6 +212,9 @@ class Open(Scene):
                 px.square(p, 210 + 900 * u - 3 * n, 14 + 330 * u - 1.2 * n, 1, tone)
         ground, base = self.game.road, 150.0
         ground.draw(p, W, 0, base)
+        px.moon(p, 293, 82, 11)
+        px.tent(p, 268, base - ground.at(268) + 2)
+        px.fire(p, 128, base - ground.at(128) + 2, now)
         sign = 96.0
         px.board(p, sign, base - ground.at(sign) + 1, self.game.active[0].short)
         gone = s - self.say
@@ -215,7 +229,7 @@ class Open(Scene):
         when = px.plain(dates(self.story))
         write(p, (W - px.wide(when)) / 2, 71 - up, when, 1, GOLD, clear=smooth((s - 0.5) / 0.3))
         if s > 0.8:
-            px.button(p, W / 2 + 18, 100 - 1.4 * up + (1 if now % 1.6 < 0.8 and gone <= 0 else 0), "click to start", 0 < gone < 0.3)
+            px.button(p, W / 2 + 36, 100 - 1.4 * up + (1 if now % 1.6 < 0.8 and gone <= 0 else 0), "click to start", 0 < gone < 0.3)
         a = max(0.0, gone - 0.62)
         x = 62 + (RUN * a * a if a < 0.5 else RUN * (a - 0.25))
         frame = acted(gone, ((-99.0, lambda t: bitacts.sleep(moment(now))), (0.04, lambda t: bitacts.wake(moment(t - 0.04, 0.8 - t))),
@@ -415,7 +429,7 @@ class Quiet(Scene):
         frame = acted(s, ((-9.0, lambda t: bit.running(t * 0.7, 0.5 * min(1.0, (1.1 - t) * 3))), (1.1, lambda t: idle(now, ("sit", "coffee")))))
         self.game.bit(p, x, base - ground.at(x), frame, now, still=s > 1.1)
         name = day_of(self.step)
-        self.said(p, s, short(self.step.tokens), f"tokens. A quiet {name}." if self.step.first == self.step.last else f"tokens. A quiet week, from {self.step.short}.", 0.7)
+        self.said(p, s, short(self.step.tokens), f"tokens. A quiet {name}." if self.step.first == self.step.last else f"tokens. A quiet week, from {self.step.short}.", 0.7, room=248)
 
     @staticmethod
     def tree(p: QPainter, x: float, y: float, now: float) -> None:
@@ -636,7 +650,7 @@ class Gate(Scene):
         a = smooth((c - 0.45) / 0.5) * (1 - smooth((c - 1.5) / 0.5)) * (1 - done)
         px.pointer(p, mix(214, wall + 5, a), mix(66, floor - 44, a), 0.98 < c < 1.14 and not done)
         many_ = self.story.questions or 0
-        self.said(p, s, counted(max(1, many_ * smooth((s - 0.3) / 2.4))), "question you answered" if many_ == 1 else "questions you answered", 0.3)
+        self.said(p, s, counted(max(1, many_ * smooth((s - 0.3) / 2.4))), "question you answered" if many_ == 1 else "questions you answered", 0.3, room=150, beside=True)
 
 
 class Rescue(Scene):
@@ -868,7 +882,7 @@ class Longest(Scene):
         self.game.bit(p, bx, floor(bx), bit.running(now * 0.62, 0.42), now, still=True)
         name = self.named(self.who) or "One of them"
         long = "went on and on" if self.story.longest >= 7200 else "kept at it"
-        self.said(p, s, clock(self.story.longest * max(0.02, gone)), f"{name} {long}, almost without a pause", 0.25)
+        self.said(p, s, clock(self.story.longest * max(0.02, gone)), f"{name}|{long}", 0.25, room=196, more="almost without a pause")
 
 
 class Top(Scene):
@@ -967,10 +981,10 @@ class Top(Scene):
             at = story.at_once_at
             day = DAYS[at.weekday()] if story.period == WEEK else f"{DAYS[at.weekday()]}, {at.day} {MONTHS[at.month - 1]}"
             many = NUMBERS[story.at_once] if story.at_once < len(NUMBERS) else str(story.at_once)
-            self.said(p, s, f"{at.hour:02d}:{at.minute:02d}", f"{day}. {many} at once.", 1.5, gone=gone)
+            self.said(p, s, f"{at.hour:02d}:{at.minute:02d}", f"{day}.|{many} at once.", 1.5, gone=gone, room=196)
         else:
             name = day_of(step)
-            self.said(p, s, short(step.tokens), f"tokens. {name[0].upper() + name[1:]}, your best {'day' if step.first == step.last else 'one'}.", 1.5, gone=gone)
+            self.said(p, s, short(step.tokens), f"tokens. {name[0].upper() + name[1:]}, your best {'day' if step.first == step.last else 'one'}.", 1.5, gone=gone, room=196)
 
 
 class Layout:
@@ -1161,6 +1175,7 @@ class Game:
 
     def __init__(self, story: Story) -> None:
         self.story, self.jumped = story, -99.0
+        self.spot: Spot = (W / 2, H / 2)  # where Bit is in the picture being painted
         self.active = [step for step in story.steps if step.tokens] or list(story.steps[:1])
         self.build()
         top = Top(self)
@@ -1324,6 +1339,7 @@ class Game:
     def bit(self, p: QPainter, x: float, y: float, frame: Frame, now: float, *, k: float = BIT, jet: float = 0.0, air: bool = False,
             shadow: bool = True, still: bool = False) -> None:
         """Its feet at x, y. still: it stands, so a jump of yours is all it does."""
+        self.spot = x, y - 8 * k
         u = now - self.jumped
         if 0 <= u < bit.JUMP and (air or still or not jet):
             frame = bit.jumping(frame, u, air)
@@ -1341,11 +1357,12 @@ class Game:
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         p.setClipRect(QRectF(0, 0, W * UNIT, H * UNIT))
         p.scale(UNIT, UNIT)
+        self.spot = W / 2, H / 2
         scene.draw(p, s, now)
         if scene.opens and s < CHANGE:
-            px.shut(p, W, H, 1 - s / CHANGE, False)
+            px.shut(p, W, H, 1 - s / CHANGE, False, px.WAYS[(i - 1) % len(px.WAYS)], self.spot)
         elif scene.out and s > scene.say + scene.out - CHANGE:
-            px.shut(p, W, H, (s - scene.say - scene.out + CHANGE) / CHANGE)
+            px.shut(p, W, H, (s - scene.say - scene.out + CHANGE) / CHANGE, True, px.WAYS[i % len(px.WAYS)], self.spot)
         p.restore()
 
     def shared(self, p: QPainter, w: int, h: int) -> None:

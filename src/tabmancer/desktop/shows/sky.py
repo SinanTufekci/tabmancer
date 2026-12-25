@@ -38,6 +38,7 @@ SKY, PAPER, INK, SOFT, WHITE = "#11152e", "#f4ecdd", "#1c1f35", "#6c6a72", "#fff
 R = 620.0  # the map's radius, in the world's units
 SMALL = 17  # pixels of the screen: a face of that size keeps its eyes as they are, but for a blink
 STARS = 1250  # at most: more things done than that share one
+MAIL = 1.9  # seconds from one of your letters to the next, on each of two ways
 FLY, POP = 0.75, 0.42  # seconds a star flies out of its face; a face comes up
 W, H = STAGE
 LEFT, LOW = 72, 640  # where the words stand
@@ -450,6 +451,8 @@ class Film:
     bit: list[tuple[float, float, float, float, bool]] = field(default_factory=list)  # when, x, y, size, whether it rests
     perches: list[tuple[float, float, tuple[str, ...]]] = field(default_factory=list)  # when it lands and leaves, what it does
     about: list[tuple[float, float, frozenset[int]]] = field(default_factory=list)  # whom a scene is about: the others dim
+    works: list[tuple[float, float, One]] = field(default_factory=list)  # one that goes on working while you look
+    mail: list[tuple[float, float, tuple[One, ...]]] = field(default_factory=list)  # your letters, to each of these by turns
     you: tuple[float, float] | None = None
     end: float = 0.0  # when the camera begins to go back
     map: float = 0.0  # when it is there
@@ -771,6 +774,7 @@ class Sky:
         film.numbers.append(Number(t + 0.35, stop, text, one.who.tint, (one,)))
         self._perch(film.numbers[-1], t + 1.45, stop, ("coffee", "stand", "whistle", "stand"))
         self._only(t + 0.4, stop, (one,))
+        film.works.append((t + 1.0, stop + 0.3, one))
         view = self._view([one], 2.6, told, LONGEST, text)
         film.camera.append((t + 1.2, view, False))
         return self._stop(stop, view)
@@ -789,6 +793,7 @@ class Sky:
             film.numbers.append(Number(t + 0.3, stop, count(story.yours), WHITE))
             self._perch(film.numbers[-1], t + 1.4, stop, ("wave", "stand", "nod", "stand"))
             self._only(t + 0.4, stop, here)
+            film.mail.append((t + 0.9, stop + 0.2, tuple(here)))
             film.you = (t + 0.1, stop + (2.9 if story.between else 0.1))
             t = self._stop(stop, view)
             if not story.between:
@@ -872,7 +877,10 @@ class Sky:
             for n, number in enumerate(film.numbers):
                 if number.start <= at <= number.end + 0.75:
                     self._number(p, view, at, number, n)
+        if at < film.stops[0] + 0.9:
+            self._ground(p, at, now, film.stops[0])
         self._letters(p, view, at, now)
+        self._goes_on(p, view, at, now)
         self._faces(p, view, at, now, zones)
         if film.you:
             self._you(p, at)
@@ -1007,6 +1015,74 @@ class Sky:
                 size = min(20.0, max(5.0, 0.2 * self.world.r * view.z)) * min(1.0, u * 6, (1 - u) * 6 + 0.3) * much
                 _draw_letter(p, QPointF(x, y), size, a.who.tint, 255, off * 14)
 
+    @staticmethod
+    def _ground(p: QPainter, at: float, now: float, sinks: float) -> None:
+        """Where Bit sets off from, as long as the sky is empty: a small world that turns, in squares; it sinks away."""
+        cell, r = 12, 264
+        x0, y0 = 1010, 850 + round((300 * (1 - out(at / 0.9)) + 460 * max(0.0, at - sinks) ** 2) / 2) * 2
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)  # no seams between its squares
+        for j in range(-r // cell, 0):
+            y = y0 + j * cell
+            half = math.floor(math.sqrt(max(0.0, r * r - (j * cell + cell / 2) ** 2)) / cell)
+            if y > H or half < 1:
+                continue
+            p.fillRect(QRectF(x0 - half * cell, y, 2 * half * cell, cell), QColor("#262e5c"))
+            up = -j * cell / r
+            for i in range(-half, half):  # what is on it goes round
+                turn = math.asin((i + 0.5) / half) + now * 0.28
+                if math.sin(turn * 3 + up * 5) + 0.7 * math.sin(turn * 5 - up * 9 + 2) > 0.55:
+                    p.fillRect(QRectF(x0 + i * cell, y, cell, cell), QColor("#3a467f" if j % 2 else "#354076"))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    def _goes_on(self, p: QPainter, view: Look, at: float, now: float) -> None:
+        """What the number tells goes on while you look: one works, a star after another; your letters arrive."""
+        for start, end, one in self.film.works:
+            much = min(smooth((at - start) / 0.3), smooth((end - at) / 0.3))
+            x, y = view(one.x, one.y)
+            for lane in range(5 if much > 0 else 0):
+                turn, u = divmod(now / 1.9 + lane / 5, 1.0)
+                rng = random.Random(lane * 131 + int(turn) * 17)
+                angle, far = rng.uniform(-1.25, 1.25), one.r * view.z * rng.uniform(1.7, 2.5)
+                g = out(u / 0.75)
+                size = one.r * view.z * 0.13 * min(1.0, u * 8, (1 - u) * 5) * much
+                sx, sy = x + far * g * math.cos(angle), y + far * g * math.sin(angle) - 40 * u * (1 - u)
+                p.fillRect(QRectF(sx - size / 2, sy - size / 2, size, size), QColor(mixed(one.who.tint, WHITE, 0.45).name()))
+        for start, end, ones in self.film.mail:
+            much = min(smooth((at - start) / 0.3), smooth((end - at) / 0.2))
+            if much <= 0 or not ones:
+                continue
+            for lane in range(2):
+                turn, part = divmod(now / MAIL + lane / 2, 1.0)
+                one, u = ones[(int(turn) * 2 + lane) % len(ones)], part / 0.8
+                if u < 1:
+                    x, y = view(one.x, one.y)
+                    size = 17 * min(1.0, u * 5, (1 - u) * 5 + 0.3) * much
+                    _draw_letter(p, QPointF(mix(532, x, smooth(u)), mix(214, y, smooth(u)) - 150 * u * (1 - u)), size, WHITE, 255, 10 * math.sin(turn))
+
+    def _hop(self, one: One, at: float, now: float) -> tuple[float, bool]:
+        """How far over its place one is, in its own size, and whether it is glad: a letter came; at the end they hop
+        once round the map, day after day."""
+        film = self.film
+        if at > film.map + 1.0:
+            u = (now / 5.5 - math.atan2(one.x, -one.y) / math.tau) % 1 / 0.075
+            return (0.7 * 4 * u * (1 - u) * smooth((at - film.map - 1.0) / 0.4) if u < 1 else 0.0), False
+        for start, end, who in film.about:
+            if start < at < end and one.index in who:
+                share = min(smooth((at - start) / 0.5), smooth((end - at) / 0.1))
+                hop, glad = 0.05 * math.sin(now * 1.9 + one.index), False
+                for begun, over_, ones in film.mail:
+                    if begun < at < over_ and one in ones:
+                        for lane in range(2):
+                            turn, part = divmod(now / MAIL + lane / 2 - 0.8, 1.0)
+                            if ones[(int(turn) * 2 + lane) % len(ones)] is one and part < 0.3:
+                                u = part / 0.3
+                                hop, glad = hop + 0.3 * 4 * u * (1 - u), True
+                for begun, over_, busy in film.works:
+                    if begun < at < over_ and busy is one:
+                        hop += 0.06 * abs(math.sin(now * math.pi * 5 / 1.9))
+                return hop * share, glad
+        return 0.0, False
+
     def _faces(self, p: QPainter, view: Look, at: float, now: float, zones: Sequence[tuple[QRectF, float]], still: bool = False,
                stage: QRectF = WHOLE) -> None:
         film = self.film
@@ -1023,14 +1099,16 @@ class Sky:
             if seen <= 0.02:
                 continue
             state = "closed" if one.dark <= at < one.woken else "working"
-            glad = 0.0
+            hop, pleased = (0.0, False) if still or state == "closed" else self._hop(one, at, now)
+            y -= hop * r
+            glad = 1.0 if pleased else 0.0
             for start, end, who in film.glad:
                 if one in who and state != "closed":
                     since = one.woken if one.woken < math.inf and start <= one.woken else start
                     glad = max(glad, min(1.0, (at - since) * 5, (end - at) * 4))
             if told and one.who.back and self.story.back:
                 glad = smooth((at - film.end - 0.4) / 0.4)
-            elif glad > 0 and one.dark == math.inf and math.sin(now * 2.1 + one.index * 1.7) < -0.2:
+            elif glad > 0 and not pleased and one.dark == math.inf and math.sin(now * 2.1 + one.index * 1.7) < -0.2:
                 glad = 0.0  # those who talk smile now and then
             self._face(p, x, y, r, one.who, state, now, glad, seen, still)
             if not told and r > 17 and (name := self.story.called(one.who)):

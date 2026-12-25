@@ -123,11 +123,11 @@ def front(p: QPainter, look: Look, now: float, scene: float = 1e3, filled: tuple
     p.fillPath(stepped(14, 14, W - 28, H - 28, 4), tone(tint))
     power = human(one.tokens)
     pix(p, W - 30, 23, power, 4, INK, "r")
-    say(p, W - 31, 66, "tokens", 15, INK, "r")
+    say(p, W - 31, 67, "tokens", 18, INK, "r")
     pix(p, 30, 33, one.title, 3, INK, most=W - 78 - wide(power, 4))
     box(p, PICTURE.x() - 4, PICTURE.y() - 4, PICTURE.width() + 8, PICTURE.height() + 8, INK)
     picture(p, one.title, scene, now, look.who, PICTURE)
-    say(p, W / 2, 354, one.why, 21, INK, "c", most=440)
+    say(p, W / 2, 355, one.why, 25, INK, "c", most=444)
     high = 200 if look.who else 278
     p.fillPath(stepped(28, 370, 444, high, 4), soft)
     if look.rows:
@@ -137,7 +137,7 @@ def front(p: QPainter, look: Look, now: float, scene: float = 1e3, filled: tuple
             y, on = top + k * apart + apart / 2, 5 if filled is None else filled[k]
             if k:
                 box(p, 44, y - apart / 2 - 1, 412, 2, line)
-            say(p, 46, y + 7, name, 21, INK)
+            say(p, 46, y + 8, name, 25, INK, most=(306 if squares else 446) - wide(text, 3) - 46)
             if on:
                 pix(p, 312 if squares else 452, y - 10, text, 3, INK, "r")
             for i in range(5 if squares else 0):
@@ -154,10 +154,10 @@ def front(p: QPainter, look: Look, now: float, scene: float = 1e3, filled: tuple
             face(p, left + k * apart, 618, 22, who, now)
         if more:
             pix(p, left + (len(look.who) - 1) * apart + 34, 605, more, 3, INK)
-    say(p, 32, 672, look.dates, 17, INK)
+    say(p, 32, 673, look.dates, 20, INK)
     pix(p, W - 30, 657, look.foot, 3, INK, "r")
-    left, right = 32 + said_wide(look.dates, 17), W - 30 - wide(look.foot, 3)
-    say(p, (left + right) / 2, 672, "tabmancer", 17, INK, "c")
+    left, right = 32 + said_wide(look.dates, 20), W - 30 - wide(look.foot, 3)
+    say(p, (left + right) / 2, 673, "tabmancer", 20, INK, "c", most=right - left - 16)
 
 
 def picture(p: QPainter, title: str, t: float, now: float, who: tuple[Who, ...], rect: QRectF) -> None:
@@ -384,10 +384,25 @@ class Card:
         return out_
 
     def _at_work(self, p: QPainter, u: float, now: float) -> None:
-        for k, who in enumerate(varied(self.who, 6)):
+        """Each stands on a day: the more work, the more blocks under it."""
+        steps, high = self.story.steps, 25
+        who, best = varied(self.who, len(steps)), max(1.0, *(step.seconds for step in self.story.steps))
+        apart = 624 / len(steps)
+        r = min(38.0, 0.42 * apart)
+        for k, step in enumerate(steps):
+            x, one = 62 + (k + 0.5) * apart, who[k % len(who)] if who else None
+            n = max(1, round(6 * step.seconds / best)) if step.seconds else 0
+            say(p, x, 711, step.short, 22, ROSE, "c", most=apart - 6)
+            up = 0.0
+            for j in range(n):
+                v = ease(part(u, 0.05 * k + 0.09 * j, 0.05 * k + 0.09 * j + 0.2))
+                if v > 0:
+                    box(p, x - r, 684 - (j + 1) * high, 2 * r, (high - 4) * v, blend(one.tint if one else CREAM, WINE, 0.30 if j % 2 else 0.18))
+                    up += high * v
             v = over(part(u, 0.05 * k, 0.05 * k + 0.32))
-            x, y = 118 + k * 106, 690 - 52 * v - 14 * abs(math.sin(now * 3.4 + k)) * ease(u)
-            face(p, x, y, 50 * v, who, now)
+            if one is not None and v > 0:
+                hop = 0.3 * r * abs(math.sin(now * 3.4 + k)) * ease(u) if n else 0.0
+                face(p, x, 684 - up - r - hop, r * v, one, now, "working" if n else "idle")
 
     def _side_by_side(self, p: QPainter, u: float, now: float) -> None:
         """As many faces as there were at once, in rows, the back ones first."""
@@ -430,16 +445,36 @@ class Card:
     def _long_haul(self, p: QPainter, u: float, now: float) -> None:
         go = ease(u / 1.35)
         x = mix(90, 610, go)
+        self._clock(p, 370, 462, self.story.longest * out(u / 0.8) + now, over(part(u, 0.0, 0.35)))
         for k in range(24):
             if 40 + k * 24 < x - 40:
                 box(p, 40 + k * 24, 682, 14, 8, "#d9919f")
         k = self.story.longest_by
-        rest = 4 * abs(math.sin(now * 2)) * go
+        rest = (4 * abs(math.sin(now * 2)) + 26 * arc(part(now % 1.9, 0.0, 0.42))) * ease((go - 0.9) * 10)
         if k is None:  # nobody knows who: Bit walks it
             bit(p, x, 690, 2.2, leap(walk(u * 1.5), cheer(now), (u - 1.35) / 0.4))
             return
         hop = 10 * abs(math.sin(u * 9)) * min(1.0, (1 - go) * 6)
         face(p, x, 690 - 84 - hop - rest, 84, self.who[k], now, turn=720 * go, glad=ease((go - 0.9) * 10), gaze=(0, 0.1))
+
+    @staticmethod
+    def _clock(p: QPainter, x: float, y: float, seconds: float, much: float) -> None:
+        """On the wall, and it has gone round with the one that did not stop."""
+        if much <= 0:
+            return
+        with held(p):
+            p.translate(x, y)
+            p.scale(much, much)
+            p.fillPath(stepped(-66, -66, 132, 132, 6), tone(INK))
+            p.fillPath(stepped(-60, -60, 120, 120, 6), tone(CREAM))
+            for k in range(12):
+                a = math.tau * k / 12
+                s = 8 if k % 3 == 0 else 5
+                box(p, 46 * math.sin(a) - s / 2, -46 * math.cos(a) - s / 2, s, s, tone(INK) if k % 3 == 0 else blend(CREAM, INK, 0.45))
+            for turn, far, s, c in ((seconds / 43200, 24, 9, INK), (seconds / 3600, 36, 7, INK), (math.floor(seconds) / 60, 38, 4, "#c8553d")):
+                a = math.tau * turn
+                for d in range(0, far, 4):
+                    box(p, d * math.sin(a) - s / 2, -d * math.cos(a) - s / 2, s, s, c)
 
     # -- painting ------------------------------------------------------------------------------------------------------
 
@@ -499,16 +534,20 @@ class Card:
         flip = math.cos(math.pi * ease((turned - 0.15) / 0.75))
         top = y - H * K
         what = "month" if self.month else "week"
+        still = ease((t - 2.6) / 0.25) * (1 - min(1.0, max(0.0, turned) / 0.12))
+        knock = now % 2.6 / 0.55  # something in there wants out
+        shake = 1.5 * math.sin(knock * 6 * math.pi) * (1 - knock) * still if knock < 1 else 0.0
         with held(p):  # the words come out from behind it
             p.setClipRect(QRectF(-100, 0, max(0.0, x - 50), 720), Qt.ClipOperation.IntersectClip)
             if turned < 0.6:
                 with slid(p, 1.0, turned - 0.3):
                     pix(p, 78, 236, f"Your {what}", 8, CREAM)
                     pix(p, 78, 312, "is in.", 8, CREAM)
-                    say(p, 80, 420, self._when(), 27, ROSE)
+                    say(p, 80, 424, self._when(), 34, ROSE, most=620)
         if turned > 0.85:
             with slid(p, turned - 0.85):
-                self._title(p, f"This {what} you were")
+                self._title(p, f"This {what} you were", now)
+            self._bursts(p, turned - 0.6)
         if t > 1.2:
             shade(p, x, W * K * max(0.05, abs(flip)) * part(t, 1.2, 2.0))
         if t < 2.0:
@@ -522,7 +561,7 @@ class Card:
             p.translate(x, top)
             p.rotate(-swing)
             p.translate(-x, -top)
-            onto(p, x, y, K, flip, 0, 1 - 0.035 * thud)
+            onto(p, x, y, K, flip, shake, 1 - 0.035 * thud)
             if flip > 0:
                 rear(p, "4 weeks" if self.month else self.look.foot, f"Your {what}", now)
             else:
@@ -548,14 +587,34 @@ class Card:
                             left=reach(mix(48, 84, push), mix(66, 56, push)), right=reach(mix(62, 92, push), mix(66, 52, push)),
                             left_foot=1.5 * push * (1 + math.sin(turned * 20)), lids=eyes("focused" if push > 0.4 else "open"),
                             squash=1 - 0.12 * math.exp(-max(0.0, t - 2.65) * 16))
+            seen = math.sin(math.pi * part(now % 2.6, 0.05, 1.1)) * (1 - min(1.0, max(0.0, turned) / 0.12)) * ease((t - 2.65) / 0.25)
+            ready = toward(ready, replace(ready, turn=34, lean=-5, head_y=-1.0, lids=eyes("wide"), look=(3.0, -1.0)), seen)
             pose = leap(ready, pose, (turned - 1.05) / 0.4)
         bit(p, SEAT[0] + 16 * push, SEAT[1], 2.1, pose, shadow=True)
 
-    def _title(self, p: QPainter, before: str) -> None:
-        say(p, 80, 226, before, 30, ROSE)
-        words = title_rows(self.story.title)
+    def _title(self, p: QPainter, before: str, now: float) -> None:
+        say(p, 80, 226, before, 36, ROSE)
+        words, n = title_rows(self.story.title), 0
         for k, word in enumerate(words):
-            pix(p, 78, 256 + k * 82, word, 9, CREAM, most=520)
+            if wide(word, 9) > 520:
+                pix(p, 78, 256 + k * 82, word, 9, CREAM, most=520)
+                continue
+            for i, letter in enumerate(word):  # now and then a hop goes through it
+                pix(p, 78 + 54 * i, 256 + k * 82 - 14 * arc(part((now - 0.05 * n) % 3.4, 0.0, 0.34)), letter, 9, CREAM)
+                n += 1
+
+    @staticmethod
+    def _bursts(p: QPainter, u: float) -> None:
+        """Paper squares, once, as its face comes round."""
+        if not 0 < u < 1.2:
+            return
+        tints = ("#4db6a8", "#e9c46a", "#d48fc0", "#a08ce0", "#4fc3f7", CREAM)
+        for n in range(44):
+            a, fast = -math.pi * (0.06 + 0.88 * (n * 0.618 % 1)), 330 + 420 * (n * 0.367 % 1)
+            v = u / (0.85 + 0.3 * (n * 0.27 % 1))
+            if v < 1:
+                s = (8, 12, 16)[n % 3] * min(1.0, (1 - v) * 4)
+                box(p, AT + 60 * math.cos(a) + fast * math.cos(a) * u * 1.15, 380 + fast * math.sin(a) * u + 620 * u * u, s, s * (0.35 + 0.65 * abs(math.sin(u * 9 + n))), tints[n % 6])
 
     def _when(self) -> str:
         a, b = self.story.first, self.story.last
@@ -612,8 +671,8 @@ class Card:
         with slid(p, u, gone):
             full = one.number(1.0)
             pix(p, 62, 112, one.number(c), min(15, 620 / wide(full, 1)), CREAM)
-            say(p, 64, 262, one.what, 34, CREAM)
-            say(p, 64, 304, one.more, 25, ROSE, light=True, most=640)
+            say(p, 64, 264, one.what, 38, CREAM)
+            say(p, 64, 310, one.more, 32, ROSE, most=640)
             one.draw(p, u, now)
 
     # -- against last week ------------------------------------------------------------------------------------------------
