@@ -40,6 +40,23 @@
 - A team's name no longer lies on the face of a session that is in no team: those get their places beside it, and where one
   already stands there the name goes to the side or below. Nobody you placed yourself is moved.
 
+### The List
+
+- **The List is drawn anew**, with the same rows, order, columns and keys. A session is its face, as in Space; a team is one
+  block in its colour with its members' faces side by side, their names under them, and how many need you, work or rest.
+- **A second line where there is something to say:** what one that needs your OK wants to do, the question one asks, the
+  last sentence of one that waits for you, the command or file of one at work. One that rests has none, and its row is lower.
+- **You can answer a question in its row.** One question with one choice of up to three has its answers as buttons there; a
+  click gives it, and the tick of squares goes into the session's face. Any other question opens as before. A button
+  takes no click while rows move, or right after, so a click meant for something else answers nothing.
+- **It moves when something happens, and only then.** A session whose state changed glides to its new place, a team's faces
+  go to rows of their own as it opens, a message flies from face to face. With Reduce motion the rows are there at once.
+- What you read stays where it is when a session comes or goes; the list jumped back to the picked row. It follows the
+  pick only while that is in sight.
+- A title or line that is cut is told whole under the pointer, a face in a folded team says whose it is, and a screen reader
+  gets the words of every cell; it got none.
+- The faint lines between the columns are gone, and the light that ran over `working`: the faces move instead.
+
 ### What a session does, and what it asks
 
 - **What a session does now is said in words.** A command is told by the sentence its CLI writes beside it (`Run the checkout

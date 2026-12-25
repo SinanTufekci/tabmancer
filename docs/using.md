@@ -130,7 +130,11 @@ goes by what each session needs: those that need you or your OK first, then thos
 you, then those at work (or running a command in the background), then the rest (at a usage
 limit, idle); between equals by project, then title. A team is one block, its row with its
 members under it, placed where its most urgent member goes; inside it the lead comes first. The
-row you picked stays picked when it moves. EARLIER lists the newest first. (The terminal
+row you picked stays picked when it moves, and what you read stays where it is when another one
+comes or goes. In the window a row has a second line where there is something to say: what a session
+that needs your OK wants to do, the question one asks, the last sentence of one that waits for you, the
+command or file of one at work. A question with one choice of up to three has its answers there as
+buttons: a click gives it (any other question opens with `Enter`, or in Space). EARLIER lists the newest first. (The terminal
 dashboard keeps the teams first and the open sessions by project, so its rows stay put.) For an
 open session the **Context** column shows how full its context is. For a closed one (under
 EARLIER, where the column says `process`) it shows how its process ended: it is
@@ -174,7 +178,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `o` | open a workspace (`d` deletes one) |
 | `s` | AI summary of the highlighted session; on a team's row, start every member not open |
 | `l` | switch to the live view and back |
-| `e`, click `▸` | in the Table, a team's members under its row (again to fold) |
+| `e`, click `▸` | in the List, a team's members under its row (again to fold) |
 | `E` | every team's members under its row, or every team back to one row; each press goes the other way |
 | `p` | write a prompt to the highlighted session |
 | `n` | start fresh sessions in several projects at once |

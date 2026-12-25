@@ -117,16 +117,15 @@ peers as one.
 ![A team unfolded in the table: its members under its row, the lead first, each with its latest message, state and context](team-rows.png)
 
 While any of its members is open, the team is one card on the board, its members as chips, and
-in the Table it is one row in OPEN NOW, placed where its most urgent member goes (in the
-terminal dashboard it heads OPEN NOW): the team's name, then each member's name after a
-sign of what it is doing (red `●`
+in the List it is one block in Open now, placed where its most urgent member goes: the team's
+name, its members' faces side by side with their names, how many need you, wait, work or rest, the
+tokens it has used, and under them the line of the one that needs you. In the terminal dashboard it
+heads OPEN NOW as one row: its name, then each member's name after a sign of what it is doing (red `●`
 when it waits for you, `!` when it needs you, Claude's turning star while it works, a grey
 `●` when it is idle, waiting for its lead, amber `◐` when it stopped at a usage limit, `▲`
-when it was cut off), what the open ones are doing in all (`● 1  ✶ 2`, with the same signs;
-in the window the most urgent one's status comes first on its pill, the others counted beside it),
-and the tokens it has used. When the
-names do not fit, the quietest are counted (`+2`, red if one of them waits for you too), so
-whoever waits for you stays named. `j` goes to the next member waiting for you and shows its
+when it was cut off), what the open ones are doing in all (`● 1  ✶ 2`, with the same signs), and
+the tokens it has used. When they do not all fit, the quietest are counted (`+2`), so whoever
+waits for you stays named. `j` goes to the next member waiting for you and shows its
 team's members. In the window a member idle while a teammate works says `waiting for team`
 (grey, quiet: it does not wait for you, and counts as resting); once nobody works the lead says
 `waiting for you` again and the others `idle`, and a member whose last word went to you, or that
@@ -135,8 +134,8 @@ With the team picked, the Preview panel says who of it wants something of you an
 its members with their state, and has all it said under them, as lanes: who wrote to whom, newest
 first. With one of its members picked it has that member's messages.
 
-`Enter` on the team brings its tab in the Team panel. In the Table, `e` unfolds the team: its
-members hang under its row as a tree, the lead first, each with the latest message to or from
+`Enter` on the team brings its tab in the Team panel. In the List, `e` unfolds the team: its
+members get rows of their own under its name, the lead first, each with the latest message to or from
 it. `E` does it for every
 team in the list at once, and again folds them all. A
 member's row is an ordinary session row (`Enter`, `h`, `p` and the rest work as on any
