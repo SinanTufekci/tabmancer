@@ -198,7 +198,9 @@ async def test_the_drawer_says_what_the_terminals_preview_says(qapp, world, monk
         view = next(team for team in shown.snap.view.teams if team.name == name)
         assert view.open == len(view.members) == state.open_count() and not team_words.closed
         assert f"  ·  {view.open} of {len(view.members)} open  ·  " in team_head
-        assert team_head in said and team_goal in said and "Closed. Enter starts it" not in said
+        assert team_head in said and "Closed. Enter starts it" not in said
+        goal = team_goal.removeprefix("Goal").strip()  # the panel has it under the name, without the word
+        assert goal == state.team.goal and goal in said
     finally:
         shown.settle()
         shown.close()
