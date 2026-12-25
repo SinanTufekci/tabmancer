@@ -20,7 +20,7 @@ from test_desktop_main import lanes, press, read
 
 from tabmancer import demo, shutdowns
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import frame, look, main
+from tabmancer.desktop import board, frame, look, main
 
 
 @pytest.fixture(scope="module")
@@ -76,12 +76,12 @@ def test_a_card_with_nothing_says_so_and_keeps_the_list(qapp, window, key, card)
     shown = window()
     read(qapp, shown)
     project = a_project_without(shown, card)
-    before, board = [s.session_id for s in shown.shown()], lanes(shown.board)
+    before, drawn = [s.session_id for s in shown.shown()], lanes(shown.board)
     shown.said_timer.stop()
     press(shown, key)
     assert shown.card is None and (shown.project, [s.session_id for s in shown.shown()]) == (project, before)
-    assert lanes(shown.board) == board  # not narrowed to nothing
-    assert shown.bit_line.text() == f"Nothing for {VM.CARDS[card][1]} right now."
+    assert lanes(shown.board) == drawn  # not narrowed to nothing
+    assert shown.bit_line.text() == f"Nothing for {board.title_of(card)} right now."
 
 
 def test_a_card_with_something_still_narrows_and_the_same_key_again_shows_all(qapp, window):
@@ -105,4 +105,4 @@ def test_another_card_with_nothing_keeps_the_card_already_picked(qapp, window):
     kept = [s.session_id for s in shown.shown()]
     press(shown, "1")
     assert (shown.card, shown.project) == ("continue", project) and [s.session_id for s in shown.shown()] == kept
-    assert shown.bit_line.text() == f"Nothing for {VM.CARDS['open'][1]} right now."
+    assert shown.bit_line.text() == f"Nothing for {board.title_of('open')} right now."
