@@ -5,6 +5,7 @@ import importlib
 import math
 import os
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
 
@@ -87,6 +88,21 @@ def test_the_heads_leave_from_where_they_were_and_end_in_their_places_the_lead_l
         assert n.face == "closed" and n.lead == (name == "lead")
     turn(space, 3.0)
     assert not space.space.running() and not space.reshaping(space.now())
+
+
+def test_the_view_goes_straight_to_them_and_none_flies_past_its_place(space):
+    """The view fitted the heads as they flew: it went out and in again, and they past their places and back."""
+    space.focus("new")
+    space.arrive(team(), seen(space))
+    aim, way = (space.aim.x, space.aim.y, space.aim.s), {name: [at(space, name)] for name in NAMES}
+    for _ in range(70):
+        turn(space, 0.02)
+        assert (space.aim.x, space.aim.y, space.aim.s) == pytest.approx(aim, abs=0.01)
+        for name in NAMES:
+            way[name].append(at(space, name))
+    for name, spots in way.items():
+        left = [math.dist(spot.toTuple(), spots[-1].toTuple()) for spot in spots]
+        assert all(b <= a + 1.0 for a, b in pairwise(left)), name
 
 
 def test_a_session_that_opens_is_the_same_head_awake_where_it_dozed(space):

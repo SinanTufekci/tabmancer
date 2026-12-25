@@ -941,19 +941,23 @@ class GraphSpace(Flights, QWidget):
                 for link in self.space.links.values():
                     if key in (link.a, link.b):
                         link.born, link.lit_at = max(link.born, landing), -math.inf  # drawn once both are there
-            self.bring_in(now)
         self.fitting = self.fitting or self.focused == team.name
+        if self.fitting:
+            self.aim_fit()
+        self.bring_in(now)
         self.cache = None
         self.wake()
 
     def bring_in(self, now: float) -> None:
-        """Those on their way a frame further, whatever the view does meanwhile."""
+        """Those on their way a frame further, to where their places will be once the view is there."""
+        aim = self.aim
         for key, one in list(self.arrivals.coming.items()):
             node, home = self.space.nodes.get(key), self.space.place_of(key)
             if node is None or node.gone is not None or home is None or one.over_with(now):
                 del self.arrivals.coming[key]
             elif now < one.lands:
-                node.fx, node.fy = self.to_world(one.spot(now, self.to_screen(*home)))
+                there = QPointF((home[0] - aim.x) * aim.s + self.width() / 2, (home[1] - aim.y) * aim.s + self.view_height() / 2)
+                node.fx, node.fy = self.to_world(one.spot(now, there))
                 node.x, node.y = node.fx, node.fy
             elif node.fx is not None and key != self.dragging:
                 node.fx = node.fy = None
@@ -1714,6 +1718,9 @@ class GraphSpace(Flights, QWidget):
             nodes = [n for n in self.space.alive() if n.project.casefold() == fold or n.team.casefold() == fold]
         else:
             nodes = self.space.alive()
+        if self.arrivals.coming:  # where they will stand, not where they fly: the view goes straight there
+            nodes = [replace(n, x=home[0], y=home[1]) if n.key in self.arrivals.coming and (home := self.space.place_of(n.key))
+                     else n for n in nodes]
         above = TEAM_ABOVE + 6 if any(n.team for n in nodes) else 0.0
         # In full-bleed Canvas Mode, frame safely inside the open centre sky between floating side HUDs
         pad_left, pad_right = (self.hud_margins or (0.0, 0.0)) if self.canvas_mode else (0.0, 0.0)
