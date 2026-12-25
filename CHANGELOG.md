@@ -57,6 +57,21 @@
   gets the words of every cell; it got none.
 - The faint lines between the columns are gone, and the light that ran over `working`: the faces move instead.
 
+### New session and New team
+
+- **One window, drawn anew.** Your projects on the left in real columns, with the faces of the CLIs they were worked in on; the
+  prompt or the goal above, Bit standing on *Improve* and *Route*; and below it the one who will do the work.
+- **A team is a row of cards now, one a member**, each with the face it will have in Space: its name, what it does, its CLI,
+  model and effort, the folder it has as its own. Click a thing to change it, or go through them with the arrows; `+` adds one,
+  `Del` takes one out, `Ctrl+Z` brings it back. From five on the cards are small, and thirteen fit.
+- **The line-up as text is still there** (`Ctrl+P`), the same as before: what you write by hand stays as you wrote it, and the
+  cards say so where a line has something no card can show.
+- **Route answers on the cards:** Bit reads while Claude thinks, then the heads turn to the CLIs that were picked, one by one.
+  With motion off nothing moves.
+- A session's card shows where it opens and what every pick means, and three ticked projects are three faces.
+- **The foot says what the button will do** ("Opens 4 tabs in web-app"), or what is still needed. `?` lists every key.
+- What a team at work is told, who is added to it and what is wrong with a name stand on the team's own card.
+
 ### What a session does, and what it asks
 
 - **What a session does now is said in words.** A command is told by the sentence its CLI writes beside it (`Run the checkout

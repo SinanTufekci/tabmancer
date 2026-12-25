@@ -23,6 +23,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from .. import picks
+from ..facemarks import Own
 from . import faces, look, poses
 from .graphspace import LONE_TINTS
 from .paint import clamp, mixed, tinted
@@ -144,8 +145,9 @@ def lines(p: QPainter, at: QPointF, ink: str, alpha: float = 1.0) -> None:
 
 def face(p: QPainter, at: QPointF, r: float, cli: str, tint: str, key: str, now: float | None = None, *,
          lead: bool = False, alpha: float = 1.0, wide: float = 1.0, glad: float = 0.0,
-         gaze: tuple[float, float] | None = None) -> None:
+         gaze: tuple[float, float] | None = None, own: Own | None = None) -> None:
     """A head as Space has it, without a ring: nothing runs yet, and it is wide awake. now: None, and it stands still.
+    own: the marks it has (None: by its key).
     wide: how much of it shows as it turns (1 to 0 and back)."""
     q = poses.still("waiting", r) if now is None else poses.pose("waiting", key, now, seen=r)
     if gaze is not None:
@@ -156,8 +158,8 @@ def face(p: QPainter, at: QPointF, r: float, cli: str, tint: str, key: str, now:
     p.translate(at)
     p.scale(max(.02, abs(wide)), 1)
     p.translate(-at)
-    faces.head(p, at, r, cli, tint, "waiting", 255 * alpha, lead=lead, seen=99, q=q)
-    faces.eyes(p, at, r, "working", 255 * alpha, key=key, now=now, seen=99, q=q)
+    faces.head(p, at, r, cli, tint, "waiting", 255 * alpha, lead=lead, seen=99, q=q, key=key, own=own)
+    faces.eyes(p, at, r, "working", 255 * alpha, key=key, now=now, seen=99, q=q, own=own)
     p.restore()
 
 

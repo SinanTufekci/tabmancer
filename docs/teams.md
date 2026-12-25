@@ -20,6 +20,10 @@ missing. `Enter` and `Tab` go from box to box, and `Ctrl+S` starts the team. `Ct
 keeps the members in the box as a line-up of your own, under a name; it is then among the
 line-ups `Ctrl+T` goes through, and `Ctrl+L` twice on it forgets it.
 
+In the window the members are cards, one each: a click on a card's name, part, CLI, model, effort or folder changes it, the
+arrows go from card to card, `Enter` goes into one and `Esc` out of it, `+` adds a member and `Del` takes one out. `Ctrl+P` shows
+the same line-up as the text above, to write by hand, and goes back to the cards; both are always the same line-up.
+
 ### Worktrees of their own
 
 Members working at the same time in one checkout edit the same working tree: one's half-done

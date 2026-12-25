@@ -18,7 +18,14 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QKeyEvent, QKeySequence, QMouseEvent, QResizeEvent, QShortcut, QShowEvent
+from PySide6.QtGui import (
+    QKeyEvent,
+    QKeySequence,
+    QMouseEvent,
+    QResizeEvent,
+    QShortcut,
+    QShowEvent,
+)
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QWidget
 
 from .. import agy, clis, improve, newforms, picks, summarize, teamforms, teams, unirouter, usage
@@ -28,7 +35,8 @@ from ..newforms import ADVISOR_SHORT, CAP_SHORT, Project, home_as_tilde
 from ..sessions import folder_key
 from ..teamforms import JoinTeam, TellTeam
 from . import look
-from .crewcards import Crew, MemberCard
+from .crewcards import Crew, Head, MemberCard
+from .crewmoves import Moves
 from .crewsession import HEADS, STEPS, Segments, SessionCard
 from .crewview import GoalCard, ModeSwitch, ProjectsCard, TeamStage, WideAct
 from .formparts import screen_room, scroll_area
@@ -333,6 +341,13 @@ class UnifiedNewDialog(House):
         self.most = teams.DECIDE_MOST  # where the lead picks the members: how many at the most
         self.stage.show_as(self.drafts.as_text)
 
+        # --- what moves ---
+        self.moves = Moves(self, self.beat)
+        self.finished.connect(self.moves.stop)  # not in hideEvent: that also comes while it is being deleted
+        self.crew.moves = self.card.moves = self.mode_choice.moves = self.moves
+        self.heads: list[Head] = []  # where the new team's heads stood when it was started
+        self.has_idea = False  # Bit, just after an answer
+
         # --- the three of them ---
         self.ground = Ground(self.lay_out)
         for part in (self.projects, self.goal, self.card, self.stage):
@@ -390,6 +405,7 @@ class UnifiedNewDialog(House):
         self.folders.currentRowChanged.connect(self.folder_cursor_changed)
         self.prompt.textChanged.connect(self.prompt_changed)
         self.team_name.textChanged.connect(self.team_name_changed)
+        self.team_name.editingFinished.connect(self.name_the_crew)
         self.members.textChanged.connect(self.refresh_view)
         self.team_cap.changed.connect(self.show_help)
         self.crew.told.connect(self.show_role)
@@ -422,6 +438,22 @@ class UnifiedNewDialog(House):
         self.words_of = {self.mode}  # the modes whose words the box holds
         self.take_drafts()
         self.refresh_view()
+
+    # --- what moves --------------------------------------------------------------------------------------
+
+    def beat(self, now: float) -> None:
+        """The faces breathe and look about."""
+        (self.crew if self.mode == TEAM_MODE else self.card).tick(now)
+
+    def idea(self) -> None:
+        """Bit has read it: an idea, for a moment."""
+        self.has_idea = True
+
+        def over() -> None:
+            self.has_idea = False
+            self.show_told()
+
+        self.moves.run("idea", 1.3, lambda _u: None, done=over)
 
     # --- where it all stands -----------------------------------------------------------------------------
 
@@ -567,6 +599,9 @@ class UnifiedNewDialog(House):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        self.moves.start()
+        if self.mode == TEAM_MODE:
+            self.crew.deal_all()
         if self.mode == TEAM_MODE and self.primary_folder():
             self.prompt.setFocus()
         else:
@@ -589,6 +624,8 @@ class UnifiedNewDialog(House):
             self.ticks_back()
         self.words_through(mode)
         self.apply_mode_visibility()
+        if mode == TEAM_MODE:
+            self.crew.deal_all()
         self.show_folders()
         self.refresh_view()
 
@@ -1092,6 +1129,7 @@ class UnifiedNewDialog(House):
             stage.ink.on = view is None or adds
             stage.ink.rehighlight()
         self.crew.set_lead_ok(form.toward is None)
+        self.name_the_crew()
         self.crew.set_deciding(form.toward is None and form.deciding(fields.members), self.most)
         self.crew.set_advisor(self.team_advisor, form.advisor_help(fields).replace("←/→ ", ""))
         peers = form.peers(fields.members)
@@ -1132,6 +1170,14 @@ class UnifiedNewDialog(House):
             self.foot_says(shown.head[0][0].rstrip(".") + ".", "".join(part for part, _ in shown.head[1:]).lstrip("., "))
         stage.update()
 
+    def name_the_crew(self) -> None:
+        """Whose heads these are, once a name being typed is done: each one's marks come from it (facemarks)."""
+        toward = self.team_form.toward
+        if toward is not None:
+            self.crew.set_team(toward.team, joins=True)
+        elif not self.team_name.hasFocus() or self.answered:
+            self.crew.set_team(self.team_name.text().strip())
+
     def about_team(self, fields: teamforms.Fields, peers: bool) -> tuple[str, str]:
         """Beside the team's name: what is wrong with it or what no card shows, else who is in it."""
         form = self.team_form
@@ -1166,7 +1212,7 @@ class UnifiedNewDialog(House):
     def show_told(self) -> None:
         """What Improve and Route are at, or came to."""
         told, note, plan = self.goal.told, self.improve_note, self.last_plan
-        self.goal.bit.do("read" if self.routing or self.improving is not None else "idle")
+        self.goal.bit.do("read" if self.routing or self.improving is not None else "idea" if self.has_idea else "idle")
         if self.routing and self.route_since is not None:
             told.tell("Bit reads it", look.TEXT, f"and asks {summarize.asker_label(unirouter.MODEL)} who fits: every CLI you "
                       f"use, and what is left of their quotas · {int(self.clock() - self.route_since)}s")
@@ -1323,6 +1369,7 @@ class UnifiedNewDialog(House):
 
     def apply_plan(self, plan: unirouter.Plan) -> None:
         """Apply the unified router's Plan to the dialog (switching Session ↔ Team if recommended)."""
+        self.idea()
         self.last_plan = plan
         self.route_error = ""
         if plan.kind == unirouter.SINGLE:
@@ -1347,8 +1394,6 @@ class UnifiedNewDialog(House):
             self.show_session_pick()
             if plan.guessed:
                 self.say(Note(f"Fallback suggests a single {clis.label(plan.cli)} session (Ctrl+R retries).", "warning", 8))
-            else:
-                self.say(Note(f"Router recommends a single {clis.label(plan.cli)} session.", "done", 6))
             self.refresh_view()
             return
 
@@ -1365,9 +1410,6 @@ class UnifiedNewDialog(House):
             if plan.guessed:
                 self.say(Note(f"Fallback suggests a team ({plan_size(plan)}) — Ctrl+R retries or edit freely.",
                               "warning", 8))
-            else:
-                self.say(Note(f"Router recommends a team ({plan_size(plan)}) — edit anything or Ctrl+S to start.",
-                              "done", 8))
             self.refresh_view()
             return
 
@@ -1379,7 +1421,8 @@ class UnifiedNewDialog(House):
         done = self.team_form.suggested(suggestion, "", self.team_fields())
         if done.box is not None:
             self.members.setPlainText(done.box)
-        self.say(done.note)
+        if self.team_form.toward is None:  # else the team's own card says it
+            self.say(done.note)
         self.refresh_view()
 
     def improve_text(self) -> None:
@@ -1500,6 +1543,8 @@ class UnifiedNewDialog(House):
             self.refresh_view()
             return
         self.answered = True
+        self.name_the_crew()
         self.keep_drafts(started=self.mode)
+        self.heads = self.crew.heads() if isinstance(made, teams.Team) and self.crew.isVisible() else []
         self.accept()
         self.team_made.emit(made)

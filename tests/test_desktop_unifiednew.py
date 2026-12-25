@@ -481,6 +481,8 @@ def test_the_cards_and_the_text_are_one_line_up(qapp, world, opened):
     key(dialog.members, Qt.Key.Key_P, CTRL)
     assert [c.member.cli for c in dialog.crew.cards] == ["claude", "codex", "agy"] and dialog.crew.isVisible()
     key(dialog.crew.cards[0], Qt.Key.Key_S, CTRL)
+    assert [(h.name, h.cli, h.lead) for h in dialog.heads] == [("lead", "claude", True), ("api", "codex", False),
+                                                               ("ui", "agy", False)]
     (made,) = opened.teams
     assert [(m.name, m.cli, m.advisor) for m in made.members] == [
         ("lead", "claude", "opus"), ("api", "codex", ""), ("ui", "agy", "")]

@@ -34,12 +34,14 @@ from .. import clis, newforms, picks, teamforms
 from ..newforms import Project
 from . import house, look
 from .crewcards import HIGH, LARGE, Crew
+from .crewmoves import Moves
 from .crewparts import (
     CUT,
     GREY_HEAD,
     Painted,
     PickList,
     box,
+    grown,
     hue,
     say,
     small_head,
@@ -247,6 +249,7 @@ class ModeSwitch(Painted):
         super().__init__()
         self.words_, self.value, self.accent = list(words), value, accent
         self.slid = float([key for key, _ in self.words_].index(value))  # where the lifted part stands: 0 to 1
+        self.moves: Moves | None = None
         self.setFixedSize(self.WIDE + 66, self.TALL)
         self.clicked.connect(self.pick)
         self.setAccessibleName(dict(self.words_)[value])
@@ -255,10 +258,21 @@ class ModeSwitch(Painted):
     def pick(self, value: str) -> None:
         if value != self.value and value in dict(self.words_):
             self.value = value
-            self.slid = float([key for key, _ in self.words_].index(value))
             self.setAccessibleName(dict(self.words_)[value])
-            self.update()
+            self.slide(float([key for key, _ in self.words_].index(value)))
             self.changed.emit(value)
+
+    def slide(self, there: float) -> None:
+        here = self.slid
+
+        def step(u: float) -> None:
+            self.slid = here + (there - here) * grown(u)
+            self.update()
+
+        if self.moves is None:
+            step(1.0)
+        else:
+            self.moves.run("mode", .16, step)
 
     def draw(self, p: QPainter) -> None:
         r = QRectF(0, 0, self.WIDE, self.TALL)

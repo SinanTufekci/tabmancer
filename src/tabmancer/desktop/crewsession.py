@@ -15,8 +15,9 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFocusEvent, QKeyEvent, QPainter, QResizeEvent
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from .. import picks
+from .. import facemarks, picks
 from . import look
+from .crewmoves import TURNED, Moves, turned
 from .crewparts import (
     GREY_HEAD,
     Painted,
@@ -257,6 +258,7 @@ class SessionCard(Painted):
         self.now: float | None = None
         self.turn, self.before, self.glad = 1.0, "", 0.0
         self.away = False
+        self.moves: Moves | None = None  # the window's
         self.gaze: tuple[float, float] | None = None
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -277,7 +279,10 @@ class SessionCard(Painted):
 
     def show_what(self, cli: str, projects: list[str], first: str, aside: str = "") -> None:
         """Whom it makes: the CLI, the projects by name, the prompt's first line. aside: a word under the rows."""
+        before = self.cli
         self.cli, self.projects, self.first, self.aside = cli, projects, first, aside
+        if cli != before and self.moves is not None and self.isVisible():
+            self.moves.run(self, TURNED, lambda u: turned(self, before, u))
         for row in self.rows.values():
             row.tint = self.tint()
             row.update()
@@ -341,7 +346,8 @@ class SessionCard(Painted):
             self.spots[f"face={name}"] = QRectF(at.x() - big, at.y() - big, 2 * big, 2 * big)
             if not self.away:
                 face(p, at, big, self.before or self.cli, hue(name) if name else tint, name, self.now, wide=self.turn,
-                     glad=self.glad, gaze=self.gaze, alpha=1.0 if name else .45)
+                     glad=self.glad, gaze=self.gaze, alpha=1.0 if name else .45,
+                     own=facemarks.PLAIN)  # its own marks come with its id, once it runs
         y += big + 26
         if len(names) <= 1:
             say(p, middle, y, names[0] if names else "pick a project", tint if names else look.QUIET, 13, True,

@@ -457,7 +457,7 @@ often the better move. Press `n`:
   it is done, as far as your words say so, in your language and with nothing made up. One line
   stays one line, since each line is a session. The rewrite goes into the box as one edit:
   `Ctrl+Z` there puts yours back.
-- **Several topics at once.** In the message box `Enter` adds a line, and each line is a session
+- **Several topics at once (the terminal dashboard).** In the message box `Enter` adds a line, and each line is a session
   of its own, in every ticked folder: two related topics in one project are two lines. The tab of
   each is titled by its line.
 - **Linked.** With one folder ticked and two lines or more, `Ctrl+L` opens them as a
@@ -466,6 +466,9 @@ often the better move. Press `n`:
   `api: the endpoints` names its member api; the others are first, second and so on.
 - `Ctrl+S` (or `Enter` outside the message box) opens a fresh session in each ticked folder,
   each in its own tab.
+- In the window the message is one, of as many lines as you like, and every ticked project gets all of it; for several
+  topics there press `Ctrl+M`: a team, with the line-up *two topics* for one without a lead. `?` (outside a text box) lists
+  every key, and the line at the foot says what will open before you press `Ctrl+S`.
 - With more than one CLI on, `Ctrl+O` picks which one to start.
 - **Model** and **Effort** pick the model and effort (`low` to `max` on Claude Code, or
   dynamically discovered Antigravity models and their effort levels) for these sessions: `Tab` to

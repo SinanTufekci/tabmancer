@@ -5,8 +5,8 @@ dialog); with every scene asked for, demo.webp is the window scene after scene, 
 
 usage: python scripts/window_media.py <out dir> [--scale 1.1] [--only picker,team,...] [--size 1500x900]
 --size is the picture's, whatever the scale: at 1.1 all in it is a tenth larger. The ones in docs/ were made one at
-a time: --only canvas --size 1660x920 --scale 1.1 (canvas-space.png), and picker, team, team-rows, live, board and
-new (new-dialog.png) as they come.
+a time: --only canvas --size 1660x920 --scale 1.1 (canvas-space.png), --only new --scale 1.25 (new-dialog.png), and
+picker, team, team-rows, live and board as they come.
 Needs the desktop extra and pillow (uv run --with pillow --extra desktop python scripts/window_media.py out).
 Windows' own fonts are found through QT_QPA_FONTDIR (look.fonts_for_offscreen); the clock is the real one
 (the demo's times are relative to now), so the day names in the pictures change with the day.
@@ -308,7 +308,7 @@ def scene_new(shown) -> None:
     asked = unifiednew.UnifiedNewDialog(shown, found, {folder_key(found[0].cwd)}, set(), shown._working_teams(), shown.asker,
                                         shown.accent, initial_mode=unifiednew.TEAM_MODE)
     asked.open()
-    asked.resize(*(round(part / OPTS.scale) for part in (1400, 820)))
+    asked.resize(1200, 760)
     asked.prompt.setPlainText("Add Stripe checkout end to end:\n- payment intents, webhooks and the pages\n- a security review")
     asked._routed_prompt = asked.prompt.toPlainText()
     asked.apply_plan(unirouter.Plan(
@@ -317,6 +317,9 @@ def scene_new(shown) -> None:
         lines=("lead: hands out the work and checks it together @opus @high\napi: payment intents and webhooks [src/api] @sonnet @medium\n"
                "ui: checkout pages and their states [src/ui] @agy\nreview: reads the changes for security holes @codex")))
     settle(0.8)
+    asked.moves.settle()
+    asked.hush()
+    asked.crew.cards[1].setFocus()
     asked.projects.path = "C:\\dev\\web-app"  # not where this machine keeps its temporary folders
     still("new-dialog", grab(asked))
     asked.close()

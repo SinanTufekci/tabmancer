@@ -222,3 +222,18 @@ def test_what_a_screen_reader_says(crew):
     assert api.accessibleName() == "api, Claude Code, sonnet, the endpoints"
     api.go("model")
     assert api.accessibleName().startswith("Model: sonnet")
+
+
+def test_a_narrow_card_drops_the_bars_and_lists_the_efforts(crew):
+    crew.resize(690, 260)
+    crew.text.setPlainText("lead: plans\napi: endpoints\ndocs: words\ntests: checks")
+    api = card(crew, "api")
+    api.grab()
+    assert api.large and "effort" in api.spots and "effort=high" not in api.spots
+    click(api, "effort")
+    click(crew.listed, "high")
+    assert member(crew, "api").effort == "high"
+    crew.resize(1100, 260)
+    api = card(crew, "api")
+    api.grab()
+    assert "effort=high" in api.spots

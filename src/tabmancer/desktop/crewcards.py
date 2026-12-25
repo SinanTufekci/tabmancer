@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 
@@ -26,8 +27,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QLineEdit, QPlainTextEdit, QScrollArea, QWidget
 
-from .. import agy, clis, lineup, picks, teams
+from .. import agy, clis, facemarks, lineup, picks, teams
 from . import look
+from .crewmoves import TURNED, Moves, turned
 from .crewparts import (
     CUT,
     FIELD,
@@ -51,6 +53,7 @@ LARGE = 4  # so many members have large cards
 HIGH, LEAST = 268, 214  # a large card, and the least one that shows all of it
 SMALL, SMALL_LEAST = 96, 78
 SLIM, GAP = 40, 8
+DEALT, APART = .22, .09  # seconds: a card comes; from one to the next
 OTHER = "\n"  # the list's last line: a model by its name
 PLACES = ("name", "area", "cli", "model", "effort", "last")  # up and down inside a card
 
@@ -78,6 +81,17 @@ def model_called(member: teams.Member) -> str:
         now = agy.resolve(member.model)[0]
         return agy.label(now) or agy.name(now) or "none now"
     return member.model or "default"
+
+
+@dataclass(frozen=True)
+class Head:
+    """A member's head as it stands on its card."""
+
+    name: str
+    cli: str
+    at: QPointF  # its middle on the screen
+    r: float
+    lead: bool
 
 
 class MemberCard(Painted):
@@ -118,7 +132,7 @@ class MemberCard(Painted):
                  "name": f"Name: {m.name}. Enter changes it", "area": f"What it does: {m.focus}. Enter changes it",
                  "cli": f"Runs on {clis.label(m.cli)}. Left and right change it",
                  "model": f"Model: {self.model}. Left and right change it, Enter lists them",
-                 "effort": f"Effort: {m.effort or 'default'}. Left and right change it",
+                 "effort": f"Effort: {m.effort or 'default'}. Left and right change it, Enter lists them",
                  "last": (f"Advisor: {self.crew.advisor}. Left and right change it" if m.lead else
                           f"Works in {m.owns or 'all of it'}. Enter changes it")}
         self.setAccessibleName(words[self.inside])
@@ -213,8 +227,8 @@ class MemberCard(Painted):
 
     def draw_head(self, p: QPainter, at: QPointF, r: float, tint: str, alpha: float, come: float) -> None:
         if not self.away:
-            face(p, at, r * (.4 + .6 * come), self.before or self.member.cli, tint, f"crew/{self.member.name}",
-                 self.crew.now, lead=self.member.lead, alpha=alpha, wide=self.turn, glad=self.glad)
+            face(p, at, r * (.4 + .6 * come), self.before or self.member.cli, tint, f"{self.crew.team}/{self.member.name}",
+                 self.crew.now, own=self.crew.owns.get(self.member.name), lead=self.member.lead, alpha=alpha, wide=self.turn, glad=self.glad)
 
     def draw_tools(self, p: QPainter, right: float, y: float, alpha: float) -> None:
         for key, x, sign in (("told", right - 36, lines), ("out", right - 16, cross)):
@@ -267,17 +281,17 @@ class MemberCard(Painted):
         self.field(p, "model", line, "Model", self.model, alpha=alpha, quiet=not m.model and m.cli != "agy",
                    lit=self.open == "model")
         line = line.translated(0, 31)
-        self.spots["effort"] = line
-        box(p, line, FIELD, look.LINE, 3, alpha)
-        middle = line.center().y()
-        say(p, line.x() + 8, middle, "Effort", look.QUIET, 9, alpha=alpha)
-        if m.cli == "claude":
+        said = "med" if m.effort == "medium" and r.width() < 180 else m.effort or "default"
+        bars = m.cli == "claude" and (8 + width("Effort", 9) + 10 + width(said, 9.4, bool(m.effort)) + 66
+                                      <= line.width())  # no room for them: the word alone, and its list
+        self.field(p, "effort", line, "Effort", "" if bars else said if m.cli == "claude" else "its own", alpha=alpha,
+                   quiet=not m.effort or m.cli != "claude", arrow=m.cli == "claude" and not bars,
+                   lit=self.open == "effort")
+        if bars:
+            middle = line.center().y()
             self.bars(p, "effort", line.right() - 60, middle, m.effort, tint, alpha=alpha)
-            said = "med" if m.effort == "medium" and r.width() < 180 else m.effort or "default"
             say(p, line.right() - 66, middle, said, look.TEXT if m.effort else look.QUIET, 9.4, bool(m.effort),
                 alpha=alpha, right=True)
-        else:
-            say(p, line.right() - 8, middle, "its own", look.QUIET, 9.4, alpha=alpha, right=True)
         name, value, quiet = self.last()
         self.field(p, "last", line.translated(0, 31), name, value, alpha=alpha, quiet=quiet, arrow=m.lead,
                    lit=self.open == "last")
@@ -434,6 +448,10 @@ class Crew(QScrollArea):
         super().__init__()
         self.text, self.accent, self.tint = text, accent, tint
         self.now: float | None = None  # the clock of what moves; None: it all stands still
+        self.moves: Moves | None = None  # the window's
+        self.team, self.joins = "", False  # its name, and whether they join one at work
+        self.owns: dict[str, facemarks.Own] = {}  # each one's marks, as it will have them in Space
+        self.by_hand = False  # the text is being written from a card: nothing is dealt anew
         self.lead_ok = True
         self.deciding = False
         self.advisor, self.advisor_tip = picks.NO_ADVISOR, "A stronger model the lead asks at the turns that matter"
@@ -467,6 +485,7 @@ class Crew(QScrollArea):
 
     def read_text(self) -> None:
         """The text into the cards: each keeps its place, and the keys stay where they are."""
+        ran_on = {card.member.name: card.member.cli for card in self.cards}
         self.parts = lineup.pieces(self.text.toPlainText(), self.lead_ok)
         shown = sorted((part for part in self.parts if part.member), key=lambda part: not part.member.lead)
         while len(self.cards) < len(shown):
@@ -485,8 +504,67 @@ class Crew(QScrollArea):
             card.deleteLater()
         if had:
             (self.cards[-1] if self.cards else self.add_card).setFocus()
+        self.hand_marks()
         self.arrange()
+        self.show_changes(ran_on)
         self.read.emit()
+
+    def set_team(self, name: str, joins: bool = False) -> None:
+        if (name, joins) != (self.team, self.joins):
+            self.team, self.joins = name, joins
+            self.hand_marks()
+
+    def hand_marks(self) -> None:
+        """Every head's marks, by the order they join in: those of a team at work were there before."""
+        there = facemarks.BOOK.teams.get(self.team, ("", []))[1] if self.joins else []
+        names = [card.member.name for card in self.cards]
+        given = facemarks.handed(f"{self.team}/{who}" for who in [*there, *(n for n in names if n not in there)])
+        self.owns = {name: given[f"{self.team}/{name}"] for name in names}
+        for card in self.cards:
+            card.update()
+
+    def heads(self) -> list[Head]:
+        """The heads in sight, where they stand on the screen."""
+        out = []
+        for card in self.cards:
+            at, r = (QPointF(33, 39), 20.0) if card.large else (QPointF(23, 26), 14.0)
+            if card.visibleRegion().contains(at.toPoint()):
+                out.append(Head(card.member.name, card.member.cli, card.mapToGlobal(at), r, card.member.lead))
+        return out
+
+    def show_changes(self, ran_on: dict[str, str]) -> None:
+        """New members are dealt, one after the other, and one on another CLI turns its head to it."""
+        if self.moves is None or not self.isVisible():
+            return
+        late = 0.0
+        for card in self.cards:
+            before = ran_on.get(card.member.name)
+            if before is None and not self.by_hand:
+                self.deal(card, late)
+            elif before is not None and before != card.member.cli:
+                self.turn_over(card, before, late)
+            else:
+                continue
+            late += APART
+
+    def deal(self, card: MemberCard, late: float = 0.0) -> None:
+        def step(u: float) -> None:
+            card.here = u
+            card.update()
+
+        if self.moves is not None:
+            self.moves.run(card, DEALT, step, late)
+
+    def deal_all(self) -> None:
+        for i, card in enumerate(self.cards):
+            self.deal(card, i * APART / 2)
+
+    def turn_over(self, card: MemberCard, before: str, late: float = 0.0) -> None:
+        def step(u: float) -> None:
+            turned(card, before, u)
+
+        if self.moves is not None:
+            self.moves.run(card, TURNED, step, late)
 
     def set_lead_ok(self, ok: bool) -> None:
         if ok != self.lead_ok:
@@ -523,7 +601,9 @@ class Crew(QScrollArea):
         cursor = QTextCursor(self.text.document())
         cursor.setPosition(edit.start)
         cursor.setPosition(edit.end, QTextCursor.MoveMode.KeepAnchor)
+        self.by_hand = True
         cursor.insertText(edit.new)
+        self.by_hand = False
 
     def change(self, card: MemberCard, **what: str) -> None:
         part = self.part_of(card)
@@ -598,6 +678,10 @@ class Crew(QScrollArea):
                             lambda cli: self.put_on(card, cli))
         elif place == "model":
             self.list_under(card, place, model_rows(m), m.model, lambda model: self.pick_model(card, model))
+        elif place == "effort" and m.cli == "claude":
+            self.list_under(card, place, [("", "default", picks.EFFORT_WORDS[picks.DEFAULT]),
+                                          *((value, value, picks.EFFORT_WORDS[value]) for value in picks.EFFORTS)],
+                            m.effort, lambda effort: self.change(card, effort=effort))
 
     def pick_model(self, card: MemberCard, model: str) -> None:
         if model != OTHER:
@@ -649,6 +733,8 @@ class Crew(QScrollArea):
     def write_in(self, card: MemberCard, place: str, words: str, hint: str, then: Callable[[str], None]) -> None:
         """The place as a line to type in: Enter, or going elsewhere, keeps it; Esc leaves it as it was."""
         self.stop_writing(keep=True)
+        if self.moves is not None:
+            self.moves.settle(card)
         if place not in card.spots:
             card.grab()  # not painted yet: its places are known once it is
         spot = card.spots.get(place) or card.spots["area"]
@@ -722,6 +808,8 @@ class Crew(QScrollArea):
     def list_under(self, card: MemberCard, place: str, rows: list[tuple[str, str, str]], now: str,
                    then: Callable[[str], None]) -> None:
         self.stop_writing(keep=True)
+        if self.moves is not None:
+            self.moves.settle(card)
         if place not in card.spots:
             card.grab()
         over = self.window()
