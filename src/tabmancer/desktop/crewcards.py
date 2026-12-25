@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from itertools import pairwise
 from typing import Any
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
@@ -797,5 +798,5 @@ class Crew(QScrollArea):
         else:
             put(self.add_card, n, wide)
         self.ground.resize(self.width(), max(whole, 1))
-        for one, two in zip(self.row(), self.row()[1:], strict=False):
+        for one, two in pairwise(self.row()):
             QWidget.setTabOrder(one, two)
