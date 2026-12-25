@@ -58,6 +58,7 @@ class See:
     hovered: str = ""
     live: bool = False
     lit: Callable[[str], float] = lambda _key: 0.0  # how much light is on a row whose state just changed
+    stands: Callable[[Second, int], str] = lambda _second, _n: ""  # an answer's button: "" free, "on" pointed at, "down", "off"
     come: Callable[[str], float] = lambda _key: 1.0  # how far a second line that just changed has come
 
     def tint(self, row: Row) -> str:
@@ -476,9 +477,11 @@ def _second(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
     if second.kind == "asks":
         x, words, room = asked(second, columns, end)
         say(p, x, mid, words, "#e2ded6", SECOND, room)
-        for option, button in answers(row, box, columns):
-            plate(p, button, spaceacts.MAIN, spaceacts.MAIN_EDGE)
-            say(p, button.left() + 9, mid, option, look.TEXT, SECOND_BOLD)
+        for n, (option, button) in enumerate(answers(row, box, columns)):
+            way = see.stands(second, n)
+            plate(p, button, spaceacts.MAIN_ON if way in ("on", "down") else spaceacts.MAIN,
+                  spaceacts.EDGE_ON if way == "down" else spaceacts.MAIN_EDGE)
+            say(p, button.left() + 9, mid, option, look.QUIET if way == "off" else look.TEXT, SECOND_BOLD)
         return
     x += wide(second.who, SECOND_BOLD) + 9 if second.who else 0.0
     room = end - x

@@ -99,7 +99,9 @@ def test_a_question_is_said_whole_and_has_buttons_only_where_one_click_answers_i
     def said(*questions):
         return L.second_of(session, "asks", Asking("t", "s", 0.0, questions))
 
-    assert said(whole) == L.Second("asks", whole.text, short="Invoices", options=("Keep them", "Drop them"))
+    assert said(whole) == L.Second("asks", whole.text, short="Invoices", options=("Keep them", "Drop them"), session="s")
+    marked = replace(whole, options=(Option("Keep them (Recommended)"), Option("Drop them")))
+    assert said(marked).options == ("Keep them", "Drop them")
     for other in ([replace(whole, multi=True)], [whole, replace(whole, text="And then?")], [replace(whole, options=())],
                   [replace(whole, options=tuple(Option(f"Way {n}") for n in range(L.ANSWERS + 1)))],
                   [replace(whole, options=(Option("Cards", preview="[ ]"), Option("Rows")))]):

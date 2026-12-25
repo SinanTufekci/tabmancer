@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 
-from . import listdraw, look
+from . import listdraw, look, spacepixels
 from .listdraw import Seat, See
 from .listrows import Row
 from .paint import clamp, mixed, tinted
@@ -22,6 +22,7 @@ FEW = 4  # more rows than this come or go at once: another filter, not something
 FLIES, FADES = 1.15, 0.35  # a message's way, and how long the dots of it stay
 MANY = 5  # so many messages in the air at the most: the faces of any more are glad of them all the same
 FAR = 60.0  # the row that goes furthest, if further than this, is lifted a little over those that make room for it
+TICK_CELL, TICK_OVER = 4.0, 27.0  # your answer's squares, and how far over the face they come together
 APART = 24.0  # two faces nearer in height than this stand side by side
 
 Face = Callable[[QPainter, Seat, Row, float], None]  # draws one: the painter, where, its row, how much of it is there
@@ -149,6 +150,30 @@ def _turning(p: QPainter, on: Glide, u: float, rows: Sequence[Row], tops: Sequen
         if f < 0.5:
             face(p, seat, closed, 1 - 2 * f)
     p.restore()
+
+
+# --- your answer --------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Tick:
+    """You answered a session's question: a tick of squares goes from the button to its face, as in Space. at: where the
+    button was, from the face."""
+
+    start: float
+    key: str
+    at: QPointF
+
+    def squares(self, face: Seat, now: float, still: bool) -> list[spacepixels.Square]:
+        head = (face.at.x(), face.at.y())
+        over = (head[0], max(TICK_CELL * 3, head[1] - TICK_OVER))
+        if still:
+            return spacepixels.standing(now - self.start, spacepixels.TICK, over, head, cell=TICK_CELL)
+        begin = (head[0] + self.at.x(), head[1] + self.at.y())
+        return spacepixels.squares(now - self.start, spacepixels.TICK, 5, begin, over, head, cell=TICK_CELL)
+
+    def over_with(self, now: float) -> bool:
+        return now - self.start > spacepixels.MEETS + FELT
 
 
 # --- a message ----------------------------------------------------------------------------------------------

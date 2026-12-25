@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 from .. import asking
 from ..asking import Asking, Question
 from . import look
+from .listrows import RECOMMENDED
 from .spacecanvas import GlassCard, keeps_key
 from .teamgraph import ASK
 
@@ -55,7 +56,6 @@ OPENS = 150  # milliseconds it takes to open
 GAP, UNDER = 14, 48  # pixels from the head; under it, clear of its words
 KEPT = 8  # questions closed half way: what you picked and typed in them
 HEADINGS = {1: 12.5, 2: 11.0, 3: 10.0}  # points, a plan's
-RECOMMENDED = " (Recommended)"
 OVER = {"gone": "Answered or turned down in its tab.", "elsewhere": "Answered elsewhere.",
         "failed": "It did not take the answer. Please answer in its tab."}
 

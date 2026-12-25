@@ -162,6 +162,7 @@ from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer, member_ids
 from .frame import KeysDialog, made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
+from .listanswers import ListAnswers
 from .livedot import LiveDot
 from .loading import Loading, transcripts_words
 from .naming import NameDialog, PromptDialog, Renamer
@@ -997,6 +998,12 @@ class MainWindow(QMainWindow):
             self.board = Board(self.accent)
             self.table = Table(self.accent)
             self.table.set_motion(teamgraph.motion())
+            self.list_answers = ListAnswers(self)  # a question's answers are buttons in its row
+            self.table.asks, self.table.given = self.list_answers.waiting, self.list_answers.option
+            self.table.answer.connect(self.list_answers.give)
+            self.list_answers.taken.connect(self.list_answered)
+            self.list_answers.failed.connect(self.list_answer_failed)
+            self.list_answers.changed.connect(self.table.show_rows)
             self.sessions_shown = QStackedWidget()  # the board, or the table (its live view too)
             self.sessions_shown.addWidget(self.board)
             self.sessions_shown.addWidget(self.table)
@@ -4055,6 +4062,14 @@ class MainWindow(QMainWindow):
 
     def canvas_answered(self, _team: str, session_id: str, words: str) -> None:
         self.teams.answered_here(session_id, words)
+
+    def list_answered(self, session_id: str, words: str) -> None:
+        self.table.answered(session_id)
+        self.teams.answered_here(session_id, words)
+
+    def list_answer_failed(self, session_id: str, why: str) -> None:
+        name = self.teams.space.name_of(session_id)
+        self.say(f"{name}: {why}" if name else why, 8, look.RED)
 
     def canvas_answer_failed(self, _team: str, session_id: str) -> None:
         self.say(f"{self.teams.space.name_of(session_id)} did not take the answer. Please answer in its tab.", 8, look.RED)

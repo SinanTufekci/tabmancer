@@ -32,6 +32,7 @@ COUNTED = {"needs": ("needs you", "need you"), "asks": ("asks you", "ask you"),
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 WHOLE = 10_000  # letters: rowwords cuts nothing for the window, whose columns are pixels
 ANSWERS = 3  # options at most, to be buttons in a row
+RECOMMENDED = " (Recommended)"  # as Claude Code marks one: not said on its button
 # A tool's own label in Session.last_action, whose second word on is a file, a command or what is looked for.
 LABELS = re.compile(r"(?:Edit|Read|Run|Search|Web) (?=\S)")
 SENT = re.compile(r"Msg\b")
@@ -51,6 +52,7 @@ class Second:
     who: str = ""
     short: str = ""  # a question's own short name, for little room
     options: tuple[str, ...] = ()  # its answers, where a click on one can give it
+    session: str = ""  # whose question it is
 
 
 @dataclass(frozen=True)
@@ -132,7 +134,7 @@ def options_of(asked: Asking | None) -> tuple[str, ...]:
     options = asked.questions[0].options
     if not 0 < len(options) <= ANSWERS or any(option.preview for option in options):
         return ()
-    return tuple(option.label for option in options)
+    return tuple(option.label.removesuffix(RECOMMENDED) for option in options)
 
 
 def second_of(session: Session, state: str, asked: Asking | None = None, who: str = "") -> Second | None:
@@ -140,7 +142,8 @@ def second_of(session: Session, state: str, asked: Asking | None = None, who: st
     if state == "asks":
         if asked is not None and asked.questions:
             first = asked.questions[0]
-            return Second("asks", first.text, who=who, short=first.header or session.asks, options=options_of(asked))
+            return Second("asks", first.text, who=who, short=first.header or session.asks,
+                          options=options_of(asked), session=session.session_id)
         return Second("asks", session.asks, who=who) if session.asks != NO_WORDS else None
     if state == "waiting":
         said = session.closing or session.last_reply

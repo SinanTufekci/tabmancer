@@ -42,10 +42,11 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QStyledItemDelegat
 
 from .. import picks, rowwords
 from .. import viewmodel as VM
+from ..asking import Asking
 from ..launch import Mode
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
-from . import faces, listdraw, listmotion, listrows, look, poses
+from . import faces, listdraw, listmotion, listrows, look, poses, spacepixels
 from .graphspace import LONE_TINT, LONE_TINTS, TINTS
 
 KEY, PARTS, KIND = (Qt.ItemDataRole.UserRole + n for n in range(1, 4))
@@ -53,6 +54,7 @@ COLUMN = {name: index for index, name in enumerate(rowwords.COLUMNS)}
 SCROLL = 27  # pixels a step of the wheel's three
 FRAME_MS = 25  # between two pictures while something is on its way (listmotion); else the window's own beat
 TURNS = 0.6  # seconds a face takes to its new state
+DEAF = 0.4  # seconds a question's buttons take no click after they came to stand where they are
 COMES = 0.3  # and a second line that says something new
 
 
@@ -104,6 +106,7 @@ class Table(QTreeView):
     open_requested = Signal(str)  # a session row double-clicked: its drawer key
     ticking = Signal(str)
     menu = Signal(QPoint)
+    answer = Signal(object, int)  # a question's button clicked: its Asking, which option
 
     def __init__(self, accent: str, clock: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
@@ -117,6 +120,13 @@ class Table(QTreeView):
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked (Space), by id
         self.modes: Mapping[str, Mode] = {}  # how a session opens, where m changed it (the window's)
         self.tint_of_team: Callable[[str], str] | None = None  # Space's own (main): a team has one colour everywhere
+        self.asks: Callable[[], Mapping[str, Asking]] = dict  # the questions that can be answered here (listanswers)...
+        self.given: Callable[[str], int] = lambda _session: -1  # ...and which option one was given, on its way
+        self.asked: dict[str, Asking] = {}  # as the rows were last made
+        self.over: tuple[str, int] | None = None  # the button under the pointer: whose, which
+        self.down: tuple[str, int] | None = None  # the one pressed
+        self.settled = 0.0  # when the buttons last came to stand where they are: a click before it was not for them
+        self.ticks: list[listmotion.Tick] = []  # your answers on their way to their faces
         self.listing: rowwords.Listing | None = None
         self.keys: list[str] = []
         self.sessions: list[Session | None] = []
@@ -138,6 +148,7 @@ class Table(QTreeView):
         self.lights: set[str] = set()  # the rows drawn lit
         self.moving: list[tuple[listdraw.Seat, str]] = []  # the faces in sight that move, and their colours
         self.spots: dict[str, tuple[listdraw.Seat, str]] = {}  # the same, by session
+        self.tick_ground = QRegion()  # where their squares were drawn last
         self.glide: listmotion.Glide | None = None  # the rows under way, after a change
         self.notes: list[listmotion.Note] = []  # the messages on their way
         self.states: dict[str, str] = {}  # what each face showed at the last reading...
@@ -201,7 +212,7 @@ class Table(QTreeView):
     def set_motion(self, motion: str) -> None:
         self.motion = motion
         if motion != "full":
-            self.glide, self.notes, self.turns, self.news = None, [], {}, {}
+            self.glide, self.notes, self.turns, self.news, self.ticks = None, [], {}, {}, []
             self.runs.stop()
         self.redraw()  # still now, or not any more
 
@@ -244,7 +255,11 @@ class Table(QTreeView):
         was = {row.key: (row, self.top_now(row.key, self.tops[at])) for at, row in enumerate(self.drawn)}
         offset, read = self.verticalOffset(), {self.keys[at]: self.tops[at] for at in self.in_sight()}
         follows = self.pick in read or not read
-        before, self.drawn = self.drawn, listrows.rows(listing, words)
+        asked = dict(self.asks())
+        if asked.keys() - self.asked.keys() or any(asked[key].token != one.token for key, one in self.asked.items() if key in asked):
+            self.settled = self.clock() + DEAF
+        self.asked = asked
+        before, self.drawn = self.drawn, listrows.rows(listing, words, asked)
         keys = [key for key, _ in listed]
         same, high = keys == self.keys, [row.height for row in self.drawn]
         moved = not same or high != [row.height for row in before]
@@ -289,6 +304,7 @@ class Table(QTreeView):
                 went = sorted(top - read[key] for key, top in zip(keys, self.tops, strict=False) if key in read)
                 self.verticalScrollBar().setValue(offset + (went[len(went) // 2] if went else 0))
             self.point_again()
+            self.settled = max(self.settled, self.clock() + DEAF)
         self.see_changes(was, self.verticalOffset() - offset)
         if self.pick != picked:
             self.redraw({picked or "", self.pick or ""})
@@ -305,7 +321,8 @@ class Table(QTreeView):
             words = row.status if name == "status" and row.status else "".join(part for part, _style in parts)
             if name == "title" and row.second is not None:
                 said = row.second
-                words = ". ".join(filter(None, (words, " ".join(filter(None, (said.who, said.words, said.what))))))
+                words = ". ".join(filter(None, (words, " ".join(filter(None, (said.who, said.words, said.what))),
+                                                " or ".join(said.options))))
             if item.data(Qt.ItemDataRole.AccessibleTextRole) != words:
                 item.setData(words, Qt.ItemDataRole.AccessibleTextRole)
 
@@ -343,7 +360,15 @@ class Table(QTreeView):
         return 0.0 if left <= 0 else min(1.0, left / rowwords.FLASH_SECONDS) if self.motion == "full" else 1.0
 
     def see(self) -> listdraw.See:
-        return listdraw.See(self.places, self.team_tint, self.lone_tint, self.pick or "", self.hovered, self.live, self.lit, self.come)
+        return listdraw.See(self.places, self.team_tint, self.lone_tint, self.pick or "", self.hovered, self.live, self.lit, self.stands,
+                            self.come)
+
+    def stands(self, second: listrows.Second, option: int) -> str:
+        """How an answer's button stands (listdraw.See)."""
+        given, here = self.given(second.session), (second.session, option)
+        if given >= 0:
+            return "down" if given == option else "off"
+        return "down" if self.down == here == self.over else "on" if self.over == here and self.down is None else ""
 
     def come(self, key: str) -> float:
         """How far a second line that says something new has come."""
@@ -462,6 +487,12 @@ class Table(QTreeView):
             if note.flies and note.a in self.spots and note.b in self.spots:
                 (one, tint), (other, _) = self.spots[note.a], self.spots[note.b]
                 listmotion.draw_note(painter, one.at, other.at, self.clock() - note.start, tint)
+        for tick in self.ticks:
+            if tick.key in self.spots:
+                spacepixels.draw(painter, self.squares_of(tick), self.devicePixelRatioF())
+
+    def squares_of(self, tick: listmotion.Tick) -> list[spacepixels.Square]:
+        return tick.squares(self.spots[tick.key][0], self.clock(), self.motion != "full")
 
     def of_still(self, part: QRect) -> QRect:
         ratio = self.still.devicePixelRatio()
@@ -569,6 +600,8 @@ class Table(QTreeView):
             self.fold(key[len(rowwords.TEAM_ROW):])
 
     def mousePressEvent(self, event) -> None:
+        if self.press_button(event):
+            return
         index = self.indexAt(event.position().toPoint())
         super().mousePressEvent(event)
         if index.isValid() and index.column() == COLUMN["sel"] and event.button() == Qt.MouseButton.LeftButton:
@@ -598,6 +631,73 @@ class Table(QTreeView):
         self.setFocus()
         self.menu.emit(at)
 
+    # --- answers ----------------------------------------------------------------------------------
+
+    def button_at(self, spot: QPoint) -> tuple[str, int] | None:
+        """The answer's button there: whose question, which option."""
+        index = self.indexAt(spot)
+        if self.glide is not None or not index.isValid() or index.row() >= len(self.drawn):
+            return None
+        row = self.drawn[index.row()]
+        if row.second is None or row.second.session not in self.asked:
+            return None
+        for n, (_words, box) in enumerate(listdraw.answers(row, self.box(index.row()), self.places)):
+            if box.contains(QPointF(spot)):
+                return row.second.session, n
+        return None
+
+    def redraw_question(self, session: str) -> None:
+        self.redraw({row.key for row in self.drawn if row.second is not None and row.second.session == session})
+
+    def point_button(self, spot: QPoint | None) -> None:
+        over = self.button_at(spot) if spot is not None else None
+        if over == self.over:
+            return
+        was, self.over = self.over, over
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor)
+        for one in {one[0] for one in (was, over) if one is not None}:
+            self.redraw_question(one)
+
+    def press_button(self, event) -> bool:
+        """A press on an answer's button is its alone: the row is not picked, nothing opens."""
+        spot = event.position().toPoint()
+        if event.button() != Qt.MouseButton.LeftButton or (there := self.button_at(spot)) is None:
+            return False
+        if self.given(there[0]) < 0 and self.clock() >= self.settled:
+            self.down = there
+            self.point_button(spot)
+            self.redraw_question(there[0])
+        event.accept()
+        return True
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self.down is None:
+            super().mouseReleaseEvent(event)
+            return
+        (session, option), self.down = self.down, None
+        self.redraw_question(session)
+        if self.button_at(event.position().toPoint()) == (session, option) and session in self.asked:
+            self.answer.emit(self.asked[session], option)
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if not self.press_button(event):
+            super().mouseDoubleClickEvent(event)
+
+    def answered(self, session: str) -> None:
+        """A session has your answer: the tick goes from its button to its face."""
+        if self.motion == "off" or not self.isVisible() or session not in self.spots:
+            return
+        face, option = self.spots[session][0], self.given(session)
+        for at in self.in_sight():
+            row = self.drawn[at]
+            if row.second is None or row.second.session != session:
+                continue
+            boxes = listdraw.answers(row, self.box(at), self.places)
+            if 0 <= option < len(boxes):
+                self.ticks.append(listmotion.Tick(self.clock(), session, boxes[option][1].center() - face.at))
+                self.runs.start()
+
     # --- the pointer ------------------------------------------------------------------------------
 
     def point_at(self, key: str) -> None:
@@ -611,7 +711,8 @@ class Table(QTreeView):
         self.point_again()
 
     def point_again(self) -> None:
-        """Another row may have come under the pointer."""
+        """Another row, or button, may have come under the pointer."""
+        self.point_button(self.pointer)
         index = self.indexAt(self.pointer) if self.pointer is not None else QModelIndex()
         self.point_at(self.keys[index.row()] if index.isValid() and index.row() < len(self.keys) else "")
 
@@ -634,7 +735,9 @@ class Table(QTreeView):
         if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
             index = self.indexAt(event.pos())
             words, place = "", QRect()
-            if index.isValid() and index.row() < len(self.drawn):
+            if (button := self.button_at(event.pos())) is not None:
+                words = self.asked[button[0]].questions[0].options[button[1]].description
+            elif index.isValid() and index.row() < len(self.drawn):
                 words, place = listdraw.hint(self.drawn[index.row()], self.box(index.row()), self.see(), QPointF(event.pos()))
             if words:
                 QToolTip.showText(event.globalPos(), words, self.viewport(), place)
@@ -668,6 +771,7 @@ class Table(QTreeView):
         on = listmotion.glide(was, self.drawn, self.tops, now)
         if on is not None:
             self.glide = on
+            self.settled = now + listmotion.MOVE + DEAF
             self.redraw()
         elif was.keys() != set(self.keys):  # another list altogether: what was under way in the old one is over
             self.glide = None
@@ -695,6 +799,10 @@ class Table(QTreeView):
                 came, way = there, listmotion.toward(seat.at, other[0].at) if other is not None else (0.0, -1.0)
             if note.a == seat.key and note.flies and now - note.start < poses.SENT and note.b in self.spots:
                 went, out = now - note.start, listmotion.toward(seat.at, self.spots[note.b][0].at)
+        for tick in self.ticks:
+            there = now - tick.start - (spacepixels.MEETS if self.motion == "full" else spacepixels.CALM_LANDS)
+            if tick.key == seat.key and -poses.COMES < there < poses.FELT:
+                came, way = there, (0.0, -1.0)
         return came, way, went, out
 
     def go_on(self) -> None:
@@ -711,6 +819,15 @@ class Table(QTreeView):
             busy |= {note.a, note.b}
             if note.flies and note.a in self.spots and note.b in self.spots:
                 room += listmotion.reach_of(self.spots[note.a][0].at, self.spots[note.b][0].at).toAlignedRect()
+        for tick in self.ticks:
+            busy.add(tick.key)
+            if tick.key in self.spots:
+                here = QRegion()
+                for square in self.squares_of(tick):
+                    here += QRectF(square.x, square.y, 0, 0).adjusted(-6, -6, 6, 6).toAlignedRect()
+                room += here + self.tick_ground
+                self.tick_ground = here
+        self.ticks = [tick for tick in self.ticks if not tick.over_with(now)]
         for key in busy & self.spots.keys():
             room += self.round_of(self.spots[key][0]).adjusted(-3, -3, 3, 3)
         self.viewport().update(room)
