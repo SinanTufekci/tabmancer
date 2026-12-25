@@ -176,7 +176,7 @@ from .spaceshapes import BACK, BACK_WORDS, NAMES, shape_icon
 from .stats import StatsDialog
 from .summaries import Summarizer
 from .table import Table, drawer_key
-from .widgets import KeyBar, text_label
+from .widgets import KeyBar, text_label, tone_colour
 from .workspacelist import WorkspacesDialog
 from .wrapped import WrappedDialog
 
@@ -1341,8 +1341,7 @@ class MainWindow(QMainWindow):
                 self.listing = False
 
     def _on_canvas_mode_changed(self, mode: str) -> None:
-        self.rail.set_in_space(self.in_canvas_space())
-        self.canvas.layout_huds()  # Projects' key has more marks in Space
+        self.canvas.layout_huds()
         self.drawer.set_in_space(self.in_canvas_space())
         if mode == "list" and self._list_dirty:
             self._sync_list_widget()
@@ -1358,7 +1357,6 @@ class MainWindow(QMainWindow):
             self._list_dirty = True
         else:
             self._sync_list_widget(shown)
-        self.rail.set_in_space(self.in_canvas_space())
         self.rail.set(snap, self.project, self.show_hidden)
         self.teams.set(snap)  # first: it gives the teams their colours, which Tokens wears too
         self.token_panel.set(snap, self.project, self.rail.project_name(self.project), self.teams.space.tints)
@@ -3261,7 +3259,6 @@ class MainWindow(QMainWindow):
         if prev == "classic" and mode == "canvas":
             self._classic_hidden = {name for name, d in self.docks.items() if d.isHidden()}
         self.workspace_mode = mode
-        self.rail.set_in_space(self.in_canvas_space())
         if hasattr(self, "workspace_actions") and mode in self.workspace_actions:
             self.workspace_actions[mode].setChecked(True)
         if mode == "canvas":
@@ -3550,8 +3547,9 @@ class MainWindow(QMainWindow):
             shown_team_sids: set[str] = set()
             for tv in picked_teams:
                 called = teamgraph.calls(tv)
-                pressing = any(way in ("asks", "needs") for way, _, _, _ in called)
-                colour = look.RED if pressing else (look.GREEN if tv.open else look.AMBER)
+                at_work = any(teamgraph.standing(m) == "working" for m in tv.members)
+                colour = (called[0][2] if called else tone_colour("working") if at_work
+                          else look.QUIET if tv.open else look.AMBER)
                 status_part = (" · ".join(teamgraph.counted(names, said) for _, said, _, names in called) if called
                                else (f"{tv.open} open" if tv.open else f"{len(tv.members)} to continue"))
                 sub = f"{tv.project} · {status_part}" if tv.project else status_part
@@ -3593,9 +3591,7 @@ class MainWindow(QMainWindow):
                 if s.exit is Exit.RUNNING and s.asks and not VM.at_limit(s):
                     tone = "your-turn!"  # a Codex or Antigravity session that asks says 'working' itself
                     clean_st = f"asks: {s.asks}" if teamgraph.question(s.asks) else teamgraph.NO_WORDS
-                col = (look.RED if tone == "your-turn!" else look.GREEN if tone == "your-turn"
-                       else (look.AMBER if tone.startswith("to-continue")
-                             else (look.GREEN if tone in ("open", "working") else look.MUTED)))
+                col = tone_colour(tone)
                 tv = team_by_sid.get(s.session_id)
                 proj = session_project_name(s.cwd, team_project=tv.project if tv else "",
                                             fallback_title=actions.clip(s.title, 22))

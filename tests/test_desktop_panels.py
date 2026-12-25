@@ -363,9 +363,9 @@ def test_a_project_wears_the_state_space_gives_its_most_urgent_session(qapp, wor
         api = next(s.session_id for s in win.snap.sessions.values() if "Rate limiting" in (s.title or ""))
         win.pick_member("", api)
         assert look.GREEN in win.drawer.status.text() and look.RED not in win.drawer.status.text()
-        win.canvas.set_mode("list")  # beside the table: the table's colours
-        assert colours() == [look.RED, look.RED, look.GREEN]
-        assert look.RED in win.drawer.status.text()
+        win.canvas.set_mode("list")  # the same beside the List: one table of colours (his pick, 26 Dec)
+        assert colours() == [look.RED, look.GREEN, look.BLUE]
+        assert look.GREEN in win.drawer.status.text() and look.RED not in win.drawer.status.text()
         win.canvas.set_mode("space")
         assert colours() == [look.RED, look.GREEN, look.BLUE]
         shop = next(state for name, state in win.snap.team_states.items() if name == "shop")

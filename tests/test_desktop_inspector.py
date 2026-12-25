@@ -236,13 +236,13 @@ def test_a_teams_panel_keeps_delete_apart_and_quiet(qapp, win):
     assert pressed == [key for key, _ in side.offered]
 
 
-def test_one_word_has_the_colour_of_what_the_panel_stands_beside(qapp, win):
+def test_a_state_has_one_colour_over_space_and_beside_the_list(qapp, win):
     side = win.drawer
     win.pick_member("", titled(win, "Rate limiting"))
     turns(qapp)
     assert side.status.parts[0] == ("waiting for you", look.GREEN) and side.face.rings
     win.canvas.set_mode("list")
-    assert side.status.parts[0] == ("waiting for you", look.RED) and not side.face.rings
+    assert side.status.parts[0] == ("waiting for you", look.GREEN) and not side.face.rings
     win.canvas.set_mode("space")
     win.pick_member("shop", member(win, "tests"))
     assert set(side.history.lanes.faces) >= {"lead", "tests"}  # over Space: its members' faces

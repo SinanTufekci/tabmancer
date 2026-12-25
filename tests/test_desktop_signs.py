@@ -116,7 +116,6 @@ def test_a_teams_tree_joins_its_rows(qapp):
 
 def test_the_rail_paints_its_marks_and_its_picked_line_is_a_band_with_the_accent_bar(qapp):
     projects = rail.ProjectList(look.ACCENT)
-    projects.in_space = True
     rows = [VM.ProjectRow(VM.ALL_PROJECTS, "All projects", 3), VM.ProjectRow("a", "api", 2, mark="waiting"),
             VM.ProjectRow("b", "web", 1, mark="continue", git="±")]
     projects.resize(220, 200)
@@ -136,7 +135,6 @@ def test_the_rail_paints_its_marks_and_its_picked_line_is_a_band_with_the_accent
 
 def test_the_legend_says_the_marks_in_the_same_signs(qapp):
     legend = rail.Legend()
-    legend.set_in_space(True)
     legend.resize(220, legend.height())
     picture = QImage(legend.size() * 4, QImage.Format.Format_RGB32)  # four times as large: a thin ring between two
     picture.setDevicePixelRatio(4)  # pixels, as some fonts' widths place it, has its whole colour in neither
@@ -146,5 +144,4 @@ def test_the_legend_says_the_marks_in_the_same_signs(qapp):
         assert QColor(colour).name() in colours
     assert [words for line in rail.LEGEND for _mark, words in line] == [
         "needs you", "your turn", "at work", "to continue"]
-    assert [words for line in rail.TABLE_LEGEND for _mark, words in line] == ["your turn", "open", "to continue"]
     assert isinstance(rail.Rail(look.ACCENT).legend, rail.Legend)  # the rail's own, painted

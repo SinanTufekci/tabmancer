@@ -33,6 +33,8 @@ from .. import viewmodel as VM
 from ..sessions import Session
 from ..store import DashSnapshot
 from . import look
+from .faces import STATES
+from .teamgraph import NO_WORDS, calls
 from .widgets import tone_colour
 
 GAP = 8  # between cards, and between lanes
@@ -56,11 +58,15 @@ def title_of(card: str) -> str:
 
 
 def named(lane: VM.Lane, shown: Collection[Session]) -> VM.Lane:
-    """A lane under its title in the window; card 2's says how many of its sessions need you, before their projects."""
-    words = lane.words
-    if lane.key == "waiting" and (need := sum(VM.needs_attention(s) for s in shown)):
+    """A lane under its title in the window; card 2's says how many of its sessions need you, before their projects, and
+    is red only while one does."""
+    words, tone = lane.words, lane.tone
+    need = sum(VM.needs_attention(s) for s in shown) if lane.key == "waiting" else 0
+    if lane.key == "waiting" and not need:
+        tone = "your-turn"
+    if need:
         words = [VM.need_words(need), *([f"{lane.count - need} your turn"] if lane.count > need else []), *words]
-    return replace(lane, title=title_of(lane.key), words=words)
+    return replace(lane, title=title_of(lane.key), words=words, tone=tone)
 
 
 def made(spec: tuple[float, bool]) -> QFont:
@@ -117,7 +123,7 @@ def tick_mark(ids: set[str], ticked: Collection[str]) -> str:
 
 
 def session_card(view: VM.SessionView, session: Session | None, accent: str) -> Card:
-    colour = tone_colour(view.tone)
+    colour, label = (STATES["asks"], NO_WORDS) if view.asks else (tone_colour(view.tone), view.label)
     meta = [[(view.project, look.CYAN)]]
     if session is not None:
         model = []  # 'opus 5.5' '↓' '·xhigh', one after the other
@@ -135,8 +141,8 @@ def session_card(view: VM.SessionView, session: Session | None, accent: str) -> 
     title = view.title or "(no title yet)"
     if view.hidden:
         title = f"hidden · {title}"
-    tip = "\n".join(part for part in (title, f"{view.label} · {view.project}", view.folder) if part)
-    return Card(view.id, view.label, colour, VM.ago(view.last_active), title, meta, colour, tip, marks,
+    tip = "\n".join(part for part in (title, f"{label} · {view.project}", view.folder) if part)
+    return Card(view.id, label, colour, VM.ago(view.last_active), title, meta, colour, tip, marks,
                 view.context, view.crowded, view.pinned)
 
 
@@ -144,7 +150,7 @@ def team_card(team: VM.TeamView, views: dict[str, VM.SessionView], lane_tone: st
     chips = []
     for member in team.members:
         glyph = VM.TEAM_GLYPHS.get(member.state, ("·", ""))[0]
-        chips.append((f"{'★' if member.lead else ''}{member.name} {glyph}", tone_colour(member.tone)))
+        chips.append((f"{'★' if member.lead else ''}{member.name} {glyph}", STATES["asks"] if member.asks else tone_colour(member.tone)))
     known = [views[m.session] for m in team.members if m.session in views]
     newest = max((v.last_active for v in known), default=None)
     pinned = any(v.pinned for v in known)
@@ -154,8 +160,9 @@ def team_card(team: VM.TeamView, views: dict[str, VM.SessionView], lane_tone: st
     goal = team.goal or "no goal written"
     tip = "\n".join([f"team {team.name}: {goal}",
                      *(f"{'★ ' if m.lead else ''}{m.name}: {m.label}" for m in team.members)])
+    wants = calls(team)  # who of it wants something of you, the most pressing first
     return Card(VM.TEAM_CARD + team.name, f"team {team.name}", accent, VM.ago(newest) if newest else "", goal, meta,
-                tone_colour(lane_tone), tip, pinned=pinned, chips=chips)
+                wants[0][2] if wants else tone_colour(lane_tone), tip, pinned=pinned, chips=chips)
 
 
 @dataclass

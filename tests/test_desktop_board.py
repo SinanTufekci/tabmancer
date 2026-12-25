@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication
 
 from tabmancer import teams
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import board, look
+from tabmancer.desktop import board, look, widgets
 from tabmancer.sessions import Exit, Session, Status
 
 look.fonts_for_offscreen()
@@ -274,3 +274,26 @@ def test_hovering_non_picked_card_lights_card_with_lifted_fill(qapp, shown_board
     assert img.pixelColor(int(spot.x()), int(col.rect_of("waits").top()) + 6).name() == QColor(look.LIFTED).name()
     col.leaveEvent(QEvent(QEvent.Type.Leave))
     assert col.hovered is None
+
+
+def test_red_is_only_what_needs_you_and_your_turn_is_green(qapp, shown_board):
+    """His pick for the List (26 Dec), and so everywhere in the window: one table of colours, Space's (faces.STATES)."""
+    snap = world()
+    shown = shown_board(snap)
+    assert shown.cards["asks"].head_colour == shown.cards["asks"].edge == look.RED
+    assert shown.cards["waits"].head_colour == shown.cards["waits"].edge == look.GREEN
+    lane = lambda: shown.views["waiting"].heading.lane
+    assert widgets.tone_colour(lane().tone) == look.RED
+    snap.sessions["asks"].live_state = "idle"  # answered, its turn over: nobody needs you any more
+    shown.set(world_again(snap))
+    assert lane().count == 2 and widgets.tone_colour(lane().tone) == look.GREEN
+    assert shown.cards["asks"].edge == look.GREEN
+
+
+def test_the_windows_colours_of_the_states_are_one_table():
+    from tabmancer.desktop import faces, listdraw, rail
+
+    for state, colour in faces.STATES.items():
+        assert listdraw.HUE[state] == colour
+    for tone, way in rail.WAYS.items():
+        assert widgets.tone_colour(tone) == rail.MARKS[way][1] == faces.STATES[way]

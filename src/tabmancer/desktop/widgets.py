@@ -13,11 +13,15 @@ from .. import viewmodel as VM
 from ..tokens import human
 from ..viewmodel import model_words  # the Model column's and the team view's words, for every front end
 from . import look
+from .faces import STATES
 
 LAST_MOST = 160  # a message on a card, in characters (the Messages panel has all of it)
-TONE_COLOUR = {  # the dashboard's tones (app.TONE), as colours
-    "your-turn!": look.RED, "your-turn": look.RED, "working": look.BLUE, "open": look.GREEN, "aside": look.CYAN,
-    "to-continue!": look.AMBER, "to-continue": look.AMBER, "done": look.MUTED, "plain": look.TEXT,
+# The dashboard's tones in the window's one table of states (faces.STATES): red only what needs you, green your turn,
+# where the terminal has both in red (sessionwords.TONE).
+TONE_COLOUR = {
+    "your-turn!": STATES["needs"], "your-turn": STATES["waiting"], "working": STATES["working"], "aside": STATES["aside"],
+    "to-continue!": STATES["stopped"], "to-continue": STATES["stopped"], "open": look.QUIET, "done": look.MUTED,
+    "plain": look.TEXT,
 }
 
 

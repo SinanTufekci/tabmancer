@@ -18,6 +18,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 from tabmancer.desktop import house, look, teamgraph
 from tabmancer.desktop.house import Card, Cell, Col, Face, Field, House, Line, Pick, Rows, entry
 
+look.fonts_for_offscreen()
+
 
 @pytest.fixture
 def window(tmp_path, monkeypatch):

@@ -640,15 +640,14 @@ class Drawer(QScrollArea):
         self.set_extra_actions([])
 
     def standing(self, session: Session, view: sessionwords.DetailView, face: Face) -> tuple[str, str]:
-        """How it stands, in words and their colour: over Space in Space's (one whose turn is over is green, red is one
-        that needs you), beside the table in the table's."""
+        """How it stands, in words and their colour, Space's: one whose turn is over is green, red is one that needs you."""
         words = bare(plain_words(view.status))
         colour = next((look.colour_of(style, look.TEXT)[0] for _, style in view.status if style), look.TEXT)
-        if self.in_space and face.live:
+        if face.live:
             if session.asks and not VM.at_limit(session):
                 words, colour = NO_WORDS, ASK
             elif VM.state_of(session)[1] == "your-turn":
-                colour = look.GREEN
+                colour = tone_colour("your-turn")
         return words, colour
 
     def say_context(self, session: Session, facts: list[sessionwords.Row], face: Face, snap: DashSnapshot) -> None:
@@ -798,9 +797,11 @@ class Drawer(QScrollArea):
         self.set_extra_actions([])
 
     def crew_line(self, member: VM.MemberView, face: Face, colours: dict[str, str], space_mode: bool) -> CrewLine:
-        """A member's line: its state as Space or the table says it, its model and tokens, the rest of its facts as far as
+        """A member's line: its state in Space's colour and as Space or the table says it, its model and tokens, the rest of its facts as far as
         they fit; whole on hover, with the last that was said to or by it."""
-        state, colour = state_line(member) if space_mode else (teamwords.member_status_words(member), tone_colour(member.tone))
+        state, colour = state_line(member)
+        if not space_mode:
+            state = teamwords.member_status_words(member)
         told = [words for words, _ in teamwords.facts(member)]
         brief = [VM.model_words(member), *([human(member.tokens)] if member.tokens else []),
                  *(words for words in told[1:] if not words.startswith("context ") and not words.endswith(" tokens"))]

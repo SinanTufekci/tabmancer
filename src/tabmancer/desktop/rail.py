@@ -3,9 +3,8 @@ in git, and a click narrows every lane to one of them; under it the Tokens panel
 the Teams panel: the teams, each as a small live picture (TeamsPanel).
 
 The lines are the terminal dashboard's sidebar (viewmodel.project_rows): All projects first, then one
-per project in a stable alphabetical order, marked by its most urgent session (over Space in Space's colours, project_ways: red
-needs you, green your turn, blue at work, a ring open, amber to continue; beside the table in the table's: red waiting
-for you, green open, amber to continue), ± changes not committed and ↑ commits not pushed, and the small faces of its
+per project in a stable alphabetical order, marked by its most urgent session in Space's colours (project_ways: red
+needs you, green your turn, blue at work, a ring open, amber to continue), ± changes not committed and ↑ commits not pushed, and the small faces of its
 open sessions as Space has them (a click on one picks that session; '+2' where not all fit), or, with none open, how
 many sessions it has in sight (with X, the hidden ones too). The project the list is narrowed to is lit; a click on it
 again (or on All projects) shows every project. Tab puts the keys on the list, as on the terminal's
@@ -50,8 +49,6 @@ if TYPE_CHECKING:
 
 ROW = 28  # a project's line
 RULE = 8  # the room under All projects
-TABLE_MARKS = {"waiting": ("●", look.RED, "one waiting for you"), "open": ("●", look.GREEN, "open"),
-               "continue": ("▲", look.AMBER, "one to continue")}  # beside the table
 MARKS = {"needs": ("●", look.RED, "one needs you"), "waiting": ("●", look.GREEN, "one waiting for you"),
          "working": ("●", look.BLUE, "one at work"), "open": ("○", look.QUIET, "open"),
          "continue": ("▲", look.AMBER, "one to continue")}
@@ -60,7 +57,6 @@ SIGNS = {"±": (look.AMBER, "changes not committed"), "↑": (look.CYAN, "commit
 LEGEND = ((("needs", "needs you"), ("waiting", "your turn")),
           (("working", "at work"), ("continue", "to continue")))  # MARKS (an open one at rest says so in its tip), then git
 GIT_WORDS = "not committed"  # ±; ↑ is said in its line's tip
-TABLE_LEGEND = (("waiting", "your turn"), ("open", "open")), (("continue", "to continue"),)
 TEAM_HINT = "a click: its card on the board"
 NO_TEAMS = "No teams yet: T makes one."
 WEEK_DAYS = 7
@@ -136,7 +132,6 @@ class ProjectList(QWidget):
         self.open: dict[str, int] = {}  # folder key -> its open sessions in sight, those without a face too
         self._face: Face | None = None  # under the pointer
         self.ways: dict[str, str] = {}
-        self.in_space = False  # it lies over Space, not beside the table
         self.pick = VM.ALL_PROJECTS
         self._hovered: int | None = None
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # Tab comes here as the window's key, never by itself
@@ -160,13 +155,11 @@ class ProjectList(QWidget):
     def counted(self) -> list[tuple[str, str, int]]:
         """How many projects have each mark: (sign, colour, how many), the most urgent first."""
         marks = [mark[:2] for row in self.rows if row.key != VM.ALL_PROJECTS and (mark := self.mark(row))]
-        order = [mark[:2] for mark in (MARKS if self.in_space else TABLE_MARKS).values()]
+        order = [mark[:2] for mark in MARKS.values()]
         return [(*mark, marks.count(mark)) for mark in order if mark in marks]
 
     def mark(self, row: VM.ProjectRow) -> tuple[str, str, str] | None:
         """The sign before it, its colour and what it says; None for none."""
-        if not self.in_space:
-            return TABLE_MARKS.get(row.mark)
         return MARKS.get(self.ways.get(row.key, row.mark) if row.mark in ("waiting", "open") else row.mark)
 
     def top_of(self, index: int) -> float:
@@ -343,22 +336,15 @@ class ProjectList(QWidget):
 
 
 class Legend(QWidget):
-    """The key to the projects' marks, in the same painted signs: your turn, open; to continue, and git's."""
+    """The key to the projects' marks, in the same painted signs: needs you, your turn, at work, to continue, and git's."""
 
     SIZE = 8.2
     LINE = 20  # a line's height
 
     def __init__(self) -> None:
         super().__init__()
-        self.in_space = False
         self.room = 0  # the width its words wrap at, 0: its own
         self._sync_height(220)
-
-    def set_in_space(self, on: bool) -> None:
-        if on != self.in_space:
-            self.in_space = on
-            self._sync_height(self.width())
-            self.update()
 
     def set_room(self, width: int) -> None:
         if width != self.room:
@@ -371,13 +357,9 @@ class Legend(QWidget):
         max_x = max(80.0, float(width) - 8.0)
         mark_pad = signs.room_for(fm) - 2
         git_w = fm.horizontalAdvance("±") + 4 + fm.horizontalAdvance(GIT_WORDS)
-        groups: list[list[tuple[str, float, object]]] = [
-            [("mark", mark_pad + fm.horizontalAdvance(words), (mark, words)) for mark, words in items]
-            for items in (LEGEND if self.in_space else TABLE_LEGEND)
-        ]
-        groups[-1].append(("git", git_w, None))
-        if self.in_space:  # flowing: a line takes as many as fit
-            groups = [[item for group in groups for item in group]]
+        groups: list[list[tuple[str, float, object]]] = [  # one flow: a line takes as many as fit
+            [*(("mark", mark_pad + fm.horizontalAdvance(words), (mark, words)) for items in LEGEND for mark, words in items),
+             ("git", git_w, None)]]
         rows: list[list[tuple[str, float, object]]] = []
         for group in groups:
             x = 12.0
@@ -418,7 +400,7 @@ class Legend(QWidget):
             for kind, x, payload in row:
                 if kind == "mark":
                     mark, words = payload  # type: ignore[misc]
-                    glyph, colour, _ = (MARKS if self.in_space else TABLE_MARKS)[mark]
+                    glyph, colour, _ = MARKS[mark]
                     signs.draw(p, glyph, x + s / 2, y, s, colour)
                     p.setPen(QColor(look.QUIET))
                     p.drawText(QPointF(x + signs.room_for(fm) - 2, baseline), words)
@@ -788,13 +770,6 @@ class Rail(QScrollArea):
             if key := self._open.get(one.session):
                 by_project.setdefault(key, []).append(one)
         self.projects.set_faces(by_project, dict(Counter(self._open.values())))
-
-    def set_in_space(self, on: bool) -> None:
-        """Over Space the marks are Space's colours, beside the table the table's."""
-        self.legend.set_in_space(on)
-        if on != self.projects.in_space:
-            self.projects.in_space = on
-            self.projects.update()
 
     def key_room(self, width: int) -> int:
         """The width the key's words wrap at in a rail that wide: beside the scroll bar, in sight or not. Else the bar

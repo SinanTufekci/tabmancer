@@ -300,7 +300,7 @@ def state_line(member: VM.MemberView, short: bool = False) -> tuple[str, str]:
     if way == "asks":
         return f"asks: {member.asks}" if question(member.asks) and not short else NO_WORDS, ASK
     words = member.label if short else teamwords.member_status_words(member)
-    return words, look.DIM if way == "closed" else look.GREEN if way == "waiting" else tone_colour(member.tone)
+    return words, look.DIM if way == "closed" else tone_colour(member.tone)
 
 
 def facts_line(member: VM.MemberView) -> str:
