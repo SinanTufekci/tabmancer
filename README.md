@@ -116,7 +116,7 @@ installed (`tabmancer doctor` says when).
 
 ![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a session's question answered in a card beside it](docs/session-space.webp)
 
-![The List workspace: a team on one row, its picture with a message on its way, and who said what to whom in the Preview](docs/team.png)
+![The List workspace: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
 
 - **Kanban Board & Bit, your desktop companion.** Switch to Board view (**NEED YOU**, **OPEN NOW**,
   **TO CONTINUE**, **DONE**) anytime, while Bit walks your panels and HUDs, follows your cursor,
