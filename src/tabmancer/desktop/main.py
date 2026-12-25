@@ -1015,6 +1015,7 @@ class MainWindow(QMainWindow):
         elif title == "Teams":
             self.teams = TeamsSpace(self.accent)
             self.table.tint_of_team = self.teams.space.tint  # a team has one colour in the list and in Space
+            self.teams.told.connect(self.table.tell_of)  # a message between two of its faces
             box.setContentsMargins(10, 2, 8, 0)
             box.addWidget(self.teams)
         elif title == "Preview":

@@ -701,6 +701,21 @@ def test_new_messages_fly_and_the_first_look_only_takes_note(qapp):
     assert seen.seen == {}
 
 
+def test_a_new_message_is_told_by_the_sessions_it_is_between(qapp):
+    """The List has its faces by session: a message flies there too."""
+    view = team_view("shop", member_view("lead"), member_view("api"))
+    said = [teams.Message(T0, "lead", "api", "go")]
+    panel, heard = G.TeamsSpace("#d97757"), []
+    panel.told.connect(lambda a, b: heard.append((a, b)))
+    panel.set(snapshot(view, said={"shop": said}))
+    assert heard == []
+    ids = {n.name: n.session for n in panel.space.space.alive()}
+    said += [teams.Message(T0, "api", "lead", "done"), teams.Message(T0, teams.YOU, "api", "thanks")]
+    panel.set(snapshot(view, said={"shop": said}))
+    assert ids["lead"] and heard == [(ids["api"], ids["lead"]), ("", ids["api"])]
+    panel.deleteLater()
+
+
 def test_the_teams_panel_shows_the_space_and_the_cards_while_too_narrow(qapp):
     panel = G.TeamsSpace(look.ACCENT if hasattr(look, "ACCENT") else "#d97757")
     panel.resize(400, 300)

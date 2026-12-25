@@ -27,7 +27,7 @@ from dataclasses import replace
 from functools import partial
 from itertools import accumulate
 
-from PySide6.QtCore import QEvent, QModelIndex, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QModelIndex, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
@@ -35,6 +35,7 @@ from PySide6.QtGui import (
     QHelpEvent,
     QPainter,
     QPixmap,
+    QRegion,
     QStandardItem,
     QStandardItemModel,
 )
@@ -45,12 +46,14 @@ from .. import viewmodel as VM
 from ..launch import Mode
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
-from . import faces, listdraw, listrows, look, poses
+from . import faces, listdraw, listmotion, listrows, look, poses
 from .graphspace import LONE_TINT, LONE_TINTS, TINTS
 
 KEY, PARTS, KIND = (Qt.ItemDataRole.UserRole + n for n in range(1, 4))
 COLUMN = {name: index for index, name in enumerate(rowwords.COLUMNS)}
 SCROLL = 27  # pixels a step of the wheel's three
+FRAME_MS = 25  # between two pictures while something is on its way (listmotion); else the window's own beat
+TURNS = 0.6  # seconds a face takes to its new state
 
 
 def in_hidden(hidden: set[str], session: Session) -> bool:
@@ -133,6 +136,14 @@ class Table(QTreeView):
         self.stale: set[str] | None = None  # the rows to draw in it anew (None: all)
         self.lights: set[str] = set()  # the rows drawn lit
         self.moving: list[tuple[listdraw.Seat, str]] = []  # the faces in sight that move, and their colours
+        self.spots: dict[str, tuple[listdraw.Seat, str]] = {}  # the same, by session
+        self.glide: listmotion.Glide | None = None  # the rows under way, after a change
+        self.notes: list[listmotion.Note] = []  # the messages on their way
+        self.states: dict[str, str] = {}  # what each face showed at the last reading...
+        self.turns: dict[str, tuple[str, float]] = {}  # ...and what one that changed did before, and when
+        self.runs = QTimer(self)  # while something is on its way
+        self.runs.setInterval(FRAME_MS)
+        self.runs.timeout.connect(self.go_on)
         self.setItemDelegate(Heights(self))
         self.grid = QStandardItemModel(0, len(rowwords.COLUMNS), self)
         self.setModel(self.grid)
@@ -183,6 +194,9 @@ class Table(QTreeView):
 
     def set_motion(self, motion: str) -> None:
         self.motion = motion
+        if motion != "full":
+            self.glide, self.notes, self.turns = None, [], {}
+            self.runs.stop()
         self.redraw()  # still now, or not any more
 
     def light(self, ids: Iterable[str]) -> None:
@@ -220,6 +234,7 @@ class Table(QTreeView):
             said = rowwords.row(listing, key, session)
             return bright(said) if self.by_state and session is not None and session.exit is Exit.RUNNING else said
 
+        was = {row.key: (row, self.top_now(row.key, self.tops[at])) for at, row in enumerate(self.drawn)}
         before, self.drawn = self.drawn, listrows.rows(listing, words)
         keys = [key for key, _ in listed]
         same, high = keys == self.keys, [row.height for row in self.drawn]
@@ -246,9 +261,10 @@ class Table(QTreeView):
                 self.grid.appendRow(items)
                 self.tell(at, row)
             self.redraw()
+        self.see_changes(was)
         place = VM.kept_row(keys, self.pick, self.row, True)
         place = self.off_heading(place if place is not None else 0, 1)
-        was = self.pick
+        picked = self.pick
         if place is None:
             self.pick, self.row = None, 0
             self.clearSelection()
@@ -256,8 +272,8 @@ class Table(QTreeView):
             self.pick, self.row = keys[place], place
             if self.currentIndex().row() != place:
                 self.setCurrentIndex(self.grid.index(place, 0))
-        if self.pick != was:
-            self.redraw({was or "", self.pick or ""})
+        if self.pick != picked:
+            self.redraw({picked or "", self.pick or ""})
             self.picked.emit(drawer_key(self.pick or ""))
 
     def tell(self, at: int, row: listrows.Row) -> None:
@@ -368,9 +384,13 @@ class Table(QTreeView):
                     listdraw.draw_face(painter, seat, tint, awake=awake)
         painter.end()
         self.moving, self.stale = moving, set()
+        self.spots = {seat.key: (seat, tint) for seat, tint in moving}
 
     def paintEvent(self, event) -> None:
         self.executeDelayedItemsLayout()
+        if self.glide is not None:
+            self.paint_glide()
+            return
         self.keep_still()
         painter = QPainter(self.viewport())
         for part in event.region():
@@ -378,9 +398,45 @@ class Table(QTreeView):
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         for seat, tint in self.moving:
             if event.region().intersects(self.round_of(seat)):
-                pose = poses.pose(seat.head.state, seat.key, self.now, seen=seat.r)
-                listdraw.draw_face(painter, seat, tint, self.now, q=pose)
+                self.draw_face(painter, seat, tint)
+        self.draw_notes(painter)
         painter.end()
+
+    def draw_face(self, painter: QPainter, seat: listdraw.Seat, tint: str, alpha: float = 1.0) -> None:
+        """A face as it is at this moment: its state's own way, the turn to it, a message that comes or leaves."""
+        now = self.clock()
+        before, when = self.turns.get(seat.key, ("", -99.0))
+        came, way, went, out = self.mail_of(seat, now)
+        pose = poses.pose(seat.head.state, seat.key, self.now, seen=seat.r, since=now - when, came=came, way=way, went=went, out=out)
+        listdraw.draw_face(painter, seat, tint, self.now, q=pose, alpha=alpha, before=before, since=now - when)
+
+    def paint_glide(self) -> None:
+        """All of it, with its rows on their way."""
+        assert self.glide is not None
+        painter, spots, see = QPainter(self.viewport()), {}, self.see()
+        painter.fillRect(self.viewport().rect(), QColor(look.GROUND))
+
+        def face(p: QPainter, seat: listdraw.Seat, row: listrows.Row, share: float) -> None:
+            p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            tint = see.tint(row)
+            listdraw.draw_round(p, seat, row.mark, share)
+            if seat.head.opened:
+                spots[seat.key] = (seat, tint)
+                self.draw_face(p, seat, tint, share)
+            else:
+                listdraw.draw_face(p, seat, tint, awake=row.text("sel") == "[x]", alpha=share)
+
+        listmotion.draw_glide(painter, self.glide, self.clock(), self.drawn, self.tops, self.verticalOffset(),
+                              self.viewport().height(), see, face)
+        self.spots = spots
+        self.draw_notes(painter)
+        painter.end()
+
+    def draw_notes(self, painter: QPainter) -> None:
+        for note in self.notes:
+            if note.flies and note.a in self.spots and note.b in self.spots:
+                (one, tint), (other, _) = self.spots[note.a], self.spots[note.b]
+                listmotion.draw_note(painter, one.at, other.at, self.clock() - note.start, tint)
 
     def of_still(self, part: QRect) -> QRect:
         ratio = self.still.devicePixelRatio()
@@ -558,6 +614,75 @@ class Table(QTreeView):
             return True
         return super().viewportEvent(event)
 
+    # --- what is on its way -----------------------------------------------------------------------
+
+    def top_now(self, key: str, top: float) -> float:
+        return top if self.glide is None else self.glide.top(key, top, self.clock())
+
+    def see_changes(self, was: Mapping[str, tuple[listrows.Row, float]]) -> None:
+        """The rows were made again: those that belong elsewhere go there, a face in another state turns to it."""
+        states = {}
+        for row in self.drawn:
+            states.update({head.session or f"{row.team}/{head.name}": head.state for head in row.heads if head.opened})
+            if row.opened and row.kind in ("session", "member"):
+                states[row.key] = row.state
+        now, before, self.states = self.clock(), self.states, states
+        if self.motion != "full" or not self.isVisible():
+            self.glide = None
+            return
+        self.turns = {key: turn for key, turn in self.turns.items() if now - turn[1] < poses.TURN and key in states}
+        self.turns.update({key: (before[key], now) for key, state in states.items() if before.get(key, state) != state})
+        on = listmotion.glide(was, self.drawn, self.tops, now)
+        if on is not None:
+            self.glide = on
+            self.redraw()
+        if on is not None or self.turns:
+            self.runs.start()
+
+    def tell_of(self, a: str, b: str) -> None:
+        """A message from one session to another ('' for you): it flies from face to face where both are in sight; the
+        one it is for is glad of it in any case."""
+        if self.motion != "full" or not self.isVisible() or b not in self.spots:
+            return
+        now = self.clock()
+        flies = a in self.spots and sum(note.flies for note in self.notes) < listmotion.MANY
+        self.notes.append(listmotion.Note(now if flies else now - listmotion.FLIES + poses.COMES, a, b, flies))
+        self.runs.start()
+
+    def mail_of(self, seat: listdraw.Seat, now: float) -> tuple[float, tuple[float, float], float, tuple[float, float]]:
+        """What a face has to do with the messages on their way: how long ago one was there (under 0: it comes) and from
+        which side, how long ago one left and to which."""
+        came, way, went, out = 99.0, (0.0, 0.0), 99.0, (0.0, 0.0)
+        for note in self.notes:
+            there = now - note.start - listmotion.FLIES
+            if note.b == seat.key and -poses.COMES < there < poses.FELT:
+                other = self.spots.get(note.a)
+                came, way = there, listmotion.toward(seat.at, other[0].at) if other is not None else (0.0, -1.0)
+            if note.a == seat.key and note.flies and now - note.start < poses.SENT and note.b in self.spots:
+                went, out = now - note.start, listmotion.toward(seat.at, self.spots[note.b][0].at)
+        return came, way, went, out
+
+    def go_on(self) -> None:
+        """One picture more of what is on its way: all of the list while rows move, else round the faces it is about."""
+        now = self.now = self.clock()
+        if self.glide is not None:
+            if self.glide.part(now) >= 1:
+                self.glide = None
+                self.redraw()
+            self.viewport().update()
+        busy = {key for key, (_, when) in self.turns.items() if now - when < TURNS + FRAME_MS / 1000}
+        room = QRegion()
+        for note in self.notes:
+            busy |= {note.a, note.b}
+            if note.flies and note.a in self.spots and note.b in self.spots:
+                room += listmotion.reach_of(self.spots[note.a][0].at, self.spots[note.b][0].at).toAlignedRect()
+        for key in busy & self.spots.keys():
+            room += self.round_of(self.spots[key][0]).adjusted(-3, -3, 3, 3)
+        self.viewport().update(room)
+        self.notes = [note for note in self.notes if not note.over(now)]
+        if self.glide is None and not busy:
+            self.runs.stop()
+
     # --- motion -----------------------------------------------------------------------------------
 
     def tick(self, seconds: float) -> None:
@@ -573,7 +698,7 @@ class Table(QTreeView):
             self.flash = {sid: until for sid, until in self.flash.items() if until > now}
             self.lights = set(self.flash)
         self.now = seconds
-        if self.motion == "off" or not self.moving:
+        if self.motion == "off" or not self.moving or self.glide is not None:
             return
         self.beat += 1
         resting = sum(seat.head.state == "idle" for seat, _ in self.moving)

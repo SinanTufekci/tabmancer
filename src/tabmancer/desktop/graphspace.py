@@ -3725,6 +3725,7 @@ class TeamsSpace(QWidget):
     """The Teams panel: the graph space, and the Teams cards in its place while it is too narrow for it."""
 
     faces_worn = Signal(object)  # faces(), after each set
+    told = Signal(str, str)  # a message just said: the session it is from ('' for you), the one it is to
 
     def __init__(self, accent: str) -> None:
         super().__init__()
@@ -3784,8 +3785,10 @@ class TeamsSpace(QWidget):
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
         self.space.set_mail(waiting_mail(snap, members))
+        sessions = {n.key: n.session for n in self.space.space.alive()}
         for a, b in self.messages.new(snap, members):
             self.space.send(a, b)
+            self.told.emit(sessions.get(a, ""), sessions.get(b, ""))
         for said in self.answers.new(snap, members):
             self.space.answer(said.key, said.kind, said.words)
         self.none.setVisible(not snap.view.teams)

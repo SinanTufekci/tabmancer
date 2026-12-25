@@ -166,7 +166,7 @@ def seats(row: Row, box: QRectF, columns: Columns) -> list[Seat]:
         return []
     member = row.kind == "member"
     first, second = lines(row, box)
-    mid = (first + second) / 2 - (0.75 if second != first else 0)
+    mid = (first + second) / 2 + (1.5 if second == first else -0.75)  # beside one line: the middle of its letters
     r = EARLY_R if not row.opened else MEMBER_R if member else LONE_R
     return [Seat(row.key, Head(row.member, row.state, row.cli, row.key, row.lead, row.opened),
                  QPointF(columns.face + (8 if member else 0), mid), r)]
@@ -215,8 +215,8 @@ def asked(second: Second, columns: Columns, end: float) -> tuple[float, str, flo
 # --- a row, but for its faces -------------------------------------------------------------------------------
 
 
-def draw_row(p: QPainter, row: Row, box: QRectF, see: See) -> None:
-    """Its ground and its words."""
+def draw_row(p: QPainter, row: Row, box: QRectF, see: See, *, block: bool = True) -> None:
+    """Its ground and its words. block: its team's frame too."""
     p.save()
     p.setClipRect(box, Qt.ClipOperation.IntersectClip)
     p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
@@ -226,10 +226,11 @@ def draw_row(p: QPainter, row: Row, box: QRectF, see: See) -> None:
     if row.kind == "group":
         _group(p, row, box)
     elif row.kind in ("team", "open_team"):
-        _block(p, row, box, see)
+        if block:
+            _block(p, row, box, see)
         _team(p, row, box, first, see)
     else:
-        if row.kind == "member":
+        if row.kind == "member" and block:
             _block(p, row, box, see)
         _ground(p, row, box, see)
         _session(p, row, first, see)
@@ -260,9 +261,19 @@ def _block(p: QPainter, row: Row, box: QRectF, see: See) -> None:
                 0.5)
 
 
+def draw_block(p: QPainter, row: Row, box: QRectF, see: See, head: float) -> None:
+    """The whole of a team's frame at once, of any height (it opens, it folds); head: how high its own row is in it."""
+    tint = see.team_tint(row.team)
+    top = box.top() + (24 if row.day else 0) + GAP
+    whole = QRectF(IN, top, see.columns.wide - 2 * IN, box.bottom() - GAP - top)
+    plate(p, whole, mixed(look.CARD, tint, 0.055 if see.hovered == row.key else 0.035).name(), mixed(look.LINE, tint, 0.10).name())
+    if see.picked == row.key:
+        _picked(p, QRectF(IN, top, whole.width(), min(whole.height(), box.top() + head - top)), 0.5)
+
+
 def _picked(p: QPainter, plate_: QRectF, ground: float = 1.0) -> None:
     p.save()
-    p.setOpacity(ground)
+    p.setOpacity(p.opacity() * ground)
     plate(p, plate_.adjusted(1, 1, -1, -1), look.RAISED)
     p.restore()
     p.fillRect(QRectF(plate_.left(), plate_.top() + 8, 3, max(8.0, plate_.height() - 16)), QColor(look.ACCENT))

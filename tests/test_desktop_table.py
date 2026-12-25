@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication
 
 from tabmancer import rowwords, teams
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import listdraw, look, table
+from tabmancer.desktop import listdraw, listmotion, look, table
 from tabmancer.sessions import Exit, Session, Status
 
 look.fonts_for_offscreen()
@@ -195,6 +195,7 @@ def test_a_row_that_moves_keeps_its_pick(qapp, shown_table):
     assert shown.keys.index("busy") < before
     assert shown.pick == "busy" and shown.currentIndex().row() == shown.keys.index("busy") and said[-1] == "busy"
     shown.setFocus()
+    shown.set_motion("calm")  # it is there at once
     qapp.processEvents()
     picture = shown.viewport().grab().toImage()  # the table has the keys: its picked row raised, no focus frame over it
     rect = shown.visualRect(shown.grid.index(shown.keys.index("busy"), table.COLUMN["title"]))
@@ -431,6 +432,122 @@ def test_a_cut_title_is_told_whole_under_the_pointer_and_to_a_screen_reader(qapp
     interface = QAccessible.queryAccessibleInterface(shown)
     said = [interface.child(n).text(QAccessible.Text.Name) for n in range(interface.childCount())]
     assert any(words.startswith(title.strip()) for words in said) and "2 at work" in said
+
+
+class Clock:
+    """The table's clock, turned by hand."""
+
+    def __init__(self, shown) -> None:
+        self.now, self.shown = 100.0, shown
+        shown.clock = lambda: self.now
+        shown.runs.setInterval(10_000_000)  # its pictures too
+
+    def on(self, seconds: float):
+        self.now += seconds
+        self.shown.go_on()
+        return self.shown.viewport().grab().toImage()
+
+
+def test_a_row_glides_to_its_new_place_and_is_there_as_if_it_had_always_been(qapp, shown_table):
+    snap = world()
+    shown = shown_table(snap)
+    clock = Clock(shown)
+    old = shown.top_now("busy", 0) or shown.tops[shown.keys.index("busy")]
+    snap.sessions["busy"] = running("busy", "permission", title="Add --json output to the list command")
+    shown.set(snap, shown_of(snap))
+    new = shown.tops[shown.keys.index("busy")]
+    assert new < old and shown.runs.isActive()
+    seen = []
+    for _ in range(5):
+        clock.on(0.1)
+        seen.append(shown.top_now("busy", new))
+    assert old > seen[0] > seen[1] > seen[2] > seen[3] >= new
+    last = clock.on(0.1)
+    assert shown.glide is None
+    shown.redraw()
+    clock.on(3.0)
+    assert not shown.runs.isActive()  # nothing is on its way: no picture more than a beat asks for
+    shown.now = 0.0
+    there = shown.viewport().grab().toImage()
+    fresh = shown_table(snap)
+    fresh.show_key(shown.pick)
+    fresh.now = 0.0
+    assert there == fresh.viewport().grab().toImage() and last.size() == there.size()
+
+
+def test_a_teams_faces_go_to_rows_of_their_own_as_it_opens_and_back(qapp, shown_table):
+    shown = shown_table(world())
+    clock = Clock(shown)
+    shown.viewport().grab()
+    side = shown.spots["api-1"][0].at
+    shown.fold("shop")
+    clock.on(0.2)
+    under_way = shown.spots["api-1"][0].at
+    clock.on(1.0)
+    shown.viewport().grab()
+    own = shown.spots["api-1"][0].at
+    assert own.y() > under_way.y() > side.y() and side.x() > under_way.x() > own.x()
+    shown.fold("shop")
+    clock.on(0.2)
+    assert own.y() > shown.spots["api-1"][0].at.y() > side.y()
+    clock.on(1.0)
+    shown.viewport().grab()
+    assert shown.spots["api-1"][0].at == side
+
+
+def test_another_filter_or_less_motion_puts_the_rows_there_at_once(qapp, shown_table):
+    snap = world()
+    shown = shown_table(snap)
+    shown.set(snap, [s for s in shown_of(snap) if s.session_id == "done"])  # the find box, say
+    assert shown.glide is None
+    shown.set(snap, shown_of(snap))
+    assert shown.glide is None
+    for motion in ("calm", "off"):
+        shown.set_motion(motion)
+        shown.fold("shop")
+        assert shown.glide is None and not shown.runs.isActive()
+        shown.viewport().grab()
+        shown.tell_of("busy", "asks")
+        assert not shown.notes
+
+
+def test_a_message_flies_between_two_faces_in_sight_and_its_receiver_feels_it(qapp, shown_table):
+    shown = shown_table(world())
+    clock = Clock(shown)
+    shown.viewport().grab()
+    paints = Paints()
+    shown.viewport().installEventFilter(paints)
+    shown.tell_of("lead-1", "api-1")  # side by side in their team's row
+    shown.tell_of("busy", "asks")  # from row to row
+    seat, _tint = shown.spots["api-1"]
+    assert shown.mail_of(seat, clock.now)[0] == 99.0  # it does not see it yet
+    clock.on(0.6)
+    came, way, *_ = shown.mail_of(seat, clock.now)
+    assert -1 < came < 0 and way[0] < 0  # it looks to its left, where it comes from
+    qapp.processEvents()
+    paints.rects.clear()
+    shown.go_on()
+    qapp.processEvents()
+    whole = shown.viewport().width() * shown.viewport().height()
+    assert paints.rects and sum(r.width() * r.height() for r in paints.rects) < whole / 4  # not the list for it
+    clock.on(1.0)
+    assert shown.mail_of(seat, clock.now)[0] > 0
+    shown.tell_of("", "waits")  # yours: from above, no way to be seen
+    assert not shown.notes[-1].flies and shown.mail_of(shown.spots["waits"][0], clock.now)[1] == (0.0, -1.0)
+    shown.tell_of("busy", "ui-1")  # closed: nobody to be glad of it
+    assert len(shown.notes) == 3
+    clock.on(5.0)
+    clock.on(0.1)
+    assert not shown.notes and not shown.runs.isActive()
+
+
+def test_no_more_than_a_few_messages_fly_at_once(qapp, shown_table):
+    shown = shown_table(world())
+    Clock(shown)
+    shown.viewport().grab()
+    for _ in range(listmotion.MANY + 4):
+        shown.tell_of("busy", "asks")
+    assert sum(note.flies for note in shown.notes) == listmotion.MANY and len(shown.notes) == listmotion.MANY + 4
 
 
 def test_double_clicking_a_session_row_emits_open_requested_while_team_folds(qapp, shown_table):
