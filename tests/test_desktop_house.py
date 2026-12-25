@@ -1,0 +1,219 @@
+"""The small windows' one frame: its rows, picks and fields by keys and clicks, its height on a small screen, the dark
+over the window behind it, and Bit standing still where motion is off."""
+
+from __future__ import annotations
+
+import os
+from itertools import pairwise
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from tabmancer.desktop import house, look, teamgraph
+from tabmancer.desktop.house import Card, Cell, Col, Face, Field, House, Line, Pick, Rows, entry
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    app = QApplication.instance() or QApplication([])
+    made = QWidget()
+    made.resize(1130, 680)
+    made.show()
+    app.processEvents()
+    yield made
+    made.close()
+    made.deleteLater()
+    app.processEvents()
+
+
+def lines(count: int, **kept) -> list[Line]:
+    return [Line(f"k{i}", (Cell(f"project {i}", bold=True), "what it does", "3"), on=i == 0, **kept) for i in range(count)]
+
+
+def rows_in(window: QWidget, count: int = 4, **how) -> tuple[House, Rows]:
+    dialog = House(window, "Sessions", "what they are", bit="idle", wide=700)
+    rows = dialog.add(Card("Sessions")).rows(
+        Rows((Col("project", 120), Col("doing"), Col("tabs", 40, True)), look.ACCENT, **how), house.TICK_WIDE)
+    rows.fill(lines(count))
+    dialog.tell("Opens 3 tabs.", keys="↑↓ pick")
+    dialog.open()
+    rows.setFocus()
+    QApplication.processEvents()
+    return dialog, rows
+
+
+def test_keys_pick_tick_and_choose_and_the_rest_are_the_windows(window) -> None:
+    dialog, rows = rows_in(window)
+    said: list[tuple[str, str]] = []
+    rows.picked.connect(lambda key: said.append(("picked", key)))
+    rows.ticked.connect(lambda key: said.append(("ticked", key)))
+    rows.chosen.connect(lambda key: said.append(("chosen", key)))
+    QTest.keyClick(rows, Qt.Key.Key_Down)
+    QTest.keyClick(rows, Qt.Key.Key_Space)
+    QTest.keyClick(rows, Qt.Key.Key_Return)
+    assert said == [("picked", "k1"), ("ticked", "k1"), ("chosen", "k1")]
+    QTest.keyClick(rows, Qt.Key.Key_Escape)
+    assert not dialog.isVisible()
+
+
+def test_a_click_ticks_on_the_tick_only_or_anywhere_with_round_ones(window) -> None:
+    _, rows = rows_in(window)
+    ticked: list[str] = []
+    rows.ticked.connect(ticked.append)
+    middle = rows.visualRect(rows.model().index(2, 0)).center().y()
+    QTest.mouseClick(rows.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(300, middle))
+    assert ticked == [] and rows.line().key == "k2"
+    QTest.mouseClick(rows.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(rows.INSET + 6, middle))
+    assert ticked == ["k2"]
+    rows.one = True
+    QTest.mouseClick(rows.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(300, middle))
+    assert ticked == ["k2", "k2"]
+
+
+def test_a_click_under_the_last_row_does_nothing(window) -> None:
+    _, rows = rows_in(window, 2, one=True)
+    rows.setFixedHeight(200)
+    said: list[str] = []
+    rows.ticked.connect(said.append)
+    rows.chosen.connect(said.append)
+    QTest.mouseClick(rows.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(60, 180))
+    QTest.mouseDClick(rows.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(60, 180))
+    assert said == []
+
+
+def test_a_row_that_is_off_is_neither_ticked_nor_chosen(window) -> None:
+    _, rows = rows_in(window)
+    rows.fill(lines(2, off=True))
+    said: list[str] = []
+    rows.ticked.connect(said.append)
+    rows.chosen.connect(said.append)
+    for key in (Qt.Key.Key_Space, Qt.Key.Key_Return):
+        QTest.keyClick(rows, key)
+    QTest.mouseDClick(rows.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(200, 10))
+    assert said == []
+
+
+def test_filled_again_the_same_one_stays_picked_wherever_it_went(window) -> None:
+    _, rows = rows_in(window)
+    rows.go_to("k2")
+    said: list[str] = []
+    rows.picked.connect(said.append)
+    rows.fill(reversed(lines(4)))
+    assert rows.line().key == "k2" and said == []
+    rows.fill([line for line in lines(4) if line.key != "k2"])  # gone: the one in its place, and it is said
+    assert rows.line().key == "k1" and said == ["k1"]
+    rows.fill([])
+    assert rows.line() is None
+
+
+def test_every_row_says_all_of_itself_to_a_screen_reader(window) -> None:
+    _, rows = rows_in(window)
+    rows.fill([Line("a", (Cell("web-app"), "checkout"), "since 10:00", on=True, face=Face())])
+    assert rows.model().index(0, 0).data() == "web-app, checkout, since 10:00, ticked"
+
+
+def test_columns_stand_beside_each_other_inside_the_row(window) -> None:
+    _, rows = rows_in(window)
+    places = rows.places(rows.INSET + house.TICK_WIDE)
+    for (left, wide), (after, _) in pairwise(places):
+        assert left + wide < after
+    assert places[-1][0] + places[-1][1] <= rows.viewport().width()
+
+
+def test_pick_goes_round_by_the_arrows_and_on_to_a_second_line(window) -> None:
+    pick = Pick([("a", "the default browser"), ("b", "Chrome"), ("c", "Edge, a private window")], "a")
+    pick.setParent(window)
+    pick.resize(600, 28)
+    pick.show()
+    changed: list[str] = []
+    pick.changed.connect(changed.append)
+    QTest.keyClick(pick, Qt.Key.Key_Left)
+    QTest.keyClick(pick, Qt.Key.Key_Right)
+    assert changed == ["c", "a"] and pick.height() == Pick.HIGH
+    pick.resize(240, 28)
+    QApplication.processEvents()
+    assert pick.height() > Pick.HIGH
+    assert all(r.right() <= 240 for _, _, r in pick.places())
+    QTest.mouseClick(pick, Qt.MouseButton.LeftButton, pos=pick.places()[1][2].center().toPoint())
+    assert pick.value == "b"
+
+
+def test_a_field_says_what_is_wrong_under_itself(window) -> None:
+    line = entry("x")
+    field = Field("Its colour", line, about="six digits")
+    field.setParent(window)
+    field.show()
+    assert field.about.isVisible() and line.accessibleName() == "Its colour"
+    field.wrong("That is not a colour.")
+    assert field.about.text() == "That is not a colour." and look.RED in field.about.styleSheet()
+    field.say("")
+    assert not field.about.isVisible()
+
+
+def test_it_stands_dark_over_its_window_and_leaves_it_as_it_was(window) -> None:
+    dialog, _ = rows_in(window)
+    veil = window.findChild(house.Veil)
+    assert veil is not None and veil.isVisible() and veil.geometry() == window.rect()
+    window.resize(1000, 600)
+    QApplication.processEvents()
+    assert veil.geometry() == window.rect()
+    assert abs(dialog.geometry().center().x() - window.frameGeometry().center().x()) < 80
+    dialog.reject()
+    QTest.qWait(1)
+    assert dialog.veil is None and window.findChild(house.Veil) is None
+
+
+@pytest.mark.parametrize("high", [420, 560])
+def test_on_a_small_screen_the_list_scrolls_and_the_foot_stands(window, monkeypatch, high) -> None:
+    monkeypatch.setattr(house, "screen_room", lambda _widget: QSize(640, high))
+    dialog, rows = rows_in(window, 30, most=20)
+    start = dialog.act("Open", "Enter", "start")
+    dialog.fit()
+    QApplication.processEvents()
+    assert dialog.height() <= high and dialog.width() <= 640
+    assert dialog.rect().contains(start.geometry()) and dialog.rect().contains(dialog.now.geometry())
+    assert rows.height() < 30 * rows.tall and rows.verticalScrollBar().maximum() > 0
+    QTest.keyClick(rows, Qt.Key.Key_End)
+    assert rows.viewport().rect().intersects(rows.visualRect(rows.currentIndex()))
+
+
+def test_no_words_are_cut_at_its_foot(window) -> None:
+    dialog, _ = rows_in(window)
+    dialog.tell("Opens 3 tabs: 2 go on where they were, 1 starts new, and the others stay as they are " * 2)
+    for key in ("One", "Two", "Three"):
+        dialog.act(key, "Enter")
+    dialog.fit()
+    QApplication.processEvents()
+    assert dialog.now.height() >= dialog.now.heightForWidth(dialog.now.width())
+
+
+def test_the_buttons_say_their_key_and_do_their_work(window) -> None:
+    dialog, _ = rows_in(window)
+    done: list[bool] = []
+    start = dialog.act("Open", "Enter", "start", lambda: done.append(True))
+    assert start.accessibleName() == "Open, Enter"
+    before = start.sizeHint().width()
+    start.setText("Open the three ticked")
+    assert start.sizeHint().width() > before
+    QApplication.processEvents()
+    QTest.mouseClick(start, Qt.MouseButton.LeftButton)
+    start.setEnabled(False)
+    QTest.mouseClick(start, Qt.MouseButton.LeftButton)
+    assert done == [True] and not start.grab().isNull()
+
+
+def test_bit_moves_only_in_sight_and_with_motion_on(window, monkeypatch) -> None:
+    dialog, _ = rows_in(window)
+    assert dialog.bit.clock.isActive()
+    dialog.hide()
+    assert not dialog.bit.clock.isActive()
+    monkeypatch.setattr(teamgraph, "motion", lambda: "off")
+    dialog.show()
+    assert not dialog.bit.clock.isActive() and not dialog.bit.grab().isNull()
