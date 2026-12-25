@@ -323,7 +323,7 @@ def test_the_extra_is_qt_essentials_alone():
     text = (SOURCE.parent.parent / "pyproject.toml").read_text(encoding="utf-8")
     extras = text[text.index("[project.optional-dependencies]"):]
     extras = extras[:extras.index("\n[", 1)]
-    assert 'desktop = ["PySide6-Essentials>=6.8"]' in extras
+    assert 'desktop = ["PySide6-Essentials>=6.8,!=6.12.0"]' in extras
     head = text[:text.index("[project.optional-dependencies]")]
     core = head.split("dependencies = [", 1)[1].split("]", 1)[0]
     assert "PySide6" not in core  # never a core dependency

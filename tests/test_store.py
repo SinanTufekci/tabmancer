@@ -4,6 +4,7 @@ dashboard keeps (no limits recorded, no agy run, no actor lock). Made-up data on
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import replace
@@ -179,6 +180,8 @@ def test_git_is_read_at_once_for_a_member_in_a_new_folder(fake_home, tmp_path, m
     worktree = tmp_path / "shop" / ".claude" / "worktrees" / "ui"
     worktree.mkdir(parents=True)
     transcript(fake_home, worktree, "ui-2", "shop-ui", [])
+    before = fake_home / "projects" / "shop" / "ui-1.jsonl"  # clearly the older one: a fast disk writes both in one tick
+    os.utime(before, (before.stat().st_atime, before.stat().st_mtime - 60))
     live = [{"sessionId": "lead-1", "kind": "interactive", "status": "idle"},
             {"sessionId": "ui-2", "kind": "interactive", "status": "busy"}]
     monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: live)

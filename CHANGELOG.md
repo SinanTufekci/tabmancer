@@ -213,6 +213,8 @@ much more closely.
   its session file open; not yet checked against a live Codex).
 - **Bit says once when a CLI is installed but off**, as nothing else told why its sessions were not listed; the
   `,` dialog says what works with each one as it is now.
+- **Antigravity: a step that ends as it is being read is seen at the next look.** It could stay `at work` until the
+  conversation's next change, on Linux above all.
 - **An older Antigravity session no longer stays at work after it answered**: its transcript names a tool's result
   after the tool, and only two such names were known.
 
@@ -231,6 +233,8 @@ much more closely.
   project and title dimmed, as in the terminal dashboard, where it means there is no box to tick; the
   sessions at work read fainter than the ones that had ended. They are in the plain ink now.
 - **The find box shows all its words**, and the new-team dialog opens tall enough for a team of four.
+- **The window does not run with PySide6 6.12.0**, whose Linux build ends the program with Python 3.10 and 3.11; 6.12.1
+  is sound.
 
 ## 0.3.5
 

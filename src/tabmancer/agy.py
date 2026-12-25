@@ -536,6 +536,7 @@ def _step_action(step_type: int, status: int, metadata: bytes | None) -> str:
 
 
 _step_info_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int | None, str, datetime | None, str]]] = {}
+_TICK_NS = 50_000_000  # a file's time moves in ticks (4 to 16 ms): what is written in one tick has one time
 _noted_limits: set[tuple[str, str]] = set()
 
 
@@ -612,9 +613,11 @@ def _newest_step_detail(session_id: str, *, immutable: bool = False) -> tuple[in
     if not _CONVERSATION_ID.fullmatch(session_id or ""):
         return None, "", None, ""  # "agy:<member>" before its conversation is known, or anything odd
     path = home() / "conversations" / f"{session_id}.db"
+    asked = time.time_ns()
     sig = _db_sig(path)
     if sig is None:
         return None, "", None, ""
+    settled = asked - max(sig[0], sig[2]) > _TICK_NS  # else the next step may leave the same time and size: not kept
     experimental = _experimental_telemetry()
     cache_key = f"{path}|exp={int(experimental)}"
     hit = _step_info_cache.get(cache_key)
@@ -636,9 +639,10 @@ def _newest_step_detail(session_id: str, *, immutable: bool = False) -> tuple[in
             except sqlite3.Error:
                 return _DB_LOCKED, "", None, ""
             res = (int(row[0]), "", None, "") if row else (None, "", None, "")
-            if len(_step_info_cache) >= 128:
-                _step_info_cache.clear()
-            _step_info_cache[cache_key] = (sig, res)
+            if settled:
+                if len(_step_info_cache) >= 128:
+                    _step_info_cache.clear()
+                _step_info_cache[cache_key] = (sig, res)
             return res
         try:
             rows = con.execute(
@@ -690,9 +694,10 @@ def _newest_step_detail(session_id: str, *, immutable: bool = False) -> tuple[in
             if not action and newest_status == STEP_GENERATING:
                 action = "Replying"
             res = (newest_status, action, None, "")
-    if len(_step_info_cache) >= 128:
-        _step_info_cache.clear()
-    _step_info_cache[cache_key] = (sig, res)
+    if settled:
+        if len(_step_info_cache) >= 128:
+            _step_info_cache.clear()
+        _step_info_cache[cache_key] = (sig, res)
     return res
 
 

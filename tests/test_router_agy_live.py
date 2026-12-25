@@ -89,6 +89,21 @@ def test_a_fresh_write_ahead_log_counts_as_written(home):
     assert agy.live_state(SID) == "busy"
 
 
+def test_a_step_done_in_the_same_tick_of_the_files_clock_is_seen(home, monkeypatch):
+    """Two writes in one tick leave one time and one size: the first's reading is not kept for the second (Linux)."""
+    monkeypatch.setattr(agy, "_TICK_NS", 60_000_000_000)  # a slow machine's test is no slower than this
+    path, tick = conversation(home, [3, 2]), time.time_ns()
+    os.utime(path, ns=(tick, tick))
+    size, was = path.stat().st_size, agy.with_live_state(plain())
+    con = sqlite3.connect(path)
+    con.execute("UPDATE steps SET status = 3")
+    con.commit()
+    con.close()
+    os.utime(path, ns=(tick, tick))
+    assert was.live_state == "busy" and path.stat().st_size == size
+    assert agy.with_live_state(was).live_state == ""
+
+
 def test_it_goes_back_to_done_when_the_work_ends(home):
     path = conversation(home, [3, 2])
     was = agy.with_live_state(plain())

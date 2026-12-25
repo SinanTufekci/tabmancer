@@ -288,6 +288,6 @@ def test_textual_is_the_terminal_extra_alone():
     core = head.split("dependencies = [", 1)[1].split("]", 1)[0]
     assert "textual" not in core and '"rich>=' in core  # since 0.2.0 the core has neither extra
     optional = text[text.index("[project.optional-dependencies]"):].split("\n[", 1)[0]
-    assert 'terminal = ["textual>=8.2,<9"]' in optional and 'desktop = ["PySide6-Essentials>=6.8"]' in optional
+    assert 'terminal = ["textual>=8.2,<9"]' in optional and 'desktop = ["PySide6-Essentials>=6.8,!=6.12.0"]' in optional
     dev = text[text.index("[dependency-groups]"):].split("\n[", 1)[0]
     assert "pytest-asyncio" in dev  # the *_tui tests' async ones, where the terminal extra is
