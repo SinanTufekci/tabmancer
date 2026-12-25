@@ -138,7 +138,9 @@ def test_the_legend_says_the_marks_in_the_same_signs(qapp):
     legend = rail.Legend()
     legend.set_in_space(True)
     legend.resize(220, legend.height())
-    picture = legend.grab().toImage()
+    picture = QImage(legend.size() * 4, QImage.Format.Format_RGB32)  # four times as large: a thin ring between two
+    picture.setDevicePixelRatio(4)  # pixels, as some fonts' widths place it, has its whole colour in neither
+    legend.render(picture)
     colours = {picture.pixelColor(x, y).name() for x in range(picture.width()) for y in range(picture.height())}
     for _glyph, colour, _ in rail.MARKS.values():
         assert QColor(colour).name() in colours

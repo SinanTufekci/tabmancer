@@ -1146,20 +1146,19 @@ def test_the_preview_shows_no_team_picture_and_starts_at_the_teams_words(qapp, w
     qapp.processEvents()
     assert side.key == session.session_id and column.itemAt(0).widget() is side.top
     assert side.facts_heading.isVisible()
-
-    def room():
-        return side.viewport().width() - margins.left() - margins.right()
-
     dock = shown.docks["Preview"]
     dock.setFloating(True)
-    widths = [made.sizeHint().width() for made in side.made]
+    widths = [made.sizeHint().width() for made in side.made if not made.quiet]  # the quiet one has its own line
     spacing = side.grid.horizontalSpacing()
     for wide in (180, 1000):  # its buttons in the panel at any width
         dock.resize(wide, 800)
         for _ in range(5):
             qapp.processEvents()
         assert not side.horizontalScrollBar().isVisible() and side.widget().width() <= side.viewport().width()
-        assert side.per_row == drawer.fitting(widths, room(), spacing), wide
+        across = side.viewport().width() - margins.left() - margins.right()
+        assert side.room() <= across  # the scroll bar's room kept, there or not
+        assert side.per_row == drawer.fitting(widths, side.room(), spacing), wide
+        assert all(made.geometry().right() < side.buttons.width() for made in side.made), wide
 
 
 def test_a_members_card_shows_its_own_messages_as_lanes(qapp, window):
