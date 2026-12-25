@@ -128,7 +128,8 @@ def test_names_are_only_there_when_they_are_wanted():
 @pytest.mark.parametrize("name", STORIES)
 def test_the_words_fit_and_bit_stands_on_the_numbers(name):
     show = made("sky")(STORIES[name]())
-    assert all(sky.wide(line.text, 46) < 760 for line in show.film.lines)
+    said = [line.text for line in show.film.lines] + [text for _, text in show.film.names]
+    assert all(sky.wide(text, sky.size_of(text)) < 760 and sky.size_of(text) >= 36 for text in said)  # whatever the font
     for number, (land, leave, _) in zip(show.film.numbers, show.film.perches, strict=True):
         x, y, _ = sky.flown(show.film.bit, (land + leave) / 2)
         _, columns = sky.squares(number.text)
@@ -168,3 +169,15 @@ def test_no_star_is_cut_by_the_box_the_words_stand_in(name):
                         assert hush.contains(seen)
                         cut += not box.contains(seen)
     assert cut or name != "huge"  # there it was seen
+
+
+def test_a_line_too_long_for_its_room_is_written_smaller():
+    short, long = "Friday", "one session, without a long pause, ever"
+    assert sky.size_of(short) == sky.SAID > sky.size_of(long) and sky.wide(long, sky.size_of(long)) <= sky.ROOM
+    seen = []
+    show = made("sky")(demo.week())
+    show.film.lines[:] = [sky.Line(1.0, 9.0, long)]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sky, "words", lambda p, x, y, text, px, *a, **k: seen.append((text, px)) or 0.0)
+        drawn(lambda p: show.paint(p, 3.0, 3.0))
+    assert (long, sky.size_of(long)) in seen

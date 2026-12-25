@@ -28,7 +28,7 @@ from PySide6.QtGui import (
 )
 
 from ... import tokens
-from ...wrapstory import DAYS, WEEK, Face, Step, Story, dates, varied
+from ...wrapstory import DAYS, MONTHS, WEEK, Face, Step, Story, dates, varied
 from .. import faces, look
 from ..paint import clamp, mixed, tinted
 from ..spaceflights import _draw_letter
@@ -329,6 +329,15 @@ def wide(text: str, px: float, bold: bool = True, track: float = 0.0) -> float:
     return _written(text, round(px), bold, track)[1]
 
 
+SAID, ROOM = 46, 740  # how large a line of the film is, and how long at most
+
+
+@functools.lru_cache(maxsize=256)
+def size_of(text: str) -> int:
+    """How large a line of the film is written: smaller where a font's wider letters (Linux's) ask for it."""
+    return next((px for px in range(SAID, 30, -1) if wide(text, px) <= ROOM), 30)
+
+
 def words(p: QPainter, x: float, y: float, text: str, px: float, colour: str, alpha: float = 255.0, *, bold: bool = True,
           to: str = "left", track: float = 0.0) -> float:
     """A line of words, its foot at y; to: which of its ends (or its middle) is at x. Its length."""
@@ -457,7 +466,7 @@ def step_name(story: Story, k: int) -> str:
 
 def span(step: Step) -> str:
     a, b = step.first, step.last
-    return f"{a.day} – {b.day} {b:%b}" if a.month == b.month else f"{step.short} – {Step(b, b).last.day} {b:%b}"
+    return f"{a.day} – {b.day} {MONTHS[b.month - 1]}" if a.month == b.month else f"{step.short} – {Step(b, b).last.day} {MONTHS[b.month - 1]}"
 
 
 class Sky:
@@ -598,7 +607,7 @@ class Sky:
     def _view(self, ones: Sequence[One], nearest: float, told: set[int], text: str, number: str = "") -> Look:
         """The camera on these faces, moved until no other one is behind the words or cut by the edge."""
         base = framed(ones, nearest)
-        boxes = [QRectF(LEFT, LOW - 40, wide(text, 46), 50), QRectF(LEFT, 66, 330, 44), QRectF(230, 160, 140, 120)]
+        boxes = [QRectF(LEFT, LOW - 40, wide(text, size_of(text)), 50), QRectF(LEFT, 66, 330, 44), QRectF(230, 160, 140, 120)]
         if self.film.you:
             boxes.append(QRectF(470, 184, 60, 92))
         if number:
@@ -643,7 +652,7 @@ class Sky:
             told.add(one.index)
         name = story.called(story.crews[0])
         text = f"Team {name} moves in."
-        if not name or wide(text, 46) > 740:
+        if not name or wide(text, size_of(text)) > ROOM:
             text = "A team moves in."
         view = self._view(crew, 2.0, told, text)
         self._only(t + 0.3, t + (2.0 if self._pair_in_team() else 3.0), crew)
@@ -669,7 +678,7 @@ class Sky:
         a, b = (ones[i] for i in story.pair[:2])
         named = [story.called(one.who) for one in (a, b)]
         text = f"messages, {' and '.join(named)}"
-        if not all(named) or wide(text, 46) > 740:
+        if not all(named) or wide(text, size_of(text)) > ROOM:
             text = "messages between these two"
         view = self._view([a, b], 2.8, told, text, count(story.pair[2]))
         stop = t + 2.9
@@ -692,7 +701,7 @@ class Sky:
         if story.restart and when is not None and story.period == WEEK:
             film.names.append((t + 0.1, f"{step_name(story, k)}, {when:%H:%M}"))
         elif when is not None and story.period != WEEK:
-            film.names.append((t + 0.1, f"{when.day} {when:%b}, {when:%H:%M}"))
+            film.names.append((t + 0.1, f"{when.day} {MONTHS[when.month - 1]}, {when:%H:%M}"))
         if not dark:
             film.lines.append(Line(t + 0.3, stop, "sessions came back." if story.back != 1 else "session came back."))
             film.numbers.append(Number(t + 0.3, stop, count(story.back), self._tint(), tuple(self.world.ones[:4])))
@@ -739,7 +748,7 @@ class Sky:
         here += [o for o in there if o not in here][:story.at_once - len(here)]
         when, stop = story.at_once_at, t + 2.8
         if when is not None:
-            day = step_name(story, k) if story.period == WEEK else f"{when.day} {when:%b}"
+            day = step_name(story, k) if story.period == WEEK else f"{when.day} {MONTHS[when.month - 1]}"
             film.names.append((t + 0.15, f"{day}, {when:%H:%M}"))
         film.lines.append(Line(t + 0.5, stop, "sessions at work at once"))
         film.numbers.append(Number(t + 0.35, stop, count(story.at_once), self._tint(), tuple(here)))
@@ -887,11 +896,11 @@ class Sky:
         def much(start: float, end: float) -> float:
             return min(smooth((at - start + 0.3) / 0.35), smooth((end + 0.35 - at) / 0.35))
 
-        zones = [(QRectF(LEFT - 8, LOW - 42, wide(one.text, 46) + 16, 58), much(one.start, one.end)) for one in film.lines]
+        zones = [(QRectF(LEFT - 8, LOW - 42, wide(one.text, size_of(one.text)) + 16, 58), much(one.start, one.end)) for one in film.lines]
         for n, (start, text) in enumerate(film.names):
             end = film.names[n + 1][0] if n + 1 < len(film.names) else film.map
             if text:
-                zones.append((QRectF(LEFT - 8, 60, wide(text, 46) + 16, 58), much(start, end - 0.1)))
+                zones.append((QRectF(LEFT - 8, 60, wide(text, size_of(text)) + 16, 58), much(start, end - 0.1)))
         if film.you:
             zones.append((QRectF(470, 184, 60, 92), much(*film.you)))
         for number in film.numbers:
@@ -1061,11 +1070,11 @@ class Sky:
         for n, (start, text) in enumerate(film.names):
             end = film.names[n + 1][0] if n + 1 < len(film.names) else film.map
             a = min(smooth((at - start) / 0.2), smooth((end - at) / 0.12))
-            words(p, LEFT, 104 + (1 - a) * (10 if at < start + 0.3 else -10), text, 46, WHITE, 255 * a)
+            words(p, LEFT, 104 + (1 - a) * (10 if at < start + 0.3 else -10), text, size_of(text), WHITE, 255 * a)
         for one in film.lines:
             stopped = one.end in film.stops  # it waits there with you
             a = min(smooth((at - one.start) / 0.3), smooth((one.end + (0.3 if stopped else 0.0) - at) / 0.25))
-            words(p, LEFT, LOW + (1 - a) * 12, one.text, 46, WHITE, 255 * a)
+            words(p, LEFT, LOW + (1 - a) * 12, one.text, size_of(one.text), WHITE, 255 * a)
 
     def _number(self, p: QPainter, view: Look, at: float, number: Number, seed: int) -> None:
         rng, cell = random.Random(seed * 101 + 3), self._cell(number)
@@ -1128,7 +1137,7 @@ class Sky:
         font.setPixelSize(px)
         metrics = QFontMetricsF(font)
         for k, step in enumerate(self.story.steps):
-            text = f"{step.first:%a} {step.first.day}" if step.first == step.last else span(step)
+            text = f"{DAYS[step.first.weekday()][:3]} {step.first.day}" if step.first == step.last else span(step)
             text = f"{DAYS[step.first.weekday()][:3]} {step.first.day}" if step.first == step.last else text
             middle = -90 + (k + 0.5) * 360 / n
             low = 0 < middle % 360 < 180

@@ -19,7 +19,7 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QImage, Q
 
 from ... import wrapped_poses
 from ...tokens import human
-from ...wrapstory import DAYS, MONTH, Face, Story, clock, dates, varied
+from ...wrapstory import DAYS, MONTH, MONTHS, Face, Story, clock, dates, varied
 from .. import bitfine, faces, look
 from ..paint import mixed
 from . import POST, STAGE, TALL
@@ -443,8 +443,10 @@ class Posters:
             head(p, box.left() + step * (n + 0.5), box.bottom() - 34 * k + self.rise(here, n, now) * k, min(46 * k, step * 0.56), who, now, smile=1,
                  gaze=(1.0 if n < len(four) / 2 else -1.0, 0, 0))
         wide = number(p, box.left() + 24 * k, box.top() + 104 * k, str(self.story.at_once), 112 * k, here - 0.1)
-        says(p, box.left() + 24 * k + wide + 16 * k, box.top() + 62 * k, "at work", 40 * k, here - 0.45)
-        says(p, box.left() + 24 * k + wide + 16 * k, box.top() + 104 * k, "at once", 40 * k, here - 0.55)
+        room = box.width() - wide - 56 * k
+        size = min(40 * k, 40 * k * room / max(long("at work", 40 * k), long("at once", 40 * k)))  # both the same, whatever the font
+        says(p, box.left() + 24 * k + wide + 16 * k, box.top() + 62 * k, "at work", size, here - 0.45)
+        says(p, box.left() + 24 * k + wide + 16 * k, box.top() + 104 * k, "at once", size, here - 0.55)
         p.restore()
 
     def part_pair(self, p: QPainter, box: QRectF, k: float, now: float, here: float = 9.0) -> None:
@@ -489,7 +491,8 @@ class Posters:
             y += 102 * k
             says(p, box.left() + 36 * k, y, word, 104 * k, here - came, wide=box.width() - 70 * k)
             came += 0.2 + 0.02 * len(word)
-        small(p, box.left() + 40 * k, y + 46 * k, self.story.why, 26 * k, wide=box.width() - 80 * k, since=here - came - 0.15)
+        room = box.width() - 80 * k if box.bottom() - y > 261 * k else 0.62 * box.width()  # so low, Bit stands beside it
+        small(p, box.left() + 40 * k, y + 46 * k, self.story.why, 26 * k, wide=room, since=here - came - 0.15)
         for n, who in enumerate(self.row[:2]):
             head(p, box.left() + (96 + 126 * n) * k, box.bottom() - (64 - 12 * n) * k + self.rise(here - 0.1, n, now) * k, (62 - 12 * n) * k, who, now, gaze=(0, 0, 1), smile=1)
         down = 1 - out((here - 0.5) / 0.35) if here < 0.85 else 0.0  # Bit jumps in, once there is a floor
@@ -589,7 +592,7 @@ def tokens(s: Posters, p: QPainter, here: float, now: float) -> None:
     says(p, x + 10 * back_, 300, f"tokens in a {s.of}.", 62, here - 0.8, at=side)
     best = s.story.steps[s.story.best]
     if here > 2.0 and sum(1 for step in s.story.steps if step.tokens) > 1:
-        what = f"The week to {best.last.day} {best.last:%b}" if s.month else DAYS[best.first.weekday()]
+        what = f"The week to {best.last.day} {MONTHS[best.last.month - 1]}" if s.month else DAYS[best.first.weekday()]
         small(p, x + 12 * back_, 346, f"{what} alone: {human(best.tokens)}.", 30, at=side, since=here - 2.0)
 
 
@@ -636,7 +639,7 @@ def together(s: Posters, p: QPainter, here: float, now: float) -> None:
     says(p, 48 + wide + 34, 146, "at work", 100, here - done)
     says(p, 48 + wide + 34, 232, "at once.", 100, here - done - 0.12)
     if here > done + 0.4 and (when := s.story.at_once_at) is not None:
-        small(p, W - 48, 84, f"{DAYS[when.weekday()]}, {when:%H:%M}" if not s.month else f"{when.day} {when:%b}, {when:%H:%M}", 30, at="right", since=here - done - 0.5)
+        small(p, W - 48, 84, f"{DAYS[when.weekday()]}, {when:%H:%M}" if not s.month else f"{when.day} {MONTHS[when.month - 1]}, {when:%H:%M}", 30, at="right", since=here - done - 0.5)
 
 
 def talk(s: Posters, p: QPainter, here: float, now: float) -> None:

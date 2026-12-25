@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from itertools import combinations_with_replacement, pairwise
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +19,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
@@ -135,3 +138,22 @@ def test_words_come_to_rest_where_plain_words_stand() -> None:
     letters = drawn((900, 200), lambda p: posters.moved(p, 30, 150, "at work", 100, posters.INK, lambda n: (0.0, 1.0, 1.0)))
     off = sum(letters.pixelColor(x, y).lightness() - plain.pixelColor(x, y).lightness() not in range(-60, 61) for x in range(0, 900, 3) for y in range(0, 200, 3))
     assert off < 60  # each by itself they stand where the word has them
+
+
+def test_at_work_at_once_stays_in_its_part_whatever_the_font(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Linux's letters are wider: beside a number of two digits the words were cut."""
+    show, seen = posters.Posters(demo.huge()), []
+    long, says = posters.long, posters.says
+    monkeypatch.setattr(posters, "long", lambda words, px, *a: 1.4 * long(words, px, *a))
+    monkeypatch.setattr(posters, "says", lambda p, x, y, words, px, *a, **k: seen.append((x, words, px)) or says(p, x, y, words, px, *a, **k))
+    box = QRectF(0, 0, 330, 300)
+    drawn(STAGE, lambda p: show.part_together(p, box, 1.0, 3.0))
+    ends = [x + 1.4 * long(words, px) for x, words, px in seen if words.startswith("at ")]
+    assert len(ends) == 2 and max(ends) <= box.right() - 15
+
+
+def test_a_day_of_a_month_is_in_english_whatever_the_system_speaks() -> None:
+    """Qt sets the system's language on Linux, and with it that of %b."""
+    from tabmancer.desktop import shows
+    for file in Path(shows.__file__).parent.glob("*.py"):
+        assert not re.search(r"%[aAbB]\b", file.read_text(encoding="utf-8")), file.name

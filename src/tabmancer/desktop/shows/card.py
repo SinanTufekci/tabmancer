@@ -601,9 +601,10 @@ class Card:
             text = _part_of(self.big, share)
             pix(p, 70, 154 - 3.5 * s, text, s, ink)
             left = 70 + wide(self.big, s) + 40
-            rows = lines(self.rest, 46, max(300, 1240 - left))[:3]
+            size = next((size for size in range(46, 33, -2) if len(lines(self.rest, size, max(300, 1240 - left))) < 3), 34)
+            rows = lines(self.rest, size, max(300, 1240 - left))[:3]  # a third would stand in the picture
             for k, row in enumerate(rows):
-                say(p, left, 170 - 29 * (len(rows) - 1) + 58 * k, row, 46, ink, most=1240 - left)
+                say(p, left, 170 - 29 * (len(rows) - 1) + 58 * k, row, size, ink, most=1240 - left)
 
     def _says_strength(self, p: QPainter, k: int, at: float, now: float) -> None:
         u, gone = at - self.strength_at[k], at - self.stops[3 + k]
