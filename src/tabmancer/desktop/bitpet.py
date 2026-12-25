@@ -27,7 +27,7 @@ standing on the floor of the panel holding it, its right side by the card's or r
 itself stays readable). A session done, it walks to it and cheers; on the board, when the card
 moved to another lane, a picture of the card comes up into its hands at the card's old place and Bit carries it to
 the new one, puts it down there and cheers. Where the session is not in sight, it calls or cheers where it
-stands. While the window is away (minimised or in the tray), Bit peeks over the taskbar's edge by the clock
+stands. While the window is away (minimised or in the tray), Bit holds on to the taskbar's edge by the clock
 instead (desktop.peek), told what this Bit is told.
 
 Cheap when nothing happens: a still Bit is one picture, made once (Sprites keeps it). The 20 fps timer runs only
@@ -277,6 +277,12 @@ def mood(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> tuple[int, 
     open_now = [s for s in sessions if s.exit is Exit.RUNNING and s.session_id not in out_of_sight]
     return (sum(s.live_state.lower() in SPINNING and not needs_attention(s) for s in open_now),
             sum(map(needs_attention, open_now)))
+
+
+def at_work(sessions: Iterable[Session]) -> set[str]:
+    """The open ones at work, or with something of theirs still running in the background."""
+    return {s.session_id for s in sessions if s.exit is Exit.RUNNING and not needs_attention(s)
+            and (s.live_state.lower() in SPINNING or bool(s.aside))}
 
 
 def questions(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> dict[str, str]:
@@ -3137,6 +3143,8 @@ class Pet(QWidget):
         """The week is ready (Wrapped, on Fridays): Bit brings a present and opens it, once it is free to and in sight,
         that day (arm asks again)."""
         self.gift_due, self.gift_since = date.today(), time.monotonic()
+        if self.peek is not None:
+            self.peek.week()  # the window away: it stands by the clock with it
         self.bring()
 
     def bring(self) -> None:

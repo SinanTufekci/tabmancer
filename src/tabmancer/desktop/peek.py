@@ -1,56 +1,79 @@
-"""Bit by the clock while the window is away: the window minimised or in the tray, Bit peeks over the taskbar's
-edge at its right end (by the clock), its antenna and head down to its eyes in sight. A session needing you: it
-climbs up onto the edge (past it and back on a bounce, none while calm) and calls, a bubble over it saying how
-many need you, and goes back down once nobody does. A click on Bit brings the window forward (forward); a click
-beside it goes to whatever is under it.
+"""Bit by the clock while the window is away, minimised or in the tray. It comes from where the window was by jetpack,
+lands at the taskbar's right end (by the clock) and holds on to its edge there, its head down to its eyes in sight. News:
+it climbs up onto the edge, with a card that says it. One needs you: it calls, and calls again every CALL_S; answered, it
+nods and goes back down. All done, a limit reached, the week ready: once each. In the night, with nothing at work, it
+sleeps there. The pointer on it: who needs you and what for, a click on one its tab; a click on Bit the window, and Bit
+goes down behind the edge.
 
 No icon lookup: the taskbar's edge is where the screen's free area ends (QScreen.availableGeometry against its
-geometry). Windows 11 keeps its taskbar at the bottom; anywhere, Bit peeks up from the free area's bottom, at its
-right end (its left end when the taskbar is on the left, whose clock is at its bottom). Out of sight while a
-full-screen app or a presentation runs or the screen is locked (busy, read every BUSY_MS while it would be in
-sight), with b away, and with Bit's panel closed (the window says: set_away).
+geometry). Windows 11 keeps its taskbar at the bottom; anywhere, Bit holds on to the free area's bottom, at its right end
+(its left end when the taskbar is on the left, whose clock is at its bottom). Out of sight while a full-screen app or a
+presentation runs or the screen is locked (busy, read every BUSY_MS while it would be in sight), with b away, and with
+Bit's panel closed (the window says: set_away).
 
-Two small windows over everything, neither in the taskbar nor taking the focus: Bit, its shape its own pixels in
-sight (a click beside them goes through), and its bubble, which never takes a click. Cheap: a still picture
-while nothing happens; the frame timer runs only while Bit climbs, calls or blinks. View ▸ Reduce motion off:
-stills alone, up calling or down peeking as the news says."""
+Three small windows over everything, none in the taskbar nor taking the focus: Bit, what it says (never takes a click)
+and the list under the pointer. A click beside Bit's own pixels goes to what is under it: Windows does so by itself where
+a window is clear, elsewhere the window has their shape. Cheap: a still picture while nothing happens; the frame timer
+runs only while something moves. Calm: no flight, no bounce, no waving. View ▸ Reduce motion off: stills alone."""
 
 from __future__ import annotations
 
 import ctypes
+import math
 import random
 import sys
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
+from datetime import datetime
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QBitmap,
+    QColor,
+    QFont,
     QFontMetrics,
     QGuiApplication,
+    QImage,
     QMouseEvent,
     QPainter,
     QPaintEvent,
-    QPixmap,
+    QPen,
     QRegion,
     QScreen,
 )
 from PySide6.QtWidgets import QWidget
 
-from .. import bitmoves
-from . import bitfine, bitpet, look
+from .. import bitart, bitmoves
+from . import bitacts, bitbody, bitfine, bitpet, faces, look, peeknews
+from .bitacts import ease, eyes, hang, mix, reach
+from .peeknews import Say, Who
 
-PEEK_SHOW = 30  # rows of Bit in sight while it peeks: its antenna, and its head down to its eyes
-CLIMB_UP = bitpet.SPRITE_H - PEEK_SHOW  # pixels it climbs to stand on the edge
-BOUNCE = 6  # pixels past the edge on the way up (not while calm)...
-ROOM = BOUNCE + 2  # ...so its window is this much taller than Bit
-CLIMB = 10  # frames a climb up or down takes
-OVER = 0.7  # of a climb up: on the way past the edge (by BOUNCE), the rest back down onto it
+LOW, NIGHT_LOW, LEAN_LOW, UP, GONE = 30.0, 32.0, 34.0, 48.0, -42.0  # pixels of Bit over the edge: holding on, asleep,
+# holding on with a worry, standing on the edge, and behind it
+AIR = (65, 100, 50)  # its window round where it stands: to either side, over it, and under it (its flames)
+HANDS = 8  # of that under it while it is there: its hands on the edge
 BY_CLOCK = 24  # pixels between the free area's end (the clock's side) and Bit
+CARD_UP, NOTE_OUT = 66, 8  # a card's foot over the edge; how far it stands out past Bit
 BUSY_MS = 2_000  # a full-screen app looked for this often while Bit would be in sight
-BUBBLE_GAP = 4  # between the bubble and Bit's antenna
-BUBBLE_PAD = (8, 4)
+CALL_S, CALLS_FOR = bitpet.CALL_GAP_MS / 1000, 1.7  # from one call to the next, and how long one is
+CARD_S = 14.0  # who needs you and what for stands so long, then how many alone
+NOTES = {"yes": 1.6, "done": 8.0, "stopped": 9.0, "week": 60.0}  # how long each part lasts
+SAID = {"week": 14.0}  # how long its card stands, where that is not as long
+SETTLED_S = 20.0  # nobody at work for so long: all done, not a pause between two turns
+STALE_S = 600.0  # a note that had to wait longer than this is not said any more
+NIGHT = (23, 7)
+SLEEPY_S = 60.0  # quiet for so long at night before it falls asleep
+FLIGHT_MS = 16
+DOWN_S = 0.5  # down behind the edge, the window back
+LINGER_MS = 350  # the pointer off Bit or its list: the list stays so long, to get from one to the other
 QUIET = (1, 2, 3, 4, 7)  # SHQueryUserNotificationState: not present (locked, a screen saver), busy (full screen),
 # a full-screen Direct3D app, presentation mode, a full-screen Store app: no Bit by the clock
 ON_TOP = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
           | Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.NoDropShadowWindowHint)
+INK, SOFT, LINE, LIT = "#f0f0f3", "#a9adb6", "#3a3a44", "#2f2f39"
+DONE_EDGE, STOP_EDGE = "#3f8f5f", "#6b5a34"
+NO_PEN = Qt.PenStyle.NoPen
 
 
 def busy() -> bool:
@@ -67,55 +90,196 @@ def busy() -> bool:
 
 
 def edge(screen: QRect, free: QRect) -> tuple[int, int, bool]:
-    """Where Bit peeks from on a screen (its geometry, and its free area: no taskbar): the free area's end across
+    """Where Bit holds on on a screen (its geometry, and its free area: no taskbar): the free area's end across
     by the clock (the first column past it on the right, its first one on the left), the first row below the free
     area (the taskbar's top edge, or the screen's bottom), and whether that end is the left one."""
     left = free.left() > screen.left()  # the taskbar on the left: its clock at its bottom, by the free area's left
     return (free.left() if left else free.right() + 1), free.bottom() + 1, left
 
 
-def needing(waiting: int) -> str:
-    return "1 session needs you" if waiting == 1 else f"{waiting} sessions need you"
+def spring(now: float, speed: float, goal: float, stiff: float, soft: float) -> tuple[float, float]:
+    """A frame of the way to a height, past it and back where soft is under 1."""
+    h = 1 / bitpet.FPS / 4
+    for _ in range(4):
+        speed += (stiff * stiff * (goal - now) - 2 * soft * stiff * speed) * h
+        now += speed * h
+    return now, speed
+
+
+def box(p: QPainter, at: QRectF, round_: float, fill: str, line: str = "") -> None:
+    p.setPen(QPen(QColor(line), 1) if line else NO_PEN)
+    p.setBrush(QColor(fill))
+    p.drawRoundedRect(at.adjusted(0.5, 0.5, -0.5, -0.5) if line else at, round_, round_)
+
+
+@dataclass
+class Flight:
+    """From where the window was to the edge: a low arc, quick in its middle."""
+
+    start: QPointF
+    end: QPointF
+    began: float
+
+    @property
+    def long(self) -> float:
+        return max(1.3, min(2.0, 1.1 + math.dist(self.start.toTuple(), self.end.toTuple()) / 1600))
+
+    def share(self, now: float) -> float:
+        return max(0.0, min(1.0, (now - self.began) / self.long))
+
+    def at(self, now: float) -> QPointF:
+        k = ease(self.share(now))
+        rise = min(70.0, 24 + 0.12 * abs(self.end.x() - self.start.x()))
+        return QPointF(mix(self.start.x(), self.end.x(), k), mix(self.start.y(), self.end.y() - 6, k) - rise * math.sin(math.pi * k))
 
 
 class Bubble(QWidget):
-    """What Bit says by the clock (how many need you): over everything, never taking a click."""
+    """A card over Bit with what it says: over everything, never taking a click."""
+
+    takes_clicks = False
 
     def __init__(self) -> None:
-        super().__init__(None, ON_TOP | Qt.WindowType.WindowTransparentForInput)
+        super().__init__(None, ON_TOP if self.takes_clicks else ON_TOP | Qt.WindowType.WindowTransparentForInput)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setFont(look.ui_font(9.5))
-        self.words = ""
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not self.takes_clicks)
+        self.setFont(look.ui_font(9))
+        self.what: Say | None = None
+        self.wanted = False
+        self.much = 0.0  # how far it has come into sight
+        self.lit = -1  # the row under the pointer
 
-    def say(self, words: str, over: QRect, left: bool) -> None:
-        """words over Bit (over: its pixels on the screen), its end on Bit's side away from the screen's edge."""
-        size = QFontMetrics(self.font()).size(0, words)
-        wide, high = size.width() + 2 * BUBBLE_PAD[0], size.height() + 2 * BUBBLE_PAD[1]
-        x = over.left() if left else over.right() + 1 - wide
-        self.setGeometry(x, over.top() - BUBBLE_GAP - high, wide, high)
-        if words != self.words:
-            self.words = words
+    def letters(self, size: int, bold: bool = False) -> QFont:
+        font = QFont(self.font())
+        font.setPixelSize(size)
+        font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
+        return font
+
+    def room(self, what: Say) -> tuple[int, int]:
+        if what.rows:
+            return 232, 9 + 31 * len(what.rows) + (19 if what.foot else 0)
+        title = QFontMetrics(self.letters(12, not what.small)).horizontalAdvance(what.title)
+        if what.small:
+            return title + 18, 26
+        wide = max(title, QFontMetrics(self.letters(11)).horizontalAdvance(what.words)) + 24
+        return max(150, wide), 40 + (9 if what.share is not None else 0)
+
+    def say(self, what: Say | None, right: int = 0, foot: int = 0, left: bool = False, free: QRect | None = None) -> None:
+        """This, its lower right corner there (left: its lower left one), inside the free area; None: it goes."""
+        self.wanted = what is not None
+        if what is None:
+            return
+        wide, high = self.room(what)
+        x = right if left else right - wide
+        if free is not None:
+            x = max(free.left() + 4, min(free.right() - 3 - wide, x))
+        self.setGeometry(x, foot - high, wide, high + 7)  # 7: it comes up into its place
+        if what != self.what:
+            self.what, self.lit = what, -1
             self.update()
-        self.show()
+
+    def step(self, at_once: bool = False) -> bool:
+        """A frame of coming or going; whether there is more to come."""
+        goal = 1.0 if self.wanted else 0.0
+        if self.much != goal:
+            self.much = goal if at_once else max(0.0, min(1.0, self.much + (0.17 if self.wanted else -0.2)))
+            self.update()
+        if self.much > 0 and not self.isVisible():
+            self.show()
+        elif self.much <= 0 and self.isVisible():
+            self.hide()
+        return self.much != goal
+
+    def gone(self) -> None:
+        self.wanted, self.much = False, 0.0
+        self.hide()
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(look.qcolor(look.RED))
-        painter.setBrush(look.qcolor(look.PANEL))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS, look.RADIUS)
-        painter.setPen(look.qcolor(look.TEXT))
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.words)
-        painter.end()
+        if self.what is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setOpacity(ease(self.much * 1.4))
+        p.translate(0, 7 * (1 - ease(self.much)))
+        self.draw(p, self.what, self.width(), self.height() - 7)
+        p.end()
+
+    def words(self, p: QPainter, x: float, y: float, words: str, size: int, ink: str, wide: float, *, bold: bool = False) -> None:
+        font = self.letters(size, bold)
+        p.setFont(font)
+        p.setPen(QColor(ink))
+        cut = QFontMetrics(font).elidedText(words.replace("\n", " "), Qt.TextElideMode.ElideRight, int(wide))
+        p.drawText(QRectF(x, y, wide + 2, size * 1.5), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, cut)
+
+    def draw(self, p: QPainter, what: Say, wide: int, high: int) -> None:
+        box(p, QRectF(0, 0, wide, high), look.RADIUS, look.PANEL, what.tone or LINE)
+        if what.small:
+            self.words(p, 9, 4, what.title, 12, INK, wide - 16)
+            return
+        for i, who in enumerate(what.rows):
+            y = 5 + 31 * i
+            if i == self.lit:
+                box(p, QRectF(4, y, wide - 8, 30), look.RADIUS_SMALL, LIT)
+            at, r = QPointF(20, y + 15.5), 9.5
+            faces.head(p, at, r, who.cli, who.tint or SOFT, who.state, seen=r * 1.5, key=who.key)
+            faces.eyes(p, at, r, who.state, seen=r * 1.5, key=who.key)
+            side = 74 if i == self.lit else 0
+            self.words(p, 38, y, who.name, 12, INK, wide - 48 - side, bold=True)
+            self.words(p, 38, y + 13.5, who.words, 11, SOFT, wide - 48)
+            if side:
+                self.words(p, wide - 78, y + 0.5, "open its tab", 11, look.BLUE, 70)
+        if what.foot:
+            p.fillRect(QRectF(8, high - 21, wide - 16, 1), QColor(look.LIFTED))
+            self.words(p, 11, high - 19.5, what.foot, 11, SOFT, wide - 22)
+        if what.title:
+            self.words(p, 11, 3, what.title, 12, INK, wide - 20, bold=True)
+            self.words(p, 11, 18.5, what.words, 11, SOFT, wide - 20)
+        if what.share is not None:
+            p.fillRect(QRectF(11, 38, wide - 22, 4), QColor(look.TRACK))
+            p.fillRect(QRectF(11, 38, (wide - 22) * what.share, 4), QColor(look.AMBER))
+
+
+class Listing(Bubble):
+    """Who needs you, under the pointer: a click on one, its tab."""
+
+    takes_clicks = True
+    pointed = Signal(bool)
+    picked = Signal(str)  # a session's id; "": beside them, the window
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setMouseTracking(True)
+
+    def row(self, at: QPointF) -> int:
+        i = int((at.y() - 5) // 31)
+        return i if self.what is not None and 0 <= i < len(self.what.rows) and 0 <= at.x() < self.width() else -1
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            self.pointed.emit(event.type() == QEvent.Type.Enter)
+            if event.type() == QEvent.Type.Leave and self.lit >= 0:
+                self.lit = -1
+                self.update()
+        return super().event(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if (row := self.row(event.position())) != self.lit:
+            self.lit = row
+            self.update()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.what is not None:
+            row = self.row(event.position())
+            self.picked.emit(self.what.rows[row].session if row >= 0 else "")
 
 
 class Peek(QWidget):
-    """Bit by the clock: its own life (bitpet.Life, standing in one place), told what the window's Bit is told
-    (tell, set_mood: bitpet.Pet passes them on) and whether the window is away (set_away)."""
+    """Bit by the clock: told what the window's Bit is told (tell, set_mood, week: bitpet.Pet passes them on), who needs
+    you (know) and whether the window is away (set_away)."""
 
     forward = Signal()  # a click on Bit: the window in front again
+    opened = Signal(str)  # a click on one that needs you: its tab
+    wrapped = Signal()  # a click while it holds the week's present: the window, and Wrapped
 
     def __init__(self, accent: str, seed: int | None = None) -> None:
         super().__init__(None, ON_TOP)
@@ -123,26 +287,44 @@ class Peek(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Bit")
         self.accent = bitpet.rgb(accent)
-        self.life = bitpet.Life(random.Random(seed))
-        self.sprites = bitpet.Sprites(most=80)
-        self.way = "pixels"
-        self.motion = "full"
+        self.rng = random.Random(seed)
+        self.time: Callable[[], float] = time.monotonic
+        self.clock: Callable[[], datetime] = datetime.now
+        self.way, self.motion = "pixels", "full"
+        self.names = False  # who needs you and what for may stand over other programs (peeknews.names_on)
         self.away = False  # the window minimised or in the tray, Bit's panel open (the window says)
         self.screen_now: QScreen | None = None  # the window's screen, where its taskbar is
         self.left = False  # Bit at the free area's left end (a taskbar on the left)
-        self.up = False  # where it climbs to: up on the edge while one needs you, else peeking
-        self.lift = 0.0  # pixels above peeking (CLIMB_UP: on the edge; more, on a bounce)
-        self.climb = 0  # frames into a climb under way (none: 0)
-        self.key: tuple | None = None
-        self.pixmap: QPixmap | None = None
-        self.top = 0  # where Bit's picture starts down its window
-        self.bubble = Bubble()
-        self.resize(bitpet.SPRITE_W, bitpet.SPRITE_H + ROOM)
+        # what it knows
+        self.working = self.waiting = 0
+        self.needs: tuple[Who, ...] = ()
+        self.busy_ones: set[str] = set()  # at work now, and those that were since it last said all is done
+        self.worked: set[str] = set()
+        self.notes: list[tuple[str, Say | None, float]] = []  # what is still to say: its part, its card, since when
+        # what it does
+        self.body = bitbody.Body()
+        self.part, self.began = "quiet", 0.0
+        self.called = -1e9  # when it last began to call
+        self.newest = -1e9  # when the last one began to need you
+        self.quiet_since = 0.0
+        self.glance: tuple[float, float, float] = (0.0, 0.0, 0.0)  # where its eyes go, and until when
+        self.high, self.speed = GONE, 0.0
+        self.flight: Flight | None = None
+        self.leaving = False
+        self.half = False  # in the air its place changes at every tick, the rest of it at every second one
+        self.frame = bitart.Frame(bitfine.Fine(), [])
+        self.bubble, self.list = Bubble(), Listing()
+        self.on_it = False  # the pointer on Bit or its list
+        self.list.pointed.connect(self.point)
+        self.list.picked.connect(self.pick)
+        self.resize(2 * AIR[0], AIR[1] + HANDS)
         self.ticker = QTimer(self)
+        self.ticker.setTimerType(Qt.TimerType.PreciseTimer)
         self.ticker.setInterval(bitpet.FRAME_MS)
         self.ticker.timeout.connect(self.step)
-        self.blinker = bitpet.single(self, self.blink)
-        self.caller = bitpet.single(self, self.call)
+        self.nudger = bitpet.single(self, self.nudge)  # still: when something is next to happen
+        self.settling = bitpet.single(self, self.all_done)
+        self.linger = bitpet.single(self, self.unpoint)
         self.watch = QTimer(self)  # a full-screen app, a taskbar moved: looked for while Bit would be in sight
         self.watch.setInterval(BUSY_MS)
         self.watch.timeout.connect(self.place)
@@ -152,187 +334,452 @@ class Peek(QWidget):
     def tell(self, way: str, motion: str) -> None:
         """b's choice and View ▸ Reduce motion, as the window's Bit has them."""
         self.way, self.motion = way, motion
-        self.life.calm = way == "calm" or motion == "calm"
-        self.hold_still()
         self.place()
+
+    def know(self, needs: Iterable[Who], working: Iterable[str], names: bool) -> None:
+        """Who needs you, who is at work, in the background too (their sessions' ids), and whether names may stand here."""
+        needs = tuple(needs)
+        if {who.session for who in needs} - {who.session for who in self.needs}:
+            self.newest = self.time()
+        self.needs, self.names, self.busy_ones = needs, names, set(working)
 
     def set_mood(self, working: int, waiting: int) -> None:
-        """What the sessions do: one needing you, Bit climbs up and calls; nobody, it goes back down."""
-        life = self.life
-        life.working, life.waiting = working, waiting
-        up = waiting > 0
-        if up != self.up:
-            self.up = up
-            if not up:
-                life.rest()  # its call off
-            self.climb = 1 if self.lively() else 0  # still or out of sight: there at once
-            if not self.climb:
-                self.lift = CLIMB_UP if up else 0.0
-                if up:
-                    life.call()
-            self.hold_still()
+        """What the sessions do: one needing you, it climbs up and calls; nobody any more, a nod and back down."""
+        before, self.working, self.waiting = self.waiting, working, waiting
+        now = self.time()
+        if waiting > before:
+            self.newest = now
+            self.called = -1e9  # it calls for each new one
+            self.notes = [note for note in self.notes if note[0] != "yes"]
+        elif before and not waiting and self.isVisible():
+            self.notes.insert(0, ("yes", None, now))
+        if not self.away:
+            self.worked.clear()  # you saw it in the window
+        self.worked |= self.busy_ones
+        if working and self.part != "done":
+            self.notes = [note for note in self.notes if note[0] != "done"]
+        if working or waiting or self.busy_ones or not self.worked:
+            self.settling.stop()
+        elif not self.settling.isActive():
+            self.settling.start(round(SETTLED_S * 1000))
         self.place()
 
-    def set_away(self, away: bool, screen: QScreen | None = None) -> None:
-        """The window minimised or in the tray with Bit's panel open (Bit by the clock), or in sight (none)."""
-        self.away = away
+    def all_done(self) -> None:
+        finished, self.worked = len(self.worked), set()
+        if finished and not self.working and not self.waiting:
+            self.note("done", peeknews.done_say(finished, DONE_EDGE))
+
+    def stopped(self, session) -> None:
+        """One a usage limit stopped, or that lost its connection."""
+        self.worked.discard(session.session_id)
+        self.note("stopped", peeknews.stopped_say(session, STOP_EDGE))
+
+    def week(self) -> None:
+        """The week is ready: it stands there with the present till you take it, a minute at most."""
+        self.note("week", peeknews.WEEK)
+
+    def note(self, part: str, say: Say) -> None:
+        if self.away and all(part != waits for waits, _say, _since in self.notes):
+            self.notes.append((part, say, self.time()))
+            self.place()
+
+    def set_away(self, away: bool, screen: QScreen | None = None, start: QPoint | None = None) -> None:
+        """The window minimised or in the tray with Bit's panel open (Bit by the clock, come from start on the screen by
+        jetpack), or in sight (Bit goes down behind the edge)."""
+        before, self.away = self.away, away
         self.screen_now = screen
-        self.place()
+        if away and not before:
+            self.leaving, self.worked = False, set(self.busy_ones)
+            self.quiet_since = self.time()
+            self.place(start)
+        elif before and not away:
+            self.notes.clear()
+            self.settling.stop()
+            self.leave()
+        else:
+            self.place()
 
     # --- where and whether -----------------------------------------------------------------------
 
     def wanted(self) -> bool:
         return self.away and self.way != "away"
 
-    def lively(self) -> bool:
-        return self.wanted() and self.motion != "off" and self.isVisible()
+    def still(self) -> bool:
+        return self.motion == "off"
 
-    def place(self) -> None:
-        """In sight or not (the window away, b, a full-screen app), and where (the screen's free area: a taskbar
-        moved or the screen changed moves it), drawn again."""
+    def calm(self) -> bool:
+        return self.way == "calm" or self.motion != "full"
+
+    def spot(self) -> QPoint | None:
+        """Where it stands: its middle, on the edge."""
+        screen = self.screen_now or QGuiApplication.primaryScreen()
+        if screen is None:
+            return None
+        across, bottom, self.left = edge(screen.geometry(), screen.availableGeometry())
+        aside = BY_CLOCK + bitpet.SPRITE_W // 2
+        return QPoint(across + aside if self.left else across - aside, bottom)
+
+    def place(self, start: QPoint | None = None) -> None:
+        """In sight or not (the window away, b, a full-screen app), and where (the screen's free area: a taskbar moved or
+        the screen changed moves it), drawn again. start: it comes from there."""
+        if self.leaving:
+            return
         if not self.wanted():
             self.watch.stop()
             self.out_of_sight()
             return
         if not self.watch.isActive():
             self.watch.start()
-        if busy():
+        spot = None if busy() else self.spot()
+        if spot is None:
             self.out_of_sight()
             return
-        screen = self.screen_now or QGuiApplication.primaryScreen()
-        if screen is None:
-            self.out_of_sight()
-            return
-        across, bottom, self.left = edge(screen.geometry(), screen.availableGeometry())
-        x = across + BY_CLOCK if self.left else across - BY_CLOCK - bitpet.SPRITE_W
-        spot = QRect(x, bottom - self.height(), bitpet.SPRITE_W, self.height())
-        if self.geometry() != spot:
-            self.setGeometry(spot)
+        if not self.isVisible():
+            self.high, self.speed, self.flight = GONE, 0.0, None
+            self.began = self.time()
+            self.body = bitbody.Body()
+            if start is not None and not self.calm():
+                self.flight = Flight(QPointF(start), QPointF(spot), self.time())
+        elif self.flight is not None:
+            self.flight.end = QPointF(spot)
+        self.settle_in(spot)
         self.show()
-        self.draw()
-        self.go()
+        self.raise_()  # its hands are over the taskbar, which comes up over it at a click
+        self.step()
+
+    def settle_in(self, spot: QPoint) -> None:
+        """Its window round where it stands, or where it flies."""
+        wide, over, under = AIR
+        if self.flight is not None:
+            spot = self.flight.at(self.time()).toPoint()
+        where = QRect(spot.x() - wide, spot.y() - over, 2 * wide, over + (under if self.flight is not None else HANDS))
+        if self.geometry() != where:
+            self.setGeometry(where)
+
+    def leave(self) -> None:
+        """The window is back: Bit goes down behind the edge, at once where nothing may move."""
+        self.watch.stop()
+        self.bubble.gone()
+        self.list.gone()
+        self.on_it = False
+        if not self.isVisible() or self.calm() or self.flight is not None:
+            self.out_of_sight()
+            return
+        self.leaving, self.began, self.speed = True, self.time(), self.high  # speed: how high it was as it went
+        self.step()
 
     def out_of_sight(self) -> None:
-        for timer in (self.ticker, self.blinker, self.caller):
+        for timer in (self.ticker, self.nudger, self.linger):
             timer.stop()
-        if self.climb:  # a climb cut short: where it was going
-            self.climb = 0
-            self.lift = CLIMB_UP if self.up else 0.0
-            if self.up and self.life.waiting:
-                self.life.call()
+        self.flight, self.leaving, self.on_it = None, False, False
         self.hide()
-        self.bubble.hide()
+        self.bubble.gone()
+        self.list.gone()
 
     def close_all(self) -> None:
-        """The window gone for good: Bit by the clock and its bubble too."""
+        """The window gone for good: Bit by the clock and what it says too."""
         self.away = False
         self.watch.stop()
+        self.settling.stop()
         self.out_of_sight()
-        self.bubble.close()
-        self.bubble.deleteLater()
-        self.close()
-        self.deleteLater()
+        for window in (self.bubble, self.list, self):
+            window.close()
+            window.deleteLater()
 
     # --- its life --------------------------------------------------------------------------------
 
-    def hold_still(self) -> None:
-        """Motion off: no climb nor move plays. Up, a call held, its arms up; down, it stands, eyes open."""
-        if self.motion != "off":
-            return
-        life = self.life
-        self.climb = 0
-        self.lift = CLIMB_UP if self.up else 0.0
-        if self.up and life.waiting:
-            if life.action != "call":
-                life.call()
-            life.beat = bitpet.CALL_HELD
+    def turn_to(self, now: float) -> None:
+        """Which part it plays: one that needs you before all else, then what is to be said, then the night."""
+        if self.waiting:
+            wants = "needs"
         else:
-            if not life.resting():
-                life.rest()
-            life.eyes = "normal"
-        life.eyes_left = 0
-        life.height = life.velocity = life.antenna = life.antenna_speed = 0.0
-        life.at_once()
+            if self.notes and self.notes[0][0] == self.part and now - self.began >= NOTES[self.part]:
+                self.notes.pop(0)
+            self.notes = [note for note in self.notes if note[0] == self.part or now - note[2] < STALE_S]
+            wants = self.notes[0][0] if self.notes else "night" if self.sleepy(now) else "quiet"
+        if wants != self.part:
+            if wants == "quiet" or self.part == "needs":
+                self.quiet_since = now
+            self.part, self.began = wants, now
 
-    def go(self) -> None:
-        """The frame timer while Bit climbs or moves; still, a single shot for its next blink or call."""
-        if not self.lively():
-            for timer in (self.ticker, self.blinker, self.caller):
-                timer.stop()
-            return
-        if self.climb or self.life.moving():
-            if not self.ticker.isActive():
-                self.ticker.start()
-            return
-        self.ticker.stop()
-        if not self.blinker.isActive():
-            self.blinker.start(self.life.rng.randint(*bitpet.BLINK_MS))
-        if self.up and self.life.waiting:
-            if not self.caller.isActive():
-                self.caller.start(bitpet.CALL_GAP_MS)
-        else:
-            self.caller.stop()
+    def sleepy(self, now: float) -> bool:
+        late, early = NIGHT
+        hour = self.clock().hour
+        return not self.working and (hour >= late or hour < early) and now - self.quiet_since >= SLEEPY_S and not self.on_it
+
+    def act(self, name: str, t: float, to_go: float = 99.0, call: str = "wave", *, red: bool = False, **more) -> bitart.Frame:
+        """One of its moves as it is t seconds into it, with some of it otherwise (more)."""
+        context = bitmoves.Context()
+        context.beat, context.frame, context.beacon_red = round(t * bitpet.FPS), round(t * bitpet.FPS), red
+        context.beacon = 0.65 + 0.35 * math.sin(t * 7) if red and not self.calm() else 0.95 if red else 0.6
+        made = bitacts.frame(name, bitacts.Now(t=t, left=to_go, lived=t, call=call), context)
+        return bitart.Frame(replace(bitfine.fine(made.pose), **more), made.effects)
+
+    def pose(self, now: float) -> tuple[bitart.Frame, float, bool]:
+        """How it is this frame, how high it is to be, and whether it goes on moving by itself."""
+        t, calm = now - self.began, self.calm()
+        gaze = self.glance[:2] if now < self.glance[2] else (0.0, 0.0)
+        if self.leaving:
+            return self.act("look", 0.0, lids=eyes("happy"), tilt=0.0), GONE, False
+        if self.part == "needs":
+            since = now - self.called
+            if self.still():
+                return self.act("call", 0.52, red=True), UP, False
+            if since < CALLS_FOR:
+                first = self.called - self.began < 1.0
+                return self.act("call", since, CALLS_FOR - since, "point" if first else "wave", red=True), UP, True
+            if self.on_it and not calm:
+                return self.act("tap", t, red=True, look=(-2.6, -2.4), lids=eyes("open"), left=hang(12), right=hang(12)), UP, True
+            return self.act("look", 0.0, red=True, lids=eyes("wide"), look=(-2.5, -2.2)), UP, False
+        if self.part == "yes":
+            left = NOTES["yes"] - t
+            return self.act("yes", t if not calm else 0.0, max(0.05, left) if not calm else 1.0), UP, True
+        if self.part == "done":
+            moves = not calm and t < 3.6
+            return (self.act("cheer", t, 3.6 - t) if moves else self.act("look", 0.0, lids=eyes("happy"), blush=True)), UP, moves
+        if self.part == "stopped":
+            moves = not calm and t < 4.0
+            return (self.act("worried", t) if moves else self.act("look", 0.0, lids=eyes("worried"), look=(-2.0, -1.4))), LEAN_LOW, moves
+        if self.part == "week":
+            swing = 2.4 * math.sin(t * 3.4) if not calm and t < 5.0 else 0.0
+            return self.act("wave", 0.0, prop="present", prop_at=(55.0, 63.0), left=reach(43, 64), right=reach(67, 64), lids=eyes("happy"),
+                            blush=True, squash=1.0, head_y=0.0, tilt=swing), UP, not calm and t < 5.0
+        if self.part == "night":
+            u = t % 40.0
+            moves = not calm and u < 8.8  # two breaths, then still for a while
+            frame = self.act("sleep", t if moves else 0.0, sitting=False, tilt=-5.0, lean=0.0,
+                             head_y=1.0 - math.sin(t * math.tau / 4.0) * (1.0 if moves else 0.0))
+            return bitart.Frame(frame.pose, frame.effects if moves or calm else []), NIGHT_LOW, moves
+        if self.on_it:
+            gaze = (-1.8, -2.4)
+        return self.act("look", 0.0, lids=eyes("open"), tilt=0.0, look=(gaze[0], 0.5 + gaze[1])), LOW, False
+
+    def in_the_air(self, now: float) -> bitart.Frame:
+        """Under its jetpack: into the wind, its eyes on where it goes; the last of it upright, its arms out."""
+        k = self.flight.share(now)
+        way = 1 if self.flight.end.x() >= self.flight.start.x() else -1
+        lean = 15 * way * math.sin(math.pi * k) ** 0.6 * min(1.0, abs(self.flight.end.x() - self.flight.start.x()) / 160)
+        t = now - self.flight.began
+        landing = ease((k - 0.78) / 0.2)
+        return self.act("look", 0.0, lean=lean, turn=lean * 1.4, body=lean * 0.9, tilt=-lean * 0.38, left=hang(mix(30, 44, landing)),
+                        right=hang(mix(30, 44, landing)), knees=0.3 * (1 - landing), lids=eyes("happy"), look=(2.0 * way, 1.6 * landing),
+                        antenna=-lean * 1.1, head_y=0.6 * math.sin(t * 6))
+
+    def says(self, now: float) -> Say | None:
+        """What its card says now."""
+        t = now - self.began
+        if self.part == "needs":
+            return peeknews.needs_say(self.waiting, self.needs, look.RED, names=self.names and now - max(self.newest, self.began) < CARD_S,
+                                      short=True)
+        if self.part in NOTES and self.notes and t < SAID.get(self.part, NOTES[self.part]) - 0.3:
+            return self.notes[0][1]
+        return None
 
     def step(self) -> None:
-        self.life.advance(0.0)
-        if self.climb:
-            done = min(1.0, self.climb / CLIMB)
-            if self.up and not self.life.calm:
-                past = CLIMB_UP + BOUNCE
-                self.lift = (past * bitmoves.ease(done / OVER) if done < OVER
-                             else past - BOUNCE * bitmoves.ease((done - OVER) / (1 - OVER)))
-            elif self.up:
-                self.lift = CLIMB_UP * bitmoves.ease(done)
+        """A frame: everything a little on, drawn, and the timer stopped once nothing moves any more."""
+        now = self.time()
+        if self.flight is not None:
+            self.fly(now)
+            return
+        self.turn_to(now)
+        if self.part == "needs" and not self.leaving and now - self.called >= CALL_S - 0.05 and not self.calm() and self.high > LOW - 8:
+            self.called = now
+        self.frame, goal, moving = self.pose(now)
+        if self.still():
+            self.body.snap(self.frame.pose)
+            self.high, self.speed = goal, 0.0
+        elif self.leaving:
+            self.body.step(self.frame.pose)
+            k = (now - self.began) / DOWN_S
+            self.high = self.speed + 5 * math.sin(math.pi * min(1.0, k / 0.4)) - (self.speed - GONE) * max(0.0, (k - 0.2) / 0.8) ** 2
+        else:
+            self.body.step(self.frame.pose)
+            soft = 1.0 if self.calm() else 0.58 if goal > LOW else 0.8
+            self.high, self.speed = spring(self.high, self.speed, goal, 17.0, soft)
+        resting = not self.leaving and abs(self.high - goal) < 0.12 and abs(self.speed) < 1.5
+        if resting:
+            self.high, self.speed = goal, 0.0
+        if self.leaving:
+            if now - self.began >= DOWN_S:
+                self.out_of_sight()
+                return
+        else:
+            moving = self.talk(now) or moving
+        self.shape()
+        self.update()
+        if moving or self.leaving or not resting or not (self.body.settled or self.still()):
+            self.run(bitpet.FRAME_MS)
+        else:
+            self.ticker.stop()
+            self.nudger.start(self.next_ms(now))
+
+    def fly(self, now: float) -> None:
+        """A frame in the air; there, it lets itself down and catches the edge."""
+        spot = self.spot()
+        self.half = not self.half
+        if self.half:
+            self.frame = self.in_the_air(now)
+            self.body.step(self.frame.pose)
+        if spot is None or self.flight.share(now) >= 1.0:
+            self.flight, self.high, self.speed, self.began = None, UP + 5, 0.0, now
+            if spot is not None:
+                self.settle_in(spot)
+        else:
+            self.settle_in(spot)
+        self.shape()
+        self.update()
+        self.run(bitpet.FRAME_MS if self.flight is None else FLIGHT_MS)
+
+    def run(self, every: int) -> None:
+        self.nudger.stop()
+        if self.ticker.interval() != every:
+            self.ticker.setInterval(every)
+        if not self.ticker.isActive():
+            self.ticker.start()
+
+    def talk(self, now: float) -> bool:
+        """Its card, or the list under the pointer, over it; whether one of them is on its way in or out."""
+        spot = self.spot()
+        free = (self.screen_now or QGuiApplication.primaryScreen()).availableGeometry()
+        out = bitpet.SPRITE_W // 2 + NOTE_OUT
+        where = (spot.x() - out if self.left else spot.x() + out, spot.y() - (CARD_UP if self.part != "stopped" else CARD_UP - 14),
+                 self.left, free)
+        shown = self.says(now)
+        listed = None
+        if self.on_it and (shown is None or self.part == "needs"):
+            listed = (peeknews.needs_say(self.waiting, self.needs, look.RED, names=self.names, short=False) if self.part == "needs"
+                      else peeknews.rest_say(self.working))
+        self.list.say(listed, *where)
+        self.bubble.say(shown if listed is None else None, *where)
+        if listed is not None:
+            self.bubble.much = 0.0  # one in the other's place
+        more = self.list.step(self.still() or shown is not None)
+        return self.bubble.step(self.still()) or more
+
+    def next_ms(self, now: float) -> int:
+        """Still: how long till something is next to happen."""
+        t = now - self.began
+        waits = []
+        if self.part == "needs":
+            if not self.calm():
+                waits.append(self.called + CALL_S - now)
+            if self.names and (left := CARD_S - (now - max(self.newest, self.began))) > 0:
+                waits.append(left)
+        elif self.part in NOTES:
+            waits += [left for left in (SAID.get(self.part, NOTES[self.part]) - 0.3 - t, NOTES[self.part] - t) if left > 0]
+        elif self.part == "night" and not self.calm():
+            waits.append(40.0 - t % 40.0)
+        if now < self.glance[2]:
+            waits.append(self.glance[2] - now)
+        elif self.part == "quiet" or (self.part == "needs" and not self.still()):
+            waits.append(self.rng.randint(*bitpet.BLINK_MS) / 1000)
+        return max(20, round(1000 * min(waits, default=60.0)) + 5)
+
+    def nudge(self) -> None:
+        """Still for a while: a blink, or a look to a side; and whatever was due."""
+        now = self.time()
+        if not self.still() and self.part in ("quiet", "needs") and now >= self.glance[2]:
+            if self.part == "quiet" and not self.calm() and not self.on_it and self.rng.random() < 0.4:
+                self.glance = (self.rng.choice((-2.8, 2.8)), self.rng.uniform(-1.0, 0.6), now + self.rng.uniform(0.9, 1.7))
             else:
-                self.lift = CLIMB_UP * (1 - bitmoves.ease(done))
-            self.climb += 1
-            if done >= 1.0:
-                self.climb = 0
-                self.lift = CLIMB_UP if self.up else 0.0
-                if self.up and self.life.waiting:
-                    self.life.call()  # up on the edge: a call
-        self.draw()
-        self.go()
+                self.body.blink()
+        self.step()
 
-    def blink(self) -> None:
-        if self.life.resting():
-            self.life.blink()
-        self.go()
+    # --- the pointer -----------------------------------------------------------------------------
 
-    def call(self) -> None:
-        if self.up and self.life.waiting and not self.climb and self.life.action in bitpet.STILL:
-            self.life.call()
-        self.go()
+    def point(self, on: bool) -> None:
+        """The pointer came onto Bit or its list, or left it: the list stays a moment, to get from one to the other."""
+        if not on:
+            self.linger.start(LINGER_MS)
+            return
+        self.linger.stop()
+        if not self.on_it and self.isVisible() and self.flight is None and not self.leaving:
+            self.on_it = True
+            self.step()
+
+    def unpoint(self) -> None:
+        self.on_it = False
+        if self.isVisible() and not self.leaving:
+            self.quiet_since = self.time()
+            self.step()
+
+    def pick(self, session: str) -> None:
+        if session:
+            self.on_it = False
+            self.opened.emit(session)
+            self.step()
+        else:
+            self.forward.emit()
+
+    def enterEvent(self, event: QEvent) -> None:
+        self.point(True)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self.point(False)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or self.leaving or not self.on_bit(event.position().toPoint()):
+            event.ignore()
+            return
+        (self.wrapped if self.part == "week" else self.forward).emit()
 
     # --- drawn -----------------------------------------------------------------------------------
 
-    def draw(self) -> None:
-        """Bit as its life has it, as far up as it climbed (what is below its window's bottom, the taskbar's edge,
-        out of sight); its shape its pixels in sight. Up and calling: its bubble over it."""
-        key, pixmap = self.sprites.get(self.life.picture(self.accent), ratio=self.devicePixelRatioF())
-        top = self.height() - PEEK_SHOW - round(self.lift)
-        if key != self.key or top != self.top:
-            self.key, self.pixmap, self.top = key, pixmap, top
-            shape = self.sprites.mask(key).translated(0, top).intersected(QRegion(self.rect()))
-            self.setMask(shape)
-            self.update()
-        if self.up and not self.climb and self.life.waiting and self.isVisible():
-            self.bubble.say(needing(self.life.waiting), self.on_screen(), self.left)
-        else:
-            self.bubble.hide()
+    def drawn(self) -> QImage:
+        image = QImage(self.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        p = QPainter(image)
+        self.draw(p)
+        p.end()
+        return image
 
-    def on_screen(self) -> QRect:
-        """Bit's picture on the screen (its bubble goes over it, still while its arms move)."""
-        return QRect(self.mapToGlobal(QPoint(0, self.top)), QSize(bitpet.SPRITE_W, bitpet.SPRITE_H))
+    def on_bit(self, at: QPoint) -> bool:
+        """Whether Bit is there, or its hands, not the clear part of its window."""
+        return self.rect().contains(at) and self.drawn().pixelColor(at).alpha() > 40
+
+    def shape(self) -> None:
+        """Where a clear part of a window takes the click: the window in Bit's own shape, its soft edge with it."""
+        if sys.platform == "win32":
+            return
+        own = QRegion(QBitmap.fromImage(self.drawn().createAlphaMask()))
+        self.setMask(own | own.translated(1, 0) | own.translated(-1, 0) | own.translated(0, 1) | own.translated(0, -1))
+
+    def draw(self, p: QPainter) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        frame = bitart.Frame(bitart.themed(self.body.show(self.frame.pose), self.accent), self.frame.effects)
+        wide, over, _under = AIR
+        p.save()
+        if self.flight is not None:
+            now = self.time()
+            k, way = self.flight.share(now), 1 if self.flight.end.x() >= self.flight.start.x() else -1
+            p.translate(wide, over)
+            bitfine.paint(p, frame, 1.0, jet=(1.12 if k < 0.8 else 0.8, round(now * bitpet.FPS) % 4, way), shadow=False)
+        else:
+            p.setClipRect(QRectF(0, 0, 2 * wide, over))
+            p.translate(wide, over + UP - 1 - self.high)
+            bitfine.paint(p, frame, 1.0, shadow=self.high > UP - 2)
+        p.restore()
+        if self.flight is None:
+            self.draw_hands(p, ease((41 - self.high) / 9) if self.high > 12 else 0.0)
+
+    def draw_hands(self, p: QPainter, much: float) -> None:
+        """Its two hands on the taskbar's edge, holding on."""
+        if much <= 0.02:
+            return
+        wide, over, _under = AIR
+        for side in (-1, 1):
+            x, y = wide + side * 25, over + 1.5 - 7 * (1 - much)  # down onto it, and up off it
+            p.save()
+            p.setOpacity(much)
+            p.setClipRect(QRectF(0, 0, 2 * wide, over + 6.5))
+            box(p, QRectF(x - 6.5, y - 4.6, 13, 9.6), 4.6, "#0e1117")
+            box(p, QRectF(x - 5.3, y - 3.4, 10.6, 7.2), 3.6, "#d6dbe1")
+            box(p, QRectF(x - 5.3, y - 3.4, 10.0, 5.4), 2.7, "#fcfdff")
+            for finger in (-1.7, 1.7):
+                p.fillRect(QRectF(x + finger - 0.35, y - 0.4, 0.7, 3.4), QColor("#aeb7c2"))
+            p.restore()
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        if self.pixmap is not None:
-            painter = QPainter(self)
-            painter.drawPixmap(bitfine.around(QRect(0, self.top, bitpet.SPRITE_W, bitpet.SPRITE_H)), self.pixmap)
-            painter.end()
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.mask().contains(event.position().toPoint()):
-            self.forward.emit()
-        else:
-            event.ignore()
+        p = QPainter(self)
+        self.draw(p)
+        p.end()

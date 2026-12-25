@@ -2129,16 +2129,18 @@ def test_minimised_or_in_the_tray_bit_peeks_by_the_clock_told_what_bit_here_is_a
     qapp.processEvents()
     by_clock = shown.peek
     assert by_clock is not None and by_clock.isVisible() and shown.pet.peek is by_clock
-    assert (by_clock.life.working, by_clock.life.waiting) == (shown.pet.life.working, shown.pet.life.waiting)
+    assert (by_clock.working, by_clock.waiting) == (shown.pet.life.working, shown.pet.life.waiting + shown.pet.life.asking)
     shown.pet.set_mood(0, shown.pet.life.waiting + 1)
-    assert by_clock.up and by_clock.life.waiting == shown.pet.life.waiting  # the news passed on
+    assert by_clock.waiting == shown.pet.life.waiting  # the news passed on
     by_clock.forward.emit()  # a click on it
     qapp.processEvents()
-    assert not shown.isMinimized() and shown.isVisible() and not by_clock.isVisible()
+    assert not shown.isMinimized() and shown.isVisible()
+    wait(qapp, lambda: not by_clock.isVisible(), 5)  # down behind the taskbar's edge
     shown.to_tray()
     assert not shown.isVisible() and by_clock.isVisible()
     shown.come_forward()
-    assert shown.isVisible() and not by_clock.isVisible()
+    assert shown.isVisible()
+    wait(qapp, lambda: not by_clock.isVisible(), 5)
     shown.showNormal()
     shown.bit_key()
     shown.bit_key()
@@ -2150,6 +2152,35 @@ def test_minimised_or_in_the_tray_bit_peeks_by_the_clock_told_what_bit_here_is_a
     assert by_clock.isVisible()
     shown.close()
     assert shown.peek is None and shown.pet.peek is None and not by_clock.isVisible()
+
+
+def test_bit_by_the_clock_says_who_needs_you_with_names_on_and_opens_the_tab_or_wrapped(qapp, window, monkeypatch):
+    """Settings ▸ Names at the taskbar, off unless turned on: who needs you, in the colours they have in Space. A click on
+    one goes to its tab; one on the week's present to Wrapped, and Bit in the window brings no second one."""
+    monkeypatch.setattr(peek, "busy", lambda: False)
+    shown = window()
+    read(qapp, shown)
+    assert not shown.names_action.isChecked()
+    shown.showMinimized()
+    qapp.processEvents()
+    by_clock = shown.peek
+    assert by_clock.needs == () and not by_clock.names
+    shown.names_action.trigger()
+    needing = bitpet.wanting(shown.snap.sessions.values(), shown.snap.hidden)
+    assert by_clock.names and [who.session for who in by_clock.needs] == needing and needing
+    assert all(who.name and who.words for who in by_clock.needs)
+    gone = []
+    monkeypatch.setattr(shown.front, "go_to_tab", lambda session: gone.append(session.session_id))
+    by_clock.opened.emit(needing[0])
+    assert gone == needing[:1] and shown.isMinimized()
+    opened = []
+    monkeypatch.setattr(shown, "wrapped_key", lambda: opened.append(True))
+    shown.pet.present()
+    assert [part for part, _say, _since in by_clock.notes] == ["week"]
+    by_clock.wrapped.emit()
+    assert opened == [True] and not shown.isMinimized() and shown.pet.gift_due is None
+    shown.names_action.trigger()
+    assert not by_clock.names
 
 
 def test_bit_knows_what_the_sessions_do_after_each_reading(qapp, window):

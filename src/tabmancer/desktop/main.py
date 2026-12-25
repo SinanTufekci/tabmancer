@@ -143,6 +143,7 @@ from . import (
     newsession,
     panelpeople,
     peek,
+    peeknews,
     taskbar,
     teamgraph,
     teamkeysdialogs,
@@ -286,6 +287,9 @@ CLEAN_UP = "Free disk space…"
 CLEAN_UP_TIP = f"Old sessions to the {diskclean.BIN}, biggest first, as tabmancer cleanup does"
 CLEAN_UP_DEMO = "Not in the demo: its sessions are made up"
 # Settings ▸ Wake idle members for team messages: wakehook, a hook of each Claude Code member's
+PEEK_NAMES = "Names at the taskbar"
+PEEK_NAMES_TIP = ("While the window is away, Bit's card at the taskbar says who needs you and what for, over your other "
+             "programs. Off: how many need you, no names.")
 WAKING = "Wake idle members for team messages"
 WAKING_TIP = (f"A Claude Code member of a team that sits idle wakes when a message comes for it: a turn of its own, at most "
               f"{wakehook.MOST} an hour until you write to it. Never one you stopped with Esc. Members opened from now on")
@@ -1136,6 +1140,13 @@ class MainWindow(QMainWindow):
         self.waking.setStatusTip(WAKING_TIP)
         self.waking.triggered.connect(self.set_waking)
         settings.addAction(self.waking)
+        self.names_action = QAction(PEEK_NAMES, self)
+        self.names_action.setCheckable(True)
+        self.names_action.setChecked(peeknews.names_on())
+        self.names_action.setToolTip(PEEK_NAMES_TIP)
+        self.names_action.setStatusTip(PEEK_NAMES_TIP)
+        self.names_action.triggered.connect(self.set_names)
+        settings.addAction(self.names_action)
         shortcut = QAction(SHORTCUT, self)
         windows = shortcut_offered()
         shortcut.setToolTip(SHORTCUT_TIP if windows and not self.demo else
@@ -1235,12 +1246,15 @@ class MainWindow(QMainWindow):
         self.selected, self.preselected = self.selected & listed, self.preselected & listed
         self.front.live(snap)  # what changed is said and lit, one open after all unticked (Engine.live)
         asked = bitpet.questions(snap.sessions.values(), snap.hidden)
+        self.tell_peek()
         self.pet.set_mood(*bitpet.mood(snap.sessions.values(), snap.hidden),  # calls while one needs you, but for
                           asking=sum(VM.needs_attention(snap.sessions[sid]) for sid in asked))  # a question
         new = self.pet.set_questions(asked, {s.session_id for s in snap.sessions.values() if s.exit is Exit.RUNNING},
                                      self.spot_of)
         for session_id in bitpet.stopped(before.sessions, snap.sessions, snap.hidden) if before is not None else ():
             self.pet.stopped(partial(self.spot_of, session_id), session_id)
+            if self.peek is not None:
+                self.peek.stopped(snap.sessions[session_id])
         if new:
             self.free_bit()
             words = self.front.question_of(new[0]) if len(new) == 1 else f"{len(asked)} are asking you"
@@ -3041,9 +3055,47 @@ class MainWindow(QMainWindow):
         if away and self.peek is None:
             self.peek = peek.Peek(self.accent)
             self.peek.forward.connect(self.come_forward)
+            self.peek.opened.connect(self.peek_picked)
+            self.peek.wrapped.connect(self.peek_wrapped)
+            self.tell_peek()
             self.pet.set_peek(self.peek)
         if self.peek is not None:
-            self.peek.set_away(away, self.screen())
+            self.tell_peek()
+            place = self.normalGeometry()  # where the window was: Bit comes from there
+            self.peek.set_away(away, self.screen(), QPoint(place.center().x(), place.top() + round(place.height() * 0.7)))
+
+    def tell_peek(self) -> None:
+        """Who needs you and who is at work, for Bit by the clock, with the faces and colours they have in Space."""
+        snap = self.snap
+        if self.peek is None or snap is None:
+            return
+        names = peeknews.names_on()
+        listed = [s for sid, s in snap.sessions.items() if sid not in snap.hidden]
+        needs = [snap.sessions[sid] for sid in bitpet.wanting(listed)] if names else []
+        self.peek.know(peeknews.needing(needs, partial(panelpeople.faces_for, self.teams.space, snap)),
+                       bitpet.at_work(listed), names)
+
+    def peek_picked(self, session_id: str) -> None:
+        """A click on one that needs you, in Bit's list by the clock: its tab."""
+        session = self.snap.sessions.get(session_id) if self.snap is not None else None
+        if session is not None:
+            self.front.go_to_tab(session)
+
+    def peek_wrapped(self) -> None:
+        """A click on the week's present by the clock: the window, and Wrapped."""
+        self.pet.gift_due = None  # taken here: Bit in the window brings no second one
+        self.come_forward()
+        self.wrapped_key()
+
+    def set_names(self, on: bool) -> None:
+        """Settings ▸ Names at the taskbar: who needs you and what for, on Bit's card there."""
+        if not peeknews.set_names(on):
+            self.names_action.setChecked(peeknews.names_on())
+            self.say(NOT_SAVED, 8)
+            return
+        self.tell_peek()
+        self.say("While the window is away, Bit's card says who needs you and what for, over your other programs." if on else
+                 "While the window is away, Bit's card says how many need you, no names.", 7)
 
     # --- the window -------------------------------------------------------------------------------
 
