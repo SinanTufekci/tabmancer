@@ -88,8 +88,8 @@ def fallback_event(session: Session, who: str) -> Event:
 
 
 def question_of(session: Session) -> str:
-    """The question of a session whose state does not tell of it: Codex's and Antigravity's stay 'busy' while they ask."""
-    return session.asks if viewmodel.needs_attention(session) and viewmodel.state_of(session)[2] else ""
+    """The question an open session has for you, a plan to approve among them; "" for a permission, or none."""
+    return session.asks if viewmodel.needs_attention(session) else ""
 
 
 def session_events(old: Session | None, fresh: Session, who: str = "") -> list[Event]:

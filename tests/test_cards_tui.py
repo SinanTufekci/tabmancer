@@ -40,6 +40,19 @@ async def test_one_two_three_show_what_each_card_counts(fake_home, tmp_path, mon
         assert shown(app) == everything and app.is_running
 
 
+async def test_another_clis_question_is_in_the_number_the_card_filters_by(fake_home, tmp_path, monkeypatch):
+    shop(fake_home, tmp_path, monkeypatch, api_open=False)
+    app = SessionPicker(days=14)
+    async with app.run_test(size=(150, 44)) as pilot:
+        await loaded(pilot, app)
+        counted = []
+        monkeypatch.setattr(app.cards["card-waiting"], "show", lambda count, **_: counted.append(count))
+        app.sessions["one"].cli, app.sessions["one"].asked = "codex", "Auth method"  # 'busy' still
+        app.update_dashboard()
+        await pilot.press("2")
+        assert shown(app) == {"lead-1", "one"} and counted[-1] == 2
+
+
 async def test_a_click_on_a_card_is_the_same_and_tokens_opens_the_stats(fake_home, tmp_path, monkeypatch):
     shop(fake_home, tmp_path, monkeypatch, api_open=False)
     app = SessionPicker(days=14)

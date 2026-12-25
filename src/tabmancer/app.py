@@ -1310,14 +1310,14 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
     def update_dashboard(self) -> None:
         sessions = self.in_sight()  # what is hidden is not counted either
         open_now = [s for s in sessions if s.exit is Exit.RUNNING]
-        waiting = [s for s in open_now if state_of(s)[2] < 2]
+        waiting = [s for s in open_now if VM.urgency(s) < 2]  # as its card filters (counted_by)
         to_continue = [s for s in sessions if s.exit is not Exit.RUNNING and s.status in INTERRUPTED]
         # Beside each number, what it counts: the open ones by what they are doing, and
         # the projects of the ones waiting for you and of the ones to continue.
         doing: dict[tuple[str, str, int], int] = {}
         for session in open_now:
             key = state_of(session)
-            if key[2] < 2:  # needs you is waiting for you too; the table tells them apart
+            if VM.urgency(session) < 2:  # needs you is waiting for you too; the table tells them apart
                 key = LIVE_STATES["idle"]
             doing[key] = doing.get(key, 0) + 1
         ranked = sorted(doing.items(), key=lambda item: item[0][2])
@@ -1335,7 +1335,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         signs = {key: ("±" if state.changed else "") + ("↑" if state.ahead else "") for key, state in self.git.items()}
         self.projects.show_projects(sessions, {s.session_id for s in waiting}, signs)
         self.mascot.set_mood(working=sum(s.live_state.lower() in SPINNING for s in open_now),
-                             waiting=sum(state_of(s)[2] == 0 for s in open_now))
+                             waiting=sum(map(VM.needs_attention, open_now)))
 
     @work(thread=True, exclusive=True, group="tokens")
     def refresh_tokens(self) -> None:

@@ -262,7 +262,7 @@ def test_another_clis_question_is_told_once_in_its_words(cli):
     assert done.kind == alerts.DONE
 
 
-def test_the_toast_has_another_clis_question_in_its_words():
+def test_the_toast_has_a_question_in_its_words():
     asks = s("a", cli="codex", asked="Auth method")
     other = s("b", cli="agy", cwd="C:/work/blog", asked="Which one?")
     assert alerts.toast_words([asks], lambda _: "") == ("shop asks: Auth method?", "Title a")
@@ -270,5 +270,15 @@ def test_the_toast_has_another_clis_question_in_its_words():
         "2 sessions need your input", "shop asks: Auth method?, blog asks: Which one?")
     assert alerts.toast_words([asks, s("c", "idle", cwd="C:/work/api")], lambda _: "") == (
         "2 sessions want you back", "shop asks: Auth method?, api (finished)")
-    claude = s("d", "waiting", waits_for="input needed", asked="Auth method")
-    assert alerts.toast_words([claude], lambda _: "") == ("shop: needs you", "Title d")  # by its state, as ever
+
+
+@pytest.mark.parametrize(("state", "waits", "asked", "said"), [
+    ("waiting", "input needed", "Auth method", "shop asks: Auth method?"),
+    ("waiting", "input needed", "", "shop asks you something"),
+    ("permission", "permission prompt", "plan ready", "shop: plan ready, your OK?"),
+    ("permission", "permission prompt", "", "shop: needs your OK"),
+    ("blocked", "", "", "shop: needs you")])
+def test_a_claude_session_says_what_it_asks_in_its_note_and_its_toast(state, waits, asked, said):
+    turned = s("a", state, waits_for=waits, asked=asked)
+    event, = alerts.session_events(s("a"), turned)
+    assert event.note.words == said and alerts.toast_words([turned], lambda _: "") == (said, "Title a")
