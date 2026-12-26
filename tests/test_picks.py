@@ -138,3 +138,13 @@ def test_a_new_agy_session_gets_the_chains_model_and_no_effort(asked):
 def test_an_agy_resume_is_left_as_it_was():
     launch = Launch("x", "C:/work", Mode.RESUME, "abc", cli="agy")
     assert picks.fresh(launch, Pick("opus")) is launch
+
+
+def test_a_list_looks_at_the_file_once(monkeypatch):
+    picks.remember("one", picks.Pick("opus"))
+    looks, real = [], picks._stamp
+    monkeypatch.setattr(picks, "_stamp", lambda: looks.append(1) or real())
+    with picks.read_once():
+        assert [picks.recall("one").model for _ in range(5)] == ["opus"] * 5 and len(looks) == 1
+        picks.remember("one", picks.Pick("sonnet"))
+    assert picks.recall("one").model == "sonnet"  # read anew after it

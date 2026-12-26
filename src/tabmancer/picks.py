@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -239,6 +241,20 @@ def _load() -> dict[str, dict]:
     return found
 
 
+_this_thread = threading.local()  # .found: the picks as read_once found them
+
+
+@contextmanager
+def read_once() -> Iterator[None]:
+    """The file looked at once for all that is asked in here, by this thread: for a list with a row a session."""
+    before = getattr(_this_thread, "found", None)
+    _this_thread.found = _load()
+    try:
+        yield
+    finally:
+        _this_thread.found = before
+
+
 def remember(session_id: str, pick: Pick) -> None:
     picks = dict(_load())
     picks[session_id] = {"model": pick.model, "effort": pick.effort, "cap": pick.cap,
@@ -254,6 +270,8 @@ def remember(session_id: str, pick: Pick) -> None:
 
 def recall(session_id: str, picks: dict[str, dict] | None = None) -> Pick:
     """What a session was opened with by tabmancer; an empty Pick for any other session."""
+    if picks is None:
+        picks = getattr(_this_thread, "found", None)
     found = (_load() if picks is None else picks).get(session_id) or {}
     effort, cap = str(found.get("effort") or ""), str(found.get("cap") or "")
     advisor = str(found.get("advisor") or "")

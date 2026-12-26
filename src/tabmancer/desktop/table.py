@@ -260,7 +260,8 @@ class Table(QTreeView):
         if asked.keys() - self.asked.keys() or any(asked[key].token != one.token for key, one in self.asked.items() if key in asked):
             self.settled = self.clock() + DEAF
         self.asked = asked
-        before, self.drawn = self.drawn, listrows.rows(listing, words, asked)
+        with picks.read_once():  # not once a row
+            before, self.drawn = self.drawn, listrows.rows(listing, words, asked)
         keys = [key for key, _ in listed]
         same, high = keys == self.keys, [row.height for row in self.drawn]
         moved = not same or high != [row.height for row in before]
