@@ -521,7 +521,7 @@ class TopHud(GlassCard):
         self.filter_pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.filter_pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.filter_pill.setFont(look.ui_font(8.2, bold=True))
-        self.filter_pill.setToolTip("Click to clear active filter")
+        self.filter_pill.setToolTip("Click to clear the filters, then the ticks")
         self.filter_pill.setStyleSheet(
             f"QPushButton {{ background: {look.RAISED}; color: {accent};"
             f" border: 1px solid #383842; border-radius: {r}px; padding: 2px 7px; }}"

@@ -816,7 +816,7 @@ class MainWindow(QMainWindow):
         self.canvas.list_view_requested.connect(self.pick_view)
         self.canvas.team_start_requested.connect(self._start_team_by_name)
         self.canvas.menu_requested.connect(self.open_canvas_menu)
-        self.canvas.clear_filters_requested.connect(self.clear_filters)
+        self.canvas.clear_filters_requested.connect(self.clear_pill)
         self.canvas.accounts_requested.connect(self.accounts_key)
         self.canvas.top_hud.limit_clicked.connect(self.continue_key)
         self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
@@ -897,7 +897,7 @@ class MainWindow(QMainWindow):
         self.info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # gives way first
         self.pills = text_label("", self.accent, 9.5)  # what the list is narrowed to: with the list
         self.pills.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.pills.setToolTip("Click to clear filters")
+        self.pills.setToolTip("Click to clear the filters, then the ticks")
         self.pills.installEventFilter(self)
         self.account = AccountsLabel()  # a click: A
         self.account.clicked.connect(self.accounts_key)
@@ -1366,13 +1366,13 @@ class MainWindow(QMainWindow):
 
     def shown(self) -> list[Session]:
         """The sessions shown: the terminal dashboard's list over the same filters (the open ones alone,
-        by what they do, in the live view)."""
+        by what they do, in the live view; in Space, where Live is not in sight, all of them)."""
         snap = self.snap
         if snap is None:
             return []
         return VM.visible(snap.sessions.values(), lambda s: s.session_id in snap.hidden, show_hidden=self.show_hidden,
                           text=self.words, said_in=self.said_in, project=self.project, card=self.card,
-                          live=self.view == "live")
+                          live=self.view == "live" and not self.in_canvas_space())
 
     def said_in(self) -> set[str]:
         if self.finder is None or self.snap is None:
@@ -1403,6 +1403,10 @@ class MainWindow(QMainWindow):
         self.canvas.layout_huds()
         self.drawer.set_in_space(self.in_canvas_space())
         self.show_pills()
+        if self.view == "live" and self.snap is not None:  # Live lists the open ones alone, Space has them all
+            shown = self.shown()
+            self.teams.space.set_search_matches({s.session_id for s in shown} if self.words.strip() else None)
+            self.count_heads(shown)
         before, self.canvas_was = self.canvas_was, mode
         if mode == "space" and before == "list" and self.snap is not None and (row := self.picked_in_list()):
             self.row_to_space(row)
@@ -1854,7 +1858,7 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.MouseButtonRelease:
             if watched is self.pills and self.pills.text():
-                self.clear_filters()
+                self.clear_pill()
                 return True
             if watched is self.usage and self.usage.text():
                 self.stats_key()
@@ -2008,6 +2012,14 @@ class MainWindow(QMainWindow):
             self.canvas.top_hud.search_input.blockSignals(False)
             self.canvas.layout_huds()
         self.refilter()
+
+    def clear_pill(self) -> None:
+        """A click on the bar's words: what the list is narrowed to goes; with nothing but ticks said there, those
+        (never both at once: the ticks may be a choice of yours, made one by one)."""
+        if self.narrowed():
+            self.clear_filters()
+        elif self.selected:
+            self.flip(set(self.selected))
 
     def index_words(self) -> None:
         """What was said in each session, read on a thread of its own (only what was added since the last
