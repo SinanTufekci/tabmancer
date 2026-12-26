@@ -521,7 +521,7 @@ def test_one_that_watches_tells_no_wrapped_whatever_runs_it(monkeypatch):
     monkeypatch.setattr(wrapped, "due", WRAPPED_DUE)
     monkeypatch.setattr(toast, "enabled", lambda: True)
     told: list = []
-    monkeypatch.setattr(wrapped, "told", lambda now=None: told.append(now))
+    monkeypatch.setattr(wrapped, "told", lambda now=None: told.append(now) or True)
     front = Front()
     eng = made(front)
     eng.clock = lambda: datetime(2026, 11, 27, 13, 0)  # a Friday afternoon: due

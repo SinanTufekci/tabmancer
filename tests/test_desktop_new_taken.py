@@ -46,6 +46,6 @@ def test_a_team_of_that_name_made_meanwhile_is_kept_and_yours_is_not_made(qapp, 
     QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
     qapp.processEvents()
     assert said(shown) == ("made-up-team was not made: a team named made-up-team was made meanwhile. "
-                           "Give yours another name.")
+                           "Give yours another name. What you typed is kept: T has it again.")
     assert look.AMBER in shown.bit_line.styleSheet() and teams.load()["made-up-team"] == other
     assert not world.tabs and shown.new_team_shown is None

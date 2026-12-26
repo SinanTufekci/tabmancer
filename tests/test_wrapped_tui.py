@@ -99,7 +99,7 @@ async def test_on_friday_the_dashboard_says_the_week_is_ready_once(fake_home, mo
 
     told = []
     monkeypatch.setattr(wrapped, "due", lambda now=None: not told)
-    monkeypatch.setattr(wrapped, "told", lambda now=None: told.append(True))
+    monkeypatch.setattr(wrapped, "told", lambda now=None: told.append(True) or True)
     app = SessionPicker(days=14)
     async with app.run_test(size=(160, 50)) as pilot:
         await pilot.pause(0.2)
