@@ -190,7 +190,7 @@ tabmancer wrapped --show --share x   # or bluesky, threads, instagram
 | `v` | from Space to the List, or back (`[` folds the projects and the tokens away, or brings them back) |
 | `/` | find by project, title, or anything said in a session |
 | `n` | unified New session / New team dialog: pick projects, improve prompt (`Ctrl+E`), or let the cross-CLI router (`Ctrl+R`) choose Session or Team, CLI and models |
-| `T` | the teams: in the window the Teams panel, and `T` again (or its New team button) opens the unified dialog in Team mode; in the terminal dashboard their list |
+| `T` | the teams: in the window Space (in Classic Panels the Teams panel), and `T` again starts a new one; in the terminal dashboard their list |
 | `h` | hand a session over to a fresh one; on a team, the whole team (twice) |
 | `c` | continue the sessions stopped at a usage limit |
 | `u` | stats; `5` all time, `p` one project |

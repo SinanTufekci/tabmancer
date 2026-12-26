@@ -40,6 +40,9 @@
 - **What you do at a head is done to that one.** `Close`, `x` and `f` there acted on the sessions ticked in the List, `s` and `h` on the
   whole team, and with the Board as the list's view a member's menu was its team's, `Close team` in it. The keys, the menu
   and the buttons are for the one whose name stands at the right side now; for the team, click its name first.
+- **The keys in Space are for the head with the ring**, else the team in focus, else what the preview shows. `E`, `1`, `2`, `3` or
+  `Space` moved them unseen onto another: `E` on a member and `x` twice closed its whole team's tabs. `j` and `Ctrl+K` go to the
+  head there, and a key with nobody picked says so.
 - A right click after a menu that a drop had opened no longer runs into an error.
 - **What a session of no team says flies as it is sent.** To a team's member it was seen once that one had read it, up to twelve
   seconds later, and between two sessions of no team it never flew. The link between them stays, as between teams.
@@ -108,6 +111,9 @@
 - **The days of your stats are safe.** While their file could not be read for a moment, as when a virus scanner holds it, they were
   all written over by today's. Now nothing is written then, and a broken file is put aside as `history-broken.json`.
 - The list is made in a third of the time with many sessions (1,000: 25 ms, it was 72).
+- After a restart the ticked sessions open in the list's order; they came up in any. In Live, `Enter` and `x` are for the row they
+  are on, not for closed sessions ticked out of its sight.
+- Up next says until when a limit holds, and that it lifted; Bit says how many more than three it stopped.
 - `↓` goes from the search box to the list in the canvas window too.
 - **New session: `Enter` opens the project you are on.** It opened the one that came ticked. The window ticks nothing by
   itself any more; ticks you make win, and the foot names them. They come back after a look at Team.
