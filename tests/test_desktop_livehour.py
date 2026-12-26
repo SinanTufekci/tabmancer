@@ -351,6 +351,24 @@ def test_what_you_missed_is_told_once_with_bit_and_put_away(live):
     assert shown.away is None  # the same while away is not told again
 
 
+def test_bit_is_not_in_the_line_while_something_else_shows_it(live, monkeypatch):
+    shown, drawn, free = live(hour=the_hour(away=missed())), [], [False]
+    shown.bit_free = lambda: free[0]
+    monkeypatch.setattr(livehour.bitfine, "paint", lambda *_a, **_k: drawn.append(True))
+    for motion in ("full", "off"):
+        shown.set_motion(motion)
+        for free[0] in (False, True):
+            shown.tick(time.monotonic())
+            drawn.clear()
+            shown.grab()
+            assert bool(drawn) == free[0], motion
+
+
+def test_a_wait_that_just_began_says_no_time(live):
+    away = H.Away(ago(41), ago(0), (H.Missed("tests-1", ago(0.5), H.NEEDS),))
+    assert live(hour=the_hour(away=away)).missed[0][0].words == "waits for your OK"
+
+
 def test_what_is_done_keeps_its_room_beside_those_that_wait(live):
     alone = {f"n{n}": running(f"n{n}", "blocked") for n in range(12)}
     away = H.Away(ago(41), ago(1), (*(H.Missed(key, ago(20), H.NEEDS) for key in alone), H.Missed("mine", ago(4), H.WAITING)))

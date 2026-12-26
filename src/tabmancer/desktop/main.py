@@ -749,6 +749,7 @@ class MainWindow(QMainWindow):
         self.table.ticking.connect(self.tick_key)
         self.last_hour.picked.connect(self.list_moved)
         self.last_hour.bit_here.connect(self.bit_in_live)
+        self.last_hour.bit_free = lambda lent=self.pet.lent: not lent - {"live"}  # one Bit: not while Loading has it
         for listed in (self.board, self.table, self.last_hour):
             listed.menu.connect(self.pick_menu)
             listed.open_requested.connect(self._double_click_open)

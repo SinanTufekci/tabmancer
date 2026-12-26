@@ -528,7 +528,9 @@ def news_of(away: Away, keys: Collection[str], now: float) -> list[News]:
         if one.session not in keys:
             continue
         if one.what in (NEEDS, ASKS):
-            words = f"waits {WAITED[one.what]}, {short(now - one.at)}" if one.still else f"waited {WAITED[one.what]}"
+            words = f"waits {WAITED[one.what]}" if one.still else f"waited {WAITED[one.what]}"
+            if one.still and now - one.at >= 60:
+                words += f", {short(now - one.at)}"
         else:
             words = "at its limit" if one.what == LIMIT else "is done"
         out.append(News(one.session, words, LINE.get(one.what, LINE[WAITING])[0] if one.still else look.QUIET, one))

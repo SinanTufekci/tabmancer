@@ -124,6 +124,8 @@ class LiveHour(QAbstractScrollArea):
         self.cross = QRectF()
         self.calls: list[tuple[str, QRectF]] = []  # who needs you out of sight, at the edges
         self.bit_beat, self.bit_stands = 0, False
+        self.bit_free: Callable[[], bool] = lambda: True  # nothing else shows Bit now (Loading, a small window)
+        self.bit_seen = True
         self.bit_stood = QRect()  # where it stood last: it goes from there
         self.runs = QTimer(self)
         self.runs.setInterval(FRAME_MS)
@@ -611,7 +613,7 @@ class LiveHour(QAbstractScrollArea):
 
     def draw_bit(self, p: QPainter) -> None:
         box = self.bit_box()
-        if box.isEmpty():
+        if box.isEmpty() or not self.bit_free():
             return
         moves = self.motion == "full"
         action = "wave" if moves and self.bit_beat < WAVES else "idle"
@@ -1017,6 +1019,9 @@ class LiveHour(QAbstractScrollArea):
                 self.redraw_lane(session)
             self.flash = {sid: until for sid, until in self.flash.items() if until > self.clock()}
         self.now = seconds
+        if self.bit_stands and self.bit_seen != self.bit_free():  # it comes to the line, or is lent elsewhere
+            self.bit_seen, self.bit_beat = not self.bit_seen, 0
+            self.viewport().update(self.bit_box())
         if self.motion == "off":
             return
         self.beat += 1
