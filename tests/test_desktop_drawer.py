@@ -197,6 +197,8 @@ def test_team_in_space_promotes_start_rest_and_extra_actions(qapp, side):
     # List mode on an open team keeps "Focus in Teams" (Enter) as primary and adds Add members + Edit goal
     side.set_in_space(False)
     side.set(snap, VM.TEAM_CARD + "shop", None, why)
+    lead_line = side.crew.lines[0]
+    assert lead_line.face.name == "lead" and lead_line.ink == lead_line.face.tint != ACCENT  # the accent is for what is picked
     assert side.offered[0] == ("Enter", drawer.TEAM_ENTER_BUTTON)
     assert {k for k, _ in side.offered} >= {"Enter", "s", "a", "g", "Del"}
     primary_list = [b.property("key") for b in side.made if b.property("primary")]

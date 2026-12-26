@@ -722,11 +722,17 @@ class Drawer(QScrollArea):
 
     def say_messages(self, snap: DashSnapshot, name: str, state: teams.TeamState, me: str | None = None) -> None:
         """Over Space the lanes are its members' faces, in the team's one colour; beside the table, the table's."""
-        colours = teamwords.colours(state.team, self.accent)
-        crew = {face.name: face for face in self.faces_of(snap, VM.TEAM_CARD + name)} if self.in_space else {}
+        faces = {face.name: face for face in self.faces_of(snap, VM.TEAM_CARD + name)}
+        colours, crew = self.colours_of(state, faces), faces if self.in_space else {}
         if crew:
             colours = {who: crew[who].tint if who in crew else colour for who, colour in colours.items()}
         self.history.set(name, state.said, colours, me=me, faces=crew)
+
+    @staticmethod
+    def colours_of(state: teams.TeamState, faces: Mapping[str, Face]) -> dict[str, str]:
+        """The members' colours; the lead's is the team's own (its face's), not the window's: that is for what is picked."""
+        lead = state.team.lead
+        return teamwords.colours(state.team, faces[lead.name].tint if lead is not None and lead.name in faces else look.TEXT)
 
     def show_team(self, snap: DashSnapshot, name: str, *, in_space: bool | None = None) -> None:
         view = next((team for team in snap.view.teams if team.name == name), None)
@@ -739,7 +745,7 @@ class Drawer(QScrollArea):
         for member in view.members:
             crew.setdefault(member.name, Face(member.name, member.cli, live=member.state not in ("closed", "not-started"),
                                                key=f"{name}/{member.name}"))
-        colours = teamwords.colours(state.team, self.accent)
+        colours = self.colours_of(state, crew)
         open_now = VM.members_open(state, snap.sessions)  # as the list has them, the count its row goes by
         words = teamwords.team_detail(state, state.tokens(snap.session_tokens), self.accent, open_now)
         self.nothing.hide()
