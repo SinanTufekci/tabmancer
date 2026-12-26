@@ -43,6 +43,7 @@
 - **The keys in Space are for the head with the ring**, else the team in focus, else what the preview shows. `E`, `1`, `2`, `3` or
   `Space` moved them unseen onto another: `E` on a member and `x` twice closed its whole team's tabs. `j` and `Ctrl+K` go to the
   head there, and a key with nobody picked says so. From the List to Space the row's own head has the ring.
+  When the head picked goes by itself, the keys stay with its session; they went to its whole team.
 - `g` on a member opens its team's goal, and `a` in Space no longer ticks sessions that show no tick there.
 - A right click after a menu that a drop had opened no longer runs into an error.
 - **What a session of no team says flies as it is sent.** To a team's member it was seen once that one had read it, up to twelve
