@@ -54,9 +54,10 @@ _PROTECTED = re.compile(rf"(?<![\w.-])(?:{'|'.join(map(re.escape, PROTECTED))})(
 _WORKTREE = re.compile(r"/\.claude/worktrees/[^/\s\"']+")  # a session's own copy of the project: not protected
 _OWN = re.compile(r"(?:appdata\W*|roaming/|\.config/)tabmancer\b|tabmancer/(?:asking|hooks|config\.json)")
 
-_ENDS = re.compile(r"""  # one look over the whole command
-      \|\s*(?:\S*/)?(?:ba|z|da|k)?sh\b | \|\s*(?:iex|invoke-expression|pwsh|powershell)\b
-    | \|\s*(?:python|node|perl|ruby)[\d.]*\s*-?\s*(?:$|[;|&\n])
+_ENDS = re.compile(r"""  # one look over the whole command: what comes down a pipe is run
+      \|&?\s*(?:\w+=\S*\s+)*(?:(?:[^\s|;&]*/)?(?:env|sudo|nohup|exec|command|time)\s+(?:(?:-\S+|\w+=\S*)\s+)*)*
+      (?:(?:[^\s|;&]*/)?(?:ba|z|da|k)?sh\b | (?:iex|invoke-expression|pwsh|powershell)\b
+         | (?:[^\s|;&]*/)?(?:python|node|perl|ruby)[\d.]*\s*(?:-(?=\s)|-?\s*(?:$|[;|&\n])))
     """, re.VERBOSE)
 _ALONE = re.compile(r"""  # in one part of it
       \b(?:rmdir|rd|del|erase|shred|sdelete|truncate|mkfs|diskpart|vssadmin|bcdedit)\b | \bformat\s+[a-z]:
@@ -64,12 +65,18 @@ _ALONE = re.compile(r"""  # in one part of it
     | \b(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|taskkill|pkill|killall|stop-process)\b
     | \bkill\s+- | \b(?:icacls|takeown|cacls)\b | \b(?:sudo|doas|runas|su)\s | \breg(?:\.exe)?\s+delete\b
     | \b(?:iex|invoke-expression)\b | \beval\s | \s-enc(?:odedcommand)?\b | \bdelete\s+from\b
-    | \b(?:drop|truncate)\s+(?:table|database|schema)\b | \bnpm\s+unpublish\b
+    | \b(?:drop|truncate)\s+(?:table|database|schema)\b | \b(?:dropdb|dropuser)\b
+    | (?<![\w.-])(?:rm|unlink)(?=[\s"')]|$) | \bscriptblock\]::create\b | \bstop-service\b
+    | \b(?:npm|pnpm|yarn|cargo|uv|poetry|flit|hatch)\s+(?:un)?publish\b | \btwine\s+upload\b | \bgem\s+push\b
     """, re.VERBOSE)
 _DROPS = (r"\b(?:clean|restore|filter-(?:branch|repo)|stash\s+(?:drop|clear)|reflog\s+(?:expire|delete)|worktree\s+remove)\b"
           r"|--prune")
 _TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one part of it
-    (r"(?<![\w-])rm\b", r"\s-{1,2}\w*[rf]"),
+    (r"(?:^|[\s/(\"'])(?:(?:ba|z|da|k)?sh|source|\.|python[\d.]*|node|perl|ruby)\s",  # a script from the net, run at once
+     r"(?:[<$]\(|`)\s*(?:curl|wget)\b"),
+    (r"\brsync\b", r"\s--(?:del\b|delete|remove-source-files)"),
+    (r"\brobocopy\b", r"\s/(?:mir|purge|move?)\b"),
+    (r"\bcrontab\b", r"\s-\w*r"),
     (r"\bdd\b", r"\bof="),
     (r"\bfind\b", r"\s-(?:delete|exec|execdir)\b"),
     (r"\b(?:chmod|chown|chgrp)\b", r"\s-{1,2}\w*r"),
@@ -78,8 +85,9 @@ _TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one p
     (r"\bgit\b", r"\b(?:checkout|switch)\b", r"\s(?:--|\.|-f|--force|--discard-changes)(?:\s|$)"),
     (r"\bgit\b", r"\b(?:branch|tag|update-ref)\b", r"\s(?:-\w*d|--delete)\b"),
     (r"\bgit\b", _DROPS),
-    (r"\bdocker\b", r"\s(?:prune|rm|rmi)\b|\bdown\b"),
-    (r"\b(?:kubectl|gh)\b", r"\bdelete\b"),
+    (r"\b(?:docker|podman)\b", r"\s(?:prune|rm|rmi)\b|\bdown\b"),
+    (r"\b(?:kubectl|gh|helm|gcloud|az)\b", r"\b(?:delete|uninstall)\b"),
+    (r"\baws\b", r"\s(?:rb|delete-|terminate-)|\s--delete\b"),
     (r"\b(?:terraform|tofu|pulumi)\b", r"\bdestroy\b"))]
 
 
