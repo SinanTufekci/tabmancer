@@ -312,6 +312,13 @@ def test_laid_out_for_another_room_it_has_your_words_and_what_was_read_and_no_pr
     assert not card.yes.isEnabled() and small.contains(card.geometry())
 
 
+def test_a_command_that_stood_there_whole_is_at_its_beginning_in_a_smaller_room(card, hooks):
+    shown(card, hooks.asks("s", command="\n".join(f"echo step {n}" for n in range(16))))
+    assert card.text.verticalScrollBar().maximum() == 0
+    card.follow(HEAD, QRect(10, 50, 460, 330))
+    assert card.text.verticalScrollBar().maximum() > 0 == card.text.verticalScrollBar().value()
+
+
 def test_it_says_that_the_files_name_goes_on(card, hooks):
     shown(card, hooks.asks("s", "Write", file_path="C:/demo/" + "/".join(["folder with a long name"] * 40) + "/run.py", content="x"))
     assert not card.yes.isEnabled() and "name" in card.line.text()

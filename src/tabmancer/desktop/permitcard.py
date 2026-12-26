@@ -282,7 +282,7 @@ class PermitCard(BesideCard):
         for text, (value, end, seen) in zip([text for text in (self.text, self.where) if text is not None], were, strict=True):
             text.seen = seen
             bar = text.verticalScrollBar()
-            bar.setValue(bar.maximum() if value >= end else value * bar.maximum() // end)
+            bar.setValue(bar.maximum() if value >= end > 0 else value * bar.maximum() // max(1, end))  # one that stood there whole: its beginning
         self.look_down()
         self.refresh()
 
