@@ -137,14 +137,25 @@ def meet(states: Iterable, keep: bool = True) -> None:
         load(tries=1)
     for state in states:
         team = state.team
-        news = BOOK.meet(team.name, team.created, [m.name for m in team.members]) or news
-        for m in team.members:
-            BOOK.dress(team.name, m.name, m.focus, m.lead)
+        news = _greeted(team) or news
         for who, session in state.sessions.items():
             if session is not None:
                 BOOK.members[session.session_id] = f"{team.name}/{who}"
     if news and keep and not _unread:
         merge_json(FILE, teams=BOOK.told())
+
+
+def greet(team, keep: bool = True) -> None:
+    """A team (teams.Team) that was made this moment, before the first reading with it."""
+    if _greeted(team) and keep and not _unread:
+        merge_json(FILE, teams=BOOK.told())
+
+
+def _greeted(team) -> bool:
+    news = BOOK.meet(team.name, team.created, [m.name for m in team.members])
+    for m in team.members:
+        BOOK.dress(team.name, m.name, m.focus, m.lead)
+    return news
 
 
 def crew_of(team: str, members: Iterable, joined: Iterable[str] = ()) -> dict[str, Own]:
