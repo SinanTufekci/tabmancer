@@ -4,15 +4,17 @@ state a face shows, the second line of a session with something to say, a team's
 
 from __future__ import annotations
 
+import functools
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
-from .. import rowwords
+from .. import permits, rowwords
 from .. import viewmodel as VM
-from ..asking import Asking
+from ..asking import Asking, Permit
+from ..permits import Runs
 from ..sessions import INTERRUPTED, NO_WORDS, Exit, Session
 from .graphspace import plain_words
 
@@ -38,6 +40,9 @@ LABELS = re.compile(r"(?:Edit|Read|Run|Search|Web) (?=\S)")
 SENT = re.compile(r"Msg\b")
 
 
+WANTS_H = 8  # its buttons stand clear of the title over them and of the red words beside it
+
+
 # --- what a row says --------------------------------------------------------------------------------------
 
 
@@ -53,6 +58,9 @@ class Second:
     short: str = ""  # a question's own short name, for little room
     options: tuple[str, ...] = ()  # its answers, where a click on one can give it
     session: str = ""  # whose question it is
+    wants: Permit | None = None  # what your OK can be given for from here, its own request (words, what: as it has them)...
+    runs: Runs = ()  # ...what it shows of it, with marks for what does not show by itself...
+    whole: bool = False  # ...and whether that is all of it
 
 
 @dataclass(frozen=True)
@@ -140,8 +148,24 @@ def options_of(asked: Asking | None) -> tuple[str, ...]:
     return tuple(option.label.removesuffix(RECOMMENDED) for option in options)
 
 
-def second_of(session: Session, state: str, asked: Asking | None = None, who: str = "") -> Second | None:
+@functools.lru_cache(maxsize=64)
+def wanted(permit: Permit, who: str = "") -> Second:
+    """What it wants your OK for, never from what it was last seen to do: a command with Claude's words for it, or the file
+    it would change (words: how), from its project's folder on when it is in there."""
+    told = permits.written(permit)
+    runs, words = told.row, "".join(text for text, _ in told.note)
+    if permits.file_of(permit.tool, permit.input):
+        words, here = told.verb, permit.cwd.replace("\\", "/").rstrip("/") + "/"
+        if len(here) > 1 and runs and runs[0][0].replace("\\", "/").casefold().startswith(here.casefold()):
+            runs = tuple(run for run in ((runs[0][0][len(here):], runs[0][1]), *runs[1:]) if run[0])
+    return Second("needs", words, "".join(text for text, _ in runs), who, session=permit.session_id, wants=permit,
+                  runs=runs, whole=told.whole)
+
+
+def second_of(session: Session, state: str, asked: Asking | None = None, who: str = "", wants: Permit | None = None) -> Second | None:
     """What there is to say under its title; None where its row says it all already."""
+    if state == "needs" and wants is not None:
+        return wanted(wants, who)
     if state == "asks":
         if asked is not None and asked.questions:
             first = asked.questions[0]
@@ -194,17 +218,19 @@ def crew_of(listing: rowwords.Listing, name: str) -> list[tuple[Head, Session | 
 
 
 def session_row(listing: rowwords.Listing, key: str, session: Session, cells: tuple[rowwords.Cell, ...],
-                asked: Asking | None = None, *, last: bool = False) -> Row:
+                asked: Asking | None = None, *, last: bool = False, wants: Permit | None = None) -> Row:
     """A lone session's row, or a member's under its team's."""
     team, name = listing.grouped.members.get(key, ("", "")) if not listing.live else ("", "")
     state, opened = state_of(session), session.exit is Exit.RUNNING
-    second = second_of(session, state, asked) if opened else None
+    second = second_of(session, state, asked, wants=wants) if opened else None
     state_of_team = listing.team_states.get(team)
     lead = state_of_team.team.lead if state_of_team is not None else None
     if team:
         height = (TOLD_H if second is not None else MEMBER_H) + (FOOT + GAP if last else 0)
     else:
         height = OPEN_H if opened else EARLY_H
+    if second is not None and second.wants is not None:
+        height += WANTS_H
     mark, status = status_of(session, state, cells[rowwords.COLUMNS.index("status")])
     context = cells[rowwords.COLUMNS.index("mode" if listing.live else "exit")]
     crowded = opened and any("%" in words and style != rowwords.MUTED for words, style in context)
@@ -216,7 +242,7 @@ def session_row(listing: rowwords.Listing, key: str, session: Session, cells: tu
 
 
 def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ...],
-             asked: Mapping[str, Asking]) -> Row:
+             asked: Mapping[str, Asking], wants: Mapping[str, Permit] | None = None) -> Row:
     """A team's: folded its heads, and one line, of the member that needs you or asks, if any does."""
     name = key.removeprefix(rowwords.TEAM_ROW)
     crew, folded = crew_of(listing, name), name not in listing.unfolded
@@ -228,7 +254,7 @@ def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ..
                     key=lambda one: (RANK[one[0].state], VM.in_turn(one[1])), default=None)
         if calls is not None:
             head, session = calls
-            second = second_of(session, head.state, asked.get(head.session), head.name)
+            second = second_of(session, head.state, asked.get(head.session), head.name, (wants or {}).get(head.session))
     calling = [s for h, s in crew if counts and h.opened and h.state == counts[0][0] and s is not None]
     since = VM.waited(min(calling, key=VM.in_turn)) if calling else ""  # how long the first of them has
     state = counts[0][0] if counts else "stopped" if any(h.state == "stopped" for h in heads) else "closed"
@@ -238,12 +264,14 @@ def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ..
 
 
 def rows(listing: rowwords.Listing, words: Callable[[str, Session | None], rowwords.RowWords] | None = None,
-         asked: Mapping[str, Asking] | None = None, today: date | None = None) -> list[Row]:
+         asked: Mapping[str, Asking] | None = None, today: date | None = None,
+         wants: Mapping[str, Permit] | None = None) -> list[Row]:
     """The List's rows from the top. words: a row's, where the window has its own (Table.show_rows), else rowwords';
-    asked: the questions that can be answered from here (asking.waiting), by session. The words are whole."""
+    asked: the questions that can be answered from here (asking.waiting), by session; wants: what your OK can
+    be given for from here. The words are whole."""
     listing = replace(listing, width=WHOLE)
     words = words or (lambda key, session: rowwords.row(listing, key, session))
-    asked, today = asked or {}, today or datetime.now().date()
+    asked, wants, today = asked or {}, wants or {}, today or datetime.now().date()
     listed = rowwords.keys(listing)
     group, named = listing.grouped.groups[0][0] if listing.grouped.groups else "", ""
     out: list[Row] = []
@@ -254,11 +282,11 @@ def rows(listing: rowwords.Listing, words: Callable[[str, Session | None], rowwo
             out.append(Row(key, "group", cells, GROUP_H))
             continue
         if session is None:
-            row = team_row(listing, key, cells, asked)
+            row = team_row(listing, key, cells, asked, wants)
         else:
             team = listing.grouped.members.get(key, ("",))[0]
             after = listed[at + 1][0] if at + 1 < len(listed) else ""
-            row = session_row(listing, key, session, cells, asked.get(key),
+            row = session_row(listing, key, session, cells, asked.get(key), wants=wants.get(key),
                               last=bool(team) and not listing.live and listing.grouped.members.get(after, ("",))[0] != team)
         if group == "rest" and not listing.live and row.kind != "member":
             times = [session.last_active] if session is not None else [

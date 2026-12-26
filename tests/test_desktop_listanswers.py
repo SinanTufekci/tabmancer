@@ -3,6 +3,7 @@ clicked is what is given, once, and never by a click that was meant for somethin
 
 import importlib
 import os
+import uuid
 
 import pytest
 
@@ -20,8 +21,8 @@ from test_desktop_main import read, window, world  # noqa: F401
 from test_desktop_table import Clock, qapp, running, shown_of, shown_table  # noqa: F401
 
 from tabmancer import asking
-from tabmancer.asking import Asking, Option, Question
-from tabmancer.desktop import listdraw, table
+from tabmancer.asking import Asking, Option, Permit, Question
+from tabmancer.desktop import listdraw, listrows, table
 from tabmancer.desktop.listanswers import ListAnswers
 from tabmancer.sessions import INPUT_NEEDED
 
@@ -212,3 +213,60 @@ def test_only_the_left_button_let_go_gives_an_answer(listed, told):
     assert told.given == []
     QTest.mouseRelease(listed.viewport(), LEFT, pos=spot)
     assert len(told.given) == 1
+
+
+# --- what your OK is wanted for: drawn, and Allow once only where all of it stands there ---------------------
+
+
+def wanting(shown, tool="Bash", **given) -> tuple[str, list[str]]:
+    """What stands in the row of the session that wants your OK, its request being this, and its buttons."""
+    permit = Permit(uuid.uuid4().hex, "needs", 0.0, tool, given or {"command": "npm test"}, "C:/demo")
+    shown.wants = lambda: {"needs": permit}
+    shown.show_rows()
+    at = shown.keys.index("needs")
+    row, box, end = shown.drawn[at], shown.box(at), shown.places["exit"].left
+    assert row.second.wants is permit and row.height == listrows.OPEN_H + listrows.WANTS_H
+    made = listdraw.answers(row, box, shown.places)
+    first, _ = listdraw.lines(row, box)
+    assert all(b.top() >= first + 11 and b.bottom() <= box.bottom() and b.right() <= end for _, b in made)
+    runs = listdraw.allowing(row.second, shown.places, listdraw.end_of(row, shown.places))[1]
+    return "".join(text for text, _ in runs), [words for words, _ in made]
+
+
+BOTH = [listdraw.ALLOW, listdraw.REFUSE]
+
+
+@pytest.fixture
+def wants(qapp, shown_table):  # noqa: F811
+    snap = test_desktop_table.world()
+    snap.sessions["needs"] = running("needs", "waiting", title="Ship them", waits_for="permission prompt")
+    shown = shown_table(snap)
+    shown.set(snap, shown_of(snap))
+    return shown
+
+
+@pytest.mark.parametrize("wide", [900, 1300])
+def test_allow_once_stands_only_beside_the_whole_of_what_is_wanted(wants, qapp, wide):  # noqa: F811
+    wants.resize(wide, 600)
+    qapp.processEvents()
+    assert wanting(wants) == ("npm test", BOTH)
+    assert wanting(wants, command="npm test", description="Runs the tests") == ("npm test", BOTH)
+    for given in ({"command": "npm test && " * 40}, {"command": "npm test\nnpm run send"}, {"command": "npm test" + " " * 90 + "&& npm run send"},
+                  {"command": "npm t\u200best"}, {"command": "npm test", "run_in_background": True}):
+        assert wanting(wants, **given)[1] == [listdraw.LOOK], given
+    assert wanting(wants, "Edit", file_path="C:\\demo\\src\\cart.py", old_string="a", new_string="b") == ("src\\cart.py", [listdraw.LOOK])
+    assert wanting(wants, "Write", file_path="C:/demo-two/cart.py", content="a") == ("C:/demo-two/cart.py", [listdraw.LOOK])  # not in its project
+
+
+def test_no_letter_of_a_command_beside_allow_once_is_ever_cut(wants):
+    allowed = 0
+    for long in range(4, 200, 3):
+        there, buttons = wanting(wants, command="x" * long)
+        assert there == "x" * long or buttons == [listdraw.LOOK]
+        allowed += buttons == BOTH
+    assert 0 < allowed < 66
+
+
+def test_what_it_was_last_seen_to_do_never_stands_beside_allow_once(wants):
+    wants.sessions[wants.keys.index("needs")].last_action = "Run npm run send"
+    assert wanting(wants) == ("npm test", BOTH)
