@@ -2627,6 +2627,33 @@ def test_space_hears_where_the_minimap_stands(qapp, window):
     assert small.geometry().topLeft() == graph.mapFrom(shown.canvas, small.pos())  # the two count from the same corner
 
 
+def test_esc_puts_an_empty_search_away_before_it_closes_the_window(qapp, window, monkeypatch):
+    shown = window()
+    read(qapp, shown)
+    shown.apply_workspace("canvas", save=False)
+    shown.canvas.set_mode("space")
+    closed, field = [], shown.canvas.top_hud.search_input
+    with monkeypatch.context() as only_here:  # the window has to close for real before it is let go
+        only_here.setattr(shown, "close", lambda: closed.append(True))
+        shown.find_words()
+        qapp.processEvents()
+        assert field.isVisible()
+        shown.back()
+        assert closed == [] and not field.isVisible()
+        shown.activateWindow()
+        assert QTest.qWaitForWindowActive(shown)  # only an active window's fields hear that the keys go
+        shown.find_words()
+        field.clearFocus()  # as a click on the ground does: it folds by itself
+        assert not field.isVisible()
+        shown.canvas.top_hud.open_search()
+        field.setText("login")
+        shown.back_to_board()
+        shown.back()
+        assert closed == [] and not field.isVisible() and shown.words == ""
+        shown.back()
+        assert closed == [True]
+
+
 def test_space_counts_every_session_after_live_which_counts_the_open_ones(qapp, window):
     shown = window()
     read(qapp, shown)
