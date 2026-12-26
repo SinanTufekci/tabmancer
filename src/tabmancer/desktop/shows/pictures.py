@@ -3,6 +3,7 @@ installed (Qt's essential modules write no video), else a GIF of how it ends."""
 
 from __future__ import annotations
 
+import atexit
 import queue
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ WIDE, STORY = "wide", "tall"
 FILM_FPS, GIF_FPS = 30, 20
 HOLD, LAST = 1.1, 3.0  # seconds a scene stands in the film once it has said its word, and the end does
 GIF_SCALE = 0.5
+FULL = 20 << 20  # bytes free: less than a film may take
 AT_ONCE = 0.004  # seconds of drawing between two of the window's own turns: a frame or so, and the show beside it stays smooth
 
 
@@ -39,8 +41,10 @@ def picture(show: Show, shape: str = WIDE) -> QImage:
     image = QImage(*(POST if shape == WIDE else TALL), QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.black)
     p = painter(image)
-    (show.post if shape == WIDE else show.tall)(p)
-    p.end()
+    try:
+        (show.post if shape == WIDE else show.tall)(p)
+    finally:  # a picture let go of with its painter at work takes the whole program down with it
+        p.end()
     return image
 
 
@@ -49,9 +53,11 @@ def still(show: Show, at: float, now: float, scale: float = 1.0) -> QImage:
     image = QImage(round(STAGE[0] * scale), round(STAGE[1] * scale), QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.black)
     p = painter(image)
-    p.scale(scale, scale)
-    show.paint(p, at, now)
-    p.end()
+    try:
+        p.scale(scale, scale)
+        show.paint(p, at, now)
+    finally:
+        p.end()
     return image
 
 
@@ -119,6 +125,10 @@ def colours(images: list[QImage], most: int = 256) -> list[Colour]:
     return [tuple(min(255, ((key >> shift & 31) << 3) + 4) for shift in (10, 5, 0)) for key in picked] or [(0, 0, 0)]
 
 
+def not_written(folder: Path) -> str:
+    return "ffmpeg could not write it" + (": the disk is full" if shutil.disk_usage(folder).free < FULL else "")
+
+
 class Filming(QObject):
     """The film drawn a few frames at a time between the window's own turns, and written on a thread of its own.
     done: where it is and what it is, or the words of what went wrong."""
@@ -138,6 +148,9 @@ class Filming(QObject):
         self.ready: queue.Queue[QImage | None] = queue.Queue(maxsize=12)
         self.over = threading.Event()  # nothing more is wanted
         self.finished_: tuple[Path | None, str] | None = None
+        self.broke = ""  # why a frame could not be drawn
+        self.said = -1  # the percent told last
+        self.run_: subprocess.Popen | None = None
         self.thread_ = threading.Thread(target=self.write, daemon=True, name="tabmancer-film")
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.draw)
@@ -145,26 +158,50 @@ class Filming(QObject):
     def start(self) -> None:
         self.thread_.start()
         self.timer.start(0)
+        atexit.register(self.end)
 
     def stop(self) -> None:
         """Given up, as when the window closes: what was written of it goes."""
         self.timer.stop()
         self.over.set()
 
+    def end(self, seconds: float = 1.0) -> None:
+        """tabmancer itself ends: what was written of the film goes first, and no ffmpeg stays behind."""
+        self.over.set()
+        self.thread_.join(seconds)
+        if self.thread_.is_alive() and self.run_ is not None:  # it takes nothing more, and the thread waits for it
+            self.run_.kill()
+            self.thread_.join(seconds)
+
     def draw(self) -> None:
         if self.finished_ is not None:
             self.timer.stop()
-            self.done.emit(*self.finished_)
+            path, what = self.finished_
+            self.done.emit(path, self.broke or what)
             return
+        if self.broke:
+            return  # the thread is at its end
+        try:
+            self.some()
+        except Exception as error:  # noqa: BLE001 - whatever it is, the window says it
+            self.broke = f"{type(error).__name__}: {error}"
+            self.over.set()
+
+    def some(self) -> None:
+        """As many frames as there is time and room for now."""
         until = time.perf_counter() + AT_ONCE
         while self.at <= len(self.frames) and not self.ready.full() and time.perf_counter() < until:
             if self.at == len(self.frames):
                 self.ready.put(None)
-                self.timer.setInterval(50)  # only waited for now
             else:
                 self.ready.put(still(self.show_, *self.frames[self.at], 1.0 if self.ffmpeg else GIF_SCALE))
             self.at += 1
-        self.went.emit(min(1.0, self.at / max(1, len(self.frames))))
+        # Only waited for now: the last word of it, or room for another where ffmpeg is the slower one.
+        self.timer.setInterval(50 if self.at > len(self.frames) else 15 if self.ready.full() else 0)
+        much = min(1.0, self.at / max(1, len(self.frames)))
+        if (percent := round(much * 100)) != self.said:
+            self.said = percent
+            self.went.emit(much)
 
     def come(self) -> Iterator[QImage]:
         while not self.over.is_set():
@@ -184,6 +221,8 @@ class Filming(QObject):
             while not self.ready.empty():  # the window's side may wait for room
                 self.ready.get_nowait()
             self.finished_ = (None, str(error))
+        finally:
+            atexit.unregister(self.end)  # it holds the film, and all its show has drawn
 
     def gif(self) -> tuple[Path | None, str]:
         images = list(self.come())
@@ -198,7 +237,7 @@ class Filming(QObject):
         folder.mkdir(parents=True, exist_ok=True)
         whole = folder / filename(self.story, self.name, kind="mp4")
         out = whole.with_name(f"{whole.stem}.part.mp4")  # one made before stays till this one is there
-        run = subprocess.Popen(
+        run = self.run_ = subprocess.Popen(
             [str(self.ffmpeg), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr0", "-s", f"{STAGE[0]}x{STAGE[1]}",
              "-r", str(self.fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "18",
              "-movflags", "+faststart", str(out)],
@@ -210,14 +249,16 @@ class Filming(QObject):
                 run.stdin.write(bytes(image.constBits()))
             run.stdin.close()
             run.wait(120)
-        except (OSError, subprocess.SubprocessError):
+        except BaseException as error:
             run.kill()
             run.wait()
             out.unlink(missing_ok=True)
+            if isinstance(error, OSError) and not self.over.is_set():  # it went away: "broken pipe" says that to nobody
+                return None, not_written(folder)
             raise
         if self.over.is_set() or run.returncode or not out.is_file():
             out.unlink(missing_ok=True)
-            return None, "stopped" if self.over.is_set() else "ffmpeg could not write it"
+            return None, "stopped" if self.over.is_set() else not_written(folder)
         try:
             out.replace(whole)
         except PermissionError:  # the one before is open in a player

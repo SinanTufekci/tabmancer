@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import card, share, wrapstory
+from .. import card, errorlog, share, wrapstory
 from ..actions import Note
 from ..wrapstory import MONTH, SHOWS, WEEK, Story
 from . import bitpet, faces, look, shows
@@ -46,7 +46,7 @@ RUSH = 6.0  # a click while a scene still plays: it runs to its stop this much q
 NOTE_COLOURS = {"information": look.TEXT, "warning": look.AMBER, "error": look.RED}
 READING = {WEEK: "Reading your week…", MONTH: "Reading your last four weeks…"}
 FIRST_TIME = "The first time it looks through all your weeks: about a minute."
-FAILED = "This could not be read"
+FAILED, UNSHOWN = "This could not be read", "This one could not be shown"
 EMPTY = {WEEK: "Nothing ran that week. It starts again on Friday.", MONTH: "Nothing ran in four weeks"}
 GO_ON, THE_END = "Click to go on", "The end   ·   R plays it again"
 SAID: dict[tuple[date, str], Story] = {}  # told already, by the last day and the period
@@ -67,6 +67,7 @@ class Stage(QWidget):
     """The show, as large as fits, on its two clocks."""
 
     moved = Signal()  # another scene, or this one has come to its stop
+    broke = Signal(str)  # a frame could not be drawn, and why
 
     def __init__(self, still: bool = False, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
@@ -184,11 +185,20 @@ class Stage(QWidget):
         p.setClipRect(box)
         p.translate(self.on_a_pixel(box.topLeft()))
         p.scale(box.width() / STAGE[0], box.height() / STAGE[1])
-        if self.play is not None:
-            self.play.paint(p, self.at, self.now)
-        else:
-            waiting.paint(p, waiting.STILL if self.still else self.now, self.words, self.more, self.mood)
-        p.end()
+        try:
+            if self.play is not None:
+                self.play.paint(p, self.at, self.now)
+            else:
+                waiting.paint(p, waiting.STILL if self.still else self.now, self.words, self.more, self.mood)
+        except Exception as error:
+            if self.play is None:
+                raise
+            self.play = None  # not tried again sixty times a second
+            errorlog.log_error("desktop.wrapped", error)
+            why = f"{type(error).__name__}: {error}"
+            QTimer.singleShot(0, self, lambda: self.broke.emit(why))
+        finally:  # a painter left at work takes the whole program down with it
+            p.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -289,6 +299,7 @@ class WrappedDialog(QDialog):
         self.scenes = Scenes(self.stage)
         self.strip = Strip(self.stage)
         self.stage.moved.connect(self.told_where)
+        self.stage.broke.connect(self.fell)
         self.stage.timer.timeout.connect(self.scenes.update)
         self.scenes.picked.connect(self.stage.go)
 
@@ -400,8 +411,18 @@ class WrappedDialog(QDialog):
 
     def begin(self, keep: bool = False) -> None:
         if self.story is not None:
-            play = self.made(self.show_key)(replace(self.story, names=self.names))
+            try:
+                play = self.made(self.show_key)(replace(self.story, names=self.names))
+            except Exception as error:  # noqa: BLE001 - as when it could not be read: said, and the other shows still there
+                errorlog.log_error("desktop.wrapped", error)
+                self.fell(f"{type(error).__name__}: {error}")
+                return
             self.stage.set(play, keep=keep and self.stage.scene < len(play.stops))
+
+    def fell(self, why: str) -> None:
+        """This show cannot be shown: said in its place; T, or a name at the top, takes another."""
+        self.stage.set(None, UNSHOWN, why, mood=waiting.FAILED)
+        self.told_where()
 
     def turn_to(self, key: str) -> None:
         if key != self.show_key:
@@ -459,22 +480,31 @@ class WrappedDialog(QDialog):
             return
         try:
             path = card.save_data(pictures.png(self.picture(shape)), pictures.filename(self.story, self.show_key, shape))
-        except OSError as error:
+        except Exception as error:  # noqa: BLE001 - a full disk, or a picture that could not be drawn
             self.say(Note(f"The picture was not saved: {error}", "error"))
             return
         self.say(Note(f"Saved in {path.parent.name}: {path.name}"))
 
     def copy(self) -> None:
-        if self.story is not None:
+        if self.story is None:
+            return
+        try:
             QGuiApplication.clipboard().setImage(self.picture())
-            self.say(Note("Copied: paste it where you share it."))
+        except Exception as error:  # noqa: BLE001
+            self.say(Note(f"The picture was not copied: {error}", "error"))
+            return
+        self.say(Note("Copied: paste it where you share it."))
 
     def film(self) -> None:
         """Made while you go on watching: a second film waits for the first."""
         if self.story is None or self.filming is not None:
             return
-        self.filming = pictures.Filming(self.made(self.show_key)(replace(self.story, names=self.names)), self.story,
-                                        self.show_key, self)
+        try:
+            show = self.made(self.show_key)(replace(self.story, names=self.names))
+        except Exception as error:  # noqa: BLE001
+            self.say(Note(f"The film was not made: {error}", "error"))
+            return
+        self.filming = pictures.Filming(show, self.story, self.show_key, self)
         self.filming.went.connect(lambda much: self.say(Note(f"Making the film… {round(much * 100)}%")))
         self.filming.done.connect(self.filmed)
         self.filming.start()
@@ -499,10 +529,10 @@ class WrappedDialog(QDialog):
             self.say(Note("The post's words are copied."))
             return
         shape = pictures.STORY if place.shape == "story" else pictures.WIDE
-        image = self.picture(shape)
         try:
+            image = self.picture(shape)
             path = card.save_data(pictures.png(image), pictures.filename(self.story, self.show_key, shape))
-        except OSError as error:
+        except Exception as error:  # noqa: BLE001
             self.say(Note(f"The picture was not saved: {error}", "error"))
             return
         QGuiApplication.clipboard().setImage(image)

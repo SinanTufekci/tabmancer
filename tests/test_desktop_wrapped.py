@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -15,6 +16,7 @@ from datetime import date
 from io import BytesIO
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -426,6 +428,19 @@ def test_a_disk_that_takes_nothing_is_said(window: Callable[..., Window], monkey
     assert "not saved" in says(w.dialog) and not alone
 
 
+def test_a_disk_that_is_full_half_way_leaves_the_picture_saved_before(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = card.save_data(b"the first", "a.png", tmp_path)
+    write = Path.write_bytes
+
+    def full(self: Path, data: bytes) -> int:
+        write(self, data[:3])
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(Path, "write_bytes", full)
+    with pytest.raises(OSError, match="No space"):
+        card.save_data(b"the second", "a.png", tmp_path)
+    assert list(tmp_path.iterdir()) == [before] and before.read_bytes() == b"the first"
+
+
 def test_the_places_it_is_shared_at(window: Callable[..., Window], alone: list[object], tmp_path: Path) -> None:
     w = window().open()
     menu = w.dialog.share_menu()
@@ -546,7 +561,86 @@ def test_an_ffmpeg_that_dies_on_the_way(window: Callable[..., Window], ffmpeg: t
     w = window().open()
     w.key("v")
     until(lambda: w.dialog.filming is None)
-    assert ffmpeg.runs[0].killed and "not made" in says(w.dialog)
+    assert ffmpeg.runs[0].killed and "ffmpeg could not write it" in says(w.dialog) and "gone" not in says(w.dialog)
+
+
+def test_a_full_disk_is_named(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ffmpeg.fails = True
+    monkeypatch.setattr(pictures.shutil, "disk_usage", lambda _: SimpleNamespace(free=4096))
+    w = window().open()
+    w.key("v")
+    until(lambda: w.dialog.filming is None)
+    assert "the disk is full" in says(w.dialog) and not list(tmp_path.iterdir())
+
+
+def test_a_slow_ffmpeg_does_not_keep_the_window_at_work(window: Callable[..., Window], ffmpeg: type[Ffmpeg], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ffmpeg, "write", lambda self, data: time.sleep(0.05))
+    w = window().open()
+    turns, words, draw, say = [], [], pictures.Filming.draw, w.dialog.say
+    monkeypatch.setattr(pictures.Filming, "draw", lambda self: (turns.append(1), draw(self)))
+    monkeypatch.setattr(w.dialog, "say", lambda note: (words.append(note.words), say(note)))
+    w.key("v")
+    QTest.qWait(700)
+    assert w.dialog.filming.ready.qsize() > 6 and len(turns) < 100  # it ran 25,000 times a second
+    assert len(words) == len(set(words))  # each percent once
+
+
+def test_a_frame_that_cannot_be_drawn_is_said_and_ends_the_film_alone(
+        window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = window().open()
+
+    def broken(self: Tiny, p: QPainter, at: float, now: float) -> None:
+        raise KeyError("a colour")  # its painter still at work: Qt ended the whole program here
+    w.key("v")
+    monkeypatch.setattr(Tiny, "paint", broken)
+    until(lambda: w.dialog.filming is None)
+    assert "KeyError" in says(w.dialog) and not list(tmp_path.glob("*.mp4"))
+    with pytest.raises(KeyError):
+        pictures.still(Tiny(demo.week()), 0.1, 0.1)
+
+
+@pytest.mark.parametrize("where", ["__init__", "paint", "post"])
+def test_a_show_that_cannot_be_drawn_is_said_and_the_next_one_still_plays(
+        window: Callable[..., Window], monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    w = window().open()
+    logged: list[str] = []
+    monkeypatch.setattr(wrapped.errorlog, "log_error", lambda where, error: logged.append(where))
+
+    def broken(*_: object) -> None:
+        raise ValueError("no colour")
+    with monkeypatch.context() as patched:
+        patched.setattr(Tiny, where, broken)
+        if where == "post":
+            for key in "sc":
+                w.key(key)
+                assert "no colour" in says(w.dialog)
+            assert w.stage.play is not None
+            return
+        w.key("t")
+        QTest.qWait(60)
+        assert (w.stage.words, w.stage.more) == (wrapped.UNSHOWN, "ValueError: no colour") and len(logged) == 1  # once, not every frame
+    w.key("t")
+    QTest.qWait(30)
+    assert isinstance(w.stage.play, Tiny) and w.stage.words == ""
+
+
+def test_tabmancer_ending_in_the_middle_of_a_film_leaves_nothing_of_it(ffmpeg: type[Ffmpeg], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    held = threading.Event()
+
+    def hangs(self: Ffmpeg, data: bytes) -> None:
+        Path(self.args[-1]).write_bytes(b"half")
+        held.wait(10)
+        raise BrokenPipeError("killed")
+    monkeypatch.setattr(ffmpeg, "write", hangs)
+    monkeypatch.setattr(ffmpeg, "kill", lambda self: held.set())
+    ends: list[Callable[[], None]] = []
+    monkeypatch.setattr(pictures.atexit, "register", ends.append)
+    monkeypatch.setattr(pictures.atexit, "unregister", ends.remove)
+    film = pictures.Filming(Tiny(demo.week()), demo.week(), "sky", folder=tmp_path)
+    film.start()
+    until(lambda: bool(list(tmp_path.iterdir())))
+    ends[0](0.3)
+    assert not film.thread_.is_alive() and not list(tmp_path.iterdir()) and not ends  # and nothing holds the film any more
 
 
 def test_a_film_made_before_stays_till_the_new_one_is_there(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path) -> None:

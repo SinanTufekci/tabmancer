@@ -377,5 +377,15 @@ def save(canvas: Canvas, name: str, folder: Path | None = None) -> Path:
 def save_data(data: bytes, name: str, folder: Path | None = None) -> Path:
     """A picture's bytes (a PNG, a GIF) in your Downloads (or the folder given)."""
     path = (folder or downloads()) / name
-    path.write_bytes(data)
+    part = path.with_name(f"{path.name}.part")  # one saved before stays whole till this one is, on a full disk too
+    try:
+        part.write_bytes(data)
+        try:
+            part.replace(path)
+        except PermissionError:  # the one before is open in a program that holds it
+            path = path.with_name(f"{path.stem}-{time.strftime('%H%M%S')}{path.suffix}")
+            part.replace(path)
+    except OSError:
+        part.unlink(missing_ok=True)
+        raise
     return path
