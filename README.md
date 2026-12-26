@@ -50,10 +50,8 @@ terminal (Textual), kept as it is: it gets fixes, not new features. `tabmancer` 
 when it is installed, else the terminal one; with neither, the commands work and `tabmancer` says
 how to add one.
 
-**Coming from 0.1.x?** The terminal dashboard moved into its extra in 0.2.0, so
-`uv tool upgrade tabmancer` leaves it out. `uv tool install "tabmancer[terminal]"` brings it
-back, or `uv tool install "tabmancer[desktop,terminal]"` if you have the window too (naming
-`terminal` alone would drop it); later upgrades keep the extras.
+Coming from 0.1.x, where the terminal dashboard came by itself:
+`uv tool install "tabmancer[desktop,terminal]"` brings it back; later upgrades keep the extras.
 
 It needs Python 3.10+ and Claude Code's `claude` on your PATH. Upgrade it with
 `uv tool upgrade tabmancer` (or `pipx upgrade tabmancer`): the dashboard says when a newer
@@ -69,91 +67,73 @@ installed (`tabmancer doctor` says when).
 
 ## What it does
 
-- **Space: your sessions and teams as a picture, plus Table, Board and Live views.** The window opens
-  into Space. Each session is a small face whose eyes say what it is at, each team its lead with the
-  members round it, in a colour you can choose. A face wears what its member does in the team (a helmet builds, goggles test, a
-  beret designs), and the one in the captain's hat leads. Drag anyone anywhere, or a whole team by its name: they stay where you put them. A link is wider
-  the more two said to each other and brighter the more recently, and
-  teams that talk to each other are joined by a line. Under a face stands what its session is doing, over
-  it how full its context is (amber at 75%, magenta at 85%), and a red ring with a `!` says that it needs your OK. Messages fly
-  from one to the other, between teams too. Pick sessions with the arrow keys, several with `Shift`, and
-  write to all of them at once; drag one onto another to tie them or make them a team, pin one in place,
-  or light up one project from the rail; `Ctrl+Z` undoes a link, a pin or a move. Round it stand your
-  projects with the faces of their open sessions, the week's tokens in a colour for each project, who is up
-  next, and the one you picked: what it wants of you, what you can do with it, and a box to write to it; and
-  zoom, Fit and a minimap. `v` switches between **Space** and **List**
-  (Table, Board or Live): in the Table a session is its face and a team one block of faces, with a second
-  line for what each wants, asks or runs, and a simple question's answers as buttons in its row. First-time users (and `Help ▸ Quick Tour…`) get a tour of five short cards.
-- **Shows what each one is doing.** Every open session, whichever terminal it is in: working,
-  waiting for you or needing you, the model and effort it runs on, and how full its context is —
-  with unified 8-cell quota bars for Claude Code, Codex and Antigravity side by side in the top
-  bar. `j` goes to the next session that needs you, and `Enter` on an open one goes to its tab.
-- **Brings your sessions back — across accounts too.** Closed before they were done, by you, a
-  reboot or a crash, they say how they ended (cut off, unanswered, at a usage limit, done) and wait
-  under TO CONTINUE. `Enter` opens them again where they left off, each in its own tab and folder
-  (teams in their own Windows Terminal window, lone sessions in their project's), and the ones cut
-  off mid-task are told to carry on. After a reboot the ones that were open start out ticked: one
-  `Enter` brings them all back. Configure multiple Claude Code profiles under `claude_accounts` in
-  `config.json` (or manage them in `A`) for per-account quota bars, cross-account resume, and
-  `allowed_folders` guardrails. Resume, fork or start fresh, per session.
-- **Gets past a usage limit.** Sessions stopped at a limit say when it lifts (including Antigravity
-  quota resets detected from session errors); `c` continues them all then, or right away once you
-  have switched to another account.
-- **One dialog for new sessions and mixed-CLI teams.** Press `n` (Session mode) or `T` / **New
-  team** (Team mode): describe what you want done, pick models and effort levels (including
-  dynamically discovered Antigravity models and efforts), `Ctrl+E` improves the prompt, and `Ctrl+R`
-  asks a single cross-CLI router (reading the project, active teams, enabled CLIs and live quotas)
-  whether a single session or a team fits best — mixing Claude Code, Antigravity and Codex in the
-  same team when appropriate.
+### See who does what
 
-![The New team dialog: a goal, the router's answer, and a line-up of Claude Code, Antigravity and Codex members](docs/new-dialog.png)
+**Space** is where the window opens: every session is a small face, every team its lead with the members round it.
 
-- **Runs teams with a live graph and living message animations.** Several sessions on one project
-  with an orchestrator, or as peers on related topics side by side, talking through tabmancer's
-  team bus: a message in a team is a comet along the link, one to another team a letter that takes on
-  that team's colour on the way, your own prompts (quick replies too) white pixels that
-  stand over the session as a heart, a tick or a smile and drop in, and mail nobody has read yet waits as a small letter at its member. A session that asks you
-  something has a speech bubble with its question, and one that tabmancer opened takes your answer right there. Also available as one folded row in **List** view (or
-  `tabmancer --terminal team watch` in the terminal).
+- The eyes say what it is at: working, reading, waiting for you, asleep. A red ring with a `!` needs your OK, a speech
+  bubble asks you something.
+- A member wears what it does: a helmet builds, goggles test, a beret designs. The one in the captain's hat leads.
+- Under a face stands what its session is doing, over it how full its context is. The bar above shows your plan limits for
+  Claude Code, Codex and Antigravity.
+- Messages fly from one to the other, between teams too, and what you write lands as white pixels.
+- Drag anyone, or a whole team by its name: they stay where you put them. Round it stand your projects, the week's
+  tokens, who is up next, and the session you picked with a box to write to it.
 
 ![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a session's question answered in a card beside it](docs/session-space.webp)
 
-![The List workspace: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
+`v` switches between Space and the **List**, which has three views:
 
-- **Live: the last hour, and what you missed.** Each open session has a lane: its face at "now", behind it what it
-  did, a red line where it waits for your OK, a white one where it asks you something, green where it is your turn, and the messages from lane
-  to lane. When you come back after a while, Bit says who needs you and who is done.
-
-![Live: a lane for each open session with what it did in the last hour, and its face at now](docs/live.png)
-
-- **The Board, and Bit, your desktop companion.** On the Board each team is a band across **Waiting for you** and
-  **Open now**, and a member walks over when it needs you; **To continue** and **Done** stand beside them. Meanwhile Bit walks your panels and HUDs, follows your cursor,
-  reacts to head petting, swings like a 2D spring pendulum when grabbed, bounces off walls and
-  catches itself with its twin-nozzle jetpack when flung, hovers mid-air, performs aerobatics, and
-  opens a right-click command menu.
+- **Table.** A team is one block of faces, and a second line says what each one wants, asks or runs. A simple question has
+  its answers there as buttons.
+- **Board.** A band for each team across *Waiting for you* and *Open now*: a member walks over when it needs you.
+- **Live.** What each open session did in the last hour, who told whom, and what you missed while you were away.
 
 ![The Board: who needs you, what is open, what waits to go on, and Bit flying across it](docs/board.png)
 
-- **Hands crowded sessions over.** `h` moves the work to a fresh session, with a full handover
-  as its first message. A whole team too: its lead writes the handover and the line-up for the
-  rest of the work, you change what you like, and the team starts again, fresh.
-- **Goes easy on your plan's limit.** Every reply reads the whole conversation again, so a long
-  session is where most of a limit goes. The sessions tabmancer starts keep to a context cap
-  (300k unless you pick another), and `Ctrl+R` in `n` suggests the cheapest CLI, model, effort and
-  cap that will do the work well. [The context cap](docs/handover.md#the-context-cap).
-- **Counts across every CLI, by team.** Who worked when, and on what, as a timeline and as a picture that
-  plays; tokens, time at work, tools and files, plan limits with a forecast
-  (Claude Code, Codex and Antigravity together), and a written report of the week to share — kept
-  past the day transcripts are deleted.
+![Live: a lane for each open session with what it did in the last hour, and its face at now](docs/live.png)
+
+`j` goes to the next session that needs you, and `Enter` on an open one to its tab. `/` finds a session by anything you
+or the agent said in it.
+
+### Nothing gets lost
+
+- **Sessions come back.** Closed before they were done, by you, a reboot or a crash, they say how they ended and wait
+  under *To continue*. `Enter` opens them where they left off, each in its own tab and folder, and the ones cut off
+  mid-task are told to carry on. After a reboot the ones that were open are ticked already: one `Enter` brings them all back.
+- **Past a usage limit.** Sessions stopped at a limit say when it lifts. `c` continues them all then, or right away
+  once you have switched to another account (`A`).
+- **Two accounts side by side**, if you have them: each with its own limits in the bar, and a closed session can go on
+  with the other one.
+
+### Start one, or a whole team
+
+`n` starts a session, `T` a team: say what you want done and pick who does it. `Ctrl+R` suggests a session or a line-up,
+with the CLI, model and effort for each, `Ctrl+E` writes your prompt clearer. A team can mix Claude Code, Antigravity and
+Codex: its members message each other over tabmancer's own bus, with a lead or as peers.
+
+![The New team dialog: a goal, the router's answer, and a line-up of Claude Code, Antigravity and Codex members](docs/new-dialog.png)
+
+![The List workspace: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
+
+### Easy on your plan
+
+- **A context cap.** Every reply reads the whole conversation again, so long sessions are where most of a limit goes. The
+  sessions tabmancer starts keep to 300k, or the [cap](docs/handover.md#the-context-cap) you pick.
+- **Handovers.** `h` moves a crowded session's work to a fresh one, with a full handover as its first message. A whole
+  team too.
+- **Stats** (`u`) over Claude Code, Codex and Antigravity together: who worked when and on what, tokens, tools, files,
+  plan limits with a forecast, and a written report of the week. They are kept past the day transcripts are deleted.
 
 ![The stats' timeline: a lane for each team, a day opening in place into its hours](docs/stats-timeline.webp)
 
-- **Wraps your week up.** [tabmancer Wrapped](#tabmancer-wrapped): on Fridays your week as a little film, a different
-  one each week, to post on X, Bluesky, Threads or your Instagram story.
-- **Finds.** `/` finds a session by anything you or the agent said in it.
-- **Codex and Antigravity (experimental) too**, alongside Claude Code: what each session is doing,
-  its model and how full its context is. Antigravity support is marked experimental because
-  tabmancer reads the files `agy` keeps for itself, which an update of `agy` can change.
+### And Bit
+
+Bit, the robot, lives in the window. It walks your panels, follows your cursor, likes to be petted, and catches itself with
+its jetpack when you throw it. It tells you who needs you, from the taskbar too while the window is away.
+
+**Codex and Antigravity** are off until you turn them on with `,`. Antigravity is marked experimental: tabmancer reads the
+files `agy` keeps for itself, which an update of `agy` can change.
 
 [Everything it does](docs/features.md), and the details: [using it](docs/using.md) (what each
 status means, every key, writing to a session, background sessions, workspaces) ·
