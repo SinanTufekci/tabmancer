@@ -2601,15 +2601,16 @@ def test_esc_puts_an_empty_search_away_before_it_closes_the_window(qapp, window,
     shown.apply_workspace("canvas", save=False)
     shown.canvas.set_mode("space")
     closed, field = [], shown.canvas.top_hud.search_input
-    monkeypatch.setattr(shown, "close", lambda: closed.append(True))
     shown.find_words()
     qapp.processEvents()
     assert field.isVisible()
-    shown.back_to_board()  # a click on the ground: the keys are the space's
-    shown.back()
-    assert closed == [] and not field.isVisible()
-    shown.back()
-    assert closed == [True]
+    with monkeypatch.context() as only_here:  # the window has to close for real before it is let go
+        only_here.setattr(shown, "close", lambda: closed.append(True))
+        shown.back_to_board()  # a click on the ground: the keys are the space's
+        shown.back()
+        assert closed == [] and not field.isVisible()
+        shown.back()
+        assert closed == [True]
 
 
 def test_space_counts_every_session_after_live_which_counts_the_open_ones(qapp, window):
