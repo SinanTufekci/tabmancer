@@ -600,8 +600,9 @@ class Twice(QObject):
         act.clicked.connect(self.press)
 
     def by_key(self, event: QKeyEvent) -> None:
-        """Its key: a held one comes again by itself after half a second, and that is no second press."""
-        if not event.isAutoRepeat():
+        """Its key: a held one comes again by itself after half a second, and that is no second press.
+        With its button off it does nothing, as a click there."""
+        if self.act.isEnabled() and not event.isAutoRepeat():
             self.press()
 
     def press(self) -> None:

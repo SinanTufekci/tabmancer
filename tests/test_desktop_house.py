@@ -311,6 +311,21 @@ def test_what_loses_nothing_is_done_at_once_and_nothing_to_do_asks_nothing(windo
     assert not twice.armed and done == [True]
 
 
+def test_the_key_of_a_button_that_is_off_asks_nothing_as_a_click_there(window) -> None:
+    dialog, _ = rows_in(window)
+    done: list[bool] = []
+    button = dialog.act("Delete", "D")
+    twice = house.Twice(dialog, button, lambda: "Really delete it?", str, lambda: done.append(True), lambda: None)
+    key = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_D, Qt.KeyboardModifier.NoModifier, "d")
+    button.setEnabled(False)
+    twice.by_key(key)
+    assert not twice.armed
+    button.setEnabled(True)
+    twice.by_key(key)
+    twice.by_key(key)
+    assert done == [True]
+
+
 def test_a_key_held_down_on_a_row_is_one_press(window) -> None:
     """Held, Enter chose again and again, and so answered what the first one asked (26 Dec)."""
     _dialog, rows = rows_in(window)
