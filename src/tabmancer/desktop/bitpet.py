@@ -400,6 +400,17 @@ def in_sight(ledge: Ledge, over: Ledge) -> Ledge | None:
     return dataclasses.replace(ledge, left=left, right=right) if right >= left else None
 
 
+def grew(was: Ledge, now: Ledge) -> bool:
+    """Whether a floor only got longer or shorter where it is (a bar whose word comes out): its height as before, and
+    an end or its middle too."""
+    def same(a: float, b: float) -> bool:
+        return abs(a - b) <= 0.5  # a bar's middle is rounded to whole pixels
+
+    return (same(was.y, now.y) and was.slim == now.slim and abs((was.right - was.left) - (now.right - now.left)) > 1e-6
+            and (same(was.left, now.left) or same(was.right, now.right)
+                 or same(was.left + was.right, now.left + now.right)))
+
+
 class Life:
     """Bit's life, a frame at a time while it moves (advance), still between: the terminal's Mascot without its
     strip. x and y are Bit's top left in the terminal's octant pixels from its area's top left (bitmoves' speeds
@@ -524,10 +535,11 @@ class Life:
 
     def set_ledges(self, ledges: Iterable[Ledge]) -> None:
         """The floors now (the window resized, panels moved, closed, raised): on one still there, Bit stays as far
-        along it, at its height; its floor gone, it falls onto the one under it; on none yet, it stands on that
+        along it, at its height; on one that only grew or shrank in a window as it was, Bit stands still while there is
+        floor under it (else it would slide with no step taken); its floor gone, it falls onto the one under it; on none yet, it stands on that
         one at once. Held in the hand, hopping or falling: on as it is (a hop or a fall finds its floor again
         where it ends)."""
-        was = self.ledge()
+        was, bottom = self.ledge(), self.bottom()
         self.ledges = tuple(ledges)
         if self.action in AIR or not self.ledges:
             return
@@ -539,9 +551,19 @@ class Life:
             if put is not None:
                 self.x, self.y, self.on = put.holds(self.x), put.y, put.name
         elif was is not None and now != was:
-            self.x, self.y = now.at(was.along(self.x)), now.y
-            if self.goal is not None and abs(self.goal[1] - was.y) < 1e-6:
-                self.goal = (now.at(was.along(self.goal[0])), now.y)
+            still = bottom is not None and bottom == self.bottom() and grew(was, now)
+
+            def put(x: float) -> float:
+                return now.holds(x) if still else now.at(was.along(x))
+
+            goal = self.goal
+            self.x, self.y = put(self.x), now.y
+            if goal is not None and abs(goal[1] - was.y) < 1e-6:
+                self.goal = (put(goal[0]), now.y)
+
+    def bottom(self) -> Ledge | None:
+        """The window's own floor: as it was, the window has its size still."""
+        return next((ledge for ledge in self.ledges if ledge.name == WINDOW_FLOOR), None)
 
     def slim(self) -> bool:
         """Whether it stands on a slim floor: it does only the slim moves there."""
