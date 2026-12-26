@@ -8,7 +8,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QHelpEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -113,7 +114,7 @@ def test_a_word_comes_out_under_the_pointer_and_goes_again(canvas):
     slim, middle = dock.width(), dock.geometry().center().x()
     QTest.mouseMove(dock, dock.rect_of("team").center())
     assert dock.hot == "team" and dock.width() > slim + 30 and abs(dock.geometry().center().x() - middle) <= 1
-    dock.point_at("")
+    QApplication.sendEvent(dock, QEvent(QEvent.Type.Leave))
     assert dock.width() == slim
 
 
@@ -200,6 +201,79 @@ def test_a_second_account_is_cut_where_it_is_long_and_whole_in_its_tip():
     assert limitpart.named(ROWS[1]) == "Codex" and limitpart.named(replace(WORK, name="Claude work")) == "Claude work"
     short = limitpart.named(WORK)
     assert short.startswith("Claude a-long") and short.endswith("…") and "a-long-name-for-the-work-account" in WORK.tip()
+
+
+def test_a_long_narrowing_is_cut_and_whole_in_its_tip(canvas, qapp):
+    top, long = canvas.top_hud, "“" + "every single login attempt that failed " * 4 + "”"
+    for wide in (900, 1280, 2200):
+        canvas.resize(wide, 760)
+        top.set_chosen(long, 0)
+        qapp.processEvents()
+        places = [bar.geometry() for bar in islands(canvas)]
+        part = next(one for one in top.left.parts if one.key == "narrowed")
+        assert part.rest < 230 and long in part.tip and all(one.right() < other.left() for one, other in pairwise(places))
+    top.set_chosen("in shop", 0)
+    assert next(one for one in top.left.parts if one.key == "narrowed").tip == "Show all again (Esc)"
+
+
+def test_an_empty_search_folds_by_enter_and_when_the_keys_go_elsewhere(canvas, qapp):
+    top = canvas.top_hud
+    for leave in (lambda: QTest.keyClick(top.search_input, Qt.Key.Key_Return), lambda: canvas.setFocus()):
+        canvas.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        top.open_search()
+        qapp.processEvents()
+        assert top.search_input.isVisible() and top.search_input.hasFocus()
+        leave()
+        assert not top.search_input.isVisible() and canvas.bottom_hud.says("find") is not None
+    top.open_search("login")
+    canvas.setFocus()
+    assert top.search_input.isVisible()  # what is typed stands
+
+
+def test_the_search_keeps_the_keys_while_it_grows_in_full_motion(canvas, qapp, monkeypatch):
+    monkeypatch.setattr(teamgraph, "motion", lambda: "full")
+    top, dock, clock = canvas.top_hud, canvas.bottom_hud, [100.0]
+    dock.clock = lambda: clock[0]
+    top.open_search()
+    dock.runs.stop()  # by hand
+    for _ in range(40):
+        clock[0] += 0.016
+        dock.step()
+        assert top.search_input.isVisible() and top.search_input.hasFocus() and top.searching
+
+
+def test_the_one_that_came_hops_and_none_when_one_goes(canvas, monkeypatch):
+    top, hops = canvas.top_hud, []
+    monkeypatch.setattr(bars.B, "head", lambda p, face, at, r, hop=9.0, ringed=True: hops.append(face.key) if hop < 0.34 else None)
+    clock = [100.0]
+    top.left.clock = lambda: clock[0]
+    canvas.resize(2200, 760)
+    for crew, expected in ((CREW[:1], []), ([CREW[1], CREW[0]], [CREW[1].key]), ([CREW[1], CREW[2], CREW[0]], [CREW[2].key]), (CREW[:1], [])):
+        clock[0] += 5
+        top.set_counts(len(crew), 9, 2, 40, crew)
+        clock[0] += 0.1
+        hops.clear()
+        top.left.grab()
+        assert hops == expected
+
+
+def test_what_is_lit_is_what_a_press_does_though_the_parts_moved_under_the_pointer(canvas, qapp):
+    top, dock = canvas.top_hud, canvas.bottom_hud
+    top.set_chosen("", 7)
+    for x in range(4, dock.width() - 4, 3):
+        QTest.mouseMove(dock, QPoint(x, 19))
+        under = dock.part_at(dock.mapFromGlobal(dock.pointer).x())
+        assert dock.hot == (under.key if under is not None else "")
+
+
+def test_a_tip_goes_over_a_part_that_does_nothing(canvas, qapp, monkeypatch):
+    hidden = []
+    monkeypatch.setattr(bars.B.QToolTip, "hideText", lambda: hidden.append(True))
+    top = canvas.top_hud
+    top.set_reading("Reading 3 of 40…")
+    at = top.left.rect_of("reading").center()
+    QApplication.sendEvent(top.left, QHelpEvent(QEvent.Type.ToolTip, at, top.left.mapToGlobal(at)))
+    assert hidden == [True] and top.left.toolTip() == ""
 
 
 def test_what_codex_and_antigravity_write_themselves_stands_in_the_island(canvas, qapp, monkeypatch):

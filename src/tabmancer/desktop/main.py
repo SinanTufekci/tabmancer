@@ -1991,12 +1991,10 @@ class MainWindow(QMainWindow):
             self.shown_now().setFocus()
 
     def back(self) -> None:
-        """Esc: the words cleared, else those picked together in Space let go, else Canvas preview closed, else the
+        """Esc: the words cleared, or the search put away though nothing is typed in it, else those picked together in Space let go, else Canvas preview closed, else the
         update's card put away, else the Teams panel's focus let go, else a card's narrowing, else the project's; with nothing to clear, the window closes."""
-        step = VM.back_step(
-            bool(self.words) or self.filter_box.hasFocus() or self.canvas.top_hud.search_input.hasFocus(),
-            self.card,
-        )
+        searching = self.workspace_mode == "canvas" and self.canvas.top_hud.searching  # wherever the keys are
+        step = VM.back_step(bool(self.words) or self.filter_box.hasFocus() or searching, self.card)
         if step == "search":
             self.filter_box.clear()
             self.canvas.top_hud.close_search(clear=True)

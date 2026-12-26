@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QLineEdit, QWidget
 
 from . import barstrip as B
@@ -16,6 +17,7 @@ from .panelparts import Face
 
 VIEWS = (("space", "Space", " (v)"), ("table", "Table", ""), ("board", "Board", ""), ("live", "Live", " (l)"))
 GREY = "#b8c0d4"  # a head that stands for all of them
+NARROWED = 170.0, 110.0  # so much of what the list is narrowed to, in words; where there is little room
 TOP, SIDE, BETWEEN = 10, 12, 10  # from the window's edges; the least between two islands
 
 
@@ -123,6 +125,7 @@ class Top(Strip):
         self.mode, self.list_view, self.show_all_space = "space", "table", True
         self.counts, self.was = (0, 0, 0, 0), (0, 0, 0, 0)
         self.waiting: list[Face] = []
+        self.came = -1  # which of them came last
         self.rows: list[Row] = []
         self.account = self.reading = self.narrowed = self.ticks_tip = ""
         self.ticked, self.searching, self.room = 0, False, 1200  # till the canvas says how much there is
@@ -138,7 +141,8 @@ class Top(Strip):
         self.search_input.setStyleSheet(f"QLineEdit {{ background: {look.GROUND}; color: {look.TEXT}; border: 1px solid {look.EDGE_STRONG};"
                                         f" border-radius: {look.RADIUS_SMALL}px; padding: 2px 8px; selection-background-color: #3a3a46; }}")
         self.search_input.textChanged.connect(self.search_changed)
-        self.search_input.returnPressed.connect(self.search_closed)
+        self.search_input.returnPressed.connect(self.entered)
+        self.search_input.installEventFilter(self)
         self.search_input.hide()
         dock.fields["search"] = self.search_input
         self.menu_btn = QWidget(self.left)  # what the menu opens at
@@ -151,6 +155,8 @@ class Top(Strip):
         """crew: those that need you, the first first."""
         if (waiting, open_now, limited, total) != self.counts:
             self.was, self.counts = self.counts, (waiting, open_now, limited, total)
+            before = {face.key for face in self.waiting}
+            self.came = next((i for i, face in enumerate(crew) if face.key not in before), -1)
         self.waiting = list(crew)
         self.redo()
 
@@ -207,10 +213,23 @@ class Top(Strip):
         self.search_input.setFocus()
         self.search_input.selectAll()
 
+    def entered(self) -> None:
+        """Enter in the search: back to what was found; with nothing typed it folds."""
+        if not self.search_input.text():
+            self.close_search()
+        self.search_closed.emit()
+
+    def eventFilter(self, watched, event) -> bool:
+        if (watched is self.search_input and event.type() == QEvent.Type.FocusOut and self.searching and not self.search_input.text()
+                and event.reason() not in (Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason)):
+            self.close_search()  # nothing typed, and the keys are elsewhere now
+        return super().eventFilter(watched, event)
+
     def close_search(self, clear: bool = False) -> None:
         if clear:
             self.search_input.clear()
         self.searching = False
+        self.search_input.hide()  # at once: its place folds behind it
         self.redo()
 
     # --- what stands in them --------------------------------------------------------------------------
@@ -238,11 +257,13 @@ class Top(Strip):
             return [*parts, Part("reading", B.wide(said) + 12, lambda p, box, _o, _n: B.say(p, said, "word", box.left() + 6, box, look.MUTED), says=said)]
         waiting, open_now, limited, _ = self.counts
         if self.narrowed:
-            parts.append(B.icon("narrowed", "close", self.narrowed, self.filter_clear_clicked.emit, words="always", plain=True, tip="Show all again (Esc)"))
+            short = QFontMetricsF(B.ui("word")).elidedText(self.narrowed, Qt.TextElideMode.ElideRight, NARROWED[words != "always"])
+            tip = "Show all again (Esc)" if short == self.narrowed else f"{self.narrowed}\nShow all again (Esc)"
+            parts.append(B.icon("narrowed", "close", short, self.filter_clear_clicked.emit, words="always", plain=True, tip=tip))
         if waiting:
             crew = self.waiting[:own] or [Face(state="needs", tint=GREY)]
             parts.append(B.count("needs", crew, waiting, self.was[0], "needs you" if waiting == 1 else "need you", self.needs_you_clicked.emit,
-                                 tip="The next one that needs you (j)", colour=look.RED, words=words))
+                                 tip="The next one that needs you (j)", colour=look.RED, words=words, came=self.came))
         parts.append(B.count("open", [Face(state="working", tint=GREY)], open_now, self.was[1], "open", self.open_clicked.emit, tip="Only the open ones (1)", words=words))
         if limited:
             parts.append(B.count("limit", [Face(state="stopped", mark="limit", tint=GREY)], limited, self.was[2], "at a limit", self.limit_clicked.emit,
