@@ -8,9 +8,11 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
+import tabmancer
 from tabmancer import agy, agyplugin, teambus
 
 TEAM = {"TABMANCER_TEAM": "shop", "TABMANCER_MEMBER": "ui"}
@@ -256,6 +258,10 @@ def test_a_subagent_never_gets_its_members_mail():
 
 
 def test_the_mail_hook_as_written_runs_through_cmd(tmp_path):
+    whose = subprocess.run([sys.executable, "-I", "-c", "import tabmancer; print(tabmancer.__file__)"], capture_output=True,
+                           text=True, check=False).stdout.strip()
+    if Path(whose or ".") != Path(tabmancer.__file__):  # a worktree beside an editable install: -I runs the installed one
+        pytest.skip("this Python runs another tabmancer than the one under test")
     command = json.loads(agyplugin.files()["hooks.json"])["tabmancer-mail"]["PreInvocation"][0]["command"]
     home, path = tmp_path / "home", tmp_path / "transcript.jsonl"
     path.write_text(json.dumps({"content": "[tabmancer:shop-ui] go"}) + "\n", encoding="utf-8")
