@@ -115,6 +115,7 @@ from .. import (
     teambus,
     teamkeys,
     teams,
+    teamtints,
     toast,
     typein,
     updates,
@@ -142,6 +143,7 @@ from . import (
     frame,
     icon,
     limit,
+    listdraw,
     look,
     newsession,
     panelparts,
@@ -151,6 +153,7 @@ from . import (
     taskbar,
     teamgraph,
     teamkeysdialogs,
+    tintmenu,
     tour,
     tray,
     unifiednew,
@@ -530,6 +533,7 @@ class MainWindow(QMainWindow):
         self.demo = demo  # over the made-up sessions: nothing opens, and Bit says what would have
         if not demo:
             facemarks.load()  # who joined which team in which order: whose face has what
+            teamtints.CHOSEN.load()
         self.peek: peek.Peek | None = None  # Bit by the clock while the window is away (peek_now)
         self.hidden_in_tray = False  # X put it in the tray (to_tray), till it comes forward
         self.snap: DashSnapshot | None = None
@@ -577,7 +581,7 @@ class MainWindow(QMainWindow):
         self.summarizer = Summarizer(self)  # s on a session: its summary written on a thread, shown in the drawer
         self.summarizer.said.connect(self.tell_note)
         self.summarizer.done.connect(self.summary_came)
-        self.new_heads: tuple[list[Head], str] = ([], "")  # where a new team's heads stood in its window, their colour
+        self.new_heads: tuple[list[Head], str, str] = ([], "", "")  # where a new team's heads stood in its window, their colour, and if you chose it
         self.new_team_shown: tuple[str, float] | None = None  # a team just made, its tab picked until then
         self.view = view if view in dict(VIEWS) else "table"  # what the Sessions panel shows (VIEWS)
         self.before_live = self.view if self.view != "live" else "table"  # the view l goes back to
@@ -1408,12 +1412,12 @@ class MainWindow(QMainWindow):
         if snap is None:
             return
         shown = self.shown()
+        self.rail.set(snap, self.project, self.show_hidden)
+        self.teams.set(snap)  # first: it gives the teams their colours, which the list and Tokens wear too
         if self.workspace_mode == "canvas" and self.canvas.mode == "space":
             self._list_dirty = True
         else:
             self._sync_list_widget(shown)
-        self.rail.set(snap, self.project, self.show_hidden)
-        self.teams.set(snap)  # first: it gives the teams their colours, which Tokens wears too
         self.token_panel.set(snap, self.project, self.rail.project_name(self.project), self.teams.space.tints)
         self.teams.space.set_search_matches({s.session_id for s in shown} if self.words.strip() else None)
         self.count_heads(shown)
@@ -1711,6 +1715,8 @@ class MainWindow(QMainWindow):
             session = None  # what only one can be asked is left out
         menu.head(heading, heading.words if many else self.pick_name())
         actmenu.keyed(menu, offered, self.menu_why, team=not many and picked.startswith(VM.TEAM_CARD))
+        if not many and picked.startswith(VM.TEAM_CARD):
+            self.colour_acts(menu, picked.removeprefix(VM.TEAM_CARD))
         if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
             profiles = accounts.claude_profiles()
             if len(profiles) >= 2:
@@ -1725,6 +1731,52 @@ class MainWindow(QMainWindow):
         menu.aboutToHide.connect(self.popup_gone)  # at once, not when it is deleted later
         self.popup = menu
         menu.popup(at)
+
+    def colour_acts(self, menu: actmenu.Menu, name: str) -> None:
+        """A team's colours: one looked at is on it in every view, Enter or a click keeps it."""
+        state = self.snap.team_states.get(name) if self.snap is not None else None
+        if state is None or menu.top is None:
+            return
+        space, seat = self.teams.space, menu.top.heading.seat
+        seat = replace(seat, head=replace(seat.head, state="waiting", opened=True), r=9.0)
+        picked = teamtints.CHOSEN.of(name, state.team.created)
+        own = space.next_tint(name, fresh=True) if picked else space.tint(name)
+        worn = {team: tint for team, tint in self.worn_tints().items() if team != name}
+        colours = tintmenu.Colours(menu, lambda p, at, tint: listdraw.draw_face(p, replace(seat, at=at), tint), picked, own, worn)
+
+        def look_at(tint: str | None) -> None:
+            space.try_tint(*(() if tint is None else (name, tint)))
+            menu.top.heading = replace(menu.top.heading, tint=space.tint(name))
+            menu.top.update()
+            self.recolour()
+
+        colours.tried.connect(look_at)
+        colours.chosen.connect(lambda tint: self.give_tint(state.team, tint))
+        menu.sub("Colour", "colour", colours)
+
+    def worn_tints(self) -> dict[str, str]:
+        """The teams there are, open or not, and the colour each has now."""
+        tints = self.teams.space.tints
+        return {name: tints[name] for name in (self.snap.team_states if self.snap is not None else ()) if name in tints}
+
+    def give_tint(self, team: teams.Team, tint: str) -> None:
+        self.keep_tint(team, tint)
+        had, own = self.token_panel.had, folder_key(team.cwd)
+        for key in [key for key, one in had.items() if key == own or one == tint]:
+            del had[key]  # its project's bars go along, here and in the stats
+        self.recolour()
+
+    def recolour(self) -> None:
+        """A team has another colour: into every view and panel at once."""
+        self.teams.fed = None  # its cards were of this reading already
+        self.refilter()
+        self.teams.space.redraw()
+        self.table.redraw()
+
+    def keep_tint(self, team: teams.Team, tint: str) -> None:
+        """tint: the colour you gave it, "" for tabmancer's choice; kept but in the demo."""
+        if not teamtints.CHOSEN.choose(team.name, team.created, tint, keep=not self.demo):
+            self.say(f"{team.name} has its colour, but it could not be written down: it is gone when tabmancer closes.", 8, look.AMBER)
 
     def menu_why(self, key: str) -> tuple[str, str] | None:
         """Why the picked thing's menu does not do a key now: in a few words and in full (None: it does it): what the
@@ -2701,11 +2753,11 @@ class MainWindow(QMainWindow):
         asked = unifiednew.UnifiedNewDialog(
             self, found, ticked, set(teams.load(UI_TRIES)), self._working_teams(),
             self.asker, self.accent, initial_mode=initial_mode, initial_folder=initial_folder, drafts=self.drafts,
-            tint=self.teams.space.next_tint(),
+            tint=self.teams.space.next_tint(), worn=self.worn_tints(),
         )
         asked.said.connect(self.tell_note)
         asked.session_requested.connect(self.start_unified_sessions)
-        asked.heads_go.connect(self.keep_heads)  # just before team_made
+        asked.heads_go.connect(lambda heads, tint: self.keep_heads(heads, tint, asked.picked_tint))  # just before team_made
         asked.team_made.connect(self.team_made)
         asked.open()
 
@@ -2757,8 +2809,8 @@ class MainWindow(QMainWindow):
             found = picked.cwd if picked is not None else ""
         return found or str(Path.home())
 
-    def keep_heads(self, heads: object, tint: str) -> None:
-        self.new_heads = heads, tint
+    def keep_heads(self, heads: object, tint: str, picked: str = "") -> None:
+        self.new_heads = heads, tint, picked
 
     def team_made(self, made: object) -> None:
         """The new team's Ctrl+S: saved under the teams' lock (UI_TRIES), started, its members first and the
@@ -2784,13 +2836,15 @@ class MainWindow(QMainWindow):
             return
         if not isinstance(made, teams.Team):
             return
-        (heads, tint), self.new_heads = self.new_heads, ([], "")
+        (heads, tint, chosen), self.new_heads = self.new_heads, ([], "", "")
         try:
             teams.make(made, UI_TRIES)  # a team of that name made meanwhile: Taken
         except Busy as error:
             self.drafts.give_back()
             self.tell_note(actions.Note(f"{teams.not_saved_words(f'{made.name} was not made', error)} {TYPED_KEPT}", "warning", 10))
             return
+        if chosen:
+            self.keep_tint(made, chosen)
         self.front.open_team(made, teams.start(made, {}))
         self.show_new_team(made.name)
         facemarks.greet(made, keep=not self.demo)

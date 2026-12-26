@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QKeyEvent,
     QKeySequence,
@@ -36,9 +36,10 @@ from ..launch import Launch, Mode
 from ..newforms import ADVISOR_SHORT, CAP_SHORT, Project, home_as_tilde
 from ..sessions import folder_key
 from ..teamforms import JoinTeam, TellTeam
-from . import look
+from . import look, tintmenu
 from .crewcards import Crew, MemberCard
 from .crewmoves import Moves
+from .crewparts import small_head
 from .crewsession import HEADS, STEPS, Segments, SessionCard
 from .crewview import GoalCard, ModeSwitch, ProjectsCard, TeamStage, WideAct
 from .formparts import screen_room, scroll_area
@@ -237,8 +238,8 @@ class UnifiedNewDialog(House):
                  working: list[tuple[teams.Team, set[str]]], asker: Asker, accent: str,
                  initial_mode: str = SESSION_MODE, initial_folder: str = "",
                  clock: Callable[[], float] = time.monotonic, drafts: Drafts | None = None,
-                 tint: str = TINTS[3]) -> None:
-        """tint: the colour the next new team gets in Space."""
+                 tint: str = TINTS[3], worn: Mapping[str, str] | None = None) -> None:
+        """tint: the colour the next new team gets in Space; worn: the ones the teams there have."""
         super().__init__(parent, "New session", accent=accent)
         self.setWindowTitle("New session or team")
         self.drafts = drafts if drafts is not None else Drafts()
@@ -349,6 +350,9 @@ class UnifiedNewDialog(House):
         self.members.setAccessibleName("The line-up as text")
         self.crew = Crew(self.members, accent, tint)
         self.stage = TeamStage(self.team_name, self.members, self.crew, accent, tint)
+        self.own_tint, self.worn = tint, dict(worn or {})
+        self.picked_tint = ""  # the colour you gave it; else it has the one tabmancer does
+        self.stage.colour.asked.connect(self.list_colours)
         self.team_cap = self.stage.cap
         self.team_advisor = picks.NO_ADVISOR
         self.most = teams.DECIDE_MOST  # where the lead picks the members: how many at the most
@@ -497,7 +501,7 @@ class UnifiedNewDialog(House):
         """Tab goes on as the eye does: the projects, what is wanted, then the card or the team."""
         stage = self.stage
         for one, two in ((self.filter, self.folders), (self.folders, self.prompt), (self.prompt, self.cli_choice),
-                         (self.rows["advisor"], self.team_name), (self.team_name, stage.presets),
+                         (self.rows["advisor"], self.team_name), (self.team_name, stage.colour), (stage.colour, stage.presets),
                          (stage.presets, self.crew.row()[0]), (self.crew.add_card, self.members),
                          (self.members, stage.runs), (stage.runs, stage.worktrees), (stage.worktrees, stage.quiet),
                          (stage.quiet, stage.cap)):
@@ -538,7 +542,7 @@ class UnifiedNewDialog(House):
         form = self.team_form
         return {"name": (self.team_name.text(), self.user_named), "members": self.members.toPlainText(),
                 "lineup": form.picked(), "most": self.most, "cap": self.team_cap.value,
-                "advisor": self.team_advisor,
+                "advisor": self.team_advisor, "tint": self.picked_tint,
                 "runs": (form.background, form.worktrees, form.quiet_workers)}
 
     def take_drafts(self) -> None:
@@ -573,6 +577,7 @@ class UnifiedNewDialog(House):
             self.most = kept["most"]
             self.team_cap.pick(kept["cap"])
             self.team_advisor = kept["advisor"]
+            self.pick_tint(kept["tint"])
             name, by_hand = kept["name"]
             self.set_team_name(name)
             self.user_named = by_hand
@@ -596,6 +601,22 @@ class UnifiedNewDialog(House):
                 self.drafts.fields.pop(mode, None)
             else:
                 self.drafts.fields[mode] = now
+
+    # --- The new team's colour ---------------------------------------------------------------------------
+
+    def list_colours(self) -> None:
+        """The colours under their button; the whole stage wears the one looked at."""
+        stage, button = self.stage, self.stage.colour
+        menu = tintmenu.Colours(self, lambda p, at, tint: small_head(p, at, 9, button.cli(), tint), self.picked_tint,
+                                self.own_tint, self.worn)
+        menu.tried.connect(lambda tint: stage.dye((self.picked_tint if tint is None else tint) or self.own_tint))
+        menu.chosen.connect(self.pick_tint)
+        menu.popup(button.mapToGlobal(QPoint(0, button.height() + 3)))
+
+    def pick_tint(self, tint: str) -> None:
+        """tint: "" for the one tabmancer gives it."""
+        self.picked_tint = tint
+        self.stage.dye(tint or self.own_tint)
 
     def words_through(self, mode: str) -> None:
         """The box's words go along to mode; an empty box takes the ones left there."""

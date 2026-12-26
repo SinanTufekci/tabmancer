@@ -30,9 +30,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import clis, newforms, picks, teamforms
+from .. import clis, newforms, picks, teamforms, teamtints
 from ..newforms import Project
-from . import house, look
+from . import house, look, signs
 from .crewcards import HIGH, LARGE, Crew
 from .crewmoves import Moves
 from .crewparts import (
@@ -237,6 +237,51 @@ class Dropdown(Painted):
         self.field(p, "open", r, self.name, self.labels.get(self.value, self.value))
         if self.hasFocus():
             box(p, r, "", self.accent, 3, 1, 1.4)
+
+
+class TintPick(Painted):
+    """The new team's colour, on a face of it: a click, Enter, Space or ↓ lists the others (`asked`)."""
+
+    asked = Signal()
+
+    def __init__(self, cli: Callable[[], str], tint: str, accent: str) -> None:
+        super().__init__()
+        self.cli, self.accent = cli, accent
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.clicked.connect(lambda _key: self.open_list())
+        self.show_tint(tint)
+
+    def show_tint(self, tint: str) -> None:
+        self.tint = tint
+        name = next((name for name, one in teamtints.COLOURS.items() if one == tint), "")
+        self.setToolTip(f"The team's colour: {name}")
+        self.setAccessibleName(self.toolTip())
+        self.update()
+
+    def open_list(self) -> None:
+        self.setFocus()
+        self.asked.emit()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_Down):
+            self.open_list()
+        else:
+            super().keyPressEvent(event)
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        super().focusOutEvent(event)
+        self.update()
+
+    def draw(self, p: QPainter) -> None:
+        r = QRectF(self.rect())
+        self.spots["tint"] = r
+        box(p, r, look.LIFTED if self.hot else look.GROUND, self.accent if self.hasFocus() else look.LINE, 3)
+        small_head(p, QPointF(17, r.center().y()), 9, self.cli(), self.tint)
+        signs.draw(p, "▾", r.right() - 11, r.center().y(), 11, look.TEXT if self.hot else look.QUIET)
 
 
 class ModeSwitch(Painted):
@@ -545,6 +590,7 @@ class TeamStage(Painted):
         self.toward = ""  # the name's place, while it is no new team
         self.as_text = False
         self.name, self.members, self.crew = name, members, crew
+        self.colour = TintPick(lambda: crew.cards[0].member.cli if crew.cards else "claude", tint, accent)
         self.presets = Segments([""], "", accent, name="Line-up", size=9, high=24)
         self.presets.means = {}
         self.keep = Word("Keep it", "Ctrl+L", "Keeps these members as a line-up of your own; on a kept one, twice "
@@ -560,15 +606,27 @@ class TeamStage(Painted):
         self.quiet = Check("Quiet workers", "Ctrl+K", "The workers report to the lead and keep their own chat to one "
                                                       "short line, unless you write to them")
         self.cap = Dropdown("Context", teamforms.CAPS, picks.default_cap(), accent, newforms.CAP_SHORT, picks.cap_words)
-        for part in (name, members, crew, self.presets, self.keep, self.text_btn, self.instead, self.how, self.runs,
+        for part in (name, self.colour, members, crew, self.presets, self.keep, self.text_btn, self.instead, self.how, self.runs,
                      self.worktrees, self.quiet, self.cap):
             part.setParent(self)
         self.ink = LineupInk(members.document(), tint)
+        self.dye(tint)
+        name.setFont(look.ui_font(12, bold=True))
+
+    def dye(self, tint: str) -> None:
+        """The team's colour, all through."""
+        if tint != self.tint:
+            self.tint = self.crew.tint = tint
+            self.colour.show_tint(tint)
+            self.ink.name.setForeground(QColor(tint))
+            self.ink.rehighlight()
+        name, accent = self.name, self.accent
         name.setStyleSheet(f"QLineEdit {{ color:{tint}; background:{look.GROUND}; border:1px solid {look.LINE};"
                            f" border-radius:{look.RADIUS_SMALL}px; padding:0 9px;"
                            f" placeholder-text-color:{look.DIM}; }}"
                            f"QLineEdit:focus {{ border-color:{accent}; }}")
-        name.setFont(look.ui_font(12, bold=True))
+        for part in (self, *self.crew.findChildren(QWidget)):
+            part.update()
 
     def asks(self) -> int:
         """How high it would stand with its cards at their best."""
@@ -594,7 +652,9 @@ class TeamStage(Painted):
         w, h = self.width(), self.height()
         right, new = w - PAD, not self.toward
         self.name.setGeometry(PAD, 9, 268, 32)
-        self.name.setVisible(new)
+        self.colour.setGeometry(PAD + 274, 9, 48, 32)
+        for part in (self.name, self.colour):
+            part.setVisible(new)
         for part in (self.presets, self.keep, self.text_btn):
             part.setVisible(new)
         for part in (self.how, self.instead):
@@ -627,7 +687,7 @@ class TeamStage(Painted):
     def draw(self, p: QPainter) -> None:
         r = QRectF(self.rect())
         stage(p, r, self.tint)
-        x = float(self.name.geometry().right() + 13)
+        x = float(self.colour.geometry().right() + 13)
         if self.toward:
             x = PAD + say(p, PAD, 23, self.toward, self.tint, 12, True) + 14
         words, ink = self.about
