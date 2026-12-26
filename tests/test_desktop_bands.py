@@ -190,6 +190,7 @@ def test_in_any_width_every_band_keeps_its_faces_and_answers_inside(shown_bands,
             assert box.contains(seat.at) and seat.at.y() + seat.r <= box.bottom()
         for _, _, button in banddraw.buttons(band, box, pane.at):
             assert box.contains(button)
+    assert seat_of(shown, "asks").at.x() < pane.at.open[0] < seat_of(shown, "busy").at.x()  # under its own heading
     assert (shown.boxes["continue"].y() > shown.boxes["across"].y()) is (width < bands.NARROW)  # under it, else beside
     assert not shown.grab().isNull()
 

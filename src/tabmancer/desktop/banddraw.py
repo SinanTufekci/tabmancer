@@ -168,10 +168,10 @@ def seats(band: Band, box: QRectF, at: Places) -> list[Seat]:
 
 
 def lone_side(band: Band, at: Places) -> tuple[float, float]:
-    """A lone session's side; in little room it has both."""
-    if at.over:
-        return at.waiting[0], at.open[0] + at.open[1] - at.waiting[0]
-    return at.waiting if side(band.row.state) == "waiting" else at.open
+    """A lone session's side; one that waits for you has both in little room."""
+    if side(band.row.state) == "open":
+        return at.open
+    return (at.waiting[0], at.open[0] + at.open[1] - at.waiting[0]) if at.over else at.waiting
 
 
 def buttons(band: Band, box: QRectF, at: Places) -> list[tuple[str, int, QRectF]]:
@@ -223,9 +223,12 @@ def share(p: QPainter, right: float, mid: float, row: Row, tint: str) -> float:
 
 
 def model(p: QPainter, x: float, mid: float, row: Row, right: float) -> float:
+    """Its model and effort, each whole or not at all; where they end."""
     name, _, effort = row.text("model").partition("·")
-    x += say(p, x, mid, name, look.QUIET, MONO, right - x) + 6
-    return x + (say(p, x, mid, effort, look.DIM, MONO, right - x) if wide(effort, MONO) <= right - x else 0)  # whole, or not at all
+    if wide(name, MONO) > right - x:
+        return x
+    x += say(p, x, mid, name, look.QUIET, MONO) + 6
+    return x + (say(p, x, mid, effort, look.DIM, MONO, right - x) if wide(effort, MONO) <= right - x else 0)
 
 
 def tells(p: QPainter, x: float, mid: float, room: float, second: Second) -> None:
