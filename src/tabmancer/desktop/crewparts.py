@@ -50,7 +50,7 @@ def width(words: str, size: float, bold: bool = False, mono: bool = False) -> fl
 
 def hue(project: str) -> str:
     """A project's own colour, as its lone sessions have it in Space."""
-    return LONE_TINTS[zlib.crc32(project.encode("utf-8")) % len(LONE_TINTS)]
+    return LONE_TINTS[zlib.crc32(project.encode("utf-8", "surrogatepass")) % len(LONE_TINTS)]
 
 
 def say(p: QPainter, x: float, middle: float, words: str, ink: str, size: float = 9.4, bold: bool = False,

@@ -73,3 +73,14 @@ def test_a_session_has_its_members_face_and_a_lone_one_its_own_by_its_id():
     F.meet([team("shop", "a", "b", ids=[("b", "id-7")])])
     assert F.of("id-7") == F.of("/id-7") == F.of("shop/b")
     assert F.of("id-8") == F.of("/id-8") == F.own_of("id-8") and F.of("") == F.PLAIN
+
+
+def test_a_folder_that_is_no_utf8_has_a_face_and_a_colour_too():
+    """On Linux a folder's name can be any bytes: Python has half a character for each that is no UTF-8."""
+    odd = b"caf\xe9".decode("utf-8", "surrogateescape")
+    assert F.own_of(odd) == F.own_of(odd)
+    pytest.importorskip("PySide6")
+    from tabmancer.desktop import crewparts, loading, poses
+
+    assert crewparts.hue(odd) == loading.hue_of(odd)
+    assert isinstance(poses.pose("waiting", odd, 1.0), poses.Pose)

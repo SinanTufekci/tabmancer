@@ -22,7 +22,7 @@ sin, cos, exp = math.sin, math.cos, math.exp
 
 def seed(key: str) -> int:
     """A number of its own for each session: no two blink or look about in step."""
-    return zlib.crc32(key.encode())
+    return zlib.crc32(key.encode("utf-8", "surrogatepass"))
 
 
 def smooth(x: float) -> float:

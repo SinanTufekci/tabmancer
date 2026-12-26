@@ -745,7 +745,7 @@ class GraphSpace(Flights, QWidget):
             return self.tint(n.team)
         if not n.project:
             return LONE_TINT
-        return LONE_TINTS[zlib.crc32(n.project.encode("utf-8")) % len(LONE_TINTS)]
+        return LONE_TINTS[zlib.crc32(n.project.encode("utf-8", "surrogatepass")) % len(LONE_TINTS)]
 
     def teams(self) -> list[str]:
         return sorted({n.team for n in self.space.alive() if n.team})

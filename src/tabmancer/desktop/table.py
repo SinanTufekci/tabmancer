@@ -354,7 +354,7 @@ class Table(QTreeView):
         session = self.snap.sessions.get(key) if self.snap is not None else None
         if session is None or not session.project:
             return LONE_TINT
-        return LONE_TINTS[zlib.crc32(session.project.encode("utf-8")) % len(LONE_TINTS)]
+        return LONE_TINTS[zlib.crc32(session.project.encode("utf-8", "surrogatepass")) % len(LONE_TINTS)]
 
     def lit(self, key: str) -> float:
         """How much light is left on a row whose state just changed: fading, or held till it goes out (less motion)."""

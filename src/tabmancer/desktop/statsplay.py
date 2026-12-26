@@ -437,14 +437,14 @@ def stories_of(report: Report, sessions: dict[str, Session], use: PeriodUse, tin
         heads = []
         for sid in those.ids:
             one = use.sessions[sid]
-            tint = LONE_TINTS[zlib.crc32(one.project.encode()) % len(LONE_TINTS)] if one.known and one.project else LONE_TINT
+            tint = LONE_TINTS[zlib.crc32(one.project.encode("utf-8", "surrogatepass")) % len(LONE_TINTS)] if one.known and one.project else LONE_TINT
             heads.append(Head(sid, one.title if one.known else one.project or sid[:8], tally([sid]), one.use.total, one.cli,
                               tint, session=sid if one.known else "", project=one.project))
         for key, (_, _, cli, count) in old.items() if name == ALONE else ():
             if not key[0]:
                 own, project = tally((), [key]), names.get(key[2], "?")
                 heads.append(Head(f"kept/{key[2]}", f"{count} earlier" if count > 1 else "an earlier one", own,
-                                  own.used(math.inf), cli, LONE_TINTS[zlib.crc32(project.encode()) % len(LONE_TINTS)],
+                                  own.used(math.inf), cli, LONE_TINTS[zlib.crc32(project.encode("utf-8", "surrogatepass")) % len(LONE_TINTS)],
                                   project=project))
         heads = sorted((h for h in heads if h.total), key=lambda h: -h.total)
         if heads:

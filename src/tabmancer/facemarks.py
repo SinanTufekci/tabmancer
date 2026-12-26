@@ -30,7 +30,7 @@ PLAIN = Own()  # nobody's in particular: a sign's, a legend's
 @functools.lru_cache(maxsize=4096)
 def own_of(key: str) -> Own:
     """By its id alone."""
-    n = zlib.crc32(b"face" + key.encode())
+    n = zlib.crc32(b"face" + key.encode("utf-8", "surrogatepass"))
     return Own(EYES[n % 4], MARKS[n // 4 % 6], TOPS[n // 24 % 5])
 
 

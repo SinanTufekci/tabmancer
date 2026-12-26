@@ -76,7 +76,7 @@ def mix(a: float, b: float, t: float) -> float:
 
 def hue_of(project: str) -> str:
     """A project's colour, as Space has it for a session of no team."""
-    return LONE_TINTS[zlib.crc32(project.encode("utf-8")) % len(LONE_TINTS)] if project else LONE_TINT
+    return LONE_TINTS[zlib.crc32(project.encode("utf-8", "surrogatepass")) % len(LONE_TINTS)] if project else LONE_TINT
 
 
 Spot = tuple[float, float]
