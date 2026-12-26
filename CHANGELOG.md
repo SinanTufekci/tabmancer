@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
+
+**From 0.3.5 or older, update by hand this once**, as 0.4.0 says below: do not press its "Update now".
+
+The List, the Board, Live, Wrapped and every small window are drawn anew, and each member of a team shows by its face what it does.
 
 ### tabmancer Wrapped, made anew
 
@@ -192,6 +196,7 @@
 - Space takes less memory the longer it is open: in a hard trial, with hundreds of zooms, 145 MB where it was 580.
 - A message to a team that is gone by now is on the clipboard, and `T` has what you typed again. A title with a tag in it
   (`Fix the <div> layout`) is whole in its tip.
+- The `?` list no longer leaves a copy of itself in memory each time it is opened.
 - The list is made in a third of the time with many sessions (1,000: 25 ms, it was 72).
 - **The sessions ticked for you after a restart are there for `Enter`** (and `w`), and the pill at the top says so. `x` and `f` are for
   the row you are on; they hid or pinned all that you were about to open. Once you tick one yourself, the ticks are yours
