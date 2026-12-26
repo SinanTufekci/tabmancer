@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .teamforms import JoinTeam
 
 CLOSE_AGAIN_SECONDS = 6  # x once on a team: x again this soon closes its members' tabs
+ENTER_AGAIN_SECONDS = 6  # Enter once on a closed team in the window's List: Enter again this soon opens all of it
 COLD_AGAIN_SECONDS = 12  # a team whose cache is gone: a second press this soon starts it (cold_note)
 REMOVE_AGAIN_SECONDS = 6  # d once on a member: d again this soon takes it off
 DELETE_AGAIN_SECONDS = 6  # d once on a saved team (the terminal's T list, the window's Delete team…): again deletes it
@@ -166,6 +167,11 @@ class TeamKeys:
         return self.held("cold")
 
     @property
+    def entered(self) -> str | None:
+        """The closed team Enter was pressed on once."""
+        return self.held("enter")
+
+    @property
     def removing(self) -> tuple[str, str] | None:
         """(team, member) d was pressed on once."""
         held = self.held("remove")
@@ -192,6 +198,29 @@ class TeamKeys:
         if not surface.cold_start_ok(team, members):
             return  # its cache is gone: said what going on costs, s again starts it
         surface.open_team(team, start.launches)
+
+    def enter(self, team: teams.Team, members: dict[str, Session | None]) -> bool:
+        """Enter on a closed team in the window's List, twice: all of it opens, as s starts it. The first press says how
+        many, and what it costs where its cache is gone, so that is not asked once more. True once it opens."""
+        start = actions.start_team(team, members, self.surface.recent())
+        if not start.launches:
+            self.say(start.words, 3)
+            return False
+        costs = actions.cold(team, members) is not None
+        seconds = COLD_AGAIN_SECONDS if costs else ENTER_AGAIN_SECONDS
+        if not self.again("enter", team.name, seconds):
+            self.say(actions.enter_note(team, start.launches, members), seconds)
+            if costs:
+                self.presses["cold"] = self.presses["enter"]
+            return False
+        self.start(team, members)
+        return True
+
+    def take_back_enter(self) -> None:
+        """Another key, or a click: the next Enter is a first one again."""
+        held = self.presses.pop("enter", None)
+        if held is not None and self.presses.get("cold") == held:
+            del self.presses["cold"]
 
     def cold_start_ok(self, team: teams.Team, members: dict[str, Session | None]) -> bool:
         """Whether a closed team starts now: at once, unless its members' cache is gone; then the first

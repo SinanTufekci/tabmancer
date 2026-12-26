@@ -219,6 +219,9 @@ def test_team_in_space_promotes_start_rest_and_extra_actions(qapp, side):
                                hidden=set(), pinned=set(), report=None)
     side.set(snap_closed, VM.TEAM_CARD + "shop", None, why, in_space=False)
     assert [b.property("key") for b in side.made if b.property("primary")] == ["s"]
+    assert "Enter twice starts it" in side.enter.words  # in the List; in Space one does
+    side.set(snap_closed, VM.TEAM_CARD + "shop", None, why, in_space=True)
+    assert "Enter starts it" in side.enter.words
 
     # Extra contextual actions emit extra_action without altering offered; standalone Claude session gets Rename
     lone = Session(session_id="lone-1", path=Path("lone.jsonl"), cwd="C:/work/app", cli="claude",

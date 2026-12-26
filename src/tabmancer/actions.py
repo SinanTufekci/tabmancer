@@ -516,11 +516,19 @@ def closing_note(team: teams.Team, sessions: dict[str, Session | None]) -> str |
             "s starts them again.")
 
 
-def cold_note(team: teams.Team, sessions: dict[str, Session | None]) -> str | None:
-    """What starting a closed team says first when its members' cache is gone (an hour after their
-    last reply): going on writes their whole conversations again as each gets its first message,
-    where a handover starts them fresh. None when no member's context is big enough to matter (the
-    lead's alone is written again by a handover too)."""
+@dataclass(frozen=True)
+class Cold:
+    """What going on with a closed team costs once its cache is gone: how many sessions, the tokens written again, how many
+    of them a handover saves, and when it was last at work."""
+
+    sessions: int
+    total: int
+    spared: int
+    last: datetime
+
+
+def cold(team: teams.Team, sessions: dict[str, Session | None]) -> Cold | None:
+    """None when no member's context is big enough to matter (the lead's alone is written again by a handover too)."""
     cold = [(member, session) for member in team.members
             if (session := sessions.get(member.name)) is not None and session.exit is not Exit.RUNNING
             and session.path is not None and context.cold(session)]
@@ -530,9 +538,29 @@ def cold_note(team: teams.Team, sessions: dict[str, Session | None]) -> str | No
     total = sum(session.context or 0 for _, session in cold)
     spared = sum(session.context or 0 for session in members)
     last = max(session.last_active for _, session in cold if session.last_active is not None)
-    return (f"{team.name} was last at work {viewmodel.ago(last)} ago and its cache is gone: going on writes "
-            f"{human(total)} of conversation again ({len(cold)} sessions). Again goes on; h twice hands it over "
-            f"instead: the lead writes a handover and the members start fresh, {human(spared)} less.")
+    return Cold(len(cold), total, spared, last)
+
+
+def cold_note(team: teams.Team, sessions: dict[str, Session | None]) -> str | None:
+    """What starting a closed team says first when its members' cache is gone (an hour after their
+    last reply): going on writes their whole conversations again as each gets its first message,
+    where a handover starts them fresh. None when that is not worth a word (cold)."""
+    gone = cold(team, sessions)
+    if gone is None:
+        return None
+    return (f"{team.name} was last at work {viewmodel.ago(gone.last)} ago and its cache is gone: going on writes "
+            f"{human(gone.total)} of conversation again ({gone.sessions} sessions). Again goes on; h twice hands it over "
+            f"instead: the lead writes a handover and the members start fresh, {human(gone.spared)} less.")
+
+
+def enter_note(team: teams.Team, launches: list[Launch], sessions: dict[str, Session | None]) -> str:
+    """What the first Enter on a closed team says: how many the second opens, and what that costs where its cache is gone."""
+    who = f"the {len(launches)} of {team.name}" if len(launches) > 1 else f"the one of {team.name}"
+    gone = cold(team, sessions)
+    if gone is None:
+        return f"Enter again opens {who}."
+    return (f"Enter again opens {who}. Their cache is gone: that writes {human(gone.total)} of conversation again. h twice "
+            f"hands the team over instead, {human(gone.spared)} less.")
 
 
 def closed_note(members: dict[str, Session],
