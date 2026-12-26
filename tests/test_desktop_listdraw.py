@@ -167,3 +167,28 @@ def test_the_words_on_a_plate_stand_in_its_middle():
                  if any(image.pixelColor(x, y).green() > 150 for x in range(20, 90))]
         over, below = words[0] - plate[0], plate[-1] - words[-1]
         assert len(plate) == 22 and abs(over - below) <= 1
+
+
+@pytest.mark.parametrize("room", [60, 90, 150, 220, 320, 480, 900])
+def test_a_question_is_said_itself_beside_its_answers_cut_at_its_end_its_name_only_in_very_little_room(room):
+    """However wide, never over its buttons; a cut one is told in full to the pointer."""
+    line = L.Second("asks", LONG, who="import", short="Invoices", options=("Keep them apart", "Drop them"), session="ask")
+    places = L.columns(1130, False, D.scale())
+    buttons = sum(D.wide(option, D.SECOND_BOLD) + 24 for option in line.options) + 6
+    start = places["title"].left + D.wide(line.who, D.SECOND_BOLD) + 9
+    left, words, given = D.asked(line, places, start + buttons + room)
+    assert left == start and given == room and D.wide(words, D.SECOND) <= room
+    if room >= D.QUESTION_LEAST:
+        assert words == LONG or (words.endswith("…") and LONG.startswith(words[:-1].rstrip()))
+    else:
+        assert words == "Invoices"
+
+
+def test_the_pointer_is_told_a_question_that_is_cut_beside_its_answers():
+    for width in WIDTHS:
+        row, box = next((row, box) for row, box in boxes(everything(), width) if row.key == "ask")
+        places = seen(width).columns
+        _, words, room = D.asked(row.second, places, D.end_of(row, places))
+        under = D.lines(row, box)[1]
+        told, _ = D.hint(row, box, seen(width), QRectF(places["title"].left + 4, under, 1, 1).center())
+        assert told == (LONG if words != LONG or D.wide(LONG, D.SECOND) > room else ""), width

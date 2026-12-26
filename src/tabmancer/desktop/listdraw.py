@@ -202,14 +202,19 @@ def answers(row: Row, box: QRectF, columns: Columns) -> list[tuple[str, QRectF]]
     return made if x - 6 <= end + 8 else []
 
 
+QUESTION_LEAST = 150.0  # in less room a cut question says less than its short name
+
+
 def asked(second: Second, columns: Columns, end: float) -> tuple[float, str, float]:
-    """Where a question's words begin, the words there is room for (its short name beside its answers in little
-    room), and that room."""
+    """Where a question's words begin, the words there is room for beside its answers (cut at their end, or in very
+    little room its short name), and that room."""
     left = columns["title"].left + (wide(second.who, SECOND_BOLD) + 9 if second.who else 0.0)
     room = end - left
     take = sum(wide(option, SECOND_BOLD) + 24 for option in second.options) + 6 if second.options else 0.0
     if wide(second.words, SECOND) <= room - take:
         return left, second.words, room - take
+    if second.options and room - take >= QUESTION_LEAST:
+        return left, font(SECOND)[1].elidedText(second.words, Qt.TextElideMode.ElideRight, int(room - take)), room - take
     if second.options and second.short and wide(second.short, SECOND) <= room - take:
         return left, second.short, room - take
     return left, second.words, room
@@ -529,7 +534,11 @@ def hint(row: Row, box: QRectF, see: See, at: QPointF) -> tuple[str, QRect]:
         said = row.second
         assert said is not None
         words = " · ".join(filter(None, (said.words, said.what)))
-        cut = wide(words, SECOND) + (wide(said.who, SECOND_BOLD) + 9 if said.who else 0) > end_of(row, columns) - title.left
+        if said.kind == "asks":
+            _, shown, room = asked(said, columns, end_of(row, columns))
+            cut = shown != words or wide(words, SECOND) > room
+        else:
+            cut = wide(words, SECOND) + (wide(said.who, SECOND_BOLD) + 9 if said.who else 0) > end_of(row, columns) - title.left
     elif row.kind == "team":
         return "", QRect()
     else:
