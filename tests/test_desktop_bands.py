@@ -3,6 +3,7 @@ be continued beside them; on made-up sessions. Skipped without the desktop extra
 
 import importlib
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -20,7 +21,7 @@ from test_desktop_board import made, qapp, running, world  # noqa: F401
 from tabmancer import viewmodel as VM
 from tabmancer.asking import Asking, Option, Question
 from tabmancer.desktop import banddraw, bands, listdraw, listmotion, table
-from tabmancer.sessions import INPUT_NEEDED
+from tabmancer.sessions import INPUT_NEEDED, Exit, Status
 
 LEFT, SHOP = Qt.MouseButton.LeftButton, "team:shop"
 
@@ -286,3 +287,21 @@ def test_bit_finds_a_bands_side_and_its_top(shown_bands):
     assert shown.edge_of("busy") == pane.viewport().mapToGlobal(QPoint(0, round(pane.rect_of("busy").top()))).y()
     assert shown.picture_of("busy").width() <= round(pane.at.open[1]) + 1
     assert shown.place_of("done").width() == shown.shelf.width() and shown.edge_of("done") is None  # on the shelf
+
+
+def test_with_nobody_open_a_line_says_so_and_what_opens_one(shown_bands):
+    snap = a_world()
+    shown = shown_bands(snap)
+    shown.set(snap, [])  # filtered out
+    assert shown.across.bands == [] and shown.across.none == "Nobody open in what is shown."
+    snap.sessions = {key: replace(one, exit=Exit.CLEAN, status=Status.DONE, live_state="") for key, one in snap.sessions.items()}
+    snap.team_states = {}
+    shown.set(snap, [])
+    assert shown.across.none == "Nobody is open. n opens a new session, T goes to the teams."
+    shown.time[0] += 5
+    shown.across.go_on()  # the bands are gone
+    said = shown.across.viewport().grab().toImage()
+    shown.across.say_none("")
+    assert shown.across.viewport().grab().toImage() != said  # it is there to be read
+    shown.set(snap)
+    assert shown.across.bands == [] and shown.across.none.endswith(", Enter opens the one you pick.")

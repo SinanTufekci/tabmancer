@@ -22,7 +22,7 @@ from .. import picks, rowwords
 from .. import viewmodel as VM
 from ..asking import Asking
 from ..launch import Mode
-from ..sessions import Session
+from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import banddraw as D
 from . import board, listdraw, listmotion, listrows, look, poses, signs
@@ -111,6 +111,7 @@ class Pane(FaceMotion, QAbstractScrollArea):
         super().__init__()
         self.cards, self.motion, self.clock = cards, "full", clock
         self.bands: list[Band] = []
+        self.none = ""  # said on its ground while it has no band
         self.tops: list[float] = [0.0]
         self.at: Places = D.places(800)
         self.pick = self.member = self.hovered = ""
@@ -140,6 +141,12 @@ class Pane(FaceMotion, QAbstractScrollArea):
         self.verticalScrollBar().setSingleStep(STEP)
 
     # --- what it shows ----------------------------------------------------------------------------
+
+    def say_none(self, words: str) -> None:
+        if words != self.none:
+            self.none = words
+            self.setAccessibleDescription(words)
+            self.redraw()
 
     def set(self, bands: list[Band]) -> None:
         if bands == self.bands:
@@ -280,6 +287,10 @@ class Pane(FaceMotion, QAbstractScrollArea):
         elif not self.stale:
             return
         p, moving = QPainter(self.still), []
+        if not self.bands and self.none:  # as Space says it
+            p.setFont(listdraw.font((9.4, False, False))[0])
+            p.setPen(QColor(look.MUTED))
+            p.drawText(QRectF(port.rect()).adjusted(12, 0, -12, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.none)
         for at in self.in_sight():
             band, box = self.bands[at], self.box(at)
             anew = self.stale is None or band.key in self.stale
@@ -730,11 +741,19 @@ class Bands(board.Board):
         self.boxes["done"].setVisible(not done.folded)
         self.shelf.setVisible(done.folded)
         self.shelf.set(done, by_lane["done"] if done.folded else [])
+        self.across.say_none(self.nobody(snap, bool(self.cards)))
         self.across.set([*by_lane["waiting"], *by_lane["open"]])
         self.later.set(by_lane["continue"])
         self.over_with.set([] if done.folded else by_lane["done"])
         self.show_picked()
         self.show_titles()
+
+    def nobody(self, snap: DashSnapshot, closed: bool) -> str:
+        """What stands where the bands would, with none: closed: there are cards of closed ones to pick."""
+        if any(session.exit is Exit.RUNNING for session in snap.sessions.values()):
+            return "Nobody open in what is shown."  # filtered, or hidden
+        enter = ", Enter opens the one you pick" if closed else ""
+        return f"Nobody is open. n opens a new session, T goes to the teams{enter}."
 
     given: Callable[[str], int] = staticmethod(lambda _session: -1)
 
