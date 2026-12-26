@@ -33,7 +33,7 @@ from test_desktop_main import (
 
 from tabmancer import accounts, clis, teamkeys, wake
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import actmenu, drawer
+from tabmancer.desktop import actmenu, drawer, jobmenu
 from tabmancer.desktop.spaceshapes import BACK_WORDS, NAMES
 from tabmancer.desktop.table import COLUMN, drawer_key
 from tabmancer.sessions import Exit, Status
@@ -293,7 +293,8 @@ def test_a_members_menu_in_space(sky, monkeypatch):
     said = offers(menu)
     assert {words: key for words, (key, _) in said.items() if key} == AT_WORK
     assert {words for words, (key, _) in said.items() if not key} == {
-        "Pin position", "Introduce team shop (connect live)", "Unlink from team shop", *arranged("shop")}
+        "Pin position", "Introduce team shop (connect live)", "Unlink from team shop", *arranged("shop"),
+        *(f"Its work > {words}" for words in (jobmenu.BY_NAME, *jobmenu.WORDS.values(), jobmenu.NONE))}
     asked = []
     monkeypatch.setattr(sky, "introduce_team", lambda team, *_: asked.append(("introduce", team)))
     monkeypatch.setattr(sky, "canvas_unlink_node", lambda team, sid, *_: asked.append(("unlink", team, sid)))

@@ -9,7 +9,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from tabmancer import claudeupdate, cli, config, facemarks, picks, teambus, updates, wrapped, wraptell
+from tabmancer import (
+    claudeupdate,
+    cli,
+    config,
+    facemarks,
+    picks,
+    teambus,
+    teamtints,
+    updates,
+    wrapped,
+    wraptell,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -42,6 +53,8 @@ KEEPERS = {
     "notes": ("config.json", {"theme": "dusk"}, lambda: cli.manage_notifications("off")),
     "words": ("config.json", {"theme": "dusk"}, lambda: cli.manage_continue_prompt("Go on", False)),
     "faces": (facemarks.FILE, {"teams": {"shop": {"made": "2026-01-01", "joined": ["ui", "api", "docs"]}}}, faces),
+    "tints": (teamtints.FILE, {"teams": {"shop": {"tint": teamtints.COLOURS["Mint"], "made": "2026-01-01"}}},
+              lambda: teamtints.Tints().choose("docs", "2026-01-01", teamtints.COLOURS["Lemon"])),
     "album": (wraptell.ALBUM, {"format": wraptell.FORMAT, "weeks": [{"title": "The Builder"}]},
               lambda: wraptell.told(date(2026, 3, 1), today=date(2026, 3, 2))),
 }

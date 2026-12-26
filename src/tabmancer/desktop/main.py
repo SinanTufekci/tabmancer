@@ -142,6 +142,7 @@ from . import (
     commandwho,
     frame,
     icon,
+    jobmenu,
     limit,
     listdraw,
     look,
@@ -1717,6 +1718,8 @@ class MainWindow(QMainWindow):
         actmenu.keyed(menu, offered, self.menu_why, team=not many and picked.startswith(VM.TEAM_CARD))
         if not many and picked.startswith(VM.TEAM_CARD):
             self.colour_acts(menu, picked.removeprefix(VM.TEAM_CARD))
+        if session is not None:
+            self.job_acts(menu, session)
         if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
             profiles = accounts.claude_profiles()
             if len(profiles) >= 2:
@@ -1754,6 +1757,21 @@ class MainWindow(QMainWindow):
         colours.chosen.connect(lambda tint: self.give_tint(state.team, tint))
         menu.sub("Colour", "colour", colours)
 
+    def job_acts(self, menu: actmenu.Menu, session: Session) -> None:
+        """What a member does, for what it wears; its lead has its antenna instead."""
+        states = self.snap.team_states if self.snap is not None else {}
+        name, who = member_ids(states).get(session.session_id, ("", ""))
+        member = next((m for m in states[name].team.members if m.name == who), None) if name else None
+        if member is None or member.lead:
+            return
+
+        def pick(job: str) -> None:
+            if not facemarks.pick_job(name, who, member.focus, job, keep=not self.demo) and not self.demo:
+                self.say(f"{who} wears it, but it could not be written down: it is gone when tabmancer closes.", 8, look.AMBER)
+            self.recolour()
+
+        jobmenu.fill(menu.sub("Its work", "work"), name, member, session.cli, self.teams.space.tint(name), pick)
+
     def worn_tints(self) -> dict[str, str]:
         """The teams there are, open or not, and the colour each has now."""
         tints = self.teams.space.tints
@@ -1767,7 +1785,7 @@ class MainWindow(QMainWindow):
         self.recolour()
 
     def recolour(self) -> None:
-        """A team has another colour: into every view and panel at once."""
+        """A team has another colour, or a member something else on: into every view and panel at once."""
         self.teams.fed = None  # its cards were of this reading already
         self.refilter()
         self.teams.space.redraw()
