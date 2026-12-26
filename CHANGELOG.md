@@ -58,6 +58,7 @@
 - **You can answer a question in its row.** One question with one choice of up to three has its answers as buttons there; a
   click gives it, and the tick of squares goes into the session's face. Any other question opens as before. A button
   takes no click while rows move, or right after, so a click meant for something else answers nothing.
+  And it is for the question it was pressed on: not for one that came while the button was down.
 - **It moves when something happens, and only then.** A session whose state changed glides to its new place, a team's faces
   go to rows of their own as it opens, a message flies from face to face. With Reduce motion the rows are there at once.
 - **A row's menu is for that row.** Its `Hide` and `Pin` acted on the ticked sessions. On one of several ticked it is for all of
@@ -77,6 +78,8 @@
   `Del` takes one out, `Ctrl+Z` brings it back. From five on the cards are small, and thirteen fit.
 - **The line-up as text is still there** (`Ctrl+P`), the same as before: what you write by hand stays as you wrote it, and the
   cards say so where a line has something no card can show.
+- **What you typed is never lost.** On a card it counts as `Ctrl+S` or closing comes; and where nothing started after all (the name
+  taken, the terminal would not open) `n` and `T` have it again. It never lands on another member, whatever Route answers meanwhile.
 - **Route answers on the cards:** Bit reads while Claude thinks, then the heads turn to the CLIs that were picked, one by one.
   With motion off nothing moves.
 - A session's card shows where it opens and what every pick means, and three ticked projects are three faces.
@@ -100,6 +103,9 @@
 ### The window
 
 - The classic window's list has its width back when the window was made narrow and is wide again.
+- **The days of your stats are safe.** While their file could not be read for a moment, as when a virus scanner holds it, they were
+  all written over by today's. Now nothing is written then, and a broken file is put aside as `history-broken.json`.
+- The list is made in a third of the time with many sessions (1,000: 25 ms, it was 72).
 - `↓` goes from the search box to the list in the canvas window too.
 - **New session: `Enter` opens the project you are on.** It opened the one that came ticked. The window ticks nothing by
   itself any more; ticks you make win, and the foot names them. They come back after a look at Team.
