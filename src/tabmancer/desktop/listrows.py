@@ -4,15 +4,17 @@ state a face shows, the second line of a session with something to say, a team's
 
 from __future__ import annotations
 
+import functools
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
-from .. import rowwords
+from .. import permits, rowwords
 from .. import viewmodel as VM
-from ..asking import Asking
+from ..asking import Asking, Permit
+from ..permits import Runs
 from ..sessions import INTERRUPTED, NO_WORDS, Exit, Session
 from .graphspace import plain_words
 
@@ -45,17 +47,6 @@ WANTS_H = 8  # its buttons stand clear of the title over them and of the red wor
 
 
 @dataclass(frozen=True)
-class Wants:
-    """What a session wants your OK for, as its own request has it (never from what it was seen to do last)."""
-
-    session: str
-    token: str  # that one request's: a button allows this and nothing else
-    shown: str  # the command or the file, its line ends, long gaps and hidden characters written as marks
-    whole: bool  # shown is all of it: one line, nothing hidden, no file's change behind it
-    said: str = ""  # Claude's own words about it
-
-
-@dataclass(frozen=True)
 class Second:
     """The line under a title. kind: needs (what it wants your OK for), asks (its question), said (its last reply in
     a sentence) or does. words: plain ones; what: a file or a command; who: the member it is of, under a team's heads."""
@@ -67,7 +58,9 @@ class Second:
     short: str = ""  # a question's own short name, for little room
     options: tuple[str, ...] = ()  # its answers, where a click on one can give it
     session: str = ""  # whose question it is
-    wants: Wants | None = None  # what your OK can be given for from here
+    wants: Permit | None = None  # what your OK can be given for from here, its own request (words, what: as it has them)...
+    runs: Runs = ()  # ...what it shows of it, with marks for what does not show by itself...
+    whole: bool = False  # ...and whether that is all of it
 
 
 @dataclass(frozen=True)
@@ -155,10 +148,24 @@ def options_of(asked: Asking | None) -> tuple[str, ...]:
     return tuple(option.label.removesuffix(RECOMMENDED) for option in options)
 
 
-def second_of(session: Session, state: str, asked: Asking | None = None, who: str = "", wants: Wants | None = None) -> Second | None:
+@functools.lru_cache(maxsize=64)
+def wanted(permit: Permit, who: str = "") -> Second:
+    """What it wants your OK for, never from what it was last seen to do: a command with Claude's words for it, or the file
+    it would change (words: how), from its project's folder on when it is in there."""
+    told = permits.written(permit)
+    runs, words = told.row, "".join(text for text, _ in told.note)
+    if permits.file_of(permit.tool, permit.input):
+        words, here = told.verb, permit.cwd.replace("\\", "/").rstrip("/") + "/"
+        if len(here) > 1 and runs and runs[0][0].replace("\\", "/").casefold().startswith(here.casefold()):
+            runs = tuple(run for run in ((runs[0][0][len(here):], runs[0][1]), *runs[1:]) if run[0])
+    return Second("needs", words, "".join(text for text, _ in runs), who, session=permit.session_id, wants=permit,
+                  runs=runs, whole=told.whole)
+
+
+def second_of(session: Session, state: str, asked: Asking | None = None, who: str = "", wants: Permit | None = None) -> Second | None:
     """What there is to say under its title; None where its row says it all already."""
     if state == "needs" and wants is not None:
-        return Second("needs", wants.said, wants.shown, who, session=session.session_id, wants=wants)
+        return wanted(wants, who)
     if state == "asks":
         if asked is not None and asked.questions:
             first = asked.questions[0]
@@ -211,7 +218,7 @@ def crew_of(listing: rowwords.Listing, name: str) -> list[tuple[Head, Session | 
 
 
 def session_row(listing: rowwords.Listing, key: str, session: Session, cells: tuple[rowwords.Cell, ...],
-                asked: Asking | None = None, *, last: bool = False, wants: Wants | None = None) -> Row:
+                asked: Asking | None = None, *, last: bool = False, wants: Permit | None = None) -> Row:
     """A lone session's row, or a member's under its team's."""
     team, name = listing.grouped.members.get(key, ("", "")) if not listing.live else ("", "")
     state, opened = state_of(session), session.exit is Exit.RUNNING
@@ -235,7 +242,7 @@ def session_row(listing: rowwords.Listing, key: str, session: Session, cells: tu
 
 
 def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ...],
-             asked: Mapping[str, Asking], wants: Mapping[str, Wants] | None = None) -> Row:
+             asked: Mapping[str, Asking], wants: Mapping[str, Permit] | None = None) -> Row:
     """A team's: folded its heads, and one line, of the member that needs you or asks, if any does."""
     name = key.removeprefix(rowwords.TEAM_ROW)
     crew, folded = crew_of(listing, name), name not in listing.unfolded
@@ -258,7 +265,7 @@ def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ..
 
 def rows(listing: rowwords.Listing, words: Callable[[str, Session | None], rowwords.RowWords] | None = None,
          asked: Mapping[str, Asking] | None = None, today: date | None = None,
-         wants: Mapping[str, Wants] | None = None) -> list[Row]:
+         wants: Mapping[str, Permit] | None = None) -> list[Row]:
     """The List's rows from the top. words: a row's, where the window has its own (Table.show_rows), else rowwords';
     asked: the questions that can be answered from here (asking.waiting), by session; wants: what your OK can
     be given for from here. The words are whole."""

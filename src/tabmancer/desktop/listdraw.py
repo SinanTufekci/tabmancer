@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 
-from .. import rowwords
+from .. import permits, rowwords
+from ..permits import Runs
 from . import faces, look, signs, spaceacts
 from .listrows import (
     COUNTED,
@@ -195,27 +196,43 @@ def end_of(row: Row, columns: Columns) -> float:
 ALLOW, REFUSE, LOOK = "Allow once", "Refuse", "Look"
 
 
-def allowing(second: Second, columns: Columns, end: float) -> tuple[float, str, tuple[str, ...]]:
+def cut(runs: Runs, room: float) -> Runs:
+    """As much of it as there is room for, ... where it was cut."""
+    out: list[tuple[str, bool]] = []
+    for text, mark in runs:
+        long = wide(text, COMMAND)
+        if long > room:
+            return (*out, (font(COMMAND)[1].elidedText(text, Qt.TextElideMode.ElideRight, int(max(0.0, room))) or "…", mark))
+        out.append((text, mark))
+        room -= long
+    return tuple(out)
+
+
+def allowing(second: Second, columns: Columns, end: float) -> tuple[float, Runs, tuple[str, ...]]:
     """Where what it wants your OK for begins, that in the room there is, and its buttons: Allow once and Refuse only where
     all of it stands there to be read, else Look."""
-    wants = second.wants
-    assert wants is not None
     left = columns["title"].left + (wide(second.who, SECOND_BOLD) + 9 if second.who else 0.0)
+    if not_a_command(second):
+        left += wide(second.words, SECOND) + 9
 
     def room(buttons: tuple[str, ...]) -> float:
         return end + 8 - left - 12 - sum(wide(one, SECOND_BOLD) + 24 for one in buttons) + 6
 
-    if wants.whole and wide(wants.shown, COMMAND) <= room((ALLOW, REFUSE)):
-        return left, wants.shown, (ALLOW, REFUSE)
-    return left, font(COMMAND)[1].elidedText(wants.shown, Qt.TextElideMode.ElideRight, int(room((LOOK,)))), (LOOK,)
+    if second.whole and wide(second.what, COMMAND) <= room((ALLOW, REFUSE)):
+        return left, second.runs, (ALLOW, REFUSE)
+    return left, cut(second.runs, room((LOOK,))), (LOOK,)
+
+
+def not_a_command(second: Second) -> bool:
+    return second.wants is not None and second.wants.tool not in permits.SHELLS
 
 
 def answers(row: Row, box: QRectF, columns: Columns) -> list[tuple[str, QRectF]]:
     """The buttons of a question that one click answers, or of what your OK is wanted for, right after its words; [] where
     they have no room."""
     if row.second is not None and row.second.wants is not None:
-        left, words, buttons = allowing(row.second, columns, end_of(row, columns))
-        made, x = [], left + wide(words, COMMAND) + 12
+        left, runs, buttons = allowing(row.second, columns, end_of(row, columns))
+        made, x = [], left + sum(wide(text, COMMAND) for text, _ in runs) + 12
         for one in buttons:
             long = wide(one, SECOND_BOLD) + 18
             made.append((one, QRectF(round(x), round(lines(row, box)[1] - 9.5), round(long), 19)))
@@ -538,8 +555,11 @@ def _second(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
             say(p, button.left() + 9, mid, option, look.QUIET if way == "off" else look.TEXT, SECOND_BOLD)
         return
     if second.wants is not None:
-        x, words, _ = allowing(second, columns, end)
-        say(p, x, mid, words, READ, COMMAND, end - x)
+        at, runs, _ = allowing(second, columns, end)
+        if not_a_command(second):
+            say(p, at - 9 - wide(second.words, SECOND), mid, second.words, SOFT, SECOND)
+        for text, mark in runs:
+            at += say(p, at, mid, text, look.AMBER if mark else READ, COMMAND)
         for n, (option, button) in enumerate(answers(row, box, columns)):
             way, main = see.stands(second, n), option == ALLOW
             plate(p, button, spaceacts.MAIN_ON if way in ("on", "down") else spaceacts.MAIN if main else look.RAISED,
@@ -547,7 +567,7 @@ def _second(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
             say(p, button.left() + 9, mid, option, look.QUIET if way == "off" else look.TEXT, SECOND_BOLD)
             x = button.right() + 12
         said = f"“{second.words}”"  # Claude's words about it: beside it, never in its place, and only where they are whole
-        if second.words and x + wide(said, SECOND) <= end:
+        if second.words and not not_a_command(second) and x + wide(said, SECOND) <= end:
             say(p, x, mid, said, "#6d6e78", SECOND)
         return
     x += wide(second.who, SECOND_BOLD) + 9 if second.who else 0.0
