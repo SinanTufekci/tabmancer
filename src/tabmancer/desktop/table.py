@@ -54,7 +54,6 @@ KEY, PARTS, KIND = (Qt.ItemDataRole.UserRole + n for n in range(1, 4))
 COLUMN = {name: index for index, name in enumerate(rowwords.COLUMNS)}
 SCROLL = 27  # pixels a step of the wheel's three
 FRAME_MS = 25  # between two pictures while something is on its way (listmotion); else the window's own beat
-TURNS = 0.6  # seconds a face takes to its new state
 DEAF = 0.4  # seconds a question's buttons take no click after they came to stand where they are
 COMES = 0.3  # and a second line that says something new
 
@@ -437,7 +436,7 @@ class Table(FaceMotion, QTreeView):
                     if not anew:
                         continue
                     painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-                    listdraw.draw_round(painter, seat, row.mark)
+                    listdraw.draw_round(painter, seat)
                     if not seat.head.opened or self.motion == "off":
                         listdraw.draw_face(painter, seat, tint, awake=awake)
                 painter.restore()
@@ -471,7 +470,7 @@ class Table(FaceMotion, QTreeView):
         def face(p: QPainter, seat: listdraw.Seat, row: listrows.Row, share: float) -> None:
             p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
             tint = see.tint(row)
-            listdraw.draw_round(p, seat, row.mark, share)
+            listdraw.draw_round(p, seat, share)
             if seat.head.opened:
                 spots[seat.key] = (seat, tint)
                 self.draw_face(p, seat, tint, share)
@@ -768,7 +767,7 @@ class Table(FaceMotion, QTreeView):
                 self.glide = None
                 self.redraw()
             self.viewport().update()
-        busy = {key for key, (_, when) in self.turns.items() if now - when < TURNS + FRAME_MS / 1000}
+        busy = {key for key, (_, when) in self.turns.items() if now - when < poses.TURN + FRAME_MS / 1000}
         room = QRegion()
         for note in self.notes:
             busy |= {note.a, note.b}

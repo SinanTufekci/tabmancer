@@ -30,6 +30,7 @@ class Who:
     state: str  # needs or asks
     words: str
     key: str = ""  # whose marks its face has (facemarks)
+    lead: bool = False  # of its team: the captain's hat
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,8 @@ def needing(sessions: Iterable[Session], face_of: Callable[[str], Sequence[Face]
         face = next(iter(face_of(session.session_id)), None)
         name, cli = (face.name, face.cli) if face is not None else (session.project, session.cli)
         found.append(Who(session.session_id, name, cli, face.tint if face is not None else "", "asks" if session.asks else "needs",
-                         wants(session, face.activity if face is not None else ""), face.key if face is not None else ""))
+                         wants(session, face.activity if face is not None else ""), face.key if face is not None else "",
+                         face is not None and face.lead))
     return tuple(found)
 
 

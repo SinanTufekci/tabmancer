@@ -966,7 +966,7 @@ class NextRows(QWidget):
                 p.fillRect(QRectF(40, top, w - 46, 1), QColor(look.SUBLINE))
             if item.face is not None:
                 at = QPointF(17 if self.low else 20, top + self.row / 2)
-                draw_face(p, item.face, at, 7.5 if self.low else 11, ring=not self.low, badge=not self.low, lead=False)
+                draw_face(p, item.face, at, 7.5 if self.low else 11, ring=not self.low, badge=not self.low)
             name = item.title.removeprefix("Team ")
             state, rest = item.said()
             end = w - 8

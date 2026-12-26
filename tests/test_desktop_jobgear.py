@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QTransform
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import facemarks, jobs
-from tabmancer.desktop import faces, jobgear, poses
+from tabmancer.desktop import faces, jobgear, listdraw, listrows, poses
 
 CLIS = ("claude", "codex", "agy")
 GEARS = sorted(jobgear.WEAR)
@@ -156,3 +156,27 @@ def test_a_moving_piece_kept_as_a_picture_looks_as_the_one_drawn(qapp, monkeypat
 def test_a_cli_it_does_not_know_wears_it_too(qapp):
     for gear in GEARS:
         assert raw(shot(gear, "working", cli="later")) == raw(shot(gear, "working", cli="claude"))
+
+
+@pytest.mark.parametrize("cli", ["claude", "agy", "codex"])
+@pytest.mark.parametrize("gear", GEARS)
+def test_nothing_worn_lies_over_the_sign_of_one_that_needs_you(qapp, monkeypatch, gear, cli):
+    """A lead that needs you had half of its '!' under its cap in the List and on the Board."""
+    def shown(top):
+        monkeypatch.setattr(facemarks, "of", lambda _key: facemarks.Own(top=top))
+        seat = listdraw.Seat("a", listrows.Head("a", "needs", cli, "a", False, True), QPointF(30, 30), 11.0)
+        image = QImage(60, 60, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(QColor("#09090b"))
+        p = QPainter(image)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        listdraw.draw_round(p, seat)
+        listdraw.draw_face(p, seat, "#4db6a8")
+        p.end()
+        reach, size = listdraw.reach_of(seat)
+        side = reach * faces.outline(cli)[45] * 0.7071
+        far = faces.sign_size("needs") * size - 1.0  # its edge is mixed with what is behind
+        return [image.pixel(x, y) for x in range(60) for y in range(60)
+                if (x + 0.5 - 30 - side) ** 2 + (y + 0.5 - 30 + side) ** 2 < far ** 2]
+
+    bare = shown("")
+    assert len(bare) > 8 and shown(gear) == bare

@@ -308,7 +308,7 @@ class Pane(FaceMotion, QAbstractScrollArea):
 
     def draw_standing(self, p: QPainter, seat: Seat, band: Band) -> None:
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        listdraw.draw_round(p, seat, band.row.mark)
+        listdraw.draw_round(p, seat)
         if not seat.head.opened or self.motion == "off":
             listdraw.draw_face(p, seat, band.tint, awake=bool(band.tick))
 
@@ -630,7 +630,7 @@ class Shelf(QWidget):
             if y > box.bottom() - 34:
                 break
             seat = D.card_seats(band, QRectF())[0]
-            listdraw.draw_face(p, replace(seat, at=QPointF(x, y), r=8.0), band.tint, awake=bool(band.tick))
+            listdraw.draw_face(p, replace(seat, at=QPointF(x, y), r=8.0), band.tint, awake=bool(band.tick), sign=False)
             y += 25
         signs.draw(p, "▸", x, box.bottom() - 16, 12, look.QUIET)
         p.end()

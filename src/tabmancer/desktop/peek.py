@@ -222,7 +222,7 @@ class Bubble(QWidget):
             if i == self.lit:
                 box(p, QRectF(4, y, wide - 8, 30), look.RADIUS_SMALL, LIT)
             at, r = QPointF(20, y + 15.5), 9.5
-            faces.head(p, at, r, who.cli, who.tint or SOFT, who.state, seen=r * 1.5, key=who.key)
+            faces.head(p, at, r, who.cli, who.tint or SOFT, who.state, lead=who.lead, seen=r * 1.5, key=who.key)
             faces.eyes(p, at, r, who.state, seen=r * 1.5, key=who.key)
             side = 74 if i == self.lit else 0
             self.words(p, 38, y, who.name, 12, INK, wide - 48 - side, bold=True)

@@ -77,6 +77,7 @@ class Face:
     cli: str
     state: str
     tint: str
+    lead: bool = False
 
     @property
     def key(self) -> str:
@@ -309,7 +310,7 @@ class ProjectList(QWidget):
                 p.setPen(QColor(look.QUIET))
                 p.drawText(numbers, right, f"+{more}")
             for spot, one in spots:
-                faces.head(p, spot, FACE, one.cli, one.tint, one.state, seen=SEEN, key=one.key)
+                faces.head(p, spot, FACE, one.cli, one.tint, one.state, lead=one.lead, seen=SEEN, key=one.key)
                 faces.eyes(p, spot, FACE, one.state, seen=SEEN, key=one.key)
                 if one == self._face:
                     faces.edge(p, spot, FACE + 1.6, one.cli, look.TEXT, 255.0, 1.2)

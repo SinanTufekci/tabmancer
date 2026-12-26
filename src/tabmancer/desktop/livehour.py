@@ -517,7 +517,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
             if spot.r:
                 p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
                 seat = livelanes.seat_of(spot, down)
-                listdraw.draw_round(p, seat, spot.lane.row.mark)
+                listdraw.draw_round(p, seat)
                 if self.motion == "off":
                     listdraw.draw_face(p, seat, spot.lane.tint)
         self.spots, self.moving = spots, moving
@@ -554,7 +554,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
                     listdraw.plate(p, box.adjusted(-5, 0, 5, 0), look.HOVER)
                 p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
                 seat = replace(livelanes.seat_of(self.plan.spots[key], 0), at=QPointF(box.left() + 9, mid), r=livelanes.REST_R)
-                listdraw.draw_round(p, seat, lane.row.mark)
+                listdraw.draw_round(p, seat)
                 listdraw.draw_face(p, seat, lane.tint)
                 name = listdraw.say(p, box.left() + 24, mid, self.names[key], look.TEXT, listdraw.SECOND_BOLD)
                 listdraw.say(p, box.left() + 24 + name + 6, mid, one.words, one.ink, listdraw.SECOND)
@@ -704,7 +704,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
             listdraw.plate(p, box, look.HOVER if hot else look.LIFTED, livelanes.LINE[lane.row.state][0])
             seat = listdraw.Seat(key, listrows.Head(lane.name, lane.row.state, lane.row.cli, key, lane.row.lead, True),
                                  QPointF(box.left() + 18, box.center().y()), livelanes.REST_R)
-            listdraw.draw_round(p, seat, "")
+            listdraw.draw_round(p, seat)
             listdraw.draw_face(p, seat, lane.tint)
             x = box.left() + 34
             x += listdraw.say(p, x, box.center().y(), self.call_words(key, more), look.TEXT, listdraw.SECOND_BOLD) + 12

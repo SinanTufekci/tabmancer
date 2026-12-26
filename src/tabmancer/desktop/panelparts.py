@@ -42,7 +42,7 @@ def draw_face(p: QPainter, face: Face, at: QPointF, r: float, *, ring: bool = Tr
     """A face at rest: ring, its state's round it; badge, the sign of one that needs you or stopped."""
     small = r < 14
     if not face.live:
-        faces.closed(p, at, r, face.cli, face.tint, 255.0, seen=max(r, 8.0), key=face.key)
+        faces.closed(p, at, r, face.cli, face.tint, 255.0, seen=max(r, 8.0), lead=face.lead, key=face.key)
     else:
         if ring:
             size, signed = 0.8 if small else 1.0, badge and face.state in ("needs", "stopped")
@@ -348,7 +348,7 @@ class Crew(Painted):
         mid = (self.ROW - QFontMetricsF(name).height()) / 2
         for k, line in enumerate(self.lines):
             top = k * self.ROW
-            draw_face(p, line.face, QPointF(13, top + self.ROW / 2 + 1), 8.5, ring=self.rings, badge=self.rings, lead=False)
+            draw_face(p, line.face, QPointF(13, top + self.ROW / 2 + 1), 8.5, ring=self.rings, badge=self.rings)
             x = write(p, line.face.name, name, line.ink, 32, top + mid, max(40.0, width * 0.34))
             x = write(p, line.state, small, line.colour, x + 8, top + mid + 0.5, max(0.0, width * 0.68 - x - 8))
             write(p, line.facts, quiet, look.DIM, x + 12, top + mid + 1, max(0.0, width - x - 14), RIGHT)
@@ -389,7 +389,7 @@ class Askers(Painted):
     def draw(self, p: QPainter, width: int) -> None:
         bold, plain = look.ui_font(9.6, True), look.ui_font(9.2)
         for y, _tall, line, said in self.boxes(width):
-            draw_face(p, line.face, QPointF(16, y + 17), self.R, ring=self.rings, badge=self.rings, lead=False)
+            draw_face(p, line.face, QPointF(16, y + 17), self.R, ring=self.rings, badge=self.rings)
             x = write(p, line.face.name, bold, look.TEXT, 38, y, (width - 38) * 0.5)
             write(p, line.state, bold, line.colour, x + 8, y, width - x - 8)
             for k, words in enumerate(said):

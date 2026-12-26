@@ -500,7 +500,7 @@ def seat_of(spot: Spot, down: float) -> Seat:
     """Its face, so far down."""
     row = spot.lane.row
     return Seat(row.key, Head(spot.lane.name, row.state, row.cli, row.key, row.lead, row.opened),
-                QPointF(spot.at.x(), spot.at.y() + down), spot.r)
+                QPointF(spot.at.x(), spot.at.y() + down), spot.r, mark=row.mark)
 
 
 def draw_clock(p: QPainter, times: Times, y: float, away: Away | None) -> None:

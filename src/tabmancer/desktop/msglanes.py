@@ -295,7 +295,7 @@ class Lanes(QWidget):
             p.setBrush(look.qcolor(self.colour(name)))
             face = self.faces.get(name)
             if face is not None:
-                draw_face(p, face, QPointF(x, FACE + 1), FACE - 0.5, ring=False, badge=False, lead=False)
+                draw_face(p, face, QPointF(x, FACE + 1), FACE - 0.5, ring=False, badge=False)
             else:
                 p.drawEllipse(QPointF(x, self.dot + 1), DOT, DOT)
             shown, box = laid.labels[name]

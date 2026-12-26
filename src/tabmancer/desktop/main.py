@@ -1762,7 +1762,7 @@ class MainWindow(QMainWindow):
         picked = teamtints.CHOSEN.of(name, state.team.created)
         own = space.next_tint(name, fresh=True) if picked else space.tint(name)
         worn = {team: tint for team, tint in self.worn_tints().items() if team != name}
-        colours = tintmenu.Colours(menu, lambda p, at, tint: listdraw.draw_face(p, replace(seat, at=at), tint), picked, own, worn)
+        colours = tintmenu.Colours(menu, lambda p, at, tint: listdraw.draw_face(p, replace(seat, at=at), tint, sign=False), picked, own, worn)
 
         def look_at(tint: str | None) -> None:
             space.try_tint(*(() if tint is None else (name, tint)))
