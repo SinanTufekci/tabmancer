@@ -102,7 +102,25 @@ def test_the_four_views_stand_where_they_are_whichever_is_shown(canvas, qapp, wi
         for part in top.shown():
             if part.key in ("space", "table", "board", "live"):
                 spots.setdefault(part.key, set()).add(round(top.x() + top.box(part).center().x()))
-    assert len(spots) == 4 and all(max(xs) - min(xs) <= 3 for xs in spots.values()), spots  # the one shown is a little bolder
+    assert len(spots) == 4 and all(len(xs) == 1 for xs in spots.values()), spots  # the one shown is bolder: each has room for that
+
+
+def test_the_four_views_do_not_sway_while_the_closed_ones_switch_comes_and_goes(canvas, qapp, monkeypatch):
+    canvas.resize(1920, 800)
+    top, now = canvas.top_hud, [100.0]
+    top.clock = lambda: now[0]
+    monkeypatch.setattr(teamgraph, "motion", lambda: "full")
+    spots, wide = {}, set()
+    for view in ("table", "space", "board", "space"):
+        top.pick(view)
+        for _ in range(60):
+            now[0] += 0.016
+            top.step()
+            wide.add(top.width())
+            for part in top.shown():
+                if part.key != "closed":
+                    spots.setdefault(part.key, set()).add(round(top.x() + top.box(part).center().x()))
+    assert len(wide) > 4 and all(len(xs) == 1 for xs in spots.values()), (wide, spots)
 
 
 def test_one_needs_you_and_several_need_you(canvas):

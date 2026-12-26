@@ -94,6 +94,7 @@ class Strip(QWidget):
         self.leaving: list[Part] = []
         self.hot = self.down = ""
         self.pointer: QPoint | None = None  # on the screen, while it is over the bar
+        self.hangs = ""  # a last part that comes and goes beside the others: they keep the middle
         self.asks = 0  # how often fit() may still ask what is under it
         self.anchor = QPoint(0, 0)  # where its side stands, and its top
         self.fields: dict[str, QWidget] = {}  # real widgets that stand in a part
@@ -176,6 +177,11 @@ class Strip(QWidget):
     def width_now(self) -> float:
         return sum(self.live[part.key].wide for part in (*self.parts, *self.leaving)) + 2 * PAD
 
+    def hung(self) -> float:
+        """How wide what hangs beside the middle is by now (its word under the pointer grows both ways, as any)."""
+        part = next((one for one in (*self.parts, *self.leaving) if one.key == self.hangs), None)
+        return min(self.live[part.key].wide, part.rest + part.gap) if part is not None else 0.0
+
     def width_then(self) -> float:
         """At rest, with nothing under the pointer."""
         return sum(part.rest + part.gap for part in self.parts) + 2 * PAD
@@ -191,7 +197,8 @@ class Strip(QWidget):
 
     def fit(self) -> None:
         w = round(self.width_now())
-        rect = QRect(self.anchor.x() - (0 if self.side < 0 else w // 2 if self.side == 0 else w), self.anchor.y(), w, self.tall)
+        middle = round(self.width_now() - self.hung()) // 2
+        rect = QRect(self.anchor.x() - (0 if self.side < 0 else middle if self.side == 0 else w), self.anchor.y(), w, self.tall)
         x = PAD
         for key, field in self.fields.items():
             if key not in self.live:
@@ -324,10 +331,12 @@ def ground(p: QPainter, box: QRectF, one: Live, chosen: bool = False, main: bool
 
 
 def icon(key: str, lines: str, word: str, act: Callable[[], None], *, tip: str = "", words: str = "hover", chosen: bool = False,
-         main: bool = False, plain: bool = False, gap: float = 3.0, size: float = ICON, ink: str = "") -> Part:
-    """A picture in the house's thin lines. words: 'always' beside it, or as it comes under the pointer ('hover'), or 'never'."""
+         main: bool = False, plain: bool = False, gap: float = 3.0, size: float = ICON, ink: str = "",
+         steady: bool = False) -> Part:
+    """A picture in the house's thin lines. words: 'always' beside it, or as it comes under the pointer ('hover'), or 'never'.
+    steady: as wide with its word plain as with it bold, so what is beside it stands still when it is chosen."""
     kind = "strong" if chosen or main else "word"
-    full = size + wide(word, kind) + 9
+    full = size + (max(wide(word), wide(word, "strong")) if steady else wide(word, kind)) + 9
     says = words == "always"
 
     def draw(p: QPainter, box: QRectF, one: Live, now: float) -> None:
