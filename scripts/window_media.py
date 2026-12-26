@@ -276,9 +276,7 @@ def scene_live(shown) -> None:
     """The live view: what each open session is doing now."""
     as_table(shown)
     key(shown, "l")
-    shown.table.show_key(next(k for k in shown.table.keys if k.endswith("cli-tool")))
-    settle(0.8)
-    bit_on(shown, "dock-sessions", 0.62, "work", 60)
+    settle(1.2)  # Bit stands in the line of what you missed
     frame_of(grab(shown), "l  ·  the live view: what each one is doing")
     still("live", grab(shown))
     key(shown, "l")

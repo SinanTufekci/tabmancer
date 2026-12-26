@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
-from tabmancer import history, sessions, statsmodel, teams
+from tabmancer import facemarks, history, sessions, statsmodel, teams
 from tabmancer.desktop import frame, look, stats
 
 look.fonts_for_offscreen()
@@ -153,6 +153,8 @@ def main() -> None:
         history.collect = lambda days=None: statsworld.world(days=days or 90, last=date.today())[0]
         statsmodel.find_sessions = sessions.find_sessions = lambda *_args, **_more: list(listed.values())
         teams.load = lambda: saved
+        for team in saved.values() if isinstance(saved, dict) else saved:
+            facemarks.greet(team, keep=False)
         try:
             dialog = stats.StatsDialog(None, history.collect(14), listed, look.accent())
             dialog.resize(WIDTH, HEIGHT)

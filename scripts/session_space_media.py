@@ -23,7 +23,7 @@ from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tabmancer import asking
+from tabmancer import asking, facemarks, teams
 from tabmancer.asking import Asking, Option, Question
 from tabmancer.desktop import look, signs, spacebubble
 from tabmancer.desktop.graphspace import YOU, GraphSpace, Member, pair
@@ -108,6 +108,8 @@ def demo_world() -> tuple[list[Member], dict[tuple[str, str], Wire]]:
         Member("", "api-server", state="working", cli="agy", model="Neon (High)",
                session="s-api", project="api-server", context=0.54, activity="Run pytest -q"),
     ]
+    for name in ("shop", "docs-site"):  # what each wears, by its name; kept nowhere
+        facemarks.greet(teams.Team(name, "", "", members=[teams.Member(m.name, lead=m.lead) for m in members if m.team == name]), keep=False)
     just, today = time.time() - 60, time.time() - 5 * 3600
     links = {pair(a, b): Wire(kind, count, at, a) for a, b, kind, count, at in (
         ("shop/lead", "shop/api", "lead", 14, just),
