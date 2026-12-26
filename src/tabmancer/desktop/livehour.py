@@ -123,6 +123,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.told: list[tuple[str, QRectF]] = []  # whose news stands where in the line
         self.cross = QRectF()
         self.calls: list[tuple[str, QRectF]] = []  # who needs you out of sight, at the edges
+        self.nameless = False  # that line has not room for one name: there is none
         self.lined = False  # there is, or was since the view was opened, a line of what you missed
         self.crowded = False  # more messages than lines can show
         self.bit_beat, self.bit_stands = 0, False
@@ -335,11 +336,11 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
                     self.runs.start()
             away = self.away
             self.missed = (livelanes.news_of(away, self.lanes, self.at), livelanes.went_round(self.hour.said, away)) if away else ([], "")
-        if (self.missed[0] or self.missed[1]) and not self.lined:  # its room stays till the view is opened again: nothing jumps
+        self.place_top()
+        if not self.lined and not self.away_box(self.room()).isEmpty():  # its room stays till the view is opened again: nothing jumps
             self.lined, self.settled = True, max(self.settled, now + DEAF)
         self.plan = self.plan_now()
         self.fit_bar()
-        self.place_top()
         self.redraw()
         self.stand_bit()
         return list(self.goal.order)
@@ -366,7 +367,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         """What stands over the lanes: the spans to pick from, and the line of what you missed."""
         here = self.room()
         self.pills = livelanes.pills(8 + listdraw.wide(self.span.title, livelanes.TITLE) + 14, 18)
-        self.told, self.cross = [], QRectF()
+        self.told, self.cross, self.nameless = [], QRectF(), False
         line = self.away_box(here)
         if line.isEmpty():
             return
@@ -377,21 +378,15 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         def long(one: livelanes.News) -> float:
             return 24 + listdraw.wide(self.names.get(one.key, ""), listdraw.SECOND_BOLD) + 6 + listdraw.wide(one.words, listdraw.SECOND) + 18
 
-        done = next((one for one in self.missed[0] if livelanes.ends_well(one)), None)  # it has room in any case
-        shown: list[livelanes.News] = [] if done is None else [done]
-        for one in self.missed[0]:
-            if one is done:
-                continue
-            if x + sum(map(long, (*shown, one))) - 18 > (end if len(shown) + 1 == len(self.missed[0]) else end - more):
+        for n, one in enumerate(self.missed[0], 1):  # who needs you first, the longest wait before the others
+            if x + long(one) - 18 > (end if n == len(self.missed[0]) else end - more):
                 break
-            shown.append(one)
-        for one in sorted(shown, key=self.missed[0].index):
-            if x + long(one) - 18 <= end:
-                self.told.append((one.key, QRectF(x, line.center().y() - 12, long(one) - 18, 24)))
-                x += long(one)
+            self.told.append((one.key, QRectF(x, line.center().y() - 12, long(one) - 18, 24)))
+            x += long(one)
+        self.nameless = bool(self.missed[0]) and not self.told
 
     def away_box(self, here: livelanes.Room) -> QRectF:
-        if self.away is None or not (self.missed[0] or self.missed[1]):
+        if self.away is None or self.nameless or not (self.missed[0] or self.missed[1]):
             return QRectF()
         if here.small:
             return QRectF(8, 37, here.wide - 16, 34)
@@ -721,18 +716,22 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         said = livelanes.told(lane, self.hour.said, self.names, self.times(), x, self.names[lane.key])
         return (said, mid, True) if said is not None else None
 
+    def card_box(self, said: livelanes.Told, at: QPointF) -> QRectF:
+        lane = self.lanes.get(self.over[1]) if self.over is not None else None
+        return livelanes.told_box(said, at, QRectF(self.viewport().rect()), asks=lane is not None and lane.row.state == "asks")
+
     def box_told(self) -> QRect:
         """The room of the card at the pointer, and of its line."""
         said = self.saying()
         if said is None:
             return QRect()
-        card = livelanes.told_box(said[0], said[1], QRectF(self.viewport().rect()))
+        card = self.card_box(*said[:2])
         return card.united(QRectF(said[1].x() - 2, said[1].y() - 12, 4, 24)).toAlignedRect().adjusted(-1, -1, 1, 1)
 
     def draw_told(self, p: QPainter) -> None:
         said = self.saying()
         if said is not None:
-            livelanes.draw_told(p, *said[:2], QRectF(self.viewport().rect()), said[2])
+            livelanes.draw_told(p, *said[:2], self.card_box(*said[:2]), said[2])
 
     # --- where things are ---------------------------------------------------------------------------
 

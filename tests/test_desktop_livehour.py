@@ -381,12 +381,17 @@ def test_a_wait_that_just_began_says_no_time(live):
     assert live(hour=the_hour(away=away)).missed[0][0].words == "waits for your OK"
 
 
-def test_what_is_done_keeps_its_room_beside_those_that_wait(live):
+def test_who_needs_you_is_named_before_one_that_is_done_and_without_a_name_there_is_no_line(live):
     alone = {f"n{n}": running(f"n{n}", "blocked") for n in range(12)}
     away = H.Away(ago(41), ago(1), (*(H.Missed(key, ago(20), H.NEEDS) for key in alone), H.Missed("mine", ago(4), H.WAITING)))
     shown = live(world(**alone), the_hour(away=away))
     told = [key for key, _ in shown.told]
-    assert told[-1] == "mine" and 2 <= len(told) < 13 and shown.told[-1][1].right() < shown.cross.left()
+    assert "mine" not in told and 2 <= len(told) < 12 and shown.told[-1][1].right() < shown.cross.left()
+    away = H.Away(ago(41), ago(1), (H.Missed("mine", ago(30), H.WAITING), H.Missed("tests-1", ago(4), H.NEEDS)))
+    two = live(hour=the_hour(away=H.Away(away.start, away.end, away.missed[::-1])), width=480)
+    assert [key for key, _ in two.told] == ["tests-1"]
+    none = live(hour=the_hour(away=away), width=250)
+    assert not none.told and none.away_box(none.room()).isEmpty() and none.bit_box().isEmpty()
 
 
 def test_a_short_while_or_one_that_goes_on_is_no_news(live):
@@ -459,7 +464,10 @@ def test_a_name_in_the_line_of_what_you_missed_lights_its_messages_at_once_or_no
     def as_it_should_be() -> bool:
         before = shown.viewport().grab().toImage()
         shown.redraw()
-        return before == shown.viewport().grab().toImage()
+        after = shown.viewport().grab().toImage()
+        apart = [abs(a - b) for y in range(after.height()) for x in range(after.width()) if before.pixel(x, y) != after.pixel(x, y)
+                 for a, b in zip(before.pixelColor(x, y).getRgb(), after.pixelColor(x, y).getRgb(), strict=True)]
+        return max(apart, default=0) <= 3  # a round edge drawn through a clip is rounded another way
 
     assert as_it_should_be()
     key, box = shown.told[0]
@@ -468,6 +476,19 @@ def test_a_name_in_the_line_of_what_you_missed_lights_its_messages_at_once_or_no
     assert as_it_should_be()
     point(shown, QPoint(5, 5))
     assert as_it_should_be()
+
+
+@pytest.mark.parametrize("height", [794, 260])
+def test_the_card_of_one_that_asks_covers_neither_its_question_nor_its_answers(live, height):
+    snap = world(tests_1=running("tests-1", "waiting", "shop", waits_for="input needed", asked="Old ones"))
+    shown = live(snap, height=height)
+    shown.asks = lambda: {"tests-1": asking()}
+    shown.show_rows()
+    for x in (60, shown.room().face + 60):
+        point(shown, spot_of(shown, "tests-1", x))
+        shown.tell_now()
+        card, lane = shown.card_box(*shown.saying()[:2]), shown.seen(shown.plan.spots["tests-1"].box)
+        assert lane.height() > livelanes.ROW and not card.intersects(lane.adjusted(0, 4, 0, -4))
 
 
 def test_the_card_stays_inside_the_view():

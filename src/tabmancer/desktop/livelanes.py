@@ -14,7 +14,6 @@ from PySide6.QtGui import QColor, QPainter, QPen
 
 from ..lasthour import (
     ASKS,
-    DONE,
     FAILED,
     LIMIT,
     NEEDS,
@@ -458,7 +457,8 @@ def draw_now(p: QPainter, lane: Lane, box: QRectF, here: Room, see: See, ground:
     D.say(p, x, mid, lane.name, ink, NAME_BOLD if loud or row.lead else NAME, here.left - x - 8, name=bool(row.team))
     x, end = here.face + 19.0, here.wide - 14.0
     full = f"{row.share:.0%}" if row.share is not None else ""
-    if full and (row.crowded or not here.small):
+    calls = D.wide(row.status, D.STATUS_BOLD) + 24 if row.state in ("needs", "asks") else 0.0
+    if full and (row.crowded or not here.small) and x + calls + D.wide(full, D.MONO) <= end:
         long = D.wide(full, D.MONO)
         D.say(p, end - long, mid, full, look.AMBER if row.crowded else look.DIM, D.MONO)
         end -= long + 10
@@ -542,11 +542,6 @@ class News:
     words: str
     ink: str
     of: Missed
-
-
-def ends_well(news: News) -> bool:
-    """Whether it is one that is done, or over by itself: nothing else in the view tells that."""
-    return news.of.what in (WAITING, DONE) or not news.of.still
 
 
 def news_of(away: Away, keys: Collection[str], now: float) -> list[News]:
@@ -674,23 +669,24 @@ def about(lane: Lane, whose: str) -> Told:
 CARD_WIDE = 460.0
 
 
-def told_box(said: Told, at: QPointF, port: QRectF) -> QRectF:
-    """Where the card is: under the pointer, over it where there is no room."""
+def told_box(said: Told, at: QPointF, port: QRectF, asks: bool = False) -> QRectF:
+    """Where the card is: under the pointer, over it where there is no room. asks: its question and its answers are under
+    it, so the card goes over it, or under them."""
     long = max(D.wide(said.title, D.STATUS_BOLD) + 14 + D.wide(said.when, TIME),
                *(D.wide(words, D.MONO if mono else D.SECOND) for words, mono in said.lines), 0.0) + 26
     long, tall = min(long, CARD_WIDE, port.width() - 16), 30 + 18 * len(said.lines) + (4 if said.lines else 0)
     x = min(max(port.left() + 8, at.x() - long / 2), port.right() - long - 8)
-    y = at.y() + 20
-    if y + tall > port.bottom() - 4:
-        y = at.y() - 18 - tall
+    under, over = at.y() + 20 + (ROW if asks else 0), at.y() - 18 - tall
+    y = under
+    if asks and over >= port.top() + 4 or under + tall > port.bottom() - 4:
+        y = over
     return QRectF(round(x), round(y), round(long), tall)
 
 
-def draw_told(p: QPainter, said: Told, at: QPointF, port: QRectF, line: bool) -> None:
+def draw_told(p: QPainter, said: Told, at: QPointF, box: QRectF, line: bool) -> None:
     """The card at the pointer, and the minute it is about."""
     if line:
         p.fillRect(QRectF(round(at.x()), round(at.y()) - 11, 1, 22), QColor("#ffffff"))
-    box = told_box(said, at, port)
     D.plate(p, box, look.LIFTED, look.EDGE_STRONG)
     title = D.say(p, box.left() + 12, box.top() + 16, said.title, mixed(said.tint, "#ffffff", 0.25).name(), D.STATUS_BOLD,
                   box.width() - 36 - D.wide(said.when, TIME))
