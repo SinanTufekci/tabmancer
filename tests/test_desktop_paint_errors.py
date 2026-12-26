@@ -1,9 +1,13 @@
 """An error while a kept picture is drawn (a pixmap painted once and laid down at every frame): it is told like any other,
 and the window goes on. Left with its painter open, the picture took the whole program with it when it was let go.
+And what a kept picture takes of the memory: its pixels, not what it was drawn with.
 Skipped without the desktop extra (pip install "tabmancer[desktop]")."""
 
+import ctypes
+import gc
 import importlib
 import os
+import sys
 
 import pytest
 
@@ -85,3 +89,32 @@ def test_the_list(painters, monkeypatch):
     monkeypatch.setattr(rows, "in_sight", broken)
     with pytest.raises(KeyError):
         rows.keep_still()
+
+
+def held() -> int:
+    """This process's own memory, in bytes (PROCESS_MEMORY_COUNTERS' PagefileUsage)."""
+    kernel, counters = ctypes.WinDLL("kernel32"), (ctypes.c_size_t * 9)()  # two of 32 bits, then eight of 64
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    ask = kernel.K32GetProcessMemoryInfo
+    ask.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+    assert ask(kernel.GetCurrentProcess(), counters, ctypes.sizeof(counters))
+    return counters[7]
+
+
+@pytest.mark.skipif(sys.platform != "win32" or sys.maxsize < 2**32, reason="asks 64-bit Windows how much memory there is")
+@pytest.mark.parametrize("what", ["a name", "a head"])
+def test_a_kept_picture_holds_its_pixels_and_no_more(what):
+    """Qt keeps with a picture what it was drawn with: a name of 9 KB took 235, Space after many zooms half a gigabyte."""
+    QApplication.instance() or QApplication(["tabmancer-tests"])
+
+    def make(k: int):
+        if what == "a head":
+            return faces.stamp("claude", "#4db6ac", "working", 104, None)
+        return graphspace.sprite.__wrapped__(((f"member-{k} works", 12, True, False, "#ffffff"),), 1.0)
+
+    make(0)
+    gc.collect()
+    before = held()
+    kept = [make(k) for k in range(1, 301)]
+    pixels = sum(4 * one.width() * one.height() for one in kept)
+    assert held() - before < 2 * pixels + 6e6

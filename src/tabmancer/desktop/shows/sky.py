@@ -401,7 +401,7 @@ def _head(cli: str, tint: str, lead: bool, state: str, size: int, key: str, eyes
         faces.eyes(p, middle, size, state, gaze=(0, 0, 1) if eyes == "glad" else None, smile=eyes == "glad", seen=size,
                    key=key)
     p.end()
-    return kept
+    return kept.copy()  # without what it was drawn with, which stays with it else (faces.stamp)
 
 
 # --- the film ---------------------------------------------------------------------------------------------------

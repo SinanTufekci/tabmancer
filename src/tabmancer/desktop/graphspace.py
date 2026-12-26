@@ -238,7 +238,7 @@ def sprite(runs: tuple[tuple[str, int, bool, bool, str], ...], ratio: float) -> 
         p.drawText(QPointF(x, HALO + ascent), text)
         x += m.horizontalAdvance(text)
     p.end()
-    return out
+    return out.copy()  # without what it was drawn with, which stays with it else: ten times the picture and more
 
 
 def words_fade(zoom: float, start: float = NAMES_FROM) -> float:

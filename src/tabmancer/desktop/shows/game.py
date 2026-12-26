@@ -87,7 +87,7 @@ def _head(cli: str, tint: str, lead: bool, state: str, r: float, key: str) -> QI
     faces.edge(p, QPointF(side / 2, side / 2), r, cli, DARK, 190, 3.0 * r / 27)
     faces.head(p, QPointF(side / 2, side / 2), r, cli, tint, state, lead=lead, key=key, seen=max(faces.PLAIN, r))
     p.end()
-    return out
+    return out.copy()  # without what it was drawn with, which stays with it else (faces.stamp)
 
 
 class Scene:

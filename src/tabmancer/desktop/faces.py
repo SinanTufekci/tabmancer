@@ -488,7 +488,7 @@ def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] 
             eyes(p, middle, size / 4, state, q=q, seen=seen, own=own)
     finally:  # left open, it would end the program with the picture
         p.end()
-    return out
+    return out.copy()  # without what it was drawn with, which stays with it else: several times the picture
 
 
 class Asked:
