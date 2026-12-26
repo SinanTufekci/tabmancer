@@ -47,6 +47,7 @@ OPENS = 0.5  # seconds from its coming in sight to what the window then hands in
 SETTLES = 12.0  # seconds a message seen on its way takes to be in the data too
 NONE_OPEN = "No session is open. Enter in the Table opens one, New Session starts one."
 NONE_HERE = "No open session among these: another project, or other words to find, show the others."
+CROWD = 60  # so many lines between lanes can still be read; Today can have a thousand
 LANDED = listmotion.FLIES + listmotion.FADES
 
 
@@ -120,6 +121,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.told: list[tuple[str, QRectF]] = []  # whose news stands where in the line
         self.cross = QRectF()
         self.calls: list[tuple[str, QRectF]] = []  # who needs you out of sight, at the edges
+        self.crowded = False  # more messages than lines can show
         self.bit_beat, self.bit_stands = 0, False
         self.bit_free: Callable[[], bool] = lambda: True  # nothing else shows Bit now (Loading, a small window)
         self.bit_seen = True
@@ -415,6 +417,9 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
 
     def redraw_letters(self, key: str) -> None:
         """The messages of this one that go over other lanes: they are clear while the pointer is on it."""
+        if self.crowded:  # they come and go with it
+            self.redraw(self.lanes_port().toAlignedRect())
+            return
         times, spots, down = self.times(), self.plan.spots, self.room().top - self.verticalOffset()
         for one in self.hour.said:
             if key in (one.sender, one.receiver) and one.sender in spots and one.receiver in spots and one.at > times.start:
@@ -560,19 +565,39 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
             livelanes.draw_cross(p, self.cross.center(), over[0] == "cross")
         livelanes.draw_clock(p, times, here.top - 18, self.away)
 
-    def draw_letters(self, p: QPainter, times: livelanes.Times, down: float, reach: QRectF) -> None:
-        """The messages, from lane to lane at their minute; one still seen on its way is not there yet."""
+    def letters(self, times: livelanes.Times) -> list[tuple[float, str, str]]:
+        """The messages there is a line for: where, from whom, to whom. Many in one minute are one: they would only lie on
+        each other. One still seen on its way is not there yet."""
         now, spots = self.clock(), self.plan.spots
         flying = {(note.a, note.b) for note in self.notes if note.flies and now - note.start < LANDED}
+        out: dict[tuple[str, str, int], float] = {}
         for one in self.hour.said:
             if one.sender not in spots or one.receiver not in spots or not times.start < one.at <= times.now:
                 continue
             if (one.sender, one.receiver) in flying and self.wall() - one.at < SETTLES:
                 continue
-            a, b = spots[one.sender].at.y() + down, spots[one.receiver].at.y() + down
-            if max(a, b) >= reach.top() and min(a, b) <= reach.bottom() and abs(a - b) > 4:
-                livelanes.draw_letter(p, min(times.at(one.at), times.right - 4), a, b, spots[one.sender].lane.tint,
-                                      self.is_quiet(spots[one.sender].lane, spots[one.receiver].lane))
+            x = min(times.at(one.at), times.right - 4)
+            out.setdefault((one.sender, one.receiver, round(x / 6)), x)
+        return [(x, a, b) for (a, b, _), x in out.items()]
+
+    def draw_letters(self, p: QPainter, times: livelanes.Times, down: float, reach: QRectF) -> None:
+        """The messages, from lane to lane at their minute. Where they are so many that no lane could be read behind them,
+        only those of the one picked and of the one under the pointer; of the others a notch in the sender's lane."""
+        spots, letters = self.plan.spots, self.letters(times)
+        self.crowded = len(letters) > CROWD
+        meant = {self.pick, self.over[1] if self.over is not None else ""}
+        for x, sender, receiver in letters:
+            if not reach.left() - 8 <= x <= reach.right() + 8:
+                continue
+            one, other = spots[sender], spots[receiver]
+            a, b = one.at.y() + down, other.at.y() + down
+            if max(a, b) + 14 < reach.top() or min(a, b) - 14 > reach.bottom():
+                continue
+            if self.crowded and not {sender, receiver} & meant:
+                if not one.rests:
+                    livelanes.draw_notch(p, x, a, one.lane.tint)
+            elif abs(a - b) > 4:
+                livelanes.draw_letter(p, x, a, b, one.lane.tint, self.is_quiet(one.lane, other.lane))
 
     def paintEvent(self, event) -> None:
         self.keep_still()
@@ -794,6 +819,8 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
                 self.lay_out()  # it had no room among those that rested
             self.redraw_lane(before or "")
             self.redraw_lane(key)
+            if self.crowded:
+                self.redraw_letters(key)
             self.say_pick()
             self.picked.emit(key)
         self.show_lane(key)

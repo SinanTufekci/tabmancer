@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 
 from ..lasthour import (
@@ -394,14 +394,23 @@ def draw_letter(p: QPainter, x: float, a: float, b: float, tint: str, quiet: boo
     lanes of others: its line is dim till the pointer is on one of its two."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     x, ink = round(x), mixed(tint, "#ffffff", 0.35).name()
-    for y in range(int(min(a, b)) + 9, int(max(a, b)) - 8, 4):
-        p.fillRect(QRectF(x, y, 2, 2), tinted(ink, 60 if quiet else 150))
+    top, dots = int(min(a, b)) + 9, len(range(int(min(a, b)) + 9, int(max(a, b)) - 8, 4))
+    if dots:  # one line with gaps: Today can have a thousand of them
+        pen = QPen(tinted(ink, 60 if quiet else 150), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap)
+        pen.setDashPattern([1, 1])
+        p.setPen(pen)
+        p.drawLine(QLineF(x + 1, top, x + 1, top + 4 * dots - 2))
     p.fillRect(QRectF(x - 1, round(a) - 2, 4, 4), QColor(ink))
     down = 1 if b > a else -1
     end = round(b) - 8 * down
     for k in range(3):
         p.fillRect(QRectF(x - 2 + k, end - (3 - k) * 2 * down - (2 if down < 0 else 0), 6 - 2 * k, 2), QColor(ink))
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+
+def draw_notch(p: QPainter, x: float, mid: float, tint: str) -> None:
+    """A message that has no line, where they are too many: a notch at its lane's foot."""
+    p.fillRect(QRectF(round(x), round(mid) + 9, 2, 3), QColor(mixed(tint, "#ffffff", 0.35)))
 
 
 def answers(lane: Lane, box: QRectF, here: Room) -> list[QRectF]:

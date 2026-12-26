@@ -453,7 +453,8 @@ time runs from left to right, and at its end, at "now", stands the session's fac
 - **a green line**: its turn is over and yours has come (a team's member waits for its team then, and rests)
 - **nothing**: it rested, or was not open yet. The members of a team that rested all the time are small faces beside the team's name
 - **a dotted line from lane to lane**: one told another something at that minute. One between two teams is dim
-  until the pointer is on either end
+  until the pointer is on either end. When they are too many to be read, as on a long day, only the picked session and the one under
+  the pointer have their lines, and the others a notch in the sender's lane
 - **a small heart**: you wrote to it, or answered its question
 
 A session at work that has written nothing for five minutes, and has no command known to run still, says "quiet": a look
