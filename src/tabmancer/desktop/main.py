@@ -622,6 +622,7 @@ class MainWindow(QMainWindow):
         self.signin.read.connect(self.accounts_read)
         self.signin.said.connect(self.say_note)
         self.reading_accounts = False  # A pressed, its accounts not read yet
+        self.for_pick = False  # a button, or a menu's row, of the picked one is being done (as_picked)
         self.popup: QMenu | None = None  # a card's or a row's menu, while it is shown
         self.leaving = False  # closing anyway: the handovers queued here dropped (CloseDialog), or the app quit
         self.close_after = False  # closed while a handover was written: closes once it is (finish_closing)
@@ -1362,6 +1363,8 @@ class MainWindow(QMainWindow):
         self.drawer.set_in_space(self.in_canvas_space())
         if mode == "list" and self._list_dirty:
             self._sync_list_widget()
+        if mode == "list":
+            self.board.mean("")  # its card is in sight now, picked: the keys are about that
         if self.drawer.key:
             self.show_pick(self.drawer.key)
 
@@ -1403,7 +1406,7 @@ class MainWindow(QMainWindow):
         if self._list_dirty:
             self._sync_list_widget()
         if self.view == "board":
-            return self.board.pick or ""
+            return self.board.meant()
         return drawer_key(self.table.pick or "")
 
     def reveal(self, key: str) -> bool:
@@ -1554,7 +1557,15 @@ class MainWindow(QMainWindow):
         """A drawer's button: the window's own action for its key, as the menu runs it."""
         action = self.actions_by_key.get(key)
         if action is not None and action.isEnabled():
-            action.trigger()
+            self.as_picked(action.trigger)
+
+    def as_picked(self, act: Callable[[], object]) -> None:
+        """Done to the one picked, whose name the button or the menu stands under, wherever the keys are."""
+        self.for_pick = True
+        try:
+            act()
+        finally:
+            self.for_pick = False
 
     def pick_menu(self, at: QPoint) -> None:
         """A card or a row right-clicked (picked by it), or the menu key: the drawer's buttons for it as a
@@ -1932,11 +1943,11 @@ class MainWindow(QMainWindow):
         self.engine.handover(session, "transcript", target_cli=target_cli)
 
     def chosen(self) -> list[Session]:
-        """The ticked sessions, or else the one picked (none for a team's card)."""
+        """The ticked sessions, or else the one picked (none for a team's card). In Space no tick is seen: the one picked."""
         snap = self.snap
         if snap is None:
             return []
-        if self.selected:
+        if self.selected and not self.in_canvas_space():
             return [snap.sessions[sid] for sid in self.selected if sid in snap.sessions]
         session = snap.sessions.get(self.picked_now())
         return [session] if session is not None else []
@@ -2042,14 +2053,15 @@ class MainWindow(QMainWindow):
         if self.rail.projects.hasFocus():
             self.hide_project()
             return
-        state = self.team_at_hand(panel_else=False) if not self.selected else None
-        if state is not None and (self.teams_in_front() or VM.members_open(state, snap.sessions)):
+        ticked = bool(self.selected) and not self.in_canvas_space()
+        state = self.team_at_hand(panel_else=False) if not ticked else None
+        if state is not None and (self.keys_on_team() or VM.members_open(state, snap.sessions)):
             self.close_team(state)  # the keys on the Teams panel: its team's x (none open: it says so)
             return
         if state is not None:
             chosen = [snap.sessions.get(s.session_id, s) for s in state.sessions.values() if s is not None]
         else:  # the keys on the Teams panel with no team in it: the list's pick is not what they are on
-            chosen = [] if self.teams_in_front() and not self.selected else self.chosen()
+            chosen = [] if self.keys_on_team() and not ticked else self.chosen()
         if chosen:
             self.remarked(marks.change(partial(marks.hide, chosen=chosen)))
 
@@ -2088,7 +2100,7 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if snap is None:
             return
-        session = None if self.teams_in_front() else snap.sessions.get(self.picked_now())
+        session = None if self.keys_on_team() else snap.sessions.get(self.picked_now())
         state = self.team_at_hand(panel_else=session is None)
         if state is not None:
             self.front.start_team(state.team, self.members_now(state))
@@ -2111,7 +2123,7 @@ class MainWindow(QMainWindow):
         if snap is None:
             return None
         focused = self.teams.space.focus_on()
-        if self.teams_in_front():  # the terminal's team view's keys: the panel's team only
+        if self.keys_on_team():  # the terminal's team view's keys: the panel's team only
             name = focused
         else:
             name = self.picked_team()
@@ -2137,7 +2149,7 @@ class MainWindow(QMainWindow):
         if snap is None:
             return None
         key = self.picked_now()
-        if self.teams_in_front():
+        if self.keys_on_team():
             space = self.teams.space
             node = space.space.nodes.get(space.chosen) if space.chosen else None
             key = node.session if node is not None and node.team else ""
@@ -2312,6 +2324,8 @@ class MainWindow(QMainWindow):
         on it); its team's card when it has no session. A lone session (team ''): its session only."""
         self.run_command(commands.Command("session", team, target=session) if session
                          else commands.Command("team", team, target=team))
+        if self.view == "board":
+            self.board.mean(session)
         if self.workspace_mode == "canvas":
             if self._drawer_dirty:
                 self._drawer_dirty = False
@@ -2475,6 +2489,15 @@ class MainWindow(QMainWindow):
         if self.workspace_mode == "canvas":
             return self.canvas.mode == "space" and self.teams.space.hasFocus()
         return self.docks["Teams"].isVisible() and self.teams.space.hasFocus()
+
+    def keys_on_team(self) -> bool:
+        """Whether s, h, x and the like are for the team the Teams panel is on: the keys are in it, and it is not one
+        head picked in Space they are for, whose name the Preview says."""
+        if self.for_pick or not self.teams_in_front():
+            return False
+        space = self.teams.space
+        head = space.space.nodes.get(space.chosen) if self.workspace_mode == "canvas" and space.chosen else None
+        return head is None or not head.session or head.session != self.picked_now()
 
     def teams_key(self) -> None:
         """T: the Teams panel to the front (show_teams); with it in front already, a new team (new_team), as the
@@ -2694,10 +2717,10 @@ class MainWindow(QMainWindow):
             self.engine.team_handover(state.team, self.members_now(state))
             return
         gone = self.picked_team()
-        if gone is not None and not self.teams_in_front():
+        if gone is not None and not self.keys_on_team():
             self.say_note(TEAM_GONE.format(team=gone), 6, "warning")  # its card not yet taken away by a reading
             return
-        session = None if self.teams_in_front() else snap.sessions.get(self.picked_now())
+        session = None if self.keys_on_team() else snap.sessions.get(self.picked_now())
         if session is None:
             self.say("h hands a session over to a fresh one: pick one.")
             return
@@ -4163,10 +4186,7 @@ class MainWindow(QMainWindow):
             return
         if action == "handover":
             self.pick_member(team, session_id)
-            if team:
-                self.member_handover_key()
-            else:
-                self.handover_key()
+            self.as_picked(self.member_handover_key if team else self.handover_key)
             return
         if action == "summary":
             snap = self.snap
@@ -4187,7 +4207,7 @@ class MainWindow(QMainWindow):
             return
         if action == "close":
             self.pick_member(team, session_id)
-            self.hide()
+            self.as_picked(self.hide)
 
     def canvas_background_clicked(self) -> None:
         if self.workspace_mode == "canvas":

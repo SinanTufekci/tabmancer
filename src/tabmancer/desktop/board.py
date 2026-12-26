@@ -596,6 +596,7 @@ class Board(QWidget):
         self.lanes: list[VM.Lane] = []
         self.cards: dict[str, Card] = {}
         self.pick: str | None = None
+        self.member = ""  # the one meant of the picked team's card (picked in Space, or in the Teams panel); '' the team
         self.row = 0  # where the pick is among keys(): kept_row puts it back near there
         self.opened: set[str] = set()  # lanes that fold, opened with a click
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked (Space), by id
@@ -657,15 +658,32 @@ class Board(QWidget):
                     card.tick = tick_mark(ids, self.ticked)
                     made.append(card)
                     self.cards[card.key] = card
-        keys = self.keys()
+        keys, before = self.keys(), self.meant()
+        if self.member:
+            card = self.card_of(self.member)
+            if card in keys:  # it may have left its team for a card of its own
+                self.pick = card
+            self.member = self.member if card in keys and card != self.member else ""
         place = VM.kept_row(keys, self.pick, self.row, True)
-        before = self.pick
         self.pick = keys[place] if place is not None else (keys[0] if keys else None)
         self.row = keys.index(self.pick) if self.pick is not None else 0
         for lane in self.lanes:
             self.views[lane.key].set(lane, by_lane[lane.key], self.pick, lane.key in self.opened, lane.key == self.on)
-        if self.pick != before:
-            self.picked.emit(self.pick or "")
+        if self.meant() != before:
+            self.picked.emit(self.meant())
+
+    def meant(self) -> str:
+        """What the keys and the Preview are about: the picked card, or the one member meant of it."""
+        return self.member or self.pick or ""
+
+    def mean(self, session: str) -> None:
+        """A member meant alone, though the Board has only its team's card for it, till another card is picked or this
+        one clicked; '': the card again."""
+        if session and (self.pick is None or self.card_of(session) != self.pick or session == self.pick):
+            return
+        if session != self.member:
+            self.member = session
+            self.picked.emit(self.meant())
 
     def keys(self) -> list[str]:
         """The cards that can be picked, lane by lane (a folded lane's cannot)."""
@@ -684,9 +702,9 @@ class Board(QWidget):
         return 0, 0
 
     def move(self, key: str | None) -> None:
-        if key is None or key == self.pick:
+        if key is None or (key == self.pick and not self.member):
             return
-        self.pick = key
+        self.pick, self.member = key, ""
         self.row = self.keys().index(key) if key in self.keys() else 0
         for lane in self.lanes:
             self.views[lane.key].column.set_picked(key)
