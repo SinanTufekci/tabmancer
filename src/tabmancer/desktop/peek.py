@@ -331,6 +331,8 @@ class Peek(QWidget):
         self.watch = QTimer(self)  # a full-screen app, a taskbar moved: looked for while Bit would be in sight
         self.watch.setInterval(BUSY_MS)
         self.watch.timeout.connect(self.place)
+        if (app := QGuiApplication.instance()) is not None:
+            app.screenRemoved.connect(self.screen_gone)
 
     # --- what it is told -------------------------------------------------------------------------
 
@@ -412,6 +414,12 @@ class Peek(QWidget):
 
     def calm(self) -> bool:
         return self.way == "calm" or self.motion != "full"
+
+    def screen_gone(self, screen: QScreen) -> None:
+        """The window's screen unplugged while the window is away: Bit goes on by the clock of the one that is left."""
+        if self.screen_now == screen:
+            self.screen_now = None
+            self.place()
 
     def spot(self) -> QPoint | None:
         """Where it stands: its middle, on the edge."""

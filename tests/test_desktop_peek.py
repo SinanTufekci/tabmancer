@@ -169,6 +169,21 @@ def test_on_any_screen_and_wherever_the_taskbar_is_it_stays_on_that_screen_whole
     assert free.contains(shown.bubble.geometry())
 
 
+def test_its_screen_unplugged_it_goes_on_by_the_clock_of_the_one_left(by_clock):
+    """Qt lets go of a screen that is gone: asked for its size, it raised every second till the window was back."""
+    bit = by_clock()
+    gone = types.SimpleNamespace(geometry=lambda: QRect(3000, 0, 800, 800), availableGeometry=lambda: QRect(3000, 0, 800, 760))
+    bit.peek.set_away(True, gone)
+    bit.go(2)
+    assert bit.peek.x() > 2900
+    bit.peek.screen_gone(QGuiApplication.primaryScreen())  # another one: nothing to it
+    assert bit.peek.screen_now is gone
+    gone.geometry = gone.availableGeometry = lambda: 1 / 0
+    bit.peek.screen_gone(gone)
+    bit.go(2)
+    assert bit.peek.isVisible() and QGuiApplication.primaryScreen().geometry().contains(bit.peek.geometry().center())
+
+
 def test_a_program_that_fills_the_screen_meanwhile_is_not_flown_over(by_clock, monkeypatch):
     one = by_clock()
     shown = one.peek
