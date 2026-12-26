@@ -299,7 +299,7 @@ def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, al
     begin(p, at, r)
     hold(p, q)
     if puts:
-        jobgear.draw(p, puts, cli, base, second, seen, True)
+        jobgear.draw(p, puts, cli, base, second, seen, True, moving=True)
     if lead and seen >= STEM and jobgear.LEAD == "beacon":  # only a lead has an antenna
         draw_antenna(p, cli, base, under, rests, seen, alpha, q)
     own = replace(own, top="" if puts else gear or own.top)
@@ -312,13 +312,13 @@ def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, al
         room = room_of(own)
         p.drawPixmap(QRectF(-room, -room, 2 * room, 2 * room), picture, QRectF(0, 0, room * size / 2, room * size / 2))
         if puts:
-            jobgear.draw(p, puts, cli, base, second, seen, False)
+            jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
         p.restore()
         return gaze is not None
     p.setOpacity(p.opacity() * clamp(alpha / 255.0))
     draw_head(p, cli, (base, top, under, lip, second), state, seen, own, q)
     if puts:
-        jobgear.draw(p, puts, cli, base, second, seen, False)
+        jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
     p.restore()
     return False
 
@@ -388,7 +388,7 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
     whole, wears = shape(cli), own.top
     puts = jobgear.WEAR[wears](cli, float(state in jobgear.AT_WORK), 99.0, False, q.look_x, q.look_y, 0.0) if wears in jobgear.WEAR else []
     if puts:
-        jobgear.draw(p, puts, cli, base, second, seen, True)
+        jobgear.draw(p, puts, cli, base, second, seen, True, moving=True)
     if not plain:
         for one, rim in worn(cli, wears):
             if edged:
@@ -439,7 +439,7 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
     draw_glass(p, cli, (base, top, lip), state, seen, q.look_x)
     p.restore()
     if puts:
-        jobgear.draw(p, puts, cli, base, second, seen, False)
+        jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
 
 
 def draw_glass(p: QPainter, cli: str, colours: tuple[str, str, str], state: str, seen: float, look_x: float) -> None:

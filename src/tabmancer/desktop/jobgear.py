@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QTransform
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QTransform
 
 from .paint import clamp, mixed, tinted
 
@@ -518,28 +518,69 @@ def shades(base: str, second: str) -> dict[str, str]:
             "paper": mixed(second, "#ffffff", 0.84).name(), "faint": mixed(second, "#5a6070", 0.55).name(), "veil": mixed(dark, second, 0.45).name()}
 
 
-def draw(p: QPainter, puts: list[Put], cli: str, base: str, second: str, seen: float, behind: bool) -> None:
-    """The pieces before (behind) or after the head. seen: its radius on the screen: a small one has a bolder line and no
-    small parts."""
+def parts_of(name: str, cli: str) -> tuple[Part, ...]:
+    return straps(cli, int(name.split()[1])) if name.startswith("strap") else piece(name)
+
+
+def draw_piece(p: QPainter, name: str, cli: str, base: str, second: str, bold: bool) -> None:
     told = shades(base, second)
+    for path, shade in parts_of(name, cli):
+        if shade == "line":
+            pen = QPen(EDGE, 0.15 if bold else 0.10)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(tinted(told[shade], 150 if shade == "shine" else 255))
+        p.drawPath(path)
+
+
+@functools.lru_cache(maxsize=256)
+def reach_of(name: str, cli: str) -> QRectF:
+    """As far as a piece goes, with its line."""
+    out = QRectF()
+    for path, _ in parts_of(name, cli):
+        out = out.united(path.boundingRect())
+    return out.adjusted(-0.10, -0.10, 0.10, 0.10)
+
+
+@functools.lru_cache(maxsize=600)
+def kept(name: str, cli: str, base: str, second: str, size: int, bold: bool) -> QPixmap:
+    """A piece as a picture, size pixels to a head's radius: while it moves only its place is new."""
+    room = reach_of(name, cli)
+    out = QPixmap(math.ceil(room.width() * size), math.ceil(room.height() * size))
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    try:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(size, size)
+        p.translate(-room.topLeft())
+        draw_piece(p, name, cli, base, second, bold)
+    finally:  # left open, it would end the program with the picture
+        p.end()
+    return out.copy()  # without what it was drawn with
+
+
+LARGE = 90.0  # a head from this size on (the screen's pixels) has its pieces drawn, not kept
+
+
+def draw(p: QPainter, puts: list[Put], cli: str, base: str, second: str, seen: float, behind: bool, moving: bool = False) -> None:
+    """The pieces before (behind) or after the head. seen: its radius on the screen: a small one has a bolder line.
+    moving: they are drawn again and again, so each is a kept picture."""
+    whole, clear, bold = p.worldTransform(), p.opacity(), seen < 16
+    t = p.combinedTransform()
+    size = 2 * math.ceil(math.hypot(t.m21(), t.m22()) / 2 + 0.01)
     p.save()
-    whole, p_alpha = p.worldTransform(), p.opacity()
-    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     for put in puts:
         if put.behind != behind or put.alpha <= 0.01:
             continue
         p.setWorldTransform(QTransform().translate(put.x, put.y).rotate(put.turn).scale(put.wide or 0.01, put.tall or 0.01) * whole)
-        p.setOpacity(p_alpha * put.alpha)
-        for path, shade in straps(cli, int(put.name.split()[1])) if put.name.startswith("strap") else piece(put.name):
-            if shade == "line":
-                pen = QPen(EDGE, 0.10 if seen >= 16 else 0.15)
-                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                p.setPen(pen)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawPath(path)
-                p.setPen(Qt.PenStyle.NoPen)
-            else:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(tinted(told[shade], 255) if shade != "shine" else tinted(told[shade], 150))
-                p.drawPath(path)
+        p.setOpacity(clear * put.alpha)
+        if moving and size < LARGE:
+            picture, room = kept(put.name, cli, base, second, size, bold), reach_of(put.name, cli)
+            p.drawPixmap(QRectF(room.x(), room.y(), picture.width() / size, picture.height() / size), picture, QRectF(picture.rect()))
+        else:
+            draw_piece(p, put.name, cli, base, second, bold)
     p.restore()
