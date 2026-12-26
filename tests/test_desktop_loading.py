@@ -20,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from tabmancer import marks
 from tabmancer.desktop import bitpet, frame, loading, look, main, teamgraph
@@ -333,3 +333,17 @@ def test_only_what_moves_is_drawn_again(qapp, window):
     step(shown, 4.0)
     drawn = sum(r.width() * r.height() for r in shown.loading.drawn)
     assert 0 < drawn < 0.2 * shown.width() * shown.height()
+
+
+def test_a_window_that_goes_for_good_in_the_middle_of_it_is_not_told(qapp):
+    """While a window is being torn down its parent is a bare widget by then: nothing is asked of it."""
+    bare = QWidget()
+    bare.resize(900, 600)
+    flight = loading.Loading(bare, with_bit=False)
+    bare.show()
+    flight.in_at, told = 0.0, []
+    flight.landed.connect(lambda: told.append(1))
+    flight.hide()
+    assert not flight.down and not told and not flight.timer.isActive()
+    bare.close()
+    bare.deleteLater()

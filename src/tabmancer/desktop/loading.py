@@ -647,7 +647,8 @@ class Loading(QWidget):
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
         self.timer.stop()
-        if self.in_at is not None and not self.down:  # the window put away in the middle of it
+        if self.in_at is not None and not self.down and hasattr(self.win(), "teams"):  # the window put away in the middle
+            # of it; where it is going for good there is a bare widget left of it, and nobody to tell
             self.touch_down()
 
     def hush(self) -> None:
