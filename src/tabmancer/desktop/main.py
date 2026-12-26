@@ -2104,8 +2104,10 @@ class MainWindow(QMainWindow):
     def pin(self) -> None:
         """f: the ticked sessions, or the picked one, pinned above the rest; again, unpinned."""
         chosen = self.chosen()
-        if chosen:
-            self.remarked(marks.change(partial(marks.pin, chosen=chosen)))
+        if not chosen:
+            self.say("f pins a session above the rest: pick one.")
+            return
+        self.remarked(marks.change(partial(marks.pin, chosen=chosen)))
 
     def hide(self) -> None:
         """x: the ticked sessions, or the picked one (a closed team's members), out of sight; one hidden
@@ -2126,8 +2128,10 @@ class MainWindow(QMainWindow):
             chosen = [snap.sessions.get(s.session_id, s) for s in state.sessions.values() if s is not None]
         else:  # the keys on the Teams panel with no team in it: the list's pick is not what they are on
             chosen = [] if self.keys_on_team() and not ticked else self.chosen()
-        if chosen:
-            self.remarked(marks.change(partial(marks.hide, chosen=chosen)))
+        if not chosen:
+            self.say("x hides a session: pick one.")
+            return
+        self.remarked(marks.change(partial(marks.hide, chosen=chosen)))
 
     def close_team(self, state: teams.TeamState) -> None:
         """x on a team with members open says what x again does; x again on it soon after closes every open

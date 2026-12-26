@@ -110,7 +110,7 @@ def test_with_no_head_picked_no_key_falls_on_the_lists_own_row(qapp, window, mon
     ticked = set(shown.selected)
     for key in ("f", "x", "Enter", "r", "p", "m", "h", "s", "Space"):
         shown.actions_by_key[key].trigger()
-    assert not done and shown.selected == ticked and all("ick" in said for said in words) and len(words) == 6
+    assert not done and shown.selected == ticked and all("ick" in said for said in words) and len(words) == 8  # all but Space
 
 
 def test_j_in_space_goes_to_the_head(qapp, window, monkeypatch):  # noqa: F811
