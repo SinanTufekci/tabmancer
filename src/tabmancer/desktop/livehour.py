@@ -43,6 +43,8 @@ AWAY_LEAST = 5 * 60  # seconds: a shorter while away is none
 BIT, BIT_ROOM = 0.62, 62  # how large Bit is beside what it tells, and its room there
 WAVES = 90  # beats it waves for when it comes with news
 SETTLES = 12.0  # seconds a message seen on its way takes to be in the data too
+NONE_OPEN = "No session is open. Enter in the Table opens one, New Session starts one."
+NONE_HERE = "No open session among these: another project, or other words to find, show the others."
 LANDED = listmotion.FLIES + listmotion.FADES
 
 
@@ -121,6 +123,7 @@ class LiveHour(QAbstractScrollArea):
         self.cross = QRectF()
         self.calls: list[tuple[str, QRectF]] = []  # who needs you out of sight, at the edges
         self.bit_beat, self.bit_stands = 0, False
+        self.bit_stood = QRect()  # where it stood last: it goes from there
         self.runs = QTimer(self)
         self.runs.setInterval(FRAME_MS)
         self.runs.timeout.connect(self.go_on)
@@ -274,10 +277,16 @@ class LiveHour(QAbstractScrollArea):
             kept.insert(at, key)
         self.order = kept
         out, alone = [], []
+        long = [crews[key][0] for key in kept if key.startswith("one:") and crews[key][0].row.state == "waiting"
+                and livelanes.turned_long(crews[key][0].past, start)]
+        long = long if len(long) >= livelanes.MANY else []  # as many equal lanes would say nothing
         for key in kept:
             lanes = crews[key]
             if key.startswith("one:"):
-                if rests(lanes[0]):
+                if lanes[0] in long:
+                    if lanes[0] is long[0]:
+                        out.append(Block(livelanes.LONG, rested=tuple(long)))
+                elif rests(lanes[0]):
                     alone.append(lanes[0])
                 else:
                     out.append(Block(key, (lanes[0],), tint=lanes[0].tint))
@@ -355,12 +364,23 @@ class LiveHour(QAbstractScrollArea):
             return
         self.cross = QRectF(line.right() - 30, line.top() + 5, 24, 24)
         x, end = line.left() + BIT_ROOM + listdraw.wide(self.away_words(line), listdraw.SECOND_BOLD) + 14, line.right() - 34
+        more = listdraw.wide("+99 more", listdraw.SECOND) + 6
+
+        def long(one: livelanes.News) -> float:
+            return 24 + listdraw.wide(self.names.get(one.key, ""), listdraw.SECOND_BOLD) + 6 + listdraw.wide(one.words, listdraw.SECOND) + 18
+
+        done = next((one for one in self.missed[0] if livelanes.ends_well(one)), None)  # it has room in any case
+        shown: list[livelanes.News] = [] if done is None else [done]
         for one in self.missed[0]:
-            long = 24 + listdraw.wide(self.names.get(one.key, ""), listdraw.SECOND_BOLD) + 6 + listdraw.wide(one.words, listdraw.SECOND)
-            if x + long > end:
+            if one is done:
+                continue
+            if x + sum(map(long, (*shown, one))) - 18 > (end if len(shown) + 1 == len(self.missed[0]) else end - more):
                 break
-            self.told.append((one.key, QRectF(x, line.center().y() - 12, long, 24)))
-            x += long + 18
+            shown.append(one)
+        for one in sorted(shown, key=self.missed[0].index):
+            if x + long(one) - 18 <= end:
+                self.told.append((one.key, QRectF(x, line.center().y() - 12, long(one) - 18, 24)))
+                x += long(one)
 
     def away_box(self, here: livelanes.Room) -> QRectF:
         if self.away is None or not (self.missed[0] or self.missed[1]):
@@ -391,6 +411,16 @@ class LiveHour(QAbstractScrollArea):
         spot = self.plan.spots.get(key)
         if spot is not None:
             self.redraw(self.seen(spot.box).toAlignedRect())
+
+    def redraw_letters(self, key: str) -> None:
+        """The messages of this one that go over other lanes: they are clear while the pointer is on it."""
+        times, spots, down = self.times(), self.plan.spots, self.room().top - self.verticalOffset()
+        for one in self.hour.said:
+            if key in (one.sender, one.receiver) and one.sender in spots and one.receiver in spots and one.at > times.start:
+                a, b = spots[one.sender], spots[one.receiver]
+                if not a.lane.row.team or a.lane.row.team != b.lane.row.team:
+                    top, bottom = sorted((a.at.y() + down, b.at.y() + down))
+                    self.redraw(QRectF(times.at(one.at) - 8, top - 4, 14, bottom - top + 8).toAlignedRect())
 
     def seen(self, box: QRectF) -> QRectF:
         """A place among the lanes, in the viewport."""
@@ -460,6 +490,9 @@ class LiveHour(QAbstractScrollArea):
                 ground = livelanes.under_lane(lane, see, livelanes.ground_of(block).name())
                 livelanes.draw_ground(p, spot, place, see)
                 shown.append((spot, place, ground))
+        if not self.plan.blocks:
+            some = self.snap is not None and any(session.exit is Exit.RUNNING for session in self.snap.sessions.values())
+            listdraw.say(p, here.left, here.top + 24, NONE_HERE if some else NONE_OPEN, look.MUTED, listdraw.SECOND)
         livelanes.draw_lines(p, times, port.top(), foot)
         lanes = [one for one in shown if not one[0].rests]
         for spot, place, _ground in lanes:
@@ -480,6 +513,10 @@ class LiveHour(QAbstractScrollArea):
                 if self.motion == "off":
                     listdraw.draw_face(p, seat, spot.lane.tint)
         self.spots, self.moving = spots, moving
+
+    def is_quiet(self, a: Lane, b: Lane) -> bool:
+        """Whether the line of a message between them goes over the lanes of others, and the pointer is on neither."""
+        return (not a.row.team or a.row.team != b.row.team) and (self.over is None or self.over[1] not in (a.key, b.key))
 
     def is_alone(self, lane: Lane) -> bool:
         return not lane.row.team
@@ -533,7 +570,8 @@ class LiveHour(QAbstractScrollArea):
                 continue
             a, b = spots[one.sender].at.y() + down, spots[one.receiver].at.y() + down
             if max(a, b) >= reach.top() and min(a, b) <= reach.bottom() and abs(a - b) > 4:
-                livelanes.draw_letter(p, min(times.at(one.at), times.right - 4), a, b, spots[one.sender].lane.tint)
+                livelanes.draw_letter(p, min(times.at(one.at), times.right - 4), a, b, spots[one.sender].lane.tint,
+                                      self.is_quiet(spots[one.sender].lane, spots[one.receiver].lane))
 
     def paintEvent(self, event) -> None:
         self.keep_still()
@@ -562,7 +600,10 @@ class LiveHour(QAbstractScrollArea):
 
     def stand_bit(self) -> None:
         """Bit comes to the line with what you missed, or goes from it."""
-        stands = not self.bit_box().isEmpty()
+        box = self.bit_box()
+        stands = self.isVisible() and not box.isEmpty()
+        if stands:
+            self.bit_stood = box
         if stands != self.bit_stands:
             self.bit_stands, self.bit_beat = stands, 0
             self.bit_here.emit(stands)
@@ -696,6 +737,7 @@ class LiveHour(QAbstractScrollArea):
                     continue
                 if one[0] in ("lane", "button"):
                     self.redraw_lane(one[1])
+                    self.redraw_letters(one[1])
                 elif one[0] == "call":
                     self.viewport().update()
                 else:
@@ -909,6 +951,10 @@ class LiveHour(QAbstractScrollArea):
             self.lay_out()
             if self.pick in self.goal.order:
                 self.row = self.goal.order.index(self.pick or "")
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.stand_bit()
 
     # --- what moves -----------------------------------------------------------------------------------
 

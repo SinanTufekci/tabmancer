@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QPainter, QPen
 
-from ..lasthour import ASKS, FAILED, LIMIT, NEEDS, OK, WAITING, WORKING, Away, Missed, Said, Stretch
+from ..lasthour import ASKS, DONE, FAILED, LIMIT, NEEDS, OK, WAITING, WORKING, Away, Missed, Said, Stretch
 from ..lasthour import Lane as Past
 from . import listdraw as D
 from . import look, spaceacts, spacepixels
@@ -27,7 +27,7 @@ CHIP_H = 24  # a line of lone ones that rested, by name
 TOP_WIDE, TOP_SMALL = 78, 114  # what stands over the lanes: the title, Bit's line, the clock
 SMALL = 1000  # a narrower view than this has Bit's line under its title
 BAR_H, BAR_LEAST = 15, 2  # a bar's height; the shortest one is seen all the same
-WORDS_LEAST = 34  # less room than this in a bar says nothing
+LETTERS = "Read pla"  # words cut to fewer letters than these say nothing: the bar is left without, the pointer tells
 LONG_WAIT = 6 * 60  # seconds: from here on the line itself says how long
 WORDS, TIME, NOW, TITLE = (8.6, False, False), (8.2, False, True), (8.6, True, False), (12.0, True, False)
 TEAM, NAME, NAME_BOLD = (10.6, True, False), (9.4, False, False), (9.4, True, False)
@@ -73,6 +73,12 @@ def in_span(past: Past, start: float, now: float) -> bool:
     return any((one.end is None or one.end > start) and one.start < now for one in past.stretches)
 
 
+def turned_long(past: Past, start: float) -> bool:
+    """Whether it has been your turn since before that."""
+    last = past.stretches[-1] if past.stretches else None
+    return last is not None and last.end is None and last.state == WAITING and last.start <= start
+
+
 def lasted(seconds: float) -> str:
     minutes = int(seconds // 60)
     if minutes < 1:
@@ -113,7 +119,8 @@ class Lane:
 
 @dataclass(frozen=True)
 class Block:
-    """A team with its lanes, a lone session (no name), or all the lone ones that rested (key: REST)."""
+    """A team with its lanes, a lone session (no name), or lone ones that did nothing in this time side by side (key: REST,
+    or LONG where all that time it was your turn)."""
 
     key: str
     lanes: tuple[Lane, ...] = ()
@@ -123,7 +130,8 @@ class Block:
     tint: str = look.QUIET
 
 
-REST = "rest"
+REST, LONG = "rest", "long"
+MANY = 4  # so many lone ones whose turn was yours all the time stand side by side, not as so many equal lanes
 
 
 @dataclass(frozen=True)
@@ -176,7 +184,7 @@ def plan(blocks: Iterable[Block], here: Room, meant: str = "") -> Plan:
     y, boxes, spots, order, more = 0.0, [], {}, [], {}
     for block in blocks:
         top = y
-        if block.key == REST:
+        if block.key in (REST, LONG):
             y += HEAD
             x = 12.0
             for lane in block.rested:
@@ -213,7 +221,7 @@ def plan(blocks: Iterable[Block], here: Room, meant: str = "") -> Plan:
         if block.name:
             y += FOOT
         boxes.append((block, QRectF(0, top, here.wide - 4, y - top)))
-        y += GAP if block.name or block.key == REST else LONE_GAP
+        y += GAP if block.name or block.key in (REST, LONG) else LONE_GAP
     return Plan(tuple(boxes), spots, tuple(order), y, more)
 
 
@@ -289,8 +297,9 @@ def draw_block(p: QPainter, block: Block, box: QRectF, here: Room, span: Span, m
         if not here.small:
             words = span.rested if many > 1 else f"{block.rested[0].name} {span.rested}"
             D.say(p, x, box.top() + 14, words, look.QUIET, D.SECOND, here.wide - 14 - x)
-    elif block.key == REST:
-        D.say(p, 12, box.top() + 14, span.rested[0].upper() + span.rested[1:], look.QUIET, D.SECOND_BOLD)
+    elif block.key in (REST, LONG):
+        words = span.rested if block.key == REST else span.rested.replace("rested", "your turn")
+        D.say(p, 12, box.top() + 14, words[0].upper() + words[1:], look.QUIET if block.key == REST else look.GREEN, D.SECOND_BOLD)
 
 
 def under_lane(lane: Lane, see: See, block: str) -> QColor:
@@ -344,7 +353,7 @@ def draw_said(p: QPainter, lane: Lane, mid: float, times: Times, ground: QColor)
         if end <= times.start or one.start >= times.now:
             continue
         a, b = times.at(one.start), times.at(end)
-        if one.state == WORKING and one.words and b - a - 14 > WORDS_LEAST:
+        if one.state == WORKING and one.words and b - a - 14 >= min(D.wide(one.words, WORDS), D.wide(LETTERS, WORDS)):
             D.say(p, a + 8, mid, one.words, "#f4f4f6" if one.end is None else "#b9bac4", WORDS, b - a - 14)
     if says_long(lane, times):
         last_one = lane.past.stretches[-1]
@@ -367,12 +376,13 @@ def draw_heart(p: QPainter, x: float, y: float, cell: float = 1.6) -> None:
                 p.fillRect(QRectF(x + (across - 2.5) * cell, y + (down - 2.5) * cell, cell, cell), QColor("#ffffff"))
 
 
-def draw_letter(p: QPainter, x: float, a: float, b: float, tint: str) -> None:
-    """A message from one lane's middle to another's: a line of dots with a head where it went."""
+def draw_letter(p: QPainter, x: float, a: float, b: float, tint: str, quiet: bool = False) -> None:
+    """A message from one lane's middle to another's: a line of dots with a head where it went. quiet: it crosses the
+    lanes of others: its line is dim till the pointer is on one of its two."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     x, ink = round(x), mixed(tint, "#ffffff", 0.35).name()
     for y in range(int(min(a, b)) + 9, int(max(a, b)) - 8, 4):
-        p.fillRect(QRectF(x, y, 2, 2), tinted(ink, 150))
+        p.fillRect(QRectF(x, y, 2, 2), tinted(ink, 60 if quiet else 150))
     p.fillRect(QRectF(x - 1, round(a) - 2, 4, 4), QColor(ink))
     down = 1 if b > a else -1
     end = round(b) - 8 * down
@@ -503,6 +513,11 @@ class News:
     words: str
     ink: str
     of: Missed
+
+
+def ends_well(news: News) -> bool:
+    """Whether it is one that is done, or over by itself: nothing else in the view tells that."""
+    return news.of.what in (WAITING, DONE) or not news.of.still
 
 
 def news_of(away: Away, keys: Collection[str], now: float) -> list[News]:
