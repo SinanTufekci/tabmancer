@@ -417,7 +417,7 @@ def test_the_row_under_the_pointer_is_lifted_and_the_picked_one_raised_with_the_
 def test_a_cut_title_is_told_whole_under_the_pointer_and_to_a_screen_reader(qapp, shown_table):
     snap = world()
     title = "A title nobody can read in so little room, whatever they do about it " * 3
-    snap.sessions["done"].title = title
+    snap.sessions["done"].title, snap.sessions["cut"].title = title, "Route it"  # one too long, one short in any font
     shown = shown_table(snap, width=620)
     at, column = shown.keys.index("done"), table.COLUMN["title"]
     place = QPointF(shown.columnViewportPosition(column) + 20, shown.box(at).center().y())

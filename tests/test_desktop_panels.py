@@ -287,7 +287,7 @@ def test_legend_wraps_when_narrow_and_tour_bubbles_clamp_to_narrow_parent(qapp) 
     legend.resize(220, legend.height())
     qapp.processEvents()
     wide_h = legend.height()
-    assert wide_h == rail.Legend.LINE * 2 + 6
+    assert wide_h in (rail.Legend.LINE * 2 + 6, rail.Legend.LINE * 3 + 6)  # three in Linux's wider letters
     legend.resize(105, legend.height())
     qapp.processEvents()
     assert legend.height() > wide_h

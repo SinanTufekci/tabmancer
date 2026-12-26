@@ -4,6 +4,9 @@ whichever way the List is shown. (With the Board on, its menu was its team's; it
 from __future__ import annotations
 
 import pytest
+
+pytest.importorskip("PySide6")  # without the desktop extra: skipped
+
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from test_desktop_main import qapp, read, window, world  # noqa: F401 (fixtures)
