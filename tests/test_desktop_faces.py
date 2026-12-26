@@ -660,3 +660,28 @@ def test_of_many_asleep_a_few_breathe_at_a_time_and_each_gets_its_turn_softly():
     assert max(at_once) <= 2 * poses.TOGETHER and all(max(of) == 1.0 and min(of) == 0.0 for of in share.values())
     assert max(abs(a - b) for of in share.values() for a, b in itertools.pairwise(of)) < 0.12
     assert poses.in_turn("team/1", 50.0, poses.TOGETHER) == 1.0
+
+
+def test_one_of_a_cli_it_does_not_know_has_a_round_head(qapp):
+    """A week's album from a later version may name one: its face is drawn, a disc as Claude Code's, whatever it wears."""
+    def drawn(cli: str, state: str, lead: bool, top: str, r: float) -> QImage:
+        image = QImage(160, 160, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        p, at, own = QPainter(image), QPointF(80, 84), facemarks.Own(mark="two", top=top)
+        try:
+            if state == "closed":
+                faces.closed(p, at, r, cli, "#4db6ac", 255.0, seen=r, lead=lead, own=own)
+            else:
+                faces.head(p, at, r, cli, "#4db6ac", state, lead=lead, seen=r, own=own)
+                faces.eyes(p, at, r, state, seen=r, own=own)
+            made = image.copy()
+            for part in (faces.ring, faces.track):  # drawn too, a circle of short lines
+                part(p, at, faces.ring_at(r, cli), state, cli=cli, lead=lead)
+            faces.badge(p, at, r, state, cli=cli)
+            faces.edge(p, at, r, cli, "#ffffff", 200, 1.5)
+        finally:
+            p.end()
+        return made
+
+    for state, lead, top, r in itertools.product((*STATES, "closed"), (False, True), facemarks.TOPS, (8.0, 45.0)):
+        assert drawn("later", state, lead, top, r) == drawn("claude", state, lead, top, r)

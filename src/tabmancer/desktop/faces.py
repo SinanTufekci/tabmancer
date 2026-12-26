@@ -273,6 +273,7 @@ def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, al
     or a session's id, for the marks it has of its own (own: these instead). kept: as a kept picture, where many are drawn
     again and again (None: when it holds itself in some way). True when its eyes are there too: a kept picture of one
     whose eyes rest somewhere has them."""
+    cli = cli if cli in SIDE else "claude"  # a later version's: as shape has it, a disc
     own = own or facemarks.of(key)
     base, top, under, lip = shades(tint, state)
     second = second_of(tint, state)
