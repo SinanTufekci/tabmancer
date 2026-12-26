@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from tabmancer import history, talk, teams, tokens, wrapped, wrapstory, wraptell
-from tabmancer.config import config_dir
+from tabmancer.config import config_dir, read_json, write_json
 from tabmancer.sessions import Session
 from tabmancer.talk import Talk
 from tabmancer.tokens import Day, Event, Report, Tokens
@@ -271,8 +271,8 @@ def test_a_week_the_album_has_wrong_is_told_anew(home, monkeypatch, wrong):
     last = wrapstory.finished(date.today())
     replied(home, "s1", [last])
     wraptell.told(last)
-    row = wraptell.read_json(wraptell.ALBUM)["weeks"][0]
-    wraptell.write_json(wraptell.ALBUM, {"format": 1, "weeks": [row | wrong]})
+    row = read_json(wraptell.ALBUM)["weeks"][0]
+    write_json(wraptell.ALBUM, {"format": 1, "weeks": [row | wrong]})
     assert wraptell.told(last).tokens == 1002
     assert [one.last for one in wraptell.album()] == [last]
 
@@ -282,10 +282,10 @@ def test_a_week_told_while_the_clock_was_ahead_does_not_stop_the_album(home, mon
     last = wrapstory.finished(date.today())
     replied(home, "s1", [last - timedelta(days=7), last])
     wraptell.told(last)
-    before, row = wraptell.read_json(wraptell.ALBUM)["weeks"]
+    before, row = read_json(wraptell.ALBUM)["weeks"]
     ahead = row | {"last": (last + timedelta(days=35)).isoformat(), "number": 9}
     for kept, number in (([before, ahead], 2), ([ahead], 2)):
-        wraptell.write_json(wraptell.ALBUM, {"format": 1, "weeks": kept})
+        write_json(wraptell.ALBUM, {"format": 1, "weeks": kept})
         assert wraptell.told(last).number == number
         assert [one.last for one in wraptell.album()] == [last - timedelta(days=7), last, last + timedelta(days=35)]
 
