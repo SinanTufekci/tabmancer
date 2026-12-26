@@ -362,6 +362,13 @@ def test_while_you_were_away(world):
         ("ship", LH.NEEDS, 30, "Run npm publish"), ("bug", LH.WAITING, 20, "The queue sends it twice.")]
 
 
+def test_the_time_before_the_first_window_is_not_called_away(world):
+    world.one("api", asked(50), ends(49), live="idle", since=local(49))  # you wrote; then tabmancer was opened for the first time
+    world.now = NOW - 60
+    world.reader.front(True)
+    assert world.hour().away is None
+
+
 def test_you_were_not_away_where_you_wrote_to_a_session(world):
     world.now = NOW - 40 * 60
     world.reader.front(True)
