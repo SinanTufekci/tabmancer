@@ -406,11 +406,14 @@ class _Scripts:
         elif name == SCRIPT_WAIT and isinstance(given := _arguments(payload), dict):
             self.waits[call] = str(given.get("cell_id"))
 
-    def back(self, payload: dict) -> None:
+    def back(self, payload: dict) -> bool:
+        """A result came: whether what it is of is over (a script may go on after it)."""
         call = str(payload.get("call_id"))
         began = self.running.pop(self.waits.pop(call, call), None)
-        if began and (cell := STILL_RUNS.match(_output_text(payload))):
+        cell = STILL_RUNS.match(_output_text(payload))
+        if began and cell:
             self.running[cell[1]] = began
+        return cell is None
 
     def done(self, at: datetime | None) -> None:
         """One of a script's calls is over, and its next one begins now. After its last one, or where several scripts
@@ -496,6 +499,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     stood, since = ("", False), None  # how it stood after the record before (its state, whether it asks), and when that began
     before: dict = {}
     scripts = _Scripts()
+    settled: datetime | None = None
     for record in [*records, {}]:  # one more, for how it stands after the last
         if (live_state, bool(asking)) != stood:
             stood, since = (live_state, bool(asking)), _stamp(before.get("timestamp"))
@@ -512,7 +516,8 @@ def _read_tail(records: list[dict], session: Session) -> None:
                 scripts.called(payload, _stamp(record.get("timestamp")))
             elif pkind in ("function_call_output", "custom_tool_call_output"):
                 calls.discard(str(payload.get("call_id")))
-                scripts.back(payload)
+                if scripts.back(payload):
+                    settled = _stamp(record.get("timestamp")) or settled
             if pkind == "function_call_output":
                 asking.pop(str(payload.get("call_id")), None)
             elif pkind == "function_call" and (asked := questions_asked(pname, _arguments(payload))):
@@ -562,6 +567,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
                                                               "error", "stream_error"):
             calls.clear()
             scripts.clear()
+            settled = _stamp(record.get("timestamp")) or settled
         if (message and message[0] == "user") or kind in ("task_complete", "turn_aborted"):
             asking.clear()
         if kind in CALL_EVENTS:
@@ -596,6 +602,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
             elif isinstance(item := payload.get("item"), dict) and item.get("type") in ITEMS:
                 act, changed = _item_done(item)
                 last_action = act or last_action
+                settled = _stamp(record.get("timestamp")) or settled
                 scripts.done(_stamp(record.get("timestamp")))
                 for target in changed:
                     files.pop(target, None)
@@ -636,6 +643,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.turn_over = turn_over
     session.calling = bool(calls)
     session.due = scripts.due() if live_state == "busy" and not asking else None
+    session.settled = settled
     session.asked = question_words([words for asked in asking.values() for words in asked])
     if status is Status.LIMIT and session.resets is None and latest_rate_limits is not None:
         session.resets = _resets_from_rate_limits(latest_rate_limits)
@@ -754,8 +762,28 @@ def _mark_open(session: Session, resumed: frozenset[str], codexes: frozenset[int
             or (session.path is not None and _held_open(session.path, codexes))):
         session.exit = Exit.RUNNING
         session.live_state = session.live_state or "idle"
-        if session.live_state == "busy" and session.due is not None and now >= session.due:
-            session.live_state, session.since = "permission", session.due  # its call is not back: it asks for your OK
+        if session.live_state == "busy" and not session.asked:
+            _mark_asking(session, now)
+
+
+def _mark_asking(session: Session, now: datetime) -> None:
+    """One that asks for your OK, marked so: its hook said it, where you have that (codexhooks), else its call is not
+    back in time."""
+    from . import codexhooks
+
+    noted = codexhooks.asked(session.session_id)
+    if noted is not None and (session.settled is None or noted.at >= session.settled):
+        session.live_state, session.since = "permission", noted.at
+        session.last_action = noted.what or session.last_action
+    elif session.due is not None and now >= session.due:
+        session.live_state, session.since = "permission", session.due
+
+
+def at_work(session_id: str) -> bool:
+    """Whether a turn of this session runs, by its rollout. False where there is none to read."""
+    found = _glob(home() / "sessions", f"*/*/*/rollout-*{session_id}.jsonl") if session_id else []
+    session = read(max(found)) if found else None
+    return session is not None and session.live_state in ("busy", "permission", "waiting")
 
 
 def find(days: float = 14) -> list[Session]:

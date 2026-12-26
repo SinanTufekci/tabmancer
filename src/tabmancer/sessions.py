@@ -173,6 +173,7 @@ class Session:
     # By when the call a Codex session runs had to be back, had it not stopped to ask for your OK, which Codex notes
     # nowhere (codex._due). None: nothing of the kind runs, or it may take any time.
     due: datetime | None = None
+    settled: datetime | None = None  # when a Codex session's turn began, or a call of it was last over: older questions are answered
 
     @property
     def last_command(self) -> str:
@@ -1422,7 +1423,8 @@ def _to_cache(session: Session | None) -> dict | None:
                 resets=session.resets.isoformat() if session.resets else None,
                 warm_until=session.warm_until.isoformat() if session.warm_until else None,
                 since=session.since.isoformat() if session.since else None,
-                due=session.due.isoformat() if session.due else None)
+                due=session.due.isoformat() if session.due else None,
+                settled=session.settled.isoformat() if session.settled else None)
 
 
 def _from_cache(data: dict) -> Session:
@@ -1433,7 +1435,8 @@ def _from_cache(data: dict) -> Session:
         resets=datetime.fromisoformat(data["resets"]) if data.get("resets") else None,
         warm_until=datetime.fromisoformat(data["warm_until"]) if data.get("warm_until") else None,
         since=datetime.fromisoformat(data["since"]) if data.get("since") else None,
-        due=datetime.fromisoformat(data["due"]) if data.get("due") else None))
+        due=datetime.fromisoformat(data["due"]) if data.get("due") else None,
+        settled=datetime.fromisoformat(data["settled"]) if data.get("settled") else None))
 
 
 def _read_cached(paths: list[Path], reader=None, progress: Progress | None = None) -> list[Session]:

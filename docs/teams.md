@@ -329,6 +329,16 @@ Codex has no background command that wakes an idle session. Instead, the member'
 
 A Codex member's role names only the tools, never a `tabmancer team` command: those may not reach the bus or tabmancer from Codex's sandbox. A Codex member sends with `team_send`. A Codex lead also brings closed members back, and adds members when the team is its to make, with `team_request`. Codex asks you in the member's tab before each call of these tools, unless you pick one of its longer answers there (this session, always).
 
+A message that comes while the member works waits for its turn to end. Two hooks for Codex change that, and tell tabmancer at once when Codex asks for your OK. They are not tried in a running Codex yet, and off until you install them:
+
+```bash
+tabmancer codex-hooks install    # two entries in hooks.json in Codex's folder, beside your own
+tabmancer codex-hooks status
+tabmancer codex-hooks remove     # takes them out again
+```
+
+Codex runs them only after you say yes to both in its own `/hooks`. After each tool, one gives a team member its unread messages, inside the turn that runs. The other notes that Codex asks, and what for; it never answers for you. They run in every Codex session, some 0.1 seconds after each tool, and hand messages only to a team's member.
+
 To use the tools in a Codex session you started yourself, `codex mcp add tabmancer -- tabmancer mcp --team shop --member qa` keeps the server for every session instead. Set `tool_timeout_sec` under `[mcp_servers.tabmancer]` in Codex's config then.
 
 `T` brings the Team panel to the front, and `Enter` on a team's card brings it at that team's tab

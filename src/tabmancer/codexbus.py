@@ -12,7 +12,8 @@ one command-line argument, so a batch whose quoted form is long goes as "N unrea
 team_inbox", and so does every batch after a codex queue that failed (until one goes through).
 A message is marked read only when codex queue took it (exit 0); a summary marks nothing
 (team_inbox does). Delivery is at least once: a message queued just before Codex or this wrapper
-stops can come again by team_inbox. A failure is tried again later and later (AFTER_FAILURE,
+stops can come again by team_inbox. Where the member runs tabmancer's hooks (codexhooks), they hand
+over what comes while it works, and only what is left when its turn ends is queued (_left_to_the_hook). A failure is tried again later and later (AFTER_FAILURE,
 doubling to MOST_BACKOFF), and so is the look for the member's thread while it has none. What
 happened last is in the member's presence file (`delivery`), for who and the dashboard.
 """
@@ -123,6 +124,16 @@ def push(team_name: str, member: str, thread: str, already: set[str],
     return True, "queued" if inline else f"told of {len(ids)} waiting"
 
 
+def _left_to_the_hook(team_name: str, member: str, thread: str) -> bool:
+    """Whether its hook hands over what waits: it has run in this tab, and a turn runs now. A message put into the
+    queue would wait for the turn's end."""
+    from . import codex
+
+    here = teambus._read_json_file(teambus._presence_path(team_name, teambus.normalize_member(team_name, member)))
+    created, _ = teambus._read_team_file(team_name)
+    return bool(here.get("hooked") and teambus.unread(team_name, member, since=created)) and codex.at_work(thread)
+
+
 def _failed(note: str) -> bool:
     return "failed" in note or "not on PATH" in note
 
@@ -143,6 +154,8 @@ def watch(team_name: str, member: str, stop: threading.Event,
                 rest = min(poll * 2 ** min(misses, 10), MOST_BACKOFF)
                 continue
             misses = 0
+            if _left_to_the_hook(team_name, member, thread):
+                continue
             tried, note = push(team_name, member, thread, already, run, brief=failures > 0)
         except Exception as problem:  # noqa: BLE001  (the member's CLI goes on whatever this does)
             tried, note = True, f"delivery failed: {problem}"

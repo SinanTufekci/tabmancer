@@ -153,6 +153,9 @@ def main(argv: list[str] | None = None) -> None:
     plugging = sub.add_parser("agy-plugin", help="Antigravity plugin for agy team members: the team bus as tools "
                                                  "and messages handed over at work and at a turn's end (changes agy's plugins)")
     plugging.add_argument("action", nargs="?", choices=["install", "remove", "status"], default="status")
+    hooking = sub.add_parser("codex-hooks", help="two hooks for Codex: a team member's messages while it works, and when "
+                                                 "it asks for your OK, at once (adds to hooks.json in Codex's folder)")
+    hooking.add_argument("action", nargs="?", choices=["install", "remove", "status"], default="status")
     statusing = sub.add_parser("agy-statusline", help="keep what agy tells its status line (context window size, "
                                                       "quota) for the dashboard, and run your status line as before "
                                                       "(changes agy's settings)")
@@ -291,6 +294,10 @@ def main(argv: list[str] | None = None) -> None:
         from . import agyplugin
 
         sys.exit(agyplugin.main([args.action]))
+    elif args.command == "codex-hooks":
+        from . import codexhooks
+
+        sys.exit(codexhooks.main([args.action]))
     elif args.command == "agy-statusline":
         from . import agystatus
 

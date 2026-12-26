@@ -208,7 +208,8 @@ and processes, every two seconds, as for Claude Code.
   call is not back some seconds after it had to be: at once for an edit or a team message, by the
   time Codex gave it for a command. So it says it 5 to 15 seconds late (more for a command that was
   given longer), and it can stay for some seconds after you answered. For another tool, which may run
-  for any time, it goes on saying *working*.
+  for any time, it goes on saying *working*. `tabmancer codex-hooks install` lets Codex say it
+  itself, at once and for every tool (see [Codex members](teams.md#codex-members)).
 - **Antigravity.** A conversation is open while a running `agy` has it loaded. `agy` can leave that
   mark behind when it is killed; on Windows, tabmancer then asks which process has the conversation
   open, and shows it as closed when none has. One you go back to with `/resume` in an `agy` that is
