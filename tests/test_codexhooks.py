@@ -260,6 +260,49 @@ def test_without_a_codex_folder_none_is_made(home):
     assert codexhooks.install()[0] is False and not home.exists()
 
 
+def test_a_hook_of_yours_beside_one_of_ours_stays(home):
+    codexhooks.install()
+    whole = json.loads((home / "hooks.json").read_text(encoding="utf-8"))
+    bell = {"type": "command", "command": "bell"}
+    whole["hooks"]["PostToolUse"][0]["hooks"].append(bell)  # put into our entry by hand
+    (home / "hooks.json").write_text(json.dumps(whole), encoding="utf-8")
+    assert codexhooks.status() == "outdated" and codexhooks.remove()[0]
+    assert json.loads((home / "hooks.json").read_text(encoding="utf-8")) == {"hooks": {"PostToolUse": [{"hooks": [bell]}]}}
+
+
+@pytest.mark.parametrize("fails", ["_write", "copy2"])
+def test_a_folder_that_cannot_be_written_is_said(home, monkeypatch, capsys, fails):
+    def no(*_args, **_kwargs):
+        raise PermissionError(13, "Access is denied")
+
+    (home / "hooks.json").write_text(json.dumps(THEIRS), encoding="utf-8")
+    monkeypatch.setattr(codexhooks if fails == "_write" else codexhooks.shutil, fails, no)
+    assert codexhooks.main(["install"]) == 1
+    assert "Nothing installed" in (said := capsys.readouterr().err) and "Access is denied" in said
+    assert json.loads((home / "hooks.json").read_text(encoding="utf-8")) == THEIRS
+
+
+def test_the_command_says_how_it_stands(home, capsys):
+    def says(*args: str) -> tuple[int, str]:
+        code = codexhooks.main(list(args))
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    assert says("status") == (0, codexhooks.SAYS["missing"] + "\n")
+    assert says("install")[0] == 0 and says("status") == (0, codexhooks.SAYS["installed"] + "\n")
+    assert says("remove")[0] == 0 and says("status") == (0, codexhooks.SAYS["missing"] + "\n")
+    (home / "hooks.json").write_text("{", encoding="utf-8")
+    assert says("status") == (0, codexhooks.SAYS["unreadable"] + "\n")
+    code, said = says("instal")
+    assert code == 2 and "usage" in said
+
+
+def test_a_question_that_cannot_be_put_into_words_is_noted_all_the_same(home, monkeypatch):
+    monkeypatch.setattr(codexhooks, "_what", lambda *_: 1 / 0)
+    assert run(event("PermissionRequest")) == ""
+    assert codexhooks.asked(SID).what == ""
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe's quoting")
 def test_a_python_in_a_folder_with_a_space_is_quoted(monkeypatch):
     monkeypatch.setattr(teambus, "console_python", lambda python="": "C:\\Program Files\\Python\\python.exe")
