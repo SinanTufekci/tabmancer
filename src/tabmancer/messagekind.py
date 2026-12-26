@@ -155,6 +155,7 @@ class Talks:
             return Meant(kind, length)
         when, what = before
         soon, asked = 0.0 <= at - when <= SOON, what == QUESTION
-        if asked and kind != QUESTION and (soon or kind == ANSWER and 0.0 <= at - when <= WHILE):
+        # Trouble stays trouble, and is the answer all the same: what waited for one waits no more.
+        if asked and kind not in (QUESTION, TROUBLE) and (soon or kind == ANSWER and 0.0 <= at - when <= WHILE):
             return Meant(ANSWER, length, True, when)
         return Meant(kind, length, True, when) if soon else Meant(kind, length)

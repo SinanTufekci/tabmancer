@@ -129,6 +129,13 @@ def test_an_answer_to_what_was_no_question_keeps_its_own_kind():
     assert (got.kind, got.answer, got.to) == (DONE, True, 0.0)
 
 
+def test_trouble_that_answers_a_question_stays_trouble():
+    talks = Talks()
+    talks.hear("lead", "api", 0.0, "How far is the cart?")
+    got = talks.hear("api", "lead", 60.0, "The cart crashes on an empty list.")
+    assert (got.kind, got.answer, got.to) == (TROUBLE, True, 0.0)
+
+
 def test_what_comes_much_later_answers_only_when_it_says_so():
     talks = Talks()
     talks.hear("lead", "api", 0.0, "May I take the cart?")
