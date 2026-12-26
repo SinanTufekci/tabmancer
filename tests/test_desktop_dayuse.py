@@ -18,7 +18,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from test_desktop_main import qapp, read, window, world  # noqa: F401 (fixtures)
 
-from tabmancer import marks, sessions
+from tabmancer import commands, marks, sessions
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import look, main
 
@@ -89,11 +89,11 @@ def test_no_key_moves_the_pick_off_the_head_it_is_on(qapp, window, view, of_a_te
     shown, space = in_space(qapp, window, view)
     head = next(n for n in space.space.alive() if n.session and bool(n.team) == of_a_team and not n.lead)
     click(space, head)
-    assert shown.picked_now() == head.session
+    assert shown.picked_now() == head.session == shown.drawer.key
     for key in ("E", "1", "1", "2", "2", "3", "3", "Space", "Space", "X", "X"):
         shown.actions_by_key[key].trigger()  # each does its thing to the List, which is not in sight
         qapp.processEvents()
-        assert shown.picked_now() == head.session and space.chosen == head.key, key
+        assert shown.picked_now() == head.session == shown.drawer.key and space.chosen == head.key, key
     assert not shown.keys_on_team()  # x would be the member's, not its whole team's
     shown.canvas.set_mode("list")
     if view == "table":
@@ -108,9 +108,9 @@ def test_with_no_head_picked_no_key_falls_on_the_lists_own_row(qapp, window, mon
     monkeypatch.setattr(shown.opener, "open", lambda *_: done.append("open"))
     monkeypatch.setattr(shown.opener, "go_to", lambda *_: done.append("go to"))
     ticked = set(shown.selected)
-    for key in ("f", "x", "Enter", "r", "p", "m", "h", "s", "Space"):
+    for key in ("f", "x", "Enter", "r", "p", "m", "h", "s", "e", "Space"):
         shown.actions_by_key[key].trigger()
-    assert not done and shown.selected == ticked and all("ick" in said for said in words) and len(words) == 8  # all but Space
+    assert not done and shown.selected == ticked and all("ick" in said for said in words) and len(words) == 9  # all but Space
 
 
 def test_j_in_space_goes_to_the_head(qapp, window, monkeypatch):  # noqa: F811
@@ -152,3 +152,25 @@ def test_in_live_a_key_is_not_for_closed_ones_ticked_out_of_sight(qapp, window, 
     shown.set_view("table")  # there they are seen, and still ticked
     shown.actions_by_key["Enter"].trigger()
     assert set(did[-1]) == closed
+
+
+def test_x_in_space_goes_on_to_no_other_and_again_brings_it_back(qapp, window):  # noqa: F811
+    shown, space = in_space(qapp, window)
+    head = next(n for n in space.space.alive() if n.session and not n.team and not n.live)
+    click(space, head)
+    shown.actions_by_key["x"].trigger()
+    qapp.processEvents()
+    assert shown.snap.hidden == {head.session} and shown.picked_now() == head.session == shown.drawer.key
+    shown.actions_by_key["x"].trigger()
+    qapp.processEvents()
+    assert not shown.snap.hidden
+
+
+def test_ctrl_k_in_space_goes_to_the_head(qapp, window):  # noqa: F811
+    shown, space = in_space(qapp, window)
+    team = next(iter(shown.snap.team_states))
+    head = next(n for n in space.space.alive() if n.session and not n.team)
+    shown.palette_chose(commands.Command("session", "one", target=head.session))
+    assert space.chosen == head.key and shown.canvas.preview_open and shown.drawer.key == head.session
+    shown.palette_chose(commands.Command("team", team, target=team))
+    assert space.focused == team and not space.chosen and shown.drawer.key == VM.TEAM_CARD + team

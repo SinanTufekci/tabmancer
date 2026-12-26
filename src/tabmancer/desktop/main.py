@@ -733,8 +733,8 @@ class MainWindow(QMainWindow):
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
         docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
         self.board.card.connect(self.toggle_card)
-        self.board.picked.connect(self.show_pick)
-        self.table.picked.connect(self.show_pick)
+        self.board.picked.connect(self.list_moved)
+        self.table.picked.connect(self.list_moved)
         self.table.ticking.connect(self.tick_key)
         self.board.menu.connect(self.pick_menu)
         self.table.menu.connect(self.pick_menu)
@@ -1180,7 +1180,7 @@ class MainWindow(QMainWindow):
         helping.addAction(finding)
         self.addAction(finding)
         self.command_bar = commandbar.CommandBar(self, self.accent)
-        self.command_bar.chosen.connect(self.run_command)
+        self.command_bar.chosen.connect(self.palette_chose)
         keys = QAction("All keys…", self)
         keys.triggered.connect(self.show_keys)
         helping.addAction(keys)
@@ -1434,7 +1434,7 @@ class MainWindow(QMainWindow):
             return head.session
         if space.focused is not None:
             return VM.TEAM_CARD + space.focused
-        return self.picked_in_list() if self.canvas.preview_open else ""
+        return (self.drawer.key or "") if self.canvas.preview_open else ""
 
     def pick_in_space(self, session: str) -> None:
         """Space's own pick put on this session's head ('' or one without a head there: on none)."""
@@ -1497,6 +1497,10 @@ class MainWindow(QMainWindow):
             dock.show()
             dock.raise_()
         self.shown_now().setFocus()
+
+    def list_moved(self, key: str) -> None:
+        """Another card or row picked in the List: the Preview follows; not in Space, where it is about the head."""
+        self.show_pick(self.picked_now() if self.in_canvas_space() else key)
 
     def show_pick(self, key: str) -> None:
         """The card picked on the board, in the drawer; the filter's words where they were said in it."""
@@ -2079,6 +2083,9 @@ class MainWindow(QMainWindow):
         if team is not None and self.view != "board":
             self.table.fold(team)
             return
+        if self.in_canvas_space() and not self.picked_now():
+            self.say("e opens the Preview: pick one.")
+            return
         if self.workspace_mode == "canvas":
             if self._drawer_dirty:
                 self._drawer_dirty = False
@@ -2342,6 +2349,13 @@ class MainWindow(QMainWindow):
             sessions = self.snap.sessions
         self.command_bar.offer(entries, sessions)
 
+    def palette_chose(self, command: commands.Command) -> None:
+        """Ctrl+K: as run_command; in Space a team or a session is gone to there, as from Up next."""
+        if self.in_canvas_space() and command.kind in ("team", "session"):
+            self.activity_picked(command.target, command.kind == "team")
+        else:
+            self.run_command(command)
+
     def run_command(self, command: commands.Command) -> None:
         """What the palette picked: a key runs its menu action; a view is shown; a project narrows the list
         to it; a team or a session picks its row or card (the filters cleared if they kept it out)."""
@@ -2383,9 +2397,8 @@ class MainWindow(QMainWindow):
         self.teams.space.focus(name)
         self.run_command(commands.Command("team", name, target=name))
         if self.workspace_mode == "canvas":
-            if self._drawer_dirty:
-                self._drawer_dirty = False
-                self.show_pick(self.picked_now())
+            self._drawer_dirty = False
+            self.show_pick(VM.TEAM_CARD + name)
             self.canvas.open_preview()
             self._sync_right_hud(VM.TEAM_CARD + name)
 
@@ -2404,9 +2417,8 @@ class MainWindow(QMainWindow):
         if self.view == "board":
             self.board.mean(session)
         if self.workspace_mode == "canvas":
-            if self._drawer_dirty:
-                self._drawer_dirty = False
-                self.show_pick(self.picked_now())
+            self._drawer_dirty = False
+            self.show_pick(session or VM.TEAM_CARD + team)  # one with no head in Space too
             self.canvas.open_preview()
             self._sync_right_hud(session or (VM.TEAM_CARD + team))
 
@@ -2576,9 +2588,10 @@ class MainWindow(QMainWindow):
         head picked in Space they are for, whose name the Preview says."""
         if self.for_pick or not self.teams_in_front():
             return False
-        space = self.teams.space
-        head = space.space.nodes.get(space.chosen) if self.workspace_mode == "canvas" and space.chosen else None
-        return head is None or not head.session or head.session != self.picked_now()
+        if self.workspace_mode != "canvas":
+            return True
+        picked = self.picked_now()  # Space's own: a head, a team in focus, or the one the Preview shows
+        return not picked or picked.startswith(VM.TEAM_CARD)
 
     def teams_key(self) -> None:
         """T: the Teams panel to the front (show_teams); with it in front already, a new team (new_team), as the
