@@ -576,6 +576,7 @@ class MainWindow(QMainWindow):
         self.words = ""  # and words (/)
         self.selected: set[str] = set()  # the sessions ticked (Space), by id
         self.preselected: set[str] = set()  # of those, the ones ticked at the start: open at the last shutdown
+        self.ticked_by_you = False  # one ticked by hand: from then on the ticks are for every key, not for Enter alone
         self.show_hidden = False  # X: the hidden ones listed too
         self.remark: marks.Marks | None = None  # saved while a read was under way: its snapshot gets them too
         self.index: search.Index | None = None  # what was said in each session, read on a thread of its own
@@ -1370,6 +1371,7 @@ class MainWindow(QMainWindow):
     def _on_canvas_mode_changed(self, mode: str) -> None:
         self.canvas.layout_huds()
         self.drawer.set_in_space(self.in_canvas_space())
+        self.show_pills()
         if mode == "list" and self._list_dirty:
             self._sync_list_widget()
         if mode == "list":
@@ -1511,7 +1513,8 @@ class MainWindow(QMainWindow):
         why = {button: self.why_not(button) for button, _, _ in (*BUTTONS, *TEAM_BUTTONS)}
         why["r"] = self.why_not("r")
         self.drawer.set_in_space(self.in_canvas_space())
-        self.drawer.ticked = frozenset(self.ticks())  # what its Enter opens
+        self.drawer.ticked = frozenset(self.ticks(opening=True))  # what its Enter opens
+        self.drawer.marked = frozenset(self.ticks())  # what its Pin and Hide are for
         self.drawer.set(self.snap, key or None, found, why)
         extras: list[tuple[str, str, str]] = []
         session = self.snap.sessions.get(key) if self.snap is not None and key else None
@@ -1612,11 +1615,12 @@ class MainWindow(QMainWindow):
         finally:
             self.for_pick = was
 
-    def ticks(self) -> set[str]:
+    def ticks(self, opening: bool = False) -> set[str]:
         """The ticked sessions that what is done now is for. None in Space, where no tick is seen, and in
         Live only of those it lists (not the closed ones ticked after a restart); from a row's menu
-        or a button under its name, only when that row is one of them."""
-        if self.in_canvas_space():
+        or a button under its name, only when that row is one of them. Those tabmancer ticked by itself after a
+        restart are there to be opened: until you tick one, they count for Enter alone (opening)."""
+        if self.in_canvas_space() or not (self.ticked_by_you or opening and not self.for_pick):
             return set()
         ticked = self.selected & set(self.table.keys) if self.view == "live" else self.selected
         if self.for_pick:
@@ -1725,7 +1729,11 @@ class MainWindow(QMainWindow):
         if self.words.strip():
             parts.append(f"“{self.words.strip()}”")
         if self.selected:
-            parts.append(VM.ticked_words(self.selected, self.preselected))
+            ticked = VM.ticked_words(self.selected, self.preselected)
+            if not self.ticked_by_you:
+                ticked += (" · Enter opens them" if self.ticks(opening=True)
+                           else f" · Enter in the {'List' if self.in_canvas_space() else 'Table'} opens them")
+            parts.append(ticked)
         shown = "  ·  ".join(parts)
         if shown != self.pills.text():
             self.pills.setText(shown)
@@ -2011,12 +2019,12 @@ class MainWindow(QMainWindow):
         """One-click cross-CLI handover (e.g. Claude -> Antigravity or Antigravity -> Claude)."""
         self.engine.handover(session, "transcript", target_cli=target_cli)
 
-    def chosen(self) -> list[Session]:
+    def chosen(self, opening: bool = False) -> list[Session]:
         """The ticked sessions (ticks), or else the one picked (none for a team's card)."""
         snap = self.snap
         if snap is None:
             return []
-        if ticks := self.ticks():
+        if ticks := self.ticks(opening):
             return [s for s in snap.sessions.values() if s.session_id in ticks]  # in the list's order
         session = snap.sessions.get(self.picked_now())
         return [session] if session is not None else []
@@ -2034,7 +2042,9 @@ class MainWindow(QMainWindow):
         return {key} if session is not None and VM.tickable(session) else set()
 
     def flip(self, ids: set[str]) -> None:
-        """These ticked, or unticked when they all were."""
+        """These ticked, or unticked when they all were. Ticking makes all the ticks yours; unticking one of those
+        made after a restart leaves the others as they were: there for Enter."""
+        self.ticked_by_you = self.ticked_by_you or not ids <= self.selected
         self.selected = self.selected - ids if ids <= self.selected else self.selected | ids
         self.show_ticked()
 
@@ -2746,7 +2756,7 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if snap is None:
             return
-        in_space, ticks = self.in_canvas_space(), self.ticks()
+        in_space, ticks = self.in_canvas_space(), self.ticks(opening=True)
         team = self.picked_team()
         if team is not None and not ticks:
             state = snap.team_states.get(team)
@@ -2758,7 +2768,7 @@ class MainWindow(QMainWindow):
             self.show_teams()
             self.teams.space.focus(team)
             return
-        chosen = self.chosen()
+        chosen = self.chosen(opening=True)
         if not chosen:
             self.say("Pick a session first, or tick some with Space.")
         elif not ticks and chosen[0].status is Status.RUNNING:

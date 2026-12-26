@@ -239,6 +239,7 @@ class Drawer(QScrollArea):
         self.key: str | None = None  # the card shown: a session id, or VM.TEAM_CARD + a team's name
         self.modes: Mapping[str, Mode] = {}  # how a session opens, where m changed it (the window's)
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked in the window: Enter opens them
+        self.marked: frozenset[str] = frozenset()  # those Pin and Hide are for: not the ones ticked after a restart
         self.offered: list[tuple[str, str]] = []  # the buttons shown: (key, words)
         self.alone: list[tuple[str, str]] = []  # the same with nothing ticked: what its row's menu offers
         self._primary_key = "Enter"
@@ -620,7 +621,7 @@ class Drawer(QScrollArea):
         row = footer.row(snap.sessions.values(), None, session, 0, members)
         alone = self.offered_for(snap, row, pinned=session.session_id in snap.pinned, at_limit=VM.at_limit(session))
         said = dict(self.offered_ticked(snap)) if self.ticked else {}
-        if said and session.session_id not in self.ticked:  # Pin and Hide are for the one it is about
+        if said and session.session_id not in self.marked:  # Pin and Hide are for the one it is about
             said = {"Enter": said["Enter"]}
         self.offer([(key, said.get(key, words)) for key, words in alone])
         self.alone = alone

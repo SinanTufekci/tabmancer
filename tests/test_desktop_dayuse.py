@@ -136,7 +136,7 @@ def test_in_live_a_key_is_not_for_closed_ones_ticked_out_of_sight(qapp, window, 
     read(qapp, shown)
     shown.canvas.set_mode("list")
     closed = {s.session_id for s in shown.snap.sessions.values() if s.exit is not sessions.Exit.RUNNING}
-    shown.selected = set(closed)  # as after a restart
+    shown.selected, shown.ticked_by_you = set(closed), True
     shown.set_view("live")
     one = next(s for s in shown.snap.sessions.values() if s.status is sessions.Status.RUNNING)
     assert shown.reveal(one.session_id) and not closed & set(shown.table.keys)
@@ -174,3 +174,57 @@ def test_ctrl_k_in_space_goes_to_the_head(qapp, window):  # noqa: F811
     assert space.chosen == head.key and shown.canvas.preview_open and shown.drawer.key == head.session
     shown.palette_chose(commands.Command("team", team, target=team))
     assert space.focused == team and not space.chosen and shown.drawer.key == VM.TEAM_CARD + team
+
+
+# --- after a restart: what tabmancer ticked is there for Enter ----------------------------------------------
+
+
+def restarted(qapp, window, view="table"):  # noqa: F811
+    """The window with two sessions ticked for the shutdown; the row picked is of a third, closed too."""
+    shown = window(workspace="canvas", view=view)
+    read(qapp, shown)
+    shown.canvas.set_mode("list")
+    closed = [s.session_id for s in shown.snap.sessions.values() if s.exit is not sessions.Exit.RUNNING]
+    members = {s.session_id for team in shown.snap.team_states.values() for s in team.sessions.values() if s}
+    first, second, third = [sid for sid in closed if sid not in members][:3]
+    shown.selected, shown.preselected, shown.ticked_by_you = {first, second}, {first, second}, False
+    assert shown.reveal(third)
+    shown.show_ticked()
+    return shown, {first, second}, third
+
+
+@pytest.mark.parametrize("view", ["table", "board"])
+def test_ticks_made_after_a_restart_are_for_enter_and_w_alone(qapp, window, monkeypatch, view):  # noqa: F811
+    shown, ticked, row = restarted(qapp, window, view)
+    assert "Enter opens them" in shown.pills.text() and shown.drawer.ticked == ticked and not shown.drawer.marked
+    opened: list = []
+    monkeypatch.setattr(shown.opener, "open", lambda chosen, _snap: opened.append({s.session_id for s in chosen}))
+    shown.actions_by_key["f"].trigger()
+    assert set(shown.snap.pinned) == {row} and shown.selected == ticked
+    assert shown.reveal(row)
+    shown.actions_by_key["x"].trigger()
+    assert shown.snap.hidden == {row} and shown.selected == ticked
+    shown.actions_by_key["Enter"].trigger()
+    assert opened == [ticked]
+    shown.actions_by_key["w"].trigger()
+    assert {s.session_id for s in shown.workspace_from} == ticked
+
+
+def test_a_tick_by_hand_makes_them_yours_unticking_one_does_not(qapp, window):  # noqa: F811
+    shown, ticked, row = restarted(qapp, window)
+    one = min(ticked)
+    shown.tick_key(one)  # unticked
+    assert shown.selected == ticked - {one} and not shown.ticks() and "Enter opens them" in shown.pills.text()
+    shown.tick_key(row)
+    assert shown.ticks() == shown.selected == ticked - {one} | {row}
+    assert "Enter opens them" not in shown.pills.text()
+
+
+def test_the_pill_says_where_enter_opens_them(qapp, window):  # noqa: F811
+    shown, _, _ = restarted(qapp, window)
+    shown.canvas.set_mode("space")
+    assert "Enter in the List opens them" in shown.pills.text()
+    shown.canvas.set_mode("list")
+    assert "· Enter opens them" in shown.pills.text()
+    shown.set_view("live")
+    assert "Enter in the Table opens them" in shown.pills.text()
