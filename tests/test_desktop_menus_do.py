@@ -21,6 +21,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 from test_desktop_board_does import OnBoard, taking
 from test_desktop_list_does import LEAD, SHOP, SITE, UI, now, with_site
+from test_desktop_live_does import OnLive
 from test_desktop_main import (
     menu_key,
     press,
@@ -109,6 +110,8 @@ class Listed:
         if self.shown.view == "board":
             self.shown.board.reveal(key)
             return OnBoard(self.shown).spot(key)
+        if self.shown.view == "live":
+            return OnLive(self.shown).spot(key)
         table = self.shown.table
         assert table.show_key(key), key
         at = [drawer_key(k) for k in table.keys].index(key)

@@ -31,7 +31,7 @@ from .. import bitmoves, picks, rowwords
 from .. import viewmodel as VM
 from ..asking import Asking
 from ..lasthour import Away, Hour
-from ..sessions import Exit, Session, Status
+from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import bitfine, listdraw, listmotion, listrows, livelanes, look, poses
 from .livelanes import NOTHING, SPANS, Block, Lane, Plan, Spot
@@ -42,6 +42,7 @@ TELLS = 300  # milliseconds the pointer rests before it is told something
 AWAY_LEAST = 5 * 60  # seconds: a shorter while away is none
 BIT, BIT_ROOM = 0.62, 62  # how large Bit is beside what it tells, and its room there
 WAVES = 90  # beats it waves for when it comes with news
+OPENS = 0.5  # seconds from its coming in sight to what the window then hands in
 SETTLES = 12.0  # seconds a message seen on its way takes to be in the data too
 NONE_OPEN = "No session is open. Enter in the Table opens one, New Session starts one."
 NONE_HERE = "No open session among these: another project, or other words to find, show the others."
@@ -93,6 +94,7 @@ class LiveHour(QAbstractScrollArea):
         self.lanes: dict[str, Lane] = {}
         self.names: dict[str, str] = {}
         self.order: list[str] = []  # the blocks, as they came to stand when the view was opened
+        self.sorts = 0.0  # till when what is handed in sorts them anew
         self.plan = Plan()
         self.goal = Plan()  # where all of it belongs, while it is on its way
         self.was: dict[str, float] = {}
@@ -150,6 +152,8 @@ class LiveHour(QAbstractScrollArea):
 
     def set(self, snap: DashSnapshot, shown: list[Session], ticked: Collection[str] | None = None) -> None:
         """The open sessions among these, as the store read them; ticked: None as they were."""
+        if self.clock() < self.sorts:  # it was opened this moment, with what was read when it was last in sight
+            self.order, self.sorts = [], 0.0
         self.snap = snap
         self.shown = [session for session in shown if session.exit is Exit.RUNNING]
         if ticked is not None:
@@ -254,9 +258,8 @@ class LiveHour(QAbstractScrollArea):
             lead = state is not None and state.team.lead is not None and state.team.lead.name == name
             if not team:
                 name = session.project if session.project and places.count(session.project) == 1 else session.title or session.project
-            sign = "in the background" if session.status is Status.BACKGROUND else ""
             self.lanes[key] = Lane(replace(row, team=team, member=name if team else "", lead=lead),
-                                   self.hour.lanes.get(key, NOTHING), name, self.team_tint(team) if team else self.lone_tint(key), sign)
+                                   self.hour.lanes.get(key, NOTHING), name, self.team_tint(team) if team else self.lone_tint(key))
             self.names[key] = f"{team} {name}" if team else name
 
     def blocks(self) -> list[Block]:
@@ -950,6 +953,7 @@ class LiveHour(QAbstractScrollArea):
         """Opened: the most urgent first, and time is where it is by now."""
         super().showEvent(event)
         self.order, self.was, self.at = [], {}, self.wall()
+        self.sorts = self.clock() + OPENS
         if self.snap is not None:
             self.lay_out()
             if self.pick in self.goal.order:

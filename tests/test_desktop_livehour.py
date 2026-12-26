@@ -147,6 +147,18 @@ def test_many_whose_turn_was_yours_all_the_time_stand_side_by_side(live):
         assert not long or keys.index(livelanes.LONG) < keys.index("one:busy")
 
 
+def test_opened_again_it_is_sorted_by_what_comes_in_then_not_by_what_it_knew(live):
+    shown = live()
+    shown.hide()
+    shown.show()
+    snap = world(busy=running("busy", "blocked"))
+    shown.set(snap, list(snap.sessions.values()))
+    order = [block.key for block, _ in shown.goal.blocks]
+    assert order.index("one:busy") < order.index("one:mine")
+    shown.set(world(), list(world().sessions.values()))
+    assert [block.key for block, _ in shown.goal.blocks] == order
+
+
 def test_two_alone_in_one_project_go_by_their_titles(live):
     snap = world(one=running("one", "busy", "web", title="Fix the login"), two=running("two", "busy", "web", title="Clean up"))
     shown = live(snap)

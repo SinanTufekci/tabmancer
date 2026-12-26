@@ -12,7 +12,21 @@ from datetime import datetime, timedelta
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QPainter, QPen
 
-from ..lasthour import ASKS, DONE, FAILED, LIMIT, NEEDS, OK, WAITING, WORKING, Away, Missed, Said, Stretch
+from ..lasthour import (
+    ASKS,
+    DONE,
+    FAILED,
+    LIMIT,
+    NEEDS,
+    OK,
+    TURNED_DOWN,
+    WAITING,
+    WORKING,
+    Away,
+    Missed,
+    Said,
+    Stretch,
+)
 from ..lasthour import Lane as Past
 from . import listdraw as D
 from . import look, spaceacts, spacepixels
@@ -106,7 +120,6 @@ class Lane:
     past: Past
     name: str
     tint: str
-    sign: str = ""  # of one that is no terminal's: in the background, on the web
 
     @property
     def key(self) -> str:
@@ -612,7 +625,8 @@ def told(lane: Lane, letters: Iterable[Said], names: Mapping[str, str], times: T
     acts = [act for act in lane.past.acts if here.start - 1 <= act.at <= min(end, when + near)][-3:]
     lines = []
     for act in reversed(acts):
-        lines.append((f"{clock(act.at)}  {act.ran or act.words}" + {OK: "  ✓", FAILED: "  failed"}.get(act.ended, ""), bool(act.ran)))
+        how = {OK: "  ✓", FAILED: "  failed", TURNED_DOWN: "  you said no"}.get(act.ended, "")
+        lines.append((f"{clock(act.at)}  {act.ran or act.words}{how}", bool(act.ran)))
     if not lines and here.words:
         lines.append((here.words, False))
     if not here.known:
@@ -635,7 +649,8 @@ def about(lane: Lane, whose: str) -> Told:
     if second is not None and second.words and second.kind != "asks":
         lines.append((f"“{second.words}”" if second.kind == "said" else second.words, False))
     facts = [row.text("project").strip(), row.text("model").strip().replace("·", " · "),
-             f"context {row.share:.0%}" if row.share is not None else "", lane.sign]
+             f"context {row.share:.0%}" if row.share is not None else "", row.text("exit").strip(),
+             f"wrote {age}" if (age := row.text("active").strip()) else ""]
     lines.append((" · ".join(filter(None, facts)), False))
     return Told(whose, row.status + (f" · {row.since}" if row.since else ""), tuple(lines), lane.tint)
 
