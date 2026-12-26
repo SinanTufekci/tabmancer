@@ -153,6 +153,7 @@ from . import (
     panelpeople,
     peek,
     peeknews,
+    spacetalk,
     taskbar,
     teamgraph,
     teamkeysdialogs,
@@ -791,6 +792,8 @@ class MainWindow(QMainWindow):
         self.drawer.extra_action.connect(self._drawer_extra_action)
         self.drawer.summarizer = self.summarizer  # the summaries it shows, and the ones being written
         self.drawer.faces = partial(panelpeople.faces_for, self.teams.space)  # as Space has them
+        self.drawer.talk_lines = partial(panelpeople.talk_for, self.teams.space)
+        self.teams.space.talk_picked.connect(self.pick_talk)
         self.rail.projects.picked.connect(self.set_project)
         self.rail.projects.face_picked.connect(self.canvas_face_picked)
         self.teams.faces_worn.connect(self.rail.set_faces)
@@ -1497,6 +1500,8 @@ class MainWindow(QMainWindow):
         went by itself (never its whole team instead), else the team in focus, else what the open Preview shows. Never
         the List's own row: it is not in sight, and it moves by itself as the List is narrowed or folded."""
         space = self.teams.space
+        if space.talk_open and self.canvas.preview_open:
+            return self.drawer.key or ""
         head = space.space.nodes.get(space.chosen) if space.chosen else None
         if head is not None and (head.session or head.team):
             return head.session or VM.TEAM_CARD + head.team
@@ -1634,6 +1639,7 @@ class MainWindow(QMainWindow):
         self.drawer.ticked = frozenset(self.ticks(opening=True))  # what its Enter opens
         self.drawer.marked = frozenset(self.ticks())  # what its Pin and Hide are for
         self.drawer.set(self.snap, key or None, found, why)
+        self.teams.space.show_talk_open(spacetalk.pairs_of_talk(key) if key.startswith(spacetalk.TALK_CARD) else ())
         extras: list[tuple[str, str, str]] = []
         session = self.snap.sessions.get(key) if self.snap is not None and key else None
         if session is not None:
@@ -2695,6 +2701,15 @@ class MainWindow(QMainWindow):
             self.show_pick(VM.TEAM_CARD + name)
             self.canvas.open_preview()
             self._sync_right_hud(VM.TEAM_CARD + name)
+
+    def pick_talk(self, pairs: spacetalk.Pairs) -> None:
+        """A link clicked in Space: what its two said to each other, in the Preview."""
+        key = spacetalk.key_of_talk(pairs)
+        self._drawer_dirty = False
+        self.show_pick(key)
+        if self.workspace_mode == "canvas":
+            self.canvas.open_preview()
+            self._sync_right_hud(key)
 
     def team_menu(self, name: str, at: QPoint) -> None:
         """A team header right-clicked in Canvas Space: pick the team and open its context menu."""
@@ -4247,7 +4262,7 @@ class MainWindow(QMainWindow):
             return
         session = snap.sessions.get(key)
         if session is None:
-            self.canvas.right_hud.set_target("Preview", can_reply=False)
+            self.canvas.right_hud.set_target("Messages" if key.startswith(spacetalk.TALK_CARD) else "Preview", can_reply=False)
             return
         whose = member_ids(snap.team_states).get(session.session_id)
         title = whose[1] if whose is not None else session.project or session.title or "Session"
@@ -4640,6 +4655,7 @@ class MainWindow(QMainWindow):
         if self.workspace_mode == "canvas":
             if self.canvas.preview_open:
                 self.canvas.close_preview()
+            self.teams.space.show_talk_open(())
             if self.project != VM.ALL_PROJECTS:
                 self.set_project(VM.ALL_PROJECTS)
 

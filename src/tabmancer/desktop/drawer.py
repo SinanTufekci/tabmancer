@@ -57,6 +57,7 @@ from .panelparts import (
     Run,
     lines_of,
 )
+from .spacetalk import TALK_CARD, Line, TalkList
 from .summaries import Summarizer
 from .teamgraph import NO_WORDS, calls, counted, question, standing, state_line
 from .widgets import cut, text_label, tone_colour
@@ -236,6 +237,7 @@ class Drawer(QScrollArea):
         self.default_cap = picks.cap_tokens(picks.default_cap())  # as the terminal reads it, once
         self.summarizer: Summarizer | None = None  # the window's: the summaries shown, the ones being written
         self.faces: Callable[[DashSnapshot, str], list[Face]] | None = None  # a card's faces, as Space has them (the window's)
+        self.talk_lines: Callable[[DashSnapshot, str], tuple[list[Face], str, list[tuple[str, str]], list[Line], int]] | None = None  # (the window's)
         self.key: str | None = None  # the card shown: a session id, or VM.TEAM_CARD + a team's name
         self.modes: Mapping[str, Mode] = {}  # how a session opens, where m changed it (the window's)
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked in the window: Enter opens them
@@ -377,6 +379,9 @@ class Drawer(QScrollArea):
         self.history.follow(self)  # in a panel so low that all of it scrolls as one
         self.history.hide()
         box.addWidget(self.history)
+        self.talk_list = TalkList()  # what two said to each other: a link clicked in Space
+        self.talk_list.hide()
+        box.addWidget(self.talk_list)
         self.before_heading = _micro_heading("BEFORE THAT")
         self.before_heading.setContentsMargins(0, 8, 0, 0)
         box.addWidget(self.before_heading)
@@ -553,6 +558,8 @@ class Drawer(QScrollArea):
         self.key, self.why = key, dict(why or {})
         if snap is None or not key:
             self.show_nothing()
+        elif key.startswith(TALK_CARD):
+            self.show_talk(snap, key)
         elif key.startswith(VM.TEAM_CARD):
             self.show_team(snap, key[len(VM.TEAM_CARD):], in_space=in_space)
         elif key in snap.sessions:
@@ -572,12 +579,26 @@ class Drawer(QScrollArea):
         self.askers.set([], True)
         self.crew.set([], True)
         for made in (self.line, self.full, self.want_rule, self.want_box, self.askers_box, self.enter_box, self.talk_rule,
-                     self.talk, self.said, self.crew_heading, self.history, self.before_heading, self.before, self.foot):
+                     self.talk, self.said, self.crew_heading, self.history, self.talk_list, self.before_heading, self.before, self.foot):
             made.hide()
         self.nothing.show()
         self.offer([])
         self._builtin_extras = []
         self.set_extra_actions([])
+
+    def show_talk(self, snap: DashSnapshot, key: str) -> None:
+        """What two said to each other, newest first and that one whole."""
+        crew, name, where, lines, count = self.talk_lines(snap, key) if self.talk_lines is not None else ([], "", [], [], 0)
+        self.show_nothing()
+        if not lines:
+            return
+        self.nothing.hide()
+        self.face.set(crew, rings=False)
+        self.name.say(name, look.TEXT)
+        self.status.say(where)
+        self.talk_list.set(key, lines, count)
+        self.talk_list.show()
+        self.fit()
 
     def show_session(self, snap: DashSnapshot, session: Session, found: tuple[str, int, int] | None) -> None:
         members = member_ids(snap.team_states)
@@ -595,6 +616,7 @@ class Drawer(QScrollArea):
             member[1] if member else "", session.cli, live=live, key=session.session_id)
         state = snap.team_states.get(member[0]) if member else None
         self.nothing.hide()
+        self.talk_list.hide()
         # whose it is, and how it stands
         self.face.set([face], rings=self.in_space)
         self.name.say(member[1] if member else session.project or view.head, look.TEXT)
@@ -722,7 +744,7 @@ class Drawer(QScrollArea):
             self.before.setText(html)
         for part in (self.before, self.before_heading):
             part.setVisible(bool(rows))
-        some = bool(rows) or not (self.said.isHidden() and self.history.isHidden() and self.crew.isHidden())
+        some = bool(rows) or not (self.talk_list.isHidden() and self.said.isHidden() and self.history.isHidden() and self.crew.isHidden())
         self.talk.setVisible(some)
         self.talk_rule.setVisible(some)
 
@@ -750,6 +772,7 @@ class Drawer(QScrollArea):
         open_now = VM.members_open(state, snap.sessions)  # as the list has them, the count its row goes by
         words = teamwords.team_detail(state, state.tokens(snap.session_tokens), self.accent, open_now)
         self.nothing.hide()
+        self.talk_list.hide()
         # whose it is, how it stands, what for
         self.face.set(list(crew.values()), rings=space_mode)
         self.name.say(name, next(iter(crew.values())).tint if space_mode and crew else look.TEXT)
@@ -941,6 +964,8 @@ class Drawer(QScrollArea):
         parts += [self.enter.words, rich(self.said), *(line.whole for line in self.crew.lines)]
         if not self.history.isHidden():
             parts.append(self.history.plain())
+        if not self.talk_list.isHidden():
+            parts.append(self.talk_list.plain())
         parts += [rich(self.before), self.facts.plain()]
         return "\n".join(part for part in parts if part)
 
