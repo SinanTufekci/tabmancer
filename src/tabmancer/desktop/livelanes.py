@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
+from PySide6.QtCore import QLineF, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 
 from ..lasthour import (
@@ -338,20 +338,22 @@ def draw_ground(p: QPainter, spot: Spot, place: QRectF, see: See) -> None:
 def draw_past(p: QPainter, lane: Lane, mid: float, times: Times) -> None:
     """What it did: whole pixels, no soft edges."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-    dots = QColor("#34353d")
-    for x in range(round(times.left), round(times.right), 6):
-        p.fillRect(QRectF(x, round(mid), 1, 1), dots)
-    for one in lane.past.stretches:
+    p.setPen(QColor("#34353d"))
+    p.drawPoints([QPoint(x, round(mid)) for x in range(round(times.left), round(times.right), 6)])
+    done, began, last = mixed(look.CARD, lane.tint, 0.27), QColor(lane.tint), ()
+    for one in lane.past.stretches:  # a day can have hundreds
         if (one.end is not None and one.end <= times.start) or one.start >= times.now:
             continue
         a, b = round(times.at(one.start)), round(times.at(times.now if one.end is None else one.end))
         live, b = one.end is None, max(b, a + BAR_LEAST)
+        if last == (last := (a, b, one.state, live, one.start > times.start)):
+            continue  # on the very pixels of the one before
         if one.state == WORKING:
             top = round(mid) - BAR_H // 2
             p.fillRect(QRectF(a, top, b - a - (0 if live or b - a <= BAR_LEAST else 1), BAR_H),
-                       mixed(look.CARD, lane.tint, 0.50 if live else 0.27))
+                       mixed(look.CARD, lane.tint, 0.50) if live else done)
             if one.start > times.start:  # it began in sight
-                p.fillRect(QRectF(a, top, 2, BAR_H), QColor(lane.tint))
+                p.fillRect(QRectF(a, top, 2, BAR_H), began)
         elif one.state in LINE and (live or one.state != WAITING):  # your turn that is over is no news
             ink, thick = LINE[one.state]
             p.fillRect(QRectF(a, round(mid) - (thick if live else 3) // 2, b - a, thick if live else 3),
@@ -361,13 +363,15 @@ def draw_past(p: QPainter, lane: Lane, mid: float, times: Times) -> None:
 
 def draw_said(p: QPainter, lane: Lane, mid: float, times: Times, ground: QColor) -> None:
     """The words in its bars, how long it waited, and where you wrote: over the messages."""
+    letters = D.wide(LETTERS, WORDS)
     for one in lane.past.stretches:
         end = times.now if one.end is None else one.end
         if end <= times.start or one.start >= times.now:
             continue
         a, b = times.at(one.start), times.at(end)
-        if one.state == WORKING and one.words and b - a - 14 >= min(D.wide(one.words, WORDS), D.wide(LETTERS, WORDS)):
-            D.say(p, a + 8, mid, one.words, "#f4f4f6" if one.end is None else "#b9bac4", WORDS, b - a - 14)
+        room = b - a - 14
+        if one.state == WORKING and one.words and room >= 8 and (room >= letters or room >= D.wide(one.words, WORDS)):
+            D.say(p, a + 8, mid, one.words, "#f4f4f6" if one.end is None else "#b9bac4", WORDS, room)
     if says_long(lane, times):
         last_one = lane.past.stretches[-1]
         said, b = waits(last_one.start, times.now), times.right
@@ -383,10 +387,10 @@ def draw_said(p: QPainter, lane: Lane, mid: float, times: Times, ground: QColor)
 
 
 def draw_heart(p: QPainter, x: float, y: float, cell: float = 1.6) -> None:
-    for down, line in enumerate(spacepixels.HEART):
-        for across, mark in enumerate(line):
-            if mark == "#":
-                p.fillRect(QRectF(x + (across - 2.5) * cell, y + (down - 2.5) * cell, cell, cell), QColor("#ffffff"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#ffffff"))
+    p.drawRects([QRectF(x + (across - 2.5) * cell, y + (down - 2.5) * cell, cell, cell)
+                 for down, line in enumerate(spacepixels.HEART) for across, mark in enumerate(line) if mark == "#"])
 
 
 def draw_letter(p: QPainter, x: float, a: float, b: float, tint: str, quiet: bool = False) -> None:
@@ -410,7 +414,7 @@ def draw_letter(p: QPainter, x: float, a: float, b: float, tint: str, quiet: boo
 
 def draw_notch(p: QPainter, x: float, mid: float, tint: str) -> None:
     """A message that has no line, where they are too many: a notch at its lane's foot."""
-    p.fillRect(QRectF(round(x), round(mid) + 9, 2, 3), QColor(mixed(tint, "#ffffff", 0.35)))
+    p.fillRect(QRectF(round(x), round(mid) + 9, 2, 3), mixed(tint, "#ffffff", 0.35))
 
 
 def answers(lane: Lane, box: QRectF, here: Room) -> list[QRectF]:
