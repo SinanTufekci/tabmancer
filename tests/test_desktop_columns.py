@@ -90,7 +90,9 @@ def test_a_width_given_by_hand_is_the_one_it_goes_back_to(shown):
     was = widths(shown)
     drag(shown, -120)
     yours = widths(shown)
-    assert yours["Sessions"] == was["Sessions"] - 120 and yours["Teams"] == was["Teams"] + 120
+    # Qt takes some of it from the left column where that has room to spare, as after midnight, with no tokens yet today.
+    assert yours["Teams"] == was["Teams"] + 120
+    assert yours["Sessions"] + yours["Projects"] == was["Sessions"] + was["Projects"] - 120
     wide(shown, 1130)
     assert wide(shown, 1660) == yours
 

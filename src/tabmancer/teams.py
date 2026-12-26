@@ -592,6 +592,8 @@ def _team_dict(team: Team) -> dict:
     for member in raw.get("members", ()):
         if not member.get("session_id"):
             member.pop("session_id", None)
+    if not team.bus:
+        del raw["bus"]
     return raw
 
 
