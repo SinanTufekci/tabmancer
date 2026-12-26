@@ -326,3 +326,20 @@ def test_a_name_is_one_line_and_not_a_long_one(name, shown):
 
 def test_wrapped_itself_is_as_it_was():
     assert wrapped.TOKENS_A_NOVEL and wrapped.week  # the terminal's card counts for itself
+
+
+def test_a_packed_codex_rollout_is_read_once_until_it_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "config"))
+    path, reads = tmp_path / "rollout-1.jsonl.zst", []
+    path.write_bytes(b"packed")
+    line = json.dumps({"timestamp": "2026-03-02T12:00:00Z", "type": "event_msg",
+                       "payload": {"type": "user_message", "message": "Bill the shop"}}).encode() + b"\n"
+    monkeypatch.setattr("tabmancer.codex._unzstd", lambda raw: reads.append(raw) or line * (len(reads) // 2 + 1))
+    monkeypatch.setattr(talk.tokens, "_files", lambda begin: [(path, "one", "codex")])
+
+    def yours():
+        return sum(day.yours for day in talk.read(date(2026, 3, 1))["one"].values())
+
+    assert (yours(), yours(), len(reads)) == (1, 1, 1)
+    path.write_bytes(b"packed, and more")
+    assert (yours(), yours(), len(reads)) == (2, 2, 2)

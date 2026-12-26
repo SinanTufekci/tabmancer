@@ -79,12 +79,12 @@ def _read(first: date) -> dict[str, dict[int, Talk]]:
         except OSError:
             continue
         entry = files.get(str(path))
-        if not _sound(entry) or entry["at"] > size:
+        if not _sound(entry) or entry.get("size", entry["at"]) > size:
             entry = {"from": first.toordinal(), "at": -1, "days": {}, "last": []}
         earlier = entry["from"] > first.toordinal()
-        if entry["at"] != size or earlier:
+        if (new := entry.get("size", entry["at"]) != size) or earlier:  # size: the file's as it was read, packed or not
             try:
-                if entry["at"] != size:
+                if new:
                     READERS[cli](path, entry, begin)
                 if earlier:  # the days before those it was read for
                     before = {"from": first.toordinal(), "at": -1, "days": {}, "last": []}
@@ -92,7 +92,7 @@ def _read(first: date) -> dict[str, dict[int, Talk]]:
                     entry = entry | {"from": before["from"], "days": _both(before["days"], entry["days"])}
             except (OSError, ValueError):
                 continue
-            files[str(path)], changed = entry, True
+            files[str(path)], changed = entry | {"size": size}, True
         for day, row in entry["days"].items():
             if int(day) >= first.toordinal():
                 out.setdefault(sid, {}).setdefault(int(day), Talk()).add(_talk(row))
