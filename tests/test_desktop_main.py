@@ -1650,6 +1650,19 @@ def test_enter_opens_the_picked_one_once_as_m_says(qapp, window, monkeypatch):
     assert open_one.session_id not in shown.opener.modes
 
 
+def test_the_ticked_ones_open_in_the_lists_order(qapp, window, monkeypatch):
+    asked = recorded(monkeypatch)
+    shown = window()
+    read(qapp, shown)
+    closed = [sid for sid, s in shown.snap.sessions.items() if s.exit is not sessions.Exit.RUNNING]
+    assert len(closed) > 5
+    shown.selected = set(closed)  # as after a restart: all that were open
+    press(shown, "Enter")
+    settled(qapp, shown)
+    [launches] = asked["opened"]
+    assert [one.session_id for one in launches] == closed
+
+
 def test_enter_opens_the_ticked_ones_goes_to_an_open_ones_tab_and_shows_a_teams_panel(qapp, window, monkeypatch):
     asked = recorded(monkeypatch)
     shown = window()

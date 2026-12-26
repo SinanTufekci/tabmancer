@@ -57,6 +57,16 @@ async def test_x_hides_a_session_and_x_on_it_brings_it_back(fake_home):
         assert sorted(keys(app)) == ["one", "two"] and "hidden" not in app.sub_title
 
 
+async def test_the_ticked_ones_are_taken_in_the_lists_order(fake_home):
+    for n in range(8):
+        write(fake_home, "demo", f"more-{n}", f"Task {n}")
+    app = SessionPicker(days=14)
+    async with app.run_test(size=(150, 44)) as pilot:
+        await wait_for(pilot, lambda: len(app.sessions) > 8)
+        app.selected = {f"more-{n}" for n in range(8)}
+        assert len(app.chosen()) == 8 and [s.session_id for s in app.chosen()] == [sid for sid in app.sessions if sid in app.selected]
+
+
 async def test_x_hides_every_ticked_session_but_never_an_open_one(fake_home, monkeypatch):
     monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: [
         {"sessionId": "two", "kind": "interactive", "status": "idle"}])

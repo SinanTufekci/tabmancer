@@ -1974,7 +1974,7 @@ class MainWindow(QMainWindow):
         if snap is None:
             return []
         if ticks := self.ticks():
-            return [snap.sessions[sid] for sid in ticks if sid in snap.sessions]
+            return [s for s in snap.sessions.values() if s.session_id in ticks]  # in the list's order
         session = snap.sessions.get(self.picked_now())
         return [session] if session is not None else []
 

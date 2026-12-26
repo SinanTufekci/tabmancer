@@ -2802,7 +2802,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
     def chosen(self) -> list[Session]:
         """The ticked sessions, or else the highlighted one."""
         if self.selected:
-            return [self.sessions[sid] for sid in self.selected if sid in self.sessions]
+            return [s for s in self.sessions.values() if s.session_id in self.selected]  # in the list's order
         session = self.current()
         return [session] if session is not None else []
 
