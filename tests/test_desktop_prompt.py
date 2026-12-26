@@ -18,7 +18,8 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_desktop_front import busy_one, read, taking
@@ -26,8 +27,8 @@ from test_desktop_handover import closed_one, until
 
 from tabmancer import claudeupdate, demo, launch, prompting, shutdowns
 from tabmancer.desktop import frame, look
-from tabmancer.desktop.formparts import keys_html
-from tabmancer.desktop.naming import PromptDialog
+from tabmancer.desktop.house import Act
+from tabmancer.desktop.naming import PromptDialog, Whose
 from tabmancer.sessions import Status
 
 MAIN = threading.main_thread()
@@ -112,22 +113,59 @@ def test_p_opens_a_closed_session_with_the_prompt_in_a_new_tab(qapp, window, wor
     assert shown.board.reveal(session.session_id)
     press_p(qapp, shown)
     asked = prompt_dialog_of(shown)
-    assert asked.heading.text() == look.span(prompting.heading(session), f"bold {look.TEXT}")
-    assert asked.line.text() == "" and asked.line.placeholderText() == prompting.PLACEHOLDER
-    assert asked.focusWidget() is asked.line and asked.about.isHidden()
-    assert asked.keys.text() == keys_html([("Enter", "open in a new tab"), ("Ctrl+B", "run in the background"),
-                                           ("Esc", "cancel")])
-    QTest.keyClick(asked.line, Qt.Key.Key_Return)
+    assert asked.windowTitle() == prompting.heading(session)
+    whose = asked.findChild(Whose)
+    assert whose.session is session and whose.accessibleName() == f"{session.project}, {session.title}"
+    assert asked.prompt() == "" and asked.text.placeholderText() == prompting.PLACEHOLDER
+    assert asked.focusWidget() is asked.text and not asked.go.isEnabled() and not asked.behind.isEnabled()
+    assert [made.key for made in asked.findChildren(Act)] == ["Esc", "Ctrl+B", "Enter"]
+    assert asked.now.text() == "Still needed: what it should do."
+    QTest.keyClick(asked.text, Qt.Key.Key_Return)
     qapp.processEvents()
     assert prompt_dialog_of(shown) is asked  # nothing to send yet
-    QTest.keyClicks(asked.line, "Add the tests")
-    QTest.keyClick(asked.line, Qt.Key.Key_Return)
+    QTest.keyClicks(asked.text, "Add the tests")
+    QTest.keyClick(asked.text, Qt.Key.Key_Return)
     assert no_prompt_dialog(shown)
     until(qapp, lambda: shown.bit_line.text() == f"Opened {session.project} in a new tab with your prompt.")
     ((thread, (launched,)),) = world.opened
     assert thread is not MAIN and world.started == []
     assert (launched.session_id, launched.prompt, launched.cli) == (session.session_id, "Add the tests", "claude")
     assert shown.after_open.isActive()  # read again soon: it shows open
+
+
+def test_shift_enter_is_a_new_line_and_the_lines_go_with_it(qapp, window, world):
+    shown = window()
+    read(qapp, shown)
+    session = closed_one(shown)
+    assert shown.board.reveal(session.session_id)
+    press_p(qapp, shown)
+    asked = prompt_dialog_of(shown)
+    QTest.keyClicks(asked.text, "Find out why")
+    QTest.keyClick(asked.text, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClicks(asked.text, "- then mend it")
+    held = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, "\r", True)
+    QApplication.sendEvent(asked.text, held)  # one held since before the window came sends nothing
+    assert asked.isVisible() and asked.prompt() == "Find out why\n- then mend it"
+    assert asked.now.text() == f"Opens a tab in {session.project} and sends this first."
+    asked.go.click()
+    until(qapp, lambda: len(world.opened) == 1)
+    ((_, (launched,)),) = world.opened
+    assert launched.prompt == "Find out why\n- then mend it"
+    shown.opener.settle()
+
+
+def test_it_shows_how_full_the_session_is_and_nothing_where_nobody_knows(qapp, window):
+    shown = window()
+    read(qapp, shown)
+    session = replace(closed_one(shown), context=97_000)
+    looks = []
+    for share, crowded in ((0.5, False), (0.5, True), (None, False)):
+        whose = Whose(session, share, crowded)
+        whose.resize(600, 52)
+        image = whose.grab().toImage()
+        at = round((600 - Whose.FIGURES + 10) * image.devicePixelRatio()), round(26 * image.devicePixelRatio())
+        looks.append(image.pixelColor(*at).name())
+    assert looks[:2] == [look.GREEN.lower(), look.AMBER.lower()] and looks[2] not in looks[:2]
 
 
 def test_ctrl_b_starts_it_in_the_background(qapp, window, world):
@@ -137,8 +175,8 @@ def test_ctrl_b_starts_it_in_the_background(qapp, window, world):
     assert shown.board.reveal(session.session_id)
     press_p(qapp, shown)
     asked = prompt_dialog_of(shown)
-    QTest.keyClicks(asked.line, "Go on")
-    QTest.keyClick(asked.line, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClicks(asked.text, "Go on")
+    QTest.keyClick(asked.text, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
     assert no_prompt_dialog(shown)
     until(qapp, lambda: shown.bit_line.text().startswith("Started in the background"))
     ((thread, launched),) = world.started
@@ -154,12 +192,12 @@ def test_another_clis_session_is_asked_in_its_name_and_opens_in_a_tab(qapp, wind
     taking(shown, session)
     monkeypatch.setattr(shown, "picked_now", lambda: session.session_id)
     shown.prompt_key()
-    qapp.processEvents()  # the dialog becomes the active window: Ctrl+B is its shortcut
+    qapp.processEvents()  # the dialog becomes the active window
     asked = prompt_dialog_of(shown)
-    assert asked.line.placeholderText() == "What should Codex do next?"
-    assert asked.keys.text() == keys_html([("Enter", "open in a new tab"), ("Esc", "cancel")])
-    QTest.keyClicks(asked.line, "Go on")
-    QTest.keyClick(asked.line, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
+    assert asked.text.placeholderText() == "What should Codex do next?"
+    assert asked.behind is None and [made.key for made in asked.findChildren(Act)] == ["Esc", "Enter"]
+    QTest.keyClicks(asked.text, "Go on")
+    QTest.keyClick(asked.text, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
     until(qapp, lambda: shown.bit_line.text().startswith("Codex has no background sessions: opening a tab instead."))
     ((_, (launched,)),) = world.opened
     assert launched.cli == "codex" and world.started == [] and look.AMBER in shown.bit_line.styleSheet()
@@ -188,8 +226,8 @@ def test_p_on_an_open_session_goes_to_its_tab_and_one_in_the_background_is_refus
     said = shown.bit_line.text()
     shown.prompt_key()
     asked = prompt_dialog_of(shown)
-    QTest.keyClicks(asked.line, "Never sent")
-    QTest.keyClick(asked.line, Qt.Key.Key_Escape)
+    QTest.keyClicks(asked.text, "Never sent")
+    QTest.keyClick(asked.text, Qt.Key.Key_Escape)
     qapp.processEvents()
     shown.opener.settle()
     qapp.processEvents()
@@ -205,8 +243,8 @@ def test_a_session_opened_meanwhile_gets_no_second_process(qapp, window, world, 
     monkeypatch.setattr(shown, "picked_now", lambda: session.session_id)
     shown.prompt_key()
     asked = prompt_dialog_of(shown)
-    asked.line.setText("Go on")
-    QTest.keyClick(asked.line, Qt.Key.Key_Return)
+    asked.text.setPlainText("Go on")
+    QTest.keyClick(asked.text, Qt.Key.Key_Return)
     until(qapp, lambda: shown.bit_line.text() == f"{session.project} is open in another tab now: write to it there.")
     assert world.opened == []
 
@@ -220,8 +258,8 @@ def test_in_the_demo_the_demo_says_what_would_have_opened(qapp, window, world):
     said = shown.bit_line.text()
     press_p(qapp, shown)
     asked = prompt_dialog_of(shown)
-    asked.line.setText("Go on")
-    QTest.keyClick(asked.line, Qt.Key.Key_Return)
+    asked.text.setPlainText("Go on")
+    QTest.keyClick(asked.text, Qt.Key.Key_Return)
     until(qapp, lambda: len(world.opened) == 1)
     shown.opener.settle()
     qapp.processEvents()

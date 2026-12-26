@@ -3026,7 +3026,8 @@ class MainWindow(QMainWindow):
             self.say_note(refused, 6, "warning")
             return
         self.writing_to = session
-        asked = PromptDialog(self, session, self.accent)
+        view = next((view for view in snap.view.sessions if view.id == session.session_id), None)
+        asked = PromptDialog(self, session, self.accent, view.context if view else None, bool(view and view.crowded))
         asked.sent.connect(self.prompt_to)
         asked.open()
 

@@ -1,8 +1,8 @@
 """r in the window: a name asked for as the terminal dashboard's NamePrompt asks it (NameDialog: a heading,
 one line to type it in with the old name there and picked, so typing replaces it, and the keys at its foot),
 and a closed session renamed off the window's thread (Renamer: rename.rename runs /rename in it once). What
-r says is rename.py's, the terminal dashboard's words. p asks for a prompt the same way (PromptDialog), in
-prompting.py's words."""
+r says is rename.py's, the terminal dashboard's words. p asks for a prompt in the small windows' frame, with the
+session it is for (PromptDialog), in prompting.py's words."""
 
 from __future__ import annotations
 
@@ -10,15 +10,17 @@ import threading
 from collections.abc import Iterable
 from dataclasses import replace
 
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut, QShowEvent
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QKeyEvent, QPainter, QShowEvent
 from PySide6.QtWidgets import QDialog, QLineEdit, QVBoxLayout, QWidget
 
-from .. import errorlog, prompting, rename
+from .. import clis, errorlog, prompting, rename
 from ..sessions import Session, read_session
+from ..tokens import human
 from . import look
 from .formparts import keys_html
 from .handover import label
+from .house import Card, House, face_of, head, page, say
 
 
 class NameDialog(QDialog):
@@ -70,21 +72,79 @@ class NameDialog(QDialog):
             self.named.emit(name)
 
 
-class PromptDialog(NameDialog):
-    """p: what the session should do next, as the terminal dashboard's PromptDialog asks it. Enter sends it
-    to a new tab, Ctrl+B to the background (sent, once, with where: prompting.TAB or BACKGROUND); Enter on
-    nothing stays, Esc sends nothing."""
+class Whose(QWidget):
+    """The session a window is for: its face, its project and what it is about, and how full it is (share: 0 to 1, None
+    where nobody can say; crowded: a handover is worth it)."""
+
+    BAR, FIGURES = 60, 122
+
+    def __init__(self, session: Session, share: float | None = None, crowded: bool = False) -> None:
+        super().__init__()
+        self.session, self.share, self.crowded = session, share, crowded
+        self.setFixedHeight(52)
+        self.setAccessibleName(f"{session.project}, {session.title}")
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        session, full = self.session, self.share is not None
+        head(p, QPointF(32, 26), 17, face_of(session))
+        room = self.width() - 74 - (self.FIGURES if full else 0)
+        say(p, 62, 17, session.project, look.TEXT, 10.4, True, room=room)
+        say(p, 62, 36, session.title, look.QUIET, 9.6, room=room)
+        if full:
+            x = self.width() - self.FIGURES
+            p.fillRect(QRectF(x, 24, self.BAR, 4), QColor(look.TRACK))
+            p.fillRect(QRectF(x, 24, self.BAR * min(1.0, self.share), 4),
+                       QColor(look.AMBER if self.crowded else look.GREEN))
+            say(p, x + self.BAR + 8, 26, human(session.context or 0), look.QUIET, 9.2, mono=True)
+        p.end()
+
+
+class PromptDialog(House):
+    """p: what the session should do next, on as many lines as it takes. Enter sends it to a new tab, Ctrl+B to the
+    background (sent, once, with where: prompting.TAB or BACKGROUND), Shift+Enter is a new line; Enter on nothing
+    stays, Esc sends nothing."""
 
     sent = Signal(str, str)
 
-    def __init__(self, parent: QWidget, session: Session, accent: str) -> None:
-        super().__init__(parent, prompting.heading(session), "", prompting.placeholder(session),
-                         prompting.keys(session), accent)
-        self.background = QShortcut(QKeySequence("Ctrl+B"), self)
-        self.background.activated.connect(self.to_background)
+    def __init__(self, parent: QWidget, session: Session, accent: str, share: float | None = None,
+                 crowded: bool = False) -> None:
+        super().__init__(parent, "Write to it", "it opens and starts on this", bit="think", wide=660, accent=accent)
+        self.setWindowTitle(prompting.heading(session))
+        self.answered = False
+        self.session = session
+        held = self.add(Card())
+        held.add(Whose(session, share, crowded))
+        self.text = held.add(page(edit=True, high=108, accent=accent))
+        self.text.setPlaceholderText(prompting.placeholder(session))
+        self.text.setAccessibleName(prompting.placeholder(session))
+        self.act("Cancel", "Esc", do=self.reject)
+        self.behind = (self.act("In the background", "Ctrl+B", do=self.to_background)
+                       if clis.CLIS[session.cli].can_background else None)
+        self.go = self.act("Open with it", "Enter", "start", do=self.answer)
+        self.text.textChanged.connect(self.typed)
+        self.text.installEventFilter(self)
+        self.finished.connect(self.deleteLater)
+        self.typed()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.text.setFocus()
+
+    def prompt(self) -> str:
+        return self.text.toPlainText().strip()
+
+    def typed(self) -> None:
+        some = bool(self.prompt())
+        for made in (self.go, self.behind):
+            if made is not None:
+                made.setEnabled(some)
+        self.tell(f"Opens a tab in {self.session.project} and sends this first." if some else
+                  "Still needed: what it should do.", look.GREEN if some else look.QUIET, "Shift+Enter a new line")
 
     def answer(self, how: str = prompting.TAB) -> None:
-        prompt = self.line.text().strip()
+        prompt = self.prompt()
         if self.answered or not prompt:
             return
         self.answered = True
@@ -93,6 +153,22 @@ class PromptDialog(NameDialog):
 
     def to_background(self) -> None:
         self.answer(prompting.BACKGROUND)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Enter in the box sends; with Shift it is the box's own, a new line."""
+        if (watched is self.text and event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            if not event.isAutoRepeat():
+                self.answer()
+            return True
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_B and event.modifiers() == Qt.KeyboardModifier.ControlModifier:
+            self.to_background()
+        else:
+            super().keyPressEvent(event)
 
 
 class Renamer(QObject):
