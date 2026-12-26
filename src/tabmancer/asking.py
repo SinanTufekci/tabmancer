@@ -4,8 +4,9 @@ As Claude Code puts such a question on the screen it runs the PermissionRequest 
 question while they run: whichever answers first counts, the tab or a hook (seen on 2.1.358; a PreToolUse hook would
 hold the question back). So the settings tabmancer hands the sessions it opens (settings_file; your own are not
 touched) run this file as such a hook, for these two tools, and for a permission (a command, a change to a file) only
-while you have switched that on: config.json's "answer_permissions", off by default and read as the hook runs. Off, the
-hook ends at once and the permission is the tab's alone.
+while you have switched that on (SWITCH, written by Settings alone; no such file: off), read as the hook runs. Off, the
+hook ends at once and the permission is the tab's alone. The switch is a file of this folder, not a line of config.json,
+which sessions change at your word: here Edit and Write are kept out.
 
 The hook keeps the whole question in <tabmancer's folder>/asking/<token>.json and waits for <token>.answer beside it.
 The token is that one question's: an answer cannot reach another. Nothing is typed anywhere. It ends, saying nothing,
@@ -23,7 +24,7 @@ A permission (Permit) is allowed or refused once, that one request: no rule, mod
 whatever the answer file says. permits.left() says which are not offered at all.
 
 For the window: waiting(), answer(), approve(), send_back(), state(), why_not(); of permissions permits_on(),
-permits_waiting(), allow(), refuse(), state(), not_from_here().
+switch_permits(), permits_waiting(), allow(), refuse(), state(), not_from_here().
 
 Run as `python -I asking.py <folder>`, from a copy in tabmancer's folder: a hook whose file is away for a moment (an
 upgrade) would end with 2, which turns the question down. So nothing of tabmancer is imported at the top."""
@@ -52,7 +53,7 @@ if TYPE_CHECKING:
 FOLDER = "asking"
 SETTINGS = "ask-settings.json"
 QUESTIONS = ("AskUserQuestion", "ExitPlanMode")
-SWITCH = "answer_permissions"  # config.json's: true, and permissions can be answered from here
+SWITCH = "permissions.switch"  # in FOLDER; {"on": true}: permissions can be answered from here
 SHOWN_WITHIN = 5.0  # seconds from the hook's start to the session saying that it waits
 SLACK = 2.0  # seconds its pid file may have said so before the hook ran
 LOOK = 0.25  # seconds between two looks for an answer
@@ -256,10 +257,26 @@ def send_back(asking: Asking, words: str) -> str:
 def permits_on(folder: Path | None = None) -> bool:
     """Whether permissions may be answered from here at all: off unless you switched it on."""
     try:
-        saved = json.loads(((folder or _folder()).parent / "config.json").read_text(encoding="utf-8"))
-        return isinstance(saved, dict) and saved.get(SWITCH) is True
+        saved = json.loads(((folder or _folder()) / SWITCH).read_text(encoding="utf-8"))
+        return isinstance(saved, dict) and saved.get("on") is True
     except (OSError, ValueError):
         return False
+
+
+def switch_permits(on: bool) -> bool:
+    """For Settings: on your click alone. False: it could not be written, and is as it was."""
+    here = _folder() / SWITCH
+    try:
+        if not on:
+            here.unlink(missing_ok=True)
+            return True
+        here.parent.mkdir(parents=True, exist_ok=True)
+        written = here.with_name(f"{SWITCH}.{os.getpid()}.tmp")
+        written.write_text(json.dumps({"on": True}), encoding="utf-8")
+        os.replace(written, here)
+    except OSError:
+        return False
+    return True
 
 
 def permits_waiting() -> dict[str, Permit]:
