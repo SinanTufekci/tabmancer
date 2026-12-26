@@ -12,12 +12,15 @@ import unicodedata
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QAbstractScrollArea, QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QWidget
 
 from .. import asking
+from ..asking import Permit
+from ..permits import Line, written
 from . import look, spacebubble
 from .spacebubble import KEPT, LINGERS, LOOKS, OVER, BesideCard
+from .spacecanvas import SCROLLBAR_CSS
 
 NARROW, WIDE = 440, 640  # pixels
 TALLEST = 380  # the text at the most: it scrolls
@@ -46,9 +49,9 @@ class CommandText(QAbstractScrollArea):
 
     read = Signal()
 
-    def __init__(self, lines: tuple, wide: int, tallest: int) -> None:
+    def __init__(self, lines: tuple[Line, ...], wide: int, tallest: int) -> None:
         super().__init__()
-        self.lines, self.seen = lines, False
+        self.lines, self.seen, self.bare, self.ink = lines, False, False, look.TEXT
         self.letters = look.font(SIZE)
         self.metrics, self.small = QFontMetricsF(self.letters), QFontMetricsF(look.font(7.8))
         self.step = round(self.metrics.lineSpacing()) + 2
@@ -65,7 +68,7 @@ class CommandText(QAbstractScrollArea):
         self.verticalScrollBar().setSingleStep(self.step)
         self.verticalScrollBar().setPageStep(max(self.step, self.height() - 2 * self.step))
         self.verticalScrollBar().valueChanged.connect(self.moved)
-        self.setStyleSheet(f"CommandText {{ background: transparent; border: none; }} {spacebubble.SCROLLBAR_CSS}")
+        self.setStyleSheet(f"CommandText {{ background: transparent; border: none; }} {SCROLLBAR_CSS}")
         self.viewport().setAutoFillBackground(False)
         self.setAccessibleName("What it wants to do")
         self.setAccessibleDescription("\n".join(line.side + "".join(text for text, _ in line.runs) for line in lines))
@@ -145,10 +148,11 @@ class CommandText(QAbstractScrollArea):
         p = QPainter(self.viewport())
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         whole = QRectF(self.viewport().rect())
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#101014"))
-        p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), look.RADIUS_SMALL, look.RADIUS_SMALL)
-        top = PAD - self.verticalScrollBar().value()
+        if not self.bare:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#101014"))
+            p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), look.RADIUS_SMALL, look.RADIUS_SMALL)
+        top = (0.0 if self.bare else PAD) - self.verticalScrollBar().value()
         for k in range(max(0, int(-top // self.step)), len(self.rows)):
             y = top + k * self.step
             if y > whole.bottom():
@@ -177,7 +181,7 @@ class CommandText(QAbstractScrollArea):
                 x += plate.width() + 2
                 continue
             p.setFont(self.letters)
-            p.setPen(QColor(INK.get(row.side, look.TEXT if row.side != " " else look.MUTED)))
+            p.setPen(QColor(INK.get(row.side, self.ink if row.side != " " else look.MUTED)))
             p.drawText(QPointF(x, base), AS_IT_IS + text)
             x += self.metrics.horizontalAdvance(AS_IT_IS + text)
         if row.ends and self.several and not last:  # where a line ends: the next one is a command of its own
@@ -186,6 +190,20 @@ class CommandText(QAbstractScrollArea):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPolyline(QPolygonF([QPointF(x + 13, y - 4), QPointF(x + 13, y), QPointF(x + 5, y)]))
             p.drawPolyline(QPolygonF([QPointF(x + 8, y - 3), QPointF(x + 5, y), QPointF(x + 8, y + 3)]))
+
+
+class Words(CommandText):
+    """What stands round it (where, and what the session says of it), whole and with its marks too, on no ground."""
+
+    def __init__(self, runs: tuple, wide: int, letters: QFont) -> None:
+        super().__init__((Line("", runs),), wide, 9999)
+        self.letters, self.metrics = letters, QFontMetricsF(letters)
+        self.bare, self.ink, self.left = True, look.MUTED, 0.0
+        self.step = round(self.metrics.lineSpacing()) + 1
+        self.rows = self.laid(wide - 2)
+        self.setFixedHeight(len(self.rows) * self.step)
+        self.verticalScrollBar().setRange(0, 0)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
 
 class AllowButton(QPushButton):
@@ -205,7 +223,8 @@ class PermitCard(BesideCard):
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__("canvas-permit-card", accent, parent)
-        self.permit = self.written = None
+        self.permit: Permit | None = None
+        self.written = None  # it, as it is to be read (permits)
         self.state, self.said, self.words, self.chose = "waiting", "", "", ""
         self.drafts: dict[str, str] = {}  # by token: your words, where you closed it half way
         self.read: set[str] = set()  # the tokens whose end has been in sight
@@ -222,14 +241,15 @@ class PermitCard(BesideCard):
 
     # --- opening and closing
 
-    def show_for(self, permit, written, team: str, session: str, who: str, colour: str, anchor: QRect, bounds: QRect,
+    def show_for(self, permit: Permit, team: str, session: str, who: str, colour: str, anchor: QRect, bounds: QRect,
                  *, lively: bool = True) -> None:
         again = self.permit is not None and self.permit.token == permit.token and self.isVisible()
         self.anchor, self.bounds = anchor, bounds
         if again:
             self.place()
             return
-        self.permit, self.written, self.team, self.session, self.who, self.colour = permit, written, team, session, who, colour
+        self.permit, self.team, self.session, self.who, self.colour = permit, team, session, who, colour
+        self.written = written(permit)
         self.words = self.drafts.pop(permit.token, "")
         self.state, self.said, self.chose, self.pressed, self.tallest = "waiting", "", "", "", 0
         self.leaves.stop()
@@ -288,18 +308,16 @@ class PermitCard(BesideCard):
         head.addWidget(shut)
         col.addLayout(head)
         if it.where:
-            where = self.label("", 8.2, look.MUTED)
-            where.setFont(look.font(8.2))
-            where.setText(QFontMetricsF(where.font()).elidedText(it.where, Qt.TextElideMode.ElideMiddle, inner))
-            where.setToolTip(look.tip(it.where))
-            col.addWidget(where)
+            col.addWidget(Words(it.where, inner, look.font(8.2)))
         col.addWidget(text)
-        marks = [run for line in it.lines for run, mark in line.runs if mark]
-        self.hints = QHBoxLayout()
+        for told in it.also:
+            col.addWidget(self.label(told, 8.6, look.AMBER, wrap=inner))
+        marks = [run for runs in (it.where, *(line.runs for line in it.lines)) for run, mark in runs if mark]
         if marks:
-            col.addWidget(self.label(f"{len(marks)} thing{'s' * (len(marks) > 1)} in it would not show: drawn as {'marks' if len(marks) > 1 else 'a mark'}.", 8.4, look.AMBER, wrap=inner))
+            many = "A mark" if len(marks) == 1 else f"{len(marks)} marks"
+            col.addWidget(self.label(f"{many} in it: something that does not show by itself, or looks like something else.", 8.4, look.AMBER, wrap=inner))
         if it.note:
-            col.addWidget(self.label(f"It says: {it.note}", 8.6, look.MUTED, wrap=inner))
+            col.addWidget(Words((("It says: ", False), *it.note), inner, look.ui_font(8.6)))
         self.box = QLineEdit(self.words)
         self.box.setPlaceholderText("Or refuse with words: it gets them and goes on…")
         self.box.setFont(look.ui_font(9.0))
