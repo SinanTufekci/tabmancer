@@ -172,7 +172,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` the next lane of the Board |
 | `Space`, click `[ ]` | tick / untick a session; on a closed team's row, all its members |
 | `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team, its tab in the Team panel |
-| `j` | go to the next open session that needs you (a question, a permission), again for the one after; when none does, the ones waiting for you |
+| `j` | go to the next open session that needs you (a question, a permission), the one that has waited longest first, again for the one after; when none does, the ones waiting for you |
 | `m` | cycle how it opens: resume → auto-continue → fork → new |
 | `a` | tick / untick everything visible; on a team's row, add members |
 | `/` | find by project, title, or anything said in a session (`Esc` clears) |
@@ -440,6 +440,10 @@ It refreshes every few seconds and sorts them by what needs you first:
 - **waiting for you**: Claude finished and the session is idle
 - **working**: Claude is busy. If it has written nothing for five minutes, and no command of its is known to run
   still, the row adds "quiet": a look at its tab tells why. The List and Space say it too.
+
+Beside the first two stands how long it has been so, from one minute on (`needs your OK · 12m`, `waiting for you · 22m`),
+here, in the List, in Up next and in Space when you point at one. The one that has waited longest comes first, and rows
+move only when a state changes. Where a CLI does not say since when, as Antigravity does not of an OK, nothing is said.
 
 The dashboard stays live in both views. Every two seconds it reads Claude Code's
 live-session files, which costs next to nothing. Every 16 seconds it also asks

@@ -402,3 +402,25 @@ def test_projects_is_as_tall_as_its_lines_from_the_first_layout(qapp, world, sta
         win.close()
         win.deleteLater()
         qapp.processEvents()
+
+
+def test_up_next_has_the_one_that_waited_longest_first_and_says_how_long(qapp, world) -> None:
+    win = _open_window(qapp)
+    try:
+        now = datetime.now()
+        made = [Session(sid, Path(f"{sid}.jsonl"), cwd=rf"C:\repos\{sid}", title=f"the {sid}", exit=Exit.RUNNING, status=Status.RUNNING,
+                        live_state=live, last_active=now, since=now - timedelta(minutes=minutes, seconds=2))
+                for sid, live, minutes in (("fresh", "idle", 0), ("early", "idle", 40), ("ok", "permission", 3), ("works", "busy", 9))]
+        win.snap = dataclasses.replace(win.snap, view=dataclasses.replace(win.snap.view, teams=[]),
+                                       sessions={s.session_id: s for s in made})
+        win.sync_canvas_hud(made)
+        items = win.canvas.activity_hud._items
+        assert [(it.key, it.since) for it in items] == [("ok", "3m"), ("early", "40m"), ("fresh", ""), ("works", "")]
+        for low in (False, True):
+            win.canvas.activity_hud.rows.low = low
+            assert not win.canvas.activity_hud.rows.grab().isNull()
+    finally:
+        win.settle()
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()

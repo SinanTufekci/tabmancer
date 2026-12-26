@@ -91,6 +91,7 @@ class Row:
     second: Second | None = None
     heads: tuple[Head, ...] = ()
     counts: tuple[tuple[str, int], ...] = ()  # (state, how many) of a team's open members, the most urgent first
+    since: str = ""  # how long one that wants something of you has ('12m'; VM.waited), a team: the first of those members
 
     def cell(self, column: str) -> rowwords.Cell:
         return self.cells[rowwords.COLUMNS.index(column)]
@@ -211,7 +212,7 @@ def session_row(listing: rowwords.Listing, key: str, session: Session, cells: tu
                team=team, member=name,
                lead=lead is not None and lead.name == name, last=last, second=second,
                share=VM.context_share(session, rowwords.cap_of(listing, session)) if opened else None,
-               crowded=crowded)
+               crowded=crowded, since=VM.waited(session))
 
 
 def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ...],
@@ -224,14 +225,16 @@ def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ..
     second = None
     if folded:
         calls = min(((h, s) for h, s in crew if h.opened and s is not None and h.state in ("needs", "asks")),
-                    key=lambda one: RANK[one[0].state], default=None)
+                    key=lambda one: (RANK[one[0].state], VM.in_turn(one[1])), default=None)
         if calls is not None:
             head, session = calls
             second = second_of(session, head.state, asked.get(head.session), head.name)
+    calling = [s for h, s in crew if counts and h.opened and h.state == counts[0][0] and s is not None]
+    since = VM.waited(min(calling, key=VM.in_turn)) if calling else ""  # how long the first of them has
     state = counts[0][0] if counts else "stopped" if any(h.state == "stopped" for h in heads) else "closed"
     height = GAP + (TEAM_H + (LINE_H if second is not None else 0) + GAP if folded else HEAD_H)
     return Row(key, "team" if folded else "open_team", cells, height, state, opened=bool(counts), team=name,
-               second=second, heads=heads, counts=counts)
+               second=second, heads=heads, counts=counts, since=since)
 
 
 def rows(listing: rowwords.Listing, words: Callable[[str, Session | None], rowwords.RowWords] | None = None,

@@ -44,7 +44,7 @@ import time
 import zlib
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime
 from itertools import pairwise
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
@@ -149,6 +149,7 @@ SKY_ABOVE = 136.0  # what the canvas's bars take of its height
 ONE_BY_ONE = 2  # frames between two heads of a team setting out for its new shape, fewer when they are many
 NEARLY = 8.0  # and nearer than this it is nearly there: how a line between teams goes round them can be told
 AT_REST = 0.05  # world units: nearer its place than this is there
+WANTS = ("needs", "asks", "waiting")  # something of you
 SAID_STATES = ("working", "aside", "needs", "asks")  # the line under the name says what it does, or needs, not its model
 # A question's bubble (teamgraph.ASK: warm white, as nothing else here but you; dark words on it).
 BUBBLE_TALL, BUBBLE_MOST = 20.0, 30  # pixels; characters of the question in it
@@ -292,6 +293,7 @@ class Member:
     account_color: str = ""  # profile hex accent color when configured
     mark: str = ""  # stopped: the sign the table gives why (◐ a limit, ▲ cut off, ○ unanswered, × an error)
     asks: str = ""  # state asks: the question it put to you, in a few words
+    since: datetime | None = None  # since when it needs you, asks or waits for you (Session.since)
 
     @property
     def key(self) -> str:
@@ -330,6 +332,7 @@ class Node:
     account_color: str = ""  # configured profile hex accent color
     mark: str = ""  # why it stopped, as a sign (Member.mark)
     asks: str = ""  # its question to you (Member.asks), in a bubble at the dot
+    since: datetime | None = None  # Member.since
     asked: float = -math.inf  # since when: the bubble pops up from then
     before: str = ""  # its state before this one ("closed" too), and since when it has this one
     turned: float = -math.inf
@@ -808,17 +811,17 @@ class GraphSpace(Flights, QWidget):
             prev_ctx = node.context
             prev_session = node.session
             if (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
-                    node.context, node.activity, node.account, node.account_color, node.mark, node.asks) != (
+                    node.context, node.activity, node.account, node.account_color, node.mark, node.asks, node.since) != (
                     m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity,
-                    m.account, m.account_color, m.mark, m.asks):
+                    m.account, m.account_color, m.mark, m.asks, m.since):
                 if m.asks and node.asks != m.asks:
                     node.asked = now if animate else -math.inf
                 if node.lead != m.lead:
                     touched.add(m.team)
                 (node.state, node.cli, node.model, node.colour, node.lead, node.session, node.project, node.live,
-                 node.context, node.activity, node.account, node.account_color, node.mark, node.asks) = (
+                 node.context, node.activity, node.account, node.account_color, node.mark, node.asks, node.since) = (
                     m.state, m.cli, m.model, m.colour, m.lead, m.session, m.project, m.live, m.context, m.activity,
-                    m.account, m.account_color, m.mark, m.asks)
+                    m.account, m.account_color, m.mark, m.asks, m.since)
                 node.measure()
                 restyled = True
                 coming = self.arrivals.flying(key, now)  # it takes its new face once it is there
@@ -911,7 +914,7 @@ class GraphSpace(Flights, QWidget):
         node = Node(m.key, m.team, m.name, m.lead, at[0], at[1], born, m.state,
                     m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project, live=m.live,
                     context=m.context, activity=m.activity, pinned=pinned_at is not None,
-                    account=m.account, account_color=m.account_color, mark=m.mark, asks=m.asks,
+                    account=m.account, account_color=m.account_color, mark=m.mark, asks=m.asks, since=m.since,
                     asked=now if m.asks and self.lively() else -math.inf)
         node.measure()
         nodes[m.key] = node
@@ -2784,6 +2787,8 @@ class GraphSpace(Flights, QWidget):
                         base_col = n.colour
                     colour = base_col if on else tone(base_col, look.GROUND, 0.22 if n.live else 0.35)
                     runs_sub.append((sub_text, WORDS["model"], False, True, colour))
+                    if told and (long := VM.long_since(n.since)):  # how long it has wanted something of you
+                        runs_sub.append((f" · {long}" if busy else f" · waiting {long}", WORDS["model"], False, True, look.MUTED))
                 if n.account:
                     acct_tag = clip(n.account, 12)
                     tag_col = tone(
@@ -3723,7 +3728,8 @@ def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
         acct, acct_col, profiles = _account_info(session, profiles)
         member = Member("", label, False, st, view.cli, sub, sub_col, view.id, view.project or "",
                         live=view.open, context=ctx, activity=act, account=acct, account_color=acct_col,
-                        mark=mark_of(view.label, view.tone), asks=asks)
+                        mark=mark_of(view.label, view.tone), asks=asks,
+                        since=getattr(session, "since", None) if view.open and st in WANTS else None)
         members.append(member)
         if view.open and view.tone.startswith("your-turn"):
             links[pair(member.key, YOU)] = ("you", 0)
@@ -3785,7 +3791,8 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
                                   sub_col, m.session or "", getattr(view, "project", "") or "", live=live,
                                   context=ctx, activity=act, account=acct, account_color=acct_col,
                                   mark=mark_of(m.label, m.tone),
-                                  asks=m.asks if node_state == "asks" else ""))
+                                  asks=m.asks if node_state == "asks" else "",
+                                  since=getattr(sess, "since", None) if live and node_state in WANTS else None))
         for (x, y), count in pairs_of(view).items():
             a, b = key_of(view.name, x, opened), key_of(view.name, y, opened)
             if a is None or b is None or a == b:

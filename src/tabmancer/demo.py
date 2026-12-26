@@ -335,7 +335,12 @@ def prepare(home: Path) -> list[dict]:
     made_up_limits()
     pcb = next((home / "claude").glob("projects/*/pcb-router.jsonl"))
     summarize._store("pcb-router", {"summary": SUMMARY, "size": pcb.stat().st_size, "model": "haiku"})
-    return LIVE + team_live
+    live = LIVE + team_live
+    for entry in live:  # as the pid files say it: it has stood so since its last word
+        said = next((home / "claude").glob(f"projects/*/{entry['sessionId']}.jsonl"), None)
+        if said is not None:
+            entry["statusUpdatedAt"] = int(said.stat().st_mtime * 1000)
+    return live
 
 
 def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list[tuple[object, str, object]]:

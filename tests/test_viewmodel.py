@@ -169,3 +169,29 @@ def test_a_claude_session_that_asks_says_so_by_its_state_too(state, turn, waits,
     sessions.mark_live(claude, {"pid": 0, "state": state, "status": turn, "waitingFor": waits})
     assert VM.needs_attention(claude) == (VM.state_of(claude)[2] == 0)
     assert not claude.asks or VM.state_of(claude)[2] == 0
+
+
+def waits(sid, live, minutes=None, wrote=0, **more):
+    """One that has stood so for so many minutes (None: not known), and last wrote so many minutes ago."""
+    now = datetime.now()
+    return Session(session_id=sid, path=None, cwd=f"C:/work/{sid}", title=sid, status=Status.RUNNING, exit=Exit.RUNNING, live_state=live,
+                   last_active=now - timedelta(minutes=wrote), since=None if minutes is None else now - timedelta(minutes=minutes, seconds=2),
+                   **more)
+
+
+@pytest.mark.parametrize("live, minutes, words", [
+    ("permission", 12, "12m"), ("idle", 22, "22m"), ("waiting", 190, "3h"), ("idle", 3000, "2d"), ("idle", 0, ""), ("idle", -5, ""),
+    ("idle", None, ""), ("busy", 12, ""), ("resting", 12, ""), ("teamwait", 12, ""), ("aside", 12, "")])
+def test_how_long_one_has_wanted_something_of_you_is_said_from_a_minute_on(live, minutes, words):
+    assert VM.waited(waits("s", live, minutes)) == words
+
+
+def test_of_those_that_want_you_as_much_the_one_that_has_waited_longest_comes_first():
+    shown = [waits("a-new", "idle", 2), waits("b-old", "idle", 30), waits("c-ok", "permission", 1), waits("d-ok", "permission", 40),
+             waits("e-busy", "busy", 99), waits("f-busy", "busy", 1), waits("g-unknown", "idle", None, wrote=10)]
+    order = ["d-ok", "c-ok", "b-old", "g-unknown", "a-new", "e-busy", "f-busy"]
+    assert [s.session_id for s in VM.by_urgency([], shown)] == order
+    assert [s.session_id for s in VM.visible(shown, lambda s: False, live=True)] == order
+    for s in shown[:6]:  # they write on, and nobody's state changed: nobody moves
+        s.last_active = datetime.now() + timedelta(minutes=len(s.title))
+    assert [s.session_id for s in VM.by_urgency([], shown)] == order

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tabmancer import accounts, agy, codex, context, rowwords, sessionwords, usage, viewmodel
+from tabmancer import accounts, agy, codex, context, rowwords, sessions, sessionwords, usage, viewmodel
 from tabmancer.accounts import Account
 
 REAL_READ_CODEX = usage.read_codex  # captured before the autouse fixture swaps it out (as test_usage does)
@@ -561,3 +561,21 @@ def test_a_long_replys_question_at_its_end_is_kept(home, last):
                               line("event_msg", {"type": "task_complete", "last_agent_message": long})]}[last]
     session = codex.read(rollout(home, [meta(), said("move the tables"), *ends]))
     assert session.closing == "Shall I drop the old ones?" and "drop" not in session.last_reply
+
+
+def test_since_when_a_codex_session_waits_for_you_is_the_record_that_began_it(home):
+    def at(second, kind, payload):
+        return line(kind, payload, f"2026-12-02T10:00:{second:02}Z")
+
+    you, begun = at(0, "event_msg", {"type": "user_message", "message": "build it"}), at(1, "event_msg", {"type": "task_started"})
+    request = at(2, "event_msg", {"type": "exec_approval_request", "command": ["make"]})
+    over = at(3, "event_msg", {"type": "task_complete"})
+    asks = at(4, "response_item", {"type": "function_call", "name": "request_user_input", "call_id": "q", "arguments": json.dumps(
+        {"questions": [{"question": "Which one?", "header": "Pick"}]})})
+    counted = at(9, "event_msg", {"type": "token_count"})  # written after it: it stands as before
+    for told, second in (((begun,), None), ((begun, request), 2), ((begun, request, counted), 2), ((begun, over, counted), 3),
+                         ((begun, asks, counted), 4)):
+        session = codex.read(rollout(home, [meta("r1"), you, *told], "r1"))
+        assert session.since == (codex._stamp(f"2026-12-02T10:00:{second:02}Z") if second else None), told
+    kept = sessions._from_cache(json.loads(json.dumps(sessions._to_cache(session))))
+    assert kept.since == session.since

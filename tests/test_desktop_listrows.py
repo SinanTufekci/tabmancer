@@ -205,3 +205,17 @@ def test_the_words_may_be_the_windows_own():
     listing = listing_of([one("x", "busy")])
     empty = SimpleNamespace(cells=tuple([("same", "")] for _ in rowwords.COLUMNS))
     assert L.rows(listing, lambda key, session: empty, today=TODAY)[0].text("status") == "same"
+
+
+def test_a_row_says_how_long_one_has_wanted_you_and_a_folded_team_that_of_its_first():
+    def ago(minutes):
+        return datetime.now() - timedelta(minutes=minutes, seconds=2)
+
+    sessions, crews = crew("permission", ui="permission", since=ago(12))
+    sessions[0].since, sessions[2].since, sessions[2].last_action = ago(50), ago(38), "Run npm publish"
+    lone = [one("s", "idle", since=ago(22)), one("w", "busy", since=ago(9))]
+    told = by_key(L.rows(listing_of([*sessions, *lone], crews), today=TODAY))
+    assert (told[SHOP].since, told["s"].since, told["w"].since) == ("38m", "22m", "")
+    assert told[SHOP].second.who == "ui"  # the one that has waited longest
+    told = by_key(L.rows(listing_of([*sessions, *lone], crews, unfolded=["shop"]), today=TODAY))
+    assert (told["a"].since, told["b"].since, told["c"].since) == ("", "12m", "38m")

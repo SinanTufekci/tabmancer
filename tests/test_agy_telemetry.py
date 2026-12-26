@@ -471,3 +471,18 @@ def test_a_command_stands_beside_its_sentence_while_it_is_at_work(tmp_path, monk
         file.write(json.dumps({"type": "RUN_COMMAND", "status": "DONE"}) + "\n")
     after = agy.with_live_state(at_work, opened={SID})
     assert (after.last_action, after.last_command) == ("Edit a.ts", "")
+
+
+def test_since_when_an_agy_session_waits_for_you_is_told_only_where_its_records_say_it():
+    def at(second, **more):
+        return {"created_at": f"2026-12-02T10:00:{second:02}Z", "status": "DONE", **more}
+
+    asks = {"name": "ask_question", "args": {"questions": [{"question": "Which one?"}]}}
+    you, ends = at(1, type="USER_INPUT", source="USER_EXPLICIT", content="go"), at(5, type="PLANNER_RESPONSE", content="Done.")
+    runs, question = at(2, type="PLANNER_RESPONSE", tool_calls=[{"name": "run_command"}]), at(3, type="PLANNER_RESPONSE", tool_calls=[asks])
+    for told, known in (([you], False), ([you, runs], False), ([you, question], True), ([you, runs, ends], True),
+                        ([you, ends, you], False)):  # one that runs may need your OK: nothing says since when
+        reader = agy._Transcript()
+        for record in told:
+            reader.take(record)
+        assert reader.since() == (agy._when(told[-1]["created_at"]) if known else None), told

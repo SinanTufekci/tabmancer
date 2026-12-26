@@ -3705,16 +3705,19 @@ class MainWindow(QMainWindow):
         self.canvas.zoom_hud.set_percent(self.teams.space.zoom_percent())
         if snap is not None:
             items: list[ActivityItem] = []
-            # Priority 1: Teams sorted by urgency (needs you -> open -> to continue), filtered by project
+            # Priority 1: Teams sorted by urgency (needs you, the longest first -> waits for you, the same -> open ->
+            # to continue), filtered by project
             team_by_sid = {m.session: tv for tv in snap.view.teams for m in tv.members if m.session}
             proj_teams = [
                 tv for tv in snap.view.teams
                 if self.project == VM.ALL_PROJECTS or not tv.folder or folder_key(tv.folder) == self.project
             ]
+            wants = {tv.name: min((s for m in tv.members if m.session and (s := snap.sessions.get(m.session)) is not None
+                                   and VM.urgency(s) < 2), key=VM.in_turn, default=None) for tv in proj_teams}
             ranked_teams = sorted(
                 proj_teams,
                 key=lambda tv: (
-                    0 if any(m.needs_you for m in tv.members) else (1 if tv.open else 2),
+                    VM.in_turn(first) if (first := wants[tv.name]) is not None else (2 if tv.open else 3, 0.0),
                     -tv.open,
                     tv.name.casefold(),
                 ),
@@ -3750,15 +3753,14 @@ class MainWindow(QMainWindow):
                 )
                 face = panelpeople.pressing(panelpeople.faces_for(self.teams.space, snap, VM.TEAM_CARD + tv.name))
                 items.append(ActivityItem(tv.name, f"Team {tv.name}", sub, colour, "team", is_team=True,
-                                          tooltip=tip, can_start=can_start, face=face))
+                                          tooltip=tip, can_start=can_start, face=face,
+                                          since=VM.waited(first) if len(called) == 1 and (first := wants[tv.name]) else ""))
                 shown_team_sids.update(m.session for m in tv.members if m.session)
             # Priority 2: Actionable / recent sessions (waiting, limit, cut off, then recent)
             ordered = sorted(
                 shown,
-                key=lambda s: (
-                    0 if VM.urgency(s) < 2
-                    else (1 if (VM.at_limit(s) or s.status is Status.LIMIT)
-                          else (2 if s.exit is Exit.RUNNING else 3)),
+                key=lambda s: VM.in_turn(s) if VM.urgency(s) < 2 else (
+                    2 if VM.at_limit(s) or s.status is Status.LIMIT else 3 if s.exit is Exit.RUNNING else 4,
                     -s.last_active.timestamp(),
                 ),
             )
@@ -3790,7 +3792,8 @@ class MainWindow(QMainWindow):
                 sub = f"{clean_st} · {s.title}" if s.title and s.title != title else clean_st
                 tip = "\n".join(p for p in (f"{title} · {clean_st}", s.title, s.cwd) if p)
                 face = next(iter(panelpeople.faces_for(self.teams.space, snap, s.session_id)), None)
-                items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active), tooltip=tip, face=face))
+                items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active), tooltip=tip, face=face,
+                                          since=VM.waited(s)))
             self.canvas.activity_hud.set_items(items, more)
         if snap is not None and self.workspace_mode == "canvas":
             self.canvas.layout_huds()
@@ -4351,9 +4354,7 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if snap is None:
             return
-        waiting = next((s for s in self.shown() if VM.needs_attention(s)), None)
-        if waiting is None:
-            waiting = next((s for s in self.shown() if VM.urgency(s) < 2), None)
+        waiting = min((s for s in self.shown() if VM.urgency(s) < 2), key=VM.in_turn, default=None)
         if waiting is None:
             self.next_waiting()
             return

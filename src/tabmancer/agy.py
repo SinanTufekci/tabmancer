@@ -234,6 +234,7 @@ class _Transcript:
         self.last_had_tools = False
         self.calls: list[dict] = []  # the last reply's tool calls, and how many of them have their result
         self.results = 0
+        self.last_at: datetime | None = None  # when the last record was written
 
     def goes_on(self, file: BinaryIO, size: int) -> bool:
         """Whether this file is the one read before, with nothing taken away."""
@@ -259,7 +260,7 @@ class _Transcript:
 
     def take(self, record: dict) -> None:
         info = self.info
-        when = _when(record.get("created_at"))
+        when = self.last_at = _when(record.get("created_at"))
         if info["started"] is None and when is not None:
             info["started"] = when
         rtype = str(record.get("type") or "")
@@ -324,11 +325,17 @@ class _Transcript:
                 args = {}
         return question_words(questions_asked(str(call.get("name") or "").strip(), args))
 
+    def since(self) -> datetime | None:
+        """When it began to wait for you, where its records say so: it asks, or its last reply runs nothing more. One
+        that needs your OK leaves no record of that."""
+        ended = self.last_type == "PLANNER_RESPONSE" and not self.last_had_tools and self.last_status in ("", "DONE")
+        return self.last_at if ended or self.asked() else None
+
     def summary(self, size: int) -> dict:
         busy = (self.last_status not in ("", "DONE") or self.last_type == "USER_INPUT"
                 or (self.last_type == "PLANNER_RESPONSE" and self.last_had_tools))
         return {**self.info, "files": self.files[-12:], "busy": busy, "size": size, "doing": self.doing(),
-                "ran": self.ran(), "asked": self.asked(), "closing": closing_words(self.info["last_reply"]),
+                "ran": self.ran(), "asked": self.asked(), "since": self.since(), "closing": closing_words(self.info["last_reply"]),
                 "tasks": dict(self.tasks),  # task id -> (when it started, its command in a few words): no end yet
                 "listens": dict(self.listens),
                 "events": list(self.events)}
@@ -1260,6 +1267,8 @@ def _refresh_live_fields(session: Session) -> dict:
             asked = str(meta.get("asked") or "")
             if asked != session.asked:
                 updates["asked"] = asked
+            if meta.get("since") != session.since:
+                updates["since"] = meta.get("since")
             model = str(meta.get("model") or "")
             if model and model != session.model:
                 updates["model"] = model
@@ -1534,6 +1543,7 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         closing=str(meta.get("closing") or ""),
         ran=list(meta.get("ran") or ()),
         asked=str(meta.get("asked") or ""),
+        since=meta.get("since"),
         entrypoint="tool-call" if _is_tool_call(folder) else "cli",
         started=meta.get("started"),
         last_active=last,

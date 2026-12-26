@@ -29,7 +29,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 16  # bump when Session or the parser changes shape (16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 17  # bump when Session or the parser changes shape (17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -167,6 +167,9 @@ class Session:
     account_dir: str = ""  # CLAUDE_CONFIG_DIR folder this session came from when configured in claude_accounts
     asked: str = ""  # the question with no answer yet, in short (question_words), where its words are known; see asks
     waits_for: str = ""  # what an open Claude session says it waits for: INPUT_NEEDED, PERMISSION, ... (mark_live)
+    # When an open one began to stand as it does (it needs your OK, asks, its turn is over), where its CLI says so: Claude
+    # Code beside its state, Codex and Antigravity by the record that began it. None: not known (viewmodel.waited).
+    since: datetime | None = None
 
     @property
     def last_command(self) -> str:
@@ -1306,7 +1309,7 @@ def live_sessions() -> dict[str, dict]:
         entries = _agents_json()
         if entries is None:
             entries = _registry_sessions()
-        return {entry["sessionId"]: entry for entry in entries}
+        return _with_moments({entry["sessionId"]: entry for entry in entries})
     merged: dict[str, dict] = {}
     for prof in profiles:
         entries = _agents_json(config_dir_override=prof.dir)
@@ -1314,7 +1317,26 @@ def live_sessions() -> dict[str, dict]:
             entries = _registry_sessions_in(prof.dir)
         for entry in entries:
             merged[entry["sessionId"]] = entry
-    return merged
+    return _with_moments(merged)
+
+
+def _with_moments(live: dict[str, dict]) -> dict[str, dict]:
+    """When each began to stand as it does put on what `claude agents --json` says, which does not say it: the pid
+    files do."""
+    if any("statusUpdatedAt" not in entry for entry in live.values()):
+        for info in _registry_sessions():
+            entry = live.get(str(info.get("sessionId")))
+            if entry is not None and info.get("statusUpdatedAt") is not None:
+                entry.setdefault("statusUpdatedAt", info["statusUpdatedAt"])
+    return live
+
+
+def _moment(value: object) -> datetime | None:
+    """A time as the pid files write it, in milliseconds."""
+    try:
+        return datetime.fromtimestamp(value / 1000) if isinstance(value, int | float) and value > 0 else None
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _question_noted(session_id: str, info: dict) -> str:
@@ -1333,9 +1355,10 @@ def _question_noted(session_id: str, info: dict) -> str:
 
 def mark_live(session: Session, info: dict | None) -> None:
     """Overlay what a running process says about the session onto its transcript view."""
-    session.waits_for = ""
+    session.waits_for, session.since = "", None
     if not info:
         return
+    session.since = _moment(info.get("statusUpdatedAt"))
     session.status = Status.BACKGROUND if info.get("kind") == "background" else Status.RUNNING
     session.exit = Exit.RUNNING
     # A background job says two things: how the job stands (working, blocked) and how its turn does
@@ -1394,7 +1417,8 @@ def _to_cache(session: Session | None) -> dict | None:
                 started=session.started.isoformat() if session.started else None,
                 last_active=session.last_active.isoformat(),
                 resets=session.resets.isoformat() if session.resets else None,
-                warm_until=session.warm_until.isoformat() if session.warm_until else None)
+                warm_until=session.warm_until.isoformat() if session.warm_until else None,
+                since=session.since.isoformat() if session.since else None)
 
 
 def _from_cache(data: dict) -> Session:
@@ -1403,7 +1427,8 @@ def _from_cache(data: dict) -> Session:
         started=datetime.fromisoformat(data["started"]) if data["started"] else None,
         last_active=datetime.fromisoformat(data["last_active"]),
         resets=datetime.fromisoformat(data["resets"]) if data.get("resets") else None,
-        warm_until=datetime.fromisoformat(data["warm_until"]) if data.get("warm_until") else None))
+        warm_until=datetime.fromisoformat(data["warm_until"]) if data.get("warm_until") else None,
+        since=datetime.fromisoformat(data["since"]) if data.get("since") else None))
 
 
 def _read_cached(paths: list[Path], reader=None, progress: Progress | None = None) -> list[Session]:

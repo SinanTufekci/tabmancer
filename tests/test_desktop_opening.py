@@ -101,15 +101,15 @@ def test_j_goes_round_the_ones_that_need_you_then_the_ones_waiting():
     every = [asks, blocked, idle, busy, closed]
     turn = actions.next_waiting(every)
     assert (turn.session, turn.group) == (blocked, "needs")  # by project: alpha first
-    turn = actions.next_waiting(every, turn.group, turn.turn)
+    turn = actions.next_waiting(every, turn.group, turn.been)
     assert turn.session is asks
-    turn = actions.next_waiting(every, turn.group, turn.turn)
+    turn = actions.next_waiting(every, turn.group, turn.been)
     assert turn.session is blocked  # round again
     waiting = [idle, busy, closed]  # nobody needs you now: the ones waiting, from the top
-    turn = actions.next_waiting(waiting, turn.group, turn.turn)
-    assert (turn.session, turn.group, turn.turn) == (idle, "waiting", 1)
-    nobody = actions.next_waiting([busy, closed], turn.group, turn.turn)
-    assert nobody.session is None and (nobody.group, nobody.turn) == ("waiting", 1)
+    turn = actions.next_waiting(waiting, turn.group, turn.been)
+    assert (turn.session, turn.group) == (idle, "waiting")
+    nobody = actions.next_waiting([busy, closed], turn.group, turn.been)
+    assert nobody.session is None and (nobody.group, nobody.been) == ("waiting", turn.been)
 
 
 def test_m_on_a_fork_less_cli_and_an_odd_mode():
@@ -135,3 +135,17 @@ def test_live_ids_includes_open_antigravity_conversations_when_enabled(monkeypat
     monkeypatch.setattr(clis, "enabled", lambda: ["claude"])
     monkeypatch.setattr(agy, "open_conversations", lambda: {"agy-1"})
     assert opening.live_ids({}) == {"claude-1"}
+
+
+def test_j_goes_to_the_one_that_has_waited_longest_and_leaves_none_out():
+    a, b, c = (made(sid, "", Status.RUNNING, Exit.RUNNING, "permission") for sid in "abc")
+    for session, minutes in ((a, 1), (b, 30), (c, 12)):
+        session.since = NOW - timedelta(minutes=minutes)
+    turn = actions.next_waiting([a, b, c])
+    assert turn.session is b
+    turn = actions.next_waiting([a, c], turn.group, turn.been)  # b has its answer
+    assert turn.session is c
+    b.since = NOW  # and needs you again: it is the newest now
+    turn = actions.next_waiting([a, b, c], turn.group, turn.been)
+    assert turn.session is a
+    assert actions.next_waiting([a, b, c], turn.group, turn.been).session is b

@@ -472,21 +472,25 @@ class Turn:
 
     session: Session | None
     group: str = ""  # "needs" while some open session needs you, else "waiting"
-    turn: int = 0
+    been: frozenset[tuple[str, datetime | None]] = frozenset()  # those j went to already, and since when they waited
 
 
-def next_waiting(sessions: Iterable[Session], group: str = "", turn: int = 0) -> Turn:
-    """j: the next open session that needs you (a question, a permission), one after another; when none
-    does, the next one waiting for you (its turn over). From the top of the ones that need you once
-    there are some. `group` and `turn`: where the last j left off (the last Turn's)."""
+def next_waiting(sessions: Iterable[Session], group: str = "",
+                 been: frozenset[tuple[str, datetime | None]] = frozenset()) -> Turn:
+    """j: the open session that needs you (a question, a permission) and has waited longest, then the next, one after
+    another; when none does, those waiting for you (their turn over) the same way. Once it was at all of them it
+    begins again. `group` and `been`: where the last j left off (the last Turn's)."""
     open_ones = [s for s in sessions if viewmodel.urgency(s) < 2]
     needs = [s for s in open_ones if viewmodel.needs_attention(s)]
-    waiting = sorted(needs or open_ones, key=lambda s: (s.project.casefold(), s.session_id))
+    waiting = sorted(needs or open_ones, key=lambda s: (viewmodel.in_turn(s), s.project.casefold(), s.session_id))
     if not waiting:
-        return Turn(None, group, turn)
+        return Turn(None, group, been)
     now = "needs" if needs else "waiting"
-    turn = turn if now == group else 0
-    return Turn(waiting[turn % len(waiting)], now, turn + 1)
+    been = been if now == group else frozenset()
+    left = [s for s in waiting if (s.session_id, s.since) not in been]
+    if not left:
+        left, been = waiting, frozenset()
+    return Turn(left[0], now, been | {(left[0].session_id, left[0].since)})
 
 
 # --- a team's keys ----------------------------------------------------------------------------------

@@ -1698,7 +1698,7 @@ def test_j_goes_to_the_next_one_waiting_and_with_no_terminal_the_commands_go_to_
     shown = window()
     read(qapp, shown)
     first = actions.next_waiting(shown.snap.sessions.values())
-    second = actions.next_waiting(shown.snap.sessions.values(), first.group, first.turn)
+    second = actions.next_waiting(shown.snap.sessions.values(), first.group, first.been)
     assert first.group == "needs" and first.session is not None and second.session is not None
     press(shown, "j")
     settled(qapp, shown)

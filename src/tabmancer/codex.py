@@ -347,7 +347,12 @@ def _read_tail(records: list[dict], session: Session) -> None:
     said = ""  # its last reply, as written
     calls: set[str] = set()  # tool calls that still run: their ids
     asking: dict[str, list[str]] = {}  # questions put to you with no answer yet: call id -> each one's words
-    for record in records:
+    stood, since = ("", False), None  # how it stood after the record before (its state, whether it asks), and when that began
+    before: dict = {}
+    for record in [*records, {}]:  # one more, for how it stands after the last
+        if (live_state, bool(asking)) != stood:
+            stood, since = (live_state, bool(asking)), _stamp(before.get("timestamp"))
+        before = record
         payload = record.get("payload")
         if not isinstance(payload, dict):
             continue
@@ -458,6 +463,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
             live_state, turn_over, last_action = "idle", True, ""
     session.status = status
     session.live_state = live_state
+    session.since = since if live_state != "busy" or asking else None  # at work: the record that began it may be further up
     session.last_action = last_action
     session.closing = closing_words(said)
     session.turn_over = turn_over

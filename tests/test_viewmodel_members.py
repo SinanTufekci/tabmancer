@@ -217,3 +217,19 @@ def test_the_window_sorts_and_counts_a_member_waiting_for_its_team_as_quiet(tmp_
     block = VM.by_state((states["shop"], [(n, got[f"{n}-1"]) for n in ("ui", "api", "lead")]))
     assert [name for name, _ in block[1]] == ["lead", "api", "ui"]  # the lead first, then the work
     assert VM.urgency(got["lead-1"]) == 3 and VM.urgency(got["solo-1"]) == 1
+
+
+def test_a_lead_waits_for_you_since_its_team_came_to_rest(tmp_path):
+    def since(minutes, live="idle", exit=Exit.RUNNING):
+        at = datetime(2026, 12, 26, 12) - timedelta(minutes=minutes)
+        return Session(f"s{minutes}", None, exit=exit, live_state=live, since=at if exit is Exit.RUNNING else None, last_active=at)
+
+    team = crew(tmp_path)
+    found = {"lead": since(30), "api": since(4), "ui": since(50)}
+    told = VM.team_settled(team, found, [])
+    assert told["lead"].since == found["api"].since and told["lead"].live_state == "idle"  # it waited for api until then
+    assert {name: s.live_state for name, s in told.items()} == {"lead": "idle", "api": "resting", "ui": "resting"}
+    assert found["lead"].since != told["lead"].since  # what was read stays as it was
+    assert "lead" not in VM.team_settled(team, found, [spoke("lead", teams.YOU)])  # it asked you: since its own word
+    assert VM.team_settled(team, {**found, "api": since(4, exit=Exit.CLEAN)}, [])["lead"].since == found["api"].since  # closed since
+    assert VM.team_settled(team, {**found, "api": since(4, "busy")}, [])["lead"].live_state == "teamwait"

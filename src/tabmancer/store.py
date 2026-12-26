@@ -147,17 +147,16 @@ def rest(updates: Iterable[Session], resting: set[str]) -> None:
 
 def settled(sessions: dict[str, Session], team_states: dict[str, teams.TeamState]
             ) -> tuple[dict[str, Session], dict[str, teams.TeamState]]:
-    """The sessions and teams with each team's idle members saying who they wait for (VM.team_rested): the
+    """The sessions and teams with each team's idle members saying who they wait for (VM.team_settled): the
     others, or you. Copies where it changes anything; what was read stays as it was."""
     out, states = dict(sessions), dict(team_states)
     for name, state in team_states.items():
         members = {member: out.get(s.session_id, s) if s is not None else None for member, s in state.sessions.items()}
-        changed = VM.team_rested(state.team, members, state.said)
+        changed = VM.team_settled(state.team, members, state.said)
         if not changed:
             continue
         found = dict(state.sessions)
-        for member, live in changed.items():
-            session = replace(members[member], live_state=live)
+        for member, session in changed.items():
             out[session.session_id] = session
             found[member] = session
         states[name] = replace(state, sessions=found)
@@ -470,9 +469,7 @@ class TeamStore(Polled):
         live = teams.live_names()
         found = resting(team, open_unsaid(team, teams.member_sessions(team, listed, live), live))
         said = teams.conversation(team, found, live)
-        changed = VM.team_rested(team, found, said)  # an idle member says who it waits for
-        found = {name: replace(s, live_state=changed[name]) if s is not None and name in changed else s
-                 for name, s in found.items()}
+        found |= VM.team_settled(team, found, said)  # an idle member says who it waits for
         members = [s for s in found.values() if s is not None]
         if self.is_due("tokens", TOKENS_SECONDS):
             self.read_tokens()

@@ -1540,3 +1540,28 @@ def test_a_sentence_beside_a_command_says_what_the_work_is():
     said = {"Test the checkout": "testing", "Build the app": "building", "Check the types": "checking",
             "Install the packages": "installing", "Edit auth.ts": "editing", "Ponder it": "working", "": ""}
     assert {words: G.plain_words(words) for words in said} == said
+
+
+def test_how_long_one_has_wanted_you_is_told_at_its_head_when_pointed_at(qapp):
+    since = datetime.now() - timedelta(minutes=12, seconds=2)
+    row, _ = lone_row("w1", "Auth work", "your-turn")
+    waiting = Session("w1", None, exit=Exit.RUNNING, live_state="idle", since=since)
+    snap = snapshot(team_view("shop", member_view("lead", tone="working"), member_view("api", needs_you=True)), lone=[(row, waiting)])
+    snap.sessions["id-lead"] = Session("id-lead", None, exit=Exit.RUNNING, live_state="busy", since=since)
+    snap.sessions["id-api"] = Session("id-api", None, exit=Exit.RUNNING, live_state="permission", since=since)
+    told, links = G.members_of(snap)
+    assert {m.key: m.since for m in told} == {"/w1": since, "shop/api": since, "shop/lead": None}
+    space, clock = made(qapp, told, links, size=(800, 520))
+    run(space, clock)
+    nodes = space.space.nodes
+
+    def under(key):
+        spots = space.word_spots(clock(), list(nodes.values()), {key})
+        return " | ".join("".join(run[0] for run in runs) for n, runs, _, _ in spots if n.key == key)
+
+    assert not any("12m" in under(key) for key in ("/w1", "shop/api"))  # at rest it is not said
+    space.hovered = "/w1"
+    assert " · waiting 12m" in under("/w1")
+    space.hovered = "shop/api"
+    assert " · 12m" in under("shop/api") and "waiting" not in under("shop/api")
+    space.hovered = None

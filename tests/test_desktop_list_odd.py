@@ -132,3 +132,18 @@ def test_the_list_says_whole_that_one_has_gone_quiet(width, monkeypatch):
     silent = replace(one("s", "busy", status=Status.BACKGROUND), last_active=datetime.now() - timedelta(minutes=12))
     row = next(row for row in L.rows(listing_of([silent]), today=TODAY) if row.key == "s")
     assert any(one_[3].endswith("quiet") for one_ in said_of(row, width, monkeypatch))
+
+
+@pytest.mark.parametrize("live, words", [("permission", "needs your OK"), ("idle", "waiting for you")])
+def test_how_long_it_has_waited_stands_beside_its_state_or_goes_first(live, words, monkeypatch):
+    row = next(row for row in L.rows(listing_of([one("s", live, since=datetime.now() - timedelta(minutes=12, seconds=2))]), today=TODAY)
+               if row.key == "s")
+    for width in WIDTHS:
+        told = said_of(row, width, monkeypatch)
+        state = next(one_ for one_ in told if one_[3].startswith(words[:5]))
+        long = [one_ for one_ in told if one_[3] == "· 12m"]
+        assert len(long) <= 1 and (long or width < max(WIDTHS))  # whole or not at all
+        if long:
+            columns = seen(width).columns
+            assert state[3] == words and state[1] < long[0][0] and long[0][4] == look.QUIET
+            assert long[0][1] <= columns["status"].left + columns["status"].width

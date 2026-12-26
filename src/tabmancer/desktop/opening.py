@@ -209,7 +209,7 @@ class Opener(QObject):
     def next_waiting(self, sessions: Iterable[Session]) -> Session | None:
         """j: the next open session that needs you, else waiting for you (actions.next_waiting), and its
         tab to the front; None, said, when none is."""
-        self.turn = actions.next_waiting(sessions, self.turn.group, self.turn.turn)
+        self.turn = actions.next_waiting(sessions, self.turn.group, self.turn.been)
         if self.turn.session is None:
             self.say(actions.NONE_WAITING)
             return None

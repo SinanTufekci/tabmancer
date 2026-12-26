@@ -96,6 +96,13 @@
 - **What a session does now is said in words.** A command is told by the sentence its CLI writes beside it (`Run the checkout
   in a browser`), else by where its work begins: a leading `cd`, variables and comments are skipped. Nothing is told any
   more once its turn is over, where `Msg → lead` could stand for an hour.
+- **How long one has waited for you stands beside its state**: `needs your OK · 12m`, `asks you · 3m`, `waiting for you · 22m`, in
+  the List and Live, in Up next, and in Space when you point at it. From one minute on, in quiet letters, and the first thing
+  to go where there is little room. Where a CLI does not tell since when (an Antigravity session that needs your OK),
+  nothing stands there.
+- **Who has waited longest comes first**, among those that want the same of you: in the List and Live, in Up next, for `j`,
+  for the count at Space's top and in the list at the taskbar. A row moves only when a state changes, not because time passes.
+  `j` no longer skips one when you answered the one before, and a lead waits for you since the last of its team came to rest.
 - **`quiet` stands in the List and in Space too**, not in Live alone: at work, but nothing written for five minutes. One
   whose command still runs is no longer called that.
 - **A question from Codex or Antigravity counts as needing you.** It was seen in Space, but not in `need you` at the top, by

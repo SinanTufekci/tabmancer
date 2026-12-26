@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import posixpath
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 from . import accounts, agy, context, picks, search, teambus, teams
@@ -127,6 +127,30 @@ def needs_attention(session: Session) -> bool:
     return session.exit is Exit.RUNNING and not at_limit(session) and (state_of(session)[2] == 0 or bool(session.asks))
 
 
+def waits_since(session: Session) -> datetime | None:
+    """Since when an open session needs you, asks or waits for you; None for any other, and where it is not known."""
+    return session.since if urgency(session) < 2 else None
+
+
+def waited(session: Session, now: datetime | None = None) -> str:
+    """How long it has: '12m', '3h', '2d'; "" under a minute, and where waits_since says nothing."""
+    return long_since(waits_since(session), now)
+
+
+def long_since(moment: datetime | None, now: datetime | None = None) -> str:
+    seconds = ((now or datetime.now()) - moment).total_seconds() if moment is not None else 0.0
+    return lasted(seconds) if seconds >= 60 else ""
+
+
+def in_turn(session: Session) -> tuple[int, float]:
+    """Sorts sessions by how soon they want you: the most urgent first, and of those with the same need the one that
+    has waited longest. It changes when a state does, not while one merely goes on; those that want nothing of you are
+    all alike (the caller's order). Not known since when: by when it last wrote."""
+    rank = urgency(session)
+    began = session.since or session.last_active
+    return rank, began.timestamp() if rank < 2 and began is not None else 0.0
+
+
 def need_words(many: int) -> str:
     """'1 needs you', '4 need you': how many needs_attention counts."""
     return f"{many} need{'s' * (many == 1)} you"
@@ -182,6 +206,23 @@ def team_rested(team: teams.Team, members: Mapping[str, Session | None], said: I
             continue
         out[name] = target
     return out
+
+
+def team_settled(team: teams.Team, members: Mapping[str, Session | None], said: Iterable[teams.Message]) -> dict[str, Session]:
+    """The members to show otherwise than as they were read, with who they wait for (team_rested) and since when: one
+    whose turn is yours because the team has come to rest waits for you since the last of them stopped working, not
+    since its own last word."""
+    said = list(said)
+    changed = {name: replace(members[name], live_state=live) for name, live in team_rested(team, members, said).items()}
+    known = {name: s for name, s in members.items() if s is not None}
+    if len(known) < 2:
+        return changed
+    rested = [at for s in known.values() if (at := (s.since if s.exit is Exit.RUNNING else None) or s.last_active) is not None]
+    for name, read in known.items():
+        session = changed.get(name, read)
+        if session.since is not None and urgency(session) == 1 and not asked_you(name, said) and max(rested) > session.since:
+            changed[name] = replace(session, since=max(rested))
+    return changed
 
 
 def state_id(session: Session) -> str:
@@ -277,7 +318,11 @@ def by_project(sessions: list[Session]) -> list[str]:
 
 
 def ago(moment: datetime) -> str:
-    seconds = max(0.0, (datetime.now() - moment).total_seconds())
+    return lasted(max(0.0, (datetime.now() - moment).total_seconds()))
+
+
+def lasted(seconds: float) -> str:
+    """'12m', '3h', '2d'."""
     if seconds < 3600:
         return f"{int(seconds // 60)}m"
     if seconds < 48 * 3600:
@@ -345,16 +390,16 @@ def by_state(block: Block) -> Block:
     order between equals."""
     state, listed = block
     lead = {m.name for m in state.team.members if m.lead}
-    return state, sorted(listed, key=lambda pair: (pair[0] not in lead, urgency(pair[1])))
+    return state, sorted(listed, key=lambda pair: (pair[0] not in lead, in_turn(pair[1])))
 
 
 def by_urgency(blocks: list[Block], lone: list[Session]) -> list[Session]:
     """OPEN NOW by what is going on: each team as one block at its most urgent open member's rank, each
-    lone open session at its own; between equals by project, then title (the team's name), so the order
-    holds still while nothing changes."""
-    units = [((min(urgency(s) for _, s in listed), listed[0][1].project.casefold(), state.team.name.casefold(),
+    lone open session at its own; of those that want you as much the one that has waited longest first
+    (in_turn), others by project, then title (the team's name), so the order holds still while nothing changes."""
+    units = [((min(in_turn(s) for _, s in listed), listed[0][1].project.casefold(), state.team.name.casefold(),
                state.team.name), [s for _, s in listed]) for state, listed in blocks]
-    units += [((urgency(s), s.project.casefold(), s.title.casefold(), s.session_id), [s]) for s in lone]
+    units += [((in_turn(s), s.project.casefold(), s.title.casefold(), s.session_id), [s]) for s in lone]
     return [s for _, items in sorted(units, key=lambda unit: unit[0]) for s in items]
 
 
@@ -954,7 +999,7 @@ def visible(sessions: Iterable[Session], is_hidden: Callable[[Session], bool], *
         shown = [s for s in shown if counted_by(s, card)]
     if live:
         shown = [s for s in shown if s.exit is Exit.RUNNING]
-        shown.sort(key=lambda s: (state_of(s)[2], s.project.casefold(), s.session_id))
+        shown.sort(key=lambda s: (in_turn(s), s.project.casefold(), s.session_id))
         return shown
     shown.sort(key=lambda s: (0, s.project.casefold(), s.session_id) if s.exit is Exit.RUNNING
                else (1, -s.last_active.timestamp(), s.session_id))

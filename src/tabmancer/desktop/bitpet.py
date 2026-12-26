@@ -93,7 +93,7 @@ from .. import bitart, bitmoves
 from ..config import merge_json, read_json
 from ..rowwords import SPINNING
 from ..sessions import Exit, Session, Status
-from ..viewmodel import asks_words, at_limit, needs_attention
+from ..viewmodel import asks_words, at_limit, in_turn, needs_attention
 from . import bitacts, bitair, bitfine, bitoften, look
 from .bitbody import Body, Glide
 
@@ -297,10 +297,10 @@ def questions(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> dict[s
 
 
 def wanting(sessions: Iterable[Session], hidden: Iterable[str] = ()) -> list[str]:
-    """The open sessions in sight that need you, a question or a permission, the longest still first."""
+    """The open sessions in sight that need you, a question or a permission, the one that has waited longest first."""
     out_of_sight = set(hidden)
     return [s.session_id for s in sorted((s for s in sessions if needs_attention(s) and s.session_id not in out_of_sight),
-                                         key=lambda s: s.last_active)]
+                                         key=in_turn)]
 
 
 def stopped(before: Mapping[str, Session], now: Mapping[str, Session], hidden: Iterable[str] = ()) -> list[str]:

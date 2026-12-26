@@ -2291,6 +2291,8 @@ def test_who_needs_you_and_who_was_stopped_since_the_last_reading():
 
     now = [one("late", state="waiting", at=9), one("early", state="waiting", at=2), one("busy"), one("hid", state="waiting")]
     assert bitpet.wanting(now, ["hid"]) == ["early", "late"]
+    now[0].since, now[1].since = datetime(2026, 12, 24, 11), datetime(2026, 12, 24, 11, 30)  # since when is known
+    assert bitpet.wanting(now, ["hid"]) == ["late", "early"]
     lost, cut = {"exit_": Exit.KILLED, "status": Status.DROPPED}, one("cut", Exit.KILLED, status=Status.CUT_OFF)
     before = {"lost": one("lost"), "cut": one("cut"), "busy": one("busy"), "old": one("old", **lost), "limit": one("limit")}
     after = {"lost": one("lost", **lost), "cut": cut, "busy": one("busy"), "old": before["old"], "new": one("new", **lost),

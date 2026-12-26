@@ -382,3 +382,17 @@ def test_the_command_stands_beside_its_sentence_only_while_that_is_what_it_does(
     for name, after in (("b", call("Bash", command="make all")), ("c", call("Read", file_path="/w/a.py")),
                         ("d", assistant([text("Done.")]))):
         assert read(home, [*told, tool_result(), after], name).last_command == "", name
+
+
+def test_since_when_a_session_stands_as_it_does_is_what_its_pid_file_says(home, monkeypatch):
+    monkeypatch.setattr(S, "_agents_json", lambda: [{"sessionId": "a", "status": "idle"}, {"sessionId": "b", "status": "busy"}])
+    monkeypatch.setattr(S, "_registry_sessions", lambda: [
+        {"sessionId": "a", "status": "idle", "statusUpdatedAt": 1_798_000_000_000}, {"sessionId": "b"}, {"sessionId": "c"}])
+    live = S.live_sessions()  # `claude agents --json` does not say it
+    assert set(live) == {"a", "b"}
+    session = S.Session("a", None)
+    S.mark_live(session, live["a"])
+    assert session.since == datetime.fromtimestamp(1_798_000_000)
+    for info in (live["b"], {"status": "idle", "statusUpdatedAt": "soon"}, None):  # not said, or gone: not known
+        S.mark_live(session, info)
+        assert session.since is None

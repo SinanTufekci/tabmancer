@@ -708,7 +708,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         self.token_report: tokens.Report | None = None
         self.kept_back = False  # the days a 45-day count keeps in the history: counted once (refresh_tokens)
         self.last_row = 0  # where the cursor was, so it steps over a heading the same way
-        self.waiting_turn = 0  # j goes round the sessions waiting for you
+        self.waiting_been: frozenset = frozenset()  # j goes round the sessions waiting for you
         self.waiting_group = ""  # j: "needs" while some session needs you, else "waiting"
         self.limited: set[str] = set()  # the sessions at a limit when the footer last heard of it
         self.finder = search.Finder(search.Index.load())  # what was said in each session, for the filter
@@ -2720,11 +2720,11 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
     def action_next_waiting(self) -> None:
         """Go to the next open session that needs you (a question, a permission), one after another;
         when none does, the next one waiting for you (its turn over)."""
-        turn = actions.next_waiting(self.sessions.values(), self.waiting_group, self.waiting_turn)
+        turn = actions.next_waiting(self.sessions.values(), self.waiting_group, self.waiting_been)
         if turn.session is None:
             self.say_note(actions.NONE_WAITING)
             return
-        session, self.waiting_group, self.waiting_turn = turn.session, turn.group, turn.turn
+        session, self.waiting_group, self.waiting_been = turn.session, turn.group, turn.been
         team = self.member_rows.get(session.session_id, ("", ""))[0]
         if team and team not in self.unfolded:  # under a folded team's row: unfold it to show the member
             self.toggle_folded(team)

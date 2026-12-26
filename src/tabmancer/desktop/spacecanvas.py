@@ -73,6 +73,7 @@ class ActivityItem:
     tooltip: str = ""
     can_start: bool = False
     face: Face | None = None  # its own, or who of the team stands for it
+    since: str = ""  # how long it has wanted that of you ('12m'), said after how it stands
 
     def said(self) -> tuple[str, str]:
         """How it stands, and what else is said of it: a session's title, a team's project."""
@@ -973,18 +974,29 @@ class NextRows(QWidget):
             if button is not None:
                 end = button.x() - 4
             elif not item.is_team:
-                metrics = QFontMetricsF(look.font(7.8))
-                end -= metrics.horizontalAdvance(item.when)
-                write(p, item.when, look.font(7.8), look.DIM, end, top + (6 if self.low else 8), w - end)
+                metrics, when = QFontMetricsF(look.font(7.8)), "" if item.since else item.when  # one time is enough
+                end -= metrics.horizontalAdvance(when)
+                write(p, when, look.font(7.8), look.DIM, end, top + (6 if self.low else 8), w - end)
                 end -= 8
             if self.low:
                 x = write(p, name, look.ui_font(9, True), look.TEXT, 32, top + 4, min(150.0, end - 32))
-                write(p, state, look.ui_font(8.6), item.colour, x + 9, top + 4.5, end - x - 9)
+                x = write(p, state, look.ui_font(8.6), item.colour, x + 9, top + 4.5, end - x - 9)
+                self.write_since(p, item, look.ui_font(8.6), x, top + 4.5, end)
             else:
                 write(p, name, look.ui_font(9.2, True), look.TEXT, 40, top + 6, end - 40)
                 x = write(p, state, look.ui_font(8.4), item.colour, 40, top + 24, w - 48)
+                x = self.write_since(p, item, look.ui_font(8.4), x, top + 24, w - 8)
                 write(p, f"  ·  {rest}" if rest else "", look.ui_font(8.4), look.MUTED, x, top + 24, w - 8 - x)
         p.end()
+
+
+    @staticmethod
+    def write_since(p: QPainter, item: ActivityItem, font, x: float, top: float, end: float) -> float:
+        """How long it has wanted that of you, in quiet ink, where there is room for it; where the line goes on."""
+        words = f"· {item.since}"
+        if not item.since or x + 5 + QFontMetricsF(font).horizontalAdvance(words) > end:
+            return x
+        return write(p, words, font, look.MUTED, x + 5, top, end - x - 5)
 
 
 class ActivityHud(GlassCard):
