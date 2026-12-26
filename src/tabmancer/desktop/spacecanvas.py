@@ -1363,6 +1363,7 @@ class SpaceCanvas(QWidget):
     clear_filters_requested = Signal()
     untick_requested = Signal()
     open_ticked_requested = Signal()
+    preview_closed = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1527,6 +1528,7 @@ class SpaceCanvas(QWidget):
 
     def close_preview(self) -> None:
         self.preview_open = False
+        self.preview_closed.emit()
         self._glide_up_next()
         self.slides[self.right_hud].leave()
 

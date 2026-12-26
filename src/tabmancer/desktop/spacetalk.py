@@ -35,7 +35,7 @@ TALK_CARD = "talk:"  # before two dots' keys, in what the Preview shows
 GIST = 150  # a gist's letters at most
 SHORT = 14  # a first sentence shorter than this ('Done.') takes the next along
 NOTE_WIDE, NOTE_PAD = 268.0, 9.0
-FAR, STEP = 14.0, 20.0  # the note's nearest side from the pointer; between two places tried for it
+FAR, STEP = 14.0, 24.0  # the note's nearest side from the pointer; between two places tried for it
 MOST_OPEN = 40  # messages in the Preview
 _END = re.compile(r"(?<=[.!?…])\s+(?=[^\sa-z])")
 _MARKS = re.compile(r"^\s*(?:#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)|[*`]{1,3}|(?<!\w)__|__(?!\w)", re.MULTILINE)
@@ -141,8 +141,10 @@ def note_spot(point: QPointF, size: tuple[float, float], sky: QRectF, taken: lis
     inside the open sky."""
     wide, tall = size
     best, least = QRectF(point.x() + FAR, point.y() + FAR, wide, tall), math.inf
-    for down in (*(FAR + n * STEP for n in range(6)), *(-tall - FAR - n * STEP for n in range(6)), -tall / 2):
-        for along in (FAR, -wide - FAR, *(-wide / 2 + n * STEP for n in range(-7, 8)), FAR + 2 * STEP, -wide - FAR - 2 * STEP):
+    reach = QRectF(point.x() - wide - 80, point.y() - tall - 100, 2 * wide + 160, 2 * tall + 200)
+    near = [(other.left(), other.top(), other.right(), other.bottom(), weight) for other, weight in taken if other.intersects(reach)]
+    for down in (*(FAR + n * STEP for n in range(4)), *(-tall - FAR - n * STEP for n in range(4)), -tall / 2):
+        for along in (FAR, -wide - FAR, *(-wide / 2 + n * wide / 6 for n in range(-3, 4))):
             box = QRectF(point.x() + along, point.y() + down, wide, tall)
             box.moveLeft(max(sky.left(), min(box.left(), sky.right() - wide)))
             box.moveTop(max(sky.top(), min(box.top(), sky.bottom() - tall)))
@@ -150,11 +152,12 @@ def note_spot(point: QPointF, size: tuple[float, float], sky: QRectF, taken: lis
                 continue
             off = math.hypot(max(box.left() - point.x(), 0.0, point.x() - box.right()), max(box.top() - point.y(), 0.0, point.y() - box.bottom()))
             cost = 22.0 * off + abs(box.center().x() - point.x())
-            for other, weight in taken:
-                across = min(box.right(), other.right()) - max(box.left(), other.left())
-                over = min(box.bottom(), other.bottom()) - max(box.top(), other.top())
-                if across > 0 and over > 0:
-                    cost += across * over * weight
+            left, top, right, bottom = box.left(), box.top(), box.right(), box.bottom()
+            for x0, y0, x1, y1, weight in near:
+                if cost >= least:
+                    break
+                if x0 < right and left < x1 and y0 < bottom and top < y1:
+                    cost += (min(right, x1) - max(left, x0)) * (min(bottom, y1) - max(top, y0)) * weight
             if cost < least:
                 best, least = box, cost
     return best

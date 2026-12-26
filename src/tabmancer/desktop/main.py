@@ -854,6 +854,8 @@ class MainWindow(QMainWindow):
         self.canvas.set_motion(teamgraph.motion())
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
+        self.canvas.preview_closed.connect(self.talk_closed)
+        self.teams.space.guests = self.bit_over_space
         self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
         self.canvas.bottom_hud.new_team.connect(self.new_team)
         self.canvas.bottom_hud.search.connect(self.find_words)
@@ -1468,7 +1470,8 @@ class MainWindow(QMainWindow):
             self._drawer_dirty = True
         else:
             self._drawer_dirty = False
-            self.show_pick(self.picked_now())
+            open_talk = self.drawer.key if self.teams.space.talk_open else None  # it stays till another is picked
+            self.show_pick(open_talk or self.picked_now())
         self.show_pills()
 
     def count_heads(self, shown: list[Session] | None = None) -> None:
@@ -2710,6 +2713,17 @@ class MainWindow(QMainWindow):
         if self.workspace_mode == "canvas":
             self.canvas.open_preview()
             self._sync_right_hud(key)
+
+    def talk_closed(self) -> None:
+        """The Preview closed: the talk it showed is over, its link as the others again."""
+        if self.teams.space.talk_open:
+            self.drawer.key = None
+            self.teams.space.show_talk_open(())
+
+    def bit_over_space(self) -> list[QRect]:
+        """Where Bit stands, on the screen."""
+        at = self.pet.at
+        return [] if at.isNull() else [QRect(self.mapToGlobal(at.topLeft()), at.size())]
 
     def team_menu(self, name: str, at: QPoint) -> None:
         """A team header right-clicked in Canvas Space: pick the team and open its context menu."""
@@ -4655,7 +4669,6 @@ class MainWindow(QMainWindow):
         if self.workspace_mode == "canvas":
             if self.canvas.preview_open:
                 self.canvas.close_preview()
-            self.teams.space.show_talk_open(())
             if self.project != VM.ALL_PROJECTS:
                 self.set_project(VM.ALL_PROJECTS)
 

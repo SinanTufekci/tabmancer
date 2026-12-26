@@ -711,6 +711,8 @@ class GraphSpace(Flights, QWidget):
         self.talk_of: TalkOf | None = None  # what pairs of dots said to each other (the window's reading)
         self.talk_over: Pairs = ()  # whose link the pointer is on, or that of the head under it that has just talked
         self.talk_open: Pairs = ()  # whose talk the Preview shows: their links stay lit
+        self.talk_lit: Pairs = ()  # the first of them once its note is there: its links brighter
+        self.guests: Callable[[], Collection[QRect]] = tuple  # who else stands over the space (Bit), on the screen
         self.on_link = False  # the pointer is on the link itself: a click opens the talk
         self.pointer = QPointF()
         self.note = TalkNote(self)
@@ -2085,7 +2087,7 @@ class GraphSpace(Flights, QWidget):
                 grown *= ease_out(clamp((now - link.born) / APPEAR))
             shade = min(a.shade, b.shade)
             on = (self.hovered is not None and self.hovered in (link.a, link.b)) or (bool(held) and held == a.team == b.team)
-            told = (link.a, link.b) in self.talk_over or (link.a, link.b) in self.talk_open
+            told = (link.a, link.b) in self.talk_lit or (link.a, link.b) in self.talk_open
             on = on or told
             colour = self.colour_of(a if a.key != YOU else b)
             if lit_calm and 0 <= now - link.lit_at < LIT_SECONDS:
@@ -2654,7 +2656,6 @@ class GraphSpace(Flights, QWidget):
                 self.show_note()  # it is in the pointer's way
             return
         shown, self.talk_over = self.note.isVisible(), pairs
-        self.redraw()
         if not pairs:
             self.hush_note()
         elif shown:
@@ -2665,6 +2666,12 @@ class GraphSpace(Flights, QWidget):
     def hush_note(self) -> None:
         self.noting.stop()
         self.note.hide()
+        self.light_talk(())
+
+    def light_talk(self, pairs: Pairs) -> None:
+        if pairs != self.talk_lit:
+            self.talk_lit = pairs
+            self.redraw()
 
     def show_talk_open(self, pairs: Pairs) -> None:
         """Whose talk the Preview shows now ((): none)."""
@@ -2687,13 +2694,15 @@ class GraphSpace(Flights, QWidget):
         """The last thing said on that link, beside the pointer (for a head, beside its link), clear of heads and words."""
         said = self.talk_of(self.talk_over) if self.talk_of is not None and self.talk_over else []
         if not said or self.held or self.panning is not None or not self.isVisible():
-            self.note.hide()
+            self.hush_note()
             return
+        self.light_talk(self.talk_over)
         size = self.note.tell(said[0], self.ends_of(said[0]), len(said), datetime.fromtimestamp(self.clock()), click=self.on_link)
         at, s = self.pointer, self.cam.s
         two = {key for ends in self.talk_over for key in ends}
         lit = self.neighbours(self.hovered) if self.hovered else set()  # the rest is dim: rather over that
         taken = [(spot, 0.6) for spot in (*self.said_at, *self.labels.values())] + [(bubble.box, 1.0) for bubble in self.bubbles.values()]
+        taken += [(QRectF(QPointF(self.mapFromGlobal(box.topLeft())), QSizeF(box.size())), 8.0) for box in self.guests()]
         for n in self.space.alive():
             spot, r = self.to_screen(n.x, n.y), (n.radius + 4.0) * s
             taken.append((QRectF(spot.x() - r, spot.y() - r, 2 * r, 2 * r), 4.0 if n.key in two else 3.0 if n.key in lit else 0.5 if lit or not n.live else 1.0))
