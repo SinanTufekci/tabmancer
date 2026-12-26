@@ -11,23 +11,18 @@ update first when it is due, as the window's other tabs open: the window never w
 
 from __future__ import annotations
 
-import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent
+from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QDialog,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -45,6 +40,7 @@ from . import look
 from .clisettings import PickRow, parts_html
 from .formparts import fit_height, keys_html
 from .handover import label
+from .profile import ProfileDialog
 
 
 @dataclass
@@ -172,232 +168,12 @@ class AccountsLabel(QLabel):
             super().mousePressEvent(event)
 
 
-PROFILE_COLORS = ("#8B5CF6", "#F97316", "#10B981", "#3B82F6", "#EC4899")
-
-
-def _norm_profile_dir(path: str | Path) -> str:
-    expanded = os.path.expanduser(os.path.expandvars(str(path).strip()))
-    return os.path.normcase(os.path.normpath(os.path.abspath(expanded)))
-
-
-def _parse_allowed_folders(raw: str) -> tuple[str, ...]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for line in raw.splitlines():
-        for part in line.split(","):
-            cleaned = part.strip()
-            if cleaned and cleaned not in seen:
-                seen.add(cleaned)
-                out.append(cleaned)
-    return tuple(out)
-
-
 def _btn_css(accent: str = "", primary: bool = False, danger: bool = False) -> str:
     if primary and accent:
         return look.button_qss("primary", accent, pad="5px 14px")
     if danger:
         return look.button_qss("danger", accent or look.ACCENT, pad="3px 9px")
     return look.button_qss("secondary", accent or look.ACCENT, pad="4px 10px")
-
-
-class ProfileDialog(QDialog):
-    """Add or edit a Claude config-dir profile ('claude_accounts' in config.json)."""
-
-    def __init__(
-        self,
-        parent: QWidget,
-        accent: str,
-        profile: ClaudeProfile | None = None,
-        existing: list[ClaudeProfile] | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.accent = accent
-        self._editing = profile
-        self._existing = list(existing or [])
-        self.result_profile: ClaudeProfile | None = None
-        self.setWindowTitle("Edit Claude profile" if profile is not None else "Add Claude profile")
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumWidth(500)
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 14, 18, 14)
-        root.setSpacing(10)
-
-        field_css = (
-            f"background: {look.CARD}; color: {look.TEXT}; border: 1px solid {look.LINE};"
-            f" border-radius: {look.RADIUS_SMALL}px; padding: 5px 8px;"
-        )
-
-        # Name
-        name_lbl = QLabel("PROFILE NAME")
-        name_lbl.setFont(look.font(8.0, bold=True))
-        name_lbl.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.6px; background: transparent;")
-        self.name_input = QLineEdit(profile.name if profile is not None else "")
-        self.name_input.setObjectName("profile-name-input")
-        self.name_input.setPlaceholderText("e.g. Work, Personal")
-        self.name_input.setFont(look.ui_font(9.2))
-        self.name_input.setStyleSheet(field_css)
-        root.addWidget(name_lbl)
-        root.addWidget(self.name_input)
-
-        # Config folder + Browse
-        dir_lbl = QLabel("CONFIG FOLDER (CLAUDE_CONFIG_DIR)")
-        dir_lbl.setFont(look.font(8.0, bold=True))
-        dir_lbl.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.6px; background: transparent;")
-        dir_row = QHBoxLayout()
-        dir_row.setContentsMargins(0, 0, 0, 0)
-        dir_row.setSpacing(6)
-        self.dir_input = QLineEdit(str(profile.dir) if profile is not None else "")
-        self.dir_input.setObjectName("profile-dir-input")
-        self.dir_input.setPlaceholderText("e.g. ~/.claude-work")
-        self.dir_input.setFont(look.font(9.0))
-        self.dir_input.setStyleSheet(field_css)
-        self.browse_btn = QPushButton("Browse…")
-        self.browse_btn.setObjectName("profile-browse-btn")
-        self.browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.browse_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.browse_btn.setFont(look.ui_font(8.8))
-        self.browse_btn.setStyleSheet(_btn_css(accent))
-        self.browse_btn.clicked.connect(self._browse_dir)
-        dir_row.addWidget(self.dir_input, 1)
-        dir_row.addWidget(self.browse_btn)
-        root.addWidget(dir_lbl)
-        root.addLayout(dir_row)
-
-        # Color swatches + hex input
-        color_lbl = QLabel("COLOR")
-        color_lbl.setFont(look.font(8.0, bold=True))
-        color_lbl.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.6px; background: transparent;")
-        color_row = QHBoxLayout()
-        color_row.setContentsMargins(0, 0, 0, 0)
-        color_row.setSpacing(6)
-        self.swatch_buttons: list[QPushButton] = []
-        initial_color = (profile.color if profile is not None and profile.color else PROFILE_COLORS[0])
-        for hex_code in PROFILE_COLORS:
-            btn = QPushButton()
-            btn.setFixedSize(22, 22)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.setToolTip(hex_code)
-            btn.setProperty("hex", hex_code)
-            btn.clicked.connect(lambda _=False, c=hex_code: self._pick_color(c))
-            color_row.addWidget(btn)
-            self.swatch_buttons.append(btn)
-        self.color_preview = QLabel("●")
-        self.color_preview.setFont(look.font(12.0))
-        self.color_input = QLineEdit(initial_color)
-        self.color_input.setObjectName("profile-color-input")
-        self.color_input.setPlaceholderText("#8B5CF6")
-        self.color_input.setFont(look.font(9.0))
-        self.color_input.setFixedWidth(96)
-        self.color_input.setStyleSheet(field_css)
-        self.color_input.textChanged.connect(self._sync_color_ui)
-        color_row.addSpacing(6)
-        color_row.addWidget(self.color_preview)
-        color_row.addWidget(self.color_input)
-        color_row.addStretch(1)
-        root.addWidget(color_lbl)
-        root.addLayout(color_row)
-
-        # Allowed folders (optional)
-        allowed_lbl = QLabel("ALLOWED FOLDERS (OPTIONAL)")
-        allowed_lbl.setFont(look.font(8.0, bold=True))
-        allowed_lbl.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.6px; background: transparent;")
-        self.allowed_input = QPlainTextEdit(
-            "\n".join(profile.allowed_folders) if profile is not None and profile.allowed_folders else ""
-        )
-        self.allowed_input.setObjectName("profile-allowed-input")
-        self.allowed_input.setPlaceholderText("One folder path per line (or comma-separated). Leave blank for any.")
-        self.allowed_input.setFont(look.font(8.8))
-        self.allowed_input.setFixedHeight(64)
-        self.allowed_input.setStyleSheet(field_css)
-        root.addWidget(allowed_lbl)
-        root.addWidget(self.allowed_input)
-
-        self.error_lbl = QLabel("")
-        self.error_lbl.setObjectName("profile-error")
-        self.error_lbl.setWordWrap(True)
-        self.error_lbl.setFont(look.ui_font(8.6))
-        self.error_lbl.setStyleSheet(f"color: {look.RED}; background: transparent;")
-        self.error_lbl.hide()
-        root.addWidget(self.error_lbl)
-
-        actions_row = QHBoxLayout()
-        actions_row.addStretch(1)
-        self.cancel_btn = QPushButton("Cancel")
-        self.cancel_btn.setObjectName("profile-cancel-btn")
-        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.cancel_btn.setFont(look.ui_font(9.0))
-        self.cancel_btn.setStyleSheet(_btn_css())
-        self.cancel_btn.clicked.connect(self.reject)
-        self.save_btn = QPushButton("Save")
-        self.save_btn.setObjectName("profile-save-btn")
-        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.save_btn.setDefault(True)
-        self.save_btn.setFont(look.ui_font(9.0, bold=True))
-        self.save_btn.setStyleSheet(_btn_css(accent, primary=True))
-        self.save_btn.clicked.connect(self._save)
-        actions_row.addWidget(self.cancel_btn)
-        actions_row.addWidget(self.save_btn)
-        root.addLayout(actions_row)
-
-        self.setStyleSheet(f"QDialog {{ background: {look.GROUND}; }}")
-        self._sync_color_ui(self.color_input.text())
-        fit_height(self)
-
-    def _browse_dir(self) -> None:
-        current = os.path.expanduser(self.dir_input.text().strip() or str(Path.home()))
-        picked = QFileDialog.getExistingDirectory(self, "Select Claude config folder", current)
-        if picked:
-            self.dir_input.setText(picked)
-
-    def _pick_color(self, hex_code: str) -> None:
-        self.color_input.setText(hex_code)
-
-    def _sync_color_ui(self, raw: str) -> None:
-        cleaned = raw.strip()
-        valid = bool(look.HEX.fullmatch(cleaned)) and QColor(cleaned).isValid()
-        dot_color = cleaned if valid else look.MUTED
-        self.color_preview.setStyleSheet(f"color: {dot_color}; background: transparent;")
-        for btn in self.swatch_buttons:
-            swatch = str(btn.property("hex") or "")
-            selected = swatch.casefold() == cleaned.casefold()
-            ring = look.TEXT if selected else look.LINE
-            width = "2px" if selected else "1px"
-            btn.setStyleSheet(
-                f"QPushButton {{ background: {swatch}; border: {width} solid {ring};"
-                f" border-radius: {look.RADIUS_SMALL}px; }}"
-                f"QPushButton:hover {{ border-color: {look.TEXT}; }}"
-            )
-
-    def _fail(self, message: str) -> None:
-        self.error_lbl.setText(message)
-        self.error_lbl.show()
-
-    def _save(self) -> None:
-        name = self.name_input.text().strip()
-        raw_dir = self.dir_input.text().strip()
-        color = self.color_input.text().strip()
-        if not name:
-            self._fail("Profile name is required.")
-            return
-        if not raw_dir:
-            self._fail("Config folder path is required.")
-            return
-        if color and not (look.HEX.fullmatch(color) and QColor(color).isValid()):
-            self._fail("Color must be a 6-digit hex code like #8B5CF6 (or blank).")
-            return
-        norm_new = _norm_profile_dir(raw_dir)
-        for other in self._existing:
-            if self._editing is not None and other == self._editing:
-                continue
-            if _norm_profile_dir(other.dir) == norm_new:
-                self._fail(f"Config folder already used by profile '{other.name}'.")
-                return
-        folder = Path(os.path.expanduser(os.path.expandvars(raw_dir)))
-        allowed = _parse_allowed_folders(self.allowed_input.toPlainText())
-        self.result_profile = ClaudeProfile(name=name, dir=folder, color=color, allowed_folders=allowed)
-        self.accept()
 
 
 class AccountsDialog(QDialog):

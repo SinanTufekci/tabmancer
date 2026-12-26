@@ -14,14 +14,15 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QPushButton, QWidget
 
 from tabmancer import accounts, browsers
 from tabmancer.accounts import Account, ClaudeProfile
 from tabmancer.desktop import look, signin
-from tabmancer.desktop.signin import AccountsDialog, ProfileDialog
+from tabmancer.desktop.profile import PROFILE_COLORS, ProfileDialog, Swatches
+from tabmancer.desktop.signin import AccountsDialog
 
 look.fonts_for_offscreen()
 
@@ -62,48 +63,59 @@ def test_profile_dialog_validation_browse_swatches_and_allowed_folders(qapp, tmp
     # Required name
     dlg.name_input.setText("   ")
     dlg.save_btn.click()
-    assert dlg.error_lbl.isVisibleTo(dlg) and "name" in dlg.error_lbl.text().lower()
-    assert dlg.result_profile is None
+    assert "Still needed: a name and a folder." == dlg.now.text() and dlg.name_input.hasFocus()
+    assert dlg.result_profile is None and dlg.isVisible()
 
     # Required dir
     dlg.name_input.setText("Work")
     dlg.dir_input.setText("  ")
     dlg.save_btn.click()
-    assert dlg.error_lbl.isVisibleTo(dlg) and "folder" in dlg.error_lbl.text().lower()
+    assert dlg.now.text() == "Still needed: a folder." and dlg.dir_input.hasFocus()
 
     # Invalid color hex
     work_dir = tmp_path / "claude-work"
     work_dir.mkdir()
     dlg.dir_input.setText(str(work_dir))
     dlg.color_input.setText("not-a-hex")
-    dlg.save_btn.click()
-    assert dlg.error_lbl.isVisibleTo(dlg) and "hex" in dlg.error_lbl.text().lower()
+    QTest.keyClick(dlg.name_input, Qt.Key.Key_Return)
+    assert "hex" in dlg.hue.about.text() and look.RED in dlg.hue.about.styleSheet() and dlg.color_input.hasFocus()
 
     # Duplicate folder check
     dlg.color_input.setText("#8B5CF6")
     dlg.dir_input.setText(str(existing_dir))
     dlg.save_btn.click()
-    assert dlg.error_lbl.isVisibleTo(dlg) and "already used" in dlg.error_lbl.text().lower()
+    assert dlg.where.about.text() == "The profile Existing has this folder already." and dlg.isVisible()
 
     # Browse button populates dir_input via QFileDialog
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a, **kw: str(work_dir))
     dlg.browse_btn.click()
     assert dlg.dir_input.text() == str(work_dir)
 
-    # Swatch selection updates color_input
-    dlg.swatch_buttons[1].click()
-    assert dlg.color_input.text() == signin.PROFILE_COLORS[1]
+    # Swatch selection updates color_input, by a click and by the keys
+    assert dlg.swatches.at() == 0
+    QTest.mouseClick(dlg.swatches, Qt.MouseButton.LeftButton, pos=QPoint(2 * Swatches.WIDE + 9, 12))
+    assert dlg.color_input.text() == PROFILE_COLORS[2]
+    QTest.keyClick(dlg.swatches, Qt.Key.Key_Left)
+    assert dlg.color_input.text() == PROFILE_COLORS[1] and dlg.shown.colour == PROFILE_COLORS[1]
 
     # Allowed folders parses newline and comma-separated paths cleanly
     dlg.allowed_input.setPlainText("C:/repos/alpha, C:/repos/beta\nC:/repos/alpha\nC:/repos/gamma")
+    assert dlg.now.text() == "Adds Work, for 3 folders."
+    QTest.keyClick(dlg.allowed_input, Qt.Key.Key_Return)  # a line more there: not Add
+    assert dlg.isVisible()
     dlg.save_btn.click()
     assert dlg.result() == QDialog.DialogCode.Accepted
     assert dlg.result_profile == ClaudeProfile(
         name="Work",
         dir=work_dir,
-        color=signin.PROFILE_COLORS[1],
+        color=PROFILE_COLORS[1],
         allowed_folders=("C:/repos/alpha", "C:/repos/beta", "C:/repos/gamma"),
     )
+
+    # No colour of its own is one too
+    bare = ProfileDialog(holder, look.ACCENT, profile=ClaudeProfile(name="Bare", dir=work_dir), existing=existing)
+    assert bare.now.text() == "Saves Bare, for any project." and bare.shown.colour and bare.color_input.text() == ""
+    bare.reject()
 
     # Editing an existing profile permits keeping its own directory
     edit_dlg = ProfileDialog(holder, look.ACCENT, profile=existing[0], existing=existing)
@@ -143,7 +155,7 @@ def test_accounts_dialog_add_edit_remove_profiles_and_preserves_keyboard_nav(qap
         self.dir_input.setText(str(work_dir))
         self.color_input.setText("#F97316")
         self.allowed_input.setPlainText("C:/repos/acme")
-        self._save()
+        self.save()
         return self.result()
 
     monkeypatch.setattr(ProfileDialog, "exec", fake_add_exec)
@@ -166,7 +178,7 @@ def test_accounts_dialog_add_edit_remove_profiles_and_preserves_keyboard_nav(qap
         self.dir_input.setText(str(personal_dir))
         self.color_input.setText("#10B981")
         self.allowed_input.setPlainText("")
-        self._save()
+        self.save()
         return self.result()
 
     monkeypatch.setattr(ProfileDialog, "exec", fake_edit_exec)
