@@ -3356,10 +3356,11 @@ class MainWindow(QMainWindow):
 
     def come_forward(self) -> None:
         """`tabmancer desktop` again, the tray's Open or a click on its icon: the window in front, from the tray
-        too, with what went there with it (to_tray), and a click on Bit by the clock (peek_now)."""
+        too, with what went there with it (to_tray), and a click on Bit by the clock (peek_now). As large as it was:
+        one that was maximised or full screen is that again."""
         self.hidden_in_tray = False
         if self.isMinimized():
-            self.showNormal()
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
         for aside in self.findChildren(QWidget):
             if aside.property(IN_TRAY):
