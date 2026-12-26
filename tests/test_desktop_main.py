@@ -2260,6 +2260,25 @@ def test_minimised_or_in_the_tray_bit_peeks_by_the_clock_told_what_bit_here_is_a
     assert shown.peek is None and shown.pet.peek is None and not by_clock.isVisible()
 
 
+@pytest.mark.parametrize("large", ["showMaximized", "showFullScreen", "showNormal"])
+def test_the_window_comes_back_as_large_as_it_was_put_away(qapp, window, monkeypatch, large):
+    monkeypatch.setattr(peek, "busy", lambda: False)
+    shown = window()
+    getattr(shown, large)()
+    qapp.processEvents()
+    was, size = (shown.isMaximized(), shown.isFullScreen()), shown.size()
+    shown.setWindowState(shown.windowState() | Qt.WindowState.WindowMinimized)  # as its button on the taskbar does it
+    qapp.processEvents()
+    assert shown.isMinimized() and shown.peek is not None
+    shown.peek.forward.emit()  # a click on Bit there
+    qapp.processEvents()
+    assert not shown.isMinimized() and (shown.isMaximized(), shown.isFullScreen()) == was and shown.size() == size
+    shown.to_tray()
+    shown.come_forward()
+    qapp.processEvents()
+    assert (shown.isMaximized(), shown.isFullScreen()) == was and shown.size() == size
+
+
 def test_bit_by_the_clock_says_who_needs_you_with_names_on_and_opens_the_tab_or_wrapped(qapp, window, monkeypatch):
     """Settings ▸ Names at the taskbar, off unless turned on: who needs you, in the colours they have in Space. A click on
     one goes to its tab; one on the week's present to Wrapped, and Bit in the window brings no second one."""
