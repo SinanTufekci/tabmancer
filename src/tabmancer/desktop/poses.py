@@ -186,7 +186,7 @@ def pose(state: str, key: str, now: float, *, seen: float = 99.0, stir: float = 
         u = smooth((went + LEAVES) / LEAVES) * (1 - smooth((went - 0.3) / 0.3))
         lx, ly, tall, woken = lx + (wx - lx) * u, ly + (wy - ly) * u, tall - 0.05 * back, max(woken, u)
         shaken -= 0.2 * wx * thrown
-    return Pose(x, y, tilt * lean(seen), 1 + (1 - tall) * 0.75, tall, max(-1.0, min(1.0, lx)), max(-1.0, min(1.0, ly)), lid, shaken, glad, woken, since, now)
+    return Pose(x, y, tilt * lean(seen), 1 + (1 - tall) * 0.75, tall, max(-1.0, min(1.0, lx)), max(-1.0, min(1.0, ly)), lid, shaken, glad, woken, min(since, 99.0), now)
 
 
 def hops(key: str, now: float, seen: float) -> bool:
