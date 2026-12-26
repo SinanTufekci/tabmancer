@@ -74,10 +74,10 @@ SAID = ((51, "atlas-lead", "atlas-tiles", "Take the tile store first"), (50.4, "
         (20, "billing-api", "billing-ledger", "One index is missing"), (18, "shop-api", "billing-api", "Which field has the VAT?"),  # team to team
         (9, "atlas-perf", "atlas-lead", "12 ms a frame"))
 AWAY = (41, 1.5)
-MISSED = (("nightly", 15, NEEDS, "Run ssh logs tail -n 2000 app.log", True), ("shop-tests", 38, NEEDS, "Run npx playwright install", True),
-          ("atlas-ios", 11, NEEDS, "Run fastlane beta", True), ("billing-import", 2, ASKS, "Keep the old numbers?", True),
-          ("pay-bug", 22, WAITING, "The webhook is sent twice by the queue.", True), ("api-server", 4, WAITING, "Rate limiting is in.", True),
-          ("shop-ui", 29, DONE, "The checkout screens are done.", True))
+MISSED = (("nightly", 15, NEEDS, "Run ssh logs tail -n 2000 app.log"), ("shop-tests", 38, NEEDS, "Run npx playwright install"),
+          ("atlas-ios", 11, NEEDS, "Run fastlane beta"), ("billing-import", 2, ASKS, "Keep the old numbers?"),
+          ("pay-bug", 22, WAITING, "The webhook is sent twice by the queue."), ("api-server", 4, WAITING, "Rate limiting is in."),
+          ("shop-ui", 29, DONE, "The checkout screens are done."))
 
 
 def the_hour(now: float, minutes: float = 60) -> Hour:
@@ -96,7 +96,7 @@ def the_hour(now: float, minutes: float = 60) -> Hour:
                           for a, b, state, words in STRETCHES.get(name, ()) if b < minutes)
         acts = tuple(Act(at(a), None if b is None else at(b), words, ran, ended) for a, b, words, ran, ended in ACTS.get(name, ())
                      if b is None or b < minutes)
-        lanes[f"{name}-id"] = Lane(f"{name}-id", CLIS.get(name, "claude"), stretches, acts, tuple(at(m) for m in YOU.get(name, ()) if after(m)), start)
+        lanes[f"{name}-id"] = Lane(f"{name}-id", CLIS.get(name, "claude"), stretches, acts, tuple(at(m) for m in YOU.get(name, ()) if after(m)))
     said = tuple(Said(at(m), f"{a}-id", f"{b}-id", gist) for m, a, b, gist in SAID if after(m))
-    missed = tuple(Missed(f"{name}-id", at(m), what, words, still) for name, m, what, words, still in MISSED)
+    missed = tuple(Missed(f"{name}-id", at(m), what, words) for name, m, what, words in MISSED)
     return Hour(now, start, lanes, said, Away(at(AWAY[0]), at(AWAY[1]), missed))
