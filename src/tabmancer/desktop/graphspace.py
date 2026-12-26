@@ -2283,6 +2283,7 @@ class GraphSpace(Flights, QWidget):
         moves while the space is still. While it is awake the heads are draw_alive's, and only what stands round them is
         here."""
         self.world(p)
+        self.draw_mail(p)
         lit = self.neighbours(self.hovered) if self.hovered else set()
         order = sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.live, n.lead))
         for n in order:

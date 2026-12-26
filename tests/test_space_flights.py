@@ -650,3 +650,24 @@ def test_a_window_out_of_sight_keeps_the_count_and_replays_nothing(pet):
     post(pet, "cross")
     assert pet.speech is None and pet.mail_told["cross"] == 1000.0  # still within its minute
     assert math.isinf(pet.mail_told.get("rush", -math.inf))
+
+
+def test_mail_not_read_yet_stands_in_the_still_picture_and_costs_no_beat(space, monkeypatch):
+    """It was a third of what Space painted at rest (43 letters fifteen times a second)."""
+    drawn = []
+    letter = F._draw_letter
+    monkeypatch.setattr(F, "_draw_letter", lambda *a, **k: (drawn.append(1), letter(*a, **k)))
+    space.full = False
+    space.set_mail({"shop/api": 2})
+    space.full = False
+    with_it = space.grab().toImage()
+    assert len(drawn) == 2
+    for _ in range(3):
+        space.full = False
+        space.repaint(space.mail_rect(space.space.nodes["shop/api"]))
+    assert len(drawn) == 2  # a beat beside it
+    space.set_mail({})
+    space.full = False
+    spot = space.to_screen(*space.mail_spot(space.space.nodes["shop/api"])).toPoint()
+    assert space.grab().toImage().pixelColor(spot) != with_it.pixelColor(spot)  # read: gone at once
+    assert len(drawn) == 2

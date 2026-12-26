@@ -527,6 +527,7 @@ class Flights:
         if waiting == self.mail:
             return
         before, self.mail = self.mail, dict(waiting)
+        self.cache = None  # it is in the still picture
         now = self.now()
         for key in before.keys() | waiting.keys():
             n = self.space.nodes.get(key)
@@ -1032,9 +1033,20 @@ class Flights:
                         out.append(QRectF(pa, pb).normalized().adjusted(-reach, -reach, reach, reach).toAlignedRect())
         return out
 
+    def draw_mail(self, p: QPainter) -> None:
+        """Mail not read yet, in the world's coordinates: it stands still, so it is in the still picture."""
+        half = self.letter_half()
+        for key, many in self.mail.items():
+            n = self.space.nodes.get(key)
+            if n is None or n.gone is not None:
+                continue
+            x, y = self.mail_spot(n)
+            for k in range(min(3, many) - 1, -1, -1):  # up to three on a pile
+                _draw_letter(p, QPointF(x - k * half * 0.42, y - k * half * 0.42), half, self.colour_of(n), 235 * n.shade,
+                             tilt=-8.0)
+
     def draw_rings(self, p: QPainter, now: float, clip_world: QRectF | None = None) -> None:
-        """The landing ripples, the halo rings, calm motion's lit ways and mail not read yet, in the world's
-        coordinates."""
+        """The landing ripples, the halo rings and calm motion's lit ways, in the world's coordinates."""
         nodes = self.space.nodes
         for still in self.stills:
             n = nodes.get(still.b)
@@ -1045,17 +1057,6 @@ class Flights:
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(tinted(still.colour, 210), 1.5))
             p.drawEllipse(QPointF(n.x, n.y), n.radius + 5.0, n.radius + 5.0)
-        half = self.letter_half()
-        for key, many in self.mail.items():
-            n = nodes.get(key)
-            if n is None or n.gone is not None:
-                continue
-            x, y = self.mail_spot(n)
-            if clip_world is not None and not clip_world.intersects(QRectF(x - 3 * half, y - 3 * half, 6 * half, 6 * half)):
-                continue
-            for k in range(min(3, many) - 1, -1, -1):  # up to three on a pile
-                _draw_letter(p, QPointF(x - k * half * 0.42, y - k * half * 0.42), half, self.colour_of(n), 235 * n.shade,
-                             tilt=-8.0)
         for key, at, colour in self.ripples:
             n = self.space.nodes.get(key)
             if n is None or now < at:
