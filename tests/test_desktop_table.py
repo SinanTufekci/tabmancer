@@ -16,14 +16,14 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QAccessible, QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import rowwords, teams
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import listdraw, listmotion, look, table
+from tabmancer.desktop import jobgear, listdraw, listmotion, look, table
 from tabmancer.sessions import Exit, Session, Status
 
 look.fonts_for_offscreen()
@@ -544,6 +544,31 @@ def test_a_second_line_that_says_something_new_comes_up_and_the_rest_stands_stil
     snap.sessions["busy"].last_action = "Edit words.py"
     shown.set(snap, shown_of(snap))
     assert not shown.news
+
+
+@pytest.mark.parametrize("after", [0.3, 0.9, 1.0])
+def test_a_face_that_turns_is_painted_till_its_hat_has_come_to_rest(qapp, shown_table, after):
+    """A hat moves for jobgear.LONG: what is painted for a shorter time leaves it standing in the air."""
+    snap = world()
+    shown = shown_table(snap)
+    clock = Clock(shown)
+    paints = Paints()
+    shown.viewport().installEventFilter(paints)
+    snap.sessions["api-1"] = snap.team_states["shop"].sessions["api"] = running("api-1", "idle", project="shop")
+    shown.set(snap, shown_of(snap))
+    clock.now += after
+    shown.go_on()
+    qapp.processEvents()
+    paints.rects.clear()
+    shown.go_on()  # one picture more, a moment after the one that may have been all of it
+    assert shown.runs.isActive()
+    qapp.processEvents()
+    seat, _tint = shown.spots["api-1"]
+    face = QRectF(seat.at.x() - seat.r, seat.at.y() - seat.r, 2 * seat.r, 2 * seat.r).toRect()
+    assert after <= jobgear.LONG and any(rect.contains(face) for rect in paints.rects)
+    clock.now += jobgear.LONG
+    shown.go_on()
+    assert not shown.runs.isActive()  # and no longer
 
 
 def test_another_view_or_another_list_ends_what_was_under_way(qapp, shown_table):

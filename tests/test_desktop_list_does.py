@@ -808,7 +808,9 @@ def test_in_live_the_keys_the_ticks_and_the_menu_are_for_the_picked_lane(shown, 
     assert shown.view == before == "live"
 
 
-def test_there_is_one_bit_while_live_tells_what_you_missed(shown, listed):
+def test_there_is_one_bit_while_live_tells_what_you_missed(shown, listed, monkeypatch):
+    monkeypatch.setattr(shown.hours, "go", lambda *_: None)
+    shown.hours.relay.done.disconnect()  # nor what is being read by now: it knows nothing of the hour made up below
     pet, now = shown.pet, time.time()
     was = pet.isVisibleTo(shown)
     press(shown, "l")

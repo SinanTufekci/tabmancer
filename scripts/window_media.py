@@ -289,7 +289,7 @@ def scene_board(shown) -> None:
     as_table(shown)
     shown.view_actions["board"].trigger()
     pick_team(shown)
-    bit_flies(shown, ("dock-sessions", 0.3), (round(shown.width() * 0.45), round(shown.height() * 0.58)), 140, "figure8")
+    bit_flies(shown, ("dock-sessions", 0.3), (round(shown.width() * 0.42), round(shown.height() * 0.78)), 140, "figure8")  # under the bands
     frame_of(grab(shown), "the Board  ·  who needs you, who works, what waits to go on")
     still("board", grab(shown))
     shown.view_actions["table"].trigger()
