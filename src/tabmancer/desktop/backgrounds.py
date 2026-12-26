@@ -1,39 +1,33 @@
-"""B in the window: the background sessions (`claude --bg`) as the terminal dashboard's B screen lists them
-(BackgroundDialog: a heading, a table, a note and the keys), read off the window's thread (Jobs: `claude
-agents --json` takes half a second or more) when B is pressed and every few seconds while the list is
-shown. x, d and c ask twice, then run on a thread too; Enter attaches (the window opens the tab). What it
-says, and what the keys do, is backgroundwords.py's: one copy with the terminal's.
+"""B in the window: the background sessions (`claude --bg`) as the terminal dashboard's B screen lists them, in the small
+windows' frame (BackgroundDialog), read off the window's thread (Jobs: `claude agents --json` takes half a second or
+more) when B is pressed and every few seconds while the list is shown. X, D and C ask first, then run on a thread too;
+Enter attaches (the window opens the tab). What the commands do and came to is backgroundwords.py's: one copy with the
+terminal's.
 """
 
 from __future__ import annotations
 
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QKeySequence, QPalette, QShortcut, QShowEvent
-from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QDialog,
-    QHeaderView,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtGui import QKeyEvent, QShowEvent
+from PySide6.QtWidgets import QWidget
 
 from .. import backgroundwords, bgjobs, errorlog
 from ..bgjobs import Job
 from . import look
-from .formparts import keys_html
-from .handover import label
+from .faces import STATES
+from .house import Act, Card, Cell, Col, Face, House, Line, Rows, Twice, hue_of
 
 OPEN, REFRESH = "open", "refresh"  # why the list was read: B pressed, or the list shown read again
-NOTE_COLOURS = {"": look.MUTED, "warning": look.AMBER, "done": look.GREEN, "failed": look.RED}
+SAYS = {"needs": ("needs you", "needs"), "working": ("working", "working"), "idle": ("idle", "idle"),
+        "stopped": ("stopped", "idle")}  # a kind (bgjobs.kind) in words, and its face
+
+
+def together(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 class Jobs(QObject):
@@ -81,72 +75,41 @@ class Jobs(QObject):
             thread.join(seconds)
 
 
-class Kept(QStyledItemDelegate):
-    """The picked row keeps each cell's colour (a state's red, amber or green), as the Table keeps it."""
-
-    def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
-        super().initStyleOption(option, index)
-        brush = index.data(Qt.ItemDataRole.ForegroundRole)
-        if brush is not None:
-            option.palette.setBrush(QPalette.ColorRole.HighlightedText, brush)
-
-
-class BackgroundDialog(QDialog):
-    """The list: Enter (or a double click) attaches to the picked one (attach, once, and it closes); x stops
-    it, d removes it, c clears away the idle and stopped ones, each on a second press; Esc closes it.
+class BackgroundDialog(House):
+    """The list: Enter (or a double click) attaches to the picked one (attach, once, and it closes); X stops it (an idle
+    one at once), D removes it, C clears away the idle and stopped ones, each asked first and done when pressed again;
+    another row, or a few seconds, take the question back. Esc closes it.
     changed: commands ran, so the window reads its sessions again. Window-modal, never waited on."""
 
     attach = Signal(object)  # the job to attach to (bgjobs.Job)
     changed = Signal()
 
-    def __init__(self, parent: QWidget, found: list[Job], jobs: Jobs, accent: str,
-                 clock: Callable[[], float] = time.monotonic) -> None:
-        super().__init__(parent)
+    def __init__(self, parent: QWidget, found: list[Job], jobs: Jobs, accent: str) -> None:
+        super().__init__(parent, backgroundwords.TITLE, "they run without a tab", bit="work", wide=860, accent=accent)
         self.found: list[Job] = []
         self.jobs = jobs
-        self.confirm = backgroundwords.Confirm(clock)
         self.busy = False  # commands running: no key acts, the list is not read again
         self.reading = False
         self.answered = False
-        self.setWindowTitle(backgroundwords.TITLE)
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumWidth(820)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(18, 14, 18, 12)
-        box.setSpacing(8)
-        self.heading = label("")
-        box.addWidget(self.heading)
-        self.table = QTableWidget(0, len(backgroundwords.COLUMNS))
-        self.table.setHorizontalHeaderLabels([words for _, words in backgroundwords.COLUMNS])
-        self.table.setFont(look.font(9.5))
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setTabKeyNavigation(False)
-        self.table.setShowGrid(False)
-        self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.table.setItemDelegate(Kept(self.table))
-        self.table.activated.connect(self.attach_now)  # Enter, or a double click
-        self.table.currentCellChanged.connect(self.moved)
-        box.addWidget(self.table)
-        self.note = label("", wrap=True)
-        box.addWidget(self.note)
-        self.keys = label(keys_html(backgroundwords.KEYS))
-        box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
-                           f"QTableWidget {{ background:{look.BLACK}; color:{look.TEXT}; border:none; outline:none; }}"
-                           f"QTableWidget::item:selected {{ background:{look.PANEL}; border-bottom:1px solid {accent}; }}"
-                           f"QHeaderView::section {{ background:{look.SURFACE}; color:{look.MUTED}; border:none;"
-                           " padding:2px 8px; }")
-        self.shortcuts: list[QShortcut] = []
-        for key, act in (("x", self.stop), ("d", self.remove), ("Delete", self.remove), ("c", self.clean_up)):
-            made = QShortcut(QKeySequence(key), self)
-            made.setAutoRepeat(False)  # a key held down is no second press
-            made.activated.connect(act)
-            self.shortcuts.append(made)
+        held = self.add(Card("Sessions", " "))
+        self.count = held.about
+        self.halt, self.gone, self.tidy = (Act("Stop", "X", accent=accent), Act("Remove", "D", "danger", accent),
+                                           Act("Clean up", "C", "danger", accent))
+        for made in (self.halt, self.gone, self.tidy):
+            held.top.addWidget(made)
+        self.rows = held.rows(Rows((Col("project", 130), Col("name"), Col("state", 100), Col("started", 90),
+                                    Col("id", 76)), accent), 32)
+        self.act("Close", "Esc", do=self.reject)
+        self.go = self.act("Attach", "Enter", "start", do=self.attach_now)
+        self.asks = [
+            Twice(self, self.halt, lambda: self.really("stop"), self.stop_words, lambda: self.run("stop", self.current()),
+                  self.rest, lambda: (job := self.current()) is not None and bgjobs.kind(job) == "idle"),
+            Twice(self, self.gone, lambda: self.really("remove"), self.remove_words, lambda: self.run("remove", self.current()),
+                  self.rest),
+            Twice(self, self.tidy, self.really_tidy, self.tidy_words,
+                  lambda: self.run("remove", *self.loose()), self.rest)]
+        self.rows.picked.connect(self.another)
+        self.rows.chosen.connect(lambda _id: self.attach_now())
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.refresh)
         self.ticker.start(int(backgroundwords.REFRESH_SECONDS * 1000))
@@ -157,50 +120,64 @@ class BackgroundDialog(QDialog):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        self.table.setFocus()  # ↑↓, Enter and the keys go to the list at once
+        self.rows.setFocus()  # ↑↓, Enter and the keys go to the list at once
 
     # --- the list -----------------------------------------------------------------------------------
 
     def show_jobs(self, found: list[Job]) -> None:
         """The jobs as rows, the picked one kept picked where it still is."""
-        keep = self.current()
+        many = len(found) != len(self.found)
         self.found = found
-        self.table.setRowCount(len(found))
-        for at, job in enumerate(found):
-            for column, (words, style) in enumerate(backgroundwords.row(job)):
-                item = QTableWidgetItem(words)
-                colour, bold = look.colour_of(style) if style else (look.TEXT, False)
-                item.setForeground(look.qcolor(colour))
-                if bold:
-                    font = QFont(self.table.font())
-                    font.setBold(True)
-                    item.setFont(font)
-                self.table.setItem(at, column, item)
-        if found:
-            ids = [job.id for job in found]
-            self.table.setCurrentCell(ids.index(keep.id) if keep is not None and keep.id in ids else 0, 0)
-        title, *about = backgroundwords.heading(found)
-        self.heading.setText(look.span(title, f"bold {look.TEXT}")
-                             + "".join(look.span(("  " if n == 0 else " · ") + piece, look.MUTED)
-                                       for n, piece in enumerate(about)))
-        if not found:
-            self.say(backgroundwords.EMPTY)
+        self.rows.fill([self.line(job) for job in found])
+        waits = sum(bgjobs.kind(job) == "needs" for job in found)
+        self.count.setText(" · ".join([str(len(found)), *([f"{waits} need{'s' * (waits == 1)} you"] if waits else []),
+                                       *([f"{len(self.loose())} idle or stopped"] if self.loose() else [])]))
+        self.rest()
+        if many and self.isVisible():
+            self.fit()
+
+    def line(self, job: Job) -> Line:
+        said, state = SAYS[bgjobs.kind(job)]
+        return Line(job.id, (Cell(job.project, bold=True), job.name or job.session_id[:8],
+                             Cell(said, STATES.get(state, look.QUIET), bold=state == "needs"),
+                             Cell(bgjobs.ago(job.started), look.QUIET), Cell(job.id, look.QUIET, mono=True)),
+                    face=Face("claude", hue_of(job.project), state, key=job.session_id))
 
     def current(self) -> Job | None:
-        at = self.table.currentRow()
-        return self.found[at] if 0 <= at < len(self.found) else None
+        line = self.rows.line()
+        return next((job for job in self.found if line is not None and job.id == line.key), None)
 
-    def say(self, words: str, tone: str = "") -> None:
-        self.note.setText(look.span(words, NOTE_COLOURS[tone]))
+    def loose(self) -> list[Job]:
+        """The idle and the stopped ones: nothing of theirs is at work or waits for an answer."""
+        return [job for job in self.found if job.tidy]
 
-    def moved(self, *_cells: int) -> None:
-        """Another row picked: a first press waiting for its second is forgotten."""
-        if self.confirm.disarm():
-            self.say("")
+    def rest(self) -> None:
+        """The buttons as they are with none of them asking, and what Enter would do now."""
+        job, loose = self.current(), self.loose()
+        self.halt.setText("Stop")
+        self.gone.setText("Remove")
+        self.tidy.setText(f"Clean up {len(loose)}" if loose else "Clean up")
+        self.halt.setEnabled(not self.busy and job is not None and job.running)
+        self.tidy.setEnabled(not self.busy and bool(loose))
+        for made in (self.gone, self.go):
+            made.setEnabled(not self.busy and job is not None)
+        self.tell(f"Opens a tab in {job.project}, attached to it." if job is not None else backgroundwords.EMPTY,
+                  look.GREEN if job is not None else look.QUIET, "↑↓ pick" if job is not None else "")
+
+    def another(self, _id: str) -> None:
+        """Another row picked: a question waiting for its second press is forgotten."""
+        self.disarm()
+        if not self.busy:
+            self.rest()
+
+    def disarm(self) -> None:
+        for asking in self.asks:
+            if asking.armed:
+                asking.disarm()
 
     def refresh(self) -> None:
-        """Every few seconds: the list read again, never under a first press waiting or commands running."""
-        if self.busy or self.reading or self.confirm.armed is not None:
+        """Every few seconds: the list read again, never under a question or commands running."""
+        if self.busy or self.reading or any(asking.armed for asking in self.asks):
             return
         self.reading = True
         self.jobs.fetch(REFRESH)
@@ -209,42 +186,67 @@ class BackgroundDialog(QDialog):
         if why != REFRESH:
             return
         self.reading = False
-        if found is not None and not self.busy and self.confirm.armed is None:
+        if found is not None and found != self.found and not self.busy and not any(asking.armed for asking in self.asks):
             self.show_jobs(found)
 
     # --- the keys ------------------------------------------------------------------------------------
 
-    def stop(self) -> None:
-        if not self.busy:
-            self.ask(backgroundwords.stop(self.current(), self.confirm))
+    def really(self, verb: str) -> str:
+        """The question a first press asks; the one another key asked is taken back."""
+        self.disarm()
+        self.rest()
+        job = self.current()
+        return f"Really {verb} {job.project[:18]}?" if job is not None else ""
 
-    def remove(self) -> None:
-        if not self.busy:
-            self.ask(backgroundwords.remove(self.current(), self.confirm))
+    def really_tidy(self) -> str:
+        self.disarm()
+        self.rest()
+        return f"Really remove {len(self.loose())}?" if self.loose() else ""
 
-    def clean_up(self) -> None:
-        if not self.busy:
-            self.ask(backgroundwords.clean_up(self.found, self.confirm))
+    def stop_words(self) -> str:
+        job = self.current()
+        how = "waits for you" if job is not None and bgjobs.kind(job) == "needs" else "is at work"
+        return f"{job.project} {how}. Its conversation is kept." if job is not None else ""
 
-    def ask(self, asked: backgroundwords.Asked) -> None:
-        if asked.commands:
-            self.busy = True
-            self.say(backgroundwords.WORKING)
-            self.jobs.run(asked.commands)
-        elif asked.words:
-            self.say(asked.words, "warning" if asked.warning else "")
+    def remove_words(self) -> str:
+        job = self.current()
+        first = "It is stopped first. " if job is not None and job.running else ""
+        return f"{first}Its conversation stays: open it from the list again."
+
+    def tidy_words(self) -> str:
+        return f"{together([job.project for job in self.loose()])}: idle or stopped. Their conversations stay."
+
+    def run(self, action: str, *jobs: Job | None) -> None:
+        self.disarm()
+        self.busy = True
+        self.rest()
+        self.tell(backgroundwords.WORKING, look.QUIET, "")
+        self.jobs.run([(action, job) for job in jobs if job is not None])
 
     def finished_running(self, ran: backgroundwords.Ran) -> None:
         self.busy = False
         if ran.found is not None:
             self.show_jobs(ran.found)
-        self.say(ran.words, "failed" if ran.failures else "done")
+        else:
+            self.rest()
+        self.tell(ran.words, look.RED if ran.failures else look.GREEN)
         self.changed.emit()
 
-    def attach_now(self, *_index: object) -> None:
+    def attach_now(self) -> None:
         job = self.current()
-        if job is None or self.answered:
+        if job is None or self.answered or self.busy:
             return
         self.answered = True
         self.accept()
         self.attach.emit(job)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        made = {Qt.Key.Key_X: self.halt, Qt.Key.Key_D: self.gone, Qt.Key.Key_Delete: self.gone,
+                Qt.Key.Key_C: self.tidy, Qt.Key.Key_Return: self.go, Qt.Key.Key_Enter: self.go}.get(event.key())
+        if event.key() == Qt.Key.Key_Escape and any(asking.armed for asking in self.asks):
+            self.disarm()
+            self.rest()
+        elif made is None or event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            super().keyPressEvent(event)
+        elif not event.isAutoRepeat():  # a key held down is one press
+            made.click()
