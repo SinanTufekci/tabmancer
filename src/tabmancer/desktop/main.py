@@ -2491,7 +2491,7 @@ class MainWindow(QMainWindow):
         eased onto; else the one picked (its card, or its row in the Table), and with none picked the one the
         Teams panel is on (panel_else: a, s and g; h and x act on the picked session then)."""
         snap = self.snap
-        if snap is None:
+        if snap is None or self.picked_now().startswith(spacetalk.TALK_CARD):  # what two said to each other: no team's
             return None
         focused = self.teams.space.focus_on()
         if self.keys_on_team():  # the terminal's team view's keys: the panel's team
