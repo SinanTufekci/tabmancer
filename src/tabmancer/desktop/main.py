@@ -156,7 +156,8 @@ from . import (
     updatecard,
 )
 from .backgrounds import OPEN, BackgroundDialog, Jobs
-from .board import TITLES, Board, title_of
+from .bands import Bands
+from .board import TITLES, title_of
 from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
 from .closing import CloseDialog, waits
@@ -598,7 +599,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("tabmancer")
         self.resize(QSize(1500, 950).boundedTo(screen_room(self)))  # a small screen, or one of 150 %: all of it in sight
         self.build()
-        self.drawer.modes = self.table.modes = self.opener.modes  # m: what the preview and Open as say
+        self.drawer.modes = self.table.modes = self.board.modes = self.opener.modes  # m: what the preview and Open as say
         self.default_state = self.saveState(frame.LAYOUT_VERSION)
         known = frame.restore_layout(self, LAYOUT_KEY)
         frame.place_new(self, known, self.docks["Teams"], [self.docks["Preview"]],  # new in look 2: over Preview
@@ -1019,12 +1020,16 @@ class MainWindow(QMainWindow):
         box.setContentsMargins(12, 10, 12, 10)
         self.dock_boxes[title] = box
         if title == "Sessions":
-            self.board = Board(self.accent)
+            self.board = Bands(self.accent)
+            self.board.set_motion(teamgraph.motion())
             self.table = Table(self.accent)
             self.table.set_motion(teamgraph.motion())
             self.list_answers = ListAnswers(self)  # a question's answers are buttons in its row
             self.table.asks, self.table.given = self.list_answers.waiting, self.list_answers.option
             self.table.answer.connect(self.list_answers.give)
+            self.board.asks, self.board.given = self.list_answers.waiting, self.list_answers.option
+            self.board.answer.connect(self.list_answers.give)
+            self.list_answers.changed.connect(self.board.show_again)
             self.list_answers.taken.connect(self.list_answered)
             self.list_answers.failed.connect(self.list_answer_failed)
             self.list_answers.changed.connect(self.table.show_rows)
@@ -1047,8 +1052,9 @@ class MainWindow(QMainWindow):
             made.titleBarWidget().set_count(self.token_panel.count)  # 'counting…' till the first count
         elif title == "Teams":
             self.teams = TeamsSpace(self.accent)
-            self.table.tint_of_team = self.teams.space.tint  # a team has one colour in the list and in Space
+            self.table.tint_of_team = self.board.tint_of_team = self.teams.space.tint  # a team has one colour everywhere
             self.teams.told.connect(self.table.tell_of)  # a message between two of its faces
+            self.teams.told.connect(self.board.tell_of)
             box.setContentsMargins(10, 2, 8, 0)
             box.addWidget(self.teams)
         elif title == "Preview":
@@ -2392,6 +2398,8 @@ class MainWindow(QMainWindow):
             self.clock.setText(clock)
         if self.view != "board":
             self.table.tick(now)  # the faces in sight move, a lit row fades
+        else:
+            self.board.tick(now)
 
     def show_keys(self) -> None:
         KeysDialog(self, "Keys · tabmancer", [(OWN_GROUP, OWN_KEYS), *WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
@@ -2554,6 +2562,7 @@ class MainWindow(QMainWindow):
         move as it says now."""
         self.teams.set_motion(teamgraph.motion())
         self.table.set_motion(teamgraph.motion())
+        self.board.set_motion(teamgraph.motion())
         self.canvas.set_motion(teamgraph.motion())
         self.pet.set_motion(teamgraph.motion())
         if self._update_card is not None:
@@ -4333,6 +4342,7 @@ class MainWindow(QMainWindow):
 
     def list_answered(self, session_id: str, words: str) -> None:
         self.table.answered(session_id)
+        self.board.answered(session_id)
         self.teams.answered_here(session_id, words)
 
     def list_answer_failed(self, session_id: str, why: str) -> None:

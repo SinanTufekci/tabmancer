@@ -410,7 +410,7 @@ def test_the_sessions_panel_is_the_board(qapp, window):
                         snap.team_states, snap.pinned)
     assert [(lane.key, lane.items, lane.count) for lane in board.lanes] == \
         [(lane.key, lane.items, lane.count) for lane in expected]
-    on_cards = {card.key for view in board.views.values() for card in view.column.cards}
+    on_cards = {band.key for pane in board.panes.values() for band in pane.bands}
     assert on_cards == {key for lane in expected if not lane.folded for key in lane.items}
     assert any(key.startswith(VM.TEAM_CARD) for key in on_cards)  # the demo's team, one card
     assert shown.docks["Sessions"].isAncestorOf(board)
@@ -738,7 +738,7 @@ def test_a_session_or_a_team_by_name_picks_its_card(qapp, window):
     QTest.keyClicks(bar.line, title)
     assert bar.picked() == next(c for c in bar.shown if c.kind == "session" and c.target == target)
     QTest.keyClick(bar.line, Qt.Key.Key_Return)
-    assert board.pick == target and board.views["done"].scroller.isVisible()  # DONE opened to show it
+    assert board.pick == target and board.over_with.isVisible()  # DONE opened to show it
     assert board.hasFocus()
     team = shown.snap.view.teams[0]
     shown.open_commands()
@@ -793,6 +793,15 @@ def test_the_rail_lists_the_projects_and_a_click_narrows_every_lane(qapp, window
     assert shown.project == VM.ALL_PROJECTS
 
 
+def heading(board, lane: str):
+    return next(title for titles in board.heads.values() for title in titles.titles if title.lane.key == lane)
+
+
+def click_heading(board, lane: str) -> None:
+    widget = next(titles for titles in board.heads.values() if any(title.lane.key == lane for title in titles.titles))
+    QTest.mouseClick(widget, Qt.MouseButton.LeftButton, pos=QPoint(round(heading(board, lane).x) + 20, 18))
+
+
 def test_1_2_3_and_a_lane_heading_narrow_the_board_as_the_cards_count(qapp, window):
     shown = window()
     read(qapp, shown)
@@ -802,19 +811,18 @@ def test_1_2_3_and_a_lane_heading_narrow_the_board_as_the_cards_count(qapp, wind
         assert shown.card == card and board.on == card
         assert lanes(board) == lanes_over(shown.snap, card=card)
         assert shown.pills.text() == f"only {main.title_of(card)} · {key} shows all"
-        assert board.views[card].heading.on and "every lane again" in board.views[card].heading.toolTip()
+        assert heading(board, card).lit and "every lane again" in heading(board, card).tip
         if card == "open":  # the open ones: those that need you too
             counts = {lane[0]: lane[2] for lane in lanes(board)}
             assert counts["waiting"] and counts["open"] and not counts["continue"] and not counts["done"]
         QTest.keyClick(shown, key)  # again: everything
         assert shown.card is None and lanes(board) == lanes_over(shown.snap)
-    heading = board.views["waiting"].heading
-    QTest.mouseClick(heading, Qt.MouseButton.LeftButton)
-    assert shown.card == "waiting" and heading.on
-    QTest.mouseClick(heading, Qt.MouseButton.LeftButton)
-    assert shown.card is None and not heading.on
+    click_heading(board, "waiting")
+    assert shown.card == "waiting" and heading(board, "waiting").lit
+    click_heading(board, "waiting")
+    assert shown.card is None and not heading(board, "waiting").lit
     board.fold("done", False)  # DONE's heading still folds it: it is no card
-    QTest.mouseClick(board.views["done"].heading, Qt.MouseButton.LeftButton)
+    click_heading(board, "done")
     assert shown.card is None and next(lane for lane in board.lanes if lane.key == "done").folded
 
 
@@ -1789,8 +1797,9 @@ def test_a_right_click_on_a_card_or_a_row_picks_it_and_offers_the_drawers_button
     assert board.reveal(login) and board.reveal(next(key for key in board.cards if key != login))
 
     def card_spot(key: str):
-        lane = next(view for view in board.views.values() if view.column.rect_of(key) is not None)
-        return lane.column, lane.column.rect_of(key).center().toPoint()
+        pane = next(pane for pane in board.panes.values() if pane.rect_of(key) is not None)
+        pane.show_band(key)
+        return pane.viewport(), pane.rect_of(key).center().toPoint()
 
     right_click(*card_spot(login))
     assert board.pick == login and shown.popup is not None and shown.popup.isVisible()

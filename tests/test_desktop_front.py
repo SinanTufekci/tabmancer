@@ -278,7 +278,8 @@ def test_a_session_done_on_the_board_sends_bit_to_its_card_and_carries_its_pictu
     taking(shown, replace(busy, live_state="idle"))
     now = shown.spot_of(busy.session_id)
     assert now is not None and now.left() != was.left()
-    assert shown.board.views["waiting"].mapToGlobal(QPoint(0, 0)).x() == now.x()  # NEED YOU
+    across = shown.board.across
+    assert across.mapToGlobal(QPoint(round(across.at.waiting[0]), 0)).x() == now.x()  # under Waiting for you
     aim_now(shown)
     life = pet.life
     assert pet.carried is not None and life.then == "catch"
