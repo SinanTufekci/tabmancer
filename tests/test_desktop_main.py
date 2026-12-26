@@ -63,7 +63,7 @@ from tabmancer import (
     wrapstory,
 )
 from tabmancer import viewmodel as VM
-from tabmancer.config import config_dir, merge_json, read_json
+from tabmancer.config import Busy, config_dir, merge_json, read_json
 from tabmancer.desktop import (
     bitpet,
     commandbar,
@@ -2499,3 +2499,20 @@ def test_bit_says_at_the_start_that_an_installed_cli_is_off_but_never_over_the_d
         monkeypatch.setattr(shown.front, "show_bit", lambda bit, said=said: said.append(bit.words))
         read(qapp, shown)
         assert len(asked) == times and ("Codex is installed but off here" in said) == bool(times)
+
+
+@pytest.mark.parametrize("mode", ["session", "team"])
+def test_what_was_typed_is_there_again_when_nothing_started(window, qapp, monkeypatch, tmp_path, mode):
+    def busy(*_a, **_k):
+        raise Busy("another tabmancer process is changing teams.json")
+
+    monkeypatch.setattr(teams, "make", busy)
+    monkeypatch.setattr(actions, "open_launches", lambda *_a: actions.Opened([], [], [], "Windows Terminal would not start"))
+    shown = window()
+    read(qapp, shown)
+    shown.drafts.words[mode] = "A long wish, typed by hand"
+    shown._open_unified(mode, set(), initial_folder=str(tmp_path))
+    asked = shown.findChild(UnifiedNewDialog)
+    asked.team_name.setText("tills")
+    asked.submit(force=True)
+    assert asked.answered and shown.drafts.words == {mode: "A long wish, typed by hand"}

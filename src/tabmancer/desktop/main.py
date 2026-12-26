@@ -312,6 +312,7 @@ SAID_MS = 7000  # how long Bit says what a key did before it says who acts again
 REST_S = 7  # seconds the bubble says this window acts (the others stay up while they are true: keys do nothing then)
 BITS_WORDS = (ACTS_THERE, NONE_ACTS, NAMELESS_REST)  # what stays in the bubble till it changes, or a click on Bit
 AFTER_OPEN_MS = 5000  # the sessions read again this soon after tabs opened: they show open by then
+TYPED_KEPT = "What you typed is kept: T has it again."  # beside why a new team was not made
 TICKED_MENU = "{} ticked sessions"  # its heading on one of several ticked rows
 MENU_TITLE = 48  # a right-click menu's heading: the title clipped to this
 SEVERITY = {"warning": look.AMBER, "error": look.RED}  # how loud what Bit says is (actions.Note's)
@@ -2573,7 +2574,7 @@ class MainWindow(QMainWindow):
         """Session mode submission: one fresh session per ticked folder with the prompt kept whole."""
         if not request.folders:
             return
-        self.engine.open(unifiednew.build_launches(request))
+        self.engine.open(unifiednew.build_launches(request), failed=self.drafts.give_back)
 
     def start_new(self, request: newforms.Request) -> None:
         """Legacy newforms.Request launcher (kept for callers constructing requests directly)."""
@@ -2631,7 +2632,8 @@ class MainWindow(QMainWindow):
             return
         if isinstance(made, JoinTeam):
             if self.front.types_in([], made.goal):  # the terminal's join: the goal grows, they open, it is told
-                self.front.team_keys().join_team(made)
+                if not self.front.team_keys().join_team(made):
+                    self.drafts.give_back()
                 return
             self.tell_note(actions.Note(JOIN_ELSEWHERE.format(team=made.team), "warning", 14))
             return
@@ -2641,7 +2643,8 @@ class MainWindow(QMainWindow):
         try:
             teams.make(made, UI_TRIES)  # a team of that name made meanwhile: Taken
         except Busy as error:
-            self.tell_note(actions.Note(teams.not_saved_words(f"{made.name} was not made", error), "warning", 8))
+            self.drafts.give_back()
+            self.tell_note(actions.Note(f"{teams.not_saved_words(f'{made.name} was not made', error)} {TYPED_KEPT}", "warning", 10))
             return
         self.front.open_team(made, teams.start(made, {}))
         self.show_new_team(made.name)

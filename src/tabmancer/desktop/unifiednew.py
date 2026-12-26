@@ -165,6 +165,16 @@ class Drafts:
     fields: dict[str, dict[str, Any]] = field(default_factory=dict)
     told: bool = False  # KEPT is said once
     as_text: bool = False  # the line-up as text, not as cards: as it was left
+    started: tuple[dict[str, str], dict[str, dict[str, Any]]] = field(default_factory=lambda: ({}, {}))  # what start took
+
+    def start(self, words: dict[str, str], fields: dict[str, dict[str, Any]]) -> None:
+        """Something starts: words and fields as they were before it took its own."""
+        self.started = words, fields
+
+    def give_back(self) -> None:
+        """It did not start after all: what was typed for it is there again, but where something newer is."""
+        words, fields = self.started
+        self.words, self.fields, self.started = {**words, **self.words}, {**fields, **self.fields}, ({}, {})
 
     def __bool__(self) -> bool:
         return bool(self.words or self.fields)
@@ -563,7 +573,10 @@ class UnifiedNewDialog(House):
             self.user_named = by_hand
 
     def keep_drafts(self, started: str = "") -> None:
-        """What was typed kept for the next opening; the mode started and its words taken away."""
+        """What was typed kept for the next opening; the mode started and its words taken away (Drafts.give_back)."""
+        if started:
+            self.keep_drafts()
+            self.drafts.start(dict(self.drafts.words), dict(self.drafts.fields))
         if self.team_form.toward is not None:  # the team's own line-up, not the message to another
             self.members.setPlainText(self.team_form.leave_toward(self.members.toPlainText()))
         typed = self.prompt.toPlainText()
@@ -591,6 +604,7 @@ class UnifiedNewDialog(House):
     def reject(self) -> None:
         """Esc, Cancel or its window's X: nothing starts, and what was typed is kept."""
         if not self.answered:
+            self.crew.stop_writing(keep=True)  # typed on a card, and not yet in the line-up
             self.answered = True
             self.keep_drafts()
             if self.drafts and not self.drafts.told:
@@ -962,6 +976,7 @@ class UnifiedNewDialog(House):
     def pick_preset(self, name: str) -> None:
         if self.mode != TEAM_MODE or name not in self.team_form.lineups:
             return
+        self.crew.stop_writing(keep=True)
         while self.team_form.picked() != name:
             self.members.setPlainText(self.team_form.next_lineup(self.members.toPlainText()))
         self.refresh_view()
@@ -969,6 +984,7 @@ class UnifiedNewDialog(House):
     def next_lineup(self) -> None:
         if self.mode != TEAM_MODE:
             return
+        self.crew.stop_writing(keep=True)
         self.members.setPlainText(self.team_form.next_lineup(self.members.toPlainText()))
         self.refresh_view()
 
@@ -1003,6 +1019,7 @@ class UnifiedNewDialog(House):
     def keep_lineup(self) -> None:
         if self.mode != TEAM_MODE:
             return
+        self.crew.stop_writing(keep=True)
         step = self.team_form.keep_step(self.members.toPlainText())
         if step.note is not None:
             self.say(step.note)
@@ -1517,6 +1534,7 @@ class UnifiedNewDialog(House):
     def submit(self, force: bool = False) -> None:
         if self.answered:
             return
+        self.crew.stop_writing(keep=True)  # Ctrl+S with the keys in a card: what is typed there is meant too
         if self.mode == SESSION_MODE:
             if self.focusWidget() is self.prompt and not force:
                 return

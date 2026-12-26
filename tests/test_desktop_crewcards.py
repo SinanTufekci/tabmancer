@@ -238,3 +238,21 @@ def test_a_narrow_card_drops_the_bars_and_lists_the_efforts(crew):
     api = card(crew, "api")
     api.grab()
     assert "effort=high" in api.spots
+
+
+def test_what_is_typed_on_a_card_is_never_given_to_another_member(crew):
+    crew.opened(card(crew, "api"), "area")
+    crew.writing.setPlainText("typed for api")
+    crew.text.setPlainText("lead: leads\nweb: the site\ndocs: the pages")  # Route's answer, say
+    assert crew.writing is None and "typed" not in crew.text.toPlainText()
+
+
+def test_an_open_list_goes_with_its_member(crew):
+    crew.opened(card(crew, "api"), "model")
+    listed = crew.listed
+    crew.text.setPlainText("lead: leads\nweb: the site")
+    assert crew.listed is None and listed.isHidden()
+    crew.opened(crew.cards[-1], "model")
+    crew.text.setPlainText("lead: leads")  # its card is gone, too
+    QApplication.processEvents()
+    assert crew.listed is None and crew.text.toPlainText() == "lead: leads"

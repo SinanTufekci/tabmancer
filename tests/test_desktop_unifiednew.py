@@ -946,3 +946,39 @@ def test_words_go_along_through_the_switch_and_never_over_others_left_there(qapp
     key(dialog.prompt, Qt.Key.Key_M, CTRL)
     assert dialog.prompt.toPlainText() == "Written in Session"  # an empty box takes the words left there
     dialog.reject()
+
+
+def on_a_card(dialog, words):
+    dialog.crew.opened(dialog.crew.cards[1], "area")
+    dialog.crew.writing.setPlainText(words)
+    return dialog.crew.writing
+
+
+def test_ctrl_s_and_closing_take_what_is_being_typed_on_a_card_along(qapp, world, opened):
+    drafts = unifiednew.Drafts()
+    dialog = opened.make(unifiednew.TEAM_MODE, {folder_key(world.shop)}, drafts=drafts)
+    on_a_card(dialog, "the tills")
+    dialog.close()
+    qapp.processEvents()
+    assert "the tills" in drafts.fields[unifiednew.TEAM_MODE]["members"]
+    dialog = opened.make(unifiednew.TEAM_MODE, {folder_key(world.shop)}, drafts=drafts)
+    dialog.team_name.setText("tills")
+    dialog.prompt.setPlainText("Build the tills of the shop")
+    key(on_a_card(dialog, "the tills and the receipts"), Qt.Key.Key_S, CTRL)
+    assert [m.focus for m in opened.teams[0].members][1] == "the tills and the receipts"
+
+
+def test_what_did_not_start_gives_what_was_typed_back(qapp, world, opened):
+    drafts = unifiednew.Drafts()
+    dialog = opened.make(unifiednew.TEAM_MODE, {folder_key(world.shop)}, drafts=drafts)
+    dialog.team_name.setText("tills")
+    dialog.prompt.setPlainText("Build the tills of the shop")
+    dialog.submit(force=True)
+    assert len(opened.teams) == 1 and not drafts
+    drafts.give_back()
+    dialog = opened.make(unifiednew.TEAM_MODE, {folder_key(world.shop)}, drafts=drafts)
+    assert (dialog.prompt.toPlainText(), dialog.team_name.text()) == ("Build the tills of the shop", "tills")
+    dialog.prompt.setPlainText("Something newer")
+    dialog.close()
+    drafts.give_back()  # once only, and never over what is newer
+    assert drafts.words[unifiednew.TEAM_MODE] == "Something newer"

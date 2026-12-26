@@ -380,20 +380,21 @@ class TeamKeys:
             self.say(f"{who} is at work: the message goes into its tab once it waits for you.", 8)
         surface.deliver_notes()
 
-    def join_team(self, join: JoinTeam) -> None:
+    def join_team(self, join: JoinTeam) -> bool:
         """T's Ctrl+R found the goal adds to a team at work: the goal grows by it, the members join and
-        open, each introducing itself, and the lead (or the peer it concerns) is told; then its view."""
+        open, each introducing itself, and the lead (or the peer it concerns) is told; then its view. False when none of
+        it could be done."""
         surface = cast("Dashboard", self.surface)
         team = teams.load().get(join.team)
         if team is None:
             self.say(f"There is no team {join.team} any more.", 6, "warning")
-            return
+            return False
         asked = [m.name for m in teams.parse_members(join.members)]
         try:
             new, note = teams.add_members(team, join.members, UI_TRIES)
         except Busy as error:
             self.say(teams.not_saved_words(f"Nobody joined {team.name}", error), 8, "warning")
-            return
+            return False
         if note:
             self.say(note[0].upper() + note[1:] + ".", 8, "warning")
         message = join.message
@@ -411,3 +412,4 @@ class TeamKeys:
         self.tell_team(team.name, join.to, message)
         surface.adopt(team)
         surface.show_team(team)
+        return True

@@ -467,14 +467,16 @@ class Engine:
             self.front.go_to_tab(told.go_to)
         self.front.say_note(told)
 
-    def open(self, launches: list[Launch], window: str | None = None, updated: bool = False) -> None:
+    def open(self, launches: list[Launch], window: str | None = None, updated: bool = False,
+             failed: Callable[[], None] | None = None) -> None:
         """Open sessions in new tabs beside the dashboard, which stays open. One that a Claude process
         has open right now, in another tab or in the background, is not opened again
         (actions.open_launches). While claude update runs, they open once it is done; one due now is
         started first (update_due), never run on the UI thread. window: the terminal window they go to
         (launch.open_tabs); a monitor finds the dashboard's first (Front.open_in_dashboard_window).
         updated: the update was seen to first. What opened is kept (openings.Openings.took), and a
-        while later the ones that never came up are named (came_up_check)."""
+        while later the ones that never came up are named (came_up_check). failed: told when the terminal
+        would not start."""
         state, front = self.state, self.front
         if front.monitoring() and window is None:
             front.open_in_dashboard_window(launches)
@@ -482,7 +484,7 @@ class Engine:
         if not updated:
             self.update_due(launch.cli for launch in launches)
             if self.after_update("the session opens" if len(launches) == 1 else f"the {len(launches)} sessions open",
-                                 lambda: self.open(launches, window, True)):
+                                 lambda: self.open(launches, window, True, failed)):
                 return
         opened = actions.open_launches(launches, front.live_ids, lambda rest: front.open_tabs(rest, window))
         if opened.skipped:
@@ -491,6 +493,8 @@ class Engine:
             front.poll_live()  # show them as open
         if opened.error:
             front.say_note(Note(opened.error, "error", 15))
+            if failed is not None:
+                failed()
             return
         if opened.leftover:
             front.exit_with(opened.leftover)  # no terminal that can open tabs: the commands, to run by hand

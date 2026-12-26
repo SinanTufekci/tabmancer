@@ -487,6 +487,8 @@ class Crew(QScrollArea):
     def read_text(self) -> None:
         """The text into the cards: each keeps its place, and the keys stay where they are."""
         ran_on = {card.member.name: card.member.cli for card in self.cards}
+        writes, listed = self.writes, self.listed
+        written, lists = writes.member.name if writes else "", listed.back.member if listed else None
         self.parts = lineup.pieces(self.text.toPlainText(), self.lead_ok)
         shown = sorted((part for part in self.parts if part.member), key=lambda part: not part.member.lead)
         while len(self.cards) < len(shown):
@@ -500,6 +502,11 @@ class Crew(QScrollArea):
         for card, part in zip(self.cards, shown, strict=True):
             card.large = len(shown) <= LARGE
             card.show_member(part.member, part.note, model_called(part.member))
+        # What is being typed or picked on a card is for the member it had: never for another that has it now.
+        if writes is not None and writes is self.writes and (writes in gone or writes.member.name != written):
+            self.stop_writing(keep=False)
+        if listed is not None and listed is self.listed and (listed.back in gone or listed.back.member != lists):
+            listed.shut()
         for card in gone:
             if self.moves is not None:
                 self.moves.settle(card)  # it is not there to be moved any further
