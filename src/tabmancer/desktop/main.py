@@ -312,6 +312,7 @@ SAID_MS = 7000  # how long Bit says what a key did before it says who acts again
 REST_S = 7  # seconds the bubble says this window acts (the others stay up while they are true: keys do nothing then)
 BITS_WORDS = (ACTS_THERE, NONE_ACTS, NAMELESS_REST)  # what stays in the bubble till it changes, or a click on Bit
 AFTER_OPEN_MS = 5000  # the sessions read again this soon after tabs opened: they show open by then
+TICKED_MENU = "{} ticked sessions"  # its heading on one of several ticked rows
 MENU_TITLE = 48  # a right-click menu's heading: the title clipped to this
 SEVERITY = {"warning": look.AMBER, "error": look.RED}  # how loud what Bit says is (actions.Note's)
 MENUS = {"Pick and open": "&Open", "Keep the list tidy": "&Tidy", "Work with a session": "&Session",
@@ -1471,7 +1472,7 @@ class MainWindow(QMainWindow):
         why = {button: self.why_not(button) for button, _, _ in (*BUTTONS, *TEAM_BUTTONS)}
         why["r"] = self.why_not("r")
         self.drawer.set_in_space(self.in_canvas_space())
-        self.drawer.ticked = frozenset(self.selected)  # what its Enter opens
+        self.drawer.ticked = frozenset(self.ticks())  # what its Enter opens
         self.drawer.set(self.snap, key or None, found, why)
         extras: list[tuple[str, str, str]] = []
         session = self.snap.sessions.get(key) if self.snap is not None and key else None
@@ -1557,21 +1558,43 @@ class MainWindow(QMainWindow):
     def run_key(self, key: str) -> None:
         """A drawer's button: the window's own action for its key, as the menu runs it."""
         action = self.actions_by_key.get(key)
-        if action is not None and action.isEnabled():
+        if action is None or not action.isEnabled():
+            return
+        if key == "Enter" and self.picked_team() is None:
+            action.trigger()  # the drawer's says how many it opens: all the ticked
+        else:
             self.as_picked(action.trigger)
 
     def as_picked(self, act: Callable[[], object]) -> None:
         """Done to the one picked, whose name the button or the menu stands under, wherever the keys are."""
-        self.for_pick = True
+        was, self.for_pick = self.for_pick, True
         try:
             act()
         finally:
-            self.for_pick = False
+            self.for_pick = was
+
+    def ticks(self) -> set[str]:
+        """The ticked sessions that what is done now is for. None in Space, where no tick is seen; from a row's menu
+        or a button under its name, only when that row is one of them."""
+        if self.in_canvas_space():
+            return set()
+        if self.for_pick:
+            own = self.tick_ids(self.picked_now())
+            return self.selected if own and own <= self.selected else set()
+        return self.selected
+
+    def ticked_menu(self) -> int:
+        """How many ticked sessions the picked row's menu is for; 0: for that row alone."""
+        was, self.for_pick = self.for_pick, True
+        ticks, self.for_pick = self.ticks(), was
+        return len(ticks) if ticks > self.tick_ids(self.picked_now()) else 0
 
     def pick_menu(self, at: QPoint) -> None:
         """A card or a row right-clicked (picked by it), or the menu key: the drawer's buttons for it as a
-        menu at this place, each with its key, greyed as there and saying why."""
-        offered = self.drawer.offered
+        menu at this place, each with its key, greyed as there and saying why. On one of several ticked rows it is
+        for all of those, and says how many."""
+        many = self.ticked_menu()
+        offered = self.drawer.offered_ticked(self.snap) if many and self.snap is not None else self.drawer.alone
         if not offered:
             return
         if self.popup is not None:
@@ -1579,7 +1602,7 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.setToolTipsVisible(True)
-        title = menu.addAction(self.pick_name().replace("&", "&&"))
+        title = menu.addAction(TICKED_MENU.format(many) if many else self.pick_name().replace("&", "&&"))
         title.setEnabled(False)
         menu.addSeparator()
         for key, words in offered:
@@ -1590,7 +1613,7 @@ class MainWindow(QMainWindow):
             item.setToolTip(why or "")
         snap = self.snap
         picked = self.picked_now()
-        session = snap.sessions.get(picked) if snap is not None and picked else None
+        session = snap.sessions.get(picked) if snap is not None and picked and not many else None
         if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
             profiles = accounts.claude_profiles()
             if len(profiles) >= 2:
@@ -1629,7 +1652,7 @@ class MainWindow(QMainWindow):
     def menu_chose(self, item: QAction) -> None:
         key = item.data()
         if isinstance(key, str):
-            self.run_key(key)
+            self.as_picked(partial(self.run_key, key))
 
     def popup_gone(self) -> None:
         if self.popup is self.sender():  # not a newer one
@@ -1944,12 +1967,12 @@ class MainWindow(QMainWindow):
         self.engine.handover(session, "transcript", target_cli=target_cli)
 
     def chosen(self) -> list[Session]:
-        """The ticked sessions, or else the one picked (none for a team's card). In Space no tick is seen: the one picked."""
+        """The ticked sessions (ticks), or else the one picked (none for a team's card)."""
         snap = self.snap
         if snap is None:
             return []
-        if self.selected and not self.in_canvas_space():
-            return [snap.sessions[sid] for sid in self.selected if sid in snap.sessions]
+        if ticks := self.ticks():
+            return [snap.sessions[sid] for sid in ticks if sid in snap.sessions]
         session = snap.sessions.get(self.picked_now())
         return [session] if session is not None else []
 
@@ -2054,7 +2077,7 @@ class MainWindow(QMainWindow):
         if self.rail.projects.hasFocus():
             self.hide_project()
             return
-        ticked = bool(self.selected) and not self.in_canvas_space()
+        ticked = bool(self.ticks())
         state = self.team_at_hand(panel_else=False) if not ticked else None
         if state is not None and (self.keys_on_team() or VM.members_open(state, snap.sessions)):
             self.close_team(state)  # the keys on the Teams panel: its team's x (none open: it says so)
@@ -2654,9 +2677,9 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if snap is None:
             return
-        in_space = self.in_canvas_space()
+        in_space, ticks = self.in_canvas_space(), self.ticks()
         team = self.picked_team()
-        if team is not None and (in_space or not self.selected):
+        if team is not None and not ticks:
             state = snap.team_states.get(team)
             if (self.workspace_mode == "canvas" and state is not None
                     and (not VM.members_open(state, snap.sessions) or in_space)
@@ -2666,14 +2689,10 @@ class MainWindow(QMainWindow):
             self.show_teams()
             self.teams.space.focus(team)
             return
-        if in_space:
-            session = snap.sessions.get(self.picked_now())
-            chosen = [session] if session is not None else []
-        else:
-            chosen = self.chosen()
+        chosen = self.chosen()
         if not chosen:
             self.say("Pick a session first, or tick some with Space.")
-        elif (in_space or not self.selected) and chosen[0].status is Status.RUNNING:
+        elif not ticks and chosen[0].status is Status.RUNNING:
             self.opener.go_to(chosen[0])
         else:
             for item in chosen:

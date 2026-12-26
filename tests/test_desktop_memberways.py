@@ -67,7 +67,7 @@ def test_a_key_is_for_the_member_clicked(ways, key, did):
     assert ways.did == [(did, ways.sid)]
 
 
-@pytest.mark.parametrize("key, did", [("s", "summary"), ("h", "hand over"), ("x", "hide"), ("f", "pin"), ("Enter", "go to")])
+@pytest.mark.parametrize("key, did", [("s", "summary"), ("h", "hand over"), ("f", "pin"), ("Enter", "go to")])
 @pytest.mark.parametrize("clicked", [False, True])
 def test_a_right_click_is_the_members_menu_and_does_it_to_the_member(ways, key, did, clicked):
     if clicked:  # its team is eased onto by now
@@ -75,7 +75,7 @@ def test_a_right_click_is_the_members_menu_and_does_it_to_the_member(ways, key, 
     ways.space.setFocus()
     ways.shown.member_menu(ways.team, ways.sid, QPoint(30, 30))
     keyed = {item.data(): item for item in ways.shown.popup.actions() if item.data()}
-    assert ways.shown.popup.actions()[0].text() == ways.shown.pick_name() and not {"a", "g", "Del"} & keyed.keys()
+    assert ways.shown.popup.actions()[0].text() == ways.shown.pick_name() and not {"a", "g", "Del", "x"} & keyed.keys()  # open: no Hide
     keyed[key].trigger()
     assert ways.did == [(did, ways.sid)]
 

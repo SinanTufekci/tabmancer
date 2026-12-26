@@ -691,6 +691,53 @@ def test_the_menu_opens_pins_and_hides_the_row_and_x_lists_the_hidden_ones(qapp,
     assert saved_marks()["hidden"] == [] and "mobile" in listed.rows()
 
 
+def test_the_menu_of_a_row_is_for_that_row_or_for_all_the_ticked_when_it_is_one_of_them(qapp, shown, listed,  # noqa: F811
+                                                                                        monkeypatch):
+    asked = recorded(monkeypatch)
+    for one in ("web-app", "docs"):
+        listed.go(one)
+        press(shown, "Space")
+
+    def act(key: str, pressed: str) -> list[str]:
+        said = [name for name, *_ in listed.menu(key)]
+        next(item for item in shown.popup.actions() if item.data() == pressed).trigger()
+        if shown.popup is not None:
+            shown.popup.close()
+        settled(qapp, shown)
+        return said
+
+    said = act("mobile", "f")  # not one of them: only itself
+    assert not any("ticked" in words for words in said) and saved_marks()["pinned"] == ["mobile"]
+    said = act("web-app", "f")
+    assert said[0] == "2 ticked sessions" and [words.split("\t")[0] for words in said if words][1:] == ["Open 2", "Pin 2", "Hide 2"]
+    assert sorted(saved_marks()["pinned"]) == ["docs", "mobile", "web-app"]
+    assert any(words.startswith("Unpin 2") for words, *_ in listed.menu("docs"))
+    shown.popup.close()
+    act("mobile", "x")
+    assert saved_marks()["hidden"] == ["mobile"]
+    act("data", "Enter")
+    assert [{one.session_id for one in opened} for opened in asked["opened"]] == [{"data"}]
+    assert shown.selected == {"web-app", "docs"}
+    act("docs", "Enter")
+    assert {one.session_id for one in asked["opened"][-1]} == {"web-app", "docs"}
+
+
+def test_the_previews_buttons_say_how_many_they_are_for(qapp, shown, listed, monkeypatch):  # noqa: F811
+    recorded(monkeypatch)
+    for one in ("web-app", "docs"):
+        listed.go(one)
+        press(shown, "Space")
+    listed.go("web-app")
+    said = dict(shown.drawer.offered)
+    assert (said["Enter"], said["f"], said["x"]) == ("Open 2", "Pin 2", "Hide 2")
+    listed.go("mobile")
+    said = dict(shown.drawer.offered)
+    assert (said["Enter"], said["f"], said["x"]) == ("Open 2", "Pin", "Hide")
+    shown.run_key("x")
+    settled(qapp, shown)
+    assert saved_marks()["hidden"] == ["mobile"]
+
+
 def test_the_menu_key_opens_the_picked_rows_menu(shown, listed):
     listed.go("web-app")
     menu_key(focused())

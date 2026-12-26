@@ -240,6 +240,7 @@ class Drawer(QScrollArea):
         self.modes: Mapping[str, Mode] = {}  # how a session opens, where m changed it (the window's)
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked in the window: Enter opens them
         self.offered: list[tuple[str, str]] = []  # the buttons shown: (key, words)
+        self.alone: list[tuple[str, str]] = []  # the same with nothing ticked: what its row's menu offers
         self._primary_key = "Enter"
         self.made: list[Act] = []  # their buttons, in that order
         self._extra_actions: list[tuple[str, str, str]] = []
@@ -616,8 +617,13 @@ class Drawer(QScrollArea):
         self.enter.say(plain_words(view.enter), next((c for _, c in ((w, look.colour_of(s)[0]) for w, s in view.enter)
                                                       if c == look.AMBER), look.MUTED))
         self.enter_box.setVisible(bool(self.enter.words))
-        row = footer.row(snap.sessions.values(), None, session, len(self.ticked), members)
-        self.offer(self.offered_for(snap, row, pinned=session.session_id in snap.pinned, at_limit=VM.at_limit(session)))
+        row = footer.row(snap.sessions.values(), None, session, 0, members)
+        alone = self.offered_for(snap, row, pinned=session.session_id in snap.pinned, at_limit=VM.at_limit(session))
+        said = dict(self.offered_ticked(snap)) if self.ticked else {}
+        if said and session.session_id not in self.ticked:  # Pin and Hide are for the one it is about
+            said = {"Enter": said["Enter"]}
+        self.offer([(key, said.get(key, words)) for key, words in alone])
+        self.alone = alone
         can_rename = (
             member is None
             and session.cli == "claude"
@@ -837,7 +843,14 @@ class Drawer(QScrollArea):
             out.append((key, said))
         return out
 
+    def offered_ticked(self, snap: DashSnapshot) -> list[tuple[str, str]]:
+        """What can be done to all the ticked at once, and to how many."""
+        many = len(self.ticked)
+        return [("Enter", f"Open {many}"), ("f", f"{'Unpin' if self.ticked <= set(snap.pinned) else 'Pin'} {many}"),
+                ("x", f"Hide {many}")]
+
     def offer(self, offered: list[tuple[str, str]], *, primary_key: str = "Enter") -> None:
+        self.alone = offered
         if (offered, primary_key) != (self.offered, self._primary_key):
             while self.grid.count():
                 gone = self.grid.takeAt(0).widget()
@@ -851,7 +864,7 @@ class Drawer(QScrollArea):
                 quiet = key in QUIET_KEYS
                 made = Act(words, key, primary=key == primary_key, quiet=quiet)
                 made.setObjectName("drawerbutton")
-                glyph = UNPIN if key == "f" and words == "Unpin" else ICONS.get(key, "")
+                glyph = UNPIN if key == "f" and words.startswith("Unpin") else ICONS.get(key, "")
                 if glyph and icon_family() and not quiet:
                     self.pictures[made] = glyph_icon(glyph, look.TEXT, look.DIM)
                     made.setIcon(self.pictures[made])
