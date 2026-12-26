@@ -334,17 +334,20 @@ class TeamKeys:
 
     # --- the dashboard's: a message for a member, members joining a team at work ----------------------
 
-    def tell_team(self, name: str, to: str, message: str) -> None:
+    def tell_team(self, name: str, to: str, message: str) -> bool:
         """A message for a team's member (its lead, or the peer the goal concerns): typed into its tab once
-        it waits for you, as c types into one; a closed one opens with it."""
+        it waits for you, as c types into one; a closed one opens with it. False, and said, with the message on the
+        clipboard, when the team is gone by now."""
         surface = cast("Dashboard", self.surface)
         team = teams.load().get(name)
-        if team is None:
-            return
-        member = next((m for m in team.members if team.session_name(m).casefold() == to.casefold()), None)
-        member = member or team.lead or (team.members[0] if team.members else None)
-        if member is None:
-            return
+        member = None
+        if team is not None:
+            member = next((m for m in team.members if team.session_name(m).casefold() == to.casefold()), None)
+            member = member or team.lead or (team.members[0] if team.members else None)
+        if team is None or member is None:
+            surface.put_on_clipboard(message)
+            self.say(f"There is no team {name} any more, so nothing was sent. The message is on the clipboard.", 12, "warning")
+            return False
         who = team.session_name(member)
         session = surface.member_session(name, member.name)
         if session is None or session.exit is not Exit.RUNNING:

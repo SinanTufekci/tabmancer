@@ -2688,7 +2688,8 @@ class MainWindow(QMainWindow):
         clipboard."""
         if isinstance(made, TellTeam):
             if self.front.types_in([], made.message):  # the terminal's Tell: typed in once it waits, a closed one opens
-                self.front.team_keys().tell_team(made.team, made.to, made.message)
+                if not self.front.team_keys().tell_team(made.team, made.to, made.message):
+                    self.drafts.give_back()
                 return
             self.tell_note(actions.Note(TELL_ELSEWHERE.format(team=made.team, to=made.to), "warning", 14))
             return

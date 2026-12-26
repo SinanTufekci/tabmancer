@@ -31,6 +31,7 @@ from tabmancer.desktop import frame, main
 from tabmancer.desktop.handover import HandoverDialog
 from tabmancer.desktop.teamkeysdialogs import AddMembersDialog, GoalDialog
 from tabmancer.sessions import Exit
+from tabmancer.teamforms import TellTeam
 
 SHOP = "shop"  # the demo's team: lead, api, ui, tests, every one open, all Claude Code (no team bus)
 
@@ -337,3 +338,15 @@ def test_h_alone_on_a_member_asks_how_and_the_engines_way_writes(qapp, window, m
     shown.front.hand_over(ui)  # teamkeys' Surface.hand_over: asked first
     shown.front.hand_over(ui, "transcript")  # the engine's, the way given: written, never asked again
     assert asked == [(ui.session_id, None)] and written == [(ui, "transcript")]
+
+
+def test_a_message_for_a_team_gone_meanwhile_is_not_lost(qapp, window, monkeypatch):
+    shown, copied = window(), []
+    monkeypatch.setattr(shown.front, "types_in", lambda *_a: True)
+    keys = shown.front.team_keys()
+    monkeypatch.setattr(keys.surface, "put_on_clipboard", copied.append)
+    monkeypatch.setattr(shown.front, "team_keys", lambda: keys)
+    shown.drafts.start({"team": "Handle refunds"}, {})
+    shown.team_made(TellTeam("gone", "gone-lead", "Handle refunds too"))
+    assert copied == ["Handle refunds too"] and shown.drafts.words == {"team": "Handle refunds"}
+    assert "no team gone any more, so nothing was sent" in said(shown)
