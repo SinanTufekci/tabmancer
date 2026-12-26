@@ -56,6 +56,17 @@ def test_a_gist_is_the_summary_else_the_first_sentence(text, summary, said):
     assert gist(message(text, summary=summary)) == said
 
 
+def test_an_unended_title_code_takes_no_more_than_its_line():
+    assert spacetalk.clean("before\x1b]0;my title\nThe report.\nLine 3") == "before\nThe report.\nLine 3"
+    assert spacetalk.clean("\x1b]0;title\x07All of it") == "All of it"
+
+
+def test_a_very_long_line_is_not_looked_at_to_its_end(monkeypatch):
+    seen = []
+    monkeypatch.setattr(spacetalk, "_UNDER", SimpleNamespace(sub=lambda _new, line: seen.append(len(line)) or line))
+    assert len(gist(message("__a " * 20_000))) <= spacetalk.GIST and max(seen) <= spacetalk.LOOKED
+
+
 def test_a_long_first_sentence_is_cut_at_a_word():
     said = gist(message("word " * 100))
     assert len(said) <= spacetalk.GIST and said.endswith("word…")

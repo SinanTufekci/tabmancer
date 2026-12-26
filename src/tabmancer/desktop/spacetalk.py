@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 Pairs = tuple[tuple[str, str], ...]
 TALK_CARD = "talk:"  # before two dots' keys, in what the Preview shows
 GIST = 150  # a gist's letters at most
+LOOKED = 2_000  # letters of a line looked at for its first sentence
 SHORT = 14  # a first sentence shorter than this ('Done.') takes the next along
 NOTE_WIDE, NOTE_PAD = 268.0, 9.0
 FAR, STEP = 14.0, 24.0  # the note's nearest side from the pointer; between two places tried for it
@@ -43,7 +44,7 @@ _CODE = re.compile(r"`{1,3}([^`]+)`{1,3}")
 # Only a pair round words, with room outside it: 'tests/*.py', 'a*b*c' and '__init__' are left as they are
 _STRONG = re.compile(r"(?<!\S)(\*{1,3})(?![\s*])([^*]*[^\s*])\1(?=[.,;:!?)…]*(?:\s|$))")
 _UNDER = re.compile(r"(?<!\S)(__)(?!\w+__)(?=\S)(.*?\S)__(?=[.,;:!?)…]*(?:\s|$))")
-_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\^_])")
+_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[@-Z\\^_])")
 _UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # and what turns a line about
 _ACCENTS = re.compile("([\u0300-\u036f]{3})[\u0300-\u036f]+")
 NO_WORDS = "no words"
@@ -58,7 +59,7 @@ def gist(m: Message, most: int = GIST) -> str:
     """The summary its sender gave it, else its first sentence (the next one too after a very short one), cut at a word."""
     words = " ".join(clean(m.summary).split())
     if not words:
-        lines = [" ".join(_UNDER.sub(r"\2", _STRONG.sub(r"\2", _CODE.sub(r"\1", _LEADS.sub("", line)))).split()) for line in clean(m.text).splitlines()]
+        lines = [" ".join(_UNDER.sub(r"\2", _STRONG.sub(r"\2", _CODE.sub(r"\1", _LEADS.sub("", line[:LOOKED])))).split()) for line in clean(m.text).splitlines()]
         parts = [part for line in lines if line for part in _END.split(line)]
         words = parts[0] if parts else ""
         for part in parts[1:]:
