@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **The bars of the window are drawn anew.** Above are three small ones: those who need you with their own faces and the
+  counts, then Space, Table, Board and Live a click each, then your limits. Below is a short one of pictures that say their word under
+  the pointer. The bars grow and shrink smoothly, and orange is only for what you ticked.
+- **Your limits say what they are.** Each CLI stands there by its name, and each line says `5-hour` or `weekly`. One that is
+  nearly full says when it starts anew. In a narrow window the coloured blocks go first; a name or a window's word never does.
+- The sessions ticked are a short `7 ticked` in the bar below, `Open them` under the pointer, with an `×` that unticks them.
+  The account's address is in the tip of Claude's limits (and in `A`).
+- **`Enter` twice opens a closed team in the List.** The first press says how many sessions that is and, when it was closed for
+  long, what it costs; one press opened them all. `Focus in Teams` on a closed team no longer starts it.
+- In Up next a single session's question is white, as everywhere else; it was red, which is for what needs your OK.
+- Space: the minimap no longer covers a team's name.
+
 ## 0.5.0
 
 **From 0.3.5 or older, update by hand this once**, as 0.4.0 says below: do not press its "Update now".

@@ -56,7 +56,7 @@ session to finish, asked for in both, is handed over once.
 
 ### Another account
 
-`A` (or a click on the account in the top bar) lists the Claude accounts you have used, with their
+`A` (in the classic window a click on the account in the top bar too) lists the Claude accounts you have used, with their
 plans. There are two ways to use more than one.
 
 **Switch account: one at a time.** Pick an account and press `Enter`: Claude Code's own sign-in opens
@@ -164,8 +164,8 @@ On the **Board** a team is one band across **Waiting for you** and **Open now**:
 what it wants and for how long, on the right the others by their faces. A lone session is a band on the side it belongs
 to. Who has waited longest stands first, one that needs your OK before one that asks and that before one whose turn is over;
 a simple question has its answers there as buttons. **To continue** stands beside them, and **Done** is a shelf of small faces at the
-edge: a click opens it. Under each heading stands what it counts; a click on a number narrows the Board to it, and again shows all. The top bar shows what the list is
-narrowed to and how many sessions are ticked as pills.
+edge: a click opens it. Under each heading stands what it counts; a click on a number narrows the Board to it, and again shows all. The top bar says what the list is
+narrowed to, the bar below how many sessions are ticked.
 
 ## Keys
 
@@ -245,9 +245,16 @@ the front, to paste. Team members keep their names, since the team finds them by
 ## Space
 
 Space is the window's first view (`v` switches between it and the List): every open session is a
-small face, and what they have to do with each other is drawn between them. The button beside the switch in the
-bar above says what is shown, `Live only` or `All nodes`: a click adds the closed ones, as outlines
-with their eyes shut, or takes them away.
+small face, and what they have to do with each other is drawn between them.
+
+**The bars** say the same in Space and in the List. Above on the left are the menu and those who need you, with their own
+faces, then how many are open and how many stopped at a limit; a click on a number goes to the next one that needs you, shows
+the open ones, or continues the stopped. In the middle you go to Space, the Table, the Board or Live, and the sleeping face
+beside them adds the closed sessions to Space or takes them away. On the right are your plan's limits, a CLI by its name with its
+`5-hour` and its `weekly` window and how much of each is used; one that is nearly full says when it starts anew, the others
+when the pointer is on them, and a click opens the stats. The bar below has a picture for each: a new session, a new team,
+search, the stats and Wrapped, and says its word under the pointer. With sessions ticked it says how many first: a click there opens
+them, `×` unticks them. Beside it are the zoom, Fit and Physics.
 
 - **A face** is round for Claude Code, square for Antigravity and six-sided for Codex, in its team's colour;
   a lead is larger, with a captain's hat. A member wears what it does, told from its name or from what it was given to do: a
