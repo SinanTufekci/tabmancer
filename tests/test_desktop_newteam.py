@@ -277,7 +277,7 @@ def test_ctrl_g_shows_what_the_member_is_told(qapp, world, opened):
     dialog.members.setTextCursor(cursor)
     ctrl(dialog.members, Qt.Key.Key_G)
     [shown] = dialog.findChildren(newteam.RoleDialog)
-    assert "What checkout-api is told" in text_of(shown.heading)
+    assert shown.windowTitle() == "What checkout-api is told"
     assert "endpoints" in shown.role.toPlainText()
     key(shown.role, Qt.Key.Key_Escape)
     assert closed(shown)

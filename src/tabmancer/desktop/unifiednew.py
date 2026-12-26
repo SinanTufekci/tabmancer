@@ -44,9 +44,9 @@ from .crewview import GoalCard, ModeSwitch, ProjectsCard, TeamStage, WideAct
 from .formparts import screen_room, scroll_area
 from .graphspace import TINTS
 from .house import House, scroll_qss, words
+from .memberrole import RoleDialog
 from .naming import NameDialog
 from .newsession import IMPROVE, QUOTA, ROUTE, SEVERITY, SPIN_MS, Asker, Improving, put_improved, quota_now
-from .newteam import RoleDialog
 
 SESSION_MODE, TEAM_MODE = "session", "team"
 WIDE, TALL = 1200, 760  # the window at its best
@@ -1113,7 +1113,7 @@ class UnifiedNewDialog(House):
         if isinstance(found, Note):
             self.say(found)
         elif found is not None:
-            RoleDialog(self, *found).open()
+            RoleDialog(self, *found, self.crew.tint, self.accent).open()
 
     def show_keys(self) -> None:
         AllKeys(self, self.accent).open()
