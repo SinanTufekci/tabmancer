@@ -18,6 +18,7 @@
   buttons. Rows move only when something happens, and what you read stays where it is.
 - **Faces that say who does what.** The lead has a captain's hat, a member a helmet, goggles, a pencil or what else its
   work asks for, and puts it on as the work begins.
+- **A colour for each team, yours if you like.** Twelve to choose from, seen in the whole window before you take one.
 - **A Board with a band for each team.** Who wants you on the left, with what and for how long, who is at work on the right.
 - **One colour, one meaning.** Red needs you, white asks you, green is your turn, blue is at work, amber is to be
   continued: the same in Space, the List, the Board and the panels.

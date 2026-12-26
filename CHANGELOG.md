@@ -40,6 +40,10 @@
   safe. It is told from the member's name, else from what it was given to do; one whose work is not told keeps its own cap or band.
   Its eyes, its mark and its colour stay its own.
 - **The lead has a captain's hat**, in place of the antenna.
+- **You can choose a team's colour.** Right-click one of its faces or its name, `Colour`: twelve, each on its lead's face, and the
+  whole window shows the one you point at before you take it. In New team it is the small face beside the name. The team
+  keeps it after a restart and a handover; `Let tabmancer choose` gives it back. No colour is one that means a state.
+- Seven to twelve teams no longer share colours: there are twelve now, and each new team gets a free one.
 - **Work begins and ends with a movement of its own:** the helmet comes down and its lamp goes on, the goggles go over the eyes,
   the pencil comes from behind the ear and writes, the felt hat is lifted once the work is done. So a still picture says it
   too: at work it is worn one way, at rest another. A message makes a hat hop. With Reduce motion they stand still.

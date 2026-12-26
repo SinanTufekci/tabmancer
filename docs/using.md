@@ -256,6 +256,9 @@ with their eyes shut, or takes them away.
   takes the whole team along, `Alt` the lead alone. Put one down on another and only the one under it goes aside,
   to the nearest free spot. A new member comes up near its lead and moves nobody. `Tidy up` in the ground's menu
   lays everyone out afresh, only when you ask.
+- A team has a colour of its own, one of twelve. To choose it, right-click one of its faces or its name and pick `Colour`:
+  the window shows the one under the pointer until you take it or go back with `Esc`. In New team it is the small face
+  beside the name. `Let tabmancer choose` gives the choice back.
 - To tidy one team quickly, hover one of its faces, click `Arrange` and pick a shape: ring, fan, tree, row, column, grid
   or a loose cloud. It takes that shape at once and is not held in it: drag anyone on from there. `As it was`, or
   `Ctrl+Z`, puts it back.
