@@ -228,3 +228,26 @@ def test_the_pill_says_where_enter_opens_them(qapp, window):  # noqa: F811
     assert "· Enter opens them" in shown.pills.text()
     shown.set_view("live")
     assert "Enter in the Table opens them" in shown.pills.text()
+
+
+@pytest.mark.parametrize("mode", ["list", "space"])
+def test_g_on_a_member_is_for_its_team_whatever_team_space_is_on(qapp, window, monkeypatch, mode):  # noqa: F811
+    shown = window(workspace="canvas", view="table")
+    read(qapp, shown)
+    shown.canvas.set_mode(mode)
+    name, state = next(iter(shown.snap.team_states.items()))
+    member = next(s.session_id for key, s in state.sessions.items() if s is not None and key != state.team.ordered[0].name)
+    other = replace(state, team=replace(state.team, name="another"), sessions={})
+    shown.snap.team_states["another"] = other
+    asked: list = []
+    monkeypatch.setattr(main.teamkeysdialogs, "ask_goal", lambda _w, _a, _k, team, _m: asked.append(team.name))
+    if mode == "list":
+        shown.table.unfolded.add(name) if hasattr(shown.table, "unfolded") else None
+        shown.actions_by_key["E"].trigger()
+        assert shown.reveal(member) and shown.picked_now() == member
+        monkeypatch.setattr(shown.teams.space, "focus_on", lambda: "another")
+    else:
+        shown.pick_in_space(member)
+        assert shown.picked_now() == member
+    shown.actions_by_key["g"].trigger()
+    assert asked == [name]

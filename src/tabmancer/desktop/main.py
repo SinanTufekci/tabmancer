@@ -258,11 +258,11 @@ SPACE_KEYS = [
 ]
 CANVAS_STEPS = 50  # as many of those are kept
 PICK_MEMBER = "d and H act on a team's member: click one in the Teams panel (T), or pick its row in the Table."
-GOAL_PICK = "g changes a team's goal: pick its row, or click its name in the Teams panel (T)."
+GOAL_PICK = "g changes a team's goal: pick its row or a member's, or click its name in the Teams panel (T)."
 TEAMS_SAID = "The Teams panel: T again (or New team in its head) starts a new team."
 IN_SPACE = {  # the same said where Space fills the window and there is no Teams panel (say_where)
     PICK_MEMBER: "d and H act on a team's member: click its head in Space (v), or pick its row in the List (e unfolds a team).",
-    GOAL_PICK: "g changes a team's goal: pick its row, or click its name in Space (v).",
+    GOAL_PICK: "g changes a team's goal: pick its row or a member's, or click its name in Space (v).",
     TEAMS_SAID: "Your teams, in Space: T again (or + Team below) starts a new one.",
 }
 NEW_TEAM = "New team"  # in the Teams panel's head
@@ -2252,8 +2252,9 @@ class MainWindow(QMainWindow):
     def goal_key(self) -> None:
         """g: the team's goal in a box of several lines (teamkeysdialogs.ask_goal); saved, its lead told
         (TeamKeys.change_goal: over the team bus, or on the clipboard with you in its tab), as the terminal's
-        team view's g."""
-        state = self.team_at_hand()
+        team view's g. On a member, its team's."""
+        member = self.member_at_hand() if self.picked_team() is None and not self.keys_on_team() else None
+        state = member[0] if member is not None else self.team_at_hand()
         if state is None:
             self.say_where(GOAL_PICK)
             return
