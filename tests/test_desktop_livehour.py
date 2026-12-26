@@ -16,8 +16,8 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QWheelEvent
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QRegion, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -419,6 +419,55 @@ def test_the_pointer_is_told_the_minute_or_who_it_is(live):
     assert told("busy", at(ago(40))) is None  # it rested
     who = told("mine", shown.room().face + 40)
     assert who.title == "mine" and any("Shall I go on?" in line for line, _ in who.lines)
+
+
+@pytest.mark.parametrize("goes", ["out", "along"])
+def test_the_card_goes_from_the_screen_with_the_pointer(live, qapp, goes):
+    """It comes while the pointer rests: the next that is heard of the pointer may be that it is gone."""
+    shown = live()
+    at = spot_of(shown, "api-1", shown.times().at(ago(8)))
+    point(shown, at)
+    shown.tell_now()
+    qapp.processEvents()
+    card, painted = shown.box_told(), []
+    assert not card.isEmpty()
+
+    class Paints(QObject):
+        def eventFilter(self, _one, event) -> bool:
+            if event.type() == QEvent.Type.Paint:
+                painted.append(event.region())
+            return False
+
+    paints = Paints()
+    shown.viewport().installEventFilter(paints)
+    if goes == "out":
+        qapp.sendEvent(shown.viewport(), QEvent(QEvent.Type.Leave))
+    else:
+        point(shown, at + QPoint(30, 0))
+    qapp.processEvents()
+    again = QRegion()
+    for region in painted:
+        again += region
+    assert (QRegion(card) - again).isEmpty()
+
+
+def test_a_name_in_the_line_of_what_you_missed_lights_its_messages_at_once_or_not_at_all(live):
+    said = (H.Said(ago(30), "mine", "api-1", "It is up"),)
+    away = H.Away(ago(41), ago(2), (H.Missed("mine", ago(4), H.WAITING),))
+    shown = live(hour=the_hour(said=said, away=away))
+
+    def as_it_should_be() -> bool:
+        before = shown.viewport().grab().toImage()
+        shown.redraw()
+        return before == shown.viewport().grab().toImage()
+
+    assert as_it_should_be()
+    key, box = shown.told[0]
+    assert key == "mine"
+    point(shown, box.center().toPoint())
+    assert as_it_should_be()
+    point(shown, QPoint(5, 5))
+    assert as_it_should_be()
 
 
 def test_the_card_stays_inside_the_view():
