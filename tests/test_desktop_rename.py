@@ -19,7 +19,8 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_desktop_front import busy_one, read, taking
@@ -27,8 +28,8 @@ from test_desktop_handover import closed_one, until
 
 from tabmancer import claudeupdate, demo, launch, rename, shutdowns
 from tabmancer.desktop import frame, look
-from tabmancer.desktop.formparts import keys_html
-from tabmancer.desktop.naming import NameDialog
+from tabmancer.desktop.house import Act
+from tabmancer.desktop.naming import NameDialog, Whose
 
 MAIN = threading.main_thread()
 
@@ -107,11 +108,15 @@ def test_r_asks_a_closed_sessions_name_and_renames_it_on_a_thread(qapp, window, 
     assert shown.board.reveal(session.session_id)
     press_r(qapp, shown)
     asked = name_dialog_of(shown)
-    assert asked.heading.text() == look.span(rename.heading(session), f"bold {look.TEXT}")
+    assert asked.windowTitle() == rename.heading(session) and asked.findChild(Whose).session is session
     assert asked.line.text() == asked.line.selectedText() == session.title and asked.focusWidget() is asked.line
-    assert asked.about.isHidden() and asked.keys.text() == keys_html([("Enter", rename.enter_words(session)),
-                                                                       ("Esc", "cancel")])
+    assert asked.now.text() == "That is its name now." and asked.about.text() == "in Claude Code's own list too"
+    assert [(made.text(), made.key) for made in asked.findChildren(Act)] == [("Cancel", "Esc"), ("Rename", "Enter")]
     QTest.keyClicks(asked.line, "Fresh name")
+    assert asked.now.text() == "It is called Fresh name from now on."
+    held = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, "\r", True)
+    QApplication.sendEvent(asked.line, held)  # one held since before the window came answers nothing
+    assert asked.isVisible()
     QTest.keyClick(asked.line, Qt.Key.Key_Return)
     assert no_name_dialog(shown)
     until(qapp, lambda: shown.bit_line.text() == rename.renamed_note("Fresh name").words)
@@ -130,9 +135,8 @@ def test_r_hands_an_open_session_the_command_to_paste_into_its_tab(qapp, window,
     assert shown.board.reveal(session.session_id)
     press_r(qapp, shown)
     asked = name_dialog_of(shown)
-    assert not asked.about.isHidden() and rename.OPEN_WORDS in asked.about.text()
-    assert asked.keys.text() == keys_html([("Enter", "copy /rename and go to its tab, to paste"), ("Esc", "cancel")])
     asked.line.setText("  Other  ")
+    assert asked.now.text() == f"{rename.OPEN_WORDS} Enter copies /rename and goes to its tab, to paste."
     QTest.keyClick(asked.line, Qt.Key.Key_Return)
     told = rename.open_told(session, "Other")
     assert QApplication.clipboard().text() == "/rename Other" and went == [session]
@@ -164,7 +168,9 @@ def test_r_refuses_what_cannot_be_renamed_and_does_nothing_unasked(qapp, window,
         asked = name_dialog_of(shown)
         if answer == "none":
             asked.line.clear()
-        QTest.keyClick(asked.line, Qt.Key.Key_Escape if answer == "esc" else Qt.Key.Key_Return)
+            QTest.keyClick(asked.line, Qt.Key.Key_Return)  # no name yet: it stays, and says so
+            assert asked.isVisible() and asked.now.text() == "Still needed: a name." and not asked.go.isEnabled()
+        QTest.keyClick(asked.line, Qt.Key.Key_Return if answer == "same" else Qt.Key.Key_Escape)
         qapp.processEvents()
         assert no_name_dialog(shown)
     shown.renamer.settle()

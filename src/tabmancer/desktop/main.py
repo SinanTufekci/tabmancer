@@ -129,6 +129,7 @@ from .. import viewmodel as VM
 from ..bgjobs import Job
 from ..config import NOT_SAVED, UI_TRIES, Busy
 from ..keys import KEYS, MONITOR_KEYS
+from ..launch import Mode
 from ..sessions import Exit, Session, Status, folder_key, unreadable_words
 from ..store import DAYS, DashboardStore, DashSnapshot, Read
 from ..teamforms import JoinTeam, TellTeam
@@ -170,7 +171,7 @@ from .graphspace import TeamsSpace
 from .listanswers import ListAnswers
 from .livedot import LiveDot
 from .loading import Loading, transcripts_words
-from .naming import NameDialog, PromptDialog, Renamer
+from .naming import PromptDialog, RenameDialog, Renamer, WorkspaceDialog
 from .opening import Opener
 from .rail import Rail, TokensPanel
 from .shows import hues
@@ -2925,9 +2926,7 @@ class MainWindow(QMainWindow):
             self.say_note(refused, 6, "warning")
             return
         self.naming = session
-        asked = NameDialog(self, rename.heading(session), session.title, rename.PLACEHOLDER,
-                           (("Enter", rename.enter_words(session)), ("Esc", "cancel")), self.accent,
-                           rename.OPEN_WORDS if session.exit is Exit.RUNNING else "")
+        asked = RenameDialog(self, session, self.accent)
         asked.named.connect(self.rename_to)
         asked.open()
 
@@ -2973,8 +2972,8 @@ class MainWindow(QMainWindow):
             self.tell_note(workspacewords.tick_first_note())
             return
         self.workspace_from = chosen
-        asked = NameDialog(self, workspacewords.name_heading(len(chosen)), "", workspacewords.PLACEHOLDER,
-                           workspacewords.NAME_KEYS, self.accent)
+        fresh = {s.session_id for s in chosen if self.opener.modes.get(s.session_id) is Mode.NEW}
+        asked = WorkspaceDialog(self, chosen, fresh, workspaces.load(UI_TRIES), self.accent)
         asked.named.connect(self.save_workspace_as)
         asked.open()
 

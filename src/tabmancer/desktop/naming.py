@@ -1,75 +1,144 @@
-"""r in the window: a name asked for as the terminal dashboard's NamePrompt asks it (NameDialog: a heading,
-one line to type it in with the old name there and picked, so typing replaces it, and the keys at its foot),
-and a closed session renamed off the window's thread (Renamer: rename.rename runs /rename in it once). What
+"""r in the window: a name asked for in the small windows' frame (NameDialog; RenameDialog for a session's, and
+WorkspaceDialog for w's), and a closed session renamed off the window's thread (Renamer: rename.rename runs /rename in it once). What
 r says is rename.py's, the terminal dashboard's words. p asks for a prompt in the small windows' frame, with the
 session it is for (PromptDialog), in prompting.py's words."""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QKeyEvent, QPainter, QShowEvent
-from PySide6.QtWidgets import QDialog, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QWidget
 
-from .. import clis, errorlog, prompting, rename
-from ..sessions import Session, read_session
+from .. import clis, errorlog, prompting, rename, workspaces, workspacewords
+from ..sessions import Exit, Session, read_session
 from ..tokens import human
+from ..workspaces import Workspace
 from . import look
-from .formparts import keys_html
-from .handover import label
-from .house import Card, House, face_of, head, page, say
+from .house import Card, Cell, Col, Field, House, Line, Rows, entry, face_of, head, page, say
 
 
-class NameDialog(QDialog):
-    """Enter with a name closes it and says the name (named, once); Esc, or Enter on nothing, closes it with
-    none said. about: a muted line under the heading. Window-modal and never waited on (open(), not exec())."""
+class NameDialog(House):
+    """A name asked for in one line, the old one there and picked, so typing replaces it. Enter with a name closes it and
+    says the name (named, once); on nothing it stays, saying what is needed; Esc closes it with none said. keys: Enter's
+    word first (its button's). Window-modal and never waited on (open(), not exec())."""
 
     named = Signal(str)
 
     def __init__(self, parent: QWidget, heading: str, value: str, placeholder: str,
-                 keys: Iterable[tuple[str, str]], accent: str, about: str = "") -> None:
-        super().__init__(parent)
+                 keys: Iterable[tuple[str, str]], accent: str, about: str = "", *, bit: str = "yes",
+                 wide: int = 560) -> None:
+        super().__init__(parent, heading, about, bit=bit, wide=wide, accent=accent)
         self.answered = False
-        self.setWindowTitle(heading)
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumWidth(560)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(18, 14, 18, 12)
-        box.setSpacing(8)
-        self.heading = label(look.span(heading, f"bold {look.TEXT}"), wrap=True)
-        box.addWidget(self.heading)
-        self.about = label(look.span(about, look.MUTED), wrap=True)
-        self.about.setVisible(bool(about))
-        box.addWidget(self.about)
-        self.line = QLineEdit(value)
-        self.line.setPlaceholderText(placeholder)
-        self.line.setFont(look.font(10))
-        self.line.returnPressed.connect(self.answer)
-        box.addWidget(self.line)
-        self.keys = label(keys_html(keys))
-        box.addWidget(self.keys)
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
-                           f"QLineEdit {{ color:{look.TEXT}; background:{look.BLACK}; border:1px solid {look.BORDER};"
-                           " border-radius:4px; padding:5px 8px; }"
-                           f"QLineEdit:focus {{ border-color:{accent}; }}")
+        self.does = next(iter(keys))[1]
+        self.top = self.add(Card())
+        self.line = entry(value, placeholder, accent=accent)
+        self.field = self.top.add(Field("Name", self.line, wide=60))
+        self.act("Cancel", "Esc", do=self.reject)
+        self.go = self.act(self.does[:1].upper() + self.does[1:], "Enter", "start", do=self.answer)
+        self.line.textChanged.connect(self.typed)
+        self.line.installEventFilter(self)
         self.finished.connect(self.deleteLater)
+        self.typed()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self.line.setFocus()
         self.line.selectAll()  # typing replaces the old name
 
+    def name(self) -> str:
+        """The name as it will be."""
+        return self.line.text().strip()
+
+    def typed(self) -> None:
+        """What Enter does with what is typed now."""
+        name = self.name()
+        self.go.setEnabled(bool(name))
+        words, ink = self.will(name) if name else ("Still needed: a name.", look.QUIET)
+        self.tell(words, ink, "")
+
+    def will(self, name: str) -> tuple[str, str]:
+        """What Enter does with this name, and its ink: here a line-up kept (New team's Ctrl+L)."""
+        return f"Kept as {name}: Ctrl+T comes to it from now on.", look.GREEN
+
     def answer(self) -> None:
-        if self.answered:
+        name = self.name()
+        if self.answered or not name:
             return
         self.answered = True
-        name = self.line.text().strip()
         self.accept()
-        if name:
-            self.named.emit(name)
+        self.named.emit(name)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Enter in the line answers, once a press (one held since before the window came is none)."""
+        if (watched is self.line and event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
+            if not event.isAutoRepeat():
+                self.answer()
+            return True
+        return super().eventFilter(watched, event)
+
+
+class RenameDialog(NameDialog):
+    """r: a session's name, the session it is for over it; an open one renames itself (rename.OPEN_WORDS)."""
+
+    def __init__(self, parent: QWidget, session: Session, accent: str) -> None:
+        self.session = session
+        super().__init__(parent, "Rename", session.title, rename.PLACEHOLDER, (("Enter", "rename"),), accent,
+                         "in Claude Code's own list too")
+        self.setWindowTitle(rename.heading(session))
+        self.top.layout().insertWidget(0, Whose(session))
+
+    def will(self, name: str) -> tuple[str, str]:
+        if name == self.session.title:
+            return "That is its name now.", look.QUIET
+        if self.session.exit is Exit.RUNNING:
+            return f"{rename.OPEN_WORDS} Enter copies /rename and goes to its tab, to paste.", look.AMBER
+        return f"It is called {name} from now on.", look.GREEN
+
+
+class WorkspaceDialog(NameDialog):
+    """w: the name of a workspace, and what it will open: a tab in each ticked session's folder, new (fresh: their ids)
+    or going on. A name one of yours has takes its place, said before it does (saved: yours, by name)."""
+
+    def __init__(self, parent: QWidget, sessions: list[Session], fresh: set[str], saved: Mapping[str, Workspace],
+                 accent: str) -> None:
+        self.sessions, self.saved = sessions, saved
+        super().__init__(parent, "Save as a workspace", "", workspacewords.PLACEHOLDER, workspacewords.NAME_KEYS, accent,
+                         "folders you open together", wide=600)
+        self.setWindowTitle(workspacewords.name_heading(len(sessions)))
+        held = self.add(Card("It opens", "the folders of the ticked sessions"))
+        self.rows = held.add(Rows((Col("", 150), Col("")), accent, most=6))
+        self.rows.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.rows.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.rows.fill([Line(str(i), (Cell(s.project, bold=True),
+                                      Cell("a new session" if s.session_id in fresh else "goes on where it was", look.QUIET)),
+                             face=face_of(s)) for i, s in enumerate(sessions)])
+
+    def name(self) -> str:
+        return workspaces.clean_name(self.line.text())
+
+    def typed(self) -> None:
+        super().typed()
+        name = self.name()
+        self.go.setText("Replace" if name in self.saved else "Save")
+        self.field.say(f"Saved as {name}: a few signs cannot be in a name."
+                       if name and name != self.line.text().strip() else "")
+        if self.isVisible():
+            self.fit()
+
+    def will(self, name: str) -> tuple[str, str]:
+        if name in self.saved:
+            return (f"Takes the place of the {name} you have, which opens {tabs(len(self.saved[name].entries))}.",
+                    look.AMBER)
+        return f"o opens {name} from now on: {tabs(len(self.sessions))}.", look.GREEN
+
+
+def tabs(count: int) -> str:
+    return f"{count} tab{'s' * (count != 1)}"
 
 
 class Whose(QWidget):

@@ -261,6 +261,7 @@ def test_ctrl_l_keeps_the_line_up_under_a_name(qapp, world, opened):
     ctrl(dialog.name, Qt.Key.Key_L)
     [asked] = dialog.findChildren(naming.NameDialog)
     asked.line.setText("api and screens")
+    assert asked.go.text() == "Keep" and asked.now.text() == "Kept as api and screens: Ctrl+T comes to it from now on."
     key(asked.line, Qt.Key.Key_Return)
     assert "api and screens" in dialog.form.lineups
     assert teams.saved_lineups()["api and screens"] == "api: endpoints\nui: screens"

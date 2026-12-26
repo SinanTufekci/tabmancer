@@ -25,8 +25,8 @@ from test_desktop_handover import until
 from tabmancer import claudeupdate, config, demo, launch, shutdowns, workspaces, workspacewords
 from tabmancer.config import config_dir
 from tabmancer.desktop import frame, look
-from tabmancer.desktop.formparts import keys_html
-from tabmancer.desktop.naming import NameDialog
+from tabmancer.desktop.house import Act
+from tabmancer.desktop.naming import NameDialog, WorkspaceDialog
 from tabmancer.desktop.workspacelist import WorkspacesDialog
 from tabmancer.launch import Mode
 from tabmancer.workspaces import Entry, Workspace
@@ -119,16 +119,43 @@ def test_w_saves_the_ticked_sessions_folders_as_m_set_them_under_the_name_given(
     shown.opener.modes[second.session_id] = Mode.NEW  # m on its row: a fresh session there
     shown.actions_by_key["w"].trigger()
     (asked,) = shown_of(shown, NameDialog)
-    assert asked.heading.text() == look.span(workspacewords.name_heading(2), f"bold {look.TEXT}")
+    assert asked.windowTitle() == workspacewords.name_heading(2) and asked.now.text() == "Still needed: a name."
+    ticked = [s for s in shown.snap.sessions.values() if s.session_id in shown.selected]
+    assert [tuple(cell.words for cell in line.cells) for line in asked.rows.lines()] == [
+        (s.project, "a new session" if s is second else "goes on where it was") for s in ticked]
     assert asked.line.placeholderText() == workspacewords.PLACEHOLDER
-    assert asked.keys.text() == keys_html(workspacewords.NAME_KEYS)
+    assert [(made.text(), made.key) for made in asked.findChildren(Act)] == [("Cancel", "Esc"), ("Save", "Enter")]
     QTest.keyClicks(asked.line, "Made-up work")
+    assert asked.now.text() == "o opens Made-up work from now on: 2 tabs."
     QTest.keyClick(asked.line, Qt.Key.Key_Return)
     qapp.processEvents()
     kept = workspaces.load()["Made-up work"]
     listed = [s for s in shown.snap.sessions.values() if s.session_id in (first.session_id, second.session_id)]
     assert kept.entries == [Entry(s.cwd, workspaces.NEW if s is second else workspaces.CONTINUE) for s in listed]
     assert said(shown) == workspacewords.saved_note(kept).words and not shown.workspace_from
+
+
+def test_w_says_when_a_name_takes_another_workspaces_place_and_what_a_name_cannot_hold(qapp, window, tmp_path):
+    shown = window()
+    one, _ = saved_two(tmp_path)
+    picked = next(s for s in shown.snap.sessions.values() if s.cwd)
+    shown.selected = {picked.session_id}
+    shown.actions_by_key["w"].trigger()
+    (asked,) = shown_of(shown, WorkspaceDialog)
+    asked.line.setText(one.name)
+    opens = f"{len(one.entries)} tab{'s' * (len(one.entries) != 1)}"
+    assert asked.go.text() == "Replace" and look.AMBER in asked.now.styleSheet()
+    assert asked.now.text() == f"Takes the place of the {one.name} you have, which opens {opens}."
+    asked.line.setText("api: the rest?")
+    assert asked.go.text() == "Save" and asked.now.text() == "o opens api- the rest- from now on: 1 tab."
+    assert asked.field.about.text() == "Saved as api- the rest-: a few signs cannot be in a name."
+    asked.line.setText(" . ")  # nothing of it can be a name
+    assert not asked.go.isEnabled() and asked.now.text() == "Still needed: a name."
+    before = workspaces.load()
+    QTest.keyClick(asked.line, Qt.Key.Key_Return)
+    assert asked.isVisible()
+    asked.reject()
+    assert workspaces.load() == before
 
 
 def test_w_not_kept_is_said_in_red_and_an_unreadable_workspaces_json_left_as_it_is(qapp, window):
@@ -139,7 +166,7 @@ def test_w_not_kept_is_said_in_red_and_an_unreadable_workspaces_json_left_as_it_
     shown.selected = {picked.session_id}
     shown.actions_by_key["w"].trigger()
     (asked,) = shown_of(shown, NameDialog)
-    assert asked.heading.text() == look.span(workspacewords.name_heading(1), f"bold {look.TEXT}")
+    assert asked.windowTitle() == workspacewords.name_heading(1)
     asked.line.setText("Made-up work")
     QTest.keyClick(asked.line, Qt.Key.Key_Return)
     qapp.processEvents()
