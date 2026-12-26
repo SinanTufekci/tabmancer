@@ -773,6 +773,46 @@ def test_a_project_picked_in_team_is_the_one_session_goes_on_with(qapp, world, o
     assert Path(dialog.primary_folder()).name == "api" and not dialog.session_form.ticked
 
 
+# --- a key held down --------------------------------------------------------------------------------------
+
+
+def held(qapp, widget, which, modifier=Qt.KeyboardModifier.NoModifier) -> None:
+    """Pressed and not let go: after half a second it comes again by itself, to whatever has the keys then."""
+    widget.window().activateWindow()
+    widget.setFocus()
+    key(widget, which, modifier)
+    for _ in range(4):
+        now = QApplication.focusWidget() or widget
+        QTest.simulateEvent(now, True, which, modifier, "", True)
+        qapp.processEvents()
+
+
+def test_enter_held_on_a_typed_path_ticks_it_and_opens_nothing(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.filter.setText(world.api)
+    held(qapp, dialog.filter, Qt.Key.Key_Return)
+    assert not opened.sessions and dialog.session_form.ticked == {folder_key(world.api)}
+    key(dialog.folders, Qt.Key.Key_Return)  # let go, and pressed again
+    assert [names(r) for r in opened.sessions] == [["api"]]
+
+
+def test_ctrl_l_held_forgets_no_line_up(qapp, world, opened):
+    teams.keep_lineup("mine", "api: endpoints\nui: screens")
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop)
+    dialog.pick_preset("mine")
+    held(qapp, dialog.prompt, Qt.Key.Key_L, CTRL)
+    assert "again to forget" in noted(dialog) and "mine" in teams.saved_lineups()
+    key(dialog.prompt, Qt.Key.Key_L, CTRL)
+    assert "mine" not in teams.saved_lineups()
+
+
+def test_del_held_on_a_card_takes_that_one_out_alone(qapp, world, opened):
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop)
+    dialog.members.setPlainText("lead: hands out the work\napi: endpoints\nui: screens\ntests: runs them")
+    held(qapp, dialog.crew.cards[1], Qt.Key.Key_Delete)
+    assert [m.member.name for m in dialog.crew.cards] == ["lead", "ui", "tests"]
+
+
 # --- its notes --------------------------------------------------------------------------------------------
 
 
