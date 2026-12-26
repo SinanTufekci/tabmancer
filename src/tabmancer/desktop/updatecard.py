@@ -316,7 +316,7 @@ class UpdateCard(QWidget):
                 and self.told.beside == told.beside)
         self.told = told
         if same:  # another part came
-            self.findChild(Parts).set_parts(told.parts)
+            self.words.findChild(Parts).set_parts(told.parts)  # not one of the words before, on their way out
             return
         old, self.words = self.words, QWidget(self)
         if old is not None:

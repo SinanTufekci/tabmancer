@@ -98,6 +98,21 @@ def test_what_is_downloaded_is_told_in_few_words():
     assert updatecard.small_ones((part("textual", 2.0),)) == (part("textual", 2.0),)
 
 
+def test_what_is_here_is_ticked_off_in_the_words_shown_now(qapp):
+    """Told twice in one turn of the event loop: the words before are still there, on their way out."""
+    host = QWidget()
+    host.resize(340, 700)
+    card = updatecard.UpdateCard(host, look.ACCENT, updating.Updater("9.9.9", lambda _now: None), motion="off")
+    card.place(328, 688)
+    qt = updating.Part("shiboken6", 78.0)
+    card.open()
+    card.tell(now("preparing", can_cancel=True, parts=(qt,)))
+    card.tell(now("preparing", parts=(qt,)))  # past calling off: other buttons, other words
+    card.tell(now("preparing", parts=(updating.Part("shiboken6", 78.0, True),)))
+    assert card.words.findChild(updatecard.Parts).parts[0].done
+    host.deleteLater()
+
+
 def test_its_buttons_and_how_far_up_it_grows(qapp):
     host = QWidget()
     host.resize(340, 700)
