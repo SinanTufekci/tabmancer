@@ -42,6 +42,8 @@
   and the buttons are for the one whose name stands at the right side now; for the team, click its name first.
 - A right click after a menu that a drop had opened no longer runs into an error.
 - Zooming in Space and in the stats no longer waits for the faces to be drawn anew at each size.
+- Unread letters no longer cost anything while they lie there (they were a third of what Space painted at rest), and minimised
+  or in the tray the window's faces and clock stand still.
 - A team's name no longer lies on the face of a session that is in no team: those get their places beside it, and where one
   already stands there the name goes to the side or below. Nobody you placed yourself is moved.
 
