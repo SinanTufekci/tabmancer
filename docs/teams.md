@@ -313,9 +313,9 @@ The plugin has three parts, and all of them leave `agy` sessions outside a tabma
   - The hook never waits.
   - Seen at work with `agy` 1.5.15 (2026-11-23): a message sent in the middle of a turn was handed over when the turn ended, and the member answered it.
 
-#### Codex members (not tested)
+#### Codex members
 
-This part has not been tried against a real Codex session yet. The command line, the delivery with `codex queue` and the way the member's thread is found follow Codex's `--help`, not a session that ran. A member tagged `@codex` runs Codex (`rev: reviews diffs @codex`), and needs a Codex subscription of its own. tabmancer never adds a Codex member by itself, and a lead can add one only to a team that already has one. The router does not pick models for it: Codex runs its default model unless the member names one of its OpenAI models as a tag. A Claude or Gemini model on a Codex member is left out.
+Tried with Codex 0.166 on Windows, one member for some minutes; macOS and Linux, and bringing a closed member back, have not been. A member tagged `@codex` runs Codex (`rev: reviews diffs @codex`), and needs a Codex subscription of its own. tabmancer never adds a Codex member by itself, and a lead can add one only to a team that already has one. The router does not pick models for it: Codex runs its default model unless the member names one of its OpenAI models as a tag. A Claude or Gemini model on a Codex member is left out.
 
 A Codex member gets the bus as MCP tools for its session alone, with `-c` overrides on its command line, so nothing is written to Codex's own config. The tool timeout is raised too: Codex's default is shorter than a `team_wait`.
 
@@ -325,9 +325,9 @@ codex -c "mcp_servers.tabmancer.command='tabmancer'" \
       -c "mcp_servers.tabmancer.tool_timeout_sec=3600"
 ```
 
-Codex has no background command that wakes an idle session. Instead, the member's `tabmancer team run` wrapper watches the bus and puts each message into the member's thread with `codex queue --thread <id> --message <text> --resume`. The thread is the Codex session whose first prompt carries the member's `[tabmancer:<team>-<member>]` tag. A batch too long for one command line goes as a note to read the messages with `team_inbox`. A message counts as read only once `codex queue` has taken it. What happened last (`delivery: queued`, `codex queue failed ...`) shows after the member in `tabmancer team who` and in the `team_who` and `team_status` tools, while its wrapper runs.
+Codex has no background command that wakes an idle session. Instead, the member's `tabmancer team run` wrapper watches the bus and puts each message into the member's thread with `codex queue --thread <id> --message <text> --resume`. An open tab takes it within some ten seconds, or as soon as its turn ends. The thread is the Codex session whose first prompt carries the member's `[tabmancer:<team>-<member>]` tag. A batch too long for one command line goes as a note to read the messages with `team_inbox`. A message counts as read only once `codex queue` has taken it. What happened last (`delivery: queued`, `codex queue failed ...`) shows after the member in `tabmancer team who` and in the `team_who` and `team_status` tools, while its wrapper runs.
 
-A Codex member's role names only the tools, never a `tabmancer team` command: those may not reach the bus or tabmancer from Codex's sandbox. A Codex member sends with `team_send`. A Codex lead also brings closed members back, and adds members when the team is its to make, with `team_request`. Codex may ask you to approve that call in the lead's tab.
+A Codex member's role names only the tools, never a `tabmancer team` command: those may not reach the bus or tabmancer from Codex's sandbox. A Codex member sends with `team_send`. A Codex lead also brings closed members back, and adds members when the team is its to make, with `team_request`. Codex asks you in the member's tab before each call of these tools, unless you pick one of its longer answers there (this session, always).
 
 To use the tools in a Codex session you started yourself, `codex mcp add tabmancer -- tabmancer mcp --team shop --member qa` keeps the server for every session instead. Set `tool_timeout_sec` under `[mcp_servers.tabmancer]` in Codex's config then.
 

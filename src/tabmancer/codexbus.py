@@ -1,13 +1,13 @@
 """The team bus for a Codex member: its messages put into its thread with `codex queue`.
 
-NOT TRIED against a real Codex session yet (no subscription to try it with): built from
-`codex queue --help` (codex-cli 0.166.0) and one call without an account, which failed on the
-thread as expected.
+Tried with codex-cli 0.166.0 on Windows (2026-12-26): a member's open tab takes a queued message
+by itself within some ten seconds, or as soon as the turn it is in ends.
 
 Codex has no background command that wakes an idle session, so the member's `tabmancer team run`
 wrapper watches the bus beside it (watch) and queues what arrives into the member's thread:
-`codex queue --thread <id> --message <text> --resume`. --resume asks Codex to start the turn;
-when it cannot, Codex warns and the message waits for the thread's next turn. A message goes as
+`codex queue --thread <id> --message <text> --resume`. --resume asks Codex's
+background server to start the turn; with none running it always warns, which says nothing here: this
+wrapper runs only beside an open tab, and that takes the message. A message goes as
 one command-line argument, so a batch whose quoted form is long goes as "N unread messages: call
 team_inbox", and so does every batch after a codex queue that failed (until one goes through).
 A message is marked read only when codex queue took it (exit 0); a summary marks nothing
@@ -120,10 +120,7 @@ def push(team_name: str, member: str, thread: str, already: set[str],
         teambus.mark_delivered(team_name, member, ids)
     else:
         already.update(ids)
-    how = "queued" if inline else f"told of {len(ids)} waiting"
-    if "warn" in said.lower() and "resume" in said.lower():  # exit 0 even when the resume failed
-        return True, f"{how}; Codex could not start the turn, so it waits for the next one"
-    return True, how
+    return True, "queued" if inline else f"told of {len(ids)} waiting"
 
 
 def _failed(note: str) -> bool:

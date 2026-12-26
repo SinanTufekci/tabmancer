@@ -579,3 +579,126 @@ def test_since_when_a_codex_session_waits_for_you_is_the_record_that_began_it(ho
         assert session.since == (codex._stamp(f"2026-12-02T10:00:{second:02}Z") if second else None), told
     kept = sessions._from_cache(json.loads(json.dumps(sessions._to_cache(session))))
     assert kept.since == session.since
+
+
+# --- Codex 0.166: tools called from a script, and no word of a wait for your OK (lines as tried on 2026-12-26) ---
+
+def at(second: float, kind: str, payload: dict) -> dict:
+    return line(kind, payload, f"2026-12-02T10:00:{second:06.3f}Z")
+
+
+def script(second: float, text: str, call: str = "c1") -> dict:
+    return at(second, "response_item", {"type": "custom_tool_call", "status": "completed", "call_id": call, "name": "exec",
+                                        "input": text})
+
+
+def back(second: float, text: str, call: str = "c1", kind: str = "custom_tool_call_output") -> dict:
+    parts = [{"type": "input_text", "text": f"{text}\nWall time 0.0 seconds\nOutput:\n"}, {"type": "input_text", "text": "{}"}]
+    return at(second, "response_item", {"type": kind, "call_id": call, "output": parts})
+
+
+def item(second: float, what: str, **told) -> dict:
+    return at(second, "event_msg", {"type": "item_completed", "turn_id": "t", "item": {"type": what, "id": "exec-1", **told}})
+
+
+def due(session) -> float | None:
+    """The second by which its call had to be back."""
+    return None if session.due is None else (session.due - codex._stamp("2026-12-02T10:00:00Z")).total_seconds()
+
+
+READS = 'const r = await tools.exec_command({cmd:"Get-Content -Raw \'C:\\\\work\\\\role.md\'",\"max_output_tokens\":2000}); text(r.output);\n'
+PATCHES = ('const p = "*** Begin Patch\\n*** Add File: src\\\\note.txt\\n+tools.exec_command(\\n*** End Patch";\n'
+           "text(await tools.apply_patch(p));\n")
+
+
+@pytest.mark.parametrize("text, action, seconds", [
+    (READS, "Run Get-Content -Raw 'C:\\work\\role.md'", (10.0, 1)),
+    (PATCHES, "Edit note.txt", (0.0, 1)),
+    ('const r = await tools.mcp__tabmancer__team_send({to:"shop-ada", message:"PONG"}); text(r);\n', "Msg → ada", (0.0, 1)),
+    ("await tools.mcp__tabmancer__team_inbox({ack:true})", "team inbox", (0.0, 1)),
+    ("await tools.mcp__tabmancer__team_wait({})", "team wait", None),  # may take an hour
+    ("await tools.mcp__github__list_issues({})", "list issues", None),  # any time
+    ("const r = await tools.exec_command({cmd:'pytest -q', yield_time_ms:30000})", "Run pytest -q", (30.0, 1)),
+    ('await tools.exec_command({"cmd":"make","yield_time_ms":1000}); await tools.exec_command({cmd:`ruff check`})',
+     "Run ruff check", (11.0, 2)),
+    ('const cmd = "git push"; await tools.exec_command({cmd, yield_time_ms: 5000})', "Run git push", (5.0, 1)),
+    ("await tools.exec_command({cmd: String.raw`type C:\\new\\a.txt`})", "Run type C:\\new\\a.txt", (10.0, 1)),
+    ('await tools.exec_command({cmd:"make", yield_time_ms: long})', "Run make", None),
+    ('for (const f of all) { await tools.exec_command({cmd:"make"}) }', "Run make", None),
+    ("const r = await tools.write_stdin({session_id:60188,yield_time_ms:30000}); text(r.output);", "", None),
+    ("text(ALL_TOOLS.filter(x => /team_(send|inbox)/.test(x.name)));", "", None),
+    ("", "", None), ("await tools.exec_command(", "", (10.0, 1)), ('"it\'s', "", None),
+])
+def test_a_script_of_codexs_says_what_it_does_and_how_long_that_takes_by_itself(text, action, seconds):
+    assert (codex._script_action(text), codex._script_seconds(text)) == (action, seconds)
+
+
+def test_what_codex_did_and_the_files_it_changed_come_from_the_items_it_writes_when_a_call_is_over(home):
+    turn_began = (said("write it"), at(0, "event_msg", {"type": "task_started"}))
+    made = item(3, "FileChange", changes={"C:\\proj\\note.txt": {"type": "add", "content": "hello\n"}}, status="completed")
+    refused = item(3, "FileChange", changes={"C:\\proj\\note.txt": {"type": "add"}}, status="declined")
+    ran = item(4, "CommandExecution", command=["pwsh.exe", "-Command", "uv run pytest"], status="completed")
+    sent = item(5, "McpToolCall", server="tabmancer", tool="team_send", arguments={"to": "ada"}, status="completed")
+    for told, action, files in (((made,), "Edit note.txt", ["note.txt"]), ((refused,), "Edit note.txt", []),
+                                ((made, ran), "Run uv run pytest", ["note.txt"]), ((made, ran, sent), "Msg → ada", ["note.txt"])):
+        session = codex.read(rollout(home, [meta(), *turn_began, script(1, "text(1)"), *told]))
+        assert (session.last_action, session.files, session.live_state) == (action, files, "busy")
+
+
+def test_a_wait_for_a_script_leaves_what_it_does_as_it_was(home):
+    waits = at(33, "response_item", {"type": "function_call", "name": "wait", "call_id": "w1", "arguments": '{"cell_id":"1"}'})
+    told = [meta(), said(), script(1, READS), back(32, "Script running with cell ID 1"), waits]
+    assert codex.read(rollout(home, told)).last_action.startswith("Run Get-Content")
+
+
+def test_by_when_a_call_of_codexs_had_to_be_back(home):
+    waits = at(33, "response_item", {"type": "function_call", "name": "wait", "call_id": "w1", "arguments": '{"cell_id":"1"}'})
+    ran = item(20, "CommandExecution", command=["pwsh", "-Command", "x"], status="completed")
+    two = script(1, 'await tools.exec_command({cmd:"a"}); await tools.exec_command({cmd:"b"})')
+    never = at(0, "turn_context", {"approval_policy": "never", "model": "m"})
+    model = at(0, "event_msg", {"type": "thread_settings_applied",
+                                "thread_settings": {"approval_policy": "on-request", "approvals_reviewer": "auto_review"}})
+    running = back(32, "Script running with cell ID 1")
+    for told, second in (
+            ((script(1, READS),), 16), ((script(1, PATCHES),), 6),
+            ((script(1, READS), back(12, "Script completed")), None),
+            ((script(1, READS), running), 16), ((script(1, READS), running, waits), 16),  # it asks still
+            ((script(1, READS), running, waits, back(40, "Script running with cell ID 1", "w1", "function_call_output")), 16),
+            ((script(1, READS), running, waits, back(40, "Script completed", "w1", "function_call_output")), None),
+            ((script(1, READS), ran), None),  # it ran: the rest is the script's own
+            ((two,), 26), ((two, ran), 45), ((two, ran, ran), None),
+            ((script(1, READS), script(1, PATCHES, "c2")), 6), ((script(1, READS), script(1, PATCHES, "c2"), ran), None),
+            ((script(1, READS), at(20, "event_msg", {"type": "turn_aborted"})), None),
+            ((never, script(1, READS)), None), ((model, script(1, READS)), None)):  # nobody asks you
+        assert due(codex.read(rollout(home, [meta(), said(), *told]))) == second, told
+
+
+def test_a_mid_turn_change_of_effort_is_read_where_codex_0166_writes_it(home):
+    change = line("event_msg", {"type": "thread_settings_applied", "thread_settings": {"model": "gpt-6-sol", "reasoning_effort": "high"}})
+    session = codex.read(rollout(home, [meta(), said(), turn("gpt-6-luna", "low"), change]))
+    assert (session.model, session.effort) == ("gpt-6-sol", "high")
+
+
+def test_an_open_codex_whose_call_is_not_back_in_time_needs_your_ok(home, poll):
+    from datetime import timedelta, timezone
+
+    def ago(seconds: float) -> str:
+        return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    asks = {**script(0, PATCHES), "timestamp": ago(3)}
+    path = today(home, LIVE, said("write it"), asks)
+    poll.has[path.name] = {7}
+    assert poll.again()[LIVE].live_state == "busy"  # it may be back any moment
+    codex._read_last.clear()
+    path = today(home, LIVE, said("write it"), {**asks, "timestamp": ago(200)})
+    session = poll.again()[LIVE]
+    assert (session.live_state, session.last_action, session.since) == ("permission", "Edit note.txt", session.due)
+    assert viewmodel.needs_attention(session) and poll.again() == {}
+    kept = sessions._from_cache(json.loads(json.dumps(sessions._to_cache(session))))
+    assert kept.due == session.due
+    with path.open("a", encoding="utf-8") as file:
+        file.write(json.dumps({**back(0, "Script completed"), "timestamp": ago(0)}) + "\n")
+    assert poll.again()[LIVE].live_state == "busy"
+    poll.codexes = set()
+    today(home, LIVE, said("write it"), {**asks, "timestamp": ago(200)})
+    assert poll.again()[LIVE].live_state == "busy"  # closed: nobody waits (exit says it is not open)

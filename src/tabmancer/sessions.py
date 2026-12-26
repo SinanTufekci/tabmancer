@@ -29,7 +29,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 17  # bump when Session or the parser changes shape (17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 18  # bump when Session or the parser changes shape (18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -170,6 +170,9 @@ class Session:
     # When an open one began to stand as it does (it needs your OK, asks, its turn is over), where its CLI says so: Claude
     # Code beside its state, Codex and Antigravity by the record that began it. None: not known (viewmodel.waited).
     since: datetime | None = None
+    # By when the call a Codex session runs had to be back, had it not stopped to ask for your OK, which Codex notes
+    # nowhere (codex._due). None: nothing of the kind runs, or it may take any time.
+    due: datetime | None = None
 
     @property
     def last_command(self) -> str:
@@ -1418,7 +1421,8 @@ def _to_cache(session: Session | None) -> dict | None:
                 last_active=session.last_active.isoformat(),
                 resets=session.resets.isoformat() if session.resets else None,
                 warm_until=session.warm_until.isoformat() if session.warm_until else None,
-                since=session.since.isoformat() if session.since else None)
+                since=session.since.isoformat() if session.since else None,
+                due=session.due.isoformat() if session.due else None)
 
 
 def _from_cache(data: dict) -> Session:
@@ -1428,7 +1432,8 @@ def _from_cache(data: dict) -> Session:
         last_active=datetime.fromisoformat(data["last_active"]),
         resets=datetime.fromisoformat(data["resets"]) if data.get("resets") else None,
         warm_until=datetime.fromisoformat(data["warm_until"]) if data.get("warm_until") else None,
-        since=datetime.fromisoformat(data["since"]) if data.get("since") else None))
+        since=datetime.fromisoformat(data["since"]) if data.get("since") else None,
+        due=datetime.fromisoformat(data["due"]) if data.get("due") else None))
 
 
 def _read_cached(paths: list[Path], reader=None, progress: Progress | None = None) -> list[Session]:
