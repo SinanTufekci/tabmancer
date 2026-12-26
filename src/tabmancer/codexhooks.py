@@ -209,8 +209,11 @@ def _without_ours(whole: dict) -> dict:
 
 def _write(whole: dict) -> None:
     fresh = file().with_name(f"hooks.json.{os.getpid()}.tmp")
-    fresh.write_text(json.dumps(whole, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    fresh.replace(file())
+    try:
+        fresh.write_text(json.dumps(whole, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        fresh.replace(file())
+    finally:
+        fresh.unlink(missing_ok=True)
 
 
 def status() -> str:
@@ -236,12 +239,12 @@ def install() -> tuple[bool, str]:
         return False, f"Nothing installed: {problem}."
     if status() == "installed":
         return True, f"Codex already has them ({file()}). It runs them once you have said yes to them in its /hooks."
-    if file().is_file() and status() == "missing":
-        shutil.copy2(file(), _before())
     fresh = _without_ours(whole)
     for event, entry in entries().items():
         fresh["hooks"][event] = [*fresh["hooks"].get(event, []), entry]
     try:
+        if file().is_file() and status() == "missing":
+            shutil.copy2(file(), _before())
         _write(fresh)
     except OSError as problem:
         return False, f"Nothing installed: {file()} cannot be written ({problem})."
