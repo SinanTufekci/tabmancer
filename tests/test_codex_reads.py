@@ -646,6 +646,16 @@ def test_what_codex_did_and_the_files_it_changed_come_from_the_items_it_writes_w
         assert (session.last_action, session.files, session.live_state) == (action, files, "busy")
 
 
+def test_a_path_written_on_windows_is_read_as_one_on_any_system(monkeypatch):
+    from pathlib import PurePosixPath
+
+    for here in (sessions.Path, PurePosixPath):
+        monkeypatch.setattr(sessions, "Path", here)
+        assert sessions._relative(["C:\\proj\\a\\b.txt", "c:/proj/c.txt", "D:\\x.txt"], "C:\\proj") == ["a\\b.txt", "c.txt"]
+        assert sessions._relative(["\\\\box\\share\\a.txt"], "\\\\box\\share") == ["a.txt"]
+        assert sessions._relative(["/proj/a.txt", "/other/b.txt", "C:\\proj\\c.txt"], "/proj") == ["a.txt"]
+
+
 def test_a_wait_for_a_script_leaves_what_it_does_as_it_was(home):
     waits = at(33, "response_item", {"type": "function_call", "name": "wait", "call_id": "w1", "arguments": '{"cell_id":"1"}'})
     told = [meta(), said(), script(1, READS), back(32, "Script running with cell ID 1"), waits]

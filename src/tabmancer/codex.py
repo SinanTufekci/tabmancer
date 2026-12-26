@@ -32,6 +32,7 @@ from .sessions import (
     _shorten,
     closing_words,
     command_words,
+    path_of,
     question_words,
     questions_asked,
 )
@@ -656,8 +657,8 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.asked = question_words([words for asked in asking.values() for words in asked])
     if status is Status.LIMIT and session.resets is None and latest_rate_limits is not None:
         session.resets = _resets_from_rate_limits(latest_rate_limits)
-    absolute = [f if Path(f).is_absolute() else str(Path(session.cwd) / f) for f in reversed(files)]
-    session.files = _relative(absolute, session.cwd)[:8]
+    root = path_of(session.cwd)
+    session.files = _relative([str(root / f) for f in reversed(files)], session.cwd)[:8]  # an absolute one stays as it is
 
 
 def _windows_codexes() -> frozenset[int]:

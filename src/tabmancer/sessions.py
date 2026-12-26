@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import BinaryIO
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -1234,12 +1234,17 @@ def waits_in_background(session: Session) -> str:
     return ""
 
 
+def path_of(text: str) -> PurePath:
+    """A path a transcript names. One written on Windows is read as such on any system (a home shared with WSL)."""
+    return PureWindowsPath(text) if re.match(r"[A-Za-z]:[\\/]|\\\\", text) else Path(text)
+
+
 def _relative(paths: list[str], cwd: str) -> list[str]:
     """Paths inside the project folder, relative to it. Scratch files elsewhere are noise."""
-    out = []
+    out, root = [], path_of(cwd)
     for p in paths:
         try:
-            out.append(str(Path(p).relative_to(cwd)))
+            out.append(str(path_of(p).relative_to(root)))
         except ValueError:
             continue
     return out

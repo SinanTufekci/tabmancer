@@ -43,7 +43,7 @@ class Tab:
     def says(self, status: str) -> None:
         written = self.file.with_suffix(".new")
         written.write_text(json.dumps({"pid": os.getpid(), "sessionId": SID, "status": status,
-                                       "statusUpdatedAt": round(time.time() * 1000)}), encoding="utf-8")
+                                       "statusUpdatedAt": int(time.time() * 1000)}), encoding="utf-8")  # cut, as Date.now() is
         os.replace(written, self.file)
 
     def asks(self, given: dict, tool: str = "AskUserQuestion", **more: object) -> subprocess.Popen:
@@ -196,6 +196,12 @@ def test_what_says_that_a_call_was_answered(tab, records, settled):
     tab.writes(*records, at=now + 2)
     assert calls.settled() is settled
     assert asking._Calls(str(tab.transcript), "Bash", now, {"command": "ls"}).settled() is settled  # from the start
+
+
+def test_an_answer_within_the_millisecond_the_question_came_up_in_counts(tab):
+    now = 1798326000.0006  # both clocks are cut to milliseconds: rounded, the question would be the later one
+    tab.writes(call(TWO), result(), at=now)
+    assert asking._Calls(str(tab.transcript), "AskUserQuestion", int(now * 1000) / 1000).settled()
 
 
 def test_a_line_half_written_is_read_once_it_is_whole(tab):
