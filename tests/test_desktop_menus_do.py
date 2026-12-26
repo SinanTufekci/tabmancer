@@ -20,7 +20,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 from test_desktop_board_does import OnBoard, taking
-from test_desktop_list_does import LEAD, SHOP, SITE, UI, with_site
+from test_desktop_list_does import LEAD, SHOP, SITE, UI, now, with_site
 from test_desktop_main import (
     menu_key,
     press,
@@ -36,6 +36,7 @@ from tabmancer import viewmodel as VM
 from tabmancer.desktop import drawer
 from tabmancer.desktop.spaceshapes import BACK_WORDS, NAMES
 from tabmancer.desktop.table import COLUMN, drawer_key
+from tabmancer.sessions import Exit, Status
 
 SHAPES = set(NAMES.values())
 
@@ -161,8 +162,18 @@ def test_a_background_one_is_opened_and_a_pinned_one_unpinned(listed):
     assert said["Pin"][0] == "f" and said["Open"][0] == "Enter" and "Its tab" not in said
     run(listed.shown.popup, "Pin")
     listed.shown.popup.close()
-    listed.menu("cli-tool").close()
     assert "Unpin" in offers(listed.menu("nightly"))
+
+
+def test_the_menu_is_about_the_picked_one_as_it_is_now(listed):
+    """Picked before, it ended (or was opened) meanwhile."""
+    shown = listed.shown
+    listed.menu("cli-tool").close()
+    taking(shown, dataclasses.replace(shown.snap.sessions["cli-tool"], cli="codex"),
+           now(shown, "api-server", "busy"))
+    if shown.view != "live":
+        taking(shown, dataclasses.replace(shown.snap.sessions["cli-tool"], exit=Exit.CLEAN, status=Status.DONE, live_state=""))
+        assert {words: key for words, (key, _) in offers(listed.menu("cli-tool")).items()} == OFFERED["web-app"]
 
 
 def test_with_two_accounts_a_closed_claude_one_can_open_on_either_and_its_own_is_ticked(listed, monkeypatch, tmp_path):
