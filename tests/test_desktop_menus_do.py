@@ -371,14 +371,14 @@ def test_the_grounds_menu_in_space(sky, monkeypatch):
     right_click(space, corner)
     everyone = {f"Arrange all teams > {shape}" for shape in (*SHAPES, BACK_WORDS)}
     always = {"New Session": "n", "New Team": "T", "Fit space": "Home", "Tidy up: place everyone again": "",
-              "Cluster by project": "", "Physics settings": "", "Switch to List": "v"}
+              "Cluster by project": "", "Physics settings": "", "Switch to the Table": "v"}
     assert {words: key for words, (key, _) in offers(opened[-1]).items()} == {**always, **dict.fromkeys(everyone, "")}
     sky.canvas_toggle_pin("cli-tool")
     right_click(space, corner)
     said = offers(opened[-1])
     assert "Unpin all nodes (1)" in said and any(words.startswith("Undo ") and key == "Ctrl+Z" for words, (key, _) in said.items())
     undo = next(words for words in said if words.startswith("Undo "))
-    for words in ("New Session", "New Team", undo, "Unpin all nodes (1)", "Physics settings", "Switch to List"):
+    for words in ("New Session", "New Team", undo, "Unpin all nodes (1)", "Physics settings", "Switch to the Table"):
         run(opened[-1], words)
     assert asked == ["new_sessions_key", "new_team", "canvas_undo", "canvas_unpin_all", "open_canvas_physics", "toggle_canvas_mode"]
     was = space.space.cluster_projects

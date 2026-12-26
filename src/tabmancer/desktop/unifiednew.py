@@ -1198,7 +1198,7 @@ class UnifiedNewDialog(House):
         elif blocked:
             self.foot_says(f"▲ {agy.NAME} is unavailable.", blocked, look.AMBER)
         elif n == 1:
-            self.foot_says(f"Opens 1 tab in {names[0]}.", "It starts clean: h in the list carries a session on.")
+            self.foot_says(f"Opens 1 tab in {names[0]}.", "It starts clean: h on a session carries it on.")
         else:
             more = f" and {n - 4} more" if n > 4 else ""
             self.foot_says(f"Opens {n} tabs, one a project:", ", ".join(names[:4]) + more + ".")
