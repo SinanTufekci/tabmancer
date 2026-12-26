@@ -855,7 +855,7 @@ class MainWindow(QMainWindow):
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
         self.canvas.preview_closed.connect(self.talk_closed)
-        self.teams.space.guests = self.bit_over_space
+        self.teams.space.set_guests(self.bit_over_space)
         self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
         self.canvas.bottom_hud.new_team.connect(self.new_team)
         self.canvas.bottom_hud.search.connect(self.find_words)

@@ -25,8 +25,8 @@ from test_desktop_main import (
 )
 
 from tabmancer import teams
+from tabmancer.desktop import drawer, look, spacetalk
 from tabmancer.desktop import graphspace as G
-from tabmancer.desktop import look, spacetalk
 from tabmancer.desktop.spacetalk import Line, Said, TalkList, Who, between, gist, key_of_talk, note_spot
 
 look.fonts_for_offscreen()
@@ -48,6 +48,9 @@ def message(text, sender="api", receiver="lead", minutes=5.0, **more):
     ("## Result\n\n**All** `green`: 212 passed. Next?", "", "Result All green: 212 passed."),
     ("See src/app.py and v1.2.3 first, e.g. the top. Then go.", "", "See src/app.py and v1.2.3 first, e.g. the top."),
     ("", "", ""),
+    ("Run tests/*.py and a*b*c with __init__.py. Then x.", "", "Run tests/*.py and a*b*c with __init__.py."),
+    ("f(*args, **kwargs) and __init__ are __very good__, *so it is*!", "", "f(*args, **kwargs) and __init__ are very good, so it is!"),
+    ("\x1b[31mFailed\x1b[0m: three\u202e of ten here.", "", "Failed: three of ten here."),
 ])
 def test_a_gist_is_the_summary_else_the_first_sentence(text, summary, said):
     assert gist(message(text, summary=summary)) == said
@@ -162,7 +165,7 @@ def test_the_note_is_off_the_pointer_the_two_and_bit(space):
     noted(space)
     first = QRectF(space.note.geometry())
     assert not first.contains(at) and QRectF(space.rect()).contains(first)
-    space.guests = lambda: [QRect(space.mapToGlobal(first.topLeft().toPoint()), QSize(int(first.width()), int(first.height())))]
+    space.guests_now = lambda: [QRect(space.mapToGlobal(first.topLeft().toPoint()), QSize(int(first.width()), int(first.height())))]
     space.show_note()
     now = QRectF(space.note.geometry())
     over = now.intersected(first)
@@ -189,6 +192,17 @@ def test_a_head_that_has_just_talked_says_what(space):
     assert space.note.isVisible() and not space.note.click  # a click there picks the head, as ever
 
 
+def test_a_note_that_is_up_says_what_comes_meanwhile(space):
+    pointer(space, on(space, "shop/api", "shop/lead"))
+    noted(space)
+    space.set_talk(lambda pairs: [Said("shop/lead", "shop/api", message("Stop there.", minutes=0))])
+    assert space.note.said().startswith("lead → api") and "Stop there." in space.note.said()
+    space.set_talk(lambda pairs: [Said("shop/lead", "shop/api", message("", minutes=0))])
+    assert space.note.foot == spacetalk.NO_WORDS and not space.note.click  # nothing to read
+    space.set_talk(lambda pairs: [])
+    assert space.note.isHidden()
+
+
 def test_a_click_on_a_link_asks_for_its_talk_and_a_drag_does_not(space):
     asked, ground = [], []
     space.talk_picked.connect(asked.append)
@@ -211,8 +225,8 @@ def test_a_click_on_a_link_asks_for_its_talk_and_a_drag_does_not(space):
 # --- in the Preview --------------------------------------------------------------------------------------
 
 
-def line(words, when="11:55 · 5m ago"):
-    return Line(None, (Who("you", "#ffffff"), Who("api", "#88aaff")), when, f"{len(words.split())} words", words.split(".")[0], words)
+def line(words, when="11:55 · 5m ago", key=""):
+    return Line(key or words, None, (Who("you", "#ffffff"), Who("api", "#88aaff")), when, f"{len(words.split())} words", words.split(".")[0], words)
 
 
 def test_the_newest_is_whole_the_others_open_with_a_click_and_stay_so(qapp):  # noqa: F811
@@ -232,6 +246,31 @@ def test_the_newest_is_whole_the_others_open_with_a_click_and_stay_so(qapp):  # 
     assert [one.opened for one in shown.made] == [False, True, True]
     shown.set("b", [line("Other. Talk.")], 1)
     assert [one.opened for one in shown.made] == [True]
+    shown.close()
+    shown.deleteLater()
+
+
+def test_the_same_words_said_twice_are_two_messages(qapp):  # noqa: F811
+    shown = TalkList()
+    twice = [line("Go on. Now.", key="2"), line("Go on. Now.", key="1")]
+    shown.set("a", twice, 2)
+    assert [one.opened for one in shown.made] == [True, False]
+    shown.set("a", [line("Third. One.", key="3"), *twice], 3)
+    assert [one.opened for one in shown.made] == [False, True, False]
+    shown.deleteLater()
+
+
+def test_a_word_wider_than_the_panel_is_broken_not_cut(qapp):  # noqa: F811
+    word = "test_" + "a_long_name_" * 20
+    shown = TalkList()
+    shown.resize(300, 600)
+    shown.show()
+    shown.set("a", [line(word)], 1)
+    qapp.processEvents()
+    whole = shown.made[0].whole
+    laid = whole.document()
+    assert laid.idealWidth() <= whole.viewport().width() and laid.size().height() <= whole.height() + 1
+    assert whole.toPlainText() == word and whole.height() > 3 * whole.fontMetrics().height()  # copied as it was said
     shown.close()
     shown.deleteLater()
 
@@ -257,6 +296,10 @@ def test_a_talk_stays_in_the_preview_till_another_is_picked_or_it_is_closed(sky)
     assert newest.text.split("\n")[0] in sky.drawer.plain() and sky.teams.space.talk_open == pairs
     sky.refilter()
     assert sky.drawer.key == key_of_talk(pairs)
+    sky.teams.space.talk_of = lambda pairs: []  # one of them renamed: what they said stays, and says so
+    sky.show_pick(sky.drawer.key)
+    assert newest.text.split("\n")[0] in sky.drawer.plain() and drawer.NOT_HERE in sky.drawer.plain()
+    sky.refilter()
     head = next(n for n in sky.teams.space.space.alive() if n.session)
     sky.pick_member(head.team, head.session)
     assert sky.drawer.key == head.session and not sky.teams.space.talk_open and sky.drawer.talk_list.isHidden()
@@ -273,6 +316,7 @@ def test_no_key_acts_on_a_team_or_a_session_while_a_talk_is_shown(sky, monkeypat
             monkeypatch.setattr(sky.front, name, lambda *_, name=name, **__: did.append(name))
     monkeypatch.setattr(sky, "say", lambda *_, **__: None)
     pairs = talk_in(sky)
+    sky.teams.space.focus(pairs[0][0].split("/")[0])  # its team was in focus: s would start the rest of it
     sky.pick_talk(pairs)
     before = set(sky.selected)
     sky.actions_by_key[key].trigger()
@@ -282,4 +326,4 @@ def test_no_key_acts_on_a_team_or_a_session_while_a_talk_is_shown(sky, monkeypat
 
 def test_bit_is_told_to_the_space_where_it_stands(sky, monkeypatch):
     monkeypatch.setattr(sky.pet, "at", QRect(300, 200, 48, 48))
-    assert sky.teams.space.guests() == [QRect(sky.mapToGlobal(QPoint(300, 200)), QSize(48, 48))]
+    assert sky.teams.space.guests_now() == [QRect(sky.mapToGlobal(QPoint(300, 200)), QSize(48, 48))]

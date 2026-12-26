@@ -41,6 +41,7 @@ import functools
 import math
 import random
 import time
+import weakref
 import zlib
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
@@ -712,7 +713,7 @@ class GraphSpace(Flights, QWidget):
         self.talk_over: Pairs = ()  # whose link the pointer is on, or that of the head under it that has just talked
         self.talk_open: Pairs = ()  # whose talk the Preview shows: their links stay lit
         self.talk_lit: Pairs = ()  # the first of them once its note is there: its links brighter
-        self.guests: Callable[[], Collection[QRect]] = tuple  # who else stands over the space (Bit), on the screen
+        self.guests: Callable[[], Callable[[], Collection[QRect]] | None] = lambda: None  # set_guests
         self.on_link = False  # the pointer is on the link itself: a click opens the talk
         self.pointer = QPointF()
         self.note = TalkNote(self)
@@ -2663,6 +2664,20 @@ class GraphSpace(Flights, QWidget):
         else:
             self.noting.start()
 
+    def set_guests(self, ask: Callable[[], Collection[QRect]]) -> None:
+        """Who asks a method of its window where others (Bit) stand over the space, on the screen: not held by it."""
+        self.guests = weakref.WeakMethod(ask)
+
+    def guests_now(self) -> Collection[QRect]:
+        ask = self.guests()
+        return ask() if ask is not None else ()
+
+    def set_talk(self, talk_of: TalkOf) -> None:
+        """What was said, as a new reading has it: a note that is up says the newest."""
+        self.talk_of = talk_of
+        if self.note.isVisible():
+            self.show_note()
+
     def hush_note(self) -> None:
         self.noting.stop()
         self.note.hide()
@@ -2702,7 +2717,7 @@ class GraphSpace(Flights, QWidget):
         two = {key for ends in self.talk_over for key in ends}
         lit = self.neighbours(self.hovered) if self.hovered else set()  # the rest is dim: rather over that
         taken = [(spot, 0.6) for spot in (*self.said_at, *self.labels.values())] + [(bubble.box, 1.0) for bubble in self.bubbles.values()]
-        taken += [(QRectF(QPointF(self.mapFromGlobal(box.topLeft())), QSizeF(box.size())), 8.0) for box in self.guests()]
+        taken += [(QRectF(QPointF(self.mapFromGlobal(box.topLeft())), QSizeF(box.size())), 8.0) for box in self.guests_now()]
         for n in self.space.alive():
             spot, r = self.to_screen(n.x, n.y), (n.radius + 4.0) * s
             taken.append((QRectF(spot.x() - r, spot.y() - r, 2 * r, 2 * r), 4.0 if n.key in two else 3.0 if n.key in lit else 0.5 if lit or not n.live else 1.0))
@@ -4115,7 +4130,7 @@ class TeamsSpace(QWidget):
         self.space.pick_tints({name: tint for name, tint in teams.items() if tint})
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
-        self.space.talk_of = partial(between, snap, members)
+        self.space.set_talk(partial(between, snap, members))
         self.space.set_mail(waiting_mail(snap, members))
         sessions = {n.key: n.session for n in self.space.space.alive()}
         for a, b in self.messages.new(snap, members):

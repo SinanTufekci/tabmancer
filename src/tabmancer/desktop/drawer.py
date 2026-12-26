@@ -64,6 +64,7 @@ from .widgets import cut, text_label, tone_colour
 
 ROOM = 60  # the preview's room in characters, as the terminal's beside the list (said_rows clips to it)
 MORE = 3  # as much of each as the terminal's preview beside the list shows
+NOT_HERE = "one of them is no longer here"  # of a talk's two; what they said stays till another card is picked
 NOTHING = "Pick a card: how it stands, what was said in it, and its facts."
 # The buttons: (key, the dashboard action, its words where the footer gives none). Shown when the
 # footer offers the key on this row (footer.allowed is True); s on a team's is Start rest or Start team,
@@ -589,6 +590,9 @@ class Drawer(QScrollArea):
     def show_talk(self, snap: DashSnapshot, key: str) -> None:
         """What two said to each other, newest first and that one whole."""
         crew, name, where, lines, count = self.talk_lines(snap, key) if self.talk_lines is not None else ([], "", [], [], 0)
+        if not lines and self.talk_list.whose == key and not self.talk_list.isHidden():  # one of them renamed, or taken off
+            self.status.say([(NOT_HERE, look.MUTED)])
+            return
         self.show_nothing()
         if not lines:
             return

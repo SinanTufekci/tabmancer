@@ -13,7 +13,7 @@ from . import look
 from .faces import mark_of
 from .graphspace import STATES, GraphSpace, Member, lone_state, needs_words
 from .panelparts import Face
-from .spacetalk import MOST_OPEN, Line, Who, gist, length, pairs_of_talk, said_when
+from .spacetalk import MOST_OPEN, Line, Who, clean, gist, length, pairs_of_talk, said_when
 from .teamgraph import YOU, standing
 
 
@@ -49,8 +49,8 @@ def talk_for(space: GraphSpace, snap: DashSnapshot, key: str) -> tuple[list[Face
 
     ends = sorted({end for ends in pairs for end in ends})
     crew = {end: face(end) for end in ends}
-    lines = [Line(crew[one.by], bare_ends(space.ends_of(one)), said_when(one.message.at, now),
-                  length(one.message) + ("" if one.message.delivered else " · not read yet"), gist(one.message), one.message.text)
+    lines = [Line(f"{one.message.at.isoformat()} {one.by} {one.to}", crew[one.by], bare_ends(space.ends_of(one)), said_when(one.message.at, now),
+                  length(one.message) + ("" if one.message.delivered else " · not read yet"), gist(one.message), clean(one.message.text).strip())
              for one in said[:MOST_OPEN]]
     teams = list(dict.fromkeys(n.team for end in ends if (n := space.space.nodes.get(end)) is not None and n.team))
     if len(pairs) == 1:

@@ -15,9 +15,9 @@ from datetime import datetime
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
-from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QTextDocument, QTextOption
+from PySide6.QtWidgets import QFrame, QSizePolicy, QTextEdit, QVBoxLayout, QWidget
 
 from ..teams import Message
 from . import look
@@ -38,14 +38,27 @@ NOTE_WIDE, NOTE_PAD = 268.0, 9.0
 FAR, STEP = 14.0, 24.0  # the note's nearest side from the pointer; between two places tried for it
 MOST_OPEN = 40  # messages in the Preview
 _END = re.compile(r"(?<=[.!?…])\s+(?=[^\sa-z])")
-_MARKS = re.compile(r"^\s*(?:#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)|[*`]{1,3}|(?<!\w)__|__(?!\w)", re.MULTILINE)
+_LEADS = re.compile(r"^\s*(?:#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)+")
+_CODE = re.compile(r"`{1,3}([^`]+)`{1,3}")
+# Only a pair round words, with room outside it: 'tests/*.py', 'a*b*c' and '__init__' are left as they are
+_STRONG = re.compile(r"(?<!\S)(\*{1,3})(?![\s*])([^*]*[^\s*])\1(?=[.,;:!?)…]*(?:\s|$))")
+_UNDER = re.compile(r"(?<!\S)(__)(?!\w+__)(?=\S)(.*?\S)__(?=[.,;:!?)…]*(?:\s|$))")
+_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\^_])")
+_UNSEEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # and what turns a line about
+_ACCENTS = re.compile("([\u0300-\u036f]{3})[\u0300-\u036f]+")
+NO_WORDS = "no words"
+
+
+def clean(text: str) -> str:
+    """Words as they can be shown: a terminal's colour codes out, no hidden sign, no tower of accents."""
+    return _ACCENTS.sub(r"\1", _UNSEEN.sub("", _ESCAPES.sub("", text.replace("\r\n", "\n"))))
 
 
 def gist(m: Message, most: int = GIST) -> str:
     """The summary its sender gave it, else its first sentence (the next one too after a very short one), cut at a word."""
-    words = " ".join(m.summary.split())
+    words = " ".join(clean(m.summary).split())
     if not words:
-        lines = [" ".join(_MARKS.sub("", line).split()) for line in m.text.splitlines()]
+        lines = [" ".join(_UNDER.sub(r"\2", _STRONG.sub(r"\2", _CODE.sub(r"\1", _LEADS.sub("", line)))).split()) for line in clean(m.text).splitlines()]
         parts = [part for line in lines if line for part in _END.split(line)]
         words = parts[0] if parts else ""
         for part in parts[1:]:
@@ -60,7 +73,7 @@ def gist(m: Message, most: int = GIST) -> str:
 
 def length(m: Message) -> str:
     count = len(m.text.split())
-    return f"{count:,} words" if count != 1 else "1 word"
+    return f"{count:,} words" if count > 1 else "1 word" if count else NO_WORDS
 
 
 def said_when(at: datetime, now: datetime) -> str:
@@ -180,7 +193,7 @@ class TalkNote(QWidget):
     def tell(self, one: Said, ends: tuple[Who, Who], count: int, now: datetime, *, click: bool = True) -> tuple[float, float]:
         """What it says; the size it needs."""
         m = one.message
-        self.ends, self.click = ends, click
+        self.ends, self.click = ends, click and bool(m.text.split())
         self.when = said_when(m.at, now)
         self.lines = lines_of(gist(m), ui_px(12), NOTE_WIDE - 2 * NOTE_PAD, 3)[0]
         parts = [length(m), "" if m.delivered else "not read yet", f"the last of {count}" if count > 1 else ""]
@@ -267,6 +280,7 @@ def draw_ends(p: QPainter, box: QRectF, ends: tuple[Who, Who]) -> None:
 class Line:
     """A message as the Preview's talk has it."""
 
+    key: str  # which it is: the same words may be said twice
     face: Face | None  # None: you
     ends: tuple[Who, Who]
     when: str
@@ -275,7 +289,65 @@ class Line:
     whole: str
 
     def told(self) -> tuple:
-        return self.ends, self.more, self.whole
+        return self.key, self.ends, self.more, self.whole
+
+
+class Whole(QTextEdit):
+    """All of a message's words, to read, mark and copy: as high as they are, a word wider than the panel broken where
+    it must be."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setReadOnly(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setAcceptRichText(False)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFont(look.ui_font(9.4))
+        self.setStyleSheet(f"QTextEdit {{ color: {look.TEXT}; background: transparent; border: none; padding: 0; }}")
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.document().setDocumentMargin(0)
+        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self.high: tuple[int, int] = (0, 0)  # for that width, so high
+
+    def say(self, words: str) -> None:
+        self.high = (0, 0)
+        self.setPlainText(words)
+        self.setVisible(bool(words))
+        self.updateGeometry()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        if self.high[0] != width:
+            laid = QTextDocument(self.toPlainText())
+            laid.setDefaultFont(self.font())
+            laid.setDocumentMargin(0)
+            option = QTextOption()
+            option.setWrapMode(self.wordWrapMode())
+            laid.setDefaultTextOption(option)
+            laid.setTextWidth(width)
+            self.high = width, math.ceil(laid.size().height())
+        return self.high[1]
+
+    def sizeHint(self) -> QSize:
+        width = self.width() if self.width() > 60 else 320
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(40, 0)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.updateGeometry()
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()  # the panel scrolls, not the words in it
 
 
 class OneSaid(QWidget):
@@ -291,28 +363,23 @@ class OneSaid(QWidget):
         box.setContentsMargins(26, 22, 0, 10)
         box.setSpacing(3)
         self.gist = CutLabel(look.ui_font(9.4), look.TEXT if opened else look.MUTED, most=2)
-        self.whole = text_label("", look.TEXT, 9.4, wrap=True)
-        self.whole.setTextFormat(Qt.TextFormat.PlainText)
-        self.whole.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        policy.setHeightForWidth(True)
-        self.whole.setSizePolicy(policy)
+        self.whole = Whole()
         self.gist.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         box.addWidget(self.gist)
         box.addWidget(self.whole)
         self.more = text_label("", look.MUTED, 8.4)
         self.more.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.more.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         box.addWidget(self.more)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open(opened)
 
     def open(self, on: bool) -> None:
         self.opened = on
-        whole = self.line.whole.strip()
-        self.whole.setText(whole if on else "")
-        self.whole.setVisible(on)
-        self.gist.say("" if on else self.line.gist)
-        self.more.setText(self.line.more + ("" if on or " ".join(whole.split()) == self.line.gist else " · all of it"))
+        whole = self.line.whole
+        self.whole.say(whole if on else "")
+        self.gist.say("" if on else self.line.gist or NO_WORDS)
+        self.more.setText(self.line.more + ("" if on or not whole or " ".join(whole.split()) == self.line.gist else " · all of it"))
         self.update()
 
     def mousePressEvent(self, event) -> None:
@@ -355,6 +422,7 @@ class TalkList(QWidget):
         self.heading = text_label("", look.MUTED, 7.6, bold=True, mono=True)
         self.heading.setContentsMargins(0, 0, 0, 7)
         self.column.addWidget(self.heading)
+        self.column.addStretch(1)
 
     def set(self, whose: str, lines: list[Line], count: int) -> None:
         if (whose, lines) == (self.whose, self.lines):
@@ -365,17 +433,17 @@ class TalkList(QWidget):
                 made.line = line
                 made.update()
             return
-        opened = {made.line.whole for made in self.made if made.opened} if whose == self.whose else set()
+        opened = {made.line.key for made in self.made if made.opened} if whose == self.whose else set()
         if whose != self.whose and lines:
-            opened = {lines[0].whole}
+            opened = {lines[0].key}
         self.whose, self.lines = whose, list(lines)
         for made in self.made:
             self.column.removeWidget(made)
             made.hide()
             made.deleteLater()
-        self.made = [OneSaid(line, line.whole in opened) for line in lines]
+        self.made = [OneSaid(line, line.key in opened) for line in lines]
         for made in self.made:
-            self.column.addWidget(made)
+            self.column.insertWidget(self.column.count() - 1, made)
         self.heading.setText("MESSAGES" + (f"  ·  {len(lines)} of {count}" if count > len(lines) else f"  ·  {count}" if count else ""))
 
     def plain(self) -> str:
