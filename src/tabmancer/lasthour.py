@@ -515,7 +515,7 @@ def away(notes: Notes, traces: Iterable[Trace], sessions: Mapping[str, Session],
         gone, back = here[-2][1], here[-1][0]
     else:
         return None
-    if (back or now) <= start:
+    if (back or now) <= start or gone < notes.front[0][0]:  # before the first note of the window nobody knows where you were
         return None
     missed = []
     for sid, lane in lanes.items():
