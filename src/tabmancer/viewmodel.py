@@ -110,6 +110,17 @@ def state_of(session: Session) -> tuple[str, str, int]:
     return live_label(session.live_state)
 
 
+QUIET_SECONDS = 5 * 60  # at work this long with nothing written: 'quiet'
+
+
+def gone_quiet(session: Session, now: datetime | None = None) -> bool:
+    """At work, and nothing written for a while. Not one whose tool call still runs (a long command, a subagent), nor
+    one that needs you or asks: those are known."""
+    return (session.exit is Exit.RUNNING and session.live_state.lower() in ("busy", "working") and not at_limit(session)
+            and not session.calling and not session.asks
+            and ((now or datetime.now()) - session.last_active).total_seconds() > QUIET_SECONDS)
+
+
 def needs_attention(session: Session) -> bool:
     """Whether an open session needs you to go on: a permission prompt, or a question. By its state's rank
     (0); a Codex or Antigravity session with a question stays 'busy', and says so by asks alone."""

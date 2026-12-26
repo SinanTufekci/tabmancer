@@ -374,6 +374,7 @@ def _read_transcript(path: Path) -> dict:
 # descriptor; the data fits it (a denied permission is 7, a done step 3), and the one step ever seen at
 # 9 was an MCP tool call held for an OK in the member's tab that nobody gave (2026-11-20).
 STEP_WAITING = 9
+STEP_RUNNING = 2  # a tool, a command
 STEP_GENERATING = 8
 STEP_ERROR = 17  # CORTEX_STEP_TYPE_ERROR_MESSAGE (carries 429 RESOURCE_EXHAUSTED / QUOTA_EXHAUSTED in step_payload)
 STEP_TOOL_CALL = 132
@@ -383,7 +384,7 @@ _QUOTA_RESET_TS = re.compile(rb'"quotaResetTimeStamp"\s*:\s*"([^"]+)"')
 _QUOTA_MODEL = re.compile(rb'"model"\s*:\s*"([^"]+)"')
 
 
-STEP_AT_WORK = (2, 8)  # running (a tool, a command), generating (the model writing)
+STEP_AT_WORK = (STEP_RUNNING, STEP_GENERATING)  # running (a tool, a command), generating (the model writing)
 
 
 _DB_LOCKED = -1  # transient SQLite read contention during checkpoint/write: preserve previous live_state
@@ -1301,14 +1302,15 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
         if work:
             state = "aside"
         last_action = _action_now(session.session_id, status, action)
+        calling = status == STEP_RUNNING
         kept_state = session.live_state if (state, session.live_state) == ("idle", "resting") else state
         extra = _refresh_live_fields(session)
         if ((session.exit, session.status) == (Exit.RUNNING, Status.RUNNING) and session.aside == work
-                and session.live_state == kept_state and session.last_action == last_action
+                and session.live_state == kept_state and session.last_action == last_action and session.calling == calling
                 and session.resets == limit_reset and not extra):
             return session  # resting: store.rest's word for a team member's idle
         return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=kept_state, aside=work,
-                       last_action=last_action, resets=limit_reset, **extra)
+                       last_action=last_action, calling=calling, resets=limit_reset, **extra)
     if live_state is not _REAL_LIVE_STATE:
         state = live_state(session.session_id, now)
         if state:
@@ -1328,18 +1330,19 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
                 ):
                     return session
                 return replace(session, exit=Exit.UNKNOWN, status=Status.LIMIT, live_state="", aside=[],
-                               last_action="", resets=limit_reset)
+                               last_action="", calling=False, resets=limit_reset)
             if status == _DB_LOCKED and session.exit is Exit.RUNNING:
                 return session  # transient SQLite lock while active: do not drop offline
             state = "permission" if status == STEP_WAITING else "busy" if status in STEP_AT_WORK else ""
             if state:
                 last_action = _action_now(session.session_id, status, action)
                 extra = _refresh_live_fields(session)
-                if ((session.exit, session.status, session.live_state, session.last_action, session.resets)
-                        == (Exit.RUNNING, Status.RUNNING, state, last_action, None) and not extra):
+                calling = status == STEP_RUNNING
+                if ((session.exit, session.status, session.live_state, session.last_action, session.calling, session.resets)
+                        == (Exit.RUNNING, Status.RUNNING, state, last_action, calling, None) and not extra):
                     return session
                 return replace(session, exit=Exit.RUNNING, status=Status.RUNNING, live_state=state,
-                               last_action=last_action, resets=None, **extra)
+                               last_action=last_action, calling=calling, resets=None, **extra)
         elif _experimental_telemetry() and touched is not None and now_dt - touched <= NOTED_FOR:
             # Opt-in experimental: check recently closed DBs (within 5h quota window) for step_type=17 quota limit
             wal = home() / "conversations" / f"{session.session_id}.db-wal"
@@ -1353,13 +1356,13 @@ def with_live_state(session: Session, now: datetime | None = None, opened: set[s
                 ):
                     return session
                 return replace(session, exit=Exit.UNKNOWN, status=Status.LIMIT, live_state="", aside=[],
-                               last_action="", resets=limit_reset)
+                               last_action="", calling=False, resets=limit_reset)
         elif session.exit is Exit.RUNNING and _step_detail(session.session_id)[0] == _DB_LOCKED:
             return session  # transient SQLite lock while active: do not drop offline
     closed = (opened is not None and _CONVERSATION_ID.fullmatch(session.session_id or "") is not None
               and session.live_state in ("idle", "resting", "aside"))
     if session.exit is Exit.RUNNING and (session.live_state in LIVE_STATES or closed):
-        return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="", aside=[], last_action="",
+        return replace(session, exit=Exit.UNKNOWN, status=Status.DONE, live_state="", aside=[], last_action="", calling=False,
                        resets=None)
     return session
 

@@ -227,7 +227,17 @@ def test_a_poll_keeps_one_still_open_as_it_is(agy_home, monkeypatch):
     assert agy.live_updates({SID: open_session("idle")}) == {}
     assert agy.live_updates({SID: open_session("resting")}) == {}  # store.rest's word for a member's idle
     steps(agy_home, SID, [3, 2])
-    assert agy.live_updates({SID: open_session("idle")})[SID].live_state == "busy"
+    busy = agy.live_updates({SID: open_session("idle")})[SID]
+    assert busy.live_state == "busy" and busy.calling  # a step that runs: a tool, a command
+
+
+@pytest.mark.parametrize("opened", [{SID}, set()])
+@pytest.mark.parametrize(("newest", "calling"), [(2, True), (8, False)])  # a tool runs; the model writes
+def test_a_step_that_writes_is_no_call_running(agy_home, opened, newest, calling):
+    steps(agy_home, SID, [3, newest])
+    told = agy.with_live_state(open_session("idle"), opened=opened)
+    assert told.live_state == "busy" and told.calling is calling
+    assert agy.with_live_state(told, opened=opened) is told  # nothing new
 
 
 def test_with_nothing_known_a_poll_leaves_an_idle_one(agy_home):

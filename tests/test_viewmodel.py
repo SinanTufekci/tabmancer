@@ -124,6 +124,15 @@ def test_open_now_by_state_teams_as_blocks_the_terminals_order_without_it():
     assert VM.urgency(gone) == 4 and VM.urgency(ui) == 0
 
 
+def test_quiet_is_one_at_work_that_wrote_nothing_and_has_no_call_running():
+    now = datetime(2026, 12, 26, 12)
+    at_work = session(Status.RUNNING, Exit.RUNNING, "busy", last_active=now - timedelta(minutes=6))
+    assert VM.gone_quiet(at_work, now) and not VM.gone_quiet(at_work, now - timedelta(minutes=2))
+    for more in ({"calling": True}, {"live_state": "aside"}, {"live_state": "shell"}, {"live_state": "permission"},
+                 {"live_state": "idle"}, {"exit": Exit.CLEAN}, {"cli": "codex", "asked": "Auth method"}):
+        assert not VM.gone_quiet(dataclasses.replace(at_work, **more), now), more
+
+
 def test_needs_attention_matches_only_rank_zero_open_non_limited_sessions():
     soon = datetime.now() + timedelta(hours=2)
     for raw in ("blocked", "waiting", "permission"):

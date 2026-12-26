@@ -296,6 +296,27 @@ def test_what_it_does_is_told_only_while_its_turn_lasts(home):
     assert read(home, [*sent, tool_result(), assistant([text("Done.")])], "c").last_action == ""
 
 
+def test_a_call_with_no_result_yet_still_runs(home, monkeypatch):
+    def calls(*ids, reply):
+        record = assistant([{"type": "tool_use", "id": i, "name": "Bash", "input": {"command": "make"}} for i in ids], stop="tool_use")
+        record["message"]["id"] = reply
+        return record
+
+    def result(i):
+        return user([{"type": "tool_result", "tool_use_id": i, "content": "ok"}])
+
+    told = [user("go"), calls("a", reply="m1"), calls("b", reply="m1")]  # one reply, a record a call
+    path = write(home, told)
+    assert S.read_session(path).calling
+    for record, calling in ((result("a"), True), (result("b"), False), (calls("c", reply="m2"), True),
+                            (user("stop that"), False), (calls("d", reply="m3"), True),
+                            (calls("e", reply="m4"), True), (result("e"), False)):  # d's result never came
+        told.append(record)
+        write(home, told)
+        assert S.read_session(path).calling is calling, record
+        assert S.read_session(write(home, told, "whole")).calling is calling, record  # read afresh
+
+
 LONG_REPLY = """Done. The endpoint answers in 40 ms now.
 
 ## What changed

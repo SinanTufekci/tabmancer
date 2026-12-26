@@ -370,6 +370,8 @@ def _status(p: QPainter, row: Row, mid: float, see: See) -> None:
         signs.draw(p, row.mark, x + 5, mid, 12, HUE[row.state])
         x, room = x + 16, room - 16
     shorter = row.status.removeprefix("limit · ").replace("background command", "background")  # its sign says 'limit'
+    if row.status.endswith(" · quiet"):
+        shorter = "quiet"
     say(p, x, mid, fitting(kind, room, row.status, shorter), HUE[row.state], kind, room)
 
 

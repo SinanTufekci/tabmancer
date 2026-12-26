@@ -438,8 +438,8 @@ It refreshes every few seconds and sorts them by what needs you first:
 
 - **needs you**: a background session reports that it is blocked
 - **waiting for you**: Claude finished and the session is idle
-- **working**: Claude is busy. If it has written nothing for five minutes, the row adds
-  "quiet", which usually means a long command or an unanswered permission prompt.
+- **working**: Claude is busy. If it has written nothing for five minutes, and no command of its is known to run
+  still, the row adds "quiet": a look at its tab tells why. The List and Space say it too.
 
 The dashboard stays live in both views. Every two seconds it reads Claude Code's
 live-session files, which costs next to nothing. Every 16 seconds it also asks

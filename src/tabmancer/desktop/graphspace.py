@@ -66,7 +66,7 @@ from PySide6.QtWidgets import QApplication, QStackedLayout, QWidget
 
 from .. import accounts, clis
 from .. import viewmodel as VM
-from ..sessions import Exit
+from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import faces, look, poses, signs
 from .faces import mark_of
@@ -257,7 +257,8 @@ PLAIN = {"edit": "editing", "write": "writing", "read": "reading", "run": "runni
          "grep": "searching", "glob": "searching", "web": "browsing", "msg": "messaging", "agent": "delegating",
          "task": "delegating", "workflow": "delegating", "todowrite": "planning", "bash": "running", "powershell": "running",
          # the first word of a sentence written beside a command
-         "test": "testing", "build": "building", "check": "checking", "install": "installing"}
+         "test": "testing", "build": "building", "check": "checking", "install": "installing",
+         "quiet": "quiet"}  # doing()'s own
 TESTS = ("pytest", "unittest", "vitest", "jest", "go test", "cargo test", "npm test", "npm run test")
 
 
@@ -3633,6 +3634,13 @@ def _aside_activity(session) -> str:
     return "bg command"
 
 
+def doing(session: Session) -> str:
+    """What one at work does, as its CLI words it: 'Edit auth.ts'; 'quiet · 12m' for one that wrote nothing for a while."""
+    if VM.gone_quiet(session):
+        return f"quiet · {VM.ago(session.last_active)}"
+    return clip(str(session.last_action or "").strip(), 28)
+
+
 def needs_words(label: str) -> str:
     """What one that needs you needs, as the table's column says it ('needs your OK')."""
     return label.lstrip("●▲◐✓‖○×!? ").strip()
@@ -3705,8 +3713,7 @@ def lone_of(snap: DashSnapshot, *, include_recent: bool = False,
         elif st in ("needs", "asks"):
             act = needs_words(view.label) if st == "needs" else "" if question(asks) else NO_WORDS
         elif view.open and st == "working" and session is not None:
-            raw_act = str(getattr(session, "last_action", "") or "").strip()
-            act = clip(raw_act, 28) if raw_act else ""
+            act = doing(session)
         else:
             act = ""
         ctx = getattr(view, "context", None) if view.open else None
@@ -3766,8 +3773,7 @@ def members_of(snap: DashSnapshot, *, include_recent: bool = False) -> tuple[lis
             elif node_state in ("needs", "asks"):
                 act = needs_words(m.label) if node_state == "needs" else "" if question(m.asks) else NO_WORDS
             elif live and node_state == "working" and sess is not None:
-                raw_act = str(getattr(sess, "last_action", "") or "").strip()
-                act = clip(raw_act, 28) if raw_act else ""
+                act = doing(sess)
             else:
                 act = ""
             ctx = getattr(m, "context", None) if live else None

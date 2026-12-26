@@ -119,6 +119,8 @@ def status_of(session: Session, state: str, cell: rowwords.Cell) -> tuple[str, s
         return "", COUNTED[state][0]
     if state == "working":
         _, bg, _ = words.partition(" · bg")
+        if VM.gone_quiet(session):  # what it did last is no longer what it does
+            return "", f"working{bg} · quiet"
         return "", (plain_words(session.last_action) or "working") + bg
     return ("" if session.exit is Exit.RUNNING and state != "stopped" else mark), words
 

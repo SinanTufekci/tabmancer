@@ -5,7 +5,7 @@ narrow fallback. Skipped without the desktop extra (pip install "tabmancer[deskt
 import importlib
 import math
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import combinations
 from types import SimpleNamespace
 
@@ -26,7 +26,7 @@ from tabmancer import teams
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import faces, look, rail, teamgraph
 from tabmancer.desktop import graphspace as G
-from tabmancer.sessions import Exit
+from tabmancer.sessions import Exit, Session
 
 look.fonts_for_offscreen()
 T0 = datetime(2026, 1, 5, 10, 0)
@@ -616,7 +616,7 @@ def lone_row(sid, title="Fix the login form", tone="working", *, open=True, team
     row = SimpleNamespace(id=sid, open=open, team=team, hidden=hidden, title=title, project=project, cli=cli,
                           state=tone, label=tone, tone=tone)
     return row, SimpleNamespace(model=model, fell_back=fell_back, effort=effort,
-                                last_prompt=last_prompt, last_action=last_action,
+                                last_prompt=last_prompt, last_action=last_action, live_state="",
                                 exit=Exit.RUNNING if open else Exit.CLEAN)
 
 
@@ -1233,6 +1233,19 @@ def test_lone_session_prompt_fires_user_shot_without_cold_load_spam_and_dedups(q
     assert panel.messages.seen_lone == {}
 
 
+def test_one_at_work_that_wrote_nothing_for_a_while_is_quiet_at_its_head():
+    row, _ = lone_row("w1", "Auth work", "working")
+    silent = Session("w1", None, exit=Exit.RUNNING, live_state="busy", last_action="Edit auth.ts",
+                     last_active=datetime.now() - timedelta(minutes=12, seconds=5))
+    view = team_view("shop", member_view("lead", tone="working"))
+    snap = snapshot(view, lone=[(row, silent)])
+    snap.sessions["id-lead"] = silent
+    told = {m.key: m.activity for m in G.members_of(snap)[0]}
+    assert told == {"/w1": "quiet · 12m", "shop/lead": "quiet · 12m"} and G.plain_words("quiet · 12m") == "quiet"
+    silent.calling = True  # a long command: known to run
+    assert G.members_of(snap)[0][0].activity == "Edit auth.ts"
+
+
 def test_working_lone_and_team_nodes_show_live_activity_without_clipping(qapp):
     """Both lone working sessions and team working members carry last_action into Member.activity,
     measure accurately, and render the live activity label cleanly under working nodes."""
@@ -1243,7 +1256,7 @@ def test_working_lone_and_team_nodes_show_live_activity_without_clipping(qapp):
     view = team_view("shop", member_view("lead", tone="working"))
     snap = snapshot(view, lone=rows)
     # Give team lead a live last_action in snap.sessions
-    snap.sessions["id-lead"] = SimpleNamespace(last_action="Run pytest", exit=Exit.RUNNING)
+    snap.sessions["id-lead"] = SimpleNamespace(last_action="Run pytest", live_state="", exit=Exit.RUNNING)
     told, links = G.members_of(snap)
     by = {m.key: m for m in told}
     assert by["/w1"].activity == "Edit agy.py"
@@ -1299,7 +1312,7 @@ def test_multi_account_badges_populate_measure_update_and_paint_cleanly(qapp, tm
 
     view = team_view("shop", member_view("lead", tone="working"), member_view("old", state="ended"))
     snap = snapshot(view, lone=[(r_work, s_work), (r_pers, s_pers), (r_plain, _s_plain)])
-    snap.sessions["id-lead"] = SimpleNamespace(last_action="Edit app.py", account="Work", exit=Exit.RUNNING)
+    snap.sessions["id-lead"] = SimpleNamespace(last_action="Edit app.py", live_state="", account="Work", exit=Exit.RUNNING)
     snap.sessions["id-old"] = SimpleNamespace(last_active=T0, account="Personal", exit=Exit.CLEAN)
 
     told, links = G.members_of(snap, include_recent=True)

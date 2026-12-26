@@ -86,10 +86,15 @@ def test_the_second_line_says_what_the_row_does_not():
 def test_the_status_says_what_one_at_work_does_and_a_closed_ones_sign_apart():
     sessions = [one("w", "busy", last_action="Edit auth.ts"), one("p", "permission"), one("i", "idle"), one("d"),
                 one("c", status=Status.CUT_OFF, exit=Exit.KILLED), one("n", "busy")]
+    for session in sessions:
+        session.last_active = datetime.now()
+    sessions += [one("q", "busy", last_action="Edit auth.ts"), one("r", "busy", last_action="Run make", calling=True)]
+    sessions[-2].last_active = sessions[-1].last_active = datetime.now() - timedelta(minutes=12)
     rows = by_key(L.rows(listing_of(sessions), today=TODAY))
-    assert {sid: (rows[sid].mark, rows[sid].status) for sid in rows if sid in "wpidcn"} == {
+    assert {sid: (rows[sid].mark, rows[sid].status) for sid in rows if sid in "wpidcnqr"} == {
         "w": ("", "editing"), "n": ("", "working"), "p": ("", "needs your OK"), "i": ("", "waiting for you"),
-        "d": ("✓", "done"), "c": ("▲", "cut off")}
+        "d": ("✓", "done"), "c": ("▲", "cut off"),
+        "q": ("", "working · quiet"), "r": ("", "running")}  # at work and silent; a long command is known to run
 
 
 def test_a_question_is_said_whole_and_has_buttons_only_where_one_click_answers_it():

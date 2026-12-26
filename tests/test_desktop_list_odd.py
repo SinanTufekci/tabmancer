@@ -25,6 +25,7 @@ from tabmancer import viewmodel as VM
 from tabmancer.desktop import listdraw as D
 from tabmancer.desktop import listrows as L
 from tabmancer.desktop import look
+from tabmancer.sessions import Status
 
 WIDTHS = (487, 685, 880, 1130, 1376, 1900, 2500)
 
@@ -124,3 +125,10 @@ def test_live_says_whole_that_a_session_at_work_has_gone_quiet(width, monkeypatc
     silent = replace(one("s", "busy"), last_active=datetime.now() - timedelta(minutes=12))
     row = next(row for row in L.rows(listing_of([silent], live=True), today=TODAY) if row.key == "s")
     assert any(one_[3].endswith("quiet") for one_ in said_of(row, width, monkeypatch, live=True))
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_the_list_says_whole_that_one_has_gone_quiet(width, monkeypatch):
+    silent = replace(one("s", "busy", status=Status.BACKGROUND), last_active=datetime.now() - timedelta(minutes=12))
+    row = next(row for row in L.rows(listing_of([silent]), today=TODAY) if row.key == "s")
+    assert any(one_[3].endswith("quiet") for one_ in said_of(row, width, monkeypatch))

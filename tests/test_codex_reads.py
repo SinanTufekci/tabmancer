@@ -282,6 +282,17 @@ def test_codex_live_state_tool_actions_and_approvals(home):
     assert s6.status is Status.DONE and s6.live_state == "idle" and s6.turn_over and s6.last_action == ""
 
 
+def test_a_codex_call_with_no_result_yet_still_runs(home):
+    call = line("response_item", {"type": "function_call", "name": "shell", "call_id": "c1", "arguments": "{}"})
+    done = line("response_item", {"type": "function_call_output", "call_id": "c1", "output": "ok"})
+    begun = line("event_msg", {"type": "exec_command_begin", "call_id": "c2", "command": ["make"]})
+    ended = line("event_msg", {"type": "exec_command_end", "call_id": "c2"})
+    over = line("event_msg", {"type": "turn_aborted"})
+    for told, calling in (((), False), ((call,), True), ((call, done), False), ((begun,), True), ((begun, ended), False),
+                          ((call, over), False), ((call, said("go on")), False)):
+        assert codex.read(rollout(home, [meta("r1"), said("build it"), *told], "r1")).calling is calling, told
+
+
 def test_codex_rate_limit_error_sets_status_limit_and_resets(home):
     from datetime import timedelta
 

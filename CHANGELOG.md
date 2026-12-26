@@ -86,6 +86,8 @@
 - **What a session does now is said in words.** A command is told by the sentence its CLI writes beside it (`Run the checkout
   in a browser`), else by where its work begins: a leading `cd`, variables and comments are skipped. Nothing is told any
   more once its turn is over, where `Msg → lead` could stand for an hour.
+- **`quiet` stands in the List and in Space too**, not in Live alone: at work, but nothing written for five minutes. One
+  whose command still runs is no longer called that.
 - **A question from Codex or Antigravity counts as needing you.** It was seen in Space, but not in `need you` at the top, by
   `j`, in the list's order, by Bit or by a note. Now it is, as Claude Code's.
 - A note, and the one on the desktop, says what is asked: `api asks: Auth method?`.

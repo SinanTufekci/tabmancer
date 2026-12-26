@@ -29,7 +29,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 15  # bump when Session or the parser changes shape (15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 16  # bump when Session or the parser changes shape (16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -161,6 +161,7 @@ class Session:
     # Its latest tool call in words, ACTION_MOST letters at most ("Edit auth.ts", "Run pytest", a command's own
     # sentence): who draws it cuts it to its room. "" once its turn is over.
     last_action: str = ""
+    calling: bool = False  # a tool call of this turn has no result yet: a command that runs, a subagent at work
     ran: list[str] = field(default_factory=list)  # the last command that had a sentence beside it: [sentence, command]
     account: str = ""  # configured Claude account profile name (e.g. "Personal", "Work"), "" for default single-dir
     account_dir: str = ""  # CLAUDE_CONFIG_DIR folder this session came from when configured in claude_accounts
@@ -727,7 +728,7 @@ def _read_on(path: Path, stat: os.stat_result, followed: _Followed) -> Session:
         data = f.read(max(0, stat.st_size - followed.read))
     whole = data.rfind(b"\n") + 1  # a line still being written waits for the next read
     tail = replace(followed.tail, files=dict(followed.tail.files), shells=dict(followed.tail.shells),
-                   tasks=dict(followed.tail.tasks), asking=dict(followed.tail.asking))
+                   tasks=dict(followed.tail.tasks), asking=dict(followed.tail.asking), calls=set(followed.tail.calls))
     session = replace(followed.session, size=stat.st_size, last_active=datetime.fromtimestamp(stat.st_mtime),
                       live_state="", resets=None, signed_in_again=False)
     records = _parse_lines(data[:whole], drop_first=False, drop_last=False)
@@ -827,6 +828,8 @@ class _Tail:
     # Questions put to you with no answer yet: tool call id -> each one's words; and the reply that asked them
     asking: dict[str, list[str]] = field(default_factory=dict)
     asked_in: str = ""
+    calls: set[str] = field(default_factory=set)  # tool calls with no result yet, their ids; and the reply they are of
+    called_in: str = ""
 
 
 def _watch_model(record: dict, tail: _Tail) -> None:
@@ -1120,6 +1123,8 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                         session.context = sent
                         session.model = str(record["message"].get("model") or session.model)
                         session.effort = str(record.get("effort") or session.effort)
+                if str((record.get("message") or {}).get("id") or "") != tail.called_in:
+                    tail.calls.clear()  # it goes on without them
                 written = _text(content).strip()
                 reply = written.replace("**", "").replace("`", "")
                 if reply:
@@ -1130,6 +1135,9 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                         continue
                     tname = str(block.get("name") or "")
                     tinp = block.get("input") if isinstance(block.get("input"), dict) else {}
+                    if (whose := str(record["message"].get("id") or "")) != tail.called_in:
+                        tail.calls, tail.called_in = set(), whose  # another reply: the ones before are over
+                    tail.calls.add(str(block.get("id")))
                     called = sensitive_kind(tname)
                     if called and called not in session.sensitive:
                         session.sensitive = [*session.sensitive, called]
@@ -1146,6 +1154,9 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
             elif _is_real_prompt(record):
                 session.last_prompt = _shorten(_text(content), 300)
                 session.last_action = ""
+                tail.calls.clear()
+            else:
+                tail.calls -= {str(b.get("tool_use_id")) for b in content if isinstance(b, dict)} if isinstance(content, list) else set()
     tail.seen += len(records)
 
 
@@ -1163,6 +1174,7 @@ def _finish_tail(f, size: int, session: Session, tail: _Tail) -> None:
         session.last_prompt = _shorten(tail.last_prompt_record.get("lastPrompt") or "", 300)
 
     session.title = _shorten(tail.custom_title or tail.ai_title or session.first_prompt, 80)
+    session.calling = bool(tail.calls)
     session.asked = question_words([words for asked in tail.asking.values() for words in asked])
     if tail.said:
         session.closing, tail.said = closing_words(tail.said), ""

@@ -52,7 +52,6 @@ BASED = frozenset({"model"})  # the first part's style is the cell's (sessionwor
 HEADING = "\x00"  # the keys of the rows that head the open sessions and the rest
 TEAM_ROW = "\x01"  # ...and of the row that heads a team in OPEN NOW
 PLACE = 18  # the Project column's words (a member's place in the tree too)
-QUIET_SECONDS = 5 * 60  # busy this long with nothing written: the live view says 'quiet'
 CONTEXT_BAR = 4  # cells in the bar that shows how full a context is
 BADGE = 0.22  # a loud state's background: its own colour this much over black
 SPINNING = {"busy", "working"}
@@ -205,10 +204,10 @@ def session_row(session: Session, *, selected: bool, pinned: bool, hidden: bool,
 def live_row(session: Session, *, effort: str, model_shown: bool, cap: int, default_cap: int, width: int,
              accent: str, now: datetime | None = None) -> RowWords:
     """A session's row in the live view: '!' where it needs you, its kind, and 'quiet' for one busy a
-    while with nothing written (a long command, or a prompt nobody has answered)."""
+    while with nothing written (VM.gone_quiet)."""
     rank = state_of(session)[2]
     last = [(VM.ago(session.last_active), "dim")]
-    if rank == 2 and ((now or datetime.now()) - session.last_active).total_seconds() > QUIET_SECONDS:
+    if VM.gone_quiet(session, now):
         last = [(f"{VM.ago(session.last_active)} · quiet", "yellow")]
     said, motion = status(session, accent)
     return RowWords(([(" ! ", "bold red")] if rank == 0 else [], [(clip(session.project, PLACE), "")],

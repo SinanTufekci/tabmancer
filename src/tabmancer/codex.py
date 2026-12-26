@@ -50,6 +50,8 @@ WORK = {"agent_message", "agent_reasoning", "exec_command_begin", "exec_command_
         "web_search_end", "item_completed"}
 BUSY_EVENTS = {"task_started", "agent_reasoning", "exec_command_begin", "patch_apply_begin",
                "mcp_tool_call_begin", "web_search_begin"}
+CALL_EVENTS = {f"{what}_{when}" for what in ("exec_command", "patch_apply", "mcp_tool_call", "web_search")
+               for when in ("begin", "end")}
 APPROVAL_EVENTS = {"exec_approval_request", "apply_patch_approval_request"}
 
 
@@ -343,6 +345,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     turn_over = False
     latest_rate_limits: dict | None = None
     said = ""  # its last reply, as written
+    calls: set[str] = set()  # tool calls that still run: their ids
     asking: dict[str, list[str]] = {}  # questions put to you with no answer yet: call id -> each one's words
     for record in records:
         payload = record.get("payload")
@@ -352,6 +355,10 @@ def _read_tail(records: list[dict], session: Session) -> None:
         if rtype == "response_item":
             pkind = payload.get("type")
             pname = str(payload.get("name") or "")
+            if pkind in ("function_call", "custom_tool_call"):
+                calls.add(str(payload.get("call_id")))
+            elif pkind in ("function_call_output", "custom_tool_call_output"):
+                calls.discard(str(payload.get("call_id")))
             if pkind == "function_call_output":
                 asking.pop(str(payload.get("call_id")), None)
             elif pkind == "function_call" and (asked := questions_asked(pname, _arguments(payload))):
@@ -387,8 +394,13 @@ def _read_tail(records: list[dict], session: Session) -> None:
                 latest_rate_limits = rl
             continue
         message = _message(record)
+        if (message and message[0] == "user") or kind in ("task_started", "task_complete", "turn_aborted",
+                                                              "error", "stream_error"):
+            calls.clear()
         if (message and message[0] == "user") or kind in ("task_complete", "turn_aborted"):
             asking.clear()
+        if kind in CALL_EVENTS:
+            (calls.add if kind.endswith("_begin") else calls.discard)(str(payload.get("call_id")))
         if message and message[0] == "user":
             session.last_prompt = _shorten(message[1], 300)
             status, worked = Status.UNANSWERED, False
@@ -449,6 +461,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.last_action = last_action
     session.closing = closing_words(said)
     session.turn_over = turn_over
+    session.calling = bool(calls)
     session.asked = question_words([words for asked in asking.values() for words in asked])
     if status is Status.LIMIT and session.resets is None and latest_rate_limits is not None:
         session.resets = _resets_from_rate_limits(latest_rate_limits)
