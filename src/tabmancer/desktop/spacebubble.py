@@ -163,35 +163,19 @@ class PlanText(QTextBrowser):
         return None
 
 
-class AnswerCard(GlassCard):
-    """The open question. show_for() with what it was asked and where its head is; it lets go by itself."""
+class BesideCard(GlassCard):
+    """A card that opens at a head, or at a row (anchor), and stands beside it, inside bounds: what it holds is its body."""
 
-    answered = Signal(str, str, str)  # the session has your answer: its team, itself, the words for its bubble
-    tab_asked = Signal(str, str)  # to its tab: team, session
-    failed = Signal(str, str)  # the session did not take it (told while the card is closed): team, session
-    opened = Signal(str)  # its session: the small bubble gives its place to it
     closed = Signal()
 
-    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
+    def __init__(self, name: str, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(border_colour=QColor("#6f6d66"), bit_perch=False, parent=parent)
-        self.setObjectName("canvas-answer-card")
+        self.setObjectName(name)
         self.accent, self.team, self.session = accent, "", ""
-        self.asking: Asking | None = None
-        self.drafts: dict[str, dict[str, Draft]] = {}  # by token: a card closed half way opens as it was
-        self.step, self.state, self.said = 0, "waiting", ""
         self.anchor, self.bounds = QRect(), QRect()
-        self.tallest = 0  # pixels, of its questions
-        self.lively = True
-        self.rows: list[OptionRow] = []
-        self.box: QLineEdit | None = None
-        self.plan: PlanText | None = None
+        self.tallest = 0  # pixels, of all it shows one after another
+        self.since = 0.0  # when it opened
         self.body: QWidget | None = None
-        self.looks = QTimer(self)
-        self.looks.setInterval(LOOKS)
-        self.looks.timeout.connect(self.look_again)
-        self.leaves = QTimer(self)
-        self.leaves.setSingleShot(True)
-        self.leaves.timeout.connect(self.leave)
         self.opening = QVariantAnimation(self)
         self.opening.setDuration(OPENS)
         self.opening.setStartValue(0.0)
@@ -201,45 +185,26 @@ class AnswerCard(GlassCard):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.hide()
 
-    # --- opening and closing
-
-    def show_for(self, asked: Asking, team: str, session: str, who: str, colour: str, anchor: QRect, bounds: QRect,
-                 *, lively: bool = True) -> None:
-        """This question, beside its head (anchor, in the canvas's pixels), inside bounds."""
-        again = self.asking is not None and self.asking.token == asked.token and self.isVisible()
-        self.asking, self.team, self.session, self.who, self.colour = asked, team, session, who, colour
-        self.anchor, self.bounds, self.lively = anchor, bounds, lively
-        if again:
-            self.place()
-            return
-        kept = self.drafts.pop(asked.token, None) or {q.text: Draft() for q in asked.questions} or {"": Draft()}
-        self.drafts = {**dict(list(self.drafts.items())[-KEPT:]), asked.token: kept}
-        self.state, self.said, self.tallest = "waiting", "", 0
-        self.leaves.stop()
-        self.opening.stop()
-        for self.step in reversed(range(max(1, len(asked.questions)))):  # its place fits the tallest: it stays there
-            self.build()
+    def come(self, lively: bool) -> None:
+        """Seen from now on: it grows out of its anchor, or is there at once."""
         self.since = time.monotonic()
-        self.looks.start()
-        self.opened.emit(session)
         self.show()
         self.raise_()
-        self.setFocus()
         if lively:
             self.opening.start()
         else:
             self.opening.stop()
             self.place()
 
-    def leave(self) -> None:
-        """Closed: what you picked and typed is kept while the question stands."""
-        if not self.isVisible():
-            return
-        if self.state != "sent":  # one on its way is watched till the session has it
-            self.looks.stop()
-        self.opening.stop()
-        self.hide()
-        self.closed.emit()
+    def new_body(self) -> QVBoxLayout:
+        if self.body is not None:
+            self.body.hide()
+            self.body.deleteLater()
+        self.body = QWidget(self)
+        col = QVBoxLayout(self.body)
+        col.setContentsMargins(12, 9, 12, 10)
+        col.setSpacing(7)
+        return col
 
     def follow(self, anchor: QRect | None, bounds: QRect) -> None:
         """Its head stands elsewhere on the screen now; None: it is not in Space any more."""
@@ -247,18 +212,6 @@ class AnswerCard(GlassCard):
             self.anchor, self.bounds = anchor, bounds
             self.place()
             self.raise_()
-
-    # --- what is in it
-
-    def question(self) -> Question | None:
-        return self.asking.questions[self.step] if self.asking is not None and self.asking.questions else None
-
-    def draft(self) -> Draft:
-        q = self.question()
-        return self.drafts[self.asking.token][q.text if q is not None else ""]
-
-    def answers(self) -> dict[str, str | list[str]]:
-        return {q.text: self.drafts[self.asking.token][q.text].said(q) for q in self.asking.questions}
 
     def label(self, words: str, size: float, colour: str, *, bold: bool = False, wrap: int = 0) -> QLabel:
         out = QLabel(words)
@@ -280,6 +233,112 @@ class AnswerCard(GlassCard):
         out.clicked.connect(slot)
         return out
 
+    def place(self, _share: object = None) -> None:
+        """Over its head, or under it, wherever it fits; never on the head while there is room beside it."""
+        if self.body is None:
+            return
+        size, b, a = self.body.sizeHint(), self.bounds, self.anchor
+        self.body.setFixedHeight(size.height())
+        wide, tall = self.body.width(), size.height()
+        most = self.tallest = max(self.tallest, tall)
+        x = max(b.left(), min(b.right() - wide, a.center().x() - wide // 4))
+        above, below = a.top() - GAP - most >= b.top(), a.bottom() + UNDER + most <= b.bottom()
+        if above or below:
+            y = a.top() - GAP - tall if above else a.bottom() + UNDER
+        else:  # beside it, or over it when there is no room there either
+            y = max(b.top(), min(b.bottom() - most, a.center().y() - most // 2))
+            right = a.right() + GAP + wide <= b.right()
+            if right or a.left() - GAP - wide >= b.left():
+                x = a.right() + GAP if right else a.left() - GAP - wide
+        share = self.opening.currentValue() if self.opening.state() != QVariantAnimation.State.Stopped else 1.0
+        w, h = round(wide * (0.55 + 0.45 * share)), round(tall * (0.12 + 0.88 * share))
+        self.setGeometry(x + round((wide - w) * 0.25), y + (tall - h if above else 0), w, h)  # it grows out of the bubble
+        self.body.move(0, 0)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(self._border_colour, 1.0))
+        p.setBrush(QColor(look.CARD))  # nothing of the space through its words
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS, look.RADIUS)
+        p.end()
+
+    def wheelEvent(self, event) -> None:
+        event.accept()
+
+    def mousePressEvent(self, event) -> None:
+        event.accept()  # never through it to the space
+
+
+class AnswerCard(BesideCard):
+    """The open question. show_for() with what it was asked and where its head is; it lets go by itself."""
+
+    answered = Signal(str, str, str)  # the session has your answer: its team, itself, the words for its bubble
+    tab_asked = Signal(str, str)  # to its tab: team, session
+    failed = Signal(str, str)  # the session did not take it (told while the card is closed): team, session
+    opened = Signal(str)  # its session: the small bubble gives its place to it
+
+    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
+        super().__init__("canvas-answer-card", accent, parent)
+        self.asking: Asking | None = None
+        self.drafts: dict[str, dict[str, Draft]] = {}  # by token: a card closed half way opens as it was
+        self.step, self.state, self.said = 0, "waiting", ""
+        self.lively = True
+        self.rows: list[OptionRow] = []
+        self.box: QLineEdit | None = None
+        self.plan: PlanText | None = None
+        self.looks = QTimer(self)
+        self.looks.setInterval(LOOKS)
+        self.looks.timeout.connect(self.look_again)
+        self.leaves = QTimer(self)
+        self.leaves.setSingleShot(True)
+        self.leaves.timeout.connect(self.leave)
+
+    # --- opening and closing
+
+    def show_for(self, asked: Asking, team: str, session: str, who: str, colour: str, anchor: QRect, bounds: QRect,
+                 *, lively: bool = True) -> None:
+        """This question, beside its head (anchor, in the canvas's pixels), inside bounds."""
+        again = self.asking is not None and self.asking.token == asked.token and self.isVisible()
+        self.asking, self.team, self.session, self.who, self.colour = asked, team, session, who, colour
+        self.anchor, self.bounds, self.lively = anchor, bounds, lively
+        if again:
+            self.place()
+            return
+        kept = self.drafts.pop(asked.token, None) or {q.text: Draft() for q in asked.questions} or {"": Draft()}
+        self.drafts = {**dict(list(self.drafts.items())[-KEPT:]), asked.token: kept}
+        self.state, self.said, self.tallest = "waiting", "", 0
+        self.leaves.stop()
+        self.opening.stop()
+        for self.step in reversed(range(max(1, len(asked.questions)))):  # its place fits the tallest: it stays there
+            self.build()
+        self.looks.start()
+        self.opened.emit(session)
+        self.come(lively)
+        self.setFocus()
+
+    def leave(self) -> None:
+        """Closed: what you picked and typed is kept while the question stands."""
+        if not self.isVisible():
+            return
+        if self.state != "sent":  # one on its way is watched till the session has it
+            self.looks.stop()
+        self.opening.stop()
+        self.hide()
+        self.closed.emit()
+
+    # --- what is in it
+
+    def question(self) -> Question | None:
+        return self.asking.questions[self.step] if self.asking is not None and self.asking.questions else None
+
+    def draft(self) -> Draft:
+        q = self.question()
+        return self.drafts[self.asking.token][q.text if q is not None else ""]
+
+    def answers(self) -> dict[str, str | list[str]]:
+        return {q.text: self.drafts[self.asking.token][q.text].said(q) for q in self.asking.questions}
+
     def build(self) -> None:
         """The question at hand, drawn anew."""
         asked, q = self.asking, self.question()
@@ -287,14 +346,8 @@ class AnswerCard(GlassCard):
         previews = q is not None and any(o.preview for o in q.options)
         wide = min(WIDE_PLAN if asked.plan or previews else WIDE, max(260, self.bounds.width() - 24))
         inner = wide - 24
-        if self.body is not None:
-            self.body.hide()
-            self.body.deleteLater()
-        self.body = QWidget(self)
+        col = self.new_body()
         self.rows, self.plan, self.shown = [], None, None
-        col = QVBoxLayout(self.body)
-        col.setContentsMargins(12, 9, 12, 10)
-        col.setSpacing(7)
         head = QHBoxLayout()
         head.setSpacing(7)
         head.addWidget(self.label("?", 10.5, ASK, bold=True))
@@ -413,30 +466,6 @@ class AnswerCard(GlassCard):
     def preview(self, at: int) -> None:
         if self.shown is not None:
             self.shown.setPlainText(self.question().options[at].preview or "No preview of this one.")
-
-    # --- where it stands
-
-    def place(self, _share: object = None) -> None:
-        """Over its head, or under it, wherever it fits; never on the head while there is room beside it."""
-        if self.body is None:
-            return
-        size, b, a = self.body.sizeHint(), self.bounds, self.anchor
-        self.body.setFixedHeight(size.height())
-        wide, tall = self.body.width(), size.height()
-        most = self.tallest = max(self.tallest, tall)
-        x = max(b.left(), min(b.right() - wide, a.center().x() - wide // 4))
-        above, below = a.top() - GAP - most >= b.top(), a.bottom() + UNDER + most <= b.bottom()
-        if above or below:
-            y = a.top() - GAP - tall if above else a.bottom() + UNDER
-        else:  # beside it, or over it when there is no room there either
-            y = max(b.top(), min(b.bottom() - most, a.center().y() - most // 2))
-            right = a.right() + GAP + wide <= b.right()
-            if right or a.left() - GAP - wide >= b.left():
-                x = a.right() + GAP if right else a.left() - GAP - wide
-        share = self.opening.currentValue() if self.opening.state() != QVariantAnimation.State.Stopped else 1.0
-        w, h = round(wide * (0.55 + 0.45 * share)), round(tall * (0.12 + 0.88 * share))
-        self.setGeometry(x + round((wide - w) * 0.25), y + (tall - h if above else 0), w, h)  # it grows out of the bubble
-        self.body.move(0, 0)
 
     # --- your answer
 
@@ -583,17 +612,3 @@ class AnswerCard(GlassCard):
             self.rows[at].click()
         else:
             super().keyPressEvent(event)
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(self._border_colour, 1.0))
-        p.setBrush(QColor(look.CARD))  # nothing of the space through its words
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS, look.RADIUS)
-        p.end()
-
-    def wheelEvent(self, event) -> None:
-        event.accept()
-
-    def mousePressEvent(self, event) -> None:
-        event.accept()  # never through it to the space
