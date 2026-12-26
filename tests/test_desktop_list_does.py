@@ -600,6 +600,14 @@ def test_taken_back_the_first_enter_was_no_yes_to_the_cost_for_s_either(shown, l
     assert closed_team == [("site", 2)]
 
 
+def test_s_after_the_first_enter_is_for_that_team_though_space_has_no_head_of_it(shown, closed_team, monkeypatch):
+    monkeypatch.setattr(actions, "cold", lambda *_: None)
+    press(shown, "Enter")
+    assert closed_team == []
+    press(shown, "s")
+    assert closed_team == [("site", 2)]
+
+
 def test_a_closed_teams_button_shows_it_among_the_teams_as_it_says(shown, closed_team):
     shown.run_key("Enter")
     assert closed_team == [] and shown.teams.space.focused == "site" and shown.teams.space.hasFocus()

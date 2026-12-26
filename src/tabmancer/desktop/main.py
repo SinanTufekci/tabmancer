@@ -2480,8 +2480,8 @@ class MainWindow(QMainWindow):
         if snap is None:
             return None
         focused = self.teams.space.focus_on()
-        if self.keys_on_team():  # the terminal's team view's keys: the panel's team only
-            name = focused
+        if self.keys_on_team():  # the terminal's team view's keys: the panel's team
+            name = focused or self.picked_team()  # a closed one has no head there: the one picked in the List
         else:
             name = self.picked_team()
             if name is None and panel_else:
