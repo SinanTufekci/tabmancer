@@ -243,7 +243,8 @@ with their eyes shut, or takes them away.
 - **A face** is round for Claude Code, square for Antigravity and six-sided for Codex, in its team's colour;
   a lead is larger, with a captain's hat. A member wears what it does, told from its name or from what it was given to do: a
   helmet builds, goggles test, a magnifier reviews, a beret designs, a pencil writes, a felt hat does research, wings
-  speed things up, a headset runs and ships, a propeller cap works with data, a shield keeps it safe. Its eyes say what it is at: they look about while it works, open wide at a
+  speed things up, a headset runs and ships, a propeller cap works with data, a shield keeps it safe. Where that is told
+  wrong, or not at all, pick it yourself: right-click the member, `Its work`. Its eyes say what it is at: they look about while it works, open wide at a
   permission, one goes up at a question, they are half shut while it waits for you and closed while it rests,
   and crossed out when it stopped. It looks at a message that comes to it. Under its name
   stands what it is at in a word (`editing`, `testing`), or else its model; hover it for the whole of it

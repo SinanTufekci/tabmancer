@@ -18,7 +18,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QHideEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -337,13 +337,11 @@ def test_only_what_moves_is_drawn_again(qapp, window):
 
 def test_a_window_that_goes_for_good_in_the_middle_of_it_is_not_told(qapp):
     """While a window is being torn down its parent is a bare widget by then: nothing is asked of it."""
-    bare = QWidget()
-    bare.resize(900, 600)
+    bare = QWidget()  # never shown: it could not be drawn over
     flight = loading.Loading(bare, with_bit=False)
-    bare.show()
     flight.in_at, told = 0.0, []
     flight.landed.connect(lambda: told.append(1))
-    flight.hide()
+    flight.hideEvent(QHideEvent())
     assert not flight.down and not told and not flight.timer.isActive()
-    bare.close()
+    flight.hush()
     bare.deleteLater()

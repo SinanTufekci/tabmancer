@@ -38,7 +38,8 @@
 - **A member wears what it does.** A helmet builds, goggles test, a magnifier reviews, a beret designs, a pencil writes, a
   felt hat does research, wings speed things up, a headset runs and ships, a propeller cap works with data and a shield keeps it
   safe. It is told from the member's name, else from what it was given to do; one whose work is not told keeps its own cap or band.
-  Its eyes, its mark and its colour stay its own.
+  Its eyes, its mark and its colour stay its own. Where that is told wrong, or not at all, pick it yourself: right-click the
+  member, `Its work`.
 - **The lead has a captain's hat**, in place of the antenna.
 - **You can choose a team's colour.** Right-click one of its faces or its name, `Colour`: twelve, each on its lead's face, and the
   whole window shows the one you point at before you take it. In New team it is the small face beside the name. The team
@@ -94,6 +95,7 @@
 - **It says how long each has waited**, and the longest stands first: one that needs your OK before one that asks, and that
   before one whose turn is over. What you pinned stays at the top.
 - **To continue** stands beside the bands, and **Done** is a shelf of small faces at the edge that opens at a click.
+- With nobody open it says so, and what opens someone.
 - A simple question has its answers there as buttons, as in the List. One whose state changes walks over to its new side;
   with Reduce motion it is there at once.
 
