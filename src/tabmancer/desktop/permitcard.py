@@ -62,11 +62,9 @@ class CommandText(QAbstractScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.rows = self.laid(wide - self.left - PAD - 24)
-        tall = len(self.rows) * self.step + 2 * PAD
-        self.setFixedSize(wide, round(min(tall, tallest)))
-        self.verticalScrollBar().setRange(0, max(0, round(tall - self.height())))
+        self.setFixedWidth(wide)
+        self.stand(tallest)
         self.verticalScrollBar().setSingleStep(self.step)
-        self.verticalScrollBar().setPageStep(max(self.step, self.height() - 2 * self.step))
         self.verticalScrollBar().valueChanged.connect(self.moved)
         self.setStyleSheet(f"CommandText {{ background: transparent; border: none; }} {SCROLLBAR_CSS}")
         self.viewport().setAutoFillBackground(False)
@@ -74,6 +72,17 @@ class CommandText(QAbstractScrollArea):
         self.setAccessibleDescription("\n".join(line.side + "".join(text for text, _ in line.runs) for line in lines))
 
     # --- its rows
+
+    @property
+    def pad(self) -> float:
+        return 0.0 if self.bare else PAD
+
+    def stand(self, tallest: float) -> None:
+        """No taller than this: what is more is scrolled to."""
+        tall = len(self.rows) * self.step + 2 * self.pad
+        self.setFixedHeight(round(min(tall, tallest)))
+        self.verticalScrollBar().setRange(0, max(0, round(tall - self.height())))
+        self.verticalScrollBar().setPageStep(max(self.step, self.height() - 2 * self.step))
 
     def plate(self, words: str) -> float:
         return self.small.horizontalAdvance(words) + 8
@@ -129,7 +138,7 @@ class CommandText(QAbstractScrollArea):
 
     def under(self) -> int:
         """How many rows are still under what is in sight."""
-        bottom = self.verticalScrollBar().value() + self.height() - PAD
+        bottom = self.verticalScrollBar().value() + self.height() - self.pad
         return max(0, len(self.rows) - int((bottom + 1) // self.step))
 
     def look_down(self) -> None:
@@ -152,7 +161,7 @@ class CommandText(QAbstractScrollArea):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#101014"))
             p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), look.RADIUS_SMALL, look.RADIUS_SMALL)
-        top = (0.0 if self.bare else PAD) - self.verticalScrollBar().value()
+        top = self.pad - self.verticalScrollBar().value()
         for k in range(max(0, int(-top // self.step)), len(self.rows)):
             y = top + k * self.step
             if y > whole.bottom():
@@ -193,17 +202,19 @@ class CommandText(QAbstractScrollArea):
 
 
 class Words(CommandText):
-    """What stands round it (where, and what the session says of it), whole and with its marks too, on no ground."""
+    """What stands round it (where, and what the session says of it), whole and with its marks too, on no ground. More than
+    a few rows are scrolled."""
+
+    MOST = 4
 
     def __init__(self, runs: tuple, wide: int, letters: QFont) -> None:
         super().__init__((Line("", runs),), wide, 9999)
         self.letters, self.metrics = letters, QFontMetricsF(letters)
         self.bare, self.ink, self.left = True, look.MUTED, 0.0
         self.step = round(self.metrics.lineSpacing()) + 1
-        self.rows = self.laid(wide - 2)
-        self.setFixedHeight(len(self.rows) * self.step)
-        self.verticalScrollBar().setRange(0, 0)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.rows = self.laid(wide - 14)
+        self.stand(self.MOST * self.step)
+        self.setAccessibleName("")
 
 
 class AllowButton(QPushButton):
@@ -230,6 +241,7 @@ class PermitCard(BesideCard):
         self.read: set[str] = set()  # the tokens whose end has been in sight
         self.pressed = ""  # the token 'Allow once' went down on
         self.text: CommandText | None = None
+        self.where: Words | None = None
         self.box: QLineEdit | None = None
         self.looks = QTimer(self)
         self.looks.setInterval(LOOKS)
@@ -274,8 +286,10 @@ class PermitCard(BesideCard):
         self.closed.emit()
 
     def look_down(self) -> None:
-        if self.text is not None and self.opening.state() != self.opening.State.Running:
-            self.text.look_down()
+        if self.opening.state() != self.opening.State.Running:
+            for text in (self.text, self.where):
+                if text is not None:
+                    text.look_down()
 
     def place(self, _share: object = None) -> None:
         """As it stands elsewhere, what was under the pointer is not any more: deaf for a moment again."""
@@ -307,8 +321,10 @@ class PermitCard(BesideCard):
         shut.setStyleSheet(look.button_qss("ghost", self.accent, pad="0px"))
         head.addWidget(shut)
         col.addLayout(head)
-        if it.where:
-            col.addWidget(Words(it.where, inner, look.font(8.2)))
+        self.where = Words(it.where, inner, look.font(8.2)) if it.where else None
+        if self.where is not None:
+            self.where.read.connect(self.whole_read)
+            col.addWidget(self.where)
         col.addWidget(text)
         for told in it.also:
             col.addWidget(self.label(told, 8.6, look.AMBER, wrap=inner))
@@ -356,6 +372,8 @@ class PermitCard(BesideCard):
         text.read.connect(self.whole_read)
         text.verticalScrollBar().valueChanged.connect(self.refresh)
         self.body.setFixedWidth(inner + 24)
+        if (more := self.body.sizeHint().height() - self.bounds.height()) > 0:  # little room: the command gives way
+            text.stand(max(3 * text.step + 2 * PAD, text.height() - more))
         self.body.show()
         self.refresh()
 
@@ -365,6 +383,9 @@ class PermitCard(BesideCard):
         return text.left + PAD + 24 + sum(text.plate(run) + 2 if mark else text.metrics.horizontalAdvance(AS_IT_IS + run) for run, mark in row.runs)
 
     def whole_read(self) -> None:
+        """The end of the command has been in sight, and of the file's name."""
+        if not self.text.seen or self.where is not None and not self.where.seen:
+            return
         self.read.add(self.permit.token)
         self.refresh()
 

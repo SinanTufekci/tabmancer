@@ -1,0 +1,353 @@
+"""The permission card: a session's request read whole and allowed or refused from the window. The requests' files are the
+hook's own shape (asking.py); no session is asked anything. Skipped without the desktop extra."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import time
+import uuid
+from dataclasses import replace
+from datetime import datetime
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from tabmancer import asking, sessions
+from tabmancer.config import config_dir
+from tabmancer.desktop import frame, graphspace, look, permitcard, spacebubble
+from tabmancer.desktop import main as desktop_main
+
+look.fonts_for_offscreen()
+K = Qt.Key
+HEAD, SKY = QRect(400, 300, 30, 30), QRect(10, 50, 1180, 740)
+LONG = "\n".join(f"echo step {n}" for n in range(60))
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-permit-tests"])
+
+
+class Hooks:
+    def __init__(self, folder) -> None:
+        self.folder, self.registry = folder, []
+
+    def asks(self, session, tool="Bash", **given) -> asking.Permit:
+        token, stamp = uuid.uuid4().hex, time.time() * 1000
+        (self.folder / f"{token}.json").write_text(json.dumps({
+            "token": token, "session": session, "at": time.time(), "stamp": stamp, "input": given or {"command": "npm test"},
+            "tool": tool, "cwd": "C:/demo/shop"}), encoding="utf-8")
+        self.registry[:] = [{"sessionId": session, "status": "waiting", "statusUpdatedAt": stamp}]
+        return asking.permits_waiting()[session]
+
+    def said(self, permit) -> dict | None:
+        path = self.folder / f"{permit.token}.answer"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def takes(self, permit) -> None:
+        (self.folder / f"{permit.token}.answer").rename(self.folder / f"{permit.token}.sent")
+        (self.folder / f"{permit.token}.json").unlink()
+        self.registry.clear()
+
+
+@pytest.fixture
+def hooks(tmp_path, monkeypatch):
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "cfg"))
+    assert asking.switch_permits(True)
+    made = Hooks(config_dir() / asking.FOLDER)
+    monkeypatch.setattr(sessions, "_registry_sessions", lambda: list(made.registry))
+    monkeypatch.setattr(asking, "_folder", lambda: made.folder)
+    monkeypatch.setattr(spacebubble, "DEAF", 0.0)
+    return made
+
+
+@pytest.fixture
+def card(qapp, hooks):
+    over = QWidget()
+    over.resize(1200, 800)
+    over.show()
+    made = permitcard.PermitCard("#d97757", over)
+    made.told = []
+    made.settled.connect(lambda *what: made.told.append(what))
+    yield made
+    made.looks.stop()
+    over.close()
+    over.deleteLater()
+
+
+def shown(card, permit, bounds=SKY):
+    card.show_for(permit, "shop", permit.session_id, "tests · shop", "#8bd450", HEAD, bounds, lively=False)
+    return card
+
+
+def click(button):
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+
+
+def test_allowed_with_the_mouse_and_told_once_the_session_has_it(card, hooks):
+    permit = hooks.asks("s")
+    click(shown(card, permit).yes)
+    assert hooks.said(permit) == {"permit": "allow"} and card.isVisible() and card.told == []
+    assert not card.yes.isEnabled() and not card.no.isEnabled()
+    hooks.takes(permit)
+    card.look_again()
+    assert not card.isVisible() and card.told == [("shop", "s", True, "")]
+
+
+def test_no_key_allows(card, hooks, qapp):
+    permit = hooks.asks("s", command=LONG)
+    shown(card, permit)
+    card.text.verticalScrollBar().setValue(99999)
+    assert card.yes.isEnabled() and card.yes.focusPolicy() == Qt.FocusPolicy.NoFocus
+    for target in (card, card.yes, card.box):
+        for key in (K.Key_Space, K.Key_Y, K.Key_1, K.Key_A):
+            QTest.keyClick(target, key)
+            QTest.keyClick(target, key, Qt.KeyboardModifier.AltModifier)
+        card.box.clear()
+        card.typed("")
+    QTest.keyClick(card.yes, K.Key_Return)
+    assert hooks.said(permit) is None
+
+
+def test_enter_refuses_and_its_turn_stops(card, hooks):
+    permit = hooks.asks("s")
+    QTest.keyClick(shown(card, permit).no, K.Key_Return)
+    assert hooks.said(permit) == {"permit": "refuse", "words": ""}
+
+
+def test_refused_with_words_and_no_allowing_while_there_are_any(card, hooks):
+    permit = hooks.asks("s")
+    shown(card, permit)
+    QTest.keyClicks(card.box, "ask first")
+    assert not card.yes.isEnabled() and card.no.text() == "Refuse with this"
+    card.box.selectAll()
+    QTest.keyClick(card.box, K.Key_Delete)
+    assert card.yes.isEnabled()
+    QTest.keyClicks(card.box, "ask first")
+    QTest.keyClick(card.box, K.Key_Return)
+    assert hooks.said(permit) == {"permit": "refuse", "words": "ask first"}
+
+
+def test_allow_sleeps_till_the_end_was_in_sight(card, hooks):
+    permit = hooks.asks("s", command=LONG)
+    shown(card, permit)
+    assert not card.yes.isEnabled() and "below" in card.line.text() and card.text.under() > 0
+    click(card.yes)
+    card.pressed = permit.token
+    card.allow()  # not even so
+    assert hooks.said(permit) is None
+    card.text.verticalScrollBar().setValue(card.text.verticalScrollBar().maximum())
+    assert card.yes.isEnabled() and card.line.text() == ""
+    card.text.verticalScrollBar().setValue(0)
+    assert card.yes.isEnabled()  # it was read
+    shown(card, other := hooks.asks("s", command=LONG + "\nrm x"))
+    assert not card.yes.isEnabled() and card.permit == other  # another one is read anew
+
+
+def test_a_very_long_files_name_is_read_to_its_end_too(card, hooks):
+    permit = hooks.asks("s", "Write", file_path="C:/demo/" + "/".join(["folder with a long name"] * 40) + "/run.py", content="x")
+    shown(card, permit)
+    assert card.text.seen and not card.yes.isEnabled()
+    card.where.verticalScrollBar().setValue(99999)
+    assert card.yes.isEnabled()
+
+
+def test_what_was_pressed_is_what_is_allowed(card, hooks):
+    first = hooks.asks("s")
+    shown(card, first)
+    QTest.mousePress(card.yes, Qt.MouseButton.LeftButton)
+    second = hooks.asks("s", command="npm publish")
+    shown(card, second)  # another one under the finger
+    card.yes.clicked.emit()
+    assert hooks.said(first) is None and hooks.said(second) is None
+
+
+def test_deaf_for_a_moment_after_it_opens_and_after_it_moves(card, hooks, monkeypatch):
+    monkeypatch.setattr(spacebubble, "DEAF", 0.4)
+    permit = hooks.asks("s")
+    shown(card, permit)
+    click(card.yes)
+    click(card.no)
+    assert hooks.said(permit) is None
+    card.since -= 1.0
+    card.follow(HEAD.translated(200, 60), SKY)
+    click(card.yes)
+    assert hooks.said(permit) is None
+    card.since -= 1.0
+    click(card.yes)
+    assert hooks.said(permit) == {"permit": "allow"}
+
+
+def test_answered_in_its_tab_it_says_so_and_cannot_be_allowed(card, hooks):
+    permit = hooks.asks("s")
+    shown(card, permit)
+    (hooks.folder / f"{permit.token}.json").unlink()
+    hooks.registry.clear()
+    card.look_again()
+    assert card.isVisible() and "in its tab" in card.line.text() and not card.yes.isVisible() and not card.no.isVisible()
+    assert card.told == [] and card.leaves.isActive()
+
+
+def test_with_the_switch_off_meanwhile_nothing_is_sent(card, hooks):
+    permit = hooks.asks("s")
+    shown(card, permit)
+    asking.switch_permits(False)
+    click(card.yes)
+    assert hooks.said(permit) is None and card.line.text() == asking.OFF
+
+
+def test_esc_only_closes_and_your_words_are_kept(card, hooks):
+    permit = hooks.asks("s")
+    shown(card, permit)
+    QTest.keyClicks(card.box, "not now")
+    QTest.keyClick(card.box, K.Key_Escape)
+    assert not card.isVisible() and hooks.said(permit) is None
+    assert shown(card, permit).box.text() == "not now"
+
+
+@pytest.mark.parametrize("bounds", [SKY, QRect(10, 50, 460, 330)])
+@pytest.mark.parametrize("tool, given", [
+    ("Bash", {"command": LONG, "description": "words " * 400}),
+    ("Edit", {"file_path": "C:/demo/a.py", "old_string": LONG, "new_string": LONG.replace("7", "8"), "replace_all": True}),
+    ("Bash", {"command": "x" * 3000})])
+def test_all_of_it_wraps_and_the_card_stays_in_its_place(card, hooks, bounds, tool, given):
+    shown(card, hooks.asks("s", tool, **given), bounds)
+    assert bounds.adjusted(-1, -1, 1, 1).contains(card.geometry())
+    said = "".join(text for row in card.text.rows for text, _ in row.runs)
+    assert said == "".join(text for line in card.written.lines for text, _ in line.runs)
+    room = card.text.width() - 10
+    for row in card.text.rows:
+        assert card.text.left + sum(card.text.plate(t) + 2 if m else card.text.metrics.horizontalAdvance(t) for t, m in row.runs) <= room
+
+
+# --- in the window ---------------------------------------------------------------------------------------
+
+@pytest.fixture
+def window(qapp, hooks, monkeypatch):
+    real = graphspace.members_of
+
+    def one_needs(snap, **more):
+        members, links = real(snap, **more)
+        at = next(i for i, m in enumerate(members) if m.team and m.live and m.session)
+        for i, m in enumerate(members):
+            if m.state in ("needs", "asks"):
+                members[i] = replace(m, state="working", asks="")
+        members[at] = replace(members[at], state="needs", asks="")
+        return members, links
+
+    monkeypatch.setattr(graphspace, "members_of", one_needs)
+    with frame.made_up_world(True):
+        win = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
+        try:
+            win.resize(1500, 880)
+            win.show()
+            win.poll()
+            end = time.monotonic() + 15.0
+            while win.waiting and time.monotonic() < end:
+                qapp.processEvents()
+                time.sleep(0.01)
+            win.heard = []
+            win.canvas_node_action = lambda *what: win.heard.append(what)
+            yield win
+        finally:
+            win.settle()
+            win.close()
+            win.deleteLater()
+            qapp.processEvents()
+
+
+def needy(window):
+    return next(n for n in window.teams.space.space.alive() if n.live and n.state == "needs")
+
+
+def test_a_head_that_needs_your_ok_has_a_bubble_only_where_it_can_be_given_here(window, hooks):
+    space, node = window.teams.space, needy(window)
+    space.grab()
+    assert node.key not in space.bubbles
+    hooks.asks(node.session, command="npm run build")
+    window.teams.set(window.snap)
+    space.grab()
+    assert node.key in space.bubbles and space.permits == {node.session: "npm run build"}
+    hooks.asks(node.session, "Edit", file_path="C:\\demo\\src\\retry.py", old_string="a", new_string="b")
+    window.teams.set(window.snap)
+    assert space.permits == {node.session: "change retry.py"}
+    asking.switch_permits(False)
+    window.teams.set(window.snap)
+    space.grab()
+    assert node.key not in space.bubbles
+
+
+@pytest.mark.parametrize("how, state", [("allow", "working"), ("refuse", "idle"), ("words", "working")])
+def test_answered_in_space_its_picture_flies_once(window, hooks, how, state):
+    space, card, node = window.teams.space, window.permit_card, needy(window)
+    space.gathered_till = 0.0
+    permit = hooks.asks(node.session)
+    window.teams.set(window.snap)
+    space.grab()
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.bubbles[node.key].box.center().toPoint())
+    assert card.isVisible() and card.permit == permit and space.opened == node.session and window.heard == []
+    until = time.monotonic() + 3.0
+    while not card.yes.isEnabled() and time.monotonic() < until:
+        QTest.qWait(20)  # it opens
+    if how == "words":
+        QTest.keyClicks(card.box, "ask first")
+    click(card.yes if how == "allow" else card.no)
+    hooks.takes(permit)
+    card.look_again()
+    assert not card.isVisible() and space.opened == "" and node.state == state
+    assert [shot.kind for shot in space.user_shots] == ["given" if how == "allow" else "refused"]
+    window.teams.set(window.snap)  # a reading from before the answer
+    assert node.state == state and len(space.user_shots) == 1
+    hooks.asks(node.session, command="npm publish")
+    real = graphspace.members_of
+    try:  # the next one, a moment later: it needs you again
+        graphspace.members_of = lambda snap, **more: ([replace(m, since=datetime.now()) if m.state == "needs" else m for m in real(snap, **more)[0]], real(snap, **more)[1])
+        window.teams.set(window.snap)
+    finally:
+        graphspace.members_of = real
+    space.grab()
+    assert node.state == "needs" and space.permits == {node.session: "npm publish"} and node.key in space.bubbles
+
+
+def test_a_bubble_whose_request_is_gone_leads_to_its_tab(window, hooks):
+    node = needy(window)
+    hooks.asks(node.session)
+    window.teams.set(window.snap)
+    asking.switch_permits(False)
+    window.canvas_answer(node.team, node.session)
+    assert not window.permit_card.isVisible() and window.heard == [("focus", node.team, node.session)]
+
+
+def test_from_a_row_it_opens_beside_it_and_goes_with_the_view(window, hooks):
+    node = needy(window)
+    window.canvas.set_mode("table")
+    permit = hooks.asks(node.session)
+    row = QRect(window.canvas.mapToGlobal(QPoint(700, 200)), HEAD.size())
+    assert window.look_permit(node.session, row) and window.permit_card.isVisible() and window.permit_card.permit == permit
+    window.canvas_answer_follow()
+    assert window.permit_card.isVisible()
+    window.canvas.set_mode("space")
+    assert not window.permit_card.isVisible()
+
+
+def test_the_tip_says_what_it_wants(window, hooks):
+    space, node = window.teams.space, needy(window)
+    hooks.asks(node.session, command="npm run build")
+    window.teams.set(window.snap)
+    space.grab()
+    at = space.bubbles[node.key].box.center()
+    space.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, at, QPointF(space.mapToGlobal(at.toPoint())), Qt.MouseButton.NoButton,
+                                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+    assert "npm run build" in space.toolTip() and "allow or refuse" in space.toolTip()
