@@ -387,7 +387,8 @@ def draw_card(p: QPainter, band: Band, box: QRectF, *, picked: bool = False, hov
     if row.mark:
         signs.draw(p, row.mark, x + 5, y, 12, HUE[row.state])
         x += 16
-    x += say(p, x, y, row.status, HUE[row.state], listdraw.STATUS, right - x) + 9
+    if row.status:
+        x += say(p, x, y, row.status, HUE[row.state], listdraw.STATUS, right - x) + 9
     if band.armed:
         x += say(p, x, y, band.armed, look.TEXT, listdraw.STATUS, right - x) + 9
     end = share(p, right, y, row, band.tint)
