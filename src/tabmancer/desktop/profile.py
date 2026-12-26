@@ -151,7 +151,7 @@ class ProfileDialog(House):
         for box_ in (self.name_input, self.dir_input, self.color_input, self.allowed_input):
             box_.textChanged.connect(self.draw)
         for keys, do in (("Ctrl+O", self.browse), ("Return", self.save), ("Enter", self.save)):
-            QShortcut(QKeySequence(keys), self, do)
+            QShortcut(QKeySequence(keys), self, do).setAutoRepeat(False)  # an Enter still held from the list is none here
         self.finished.connect(self.deleteLater)
         self.draw()
         self.name_input.setFocus()

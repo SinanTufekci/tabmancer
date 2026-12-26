@@ -26,16 +26,14 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
-from test_desktop_clisettings import squeezed, whole
 from test_desktop_front import read
 from test_desktop_handover import until
 
-from tabmancer import accounts, accountwords, browsers, claudeupdate, config, demo, launch, shutdowns
+from tabmancer import accounts, accountwords, browsers, claudeupdate, config, demo, launch, shutdowns, usage
 from tabmancer import viewmodel as VM
 from tabmancer.config import config_dir
 from tabmancer.desktop import frame, look, signin
-from tabmancer.desktop.clisettings import parts_html
-from tabmancer.desktop.formparts import keys_html
+from tabmancer.desktop.house import Cell
 from tabmancer.desktop.signin import Accounts, AccountsDialog
 
 WORK = demo._account(demo.WORK)
@@ -97,12 +95,35 @@ def press_a(qapp, shown) -> AccountsDialog:
 
 def press(qapp, asked: AccountsDialog, *keys: Qt.Key) -> None:
     for key in keys:
-        QTest.keyClick(asked, key)
+        QTest.keyClick(asked.rows, key)  # they have the focus
         qapp.processEvents()
 
 
-def lit(asked: AccountsDialog) -> list[int]:
-    return [at for at, row in enumerate(asked.rows) if asked.accent in row.styleSheet()]
+def ids(asked: AccountsDialog) -> list[str]:
+    return [line.key for line in asked.rows.lines()]
+
+
+def picked(asked: AccountsDialog) -> int:
+    assert asked.rows.line().key == asked.rows.at
+    return ids(asked).index(asked.rows.at)
+
+
+def cells(asked: AccountsDialog, at: int) -> list[str]:
+    return [cell.words if isinstance(cell, Cell) else cell for cell in asked.rows.lines()[at].cells]
+
+
+def opens(asked: AccountsDialog) -> str:
+    """Where the picked one's page opens, as the lit choice says it."""
+    return dict(asked.pick.choices)[asked.pick.value]
+
+
+def not_kept(asked: AccountsDialog) -> bool:
+    return asked.where.about.text() == accountwords.NOT_KEPT
+
+
+def click(asked: AccountsDialog, at: int, twice: bool = False) -> None:
+    spot = asked.rows.visualRect(asked.rows.model().index(at, 0)).center()
+    (QTest.mouseDClick if twice else QTest.mouseClick)(asked.rows.viewport(), Qt.MouseButton.LeftButton, pos=spot)
 
 
 def signed_in(qapp, shown, world: list, count: int = 1) -> None:
@@ -111,30 +132,27 @@ def signed_in(qapp, shown, world: list, count: int = 1) -> None:
     qapp.processEvents()
 
 
-def test_a_lists_each_account_as_the_terminals_dialog_words_it(qapp, window, world):
+def test_a_lists_each_account_with_its_plan_when_it_was_last_on_and_its_limits_then(qapp, window, world):
     shown = window()
     asked = press_a(qapp, shown)
-    places = browsers.places()  # the demo's made-up profiles
     reading = signin.read_seen()
     you = reading.current
     assert you is not None and you.email == "you@example.com" and you.plan == "Max 5x"
-    assert asked.ids == [you.key, WORK.key, accountwords.ANOTHER] and asked.isModal()
+    assert ids(asked) == [you.key, WORK.key, accountwords.ANOTHER] and asked.isModal()
     assert accounts.opens_in() == {}  # nothing picked yet: the profile syncing with its email, a guess
-    assert [row.text() for row in asked.rows] == [
-        parts_html(accountwords.option_parts(you, "", current=True, shared=False, last=None)),
-        parts_html(accountwords.option_parts(WORK, reading.seen[1][1], current=False, shared=False,
-                                             last=reading.last[WORK.key], place="Chrome · Work")),
-        parts_html(accountwords.another_parts("default browser"))]
-    assert "session reset since" in asked.rows[1].text()  # its last limits, as Bit says them
-    assert lit(asked) == [1]  # the first one to switch to: not the one signed in now
-    squeezed(qapp, asked)
-    assert all(whole(row) for row in asked.rows)  # the picked one too: no padding cutting its foot
-    assert asked.heading.text() == (look.span("Claude accounts", f"bold {look.TEXT}") + "&nbsp;&nbsp;"
-                                    + look.span("signed in as ", look.MUTED)
-                                    + look.span("you@example.com", look.MUTED, mono=True))  # an id, in mono
+    assert cells(asked, 0)[:3] == ["you@example.com", "Max 5x", "now"]
+    when = accountwords.seen_words(reading.seen[1][1]).removeprefix("last on ")
+    assert when and cells(asked, 1)[:3] == [WORK.email, WORK.plan, when]
+    assert cells(asked, 1)[3] == usage.last_words(*reading.last[WORK.key])
+    assert "session reset since" in cells(asked, 1)[3]  # its last limits, as Bit says them
+    assert picked(asked) == 1 and opens(asked) == "Chrome · Work"  # the first one to switch to: not the one signed in now
+    assert asked.about.text() == "signed in as you@example.com"
+    assert asked.now.text() == f"Opens Claude Code's sign-in for {WORK.email}, in Chrome · Work."
     stopped = sum(1 for s in shown.snap.sessions.values() if VM.at_limit(s))  # the demo's two: c continues them here
-    assert asked.note.text() == look.span(accountwords.note(True, stopped), look.MUTED)
-    assert asked.keys.text() == keys_html(accountwords.key_pairs(True)) and len(places) == 4
+    assert asked.stopped.text() == accountwords.stopped_words(stopped) and asked.stopped.isVisible()
+    assert [words for _, words in asked.pick.choices] == [place.words for place in browsers.places()]
+    press(qapp, asked, Qt.Key.Key_Down)
+    assert opens(asked) == "default browser" and "you type the account there" in asked.now.text()
     press(qapp, asked, Qt.Key.Key_Escape)
     shown.account.mousePressEvent(QMouseEvent(  # the top bar's accounts, clicked: A too
         QMouseEvent.Type.MouseButtonPress, QPointF(4, 4), QPointF(4, 4), Qt.MouseButton.LeftButton,
@@ -147,23 +165,26 @@ def test_the_arrows_pick_past_the_account_signed_in_now_and_where_its_page_opens
     shown = window()
     asked = press_a(qapp, shown)
     press(qapp, asked, Qt.Key.Key_Down)
-    assert lit(asked) == [2]
+    assert picked(asked) == 2
     press(qapp, asked, Qt.Key.Key_Down)  # round, past the one signed in now
-    assert lit(asked) == [1]
+    assert picked(asked) == 1
     press(qapp, asked, Qt.Key.Key_Up, Qt.Key.Key_Up)
-    assert lit(asked) == [1]
-    asked.rows[0].clicked.emit(0)  # a click on the one signed in now picks nothing
-    assert lit(asked) == [1]
+    assert picked(asked) == 1
+    click(asked, 0)  # a click on the one signed in now picks nothing
+    assert picked(asked) == 1
     press(qapp, asked, Qt.Key.Key_Right)  # Chrome · Work, then the private window
-    assert asked.rows[1].text().endswith(look.styled("Chrome · private window", look.CYAN))
+    assert opens(asked) == "Chrome · private window" and "asks you to sign in" in asked.where.about.text()
     assert accounts.opens_in() == {"you@work.example.com": "chrome:private"}  # kept at once, Esc or not
     press(qapp, asked, Qt.Key.Key_Left, Qt.Key.Key_Left)
     assert accounts.opens_in() == {"you@work.example.com": "chrome:Default"}
+    for at in (0, 1):  # and by a click, the default browser's too
+        QTest.mouseClick(asked.pick, Qt.MouseButton.LeftButton, pos=asked.pick.places()[at][2].center().toPoint())
+        assert accounts.opens_in() == {"you@work.example.com": browsers.places()[at].id} and picked(asked) == 1
     press(qapp, asked, Qt.Key.Key_Escape)
     shown.settle()
     assert shown_dialogs(shown) == [] and world == []  # nothing signed in
     asked = press_a(qapp, shown)  # the next time: as picked
-    assert asked.rows[1].text().endswith(look.styled("Chrome · Personal", look.CYAN))
+    assert opens(asked) == "Chrome · Personal"
     press(qapp, asked, Qt.Key.Key_Escape)
 
 
@@ -172,14 +193,13 @@ def test_a_place_not_kept_is_said_in_the_dialog_and_accounts_json_left_as_it_is(
     path = config_dir() / accounts.KNOWN
     path.write_text("{cut short", encoding="utf-8")
     asked = press_a(qapp, shown)
-    assert asked.ids == [asked.ids[0], accountwords.ANOTHER] and not asked.not_kept.isVisibleTo(asked)
+    assert len(ids(asked)) == 2 and ids(asked)[1] == accountwords.ANOTHER and not_kept(asked) is False
     press(qapp, asked, Qt.Key.Key_Right)  # another account's page: Chrome · Personal, this time
-    assert asked.not_kept.isVisibleTo(asked) and asked.not_kept.text() == look.span(accountwords.NOT_KEPT, look.AMBER)
-    assert asked.rows[1].text().endswith(look.styled("Chrome · Personal", look.CYAN))
+    assert not_kept(asked) and look.AMBER in asked.where.about.styleSheet() and opens(asked) == "Chrome · Personal"
     assert path.read_text(encoding="utf-8") == "{cut short"
     path.unlink()
     press(qapp, asked, Qt.Key.Key_Right)  # kept now: said no more
-    assert not asked.not_kept.isVisibleTo(asked) and accounts.opens_in() == {accounts.ANY_OTHER: "chrome:Profile 1"}
+    assert not not_kept(asked) and accounts.opens_in() == {accounts.ANY_OTHER: "chrome:Profile 1"}
     press(qapp, asked, Qt.Key.Key_Escape)
 
 
@@ -195,20 +215,20 @@ def test_a_place_turned_while_another_tabmancer_changes_accounts_json_waits_a_mo
     monkeypatch.setattr(config, "time", SimpleNamespace(time=time.time, sleep=waits.append))  # config's clock only
     with config.locked(accounts.KNOWN):  # another window, or the terminal, changing it
         press(qapp, asked, Qt.Key.Key_Right)
-    assert asked.not_kept.isVisibleTo(asked) and waits == [config.BUSY_WAIT] * (config.UI_TRIES - 1)
+    assert not_kept(asked) and waits == [config.BUSY_WAIT] * (config.UI_TRIES - 1)
     # The work account's page, from its own profile (Chrome · Work) to the private window, for this sign-in.
-    assert asked.ids[1] == WORK.key and asked.rows[1].text().endswith(look.styled("Chrome · private window", look.CYAN))
+    assert asked.rows.at == WORK.key and opens(asked) == "Chrome · private window"
     assert path.read_text(encoding="utf-8") == before
     press(qapp, asked, Qt.Key.Key_Right)  # let go of: kept, said no more
-    assert not asked.not_kept.isVisibleTo(asked) and accounts.opens_in() == {WORK.email: browsers.DEFAULT}
+    assert not not_kept(asked) and accounts.opens_in() == {WORK.email: browsers.DEFAULT}
     press(qapp, asked, Qt.Key.Key_Escape)
 
 
 def test_enter_opens_claude_codes_own_sign_in_where_its_page_was_picked_once(qapp, window, world):
     shown = window()
     asked = press_a(qapp, shown)
-    QTest.keyClick(asked, Qt.Key.Key_Return)
-    QTest.keyClick(asked, Qt.Key.Key_Return)  # once is enough
+    press(qapp, asked, Qt.Key.Key_Return)
+    asked.choose()  # once is enough
     signed_in(qapp, shown, world)
     (login,) = world
     assert login.argv == ["claude", "auth", "login", "--email", "you@work.example.com"]  # its own sign-in
@@ -218,7 +238,7 @@ def test_enter_opens_claude_codes_own_sign_in_where_its_page_was_picked_once(qap
     assert shown.bit_line.text() == ("Signing in as you@work.example.com in a new tab: finish it in Chrome · Work. "
                                      "The top bar says when it is done.")
     asked = press_a(qapp, shown)
-    asked.rows[2].chosen.emit(2)  # a double click on another account: opens as links do
+    click(asked, 2, twice=True)  # a double click on another account: opens as links do
     signed_in(qapp, shown, world, 2)
     assert world[1].argv == ["claude", "auth", "login"] and world[1].env == ()
     assert shown.bit_line.text().startswith("Signing in in a new tab: finish it in your browser.")
@@ -287,11 +307,11 @@ def test_the_sessions_stopped_at_a_limit_are_counted_as_c_continues_them_here(qa
     stopped = sum(1 for s in shown.snap.sessions.values() if VM.at_limit(s))
     assert stopped and "c" in main.HERE
     asked = press_a(qapp, shown)
-    assert asked.note.text() == look.span(accountwords.note(True, stopped), look.MUTED)
+    assert asked.stopped.text() == accountwords.stopped_words(stopped) and asked.stopped.isVisible()
     press(qapp, asked, Qt.Key.Key_Escape)
     monkeypatch.setattr(main, "HERE", main.HERE - {"c"})  # were c the terminal's only: not counted here
     asked = press_a(qapp, shown)
-    assert "stopped at a usage limit" not in asked.note.text()
+    assert not asked.stopped.isVisible()
     press(qapp, asked, Qt.Key.Key_Escape)
 
 
@@ -342,15 +362,17 @@ def test_an_email_in_two_organisations_is_listed_once_for_each_and_opens_in_one_
     seen = [(labs, "2026-11-22T10:00:00"), (mine, "2026-11-21T09:00:00")]
     asked = AccountsDialog(holder, signin.Seen(None, seen, places, {}, {}), 0, look.GREEN)  # signed in to none
     chosen: list = []
-    asked.chosen.connect(lambda *picked: chosen.append(picked))
-    assert asked.heading.text().endswith(look.span("not signed in", look.MUTED)) and lit(asked) == [0]
-    assert "Example Labs" in asked.rows[0].text() and "personal" in asked.rows[1].text()
-    QTest.keyClick(asked, Qt.Key.Key_Right)
-    for row in asked.rows[:2]:  # the same sign-in page: its other organisation opens there too
-        assert row.text().endswith(look.styled("Chrome · Personal", look.CYAN))
+    asked.chosen.connect(lambda *given: chosen.append(given))
+    asked.open()
+    assert asked.about.text() == "not signed in" and picked(asked) == 0
+    assert [line.sub for line in asked.rows.lines()] == ["Example Labs", "personal", ""]
+    press(qapp, asked, Qt.Key.Key_Right)
+    assert opens(asked) == "Chrome · Personal"
+    press(qapp, asked, Qt.Key.Key_Down)  # the same sign-in page: its other organisation opens there too
+    assert opens(asked) == "Chrome · Personal"
     assert accounts.opens_in() == {"s@example.com": "chrome:Default"}
-    asked.rows[1].chosen.emit(1)
-    asked.rows[0].chosen.emit(0)  # once is enough
+    click(asked, 1, twice=True)
+    asked.choose()  # once is enough
     assert chosen == [("s@example.com", "chrome:Default", places)] and asked.result() == QDialog.DialogCode.Accepted
     holder.deleteLater()
     qapp.processEvents()
@@ -366,15 +388,15 @@ def test_with_no_browser_but_the_systems_own_way_there_is_no_place_to_pick(qapp)
     asked = AccountsDialog(holder, signin.Seen(now, [(now, ""), (other, "2026-11-22T10:00:00")], only, {}, {}), 0,
                            look.GREEN)
     chosen: list = []
-    asked.chosen.connect(lambda *picked: chosen.append(picked))
-    assert asked.keys.text() == keys_html(accountwords.key_pairs(False))
-    assert asked.note.text() == look.span(accountwords.note(False, 0), look.MUTED)
-    assert "opens in" not in asked.rows[1].text()
-    QTest.keyClick(asked, Qt.Key.Key_Right)
+    asked.chosen.connect(lambda *given: chosen.append(given))
+    asked.open()
+    assert "←→" not in asked.keys.text() and not asked.where.isVisible() and not asked.stopped.isVisible()
+    assert asked.now.text() == "Opens Claude Code's sign-in for b@example.com."
+    press(qapp, asked, Qt.Key.Key_Right)
     assert accounts.opens_in() == {}  # nothing to pick, nothing kept
-    asked.rows[0].chosen.emit(0)  # a double click on the one signed in now: nothing to sign in to
-    assert chosen == [] and asked.result() == QDialog.DialogCode.Rejected  # not answered
-    QTest.keyClick(asked, Qt.Key.Key_Return)
+    click(asked, 0, twice=True)  # a double click on the one signed in now: nothing to sign in to
+    assert chosen == [] and asked.isVisible()  # not answered
+    press(qapp, asked, Qt.Key.Key_Return)
     assert chosen == [("b@example.com", browsers.DEFAULT, [])]
     holder.deleteLater()
     qapp.processEvents()
