@@ -16,7 +16,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
@@ -288,6 +288,15 @@ def test_news_of_a_session_has_its_face_and_a_click_picks_it(window):
     assert window.pet.speech is None and window.pet.spoken is None and window.said_timer.interval() == bitpet.HELD_MS
 
 
+def test_a_click_goes_to_one_the_search_keeps_out_too(window):
+    window.set_view("table")
+    session = next(iter(window.front.members))
+    window.filter_box.setText("nothing is called so")
+    assert window.narrowed() and not window.reveal(session)
+    window.bubble_picked(session)
+    assert not window.narrowed() and window.picked_now() == session
+
+
 def test_in_space_a_click_picks_the_head_and_the_bubble_knows_where_the_heads_are(window):
     window.apply_workspace("canvas", save=False)
     window.canvas.set_mode("space")
@@ -395,3 +404,34 @@ def test_its_menu_there_has_the_same_ticks(by_clock):
     ticks["Speaks at the taskbar too"].trigger()
     rows["Names at the taskbar"].trigger()
     assert told == [True] and asked == [True] and by_clock.offs == {bitsays.CLOCK}
+
+
+def test_its_menu_opens_at_bit_there_and_goes_with_a_click_elsewhere(by_clock, monkeypatch):
+    by_clock.know((ADA, KIT), (), True)
+    by_clock.set_mood(0, 2)
+    by_clock.set_away(True)
+    by_clock.step()
+    by_clock.point(True)
+    assert by_clock.list.isVisible()
+    for on_bit in (False, True):
+        monkeypatch.setattr(by_clock, "on_bit", lambda _at, on_bit=on_bit: on_bit)
+        asks = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(5, 5), by_clock.mapToGlobal(QPoint(5, 5)))
+        QApplication.sendEvent(by_clock, asks)
+        assert (by_clock.menu is not None) == on_bit == asks.isAccepted()
+    menu = by_clock.menu
+    assert menu.isVisible() and not by_clock.list.isVisible()  # not both
+    by_clock.program_left(Qt.ApplicationState.ApplicationActive)
+    assert menu.isVisible()
+    by_clock.program_left(Qt.ApplicationState.ApplicationInactive)
+    assert not menu.isVisible() and by_clock.menu is None
+
+
+def test_it_goes_with_its_menu_open(by_clock):
+    by_clock.know((ADA,), (), True)
+    by_clock.set_mood(0, 1)
+    by_clock.set_away(True)
+    by_clock.menu = menu = by_clock.build_menu()
+    menu.aboutToHide.connect(by_clock.menu_gone)
+    menu.popup(QPoint(5, 5))
+    by_clock.out_of_sight()
+    assert not menu.isVisible() and by_clock.menu is None

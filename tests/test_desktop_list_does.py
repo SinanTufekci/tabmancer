@@ -589,6 +589,17 @@ def test_the_first_enter_says_what_a_cold_team_costs_and_the_second_does_not_ask
     assert closed_team == [("site", 2)]
 
 
+def test_taken_back_the_first_enter_was_no_yes_to_the_cost_for_s_either(shown, listed, closed_team, monkeypatch):
+    monkeypatch.setattr(actions, "cold", lambda *_: actions.Cold(2, 340_000, 280_000, datetime.now()))
+    press(shown, "Enter")
+    QTest.mouseClick(shown.rail, Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
+    listed.go(SITE)
+    press(shown, "s")
+    assert closed_team == []  # it says the cost first
+    press(shown, "s")
+    assert closed_team == [("site", 2)]
+
+
 def test_a_closed_teams_button_shows_it_among_the_teams_as_it_says(shown, closed_team):
     shown.run_key("Enter")
     assert closed_team == [] and shown.teams.space.focused == "site" and shown.teams.space.hasFocus()
