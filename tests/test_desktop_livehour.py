@@ -561,6 +561,14 @@ def test_where_they_are_too_many_only_the_picked_ones_and_the_pointers_have_line
     assert drawn() and not notches  # few: each has its line
 
 
+def test_in_a_narrow_view_the_names_have_the_room_they_need_up_to_a_fifth(live):
+    assert livelanes.room(700).left == livelanes.room(700, longest=40).left < livelanes.room(700, longest=115).left
+    assert livelanes.room(700, longest=900).left <= 700 * 0.2 + 8
+    assert livelanes.room(1400, longest=900) == livelanes.room(1400)
+    shown = live(width=700)
+    assert shown.longest > 0
+
+
 def test_a_narrow_view_has_room_for_the_line_only_when_there_is_one(live):
     shown = live(width=800)
     assert shown.room().small and shown.room().top == livelanes.TOP_WIDE

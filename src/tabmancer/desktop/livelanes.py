@@ -161,9 +161,12 @@ class Room:
         return self.wide < SMALL
 
 
-def room(wide: int, scale: float = 1.0, lined: bool = True) -> Room:
-    """lined: there is a line of what you missed: in a narrow view it has a row of its own."""
+def room(wide: int, scale: float = 1.0, lined: bool = True, longest: float = 0.0) -> Room:
+    """lined: there is a line of what you missed: in a narrow view it has a row of its own. longest: the widest name; there
+    its column grows for it, to a fifth of the view."""
     names = max(84.0, min(128.0, 104.0 if wide < SMALL else wide * 0.095)) * scale
+    if wide < SMALL:
+        names = max(names, min(longest + 20, wide * 0.2))
     right = (330.0 if wide >= SMALL else max(150.0, min(232.0, wide * 0.27))) * scale
     left = min(names + 8, wide * 0.3)
     now = max(left + 40, wide - right)

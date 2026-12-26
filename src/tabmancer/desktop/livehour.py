@@ -123,6 +123,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.told: list[tuple[str, QRectF]] = []  # whose news stands where in the line
         self.cross = QRectF()
         self.calls: list[tuple[str, QRectF]] = []  # who needs you out of sight, at the edges
+        self.longest = 0.0  # the widest name of a lane
         self.nameless = False  # that line has not room for one name: there is none
         self.lined = False  # there is, or was since the view was opened, a line of what you missed
         self.crowded = False  # more messages than lines can show
@@ -262,6 +263,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
             self.lanes[key] = Lane(replace(row, team=team, member=name if team else "", lead=lead),
                                    self.hour.lanes.get(key, NOTHING), name, self.team_tint(team) if team else self.lone_tint(key))
             self.names[key] = f"{team} {name}" if team else name
+        self.longest = max((listdraw.wide(lane.name, livelanes.NAME_BOLD) for lane in self.lanes.values()), default=0.0)
 
     def blocks(self) -> list[Block]:
         """The teams and the lone ones, each where it came to stand when the view was opened; one that is new before the
@@ -309,7 +311,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         return out
 
     def room(self) -> livelanes.Room:
-        return livelanes.room(max(1, self.viewport().width()), listdraw.scale(), self.lined)
+        return livelanes.room(max(1, self.viewport().width()), listdraw.scale(), self.lined, self.longest)
 
     def lay_out(self, new: bool = False) -> list[str]:
         """Where everything belongs. new: what was read anew: a lane that belongs elsewhere now goes there."""
