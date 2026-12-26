@@ -103,6 +103,8 @@
 ### The window
 
 - The classic window's list has its width back when the window was made narrow and is wide again.
+- **Sharp at 125 and 150 % too.** The letters beside a moving face in the List shifted by a pixel at every beat there, the first
+  window was higher than such a screen, and after a move to a screen of another scale Space kept the old one's picture.
 - **The days of your stats are safe.** While their file could not be read for a moment, as when a virus scanner holds it, they were
   all written over by today's. Now nothing is written then, and a broken file is put aside as `history-broken.json`.
 - The list is made in a third of the time with many sessions (1,000: 25 ms, it was 72).
