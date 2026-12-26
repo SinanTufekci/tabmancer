@@ -139,7 +139,7 @@ def test_in_live_a_key_is_not_for_closed_ones_ticked_out_of_sight(qapp, window, 
     shown.selected, shown.ticked_by_you = set(closed), True
     shown.set_view("live")
     one = next(s for s in shown.snap.sessions.values() if s.status is sessions.Status.RUNNING)
-    assert shown.reveal(one.session_id) and not closed & set(shown.table.keys)
+    assert shown.reveal(one.session_id) and shown.last_hour.keys and not closed & set(shown.last_hour.keys)
     did: list = []
     monkeypatch.setattr(shown.opener, "go_to", lambda session: did.append(session.session_id))
     monkeypatch.setattr(shown.opener, "open", lambda chosen, _snap: did.append([s.session_id for s in chosen]))

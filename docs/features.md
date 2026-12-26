@@ -104,7 +104,8 @@
   later, from the picker or from their own desktop shortcut.
 - **AI summary on demand.** A few sentences on what a session was about and where it
   stopped, written by Claude Code itself.
-- **Live view.** See which open sessions are working and which are waiting for you. In the
+- **Live view.** What each open session did in the last hour, side by side: who worked on what, who told whom, who has
+  been waiting for you and for how long, and what happened while you were away. In the
   terminal dashboard a bell rings when one finishes.
 - **Desktop notifications.** When a session stops working and waits for you, or stops
   at a usage limit, and you are not looking at the dashboard, a notification says so.

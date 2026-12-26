@@ -42,6 +42,7 @@ from tabmancer import rowwords, teams
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import listdraw
 from tabmancer.desktop.table import COLUMN, KEY, PARTS, drawer_key
+from tabmancer.lasthour import NEEDS, Away, Hour, Missed
 from tabmancer.launch import Mode
 from tabmancer.sessions import Exit, Status
 
@@ -771,7 +772,7 @@ def test_the_pick_goes_along_to_the_board_and_the_live_view_and_back(shown, list
         shown.view_actions["board"].trigger()
     assert shown.view == "board" and shown.board.isVisible() and shown.board.pick == "cli-tool"
     press(shown, "l")
-    assert shown.view == "live" and listed.pick == "cli-tool" and not shown.in_canvas_space()
+    assert shown.view == "live" and shown.last_hour.pick == shown.picked_now() == "cli-tool" and not shown.in_canvas_space()
     press(shown, "l")
     assert shown.view == "board"
     if shown.workspace_mode == "canvas":
@@ -783,9 +784,40 @@ def test_the_pick_goes_along_to_the_board_and_the_live_view_and_back(shown, list
 
 def test_the_live_view_has_the_open_ones_alone_each_member_too_by_what_they_do(shown, listed):
     press(shown, "l")
-    rows = listed.rows()
-    assert set(rows) == {*OPEN, *MEMBERS} and set(rows[:2]) == {"nightly", TESTS} and rows[2] == "api-server"
+    live = shown.last_hour
+    assert set(live.keys) == {*OPEN, *MEMBERS} and live.hasFocus()
     for sid, state in {**OPEN, **MEMBERS}.items():
-        said, session = listed.said(sid), shown.snap.sessions[sid]
-        assert state in said["status"] and said["project"] == session.project and said["model"] and said["active"], sid
-        assert ("background" if sid == "nightly" else "terminal") in said["exit"] and "%" in said["mode"], sid
+        row, session = live.lanes[sid].row, shown.snap.sessions[sid]
+        said = {"needs-you": ("needs", "asks"), "shell": ("shell", "aside")}.get(VM.state_id(session), (VM.state_id(session),))
+        assert row.state in said, (sid, state)
+        assert live.names[sid] == (f"shop {row.member}" if sid in MEMBERS else session.project), sid
+
+
+def test_in_live_the_keys_the_ticks_and_the_menu_are_for_the_picked_lane(shown, listed):
+    press(shown, "l")
+    live = shown.last_hour
+    assert live.show_key("cli-tool") and shown.drawer.key == "cli-tool"
+    menu_key(live)
+    assert menu_items(shown)
+    shown.popup.close()
+    press(shown, "f")
+    settled(QApplication.instance(), shown)
+    assert "cli-tool" in saved_marks()["pinned"]
+    before = shown.view
+    press(shown, "E")  # no teams to unfold here: it says where
+    assert shown.view == before == "live"
+
+
+def test_there_is_one_bit_while_live_tells_what_you_missed(shown, listed):
+    pet, now = shown.pet, time.time()
+    was = pet.isVisibleTo(shown)
+    press(shown, "l")
+    away = Away(now - 2000, now - 60, (Missed("cli-tool", now - 900, NEEDS),))
+    shown.last_hour.set_hour(Hour(now, now - 3600, away=away))
+    assert shown.last_hour.bit_stands and not pet.isVisibleTo(shown)
+    press(shown, "l")  # the Table: it is the window's again
+    assert not shown.last_hour.bit_stands and pet.isVisibleTo(shown) == was
+    press(shown, "l")
+    assert not pet.isVisibleTo(shown)
+    shown.last_hour.put_away()
+    assert pet.isVisibleTo(shown) == was

@@ -174,9 +174,11 @@ from .formparts import screen_room
 from .frame import made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
+from .hourfeed import HourFeed
 from .keyslist import KeysDialog
 from .listanswers import ListAnswers
 from .livedot import LiveDot
+from .livehour import LiveHour
 from .loading import Loading, transcripts_words
 from .naming import PromptDialog, RenameDialog, Renamer, WorkspaceDialog
 from .opening import Opener
@@ -253,6 +255,7 @@ OWN_KEYS = [
     ("v", "toggle_mode", "from Space to the List, or back"),
     ("[", "toggle_rail", "fold the projects and the tokens away, or bring them back"),
     ("↑ ↓", "", "the row or card above or below; Home and End: the first and the last; ← → the next lane of the Board"),
+    ("+ −", "", "in Live: less or more time in sight, 15 minutes, an hour or today; the wheel with Ctrl too"),
     ("Menu key", "", "what can be done with the picked one, as a right click on it shows"),
 ]
 # Space's own keys, there only (GraphSpace.keyPressEvent): in the ? list, not in the menus.
@@ -353,11 +356,11 @@ VIEWS = (("board", "Board"), ("table", "Table"), ("live", "Live"))  # what the S
 HINTS = {
     "board": f"↑ ↓ ← → pick a card · 1 2 3 or a lane's heading narrows it · / finds · {commandbar.KEY} any command",
     "table": f"↑ ↓ pick a row · Enter opens · e or a click on ▸ unfolds a team · 1 2 3 narrows · / finds · {commandbar.KEY} any command",
-    "live": f"the open sessions by what each does · ↑ ↓ pick · l again goes back · / finds · {commandbar.KEY} any command",
+    "live": f"what each open session did and does · ↑ ↓ pick · + and − less or more time · l again goes back · / finds · {commandbar.KEY} any command",
 }
 VIEW_TIPS = {"board": "The sessions as cards, by what they want from you",
              "table": "The sessions as the terminal dashboard lists them, its teams under their rows",
-             "live": "Only the open sessions and what each is doing (l)"}
+             "live": "The open sessions, and what each did in the last hour (l)"}
 FILTER_WORDS = "Find by project, title or anything said  ( / )"
 TEAM_GONE = "There is no team {team} any more."  # a team key on a team gone meanwhile (teamkeys' words for Join)
 
@@ -753,10 +756,12 @@ class MainWindow(QMainWindow):
         self.board.picked.connect(self.list_moved)
         self.table.picked.connect(self.list_moved)
         self.table.ticking.connect(self.tick_key)
-        self.board.menu.connect(self.pick_menu)
-        self.table.menu.connect(self.pick_menu)
-        self.board.open_requested.connect(self._double_click_open)
-        self.table.open_requested.connect(self._double_click_open)
+        self.last_hour.picked.connect(self.list_moved)
+        self.last_hour.bit_here.connect(self.bit_in_live)
+        self.last_hour.bit_free = lambda lent=self.pet.lent: not lent - {"live"}  # one Bit: not while Loading has it
+        for listed in (self.board, self.table, self.last_hour):
+            listed.menu.connect(self.pick_menu)
+            listed.open_requested.connect(self._double_click_open)
         self.rail.projects.left.connect(self.back_to_board)
         self.drawer.act.connect(self.run_key)
         self.drawer.extra_action.connect(self._drawer_extra_action)
@@ -1032,20 +1037,21 @@ class MainWindow(QMainWindow):
             self.board.set_motion(teamgraph.motion())
             self.table = Table(self.accent)
             self.table.set_motion(teamgraph.motion())
-            self.list_answers = ListAnswers(self)  # a question's answers are buttons in its row
-            self.table.asks, self.table.given = self.list_answers.waiting, self.list_answers.option
-            self.table.answer.connect(self.list_answers.give)
-            self.board.asks, self.board.given = self.list_answers.waiting, self.list_answers.option
-            self.board.answer.connect(self.list_answers.give)
-            self.list_answers.changed.connect(self.board.show_again)
+            self.last_hour = LiveHour(self.accent)  # Live: a lane for each open session
+            self.last_hour.set_motion(teamgraph.motion())
+            self.hours = HourFeed(self.last_hour, self)
+            self.list_answers = ListAnswers(self)  # a question's answers are buttons in its row, its card, its lane
+            for listed, again in ((self.board, self.board.show_again), (self.table, self.table.show_rows),
+                                  (self.last_hour, self.last_hour.show_rows)):
+                listed.asks, listed.given = self.list_answers.waiting, self.list_answers.option
+                listed.answer.connect(self.list_answers.give)
+                self.list_answers.changed.connect(again)
             self.list_answers.taken.connect(self.list_answered)
             self.list_answers.failed.connect(self.list_answer_failed)
-            self.list_answers.changed.connect(self.table.show_rows)
-            self.sessions_shown = QStackedWidget()  # the board, or the table (its live view too)
-            self.sessions_shown.addWidget(self.board)
-            self.sessions_shown.addWidget(self.table)
+            self.sessions_shown = QStackedWidget()  # the board, the table, or Live
+            for listed in (self.board, self.table, self.last_hour):
+                self.sessions_shown.addWidget(listed)
             self.sessions_shown.setCurrentWidget(self.shown_now())  # the Table, unless another was asked for
-            self.table.set_live(self.view == "live")
             box.setContentsMargins(0, 0, 0, 0)
             box.addWidget(self.sessions_shown)
         elif title == "Projects":
@@ -1060,9 +1066,9 @@ class MainWindow(QMainWindow):
             made.titleBarWidget().set_count(self.token_panel.count)  # 'counting…' till the first count
         elif title == "Teams":
             self.teams = TeamsSpace(self.accent)
-            self.table.tint_of_team = self.board.tint_of_team = self.teams.space.tint  # a team has one colour everywhere
-            self.teams.told.connect(self.table.tell_of)  # a message between two of its faces
-            self.teams.told.connect(self.board.tell_of)
+            for listed in (self.board, self.table, self.last_hour):
+                listed.tint_of_team = self.teams.space.tint  # a team has one colour everywhere
+                self.teams.told.connect(listed.tell_of)  # a message between two of its faces
             box.setContentsMargins(10, 2, 8, 0)
             box.addWidget(self.teams)
         elif title == "Preview":
@@ -1237,6 +1243,7 @@ class MainWindow(QMainWindow):
         for thread in (self.reader, self.indexer, self.looker):
             if thread is not None:
                 thread.join(seconds)
+        self.hours.settle(seconds)
         self.opener.settle(seconds)
         self.renamer.settle(seconds)
         self.jobs.settle(seconds)
@@ -1310,6 +1317,7 @@ class MainWindow(QMainWindow):
         if came_up is not None:
             self.say_note(came_up.words, came_up.seconds or 4, came_up.severity)
         self.refilter()
+        self.hours.refresh(snap, self.engine.state.acts and not self.demo)
         self.pick_new_team()
         if starting:
             self.loaded()
@@ -1382,6 +1390,8 @@ class MainWindow(QMainWindow):
         rows = self.shown() if shown is None else shown
         if self.view == "board":
             self.board.set(snap, rows, self.card, self.selected)
+        elif self.view == "live":
+            self.last_hour.set(snap, rows, self.selected)
         else:
             self.listing = True  # the Table's own pick, if it changes, is not yours (focus_picked)
             try:
@@ -1451,7 +1461,7 @@ class MainWindow(QMainWindow):
             self._sync_list_widget()
         if self.view == "board":
             return self.board.meant()
-        return drawer_key(self.table.pick or "")
+        return drawer_key((self.last_hour if self.view == "live" else self.table).pick or "")
 
     def picked_in_space(self) -> str:
         """The head with the ring round it (one never started: its team), else the session whose head was picked and
@@ -1515,10 +1525,18 @@ class MainWindow(QMainWindow):
         """A session's card or row (or its team's) picked and in view, in the view shown."""
         if self._list_dirty:
             self._sync_list_widget()
-        return self.board.reveal(key) if self.view == "board" else self.table.show_key(key)
+        return self.board.reveal(key) if self.view == "board" else self.shown_now().show_key(key)
 
-    def shown_now(self) -> QWidget:
-        return self.board if self.view == "board" else self.table
+    def shown_now(self) -> Bands | Table | LiveHour:
+        return {"board": self.board, "live": self.last_hour}.get(self.view, self.table)
+
+    def bit_in_live(self, here: bool) -> None:
+        """There is one Bit: while it tells in Live what you missed, it is nowhere else; then it comes from there."""
+        if here:
+            self.pet.lend("live")
+        else:
+            box = self.last_hour.bit_stood
+            self.pet.give_back("live", self.mapFromGlobal(self.last_hour.viewport().mapToGlobal(box.center())) if box.isValid() else None)
 
     def view_picked(self, action: QAction) -> None:
         """Views ▸ Board, Table or Live."""
@@ -1550,7 +1568,6 @@ class MainWindow(QMainWindow):
             self.canvas.set_list_view(name)
         self._sync_classic_view_btns()
         self.hint.setText(HINTS[name])
-        self.table.set_live(name == "live")
         self.sessions_shown.setCurrentWidget(self.shown_now())
         self.refilter()
         if picked:
@@ -1683,7 +1700,7 @@ class MainWindow(QMainWindow):
         restart are there to be opened: until you tick one, they count for Enter alone (opening)."""
         if self.in_canvas_space() or not (self.ticked_by_you or opening and not self.for_pick):
             return set()
-        ticked = self.selected & set(self.table.keys) if self.view == "live" else self.selected
+        ticked = self.selected & set(self.last_hour.keys) if self.view == "live" else self.selected
         if self.for_pick:
             own = self.tick_ids(self.picked_now())
             return ticked if own and own <= ticked else set()
@@ -2183,7 +2200,7 @@ class MainWindow(QMainWindow):
         if self.view == "board":
             self.board.set_ticked(self.selected)
         else:
-            self.table.set_ticked(self.selected)
+            (self.last_hour if self.view == "live" else self.table).set_ticked(self.selected)
         self.show_pills()
         self.show_pick(self.picked_now())  # the drawer: what Enter opens now
 
@@ -2245,6 +2262,8 @@ class MainWindow(QMainWindow):
         """E: every team in the Table unfolded, or every one folded again."""
         if self.view == "board":
             self.say("The board shows each team as one card: E unfolds them in the Table.")
+        elif self.view == "live":
+            self.say("Live shows every member already: E unfolds the teams in the Table.")
         elif not self.table.fold_teams():
             self.say("No team in the list to unfold.")
 
@@ -2472,10 +2491,7 @@ class MainWindow(QMainWindow):
         clock = datetime.now().strftime("%H:%M:%S")
         if self.clock.text() != clock:
             self.clock.setText(clock)
-        if self.view != "board":
-            self.table.tick(now)  # the faces in sight move, a lit row fades
-        else:
-            self.board.tick(now)
+        self.shown_now().tick(now)  # the faces in sight move, a lit row fades
 
     def show_keys(self) -> None:
         KeysDialog(self, "Keys · tabmancer", [(OWN_GROUP, OWN_KEYS), *WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
@@ -2632,6 +2648,7 @@ class MainWindow(QMainWindow):
         move as it says now."""
         self.teams.set_motion(teamgraph.motion())
         self.table.set_motion(teamgraph.motion())
+        self.last_hour.set_motion(teamgraph.motion())
         self.board.set_motion(teamgraph.motion())
         self.canvas.set_motion(teamgraph.motion())
         self.pet.set_motion(teamgraph.motion())
@@ -2690,6 +2707,8 @@ class MainWindow(QMainWindow):
                 return None
             edge = self.board.edge_of(card)
             return QRect(lane.left(), lane.top() if edge is None else edge, lane.width(), 1)
+        if self.view == "live":
+            return self.last_hour.place_of(session_id)
         table, key = self.table, session_id
         members = table.listing.grouped.members if table.listing is not None else {}
         if key not in table.keys and key in members:
@@ -4405,8 +4424,7 @@ class MainWindow(QMainWindow):
         self.teams.answered_here(session_id, words)
 
     def list_answered(self, session_id: str, words: str) -> None:
-        self.table.answered(session_id)
-        self.board.answered(session_id)
+        self.shown_now().answered(session_id)
         self.teams.answered_here(session_id, words)
 
     def list_answer_failed(self, session_id: str, why: str) -> None:
@@ -4641,6 +4659,7 @@ class MainWindow(QMainWindow):
             self.save_canvas_prefs()
         if self.looker is not None:
             self.looker.join(LOOK_WAIT)  # a look under way could take the lock just as it goes
+        self.hours.close()  # before the lock goes: it writes only while this window acts
         self.engine.unmount()  # a real quit, never the tray: the actor lock goes, for another dashboard to take
         if self.tray is not None:
             self.tray.remove()

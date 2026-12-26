@@ -270,7 +270,9 @@ class WindowFront(QObject):
     def flash_changed(self, updates: dict[str, Session]) -> None:
         """The rows whose state changed since the engine's last look (it has not taken these yet), lit."""
         window = self.window()
-        window.table.light(rowwords.changed(window.engine.state.sessions, updates.values()))
+        changed = list(rowwords.changed(window.engine.state.sessions, updates.values()))
+        window.table.light(changed)
+        window.last_hour.light(changed)
 
     def untick_open(self, updates: dict[str, Session]) -> None:
         """Ticked at the start (open at the last shutdown) and open after all, or one that cannot be ticked

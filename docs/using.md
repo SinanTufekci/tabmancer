@@ -185,7 +185,7 @@ what you can do with it, with its face at the top; a line that can do nothing no
 | `w` | save the ticked sessions' folders as a workspace |
 | `o` | open a workspace (`d` twice deletes one) |
 | `s` | AI summary of the highlighted session; on a team's row, start every member not open |
-| `l` | switch to the live view and back |
+| `l` | switch to the live view and back; there `+` and `-` show less or more time |
 | `e`, click `▸` | in the List, a team's members under its row (again to fold) |
 | `E` | every team's members under its row, or every team back to one row; each press goes the other way |
 | `p` | write a prompt to the highlighted session |
@@ -441,20 +441,51 @@ before that, and its facts; `s` adds the AI summary.
 
 ## Live view
 
-![Live view: open sessions sorted by what needs you first](live.png)
+![Live view: a lane for each open session with what it did in the last hour, its face at the right](live.png)
 
 `l` in the dashboard, or `tabmancer live` to open it on that view (an open window turns to it),
-lists only the sessions that are open right now (`tabmancer --terminal live` in the terminal).
-It refreshes every few seconds and sorts them by what needs you first:
+shows only the sessions that are open right now, and what each of them did in the last hour. Each has a lane: the
+time runs from left to right, and at its end, at "now", stands the session's face with how it is at this moment.
 
-- **needs you**: a background session reports that it is blocked
-- **waiting for you**: Claude finished and the session is idle
-- **working**: Claude is busy. If it has written nothing for five minutes, and no command of its is known to run
-  still, the row adds "quiet": a look at its tab tells why. The List and Space say it too.
+- **a bar in its colour**: it worked, with the last thing it did written in it; the bright one still goes on
+- **a red line**: it waits for your OK. **A white one**: it asks you something, and a question with a few answers has
+  them there as buttons. How long it has waited stands on the line, or beside it
+- **an amber line**: it is at its usage limit
+- **a green line**: its turn is over and yours has come (a team's member waits for its team then, and rests)
+- **nothing**: it rested, or was not open yet. The members of a team that rested all the time are small faces beside the team's name
+- **a dotted line from lane to lane**: one told another something at that minute. One between two teams is dim
+  until the pointer is on either end. When they are too many to be read, as on a long day, only the picked session and the one under
+  the pointer have their lines, and the others a notch in the sender's lane
+- **a small heart**: you wrote to it, or answered its question
 
-Beside the first two stands how long it has been so, from one minute on (`needs your OK · 12m`, `waiting for you · 22m`),
-here, in the List, in Up next and in Space when you point at one. The one that has waited longest comes first, and rows
-move only when a state changes. Where a CLI does not say since when, as Antigravity does not of an OK, nothing is said.
+A session at work that has written nothing for five minutes, and has no command known to run still, says "quiet": a look
+at its tab tells why. The List and Space say it too.
+
+Those that need you most come first when you open the view; after that nothing changes places while you look. When
+one that needs you is out of sight, a small plate at that edge says who, and a click goes there.
+
+Hold the pointer on a lane and it tells what ran last by that minute, and how each ended where that is known; on a name or a face, the title, the model, the
+effort, the context and when it last wrote. `↑` `↓` pick a lane, and every key of a session, the right click and a double click work there as in
+the List. `+` and `-`, the mouse wheel with `Ctrl`, or the names at the top change the time in sight: 15 minutes, an
+hour, or today.
+
+**While you were away.** When you come back after five minutes or more, Bit stands at the top and says, of the sessions
+still open, who needs you, who is done or at its limit, and how many messages went round. A click on a name goes to its lane, `×` puts
+the line away. "Away" means that tabmancer's window was not in front and you did nothing in any open session: no word, no
+answer, no OK. If you leave the window in front and walk off, it takes you for being there. For this tabmancer notes when it
+ran, when its window was in front, and when which session waited: times only, no words, on your computer only, for about a day.
+
+**What is not known** is not made up. A wait for your OK while tabmancer was not running looks like work: a transcript does not say
+what a command waited for. Where one took more than a minute, the pointer says "it may have waited for your OK" on that bar; a
+shorter one is not marked. Antigravity does not say since when it waits for an OK: the line begins when tabmancer first saw
+it, and the pointer says "maybe for longer".
+
+The old list of open sessions is the Table with `1` pressed. The terminal dashboard keeps its own live view
+(`tabmancer --terminal live`): a list, sorted by what needs you first.
+
+In the List, in Up next and in Space, a session that needs you or waits for you says for how long, from one minute on
+(`needs your OK · 12m`, `waiting for you · 22m`). The one that has waited longest comes first. Where a CLI does not say since
+when, nothing is said.
 
 The dashboard stays live in both views. Every two seconds it reads Claude Code's
 live-session files, which costs next to nothing. Every 16 seconds it also asks

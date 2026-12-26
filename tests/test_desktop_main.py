@@ -450,7 +450,7 @@ def test_the_window_opens_on_the_table_with_no_switch_over_it(qapp, window):
     QTest.keyClicks(bar.line, "live")
     assert bar.picked() == jumps["live"]
     QTest.keyClick(bar.line, Qt.Key.Key_Return)
-    assert shown.view == "live" and table.live and views["live"].isChecked() and table.hasFocus()
+    assert shown.view == "live" and views["live"].isChecked() and shown.last_hour.hasFocus()
     QTest.keyClick(shown, Qt.Key.Key_L)  # l: back to the view the palette left
     assert shown.view == "board" and views["board"].isChecked()
     QTest.keyClick(shown, Qt.Key.Key_L)
@@ -461,14 +461,14 @@ def test_the_window_opens_on_the_table_with_no_switch_over_it(qapp, window):
     QTest.keyClick(shown, Qt.Key.Key_L)
     assert shown.view == "table"
     live = window(view="live")  # as `tabmancer live` asks for it
-    assert live.view == "live" and live.table.live and live.sessions_shown.currentWidget() is live.table
+    assert live.view == "live" and live.sessions_shown.currentWidget() is live.last_hour
     assert live.view_actions["live"].isChecked() and live.hint.text() == main.HINTS["live"]
     QTest.keyClick(live, Qt.Key.Key_L)
     assert live.view == "table"
     assert window(view="cards").view == "table"  # a view it does not know: its own
 
 
-def test_the_table_and_the_live_view_list_as_the_terminal_does_and_keep_the_pick(qapp, window):
+def test_the_table_lists_as_the_terminal_does_live_has_the_open_ones_and_the_pick_goes_along(qapp, window):
     shown = window()
     read(qapp, shown)
     board, table, drawer = shown.board, shown.table, shown.drawer
@@ -479,7 +479,7 @@ def test_the_table_and_the_live_view_list_as_the_terminal_does_and_keep_the_pick
     views["table"].trigger()
     assert shown.view == "table" and shown.sessions_shown.currentWidget() is table and table.hasFocus()
     assert views["table"].isChecked() and shown.hint.text() == main.HINTS["table"]
-    assert table.shown == shown.shown() and not table.live
+    assert table.shown == shown.shown()
     assert table.keys == [key for key, _ in rowwords.keys(table.listing)]  # the terminal's rows (test_rowwords)
     assert table.pick == session and drawer.key == session  # the pick came along
     QTest.keyClick(table, Qt.Key.Key_Down)
@@ -493,17 +493,18 @@ def test_the_table_and_the_live_view_list_as_the_terminal_does_and_keep_the_pick
     assert shown.card == "open" and table.shown == shown.shown()
     QTest.keyClick(shown, Qt.Key.Key_1)
     QTest.keyClick(shown, Qt.Key.Key_L)  # l: the live view
-    assert shown.view == "live" and table.live and views["live"].isChecked()
-    assert table.shown == shown.shown() == VM.visible(shown.snap.sessions.values(), lambda s: False, live=True)
-    assert set(table.keys) == {s.session_id for s in table.shown}
-    assert tuple(table.grid.horizontalHeaderItem(c).text() for c in range(table.grid.columnCount())) == \
-        rowwords.labels(True, table.model_shown)
+    live = shown.last_hour
+    assert shown.view == "live" and views["live"].isChecked() and shown.sessions_shown.currentWidget() is live
+    assert live.shown == shown.shown() == VM.visible(shown.snap.sessions.values(), lambda s: False, live=True)
+    assert set(live.keys) == {s.session_id for s in live.shown}
+    assert drawer.key == live.pick == shown.picked_now()
     shown.tick()  # what moves, moves
     QTest.keyClick(shown, Qt.Key.Key_L)  # l again: back where it was
-    assert shown.view == "table" and not table.live
+    assert shown.view == "table" and drawer.key == live.pick
     picked = drawer.key
     views["board"].trigger()
-    assert shown.sessions_shown.currentWidget() is board and board.hasFocus() and board.pick == picked
+    assert shown.sessions_shown.currentWidget() is board and board.hasFocus()
+    assert board.pick == board.card_of(picked)  # a member's: its team's card
 
 
 def test_a_layout_kept_with_the_cards_panel_opens_without_it(qapp, window):
@@ -2153,6 +2154,7 @@ def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_pa
     bit = pet.stage.bit
     pet.pause()  # no stroll between the checks: they are about where Bit is drawn
     at = QRect(bit.geometry())
+    shown.hours.close()  # with news of a while away Live has Bit in its line (test_desktop_list_does)
     for view in ("table", "live", "board"):
         shown.set_view(view)
         qapp.processEvents()
@@ -2399,16 +2401,16 @@ def test_run_opens_on_the_view_asked_for(qapp, world, later):  # noqa: F811
             later(100, look_then_quit)
             return
         shown = windows[0]
-        seen.append((shown.view, shown.view_group.checkedAction().text(), shown.table.live))
+        seen.append((shown.view, shown.view_group.checkedAction().text(), type(shown.shown_now()).__name__))
         switched.append(sys.getswitchinterval())
         shown.toggle_live()
-        seen.append((shown.view, shown.view_group.checkedAction().text(), shown.table.live))
+        seen.append((shown.view, shown.view_group.checkedAction().text(), type(shown.shown_now()).__name__))
         qapp.quit()
 
     later(100, look_then_quit)
     later(30_000, lambda: qapp.exit(1))  # never hangs the suite
     assert main.run(view="live") == 0
-    assert seen == [("live", "Live", True), ("table", "Table", False)]
+    assert seen == [("live", "Live", "LiveHour"), ("table", "Table", "Table")]
     assert switched == [pytest.approx(main.SWITCH_SECONDS)] and main.SWITCH_SECONDS < before
     assert sys.getswitchinterval() == pytest.approx(before)
 
