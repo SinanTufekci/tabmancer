@@ -7,8 +7,9 @@ from __future__ import annotations
 import functools
 import zlib
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from . import jobs
 from .config import kept_json, merge_json
 
 FILE = "faces.json"
@@ -24,6 +25,8 @@ class Own:
     top: str = ""  # not drawn on a lead: that has its antenna
 
 
+GEAR = {"build": "helmet", "test": "goggles", "review": "lens", "design": "beret", "docs": "pencil", "research": "hat",
+        "speed": "wings"}  # what a member wears by its work (jobs.of)
 PLAIN = Own()  # nobody's in particular: a sign's, a legend's
 
 
@@ -61,6 +64,7 @@ class Book:
     def __init__(self, kept: object = None) -> None:
         self.teams: dict[str, tuple[str, list[str]]] = {}  # a team's name: when it was made, who joined it, also who left
         self.owns: dict[str, Own] = {}  # "team/member"
+        self.gear: dict[str, str] = {}  # "team/member": what it wears by its work
         self.members: dict[str, str] = {}  # a session's id: its "team/member"
         for name, row in kept.items() if isinstance(kept, dict) else ():
             if isinstance(row, dict) and isinstance(row.get("joined"), list):
@@ -94,7 +98,9 @@ def of(key: str) -> Own:
     if not key:
         return PLAIN
     key = key.removeprefix("/")  # a lone one's in the Space
-    return BOOK.owns.get(BOOK.members.get(key, key)) or own_of(key)
+    who = BOOK.members.get(key, key)
+    own = BOOK.owns.get(who) or own_of(key)
+    return replace(own, top=BOOK.gear[who]) if who in BOOK.gear else own
 
 
 _unread = False  # faces.json is there and could not be read yet: not written, and read again at the next meeting
@@ -117,6 +123,9 @@ def meet(states: Iterable, keep: bool = True) -> None:
     for state in states:
         team = state.team
         news = BOOK.meet(team.name, team.created, [m.name for m in team.members]) or news
+        for m in team.members:
+            if not m.lead and (job := jobs.of(m.name, m.focus)):
+                BOOK.gear[f"{team.name}/{m.name}"] = GEAR[job]
         for who, session in state.sessions.items():
             if session is not None:
                 BOOK.members[session.session_id] = f"{team.name}/{who}"

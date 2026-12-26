@@ -32,7 +32,7 @@ from PySide6.QtGui import (
 from .. import facemarks
 from ..facemarks import PLAIN as NOBODY
 from ..facemarks import Own
-from . import look, signs
+from . import jobgear, look, signs
 from .paint import ASK, ASK_PERIOD, NEEDS_PERIOD, clamp, ease_out, mixed, tinted
 from .poses import (
     Pose,
@@ -372,6 +372,9 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
     base, top, _, lip, second = colours
     rests, plain, edged, fine = state in ("idle", "closed"), seen < PLAIN, seen >= EDGED, seen >= FINE
     whole, wears = shape(cli), "" if lead else own.top
+    geared = wears in jobgear.GEAR.values()
+    if geared and wears in jobgear.BEHIND:
+        jobgear.draw(p, wears, cli, second, base, edged, fill, trace, mixed)
     if not plain:
         for one, rim in worn(cli, wears):
             if edged:
@@ -421,6 +424,8 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
     glass = visor(cli, plain)
     if plain:
         fill(p, glass, FACE)
+        if geared and wears not in jobgear.BEHIND:
+            jobgear.draw(p, wears, cli, second, base, edged, fill, trace, mixed)
         return
     if fine:
         fill(p, frame(cli).translated(0.012, 0.035), dark(120))
@@ -442,6 +447,8 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
     if state != "closed":
         for one, alpha in zip(slants(cli, round(9 * q.look_x)), (255, 150)):
             fill(p, one, QColor(58, 70, 88, alpha))
+    if geared and wears not in jobgear.BEHIND:
+        jobgear.draw(p, wears, cli, second, base, edged, fill, trace, mixed)
 
 
 def draw_seams(p: QPainter, cli: str, base: str, rests: bool) -> None:
