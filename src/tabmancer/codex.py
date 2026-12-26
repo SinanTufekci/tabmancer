@@ -58,6 +58,7 @@ APPROVAL_EVENTS = {"exec_approval_request", "apply_patch_approval_request"}
 SCRIPT, SCRIPT_WAIT = "exec", "wait"
 SCRIPT_CALL = re.compile(r"\btools\s*\.\s*(\w+)\s*\(")
 SCRIPT_TEXT = re.compile(r'''"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`''', re.DOTALL)
+SCRIPT_REMARK = re.compile(SCRIPT_TEXT.pattern + r"|//[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL)  # or a text, which stays
 SCRIPT_ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", re.DOTALL)
 SCRIPT_YIELD = re.compile(r"\byield_time_ms[\"']?\s*:\s*(\d+)?")
 SCRIPT_REPEATS = re.compile(r"\b(?:for|while|setTimeout)\s*\(|\.(?:map|forEach|reduce)\s*\(")
@@ -314,6 +315,11 @@ def _tool_action(name: str, args: object) -> str:
     return _shorten(name.replace("_", " "), 20)
 
 
+def _without_remarks(script: str) -> str:
+    """The script without its // and /* */: an apostrophe in one is no text's beginning."""
+    return SCRIPT_REMARK.sub(lambda part: " " if part[0][0] == "/" else part[0], script)
+
+
 def _script_calls(script: str) -> list[tuple[str, str]]:
     """The tools a script calls, in its order: each one's name, and the script from there to the next call."""
     bare = SCRIPT_TEXT.sub(lambda text: "\"" + " " * (len(text[0]) - 2) + "\"", script)  # a call named in a text is none
@@ -330,7 +336,8 @@ def _script_text(literal: str) -> str:
             return chr(int(what[1:], 16))
         return {"n": "\n", "t": "\t", "r": "\r", "\n": ""}.get(what, what)
 
-    return SCRIPT_ESCAPE.sub(plain, literal[1:-1])
+    said = SCRIPT_ESCAPE.sub(plain, literal[1:-1])
+    return said.encode("utf-16", "surrogatepass").decode("utf-16", "replace")  # one sign in two halves
 
 
 def _script_value(given: str, key: str) -> str:
@@ -342,6 +349,7 @@ def _script_value(given: str, key: str) -> str:
 
 def _script_action(script: str) -> str:
     """What a script does, in words: its last call that says something. "" for one that calls no tool, or waits."""
+    script = _without_remarks(script)
     for name, given in reversed(_script_calls(script)):
         if name == "write_stdin":  # waits for a command begun before
             continue
@@ -361,6 +369,7 @@ def _script_seconds(script: str) -> tuple[float, int] | None:
     """The longest a script's calls run before all are back, by themselves, and how many they are: a command is back
     by its yield_time_ms even while it still runs, a patch and the bus's tools at once. None where that is not known
     (another tool, a loop) or it asks for nothing."""
+    script = _without_remarks(script)
     calls = _script_calls(script)
     if SCRIPT_REPEATS.search(SCRIPT_TEXT.sub("", script)) or all(name == "write_stdin" for name, _ in calls):
         return None

@@ -409,3 +409,23 @@ def test_a_claude_members_unasked_commands_are_for_its_own_team_only(tmp_path):
         assert all(r.startswith(("Bash(tabmancer team send shop:", "Bash(tabmancer team listen shop ",
                                  "Bash(tabmancer team who shop:", "Bash(tabmancer team start shop:",
                                  "Bash(tabmancer team add shop:")) for r in rules), rules
+
+
+@pytest.mark.parametrize("off", [teams.remove_member, teams.unlink_member])
+def test_a_team_whose_last_member_of_another_cli_goes_keeps_its_bus(off):
+    made = teams.Team("shop", "C:/demo/shop", "sell", [
+        teams.Member("lead", lead=True), teams.Member("api"), teams.Member("tests", cli="agy")])
+    teams.put(made)
+    off("shop", "tests")
+    left = teams.load()["shop"]  # as it is read back
+    assert [m.name for m in left.members] == ["lead", "api"] and left.clis == {"claude"}
+    assert left.uses_bus and dict(teams.bus_env(left, left.members[1]))["TABMANCER_MEMBER"] == "api"
+    off("shop", "nobody")
+    assert teams.load()["shop"].uses_bus
+
+
+def test_a_team_of_claude_alone_has_no_bus_after_one_goes_either():
+    teams.put(teams.Team("docs", "C:/demo/docs", "write", [
+        teams.Member("lead", lead=True), teams.Member("api"), teams.Member("ui")]))
+    teams.remove_member("docs", "ui")
+    assert not teams.load()["docs"].uses_bus

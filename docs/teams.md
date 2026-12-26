@@ -121,7 +121,7 @@ peers as one.
 ![A team unfolded in the table: its members under its row, the lead first, each with its latest message, state and context](team-rows.png)
 
 While any of its members is open, the team is one card on the board, its members as chips, and
-in the List it is one block in Open now, placed where its most urgent member goes: the team's
+in the Table it is one block in Open now, placed where its most urgent member goes: the team's
 name, its members' faces side by side with their names, how many need you, wait, work or rest, the
 tokens it has used, and under them the line of the one that needs you. In the terminal dashboard it
 heads OPEN NOW as one row: its name, then each member's name after a sign of what it is doing (red `●`
@@ -138,7 +138,7 @@ With the team picked, the Preview panel says who of it wants something of you an
 its members with their state, and has all it said under them, as lanes: who wrote to whom, newest
 first. With one of its members picked it has that member's messages.
 
-`Enter` on the team brings its tab in the Team panel; on a closed one in the List, `Enter` twice opens all of it, as `s` does. In the List, `e` unfolds the team: its
+`Enter` on the team brings its tab in the Team panel; on a closed one in the Table or on the Board, `Enter` twice opens all of it, as `s` does. In the Table, `e` unfolds the team: its
 members get rows of their own under its name, the lead first, each with the latest message to or from
 it. `E` does it for every
 team in the list at once, and again folds them all. A

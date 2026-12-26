@@ -2654,6 +2654,24 @@ def test_esc_puts_an_empty_search_away_before_it_closes_the_window(qapp, window,
         assert closed == [True]
 
 
+def test_a_view_picked_from_space_is_shown_also_when_it_is_the_one_behind_it(qapp, window):
+    """The Views menu, the palette and l, with the Table (or Live) the last view before Space."""
+    shown = window()
+    read(qapp, shown)
+    shown.apply_workspace("canvas", save=False)
+    for name in ("table", "board", "live"):
+        shown.pick_view(name)
+        shown.canvas.set_mode("space")
+        assert shown.in_canvas_space() and shown.view == name
+        shown.pick_view(name)
+        assert not shown.in_canvas_space() and shown.view == name and shown.canvas.mode == "list"
+    shown.canvas.set_mode("space")
+    shown.toggle_live()  # l: from Space to Live, not to the view before it
+    assert shown.view == "live" and shown.canvas.mode == "list"
+    shown.toggle_live()
+    assert shown.view == "board"
+
+
 def test_space_counts_every_session_after_live_which_counts_the_open_ones(qapp, window):
     shown = window()
     read(qapp, shown)

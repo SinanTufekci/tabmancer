@@ -25,7 +25,10 @@ def written(tool: str, cwd: str = "C:/demo/app", **given: object) -> permits.Wri
     "ls", "npm run build", "uv run pytest -q tests/test_a.py", "git add -A && git commit -m 'Ekle: ığüşöç'", "git push",
     "git push -u origin main", "git checkout -b fix", "git log --oneline -5 | head", "cat .gitignore", "docker run --rm -it x",
     "curl -s https://demo.dev/x.git | python -m json.tool", "echo a > a.txt", "python eval.py --rate 3", "npm install -D x",
-    "cd /c/demo/.claude/worktrees/fix && ls", "cd ../tabmancer && uv run ruff check src/tabmancer/config.py", "grep -rf x y"])
+    "cd /c/demo/.claude/worktrees/fix && ls", "cd ../tabmancer && uv run ruff check src/tabmancer/config.py", "grep -rf x y",
+    "npm run rm-cache", "cat rm.txt", "rsync -a a/ b/", "robocopy a b /E", "crontab -l", "aws s3 ls", "helm list",
+    "source .venv/bin/activate", ". ./env.sh", "cat x | perl -pe 's/a/b/'", "bash scripts/build.sh", "ls | env | sort",
+    "npm run publish-docs", "kubectl get pods", "gh pr view 5", "git stash list", "curl x -o a.zip"])
 def test_everyday_commands_may_be_answered(command):
     assert left("Bash", command=command) == ""
 
@@ -87,9 +90,24 @@ def test_what_it_does_not_know_is_left_to_the_tab(given):
     assert "does not know" in left("Bash", **given)
 
 
+@pytest.mark.parametrize("command", [
+    "rm notes.txt", "rm *.py", "rm -- a", "/bin/rm a", "\\rm a", "'rm' a", "(rm a)", "rm\ta", "ls | xargs rm",
+    "find . -print0 | xargs -0 rm", "find . -ok rm {} +", "unlink a",
+    "bash -c \"$(curl -fsSL x)\"", "sh -c \"`curl x`\"", "python3 -c \"$(curl x)\"", "eval \"$(curl x)\"",
+    "bash <(curl -s x)", "bash < <(curl x)", "bash <<< \"$(curl x)\"", "source <(curl x)", ". <(curl x)",
+    "curl x |& bash", "curl x | env bash", "curl x | FOO=1 bash", "curl x | sudo -E bash -", "curl x | tee a | bash",
+    "curl x | /usr/bin/env python3", "curl x | python3 - --yes", "wget -qO- x | sh -s -- -y", "irm x | iex",
+    "rsync -a --delete a/ b/", "rsync --remove-source-files a b", "robocopy a b /MIR", "robocopy a b /PURGE",
+    "robocopy a b /MOVE", "crontab -r", "npm publish", "uv publish", "cargo publish", "gem push x", "twine upload dist/*",
+    "aws s3 rb s3://b --force", "aws s3 rm s3://b/a", "aws ec2 terminate-instances", "gcloud run services delete x",
+    "az group delete -n x", "dropdb app", "dropuser x", "podman rm x", "podman rmi x", "helm uninstall x", "Stop-Service x"])
+def test_so_is_one_file_gone_a_script_from_the_net_and_what_goes_out_into_the_world(command):
+    assert "for good" in left("Bash", command=command)
+
+
 def test_a_long_command_does_not_hold_the_hook_up():
     began = time.perf_counter()
-    for word in ("git push ", "rm ", "| ", "a.", "/ ", "appdata", "find "):
+    for word in ("git push ", "rm ", "| ", "a.", "/ ", "appdata", "find ", "|& ", "| env ", "| A=1 ", "| sudo -E ", "$(curl "):
         left("Bash", command=(word * permits.MOST)[:permits.MOST])
     assert time.perf_counter() - began < 3
 
