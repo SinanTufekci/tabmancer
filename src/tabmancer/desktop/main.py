@@ -3825,6 +3825,8 @@ class MainWindow(QMainWindow):
                 if VM.at_limit(s):
                     st_words, tone = VM.limit_words(s)  # till when, or that it lifted, as the List has it
                     st_words = st_words.replace(" · ", " until ")  # what follows a dot is the title here
+                    if (due := snap.armed.get(s.session_id)) and VM.goes_on(due) == "in a minute":
+                        st_words = "goes on in a minute"
                 elif s.exit is Exit.RUNNING:
                     st_words, tone = VM.state_of(s)[:2]
                 else:

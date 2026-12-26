@@ -133,7 +133,7 @@ def session_card(view: VM.SessionView, session: Session | None, accent: str) -> 
         if model:
             meta.append(model)
     if view.armed is not None:
-        meta.append([(f"▶ at {VM.lifts(view.armed)}", accent)])
+        meta.append([(f"▶ {VM.goes_on(view.armed)}", accent)])
     elif view.queued:
         meta.append([("▶ hand over", accent)])
     git = view.git or {}

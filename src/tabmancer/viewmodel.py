@@ -240,6 +240,13 @@ def lifts(moment: datetime) -> str:
     return f"{moment:%H:%M}" if moment - datetime.now() < timedelta(hours=20) else f"{moment:%a %H:%M}"
 
 
+def goes_on(moment: datetime) -> str:
+    """When one set to continue at its reset does: 'at 16:00'; after it 'in a minute', as it goes on a little later
+    (actions.LIMIT_MARGIN). Long past, nothing took it up: at that time again."""
+    late = datetime.now() - moment
+    return "in a minute" if timedelta() <= late < timedelta(minutes=3) else f"at {lifts(moment)}"
+
+
 def free_at(session: Session) -> datetime | None:
     """When a session stopped at a usage limit can go on: when the limit lifts, or now, signed in
     again in it since (/login: another account, whose limit it is not)."""

@@ -78,7 +78,7 @@ def open_as(session: Session, mode: Mode, *, armed: datetime | None, queued: boo
     """How it opens: armed (c) to go on when its limit lifts, queued (h on a busy one) to be handed
     over, else its mode; in the list only when not the plain resume (plain=True says it anyway)."""
     if armed is not None:
-        return [(f"▶ at {VM.lifts(armed)}", f"bold {accent}")]
+        return [(f"▶ {VM.goes_on(armed)}", f"bold {accent}")]
     if queued:
         return [("▶ hand over", f"bold {accent}")]
     if session.status is Status.RUNNING:

@@ -18,7 +18,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from test_desktop_main import qapp, read, window, world  # noqa: F401 (fixtures)
 
-from tabmancer import commands, marks, sessions
+from tabmancer import commands, launch, marks, sessions, sessionwords
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import look, main
 
@@ -242,7 +242,6 @@ def test_g_on_a_member_is_for_its_team_whatever_team_space_is_on(qapp, window, m
     asked: list = []
     monkeypatch.setattr(main.teamkeysdialogs, "ask_goal", lambda _w, _a, _k, team, _m: asked.append(team.name))
     if mode == "list":
-        shown.table.unfolded.add(name) if hasattr(shown.table, "unfolded") else None
         shown.actions_by_key["E"].trigger()
         assert shown.reveal(member) and shown.picked_now() == member
         monkeypatch.setattr(shown.teams.space, "focus_on", lambda: "another")
@@ -300,3 +299,24 @@ def test_a_in_space_ticks_nothing_unseen_and_says_where_it_does(qapp, window, mo
     shown.canvas.set_mode("list")
     shown.actions_by_key["a"].trigger()
     assert shown.selected > before
+
+
+def test_in_the_minute_after_the_reset_it_says_it_goes_on_in_a_minute(qapp, window):  # noqa: F811
+    shown = window(workspace="canvas", view="table")
+    read(qapp, shown)
+    one = next(s for s in shown.snap.sessions.values() if s.status is sessions.Status.LIMIT and VM.at_limit(s))
+
+    def said(resets) -> tuple[str, str]:
+        snap = replace(shown.snap, sessions={one.session_id: replace(one, resets=resets)}, team_states={},
+                       armed={one.session_id: resets})
+        shown.take(shown.store, snap, False, "")
+        qapp.processEvents()
+        [item] = [i for i in shown.canvas.activity_hud._items if i.key == one.session_id]
+        opens = sessionwords.open_as(one, launch.Mode.RESUME, armed=resets, queued=False, accent="red")
+        return item.said()[0], opens[0][0]
+
+    now = datetime.now()
+    ahead, late = now + timedelta(hours=1), now - timedelta(minutes=30)
+    assert said(ahead) == (f"limit until {VM.lifts(ahead)}", f"▶ at {VM.lifts(ahead)}")
+    assert said(now - timedelta(seconds=20)) == ("goes on in a minute", "▶ in a minute")
+    assert said(late) == ("limit lifted", f"▶ at {VM.lifts(late)}")  # nothing took it up: no promise
