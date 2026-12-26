@@ -216,6 +216,27 @@ def test_a_breath_of_the_live_dot_draws_its_own_few_pixels_and_nothing_else(qapp
     assert [(type(obj).__name__, rect) for obj, rect in painted if not dot.contains(rect)] == []
 
 
+def test_with_nobody_seeing_it_the_windows_beat_does_nothing_and_goes_on_once_it_is_back(qapp, window, monkeypatch):
+    shown = window()
+    read(qapp, shown)
+    shown.set_view("table")
+    beats = []
+    monkeypatch.setattr(shown.table, "tick", beats.append)
+    shown.tick()
+    assert len(beats) == 1
+    shown.showMinimized()
+    shown.clock.setText("then")
+    shown.tick()
+    assert len(beats) == 1 and shown.clock.text() == "then"
+    shown.showNormal()
+    shown.tick()
+    assert len(beats) == 2 and shown.clock.text() != "then"
+    shown.setVisible(False)  # in the tray
+    shown.tick()
+    assert len(beats) == 2
+    shown.setVisible(True)
+
+
 def test_every_dashboard_key_is_in_the_menus(qapp, window):
     shown = window()
     in_menus = {action.data() for menu in shown.menus.findChildren(QMenu) for action in menu.actions()}

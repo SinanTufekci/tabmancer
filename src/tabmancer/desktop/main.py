@@ -2260,7 +2260,10 @@ class MainWindow(QMainWindow):
         self.say(changed.words, changed.seconds)
 
     def tick(self) -> None:
-        """The live dot breathes (a slow sine between dim and bright green), the clock goes on."""
+        """The live dot breathes (a slow sine between dim and bright green), the clock goes on. Minimised or in the tray,
+        nothing: nobody sees it, and the first beat after it is back shows it as it is."""
+        if self.isMinimized() or not self.isVisible():
+            return
         now = time.monotonic()
         phase = (math.sin((now - self.started) * 2.2) + 1) / 2
         self.live.breathe(phase)
