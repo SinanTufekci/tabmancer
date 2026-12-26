@@ -147,6 +147,18 @@ def test_many_whose_turn_was_yours_all_the_time_stand_side_by_side(live):
         assert not long or keys.index(livelanes.LONG) < keys.index("one:busy")
 
 
+def test_opened_again_it_is_sorted_by_what_comes_in_then_not_by_what_it_knew(live):
+    shown = live()
+    shown.hide()
+    shown.show()
+    snap = world(busy=running("busy", "blocked"))
+    shown.set(snap, list(snap.sessions.values()))
+    order = [block.key for block, _ in shown.goal.blocks]
+    assert order.index("one:busy") < order.index("one:mine")
+    shown.set(world(), list(world().sessions.values()))
+    assert [block.key for block, _ in shown.goal.blocks] == order
+
+
 def test_two_alone_in_one_project_go_by_their_titles(live):
     snap = world(one=running("one", "busy", "web", title="Fix the login"), two=running("two", "busy", "web", title="Clean up"))
     shown = live(snap)
@@ -442,6 +454,40 @@ def test_a_message_flies_between_two_teams_and_its_line_stays_from_then_on(live,
     shown.redraw()
     shown.grab()
     assert not shown.notes and len(drawn) == before + 1
+
+
+def test_many_messages_in_one_minute_are_one_line_and_those_apart_are_not(live, monkeypatch):
+    said = tuple(H.Said(ago(minutes) + n, "lead-1", "api-1", "") for minutes in (40, 20) for n in range(200))
+    shown, drawn = live(hour=the_hour(said=said)), []
+    monkeypatch.setattr(livelanes, "draw_letter", lambda _p, x, *_: drawn.append(x))
+    shown.redraw()
+    shown.grab()
+    assert 2 <= len(drawn) <= 30 and max(drawn) - min(drawn) > 200
+
+
+def test_where_they_are_too_many_only_the_picked_ones_and_the_pointers_have_lines(live, monkeypatch):
+    said = tuple(H.Said(ago(1 + n * 0.29), a, b, "") for n in range(200)
+                 for a, b in ((("lead-1", "api-1"), ("tests-1", "lead-1"), ("busy", "mine"))[n % 3],))
+    shown, lines, notches = live(hour=the_hour(said=said)), [], []
+    monkeypatch.setattr(livelanes, "draw_letter", lambda _p, x, a, b, *_: lines.append({a, b}))
+    monkeypatch.setattr(livelanes, "draw_notch", lambda *_: notches.append(True))
+
+    def drawn() -> int:
+        lines.clear()
+        notches.clear()
+        shown.grab()
+        return len({tuple(sorted(pair)) for pair in lines})
+
+    shown.show_key("docs-1")
+    shown.redraw()  # drawn before, unseen by the test
+    assert drawn() == 0 and notches
+    shown.show_key("lead-1")
+    assert drawn() == 2 and notches
+    point(shown, spot_of(shown, "busy", 60))
+    assert drawn() == 3 and not notches
+    shown.set_hour(the_hour())
+    point(shown, QPoint(5, 5))
+    assert drawn() and not notches  # few: each has its line
 
 
 def test_a_lane_that_grows_moves_the_others_there_and_not_with_less_motion(live):

@@ -791,7 +791,6 @@ def test_the_live_view_has_the_open_ones_alone_each_member_too_by_what_they_do(s
         said = {"needs-you": ("needs", "asks"), "shell": ("shell", "aside")}.get(VM.state_id(session), (VM.state_id(session),))
         assert row.state in said, (sid, state)
         assert live.names[sid] == (f"shop {row.member}" if sid in MEMBERS else session.project), sid
-    assert live.lanes["nightly"].sign == "in the background" and not live.lanes["cli-tool"].sign
 
 
 def test_in_live_the_keys_the_ticks_and_the_menu_are_for_the_picked_lane(shown, listed):

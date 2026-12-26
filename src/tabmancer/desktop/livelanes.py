@@ -9,10 +9,24 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 
-from ..lasthour import ASKS, DONE, FAILED, LIMIT, NEEDS, OK, WAITING, WORKING, Away, Missed, Said, Stretch
+from ..lasthour import (
+    ASKS,
+    DONE,
+    FAILED,
+    LIMIT,
+    NEEDS,
+    OK,
+    TURNED_DOWN,
+    WAITING,
+    WORKING,
+    Away,
+    Missed,
+    Said,
+    Stretch,
+)
 from ..lasthour import Lane as Past
 from . import listdraw as D
 from . import look, spaceacts, spacepixels
@@ -20,7 +34,7 @@ from .listdraw import Seat
 from .listrows import Head, Row
 from .paint import ASK, clamp, mixed, tinted
 
-ROW, HEAD, GAP, LONE_GAP, FOOT = 23, 25, 8, 4, 4  # a lane, a team's name over its lanes, between two teams, two lone ones
+ROW, HEAD, GAP, LONE_GAP, FOOT = 25, 25, 8, 4, 4  # a lane, a team's name over its lanes, between two teams, two lone ones
 ASKED = 26  # a question's own line under its lane
 FACE_R, REST_R, REST_STEP = 9.0, 7.5, 20.0  # the faces; those that rested, side by side
 CHIP_H = 24  # a line of lone ones that rested, by name
@@ -106,7 +120,6 @@ class Lane:
     past: Past
     name: str
     tint: str
-    sign: str = ""  # of one that is no terminal's: in the background, on the web
 
     @property
     def key(self) -> str:
@@ -381,14 +394,23 @@ def draw_letter(p: QPainter, x: float, a: float, b: float, tint: str, quiet: boo
     lanes of others: its line is dim till the pointer is on one of its two."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     x, ink = round(x), mixed(tint, "#ffffff", 0.35).name()
-    for y in range(int(min(a, b)) + 9, int(max(a, b)) - 8, 4):
-        p.fillRect(QRectF(x, y, 2, 2), tinted(ink, 60 if quiet else 150))
+    top, dots = int(min(a, b)) + 9, len(range(int(min(a, b)) + 9, int(max(a, b)) - 8, 4))
+    if dots:  # one line with gaps: Today can have a thousand of them
+        pen = QPen(tinted(ink, 60 if quiet else 150), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap)
+        pen.setDashPattern([1, 1])
+        p.setPen(pen)
+        p.drawLine(QLineF(x + 1, top, x + 1, top + 4 * dots - 2))
     p.fillRect(QRectF(x - 1, round(a) - 2, 4, 4), QColor(ink))
     down = 1 if b > a else -1
     end = round(b) - 8 * down
     for k in range(3):
         p.fillRect(QRectF(x - 2 + k, end - (3 - k) * 2 * down - (2 if down < 0 else 0), 6 - 2 * k, 2), QColor(ink))
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+
+def draw_notch(p: QPainter, x: float, mid: float, tint: str) -> None:
+    """A message that has no line, where they are too many: a notch at its lane's foot."""
+    p.fillRect(QRectF(round(x), round(mid) + 9, 2, 3), QColor(mixed(tint, "#ffffff", 0.35)))
 
 
 def answers(lane: Lane, box: QRectF, here: Room) -> list[QRectF]:
@@ -612,7 +634,8 @@ def told(lane: Lane, letters: Iterable[Said], names: Mapping[str, str], times: T
     acts = [act for act in lane.past.acts if here.start - 1 <= act.at <= min(end, when + near)][-3:]
     lines = []
     for act in reversed(acts):
-        lines.append((f"{clock(act.at)}  {act.ran or act.words}" + {OK: "  ✓", FAILED: "  failed"}.get(act.ended, ""), bool(act.ran)))
+        how = {OK: "  ✓", FAILED: "  failed", TURNED_DOWN: "  you said no"}.get(act.ended, "")
+        lines.append((f"{clock(act.at)}  {act.ran or act.words}{how}", bool(act.ran)))
     if not lines and here.words:
         lines.append((here.words, False))
     if not here.known:
@@ -635,7 +658,8 @@ def about(lane: Lane, whose: str) -> Told:
     if second is not None and second.words and second.kind != "asks":
         lines.append((f"“{second.words}”" if second.kind == "said" else second.words, False))
     facts = [row.text("project").strip(), row.text("model").strip().replace("·", " · "),
-             f"context {row.share:.0%}" if row.share is not None else "", lane.sign]
+             f"context {row.share:.0%}" if row.share is not None else "", row.text("exit").strip(),
+             f"wrote {age} ago" if (age := row.text("active").strip()) else ""]
     lines.append((" · ".join(filter(None, facts)), False))
     return Told(whose, row.status + (f" · {row.since}" if row.since else ""), tuple(lines), lane.tint)
 

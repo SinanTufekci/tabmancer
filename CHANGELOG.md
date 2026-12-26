@@ -87,6 +87,19 @@
   gets the words of every cell; it got none.
 - The faint lines between the columns are gone, and the light that ran over `working`: the faces move instead.
 
+### Live
+
+- **Live shows the last hour now.** Every open session has a lane, with its face at "now" and what it did behind it: work in
+  its colour, a red line where it waits for your OK, a white one for a question, a green one where it is your turn. A message goes from
+  lane to lane at its minute, and a small heart is you, writing to it.
+- **While you were away:** after five minutes or more Bit tells at the top which of your open sessions need you, which are done and how
+  many messages went round. A click goes there, `×` puts it away.
+- `+` and `-`, or the wheel with `Ctrl`: 15 minutes, an hour or today. The pointer tells what ran by a minute and how it ended.
+- Questions are answered there with a click, as in the List. Every key of a session, the right click, `/` and `l` work as before. Nothing
+  changes places while you look, and who needs you out of sight is named at the edge.
+- It reads all three CLIs. What a transcript does not say is not made up: the pointer says so where a wait may have been longer.
+- The table of open sessions that Live was is the Table with `1` pressed. The terminal dashboard's live view stays as it is.
+
 ### The Board
 
 - **A team is one band across the Board**, no longer a card in a lane: on its left the members that want you, each with what it

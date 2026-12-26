@@ -7,6 +7,7 @@ What its right-click menu offers is test_desktop_menus_do's. Skipped without the
 import dataclasses
 import importlib
 import os
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -17,7 +18,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from test_desktop_board_does import a_busy_day, taking, twice
@@ -38,8 +39,7 @@ from test_desktop_main import (
 
 from tabmancer import marks, teams
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import listdraw, teamgraph
-from tabmancer.desktop.table import COLUMN, PARTS
+from tabmancer.desktop import livelanes, teamgraph
 from tabmancer.sessions import INPUT_NEEDED, Exit, Status
 
 K, LEFT = Qt.Key, Qt.MouseButton.LeftButton
@@ -50,28 +50,37 @@ class OnLive:
     """Live as someone at the window has it. Sessions go by their id."""
 
     def __init__(self, shown) -> None:
-        self.shown, self.live = shown, shown.table
+        self.shown, self.live = shown, shown.last_hour
 
     def rows(self) -> list[str]:
         """The sessions that can be picked, from the top."""
         return list(self.live.keys)
 
+    def still(self) -> None:
+        """Its hour read, and every lane where it belongs: as a hand finds it, half a second after it opened."""
+        end = time.monotonic() + 10
+        while (self.shown.hours.under_way or self.live.was) and time.monotonic() < end:
+            QTest.qWait(10)
+        assert not self.live.was
+
+    def box(self, sid: str) -> QRectF:
+        return self.live.seen(self.live.goal.spots[sid].box)
+
     def says(self, sid: str) -> str:
-        """Every word it has of a session: in sight, under the pointer, or told to a screen reader."""
-        at = self.live.keys.index(sid)
-        items = [self.live.grid.item(at, column) for column in COLUMN.values()]
-        words = ["".join(part for part, _ in item.data(PARTS) or []) for item in items]
-        words += [item.data(Qt.ItemDataRole.AccessibleTextRole) or "" for item in items]
-        box = self.live.box(at)
-        words += [listdraw.hint(self.live.drawn[at], box, self.live.see(), box.topLeft() + QPoint(x, 12))[0]
-                  for x in range(4, int(box.width()), 12)]
-        return "\n".join(dict.fromkeys(words))
+        """Every word it has of a session: in its lane, or under the pointer at its name."""
+        lane = self.live.lanes[sid]
+        card = livelanes.about(lane, self.live.names[sid])
+        second = lane.row.second
+        asked = (second.words, *second.options) if second is not None else ()
+        works = "working" if lane.row.state == "working" else ""  # said by its face and its words in blue: 'editing'
+        return "\n".join((works, lane.name, card.title, card.title.replace(" ", "-"), card.when, *(words for words, _ in card.lines), *asked))
 
     def spot(self, sid: str) -> tuple[QWidget, QPoint]:
         """Where it can be clicked (scrolled to)."""
-        index = self.live.grid.index(self.live.keys.index(sid), COLUMN["title"])
-        self.live.scrollTo(index)
-        return self.live.viewport(), self.live.visualRect(index).center()
+        self.still()
+        self.live.show_lane(sid)
+        spot, box = self.live.goal.spots[sid], self.box(sid)
+        return self.live.viewport(), QPointF(spot.at.x() if spot.rests else 40, box.top() + livelanes.ROW / 2).toPoint()
 
     def click(self, sid: str) -> None:
         pane, spot = self.spot(sid)
@@ -79,8 +88,7 @@ class OnLive:
         QApplication.processEvents()
 
     def in_sight(self, sid: str) -> bool:
-        rect = self.live.visualRect(self.live.grid.index(self.live.keys.index(sid), 0))
-        return rect.top() >= 0 and rect.bottom() <= self.live.viewport().height() + 1
+        return self.box(sid).top() >= self.live.room().top - 1 and self.box(sid).bottom() <= self.live.viewport().height() + 1
 
     @property
     def pick(self) -> str:
@@ -94,9 +102,9 @@ class OnLive:
 
     def answers(self, sid: str) -> list[tuple[str, QWidget, QPoint]]:
         """Its question's buttons: their words, where to click."""
-        at = self.live.keys.index(sid)
-        return [(words, self.live.viewport(), box.center().toPoint())
-                for words, box in listdraw.answers(self.live.drawn[at], self.live.box(at), self.live.places)]
+        lane = self.live.lanes[sid]
+        boxes = livelanes.answers(lane, self.box(sid), self.live.room())
+        return [(words, self.live.viewport(), box.center().toPoint()) for words, box in zip(lane.row.second.options, boxes, strict=True)]
 
     def moves(self) -> bool:
         """Something is on its way (a message, a face that turns)."""
@@ -219,7 +227,7 @@ def test_one_at_work_with_nothing_written_for_a_while_is_quiet(shown, on):
 
 def test_it_tells_since_when_one_waits_for_you(shown, on):
     taking(shown, dataclasses.replace(now(shown, "api-server", "idle"), since=datetime.now() - timedelta(minutes=47)))
-    assert on.live.drawn[on.live.keys.index("api-server")].since == "47m"
+    assert on.live.lanes["api-server"].row.since == "47m" and "47m" in on.says("api-server")
 
 
 @pytest.mark.parametrize("cli, model", [("codex", "gpt-5.5-codex"), ("agy", "gemini-4-neon-high")])
@@ -401,6 +409,8 @@ def test_with_no_motion_nothing_is_on_its_way(shown, on, monkeypatch):
 
 
 def test_bit_finds_each_one_in_sight_and_a_hidden_one_nowhere(shown, on):
+    on.still()
+    on.live.put_away()  # it is Bit that goes to them, not while it tells here what you missed
     on.live.grab()
     shown.tick()
     spots = {sid: shown.spot_of(sid) for sid in on.rows() if on.in_sight(sid)}

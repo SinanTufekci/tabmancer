@@ -31,24 +31,27 @@ from .. import bitmoves, picks, rowwords
 from .. import viewmodel as VM
 from ..asking import Asking
 from ..lasthour import Away, Hour
-from ..sessions import Exit, Session, Status
+from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import bitfine, listdraw, listmotion, listrows, livelanes, look, poses
+from .facemotion import FaceMotion
 from .livelanes import NOTHING, SPANS, Block, Lane, Plan, Spot
-from .table import DEAF, FRAME_MS, SCROLL, TURNS, Table, bright, in_hidden
+from .table import DEAF, FRAME_MS, SCROLL, Table, bright, in_hidden
 
 CALM_STEP = 60.0  # seconds from one picture to the next with less motion
 TELLS = 300  # milliseconds the pointer rests before it is told something
 AWAY_LEAST = 5 * 60  # seconds: a shorter while away is none
 BIT, BIT_ROOM = 0.62, 62  # how large Bit is beside what it tells, and its room there
 WAVES = 90  # beats it waves for when it comes with news
+OPENS = 0.5  # seconds from its coming in sight to what the window then hands in
 SETTLES = 12.0  # seconds a message seen on its way takes to be in the data too
 NONE_OPEN = "No session is open. Enter in the Table opens one, New Session starts one."
 NONE_HERE = "No open session among these: another project, or other words to find, show the others."
+CROWD = 60  # so many lines between lanes can still be read; Today can have a thousand
 LANDED = listmotion.FLIES + listmotion.FADES
 
 
-class LiveHour(QAbstractScrollArea):
+class LiveHour(FaceMotion, QAbstractScrollArea):
     """picked: the session picked now ('' for none); open_requested: one double-clicked; menu: the picked one's menu
     asked for, where on the screen; answer: a question's button clicked; spanned: another time to look back over;
     away_closed: the line of what you missed put away; bit_here: Bit stands in that line, or not any more."""
@@ -62,13 +65,7 @@ class LiveHour(QAbstractScrollArea):
     bit_here = Signal(bool)
     opened = Signal()  # it came in sight
 
-    # A face here holds itself, turns and is glad of a message as one in the List does: the same few lines.
-    draw_face = Table.draw_face
-    draw_notes = Table.draw_notes
-    squares_of = Table.squares_of
-    round_of = staticmethod(Table.round_of)
-    mail_of = Table.mail_of
-    tell_of = Table.tell_of
+    # Whose colour is whose, and which row has just changed, is as in the List: the same few lines.
     team_tint = Table.team_tint
     lone_tint = Table.lone_tint
     lit = Table.lit
@@ -93,6 +90,7 @@ class LiveHour(QAbstractScrollArea):
         self.lanes: dict[str, Lane] = {}
         self.names: dict[str, str] = {}
         self.order: list[str] = []  # the blocks, as they came to stand when the view was opened
+        self.sorts = 0.0  # till when what is handed in sorts them anew
         self.plan = Plan()
         self.goal = Plan()  # where all of it belongs, while it is on its way
         self.was: dict[str, float] = {}
@@ -123,6 +121,7 @@ class LiveHour(QAbstractScrollArea):
         self.told: list[tuple[str, QRectF]] = []  # whose news stands where in the line
         self.cross = QRectF()
         self.calls: list[tuple[str, QRectF]] = []  # who needs you out of sight, at the edges
+        self.crowded = False  # more messages than lines can show
         self.bit_beat, self.bit_stands = 0, False
         self.bit_free: Callable[[], bool] = lambda: True  # nothing else shows Bit now (Loading, a small window)
         self.bit_seen = True
@@ -150,6 +149,8 @@ class LiveHour(QAbstractScrollArea):
 
     def set(self, snap: DashSnapshot, shown: list[Session], ticked: Collection[str] | None = None) -> None:
         """The open sessions among these, as the store read them; ticked: None as they were."""
+        if self.clock() < self.sorts:  # it was opened this moment, with what was read when it was last in sight
+            self.order, self.sorts = [], 0.0
         self.snap = snap
         self.shown = [session for session in shown if session.exit is Exit.RUNNING]
         if ticked is not None:
@@ -254,9 +255,8 @@ class LiveHour(QAbstractScrollArea):
             lead = state is not None and state.team.lead is not None and state.team.lead.name == name
             if not team:
                 name = session.project if session.project and places.count(session.project) == 1 else session.title or session.project
-            sign = "in the background" if session.status is Status.BACKGROUND else ""
             self.lanes[key] = Lane(replace(row, team=team, member=name if team else "", lead=lead),
-                                   self.hour.lanes.get(key, NOTHING), name, self.team_tint(team) if team else self.lone_tint(key), sign)
+                                   self.hour.lanes.get(key, NOTHING), name, self.team_tint(team) if team else self.lone_tint(key))
             self.names[key] = f"{team} {name}" if team else name
 
     def blocks(self) -> list[Block]:
@@ -417,6 +417,9 @@ class LiveHour(QAbstractScrollArea):
 
     def redraw_letters(self, key: str) -> None:
         """The messages of this one that go over other lanes: they are clear while the pointer is on it."""
+        if self.crowded:  # they come and go with it
+            self.redraw(self.lanes_port().toAlignedRect())
+            return
         times, spots, down = self.times(), self.plan.spots, self.room().top - self.verticalOffset()
         for one in self.hour.said:
             if key in (one.sender, one.receiver) and one.sender in spots and one.receiver in spots and one.at > times.start:
@@ -562,19 +565,39 @@ class LiveHour(QAbstractScrollArea):
             livelanes.draw_cross(p, self.cross.center(), over[0] == "cross")
         livelanes.draw_clock(p, times, here.top - 18, self.away)
 
-    def draw_letters(self, p: QPainter, times: livelanes.Times, down: float, reach: QRectF) -> None:
-        """The messages, from lane to lane at their minute; one still seen on its way is not there yet."""
+    def letters(self, times: livelanes.Times) -> list[tuple[float, str, str]]:
+        """The messages there is a line for: where, from whom, to whom. Many in one minute are one: they would only lie on
+        each other. One still seen on its way is not there yet."""
         now, spots = self.clock(), self.plan.spots
         flying = {(note.a, note.b) for note in self.notes if note.flies and now - note.start < LANDED}
+        out: dict[tuple[str, str, int], float] = {}
         for one in self.hour.said:
             if one.sender not in spots or one.receiver not in spots or not times.start < one.at <= times.now:
                 continue
             if (one.sender, one.receiver) in flying and self.wall() - one.at < SETTLES:
                 continue
-            a, b = spots[one.sender].at.y() + down, spots[one.receiver].at.y() + down
-            if max(a, b) >= reach.top() and min(a, b) <= reach.bottom() and abs(a - b) > 4:
-                livelanes.draw_letter(p, min(times.at(one.at), times.right - 4), a, b, spots[one.sender].lane.tint,
-                                      self.is_quiet(spots[one.sender].lane, spots[one.receiver].lane))
+            x = min(times.at(one.at), times.right - 4)
+            out.setdefault((one.sender, one.receiver, round(x / 6)), x)
+        return [(x, a, b) for (a, b, _), x in out.items()]
+
+    def draw_letters(self, p: QPainter, times: livelanes.Times, down: float, reach: QRectF) -> None:
+        """The messages, from lane to lane at their minute. Where they are so many that no lane could be read behind them,
+        only those of the one picked and of the one under the pointer; of the others a notch in the sender's lane."""
+        spots, letters = self.plan.spots, self.letters(times)
+        self.crowded = len(letters) > CROWD
+        meant = {self.pick, self.over[1] if self.over is not None else ""}
+        for x, sender, receiver in letters:
+            if not reach.left() - 8 <= x <= reach.right() + 8:
+                continue
+            one, other = spots[sender], spots[receiver]
+            a, b = one.at.y() + down, other.at.y() + down
+            if max(a, b) + 14 < reach.top() or min(a, b) - 14 > reach.bottom():
+                continue
+            if self.crowded and not {sender, receiver} & meant:
+                if not one.rests:
+                    livelanes.draw_notch(p, x, a, one.lane.tint)
+            elif abs(a - b) > 4:
+                livelanes.draw_letter(p, x, a, b, one.lane.tint, self.is_quiet(one.lane, other.lane))
 
     def paintEvent(self, event) -> None:
         self.keep_still()
@@ -796,6 +819,8 @@ class LiveHour(QAbstractScrollArea):
                 self.lay_out()  # it had no room among those that rested
             self.redraw_lane(before or "")
             self.redraw_lane(key)
+            if self.crowded:
+                self.redraw_letters(key)
             self.say_pick()
             self.picked.emit(key)
         self.show_lane(key)
@@ -950,6 +975,7 @@ class LiveHour(QAbstractScrollArea):
         """Opened: the most urgent first, and time is where it is by now."""
         super().showEvent(event)
         self.order, self.was, self.at = [], {}, self.wall()
+        self.sorts = self.clock() + OPENS
         if self.snap is not None:
             self.lay_out()
             if self.pick in self.goal.order:
@@ -980,7 +1006,7 @@ class LiveHour(QAbstractScrollArea):
                 self.was = {}
             self.plan = self.plan_now()
             self.redraw()
-        busy = {key for key, (_, when) in self.turns.items() if now - when < TURNS + FRAME_MS / 1000}
+        busy = {key for key, (_, when) in self.turns.items() if now - when < poses.TURN + FRAME_MS / 1000}
         room = QRegion()
         for note in self.notes:
             busy |= {note.a, note.b}
