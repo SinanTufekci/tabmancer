@@ -1609,14 +1609,16 @@ class MainWindow(QMainWindow):
             self.for_pick = was
 
     def ticks(self) -> set[str]:
-        """The ticked sessions that what is done now is for. None in Space, where no tick is seen; from a row's menu
+        """The ticked sessions that what is done now is for. None in Space, where no tick is seen, and in
+        Live only of those it lists (not the closed ones ticked after a restart); from a row's menu
         or a button under its name, only when that row is one of them."""
         if self.in_canvas_space():
             return set()
+        ticked = self.selected & set(self.table.keys) if self.view == "live" else self.selected
         if self.for_pick:
             own = self.tick_ids(self.picked_now())
-            return self.selected if own and own <= self.selected else set()
-        return self.selected
+            return ticked if own and own <= ticked else set()
+        return ticked
 
     def ticked_menu(self) -> int:
         """How many ticked sessions the picked row's menu is for; 0: for that row alone."""

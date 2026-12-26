@@ -129,3 +129,26 @@ def test_a_click_on_a_teams_name_after_a_head_is_for_the_team(qapp, window):  # 
     team = next(iter(shown.snap.team_states))
     shown.pick_team(team)
     assert shown.picked_now() == VM.TEAM_CARD + team and shown.keys_on_team()
+
+
+def test_in_live_a_key_is_not_for_closed_ones_ticked_out_of_sight(qapp, window, monkeypatch):  # noqa: F811
+    shown = window(workspace="canvas", view="table")
+    read(qapp, shown)
+    shown.canvas.set_mode("list")
+    closed = {s.session_id for s in shown.snap.sessions.values() if s.exit is not sessions.Exit.RUNNING}
+    shown.selected = set(closed)  # as after a restart
+    shown.set_view("live")
+    one = next(s for s in shown.snap.sessions.values() if s.status is sessions.Status.RUNNING)
+    assert shown.reveal(one.session_id) and not closed & set(shown.table.keys)
+    did: list = []
+    monkeypatch.setattr(shown.opener, "go_to", lambda session: did.append(session.session_id))
+    monkeypatch.setattr(shown.opener, "open", lambda chosen, _snap: did.append([s.session_id for s in chosen]))
+    monkeypatch.setattr(marks, "pin", lambda chosen: did.append([s.session_id for s in chosen]))
+    monkeypatch.setattr(marks, "change", lambda act: act())
+    monkeypatch.setattr(shown, "remarked", lambda _done: None)
+    for key in ("Enter", "f"):
+        shown.actions_by_key[key].trigger()
+    assert did == [one.session_id, [one.session_id]]
+    shown.set_view("table")  # there they are seen, and still ticked
+    shown.actions_by_key["Enter"].trigger()
+    assert set(did[-1]) == closed
