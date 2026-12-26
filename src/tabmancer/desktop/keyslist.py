@@ -45,7 +45,7 @@ class KeysDialog(House):
         self.more = self.add(Card()).add(words("", look.TEXT, 9.8))
         self.more.setContentsMargins(9, 5, 9, 5)
         self.more.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.more.setFixedHeight(3 * self.more.fontMetrics().lineSpacing() + 12)
+        self.more.setFixedHeight(3 * self.more.fontMetrics().lineSpacing() + 14)  # 10 of it its edges; a letter's rounding, on Linux
         self.act("Close", "Esc", do=self.reject)
         self.go = self.act("Run it", "Enter", "start", do=self.run_picked)
         self.find.installEventFilter(self)
