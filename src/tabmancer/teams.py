@@ -117,11 +117,12 @@ class Team:
     worktrees: bool = False  # each member (not the lead) in a git worktree of its own (claude --worktree)
     cap: str = ""  # its members' context cap (--autocompact, see picks); empty: none, as in teams made before caps
     quiet_workers: bool = True  # non-lead members keep their own chat to one short line unless the user writes directly
+    bus: bool = False  # it had a member of another CLI, who left: the rest were started on the bus and stay on it
 
     @property
     def uses_bus(self) -> bool:
-        """Whether this team uses tabmancer's cross-CLI message bus (any non-Claude member)."""
-        return any(m.cli != "claude" for m in self.members)
+        """Whether this team uses tabmancer's cross-CLI message bus (any non-Claude member, now or once)."""
+        return self.bus or any(m.cli != "claude" for m in self.members)
 
     @property
     def clis(self) -> set[str]:
@@ -400,6 +401,7 @@ def remove_member(name: str, member: str, tries: int | None = None) -> Team | No
         team = saved.get(name)
         if team is None:
             return None
+        team.bus = team.uses_bus  # as it was: those who stay know no other way to write to each other
         team.members = [m for m in team.members if m.lead or m.name != member]
     return team
 
@@ -420,6 +422,7 @@ def unlink_member(name: str, member: str, tries: int | None = None) -> tuple[Tea
             return None, True
         if not was_peers and not any(m.lead for m in kept):
             kept[0] = replace(kept[0], lead=True)
+        team.bus = team.uses_bus
         team.members = kept
         saved[name] = team
         return team, False
@@ -573,7 +576,7 @@ def _teams(data: object) -> dict[str, Team]:
             teams[item["name"]] = Team(item["name"], item["cwd"], item.get("goal", ""), members,
                                        item.get("created", ""), int(item.get("decide") or 0),
                                        bool(item.get("background")), bool(item.get("worktrees")),
-                                       _cap(item.get("cap")), quiet_workers=quiet)
+                                       _cap(item.get("cap")), quiet_workers=quiet, bus=item.get("bus") is True)
         except (KeyError, TypeError):
             continue
     return teams

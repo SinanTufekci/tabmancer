@@ -19,6 +19,8 @@
   whether it speaks at the taskbar too, where it has a menu of its own now.
 - In Up next a single session's question is white, as everywhere else; it was red, which is for what needs your OK.
 - Space: the minimap no longer covers a team's name.
+- A team whose last Codex or Antigravity member is taken off keeps its team bus: those who stay were started on it. One of them
+  closed and opened again came back without it, and could no longer be written to.
 
 ## 0.5.0
 
