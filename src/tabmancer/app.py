@@ -2361,7 +2361,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
 
     @work(thread=True, exclusive=True, group="usage")
     def refresh_usage(self) -> None:
-        before = accounts.claude()
+        before = store._primary_claude_account()
         # agy's quota as saved (no agy is run for it), only while agy is in use: read with the plan limits.
         self.agy_bar = agy.bar_view() if self.call_from_thread(self.uses_agy) else {}
         limits = engine.read_usage(self.acts, before)
