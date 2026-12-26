@@ -274,6 +274,9 @@ class Line:
     gist: str
     whole: str
 
+    def told(self) -> tuple:
+        return self.ends, self.more, self.whole
+
 
 class OneSaid(QWidget):
     """One message: its sender's face, who to whom and when, its gist, or opened all of its words. A click opens or folds it."""
@@ -355,6 +358,12 @@ class TalkList(QWidget):
 
     def set(self, whose: str, lines: list[Line], count: int) -> None:
         if (whose, lines) == (self.whose, self.lines):
+            return
+        if whose == self.whose and [line.told() for line in lines] == [line.told() for line in self.lines]:
+            self.lines = list(lines)  # only the time went on, or a face changed: words marked with the mouse stay marked
+            for made, line in zip(self.made, lines, strict=True):
+                made.line = line
+                made.update()
             return
         opened = {made.line.whole for made in self.made if made.opened} if whose == self.whose else set()
         if whose != self.whose and lines:
