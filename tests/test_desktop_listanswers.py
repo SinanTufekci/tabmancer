@@ -194,3 +194,21 @@ def test_the_window_gives_the_answer_and_says_when_it_did_not_arrive(qapp, windo
         shown.list_answers.look()
     assert here == [(session, "Drop them")] and len(told.given) == 2
     assert len(said) == 1 and "answer in its tab" in said[0].lower()
+
+
+def test_a_question_that_came_while_the_button_was_down_is_not_answered(listed, told):
+    spot = buttons(listed)[0][1]
+    QTest.mousePress(listed.viewport(), LEFT, pos=spot)
+    told.waiting["asks"] = asks("asks", "Drop them all now", "Keep them", token="t2")
+    listed.show_rows()
+    QTest.mouseRelease(listed.viewport(), LEFT, pos=spot)
+    assert told.given == []
+
+
+def test_only_the_left_button_let_go_gives_an_answer(listed, told):
+    spot = buttons(listed)[0][1]
+    QTest.mousePress(listed.viewport(), LEFT, pos=spot)
+    QTest.mouseRelease(listed.viewport(), Qt.MouseButton.RightButton, pos=spot)
+    assert told.given == []
+    QTest.mouseRelease(listed.viewport(), LEFT, pos=spot)
+    assert len(told.given) == 1

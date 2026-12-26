@@ -124,7 +124,8 @@ class Table(QTreeView):
         self.given: Callable[[str], int] = lambda _session: -1  # ...and which option one was given, on its way
         self.asked: dict[str, Asking] = {}  # as the rows were last made
         self.over: tuple[str, int] | None = None  # the button under the pointer: whose, which
-        self.down: tuple[str, int] | None = None  # the one pressed
+        self.down: tuple[str, int] | None = None  # the one pressed...
+        self.down_for: Asking | None = None  # ...and its question then
         self.settled = 0.0  # when the buttons last came to stand where they are: a click before it was not for them
         self.ticks: list[listmotion.Tick] = []  # your answers on their way to their faces
         self.listing: rowwords.Listing | None = None
@@ -664,20 +665,22 @@ class Table(QTreeView):
         if event.button() != Qt.MouseButton.LeftButton or (there := self.button_at(spot)) is None:
             return False
         if self.given(there[0]) < 0 and self.clock() >= self.settled:
-            self.down = there
+            self.down, self.down_for = there, self.asked[there[0]]
             self.point_button(spot)
             self.redraw_question(there[0])
         event.accept()
         return True
 
     def mouseReleaseEvent(self, event) -> None:
-        if self.down is None:
+        if self.down is None or event.button() != Qt.MouseButton.LeftButton:
             super().mouseReleaseEvent(event)
             return
         (session, option), self.down = self.down, None
+        asked, self.down_for = self.down_for, None
         self.redraw_question(session)
-        if self.button_at(event.position().toPoint()) == (session, option) and session in self.asked:
-            self.answer.emit(self.asked[session], option)
+        if self.button_at(event.position().toPoint()) == (session, option) and asked is not None \
+                and (now := self.asked.get(session)) is not None and now.token == asked.token:  # not another one by now
+            self.answer.emit(asked, option)
         event.accept()
 
     def mouseDoubleClickEvent(self, event) -> None:
