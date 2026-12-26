@@ -207,8 +207,8 @@ HERE = {"?", "q", "T", "/", "1", "2", "3", "l", "Space", "a", "e", "E", "x", "X"
 # Teams panel holds the teams (the terminal's list of them), and T again there makes a new one.
 OWN_WORDS = {"b": "Bit lively, calm, or away (remembered, for the terminal's Bit too)",
              "2": f"only the sessions waiting for you, as the Board's {TITLES['waiting']} counts them; again shows all",
-             "T": ("teams: several sessions on one project with an orchestrator, talking to each other: the Teams "
-                   "panel to the front, and T again there (or New team in its head) a new team")}
+             "T": ("teams: several sessions on one project with an orchestrator, talking to each other: Space (in Classic "
+                   "Panels the Teams panel) to the front, and T again there a new team")}
 # A key's words in the menus and the palette, where keys.py's cut at their first comma lose their sense (commands.short):
 # half of what it does ("Find by project"), or none ("This list").
 MENU_WORDS = {
@@ -260,6 +260,11 @@ CANVAS_STEPS = 50  # as many of those are kept
 PICK_MEMBER = "d and H act on a team's member: click one in the Teams panel (T), or pick its row in the Table."
 GOAL_PICK = "g changes a team's goal: pick its row, or click its name in the Teams panel (T)."
 TEAMS_SAID = "The Teams panel: T again (or New team in its head) starts a new team."
+IN_SPACE = {  # the same said where Space fills the window and there is no Teams panel (say_where)
+    PICK_MEMBER: "d and H act on a team's member: click its head in Space (v), or pick its row in the List (e unfolds a team).",
+    GOAL_PICK: "g changes a team's goal: pick its row, or click its name in Space (v).",
+    TEAMS_SAID: "Your teams, in Space: T again (or + Team below) starts a new one.",
+}
 NEW_TEAM = "New team"  # in the Teams panel's head
 NEW_TEAM_TIP = "A new team: several sessions on one project with an orchestrator (T too, with the Teams panel in front)"
 START_ELSEWHERE = "s starts a team, or summarizes a session: pick one."
@@ -1916,6 +1921,10 @@ class MainWindow(QMainWindow):
             self.rest_put_away = False
             self.pet.say(self.rest_said, look.MUTED, None if self.rest_said in BITS_WORDS else REST_S)
 
+    def say_where(self, words: str) -> None:
+        """Words that name the place to go to, by what this window has: Space, or the Teams panel."""
+        self.say(IN_SPACE[words] if self.workspace_mode == "canvas" else words)
+
     def say(self, words: str, seconds: float = 4, colour: str = look.TEXT) -> None:
         """Bit says what a key just did, in its bubble, for a while (longer for longer words), then who acts again."""
         lasts = max(SAID_MS, int(seconds * 1000))
@@ -2194,7 +2203,7 @@ class MainWindow(QMainWindow):
         team view's g."""
         state = self.team_at_hand()
         if state is None:
-            self.say(GOAL_PICK)
+            self.say_where(GOAL_PICK)
             return
         teamkeysdialogs.ask_goal(self, self.accent, self.front.team_keys, state.team,
                                  self.team_members(state.team.name))
@@ -2205,7 +2214,7 @@ class MainWindow(QMainWindow):
         the teams read again and the lead told (TeamKeys.changed)."""
         found = self.member_at_hand()
         if found is None:
-            self.say(PICK_MEMBER)
+            self.say_where(PICK_MEMBER)
             return
         state, member, session = found
         keys = self.front.team_keys()
@@ -2225,7 +2234,7 @@ class MainWindow(QMainWindow):
         nothing to hand over: said."""
         found = self.member_at_hand()
         if found is None:
-            self.say(PICK_MEMBER)
+            self.say_where(PICK_MEMBER)
             return
         _state, member, session = found
         self.front.team_keys().hand_over(member, session)
@@ -2539,7 +2548,7 @@ class MainWindow(QMainWindow):
             self.new_team()
             return
         self.show_teams()
-        self.say(TEAMS_SAID)
+        self.say_where(TEAMS_SAID)
 
     # --- n and T: fresh sessions, a new team -------------------------------------------------------------
 
