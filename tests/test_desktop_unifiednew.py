@@ -982,3 +982,53 @@ def test_what_did_not_start_gives_what_was_typed_back(qapp, world, opened):
     dialog.close()
     drafts.give_back()  # once only, and never over what is newer
     assert drafts.words[unifiednew.TEAM_MODE] == "Something newer"
+
+
+def test_ctrl_z_brings_back_the_line_up_from_before_a_preset_or_route(qapp, world, opened):
+    dialog = opened.make(unifiednew.TEAM_MODE, {folder_key(world.shop)})
+    form, mine = dialog.team_form, "lead: leads @opus\napi: endpoints @sonnet @high\nui: pages @agy"
+    dialog.members.setPlainText(mine)
+    dialog.prompt.setPlainText("Build the tills of the shop")
+    first = form.picked()
+
+    def cards():
+        return [(card.member.name, card.member.model, card.member.effort, card.member.cli) for card in dialog.crew.cards]
+
+    was = cards()
+    dialog.pick_preset(teams.DECIDE)
+    assert form.deciding(dialog.members.toPlainText())
+    key(dialog.crew.cards[0], Qt.Key.Key_Z, CTRL)  # on a card
+    assert (dialog.members.toPlainText(), form.picked(), cards()) == (mine, first, was)
+    dialog.next_lineup()
+    second = form.picked()
+    key(dialog.prompt, Qt.Key.Key_Z, CTRL)  # in the goal, untouched since
+    assert (dialog.members.toPlainText(), form.picked(), dialog.prompt.toPlainText()) == (mine, first, "Build the tills of the shop")
+    dialog.members.redo()
+    assert form.picked() == second
+    dialog.members.undo()
+    world.plan = unirouter.Plan(kind=unirouter.NEW_TEAM, why="two parts", lines="lead: leads\ntills: the tills", count=1,
+                                team_name="tills")
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: not dialog.routing)
+    assert "tills" in [name for name, *_ in cards()]
+    key(dialog.prompt, Qt.Key.Key_Z, CTRL)
+    assert (dialog.members.toPlainText(), cards()) == (mine, was)
+
+
+def test_ctrl_z_after_route_found_a_team_at_work_is_a_team_of_your_own_again(qapp, world, opened):
+    shop_team = teams.new_team("shop", world.shop, "Storefront", teams.parse_members("lead: lead\napi: api", lead_ok=True))
+    world.plan = unirouter.Plan(kind=unirouter.HAS_IT, why="Already covered", team="shop", to="shop-lead", message="Handle refunds too")
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop, working=[(shop_team, {"lead", "api"})])
+    mine = "lead: leads\nrefunds: what comes back @sonnet"
+    dialog.members.setPlainText(mine)
+    dialog.prompt.setPlainText("Handle Stripe refund webhooks in shop")
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: not dialog.routing)
+    assert dialog.team_form.toward is not None and dialog.members.toPlainText() == "Handle refunds too"
+    key(dialog.prompt, Qt.Key.Key_Z, CTRL)
+    assert dialog.team_form.toward is None and dialog.members.toPlainText() == mine
+    dialog.members.redo()  # the message to the other team is not read as members
+    assert dialog.members.toPlainText() == mine
+    dialog.team_name.setText("refunds")
+    dialog.submit(force=True)
+    assert [m.name for m in opened.teams[-1].members] == ["lead", "refunds"]

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QKeyEvent,
     QKeySequence,
@@ -25,6 +25,8 @@ from PySide6.QtGui import (
     QResizeEvent,
     QShortcut,
     QShowEvent,
+    QTextCursor,
+    QTextDocument,
 )
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QWidget
 
@@ -64,7 +66,7 @@ KEYS = [
     ("Ctrl+N", "a new team after all, when a team at work was picked"),
     ("Arrows", "on the cards: from card to card; Enter goes in, Esc comes out"),
     ("+  Del  F2", "on a card: one more member, this one out, another name"),
-    ("Ctrl+Z", "on a card: the last change taken back"), ("Esc", "closes; what you typed is kept"),
+    ("Ctrl+Z", "on a card: the last change taken back, a new line-up too"), ("Esc", "closes; what you typed is kept"),
 ]
 
 
@@ -417,7 +419,10 @@ class UnifiedNewDialog(House):
         self.prompt.textChanged.connect(self.prompt_changed)
         self.team_name.textChanged.connect(self.team_name_changed)
         self.team_name.editingFinished.connect(self.name_the_crew)
-        self.members.textChanged.connect(self.refresh_view)
+        self.stood: dict[str, str] = {}  # a line-up put in the box, or gone from it: which one was picked with it
+        self.put_beside: str | None = None  # the goal as the last one was put: Ctrl+Z there takes that back first
+        self.members.textChanged.connect(self.line_up_changed)
+        self.prompt.installEventFilter(self)
         self.team_cap.changed.connect(self.show_help)
         self.crew.told.connect(self.show_role)
         self.crew.said.connect(lambda said: self.say(Note(said)))
@@ -977,16 +982,56 @@ class UnifiedNewDialog(House):
         if self.mode != TEAM_MODE or name not in self.team_form.lineups:
             return
         self.crew.stop_writing(keep=True)
+        was, text = self.team_form.picked(), self.members.toPlainText()
         while self.team_form.picked() != name:
-            self.members.setPlainText(self.team_form.next_lineup(self.members.toPlainText()))
+            text = self.team_form.next_lineup(text)
+        self.put_lineup(text, was)
         self.refresh_view()
 
     def next_lineup(self) -> None:
         if self.mode != TEAM_MODE:
             return
         self.crew.stop_writing(keep=True)
-        self.members.setPlainText(self.team_form.next_lineup(self.members.toPlainText()))
+        was, toward = self.team_form.picked(), self.team_form.toward is not None
+        text = self.team_form.next_lineup(self.members.toPlainText())
+        if toward:
+            self.members.setPlainText(text)  # and no way back to the other team's message
+        else:
+            self.put_lineup(text, was)
         self.refresh_view()
+
+    def put_lineup(self, text: str, was: str = "") -> None:
+        """Another line-up into the box, as one step its Ctrl+Z takes back. was: which one was picked before it."""
+        before = self.members.toPlainText()
+        if text == before:
+            return
+        self.stood[before] = was or self.team_form.picked()
+        self.stood[text] = self.team_form.picked()
+        cursor = QTextCursor(self.members.document())
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(text)
+        self.put_beside = self.prompt.toPlainText()
+
+    def line_up_changed(self) -> None:
+        """The box's text is another: after a Ctrl+Z, what was picked with that text is picked again, and a message to
+        a team at work is given up with it."""
+        form, text = self.team_form, self.members.toPlainText()
+        if form.toward is not None and text == form.before_toward:
+            form.toward = form.before_toward = None
+            self.members.document().clearUndoRedoStacks(QTextDocument.Stacks.RedoStack)  # it would be read as members
+        name = self.stood.get(text)
+        if name in form.lineups:
+            form.template = form.lineups.index(name)
+        self.refresh_view()
+
+    def eventFilter(self, watched: Any, event: QEvent) -> bool:
+        """Ctrl+Z in the goal, right after a line-up was put in the box: that is what it takes back."""
+        if watched is self.prompt and event.type() == QEvent.Type.KeyPress and event.matches(QKeySequence.StandardKey.Undo):
+            put, self.put_beside = self.put_beside, None
+            if put is not None and self.mode == TEAM_MODE and put == self.prompt.toPlainText():
+                self.members.undo()
+                return True
+        return super().eventFilter(watched, event)
 
     def set_background(self, wanted: bool) -> None:
         if self.mode != TEAM_MODE or self.team_form.background == wanted:
@@ -1424,7 +1469,7 @@ class UnifiedNewDialog(House):
             if plan.team_name and not self.user_named:
                 self.set_team_name(plan.team_name, auto=True)
             if plan.lines:
-                self.members.setPlainText(plan.lines)
+                self.put_lineup(plan.lines)
             if plan.guessed:
                 self.say(Note(f"Fallback suggests a team ({plan_size(plan)}) — Ctrl+R retries or edit freely.",
                               "warning", 8))
@@ -1438,7 +1483,7 @@ class UnifiedNewDialog(House):
         )
         done = self.team_form.suggested(suggestion, "", self.team_fields())
         if done.box is not None:
-            self.members.setPlainText(done.box)
+            self.put_lineup(done.box)
         if self.team_form.toward is None:  # else the team's own card says it
             self.say(done.note)
         self.refresh_view()
