@@ -82,7 +82,8 @@ ADVISOR_WORDS = {
     "fable": "the session asks Fable at the turns that matter; each ask reads the whole conversation again "
              "at Fable's price, uncached: for a session that stays small",
 }
-TAG = re.compile(r"(?:^|\s)@([A-Za-z0-9][\w.\-\[\]]*)\s*$")  # "tests: checks it @sonnet @high"
+# "tests: checks it @sonnet @high"; one with a full stop after it is a word of the sentence: "asks @admin."
+TAG = re.compile(r"(?:^|\s)@([A-Za-z0-9](?:[\w.\-\[\]]*[\w\-\[\]])?)\s*$")
 
 
 @dataclass(frozen=True)

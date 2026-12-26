@@ -103,6 +103,13 @@ def _one(text: str) -> str:
     return " ".join(text.split())
 
 
+def _said(area: str) -> str:
+    """What a member does, as typed on its card: words, also where they end as a model or a folder does ("asks
+    @admin", "tidies [old]"): a full stop after them, and the text reads them back as words."""
+    area = _one(area)
+    return f"{area}." if picks.TAG.search(area) or teams.OWNS.search(area) else area
+
+
 def written(raw: str, *, name: str | None = None, area: str | None = None, owns: str | None = None,
             cli: str | None = None, model: str | None = None, effort: str | None = None) -> str:
     """The part with what is given changed, and all else as it was written ('' takes a thing out)."""
@@ -133,7 +140,7 @@ def written(raw: str, *, name: str | None = None, area: str | None = None, owns:
         if name is not None:
             was = teams.clean(name) + ("" if colon else was[len(was.rstrip()):])
         if area is not None:
-            colon, focus = (":", f" {_one(area)}") if _one(area) else ("", "")
+            colon, focus = (":", f" {_said(area)}") if _one(area) else ("", "")
             was = was.rstrip()
         front = front[:begin] + was + colon + focus
     return front + bracket + tags

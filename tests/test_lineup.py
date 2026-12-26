@@ -103,3 +103,15 @@ def test_a_folder_with_a_semicolon_starts_no_member_and_takes_no_words_away():
     new = lineup.changed(text, piece(text, "api"), owns="src; web: pages").apply(text)
     (one,) = teams.parse_members(new)
     assert (one.name, one.focus, one.owns) == ("api", "endpoints", "src, web: pages")
+
+
+@pytest.mark.parametrize("words", ["mails what goes wrong to @admin", "asks before it @high", "tidies up what is [old]",
+                                   "writes to @codex", "@admin"])
+def test_what_a_member_does_is_words_also_where_it_ends_as_a_model_or_a_folder_does(words):
+    for text in ("api: endpoints [src] @sonnet; ui: pages", "api: endpoints\nui: pages"):
+        (before, other) = teams.parse_members(text)
+        new = edit(text, "api", area=words)
+        one, two = teams.parse_members(new)
+        assert one.focus == f"{words}." and two == other
+        assert (one.owns, one.model, one.effort, one.cli) == (before.owns, before.model, before.effort, before.cli)
+        assert edit(new, "api", area=one.focus) == new  # and no second full stop
