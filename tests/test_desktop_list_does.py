@@ -665,6 +665,21 @@ def test_a_right_click_offers_what_can_be_done_with_that_row_and_each_does_its_k
     assert ran == [(act, key) for act in acts if shown.menu_why(act) is None] and ran
 
 
+def test_the_menu_of_the_one_picked_already_is_about_it_as_it_is_now_with_the_preview_closed(shown, listed):
+    def offered() -> list[str]:
+        listed.menu("cli-tool")
+        words = [item.text().partition("\t")[0] for item in shown.popup.actions() if item.data() is not None]
+        shown.popup.close()
+        return words
+
+    if shown.workspace_mode == "canvas":
+        shown.canvas.close_preview()
+    assert offered() == ["Its tab", "Summary", "Tell it…", "Hand over", "Pin"]
+    one = shown.snap.sessions["cli-tool"]
+    taking(shown, dataclasses.replace(one, exit=Exit.CLEAN, status=Status.DONE, live_state=""))  # it ended meanwhile
+    assert offered() == ["Open", "Summary", "Tell it…", "Hand over", "Pin", "Hide"]
+
+
 def test_the_menu_opens_pins_and_hides_the_row_and_x_lists_the_hidden_ones(qapp, shown, listed, monkeypatch):  # noqa: F811
     asked = recorded(monkeypatch)
 

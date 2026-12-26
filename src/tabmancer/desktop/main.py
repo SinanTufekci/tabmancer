@@ -1694,6 +1694,9 @@ class MainWindow(QMainWindow):
         """A card or a row right-clicked (picked by it), or the menu key: the drawer's buttons for it as a
         menu at this place, each with its key, greyed as there and saying why. On one of several ticked rows it is
         for all of those, and says how many."""
+        if self._drawer_dirty:  # read again while the Preview was closed: the drawer is as it was before that
+            self._drawer_dirty = False
+            self.show_pick(self.picked_now())
         many = self.ticked_menu()
         offered = self.drawer.offered_ticked(self.snap) if many and self.snap is not None else self.drawer.alone
         if not offered:
