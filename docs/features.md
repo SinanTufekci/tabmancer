@@ -16,6 +16,9 @@
   by side. Under a title stands what is worth a second line: what a session wants your OK for, the question it asks,
   the last sentence of one that waits for you, the command of one at work. A simple question has its answers there as
   buttons. Rows move only when something happens, and what you read stays where it is.
+- **Faces that say who does what.** The lead has a captain's hat, a member a helmet, goggles, a pencil or what else its
+  work asks for, and puts it on as the work begins.
+- **A Board with a band for each team.** Who wants you on the left, with what and for how long, who is at work on the right.
 - **One colour, one meaning.** Red needs you, white asks you, green is your turn, blue is at work, amber is to be
   continued: the same in Space, the List, the Board and the panels.
 - **It tells you from the taskbar.** While someone needs you, Bit's head on the taskbar and in the tray turns its beacon red

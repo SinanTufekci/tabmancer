@@ -35,6 +35,14 @@
 - **Every session has a face of its own.** Eyes, a mark in a lighter shade and something on its head (a cap, a band, two nubs)
   are its own for good. In a team no two of the first six have the same mark, and nobody's changes when another one leaves.
   It is the same face in Space, the List, the panels, the stats and Wrapped.
+- **A member wears what it does.** A helmet builds, goggles test, a magnifier reviews, a beret designs, a pencil writes, a
+  felt hat does research, wings speed things up, a headset runs and ships, a propeller cap works with data and a shield keeps it
+  safe. It is told from the member's name, else from what it was given to do; one whose work is not told keeps its own cap or band.
+  Its eyes, its mark and its colour stay its own.
+- **The lead has a captain's hat**, in place of the antenna.
+- **Work begins and ends with a movement of its own:** the helmet comes down and its lamp goes on, the goggles go over the eyes,
+  the pencil comes from behind the ear and writes, the felt hat is lifted once the work is done. So a still picture says it
+  too: at work it is worn one way, at rest another. A message makes a hat hop. With Reduce motion they stand still.
 - They read while they work, hop for your OK, lean towards a message and are glad of it, and sleep with a z. From one state
   to the next the eyes go over, they no longer jump. With nobody at work Space stands still, and costs nothing.
 - **What you do at a head is done to that one.** `Close`, `x` and `f` there acted on the sessions ticked in the List, `s` and `h` on the
@@ -74,6 +82,24 @@
 - A title or line that is cut is told whole under the pointer, a face in a folded team says whose it is, and a screen reader
   gets the words of every cell; it got none.
 - The faint lines between the columns are gone, and the light that ran over `working`: the faces move instead.
+
+### The Board
+
+- **A team is one band across the Board**, no longer a card in a lane: on its left the members that want you, each with what it
+  wants, on its right those at work or at rest, by their faces. A lone session is a band of its own on the side it belongs to.
+- **It says how long each has waited**, and the longest stands first: one that needs your OK before one that asks, and that
+  before one whose turn is over. What you pinned stays at the top.
+- **To continue** stands beside the bands, and **Done** is a shelf of small faces at the edge that opens at a click.
+- A simple question has its answers there as buttons, as in the List. One whose state changes walks over to its new side;
+  with Reduce motion it is there at once.
+
+### Right-click menus
+
+- **They say who they are for**, with its face and state at the top, and have a picture before each line and its key at the end.
+  What closes or deletes stands last, apart.
+- **A line that would do nothing is off and says why** (`all open`, `4 still busy`, `nobody is open`). `Start rest`, `Hand team over` and `Close
+  team` could be pressed and did nothing, or only said so in a note.
+- With the Preview closed, the menu of the row already picked was out of date: it offered to pin what was pinned.
 
 ### New session and New team
 
