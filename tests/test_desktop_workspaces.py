@@ -4,7 +4,6 @@ thread), d twice deletes one. In workspacewords.py's words, the terminal dashboa
 world of `tabmancer --demo`, with made-up folders. Skipped without the desktop extra
 (pip install "tabmancer[desktop]")."""
 
-import html
 import importlib
 import os
 
@@ -20,14 +19,12 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from test_desktop_clisettings import squeezed, whole
 from test_desktop_front import read
 from test_desktop_handover import until
 
 from tabmancer import claudeupdate, config, demo, launch, shutdowns, workspaces, workspacewords
 from tabmancer.config import config_dir
 from tabmancer.desktop import frame, look
-from tabmancer.desktop.clisettings import parts_html
 from tabmancer.desktop.formparts import keys_html
 from tabmancer.desktop.naming import NameDialog
 from tabmancer.desktop.workspacelist import WorkspacesDialog
@@ -83,8 +80,9 @@ def shown_of(shown, kind):
 
 
 def press(qapp, asked, *keys: Qt.Key) -> None:
+    """Keys as they come to an open window: to what has its focus."""
     for key in keys:
-        QTest.keyClick(asked, key)
+        QTest.keyClick(asked.focusWidget() or asked, key)
         qapp.processEvents()
 
 
@@ -92,8 +90,8 @@ def said(shown) -> str:
     return shown.bit_line.text()
 
 
-def lit(asked: WorkspacesDialog) -> list[int]:
-    return [at for at, row in enumerate(asked.rows) if asked.accent in row.styleSheet()]
+def names(asked: WorkspacesDialog) -> list[str]:
+    return [line.key for line in asked.rows.lines()]
 
 
 def saved_two(tmp_path) -> tuple[Workspace, Workspace]:
@@ -156,31 +154,32 @@ def test_o_with_none_saved_says_so(qapp, window):
     assert said(shown) == workspacewords.none_yet_note().words and not shown_of(shown, WorkspacesDialog)
 
 
-def test_o_lists_them_as_the_terminal_does_and_d_twice_deletes_the_picked_one(qapp, window, tmp_path):
+def test_o_lists_them_and_d_twice_deletes_the_picked_one(qapp, window, tmp_path):
     shown = window()
     one, two = saved_two(tmp_path)
     shown.actions_by_key["o"].trigger()
     (asked,) = shown_of(shown, WorkspacesDialog)
-    assert asked.windowTitle() == workspacewords.TITLE and asked.keys.text() == keys_html(workspacewords.LIST_KEYS)
-    assert [row.text() for row in asked.rows] == [parts_html(workspacewords.option_parts(w)) for w in (one, two)]
-    squeezed(qapp, asked)
-    assert lit(asked) == [0] and all(whole(row) for row in asked.rows)
+    assert asked.windowTitle() == workspacewords.TITLE and names(asked) == ["PCB work", "Web"]
+    assert [[cell if isinstance(cell, str) else cell.words for cell in line.cells] for line in asked.rows.lines()] == [
+        ["PCB work", "made-up pcb", "", "1"], ["Web", "made-up web (new)", "", "1"]]
+    assert asked.name() == "PCB work" and asked.open_btn.text() == "Open PCB work"
+    assert asked.now.text() == "Opens 1 tab, going on where it was."
     press(qapp, asked, Qt.Key.Key_Down)
-    assert lit(asked) == [1]
+    assert asked.name() == "Web" and asked.now.text() == "Opens 1 tab, a new session."
     press(qapp, asked, Qt.Key.Key_Down)  # round the list
-    assert lit(asked) == [0]
-    press(qapp, asked, Qt.Key.Key_D)  # once: said what twice does, and forgotten on another row
-    assert asked.note.isVisible() and html.escape(workspacewords.delete_again_words("PCB work")) in asked.note.text()
+    assert asked.name() == "PCB work"
+    press(qapp, asked, Qt.Key.Key_D)  # once: it asks whether really, and forgets it on another row
+    assert asked.delete_btn.text() == "Really delete PCB work?" and asked.now.text() == workspacewords.delete_again_words()
     press(qapp, asked, Qt.Key.Key_Down)
-    assert not asked.note.isVisible()
+    assert asked.delete_btn.text() == "Delete" and asked.now.text() == "Opens 1 tab, a new session."
     press(qapp, asked, Qt.Key.Key_D)
     assert workspaces.load() == {"PCB work": one, "Web": two}
-    asked.waiting.timeout.emit()  # its seconds over: the next d is a first one again
+    asked.twice.clock.timeout.emit()  # its seconds over: the next d is a first one again
     press(qapp, asked, Qt.Key.Key_D)
     assert workspaces.load() == {"PCB work": one, "Web": two}
     press(qapp, asked, Qt.Key.Key_D)
     assert workspaces.load() == {"PCB work": one} and said(shown) == workspacewords.deleted_note("Web").words
-    assert [row.text() for row in asked.rows] == [parts_html(workspacewords.option_parts(one))] and lit(asked) == [0]
+    assert names(asked) == ["PCB work"] and asked.name() == "PCB work"
     press(qapp, asked, Qt.Key.Key_Delete, Qt.Key.Key_Delete)  # the last one gone: closed
     assert workspaces.load() == {} and not asked.isVisible()
 
@@ -193,10 +192,20 @@ def test_d_held_down_deletes_nothing(qapp, window, tmp_path):
     (asked,) = shown_of(shown, WorkspacesDialog)
     press(qapp, asked, Qt.Key.Key_D)
     for _ in range(5):
-        QApplication.sendEvent(asked, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_D, Qt.KeyboardModifier.NoModifier, "d", True))
-    assert workspaces.load() == {"PCB work": one, "Web": two}
+        QApplication.sendEvent(asked.rows, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_D, Qt.KeyboardModifier.NoModifier, "d", True))
+    assert workspaces.load() == {"PCB work": one, "Web": two} and asked.twice.armed
     press(qapp, asked, Qt.Key.Key_D)  # let go, and pressed again
     assert workspaces.load() == {"Web": two}
+
+
+def test_what_opening_one_does_is_said_before_it_is_opened():
+    def of(*modes: str) -> str:
+        return workspacewords.opens_words(Workspace("W", [Entry(f"C:/work/f{at}", mode) for at, mode in enumerate(modes)]))
+
+    kept, new = workspaces.CONTINUE, workspaces.NEW
+    assert of(kept, kept, new) == "Opens 3 tabs: 2 go on where they were, 1 starts new."
+    assert of(kept, new, new) == "Opens 3 tabs: 1 goes on where it was, 2 start new."
+    assert of(kept, kept) == "Opens 2 tabs, each going on where it was." and of(new, new) == "Opens 2 tabs, each a new session."
 
 
 def test_d_while_another_tabmancer_changes_workspaces_json_is_said_and_the_row_kept(qapp, window, tmp_path):
@@ -209,7 +218,7 @@ def test_d_while_another_tabmancer_changes_workspaces_json_is_said_and_the_row_k
     with config.locked(workspaces.FILE):
         press(qapp, asked, Qt.Key.Key_D, Qt.Key.Key_D)
     assert said(shown) == workspacewords.not_kept_note("PCB work", deleting=True).words
-    assert look.RED in shown.bit_line.styleSheet() and len(asked.rows) == 2 and path.read_text(encoding="utf-8") == before
+    assert look.RED in shown.bit_line.styleSheet() and len(asked.rows.lines()) == 2 and path.read_text(encoding="utf-8") == before
     press(qapp, asked, Qt.Key.Key_Escape)
     assert not asked.isVisible() and workspaces.load() == {"PCB work": one, "Web": two}
 
@@ -225,6 +234,8 @@ def test_enter_opens_the_picked_workspaces_folders_in_new_tabs_once(qapp, window
     qapp.processEvents()
     # Web: a fresh session in its folder (its row was set to new), and nothing else.
     assert [(tab.cwd, tab.mode) for tab in world] == [(two.entries[0].cwd, Mode.NEW)] and not asked.isVisible()
+    kept = workspaces.load()
+    assert workspacewords.opened_words(kept["Web"]) == "just now" and workspacewords.opened_words(kept["PCB work"]) == ""
 
 
 def test_a_workspace_with_nothing_to_open_says_why_folder_by_folder(qapp, window, world, tmp_path):
@@ -233,8 +244,8 @@ def test_a_workspace_with_nothing_to_open_says_why_folder_by_folder(qapp, window
     assert workspaces.keep(Workspace("Gone", [Entry(str(gone))]))
     shown.actions_by_key["o"].trigger()
     (asked,) = shown_of(shown, WorkspacesDialog)
-    row = asked.rows[0]
-    QTest.mouseDClick(row, Qt.MouseButton.LeftButton)  # a double click opens it too
+    place = asked.rows.visualRect(asked.rows.currentIndex()).center()
+    QTest.mouseDClick(asked.rows.viewport(), Qt.MouseButton.LeftButton, pos=place)  # a double click opens it too
     until(qapp, lambda: "folder not found" in said(shown))
     assert said(shown) == f"made-up gone: folder not found ({gone})" and look.AMBER in shown.bit_line.styleSheet()
     assert not world

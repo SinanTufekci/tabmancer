@@ -366,6 +366,7 @@ def open_workspace(name: str, days: float, include_all: bool) -> None:
         print(note)
     if launches:
         launch_all(launches)
+        workspaces.opened_now(workspace.name)
     elif sys.stdin.isatty():
         # Started from a shortcut, the window would close before this could be read.
         input("Nothing to open. Press Enter to close.")

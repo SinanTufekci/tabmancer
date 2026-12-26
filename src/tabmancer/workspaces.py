@@ -11,6 +11,7 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from . import clis, picks, teams
@@ -34,6 +35,7 @@ class Entry:
 class Workspace:
     name: str
     entries: list[Entry] = field(default_factory=list)
+    opened: str = ""  # when its tabs were last opened, ISO; "" for never, or saved by a version that did not note it
 
     @property
     def summary(self) -> str:
@@ -56,7 +58,7 @@ def _parsed(data: object) -> dict[str, Workspace]:
     for item in data.get("workspaces", []) if isinstance(data, dict) else []:
         try:
             entries = [Entry(e["cwd"], e.get("mode", CONTINUE)) for e in item["entries"]]
-            workspaces[item["name"]] = Workspace(item["name"], entries)
+            workspaces[item["name"]] = Workspace(item["name"], entries, str(item.get("opened") or ""))
         except (KeyError, TypeError):
             continue
     return workspaces
@@ -91,6 +93,16 @@ def drop(name: str, tries: int | None = None) -> bool:
 
     def change(saved: dict[str, Workspace]) -> None:
         saved.pop(name, None)
+
+    return _change(change, tries)
+
+
+def opened_now(name: str, tries: int | None = None) -> bool:
+    """Noted that its tabs were just opened; False as for keep. One deleted meanwhile stays deleted."""
+
+    def change(saved: dict[str, Workspace]) -> None:
+        if name in saved:
+            saved[name].opened = datetime.now().isoformat(timespec="seconds")
 
     return _change(change, tries)
 
