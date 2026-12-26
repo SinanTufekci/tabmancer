@@ -703,7 +703,8 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
 
     def tell_now(self) -> None:
         self.telling = True
-        self.viewport().update(self.box_told())
+        self.told_box = self.box_told()  # to be taken away again
+        self.viewport().update(self.told_box)
 
     def saying(self) -> tuple[livelanes.Told, QPointF, bool] | None:
         """What is told at the pointer, where, and whether it is of a minute."""
@@ -775,6 +776,8 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
                     self.viewport().update()
                 else:
                     self.redraw(QRect(0, 0, self.viewport().width(), self.room().top))
+                if one[0] in ("news", "call"):
+                    self.redraw_letters(one[1])
         if over is None or over[0] != "lane":
             self.telling = False
             self.rests.stop()
