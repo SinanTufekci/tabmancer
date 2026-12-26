@@ -71,7 +71,8 @@ installed (`tabmancer doctor` says when).
 
 - **Space: your sessions and teams as a picture, plus Table, Board and Live views.** The window opens
   into Space. Each session is a small face whose eyes say what it is at, each team its lead with the
-  members round it. Drag anyone anywhere, or a whole team by its name: they stay where you put them. A link is wider
+  members round it, in a colour you can choose. A face wears what its member does in the team (a helmet builds, goggles test, a
+  beret designs), and the one in the captain's hat leads. Drag anyone anywhere, or a whole team by its name: they stay where you put them. A link is wider
   the more two said to each other and brighter the more recently, and
   teams that talk to each other are joined by a line. Under a face stands what its session is doing, over
   it how full its context is (amber at 75%, magenta at 85%), and a red ring with a `!` says that it needs your OK. Messages fly
@@ -81,7 +82,7 @@ installed (`tabmancer doctor` says when).
   projects with the faces of their open sessions, the week's tokens in a colour for each project, who is up
   next, and the one you picked: what it wants of you, what you can do with it, and a box to write to it; and
   zoom, Fit and a minimap. `v` switches between **Space** and **List**
-  (Table, Kanban Board or Live view): in the Table a session is its face and a team one block of faces, with a second
+  (Table, Board or Live): in the Table a session is its face and a team one block of faces, with a second
   line for what each wants, asks or runs, and a simple question's answers as buttons in its row. First-time users (and `Help ▸ Quick Tour…`) get a tour of five short cards.
 - **Shows what each one is doing.** Every open session, whichever terminal it is in: working,
   waiting for you or needing you, the model and effort it runs on, and how full its context is —
@@ -119,8 +120,14 @@ installed (`tabmancer doctor` says when).
 
 ![The List workspace: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
 
-- **Kanban Board & Bit, your desktop companion.** Switch to Board view (**WAITING FOR YOU**, **OPEN NOW**,
-  **TO CONTINUE**, **DONE**) anytime, while Bit walks your panels and HUDs, follows your cursor,
+- **Live: the last hour, and what you missed.** Each open session has a lane: its face at "now", behind it what it
+  did, a red line where it waits for your OK, a white one where it asks you something, green where it is your turn, and the messages from lane
+  to lane. When you come back after a while, Bit says who needs you and who is done.
+
+![Live: a lane for each open session with what it did in the last hour, and its face at now](docs/live.png)
+
+- **The Board, and Bit, your desktop companion.** On the Board each team is a band across **Waiting for you** and
+  **Open now**, and a member walks over when it needs you; **To continue** and **Done** stand beside them. Meanwhile Bit walks your panels and HUDs, follows your cursor,
   reacts to head petting, swings like a 2D spring pendulum when grabbed, bounces off walls and
   catches itself with its twin-nozzle jetpack when flung, hovers mid-air, performs aerobatics, and
   opens a right-click command menu.

@@ -7,7 +7,7 @@
 - **A dashboard in a window of its own, or in your terminal.** Canvas Space shows your sessions
   and teams as faces that stay where you put them, and round it your projects, the week's tokens
   by project, who is up next, and the one you picked with a box to write to it. Switch to List
-  view (`v`) for a table, Kanban lanes (waiting for you, open now, to continue, done), or live view;
+  view (`v`) for the Table, the Board or Live;
   panels for your projects, your teams and the week's tokens float or dock where you leave them.
   First-time users (and `Help ▸ Quick Tour…`) get five short cards, each with a small moving picture of what it tells. The terminal
   dashboard (the `terminal` extra, kept as it is) has live counters over one list, a project
