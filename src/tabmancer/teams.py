@@ -27,7 +27,7 @@ import subprocess
 import time
 import unicodedata
 from collections import Counter, deque
-from collections.abc import Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
@@ -1919,15 +1919,23 @@ class Message:
 _cache: dict[str, tuple[int, list[dict]]] = {}  # transcript -> (bytes read, events found)
 
 
-def _events(path: Path) -> list[dict]:
-    """Sends, receipts and your prompts in a transcript, read incrementally."""
-    offset, found = _cache.get(str(path), (0, []))
+def _events(path: Path, last: int = 0) -> list[dict]:
+    """Sends, receipts and your prompts in a transcript, read incrementally; last: the first time only so many bytes
+    from its end (0: all of it)."""
+    key = str(path)
+    if last and key not in _cache:
+        key += "|end"  # kept apart: its team, once it has one, reads all of it
+    offset, found = _cache.get(key, (0, []))
     try:
         size = path.stat().st_size
         if size < offset:
             offset, found = 0, []
         wanted = []
         with path.open("rb") as f:
+            if last and not offset and size > last:
+                f.seek(size - last)
+                f.readline()  # the rest of a line begun before
+                offset = f.tell()
             f.seek(offset)
             for raw in whole_lines(f):
                 offset += len(raw)
@@ -1962,7 +1970,8 @@ def _events(path: Path) -> list[dict]:
                 continue
             taken.add(origin.get("msg_id"))
             found.append({"kind": "in", "at": at, "from": str(origin.get("name") or origin.get("from") or "?"),
-                          "text": as_sent(str(origin.get("body") or "")), "id": origin.get("msg_id")})
+                          "text": as_sent(str(origin.get("body") or "")), "id": origin.get("msg_id"),
+                          "pipe": str(origin.get("from") or "")})
         elif said := typed_mid_turn(record):
             found.append({"kind": "you", "at": at, "text": said})
         elif record.get("type") == "user" and _is_real_prompt(record):
@@ -1974,7 +1983,7 @@ def _events(path: Path) -> list[dict]:
                     given = block.get("input") if isinstance(block.get("input"), dict) else {}
                     found.append({"kind": "out", "at": at, "to": str(given.get("to") or "?"),
                                   "text": str(given.get("message") or ""), "summary": str(given.get("summary") or "")})
-    _cache[str(path)] = (offset, found)
+    _cache[key] = (offset, found)
     return found
 
 
@@ -1985,11 +1994,61 @@ def _moment(stamp) -> datetime:
         return datetime.now()
 
 
+def _pipes(live: dict[str, dict], heard: Iterable[dict]) -> dict[str, str]:
+    """An answer may go to the address a message came from, not to a name: whose each is, by the sessions open now and
+    by the messages that came from it (its session may be closed since)."""
+    out = {event["pipe"].removeprefix("uds:"): event["from"] for event in heard if event["kind"] == "in" and event.get("pipe")}
+    return out | {str(info["messagingSocketPath"]).removeprefix("uds:"): name for name, info in live.items()
+                  if info.get("messagingSocketPath")}
+
+
+def _paired(received: list[Message], sent: list[Message]) -> list[Message]:
+    """A message read by its receiver is told once, as read; the rest are still on their way. The same words sent
+    again are another message: each one read is the oldest one sent and not read yet."""
+    waiting: dict[tuple[str, str, str], deque[Message]] = {}
+    for message in sorted(sent, key=lambda m: m.at):
+        waiting.setdefault((message.sender, message.receiver, message.text), deque()).append(message)
+    for message in sorted(received, key=lambda m: m.at):  # in the order things were said, not read
+        if originals := waiting.get((message.sender, message.receiver, message.text)):
+            original = originals.popleft()
+            message.summary, message.at = original.summary, original.at
+    return received + [m for originals in waiting.values() for m in originals]
+
+
+LONE_BYTES = 2_000_000  # of a lone session's transcript, read the first time: only what is said from now on flies
+
+
+def lone_said(sessions: Iterable[Session], taken: Collection[str] = (), live: dict[str, dict] | None = None) -> list[Message]:
+    """What the open sessions of no team told others and heard from them, oldest first: a message from one of them is in
+    no team's list till a member has read it, and one between two of them never. A session goes by its name, or by its
+    id where two open ones have the same or a member does (taken: the members' names). Your words are not in it."""
+    lone = [s for s in sessions if s.cli == "claude" and s.path is not None and s.exit is Exit.RUNNING]
+    if not lone:
+        return []
+    live = live_names() if live is None else live
+    heard = {s.session_id: _events(s.path, LONE_BYTES) for s in lone}
+    pipes = _pipes(live, (event for events in heard.values() for event in events))
+    named = Counter(s.title for s in lone)
+    received: list[Message] = []
+    sent: list[Message] = []
+    for session in lone:
+        alone = session.title and named[session.title] == 1 and session.title not in taken
+        me = session.title if alone else session.session_id
+        for event in heard[session.session_id]:
+            if event["kind"] == "in":
+                received.append(Message(event["at"], event["from"], me, event["text"]))
+            elif event["kind"] == "out":
+                sent.append(Message(event["at"], me, pipes.get(event["to"].removeprefix("uds:"), event["to"]),
+                                    event["text"], event["summary"], delivered=False))
+    return sorted(_paired(received, sent), key=lambda m: m.at)
+
+
 def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str, dict] | None = None) -> list[Message]:
     """Everything said in the team, oldest first: your prompts, messages read, messages on their way."""
     live = live_names() if live is None else live
-    pipes = {str(info.get("messagingSocketPath")): name for name, info in live.items()
-             if info.get("messagingSocketPath")}
+    heard = {member: _events(s.path) for member, s in sessions.items()
+             if s is not None and s.path is not None and s.cli not in ("agy", "codex")}
+    pipes = _pipes(live, (event for events in heard.values() for event in events))
     received: list[Message] = []
     sent: list[Message] = []
     for member, session in sessions.items():
@@ -2007,28 +2066,16 @@ def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str
                     sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
                     received.append(Message(event["at"], sender, member, _shorten(_strip_team_tag(event["text"]), 400)))
             continue
-        if session.path is None:
-            continue
-        for event in _events(session.path):
+        for event in heard.get(member, ()):
             if event["kind"] == "in":
                 received.append(Message(event["at"], team.member_of(event["from"]), member, event["text"]))
             elif event["kind"] == "you":
                 sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
                 received.append(Message(event["at"], sender, member, _shorten(event["text"], 400)))
             else:
-                target = event["to"].removeprefix("uds:")
-                to = team.member_of(pipes.get(target, pipes.get(event["to"], event["to"])))
+                to = team.member_of(pipes.get(event["to"].removeprefix("uds:"), event["to"]))
                 sent.append(Message(event["at"], member, to, event["text"], event["summary"], delivered=False))
-    # A message read by its receiver is shown once, as read; the rest are still on their way. The same words
-    # sent again are another message: each one read is the oldest one sent and not read yet.
-    waiting: dict[tuple[str, str, str], deque[Message]] = {}
-    for message in sorted(sent, key=lambda m: m.at):
-        waiting.setdefault((message.sender, message.receiver, message.text), deque()).append(message)
-    for message in sorted(received, key=lambda m: m.at):  # in the order things were said, not read
-        if originals := waiting.get((message.sender, message.receiver, message.text)):
-            original = originals.popleft()
-            message.summary, message.at = original.summary, original.at
-    combined = received + [m for originals in waiting.values() for m in originals]
+    combined = _paired(received, sent)
     if team.uses_bus or (teambus.team_dir(team.name) / "messages.jsonl").is_file():
         known = Counter((m.sender, m.receiver, m.text) for m in combined)  # in a transcript too: once
         for row in teambus.messages(team.name, since=_made(team.created)):

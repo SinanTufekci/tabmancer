@@ -517,6 +517,7 @@ class DashSnapshot:
     background: dict[str, dict] = field(default_factory=dict)  # background sessions' jobs: Enter attaches to one
     open_at_shutdown: set[str] = field(default_factory=set)  # looked open at the last shutdown, read with the list
     limits_read: int = 0  # the plan readings so far: one more, a new reading (Engine.usage says each one)
+    lone_said: list[teams.Message] = field(default_factory=list)  # what the open sessions of no team said (teams.lone_said)
 
     def with_marks(self, now: marks.Marks) -> DashSnapshot:
         """The same reading with these marks: a window that has just pinned or hidden one shows it
@@ -557,6 +558,7 @@ class DashboardStore(Polled):
         self.sessions: dict[str, Session] = {}
         self.background: dict[str, dict] = {}  # background sessions, from the last full poll
         self.team_states: dict[str, teams.TeamState] = {}
+        self.lone_said: list[teams.Message] = []
         self.marks = marks.Marks()
         self.armed: dict[str, datetime] = {}
         self.report: tokens.Report | None = None
@@ -634,6 +636,10 @@ class DashboardStore(Polled):
         self.team_states, agy_updates = read_team_states(list(self.sessions.values()), self.days,
                                                          refresh_agy=refresh_agy)
         self.sessions.update(agy_updates)
+        states = self.team_states.values()
+        members = {s.session_id for state in states for s in state.sessions.values() if s is not None}
+        self.lone_said = teams.lone_said((s for sid, s in self.sessions.items() if sid not in members),
+                                         {state.team.session_name(m) for state in states for m in state.team.members})
 
     def read_others(self) -> None:
         fresh = listed_others(self.days, self.include_all)
@@ -746,4 +752,4 @@ class DashboardStore(Polled):
         return DashSnapshot(view.at, view, sessions, team_states, hidden, pinned, self.report,
                             list(self.accounts), set(self.shared_emails), dict(self.agy_bar), self.acting,
                             list(self.limits), dict(self.git), dict(self.tokens), dict(self.armed), queued,
-                            dict(self.background), set(self.open_at_shutdown), self.limits_read)
+                            dict(self.background), set(self.open_at_shutdown), self.limits_read, self.lone_said)

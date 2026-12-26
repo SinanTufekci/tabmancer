@@ -3586,6 +3586,8 @@ class Talks:
             if self.read.get(team, ((),))[0] != short:
                 self.read[team] = (short, self.last_of(team, said, here))
             last |= self.read[team][1]
+        alone = getattr(snap, "lone_said", None) or []
+        shorts.append(("", len(alone), alone[-1].at if alone else None, alone[-1].text if alone else "", frozenset()))
         for gone in set(self.read) - set(snap.team_states):
             del self.read[gone]
         seen = (*shorts, frozenset((m.key, m.name, m.live) for m in members))
