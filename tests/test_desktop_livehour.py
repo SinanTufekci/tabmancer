@@ -17,7 +17,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QWheelEvent
+from PySide6.QtGui import QColor, QContextMenuEvent, QImage, QMouseEvent, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -490,6 +490,29 @@ def test_where_they_are_too_many_only_the_picked_ones_and_the_pointers_have_line
     assert drawn() and not notches  # few: each has its line
 
 
+def test_a_narrow_view_has_room_for_the_line_only_when_there_is_one(live):
+    shown = live(width=800)
+    assert shown.room().small and shown.room().top == livelanes.TOP_WIDE
+    shown.set_hour(the_hour(away=missed()))
+    assert shown.room().top == livelanes.TOP_SMALL and shown.away_box(shown.room()).bottom() < shown.lanes_port().top()
+    shown.put_away()
+    assert shown.room().top == livelanes.TOP_SMALL  # nothing jumps
+    shown.hide()
+    shown.show()
+    assert shown.room().top == livelanes.TOP_WIDE
+
+
+def test_a_messages_ends_touch_no_word_of_a_bar(qapp):
+    for a, b in ((40.0, 90.0), (90.0, 40.0)):
+        image = QImage(20, 130, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(QColor("#000000"))
+        p = QPainter(image)
+        livelanes.draw_letter(p, 10, a, b, "#4db6a8")
+        p.end()
+        inked = {y for y in range(130) for x in range(20) if image.pixelColor(x, y) != QColor("#000000")}
+        assert min(inked) > 45 and max(inked) < 85  # a line of words is 5 up and down from a lane's middle
+
+
 def test_a_lane_that_grows_moves_the_others_there_and_not_with_less_motion(live):
     clock = [100.0]
     shown = live(clock=lambda: clock[0])
@@ -521,7 +544,7 @@ def test_a_beat_draws_the_faces_whose_turn_it_is_and_the_picture_is_the_same(liv
     shown.due = {"api-1"}
     before = shown.grab().toImage()
     assert drawn == ["api-1"]
-    shown.faces.clear()
+    shown.shots.clear()
     assert shown.grab().toImage() == before and set(drawn) == {seat.key for seat, _ in shown.moving}
     shown.set_motion("calm")
     drawn.clear()

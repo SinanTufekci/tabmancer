@@ -162,12 +162,13 @@ class Room:
         return self.wide < SMALL
 
 
-def room(wide: int, scale: float = 1.0) -> Room:
+def room(wide: int, scale: float = 1.0, lined: bool = True) -> Room:
+    """lined: there is a line of what you missed: in a narrow view it has a row of its own."""
     names = max(84.0, min(128.0, 104.0 if wide < SMALL else wide * 0.095)) * scale
     right = (330.0 if wide >= SMALL else max(150.0, min(232.0, wide * 0.27))) * scale
     left = min(names + 8, wide * 0.3)
     now = max(left + 40, wide - right)
-    return Room(wide, round(left), round(now), round(now) + 18, TOP_SMALL if wide < SMALL else TOP_WIDE)
+    return Room(wide, round(left), round(now), round(now) + 18, TOP_SMALL if wide < SMALL and lined else TOP_WIDE)
 
 
 @dataclass(frozen=True)
@@ -394,18 +395,20 @@ def draw_heart(p: QPainter, x: float, y: float, cell: float = 1.6) -> None:
 
 
 def draw_letter(p: QPainter, x: float, a: float, b: float, tint: str, quiet: bool = False) -> None:
-    """A message from one lane's middle to another's: a line of dots with a head where it went. quiet: it crosses the
+    """A message from one lane to another: a line of dots from a square on its bar's edge, clear of the words in it, with a
+    head where it went. quiet: it crosses the
     lanes of others: its line is dim till the pointer is on one of its two."""
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     x, ink = round(x), mixed(tint, "#ffffff", 0.35).name()
-    top, dots = int(min(a, b)) + 9, len(range(int(min(a, b)) + 9, int(max(a, b)) - 8, 4))
+    down = 1 if b > a else -1
+    first, last = int(min(a, b)) + (12 if down > 0 else 9), int(max(a, b)) - (8 if down > 0 else 11)
+    top, dots = first, len(range(first, last, 4))
     if dots:  # one line with gaps: Today can have a thousand of them
         pen = QPen(tinted(ink, 60 if quiet else 150), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap)
         pen.setDashPattern([1, 1])
         p.setPen(pen)
         p.drawLine(QLineF(x + 1, top, x + 1, top + 4 * dots - 2))
-    p.fillRect(QRectF(x - 1, round(a) - 2, 4, 4), QColor(ink))
-    down = 1 if b > a else -1
+    p.fillRect(QRectF(x - 1, round(a) + (6 if down > 0 else -10), 4, 4), QColor(ink))
     end = round(b) - 8 * down
     for k in range(3):
         p.fillRect(QRectF(x - 2 + k, end - (3 - k) * 2 * down - (2 if down < 0 else 0), 6 - 2 * k, 2), QColor(ink))

@@ -360,6 +360,7 @@ def prepare(home: Path) -> list[dict]:
     """Write the made-up sessions, a team, plan limits and a summary under home, which stands in for
     ~/.claude and tabmancer's own folder from now on. Returns what `claude agents --json` would say."""
     from . import summarize
+    from .config import write_json
 
     os.environ["CLAUDE_CONFIG_DIR"] = str(home / "claude")
     os.environ["TABMANCER_CONFIG_DIR"] = str(home / "config")
@@ -370,6 +371,8 @@ def prepare(home: Path) -> list[dict]:
     made_up_limits()
     pcb = next((home / "claude").glob("projects/*/pcb-router.jsonl"))
     summarize._store("pcb-router", {"summary": SUMMARY, "size": pcb.stat().st_size, "model": "haiku"})
+    left = time.time() - 18 * 60  # you wrote to them, then you were away till now: Live tells what you missed
+    write_json("hours.json", {"format": 1, "looked": [[left - 3600, left]], "front": [[left - 3600, left]], "waits": {}})
     live = LIVE + team_live
     for entry in live:  # as the pid files say it: it has stood so since its last word
         said = next((home / "claude").glob(f"projects/*/{entry['sessionId']}.jsonl"), None)

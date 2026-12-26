@@ -47,7 +47,7 @@ from ..launch import Mode
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import listdraw, listmotion, listrows, look, poses
-from .facemotion import FaceMotion
+from .facemotion import Drawn, FaceMotion
 from .graphspace import LONE_TINT, LONE_TINTS, TINTS
 
 KEY, PARTS, KIND = (Qt.ItemDataRole.UserRole + n for n in range(1, 4))
@@ -160,6 +160,8 @@ class Table(FaceMotion, QTreeView):
         self.glide: listmotion.Glide | None = None  # the rows under way, after a change
         self.notes: list[listmotion.Note] = []  # the messages on their way
         self.states: dict[str, str] = {}  # what each face showed at the last reading...
+        self.shots: dict[tuple, Drawn] = {}
+        self.due: set[str] = set()
         self.turns: dict[str, tuple[str, float]] = {}  # ...and what one that changed did before, and when
         self.news: dict[str, float] = {}  # the rows whose second line says something new, and since when
         self.runs = QTimer(self)  # while something is on its way
@@ -218,7 +220,7 @@ class Table(FaceMotion, QTreeView):
             self.glide = None
 
     def set_motion(self, motion: str) -> None:
-        self.motion = motion
+        self.motion, self.shots = motion, {}
         if motion != "full":
             self.glide, self.notes, self.turns, self.news, self.ticks = None, [], {}, {}, []
             self.runs.stop()
@@ -444,6 +446,7 @@ class Table(FaceMotion, QTreeView):
             painter.end()
         self.moving, self.stale = moving, set()
         self.spots = {seat.key: (seat, tint) for seat, tint in moving}
+        self.forget_faces()
 
     def paintEvent(self, event) -> None:
         self.executeDelayedItemsLayout()
@@ -457,7 +460,8 @@ class Table(FaceMotion, QTreeView):
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         for seat, tint in self.moving:
             if event.region().intersects(self.round_of(seat)):
-                self.draw_face(painter, seat, tint)
+                self.show_face(painter, seat, tint)
+        self.due.clear()
         self.draw_notes(painter)
         painter.end()
 
@@ -816,4 +820,5 @@ class Table(FaceMotion, QTreeView):
             if state == "idle" and not poses.in_turn(seat.key, seconds, resting):
                 continue
             if (at + self.beat) % poses.beats(state, seat.key, seconds, seat.r) == 0:
+                self.due.add(seat.key)
                 self.viewport().update(self.round_of(seat))

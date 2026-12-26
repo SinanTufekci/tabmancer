@@ -34,7 +34,7 @@ from ..lasthour import Away, Hour
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import bitfine, listdraw, listmotion, listrows, livelanes, look, poses
-from .facemotion import FaceMotion
+from .facemotion import Drawn, FaceMotion
 from .livelanes import NOTHING, SPANS, Block, Lane, Plan, Spot
 from .table import DEAF, FRAME_MS, SCROLL, Table, bright, in_hidden
 
@@ -114,8 +114,8 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.tick_ground = QRegion()
         self.spots: dict[str, tuple[listdraw.Seat, str]] = {}  # the faces in sight, by session
         self.moving: list[tuple[listdraw.Seat, str]] = []
-        self.faces: dict[str, tuple[tuple, QPoint, QPixmap]] = {}  # each as it was drawn last: of what, where, the picture
-        self.due: set[str] = set()  # whose turn it is to be drawn anew
+        self.shots: dict[tuple, Drawn] = {}
+        self.due: set[str] = set()
         self.still = QPixmap()
         self.still_of: tuple = ()
         self.stale: QRegion | None = None  # what of it is to be drawn anew (None: all)
@@ -123,6 +123,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.told: list[tuple[str, QRectF]] = []  # whose news stands where in the line
         self.cross = QRectF()
         self.calls: list[tuple[str, QRectF]] = []  # who needs you out of sight, at the edges
+        self.lined = False  # there is, or was since the view was opened, a line of what you missed
         self.crowded = False  # more messages than lines can show
         self.bit_beat, self.bit_stands = 0, False
         self.bit_free: Callable[[], bool] = lambda: True  # nothing else shows Bit now (Loading, a small window)
@@ -192,7 +193,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.set_span(SPANS[max(0, min(SPANS.index(self.span) + by, len(SPANS) - 1))].key)
 
     def set_motion(self, motion: str) -> None:
-        self.motion, self.faces = motion, {}
+        self.motion, self.shots = motion, {}
         if motion != "full":
             self.was, self.notes, self.turns, self.ticks = {}, [], {}, []
             self.plan = self.goal
@@ -307,7 +308,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         return out
 
     def room(self) -> livelanes.Room:
-        return livelanes.room(max(1, self.viewport().width()), listdraw.scale())
+        return livelanes.room(max(1, self.viewport().width()), listdraw.scale(), self.lined)
 
     def lay_out(self, new: bool = False) -> list[str]:
         """Where everything belongs. new: what was read anew: a lane that belongs elsewhere now goes there."""
@@ -334,6 +335,8 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
                     self.runs.start()
             away = self.away
             self.missed = (livelanes.news_of(away, self.lanes, self.at), livelanes.went_round(self.hour.said, away)) if away else ([], "")
+        if (self.missed[0] or self.missed[1]) and not self.lined:  # its room stays till the view is opened again: nothing jumps
+            self.lined, self.settled = True, max(self.settled, now + DEAF)
         self.plan = self.plan_now()
         self.fit_bar()
         self.place_top()
@@ -521,7 +524,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
                 if self.motion == "off":
                     listdraw.draw_face(p, seat, spot.lane.tint)
         self.spots, self.moving = spots, moving
-        self.faces = {key: kept for key, kept in self.faces.items() if key in spots}
+        self.forget_faces()
 
     def is_quiet(self, a: Lane, b: Lane) -> bool:
         """Whether the line of a message between them goes over the lanes of others, and the pointer is on neither."""
@@ -619,26 +622,6 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.draw_bit(painter)
         self.draw_told(painter)
         painter.end()
-
-    def show_face(self, p: QPainter, seat: listdraw.Seat, tint: str) -> None:
-        """A face: drawn anew when it is its turn, else as it was. With what they wear two neighbours overlap, so one
-        that moves has both of them painted again."""
-        ratio, moves = self.devicePixelRatioF(), seat.key in self.turns or any(seat.key in (n.a, n.b) for n in self.notes)
-        kept, made_of = self.faces.get(seat.key), (seat, tint, ratio)
-        if kept is None or kept[0] != made_of or seat.key in self.due or moves:
-            box = self.round_of(seat).adjusted(-2, -2, 2, 2)
-            picture = QPixmap(math.ceil(box.width() * ratio), math.ceil(box.height() * ratio))
-            picture.setDevicePixelRatio(ratio)
-            picture.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(picture)
-            try:
-                painter.setRenderHints(p.renderHints())
-                painter.translate(-box.topLeft())
-                self.draw_face(painter, seat, tint)
-            finally:  # left open, it would end the program with the picture
-                painter.end()
-            kept = self.faces[seat.key] = made_of, box.topLeft(), picture.copy()  # without what it was drawn with
-        p.drawPixmap(kept[1], kept[2])
 
     # --- Bit ---------------------------------------------------------------------------------------
 
@@ -998,7 +981,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
     def showEvent(self, event) -> None:
         """Opened: the most urgent first, and time is where it is by now."""
         super().showEvent(event)
-        self.order, self.was, self.at = [], {}, self.wall()
+        self.order, self.was, self.at, self.lined = [], {}, self.wall(), False
         self.sorts = self.clock() + OPENS
         if self.snap is not None:
             self.lay_out()

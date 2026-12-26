@@ -27,7 +27,7 @@ from ..store import DashSnapshot
 from . import banddraw as D
 from . import board, listdraw, listmotion, listrows, look, poses, signs
 from .banddraw import Band, Places
-from .facemotion import FaceMotion
+from .facemotion import Drawn, FaceMotion
 from .listdraw import Seat
 from .table import DEAF, FRAME_MS, in_hidden, project_tint
 
@@ -124,6 +124,8 @@ class Pane(FaceMotion, QAbstractScrollArea):
         self.moving: list[tuple[Seat, str]] = []
         self.spots: dict[str, tuple[Seat, str]] = {}
         self.states: dict[str, str] = {}
+        self.shots: dict[tuple, Drawn] = {}
+        self.due: set[str] = set()
         self.turns: dict[str, tuple[str, float]] = {}
         self.notes: list[listmotion.Note] = []
         self.ticks: list[listmotion.Tick] = []
@@ -181,7 +183,7 @@ class Pane(FaceMotion, QAbstractScrollArea):
         self.point_again()
 
     def set_motion(self, motion: str) -> None:
-        self.motion = motion
+        self.motion, self.shots = motion, {}
         if motion != "full":
             self.glide, self.notes, self.turns, self.ticks = None, [], {}, []
             self.runs.stop()
@@ -305,6 +307,7 @@ class Pane(FaceMotion, QAbstractScrollArea):
         p.end()
         self.moving, self.stale = moving, set()
         self.spots = {seat.key: (seat, tint) for seat, tint in moving}
+        self.forget_faces()
 
     def draw_standing(self, p: QPainter, seat: Seat, band: Band) -> None:
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
@@ -322,7 +325,8 @@ class Pane(FaceMotion, QAbstractScrollArea):
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         for seat, tint in self.moving:
             if event.region().intersects(self.round_of(seat)):
-                self.draw_face(p, seat, tint)
+                self.show_face(p, seat, tint)
+        self.due.clear()
         self.draw_notes(p)
         p.end()
 
@@ -427,6 +431,7 @@ class Pane(FaceMotion, QAbstractScrollArea):
             if state == "idle" and not poses.in_turn(seat.key, seconds, resting):
                 continue
             if (n + self.beat) % poses.beats(state, seat.key, seconds, seat.r) == 0:
+                self.due.add(seat.key)
                 self.viewport().update(self.round_of(seat))
 
     # --- the pointer ------------------------------------------------------------------------------

@@ -55,6 +55,7 @@ FACE, EYE, DOZE = "#0c0e13", "#eef4ff", "#9fb0c4"
 HOT, FULL, HIGH, HALF = "#e879c0", 0.85, 0.75, 0.5  # a context's colour and shares: nearly full, high, shown from
 PLAIN, TINY = 10.0, 3.2  # a head smaller than this on the screen (pixels): eyes of whole pixels; no eyes
 KEPT = 200.0  # a moving head up to this size is a kept picture, turned and squashed
+SMALL_ONE = "small"  # in place of where its eyes look: the picture of a head under PLAIN has none, they are the screen's pixels
 MOST_KEPT = 48e6  # bytes of them
 NEW = 0.006  # seconds of a frame that may go on new ones (framed)
 EDGED, FINE, FINEST = 16.0, 20.0, 34.0  # from these on: a dark line round it; its ears and the frame of its glass; its seams
@@ -285,7 +286,7 @@ def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, al
     if kept and seen >= 99:
         t = p.combinedTransform()
         seen = r * math.hypot(t.m21(), t.m22())
-    kept = (q is not None if kept is None else kept) and part >= 1 and PLAIN <= seen < KEPT
+    kept = (q is not None if kept is None else kept) and part >= 1 and TINY <= seen < KEPT
     gaze = gaze_at(q) if q is not None and state != "closed" else None
     gear, work = geared(own, lead), state in jobgear.AT_WORK
     turns = q is not None and gear != "" and seen >= PLAIN and before != "" and (before in jobgear.AT_WORK) != work and q.since < jobgear.LONG
@@ -307,13 +308,15 @@ def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, al
         size = round(4 * math.hypot(t.m21(), t.m22()) / q.tall)  # its radius, in quarters of the screen's pixels
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.setOpacity(p.opacity() * clamp(alpha / 255.0))
+        if seen < PLAIN:  # twice as large as it is seen: between the screen's pixels it would be soft else
+            size, gaze = 2 * size, SMALL_ONE
         size, picture = STAMPS.take((cli, tint, state, gaze, own), size)
         room = room_of(own)
         p.drawPixmap(QRectF(-room, -room, 2 * room, 2 * room), picture, QRectF(0, 0, room * size / 2, room * size / 2))
         if puts:
             jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
         p.restore()
-        return gaze is not None
+        return gaze not in (None, SMALL_ONE)
     p.setOpacity(p.opacity() * clamp(alpha / 255.0))
     draw_head(p, cli, (base, top, under, lip, second), state, seen, own, q)
     if puts:
@@ -489,9 +492,10 @@ def reach(key: str, lead: bool, turning: bool = False) -> float:
     return 0.0 if not wearing(key, lead) else 2.3 if turning else 1.66
 
 
-def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] | None, own: Own = NOBODY) -> QPixmap:
-    """A head of size / 4 pixels and its face (gaze: and its eyes, looking there), standing straight, kept: only turning
-    it costs."""
+def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] | str | None, own: Own = NOBODY) -> QPixmap:
+    """A head of size / 4 pixels and its face (gaze: and its eyes, looking there; SMALL_ONE: as a small one is drawn),
+    standing straight, kept: only turning it costs."""
+    small, gaze = gaze == SMALL_ONE, None if isinstance(gaze, str) else gaze
     room = room_of(own)
     out = QPixmap(math.ceil(room * size / 2), math.ceil(room * size / 2))
     out.fill(Qt.GlobalColor.transparent)
@@ -499,7 +503,7 @@ def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] 
     try:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         middle, q = QPointF(room * size / 4, room * size / 4), Pose(look_x=gaze[0], look_y=gaze[1]) if gaze else Pose()
-        seen = max(PLAIN, size / 4)
+        seen = min(size / 4, PLAIN - 0.01) if small else max(PLAIN, size / 4)
         begin(p, middle, size / 4)
         draw_head(p, cli, (*shades(tint, state), second_of(tint, state)), state, seen, own, q)
         p.restore()

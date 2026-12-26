@@ -468,11 +468,33 @@ def test_a_row_glides_to_its_new_place_and_is_there_as_if_it_had_always_been(qap
     clock.on(3.0)
     assert not shown.runs.isActive()  # nothing is on its way: no picture more than a beat asks for
     shown.now = 0.0
+    shown.shots.clear()  # each face as at that moment, not as it was drawn last
     there = shown.viewport().grab().toImage()
     fresh = shown_table(snap)
     fresh.show_key(shown.pick)
     fresh.now = 0.0
     assert there == fresh.viewport().grab().toImage() and last.size() == there.size()
+
+
+def test_a_face_is_drawn_anew_when_it_is_its_turn_or_something_is_on_its_way_to_it(qapp, shown_table, monkeypatch):
+    shown, drawn = shown_table(world()), []
+    clock, draw = Clock(shown), type(shown).draw_face
+    shown.viewport().grab()
+    monkeypatch.setattr(type(shown), "draw_face", lambda self, p, seat, *more: (drawn.append(seat.key), draw(self, p, seat, *more)))
+
+    def anew() -> set[str]:
+        drawn.clear()
+        shown.viewport().grab()
+        return set(drawn)
+
+    assert anew() == set()
+    shown.due = {"busy"}
+    assert anew() == {"busy"} and anew() == set()
+    shown.tell_of("", "busy")
+    clock.on(0.1)
+    assert "busy" in anew() and anew() == {"busy"}
+    shown.notes = []
+    assert anew() == {"busy"} and anew() == set()  # once more, without what it felt
 
 
 def test_a_teams_faces_go_to_rows_of_their_own_as_it_opens_and_back(qapp, shown_table):

@@ -813,6 +813,7 @@ def test_there_is_one_bit_while_live_tells_what_you_missed(shown, listed):
     was = pet.isVisibleTo(shown)
     press(shown, "l")
     away = Away(now - 2000, now - 60, (Missed("cli-tool", now - 900, NEEDS),))
+    shown.hours.close()  # what it reads here has nobody away
     shown.last_hour.set_hour(Hour(now, now - 3600, away=away))
     assert shown.last_hour.bit_stands and not pet.isVisibleTo(shown)
     press(shown, "l")  # the Table: it is the window's again

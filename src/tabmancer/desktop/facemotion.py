@@ -3,13 +3,24 @@ the messages that fly from one to another, the tick of your answer."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
+from typing import NamedTuple
 
-from PySide6.QtCore import QRect, QRectF, QTimer
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from . import faces, jobgear, listdraw, listmotion, poses, spacepixels
+
+
+class Drawn(NamedTuple):
+    """A face as it was drawn: of what, where, and whether it was in the middle of something."""
+
+    of: tuple
+    at: QPoint
+    picture: QPixmap
+    moved: bool
 
 
 class FaceMotion:
@@ -18,11 +29,42 @@ class FaceMotion:
     clock: Callable[[], float]
     motion: str
     now: float  # the beat's
+    moving: list[tuple[listdraw.Seat, str]]
     spots: dict[str, tuple[listdraw.Seat, str]]  # the living faces in sight and their colours, by session
     turns: dict[str, tuple[str, float]]  # what one that changed did before, and since when
     notes: list[listmotion.Note]
     ticks: list[listmotion.Tick]
     runs: QTimer
+    shots: dict[tuple, Drawn]  # each face as it was drawn last, by whose and where
+    due: set[str]  # whose turn it is to be drawn anew
+
+    def show_face(self, p: QPainter, seat: listdraw.Seat, tint: str) -> None:
+        """A face in a beat: drawn anew when it is its turn or while it is about something, else as it was. With what they
+        wear two neighbours overlap, so one that moves has both of them painted again."""
+        now, ratio = self.clock(), self.devicePixelRatioF()  # type: ignore[attr-defined]
+        moves = (now - self.turns.get(seat.key, ("", -99.0))[1] < poses.TURN or any(seat.key in (n.a, n.b) for n in self.notes)
+                 or any(seat.key == tick.key for tick in self.ticks))
+        place, made_of = (seat.key, seat.at.x(), seat.at.y()), (seat, tint, ratio)
+        one = self.shots.get(place)
+        if one is None or one.of != made_of or moves or one.moved or seat.key in self.due:
+            box = self.round_of(seat).adjusted(-2, -2, 2, 2)
+            picture = QPixmap(math.ceil(box.width() * ratio), math.ceil(box.height() * ratio))
+            picture.setDevicePixelRatio(ratio)
+            picture.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(picture)
+            try:
+                painter.setRenderHints(p.renderHints())
+                painter.translate(-box.topLeft())
+                self.draw_face(painter, seat, tint)
+            finally:  # left open, it would end the program with the picture
+                painter.end()
+            one = self.shots[place] = Drawn(made_of, box.topLeft(), picture.copy(), moves)  # without what it was drawn with
+        p.drawPixmap(one.at, one.picture)
+
+    def forget_faces(self) -> None:
+        """Those that are no longer where they were drawn."""
+        here = {(seat.key, seat.at.x(), seat.at.y()) for seat, _ in self.moving}
+        self.shots = {place: one for place, one in self.shots.items() if place in here}
 
     def draw_face(self, painter: QPainter, seat: listdraw.Seat, tint: str, alpha: float = 1.0) -> None:
         """A face as it is at this moment: its state's own way, the turn to it, a message that comes or leaves."""
