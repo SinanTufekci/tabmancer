@@ -47,7 +47,7 @@ def draw_face(p: QPainter, face: Face, at: QPointF, r: float, *, ring: bool = Tr
         if ring:
             size, signed = 0.8 if small else 1.0, badge and face.state in ("needs", "stopped")
             faces.ring(p, at, faces.ring_at(r, face.cli, size), face.state, size=size, cli=face.cli,
-                       lead=face.lead if lead is None else lead, sign=signed)
+                       sign=signed)
         faces.head(p, at, r, face.cli, face.tint, face.state, lead=face.lead if lead is None else lead,
                    seen=max(r, 8.0), key=face.key)
         faces.eyes(p, at, r, face.state, seen=max(r, 8.0), key=face.key)
@@ -272,7 +272,7 @@ class FaceBox(QWidget):
         self.update()
 
     def head_room(self) -> int:
-        """Over the first face: a lead's antenna, or its ring."""
+        """Over the first face: a lead's hat, or its ring."""
         return 11 if self.faces and self.faces[0].lead and self.faces[0].live else 5
 
     def paintEvent(self, event) -> None:

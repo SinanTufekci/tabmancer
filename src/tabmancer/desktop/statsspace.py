@@ -463,8 +463,8 @@ class StatsSpace(QWidget):
         lead, at, r = next((e for e in ends if e[0].lead), ends[0])
         lines = [(at, to) for head, to, _ in ends if head is not lead] if group.team else []
         solid = [(q, k) for _, q, k in ends]
-        if lead.lead:  # its antenna
-            solid.append((QPointF(at.x() - 0.3 * r, at.y() - 1.25 * r), 0.36 * r))
+        if lead.lead:  # its hat
+            solid.append((QPointF(at.x(), at.y() - 0.75 * r), 0.8 * r))
         x0, y0, x1, y1 = group.box
         room = QRectF(self.spot(group.x + x0, group.y + y0), self.spot(group.x + x1, group.y + y1))
         room = room.adjusted(-MARGIN, -MARGIN, MARGIN, TITLE)  # past it another team may stand

@@ -40,7 +40,7 @@ class Pose:
     look_x: float = 0.0  # where it looks, -1 to 1: its face goes a little that way, its eyes further
     look_y: float = 0.0
     lid: float = 1.0  # how open its eyes are
-    wag: float = 0.0  # its antenna's tip, sideways
+    shaken: float = 0.0  # how a message that comes or goes shakes what it wears (jobgear.shake)
     glad: float = 0.0
     woken: float = 0.0  # how far the eyes of one at rest have opened, for a message
     since: float = 99.0  # seconds since its state changed, and what the clock says: for what it wears (jobgear)
@@ -52,11 +52,11 @@ STILL = {
     "working": Pose(look_y=0.55),
     "aside": Pose(look_x=0.75, look_y=-0.7, tilt=3),
     "needs": STRAIGHT,
-    "asks": Pose(tilt=6, wag=-0.05),
+    "asks": Pose(tilt=6),
     "waiting": STRAIGHT,
-    "idle": Pose(tilt=-5, y=0.05, tall=0.965, wide=1.02, wag=-0.16),
-    "stopped": Pose(tilt=-7, y=0.03, wag=-0.24),
-    "closed": Pose(wag=-0.2),
+    "idle": Pose(tilt=-5, y=0.05, tall=0.965, wide=1.02),
+    "stopped": Pose(tilt=-7, y=0.03),
+    "closed": STRAIGHT,
 }
 
 
@@ -122,31 +122,30 @@ def own_way(state: str, key: str, now: float) -> Pose:
     if state == "working":  # reads
         lx, ly = looking(key, now)
         return replace(q, y=0.025 * ly, tilt=2.4 * lx, look_x=lx, look_y=ly, lid=openness(key, now),
-                       tall=1 + 0.010 * sin(now * 2.6 + phase * 6), wag=0.05 * sin(now * 3.1 + phase * 6) - 0.05 * lx)
+                       tall=1 + 0.010 * sin(now * 2.6 + phase * 6))
     if state == "aside":  # keeps an eye on what runs beside it, and now and then looks at its own
         t = (now + phase * 5) % 5.2
         back = smooth(t / 0.2) - smooth((t - 1.1) / 0.25)
         return replace(q, look_x=q.look_x + (-0.55 - q.look_x) * back, look_y=q.look_y + (0.35 - q.look_y) * back, tilt=3 - 5 * back,
-                       lid=openness(key, now), wag=0.05 * sin(now * 2.2), tall=1 + 0.012 * sin(now * 1.9 + phase * 6))
+                       lid=openness(key, now), tall=1 + 0.012 * sin(now * 1.9 + phase * 6))
     if state == "needs":  # hops for your OK
         t = (now + phase * 0.8) % 2.5
         y, tall = hop(t, HOP)
         return replace(q, y=y, tall=tall, lid=openness(key, now),
-                       wag=0.22 * exp(-3 * max(0.0, t - 0.4)) * sin(15 * t) * smooth((t - 0.14) / 0.12),
                        tilt=4 * exp(-4 * (t - 0.5)) * sin(13 * (t - 0.5)) if t > 0.5 else 0.0)
     if state == "asks":  # its head to one side, then to the other
         t = (now + phase * 4) % 6.0
         over = smooth(t / 0.45) - smooth((t - 3.0) / 0.45)
         return replace(q, tilt=7 - 4 * over + 0.8 * sin(now * 1.7), look_x=0.25 - 0.4 * over, lid=openness(key, now),
-                       wag=0.08 * sin(now * 2.1), tall=1 + 0.012 * sin(now * 1.8))
+                       tall=1 + 0.012 * sin(now * 1.8))
     if state == "waiting":  # breathes, and looks up whether you come
         turn, t = divmod(now + phase * 7, 7.4)
         up = smooth(t / 0.35) - smooth((t - 1.9) / 0.4)
         return replace(q, look_x=0.35 * sin(turn * 2.4) * up, look_y=-0.5 * up, lid=openness(key, now, 5.6, 0.34),
-                       wag=0.04 * sin(now * 1.1), tall=1 + 0.020 * sin(now * 1.6 + phase * 6))
+                       tall=1 + 0.020 * sin(now * 1.6 + phase * 6))
     if state == "idle":
         breath = sin(now * 1.25 + phase * 6)
-        return replace(q, tall=q.tall + 0.034 * breath, tilt=q.tilt + 1.2 * breath, wag=q.wag + 0.03 * breath)
+        return replace(q, tall=q.tall + 0.034 * breath, tilt=q.tilt + 1.2 * breath)
     if state == "stopped":  # once in a while it tries
         t = (now + phase * 6) % 6.5
         return replace(q, tilt=q.tilt + 5 * sin(t * 26) * (1 - t / 0.6)) if t < 0.6 else q
@@ -160,11 +159,10 @@ def pose(state: str, key: str, now: float, *, seen: float = 99.0, stir: float = 
     towards where that comes from and goes to."""
     q = own_way(state, key, now) if stir > 0 else STILL.get(state, STILL["idle"])
     q = mix(STILL.get(state, STILL["idle"]), q, stir)
-    x, y, tilt, _, tall, lx, ly, lid, wag, glad, woken = _parts(q)
+    x, y, tilt, _, tall, lx, ly, lid, shaken, glad, woken = _parts(q)
     if since < TURN:  # a quick gather and a soft let go
         soft = max(0.0, since - 0.08)
         tall -= 0.15 * smooth(since / 0.08) * exp(-7 * soft) * cos(15 * soft)
-        wag += 0.25 * exp(-4.5 * since) * sin(16 * since)
     if -COMES < came < FELT:
         wx, wy = way
         u = smooth((came + COMES) / 0.3) * (1 - smooth(came / 0.12))  # it sees it come, and leans to it
@@ -179,7 +177,7 @@ def pose(state: str, key: str, now: float, *, seen: float = 99.0, stir: float = 
             lx, ly = lx + ((0.35 + 0.65 * u) * wx - lx) * hold, ly + (0.1 + (wy - 0.1) * u - ly) * hold
             tilt = tilt * (1 - hold) + hold * (4 * wx * u + 5 * sin(came * 9) * exp(-2.4 * came))
             glad, lid, woken = smooth(came / 0.12) * hold, lid + (1 - lid) * hold, hold
-            wag += 0.35 * exp(-3.2 * came) * sin(17 * came)
+            shaken += 0.35 * exp(-3.2 * came) * sin(17 * came)
     if -LEAVES < went < SENT:
         wx, wy = out
         back = smooth((went + LEAVES) / LEAVES) * (1 - smooth(went / 0.08))
@@ -187,8 +185,8 @@ def pose(state: str, key: str, now: float, *, seen: float = 99.0, stir: float = 
         x, y, tilt = x + wx * (0.10 * thrown - 0.06 * back), y + wy * (0.09 * thrown - 0.05 * back), tilt + wx * (5 * thrown - 3 * back)
         u = smooth((went + LEAVES) / LEAVES) * (1 - smooth((went - 0.3) / 0.3))
         lx, ly, tall, woken = lx + (wx - lx) * u, ly + (wy - ly) * u, tall - 0.05 * back, max(woken, u)
-        wag -= 0.2 * wx * thrown
-    return Pose(x, y, tilt * lean(seen), 1 + (1 - tall) * 0.75, tall, max(-1.0, min(1.0, lx)), max(-1.0, min(1.0, ly)), lid, wag, glad, woken, since, now)
+        shaken -= 0.2 * wx * thrown
+    return Pose(x, y, tilt * lean(seen), 1 + (1 - tall) * 0.75, tall, max(-1.0, min(1.0, lx)), max(-1.0, min(1.0, ly)), lid, shaken, glad, woken, since, now)
 
 
 def hops(key: str, now: float, seen: float) -> bool:
@@ -239,7 +237,7 @@ def mix(a: Pose, b: Pose, u: float) -> Pose:
 
 
 def _parts(q: Pose) -> tuple[float, ...]:
-    return q.x, q.y, q.tilt, q.wide, q.tall, q.look_x, q.look_y, q.lid, q.wag, q.glad, q.woken
+    return q.x, q.y, q.tilt, q.wide, q.tall, q.look_x, q.look_y, q.lid, q.shaken, q.glad, q.woken
 
 
 def turned_to(q: Pose, gaze: tuple[float, float, float] | None, smile: float = 0.0) -> Pose:

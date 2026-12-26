@@ -1745,11 +1745,11 @@ class TeamGraph(QWidget):
             p.drawEllipse(spot, r + 8, r + 8)
         lead = self.leads(member)
         if name in self.moving():  # its face is draw_alive's, here what stands round it
-            (faces.track if way in faces.TURNING else faces.ring)(p, spot, reach, way, 255.0, size=size, cli=member.cli, lead=lead)
+            (faces.track if way in faces.TURNING else faces.ring)(p, spot, reach, way, 255.0, size=size, cli=member.cli)
         elif way == "closed":
             faces.closed(p, spot, r, member.cli, self.closed_ink(member), 255.0, lead=lead, key=self.whose(name))
         else:
-            faces.ring(p, spot, reach, way, size=size, cli=member.cli, lead=lead)
+            faces.ring(p, spot, reach, way, size=size, cli=member.cli)
             faces.head(p, spot, r, member.cli, self.colours.get(name, look.TEXT), way, lead=lead,
                        key=self.whose(name))
             faces.eyes(p, spot, r, way, key=self.whose(name))
@@ -1780,7 +1780,7 @@ class TeamGraph(QWidget):
         tint = self.closed_ink(member, shut) if shut else own
         q = poses.pose(way, name, now, stir=self.stir(now), since=since, **self.letters_of(name, now))
         if way in faces.TURNING:
-            faces.ring(p, spot, reach, way, 255.0, now, size, cli=member.cli, lead=lead)
+            faces.ring(p, spot, reach, way, 255.0, now, size, cli=member.cli)
         faces.head(p, spot, r, member.cli, tint, way, lead=lead, q=q, before=before, part=part, key=self.whose(name))
         faces.eyes(p, spot, r, way, 255 * (1 - 0.2 * shut), q=q, before=before, since=since,
                    ink=tint if way == "closed" else "", key=self.whose(name))

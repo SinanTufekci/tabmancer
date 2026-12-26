@@ -11,7 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QKeyEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from .. import bitmoves
+from .. import bitmoves, facemarks
 from . import bitfine, bitpet, faces, look, poses, teamgraph
 from .paint import ease_out
 
@@ -45,7 +45,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "TEAMS",
         "Several of them, on one goal",
         "+ Team asks for the goal and suggests who it takes. Or drag a lone face onto another: link the two, or make them a team.\n\n"
-        "The one with the antenna leads. When they write to each other you see the letter fly, between teams too. Arrange, on a team's "
+        "The one in the captain's hat leads, and the others wear what they do: goggles test, a helmet builds. When they write to each other you see the letter fly, between teams too. Arrange, on a team's "
         "face, stands it in a ring, a row or a tree.",
         "center", "team",
     ),
@@ -116,13 +116,14 @@ class Picture(QWidget):
         p.end()
 
     def face(self, p: QPainter, at: QPointF, r: float, tint: str, state: str, now: float | None, *, cli: str = "claude",
-             lead: bool = False, glad: float = 0.0) -> None:
-        pose = poses.still(state, r) if now is None else poses.pose(state, tint, now, seen=r)
+             lead: bool = False, glad: float = 0.0, wears: str = "", before: str = "", since: float = 99.0) -> None:
+        pose = poses.still(state, r) if now is None else poses.pose(state, tint, now, seen=r, since=since)
+        own = facemarks.Own(top=wears)
         if glad:
             pose = poses.turned_to(pose, None, glad)
-        faces.ring(p, at, faces.ring_at(r, cli), state, now=now, cli=cli, lead=lead)
-        faces.head(p, at, r, cli, tint, state, lead=lead, seen=r, q=pose)
-        faces.eyes(p, at, r, state, key=tint, now=now, seen=r, q=pose)
+        faces.ring(p, at, faces.ring_at(r, cli), state, now=now, cli=cli)
+        faces.head(p, at, r, cli, tint, state, lead=lead, seen=r, q=pose, own=own, before=before, part=min(1.0, since / 0.4))
+        faces.eyes(p, at, r, state, key=tint, now=now, seen=r, q=pose, own=own, before=before, since=since)
         faces.badge(p, at, r, state, cli=cli)
 
     def say(self, p: QPainter, x: float, y: float, words: str, colour: str = look.MUTED, *, middle: bool = False, mono: bool = False) -> float:
@@ -161,7 +162,9 @@ class Picture(QWidget):
             p.drawLine(lead, at)
         for k, (at, cli) in enumerate(zip(others, ("claude", "codex", "agy"), strict=True)):
             glad = max(0.0, 1.0 - (now % 1.6 - 1.0) * 1.4) if now is not None and k == turn and share >= 1 else 0.0
-            self.face(p, at, 14, TINTS[0], "working" if k != turn else "waiting", now, cli=cli, glad=glad)
+            before, since = ("", 99.0) if now is None or k == (turn + 1) % 3 else ("working" if k == turn else "waiting", now % 1.6)
+            self.face(p, at, 14, TINTS[0], "working" if k != turn else "waiting", now, cli=cli, glad=glad, wears=("helmet", "goggles", "pencil")[k],
+                      before=before, since=since)
         self.face(p, lead, 17, TINTS[0], "working", now, lead=True)
         if share < 1:
             to = others[turn]

@@ -41,7 +41,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from . import faces, look, poses, spacepixels
+from . import faces, jobgear, look, poses, spacepixels
 from .paint import clamp, ease_out, mixed, tinted
 from .spacemessages import pair
 from .teamgraph import (
@@ -542,9 +542,10 @@ class Flights:
                 self.wake(physics=False)
 
     def mail_spot(self, n: Node) -> Point:
-        """Over its dot to the left: its open light is on the right."""
+        """Over its dot to the left, clear of what it wears: its open light is on the right."""
         reach = n.radius + 2.0  # beside its context's bar
-        return n.x - reach * 0.8 - 3.5, n.y - reach * 0.8 - 1.5
+        x, y = jobgear.ASIDE.get(faces.wearing(n.key, n.lead), (0.0, 0.0))
+        return n.x - reach * 0.8 - 3.5 + x, n.y - reach * 0.8 - 1.5 + y
 
     def mail_rect(self, n: Node) -> QRect:
         spot, reach = self.to_screen(*self.mail_spot(n)), 2.6 * self.letter_half() * self.cam.s + 4

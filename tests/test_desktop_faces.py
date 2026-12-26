@@ -132,12 +132,14 @@ def test_every_state_but_rest_has_a_ring_in_its_colour(qapp):
             assert max(range(3), key=lambda i: colour.getRgb()[i]) == max(range(3), key=lambda i: want.getRgb()[i]), state
 
 
-def test_only_a_lead_has_an_antenna_and_only_near(qapp):
+def test_only_a_lead_has_a_captains_hat_and_a_member_what_it_does(qapp):
     def over(**how):
         image = painted(lambda p: faces.head(p, QPointF(40, 50), 20.0, "claude", "#4db6a8", "working", **how))
-        return any(image.pixelColor(x, y) != QColor("black") for x in range(80) for y in range(28))
+        return sum(image.pixelColor(x, y) != QColor("black") for x in range(80) for y in range(28))
 
-    assert over(lead=True) and not over() and not over(lead=True, seen=faces.STEM - 0.1)
+    assert over(lead=True) > 100 and not over() and over(own=facemarks.Own(top="helmet")) > 100
+    assert over(lead=True, seen=6.0) > 100  # far out too: that is how it is told from the others
+    assert faces.wearing("shop/lead", True) == "captain" and faces.wearing("", False) == ""
 
 
 def test_far_out_the_eyes_stay_as_long_as_they_can_be_seen(qapp):
@@ -386,7 +388,7 @@ def test_the_sender_leans_out_and_the_receiver_is_glad_of_a_message(qapp):
 @pytest.mark.parametrize("state", [*STATES, "closed"])
 def test_no_pose_jumps(state):
     """From one frame to the next (60 a second) nothing goes further than the eye takes for a movement."""
-    most = {"x": 0.09, "y": 0.09, "tilt": 3.0, "tall": 0.08, "look_x": 0.6, "look_y": 0.5, "lid": 0.25, "wag": 0.12, "glad": 0.25,
+    most = {"x": 0.09, "y": 0.09, "tilt": 3.0, "tall": 0.08, "look_x": 0.6, "look_y": 0.5, "lid": 0.25, "shaken": 0.12, "glad": 0.25,
             "woken": 0.35}
     ways = ({}, {"since": 0.0}, {"came": -1.0, "way": (-1.0, 0.0)}, {"went": -0.5, "out": (1.0, 0.0)})
     for own in ways:
@@ -504,7 +506,7 @@ def test_every_mark_is_seen_from_a_list_rows_size_on_and_nothing_reaches_out_of_
             w, h = box.width(), box.height()
             edge = [(x, y) for x in range(w) for y in (0, h - 1)] + [(x, y) for y in range(h) for x in (0, w - 1)]
             assert all(box.pixelColor(*spot).alpha() == 0 for spot in edge), (cli, r, top)
-    assert raw(shot(facemarks.Own("oval", "", "fin"), "claude", 24.0, lead=True)) == raw(  # a lead has its antenna there
+    assert raw(shot(facemarks.Own("oval", "", "fin"), "claude", 24.0, lead=True)) == raw(  # a lead has its hat there
         shot(facemarks.Own("oval", "", ""), "claude", 24.0, lead=True))
 
 
@@ -533,8 +535,10 @@ def test_nothing_is_drawn_round_a_team_and_no_light_round_anyone(qapp, canvas):
     words = [box.adjusted(-2, -2, 2, 2) for box in space.labels.values()]
     words += [spot for _, _, spot, _ in space.word_spots(space.now(), list(space.space.nodes.values()), set())]
     words += [bubble.reach() for bubble in space.bubbles.values()]
-    lead = space.to_screen(space.space.nodes["shop/lead"].x, space.space.nodes["shop/lead"].y)
-    words.append(QRectF(lead.x() - 14 * s, lead.y() - 32 * s, 20 * s, 20 * s))  # its antenna
+    for n in space.space.alive():  # what stands on a head
+        if faces.wearing(n.key, n.lead):
+            at, r = space.to_screen(n.x, n.y), n.radius * s
+            words.append(QRectF(at.x() - 1.5 * r, at.y() - 1.7 * r, 3 * r, 1.7 * r))
     here = [n for n in space.space.alive() if n.team == "shop"]
     x, y = (sum(getattr(n, axis) for n in here) / len(here) for axis in "xy")
     reach = max(math.hypot(n.x - x, n.y - y) for n in here) + 30.0
@@ -622,7 +626,8 @@ def test_the_context_shows_from_half_and_its_colour_says_how_near_full_it_is(qap
         return image.pixelColor(24, 31).name()
 
     assert colour(0.9) == faces.HOT and colour(0.8) == look.AMBER.lower() and colour(0.6) not in (faces.HOT, look.RED)
-    assert faces.bar_box(QPointF(0, 0), 15.0, True).bottom() < -1.59 * 15.0  # over a lead's antenna
+    assert faces.bar_box(QPointF(0, 0), 21.0, True).bottom() < -1.5 * 21.0  # over a lead's hat
+    assert faces.bar_box(QPointF(0, 0), 15.0, False, True).bottom() < -1.5 * 15.0  # over a member's
 
 
 # --- the words beside the heads ------------------------------------------------------------------------------
@@ -676,7 +681,7 @@ def test_one_of_a_cli_it_does_not_know_has_a_round_head(qapp):
                 faces.eyes(p, at, r, state, seen=r, own=own)
             made = image.copy()
             for part in (faces.ring, faces.track):  # drawn too, a circle of short lines
-                part(p, at, faces.ring_at(r, cli), state, cli=cli, lead=lead)
+                part(p, at, faces.ring_at(r, cli), state, cli=cli)
             faces.badge(p, at, r, state, cli=cli)
             faces.edge(p, at, r, cli, "#ffffff", 200, 1.5)
         finally:

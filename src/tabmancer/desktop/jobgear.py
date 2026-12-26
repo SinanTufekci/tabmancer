@@ -8,7 +8,7 @@ from __future__ import annotations
 import functools
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QTransform
@@ -210,18 +210,6 @@ def piece(name: str) -> tuple[Part, ...]:
         return ((both(crown, band, peak), "line"), (crown, "bright"), (shaded(crown, -0.10, -0.06), "cloth"), (cut(crown, box(-2, -0.30, 2, 0)), "cloth"),
                 (band, "deep"), (peak, "deep"), (cut(shaded(peak, 0.0, 0.07), box(-0.6, -1, 0.6, 1)), "dim"), (cord, "bright"),
                 (star(0, -0.36, 0.235), "line"), (star(0, -0.36, 0.235), "white"), (cut(star(0, -0.36, 0.235), box(0, -1, 1, 1)), "light"))
-    if name == "crown":  # where it sits
-        whole = lines((-0.66, 0.02), (-0.80, -0.56), (-0.40, -0.26), (0.0, -0.70), (0.40, -0.26), (0.80, -0.56), (0.66, 0.02))
-        balls = [disc(x, y, 0.085) for x, y in ((-0.80, -0.58), (0.0, -0.73), (0.80, -0.58))]
-        band = box(-0.69, -0.12, 0.69, 0.07, 0.03)
-        gems = [turned(box(-0.055, -0.055, 0.055, 0.055, 0.01), 45, x, -0.025) for x in (-0.42, 0.42)]
-        return ((both(whole, *balls, band), "line"), (whole, "cloth"), (cut(shaded(whole, -0.16, 0.0), whole), "shade"), (cut(whole, lines((-0.80, -0.56), (-0.40, -0.26), (-0.46, 0.0), (-0.66, 0.0))), "light"),
-                (cut(whole, lines((0.0, -0.70), (0.0, 0.0), (-0.22, 0.0), (-0.40, -0.26))), "light"), *((one, "bright") for one in balls), (band, "light"),
-                (box(-0.69, 0.015, 0.69, 0.07, 0.03), "shade"), *((one, "deep") for one in gems), (disc(0, -0.025, 0.075), "deep"), (disc(-0.02, -0.045, 0.028), "white"))
-    if name == "crest":  # a lead's with its antenna: over its crown, where it sits
-        whole = cut(disc(0, 0.60, 1.0), box(-0.80, -0.45, 0.80, 0.0))
-        rim = cut(disc(0, 0.60, 1.0), box(-2, -0.09, 2, 0.02))
-        return ((both(whole, rim), "line"), (whole, "bright"), (cut(shaded(disc(0, 0.60, 1.0), -0.16, -0.03), whole), "cloth"), (rim, "deep"), (star(0, -0.205, 0.165), "deep"), (star(0, -0.215, 0.10), "white"))
     if name == "glint":  # a flash
         return ((star(0, 0, 0.26, 4, 0.22), "white"),)
     if name == "drop":  # of paint
@@ -426,9 +414,9 @@ def beanie(cli: str, work: float, t: float, starts: bool, lx: float, ly: float, 
     if t < LONG:
         speed = part_of(t, 0.0, 0.5) if starts else 1 - part_of(t, 0.0, 0.8)
     if t < LONG:  # how far it has turned: quicker and quicker, or slower and slower
-        turn = 9 * (t * t if starts else 1.6 * t - 0.8 * t * t)
+        turn = 0.35 + (9 * t * t if starts else 2 * pi * (2 * t - t * t))
     else:
-        turn = 9 + 7 * now if work and now else 0.35
+        turn = 9.35 + 7 * now if work and now else 0.35
     lift = -0.10 * sin(pi * clamp(t / 0.5)) * starts if t < LONG else 0.0
     blade, hub = cos(turn), down - 0.63 + lift
     out = [Put("beanie", 0, down + lift, 3 * (1 - speed))]
@@ -464,37 +452,13 @@ def cap(cli: str, work: float, t: float, starts: bool, lx: float, ly: float, now
     return [Put("cap", x, down + y, turn), *out]
 
 
-def crown(cli: str, work: float, t: float, starts: bool, lx: float, ly: float, now: float) -> list[Put]:
-    down = -0.66 + TOP[cli]
-    x, y, turn, tall, out = go(0.12, 0.0, work), go(0.0, 0.0, work), go(13, 0, work), 1.0, []
-    if t < LONG and starts:
-        u = clamp(t / 0.42)
-        y, x, turn = -0.42 * 4 * u * (1 - u), go(0.12, 0.0, u), go(13, 0, u)
-        tall = 1 - 0.18 * max(0.0, lands(t - 0.42)) if t > 0.42 else 1.0
-        for k, at in enumerate((-0.80, 0.0, 0.80)):
-            much = part_of(t, 0.46 + 0.1 * k, 0.54 + 0.1 * k) * (1 - part_of(t, 0.60 + 0.1 * k, 0.76 + 0.1 * k))
-            if much > 0:
-                out.append(Put("glint", at, down - (0.75 if k == 1 else 0.60), 60 * t, much, much))
-    elif t < LONG:
-        u = part_of(t, 0.1, 0.4)
-        x, turn = 0.12 * u, 13 * u + 5 * lands(t - 0.4) * (t > 0.4)
-    return [Put("crown", x, down + y, turn, 1.0, tall), *out]
-
-
-def beacon(cli: str, work: float, t: float, starts: bool, lx: float, ly: float, now: float) -> list[Put]:
-    out = [Put("crest", 0, -0.60 + TOP[cli])]
-    if t < LONG and starts:  # it calls its team
-        for k in range(3):
-            s = (t - 0.08 - 0.2 * k) / 0.45
-            if 0 < s < 1:
-                out += [Put("call", -0.30, -1.36, turn, 0.55 + 0.75 * s, 0.55 + 0.75 * s, (1 - s) * min(1.0, 5 * s)) for turn in (0, 180)]
-    return out
-
-
 WEAR: dict[str, Wear] = {"helmet": helmet, "goggles": goggles, "lens": lens, "beret": beret, "pencil": pencil, "hat": hat, "wings": wings,
-                         "headset": headset, "beanie": beanie, "shield": shield, "captain": cap, "crown": crown, "beacon": beacon}
+                         "headset": headset, "beanie": beanie, "shield": shield, "captain": cap}
 LEAD = "captain"  # what a lead wears
+TALL = ("helmet", "beret", "hat", "beanie", "captain")  # over the head: the context's bar goes over them
+ASIDE = {"pencil": (0.5, -7.0), "headset": (-3.5, -4.0), "wings": (0.0, -4.0), **dict.fromkeys(TALL, (-4.5, -2.5))}  # a letter beside it
 LOOPS = ("pencil", "beanie")  # they go on while it works, so they are in no kept picture then
+SHAKES = (*TALL, "pencil", "goggles")  # they are shaken where a message comes or goes
 AT_WORK = ("working", "aside", "needs", "asks")  # in the middle of a turn, also where it waits for your OK
 
 
@@ -516,6 +480,11 @@ def shades(base: str, second: str) -> dict[str, str]:
             "glass": mixed(base, "#0c0e13", 0.80).name(), "shine": mixed(dark, "#ffffff", 0.30).name(), "off": mixed(dark, "#ffffff", 0.22).name(),
             "lamp": "#fff3c9", "wood": mixed(second, "#fff1d6", 0.72).name(), "steel": mixed(second, "#dfe4ee", 0.65).name(),
             "paper": mixed(second, "#ffffff", 0.84).name(), "faint": mixed(second, "#5a6070", 0.55).name(), "veil": mixed(dark, second, 0.45).name()}
+
+
+def shake(puts: list[Put], much: float) -> list[Put]:
+    """What it wears a moment after a message came or left: its hat hops and tips (Pose.shaken)."""
+    return [replace(put, y=put.y - 0.5 * abs(much), turn=put.turn + 26 * much) for put in puts]
 
 
 def parts_of(name: str, cli: str) -> tuple[Part, ...]:
@@ -545,7 +514,7 @@ def reach_of(name: str, cli: str) -> QRectF:
     return out.adjusted(-0.10, -0.10, 0.10, 0.10)
 
 
-@functools.lru_cache(maxsize=600)
+@functools.lru_cache(maxsize=300)
 def kept(name: str, cli: str, base: str, second: str, size: int, bold: bool) -> QPixmap:
     """A piece as a picture, size pixels to a head's radius: while it moves only its place is new."""
     room = reach_of(name, cli)

@@ -647,7 +647,7 @@ def lay(story: Story, width: float, height: float, wide_of=lambda name: 8.0 * le
         for group in groups:
             cluster(group.heads, group.team, radius)
             x0 = min(h.x - h.r for h in group.heads)
-            y0 = min(h.y - h.r * (1.6 if h.lead else 1.0) for h in group.heads)  # a lead's antenna
+            y0 = min(h.y - h.r * (1.6 if h.lead else 1.0) for h in group.heads)  # a lead's hat
             x1, y1 = (max(at) for at in zip(*((h.x + h.r, h.y + h.r) for h in group.heads), strict=True))
             group.box = (x0, y0, x1, y1)
             wide = max(x1 - x0, wide_of(group.name)) + 2 * MARGIN
