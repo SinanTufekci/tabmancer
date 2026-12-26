@@ -110,6 +110,22 @@ def test_a_save_that_fails_otherwise_leaves_no_half_file(monkeypatch):
     assert not list(config.config_dir().glob("*.tmp"))
 
 
+def test_a_full_disk_leaves_what_was_there_and_no_half_file(monkeypatch):
+    import pytest
+
+    config.write_json("teams.json", {"teams": ["blog"]})
+    real = config.Path.write_text
+
+    def full(self, text, *args, **more):
+        real(self, text[:5], *args, **more)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(config.Path, "write_text", full)
+    with pytest.raises(OSError):
+        config.write_json("teams.json", {"teams": ["blog", "shop"]})
+    assert config.read_json("teams.json") == {"teams": ["blog"]} and not list(config.config_dir().glob("*.tmp"))
+
+
 def test_a_lock_is_one_process_at_a_time_and_given_back(monkeypatch):
     """config.locked: the read-then-write of one file, one process at a time. A held lock is waited for
     BUSY_TRIES times, then Busy; it is given back after the change, and after a change that failed."""

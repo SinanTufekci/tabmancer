@@ -104,7 +104,11 @@ def write_text(name: str, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     # Half a character (a folder's name that is not UTF-8, on Linux) has no UTF-8: written as the escape JSON has for it.
-    tmp.write_text(text, encoding="utf-8", errors="backslashreplace")
+    try:
+        tmp.write_text(text, encoding="utf-8", errors="backslashreplace")
+    except OSError:  # the disk is full: what was there stays, and no half file beside it
+        tmp.unlink(missing_ok=True)
+        raise
     for attempt in range(BUSY_TRIES):
         try:
             os.replace(tmp, path)
