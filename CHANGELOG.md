@@ -42,7 +42,8 @@
   and the buttons are for the one whose name stands at the right side now; for the team, click its name first.
 - **The keys in Space are for the head with the ring**, else the team in focus, else what the preview shows. `E`, `1`, `2`, `3` or
   `Space` moved them unseen onto another: `E` on a member and `x` twice closed its whole team's tabs. `j` and `Ctrl+K` go to the
-  head there, and a key with nobody picked says so.
+  head there, and a key with nobody picked says so. From the List to Space the row's own head has the ring.
+- `g` on a member opens its team's goal, and `a` in Space no longer ticks sessions that show no tick there.
 - A right click after a menu that a drop had opened no longer runs into an error.
 - **What a session of no team says flies as it is sent.** To a team's member it was seen once that one had read it, up to twelve
   seconds later, and between two sessions of no team it never flew. The link between them stays, as between teams.
@@ -61,7 +62,8 @@
 - **You can answer a question in its row.** One question with one choice of up to three has its answers as buttons there; a
   click gives it, and the tick of squares goes into the session's face. Any other question opens as before. A button
   takes no click while rows move, or right after, so a click meant for something else answers nothing.
-  And it is for the question it was pressed on: not for one that came while the button was down.
+  And it is for the question it was pressed on: not for one that came while the button was down. The question itself stands
+  beside its answers, cut where it is long, and in full at the pointer.
 - **It moves when something happens, and only then.** A session whose state changed glides to its new place, a team's faces
   go to rows of their own as it opens, a message flies from face to face. With Reduce motion the rows are there at once.
 - **A row's menu is for that row.** Its `Hide` and `Pin` acted on the ticked sessions. On one of several ticked it is for all of
@@ -122,7 +124,9 @@
 - A message to a team that is gone by now is on the clipboard, and `T` has what you typed again. A title with a tag in it
   (`Fix the <div> layout`) is whole in its tip.
 - The list is made in a third of the time with many sessions (1,000: 25 ms, it was 72).
-- After a restart the ticked sessions open in the list's order; they came up in any. In Live, `Enter` and `x` are for the row they
+- **The sessions ticked for you after a restart are there for `Enter`** (and `w`), and the pill at the top says so. `x` and `f` are for
+  the row you are on; they hid or pinned all that you were about to open. Once you tick one yourself, the ticks are yours
+  for every key. They open in the list's order; they came up in any. In Live, `Enter` and `x` are for the row they
   are on, not for closed sessions ticked out of its sight.
 - Up next says until when a limit holds, and that it lifted; Bit says how many more than three it stopped.
 - `↓` goes from the search box to the list in the canvas window too.

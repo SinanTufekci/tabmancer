@@ -171,10 +171,10 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `[` | in the window: fold the projects and the tokens away, or bring them back |
 | `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` the next lane of the Board |
 | `Space`, click `[ ]` | tick / untick a session; on a closed team's row, all its members |
-| `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team, its tab in the Team panel |
+| `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team, its tab in the Team panel. The ones ticked by themselves after a restart are there for `Enter` and `w` alone: until you tick one yourself, every other key is for the row you are on |
 | `j` | go to the next open session that needs you (a question, a permission), the one that has waited longest first, again for the one after; when none does, the ones waiting for you |
 | `m` | cycle how it opens: resume → auto-continue → fork → new |
-| `a` | tick / untick everything visible; on a team's row, add members |
+| `a` | tick / untick everything visible (in the List: Space shows no ticks); on a team's row, add members |
 | `/` | find by project, title, or anything said in a session (`Esc` clears) |
 | `1` `2` `3`, click a lane's heading | only what OPEN NOW, WAITING FOR YOU or TO CONTINUE counts; again (or `Esc`) shows all |
 | `w` | save the ticked sessions' folders as a workspace |
@@ -185,8 +185,8 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `E` | every team's members under its row, or every team back to one row; each press goes the other way |
 | `p` | write a prompt to the highlighted session |
 | `n` | start fresh sessions in several projects at once |
-| `T` | teams: several sessions on one project with an orchestrator, talking to each other: the Team panel to the front, and `T` again there (or its New team button) a new team |
-| `g` | on a team: change its goal |
+| `T` | teams: several sessions on one project with an orchestrator, talking to each other: Space (in Classic Panels the Teams panel) to the front, and `T` again there a new team |
+| `g` | on a team, or one of its members: change the team's goal |
 | `d` | on a member of a team: take it off the team (twice) |
 | `H` | on a member of a team: hand that one over alone |
 | `Del` | in the window: the saved teams, to delete one |

@@ -52,7 +52,7 @@
 - **How each session ended.** Did Claude finish its reply, did you stop it, or was it
   cut off mid-task? Did the process close normally or die?
 - **Remembers what was open.** Sessions that were still open at the last shutdown
-  start out ticked.
+  start out ticked: `Enter` opens them, all other keys are for the row you are on.
 - **A short preview.** First and last prompt, Claude's last reply, files edited, git
   branch, lines changed, in a panel of its own, with a button for each thing you can do with
   the session; for a team, its picture. In the terminal dashboard it stands under the list, or
