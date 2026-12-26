@@ -3468,10 +3468,10 @@ class GraphSpace(Flights, QWidget):
                       [box.translated(away) for box in others], ways,
                       told=n.live and (n.state not in SAID_STATES or bool(n.activity)), asks=n.live and n.state in ("needs", "asks"), says=says)
 
-    def taken_now(self) -> list[QRectF]:
-        """All that stands in the space, in this widget's pixels: the words, the teams' names and the questions where they
-        were drawn last, moved with the view, then every head and its bar. said_at is another list each time they are
-        drawn anew."""
+    def words_now(self) -> list[QRectF]:
+        """What there is to read in the space, in this widget's pixels: the words, the teams' names and the questions where
+        they were drawn last, moved with the view, and the heads' bars. said_at is another list each time they are drawn
+        anew."""
         cam, was, full = self.cam, self.said_cam, []
         for box in (*self.said_at, *self.labels.values(), *(bubble.reach() for bubble in self.bubbles.values())):
             at = box.center()
@@ -3479,11 +3479,17 @@ class GraphSpace(Flights, QWidget):
             full.append(box.translated((x - cam.x) * cam.s + self.width() / 2 - at.x(),
                                        (y - cam.y) * cam.s + self.view_height() / 2 - at.y()))
         for n in self.space.alive():
-            at, r = self.to_screen(n.x, n.y), (n.radius + 5.0) * cam.s
-            full.append(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r))
             if n.live and n.context is not None and n.context >= faces.HALF:
-                bar = self.bar_box(n, QPointF(0, 0), n.radius)
+                at, bar = self.to_screen(n.x, n.y), self.bar_box(n, QPointF(0, 0), n.radius)
                 full.append(QRectF(at.x() + bar.left() * cam.s, at.y() + bar.top() * cam.s, bar.width() * cam.s, bar.height() * cam.s))
+        return full
+
+    def taken_now(self) -> list[QRectF]:
+        """All that stands in the space: what there is to read (words_now) and every head."""
+        full = self.words_now()
+        for n in self.space.alive():
+            at, r = self.to_screen(n.x, n.y), (n.radius + 5.0) * self.cam.s
+            full.append(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r))
         return full
 
     def spot_beside(self, session: str, size: QSize, taken: Collection[QRect] = ()) -> QRect | None:
