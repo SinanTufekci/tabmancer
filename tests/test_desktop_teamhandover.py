@@ -25,7 +25,18 @@ from PySide6.QtWidgets import QApplication, QWidget
 from test_desktop_front import read, taking
 from test_desktop_handover import until
 
-from tabmancer import actions, alerts, claudeupdate, demo, handoverwords, launch, picks, shutdowns, teams
+from tabmancer import (
+    actions,
+    alerts,
+    claudeupdate,
+    demo,
+    handoverwords,
+    launch,
+    picks,
+    shutdowns,
+    teams,
+    teamtints,
+)
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import frame, house, look, teamhandover
 from tabmancer.desktop.teamhandover import TeamHandoverDialog
@@ -222,6 +233,7 @@ def test_h_twice_on_a_team_writes_its_handover_on_a_thread_and_ctrl_s_starts_the
         ran.update(writes=ran["writes"] + 1, write=threading.current_thread(), members=those, close=close)
         return actions.TeamHanded(those[given.lead.name], "THE TEAM HANDOVER", LINEUP, True)
 
+    shown.give_tint(team, teamtints.COLOURS["Lemon"])
     ready = shown.engine.team_handover_ready
 
     def readied(*args):
@@ -246,6 +258,7 @@ def test_h_twice_on_a_team_writes_its_handover_on_a_thread_and_ctrl_s_starts_the
     fresh = teams.load()[team.name]
     assert [(m.name, m.cli) for m in fresh.members] == [("lead", "claude"), ("api", "claude"), ("qa", "agy")]
     assert fresh.cap == "400k" and team.name not in shown.engine.state.kept_handovers
+    assert teamtints.CHOSEN.of(team.name, fresh.created) == teamtints.COLOURS["Lemon"]  # the same team to you
     titles = [opened.title for opened in world.opened]
     assert titles == [f"{team.name}: api", f"{team.name}: qa", f"{team.name}: lead"]  # its members first
     assert "THE TEAM HANDOVER" in world.opened[-1].prompt  # the fresh lead starts from the handover

@@ -28,7 +28,7 @@ class Heads(QWidget):
     def __init__(self, team: teams.Team, who: str, tint: str, accent: str) -> None:
         super().__init__()
         self.members = sorted(team.members, key=lambda m: not m.lead)
-        self.marks = facemarks.handed(f"{team.name}/{m.name}" for m in team.members)
+        self.marks = facemarks.crew_of(team.name, team.members, facemarks.BOOK.teams.get(team.name, ("", []))[1])
         self.team, self.who, self.tint, self.accent, self.hot = team, who, tint, accent, ""
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -73,7 +73,7 @@ class Heads(QWidget):
             if on or m.name == self.hot:
                 box(p, r, look.LIFTED if on else look.HOVER, self.accent if on else "", 3)
             key, x = f"{self.team.name}/{m.name}", r.center().x()
-            face(p, QPointF(x, r.y() + 25), 12.5, m.cli, self.tint, key, lead=m.lead, own=self.marks[key])
+            face(p, QPointF(x, r.y() + 25), 12.5, m.cli, self.tint, key, lead=m.lead, own=self.marks[m.name])
             room = r.width() - 6
             say(p, x - min(room, width(m.name, 8.8, on)) / 2, r.bottom() - 10, m.name, look.TEXT if on else look.QUIET,
                 8.8, on, room=room, cut=Qt.TextElideMode.ElideMiddle)
@@ -103,7 +103,7 @@ class Who(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         m, heads, x = self.member, self.heads, 74.0
         key = f"{heads.team.name}/{m.name}"
-        face(p, QPointF(38, 34 if m.lead else 31), 21, m.cli, heads.tint, key, lead=m.lead, own=heads.marks[key])
+        face(p, QPointF(38, 34 if m.lead else 31), 21, m.cli, heads.tint, key, lead=m.lead, own=heads.marks[m.name])
         wide = say(p, x, 20, self.name, look.TEXT, 13, True, room=self.width() * .5)
         say(p, x + wide + 12, 21, self.about, look.QUIET, 9.6, room=self.width() - x - wide - 20)
         say(p, x, 43, self.does, READ, 10, room=self.width() - x - 10)

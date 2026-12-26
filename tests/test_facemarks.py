@@ -1,5 +1,6 @@
 """What each session's face has of its own (facemarks): handed out within a team, the same for ever."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -16,7 +17,7 @@ def book(tmp_path, monkeypatch):
 
 def team(name, *members, made="2026-01-01", ids=()):
     sessions = {who: SimpleNamespace(session_id=sid) for who, sid in ids}
-    return SimpleNamespace(team=SimpleNamespace(name=name, created=made, members=[SimpleNamespace(name=who) for who in members]),
+    return SimpleNamespace(team=SimpleNamespace(name=name, created=made, members=[SimpleNamespace(name=who, focus="", lead=False) for who in members]),
                            sessions={who: sessions.get(who) for who in members})
 
 
@@ -84,3 +85,56 @@ def test_a_folder_that_is_no_utf8_has_a_face_and_a_colour_too():
 
     assert crewparts.hue(odd) == loading.hue_of(odd)
     assert isinstance(poses.pose("waiting", odd, 1.0), poses.Pose)
+
+
+# --- what it wears by its work ----------------------------------------------------------------------------------
+
+
+def crew(name="shop", made="2026-01-01", **does):
+    members = [SimpleNamespace(name=who, focus=focus, lead=who == "lead") for who, focus in does.items()]
+    return SimpleNamespace(team=SimpleNamespace(name=name, created=made, members=members), sessions={})
+
+
+def test_a_member_wears_what_it_does_and_the_lead_and_one_with_no_work_told_do_not():
+    F.meet([crew(lead="tests all of it", tests="", api="the endpoints", mo="")])
+    assert F.of("shop/tests").top == "goggles" and F.of("shop/api").top == "helmet"
+    given = F.handed(f"shop/{who}" for who in ("lead", "tests", "api", "mo"))
+    assert F.of("shop/lead") == given["shop/lead"] and F.of("shop/mo") == given["shop/mo"]
+    assert (F.of("shop/tests").eye, F.of("shop/tests").mark) == (given["shop/tests"].eye, given["shop/tests"].mark)  # still its own face
+    F.meet([crew(lead="", tests="", api="writes the docs", mo="tests it")])  # given something else to do
+    assert F.of("shop/api").top == "helmet" and F.of("shop/mo").top == "goggles"  # its name goes before its task
+    F.meet([crew(lead="", tests="", api="", mo="")])
+    assert F.of("shop/mo") == given["shop/mo"]
+
+
+def test_work_picked_by_hand_goes_before_what_is_read_is_remembered_and_goes_with_its_team():
+    F.meet([crew(lead="", tests="", mo="")])
+    assert F.pick_job("shop", "mo", "", "design") and F.pick_job("shop", "tests", "", F.NOTHING)
+    own = F.handed(f"shop/{who}" for who in ("lead", "tests", "mo"))["shop/tests"]
+    assert F.of("shop/mo").top == "beret" and F.of("shop/tests") == own and F.job_of("shop", "tests") == F.NOTHING
+    F.load()
+    F.meet([crew(lead="", tests="", mo="")])
+    assert F.of("shop/mo").top == "beret" and F.of("shop/tests") == own
+    assert F.crew_of("shop", crew(mo="", late="reviews").team.members, ["lead", "tests", "mo"])["mo"].top == "beret"
+    assert F.crew_of("shop", crew(mo="").team.members)["mo"].top != "beret"  # another team that will have that name
+    assert F.pick_job("shop", "tests", "", "") and F.of("shop/tests").top == "goggles" and F.job_of("shop", "tests") == ""
+    F.meet([crew(made="2026-02-02", lead="", mo="")])
+    assert F.job_of("shop", "mo") == "" and F.of("shop/mo").top != "beret"
+    assert "jobs" not in read_json(F.FILE)["teams"]["shop"]
+    assert not F.pick_job("nobody-knows-it", "mo", "", "design")
+
+
+@pytest.mark.parametrize("jobs", [3, ["mo"], {"mo": 4}, {"mo": "juggling"}, {"mo": ["test"]}])
+def test_picked_work_that_makes_no_sense_is_as_none(jobs):
+    text = json.dumps({"teams": {"shop": {"made": "2026-01-01", "joined": ["lead", "mo"], "jobs": jobs}}})
+    (config_dir() / F.FILE).write_text(text, encoding="utf-8")
+    F.load()
+    assert F.BOOK.teams["shop"] == ("2026-01-01", ["lead", "mo"]) and F.job_of("shop", "mo") == ""
+
+
+def test_a_team_made_this_moment_is_dressed_before_the_first_reading():
+    made = crew(lead="", tests="").team
+    F.greet(made)
+    assert F.of("shop/tests").top == "goggles" and read_json(F.FILE)["teams"]["shop"]["joined"] == ["lead", "tests"]
+    F.greet(crew(name="other", tests="").team, keep=False)
+    assert F.of("other/tests").top == "goggles" and "other" not in read_json(F.FILE)["teams"]

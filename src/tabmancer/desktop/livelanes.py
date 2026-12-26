@@ -34,7 +34,7 @@ from .listdraw import Seat
 from .listrows import Head, Row
 from .paint import ASK, clamp, mixed, tinted
 
-ROW, HEAD, GAP, LONE_GAP, FOOT = 23, 25, 8, 4, 4  # a lane, a team's name over its lanes, between two teams, two lone ones
+ROW, HEAD, GAP, LONE_GAP, FOOT = 25, 25, 8, 4, 4  # a lane, a team's name over its lanes, between two teams, two lone ones
 ASKED = 26  # a question's own line under its lane
 FACE_R, REST_R, REST_STEP = 9.0, 7.5, 20.0  # the faces; those that rested, side by side
 CHIP_H = 24  # a line of lone ones that rested, by name
@@ -650,7 +650,7 @@ def about(lane: Lane, whose: str) -> Told:
         lines.append((f"“{second.words}”" if second.kind == "said" else second.words, False))
     facts = [row.text("project").strip(), row.text("model").strip().replace("·", " · "),
              f"context {row.share:.0%}" if row.share is not None else "", row.text("exit").strip(),
-             f"wrote {age}" if (age := row.text("active").strip()) else ""]
+             f"wrote {age} ago" if (age := row.text("active").strip()) else ""]
     lines.append((" · ".join(filter(None, facts)), False))
     return Told(whose, row.status + (f" · {row.since}" if row.since else ""), tuple(lines), lane.tint)
 

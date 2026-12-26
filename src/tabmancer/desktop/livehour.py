@@ -34,8 +34,9 @@ from ..lasthour import Away, Hour
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import bitfine, listdraw, listmotion, listrows, livelanes, look, poses
+from .facemotion import FaceMotion
 from .livelanes import NOTHING, SPANS, Block, Lane, Plan, Spot
-from .table import DEAF, FRAME_MS, SCROLL, TURNS, Table, bright, in_hidden
+from .table import DEAF, FRAME_MS, SCROLL, Table, bright, in_hidden
 
 CALM_STEP = 60.0  # seconds from one picture to the next with less motion
 TELLS = 300  # milliseconds the pointer rests before it is told something
@@ -49,7 +50,7 @@ NONE_HERE = "No open session among these: another project, or other words to fin
 LANDED = listmotion.FLIES + listmotion.FADES
 
 
-class LiveHour(QAbstractScrollArea):
+class LiveHour(FaceMotion, QAbstractScrollArea):
     """picked: the session picked now ('' for none); open_requested: one double-clicked; menu: the picked one's menu
     asked for, where on the screen; answer: a question's button clicked; spanned: another time to look back over;
     away_closed: the line of what you missed put away; bit_here: Bit stands in that line, or not any more."""
@@ -63,13 +64,7 @@ class LiveHour(QAbstractScrollArea):
     bit_here = Signal(bool)
     opened = Signal()  # it came in sight
 
-    # A face here holds itself, turns and is glad of a message as one in the List does: the same few lines.
-    draw_face = Table.draw_face
-    draw_notes = Table.draw_notes
-    squares_of = Table.squares_of
-    round_of = staticmethod(Table.round_of)
-    mail_of = Table.mail_of
-    tell_of = Table.tell_of
+    # Whose colour is whose, and which row has just changed, is as in the List: the same few lines.
     team_tint = Table.team_tint
     lone_tint = Table.lone_tint
     lit = Table.lit
@@ -984,7 +979,7 @@ class LiveHour(QAbstractScrollArea):
                 self.was = {}
             self.plan = self.plan_now()
             self.redraw()
-        busy = {key for key, (_, when) in self.turns.items() if now - when < TURNS + FRAME_MS / 1000}
+        busy = {key for key, (_, when) in self.turns.items() if now - when < poses.TURN + FRAME_MS / 1000}
         room = QRegion()
         for note in self.notes:
             busy |= {note.a, note.b}

@@ -36,6 +36,7 @@ from . import (
     openings,
     store,
     teams,
+    teamtints,
     toast,
     usage,
     wrapped,
@@ -644,7 +645,8 @@ class Engine:
         lines, cap = answer
         try:
             with teams.changing(UI_TRIES) as saved:  # made from the team as saved now, and saved, under the lock
-                fresh = handover.next_team(saved.get(team.name, team), lines, cap)
+                old = saved.get(team.name, team)
+                fresh = handover.next_team(old, lines, cap)
                 saved[fresh.name] = fresh
         except handover.HandoverError as error:
             self.state.kept_handovers.pop(team.name, None)
@@ -654,6 +656,7 @@ class Engine:
             front.say_note(Note(teams.not_saved_words(f"{team.name} is not handed over", error)
                                 + " h shows the handover again.", "warning", 10))
             return
+        teamtints.follow(fresh.name, old.created, fresh.created)
         self.state.kept_handovers.pop(team.name, None)
         front.adopt_team(fresh)
         front.open_team(fresh, handover.team_launches(fresh, lead, written))

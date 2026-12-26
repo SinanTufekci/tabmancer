@@ -525,11 +525,10 @@ class Crew(QScrollArea):
             self.hand_marks()
 
     def hand_marks(self) -> None:
-        """Every head's marks, by the order they join in: those of a team at work were there before."""
+        """Every head's marks, by the order they join in: those of a team at work were there before. And what each wears
+        by its work, as that is typed."""
         there = facemarks.BOOK.teams.get(self.team, ("", []))[1] if self.joins else []
-        names = [card.member.name for card in self.cards]
-        given = facemarks.handed(f"{self.team}/{who}" for who in [*there, *(n for n in names if n not in there)])
-        self.owns = {name: given[f"{self.team}/{name}"] for name in names}
+        self.owns = facemarks.crew_of(self.team, [card.member for card in self.cards], there)
         for card in self.cards:
             card.update()
 

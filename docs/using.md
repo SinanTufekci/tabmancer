@@ -148,12 +148,14 @@ simply be resumed.
 
 Each colour means one thing in the whole window, in Space, the List, the Board and the panels: red needs you
 (it wants your OK), white asks you a question, green is your turn (its reply is done and it waits for you), blue is
-at work, amber is work to continue (cut off, unanswered, at a limit), grey is done. The Board's **WAITING FOR YOU** lane holds
-all three that want you and says how many of them need you, a question counted too; its title is red only while one does. The
-picked card or row takes the accent colour. Under the projects, a legend says what their marks
+at work, amber is work to continue (cut off, unanswered, at a limit), grey is done. The picked card or row takes the accent colour. Under the projects, a legend says what their marks
 mean. (The terminal dashboard has your turn in red too, and calls that lane NEED YOU.)
-Beside each lane's number is what it counts: the open sessions by what they are doing,
-and the projects waiting for you or with work to continue. The top bar shows what the list is
+
+On the **Board** a team is one band across **Waiting for you** and **Open now**: on the left its members that want you, each with
+what it wants and for how long, on the right the others by their faces. A lone session is a band on the side it belongs
+to. Who has waited longest stands first, one that needs your OK before one that asks and that before one whose turn is over;
+a simple question has its answers there as buttons. **To continue** stands beside them, and **Done** is a shelf of small faces at the
+edge: a click opens it. Under each heading stands what it counts; a click on a number narrows the Board to it, and again shows all. The top bar shows what the list is
 narrowed to and how many sessions are ticked as pills.
 
 ## Keys
@@ -162,8 +164,8 @@ The menus name every key, in the groups `?` shows them in, and the key bar under
 shows the common ones. The Preview panel has a button for each key that works on the card you
 picked, in its words there: on a team's `s` reads "Start rest" and `x` "Close team", and with
 sessions ticked `Enter` reads "Open 2". `?` lists every key with what it does, and runs the one
-you pick with `Enter`; `Ctrl+K` finds one by a few words. A right-click on a card or a row lists
-what you can do with it. The terminal dashboard has the same keys, with a footer instead
+you pick with `Enter`; `Ctrl+K` finds one by a few words. A right-click on a face, a card or a row lists
+what you can do with it, with its face at the top; a line that can do nothing now is grey and says why. The terminal dashboard has the same keys, with a footer instead
 ([below](#the-terminal-dashboard)).
 
 | Key | Action |
@@ -172,7 +174,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `Ctrl+K` | in the window: find a command, a view, a team, a project or a session by its name, and run it |
 | `v` | in the window: from Space to the List, or back |
 | `[` | in the window: fold the projects and the tokens away, or bring them back |
-| `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` the next lane of the Board |
+| `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` on the Board: from the bands to To continue and Done |
 | `Space`, click `[ ]` | tick / untick a session; on a closed team's row, all its members |
 | `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team, its tab in the Team panel. The ones ticked by themselves after a restart are there for `Enter` and `w` alone: until you tick one yourself, every other key is for the row you are on |
 | `j` | go to the next open session that needs you (a question, a permission), the one that has waited longest first, again for the one after; when none does, the ones waiting for you |
@@ -239,7 +241,9 @@ bar above says what is shown, `Live only` or `All nodes`: a click adds the close
 with their eyes shut, or takes them away.
 
 - **A face** is round for Claude Code, square for Antigravity and six-sided for Codex, in its team's colour;
-  a lead is larger, with an antenna. Its eyes say what it is at: they look about while it works, open wide at a
+  a lead is larger, with a captain's hat. A member wears what it does, told from its name or from what it was given to do: a
+  helmet builds, goggles test, a magnifier reviews, a beret designs, a pencil writes, a felt hat does research, wings
+  speed things up, a headset runs and ships, a propeller cap works with data, a shield keeps it safe. Its eyes say what it is at: they look about while it works, open wide at a
   permission, one goes up at a question, they are half shut while it waits for you and closed while it rests,
   and crossed out when it stopped. It looks at a message that comes to it. Under its name
   stands what it is at in a word (`editing`, `testing`), or else its model; hover it for the whole of it
@@ -252,6 +256,9 @@ with their eyes shut, or takes them away.
   takes the whole team along, `Alt` the lead alone. Put one down on another and only the one under it goes aside,
   to the nearest free spot. A new member comes up near its lead and moves nobody. `Tidy up` in the ground's menu
   lays everyone out afresh, only when you ask.
+- A team has a colour of its own, one of twelve. To choose it, right-click one of its faces or its name and pick `Colour`:
+  the window shows the one under the pointer until you take it or go back with `Esc`. In New team it is the small face
+  beside the name. `Let tabmancer choose` gives the choice back.
 - To tidy one team quickly, hover one of its faces, click `Arrange` and pick a shape: ring, fan, tree, row, column, grid
   or a loose cloud. It takes that shape at once and is not held in it: drag anyone on from there. `As it was`, or
   `Ctrl+Z`, puts it back.

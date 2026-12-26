@@ -1,7 +1,7 @@
 """A session's face, the same in the Space, in a team's picture and on the Teams cards: a small head in its team's (or
 its own) colour, in its CLI's shape (round, square, six-sided), with marks of its own (facemarks), whose eyes say how
 it stands. At work they read, wide open they need your OK, one raised asks you something, half shut its turn is over and it waits for you, closed it
-rests, crossed out it stopped; a command in the background has them look aside. A lead has an antenna. Round it goes
+rests, crossed out it stopped; a command in the background has them look aside. A lead has a captain's hat, a member wears what it does (jobgear). Round it goes
 the state's ring in the head's own shape, in a gap of it the state's sign.
 
 All vectors in the painter's own units: sharp at any zoom, and nothing glows; the eyes of a small head are whole pixels
@@ -32,7 +32,7 @@ from PySide6.QtGui import (
 from .. import facemarks
 from ..facemarks import PLAIN as NOBODY
 from ..facemarks import Own
-from . import look, signs
+from . import jobgear, look, signs
 from .paint import ASK, ASK_PERIOD, NEEDS_PERIOD, clamp, ease_out, mixed, tinted
 from .poses import (
     Pose,
@@ -53,7 +53,7 @@ TURNING = ("working", "aside")  # their rings go round
 RING = 3.8  # the ring from the head, and a hexagon's corners a little more
 FACE, EYE, DOZE = "#0c0e13", "#eef4ff", "#9fb0c4"
 HOT, FULL, HIGH, HALF = "#e879c0", 0.85, 0.75, 0.5  # a context's colour and shares: nearly full, high, shown from
-PLAIN, STEM, TINY = 10.0, 6.5, 3.2  # a head smaller than this on the screen (pixels): eyes of whole pixels; no antenna; no eyes
+PLAIN, TINY = 10.0, 3.2  # a head smaller than this on the screen (pixels): eyes of whole pixels; no eyes
 KEPT = 200.0  # a moving head up to this size is a kept picture, turned and squashed
 MOST_KEPT = 48e6  # bytes of them
 NEW = 0.006  # seconds of a frame that may go on new ones (framed)
@@ -287,24 +287,37 @@ def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, al
         seen = r * math.hypot(t.m21(), t.m22())
     kept = (q is not None if kept is None else kept) and part >= 1 and PLAIN <= seen < KEPT
     gaze = gaze_at(q) if q is not None and state != "closed" else None
+    gear, work = geared(own, lead), state in jobgear.AT_WORK
+    turns = q is not None and gear != "" and seen >= PLAIN and before != "" and (before in jobgear.AT_WORK) != work and q.since < jobgear.LONG
+    puts: list[jobgear.Put] = []  # what it wears, where that moves; else it is in the picture
+    shaken = q.shaken if q is not None and gear in jobgear.SHAKES and abs(q.shaken) > 0.015 else 0.0
+    if q is not None and seen >= PLAIN and (turns or shaken or work and gear in jobgear.LOOPS):
+        puts = jobgear.WEAR[gear](cli, float(work), q.since if turns else 99.0, work, q.look_x, q.look_y, q.now)
+        puts = jobgear.shake(puts, shaken) if shaken else puts
+        gaze = None  # its eyes come after it
     if q is None:
         q = still(state, seen)
-    rests = state in ("idle", "closed")
     begin(p, at, r)
     hold(p, q)
-    if lead and seen >= STEM:  # only a lead has an antenna
-        draw_antenna(p, cli, base, under, rests, seen, alpha, q)
+    if puts:
+        jobgear.draw(p, puts, cli, base, second, seen, True, moving=True)
+    own = replace(own, top="" if puts else gear or own.top)
     if kept:
         t = p.combinedTransform()
         size = round(4 * math.hypot(t.m21(), t.m22()) / q.tall)  # its radius, in quarters of the screen's pixels
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.setOpacity(p.opacity() * clamp(alpha / 255.0))
-        size, picture = STAMPS.take((cli, tint, state, gaze, replace(own, top="") if lead else own), size)
-        p.drawPixmap(QRectF(-ROOM, -ROOM, 2 * ROOM, 2 * ROOM), picture, QRectF(0, 0, ROOM * size / 2, ROOM * size / 2))
+        size, picture = STAMPS.take((cli, tint, state, gaze, own), size)
+        room = room_of(own)
+        p.drawPixmap(QRectF(-room, -room, 2 * room, 2 * room), picture, QRectF(0, 0, room * size / 2, room * size / 2))
+        if puts:
+            jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
         p.restore()
         return gaze is not None
     p.setOpacity(p.opacity() * clamp(alpha / 255.0))
-    draw_head(p, cli, (base, top, under, lip, second), state, seen, own, lead, q)
+    draw_head(p, cli, (base, top, under, lip, second), state, seen, own, q)
+    if puts:
+        jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
     p.restore()
     return False
 
@@ -337,41 +350,14 @@ COOL = "#a9bde0"  # the lower edge of an eye
 EDGE = QColor(14, 17, 23, 190)  # the line round it
 
 
-def draw_antenna(p: QPainter, cli: str, base: str, under: str, rests: bool, seen: float, alpha: float, q: Pose) -> None:
-    """A lead's: it swings, so it is never in a kept picture."""
-    p.save()
-    p.setOpacity(p.opacity() * clamp(alpha / 255.0))
-    tip = QPointF(-0.30 + q.wag, -1.38 + 0.35 * abs(q.wag))
-    stem = QPainterPath(QPointF(-0.16, -0.86))
-    stem.quadTo(QPointF(-0.26, -1.12), tip)
-    if seen >= EDGED:
-        trace(p, stem, EDGE, 0.20)
-        p.setPen(NO)
-        p.setBrush(EDGE)
-        p.drawEllipse(tip, 0.225, 0.225)
-    trace(p, stem, under if rests or seen >= FINE else base, 0.12)
-    if seen >= FINE:  # what it stands on
-        foot = block(-0.17, {"claude": -0.985, "agy": -0.91, "codex": -1.0}[cli], 0.15, 0.075, 0.05)
-        trace(p, foot, EDGE, 0.07)
-        fill(p, foot, darker(base, 0.22))
-    lamp = mixed(base, "#ffffff", 0.55)
-    p.setPen(NO)
-    if seen >= EDGED:
-        for colour, x, y, wide, high in ((mixed(base, "#ffffff", 0.18), 0.0, 0.0, 0.175, 0.175), (lamp, -0.02, -0.025, 0.14, 0.14),
-                                         (white(90 if rests else 230), -0.055, -0.065, 0.045, 0.04)):
-            p.setBrush(colour)
-            p.drawEllipse(tip + QPointF(x, y), wide, high)
-    else:
-        p.setBrush(lamp)
-        p.drawEllipse(tip, 0.17, 0.17)
-    p.restore()
-
-
-def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen: float, own: Own, lead: bool, q: Pose) -> None:
+def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen: float, own: Own, q: Pose) -> None:
     """The head itself, in its own space: what it wears, its shell lit from the upper left in crisp planes, its glass."""
     base, top, _, lip, second = colours
     rests, plain, edged, fine = state in ("idle", "closed"), seen < PLAIN, seen >= EDGED, seen >= FINE
-    whole, wears = shape(cli), "" if lead else own.top
+    whole, wears = shape(cli), own.top
+    puts = jobgear.WEAR[wears](cli, float(state in jobgear.AT_WORK), 99.0, False, q.look_x, q.look_y, 0.0) if wears in jobgear.WEAR else []
+    if puts:
+        jobgear.draw(p, puts, cli, base, second, seen, True)
     if not plain:
         for one, rim in worn(cli, wears):
             if edged:
@@ -417,7 +403,18 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
         fill(p, beside(cli, "head", 0.022, 0.055), white(66 if rests else 150))
     if seen >= FINEST:
         draw_seams(p, cli, base, rests)
+    p.save()
     p.translate(q.look_x * 0.065, q.look_y * 0.05)
+    draw_glass(p, cli, (base, top, lip), state, seen, q.look_x)
+    p.restore()
+    if puts:
+        jobgear.draw(p, puts, cli, base, second, seen, False)
+
+
+def draw_glass(p: QPainter, cli: str, colours: tuple[str, str, str], state: str, seen: float, look_x: float) -> None:
+    """Its dark face, set into the head."""
+    base, top, lip = colours
+    rests, plain, edged, fine = state in ("idle", "closed"), seen < PLAIN, seen >= EDGED, seen >= FINE
     glass = visor(cli, plain)
     if plain:
         fill(p, glass, FACE)
@@ -440,7 +437,7 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
         fill(p, beside(cli, "glass", 0.0, 0.034), QColor(30, 38, 48))
         fill(p, beside(cli, "glass", 0.0, -0.028), QColor(40, 49, 62))
     if state != "closed":
-        for one, alpha in zip(slants(cli, round(9 * q.look_x)), (255, 150)):
+        for one, alpha in zip(slants(cli, round(9 * look_x)), (255, 150)):
             fill(p, one, QColor(58, 70, 88, alpha))
 
 
@@ -469,21 +466,42 @@ def draw_seams(p: QPainter, cli: str, base: str, rests: bool) -> None:
         trace(p, slot, dark(150), 0.012)
 
 
-ROOM = 1.4  # half as wide as a kept picture is, in heads: with its ears and what it wears
+def geared(own: Own, lead: bool) -> str:
+    """What it wears by its work, or as a lead; "" for one whose work is not known."""
+    return jobgear.LEAD if lead else own.top if own.top in jobgear.WEAR else ""
+
+
+ROOM, WIDE = 1.4, 1.72  # half as wide as a kept picture is, in heads: with its ears, and with what it wears by its work
+
+
+def room_of(own: Own) -> float:
+    return WIDE if own.top in jobgear.WEAR else ROOM
+
+
+def wearing(key: str, lead: bool) -> str:
+    """What this one wears by its work, or as a lead: a piece of jobgear.WEAR, or ""."""
+    return geared(facemarks.of(key), lead)
+
+
+def reach(key: str, lead: bool, turning: bool = False) -> float:
+    """How far a face goes with what it wears, in heads, for who paints only round it: a hat, also one in the air (turning:
+    its work began or ended a moment ago). 0 for one that wears nothing."""
+    return 0.0 if not wearing(key, lead) else 2.3 if turning else 1.66
 
 
 def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] | None, own: Own = NOBODY) -> QPixmap:
     """A head of size / 4 pixels and its face (gaze: and its eyes, looking there), standing straight, kept: only turning
     it costs."""
-    out = QPixmap(math.ceil(ROOM * size / 2), math.ceil(ROOM * size / 2))
+    room = room_of(own)
+    out = QPixmap(math.ceil(room * size / 2), math.ceil(room * size / 2))
     out.fill(Qt.GlobalColor.transparent)
     p = QPainter(out)
     try:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        middle, q = QPointF(ROOM * size / 4, ROOM * size / 4), Pose(look_x=gaze[0], look_y=gaze[1]) if gaze else Pose()
+        middle, q = QPointF(room * size / 4, room * size / 4), Pose(look_x=gaze[0], look_y=gaze[1]) if gaze else Pose()
         seen = max(PLAIN, size / 4)
         begin(p, middle, size / 4)
-        draw_head(p, cli, (*shades(tint, state), second_of(tint, state)), state, seen, own, False, q)
+        draw_head(p, cli, (*shades(tint, state), second_of(tint, state)), state, seen, own, q)
         p.restore()
         if gaze is not None:
             eyes(p, middle, size / 4, state, q=q, seen=seen, own=own)
@@ -803,14 +821,18 @@ def eyes(p: QPainter, at: QPointF, r: float, state: str, alpha: float = 255.0, *
         p.drawArc(QRectF(-s, 0.53 - s * 0.7, 2 * s, 1.4 * s), -20 * 16, -140 * 16)
     p.translate(q.look_x * 0.18, q.look_y * 0.13)
     was = EYES.get(before) if since < MORPH else None
-    kind = (own or facemarks.of(key)).eye
+    own = own or facemarks.of(key)
+    kind, near = own.eye, jobgear.eye_in(own.top, state, before, since)
     for k, one in enumerate(EYES.get(state, EYES["idle"])):
         if ink:
             one = replace(one, ink=ink)
         if was is not None:  # from one to the other through a half blink
             one = lidded(between(was[k], one, smooth(since / MORPH)), 1 - 0.55 * math.sin(math.pi * clamp(since / 0.30)))
         one = lidded(between(one, EYES["working"][k], awake), q.lid)
-        draw_open(p, own_eye(between(one, GLAD[k], q.glad), kind), alpha, kind == "square", seen >= FINE)
+        one = own_eye(between(one, GLAD[k], q.glad), kind)
+        if k and near > 1:  # behind its magnifier
+            one = replace(one, w=one.w * near, up=one.up * near, down=one.down * near, black=one.black * near)
+        draw_open(p, one, alpha, kind == "square", seen >= FINE)
     p.restore()
 
 
@@ -904,15 +926,12 @@ def draw_arcs(p: QPainter, at: QPointF, reach: float, colour: str, alpha: float,
     p.restore()
 
 
-def free(reach: float, lead: bool, sign: float) -> list[tuple[float, float]]:
-    """Where a ring goes: not through the antenna, nor through the sign on its shoulder."""
+def free(reach: float, sign: float) -> list[tuple[float, float]]:
+    """Where a ring goes: not through the sign on its shoulder."""
     gaps = []
     if sign:
         half = math.degrees((sign + 2.4) / reach)
         gaps.append((45 - half, 45 + half))
-    if lead:
-        half = math.degrees(4.6 / reach)
-        gaps.append((346 - half, 346 + half))
     out, start = [], 0.0
     for a, b in sorted(gaps):
         out.append((start, a))
@@ -927,29 +946,29 @@ def sign_size(state: str) -> float:
 
 
 @functools.lru_cache(maxsize=512)
-def ways_of(state: str, reach: float, size: float, lead: bool, sign: bool) -> tuple[tuple[int, int], ...]:
+def ways_of(state: str, reach: float, size: float, sign: bool) -> tuple[tuple[int, int], ...]:
     """The parts of a ring that are drawn (free), in whole degrees, the one over the top in one piece."""
-    ways = [(round(a), round(b)) for a, b in free(reach, lead, sign_size(state) * size if sign else 0.0)]
+    ways = [(round(a), round(b)) for a, b in free(reach, sign_size(state) * size if sign else 0.0)]
     return ((ways[-1][0], ways[0][1] + 360), *ways[1:-1]) if len(ways) > 1 else ALL_ROUND
 
 
 def track(p: QPainter, at: QPointF, reach: float, state: str, alpha: float = 255.0, size: float = 1.0, *,
-          cli: str = "claude", lead: bool = False, sign: bool = True) -> None:
+          cli: str = "claude", sign: bool = True) -> None:
     """Under the arc of one at work, all the way round it: this does not turn."""
     if state == "working":
-        ways = ways_of(state, reach, size, lead, sign)
+        ways = ways_of(state, reach, size, sign)
         draw_arcs(p, at, reach, look.BLUE, 0.22 * alpha, 1.2 * size, arcs(cli, ways, ways))
 
 
 def ring(p: QPainter, at: QPointF, reach: float, state: str, alpha: float = 255.0, now: float | None = None,
-         size: float = 1.0, *, cli: str = "claude", lead: bool = False, sign: bool = True) -> None:
+         size: float = 1.0, *, cli: str = "claude", sign: bool = True) -> None:
     """The state's ring, in its head's shape: an arc for one at work, dashes for a command in the background, else whole.
     now: the first two go round, without the track, which stands (None: they stand, with it). sign: with a gap for it."""
     if state not in STATES:
         return
     if now is None:
-        track(p, at, reach, state, alpha, size, cli=cli, lead=lead, sign=sign)
-    ways = ways_of(state, reach, size, lead, sign)
+        track(p, at, reach, state, alpha, size, cli=cli, sign=sign)
+    ways = ways_of(state, reach, size, sign)
     if state == "working":
         turn = 0 if now is None else int(signs.phase_at(now))
         parts, width, much = ((turn, turn + 100),), 1.9, 1.0
@@ -1002,10 +1021,10 @@ def badge(p: QPainter, at: QPointF, r: float, state: str, mark: str = "", alpha:
     p.restore()
 
 
-def bar_box(at: QPointF, r: float, lead: bool) -> QRectF:
-    """Where the context's bar goes: over the head, over a lead's antenna."""
+def bar_box(at: QPointF, r: float, lead: bool, tall: bool = False) -> QRectF:
+    """Where the context's bar goes: over the head, over a lead's hat, and a member's (tall)."""
     wide = max(20.0, r * 2.0)
-    return QRectF(at.x() - wide / 2, at.y() - r - (18.1 if lead else 10.1), wide, 2.6)
+    return QRectF(at.x() - wide / 2, at.y() - r - (18.1 if lead else 13.0 if tall else 10.1), wide, 2.6)
 
 
 def bar(p: QPainter, box: QRectF, share: float, tint: str, alpha: float) -> None:
