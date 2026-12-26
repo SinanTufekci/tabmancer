@@ -367,3 +367,16 @@ def test_switching_the_usual_account_frees_no_session_of_the_second_folder(two_f
     kept, at = actions.limited_now(found, {ONE: "a@example.com"}, "c@example.com", now, accounts.same)
     assert at == {ONE, TWO} and kept == {ONE: "a@example.com"}
     assert found[ONE].signed_in_again and not found[TWO].signed_in_again
+
+
+def test_the_limits_are_kept_with_only_the_second_folder_signed_in(two_folders, monkeypatch):
+    from tabmancer import engine
+
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", two_folders.work, "#3B82F6")])
+    _write_claude_json(two_folders.work, "b@example.com")
+    accounts.claude_file().unlink()  # signed out of the usual one
+    recorded: list = []
+    monkeypatch.setattr(usage, "record", lambda limits, account="": recorded.append(account))
+    account = store._primary_claude_account()
+    assert accounts.claude() is None and account.email == "b@example.com"
+    assert engine.read_usage(True, account) and recorded == [account.key]

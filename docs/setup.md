@@ -200,11 +200,16 @@ differs:
 Codex and Antigravity keep no list of what is open, so tabmancer works it out from their own files
 and processes, every two seconds, as for Claude Code.
 
-- **Codex.** A session is open while a running Codex has its session file open. This assumes that
-  Codex keeps that file open while it waits at its prompt, which has not been checked against a
-  running Codex yet. If it does not, a session shows as open only while it is at work, up to 90
-  seconds after its last write. This is asked of Windows; on Linux and macOS a session is open while
-  its id is on a Codex command line, or while it is at work.
+- **Codex.** A session is open while a running Codex has its session file open, which it has for as
+  long as the session runs (seen with Codex 0.166 on Windows, for a team's member). This is asked of
+  Windows; on Linux and macOS a session is open while its id is on a Codex command line, or while it
+  is at work, up to 90 seconds after its last write.
+  Codex writes nothing down when it stops to ask for your OK. tabmancer says *needs your OK* when a
+  call is not back some seconds after it had to be: at once for an edit or a team message, by the
+  time Codex gave it for a command. So it says it 5 to 15 seconds late (more for a command that was
+  given longer), and it can stay for some seconds after you answered. For another tool, which may run
+  for any time, it goes on saying *working*. `tabmancer codex-hooks install` lets Codex say it
+  itself, at once and for every tool (see [Codex members](teams.md#codex-members)).
 - **Antigravity.** A conversation is open while a running `agy` has it loaded. `agy` can leave that
   mark behind when it is killed; on Windows, tabmancer then asks which process has the conversation
   open, and shows it as closed when none has. One you go back to with `/resume` in an `agy` that is

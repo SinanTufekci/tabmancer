@@ -302,9 +302,10 @@ tabmancer agy-plugin remove     # agy plugin uninstall, the allow entries it add
 
 `agy` asks before every MCP tool call. A hook can't turn that off; only `agy`'s own allow list can. So the install adds the five team tools, `mcp(tabmancer_tabmancer/team_send)`, `team_inbox`, `team_wait`, `team_who` and `team_status`, to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`. It never adds `team_request`, so a lead's start or add is still asked of you. The install adds only the entries that are missing and leaves everything else in the file as it was. If the file can't be read as JSON, it installs nothing and says why. The entries hold for every `agy` session, which does no harm: these tools only touch tabmancer's team bus, and outside a team they say so and do nothing. `remove` takes away the entries the install added. Entries you allowed yourself in a tab stay. `tabmancer doctor` and `agy-plugin status` name any team tool `agy` will still ask for.
 
-The plugin has two parts, and both leave `agy` sessions outside a tabmancer team alone:
+The plugin has three parts, and all of them leave `agy` sessions outside a tabmancer team alone:
 
 - **The tools above**, as an MCP server that takes the member from the environment `agy` passes on. The member's role tells it so. Waiting stays with the background listen.
+- **A mail hook**, run before each time `agy` asks its model: a member that works without a listen gets its messages there, between two steps, instead of when its turn ends. While its listen runs, the listen brings them. A subagent never gets its member's messages. Written after `agy`'s documentation; not yet seen at work.
 - **A Stop hook**, run when each turn ends:
   - If the turn failed on quota (`RESOURCE_EXHAUSTED … Resets in 4h7m`), it notes the model as out until then, so the next pick skips it.
   - If messages arrived for the member during the turn, it sends the member round once more with them, marking them read only once they are out. It does this at most 3 times in a row, so a message that keeps being ignored cannot loop.
@@ -312,9 +313,9 @@ The plugin has two parts, and both leave `agy` sessions outside a tabmancer team
   - The hook never waits.
   - Seen at work with `agy` 1.5.15 (2026-11-23): a message sent in the middle of a turn was handed over when the turn ended, and the member answered it.
 
-#### Codex members (not tested)
+#### Codex members
 
-This part has not been tried against a real Codex session yet. The command line, the delivery with `codex queue` and the way the member's thread is found follow Codex's `--help`, not a session that ran. A member tagged `@codex` runs Codex (`rev: reviews diffs @codex`), and needs a Codex subscription of its own. tabmancer never adds a Codex member by itself, and a lead can add one only to a team that already has one. The router does not pick models for it: Codex runs its default model unless the member names one of its OpenAI models as a tag. A Claude or Gemini model on a Codex member is left out.
+Tried with Codex 0.166 on Windows, one member for some minutes; macOS and Linux, and bringing a closed member back, have not been. A member tagged `@codex` runs Codex (`rev: reviews diffs @codex`), and needs a Codex subscription of its own. tabmancer never adds a Codex member by itself, and a lead can add one only to a team that already has one. The router does not pick models for it: Codex runs its default model unless the member names one of its OpenAI models as a tag. A Claude or Gemini model on a Codex member is left out.
 
 A Codex member gets the bus as MCP tools for its session alone, with `-c` overrides on its command line, so nothing is written to Codex's own config. The tool timeout is raised too: Codex's default is shorter than a `team_wait`.
 
@@ -324,9 +325,19 @@ codex -c "mcp_servers.tabmancer.command='tabmancer'" \
       -c "mcp_servers.tabmancer.tool_timeout_sec=3600"
 ```
 
-Codex has no background command that wakes an idle session. Instead, the member's `tabmancer team run` wrapper watches the bus and puts each message into the member's thread with `codex queue --thread <id> --message <text> --resume`. The thread is the Codex session whose first prompt carries the member's `[tabmancer:<team>-<member>]` tag. A batch too long for one command line goes as a note to read the messages with `team_inbox`. A message counts as read only once `codex queue` has taken it. What happened last (`delivery: queued`, `codex queue failed ...`) shows after the member in `tabmancer team who` and in the `team_who` and `team_status` tools, while its wrapper runs.
+Codex has no background command that wakes an idle session. Instead, the member's `tabmancer team run` wrapper watches the bus and puts each message into the member's thread with `codex queue --thread <id> --message <text> --resume`. An open tab takes it within some ten seconds, or as soon as its turn ends. The thread is the Codex session whose first prompt carries the member's `[tabmancer:<team>-<member>]` tag. A batch too long for one command line goes as a note to read the messages with `team_inbox`. A message counts as read only once `codex queue` has taken it. What happened last (`delivery: queued`, `codex queue failed ...`) shows after the member in `tabmancer team who` and in the `team_who` and `team_status` tools, while its wrapper runs.
 
-A Codex member's role names only the tools, never a `tabmancer team` command: those may not reach the bus or tabmancer from Codex's sandbox. A Codex member sends with `team_send`. A Codex lead also brings closed members back, and adds members when the team is its to make, with `team_request`. Codex may ask you to approve that call in the lead's tab.
+A Codex member's role names only the tools, never a `tabmancer team` command: those may not reach the bus or tabmancer from Codex's sandbox. A Codex member sends with `team_send`. A Codex lead also brings closed members back, and adds members when the team is its to make, with `team_request`. Codex asks you in the member's tab before each call of these tools, unless you pick one of its longer answers there (this session, always).
+
+A message that comes while the member works waits for its turn to end. Two hooks for Codex change that, and tell tabmancer at once when Codex asks for your OK. They are not tried in a running Codex yet, and off until you install them:
+
+```bash
+tabmancer codex-hooks install    # two entries in hooks.json in Codex's folder, beside your own
+tabmancer codex-hooks status
+tabmancer codex-hooks remove     # takes them out again
+```
+
+Codex runs them only after you say yes to both in its own `/hooks`. After each tool, one gives a team member its unread messages, inside the turn that runs. The other notes that Codex asks, and what for; it never answers for you. They run in every Codex session, some 0.1 seconds after each tool, and hand messages only to a team's member.
 
 To use the tools in a Codex session you started yourself, `codex mcp add tabmancer -- tabmancer mcp --team shop --member qa` keeps the server for every session instead. Set `tool_timeout_sec` under `[mcp_servers.tabmancer]` in Codex's config then.
 

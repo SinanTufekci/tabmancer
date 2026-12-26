@@ -181,7 +181,7 @@ def checks() -> list[Result]:
 
 def agy_plugin_check() -> Result | None:
     """Whether agy members of tabmancer teams have the plugin (the bus as tools, messages handed
-    over when a turn ends): its version, whether agy has it turned on, and offered, never installed
+    over at work and when a turn ends): its version, whether agy has it turned on, and offered, never installed
     from here, since it changes agy's plugins. None when agy is not installed, or when the plugin is
     missing and no team has an agy member to want it."""
     from . import __version__, agyplugin

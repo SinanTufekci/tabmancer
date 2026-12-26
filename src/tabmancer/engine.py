@@ -358,12 +358,13 @@ def read_usage(acts: bool, before: accounts.Account | None) -> list[usage.Limit]
     """The plan limits, read off the UI thread (claude -p /usage: seconds), for Engine.usage. It keeps no
     state. The one that acts reads and records them (the stats chart and the forecast); one that watches
     takes its last reading while fresh (one claude -p, not two) and records nothing, or they would count
-    twice. before: the account signed in as the reading started; signed in with another meanwhile,
-    whose limits these are is not known: None, dropped (the switch reads them again, signed_in)."""
+    twice. before: the account signed in as the reading started (store._primary_claude_account: the
+    second folder's where only that one is signed in); signed in with another meanwhile, whose limits
+    these are is not known: None, dropped (the switch reads them again, signed_in)."""
     if not acts:
         return store.watched_limits(before)
     limits = usage.read_all()  # Codex's too, when it is turned on
-    after = accounts.claude()
+    after = store._primary_claude_account()
     if (before.key if before else None) != (after.key if after else None):
         return None
     usage.record(limits, account=after.key if after else "")

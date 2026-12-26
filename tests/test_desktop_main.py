@@ -2633,24 +2633,25 @@ def test_esc_puts_an_empty_search_away_before_it_closes_the_window(qapp, window,
     shown.apply_workspace("canvas", save=False)
     shown.canvas.set_mode("space")
     closed, field = [], shown.canvas.top_hud.search_input
-    monkeypatch.setattr(shown, "close", lambda: closed.append(True))
-    shown.find_words()
-    qapp.processEvents()
-    assert field.isVisible()
-    shown.back()
-    assert closed == [] and not field.isVisible()
-    shown.activateWindow()
-    assert QTest.qWaitForWindowActive(shown)  # only an active window's fields hear that the keys go
-    shown.find_words()
-    field.clearFocus()  # as a click on the ground does: it folds by itself
-    assert not field.isVisible()
-    shown.canvas.top_hud.open_search()
-    field.setText("login")
-    shown.back_to_board()
-    shown.back()
-    assert closed == [] and not field.isVisible() and shown.words == ""
-    shown.back()
-    assert closed == [True]
+    with monkeypatch.context() as only_here:  # the window has to close for real before it is let go
+        only_here.setattr(shown, "close", lambda: closed.append(True))
+        shown.find_words()
+        qapp.processEvents()
+        assert field.isVisible()
+        shown.back()
+        assert closed == [] and not field.isVisible()
+        shown.activateWindow()
+        assert QTest.qWaitForWindowActive(shown)  # only an active window's fields hear that the keys go
+        shown.find_words()
+        field.clearFocus()  # as a click on the ground does: it folds by itself
+        assert not field.isVisible()
+        shown.canvas.top_hud.open_search()
+        field.setText("login")
+        shown.back_to_board()
+        shown.back()
+        assert closed == [] and not field.isVisible() and shown.words == ""
+        shown.back()
+        assert closed == [True]
 
 
 def test_space_counts_every_session_after_live_which_counts_the_open_ones(qapp, window):
@@ -2683,7 +2684,7 @@ def test_bit_says_at_the_start_that_an_installed_cli_is_off_but_never_over_the_d
         shown = window()
         shown.demo, shown.engine.state.acts = demo_on, True
         said = []
-        monkeypatch.setattr(shown.front, "show_bit", lambda bit, said=said: said.append(bit.words))
+        monkeypatch.setattr(shown.front, "put", lambda bit, kind="", said=said: said.append(bit.words))
         read(qapp, shown)
         assert len(asked) == times and ("Codex is installed but off here" in said) == bool(times)
 

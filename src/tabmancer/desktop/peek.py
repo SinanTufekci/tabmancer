@@ -32,6 +32,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, S
 from PySide6.QtGui import (
     QBitmap,
     QColor,
+    QContextMenuEvent,
     QFont,
     QFontMetrics,
     QGuiApplication,
@@ -43,10 +44,10 @@ from PySide6.QtGui import (
     QRegion,
     QScreen,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QMenu, QWidget
 
 from .. import bitart, bitmoves
-from . import bitacts, bitbody, bitfine, bitpet, faces, look, peeknews
+from . import bitacts, bitbody, bitfine, bitpet, bitsays, bitspeech, look, peeknews
 from .bitacts import ease, eyes, hang, mix, reach
 from .peeknews import Say, Who
 
@@ -72,7 +73,10 @@ QUIET = (1, 2, 3, 4, 7)  # SHQueryUserNotificationState: not present (locked, a 
 # a full-screen Direct3D app, presentation mode, a full-screen Store app: no Bit by the clock
 ON_TOP = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
           | Qt.WindowType.WindowDoesNotAcceptFocus | Qt.WindowType.NoDropShadowWindowHint)
-INK, SOFT, LINE, LIT = "#f0f0f3", "#a9adb6", "#3a3a44", "#2f2f39"
+CARD_SOFT, CARD_LINE, CARD_LIT = bitspeech.SOFT, "#d3cdc1", "#e2dccf"  # on its card's cream: quiet words, a line, the row under the pointer
+ROW, TAIL, RIM = 31, 9, 3  # pixels of its card: a row, its tail under it, and round it all
+UNDER = TAIL + 2 * RIM  # its tail with its last square and its rim
+LEAST, MOST = 190, 300  # how wide a card with rows is
 DONE_EDGE, STOP_EDGE = "#3f8f5f", "#6b5a34"
 NO_PEN = Qt.PenStyle.NoPen
 
@@ -149,6 +153,7 @@ class Bubble(QWidget):
         self.wanted = False
         self.much = 0.0  # how far it has come into sight
         self.lit = -1  # the row under the pointer
+        self.point = 0  # where its tail is across it
 
     def letters(self, size: int, bold: bool = False) -> QFont:
         font = QFont(self.font())
@@ -157,16 +162,34 @@ class Bubble(QWidget):
         return font
 
     def room(self, what: Say) -> tuple[int, int]:
+        """How wide and high its body is, its tail not counted."""
         if what.rows:
-            return 232, 9 + 31 * len(what.rows) + (19 if what.foot else 0)
-        title = QFontMetrics(self.letters(12, not what.small)).horizontalAdvance(what.title)
+            return self.across(what), 10 + ROW * len(what.rows) + (19 if what.foot else 0)
+        title = QFontMetrics(self.letters(12, True)).horizontalAdvance(what.title)
         if what.small:
-            return title + 18, 26
-        wide = max(title, QFontMetrics(self.letters(11)).horizontalAdvance(what.words)) + 24
-        return max(150, wide), 40 + (9 if what.share is not None else 0)
+            return title + 24, 28
+        wide = max(title, QFontMetrics(self.letters(11)).horizontalAdvance(what.words)) + 26
+        return max(150, wide), 42 + (9 if what.share is not None else 0)
 
-    def say(self, what: Say | None, right: int = 0, foot: int = 0, left: bool = False, free: QRect | None = None) -> None:
-        """This, its lower right corner there (left: its lower left one), inside the free area; None: it goes."""
+    def across(self, what: Say) -> int:
+        """As wide as its rows' words need, in bounds."""
+        most = 0
+        for who in what.rows:
+            how, wants, code = peeknews.wanted(who.words)
+            title = QFontMetrics(self.letters(12, True)).horizontalAdvance(f"{who.name} {how}")
+            most = max(most, title, QFontMetrics(self.code() if code else self.letters(11)).horizontalAdvance(wants))
+        return max(LEAST, min(MOST, most + 38 + 14 + (70 if self.takes_clicks else 0)))
+
+    @staticmethod
+    def code() -> QFont:
+        font = look.font(8)
+        font.setPixelSize(11)
+        return font
+
+    def say(self, what: Say | None, right: int = 0, foot: int = 0, left: bool = False, free: QRect | None = None,
+            bit: int | None = None) -> None:
+        """This, its lower right corner there (left: its lower left one), inside the free area, its tail over bit (where Bit
+        is across the screen; none: over the middle of its own); None: it goes."""
         self.wanted = what is not None
         if what is None:
             return
@@ -174,9 +197,10 @@ class Bubble(QWidget):
         x = right if left else right - wide
         if free is not None:
             x = max(free.left() + 4, min(free.right() - 3 - wide, x))
-        self.setGeometry(x, foot - high, wide, high + 7)  # 7: it comes up into its place
-        if what != self.what:
-            self.what, self.lit = what, -1
+        self.setGeometry(x - RIM, foot - high - RIM, wide + 2 * RIM, high + UNDER + RIM)
+        point = (bit if bit is not None else x + wide // 2) - self.x()
+        if what != self.what or point != self.point:
+            self.what, self.lit, self.point = what, -1, point
             self.update()
 
     def step(self, at_once: bool = False) -> bool:
@@ -200,44 +224,55 @@ class Bubble(QWidget):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        k = ease(self.much)
         p.setOpacity(ease(self.much * 1.4))
-        p.translate(0, 7 * (1 - ease(self.much)))
-        self.draw(p, self.what, self.width(), self.height() - 7)
+        tip = QPointF(self.point, self.height() - 2 * RIM)  # it grows out of Bit, as in the window
+        p.translate(tip)
+        p.scale(0.25 + 0.75 * k, 0.25 + 0.75 * k)
+        p.translate(-tip)
+        self.draw(p, self.what, self.width() - 2 * RIM, self.height() - RIM - UNDER)
         p.end()
 
-    def words(self, p: QPainter, x: float, y: float, words: str, size: int, ink: str, wide: float, *, bold: bool = False) -> None:
-        font = self.letters(size, bold)
+    def words(self, p: QPainter, x: float, y: float, words: str, size: int, ink: str, wide: float, *, bold: bool = False,
+              code: bool = False) -> None:
+        font = self.code() if code else self.letters(size, bold)
         p.setFont(font)
         p.setPen(QColor(ink))
         cut = QFontMetrics(font).elidedText(words.replace("\n", " "), Qt.TextElideMode.ElideRight, int(wide))
         p.drawText(QRectF(x, y, wide + 2, size * 1.5), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, cut)
 
     def draw(self, p: QPainter, what: Say, wide: int, high: int) -> None:
-        box(p, QRectF(0, 0, wide, high), look.RADIUS, look.PANEL, what.tone or LINE)
+        bitspeech.fill(p, bitspeech.pixels(QRect(RIM, RIM, wide, high), QPointF(self.point, RIM + high + TAIL)))
+        p.translate(RIM, RIM)
         if what.small:
-            self.words(p, 9, 4, what.title, 12, INK, wide - 16)
+            self.words(p, 12, 5, what.title, 12, bitspeech.on_cream(what.tone or CARD_SOFT), wide - 20, bold=True)
             return
         for i, who in enumerate(what.rows):
-            y = 5 + 31 * i
+            y = 5 + ROW * i
             if i == self.lit:
-                box(p, QRectF(4, y, wide - 8, 30), look.RADIUS_SMALL, LIT)
-            at, r = QPointF(20, y + 15.5), 9.5
-            faces.head(p, at, r, who.cli, who.tint or SOFT, who.state, lead=who.lead, seen=r * 1.5, key=who.key)
-            faces.eyes(p, at, r, who.state, seen=r * 1.5, key=who.key)
+                p.fillRect(QRectF(4, y, wide - 8, ROW - 1), QColor(CARD_LIT))
+            bitspeech.head(p, QPointF(20, y + 15.5), 9.5, who)
             side = 74 if i == self.lit else 0
-            self.words(p, 38, y, who.name, 12, INK, wide - 48 - side, bold=True)
-            self.words(p, 38, y + 13.5, who.words, 11, SOFT, wide - 48)
+            how, wants, code = peeknews.wanted(who.words)
+            bold = QFontMetrics(self.letters(12, True))
+            tail = min(bold.horizontalAdvance(how), wide - 52 - side)
+            name = min(bold.horizontalAdvance(who.name), max(24, wide - 52 - side - tail - 4))
+            self.words(p, 38, y, who.name, 12, bitspeech.on_cream(who.tint) if who.tint else bitspeech.INK, name, bold=True)
+            tone = bitspeech.INK if who.state == "asks" else bitspeech.on_cream(look.RED)
+            self.words(p, 38 + name + 4, y, how, 12, tone, tail, bold=True)
+            if wants:
+                self.words(p, 38, y + 14, wants, 11, CARD_SOFT, wide - 50, code=code)
             if side:
-                self.words(p, wide - 78, y + 0.5, "open its tab", 11, look.BLUE, 70)
+                self.words(p, wide - 78, y + 0.5, "open its tab", 11, bitspeech.on_cream(look.BLUE), 70)
         if what.foot:
-            p.fillRect(QRectF(8, high - 21, wide - 16, 1), QColor(look.LIFTED))
-            self.words(p, 11, high - 19.5, what.foot, 11, SOFT, wide - 22)
+            p.fillRect(QRectF(10, high - 22, wide - 20, 1), QColor(CARD_LINE))
+            self.words(p, 12, high - 20.5, what.foot, 11, CARD_SOFT, wide - 24)
         if what.title:
-            self.words(p, 11, 3, what.title, 12, INK, wide - 20, bold=True)
-            self.words(p, 11, 18.5, what.words, 11, SOFT, wide - 20)
+            self.words(p, 12, 4, what.title, 12, bitspeech.on_cream(what.tone) if what.tone else bitspeech.INK, wide - 22, bold=True)
+            self.words(p, 12, 19.5, what.words, 11, CARD_SOFT, wide - 22)
         if what.share is not None:
-            p.fillRect(QRectF(11, 38, wide - 22, 4), QColor(look.TRACK))
-            p.fillRect(QRectF(11, 38, (wide - 22) * what.share, 4), QColor(look.AMBER))
+            p.fillRect(QRectF(12, 39, wide - 24, 4), QColor(CARD_LINE))
+            p.fillRect(QRectF(12, 39, (wide - 24) * what.share, 4), QColor(bitspeech.on_cream(look.AMBER)))
 
 
 class Listing(Bubble):
@@ -252,8 +287,8 @@ class Listing(Bubble):
         self.setMouseTracking(True)
 
     def row(self, at: QPointF) -> int:
-        i = int((at.y() - 5) // 31)
-        return i if self.what is not None and 0 <= i < len(self.what.rows) and 0 <= at.x() < self.width() else -1
+        i = int((at.y() - RIM - 5) // ROW)
+        return i if self.what is not None and 0 <= i < len(self.what.rows) and RIM <= at.x() < self.width() - RIM else -1
 
     def event(self, event: QEvent) -> bool:
         if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
@@ -281,6 +316,8 @@ class Peek(QWidget):
     forward = Signal()  # a click on Bit: the window in front again
     opened = Signal(str)  # a click on one that needs you: its tab
     home = Signal(bool)  # the window is back and Bit gone from here: whether it was seen to go
+    names_asked = Signal()  # Names at the taskbar flipped in its menu
+    says_changed = Signal(bool)  # what it speaks of flipped there; whether that is kept
     wrapped = Signal()  # a click while it holds the week's present: the window, and Wrapped
 
     def __init__(self, accent: str, seed: int | None = None) -> None:
@@ -288,12 +325,14 @@ class Peek(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("Bit")
-        self.accent = bitpet.rgb(accent)
+        self.accent, self.menu_look = bitpet.rgb(accent), look.sheet(accent)
+        self.menu: QMenu | None = None
         self.rng = random.Random(seed)
         self.time: Callable[[], float] = time.monotonic
         self.clock: Callable[[], datetime] = datetime.now
         self.way, self.motion = "pixels", "full"
         self.names = False  # who needs you and what for may stand over other programs (peeknews.names_on)
+        self.offs = bitsays.offs()  # what it does not speak of
         self.away = False  # the window minimised or in the tray, Bit's panel open (the window says)
         self.screen_now: QScreen | None = None  # the window's screen, where its taskbar is
         self.left = False  # Bit at the free area's left end (a taskbar on the left)
@@ -333,6 +372,7 @@ class Peek(QWidget):
         self.watch.timeout.connect(self.place)
         if (app := QGuiApplication.instance()) is not None:
             app.screenRemoved.connect(self.screen_gone)
+            app.applicationStateChanged.connect(self.program_left)
 
     # --- what it is told -------------------------------------------------------------------------
 
@@ -347,6 +387,7 @@ class Peek(QWidget):
         if {who.session for who in needs} - {who.session for who in self.needs}:
             self.newest = self.time()
         self.needs, self.names, self.busy_ones = needs, names, set(working)
+        self.offs = bitsays.offs()
 
     def set_mood(self, working: int, waiting: int) -> None:
         """What the sessions do: one needing you, it climbs up and calls; nobody any more, a nod and back down."""
@@ -485,6 +526,8 @@ class Peek(QWidget):
         self.step()
 
     def out_of_sight(self) -> None:
+        if self.menu is not None:
+            self.menu.close()
         for timer in (self.ticker, self.nudger, self.linger):
             timer.stop()
         self.flight, self.leaving, self.on_it = None, False, False
@@ -663,8 +706,10 @@ class Peek(QWidget):
         free = (self.screen_now or QGuiApplication.primaryScreen()).availableGeometry()
         out = bitpet.SPRITE_W // 2 + NOTE_OUT
         where = (spot.x() - out if self.left else spot.x() + out, spot.y() - (CARD_UP if self.part != "stopped" else CARD_UP - 14),
-                 self.left, free)
+                 self.left, free, spot.x())
         shown = self.says(now)
+        if shown is not None and self.offs & {shown.kind, bitsays.CLOCK}:
+            shown = None  # not spoken of: Bit's own moves alone
         listed = None
         if self.on_it and (shown is None or self.part == "needs"):
             listed = (peeknews.needs_say(self.waiting, self.needs, look.RED, names=self.names, short=False) if self.part == "needs"
@@ -742,6 +787,43 @@ class Peek(QWidget):
             event.ignore()
             return
         (self.wrapped if self.part == "week" else self.forward).emit()
+
+    def build_menu(self) -> QMenu:
+        """A right click on it: the window, what it speaks of, and whether names stand here."""
+        menu = QMenu(self)
+        menu.setStyleSheet(self.menu_look)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.addAction("Open tabmancer").triggered.connect(lambda: self.forward.emit())
+        menu.addSeparator()
+        bitpet.speech_menu(menu.addMenu("Speech"), self.flipped)
+        names = menu.addAction("Names at the taskbar")
+        names.setCheckable(True)
+        names.setChecked(self.names)
+        names.triggered.connect(lambda: self.names_asked.emit())
+        return menu
+
+    def flipped(self, saved: bool) -> None:
+        self.offs = bitsays.offs()
+        self.says_changed.emit(saved)
+        if self.isVisible() and not self.leaving:
+            self.step()
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if self.leaving or not self.on_bit(event.pos()):
+            event.ignore()
+            return
+        self.unpoint()  # not its list too
+        self.menu = self.build_menu()
+        self.menu.aboutToHide.connect(self.menu_gone)
+        self.menu.popup(event.globalPos())
+        self.menu.activateWindow()  # Bit's window never has the focus: a click in another program closes it (program_left)
+
+    def menu_gone(self) -> None:
+        self.menu = None
+
+    def program_left(self, state: Qt.ApplicationState) -> None:
+        if self.menu is not None and state != Qt.ApplicationState.ApplicationActive:
+            self.menu.close()
 
     # --- drawn -----------------------------------------------------------------------------------
 

@@ -1,13 +1,13 @@
-"""tabmancer's Antigravity plugin: the team bus as MCP tools and a Stop hook, for agy members.
+"""tabmancer's Antigravity plugin: the team bus as MCP tools and two hooks, for agy members.
 
 agy reads neither a workspace's MCP config nor its hooks for a fresh folder; a plugin it has
 installed (`agy plugin install <folder>`, copied to ~/.gemini/config/plugins/<name>) it does, for
 every session. Installing it changes agy's global state, so it is a step of its own, never done
 silently: `tabmancer agy-plugin install`, undone by `tabmancer agy-plugin remove`.
 
-Both parts run in every agy session, team or not, and both get agy's environment: a member that
+All parts run in every agy session, team or not, and both get agy's environment: a member that
 `tabmancer team run` started has TABMANCER_TEAM and TABMANCER_MEMBER, anything else has neither
-and is left alone (the tools say it is not a team session; the hook does nothing).
+and is left alone (the tools say it is not a team session; the hooks do nothing).
 
 agy asks before every MCP tool call, and a PreToolUse hook answering "allow" does not change that
 (agy 1.5.15, the 2026-11-23 retest: the hook ran, its reason is in the step, the prompt came all
@@ -28,7 +28,17 @@ The Stop hook (`python -I -m tabmancer.agyplugin hook`, after every agy turn):
   task. The hook finds the listen's line for each ('[12:41:59 from lead]: <text>', teambus.header)
   in the member's agy transcript and marks those read instead. With no transcript to look in, it hands
   everything over and says some may have come already.
-It imports only the standard library until it knows it has something to do.
+
+The mail hook (PreInvocation: `... hook mail`, before each time agy asks its model): a member at work without a
+listen gets what waits for it right there, as a system message between two steps (injectSteps). While its listen
+runs nothing is done: agy itself shows a finished listen between two steps (in the transcripts of 23 members'
+conversations, 2026-12-26: 7 s in the middle), but a member that took its message works on without one, and what
+came then waited for the turn's end, minutes or hours. It says nothing where it cannot tell what a listen showed:
+the Stop hook has it then. Built from agy's documentation, not yet seen at work.
+
+A subagent has its member's environment too: no hook gives it the member's mail.
+
+They import only the standard library until they know they have something to do.
 """
 
 from __future__ import annotations
@@ -58,7 +68,7 @@ TAG_WITHIN = 64 * 1024  # bytes: a member's first prompt, with its [tabmancer:<s
 STATE_FILE = "agy-plugin.json"  # what was there before the first install, for remove
 
 
-# --- the hook: runs after every agy turn, so it starts and ends fast ------------------------------
+# --- the hooks: run after every agy turn and before every model call, so they start and end fast ---
 
 def _read_event(stdin: IO[str]) -> dict:
     box: dict = {}
@@ -101,13 +111,25 @@ def continue_reason(messages: list[dict], unsure: bool = False) -> str:
             "needed, then go on or wait for the next message.")
 
 
-def shown_by_listen(team: str, member: str, messages: list[dict]) -> set[str] | None:
+def _subagent(event: dict) -> bool:
+    root = event.get("rootConversationId")
+    return bool(root) and root != event.get("conversationId")
+
+
+def shown_by_listen(team: str, member: str, messages: list[dict], transcript: str = "") -> set[str] | None:
     """The ids of the messages this member's listen already printed into its agy conversation, by
-    their header line in the transcripts of its conversations ([tabmancer:<team>-<member>] in the
+    their header line in its transcript (the path agy gave the hook), else in those of its conversations ([tabmancer:<team>-<member>] in the
     first prompt) written in the last SHOWN_WITHIN seconds. None when no such transcript is found:
     then nothing can be told."""
     from . import agy, teambus
 
+    if transcript:
+        try:
+            text = Path(transcript).expanduser().read_bytes()
+        except (OSError, RuntimeError, ValueError):
+            pass
+        else:
+            return {m["id"] for m in messages if _printed(m, teambus.header(m)) in text}
     tag = f"[tabmancer:{team}-{member}]".lower().encode()
     try:
         folders = list((agy.home() / "brain").iterdir())
@@ -139,15 +161,16 @@ def _printed(message: dict, header: str) -> bytes:
 
 
 def hook(stdin: IO[str] | None = None, stdout: IO[str] | None = None,
-         environ: dict[str, str] | None = None) -> int:
-    """agy's Stop hook: see the module's docstring. Always exits 0: a failing hook only slows agy."""
+         environ: dict[str, str] | None = None, mail: bool = False) -> int:
+    """agy's Stop hook, or with mail its PreInvocation hook: see the module's docstring. Always exits 0: a failing
+    hook only slows agy."""
     source: IO[str] = stdin if stdin is not None else sys.stdin
     sink: IO[str] = stdout if stdout is not None else sys.stdout
     environ = environ if environ is not None else dict(os.environ)
     event = _read_event(source)
     if not event:
         return 0
-    if str(event.get("terminationReason") or "").upper() == "ERROR":
+    if not mail and str(event.get("terminationReason") or "").upper() == "ERROR":
         error = str(event.get("error") or "")
         if error:
             try:
@@ -158,25 +181,29 @@ def hook(stdin: IO[str] | None = None, stdout: IO[str] | None = None,
                 pass
         return 0  # a failed turn is not sent round again: on quota it would only fail again
     team, member = environ.get("TABMANCER_TEAM", ""), environ.get("TABMANCER_MEMBER", "")
-    if not (team and member) or _turns(event.get("executionNum")) >= MAX_CONTINUES:
+    if not (team and member) or _subagent(event) or not mail and _turns(event.get("executionNum")) >= MAX_CONTINUES:
         return 0
     from . import teambus  # the standard library only
 
     member = teambus.normalize_member(team, member)
     waiting = teambus.unread(team, member, since=teambus._read_team_file(team)[0])
-    if not waiting:
+    if not waiting or mail and teambus.listener(team, member) is not None:
         return 0
     try:
-        shown = shown_by_listen(team, member, waiting)
+        shown = shown_by_listen(team, member, waiting, str(event.get("transcriptPath") or ""))
     except Exception:  # noqa: BLE001  (a transcript it cannot read: hand everything over)
         shown = None
+    if mail and shown is None:
+        return 0
     if shown:  # they reached the member through its listen, which could not mark them read
         teambus.mark_delivered(team, member, sorted(shown))
         waiting = [m for m in waiting if m["id"] not in shown]
         if not waiting:
             return 0
     try:  # ASCII: the console's code page cannot spoil it on the way to agy
-        sink.write(json.dumps({"decision": "continue", "reason": continue_reason(waiting, unsure=shown is None)}))
+        said = continue_reason(waiting, unsure=shown is None)
+        sink.write(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": said}}]} if mail
+                              else {"decision": "continue", "reason": said}))
         sink.flush()
     except (OSError, ValueError):
         return 0
@@ -235,18 +262,17 @@ def files() -> dict[str, str]:
     from .teambus import console_python
 
     python = console_python()
+    run = f"{_cmd_word(python)} {isolated.arguments('tabmancer.agyplugin', _cmd_word)} hook"
     return {
         "plugin.json": json.dumps({
             "name": NAME, "version": __version__,
             "description": "tabmancer's team bus for agy members of a tabmancer team: tools to message the "
-                           "team, and a Stop hook that hands over messages that arrived during a turn."}, indent=2),
+                           "team, and hooks that hand over messages that arrive during a turn."}, indent=2),
         "mcp_config.json": json.dumps({"mcpServers": {NAME: {
             "command": python, "args": ["-m", "tabmancer", "mcp"]}}}, indent=2),
         "hooks.json": json.dumps({
-            f"{NAME}-stop": {"Stop": [{
-                "type": "command",
-                "command": f"{_cmd_word(python)} {isolated.arguments('tabmancer.agyplugin', _cmd_word)} hook",
-                "timeout": HOOK_TIMEOUT}]},
+            f"{NAME}-stop": {"Stop": [{"type": "command", "command": run, "timeout": HOOK_TIMEOUT}]},
+            f"{NAME}-mail": {"PreInvocation": [{"type": "command", "command": f"{run} mail", "timeout": HOOK_TIMEOUT}]},
         }, indent=2),
     }
 
@@ -430,7 +456,7 @@ def install(runner=None) -> tuple[bool, str]:
         mine = state.get("allowed") if isinstance(state.get("allowed"), list) else []
         write_json(STATE_FILE, {**state, "allowed": [*mine, *(e for e in added if e not in mine)]})
     return True, (f"Installed agy plugin {NAME}: agy members of tabmancer teams get the team_* tools and messages "
-                  f"handed over when a turn ends. {', '.join(TEAM_TOOLS)} are in agy's allow list "
+                  f"handed over while they work and when a turn ends. {', '.join(TEAM_TOOLS)} are in agy's allow list "
                   f"({settings_file()}, permissions.allow; {len(added)} added), so agy runs them without "
                   "asking, in any session (they only touch tabmancer's team bus); team_request still asks. "
                   "Undo: tabmancer agy-plugin remove")
@@ -479,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     action = args[0] if args else "status"
     if action == "hook":
-        return hook()
+        return hook(mail=args[1:] == ["mail"])
     if action == "status":
         state = status()
         print({"installed": "installed", "outdated": "installed, but older than this tabmancer: run "

@@ -49,7 +49,7 @@ import math
 import random
 import time
 import weakref
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import date
 from functools import partial
 from typing import TYPE_CHECKING
@@ -71,17 +71,13 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
-    QFontMetrics,
     QHideEvent,
     QHoverEvent,
-    QLinearGradient,
     QMouseEvent,
     QPainter,
-    QPainterPath,
     QPaintEvent,
     QPen,
     QPixmap,
-    QPolygonF,
     QRadialGradient,
     QRegion,
     QShowEvent,
@@ -94,8 +90,9 @@ from ..config import merge_json, read_json
 from ..rowwords import SPINNING
 from ..sessions import Exit, Session, Status
 from ..viewmodel import asks_words, at_limit, in_turn, needs_attention
-from . import bitacts, bitair, bitfine, bitoften, look
+from . import bitacts, bitair, bitfine, bitoften, bitsays, look
 from .bitbody import Body, Glide
+from .bitspeech import BUBBLE_EDGE, UPDATE_CARD, Speech, Spoken
 
 if TYPE_CHECKING:
     from .peek import Peek
@@ -107,11 +104,7 @@ RENDER_SCALE = 2.0  # a picture for no one screen: twice as sharp as it is large
 SPRITE_W, SPRITE_H = bitart.size(CELL)
 LAND_FRAMES = 7  # frames of landing squash & rebound after a hop or drop (not in calm / motion off)
 OCTANT = CELL[0] / 2  # screen pixels a terminal octant pixel, which bitmoves' speeds go in
-BUBBLE_MOST = 320  # pixels a speech bubble is across at most: longer words wrap
-BUBBLE_PAD = (10, 6)
-BUBBLE_TAIL = 6  # the bubble's point towards Bit
-BUBBLE_GAP = 2  # between the point and Bit's picture
-BUBBLE_EDGE = 6  # the bubble stays this far in from the window's edges
+HELD_MS, HOLD_MS = 1500, 60_000  # what it says stays after the pointer left it, at the least; and with it on, at the most
 BLINK_MS = (3500, 8000)
 MOVE_MS = (6_000, 16_000)  # a lively move this often, standing about...
 WORK_MOVE_MS = (5_000, 14_000)  # ...and at the laptop this often while sessions work
@@ -224,8 +217,6 @@ GUEST = QSize(82, 72)  # the free room it asks for by a head: its box, and round
 GUEST_AT = QPoint((GUEST.width() - 66) // 2, 6)  # its box in there
 FLAMES, NAME = 16, 26  # pixels its flames reach under it, and a head's name under the head: it flies past clear of both
 GUEST_MS = 500  # the heads move, and the view: its place there asked for again this often
-UPDATE_CARD = "bit-update-bubble"
-TOP_BARS = ("canvas-top-left", "canvas-top-hud", "canvas-top-right")  # Space's bars: what Bit says is often about them
 OVER_BIT = (UPDATE_CARD, "quick-tour-overlay")  # drawn over Bit (Stage.raise_all)
 AIR = ("held", "hop", "hover", "fall", "fling")  # off its floor
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
@@ -2015,213 +2006,32 @@ def held_picture(card: QPixmap) -> QPixmap:
     return made
 
 
-class Speech(QWidget):
-    """What Bit says: a bubble over it (under it when there is no room above in the window), its point at Bit, on
-    the window over everything and never taking a click. A tone colours its border (neutral words: a quiet one)."""
+def hold(timer: QTimer, on: bool) -> None:
+    """A timer of what is said held while the pointer is on the words (HOLD_MS at most, should it be left lying there); let
+    go, it runs what it had left, HELD_MS at the least. Started anew meanwhile, it is left alone."""
+    if on and timer.isActive() and timer.interval() != HOLD_MS:
+        left = timer.remainingTime()
+        timer.start(HOLD_MS)
+        timer.setProperty("left", left)
+    elif not on and timer.isActive() and timer.interval() == HOLD_MS:
+        timer.start(max(HELD_MS, timer.property("left") or 0))
 
-    def __init__(self, window: QWidget) -> None:
-        super().__init__(window)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setFont(look.ui_font(9.5))
-        self.words = ""
-        self.colour = look.TEXT
-        self.text = QRect()  # the words' room in the bubble
-        self.point = 0  # where the point is across (or down) the bubble
-        self.below = False  # the bubble under Bit, its point up
-        self.side = ""  # "", "right" (bubble to Bit's right, tail left), or "left" (bubble to Bit's left, tail right)
-        self._last: tuple[str, str, QRect, int, bool, str] | None = None
-        self._fade = 1.0
-        self._fade_timer = QTimer(self)
-        self._fade_timer.setInterval(26)
-        self._fade_timer.timeout.connect(self._step_fade)
-        self.hide()
 
-    def _step_fade(self) -> None:
-        self._fade = min(1.0, self._fade + 0.25)
-        if self._fade >= 1.0:
-            self._fade_timer.stop()
-        self.update()
+def speech_menu(menu: QMenu, changed: Callable[[bool], None]) -> QMenu:
+    """What Bit speaks of, ticked: in its menu in the window and by the clock. changed: told once one is flipped, and whether it is kept."""
+    offs = bitsays.offs()
+    for kind, words in bitsays.WORDS.items():
+        if kind == bitsays.CLOCK:
+            menu.addSeparator()
+        row = menu.addAction(words)
+        row.setCheckable(True)
+        row.setChecked(kind not in offs)
 
-    def hideEvent(self, event: QHideEvent) -> None:
-        self._fade_timer.stop()
-        super().hideEvent(event)
+        def flip(on: bool, kind: str = kind) -> None:
+            changed(bitsays.set_says(kind, on))
 
-    def clear_of(self, off: QRect, over: QRect, top_bound: int, name: int = 26, also: Sequence[QRect] = ()) -> QRect | None:
-        """The bubble at Bit but off a head it is up at (and the name under that), and off these also: over Bit, on its
-        other side, or under it. Its shape; None where there is no such room, or none is needed."""
-        window, off = self.parentWidget(), off.adjusted(-6, -6, 6, name)
-        w, h = self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1]
-        room = QRect(BUBBLE_EDGE, max(top_bound, BUBBLE_EDGE), window.width() - 2 * BUBBLE_EDGE, window.height() - top_bound - 2 * BUBBLE_EDGE)
-        x = max(BUBBLE_EDGE, min(over.center().x() - w // 2, room.right() + 1 - w))
-        away = off.center().x() >= over.center().x()  # the head to the right: the bubble to the left
-        beside = QRect(over.left() - BUBBLE_GAP - 4 - w - BUBBLE_TAIL if away else over.right() + BUBBLE_GAP + 4,
-                       over.center().y() - h // 2, w + BUBBLE_TAIL, h)
-        for shape, side, below in ((QRect(x, over.top() - BUBBLE_GAP - h - BUBBLE_TAIL, w, h + BUBBLE_TAIL), "", False),
-                                   (beside, "left" if away else "right", False),
-                                   (QRect(x, over.bottom() + 1 + BUBBLE_GAP, w, h + BUBBLE_TAIL), "", True)):
-            if room.contains(shape) and not shape.intersects(off) and not any(shape.intersects(one) for one in also):
-                self.side, self.below = side, below
-                along, most = (over.center().y() - shape.y(), h) if side else (over.center().x() - shape.x(), w)
-                self.point = max(look.RADIUS + BUBBLE_TAIL, min(along, most - look.RADIUS - BUBBLE_TAIL))
-                return shape
-        return None
-
-    def beside_card(self, shape: QRect, over: QRect, top_bound: int) -> QRect:
-        """The bubble off the update's card, which is drawn over it: moved along, as long as it still points at Bit; else
-        on another side of Bit; else where it was."""
-        for card in self.parentWidget().findChildren(QWidget, UPDATE_CARD, Qt.FindChildOption.FindDirectChildrenOnly):
-            there = card.geometry()
-            if not card.isVisible() or not there.intersects(shape):
-                continue
-            middle, edge = over.center().x(), look.RADIUS + BUBBLE_TAIL
-            for x in (there.left() - BUBBLE_EDGE - shape.width(), there.right() + 1 + BUBBLE_EDGE) if not self.side else ():
-                if (BUBBLE_EDGE <= x <= self.parentWidget().width() - BUBBLE_EDGE - shape.width()
-                        and x <= middle <= x + shape.width()):
-                    self.point = max(edge, min(middle - x, shape.width() - edge))
-                    return QRect(x, shape.y(), shape.width(), shape.height())
-            return self.clear_of(there, over, top_bound) or shape
-        return shape
-
-    def under_bar(self, shape: QRect, over: QRect, top_bound: int) -> QRect:
-        """The bubble off Space's bars: beside Bit or under it; where there is no such room, where it was."""
-        window = self.parentWidget()
-        bars = [QRect(bar.mapTo(window, QPoint(0, 0)), bar.size()) for name in TOP_BARS
-                if (bar := window.findChild(QWidget, name)) is not None and bar.isVisible()]
-        met = next((bar for bar in bars if bar.intersects(shape)), None)
-        return shape if met is None else self.clear_of(met, over, top_bound, name=6, also=bars) or shape
-
-    def say(self, words: str, colour: str, over: QRect, top_bound: int = 0, off: QRect | None = None) -> None:
-        """words, at over (Bit's picture in the window, or where it would stand), staying below top_bound
-        and opening beside Bit into open space when Bit sits on a top-left/top-right perch. off: what it is not to cover."""
-        window = self.parentWidget()
-        was_hidden = not self.isVisible()
-        words_changed = words != self.words
-        if words_changed:
-            self.words = words
-            room = QFontMetrics(self.font()).boundingRect(QRect(0, 0, BUBBLE_MOST - 2 * BUBBLE_PAD[0], 10_000),
-                                                          int(Qt.TextFlag.TextWordWrap), words)
-            self.text = QRect(BUBBLE_PAD[0], BUBBLE_PAD[1], room.width(), room.height())
-        self.colour = colour
-        body_w, body_h = self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1]
-        wide, high = body_w, body_h + BUBBLE_TAIL
-        most = max(BUBBLE_EDGE, window.width() - wide - BUBBLE_EDGE)
-        self.side = ""
-        no_room_above = over.top() - BUBBLE_GAP - high < top_bound
-        can_place_beside = (top_bound == 0 or top_bound > 10) and (
-            (over.center().x() < window.width() // 2 and over.right() + BUBBLE_GAP + 6 + body_w + BUBBLE_TAIL <= window.width() - BUBBLE_EDGE)
-            or (over.center().x() >= window.width() // 2 and over.left() - BUBBLE_GAP - 6 - body_w - BUBBLE_TAIL >= BUBBLE_EDGE)
-        )
-        if no_room_above and can_place_beside:
-            # Open beside Bit into the clear canvas/sky so the bubble never covers the Projects rail or top bar.
-            self.below = False
-            wide, high = body_w + BUBBLE_TAIL, body_h
-            if over.center().x() < window.width() // 2:
-                self.side = "right"
-                x = min(max(BUBBLE_EDGE, window.width() - wide - BUBBLE_EDGE), over.right() + BUBBLE_GAP + 4)
-            else:
-                self.side = "left"
-                x = max(BUBBLE_EDGE, over.left() - wide - BUBBLE_GAP - 4)
-            y_floor = 52 if top_bound == 0 else top_bound + 4
-            max_y = max(y_floor, window.height() - high - BUBBLE_EDGE)
-            y = max(y_floor, min(over.top(), max_y))
-            self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().y() - y, high - look.RADIUS - BUBBLE_TAIL))
-        elif over.top() - BUBBLE_GAP - high < 0:
-            x = max(BUBBLE_EDGE, min(over.center().x() - wide // 2, most))
-            self.below = True
-            y = over.bottom() + 1 + BUBBLE_GAP
-            self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
-        elif no_room_above:
-            self.below = False
-            if over.center().x() < window.width() // 2:
-                x = min(most, over.right() + BUBBLE_GAP + 4)
-            else:
-                x = max(BUBBLE_EDGE, over.left() - wide - BUBBLE_GAP - 4)
-            y = max(top_bound + 4, over.center().y() - high // 2)
-            self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
-        else:
-            x = max(BUBBLE_EDGE, min(over.center().x() - wide // 2, most))
-            self.below = False
-            y = over.top() - BUBBLE_GAP - high
-            self.point = max(look.RADIUS + BUBBLE_TAIL, min(over.center().x() - x, wide - look.RADIUS - BUBBLE_TAIL))
-        shape = (self.clear_of(off, over, top_bound) if off is not None else None) or QRect(x, y, wide, high)
-        shape = self.under_bar(shape, over, top_bound)
-        shape = self.beside_card(shape, over, top_bound)
-        state = (words, colour, shape, self.point, self.below, self.side)
-        if self.isVisible() and state == self._last:
-            return
-        self._last = state
-        if self.geometry() != shape:
-            self.setGeometry(shape)
-        if was_hidden or words_changed:
-            self._fade = 0.25 if was_hidden else 0.72
-            self._fade_timer.start()
-        self.update()
-        self.show()
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        if not self.words:
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self._fade < 1.0:
-            painter.setOpacity(self._fade)
-        neutral = self.colour in (look.TEXT, look.MUTED)
-        body = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        dx, dy = 0, 0
-        tip = QPolygonF()
-        if self.side == "right":
-            body.setLeft(body.left() + BUBBLE_TAIL)
-            dx = BUBBLE_TAIL
-            edge = body.left()
-            tip.append(QPointF(edge, self.point - BUBBLE_TAIL))
-            tip.append(QPointF(edge - BUBBLE_TAIL, self.point))
-            tip.append(QPointF(edge, self.point + BUBBLE_TAIL))
-        elif self.side == "left":
-            body.setRight(body.right() - BUBBLE_TAIL)
-            edge = body.right()
-            tip.append(QPointF(edge, self.point - BUBBLE_TAIL))
-            tip.append(QPointF(edge + BUBBLE_TAIL, self.point))
-            tip.append(QPointF(edge, self.point + BUBBLE_TAIL))
-        else:
-            top = BUBBLE_TAIL if self.below else 0
-            dy = top
-            body.setTop(body.top() + top)
-            body.setHeight(body.height() - (0 if self.below else BUBBLE_TAIL))
-            edge = body.top() if self.below else body.bottom()
-            tip.append(QPointF(self.point - BUBBLE_TAIL, edge))
-            tip.append(QPointF(self.point, edge + (-BUBBLE_TAIL if self.below else BUBBLE_TAIL)))
-            tip.append(QPointF(self.point + BUBBLE_TAIL, edge))
-        path = QPainterPath()
-        path.addRoundedRect(body, look.RADIUS, look.RADIUS)
-        path.addPolygon(tip)
-        bubble_shape = path.simplified()
-
-        # Obsidian Hairline frosted vertical gradient surface
-        surf = QLinearGradient(body.topLeft(), body.bottomLeft())
-        surf.setColorAt(0.0, QColor(26, 26, 33, 245))
-        surf.setColorAt(1.0, QColor(17, 17, 22, 245))
-        border_col = QColor(look.EDGE_STRONG if neutral else self.colour)
-        if not neutral:
-            border_col.setAlpha(185)
-        painter.setPen(QPen(border_col, 1.0))
-        painter.setBrush(surf)
-        painter.drawPath(bubble_shape)
-
-        # Subtle top specular rim (or toned accent highlight bar) clipped cleanly to the bubble
-        painter.save()
-        painter.setClipPath(bubble_shape)
-        if not neutral:
-            rim = QColor(self.colour)
-            rim.setAlpha(205)
-            painter.fillRect(QRectF(body.left(), body.top(), body.width(), 2.0), rim)
-        else:
-            painter.fillRect(QRectF(body.left() + 2.0, body.top() + 0.5, body.width() - 4.0, 1.0),
-                             QColor(255, 255, 255, 16))
-        painter.restore()
-
-        painter.setPen(look.qcolor(self.colour if neutral else look.TEXT))
-        painter.drawText(self.text.translated(dx, dy), int(Qt.TextFlag.TextWordWrap), self.words)
-        painter.end()
+        row.toggled.connect(flip)
+    return menu
 
 
 class Said:
@@ -2827,6 +2637,8 @@ class Stage(QObject):
     it as before) and raised over a panel raised over it."""
 
     moved = Signal()
+    held = Signal(bool)  # the pointer on what Bit says of a session, or off it
+    meant = Signal(str)  # a click there: that session
 
     def __init__(self, window: QWidget, area: Callable[[], QRect], watched: Iterable[QWidget] = (),
                  line: str = FLOOR, extra_floors: Callable[[], list[tuple[str, QRect, int, tuple[int, int]]]] | None = None) -> None:
@@ -2841,6 +2653,8 @@ class Stage(QObject):
         self.bit = BitSprite(window)
         self.card = CardPicture(window)
         self.speech = Speech(window)
+        self.speech.touch.held.connect(self.held)
+        self.speech.touch.picked.connect(self.meant)
         self.glow = Glow(window)  # the floors lit while Bit is in the hand
         self.line = line if line in FLOOR_LINES else FLOOR
         self.later = QTimer(self)  # after Qt's own handling: a panel raised checks it is on top (its tab to front)
@@ -2920,7 +2734,8 @@ class Stage(QObject):
         above Bit's glow layer."""
         kids = [kid for kid in self.window().children() if isinstance(kid, QWidget)]
         overlays = [w for w in kids if w.isVisible() and w.objectName() in OVER_BIT]
-        want = [self.glow, self.picture, self.bit, self.card, self.speech, *overlays]
+        speech = [w for w in (self.speech.folding, self.speech.touch) if w.isVisible()]
+        want = [*speech, self.glow, self.picture, self.bit, self.card, self.speech, *overlays]
         if kids[-len(want):] != want:
             for w in want:
                 w.raise_()
@@ -2930,12 +2745,15 @@ class Stage(QObject):
         self.bit.hide()
         self.card.hide()
 
-    def speak(self, words: str, colour: str, over: QRect, off: QRect | None = None) -> None:
-        self.speech.say(words, colour, over, top_bound=self.area().top(), off=off)
+    def speak(self, words: str, colour: str, over: QRect, off: QRect | None = None, spoken: Spoken | None = None, *,
+              face: bool = True) -> None:
+        self.speech.say(words, colour, over, top_bound=self.area().top(), off=off, spoken=spoken, face=face)
         self.raise_all()
 
     def hush(self) -> None:
-        self.speech.hide()
+        if self.speech.isVisible():
+            self.speech.hush()
+            self.raise_all()  # on its way back it goes behind Bit
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide,
@@ -2953,6 +2771,9 @@ class Pet(QWidget):
     and a minimised or hidden window stops it."""
 
     asked = Signal()  # Bit clicked: it is asked what it has said last
+    holding = Signal(bool)  # the pointer on what it says of a session, or off it
+    meant = Signal(str)  # a click there: that session
+    says_changed = Signal(bool)  # what it speaks of was ticked otherwise in its menu; whether that is kept
     lent_out = Signal()  # a small window over this one has it now
 
     def __init__(self, accent: str, seed: int | None = None, parent: QWidget | None = None) -> None:
@@ -2991,6 +2812,7 @@ class Pet(QWidget):
         self.last_at = QPoint()  # where it stood last, in the window
         self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
         self.speech: tuple[str, str] | None = None  # what it says now: words, and the colour they come in
+        self.spoken: Spoken | None = None  # the sessions they are about
         self.hush_timer = single(self, self.hush)
         self.ticker = QTimer(self)
         self.ticker.setTimerType(Qt.TimerType.PreciseTimer)  # a coarse one rounds to 15.6 ms on Windows: choppy
@@ -3032,9 +2854,10 @@ class Pet(QWidget):
 
     # --- what it says ----------------------------------------------------------------------------
 
-    def say(self, words: str, colour: str = look.TEXT, seconds: float | None = None) -> None:
-        """A bubble at Bit with words, for seconds (none: till it is hushed or says something else)."""
-        self.speech = (words, colour)
+    def say(self, words: str, colour: str = look.TEXT, seconds: float | None = None, spoken: Spoken | None = None) -> None:
+        """A bubble at Bit with words, for seconds (none: till it is hushed or says something else). spoken: the sessions
+        they are about, with their faces, and a click on it goes there."""
+        self.speech, self.spoken = (words, colour), spoken
         if seconds is None:
             self.hush_timer.stop()
         else:
@@ -3043,9 +2866,14 @@ class Pet(QWidget):
 
     def hush(self) -> None:
         """The bubble gone."""
-        self.speech = None
+        self.speech = self.spoken = None
         self.hush_timer.stop()
         self.speak()
+
+    def hold(self, on: bool) -> None:
+        """The pointer on what it says: it stays; off it: as long as it had left, a moment at the least."""
+        hold(self.hush_timer, on)
+        self.holding.emit(on)
 
     def tip(self, words: str) -> None:
         """What Bit's own pixels say when the mouse rests on them."""
@@ -3057,16 +2885,17 @@ class Pet(QWidget):
         stage = self.stage
         if stage is None:
             return
+        stage.speech.lively = self.lively() and self.motion == "full" and self.way != "calm"
         area = stage.area()
         if (self.speech is None or not (self.isVisible() or self.seat) or area.isNull()):
             stage.hush()
             return
         if self.seat:
-            stage.speak(*self.speech, self.seat)
+            stage.speak(*self.speech, self.seat, spoken=self.spoken, face=False)
             return
         over = self.at if not self.at.isNull() else QRect(area.x() + 2 * BUBBLE_EDGE, area.bottom() + 1 - SPRITE_H,
                                                           SPRITE_W, SPRITE_H)
-        stage.speak(*self.speech, over, self.head_of(self.visited) if self.life.there() else None)
+        stage.speak(*self.speech, over, self.head_of(self.visited) if self.life.there() else None, self.spoken, face=not self.at.isNull())
 
     # --- what the window tells it ----------------------------------------------------------------
 
@@ -3089,6 +2918,8 @@ class Pet(QWidget):
         stage.bit.released.connect(self.release)
         stage.bit.petted.connect(self.on_pet_move)
         stage.bit.menu_asked.connect(self.open_menu)
+        stage.held.connect(self.hold)
+        stage.meant.connect(self.meant)
         self.draw()
         self.resume()
 
@@ -3694,6 +3525,7 @@ class Pet(QWidget):
         menu.addAction("Switch to calm mode" if next_mode == "calm" else "Switch to lively mode").triggered.connect(
             lambda: self.command(next_mode)
         )
+        speech_menu(menu.addMenu("Speech"), self.says_changed.emit)
         return menu
 
     def open_menu(self, global_pos: QPoint) -> None:
@@ -3705,7 +3537,7 @@ class Pet(QWidget):
 
     def _say_quip(self, cue: str, **words_in: str) -> None:
         """Show a tiny, non-intrusive reaction bubble only when Bit has nothing important to say."""
-        if self.speech is not None or self.life.waiting or not self.lively():
+        if self.speech is not None or self.life.waiting or not self.lively() or not bitsays.says(bitsays.TALK):
             return
         words = QUIPS.get(cue)
         if words:

@@ -201,12 +201,12 @@ def test_a_failed_queue_marks_nothing(tmp_path, fake_codex):
     assert [m["text"] for m in teambus.unread("shop", "rev")] == ["hello"]
 
 
-def test_a_resume_warning_still_counts_as_queued(tmp_path, fake_codex):
+def test_the_warning_codex_always_gives_beside_an_open_tab_is_not_passed_on(tmp_path, fake_codex):
     _team(tmp_path)
     teambus.send("shop", "lead", "rev", "hello")
     runs = Runs(stderr="warning: could not resume the thread; the message is queued")
     tried, note = codexbus.push("shop", "rev", "019a-rev", set(), runs)
-    assert tried and note.startswith("queued;") and "next one" in note
+    assert (tried, note) == (True, "queued")
     assert teambus.unread("shop", "rev") == []
 
 

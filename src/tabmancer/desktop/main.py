@@ -59,7 +59,7 @@ import math
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
@@ -139,6 +139,7 @@ from ..wrapstory import Story
 from . import (
     actmenu,
     bitpet,
+    bitsays,
     commandbar,
     commandwho,
     frame,
@@ -164,6 +165,7 @@ from . import (
 )
 from .backgrounds import OPEN, BackgroundDialog, Jobs
 from .bands import Bands
+from .bitspeech import Spoken
 from .board import TITLES, title_of
 from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
@@ -334,7 +336,6 @@ NAMELESS_REST = "This window only watches: it could not read its own start time 
 NAMELESS = ("This window could not read its own start time, so it only shows sessions: it does not continue them at "
             "their reset, send desktop notes or run updates. Another tabmancer dashboard can.")
 NEW_TEAM_SECONDS = 60  # a team just made: picked, the Teams panel on it, once a reading shows it, for this long
-SAID_MS = 7000  # how long Bit says what a key did before it says who acts again
 REST_S = 7  # seconds the bubble says this window acts (the others stay up while they are true: keys do nothing then)
 BITS_WORDS = (ACTS_THERE, NONE_ACTS, NAMELESS_REST)  # what stays in the bubble till it changes, or a click on Bit
 AFTER_OPEN_MS = 5000  # the sessions read again this soon after tabs opened: they show open by then
@@ -659,6 +660,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.poll)
         self.rest_said = ""  # what Bit's bubble said at rest last (show_bit), and whether a click put it away
         self.rest_put_away = False
+        self.said_kind = ""  # what of its speech Bit said last (bitsays)
         self.said_timer = QTimer(self)
         self.said_timer.setSingleShot(True)
         self.said_timer.timeout.connect(self.show_bit)
@@ -765,6 +767,9 @@ class MainWindow(QMainWindow):
         self.pet.set_motion(teamgraph.motion())
         self.pet.asked.connect(self.bit_asked)
         self.pet.lent_out.connect(self.free_bit)
+        self.pet.holding.connect(self.hold_said)
+        self.pet.meant.connect(self.bubble_picked)
+        self.pet.says_changed.connect(self.says_changed)
         self.pet.lend("loading")  # Loading has Bit till it is on its floor (bit_landed: shown again, never earlier)
         self.docks = {name: self.dock(name) for name in PANELS}
         self.setContentsMargins(10, 0, 10, 4)  # the cards off the window's edges, on its floor
@@ -780,6 +785,7 @@ class MainWindow(QMainWindow):
             extra_floors=self.canvas_extra_floors,
         ))
         self.pet.stage.moved.connect(self.place_update_card)
+        self.pet.stage.speech.heads = bitpet.weakly(self.heads_here)
         self.listing = False  # the Table being listed again (refilter): a pick it makes is its own
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
         docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
@@ -1340,19 +1346,19 @@ class MainWindow(QMainWindow):
             self.free_bit()
             words = self.front.question_of(new[0]) if len(new) == 1 else f"{len(asked)} are asking you"
             if (self.pet.speech or ("",))[0] != words:  # not said yet: the note of one that was at work says it
-                self.say(words, 10)
+                self.say(words, 10, kind=bitsays.NEEDS, spoken=self.spoken_of(new if len(new) == 1 else asked))
         if snap.limits_read != self.limits_read:  # a new plan reading: Bit on a limit at 85%, every agy model out
             self.limits_read = snap.limits_read
             self.engine.usage(snap.limits, snap.agy_bar)
         self.show_top()
         if starting and self.preselected:
-            self.say(VM.shutdown_hello(len(self.preselected)), 6)
+            self.say(VM.shutdown_hello(len(self.preselected)), 6, kind=bitsays.TIPS)
         elif not self.said_timer.isActive():
             self.show_bit()
         if starting and (unread := unreadable_words()):  # as the terminal says it once its list is up; after the hello
             self.front.show_bit(alerts.Bit("say", unread, tone="amber", seconds=15))
         elif starting and not (self.demo or self.preselected) and self.engine.state.acts and (off := clis.off_words()):
-            self.front.show_bit(alerts.Bit("say", off, seconds=15))
+            self.front.put(alerts.Bit("say", off, seconds=15), bitsays.TIPS)
         if starting and self.engine.state.acts:
             self.front.start_wrapped()  # after Bit's hello: Friday's word on the week
         came_up = self.opener.seen(snap.sessions)  # opened from here a while ago, and never showed open?
@@ -2157,6 +2163,8 @@ class MainWindow(QMainWindow):
         self.pet.tip(words)
         if words != self.rest_said:
             self.rest_said, self.rest_put_away = words, False
+            if words == ACTS_HERE and not bitsays.says(bitsays.TIPS):
+                return
             self.pet.say(words, look.MUTED, None if words in BITS_WORDS else REST_S)
         elif words in BITS_WORDS and not self.rest_put_away and (self.pet.speech or ("",))[0] != words:
             self.pet.say(words, look.MUTED)  # what was said meanwhile has had its time: back to it
@@ -2181,15 +2189,77 @@ class MainWindow(QMainWindow):
         """Words that name the place to go to, by what this window has: Space, or the Teams panel."""
         self.say(IN_SPACE[words] if self.workspace_mode == "canvas" else words)
 
-    def say(self, words: str, seconds: float = 4, colour: str = look.TEXT) -> None:
-        """Bit says what a key just did, in its bubble, for a while (longer for longer words), then who acts again."""
-        lasts = max(SAID_MS, int(seconds * 1000))
-        self.pet.say(words, colour, lasts / 1000)
-        self.said_timer.start(lasts)
+    def say(self, words: str, seconds: float = 4, colour: str = look.TEXT, kind: str = "", spoken: Spoken | None = None) -> None:
+        """Bit says what a key just did, or news, in its bubble, as long as the words take to read (at least seconds where
+        those are many, bitsays.NEWS), then who acts again. kind: what of its speech this is, "" for what is always said;
+        spoken: the sessions it is about."""
+        if not bitsays.says(kind):
+            if not self.said_timer.isActive() and self.front.waiting:
+                self.front.said()
+            return
+        lasts = (bitsays.lasts(spoken.words, news=True) if spoken is not None else
+                 bitsays.lasts(words, colour in (look.AMBER, look.RED), seconds if seconds > bitsays.NEWS else 0.0))
+        self.said_kind = kind
+        self.said_timer.start(int(lasts * 1000))
+        self.pet.say(words, spoken.tone if spoken is not None else colour, lasts, spoken)
 
-    def say_note(self, words: str, seconds: float, severity: str) -> None:
+    def say_note(self, words: str, seconds: float, severity: str, kind: str = "", spoken: Spoken | None = None) -> None:
         """What came of a key that reached past the window (opening.py), as loud as it is."""
-        self.say(words, seconds, SEVERITY.get(severity, look.TEXT))
+        self.say(words, seconds, SEVERITY.get(severity, look.TEXT), kind, spoken)
+
+    def spoken_of(self, sessions: Iterable[str], *, done: bool = False) -> Spoken | None:
+        """What Bit says of these sessions, with their faces: they need you, or (done) one is done. None for none known."""
+        snap = self.snap
+        found = [snap.sessions[sid] for sid in sessions if sid in snap.sessions] if snap is not None else []
+        if not found:
+            return None
+        whos = peeknews.needing(found, partial(panelpeople.faces_for, self.teams.space, snap))
+        teams_of = [self.front.members.get(session.session_id, ("", ""))[0] for session in found]
+        names = [f"{who.name} · {team}" if team else who.name for who, team in zip(whos, teams_of)]
+        if len(found) > 1:
+            asking = all(who.state == "asks" for who in whos)
+            return Spoken(f"{len(found)} sessions", "are asking you" if asking else "need you", whos, ", ".join(names),
+                          tone=look.TEXT if asking else look.RED)
+        if done:
+            return Spoken(names[0], "is done", (replace(whos[0], state="waiting"),), found[0].title, tone=look.GREEN)
+        how, what, code = peeknews.wanted(whos[0].words)
+        if found[0].status is Status.BACKGROUND:  # nowhere to answer but in it
+            what, code = "It runs in the background: Enter on its row attaches to it.", False
+        return Spoken(names[0], how, whos, what, code, look.TEXT if whos[0].state == "asks" else look.RED)
+
+    def hold_said(self, on: bool) -> None:
+        """The pointer on Bit's bubble, or off it: what is said there stays meanwhile, and what waits its turn waits on."""
+        bitpet.hold(self.said_timer, on)
+
+    def bubble_picked(self, session_id: str) -> None:
+        """A click on what Bit says of a session: that session, in Space its head, else its row or card. The words have been
+        heard."""
+        self.pet.hush()
+        if self.said_timer.isActive():
+            self.said_timer.start(bitpet.HELD_MS)  # then what waited
+        if self.snap is None or session_id not in self.snap.sessions:
+            return
+        if self.in_canvas_space():
+            self.activity_picked(session_id, False)
+        elif not self.reveal(session_id) and self.narrowed():
+            self.clear_filters()
+            self.reveal(session_id)
+
+    def heads_here(self) -> list[QRect]:
+        """The heads in Space, in the window: Bit's bubble keeps off them where it can."""
+        return [QRect(self.mapFromGlobal(head.topLeft()), head.size()) for head in self.teams.space.heads_on_screen()
+                ] if self.in_canvas_space() else []
+
+    def says_changed(self, saved: bool) -> None:
+        """What Bit speaks of ticked otherwise, in its menu here or by the clock: what is off is not said from now."""
+        if not saved:
+            self.say(NOT_SAVED, 8)
+            return
+        self.front.keep_said()
+        if not bitsays.says(self.said_kind) and self.said_timer.isActive():
+            self.pet.hush()
+            self.said_timer.start(1)
+        self.tell_peek()
 
     def demo_told(self, words: str) -> None:
         """The demo's word for what would have happened (Told)."""
@@ -2748,7 +2818,8 @@ class MainWindow(QMainWindow):
             self.pet.needs_you(where_now, session_id)
             if len(self.pet.wanting) > 1 and self.in_canvas_space():  # it goes up to one of them: which, and how many
                 name = self.teams.space.name_of(self.pet.wanting[0])
-                self.say(f"{len(self.pet.wanting)} need you" + (f", {name} the longest" if name else ""), 10)
+                self.say(f"{len(self.pet.wanting)} need you" + (f", {name} the longest" if name else ""), 10,
+                         kind=bitsays.NEEDS, spoken=self.spoken_of(self.pet.wanting))
         elif how == "celebrate":
             at = self.spot_of(session_id)
             card = (self.board.picture_of(self.board.card_of(session_id))
@@ -3441,6 +3512,8 @@ class MainWindow(QMainWindow):
             self.peek.opened.connect(self.peek_picked)
             self.peek.wrapped.connect(self.peek_wrapped)
             self.peek.home.connect(self.bit_home)
+            self.peek.names_asked.connect(self.names_action.trigger)
+            self.peek.says_changed.connect(self.says_changed)
             self.tell_peek()
             self.pet.set_peek(self.peek)
         if self.peek is not None:

@@ -53,6 +53,18 @@ BUSY_EVENTS = {"task_started", "agent_reasoning", "exec_command_begin", "patch_a
 CALL_EVENTS = {f"{what}_{when}" for what in ("exec_command", "patch_apply", "mcp_tool_call", "web_search")
                for when in ("begin", "end")}
 APPROVAL_EVENTS = {"exec_approval_request", "apply_patch_approval_request"}
+# Codex 0.166 calls its tools from a script: one custom_tool_call named "exec", with JavaScript as its input
+# (`await tools.exec_command({cmd:"pytest"})`), and "wait" for a script that still runs.
+SCRIPT, SCRIPT_WAIT = "exec", "wait"
+SCRIPT_CALL = re.compile(r"\btools\s*\.\s*(\w+)\s*\(")
+SCRIPT_TEXT = re.compile(r'''"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`''', re.DOTALL)
+SCRIPT_ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)", re.DOTALL)
+SCRIPT_YIELD = re.compile(r"\byield_time_ms[\"']?\s*:\s*(\d+)?")
+SCRIPT_REPEATS = re.compile(r"\b(?:for|while|setTimeout)\s*\(|\.(?:map|forEach|reduce)\s*\(")
+STILL_RUNS = re.compile(r"\s*Script running with cell ID (\S+)")
+YIELDS = 10.0  # seconds a command runs before its call is back, done or not, where the call does not say
+AT_ONCE = {"apply_patch", *(f"mcp__tabmancer__team_{what}" for what in ("send", "inbox", "status", "who"))}
+SLOW = 5.0  # seconds more a call is given before it counts as stopped to ask you
 
 
 def home() -> Path:
@@ -302,6 +314,143 @@ def _tool_action(name: str, args: object) -> str:
     return _shorten(name.replace("_", " "), 20)
 
 
+def _script_calls(script: str) -> list[tuple[str, str]]:
+    """The tools a script calls, in its order: each one's name, and the script from there to the next call."""
+    bare = SCRIPT_TEXT.sub(lambda text: "\"" + " " * (len(text[0]) - 2) + "\"", script)  # a call named in a text is none
+    found = list(SCRIPT_CALL.finditer(bare))
+    ends = [*(one.start() for one in found), len(script)][1:]
+    return [(one[1], script[one.end():end]) for one, end in zip(found, ends, strict=True)]
+
+
+def _script_text(literal: str) -> str:
+    """What a JavaScript text says, without its quotes."""
+    def plain(escape: re.Match) -> str:
+        what = escape[1]
+        if len(what) > 1:
+            return chr(int(what[1:], 16))
+        return {"n": "\n", "t": "\t", "r": "\r", "\n": ""}.get(what, what)
+
+    return SCRIPT_ESCAPE.sub(plain, literal[1:-1])
+
+
+def _script_value(given: str, key: str) -> str:
+    """The text a call is given under this key ("cmd"), or a name like it holds; "" where it is no plain text."""
+    found = re.search(rf"(?:^|[{{,\s])[\"']?{key}[\"']?\s*[:=]\s*(String\.raw)?(?=[\"'`])", given)
+    text = SCRIPT_TEXT.match(given, found.end()) if found else None
+    return "" if text is None else text[0][1:-1] if found[1] else _script_text(text[0])
+
+
+def _script_action(script: str) -> str:
+    """What a script does, in words: its last call that says something. "" for one that calls no tool, or waits."""
+    for name, given in reversed(_script_calls(script)):
+        if name == "write_stdin":  # waits for a command begun before
+            continue
+        if name == "exec_command":
+            act = command_words(_script_value(given, "cmd") or _script_value(script, "cmd"))
+        elif name == "apply_patch":
+            texts = [_script_text(text) for text in SCRIPT_TEXT.findall(script)]
+            act = _tool_action(name, next((text for text in texts if PATCHED.search(text)), ""))
+        else:
+            act = _tool_action(name, {"to": _script_value(given, "to")})
+        if act:
+            return act
+    return ""
+
+
+def _script_seconds(script: str) -> tuple[float, int] | None:
+    """The longest a script's calls run before all are back, by themselves, and how many they are: a command is back
+    by its yield_time_ms even while it still runs, a patch and the bus's tools at once. None where that is not known
+    (another tool, a loop) or it asks for nothing."""
+    calls = _script_calls(script)
+    if SCRIPT_REPEATS.search(SCRIPT_TEXT.sub("", script)) or all(name == "write_stdin" for name, _ in calls):
+        return None
+    most = 0.0
+    for name, given in calls:
+        if name in ("exec_command", "write_stdin"):
+            said = SCRIPT_YIELD.search(SCRIPT_TEXT.sub(lambda text: text[0] if text[0][1:-1] == "yield_time_ms" else "''", given))
+            if said and not said[1]:
+                return None
+            most += int(said[1]) / 1000 if said else YIELDS
+        elif name not in AT_ONCE:
+            return None
+    return most, len(calls)
+
+
+def _output_text(payload: dict) -> str:
+    """The beginning of a call's result: a text, or parts with one each."""
+    output = payload.get("output")
+    if isinstance(output, list):
+        output = next((part.get("text") for part in output if isinstance(part, dict)), "")
+    return output if isinstance(output, str) else ""
+
+
+class _Scripts:
+    """The scripts of this turn that still run, and by when each had to be over (Session.due). Codex writes nothing
+    when it stops to ask for your OK: a call not back long after it had to be is the only sign its file holds."""
+
+    def __init__(self) -> None:
+        self.policy: object = ""  # approval_policy: "never" asks nothing
+        self.reviewer: object = ""  # approvals_reviewer: a model may answer in your place
+        self.running: dict[str, tuple[datetime, float, int]] = {}  # call id, then its cell -> since when, how long, calls
+        self.waits: dict[str, str] = {}  # a wait's call id -> the cell it waits for
+
+    def settings(self, payload: dict) -> None:
+        self.policy = payload.get("approval_policy", self.policy)
+        self.reviewer = payload.get("approvals_reviewer", self.reviewer)
+
+    def called(self, payload: dict, at: datetime | None) -> None:
+        name, call = payload.get("name"), str(payload.get("call_id"))
+        if name == SCRIPT and at is not None and isinstance(payload.get("input"), str):
+            if known := _script_seconds(payload["input"]):
+                self.running[call] = (at, *known)
+        elif name == SCRIPT_WAIT and isinstance(given := _arguments(payload), dict):
+            self.waits[call] = str(given.get("cell_id"))
+
+    def back(self, payload: dict) -> bool:
+        """A result came: whether what it is of is over (a script may go on after it)."""
+        call = str(payload.get("call_id"))
+        began = self.running.pop(self.waits.pop(call, call), None)
+        cell = STILL_RUNS.match(_output_text(payload))
+        if began and cell:
+            self.running[cell[1]] = began
+        return cell is None
+
+    def done(self, at: datetime | None) -> None:
+        """One of a script's calls is over, and its next one begins now. After its last one, or where several scripts
+        run and nothing says whose it was, there is nothing left to go by."""
+        if len(self.running) == 1 and at is not None:
+            [(call, (_, seconds, calls))] = self.running.items()
+            self.running = {call: (at, seconds, calls - 1)} if calls > 1 else {}
+        else:
+            self.running = {}
+
+    def clear(self) -> None:
+        self.running.clear()
+        self.waits.clear()
+
+    def due(self) -> datetime | None:
+        if self.policy == "never" or self.reviewer not in (None, "", "user"):
+            return None
+        return min((at + timedelta(seconds=seconds + SLOW) for at, seconds, _ in self.running.values()), default=None)
+
+
+ITEMS = ("CommandExecution", "McpToolCall", "FileChange")  # the items of calls that are over
+
+
+def _item_done(item: dict) -> tuple[str, list[str]]:
+    """A call that is over, as newer Codex writes it (item_completed): what it did in words, and the files it changed."""
+    kind = item.get("type")
+    if kind == "CommandExecution":
+        return _event_action("exec_command_begin", item), []
+    if kind == "McpToolCall":
+        return _tool_action(str(item.get("tool") or ""), item.get("arguments")), []
+    if kind == "FileChange":
+        changes = item.get("changes") if isinstance(item.get("changes"), dict) else {}
+        made = [path for path in changes if path] if item.get("status") in (None, "completed") else []
+        return _event_action("patch_apply_begin", item), made
+    return "", []
+
+
 def _event_action(kind: str, payload: dict) -> str:
     """Compact live action label from a Codex event_msg begin/approval event."""
     if kind in ("exec_command_begin", "exec_approval_request"):
@@ -349,6 +498,8 @@ def _read_tail(records: list[dict], session: Session) -> None:
     asking: dict[str, list[str]] = {}  # questions put to you with no answer yet: call id -> each one's words
     stood, since = ("", False), None  # how it stood after the record before (its state, whether it asks), and when that began
     before: dict = {}
+    scripts = _Scripts()
+    settled: datetime | None = None
     for record in [*records, {}]:  # one more, for how it stands after the last
         if (live_state, bool(asking)) != stood:
             stood, since = (live_state, bool(asking)), _stamp(before.get("timestamp"))
@@ -362,8 +513,11 @@ def _read_tail(records: list[dict], session: Session) -> None:
             pname = str(payload.get("name") or "")
             if pkind in ("function_call", "custom_tool_call"):
                 calls.add(str(payload.get("call_id")))
+                scripts.called(payload, _stamp(record.get("timestamp")))
             elif pkind in ("function_call_output", "custom_tool_call_output"):
                 calls.discard(str(payload.get("call_id")))
+                if scripts.back(payload):
+                    settled = _stamp(record.get("timestamp")) or settled
             if pkind == "function_call_output":
                 asking.pop(str(payload.get("call_id")), None)
             elif pkind == "function_call" and (asked := questions_asked(pname, _arguments(payload))):
@@ -374,7 +528,13 @@ def _read_tail(records: list[dict], session: Session) -> None:
                     files.pop(target, None)
                     files[target] = None
             if pkind in ("function_call", "custom_tool_call") and pname:
-                act = _tool_action(pname, payload.get("input") or payload.get("arguments"))
+                given = payload.get("input") or payload.get("arguments")
+                if pkind == "custom_tool_call" and pname == SCRIPT:
+                    act = _script_action(str(given or ""))
+                elif pname == SCRIPT_WAIT and str(payload.get("call_id")) in scripts.waits:
+                    act = ""  # still at what the script does
+                else:
+                    act = _tool_action(pname, given)
                 if act:
                     last_action = act
                 live_state = "busy"
@@ -385,12 +545,16 @@ def _read_tail(records: list[dict], session: Session) -> None:
             continue
         if rtype == "turn_context":  # each turn says its model and effort
             _settings(payload, session)
+            scripts.settings(payload)
             continue
         if rtype != "event_msg":
             continue
         kind = str(payload.get("type") or "")
         if kind == "thread_settings_applied":  # ...and so does a change made in the middle of one
-            _settings(payload, session)
+            changed_to = payload.get("thread_settings")
+            for settings in (payload, changed_to if isinstance(changed_to, dict) else {}):
+                _settings(settings, session)
+                scripts.settings(settings)
             continue
         if kind == "token_count":  # after each reply: how much it was sent with, in how big a window
             _tokens(payload, session)
@@ -402,6 +566,8 @@ def _read_tail(records: list[dict], session: Session) -> None:
         if (message and message[0] == "user") or kind in ("task_started", "task_complete", "turn_aborted",
                                                               "error", "stream_error"):
             calls.clear()
+            scripts.clear()
+            settled = _stamp(record.get("timestamp")) or settled
         if (message and message[0] == "user") or kind in ("task_complete", "turn_aborted"):
             asking.clear()
         if kind in CALL_EVENTS:
@@ -433,6 +599,14 @@ def _read_tail(records: list[dict], session: Session) -> None:
                 act = _event_action(kind, payload)
                 if act:
                     last_action = act
+            elif isinstance(item := payload.get("item"), dict) and item.get("type") in ITEMS:
+                act, changed = _item_done(item)
+                last_action = act or last_action
+                settled = _stamp(record.get("timestamp")) or settled
+                scripts.done(_stamp(record.get("timestamp")))
+                for target in changed:
+                    files.pop(target, None)
+                    files[target] = None
             elif kind in ("exec_command_end", "patch_apply_end", "mcp_tool_call_end", "web_search_end"):
                 live_state, turn_over = "busy", False
             if kind == "patch_apply_begin" and isinstance(payload.get("changes"), dict):
@@ -468,6 +642,8 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.closing = closing_words(said)
     session.turn_over = turn_over
     session.calling = bool(calls)
+    session.due = scripts.due() if live_state == "busy" and not asking else None
+    session.settled = settled
     session.asked = question_words([words for asked in asking.values() for words in asked])
     if status is Status.LIMIT and session.resets is None and latest_rate_limits is not None:
         session.resets = _resets_from_rate_limits(latest_rate_limits)
@@ -586,6 +762,28 @@ def _mark_open(session: Session, resumed: frozenset[str], codexes: frozenset[int
             or (session.path is not None and _held_open(session.path, codexes))):
         session.exit = Exit.RUNNING
         session.live_state = session.live_state or "idle"
+        if session.live_state == "busy" and not session.asked:
+            _mark_asking(session, now)
+
+
+def _mark_asking(session: Session, now: datetime) -> None:
+    """One that asks for your OK, marked so: its hook said it, where you have that (codexhooks), else its call is not
+    back in time."""
+    from . import codexhooks
+
+    noted = codexhooks.asked(session.session_id)
+    if noted is not None and (session.settled is None or noted.at >= session.settled):
+        session.live_state, session.since = "permission", noted.at
+        session.last_action = noted.what or session.last_action
+    elif session.due is not None and now >= session.due:
+        session.live_state, session.since = "permission", session.due
+
+
+def at_work(session_id: str) -> bool:
+    """Whether a turn of this session runs, by its rollout. False where there is none to read."""
+    found = _glob(home() / "sessions", f"*/*/*/rollout-*{session_id}.jsonl") if session_id else []
+    session = read(max(found)) if found else None
+    return session is not None and session.live_state in ("busy", "permission", "waiting")
 
 
 def find(days: float = 14) -> list[Session]:

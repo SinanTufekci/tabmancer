@@ -35,7 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QWidget
@@ -64,7 +64,8 @@ from ..launch import Launch
 from ..sessions import Session, Status
 from ..store import DashSnapshot
 from ..wrapstory import Story
-from . import bitpet, look, opening
+from . import bitpet, bitsays, look, opening
+from .bitspeech import Spoken
 from .handover import HandoverDialog
 from .teamhandover import TeamHandoverDialog
 from .wrapped import told_once
@@ -83,6 +84,16 @@ HANDOVER_THREAD = "tabmancer-handover"  # a handover's thread: never cut short o
 # member's message), as the terminal dashboard does. False hands the words to you instead (WindowFront.types_in).
 TYPES_INTO_TABS = True
 DASHBOARD_TAB = "tabmancer"  # the terminal dashboard's tab (app.TITLE): in front, you look at a dashboard: no note
+
+
+class Waits(NamedTuple):
+    """Bit's words that wait their turn: MainWindow.say's."""
+
+    words: str
+    seconds: float
+    colour: str
+    kind: str = ""  # what of its speech they are (bitsays): off by then, they are not said
+    spoken: Spoken | None = None
 
 
 class AskHow:
@@ -212,10 +223,12 @@ class WindowFront(QObject):
         floor too, under the session's card (MainWindow.bit_reacts). One that asks you something: its question in
         the note, and no call for it (bitpet.Pet.set_questions)."""
         asks = self.question_of(event.session) if event.kind == alerts.NEEDS_YOU else ""
+        kind = bitsays.KINDS.get(event.kind, "")
         if event.note is not None:
-            self.say_note(replace(event.note, words=asks) if asks else event.note)
+            self.note_of(replace(event.note, words=asks) if asks else event.note, kind,
+                         self.window().spoken_of((event.session,), done=event.kind == alerts.DONE) if event.kind in RUNS else None)
         elif event.bit is not None:
-            self.show_bit(event.bit)
+            self.put(event.bit, kind)
         how = RUNS.get(event.kind)
         if how is not None and event.session and not asks:
             self.window().bit_reacts(how, event.session)
@@ -229,15 +242,25 @@ class WindowFront(QObject):
         return bitpet.question_words(self.members.get(session_id, ("", session.project))[1], session.asks)
 
     def say_note(self, note: actions.Note) -> None:
-        self.window().say_note(note.words, float(note.seconds or 4), note.severity)
+        self.note_of(note)
+
+    def note_of(self, note: actions.Note, kind: str = "", spoken: Spoken | None = None) -> None:
+        """A note in Bit's bubble. kind: what of its speech it is (bitsays); spoken: the sessions it is about."""
+        self.window().say_note(note.words, float(note.seconds or 4), note.severity, kind, spoken)
         self.heard.emit(note.words, float(note.seconds or 4), note.severity)
 
     def show_bit(self, bit: alerts.Bit) -> None:
+        self.put(bit)
+
+    def put(self, bit: alerts.Bit, kind: str = "") -> None:
         """Bit's words in its tone. Its line is one: while something else is said there (a note, what a key
         did), they wait their turn (said), so neither covers the other, as the terminal's note and Bit
         stand side by side."""
         window = self.window()
-        said = (bit.words, float(bit.seconds or 4), look.TEXT if bit.tone == "plain" else TONES.get(bit.tone, window.accent))
+        said = Waits(bit.words, float(bit.seconds or 4),
+                     look.TEXT if bit.tone == "plain" else TONES.get(bit.tone, window.accent), kind)
+        if not bitsays.says(kind):
+            return
         if window.said_timer.isActive():
             self.waiting = [*self.waiting, said][-WAITING_BITS:]
             return
@@ -247,6 +270,10 @@ class WindowFront(QObject):
         """What was said had its time (the window's said_timer): Bit's words that waited, the oldest first."""
         if self.waiting:
             self.window().say(*self.waiting.pop(0))
+
+    def keep_said(self) -> None:
+        """What Bit speaks of was ticked otherwise: what is off now waits no more."""
+        self.waiting = [waits for waits in self.waiting if bitsays.says(Waits(*waits).kind)]
 
     def tell_desktop(self, turned: list[Session]) -> None:
         """The desktop note for the sessions that turned (Engine.live asks only the one that acts), unless they

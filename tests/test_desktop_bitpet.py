@@ -27,7 +27,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QStatusBar
 
 from tabmancer import bitart, bitmoves
 from tabmancer.config import merge_json, read_json
-from tabmancer.desktop import bitacts, bitfine, bitoften, bitpet, look
+from tabmancer.desktop import bitacts, bitfine, bitoften, bitpet, bitspeech, look
 from tabmancer.sessions import Exit, Session, Status
 
 look.fonts_for_offscreen()
@@ -1465,17 +1465,17 @@ def test_bits_words_are_a_bubble_over_it_or_under_it_with_no_room_above_never_ta
     pet.life.put_on("dock-teams", 0.5)
     pet.draw()
     pet.say("Hello there", look.TEXT)
-    at, said = pet.at, speech.geometry()
+    at, said = pet.at, speech.stands  # but for its tail, which goes on to its face
     assert said.bottom() < at.top() and said.top() >= 0  # over it
-    assert abs(said.center().x() - at.center().x()) <= 2 or said.left() == bitpet.BUBBLE_EDGE
+    assert abs(said.center().x() - at.center().x()) <= 2 or said.left() == bitspeech.BUBBLE_EDGE
     pet.life.put_on("dock-sessions", 0.0)
     host.menuWidget().setFixedHeight(4)  # no room above it in the window
     after_layout(qapp)
     pet.life.put_on("dock-sessions", 0.0)
     pet.draw()
-    assert speech.below and speech.geometry().top() > pet.at.bottom() - 2
+    assert speech.below and speech.stands.top() > pet.at.bottom() - 2
     pet.say("A very long word " * 30, look.AMBER)  # wraps, and stays inside the window
-    assert speech.width() <= bitpet.BUBBLE_MOST and speech.geometry().right() < host.width()
+    assert speech.stands.width() <= bitspeech.BUBBLE_MOST and speech.geometry().right() < host.width()
     pet.hush()
     assert not speech.isVisible()
     pet.say("for a moment", look.TEXT, 0.01)
@@ -2279,7 +2279,7 @@ def test_what_it_says_up_there_is_off_the_head(qapp, stage):
     speech, off = pet.stage.speech, QRect(300, 200, 40, 40)
     for over in (QRect(350, 190, 66, 48), QRect(224, 190, 66, 48), QRect(287, 145, 66, 48), QRect(287, 270, 66, 48)):
         speech.say("3 need you, api (shop) the longest", "#ffffff", over, 41, off)
-        assert not speech.geometry().intersects(off) and not speech.geometry().intersects(over)
+        assert not speech.stands.intersects(off) and not speech.stands.intersects(over)
 
 
 # --- how often what (bitoften) -------------------------------------------------------------------------------------
