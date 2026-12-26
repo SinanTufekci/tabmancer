@@ -2793,6 +2793,7 @@ class MainWindow(QMainWindow):
             return
         self.front.open_team(made, teams.start(made, {}))
         self.show_new_team(made.name)
+        facemarks.greet(made, keep=not self.demo)
         self.teams.space.arrive(made, [(head.name, head.at, head.r) for head in heads], tint)
 
     def show_new_team(self, name: str) -> None:

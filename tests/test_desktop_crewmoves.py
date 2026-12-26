@@ -18,7 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
-from tabmancer import facemarks
+from tabmancer import facemarks, teams
 from tabmancer.desktop import crewcards, crewmoves, look, teamgraph
 
 
@@ -125,12 +125,14 @@ def test_each_card_has_the_face_its_member_will_have(qapp, monkeypatch, tmp_path
     text = QPlainTextEdit("lead: leads\napi: endpoints\nui: screens")
     crew = crewcards.Crew(text, look.ACCENT, "#d08ac0")
     crew.set_team("checkout")
-    facemarks.BOOK.meet("checkout", "now", ["lead", "api", "ui"])
+    facemarks.greet(teams.Team("checkout", str(tmp_path), "", [card.member for card in crew.cards], created="now"))
     assert crew.owns == {who: facemarks.of(f"checkout/{who}") for who in ("lead", "api", "ui")}
+    assert [crew.owns[who].top for who in ("api", "ui")] == ["helmet", "beret"]  # by what they do
+    there = [card.member for card in crew.cards]
     text.setPlainText("tests: end to end")
     crew.set_team("checkout", joins=True)  # one more in a team at work: after those there
-    facemarks.BOOK.meet("checkout", "now", ["lead", "api", "ui", "tests"])
-    assert crew.owns == {"tests": facemarks.of("checkout/tests")}
+    facemarks.greet(teams.Team("checkout", str(tmp_path), "", [*there, *(card.member for card in crew.cards)], created="now"))
+    assert crew.owns == {"tests": facemarks.of("checkout/tests")} and crew.owns["tests"].top == "goggles"
 
 
 def test_the_clock_is_the_real_one(qapp, monkeypatch):
