@@ -12,7 +12,6 @@ from PySide6.QtWidgets import QApplication, QWidget
 from .. import facemarks, rolewords, teamforms, teams
 from . import look
 from .crewparts import face, width
-from .formparts import screen_room
 from .graphspace import TINTS
 from .house import Card, House, box, page, say
 
@@ -128,7 +127,7 @@ class RoleDialog(House):
         crew.setVisible(len(team.members) > 1)
         whole = self.add(Card("The whole text"), 1)
         self.role = whole.add(page(), 1)
-        self.role.setMinimumHeight(max(120, min(310, screen_room(self).height() - 400)))
+        self.role.setMinimumHeight(310)  # on a low screen less (give_way)
         self.copy_btn = self.act("Copy", "Ctrl+C", do=self.copy)
         self.act("Close", "Esc", do=self.reject)
         for keys, do in (("Left", lambda: self.step(-1)), ("Right", lambda: self.step(1)), ("Ctrl+C", self.copy),
@@ -138,6 +137,12 @@ class RoleDialog(House):
         self.finished.connect(self.deleteLater)
         self.show_one(member.name)
         self.role.setFocus()
+
+    def give_way(self) -> bool:
+        """The text a little lower, where the screen is too low for all of it: it scrolls."""
+        high = self.role.minimumHeight()
+        self.role.setMinimumHeight(max(90, high - 20))
+        return high > 90
 
     def show_one(self, name: str) -> None:
         member = next(m for m in self.team.members if m.name == name)

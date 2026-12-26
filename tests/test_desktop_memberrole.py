@@ -34,7 +34,6 @@ def qapp():
 def world(qapp, monkeypatch, tmp_path):
     """make(who, lines): the window on a made-up team."""
     monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "config"))
-    monkeypatch.setattr(memberrole, "screen_room", lambda _w: QSize(1600, 900))
     monkeypatch.setattr(house, "screen_room", lambda _w: QSize(1600, 900))
     parent = QWidget()
     parent.resize(1600, 900)
@@ -107,3 +106,14 @@ def test_a_large_team_stands_in_two_lines_and_one_alone_shows_no_team(world):
     alone = world("api", "api: all of it", peers=True)
     assert not alone.heads.isVisible() and "all of it" in alone.role.toPlainText()
     alone.reject()
+
+
+@pytest.mark.parametrize("high", [900, 632, 600])
+def test_on_a_low_screen_the_text_gives_way_and_nothing_is_cut(world, monkeypatch, high):
+    monkeypatch.setattr(house, "screen_room", lambda _w: QSize(1264, high))
+    shown = world("m3", "lead: plans\n" + "\n".join(f"m{i}: part {i}" for i in range(12)))  # its faces stand in two lines
+    assert shown.height() <= high and shown.layout().totalMinimumHeightForWidth(shown.width()) <= shown.height()
+    card = shown.role.parentWidget()
+    assert shown.role.geometry().bottom() < card.height() and shown.role.height() >= 90
+    assert shown.role.minimumHeight() == 310 if high == 900 else shown.role.minimumHeight() < 310
+    shown.reject()
