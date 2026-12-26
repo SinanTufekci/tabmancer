@@ -3942,7 +3942,7 @@ class TeamsSpace(QWidget):
         """The open sessions as they stand in the space, for the projects' lines (rail.py): a team's together, its lead
         first, then the lone ones."""
         shown = sorted((n for n in self.space.space.alive() if n.live and n.session), key=lambda n: (not n.team, n.team, not n.lead))
-        return [Face(n.session, n.team, n.name, n.cli, n.state, self.space.colour_of(n)) for n in shown]
+        return [Face(n.session, n.team, n.name, n.cli, n.state, self.space.colour_of(n), n.lead) for n in shown]
 
     def answered_here(self, session: str, words: str) -> None:
         """A session has the answer you gave it in this window (spacebubble): at work at once, your tick into its bubble."""

@@ -42,7 +42,7 @@ def draw_face(p: QPainter, face: Face, at: QPointF, r: float, *, ring: bool = Tr
     """A face at rest: ring, its state's round it; badge, the sign of one that needs you or stopped."""
     small = r < 14
     if not face.live:
-        faces.closed(p, at, r, face.cli, face.tint, 255.0, seen=max(r, 8.0), key=face.key)
+        faces.closed(p, at, r, face.cli, face.tint, 255.0, seen=max(r, 8.0), lead=face.lead, key=face.key)
     else:
         if ring:
             size, signed = 0.8 if small else 1.0, badge and face.state in ("needs", "stopped")
