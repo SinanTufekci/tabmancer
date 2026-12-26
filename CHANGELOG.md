@@ -83,6 +83,7 @@
   cards say so where a line has something no card can show.
 - **What you typed is never lost.** On a card it counts as `Ctrl+S` or closing comes; and where nothing started after all (the name
   taken, the terminal would not open) `n` and `T` have it again. It never lands on another member, whatever Route answers meanwhile.
+  `Ctrl+Z` takes back Route's line-up and a ready-made one too, and what a member does may end in `@admin` or `[old]`.
 - **Route answers on the cards:** Bit reads while Claude thinks, then the heads turn to the CLIs that were picked, one by one.
   With motion off nothing moves.
 - A session's card shows where it opens and what every pick means, and three ticked projects are three faces.
@@ -115,8 +116,11 @@
 - The classic window's list has its width back when the window was made narrow and is wide again.
 - **Sharp at 125 and 150 % too.** The letters beside a moving face in the List shifted by a pixel at every beat there, the first
   window was higher than such a screen, and after a move to a screen of another scale Space kept the old one's picture.
-- **The days of your stats are safe.** While their file could not be read for a moment, as when a virus scanner holds it, they were
-  all written over by today's. Now nothing is written then, and a broken file is put aside as `history-broken.json`.
+- **What tabmancer keeps is safe.** While a file could not be read for a moment, as when a virus scanner holds it, the next save wrote
+  over all it held: the days of your stats, what sessions were opened with, faces, Wrapped's album, settings, links and places
+  in Space. Now nothing is written then, and a broken file is put aside beside it (`history-broken.json`).
+- A message to a team that is gone by now is on the clipboard, and `T` has what you typed again. A title with a tag in it
+  (`Fix the <div> layout`) is whole in its tip.
 - The list is made in a third of the time with many sessions (1,000: 25 ms, it was 72).
 - After a restart the ticked sessions open in the list's order; they came up in any. In Live, `Enter` and `x` are for the row they
   are on, not for closed sessions ticked out of its sight.
