@@ -4024,10 +4024,10 @@ class MainWindow(QMainWindow):
                 else:
                     st_words, tone = VM.STATUS[s.status]
                 clean_st = st_words.lstrip("●▲◐✓‖○×? ").strip()
-                if s.exit is Exit.RUNNING and s.asks and not VM.at_limit(s):
-                    tone = "your-turn!"  # a Codex or Antigravity session that asks says 'working' itself
+                asks = s.exit is Exit.RUNNING and bool(s.asks) and not VM.at_limit(s)
+                if asks:  # a Codex or Antigravity session that asks says 'working' itself
                     clean_st = f"asks: {s.asks}" if teamgraph.question(s.asks) else teamgraph.NO_WORDS
-                col = tone_colour(tone)
+                col = teamgraph.ASK if asks else tone_colour(tone)  # white as its ring: red is for what needs your OK
                 tv = team_by_sid.get(s.session_id)
                 proj = session_project_name(s.cwd, team_project=tv.project if tv else "",
                                             fallback_title=actions.clip(s.title, 22))

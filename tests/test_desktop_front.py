@@ -46,6 +46,7 @@ from tabmancer import (
 )
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import bitpet, frame, front, look, main
+from tabmancer.desktop.paint import ASK
 from tabmancer.sessions import Exit
 
 look.fonts_for_offscreen()  # before the app: without fonts the board's cards stand elsewhere
@@ -464,6 +465,8 @@ def test_another_clis_question_is_said_once_without_a_call_and_counted_everywher
     assert said.count(words) == 1 and shown.bit_line.text() == words
     assert reacted == [] and (life.waiting, life.asking) == (0, 1) and shown.pet.planned[0] == "ask"
     assert shown.canvas.top_hud.left.says("needs") == 1
+    row = next(item for item in shown.canvas.activity_hud._items if item.key == asks.session_id)
+    assert row.subtitle.startswith("asks: Auth method") and row.colour == ASK  # white as its ring, not the red of an OK
     assert shown.opener.next_waiting(shown.snap.sessions.values()).session_id == asks.session_id
     taking(shown, asks)
     assert said.count(words) == 1  # it stands: not again

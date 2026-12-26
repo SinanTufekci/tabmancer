@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from .. import clis
 from . import bars, bitpet, faces, look, signs
 from .barstrip import Strip
+from .paint import ASK
 from .panelparts import Act, Face, draw_face, write
 from .panelslide import Slide
 from .rail import COUNTING, Rail
@@ -1146,7 +1147,7 @@ class NodeActionPill(GlassCard):
         shown = QFontMetrics(self.status_lbl.font()).elidedText(words, Qt.TextElideMode.ElideRight, 216)
         self.status_lbl.setText(shown)
         self.status_lbl.setToolTip(look.tip(words))
-        self.status_lbl.setStyleSheet(f"QLabel {{ background: transparent; border: none; color: {'#ffb3b0' if asks else look.MUTED};"
+        self.status_lbl.setStyleSheet(f"QLabel {{ background: transparent; border: none; color: {ASK if asks else look.MUTED};"
                                       " padding: 0px 4px; }")
         told = ground.told or words.split(" · ")[0].casefold() in ground.says.casefold()
         self.status_lbl.setVisible(bool(words) and (asks or not told))  # what its head says is not said twice
