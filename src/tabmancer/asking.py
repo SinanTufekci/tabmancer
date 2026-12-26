@@ -8,7 +8,8 @@ touched) run this file as such a hook, for these two tools alone: never for a pe
 The hook keeps the whole question in <tabmancer's folder>/asking/<token>.json and waits for <token>.answer beside it.
 The token is that one question's: an answer cannot reach another. Nothing is typed anywhere. It ends, saying nothing,
 once the session no longer waits on that question (answered or turned down in its tab, or closed), which leaves the
-question to the tab as if no hook had been. It offers the question only once the session's own pid file says that it
+question to the tab as if no hook had been. The pid file alone does not always say so: with a second prompt behind the
+one answered it stays as it was (seen on 2.1.358), so the hook reads the session's transcript too (_Calls). It offers the question only once the session's own pid file says that it
 waits for you, which is what tells that the question is on the screen: should a later Claude Code hold the question
 back while a hook runs, the hook lets go after SHOWN_WITHIN.
 
@@ -31,6 +32,7 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -49,6 +51,7 @@ LONGEST = 86_400  # seconds a hook may wait: the question stays in the tab after
 TAKEN_WITHIN = 5.0  # an answer the session has not taken by then did not work
 KEEP = 86_400.0  # what a hook that was killed left goes after this
 MOST = 20_000  # characters of one answer
+TAIL = 2_000_000  # bytes of a transcript's end looked at first: a call is written close to its prompt
 TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
@@ -80,6 +83,11 @@ class Asking:
     plan: str = ""  # the whole of it (Markdown)
     plan_file: str = ""
     stamp: float = field(default=0, compare=False)  # since when its session waits, as its pid file says it
+    transcript: str = field(default="", compare=False)  # its session's
+
+    @property
+    def tool(self) -> str:
+        return "ExitPlanMode" if self.plan else "AskUserQuestion"
 
 
 def _questions(given: object) -> tuple[Question, ...]:
@@ -107,7 +115,7 @@ def _read(data: object) -> Asking | None:
         return None
     try:
         return Asking(data["token"], str(data["session"]), float(data["at"]), questions, plan,
-                      str(given.get("planFilePath") or ""), float(data["stamp"]))
+                      str(given.get("planFilePath") or ""), float(data["stamp"]), str(data.get("transcript") or ""))
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -226,7 +234,8 @@ def _still_waits(asking: Asking) -> bool:
     from tabmancer.sessions import _registry_sessions
 
     return any(i.get("sessionId") == asking.session_id and i.get("status") == "waiting"
-               and i.get("statusUpdatedAt") == asking.stamp for i in _registry_sessions())
+               and i.get("statusUpdatedAt") == asking.stamp for i in _registry_sessions()) \
+        and not _Calls(asking.transcript, asking.tool, asking.stamp / 1000).settled()  # it may wait on the next one
 
 
 def why_not(session: Session) -> str:
@@ -308,6 +317,68 @@ class _PidFile:
         return None
 
 
+class _Calls:
+    """Whether the tool call a prompt stands for has been answered, as its session's transcript says it.
+
+    Three records tell (seen on 2.1.358): the call ("tool_use"), "call-started" as an allowed one begins, and its
+    result, which a refused one has too. The call itself may be written only after the answer, so not finding it says
+    nothing; a "call-started" names the call's input itself. Two calls alike come one after the other, each with its own
+    prompt: the one that is answered after `since`, when this prompt came up, is this one's."""
+
+    def __init__(self, path: str, tool: str, since: float, given: dict | None = None) -> None:
+        """given: the call's input; None for a tool that has one prompt at a time, whatever it asks."""
+        self.path, self.tool, self.since, self.given = path, tool, since, given
+        self.read_to: int | None = None
+        self.rest = b""  # a line not written to its end yet
+        self.calls: set[str] = set()  # those like it
+        self.earlier: set[str] = set()  # answered before this prompt came up
+        self.answered = False
+
+    def settled(self) -> bool:
+        if self.answered or not self.path:
+            return self.answered
+        with contextlib.suppress(OSError):
+            size = os.stat(self.path).st_size
+            if size == self.read_to:
+                return False
+            with open(self.path, "rb") as file:
+                first = self.read_to is None
+                file.seek(max(0, size - TAIL) if first else self.read_to)
+                if first and file.tell():
+                    file.readline()  # the rest of a line
+                found = file.read()
+                self.read_to = file.tell()
+            *lines, self.rest = (self.rest + found).split(b"\n")
+            for line in lines:
+                if b'"tool_' in line or b'"call-started"' in line:
+                    with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+                        self._take(json.loads(line))
+        return self.answered
+
+    def _take(self, record: dict) -> None:
+        kind = record.get("type")
+        if kind == "call-started":
+            if self._alike(record["name"], record["input"]):
+                self._answered(record["toolUseId"], record["timestamp"])
+        elif kind in ("assistant", "user") and not record.get("isSidechain"):
+            for block in record["message"]["content"]:
+                if block.get("type") == "tool_use" and self._alike(block["name"], block["input"]):
+                    self.calls.add(block["id"])
+                elif block.get("type") == "tool_result" and block["tool_use_id"] in self.calls:
+                    self._answered(block["tool_use_id"], record["timestamp"])
+
+    def _alike(self, tool: str, given: object) -> bool:
+        return tool == self.tool and (self.given is None or given == self.given)
+
+    def _answered(self, call: str, at: str) -> None:
+        if call in self.earlier:
+            return
+        if datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() >= self.since:
+            self.answered = True
+        else:
+            self.earlier.add(call)
+
+
 def _decision(asking: Asking, said: object, given: dict) -> dict | None:
     """What Claude Code is told, for an answer file; None where it does not fit this question."""
     if not isinstance(said, dict):
@@ -328,7 +399,7 @@ def hold(folder: Path, event: dict) -> dict | None:
     given = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
     session_id, began = str(event.get("session_id") or ""), time.time()
     kept = {"token": uuid.uuid4().hex, "session": session_id, "at": began, "tool": event.get("tool_name"), "input": given,
-            "stamp": 0}
+            "stamp": 0, "transcript": str(event.get("transcript_path") or "")}
     asking = _read(kept)
     if asking is None:
         return None
@@ -341,6 +412,12 @@ def hold(folder: Path, event: dict) -> dict | None:
         if time.time() - began > SHOWN_WITHIN:
             return None
         time.sleep(0.1)
+    calls = _Calls(asking.transcript, asking.tool, stamp / 1000)
+
+    def over(info: dict | None) -> bool:
+        """The tab has its answer."""
+        return bool(info) and (info.get("status"), info.get("statusUpdatedAt")) != ("waiting", stamp) or calls.settled()
+
     folder.mkdir(parents=True, exist_ok=True)
     _tidy(folder)
     here = folder / f"{asking.token}.json"
@@ -357,6 +434,8 @@ def hold(folder: Path, event: dict) -> dict | None:
             if said is not None:
                 decision = _decision(asking, said, given)
                 if decision is not None:
+                    if over(pid_file.read()):
+                        return None  # the tab was first: this one is not to read as taken
                     here.with_suffix(".sent").touch()
                     return decision
                 here.with_suffix(".answer").unlink()
@@ -365,7 +444,7 @@ def hold(folder: Path, event: dict) -> dict | None:
                 looked = now
                 info = pid_file.read()
                 missed = missed + 1 if info is None else 0  # once: it may be written over just now
-                if missed > 1 or info and (info.get("status"), info.get("statusUpdatedAt")) != ("waiting", stamp):
+                if missed > 1 or over(info):
                     return None
             if now - beat >= BEAT:
                 beat = now

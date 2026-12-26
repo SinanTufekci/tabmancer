@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,9 @@ class Tab:
     def __init__(self, home: Path) -> None:
         self.file = home / "sessions" / "4242.json"
         self.file.parent.mkdir(parents=True)
+        self.transcript = home / "projects" / f"{SID}.jsonl"
+        self.transcript.parent.mkdir()
+        self.transcript.write_text(json.dumps({"type": "mode"}) + "\n", encoding="utf-8")
         self.env = {**os.environ, "CLAUDE_CONFIG_DIR": str(home)}
         self.ran: list[subprocess.Popen] = []
 
@@ -48,11 +52,33 @@ class Tab:
         run = subprocess.Popen([hook["command"], *hook["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, env=self.env, cwd=self.file.parent)
         self.ran.append(run)
-        event = {"session_id": SID, "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": given}
+        event = {"session_id": SID, "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": given,
+                 "transcript_path": str(self.transcript)}
         run.stdin.write(json.dumps(event, ensure_ascii=False).encode())
         run.stdin.close()
         run.stdin = None
         return run
+
+    def writes(self, *records: dict, at: float | None = None) -> None:
+        """Into the transcript, as of now (or then)."""
+        when = datetime.fromtimestamp(at or time.time(), timezone.utc).isoformat(timespec="milliseconds")
+        with self.transcript.open("a", encoding="utf-8") as file:
+            for record in records:
+                file.write(json.dumps({"timestamp": when.replace("+00:00", "Z"), **record}, ensure_ascii=False) + "\n")
+
+
+def call(given: dict, tool: str = "AskUserQuestion", number: int = 1) -> dict:
+    return {"type": "assistant", "isSidechain": False, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": f"toolu_{number}", "name": tool, "input": given}]}}
+
+
+def started(given: dict, tool: str, number: int = 1) -> dict:
+    return {"type": "call-started", "toolUseId": f"toolu_{number}", "name": tool, "input": given}
+
+
+def result(number: int = 1) -> dict:
+    return {"type": "user", "isSidechain": False, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": f"toolu_{number}", "content": "…"}]}}
 
 
 @pytest.fixture
@@ -115,6 +141,72 @@ def test_the_hook_leaves_with_its_question(tab, end):
     assert asking.state(asked) == "gone" and asking.waiting() == {}
     assert asking.answer(asked, BOTH) == asking.GONE
     assert list((config_dir() / asking.FOLDER).iterdir()) == []
+
+
+def test_the_hook_leaves_when_another_prompt_stands_behind_its_own(tab):
+    """The pid file then says what it said before: that the session waits, and since when."""
+    tab.says("waiting")
+    run = tab.asks(TWO)
+    asked = offered()
+    tab.writes(call({"command": "ls"}, "Bash", 2), result(2))  # another call's
+    time.sleep(3 * asking.LOOK)
+    assert run.poll() is None and asking.state(asked) == "waiting"
+    tab.writes(call(TWO), result())  # written together, as the answer is given
+    assert told(run) is None
+    assert asking.state(asked) == "gone" and asking.waiting() == {}
+
+
+def test_an_answer_is_taken_though_the_session_waits_on_its_next_prompt(tab):
+    tab.says("waiting")
+    run = tab.asks(TWO)
+    asked = offered()
+    assert asking.answer(asked, BOTH) == "" and told(run)
+    [sent] = (config_dir() / asking.FOLDER).glob("*.sent")
+    old = time.time() - asking.TAKEN_WITHIN - 1
+    os.utime(sent, (old, old))
+    tab.writes(call(TWO), result())
+    assert asking.state(asked) == "taken"
+
+
+def test_an_answer_after_the_tabs_is_not_passed_on(tab, monkeypatch):
+    monkeypatch.setattr(asking, "LOOK", 0.6)  # it does not look before the answer is there
+    tab.says("waiting")
+    monkeypatch.setattr(asking.time, "sleep", lambda seconds, sleep=time.sleep: (tab.writes(call(TWO), result()), [
+        path.with_suffix(".answer").write_text(json.dumps({"answers": BOTH}), encoding="utf-8")
+        for path in (config_dir() / asking.FOLDER).glob("*.json")], sleep(0.01)))
+    event = {"session_id": SID, "tool_name": "AskUserQuestion", "tool_input": TWO, "transcript_path": str(tab.transcript)}
+    assert asking.hold(config_dir() / asking.FOLDER, event) is None
+    assert list((config_dir() / asking.FOLDER).iterdir()) == []
+
+
+@pytest.mark.parametrize("records, settled", [
+    ([], False),
+    ([call({"command": "ls"}, "Bash")], False),  # it waits
+    ([call({"command": "ls"}, "Bash"), result()], True),
+    ([started({"command": "ls"}, "Bash")], True),  # allowed: the call itself is often written after it
+    ([call({"command": "ls -a"}, "Bash"), result()], False),
+    ([started({"command": "ls"}, "PowerShell")], False),
+    ([call({"command": "ls"}, "Bash") | {"isSidechain": True}, result() | {"isSidechain": True}], False)])
+def test_what_says_that_a_call_was_answered(tab, records, settled):
+    now = time.time()
+    tab.writes(call({"command": "ls"}, "Bash", 7), started({"command": "ls"}, "Bash", 7), at=now - 60)  # alike, before
+    calls = asking._Calls(str(tab.transcript), "Bash", now, {"command": "ls"})
+    assert not calls.settled()
+    tab.writes(result(7), at=now + 1)  # that one ends only now
+    tab.writes(*records, at=now + 2)
+    assert calls.settled() is settled
+    assert asking._Calls(str(tab.transcript), "Bash", now, {"command": "ls"}).settled() is settled  # from the start
+
+
+def test_a_line_half_written_is_read_once_it_is_whole(tab):
+    calls = asking._Calls(str(tab.transcript), "Bash", 0, {"command": "ş"})
+    line = json.dumps(started({"command": "ş"}, "Bash") | {"timestamp": "2026-12-26T19:13:21.850Z"}, ensure_ascii=False).encode()
+    for part in (line[:-6], line[-6:], b"\n"):
+        assert not calls.settled()
+        with tab.transcript.open("ab") as file:
+            file.write(part)
+    assert calls.settled()
+    assert not asking._Calls("", "Bash", 0).settled() and not asking._Calls(str(tab.transcript) + "x", "Bash", 0).settled()
 
 
 def test_a_question_not_on_the_screen_is_let_go(tab, monkeypatch):
