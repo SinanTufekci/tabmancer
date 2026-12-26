@@ -5,9 +5,9 @@ dialog's words): one copy with the terminal's. Nothing is saved till Enter.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QMargins, QModelIndex, QObject, Qt, Signal
-from PySide6.QtGui import QKeySequence, QMouseEvent, QShortcut
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtCore import QEvent, QModelIndex, QObject, Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QWidget
 
 from .. import clis
 from . import look
@@ -20,49 +20,6 @@ ABOUT_DEEPER = "when each model's quota comes back, and which sessions are open;
 TIP_DEEPER = ("Reads Antigravity's undocumented internal SQLite WAL/SHM and protobuf step metadata "
               "for individual model quota resets and open-session detection. May break across agy updates.")
 KEYS = "↑↓ pick · Space on or off · M the main one"
-
-
-def parts_html(parts: list[clis.Part]) -> str:
-    """clis' (words, style) parts as HTML for a QLabel, a line break kept; an email in mono (an id)."""
-    return "".join(look.styled(words, style, mono=look.an_email(words)) for words, style in parts)
-
-
-ROOM = QMargins(10, 5, 10, 5)  # round a row's words: its own margins, counted in its size (a style
-# sheet's padding is not, at 200% it cut a row's foot)
-
-
-class Row(QLabel):
-    """A CLI's row: a click turns it on or off (clicked: its place in the list)."""
-
-    clicked = Signal(int)
-
-    def __init__(self, at: int) -> None:
-        super().__init__()
-        self.at = at
-        self.setTextFormat(Qt.TextFormat.RichText)
-        self.setFont(look.ui_font(9.5))
-        self.setContentsMargins(ROOM)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(self.at)
-            event.accept()
-        else:
-            super().mousePressEvent(event)
-
-
-class PickRow(Row):
-    """A row in a list to pick from: a click picks it, a double click chooses it (chosen: its place in the list)."""
-
-    chosen = Signal(int)
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.chosen.emit(self.at)
-            event.accept()
-        else:
-            super().mouseDoubleClickEvent(event)
 
 
 class CliSettingsDialog(House):

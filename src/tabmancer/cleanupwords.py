@@ -24,7 +24,7 @@ MOVE_WORDS = f"Move to {BIN}"
 KEY_PAIRS = [("Space", "select"), ("o", f"older than {OLDER_DAYS} days"), ("a", "all/none"),
              ("Enter", f"move to the {BIN}"), ("Esc", "close")]
 ASK_KEYS = [("y", "yes"), ("n", "no"), ("Esc", "cancel")]
-BUSY_KEYS = [("Esc", "close")]  # while it measures or moves, no other key does anything
+
 COLUMNS = [("sel", ""), ("project", "Project"), ("title", "Title"), ("active", "Last active"), ("size", "Size")]
 
 

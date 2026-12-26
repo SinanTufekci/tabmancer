@@ -27,7 +27,7 @@ from test_desktop_handover import until
 from tabmancer import claudeupdate, clis, demo, launch, shutdowns
 from tabmancer.config import NOT_SAVED, config_dir
 from tabmancer.desktop import frame, look
-from tabmancer.desktop.clisettings import DEEPER, ROOM, CliSettingsDialog, Row
+from tabmancer.desktop.clisettings import DEEPER, CliSettingsDialog
 
 look.fonts_for_offscreen()
 TICK = QPoint(20, 14)  # in a row
@@ -91,21 +91,6 @@ def press(qapp, asked: CliSettingsDialog, *keys: Qt.Key) -> None:
     for key in keys:
         QTest.keyClick(asked.focusWidget() or asked, key)
         qapp.processEvents()
-
-
-def squeezed(qapp, dialog) -> None:
-    """The dialog at its smallest: the room its rows get then is all they are sure of (at 200% a dialog
-    opened at its minimum and its rows' second lines were cut). For the windows still made of Row (limit, workspaces)."""
-    dialog.resize(1, 1)
-    qapp.processEvents()
-
-
-def whole(row: Row, lines: int = 0) -> bool:
-    """Its words not cut: as high inside its margins as its lines ask (given, else its line breaks'; a style
-    sheet's padding is not counted in a label's size, so a row padded by one was cut at its foot)."""
-    lines = lines or row.text().count("<br>") + 1
-    room = row.contentsMargins() == ROOM  # its own margins round its words, no style sheet's padding
-    return row.isVisible() and room and row.contentsRect().height() >= lines * row.fontMetrics().lineSpacing()
 
 
 def lit(asked: CliSettingsDialog) -> str:
