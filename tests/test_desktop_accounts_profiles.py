@@ -169,7 +169,7 @@ def test_what_to_do_after_adding_is_said_and_only_a_browser_has_a_profile(qapp, 
 
     form = ProfileDialog(holder, look.ACCENT)
     for shown in (dlg, form):
-        said = [label.text() for label in shown.findChildren(QLabel)]
+        said = [label.text().replace(str(tmp_path), "") for label in shown.findChildren(QLabel)]  # its name is not ours
         assert [text for text in said if "profile" in text.casefold()] == ([dlg.kept_words.text()] if shown is dlg else [])
     form.reject()
     dlg.close()
