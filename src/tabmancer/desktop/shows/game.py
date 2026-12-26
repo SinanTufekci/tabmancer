@@ -432,6 +432,7 @@ class Quiet(Scene):
         self.said(p, s, short(self.step.tokens), f"tokens. A quiet {name}." if self.step.first == self.step.last else f"tokens. A quiet week, from {self.step.short}.", 0.7, room=248)
 
     @staticmethod
+    @px.hard
     def tree(p: QPainter, x: float, y: float, now: float) -> None:
         x, y = round(x), round(y)
         p.fillRect(QRectF(x - 3, y - 26, 6, 26), QColor("#6f452c"))

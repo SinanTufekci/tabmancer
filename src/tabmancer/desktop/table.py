@@ -445,8 +445,8 @@ class Table(QTreeView):
             return
         self.keep_still()
         painter = QPainter(self.viewport())
-        for part in event.region():
-            painter.drawPixmap(part, self.still, self.of_still(part))
+        painter.drawPixmap(0, 0, self.still)  # all of it, Qt paints only where it was asked: taken out part by part, rounded
+        # to whole pixels, a beat shifted the letters round a face on a screen of 125 or 150 %
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         for seat, tint in self.moving:
             if event.region().intersects(self.round_of(seat)):
@@ -495,10 +495,6 @@ class Table(QTreeView):
 
     def squares_of(self, tick: listmotion.Tick) -> list[spacepixels.Square]:
         return tick.squares(self.spots[tick.key][0], self.clock(), self.motion != "full")
-
-    def of_still(self, part: QRect) -> QRect:
-        ratio = self.still.devicePixelRatio()
-        return QRectF(part.x() * ratio, part.y() * ratio, part.width() * ratio, part.height() * ratio).toRect()
 
     @staticmethod
     def round_of(seat: listdraw.Seat) -> QRect:

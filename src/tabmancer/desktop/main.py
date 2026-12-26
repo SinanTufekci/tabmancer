@@ -161,6 +161,7 @@ from .columns import Columns
 from .crewcards import Head
 from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer, member_ids
+from .formparts import screen_room
 from .frame import KeysDialog, made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
@@ -582,7 +583,7 @@ class MainWindow(QMainWindow):
         frame.listen(self.door, door())
         self.setStyleSheet(look.sheet(self.accent))
         self.setWindowTitle("tabmancer")
-        self.resize(1500, 950)
+        self.resize(QSize(1500, 950).boundedTo(screen_room(self)))  # a small screen, or one of 150 %: all of it in sight
         self.build()
         self.drawer.modes = self.table.modes = self.opener.modes  # m: what the preview and Open as say
         self.default_state = self.saveState(frame.LAYOUT_VERSION)

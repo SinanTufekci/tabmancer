@@ -2904,10 +2904,11 @@ class GraphSpace(Flights, QWidget):
             self.draw_bubbles(p, now)
             self.draw_yours(p, now)
             return
-        if self.cache is None:  # still (messages may fly over it): the picture once, then only where asked
+        ratio = self.devicePixelRatioF()
+        if self.cache is None or self.cache[0].devicePixelRatio() != ratio:  # still (messages may fly over it): the picture
+            # once, then only where asked; anew on a screen of another scale
             self.cache = tuple(self.layer(draw, now) for draw in (self.draw_under, self.draw_over, self.draw_tops))
         area = QRectF(event.rect())
-        ratio = self.devicePixelRatioF()
         source = QRectF(area.x() * ratio, area.y() * ratio, area.width() * ratio, area.height() * ratio)
         p.drawPixmap(area, self.cache[0], source)
         wx0, wy0 = self.to_world(area.topLeft())

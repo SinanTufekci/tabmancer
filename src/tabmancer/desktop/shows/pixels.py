@@ -34,6 +34,19 @@ _ALIKE = str.maketrans({"–": "-", "—": "-", "ı": "i", "’": "'", "‘": "'
                         "Ø": "O", "ł": "l", "Ł": "L", "æ": "a", "Æ": "A", "đ": "d", "|": "/", "{": "(", "}": ")", "\\": "/"})
 
 
+def hard(draw: Callable[..., None]) -> Callable[..., None]:
+    """For what is put together from boxes side by side: drawn without soft edges, which would show a seam between every
+    two of them on a screen of 125 or 150 %, or in a window smaller than the show."""
+    @functools.wraps(draw)
+    def drawn(p: QPainter, *how, **more) -> None:
+        soft = QPainter.RenderHint.Antialiasing
+        was = bool(p.renderHints() & soft)
+        p.setRenderHint(soft, False)
+        draw(p, *how, **more)
+        p.setRenderHint(soft, was)
+    return drawn
+
+
 def plain(words: str) -> str:
     """Words as these letters can write them: accents gone, what has no letter here gone too."""
     flat = unicodedata.normalize("NFKD", words.translate(_ALIKE))
@@ -317,6 +330,7 @@ def tab(open_: bool) -> QImage:
     return out
 
 
+@hard
 def board(p: QPainter, x: float, y: float, words: str, high: int = 12, edge: int | None = None) -> None:
     """A sign on its post, its foot at x, y. edge: how wide the picture is that it must not leave."""
     x, y, w = round(x), round(y), wide(words) + 6
@@ -327,6 +341,7 @@ def board(p: QPainter, x: float, y: float, words: str, high: int = 12, edge: int
     write(p, left + 3, y - high - 10, words, 1, SIGN_INK, "")
 
 
+@hard
 def button(p: QPainter, x: float, y: float, words: str, down: bool) -> None:
     """A key with words on it, its middle at x."""
     w = wide(words) + 12
@@ -338,6 +353,7 @@ def button(p: QPainter, x: float, y: float, words: str, down: bool) -> None:
     write(p, x + 6, y + 3, words, 1, SIGN_INK, "")
 
 
+@hard
 def fire(p: QPainter, x: float, y: float, now: float) -> None:
     """A small camp fire, its foot at x, y: its flames change eight times a second, a spark goes up now and then."""
     x, y, beat = round(x), round(y), int(now * 8)
@@ -354,6 +370,7 @@ def fire(p: QPainter, x: float, y: float, now: float) -> None:
         square(p, x + 5 * math.sin(u * 7 + n * 2) + n - 2, y - 16 - 30 * u, 1, tone)
 
 
+@hard
 def tent(p: QPainter, x: float, y: float) -> None:
     """A small tent, its middle at x, a prompt on its cloth: somebody works from here."""
     x, y = round(x), round(y)
@@ -370,6 +387,7 @@ def tent(p: QPainter, x: float, y: float) -> None:
         p.fillRect(x + i, y + j, 1, 1, QColor("#7fe0a8"))
 
 
+@hard
 def pointer(p: QPainter, x: float, y: float, down: bool) -> None:
     """You, here: a mouse's arrow, its point at x, y."""
     x, y = round(x), round(y) + (1 if down else 0)
@@ -380,6 +398,7 @@ def pointer(p: QPainter, x: float, y: float, down: bool) -> None:
     p.fillRect(x + 3, y + 10, 5, 1, QColor(DARK))
 
 
+@hard
 def note(p: QPainter, x: float, y: float, tint: str | QColor, fresh: float = 0.0, side: int = 6) -> None:
     """A message: a square in its sender's colour."""
     x, y = round(x), round(y)
@@ -405,6 +424,7 @@ def sun(p: QPainter, x: float, y: float, r: int, low: bool) -> None:
     p.drawImage(QPointF(round(x) - r, round(y) - r), _sun(r, low))
 
 
+@hard
 def moon(p: QPainter, x: float, y: float, r: int) -> None:
     for j in range(-r, r + 1):
         half = int(math.sqrt(max(0.0, (r + 0.5) ** 2 - j * j)))
@@ -428,6 +448,7 @@ def burst(p: QPainter, s: float, x: float, y: float, tint: str, seed: int, count
 WAYS = ("bars", "round", "squares", "fall")  # how one scene goes over into the next, by turns
 
 
+@hard
 def shut(p: QPainter, w: int, h: int, much: float, closing: bool = True, how: str = "squares", at: tuple[float, float] | None = None) -> None:
     """The change from one scene to the next. much: 0 (open) to 1 (dark). how: squares grow, a round hole closes about
     `at` (Bit), a wall comes down in columns and goes on out below, or bars push in from both sides."""

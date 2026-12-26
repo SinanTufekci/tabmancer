@@ -369,8 +369,8 @@ class StatsSpace(QWidget):
 
     def ground_of(self) -> QPixmap:
         """The stage's quiet dots, kept."""
-        if self.ground is None:
-            stage, ratio = self.stage(), self.devicePixelRatioF()
+        stage, ratio = self.stage(), self.devicePixelRatioF()
+        if self.ground is None or self.ground.devicePixelRatio() != ratio:  # or on a screen of another scale
             self.ground = QPixmap(int(stage.width() * ratio), int(stage.height() * ratio))
             self.ground.setDevicePixelRatio(ratio)
             self.ground.fill(QColor(look.GROUND))
@@ -632,8 +632,8 @@ class StatsSpace(QWidget):
 
     def bars_of(self, lit: bool) -> QPixmap:
         """Every day's bars, kept: full, or stepped back for the days to come."""
-        if lit not in self.bars:
-            at, ratio = self.track(), self.devicePixelRatioF()
+        at, ratio = self.track(), self.devicePixelRatioF()
+        if lit not in self.bars or self.bars[lit].devicePixelRatio() != ratio:
             out = QPixmap(int(at.width() * ratio) + 1, int(at.height() * ratio) + 1)
             out.setDevicePixelRatio(ratio)
             out.fill(Qt.GlobalColor.transparent)

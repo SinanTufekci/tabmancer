@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import (
     QDialog,
@@ -168,6 +168,12 @@ class Stage(QWidget):
         w, h = STAGE[0] * k, STAGE[1] * k
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
 
+    def on_a_pixel(self, spot: QPointF) -> QPointF:
+        """The nearest place that is a whole pixel of the screen: at 125 % the shows' squares are whole pixels then."""
+        ratio, here = self.devicePixelRatioF(), QPointF(self.mapTo(self.window(), QPoint(0, 0)))
+        at = (here + spot) * ratio
+        return QPointF(round(at.x()), round(at.y())) / ratio - here
+
     @faces.framed
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
@@ -176,7 +182,7 @@ class Stage(QWidget):
                          | QPainter.RenderHint.SmoothPixmapTransform)
         box = self.box()
         p.setClipRect(box)
-        p.translate(box.topLeft())
+        p.translate(self.on_a_pixel(box.topLeft()))
         p.scale(box.width() / STAGE[0], box.height() / STAGE[1])
         if self.play is not None:
             self.play.paint(p, self.at, self.now)
