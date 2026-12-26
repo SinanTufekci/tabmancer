@@ -836,7 +836,7 @@ class MainWindow(QMainWindow):
         self.answer_card.answered.connect(self.canvas_answered)
         self.answer_card.tab_asked.connect(self.canvas_answer_in_tab)
         self.answer_card.failed.connect(self.canvas_answer_failed)
-        self.answer_card.opened.connect(self.teams.space.set_opened)
+        self.answer_card.opened.connect(self.canvas_card_opened)
         self.answer_card.closed.connect(self.canvas_answer_closed)
         self.answer_card.looks.timeout.connect(self.canvas_answer_follow)
         self.permit_row: QRect | None = None  # where it was opened from, when not at a head in Space
@@ -2231,12 +2231,15 @@ class MainWindow(QMainWindow):
         """The pointer on Bit's bubble, or off it: what is said there stays meanwhile, and what waits its turn waits on."""
         bitpet.hold(self.said_timer, on)
 
-    def bubble_picked(self, session_id: str) -> None:
-        """A click on what Bit says of a session: that session, in Space its head, else its row or card. The words have been
-        heard."""
+    def bubble_heard(self) -> None:
+        """What Bit says has been taken in: it goes, and soon what waited comes."""
         self.pet.hush()
         if self.said_timer.isActive():
-            self.said_timer.start(bitpet.HELD_MS)  # then what waited
+            self.said_timer.start(bitpet.HELD_MS)
+
+    def bubble_picked(self, session_id: str) -> None:
+        """A click on what Bit says of a session: that session, in Space its head, else its row or card."""
+        self.bubble_heard()
         if self.snap is None or session_id not in self.snap.sessions:
             return
         if self.in_canvas_space():
@@ -4569,6 +4572,8 @@ class MainWindow(QMainWindow):
 
     def canvas_card_opened(self, session_id: str) -> None:
         self.teams.space.set_opened(session_id)
+        if self.pet.spoken is not None and any(who.session == session_id for who in self.pet.spoken.whos):
+            self.bubble_heard()  # it is on the card now, which it would lie over
 
     def permit_settled(self, _team: str, session_id: str, allowed: bool, words: str) -> None:
         self.teams.permitted_here(session_id, allowed, words)

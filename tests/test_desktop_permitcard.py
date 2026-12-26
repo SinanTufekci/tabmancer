@@ -289,6 +289,15 @@ def test_a_head_that_needs_your_ok_has_a_bubble_only_where_it_can_be_given_here(
     assert node.key not in space.bubbles
 
 
+def test_its_card_open_bits_words_about_it_go_and_others_stay(window, hooks):
+    node = needy(window)
+    other = next(n.session for n in window.teams.space.space.alive() if n.session and n.session != node.session)
+    for spoken_of, stays in ((node.session, False), (other, True)):
+        window.pet.say("news", spoken=window.spoken_of((spoken_of,)))
+        window.permit_card.opened.emit(node.session)
+        assert (window.pet.speech is not None) is stays
+
+
 @pytest.mark.parametrize("how, state", [("allow", "working"), ("refuse", "idle"), ("words", "working")])
 def test_answered_in_space_its_picture_flies_once(window, hooks, how, state):
     space, card, node = window.teams.space, window.permit_card, needy(window)
