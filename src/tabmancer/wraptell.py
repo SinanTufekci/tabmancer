@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from . import history, shutdowns, talk, teambus, teams, teamstats, wrapped
-from .config import read_json, write_json
+from .config import kept_json, write_json
 from .sessions import Session, find_sessions, folder_key
 from .teamstats import PeriodUse
 from .tokens import Report, human
@@ -430,8 +430,15 @@ def _past(row: object) -> Past | None:
 
 def album() -> tuple[Past, ...]:
     """The weeks told, the newest last."""
-    saved = read_json(ALBUM)
-    rows = saved.get("weeks") if isinstance(saved, dict) and saved.get("format") == FORMAT else None
+    return _album() or ()
+
+
+def _album() -> tuple[Past, ...] | None:
+    """The same; None where it is there but could not be read, or is a newer tabmancer's: not to be written over."""
+    saved = kept_json(ALBUM, aside=True)
+    if saved is None or isinstance(saved.get("format"), int) and saved["format"] > FORMAT:
+        return None
+    rows = saved.get("weeks") if saved.get("format") == FORMAT else None
     found = [one for row in (rows if isinstance(rows, list) else []) if (one := _past(row)) is not None]
     return tuple(sorted(found, key=lambda one: one.last))
 
@@ -450,7 +457,8 @@ def told(last: date, period: str = WEEK, *, hues: Hues = plain_hues, names: bool
     """The period that ended on `last`, from the files, its week kept in the album. The first time, the weeks before it are
     filled in as far as they are known, so it takes longer (some 30 s for 13 GB of transcripts, then 3 s)."""
     today = today or date.today()
-    known = {one.last: one for one in album()}
+    there = _album()
+    known = {one.last: one for one in there or ()}
     if not known and history.first_day() is None:
         history.collect(90)  # nothing was counted before: this keeps the days it finds finished
     start = history.first_day() or last
@@ -474,7 +482,7 @@ def told(last: date, period: str = WEEK, *, hues: Hues = plain_hues, names: bool
         if one.tokens:
             weeks.append(past(one))
             story = one if end == last else story
-    if missing:
+    if missing and there is not None:
         _keep([*weeks, *ahead])
     before = tuple(one for one in weeks if one.last < last or period == MONTH and one.last == last)  # a month has its own
     if period == WEEK and story is not None:

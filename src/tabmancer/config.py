@@ -6,9 +6,10 @@ import json
 import os
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TypeVar
 
 OLD_NAMES = ("antyard", "ccharbor", "ccrestore")  # tabmancer's names before, newest first
 NOT_SAVED = "Not saved: config.json could not be read, so it was left as it is."  # merge_json refused
@@ -169,20 +170,50 @@ def locked(name: str, tries: int | None = None) -> Iterator[None]:
             pass  # taken over as stale meanwhile, or held: it goes stale
 
 
-def merge_json(name: str, **keys: object) -> bool:
-    """Set these keys in a saved dict, keeping the rest of it. Refused (False) when the file is there
-    but could not be read, or holds no dict: writing the keys alone would wipe whatever else it holds
-    (config.json keeps the theme, Bit, the split and the sessions to continue side by side). False too
-    when the write fails."""
+Kept = TypeVar("Kept", dict, list)
+
+
+def kept_json(name: str, tries: int | None = None, kind: type[Kept] = dict, aside: bool = False) -> Kept | None:
+    """What a file that is read, changed and saved whole holds: empty when there is no file; None when it is there but
+    could not be read, or holds something else: saved over then, all it keeps would be gone, so leave it.
+    aside: one that is no JSON at all, which waiting will not mend, is renamed to <name>-broken.json and counts as none
+    (for what tabmancer alone writes, not for what you may edit yourself)."""
     path = config_dir() / name
-    saved = read_json(name)
-    if not isinstance(saved, dict):
-        if os.path.lexists(path):
-            return False
-        saved = {}
-    saved.update(keys)
+    saved = read_json(name, tries)
+    if isinstance(saved, kind):
+        return saved
+    if not os.path.lexists(path):
+        return kind()
+    if saved is None and aside:
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            try:
+                os.replace(path, path.with_name(f"{path.stem}-broken.json"))
+            except OSError:
+                return None
+            return kind()
+        except OSError:
+            pass
+    return None
+
+
+def change_json(name: str, change: Callable[[dict], object]) -> bool:
+    """A saved dict changed in place by change, under merge_json's rule: False when it was not saved."""
+    saved = kept_json(name)
+    if saved is None:
+        return False
+    change(saved)
     try:
         write_json(name, saved, indent=2)
     except OSError:
         return False
     return True
+
+
+def merge_json(name: str, **keys: object) -> bool:
+    """Set these keys in a saved dict, keeping the rest of it. Refused (False) when the file is there
+    but could not be read, or holds no dict: writing the keys alone would wipe whatever else it holds
+    (config.json keeps the theme, Bit, the split and the sessions to continue side by side). False too
+    when the write fails."""
+    return change_json(name, lambda saved: saved.update(keys))

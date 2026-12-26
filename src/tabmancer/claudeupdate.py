@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from .config import read_json, write_json
+from .config import merge_json, read_json, write_json
 
 STATE = "claude-update.json"  # the day it last ran, and what it found
 TIMEOUT = 300  # seconds: a download on a slow line, and no longer
@@ -41,11 +41,9 @@ def enabled() -> bool:
     return isinstance(saved, dict) and saved.get("claude_update") is True
 
 
-def set_enabled(on: bool) -> None:
-    saved = read_json("config.json")
-    saved = saved if isinstance(saved, dict) else {}
-    saved["claude_update"] = on
-    write_json("config.json", saved, indent=2)
+def set_enabled(on: bool) -> bool:
+    """False when config.json could not be read or saved: it is as it was (config.merge_json)."""
+    return merge_json("config.json", claude_update=on)
 
 
 def last() -> dict:

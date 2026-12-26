@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import stats, summarize
-from .config import read_json, write_json
+from .config import kept_json, read_json, write_json
 from .sessions import Session, _shorten, folder_key
 from .tokens import Report, duration, human
 
@@ -187,7 +187,9 @@ def write(sessions: dict[str, Session], stats_report: Report, summaries: dict[st
     text = body + "\n"
     entry = {"text": text, "key": key, "days": stats_report.days, "first": first.isoformat(),
              "last": last.isoformat(), "model": MODEL, "at": datetime.now().isoformat(timespec="seconds")}
-    data = _load()
+    data = kept_json(FILE, aside=True)
+    if data is None:
+        return entry  # shown, not kept: written over, all the earlier ones would be gone
     place = _cache_key(stats_report.days, whole=stats_report.whole, project=project)
     before, earlier = data.get(place), data.get(EARLIER)
     if isinstance(before, dict) and before.get("text"):  # the one it takes the place of is kept, to be read again

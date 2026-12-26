@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from .config import config_dir, read_json, write_json
+from .config import Busy, config_dir, kept_json, locked, read_json, write_json
 from .launch import Launch, Mode
 
 FILE = "picks.json"
@@ -235,11 +235,20 @@ def _load() -> dict[str, dict]:
         return {}
     if _cache is not None and _cache[0] == stamp:
         return _cache[1]
-    data = read_json(FILE)
-    picks = data.get("picks") if isinstance(data, dict) else None
-    found = {str(k): v for k, v in picks.items() if isinstance(v, dict)} if isinstance(picks, dict) else {}
+    found = _kept()
+    if found is None:  # held, say: what was known, and read again the next time
+        return _cache[1] if _cache is not None and _cache[0][0] == stamp[0] else {}
     _cache = (stamp, found)
     return found
+
+
+def _kept() -> dict[str, dict] | None:
+    """The picks in the file; None when it is there but could not be read: not to be written over."""
+    data = kept_json(FILE, aside=True)
+    if data is None:
+        return None
+    picks = data.get("picks")
+    return {str(k): v for k, v in picks.items() if isinstance(v, dict)} if isinstance(picks, dict) else {}
 
 
 _this_thread = threading.local()  # .found: the picks as read_once found them
@@ -257,7 +266,18 @@ def read_once() -> Iterator[None]:
 
 
 def remember(session_id: str, pick: Pick) -> None:
-    picks = dict(_load())
+    """Kept for when it is opened again; not, where the file cannot be read or had now: the others' picks are in it."""
+    try:
+        with locked(FILE):
+            _remember(session_id, pick)
+    except Busy:
+        pass
+
+
+def _remember(session_id: str, pick: Pick) -> None:
+    picks = _kept()
+    if picks is None:
+        return
     picks[session_id] = {"model": pick.model, "effort": pick.effort, "cap": pick.cap,
                          **({"advisor": pick.advisor} if pick.advisor else {}),
                          "at": datetime.now().isoformat(timespec="seconds")}

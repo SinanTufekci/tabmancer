@@ -20,21 +20,19 @@ collect() counts a period with them, or all of it (days=None).
 from __future__ import annotations
 
 import json
-import os
 import threading
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 
 from . import tokens
-from .config import config_dir, locked, read_json, write_json
+from .config import kept_json, locked, read_json, write_json
 from .sessions import claude_dir, find_sessions, folder_key
 from .tokens import Day, Report, Tokens, cut
 
 FILE = "history.json"
 FORMAT = 1
 CLAUDE_STATS = "stats-cache.json"
-BROKEN = "history-broken.json"
 _writing = threading.Lock()
 CLAUDE_TAKES_OVER = 0.5  # a day of Claude Code's record stands in when the files left hold less than this of it
 
@@ -126,23 +124,8 @@ def load() -> dict[int, Day]:
 def _readable() -> bool:
     """Whether load() told all there is: a file that is there and could not be read (held for a moment, or a newer
     tabmancer's) reads as no days, and saved over, every day kept would be gone. One that is no JSON is put aside."""
-    path = config_dir() / FILE
-    saved = read_json(FILE)
-    if isinstance(saved, dict) and saved.get("format") == FORMAT and isinstance(saved.get("days"), dict):
-        return True
-    if not os.path.lexists(path):
-        return True
-    try:
-        json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
-        try:
-            os.replace(path, path.with_name(BROKEN))
-        except OSError:
-            return False
-        return True
-    except OSError:
-        pass
-    return False
+    saved = kept_json(FILE, aside=True)
+    return saved is not None and (not saved or (saved.get("format") == FORMAT and isinstance(saved.get("days"), dict)))
 
 
 def _change(put: Callable[[dict[int, Day]], None]) -> bool:

@@ -10,7 +10,7 @@ import pytest
 
 from tabmancer import history
 from tabmancer import tokens as T
-from tabmancer.config import write_json
+from tabmancer.config import config_dir, write_json
 
 
 def stamp(days_ago: int, hour: int = 12) -> str:
@@ -159,7 +159,7 @@ def test_what_is_kept_is_not_written_over_while_it_cannot_be_read(home, monkeypa
     kept_days(home, "2026-01-05", "2026-01-06")
     said = {date(2026, 1, 5).toordinal(): {"words": 1}}
     with monkeypatch.context() as held:
-        held.setattr(history, "read_json", lambda *_a, **_k: None)  # as a file another program holds reads
+        held.setattr("tabmancer.config.read_json", lambda *_a, **_k: None)  # as a file another program holds reads
         history.keep_said(said)
         write(home, "s1", [reply("a", 3)])
         T.collect(14)  # it keeps the days it has seen finish
@@ -169,14 +169,14 @@ def test_what_is_kept_is_not_written_over_while_it_cannot_be_read(home, monkeypa
 
 
 def test_a_newer_tabmancers_history_is_left_and_a_broken_one_is_put_aside(home):
-    path = history.config_dir() / history.FILE
+    path = config_dir() / history.FILE
     write_json(history.FILE, {"format": history.FORMAT + 1, "days": {"2026-01-05": "in another way"}})
     before = path.read_bytes()
     history.keep_said({1: {}})
     assert path.read_bytes() == before
     path.write_text('{"format": 1, "days": {', encoding="utf-8")
     history.keep_said({1: {}})
-    assert path.with_name(history.BROKEN).read_text(encoding="utf-8") == '{"format": 1, "days": {'
+    assert path.with_name("history-broken.json").read_text(encoding="utf-8") == '{"format": 1, "days": {'
     assert history.load() == {}
 
 

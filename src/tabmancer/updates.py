@@ -25,7 +25,7 @@ from importlib import metadata
 from pathlib import Path
 
 from . import __version__
-from .config import read_json, write_json
+from .config import merge_json, read_json, write_json
 
 PYPI = "https://pypi.org/pypi/tabmancer/json"
 RELEASE_URL = "https://github.com/SinanTufekci/tabmancer/releases/tag/v{version}"
@@ -42,11 +42,9 @@ def enabled() -> bool:
     return not (isinstance(saved, dict) and saved.get("update_check") is False)
 
 
-def set_enabled(on: bool) -> None:
-    saved = read_json("config.json")
-    saved = saved if isinstance(saved, dict) else {}
-    saved["update_check"] = on
-    write_json("config.json", saved, indent=2)
+def set_enabled(on: bool) -> bool:
+    """False when config.json could not be read or saved: it is as it was (config.merge_json)."""
+    return merge_json("config.json", update_check=on)
 
 
 def _parts(version: str) -> tuple[int, ...] | None:

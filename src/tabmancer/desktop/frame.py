@@ -17,6 +17,7 @@ from collections.abc import Callable, Generator, Mapping
 from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QByteArray, QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QKeySequence
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import config_dir, merge_json, read_json
+from ..config import config_dir, kept_json, merge_json, read_json
 from ..demo import ENVIRON as DEMO_ENV  # what demo.prepare points elsewhere, put back after (made_up_world)
 from . import look
 from .formparts import keys_html
@@ -176,10 +177,32 @@ def save_layout(window: QMainWindow, key: str) -> None:
         "docks": sorted(dock.objectName() for dock in window.findChildren(QDockWidget))}})
 
 
+_unseen: set[str] = set()  # what of desktop.json could not be read as the window asked for it
+
+
+def _kept_layout(key: str) -> object:
+    """What is kept under a key of what is saved whole (the Space's links, pins and homes); noted where it could not be
+    read, so that _with_unseen puts it back before it is saved over."""
+    raw = kept_json(LAYOUT_FILE)
+    (_unseen.add if raw is None else _unseen.discard)(key)
+    return (raw or {}).get(key)
+
+
+def _with_unseen(key: str, load: Callable[[], Any], both: Callable[[Any], Any], new: Any) -> Any:
+    """new, and with it what was kept and this window never saw: it was never yours to take away here."""
+    if key not in _unseen:
+        return new
+    kept = load()
+    _unseen.add(key)  # for as long as this window is up: it still shows none of them
+    return both(kept)
+
+
 def save_geometry(window: QMainWindow, key: str) -> None:
     """Save window geometry without clobbering a previously kept Classic dock state."""
-    raw = read_json(LAYOUT_FILE)
-    kept = dict(raw.get(key)) if isinstance(raw, dict) and isinstance(raw.get(key), dict) else {}
+    raw = kept_json(LAYOUT_FILE)
+    if raw is None:
+        return
+    kept = dict(raw[key]) if isinstance(raw.get(key), dict) else {}
     kept["geometry"] = base64.b64encode(bytes(window.saveGeometry().data())).decode("ascii")
     merge_json(LAYOUT_FILE, **{key: kept})
 
@@ -222,8 +245,7 @@ def save_canvas_scope(show_all: bool) -> None:
 
 def load_canvas_links() -> list[tuple[str, str]]:
     """Saved visual-only relation links between sessions on the Canvas Space (not teams)."""
-    raw = read_json(LAYOUT_FILE)
-    kept = raw.get("canvas_links") if isinstance(raw, dict) else None
+    kept = _kept_layout("canvas_links")
     out: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
     if isinstance(kept, list):
@@ -239,14 +261,14 @@ def load_canvas_links() -> list[tuple[str, str]]:
 
 
 def save_canvas_links(links: list[tuple[str, str]] | set[tuple[str, str]]) -> None:
+    links = _with_unseen("canvas_links", load_canvas_links, lambda kept: [*kept, *links], links)
     clean = sorted({(a, b) if a <= b else (b, a) for a, b in links if a and b and a != b})
     merge_json(LAYOUT_FILE, canvas_links=[[a, b] for a, b in clean])
 
 
 def load_canvas_pins() -> dict[str, tuple[float, float]]:
     """Saved pinned world coordinates for sessions on the Canvas Space ({session_id: (x, y)})."""
-    raw = read_json(LAYOUT_FILE)
-    kept = raw.get("canvas_pins") if isinstance(raw, dict) else None
+    kept = _kept_layout("canvas_pins")
     out: dict[str, tuple[float, float]] = {}
     if isinstance(kept, dict):
         for sid, pos in kept.items():
@@ -258,6 +280,7 @@ def load_canvas_pins() -> dict[str, tuple[float, float]]:
 
 
 def save_canvas_pins(pins: dict[str, tuple[float, float]]) -> None:
+    pins = _with_unseen("canvas_pins", load_canvas_pins, lambda kept: {**kept, **pins}, pins)
     clean = {sid: [round(float(x), 1), round(float(y), 1)] for sid, (x, y) in pins.items() if sid}
     merge_json(LAYOUT_FILE, canvas_pins=clean)
 
@@ -268,8 +291,7 @@ HOMES_DAYS, HOMES_MOST = 30, 300  # a home nobody came back to in this many days
 def load_canvas_homes() -> dict[str, dict]:
     """Where each team, project and lone session lives on the Canvas Space, and the order of its slots
     ({"team:shop": {"x", "y", "order", "made", "tint", "seen"}}); a broken one is left out."""
-    raw = read_json(LAYOUT_FILE)
-    kept = raw.get("canvas_homes") if isinstance(raw, dict) else None
+    kept = _kept_layout("canvas_homes")
     out: dict[str, dict] = {}
     for key, home in (kept.items() if isinstance(kept, dict) else ()):
         if not isinstance(home, dict):
@@ -285,6 +307,7 @@ def load_canvas_homes() -> dict[str, dict]:
 
 def save_canvas_homes(homes: dict[str, dict]) -> None:
     """The homes, the ones long empty left out: desktop.json does not grow with every session ever opened."""
+    homes = _with_unseen("canvas_homes", load_canvas_homes, lambda kept: {**kept, **homes}, homes)
     since = (date.today() - timedelta(days=HOMES_DAYS)).isoformat()
     lived = sorted(((key, home) for key, home in homes.items() if home["seen"] >= since),
                    key=lambda item: item[1]["seen"], reverse=True)[:HOMES_MOST]

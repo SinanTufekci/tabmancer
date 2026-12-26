@@ -616,23 +616,26 @@ def _read_claim(team: str, member: str) -> dict:
     return _read_json_file(_claim_path(team, member))
 
 
-def _claim_now(team: str, member: str) -> dict | None:
-    """The member's claim as it is: {} when there is none (or it is not a claim), None when it could not
-    be read (Windows: another listener replacing it this moment, still so after BUSY_TRIES). Telling the
-    two apart is what keeps a listener from taking a newer one's claim back over a read that failed."""
-    path = _claim_path(team, member)
+def _json_now(path: Path) -> dict | None:
+    """What a file holds: {} when there is none (or it is no dict), None when it could not be read, still so after
+    BUSY_TRIES: not to be written over."""
     for k in range(BUSY_TRIES):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             return data if isinstance(data, dict) else {}
-        except FileNotFoundError:
-            return {}
-        except ValueError:
+        except (FileNotFoundError, ValueError):
             return {}
         except OSError:
             if k + 1 < BUSY_TRIES:
                 time.sleep(0.005 * (k + 1))
     return None
+
+
+def _claim_now(team: str, member: str) -> dict | None:
+    """The member's claim as it is: {} when there is none (or it is not a claim), None when it could not
+    be read (Windows: another listener replacing it this moment, still so after BUSY_TRIES). Telling the
+    two apart is what keeps a listener from taking a newer one's claim back over a read that failed."""
+    return _json_now(_claim_path(team, member))
 
 
 def listener(team: str, member: str) -> dict | None:
@@ -860,7 +863,9 @@ def save_binding(team: str, member: str, session_id: str, cli: str = "agy", crea
         return
     who = normalize_member(team, member)
     path = _bindings_path(team)
-    data = _read_json_file(path)
+    data = _json_now(path)
+    if data is None:
+        return  # the others' are in it
     members = data.get("members") if isinstance(data.get("members"), dict) else {}
     members[who] = {
         "session_id": session_id,

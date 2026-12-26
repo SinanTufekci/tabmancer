@@ -401,7 +401,7 @@ def install(runner=None) -> tuple[bool, str]:
     agy_exe = _agy()
     if agy_exe is None:
         return False, "agy is not on PATH: install Antigravity's CLI first."
-    from .config import read_json, write_json
+    from .config import kept_json, write_json
 
     try:
         _read_settings()
@@ -425,10 +425,10 @@ def install(runner=None) -> tuple[bool, str]:
     except (SettingsError, OSError) as problem:
         return False, (f"Installed agy plugin {NAME}, but its tools are not in agy's allow list ({problem}): agy "
                        f"will ask for {', '.join(asked_tools())}.")
-    state = read_json(STATE_FILE) if _state_path().is_file() else {}
-    state = state if isinstance(state, dict) else {}
-    mine = state.get("allowed") if isinstance(state.get("allowed"), list) else []
-    write_json(STATE_FILE, {**state, "allowed": [*mine, *(e for e in added if e not in mine)]})
+    state = kept_json(STATE_FILE)
+    if state is not None:  # else what agy had before it stays noted; remove takes all of the team's tools then
+        mine = state.get("allowed") if isinstance(state.get("allowed"), list) else []
+        write_json(STATE_FILE, {**state, "allowed": [*mine, *(e for e in added if e not in mine)]})
     return True, (f"Installed agy plugin {NAME}: agy members of tabmancer teams get the team_* tools and messages "
                   f"handed over when a turn ends. {', '.join(TEAM_TOOLS)} are in agy's allow list "
                   f"({settings_file()}, permissions.allow; {len(added)} added), so agy runs them without "

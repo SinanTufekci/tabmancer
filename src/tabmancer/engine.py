@@ -892,7 +892,8 @@ class Engine:
         event = alerts.wrapped_event(at)
         if event is None:
             return False
-        wrapped.told(at)
+        if not wrapped.told(at):
+            return False
         self.front.show_bit(event.bit)
         self.front.say_note(event.note)
         if event.desktop and toast.enabled():

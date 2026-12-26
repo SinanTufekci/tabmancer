@@ -9,7 +9,7 @@ import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .config import merge_json, read_json
+from .config import kept_json, merge_json
 
 FILE = "faces.json"
 EYES = ("oval", "round", "tall", "square")
@@ -97,21 +97,28 @@ def of(key: str) -> Own:
     return BOOK.owns.get(BOOK.members.get(key, key)) or own_of(key)
 
 
-def load() -> None:
+_unread = False  # faces.json is there and could not be read yet: not written, and read again at the next meeting
+
+
+def load(tries: int | None = None) -> None:
     """The order of joining as it was kept."""
-    global BOOK
-    kept = read_json(FILE)
-    BOOK = Book(kept.get("teams") if isinstance(kept, dict) else None)
+    global BOOK, _unread
+    kept = kept_json(FILE, tries, aside=True)
+    _unread = kept is None
+    if kept is not None or tries is None:
+        BOOK = Book((kept or {}).get("teams"))
 
 
 def meet(states: Iterable, keep: bool = True) -> None:
     """The teams of a reading (teams.TeamState): new members are handed theirs. keep: and that is written down."""
     news = False
+    if _unread:
+        load(tries=1)
     for state in states:
         team = state.team
         news = BOOK.meet(team.name, team.created, [m.name for m in team.members]) or news
         for who, session in state.sessions.items():
             if session is not None:
                 BOOK.members[session.session_id] = f"{team.name}/{who}"
-    if news and keep:
+    if news and keep and not _unread:
         merge_json(FILE, teams=BOOK.told())

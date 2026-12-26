@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import timedelta
 
 from . import claudeupdate, clis, shortcuts, workspaces, workspacewords, wrapstory
-from .config import Busy, merge_json, read_json, write_json
+from .config import Busy, change_json, merge_json
 from .launch import Launch, continue_prompt, open_tabs
 from .picks import EFFORTS, NO_CAP, Pick, cap_tokens
 from .sessions import MOST_DAYS, find_sessions, nothing_found
@@ -859,14 +859,19 @@ def team_run(name: str, rest: list[str]) -> int:
     return teambus.run_member(team_name, member, cmd, cli=cli_name, created=created, beside=beside)
 
 
+def _said_unless(saved: bool) -> bool:
+    """Whether a setting was saved; said where it was not."""
+    if not saved:
+        print("Not changed: config.json could not be read or saved, so it was left as it was. Try again in a moment.",
+              file=sys.stderr)
+    return saved
+
+
 def manage_notifications(action: str | None) -> None:
     from . import toast
 
     if action in ("on", "off"):
-        saved = read_json("config.json")
-        saved = saved if isinstance(saved, dict) else {}
-        saved["desktop_notifications"] = action == "on"
-        write_json("config.json", saved, indent=2)
+        _said_unless(merge_json("config.json", desktop_notifications=action == "on"))
     elif action == "test":
         shown = toast.show("tabmancer", "Desktop notifications work.", dashboard="")
         print("Shown." if shown == toast.SHOWN else "This system could not show it.")
@@ -878,7 +883,7 @@ def manage_notifications(action: str | None) -> None:
 def manage_claude_updates(action: str | None) -> None:
     """claudeupdate.py: on, off, now (whether due or not), or how it stands."""
     if action in ("on", "off"):
-        claudeupdate.set_enabled(action == "on")
+        _said_unless(claudeupdate.set_enabled(action == "on"))
     if action == "now":
         print("Updating Claude Code (claude update)…")
         print(claudeupdate.run().words())
@@ -896,7 +901,7 @@ def manage_updates(action: str | None) -> None:
     from . import __version__, updates
 
     if action in ("on", "off"):
-        updates.set_enabled(action == "on")
+        _said_unless(updates.set_enabled(action == "on"))
     if not updates.enabled():
         print(f"tabmancer {__version__}. The update check is off: the dashboard never asks PyPI for a "
               "newer version (tabmancer updates on turns it on).")
@@ -915,13 +920,10 @@ def manage_updates(action: str | None) -> None:
 
 
 def manage_continue_prompt(text: str | None, reset: bool) -> None:
-    saved = read_json("config.json")
-    saved = saved if isinstance(saved, dict) else {}
-    if reset or text:
-        saved.pop("continue_prompt", None)
-        if text and not reset:
-            saved["continue_prompt"] = text
-        write_json("config.json", saved, indent=2)
+    if text and not reset:
+        _said_unless(merge_json("config.json", continue_prompt=text))
+    elif reset:
+        _said_unless(change_json("config.json", lambda saved: saved.pop("continue_prompt", None)))
     print(f"Auto-continue sends: {continue_prompt()}")
 
 
@@ -1042,7 +1044,8 @@ def save_wrapped(action: str | None, out: str | None, shape: str = "wide", where
     from .palette import DEFAULT_THEME, THEMES
 
     if action:
-        wrapped.set_enabled(action == "on")
+        if not _said_unless(wrapped.set_enabled(action == "on")):
+            return
         print("On Fridays from noon the dashboard says your week is ready (W shows it)." if action == "on" else
               "The dashboard no longer says so on Fridays; W and tabmancer wrapped still show your week.")
         return

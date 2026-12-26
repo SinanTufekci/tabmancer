@@ -31,7 +31,7 @@ from pathlib import Path
 
 from . import bitart, card, stats, wrapped_poses
 from .bitart import Colour
-from .config import read_json, write_json
+from .config import kept_json, locked, merge_json, read_json, write_json
 from .sessions import Session
 from .tokens import ALONE_SECONDS, IDLE_SECONDS, Day, Report, duration, human
 
@@ -535,11 +535,15 @@ def note_opened(entries: list[tuple[str, str]], now: float | None = None) -> Non
     if not entries:
         return
     now = clock.time() if now is None else now
-    kept = [e for e in opened_sessions() if now - e.get("at", 0) < KEEP_DAYS * 86400]
-    kept += [{"at": now, "session": sid, "how": how} for sid, how in entries]
     try:
-        write_json(OPENED, kept, indent=None)
-    except OSError:
+        with locked(OPENED):
+            saved = kept_json(OPENED, kind=list, aside=True)
+            if saved is None:
+                return
+            kept = [e for e in saved if isinstance(e, dict) and now - e.get("at", 0) < KEEP_DAYS * 86400]
+            kept += [{"at": now, "session": sid, "how": how} for sid, how in entries]
+            write_json(OPENED, kept, indent=None)
+    except OSError:  # Busy too
         pass  # the card counts fewer; nothing else depends on it
 
 
@@ -555,11 +559,9 @@ def enabled() -> bool:
     return not (isinstance(saved, dict) and saved.get("wrapped") is False)
 
 
-def set_enabled(on: bool) -> None:
-    saved = read_json("config.json")
-    saved = saved if isinstance(saved, dict) else {}
-    saved["wrapped"] = on
-    write_json("config.json", saved, indent=2)
+def set_enabled(on: bool) -> bool:
+    """False when config.json could not be read or saved: it is as it was (config.merge_json)."""
+    return merge_json("config.json", wrapped=on)
 
 
 def week_key(now: datetime) -> str:
@@ -576,11 +578,9 @@ def due(now: datetime | None = None) -> bool:
     return not (isinstance(saved, dict) and saved.get("wrapped_told") == week_key(now))
 
 
-def told(now: datetime | None = None) -> None:
-    saved = read_json("config.json")
-    saved = saved if isinstance(saved, dict) else {}
-    saved["wrapped_told"] = week_key(now or datetime.now())
-    write_json("config.json", saved, indent=2)
+def told(now: datetime | None = None) -> bool:
+    """False when that could not be kept: say it another time, or it would be said again and again."""
+    return merge_json("config.json", wrapped_told=week_key(now or datetime.now()))
 
 
 # --- the numbers ------------------------------------------------------------------------------

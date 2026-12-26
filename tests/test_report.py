@@ -170,3 +170,15 @@ def test_the_table_is_read_back_from_the_report_as_it_was_written(week):
     assert header[0] == "Projekt" and [row[0] for row in rows] == ["api", "web", "All"]
     assert rows[0][1:3] == ["1", "3m"] and all(len(row) == 5 for row in rows)
     assert report.table_of("# Nothing") == ([], [])
+
+
+def test_the_reports_kept_are_not_saved_over_while_their_file_is_held(week, monkeypatch):
+    sessions, stats_report = week
+    monkeypatch.setattr(summarize, "ask", lambda prompt, model, timeout=180: "## demo\n- Shipped it.")
+    report.write(sessions, stats_report, summaries={})
+    before = report.every()
+    sessions["a1"].last_prompt = "one more thing"
+    with monkeypatch.context() as held:
+        held.setattr("tabmancer.config.read_json", lambda *_a, **_k: None)
+        assert "- Shipped it." in report.write(sessions, stats_report, summaries={})["text"]
+    assert report.every() == before
