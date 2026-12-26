@@ -594,9 +594,9 @@ def test_taken_back_the_first_enter_was_no_yes_to_the_cost_for_s_either(shown, l
     press(shown, "Enter")
     QTest.mouseClick(shown.rail, Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
     listed.go(SITE)
-    press(shown, "s")
+    shown.run_key("s")
     assert closed_team == []  # it says the cost first
-    press(shown, "s")
+    shown.run_key("s")
     assert closed_team == [("site", 2)]
 
 
