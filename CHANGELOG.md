@@ -199,6 +199,7 @@ The List, the Board, Live, Wrapped and every small window are drawn anew, and ea
 - **A second Claude account no longer takes the first one's sessions out of the list.** Your usual account always counts, and
   its sessions keep their MCP servers and trusted folders. The accounts window (`A`) says in plain words when one account at
   a time is enough and when two at once are worth it, and `S` there signs in to the second one.
+- `Esc` with an empty search open puts the search away; it closed the window.
 - A click on Bit at the taskbar, or the tray's Open, brings the window back as large as it was: a maximised one came back small.
 - The × on the top bar's words takes the ticks off, once no filter is left; they stayed. After Live, Space counts every session again.
 - The `?` list no longer leaves a copy of itself in memory each time it is opened.
