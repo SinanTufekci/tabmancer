@@ -104,8 +104,8 @@
 - **The foot says what the main button will do**, or what is still needed, before you press it.
 - **What cannot be taken back asks on its own button** (`Really remove Lab?`): the same key or button again does it, `Esc` or another
   row takes the question back. A key held down or a double click is one press and answers nothing.
-- **Free disk space** shows the room your sessions take as blocks. `Enter` twice moves the ticked ones, where it was `Enter` and
-  then `y`.
+- **Free disk space** shows the room your sessions take as blocks. `Enter` twice moves the ticked ones; `y` and `n` still
+  answer.
 - **Removing a Claude profile asks first**, and `Ctrl+Z` brings it back. It went at the first click.
 - `A` has the accounts in columns, their limits in red while one is full, and its profiles go by the keys too (`Tab`, `E`, `R`, `+`).
   What is wrong in a profile is said at its field while you write.

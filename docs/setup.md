@@ -152,8 +152,8 @@ tabmancer notifications test     # show one now
 In the window, Settings ▸ Free disk space… lists every session on disk, biggest first. A
 session's size counts its transcript, its folder of subagent transcripts, and its file snapshots
 for rewind. Tick sessions with `Space`, or press `o` to tick everything older than a week (`a`
-ticks all or none). `Enter` asks, and `Enter` again moves them to the Recycle Bin (Trash on macOS and
-Linux), so a mistake can be undone; `Esc` takes the question back. Sessions that are open right now cannot be ticked.
+ticks all or none). `Enter` asks, and `Enter` again (or `y`) moves them to the Recycle Bin (Trash on macOS
+and Linux), so a mistake can be undone; `Esc` (or `n`) takes the question back. Sessions that are open right now cannot be ticked.
 
 ```sh
 tabmancer cleanup                    # the same list in the terminal (the terminal extra); else printed

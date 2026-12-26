@@ -145,6 +145,21 @@ def test_enter_asks_first_and_esc_or_another_tick_moves_nothing(qapp, home, tras
     assert not dialog.isVisible() and trashed == []
 
 
+def test_y_and_n_answer_too_while_it_asks_and_only_then(qapp, home, trashed):
+    _, add = home
+    add("old", days_old=20)
+    dialog = opened(qapp)
+    dialog.show()
+    press(qapp, dialog, "o", "y", "n")
+    assert not dialog.asks.armed and trashed == [] and dialog.selected == {"old"}
+    press(qapp, dialog, Qt.Key.Key_Return, "n")
+    assert not dialog.asks.armed and trashed == [] and dialog.selected == {"old"} and dialog.isVisible()
+    press(qapp, dialog, Qt.Key.Key_Return, "y")
+    settled(qapp, dialog)
+    assert trashed == ["old.jsonl"]
+    dialog.close()
+
+
 def test_enter_again_moves_them_on_a_thread_and_says_what_it_came_to(qapp, home, trashed):
     _, add = home
     add("old", days_old=20, history_bytes=100)

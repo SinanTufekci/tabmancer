@@ -283,10 +283,12 @@ class CleanupDialog(House):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
-        if key == Qt.Key.Key_Escape and self.asks.armed:
+        if key in (Qt.Key.Key_Escape, Qt.Key.Key_N) and self.asks.armed:
             self.asks.back()  # not moved, and the list stays
         elif event.isAutoRepeat():
             return  # a key held down is one press
+        elif key == Qt.Key.Key_Y and self.asks.armed:
+            self.asks.by_key(event)  # y and n answer it as in the terminal
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.go.click()
         elif key == Qt.Key.Key_O:
