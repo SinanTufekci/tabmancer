@@ -275,6 +275,37 @@ def test_a_teams_name_leaves_the_minimaps_corner_and_the_others_stay(qapp):
     assert space.labels["shop"] == there
 
 
+def test_a_teams_name_stays_out_from_under_the_panels_beside_the_sky(qapp):
+    told = members("atlas", ("lead", "ios"), {"lead": "working", "ios": "needs"}) + members("billing", ("lead", "audit"))
+    space, clock = made(qapp, told, size=(1280, 800))
+    space.set_canvas_mode(True)
+    space.set_hud_margins(260.0, 320.0)
+    run(space, clock)
+    sky, own = space.open_sky(), [n for n in space.space.alive() if n.team == "atlas"]
+    for edge, inside in ((sky.left(), 34.0), (sky.right(), -34.0)):  # its middle right beside the panel
+        space.pan_to_world(sum(n.x for n in own) / len(own) - (edge + inside - space.width() / 2) / space.cam.s, space.aim.y)
+        space.snap_still()
+        space.name_at.clear()
+        space.grab()
+        box = space.labels["atlas"]
+        assert box.left() >= sky.left() - 8 and box.right() <= sky.right() + 8, (box, sky)
+
+
+def test_so_far_out_that_there_are_no_words_the_heads_alone_fill_the_sky(qapp):
+    many = [one for k in range(6) for one in members(f"team{k}", ("lead", "a-long-name-here", "another-long-name", "tests"))]
+    space, clock = made(qapp, many, size=(360, 330))
+    space.set_canvas_mode(True)
+    space.set_hud_margins(0.0, 0.0)
+    run(space, clock)
+    nodes, s = space.space.alive(), space.aim.s
+    assert G.words_fade(s) == 0.0  # else this is no test of it
+    left, top, right, bottom = G.boxes_round(nodes, s)
+    assert min(n.x for n in nodes) - G.FIT_PAD - 40 < left < right < max(n.x for n in nodes) + G.FIT_PAD + 40  # no words in it
+    room = space.width() / (right - left), (space.view_height() - G.TEAM_ABOVE - 6) / (bottom - top)
+    assert s <= min(room) + 0.001 and (s == pytest.approx(G.NO_NAMES) or s == pytest.approx(min(room), rel=0.02))
+    assert G.boxes_round(nodes, G.NO_NAMES + 0.01)[2] > right + 20  # where they have words, those count
+
+
 def two_teams(qapp, size=(640, 420)):
     """shop (four) and docs (two) with a lone session tied to you, settled."""
     lone = G.Member("", "Fix it", state="idle", session="lone-id")

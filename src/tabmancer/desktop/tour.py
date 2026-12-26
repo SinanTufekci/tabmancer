@@ -38,7 +38,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "ONE SESSION",
         "Point at a face for what you can do",
         "Focus goes to its tab, Reply writes to it. A click opens its panel at the right, a right click has everything.\n\n"
-        "v, or the top bar, goes from Space to the List and back. In the List, Views in the menu has the Board and Live.",
+        "v goes from Space to the Table and back. The Board and Live, what the last hour brought, stand beside them in the top bar.",
         "top", "menu",
     ),
     TourStep(

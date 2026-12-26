@@ -179,6 +179,7 @@ WAKE = 0.35  # alpha a change wakes it to; a drag holds it here
 WORDS = {"lead": 14, "member": 13, YOU: 13, "model": 12}  # pixels, at any zoom: words are never scaled
 NAMES_FROM = 0.45  # farther out than this the dots' words fade out (the hovered one's and its neighbours' stay)
 NAMES_FADE = 0.07  # over this much zoom under NAMES_FROM
+NO_NAMES = NAMES_FROM - NAMES_FADE  # from here on out there are none
 # Two dots' words never sit on each other: the lower one of these goes (its model line first), the hovered dot
 # and its neighbours always kept.
 RANKS = {"asks": 1, "needs": 1, "lead": 2, "working": 3, "aside": 3}  # 0: lit; the rest 4
@@ -1750,6 +1751,9 @@ class GraphSpace(Flights, QWidget):
         next_m = (max(0.0, float(left)), max(0.0, float(right)))
         if next_m != self.hud_margins:
             self.hud_margins = next_m
+            sky = self.open_sky()
+            for team in [team for team, label in self.labels.items() if label.left() < sky.left() or label.right() > sky.right()]:
+                self.name_at.pop(team, None)  # under a panel now: it looks for another place
             if self.fitting and self.space.alive():
                 self.redraw()
 
@@ -1798,6 +1802,9 @@ class GraphSpace(Flights, QWidget):
             if fits > s - 0.002:
                 break
             s = fits
+        if s < NO_NAMES:  # no words there: as near as the heads alone let it be
+            left, top, right, bottom = boxes_round(nodes, NO_NAMES)
+            s = max(s, min(NO_NAMES, usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top)))
         cx = (left + right) / 2 - (pad_left - pad_right) / (2.0 * s)
         self.aim = Camera(cx, (top + bottom) / 2 - above / 2 / s, s)
         self.tell_zoom()
@@ -1909,7 +1916,7 @@ class GraphSpace(Flights, QWidget):
             x = left + (right - left) * share
             if below:
                 near = [(y, n) for ox, y, n in of if abs(ox - x) < half / s + n.room / min(1.0, s)] or [(y, n) for _, y, n in of]
-                return x, max(y + n.radius + (n.below - 2 * n.radius) / min(1.0, s) for y, n in near) + 6 / s
+                return x, max(y + n.radius + (n.below - 2 * n.radius) / min(1.0, s) * (s > NO_NAMES) for y, n in near) + 6 / s
             near = [y - n.over for ox, y, n in of if abs(ox - x) < half / s + n.room] or [y - n.over for _, y, n in of]
             return x, min(near) - TEAM_ABOVE / s
 
@@ -1920,10 +1927,13 @@ class GraphSpace(Flights, QWidget):
             x += (max(half, min(on_x, self.width() - half)) - on_x) / s if 0 < on_x < self.width() else 0.0  # as spot_of keeps it in
             if self.corner.intersects(QRectF(on_x - half, on_y - 2, 2 * half, 22)):
                 total += 24.0  # unread there
+            if self.canvas_mode:  # and under a panel beside the sky
+                sky = self.open_sky()
+                total += 24.0 * min(1.0, max(0.0, sky.left() - (on_x - half), on_x + half - sky.right()) / half)
             for ox, oy, n in there:
                 if abs(ox - x) < half / s + n.radius + 4 / s and oy - n.radius - 6 / s < down and y < oy + n.radius + 3 / s:
                     total += 16.0
-                elif abs(ox - x) < half / s + (n.half + 2) / min(1.0, s) and oy < down and y < oy + n.radius + (n.below - 2 * n.radius) / min(1.0, s):
+                elif s > NO_NAMES and abs(ox - x) < half / s + (n.half + 2) / min(1.0, s) and oy < down and y < oy + n.radius + (n.below - 2 * n.radius) / min(1.0, s):
                     total += 8.0
             return total + sum(12.0 for name, box in self.labels.items() if name != team
                                and abs(on_x - box.center().x()) < half + box.width() / 2 and abs(on_y - box.top()) < 20)
@@ -3626,7 +3636,11 @@ class GraphSpace(Flights, QWidget):
 
 def boxes_round(nodes: list[Node], s: float) -> tuple[float, float, float, float]:
     """What these heads and their words take at this zoom, in the world's units: left, top, right, bottom. The words are
-    never scaled, so under 1.0 they reach farther there than their boxes say."""
+    never scaled, so under 1.0 they reach farther there than their boxes say; so far out that there are none, the heads
+    alone."""
+    if s <= NO_NAMES:
+        return (min(n.x - n.radius for n in nodes) - FIT_PAD, min(n.y - (n.over if n.team else n.radius) for n in nodes) - FIT_PAD,
+                max(n.x + n.radius for n in nodes) + FIT_PAD, max(n.y + n.radius for n in nodes) + FIT_PAD)
     words = 1.0 / min(1.0, max(0.2, s))
     return (min(n.x - n.half * words for n in nodes) - FIT_PAD,
             min(n.y - (n.over if n.team else n.radius) for n in nodes) - FIT_PAD,

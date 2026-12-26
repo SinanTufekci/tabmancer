@@ -147,6 +147,16 @@ def test_the_panel_settles_at_every_size(qapp, win):
     alone.close()
     alone.deleteLater()
 
+
+def test_the_panel_says_what_the_ok_is_for_over_its_last_words(qapp, win):
+    side, key = win.drawer, member(win, "tests")
+    win.snap.sessions[key].last_action, win.snap.sessions[key].ran = "Try the payment page", ("Try the payment page", "npx playwright test")
+    win.pick_member("shop", key)
+    turns(qapp)
+    assert side.want_head.text() == "NEEDS YOUR OK" and side.want_now.words == "Try the payment page: npx playwright test"
+    assert side.want_head.y() < side.want_now.y() < side.want_to.y() < side.want_last.y()  # whom its words went to: right over them
+
+
 def test_the_panel_says_whose_it_is_then_what_it_wants_then_the_acts_then_the_rest(qapp, win):
     win.resize(1660, 920)
     side = win.drawer
