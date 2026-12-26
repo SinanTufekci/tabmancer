@@ -59,6 +59,44 @@ def test_a_members_work(job, name, task):
     assert jobs.of(name, task) == job
 
 
+# Tasks as they are really given: long, the deed often behind the first comma, or said of a place the name only points at.
+LONG = """
+build | harbour | the harbour pages and everything under src/harbour, implements the new booking form and keeps the old one working
+build | meşe | src/liman altındaki sayfalar, yeni rezervasyon formunu geliştirir, eskisini bozmaz
+build | pear | pear builds the page, plum tests it
+test | plum | works with pear: pear builds the page, plum tests it on small screens
+test | server | tests the server under load, then reports what falls over first
+test | arayüz | ekranları telefonda dener, eksikleri yazar
+test | quality | keeps an eye on the edges
+test | söğüt | testlerden sorumlu; eksik durumları ekler, bozulanı sahibine bildirir
+review | api | reviews what the others change under src/api and says what would break
+review | fig | when the others are done, reviews everything and merges it
+review | çam | ayar ekranını inceleyip eksikleri listeler, sonra lidere yazar
+review | baykuş | gelen kodu okur, sorunları yazar, onay verir
+design | lantern | takes the settings screen, redesigns its rows and draws the missing icons. Asks before touching shared files
+design | ladin | ekranların görünüşünden sorumlu, simgeleri çizer, renkleri seçer
+design | melis | kartların ve düğmelerin çizimi
+docs | backend | documents every endpoint and its errors
+docs | bülbül | duyuru metnini yazar, İngilizceye çevirir
+research | cli | investigates why the second command loses its flags and writes an action plan
+research | mapper | the map and its tiles: investigates why zooming is slow, writes up the cause, then waits for a go
+research | kavak | haritanın neden yavaş olduğunu araştırır, bulduğunu yazar, onay bekler
+speed | swift | makes the import twice as fast without changing what it writes
+speed | kartal | haritayı hızlandırır, ölçer, sonucu yazar
+ops | rowan | the release: changelog, version, packages, and a dry run before the real one
+data | incir | veritabanı şemasını yeniler, eski satırları taşır
+ | quince | waits until the design is approved
+ | olive | not the tests, only the parser itself
+ | çınar | açık işleri sıralar, kolay olanları yanıtlar
+"""
+
+
+@pytest.mark.parametrize("line", LONG.strip("\n").splitlines())
+def test_a_long_task_is_read_part_by_part(line):
+    job, name, task = (part.strip() for part in line.split("|"))
+    assert jobs.of(name, task) == job
+
+
 def members(lines):
     return [line.split(" [")[0].split(" @")[0].partition(": ")[::2] for line in lines.splitlines() if ": " in line]
 

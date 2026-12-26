@@ -32,16 +32,16 @@ WORDS = {
 }
 # The same in Turkish, written without its letters (fold); they take -ler, -i, -in, -de and the like.
 TURKISH = {
-    "review": "inceleme inceleyici denetim denetci denetmen gozden-gecirme gozden-geciren elestirmen",
-    "test": "test testci sinama dogrulama kalite",
+    "review": "inceleme incele inceleyici denetle denetim denetci denetmen gozden-gecirme gozden-geciren elestirmen",
+    "test": "test testci sinama dogrulama dogrula kalite",
     "security": "guvenlik yetki sifre sifreleme gizlilik",
-    "speed": "hiz hizlandirma performans yavaslik",
+    "speed": "hiz hizlandir hizlandirma performans yavaslik",
     "ops": "yayin surum dagitim altyapi yedek yedekleme",
     "data": "veri veritabani veri-tabani dizin",
     "docs": "belge belgeler belgeleme dokumantasyon dokuman ceviri cevirmen metin kilavuz surum-not",
-    "research": "arastirma arastirmaci analiz karsilastirma",
-    "design": "tasarim tasarimci arayuz on-yuz gorsel cizim cizer animasyon simge logo",
-    "build": "gelistirme gelistirici kod yazilim yazilimci sunucu servis motor modul arka-uc uc-nokta duzeltme eklenti sepet odeme",
+    "research": "arastir arastirma arastirmaci analiz karsilastirma",
+    "design": "tasarla tasarim tasarimci arayuz on-yuz gorsel cizim cizer animasyon simge logo",
+    "build": "gelistir duzelt gelistirme gelistirici kod yazilim yazilimci sunucu servis motor modul arka-uc uc-nokta duzeltme eklenti sepet odeme",
 }
 # What it does, where a task begins with it (English): 'releases', or 'release the ...', but not 'release notes'...
 DOES = {
@@ -52,38 +52,44 @@ DOES = {
     "speed": "optimise optimize benchmark",
     "ops": "deploy release publish package",
     "data": "scrape crawl train",
-    "design": "design draw animate illustrate sketch",
+    "design": "design redesign draw animate illustrate sketch",
     "build": "build implement develop code program port refactor fix",
-    "": "read ask check look sign lead help plan say watch decide explain",  # says nothing of the kind of work
+    "": "read ask check look sign lead help plan say watch wait decide explain",  # says nothing of the kind of work
 }
 # ...the same in more words, looked for before those...
 SAYS = {
-    "review": r"(?:checks?|reads?|looks? (?:at|over)|goes (?:over|through)) (?:what \w+ \w+|(?:every|each|all|the)(?: \w+)? "
+    "review": r"(?:checks?|reads?|looks? (?:at|over)|goes (?:over|through)) (?:what \w+|(?:every|each|all|the)(?: \w+)? "
               r"(?:changes?|diffs?|commits?|code|merges?|pull requests?|tests?))",
     "test": r"clicks through|tries (?:every|each|all)",
     "research": r"why|finds? (?:out|where|why)|looks? (?:for|into)|reads? (?:the|all the|up on the) (?:papers?|literature)",
-    "speed": r"speeds? up|makes? .{1,40} faster",
-    "": r"what|which|whether|how|who|whatever|whoever",
+    "speed": r"speeds? up|makes? .{1,40} (?:faster|as fast)",
+    "": r"what|which|whether|how|who|whatever|whoever|not|no|without|except|when|until",
 }
 # ...and where it ends with it (Turkish).
 YAPAR = {
-    "review": r"(?:gozden gecir|denetle|incele|elestir)(?:ir|r|en|yen|iyor|yor|mek|me|sin)?",
-    "test": r"(?:dener|sinar|dogrular|test ed(?:er|en|iyor)|test et)",
-    "docs": r"(?:cevirir|belgeler|dokumante eder)",
-    "research": r"(?:arastirir|karsilastirir|neden\w* (?:\w+ )?(?:bulur|arar)|analiz eder)",
-    "speed": r"(?:hizlandirir|yavasligi giderir)",
-    "ops": r"(?:yayinlar|dagitir)",
-    "design": r"(?:cizer|tasarlar)",
-    "build": r"(?:gelistirir|kodlar|uygular|duzeltir|programlar)",
+    "review": r"(?:gozden gecir|denetle|incele|elestir|(?:kodu|degisiklikleri) oku)",
+    "test": r"(?:dene|sina|dogrula|test ed|test et)",
+    "docs": r"(?:cevir|belgele|dokumante ed)",
+    "research": r"(?:arastir|karsilastir|neden\w* (?:\w+ )?(?:bul|ara)|analiz ed)",
+    "speed": r"(?:hizlandir|yavasligi gider)",
+    "ops": r"(?:yayinla|dagit)",
+    "design": r"(?:ciz|tasarla)",
+    "build": r"(?:gelistir|kodla|uygula|duzelt|programla)",
 }
+YAPAR_END = r"(?:[iu]?r|[ae]r|y?[ae]n|[iu]yor|y?[iu]p)?$"  # inceler, inceleyen, inceliyor, inceleyip, incele
+# A name of these tells where it works, not what it does there: 'api: reviews what goes in' reviews.
+PLACES = re.compile(r"(?:api|endpoint|server|client|web|app|mobile|core|router|parser|cli|plugin|service|checkout|payment|billing|engine|module|"
+                    r"backend|frontend|ios|android|firmware|ui|ux|layout|db|database|sql|sunucu|arayuz|motor|modul|sepet|odeme|veritabani)s?")
+THERE = ("review", "test", "research", "docs")
 FIRST = ("review", "test")  # in a name: 'ui-tests' tests and 'security-review' reviews, whatever comes first
 PLAIN = ("dev", "developer", "development", "coder", "web", "app", "core", "service", "copy", "feature")  # in a name: only where nothing else is
-ALONE = {"writer": "docs", "yazar": "docs"}  # a name that says it only by itself: 'test-writer' tests, and in a task it is somebody else
+ALONE = {"writer": "docs", "yazar": "docs", "quality": "test"}  # a name that says it only by itself: 'test-writer' tests, and in a task it is somebody else
 NO_NAMES = ("paper", "film", "color", "colour", "dizin", "building")  # words of a task that alone, as a name, mean something else
+PARTS = 6  # of a task: what stands further back is seldom what the member is for
 FOLD = str.maketrans("ıİşŞğĞüÜöÖçÇâîû", "iissgguuoocc" + "aiu")
 SUFFIX = r"(?:l[ae]r)?(?:s?[iu])?(?:n?[iu]n|n?[iu]|y[iu]|n?[ae]|y[ae]|n?[dt][ae]n?)?"  # test, testler, testleri, testlerini, sunucunun
 TURKISH_WORDS = re.compile(r"[ıİşŞğĞçÇöÖüÜ]|\b(?:ve|ile|her|bir|icin|yazar|eder|kurar|yapar|bulur|\w{3,}(?:lari|leri|ini|iyor))\b")
-JOINS = re.compile(r"\s(?:of|for|that|which|and|with|to|behind|from|in|on|so|when|before|after)\s")
+JOINS = re.compile(r"\s(?:of|for|that|which|and|with|to|behind|from|in|on|under|until|so|when|before|after)\s")
 
 
 def _english(word: str) -> str:
@@ -130,16 +136,11 @@ def _of_name(name: str, turkish: bool) -> str:
     return found[-1][1] if found else ALONE.get(name.strip(), "")  # 'level design' designs, 'design docs' are docs
 
 
-def _of_task(task: str, turkish: bool) -> str:
-    """The first thing said of it: what it does, else what it does it to."""
-    clause = re.split(r"[.;:,\n(]|\s[-–—]\s", task.strip(), maxsplit=1)[0].strip()
+def _does(clause: str, turkish: bool) -> str | None:
+    """What this part of a task says it does: a work, "" for a deed that tells none, None where it says no deed."""
     if turkish:
-        for job, verbs in YAPAR.items():
-            if re.search(rf"\b(?:{verbs})$", clause):
-                return job
-        found = _found(clause, True)
-        return found[-1][2] if found else ""
-    clause = re.sub(r"^(?:please|you|to) ", "", clause)
+        return next((job for job, verbs in YAPAR.items() if re.search(rf"\b{verbs}{YAPAR_END}", clause)), None)
+    clause = re.sub(r"^(?:(?:please|you|to|then|also|first|and) )+", "", clause)
     for job, words in SAYS.items():
         if re.match(rf"(?:{words})\b", clause):
             return job
@@ -148,20 +149,38 @@ def _of_task(task: str, turkish: bool) -> str:
         for verb in verbs.split():
             if first in _third(verb) or (first == verb and re.match(r"(?:the|an?|every|each|all|what|how|its?|new|whatever|our|your)\b", rest)):
                 return job
-    # 'tests of the parser': the tests; 'the checkout UI tests': the last of them; 'an offer for the client': nothing.
-    found = _found(JOINS.split(clause, maxsplit=1)[0], False)
-    return found[-1][2] if found else ""
+    return None
+
+
+def _of_task(task: str, turkish: bool, name: str = "", deeds: bool = False) -> str:
+    """What it does, by the first part of the task that says so; else what the first part is about. deeds: only what it does."""
+    cut = r"[.;:,\n()]|\s[-–—]\s" + (r"|\bve\b|(?<=[iu]p)\s" if turkish else r"|\b(?:and|then)\b")
+    clauses = [re.sub(rf"^{re.escape(name)} ", "", c.strip()) if name else c.strip() for c in re.split(cut, task) if c.strip()][:PARTS]
+    for at, clause in enumerate(clauses):
+        job = _does(clause, turkish)
+        if job:
+            return job
+        if at == 0 and job is None and not deeds:
+            # 'tests of the parser': the tests; 'the checkout UI tests': the last of them; 'an offer for the client': nothing.
+            whole = re.split(r"[.;:,\n()]|\s[-–—]\s", task.strip(), maxsplit=1)[0]  # also past an 'and'
+            found = _found(whole if turkish else JOINS.split(whole, maxsplit=1)[0], turkish)
+            if found:
+                return found[-1][2]
+    return ""
 
 
 @functools.lru_cache(maxsize=1024)
 def of(name: str, focus: str = "") -> str:
     """One of JOBS, or ""."""
-    for said, reader in ((name, _of_name), (focus, _of_task)):
-        turkish = bool(TURKISH_WORDS.search(said)) or reader is _of_name
-        said = said.translate(FOLD).lower().replace("’", "'")
-        said = re.sub(r"'\w+", "", said)  # API'nin, user's
-        said = re.sub(r"[_/-]|(?<=\w)\.(?=\w)" if reader is _of_name else r"[_/]", " ", said)
-        turkish = turkish or bool(TURKISH_WORDS.search(said))
-        if job := reader(said, turkish):
-            return job
-    return ""
+    called = _plain(re.sub(r"[_/-]|(?<=\w)\.(?=\w)", " ", name)).strip()
+    task = _plain(re.sub(r"[_/]", " ", focus))
+    turkish = bool(TURKISH_WORDS.search(focus) or TURKISH_WORDS.search(task))
+    if job := _of_name(called, True):
+        there = _of_task(task, turkish, called, deeds=True) if PLACES.fullmatch(called) else ""
+        return there if there in THERE else job
+    return _of_task(task, turkish, called)
+
+
+def _plain(said: str) -> str:
+    said = said.translate(FOLD).lower().replace("’", "'")
+    return re.sub(r"'\w+", "", said)  # API'nin, user's
