@@ -122,6 +122,9 @@
 - **What tabmancer keeps is safe.** While a file could not be read for a moment, as when a virus scanner holds it, the next save wrote
   over all it held: the days of your stats, what sessions were opened with, faces, Wrapped's album, settings, links and places
   in Space. Now nothing is written then, and a broken file is put aside beside it (`history-broken.json`).
+- **An error in a drawing no longer ends tabmancer.** Wrapped says which show could not be shown and has the others; quitting while
+  a film is made leaves no half film, and a full disk is named and spoils nothing that was there.
+- Space takes less memory the longer it is open: in a hard trial, with hundreds of zooms, 145 MB where it was 580.
 - A message to a team that is gone by now is on the clipboard, and `T` has what you typed again. A title with a tag in it
   (`Fix the <div> layout`) is whole in its tip.
 - The list is made in a third of the time with many sessions (1,000: 25 ms, it was 72).
