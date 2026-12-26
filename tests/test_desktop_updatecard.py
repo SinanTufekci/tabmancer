@@ -15,8 +15,9 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import shiboken6
 from PySide6.QtCore import QPoint, QRect
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
 
 from tabmancer import updates, updating, whatsnew
 from tabmancer.desktop import bitpet, frame, house, look, main, teamgraph, updatecard
@@ -412,3 +413,40 @@ def test_bit_comes_home_from_beyond_the_windows_edge(qapp, window):
     assert pet.life.action != "hop" and pet.life.on is not None and min(tops) >= -bitpet.SPRITE_H / bitpet.OCTANT
     pet.draw()
     assert abs(pet.last_at.x() - stood.x()) < 12
+
+
+def test_a_borrower_destroyed_without_being_hidden_gives_bit_back(qapp, window):
+    """Its window deleted, or an error in between: the window's Bit is back, and a new object of the same id is no old one."""
+    shown = window()
+    pet = shown.pet
+    for _ in range(2):  # and a second one after it
+        small = house.House(shown, "Something small", bit="idle")
+        small.show()
+        assert not pet.isVisible() and len(pet.lent) == len(pet.borrowers) == 1
+        shiboken6.delete(small)
+        assert not pet.lent and not pet.borrowers
+        qapp.processEvents()
+        assert pet.isVisible()
+    gone = QWidget()
+    pet.lend(gone)
+    pet.lend("update")
+    shiboken6.delete(gone)
+    qapp.processEvents()
+    assert not pet.isVisible()  # the update's card has it still
+    pet.give_back("update")
+    assert pet.isVisible()
+
+
+def test_a_window_deleted_with_a_borrower_open_takes_bit_with_it(qapp):
+    """The borrower's end comes while the window itself goes: nothing is shown on it any more."""
+    for first in (True, False):  # the borrower a child from before Bit, and from after it
+        host = QMainWindow()
+        before = QWidget(host) if first else None
+        pet = bitpet.Pet(look.ACCENT, seed=1, parent=host)
+        host.pet = pet
+        borrower = before or QWidget(host)
+        host.show()
+        pet.lend(borrower)
+        shiboken6.delete(host)
+        qapp.processEvents()
+        assert not shiboken6.isValid(pet) and not pet.lent

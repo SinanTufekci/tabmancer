@@ -51,6 +51,7 @@ import time
 import weakref
 from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import date
+from functools import partial
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
@@ -86,6 +87,7 @@ from PySide6.QtGui import (
     QShowEvent,
 )
 from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QWidget
+from shiboken6 import isValid
 
 from .. import bitart, bitmoves
 from ..config import merge_json, read_json
@@ -2221,6 +2223,19 @@ def single(owner: QObject, then) -> QTimer:
     return made
 
 
+def borrower_gone(lender: weakref.ref[Pet], borrower: int, *_: object) -> None:
+    """One that had the window's Bit was destroyed, hidden first or not: the window has it again on the event loop's
+    next turn (never within this one: the window itself may be on its way out, and its Bit with it, then not at all)."""
+    pet = lender()
+    if pet is None:
+        return
+    pet.borrowers.discard(borrower)
+    if borrower in pet.lent:
+        pet.lent.discard(borrower)
+        if isValid(pet):
+            QTimer.singleShot(0, pet, partial(Pet.give_back, pet, ""))
+
+
 def host_of(widget: QWidget) -> Pet | None:
     """The Bit of the window this one stands over (a small window, its parts): the one to lend."""
     window: QWidget | None = widget.window()
@@ -2949,6 +2964,7 @@ class Pet(QWidget):
         self._pet_cooldown_t = 0.0
         self.burnt: list[QPointF] = []  # where its flames ended last frame: their lines go on from there
         self.lent: set[str | int] = set()  # who shows Bit instead of the window now (lend)
+        self.borrowers: set[int] = set()  # those whose end is listened for (borrower_gone)
         self.missed: tuple[str, Callable[[], QRect | None], str, float] | None = None  # news told meanwhile (plan)
         self.last_at = QPoint()  # where it stood last, in the window
         self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
@@ -3060,6 +3076,9 @@ class Pet(QWidget):
         self.lent.add(to if isinstance(to, str) else id(to))
         self.hide()
         if not isinstance(to, str):
+            if isinstance(to, QObject) and id(to) not in self.borrowers:
+                self.borrowers.add(id(to))
+                to.destroyed.connect(partial(borrower_gone, weakref.ref(self), id(to)))
             self.lent_out.emit()
 
     def give_back(self, to: object, start: QPoint | None = None) -> None:
