@@ -14,9 +14,11 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from test_desktop_main import qapp, read, window, world  # noqa: F401 (fixtures)
 
-from tabmancer import sessions
+from tabmancer import marks, sessions
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import look, main
 
@@ -62,3 +64,68 @@ def test_up_next_says_till_when_a_limit_holds_and_that_it_lifted(qapp, window): 
     now = datetime.now()
     assert said(now + timedelta(hours=1))== f"limit until {VM.lifts(now + timedelta(hours=1))}"
     assert said(now - timedelta(minutes=5)) == "limit lifted"
+
+
+# --- in Space the keys are for the head with the ring ------------------------------------------------------
+
+
+def in_space(qapp, window, view="table"):  # noqa: F811
+    shown = window(workspace="canvas", view=view)
+    read(qapp, shown)
+    shown.canvas.set_mode("space")
+    shown.teams.space.fit()
+    shown.teams.space.setFocus()
+    qapp.processEvents()
+    return shown, shown.teams.space
+
+
+def click(space, head) -> None:
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=space.to_screen(head.x, head.y).toPoint())
+
+
+@pytest.mark.parametrize("view", ["table", "board"])
+@pytest.mark.parametrize("of_a_team", [True, False])
+def test_no_key_moves_the_pick_off_the_head_it_is_on(qapp, window, view, of_a_team):  # noqa: F811
+    shown, space = in_space(qapp, window, view)
+    head = next(n for n in space.space.alive() if n.session and bool(n.team) == of_a_team and not n.lead)
+    click(space, head)
+    assert shown.picked_now() == head.session
+    for key in ("E", "1", "1", "2", "2", "3", "3", "Space", "Space", "X", "X"):
+        shown.actions_by_key[key].trigger()  # each does its thing to the List, which is not in sight
+        qapp.processEvents()
+        assert shown.picked_now() == head.session and space.chosen == head.key, key
+    assert not shown.keys_on_team()  # x would be the member's, not its whole team's
+    shown.canvas.set_mode("list")
+    if view == "table":
+        assert shown.picked_now() == head.session  # and it is the row picked there
+
+
+def test_with_no_head_picked_no_key_falls_on_the_lists_own_row(qapp, window, monkeypatch):  # noqa: F811
+    shown, space = in_space(qapp, window)
+    assert shown.picked_in_list() and not space.chosen and not shown.canvas.preview_open
+    done, words = [], heard(shown, monkeypatch)
+    monkeypatch.setattr(marks, "change", lambda act: done.append("marks"))
+    monkeypatch.setattr(shown.opener, "open", lambda *_: done.append("open"))
+    monkeypatch.setattr(shown.opener, "go_to", lambda *_: done.append("go to"))
+    ticked = set(shown.selected)
+    for key in ("f", "x", "Enter", "r", "p", "m", "h", "s", "Space"):
+        shown.actions_by_key[key].trigger()
+    assert not done and shown.selected == ticked and all("ick" in said for said in words) and len(words) == 6
+
+
+def test_j_in_space_goes_to_the_head(qapp, window, monkeypatch):  # noqa: F811
+    shown, space = in_space(qapp, window)
+    went: list[str] = []
+    monkeypatch.setattr(shown.opener, "go_to", lambda session: went.append(session.session_id))
+    other = next(n for n in space.space.alive() if n.session and not n.live)
+    click(space, other)
+    shown.actions_by_key["j"].trigger()
+    assert went and shown.picked_now() == went[0] and space.space.nodes[space.chosen].session == went[0]
+
+
+def test_a_click_on_a_teams_name_after_a_head_is_for_the_team(qapp, window):  # noqa: F811
+    shown, space = in_space(qapp, window)
+    click(space, next(n for n in space.space.alive() if n.session and not n.team))
+    team = next(iter(shown.snap.team_states))
+    shown.pick_team(team)
+    assert shown.picked_now() == VM.TEAM_CARD + team and shown.keys_on_team()

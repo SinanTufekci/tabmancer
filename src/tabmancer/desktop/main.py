@@ -1373,6 +1373,9 @@ class MainWindow(QMainWindow):
         if mode == "list" and self._list_dirty:
             self._sync_list_widget()
         if mode == "list":
+            head = self.picked_in_space()
+            if head and head != self.picked_in_list():
+                self.reveal(head)  # the List moved its row by itself meanwhile
             self.board.mean("")  # its card is in sight now, picked: the keys are about that
         if self.drawer.key:
             self.show_pick(self.drawer.key)
@@ -1411,12 +1414,37 @@ class MainWindow(QMainWindow):
         self.sync_canvas_hud(shown)
 
     def picked_now(self) -> str:
-        """The card or row picked in the view shown, in the drawer's words ('' for none)."""
+        """What the keys, the Preview and the menus are about, in the drawer's words ('' for nothing): the card or row
+        picked in the view shown, or, in Space, the head picked there."""
+        return self.picked_in_space() if self.in_canvas_space() else self.picked_in_list()
+
+    def picked_in_list(self) -> str:
         if self._list_dirty:
             self._sync_list_widget()
         if self.view == "board":
             return self.board.meant()
         return drawer_key(self.table.pick or "")
+
+    def picked_in_space(self) -> str:
+        """The head with the ring round it, else the team in focus, else what the open Preview shows. Never the List's
+        own row: it is not in sight, and it moves by itself as the List is narrowed or folded."""
+        space = self.teams.space
+        head = space.space.nodes.get(space.chosen) if space.chosen else None
+        if head is not None and head.session:
+            return head.session
+        if space.focused is not None:
+            return VM.TEAM_CARD + space.focused
+        return self.picked_in_list() if self.canvas.preview_open else ""
+
+    def pick_in_space(self, session: str) -> None:
+        """Space's own pick put on this session's head ('' or one without a head there: on none)."""
+        space = self.teams.space
+        head = next((n for n in space.space.alive() if session and n.session == session), None)
+        if head is None and session and space.focused is not None:
+            space.focus(None)  # not the team in focus either
+        if space.chosen != (head.key if head is not None else None):
+            space.chosen = head.key if head is not None else None
+            space.redraw()
 
     def reveal(self, key: str) -> bool:
         """A session's card or row (or its team's) picked and in view, in the view shown."""
@@ -2020,7 +2048,8 @@ class MainWindow(QMainWindow):
             return  # open in a terminal, or nothing picked
         if ids:
             self.flip(ids)
-        self.shown_now().step(1)
+        if not self.in_canvas_space():
+            self.shown_now().step(1)
 
     def tick_key(self, key: str) -> None:
         """A click on a row's [ ]: as Space there, the pick staying."""
@@ -2333,6 +2362,10 @@ class MainWindow(QMainWindow):
                 self.clear_filters()
                 self.reveal(card)
         if self.in_canvas_space():
+            if command.kind != "project":
+                self.pick_in_space(command.target if command.kind == "session" else "")
+            if command.kind == "team" and self.teams.space.focused != command.target:
+                self.teams.space.focus(command.target)
             self.teams.space.setFocus()
         else:
             self.shown_now().setFocus()
@@ -3063,6 +3096,9 @@ class MainWindow(QMainWindow):
         if snap is None:
             return
         session = self.opener.next_waiting(snap.sessions.values())
+        if session is not None and self.in_canvas_space():
+            self.activity_picked(session.session_id, False)  # its head, as a click on it in Up next
+            return
         if session is not None and not self.reveal(session.session_id) and self.narrowed():
             self.clear_filters()  # narrowed away: shown again
             self.reveal(session.session_id)
