@@ -3397,6 +3397,17 @@ class GraphSpace(Flights, QWidget):
         elif n is None:
             self.background_menu.emit(event.globalPos())
 
+    def heads_on_screen(self) -> list[QRect]:
+        """Every head there is, on the screen."""
+        if not self.isVisible():
+            return []
+        corner = self.mapToGlobal(QPoint(0, 0))
+        out = []
+        for node in self.space.alive():
+            at, r = self.to_screen(node.x, node.y), max(12.0, node.radius * self.cam.s)
+            out.append(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r).toRect().translated(corner))
+        return out
+
     def node_global_rect(self, session_id: str) -> QRect | None:
         """Screen rect centered on the node for session_id (for Bit's jetpack flight in Canvas Mode)."""
         if not self.isVisible() or not session_id:

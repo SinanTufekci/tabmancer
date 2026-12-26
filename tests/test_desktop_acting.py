@@ -93,7 +93,7 @@ def window(qapp, world):
 
 def said(shown) -> list[str]:
     """What Bit's line says now, and Bit's words waiting their turn behind it."""
-    return [shown.bit_line.text(), *(words for words, _seconds, _colour in shown.front.waiting)]
+    return [shown.bit_line.text(), *(words for words, *_ in shown.front.waiting)]
 
 
 def another_window_in_front(qapp) -> QWidget:

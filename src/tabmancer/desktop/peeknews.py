@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from .. import viewmodel as VM
 from ..config import merge_json, read_json
 from ..sessions import NO_WORDS, Session, Status
+from . import bitsays
 from .listrows import LABELS, SENT
 from .panelparts import Face
 
@@ -44,6 +45,7 @@ class Say:
     tone: str = ""  # its edge
     share: float | None = None  # a bar under its words, this full
     small: bool = False
+    kind: str = ""  # what of Bit's speech it is (bitsays)
 
 
 def names_on() -> bool:
@@ -68,6 +70,15 @@ def wants(session: Session, fallback: str = "") -> str:
     return f"wants to {VERBS[label[0].strip()]} {doing[label.end():]}" if label else doing
 
 
+def wanted(words: str) -> tuple[str, str, bool]:
+    """What one wants (wants) in two parts, as Bit's bubble has them: how it is ("asks", "needs your OK") and what for;
+    and whether that is a command."""
+    for start, how, code in (("asks: ", "asks", False), ("wants to run ", "needs your OK", True)):
+        if words.startswith(start):
+            return how, words[len(start):], code
+    return (words, "", False) if words in ("needs your OK", "asks you something") else ("needs your OK", words, False)
+
+
 def needing(sessions: Iterable[Session], face_of: Callable[[str], Sequence[Face]]) -> tuple[Who, ...]:
     """Those that need you, each with the face it has in the window (face_of: panelpeople.faces_for)."""
     found = []
@@ -87,15 +98,16 @@ def many(count: int) -> str:
 def needs_say(count: int, whos: Sequence[Who], tone: str, *, names: bool, short: bool) -> Say:
     """Who needs you. short: only the first with how many more; without names, how many alone."""
     if not names or not whos:
-        return Say(many(count), tone=tone, small=True)
+        return Say(many(count), tone=tone, small=True, kind=bitsays.NEEDS)
     rows = tuple(whos[:1 if short else MOST])
     more = max(count, len(whos)) - len(rows)
     left = f"and {more} more need{'s' * (more == 1)} you" if more > 0 else ""
-    return Say(rows=rows, foot=left if short else left or "Click on Bit: open tabmancer", tone=tone)
+    return Say(rows=rows, foot=left if short else left or "Click on Bit: open tabmancer", tone=tone, kind=bitsays.NEEDS)
 
 
 def done_say(finished: int, tone: str) -> Say:
-    return Say("All done", "the session at work has finished" if finished == 1 else f"{finished} sessions have finished", tone=tone)
+    return Say("All done", "the session at work has finished" if finished == 1 else f"{finished} sessions have finished", tone=tone,
+               kind=bitsays.DONE)
 
 
 def stopped_say(session: Session, tone: str) -> Say:
@@ -111,4 +123,4 @@ def rest_say(working: int) -> Say:
     return Say(f"{working} at work" if working else "Nobody at work", "nobody needs you")
 
 
-WEEK = Say("Your week is ready", "click to open your Wrapped")
+WEEK = Say("Your week is ready", "click to open your Wrapped", kind=bitsays.TIPS)
