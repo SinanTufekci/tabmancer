@@ -67,8 +67,9 @@ def made(listing: rowwords.Listing, lane: VM.Lane, snap: DashSnapshot, asked: Ma
             first = tuple(head for head, _ in calls)
             row = replace(row, heads=(*first, *(head for head in row.heads if head not in first)))
             goal = team.goal or "no goal written"
-            tip = "\n".join([f"team {team.name}: {goal}", *(f"{'★ ' if m.lead else ''}{m.name}: {m.label}{after(since.get(m.session or '', ''))}" for m in team.members)])
-            out.append(Band(item, row, goal, team.project, team_tint(team.name), f"{team.open} of {len(team.members)} open",
+            of = f"{team.open} of {len(team.members)} open"
+            tip = "\n".join([f"team {team.name}: {goal}", f"{team.project} · {of}", *(f"{'★ ' if m.lead else ''}{m.name}: {m.label}{after(since.get(m.session or '', ''))}" for m in team.members)])
+            out.append(Band(item, row, goal, team.project, team_tint(team.name), of,
                             pinned=any(m.session in snap.pinned for m in team.members), says=says,
                             since=since, began=in_turn(calls[0])[1] if calls else 0.0,
                             tick=board.tick_mark(VM.members_closed(state, snap.sessions), ticked), tip=tip))
@@ -82,7 +83,7 @@ def made(listing: rowwords.Listing, lane: VM.Lane, snap: DashSnapshot, asked: Ma
                         marks=("±" if git.get("changed") else "") + ("↑" if git.get("ahead") else ""), pinned=view.pinned,
                         tick="✓" if item in ticked else "", began=VM.in_turn(session)[1],
                         armed=f"▶ at {VM.lifts(view.armed)}" if view.armed is not None else "▶ hand over" if view.queued else "",
-                        tip="\n".join(part for part in (title, f"{row.status}{after(row.since)} · {view.project}", view.folder) if part)))
+                        tip="\n".join(part for part in (title, f"{row.status}{after(row.since)} · {view.project}", row.text("model"), view.folder) if part)))
     return out
 
 
