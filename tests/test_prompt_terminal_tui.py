@@ -18,8 +18,17 @@ def closed(sid: str, **kw) -> Session:
                       "status": Status.DONE, "exit": Exit.CLEAN, **kw})
 
 
-async def prompted(monkeypatch, session: Session, answer: tuple[str, str] | None):
-    """p on this session, the dialog answered: what it showed, and what was said, opened, started, polled."""
+async def until(pilot, there) -> None:
+    """Wait for it, however slow the machine is."""
+    for _ in range(200):
+        if there():
+            return
+        await pilot.pause(0.05)
+    raise AssertionError("it did not come in 10 seconds")
+
+
+async def prompted(monkeypatch, session: Session, answer: tuple[str, str] | None, last: str = "said"):
+    """p on this session, the dialog answered: what it showed, and what was said, opened, started, polled, till `last`."""
     done: list = []
     monkeypatch.setattr(SessionPicker, "notify", lambda self, message, **kw: done.append(("said", str(message), kw)))
     monkeypatch.setattr(SessionPicker, "go_to_tab", lambda self, session: done.append(("go to", session.session_id)))
@@ -39,15 +48,16 @@ async def prompted(monkeypatch, session: Session, answer: tuple[str, str] | None
     app = SessionPicker(days=14)
     shown = None
     async with app.run_test(size=(160, 40)) as pilot:
-        await pilot.pause(0.3)
-        done.clear()  # the dashboard's own first poll
+        await until(pilot, lambda: ("poll", True) in done)  # the dashboard's own first one, once its sessions are read
+        done.clear()
         app.action_prompt()
         await pilot.pause(0.2)
         if isinstance(app.screen, app_module.PromptDialog):
             dialog = app.screen
             shown = (dialog.query_one("Input").placeholder, str(dialog.query(".hint").last().render()))
             dialog.dismiss(answer)
-        await pilot.pause(0.5)
+            await until(pilot, lambda: done[-1:] and done[-1][0] == last and len(done) > 1)
+        await pilot.pause(0.5)  # whatever would come after it too
     return shown, done
 
 
@@ -60,7 +70,7 @@ async def test_a_codex_session_is_asked_by_its_name_and_its_background_opens_a_t
 
 
 async def test_the_background_says_it_starts_then_what_started_then_looks_again(fake_home, monkeypatch):
-    shown, done = await prompted(monkeypatch, closed("b"), (prompting.BACKGROUND, "go on"))
+    shown, done = await prompted(monkeypatch, closed("b"), (prompting.BACKGROUND, "go on"), last="poll")
     assert shown[0] == prompting.PLACEHOLDER and "Ctrl+B" in shown[1]
     assert done == [("said", "Starting shop in the background…", {}), ("started", "go on"),
                     ("said", "Started b in the background.", {"timeout": prompting.STARTED_SECONDS}), ("poll", True)]
