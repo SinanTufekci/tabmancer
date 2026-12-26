@@ -174,7 +174,7 @@ what you can do with it, with its face at the top; a line that can do nothing no
 | `Ctrl+K` | in the window: find a command, a view, a team, a project or a session by its name, and run it |
 | `v` | in the window: from Space to the List, or back |
 | `[` | in the window: fold the projects and the tokens away, or bring them back |
-| `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` the other side of the Board, To continue or Done |
+| `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` on the Board: from the bands to To continue and Done |
 | `Space`, click `[ ]` | tick / untick a session; on a closed team's row, all its members |
 | `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team, its tab in the Team panel. The ones ticked by themselves after a restart are there for `Enter` and `w` alone: until you tick one yourself, every other key is for the row you are on |
 | `j` | go to the next open session that needs you (a question, a permission), the one that has waited longest first, again for the one after; when none does, the ones waiting for you |
