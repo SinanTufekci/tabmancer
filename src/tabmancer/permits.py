@@ -171,6 +171,13 @@ class Written:
     lines: tuple[Line, ...]
     whole: bool  # one line with nothing hidden and nothing more to say: fit for a row, if the row shows all of it
 
+    @property
+    def row(self) -> Runs:
+        """What a row shows of it: the command, its line ends as marks, or the file. All of the request only if whole."""
+        if self.lines and self.lines[0].side:
+            return self.where
+        return tuple(run for n, line in enumerate(self.lines) for run in ((("↵", True),) * bool(n) + line.runs))
+
 
 def written(permit: Permit) -> Written:
     tool, given, cwd = permit.tool, permit.input, permit.cwd

@@ -123,6 +123,13 @@ def test_no_row_for_what_has_more_to_it(given):
     assert not written("Bash", **given).whole
 
 
+def test_what_a_row_shows():
+    assert shown(written("Bash", command="cd x\n\nls  -a ").row) == "cd x[↵][↵]ls  -a[␣×1]"
+    for tool, given in (("Edit", {"old_string": "a", "new_string": "b"}), ("Write", {"content": "a"})):
+        one = written(tool, file_path="src/a\u202e.py", **given)
+        assert shown(one.row) == "src/a[U+202E].py" and not one.whole
+
+
 def test_a_change_written_out():
     change = written("Edit", file_path="a.py", old_string="a\nb\nc", new_string="a\nB\nc\n", replace_all=True)
     assert [(line.side, shown(line.runs)) for line in change.lines] == [
