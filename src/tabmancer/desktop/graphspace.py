@@ -659,6 +659,7 @@ class GraphSpace(Flights, QWidget):
         self._pill_hovered: bool = False
         self._left_while_pill: bool = False
         self.chosen: str | None = None
+        self.left = ""  # the session of the head picked, once that head went by itself: till another pick or none
         self.focused: str | None = None  # the team eased onto (focus): the rest dimmed
         self.spotlight: str | None = None  # project spotlighted from PROJECTS rail (Canvas Mode)
         self.search_matches: set[str] | None = None  # session IDs matching live search spotlight (None = off)
@@ -794,6 +795,8 @@ class GraphSpace(Flights, QWidget):
                     if self.hovered == key:
                         self.hovered = None
                         hover_refresh = True
+                    if self.chosen == key and new_key:  # it took the place of one that had not started
+                        self.chosen = new_key
                     self.leave(node, now, animate=animate)
                     touched.add(node.team)
         for key, m in wanted.items():
@@ -856,6 +859,8 @@ class GraphSpace(Flights, QWidget):
                                   or link.kind == "you" and any(end.startswith("/") for end in k)):
                 del self.space.links[k]
                 restyled = True
+        if self.left and self.chosen is None:  # the one picked has a head again
+            self.chosen = next((n.key for n in self.space.alive() if n.session == self.left), None)
         here = set(self.teams())
         for team in sorted(here - before):  # back again, its colour another's by now: a free one
             if any(self.tint(team) == self.tint(other) for other in here - {team}):
@@ -1182,7 +1187,7 @@ class GraphSpace(Flights, QWidget):
         if self.hovered == node.key:
             self.hovered = None
         if self.chosen == node.key:
-            self.chosen = None
+            self.chosen, self.left = None, node.session
         if self.lively():
             node.gone = now
             if animate and node.live:
@@ -3131,7 +3136,7 @@ class GraphSpace(Flights, QWidget):
             if self.focused is not None or self.spotlight is not None:  # the ground: back to them all
                 self.spotlight = None
                 self.focus(None)
-            self.chosen = None
+            self.chosen, self.left = None, ""
             self.pick_together([])
             self.background_clicked.emit()
         held = self.panning is None and not click
@@ -3214,7 +3219,7 @@ class GraphSpace(Flights, QWidget):
         self.chosen = n.key
         self.keep_in_sight(n)
         self.redraw()
-        if n.session:
+        if n.session or n.team:
             self.picked.emit(n.team, n.session)
 
     def keep_in_sight(self, n: Node) -> None:
@@ -3541,7 +3546,7 @@ class GraphSpace(Flights, QWidget):
 
     def fit(self) -> None:
         """Every team in view again (a double click on the ground): any focus or spotlight let go."""
-        self.focused = None
+        self.focused, self.left = None, ""
         self.spotlight = None
         self.fitting = True
         if self.space.alive():

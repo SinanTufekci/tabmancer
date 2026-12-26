@@ -1435,19 +1435,23 @@ class MainWindow(QMainWindow):
         return drawer_key(self.table.pick or "")
 
     def picked_in_space(self) -> str:
-        """The head with the ring round it, else the team in focus, else what the open Preview shows. Never the List's
-        own row: it is not in sight, and it moves by itself as the List is narrowed or folded."""
+        """The head with the ring round it (one never started: its team), else the session whose head was picked and
+        went by itself (never its whole team instead), else the team in focus, else what the open Preview shows. Never
+        the List's own row: it is not in sight, and it moves by itself as the List is narrowed or folded."""
         space = self.teams.space
         head = space.space.nodes.get(space.chosen) if space.chosen else None
-        if head is not None and head.session:
-            return head.session
-        if space.focused is not None:
+        if head is not None and (head.session or head.team):
+            return head.session or VM.TEAM_CARD + head.team
+        if space.left:
+            return space.left
+        if space.focused is not None and self.snap is not None and space.focused in self.snap.team_states:
             return VM.TEAM_CARD + space.focused
         return (self.drawer.key or "") if self.canvas.preview_open else ""
 
     def pick_in_space(self, session: str) -> None:
         """Space's own pick put on this session's head ('' or one without a head there: on none)."""
         space = self.teams.space
+        space.left = ""
         head = next((n for n in space.space.alive() if session and n.session == session), None)
         if head is None and session and space.focused is not None:
             space.focus(None)  # not the team in focus either
@@ -1462,7 +1466,7 @@ class MainWindow(QMainWindow):
         if key.startswith(VM.TEAM_CARD):
             team = key[len(VM.TEAM_CARD):]
             heads = [n for n in space.space.alive() if n.team == team]
-            space.chosen = None
+            space.chosen, space.left = None, ""
             if heads and space.focused != team and space.in_view(heads):
                 space.focused, space.fitting = team, False
                 space.redraw()
@@ -1481,6 +1485,12 @@ class MainWindow(QMainWindow):
         elif not space.in_view([head]):
             space.keep_in_sight(head)
         space.redraw()
+
+    def on_unstarted(self, team: str) -> bool:
+        """The ring in Space is on a member of this team that never started: it has no session to pick."""
+        space = self.teams.space
+        head = space.space.nodes.get(space.chosen) if space.chosen else None
+        return head is not None and not head.session and head.team == team
 
     def reveal(self, key: str) -> bool:
         """A session's card or row (or its team's) picked and in view, in the view shown."""
@@ -2430,10 +2440,12 @@ class MainWindow(QMainWindow):
                 self.clear_filters()
                 self.reveal(card)
         if self.in_canvas_space():
-            if command.kind != "project":
-                self.pick_in_space(command.target if command.kind == "session" else "")
-            if command.kind == "team" and self.teams.space.focused != command.target:
-                self.teams.space.focus(command.target)
+            if command.kind == "session":
+                self.pick_in_space(command.target)
+            elif command.kind == "team" and not self.on_unstarted(command.target):  # that one's ring stays, and the view
+                self.pick_in_space("")
+                if self.teams.space.focused != command.target:
+                    self.teams.space.focus(command.target)
             self.teams.space.setFocus()
         else:
             self.shown_now().setFocus()
@@ -2460,6 +2472,7 @@ class MainWindow(QMainWindow):
     def pick_member(self, team: str, session: str) -> None:
         """A member in the Teams panel's space: its session picked in the list (the Preview follows; d and H act
         on it); its team's card when it has no session. A lone session (team ''): its session only."""
+        self.new_team_shown = None  # this one picked meanwhile: the team just made does not take the keys from it
         self.run_command(commands.Command("session", team, target=session) if session
                          else commands.Command("team", team, target=team))
         if self.view == "board":
@@ -4258,6 +4271,8 @@ class MainWindow(QMainWindow):
             self.canvas.action_pill.hide()
             who = f"{n.name} · {team}" if team else n.name
             self.answer_card.show_for(asked, team, session_id, who, space.colour_of(n), *spot, lively=space.lively())
+            if self.canvas.preview_open:
+                self.show_pick(self.picked_now())  # its head has the ring now
             return
         self.canvas_node_action("focus", team, session_id)
         session = self.snap.sessions.get(session_id) if self.snap is not None else None
