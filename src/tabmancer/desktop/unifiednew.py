@@ -382,6 +382,7 @@ class UnifiedNewDialog(House):
             ("F1", self.show_keys),
         ):
             made = QShortcut(QKeySequence(key), self)
+            made.setAutoRepeat(False)  # a key held down is one press
             made.activated.connect(act)
             self.shortcuts.append(made)
 
@@ -1478,6 +1479,8 @@ class UnifiedNewDialog(House):
             if focused in (self.prompt, self.members):
                 super().keyPressEvent(event)
                 return
+            if event.isAutoRepeat():
+                return  # held down: one press
             if focused is self.filter:
                 self._enter_filter()
                 return

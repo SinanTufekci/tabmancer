@@ -176,7 +176,8 @@ class MemberCard(Painted):
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
         if key == Qt.Key.Key_Delete:
-            self.asked.emit("open", "out")
+            if not event.isAutoRepeat():  # held down: this one alone
+                self.asked.emit("open", "out")
         elif key in (Qt.Key.Key_Plus, Qt.Key.Key_Insert):
             self.asked.emit("open", "add")
         elif event.matches(QKeySequence.StandardKey.Undo):
