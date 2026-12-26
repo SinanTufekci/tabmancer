@@ -1171,6 +1171,7 @@ def test_the_drawers_buttons_wrap_where_the_panel_is_too_narrow_for_three(qapp, 
         shown.resize(width, 950)
         assert shown.board.reveal(team)
         qapp.processEvents()
+        wait(qapp, lambda: side.widget().width() <= side.viewport().width(), 3)  # its scroll bar comes, then its words make room
         room = side.viewport().width()
         widths = [made.sizeHint().width() for made in side.made if not made.quiet]  # Delete team: under them
         most = drawer.fitting(widths, room - margins.left() - margins.right(), side.grid.horizontalSpacing())

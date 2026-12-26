@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint
-from PySide6.QtGui import QAction, QImage
+from PySide6.QtGui import QAction, QColor, QImage
 from test_desktop_board import made, running
 from test_desktop_main import qapp, read, window, world  # noqa: F401 (fixtures)
 
@@ -116,15 +116,20 @@ def colours(menu, item: QAction) -> set[str]:
             for x in range(box.left(), box.right()) for y in range(box.top(), box.bottom())}
 
 
+def is_red(found: set[str]) -> bool:
+    """Whether any of it is look.RED, or that mixed with the ground: thin letters have not one pixel of it whole."""
+    return any(c.red() > 120 and c.red() > 2 * max(c.green(), c.blue()) for c in map(QColor, found))
+
+
 def test_the_one_pointed_at_is_lifted_and_red_only_where_it_closes_something(menu):
     plain, close = menu.act("Edit goal", key="g", lines="edit"), menu.act("Close team", key="x", lines="close", kind=DANGER, last=True)
     never = menu.act("Start rest", key="s", lines="team", why="all 3 are open")
     menu.popup(QPoint(20, 20))
-    assert look.LIFTED not in colours(menu, close) and look.RED not in colours(menu, close)
+    assert look.LIFTED not in colours(menu, close) and not is_red(colours(menu, close))
     menu.setActiveAction(close)
-    assert {look.LIFTED, look.RED} <= colours(menu, close)
+    assert look.LIFTED in colours(menu, close) and is_red(colours(menu, close))
     menu.setActiveAction(plain)
-    assert look.LIFTED in colours(menu, plain) and look.RED not in colours(menu, plain) | colours(menu, close)
+    assert look.LIFTED in colours(menu, plain) and not is_red(colours(menu, plain) | colours(menu, close))
     menu.setActiveAction(never)
     assert look.LIFTED not in colours(menu, never)
 
