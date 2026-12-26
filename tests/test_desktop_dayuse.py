@@ -240,7 +240,7 @@ def test_g_on_a_member_is_for_its_team_whatever_team_space_is_on(qapp, window, m
     other = replace(state, team=replace(state.team, name="another"), sessions={})
     shown.snap.team_states["another"] = other
     asked: list = []
-    monkeypatch.setattr(main.teamkeysdialogs, "ask_goal", lambda _w, _a, _k, team, _m: asked.append(team.name))
+    monkeypatch.setattr(main.teamkeysdialogs, "ask_goal", lambda _w, _a, _k, team, *_: asked.append(team.name))
     if mode == "list":
         shown.actions_by_key["E"].trigger()
         assert shown.reveal(member) and shown.picked_now() == member
