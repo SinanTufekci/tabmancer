@@ -161,7 +161,7 @@ def test_n_in_team_mode_while_another_tabmancer_changes_the_teams_starts_nothing
     with config.locked(teams.FILE):
         QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
     qapp.processEvents()
-    assert said(shown) == teams.not_saved_words("made-up-peers was not made", config.Busy(teams.FILE))
+    assert said(shown) == f"{teams.not_saved_words('made-up-peers was not made', config.Busy(teams.FILE))} What you typed is kept: T has it again."
     assert look.AMBER in shown.bit_line.styleSheet() and not world.tabs and teams.load() == before
 
 
@@ -270,7 +270,7 @@ def test_a_new_team_while_another_tabmancer_changes_the_teams_is_not_made_and_sa
     with config.locked(teams.FILE):
         QTest.keyClick(asked.team_name, Qt.Key.Key_S, CTRL)
     qapp.processEvents()
-    assert said(shown) == teams.not_saved_words("made-up-team was not made", config.Busy(teams.FILE))
+    assert said(shown) == f"{teams.not_saved_words('made-up-team was not made', config.Busy(teams.FILE))} What you typed is kept: T has it again."
     assert look.AMBER in shown.bit_line.styleSheet() and teams.load() == before and not world.tabs
     assert shown.new_team_shown is None
 
