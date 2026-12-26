@@ -196,6 +196,9 @@ The List, the Board, Live, Wrapped and every small window are drawn anew, and ea
 - Space takes less memory the longer it is open: in a hard trial, with hundreds of zooms, 145 MB where it was 580.
 - A message to a team that is gone by now is on the clipboard, and `T` has what you typed again. A title with a tag in it
   (`Fix the <div> layout`) is whole in its tip.
+- **A second Claude account no longer takes the first one's sessions out of the list.** Your usual account always counts, and
+  its sessions keep their MCP servers and trusted folders. The accounts window (`A`) says in plain words when one account at
+  a time is enough and when two at once are worth it, and `S` there signs in to the second one.
 - The `?` list no longer leaves a copy of itself in memory each time it is opened.
 - The list is made in a third of the time with many sessions (1,000: 25 ms, it was 72).
 - **The sessions ticked for you after a restart are there for `Enter`** (and `w`), and the pill at the top says so. `x` and `f` are for
