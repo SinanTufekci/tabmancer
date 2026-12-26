@@ -64,7 +64,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QStackedLayout, QWidget
 
-from .. import accounts, clis
+from .. import accounts, clis, teamtints
 from .. import viewmodel as VM
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
@@ -129,7 +129,8 @@ from .teamgraph import (
 FRAME_MS = 16  # 60 a second, only while something moves
 QUICK_MS = 33  # a head's hop, or its going over into another state
 RESETTLE_MS = 90  # calm or no motion: a setting's new rest this long after its slider last moved
-TINTS = ["#4db6a8", "#a08ce0", "#9cc05a", "#d48fc0", "#c9b38a", "#8fa8c8"]  # a team's (not a state's colour)
+PICKED_TINTS = list(teamtints.COLOURS.values())  # a team's, none a state's: what you can give one, and the order they are given
+TINTS = PICKED_TINTS[:6]  # the first of them, which what is no team wears too
 READING = "Reading your teams…"  # before the first reading: not yet known to be none
 LONE_TINT = "#a3a3ad"  # a lone session of no project: a quiet grey
 # a lone session's project's (by its name: the same each time): brighter than the teams', none of theirs, none
@@ -199,6 +200,15 @@ NEEDS_OK = VM.LIVE["permission"][0]  # 'needs your OK'
 TEAM_WORDS = (("asks", "asks you", "ask you"), ("needs", "needs you", "need you"),
               ("waiting", "waits for you", "wait for you"), ("working", "working", "working"), ("aside", "bg", "bg"),
               ("stopped", "stopped", "stopped"))
+
+@dataclass(frozen=True)
+class Trying:
+    """A team shown in a colour that is not kept yet, and the one it has."""
+
+    team: str
+    tint: str
+    was: str
+
 
 @functools.lru_cache(maxsize=64)
 def word_font(pixels: int, bold: bool, mono: bool) -> QFont:
@@ -669,7 +679,9 @@ class GraphSpace(Flights, QWidget):
         self.panning: QPointF | None = None
         self.pressed: QPointF | None = None
         self.last_frame = now()
-        self.tints: dict[str, str] = {}
+        self.tints: dict[str, str] = {}  # every view's: a team has one colour everywhere
+        self.picked_tints: dict[str, str] = {}  # the teams you gave a colour, here or not
+        self.trying: Trying | None = None  # a team shown in a colour not kept yet
         self.labels: dict[str, QRectF] = {}  # each team's name where it was drawn last (a click picks the team)
         self.shown_once = False  # the first call lays the space out at once: nothing grows in
         self.teams_known = 0  # teams in the view, open members or not (the words when none is open)
@@ -731,14 +743,40 @@ class GraphSpace(Flights, QWidget):
             self.tints[team] = self.next_tint(team)
         return self.tints[team]
 
-    def next_tint(self, team: str = "") -> str:
-        """The colour a team new here gets (one of this name its own of before, where it is free); not given yet."""
-        used = {self.tints[t] for t in self.teams() if t in self.tints}
+    def next_tint(self, team: str = "", fresh: bool = False) -> str:
+        """The colour a team new here gets: one of this name its own of before (not when fresh), where it is free; none that
+        another has or that you gave one, as long as there are any; not given yet."""
+        used = {self.tints[t] for t in self.teams() if t in self.tints and t != team}
+        used.update(tint for t, tint in self.picked_tints.items() if t != team)
         home = self.canvas_homes.get(f"team:{team}")
-        free = [t for t in TINTS if t not in used]
-        if home is not None and home.tint in free:  # the one it had before the restart
+        free = [t for t in PICKED_TINTS if t not in used]
+        if home is not None and home.tint in free and not fresh:  # the one it had before the restart
             return home.tint
         return free[0] if free else TINTS[len(self.tints) % len(TINTS)]
+
+    def pick_tints(self, picked: Mapping[str, str]) -> None:
+        """The colours you gave: a team has yours whatever others have, and one that got the same by itself takes a free one."""
+        if picked == self.picked_tints:
+            return
+        trying, was = self.trying, self.picked_tints
+        self.try_tint()
+        known, theirs, self.picked_tints = list(self.tints), set(picked.values()), dict(picked)
+        for team in known:
+            if team not in picked and (team in was or self.tints[team] in theirs):
+                self.tints[team] = self.next_tint(team, fresh=True)
+        self.tints.update(picked)
+        if trying is not None:  # read again meanwhile
+            self.try_tint(trying.team, trying.tint)
+
+    def try_tint(self, team: str = "", tint: str = "") -> None:
+        """A team shown in a colour while you look at it (none: the one it would get by itself); no team: as it was."""
+        if self.trying is not None:
+            self.tints[self.trying.team] = self.trying.was
+            self.trying = None
+        if team:
+            was = self.tint(team)
+            self.trying = Trying(team, tint, was)
+            self.tints[team] = tint or (self.next_tint(team, fresh=True) if team in self.picked_tints else was)
 
     def colour_of(self, n: Node) -> str:
         """A dot's colour: its team's tint; a lone session's, its project's hue (grey with none)."""
@@ -863,7 +901,7 @@ class GraphSpace(Flights, QWidget):
             self.chosen = next((n.key for n in self.space.alive() if n.session == self.left), None)
         here = set(self.teams())
         for team in sorted(here - before):  # back again, its colour another's by now: a free one
-            if any(self.tint(team) == self.tint(other) for other in here - {team}):
+            if team not in self.picked_tints and any(self.tint(team) == self.tint(other) for other in here - {team}):
                 del self.tints[team]
         for team in touched:
             self.relink(team, now, animate=animate)
@@ -1012,7 +1050,8 @@ class GraphSpace(Flights, QWidget):
                 home.seen = today
         for team in self.teams():
             home = self.canvas_homes.setdefault(f"team:{team}", Home())
-            home.seen, home.tint = today, self.tint(team)
+            home.seen = today
+            home.tint = self.trying.was if self.trying is not None and self.trying.team == team else self.tint(team)
         told = {key: {"x": round(h.x, 1), "y": round(h.y, 1), "order": list(h.order), "made": h.made, "tint": h.tint,
                       "seen": h.seen}
                 for key, h in self.canvas_homes.items()}
@@ -3879,6 +3918,8 @@ class TeamsSpace(QWidget):
     def set(self, snap: DashSnapshot) -> None:
         self.snap = snap
         members, links = members_of(snap, include_recent=self.include_recent)
+        teams = {name: teamtints.CHOSEN.of(name, state.team.created) for name, state in snap.team_states.items()}
+        self.space.pick_tints({name: tint for name, tint in teams.items() if tint})
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
         self.space.set_mail(waiting_mail(snap, members))
