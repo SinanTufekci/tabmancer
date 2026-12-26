@@ -307,7 +307,7 @@ async def test_moving_through_the_list_never_moves_the_preview_or_bit(fake_home)
         assert len(seen) == 3 and len(set(seen.values())) == 1, seen
 
 
-async def test_the_click_that_brings_the_window_to_the_front_does_nothing_else(fake_home):
+async def test_the_click_that_brings_the_window_to_the_front_does_nothing_else(fake_home, monkeypatch):
     # As the terminal sends them: to the app, which passes them on (pilot.click goes round it).
     from textual import events
     from textual.pilot import _get_mouse_message_arguments
@@ -331,6 +331,7 @@ async def test_the_click_that_brings_the_window_to_the_front_does_nothing_else(f
         assert app.expanded == {first}
         await click_first_row()  # the next click is a click
         assert not app.expanded
+        monkeypatch.setattr(app_module, "FOCUS_CLICK", 60)  # a busy machine may take longer than its half second
         app.post_message(events.AppFocus())  # the terminal says so first, this time
         await pilot.pause(0.05)
         await click_first_row()

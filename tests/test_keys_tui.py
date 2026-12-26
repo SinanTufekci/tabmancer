@@ -20,21 +20,21 @@ async def test_question_mark_lists_every_key_and_runs_the_one_picked(fake_home):
 
     app = SessionPicker(days=14)
     async with app.run_test(size=(120, 30)) as pilot:
+        async def listed() -> OptionList:
+            await pilot.press("question_mark")
+            await wait_until(pilot, lambda: isinstance(app.screen, KeysScreen) and app.screen.query(OptionList), "the list of keys")
+            return app.screen.query_one(OptionList)
+
         await wait_until(pilot, lambda: app.sessions)
-        await pilot.press("question_mark")
-        assert isinstance(app.screen, KeysScreen)
-        menu = app.screen.query_one(OptionList)
+        menu = await listed()
         await pilot.press(*["down"] * 14)
-        await pilot.pause(0.2)
-        assert menu.scroll_y > 0  # at 30 rows the list is longer than the screen: the arrows scroll it
+        await wait_until(pilot, lambda: menu.scroll_y > 0, "the scroll")  # at 30 rows the list is longer than the screen: the arrows scroll it
         await pilot.press("escape")
         assert not isinstance(app.screen, KeysScreen) and app.is_running  # Esc closes the list, not the app
-        await pilot.press("question_mark")
-        menu = app.screen.query_one(OptionList)
+        menu = await listed()
         menu.highlighted = next(i for i in range(menu.option_count) if menu.get_option_at_index(i).id == "toggle_live")
         await pilot.press("enter")  # runs it, as l would
-        await pilot.pause(0.2)
-        assert not isinstance(app.screen, KeysScreen) and app.live_mode
+        await wait_until(pilot, lambda: not isinstance(app.screen, KeysScreen) and app.live_mode, "the live view")
 
 
 def test_the_footer_shows_the_keys_and_starts_with_where_the_rest_are():
