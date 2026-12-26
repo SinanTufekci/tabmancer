@@ -4,6 +4,7 @@ window it lives on (Stage): a click only on its own pixels, dragged anywhere and
 was dropped kept; the news, which sends it to a card or a row (a call there, a card's picture carried to its new
 place). Skipped without the desktop extra (pip install "tabmancer[desktop]")."""
 
+import dataclasses
 import importlib
 import itertools
 import os
@@ -452,6 +453,25 @@ def test_its_floor_moved_bit_stays_as_far_along_it_and_its_floor_gone_it_falls_o
     assert bit.on == "c" and bit.y == C.y
     bit.set_ledges(())  # none told: as it is
     assert bit.on == "c" and bit.y == C.y
+
+
+@pytest.mark.parametrize("along", [0.05, 0.5, 0.95])
+def test_a_bar_growing_under_bit_does_not_carry_it_along_and_one_shrinking_takes_it_in(along):
+    window, dock = bitpet.Ledge(bitpet.WINDOW_FLOOR, 290.0, 0.0, 500.0), bitpet.Ledge("bar", 274.0, 200.0, 280.0)
+    life = bitpet.Life(random.Random(1))
+    life.set_ledges([dock, window])
+    life.put_on("bar", along)
+    stood = life.x
+    for more in (0.2, 5, 12.5, 20, 20.2, 9, 0):  # its word comes out, and goes in again
+        life.set_ledges([dataclasses.replace(dock, left=200.0 - more, right=280.0 + more), window])
+        assert (life.x, life.on) == (stood, "bar")
+    short = dataclasses.replace(dock, left=220.0, right=260.0)
+    life.set_ledges([short, window])
+    assert life.x == short.holds(stood)
+    moved = dataclasses.replace(short, left=120.0, right=160.0)  # the bar itself elsewhere: Bit goes with it
+    before = short.along(life.x)
+    life.set_ledges([moved, window])
+    assert moved.along(life.x) == pytest.approx(before)
 
 
 def test_a_hop_onto_a_floor_gone_meanwhile_falls_onto_the_one_under_where_it_came_down(monkeypatch):

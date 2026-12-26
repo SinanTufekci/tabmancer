@@ -478,14 +478,17 @@ def test_words_are_cut_to_their_lines_and_say_themselves_whole():
 
 
 def test_bits_words_do_not_cover_the_bar_they_are_about(qapp, win):
-    pet, bar = win.pet, win.canvas.top_hud
-    edge = bar.mapTo(win, QPoint(0, 0)).y() + bar.height()
-    for x in (150, 560, 1000):  # Bit up close under the bar, over its whole length
+    pet = win.pet
+    bars = [win.findChild(QWidget, name) for name in bitpet.TOP_BARS]
+    assert all(bar is not None and bar.isVisible() for bar in bars)
+    bars = [QRect(bar.mapTo(win, QPoint(0, 0)), bar.size()) for bar in bars]
+    edge = max(bar.bottom() for bar in bars) + 1
+    for x in (4, *range(50, win.width() - bitpet.SPRITE_W, 50)):  # Bit up close under them, all across the window
         for y in (edge + 4, edge + 20):
             at = QRect(x, y, bitpet.SPRITE_W, bitpet.SPRITE_H)
             pet.stage.speak("Hi! 2 were open when you shut down.", look.TEXT, at)
             said = pet.stage.speech.geometry()
             assert win.rect().contains(said) and not said.intersects(at)
-            assert not said.intersects(QRect(bar.mapTo(win, QPoint(0, 0)), bar.size())), (x, y)
+            assert not any(said.intersects(bar) for bar in bars), (x, y)
     pet.stage.speak("Hello", look.TEXT, at.translated(0, 300))
     assert pet.stage.speech.geometry().bottom() < at.top() + 300  # elsewhere: over Bit as ever
