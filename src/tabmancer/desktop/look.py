@@ -330,8 +330,8 @@ def sheet(accent_colour: str) -> str:
     QTabBar#teams::tab:hover {{ color: {TEXT}; }}
     QSplitter::handle {{ background: {LINE}; }}
     QFrame#lane {{ background: {GLASS}; border: 1px solid {SUBLINE}; border-radius: {RADIUS}px; }}
-    QFrame#commandbar {{ background: {CARD}; border: 1px solid {accent_colour}; border-radius: {RADIUS}px; }}
-    QLineEdit#commandline {{ background: {GROUND}; color: {TEXT}; border: 1px solid {LINE};
+    QFrame#commandbar {{ background: {GROUND}; border: 1px solid {EDGE_STRONG}; }}
+    QLineEdit#commandline {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE};
                              border-radius: {RADIUS_SMALL}px; padding: 6px 10px;
                              selection-background-color: {accent_colour}; selection-color: {CARD}; }}
     QListWidget#commands {{ background: transparent; border: none; outline: none; }}

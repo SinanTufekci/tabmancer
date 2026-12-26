@@ -136,6 +136,7 @@ from ..wrapstory import Story
 from . import (
     bitpet,
     commandbar,
+    commandwho,
     frame,
     icon,
     limit,
@@ -2405,7 +2406,8 @@ class MainWindow(QMainWindow):
             entries += commands.project_jumps(self.rail.projects.rows[1:])
             entries += commands.session_jumps(view for view in self.snap.view.sessions if not view.hidden)
             sessions = self.snap.sessions
-        self.command_bar.offer(entries, sessions)
+        told = commandwho.Told(self.snap, self.table.team_tint, "Space" if self.in_canvas_space() else "the list")
+        self.command_bar.offer(entries, sessions, told.wants(entries), told.who)
 
     def palette_chose(self, command: commands.Command) -> None:
         """Ctrl+K: as run_command; in Space a team or a session is gone to there, as from Up next."""

@@ -640,7 +640,7 @@ def test_the_menus_and_the_palette_name_a_key_by_words_that_stand_alone(qapp, wi
     views = [action.text() for action in shown.menus_by_group["Views"].actions() if action.text()]
     assert len(views) == len(set(views)) and not [words for words in views if "live view" in words.lower()]
     shown.open_commands()
-    assert {c.key: c.words for c in shown.command_bar.shown} == said
+    assert {c.key: c.words for c in shown.command_bar.shown if c.kind == "key"} == said
 
 
 def test_a_key_held_down_is_one_press(qapp, window):
@@ -654,9 +654,9 @@ def test_ctrl_k_lists_every_key_and_runs_the_menus_own_action(qapp, window):
     QTest.keyClick(shown, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
     bar = shown.command_bar
     assert bar.isVisible() and bar.line.text() == ""
-    assert [(c.key, c.said) for c in bar.shown] == every_key(main.WINDOW_KEYS)  # in the menus' order and words
-    assert bar.rows.count() == len(bar.shown) and not bar.grab().isNull()
-    assert {c.key for c in bar.shown if c.enabled} == main.HERE
+    keys = [c for c in bar.shown if c.kind == "key"]
+    assert [(c.key, c.said) for c in keys] == every_key(main.WINDOW_KEYS)  # in the menus' order and words
+    assert {c.key for c in keys if c.enabled} == main.HERE and not bar.grab().isNull()
     ran = []
     shown.actions_by_key["T"].triggered.connect(lambda *_: ran.append(1))
     QTest.keyClicks(bar.line, "teams")
