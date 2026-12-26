@@ -95,6 +95,26 @@
 - **A new team flies from its cards to its places in Space**, the lead last, in the colour it keeps there. Its heads doze
   until their sessions are open, where Space stayed empty until the first tab reported.
 
+### Every small window
+
+- **They are one family now.** The limit, the handovers, workspaces, `Ctrl+K`, background sessions, writing to a session, names,
+  adding members, the goal, deleting a team, a member's role, the CLIs, accounts and profiles, free disk space, closing with
+  handovers waiting and the list of keys: one frame, Bit at its corner, the sessions by their faces, real columns, and the
+  keys written on the buttons.
+- **The foot says what the main button will do**, or what is still needed, before you press it.
+- **What cannot be taken back asks on its own button** (`Really remove Lab?`): the same key or button again does it, `Esc` or another
+  row takes the question back. A key held down or a double click is one press and answers nothing.
+- **Free disk space** shows the room your sessions take as blocks. `Enter` twice moves the ticked ones, where it was `Enter` and
+  then `y`.
+- **Removing a Claude profile asks first**, and `Ctrl+Z` brings it back. It went at the first click.
+- `A` has the accounts in columns, their limits in red while one is full, and its profiles go by the keys too (`Tab`, `E`, `R`, `+`).
+  What is wrong in a profile is said at its field while you write.
+- **`Ctrl+K` starts with those who want you**, with their faces, then what you ran last, then everything.
+- Handing a team over shows the handover as a page, and who goes on as rows with their faces.
+- Writing to a session takes several lines (`Shift+Enter`). Saving a workspace says when it would take another's place, and
+  the list of workspaces when each was last opened.
+- `?` finds a key as you type, and has each one's words whole.
+
 ### What a session does, and what it asks
 
 - **What a session does now is said in words.** A command is told by the sentence its CLI writes beside it (`Run the checkout
