@@ -45,7 +45,7 @@ def lone_row(sid: str, title: str = "helper", tone: str = "working", *, open: bo
     row = SimpleNamespace(id=sid, open=open, team=None, hidden=False, title=title, project=project,
                           cli=cli, state=tone, label=tone, tone=tone)
     session = SimpleNamespace(session_id=sid, title=title, model=model, fell_back="", effort="high",
-                              last_prompt=last_prompt, last_action="",
+                              last_prompt=last_prompt, last_action="", live_state="",
                               exit=Exit.RUNNING if open else Exit.CLEAN)
     return row, session
 
@@ -71,6 +71,7 @@ def snapshot(*views: VM.TeamView, said: dict[str, list[teams.Message]] | None = 
                     effort="high",
                     last_prompt="",
                     last_action="",
+                    live_state="",
                     exit=Exit.CLEAN if m.state == "ended" else Exit.RUNNING,
                 )
     return SimpleNamespace(
