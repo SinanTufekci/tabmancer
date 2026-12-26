@@ -6,6 +6,9 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from tabmancer import accounts, actions, handover, prompting, sessions, store, tokens, usage
 from tabmancer.config import write_json
@@ -120,7 +123,7 @@ def test_launch_for_own_and_cross_account_resume_and_allowed_folders(tmp_path, m
     sess = sessions.read_session(src_path)
     assert sess is not None and sess.account == "Personal"
 
-    # Default resume keeps Personal CLAUDE_CONFIG_DIR
+    # Default resume keeps Personal's CLAUDE_CONFIG_DIR
     own_launch = actions.launch_for(sess, Mode.RESUME, saved={})
     assert ("CLAUDE_CONFIG_DIR", str(personal)) in own_launch.env
 
@@ -159,7 +162,13 @@ def test_usage_read_all_labels_each_configured_profile(tmp_path, monkeypatch):
     monkeypatch.setattr(usage, "read_usage", fake_read_usage)
     monkeypatch.setattr(usage, "read_codex", list)
     limits = usage.read_all()
-    assert seen_dirs == [str(personal), str(work)]
+    assert seen_dirs == ["None"]  # the usual one, asked as ever; the others are not there yet
+    seen_dirs.clear()
+    personal.mkdir()
+    work.mkdir()
+    limits = usage.read_all()
+    assert seen_dirs == ["None", str(personal), str(work)]
+    limits = [item for item in limits if item.label != "session"]
     assert [(item.label, item.percent) for item in limits] == [
         ("Personal session", 25),
         ("Work session", 80),
@@ -241,3 +250,120 @@ def test_cross_profile_fresh_sessions_handover_and_prompting_preserve_account_di
     monkeypatch.setattr(handover.subprocess, "run", fake_run)
     assert WRITE_ITSELF(updates["sid-move"]) == "Done"
     assert seen_env.get("CLAUDE_CONFIG_DIR") == str(p2)
+
+
+ONE, TWO = "44444444-4444-4444-4444-444444444444", "55555555-5555-5555-5555-555555555555"
+
+
+@pytest.fixture
+def two_folders(tmp_path, monkeypatch):
+    """The usual folder with one session in it, and a second one, not there yet. No claude is run: who was asked for
+    what is open, and for the limits, is kept."""
+    usual, work = tmp_path / "home" / ".claude", tmp_path / "home" / ".claude-work"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(usual))
+    _write_claude_json(usual, "a@example.com", "claude_max")
+    _write_transcript(usual, "shop", ONE, str(tmp_path), "The usual one's")
+    asked = SimpleNamespace(usual=usual, work=work, open=[], limits=[])
+
+    def open_ones(include_finished=False, config_dir_override=None):
+        asked.open.append(config_dir_override)
+        return [{"sessionId": ONE if config_dir_override is None else TWO, "status": "idle"}]
+
+    def limits(timeout=45, config_dir_override=None):
+        asked.limits.append(config_dir_override)
+        return [usage.Limit("session", 25 if config_dir_override is None else 80, None, "")]
+
+    monkeypatch.setattr(sessions, "_agents_json", open_ones)
+    monkeypatch.setattr(usage, "read_usage", limits)
+    return asked
+
+
+def read(asked) -> tuple[dict, list, list, list]:
+    """(session -> its account's name, its folder set for it), what is open, the limits, who is signed in."""
+    asked.open.clear()
+    asked.limits.clear()
+    found = sessions.find_sessions(days=30, quick=True)
+    env = {s.session_id: dict(actions.launch_for(s, Mode.RESUME, saved={}).env).get("CLAUDE_CONFIG_DIR", "") for s in found}
+    return ({s.session_id: (s.account, env[s.session_id]) for s in found}, sorted(sessions.live_sessions()),
+            [(one.label, one.percent) for one in usage.read_all()], [(a.email, a.profile) for a in accounts.signed_in()])
+
+
+def test_a_second_account_never_takes_the_first_ones_sessions_out(two_folders):
+    before = read(two_folders)
+    assert before == ({ONE: ("", "")}, [ONE], [("session", 25)], [("a@example.com", "")])
+
+    # added, its folder not there yet: nothing changes, and nobody is asked about it
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", two_folders.work, "#3B82F6")])
+    assert read(two_folders) == before and two_folders.open == [None] and two_folders.limits == [None]
+    assert store._primary_claude_account().email == "a@example.com"
+
+    # signed in there, with a session of its own: beside the first one's
+    _write_claude_json(two_folders.work, "b@example.com")
+    _write_transcript(two_folders.work, "shop", TWO, str(two_folders.work.parent), "The second one's")
+    work = str(two_folders.work)
+    assert read(two_folders) == ({ONE: ("", ""), TWO: ("Work", work)}, [ONE, TWO],
+                                 [("session", 25), ("Work session", 80)],
+                                 [("a@example.com", ""), ("b@example.com", "Work")])
+    assert two_folders.open == two_folders.limits == [None, two_folders.work]
+    assert store._primary_claude_account().email == "a@example.com"
+
+    # removed again: as before
+    accounts.save_claude_profiles([])
+    assert read(two_folders) == before
+
+
+def test_the_usual_folder_named_keeps_its_name_and_is_there_once_and_first(two_folders):
+    _write_claude_json(two_folders.work, "b@example.com")
+    _write_transcript(two_folders.work, "shop", TWO, str(two_folders.work.parent), "The second one's")
+    # as docs/using.md had it: both named, here the usual one last
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", two_folders.work),
+                                   accounts.ClaudeProfile("Personal", two_folders.usual, "#d97757")])
+    assert [(one.name, one.color) for one in accounts.claude_folders()] == [("Personal", "#d97757"), ("Work", "")]
+    assert read(two_folders) == ({ONE: ("Personal", ""), TWO: ("Work", str(two_folders.work))}, [ONE, TWO],
+                                 [("Personal session", 25), ("Work session", 80)],
+                                 [("a@example.com", "Personal"), ("b@example.com", "Work")])
+    assert two_folders.open == two_folders.limits == [None, two_folders.work]
+
+    # its name taken away: no session keeps it
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", two_folders.work)])
+    assert read(two_folders)[0][ONE] == ("", "")
+
+    # only the usual one named: one account, its limits by no name
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Personal", two_folders.usual)])
+    assert read(two_folders) == ({ONE: ("Personal", "")}, [ONE], [("session", 25)], [("a@example.com", "Personal")])
+
+
+def test_the_usual_folder_is_the_home_one_unless_tabmancer_runs_under_another(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert accounts.is_usual(tmp_path / ".claude") and not accounts.is_usual(tmp_path / ".claude-work")
+    # its account is where Claude Code looks with nothing said, whatever a run with the folder set left inside
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude.json").write_text('{"oauthAccount": {"emailAddress": "a@example.com"}}', encoding="utf-8")
+    _write_claude_json(tmp_path / ".claude", "old@example.com")
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", tmp_path / ".claude-work")])
+    assert [one.email for one in accounts.signed_in()] == ["a@example.com"]
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude-work"))
+    assert accounts.is_usual(tmp_path / ".claude-work") and not accounts.is_usual(tmp_path / ".claude")
+    assert [one.name for one in accounts.claude_folders()] == ["Work"]
+
+
+def test_a_session_goes_on_with_the_usual_account_with_no_folder_set(two_folders):
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", two_folders.work)])
+    path = _write_transcript(two_folders.work, "shop", TWO, str(two_folders.work.parent), "The second one's")
+    session = sessions.read_session(path)
+    usual = accounts.claude_folders()[0]
+    assert actions.launch_for(session, Mode.RESUME, saved={}, account=usual).env == ()
+    assert (two_folders.usual / "projects" / "shop" / path.name).is_file()  # there to be resumed
+
+
+def test_switching_the_usual_account_frees_no_session_of_the_second_folder(two_folders, monkeypatch):
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", two_folders.work)])
+    _write_transcript(two_folders.work, "shop", TWO, str(two_folders.work.parent), "The second one's")
+    found = {s.session_id: s for s in sessions.find_sessions(days=30, quick=True)}
+    monkeypatch.setattr(actions.viewmodel, "at_limit", lambda session: True)
+    now = accounts.Account("claude", "c@example.com")
+    kept, at = actions.limited_now(found, {ONE: "a@example.com"}, "c@example.com", now, accounts.same)
+    assert at == {ONE, TWO} and kept == {ONE: "a@example.com"}
+    assert found[ONE].signed_in_again and not found[TWO].signed_in_again

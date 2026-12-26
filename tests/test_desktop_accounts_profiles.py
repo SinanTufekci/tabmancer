@@ -17,9 +17,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QShortcut
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QWidget
 
-from tabmancer import accounts, browsers
+from tabmancer import accounts, accountwords, browsers
 from tabmancer.accounts import Account, ClaudeProfile
 from tabmancer.desktop import look, signin
 from tabmancer.desktop.profile import PROFILE_COLORS, ProfileDialog, Swatches
@@ -85,7 +85,7 @@ def test_profile_dialog_validation_browse_swatches_and_allowed_folders(qapp, tmp
     dlg.color_input.setText("#8B5CF6")
     dlg.dir_input.setText(str(existing_dir))
     dlg.save_btn.click()
-    assert dlg.where.about.text() == "The profile Existing has this folder already." and dlg.isVisible()
+    assert dlg.where.about.text() == "Existing has this folder already." and dlg.isVisible()
 
     # Browse button populates dir_input via QFileDialog
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a, **kw: str(work_dir))
@@ -139,6 +139,85 @@ def asked_profile(qapp, dlg) -> ProfileDialog:
 
 def kept(dlg) -> list[list[str]]:
     return [[cell.words for cell in line.cells[1:]] for line in dlg.kept.lines()]
+
+
+def test_what_to_do_after_adding_is_said_and_only_a_browser_has_a_profile(qapp, cfg_dir, tmp_path, monkeypatch) -> None:
+    usual, work = tmp_path / ".claude", tmp_path / ".claude-work"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(usual))
+    holder = QWidget()
+    dlg = AccountsDialog(holder, _sample_seen(), 0, look.ACCENT)
+    dlg.show()
+    qapp.processEvents()
+    after = (dlg.folder_now, dlg.folder_line, dlg.there_btn)
+    assert dlg.none_kept.text() == accountwords.TWO_WHY and not any(part.isVisibleTo(dlg) for part in after)
+    assert "browsers' profile names" in dlg.kept_words.text() and "keeps only the emails" in dlg.kept_words.text()
+
+    dlg.save_profiles([ClaudeProfile("Work", work)])
+    assert "Nobody is signed in to Work yet" in dlg.folder_now.text() and str(work) in dlg.folder_line.text()
+    assert all(part.isVisibleTo(dlg) for part in after)
+
+    work.mkdir()
+    (work / ".claude.json").write_text('{"oauthAccount": {"emailAddress": "b@example.com"}}', encoding="utf-8")
+    dlg.save_profiles([ClaudeProfile("Usual", usual), ClaudeProfile("Work", work)])
+    dlg.kept.go_to("1")
+    assert dlg.folder_now.text().startswith("Work is signed in as b@example.com.")
+    dlg.kept.go_to("0")
+    assert dlg.folder_now.text() == accountwords.usual_words("Usual")
+    assert not dlg.folder_line.isVisibleTo(dlg) and not dlg.there_btn.isVisibleTo(dlg)  # the card above switches it
+    dlg.sign_in_folder()
+    assert dlg.isVisible()
+
+    form = ProfileDialog(holder, look.ACCENT)
+    for shown in (dlg, form):
+        said = [label.text() for label in shown.findChildren(QLabel)]
+        assert [text for text in said if "profile" in text.casefold()] == ([dlg.kept_words.text()] if shown is dlg else [])
+    form.reject()
+    dlg.close()
+    holder.deleteLater()
+    qapp.processEvents()
+
+
+def test_s_signs_in_to_the_picked_folder_and_leaves_the_usual_one(qapp, cfg_dir, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude"))
+    monkeypatch.setattr(browsers, "launcher", lambda: tmp_path / "opens")
+    work = ClaudeProfile("Work", tmp_path / ".claude-work")
+    accounts.save_claude_profiles([work])
+    holder = QWidget()
+    seen, tabs, said = _sample_seen(), [], []
+    monkeypatch.setattr(signin, "open_tabs", lambda launches: tabs.extend(launches) or [])
+    monkeypatch.setattr(signin.claudeupdate, "before_opening", lambda tell: None)
+    signing = signin.Accounts(holder)
+    signing.said.connect(lambda words, *_: said.append(words))
+
+    def press(places: dict) -> None:
+        seen.picked = places
+        dlg = AccountsDialog(holder, seen, 0, look.ACCENT)
+        dlg.folder_chosen.connect(signing.sign_in)
+        dlg.show()
+        dlg.activateWindow()
+        QTest.qWaitForWindowActive(dlg, 3000)
+        QTest.keyClick(dlg.rows, Qt.Key.Key_S)
+        dlg.sign_in_folder()  # a second press does nothing
+        assert dlg.result() == QDialog.DialogCode.Accepted
+        signing.settle()
+        qapp.processEvents()
+
+    # nobody there yet: any account, its page where another account's opens; the folder is made
+    press({accounts.ANY_OTHER: "chrome:Default"})
+    (tab,) = tabs
+    env = dict(tab.env)
+    assert tab.options == ("auth", "login") and env["CLAUDE_CONFIG_DIR"] == str(work.dir) and work.dir.is_dir()
+    assert env[browsers.PLACE] == "chrome:Default"
+    assert said == ["Signing in to Work in a new tab: finish it in Chrome · Personal. The top bar says when it is done."]
+
+    # signed in there before: for that account, with nothing picked for it in your own browser
+    (work.dir / ".claude.json").write_text('{"oauthAccount": {"emailAddress": "b@example.com"}}', encoding="utf-8")
+    press({})
+    assert tabs[1].options == ("auth", "login", "--email", "b@example.com")
+    assert tabs[1].env == (("CLAUDE_CONFIG_DIR", str(work.dir)),) and "finish it in your browser." in said[1]
+
+    holder.deleteLater()
+    qapp.processEvents()
 
 
 def test_accounts_dialog_add_edit_remove_profiles_and_preserves_keyboard_nav(qapp, cfg_dir, tmp_path) -> None:

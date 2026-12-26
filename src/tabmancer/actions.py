@@ -282,7 +282,7 @@ def launch_for(session: Session, mode: Mode, job: dict | None = None,
     says: resumed, it was dropped as open already, and nothing opened; a member's in its team's window.
 
     When `account` is passed (or `session.account_dir` is set from config.json `claude_accounts`),
-    sets CLAUDE_CONFIG_DIR on Launch.env; resuming on a different Claude account copies the transcript
+    sets CLAUDE_CONFIG_DIR on Launch.env (never for the usual folder: accounts.is_usual); resuming on a different Claude account copies the transcript
     into the target profile's projects dir first unless already shared.
     """
     title = clip(f"{session.project}: {session.title}", 48)
@@ -290,7 +290,7 @@ def launch_for(session: Session, mode: Mode, job: dict | None = None,
     if session.cli == "claude":
         target_dir = ""
         if account is not None:
-            target_dir = str(account.dir)
+            target_dir = "" if accounts.is_usual(account.dir) else str(account.dir)
             if (mode in (Mode.RESUME, Mode.AUTO, Mode.FORK)
                     and session.path is not None and session.path.is_file()):
                 src_profile = accounts.profile_for_dir(session.path)
@@ -867,10 +867,11 @@ def limited_now(sessions: dict[str, Session], limited: dict[str, str], signed_as
                 current: object, same: Callable[[str, object], bool]) -> tuple[dict[str, str], set[str]]:
     """On which account each session at a limit stopped (limited: as kept before; else the one signed in
     now), and the ones at a limit. One signed in with another account since can go on: its
-    signed_in_again is set here."""
+    signed_in_again is set here. One in a second Claude Code folder (account_dir) has an account of its own, which
+    a switch of the usual one leaves as it is: it waits for its own reset."""
     kept = {}
     for session in sessions.values():
-        if not viewmodel.at_limit(session):
+        if not viewmodel.at_limit(session) or session.account_dir:
             continue
         stopped_on = limited.get(session.session_id) or signed_as
         if stopped_on:

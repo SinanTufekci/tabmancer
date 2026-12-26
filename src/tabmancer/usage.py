@@ -93,19 +93,21 @@ def read_usage(timeout: float = 45, config_dir_override: os.PathLike[str] | str 
 
 
 def read_all() -> list[Limit]:
-    """Claude's plan limits (per configured profile when claude_accounts is set), and Codex's too when
+    """Claude's plan limits (the usual folder's, then each one's claude_accounts names, by its name), and Codex's too when
     its sessions are listed (turned on with , or `tabmancer clis enable codex`): a Claude-only setup
     reads nothing more."""
     from . import accounts, clis
 
-    profiles = accounts.claude_profiles()
-    if len(profiles) > 1:
+    folders = accounts.claude_folders()
+    if len(folders) > 1:
         limits: list[Limit] = []
-        for prof in profiles:
-            for item in read_usage(config_dir_override=prof.dir):
-                limits.append(Limit(f"{prof.name} {item.label}", item.percent, item.resets, item.resets_text))
-    elif len(profiles) == 1:
-        limits = read_usage(config_dir_override=profiles[0].dir)
+        for one in folders:
+            usual = accounts.is_usual(one.dir)
+            if not usual and not one.dir.is_dir():
+                continue  # added, not signed in to yet
+            for item in read_usage(config_dir_override=None if usual else one.dir):
+                label = f"{one.name} {item.label}" if one.name else item.label
+                limits.append(Limit(label, item.percent, item.resets, item.resets_text))
     else:
         limits = read_usage()
     return limits + (read_codex() if "codex" in clis.enabled() else [])

@@ -1,6 +1,6 @@
 """A, in the window: the Claude accounts you use, to sign in with another one, as the terminal dashboard's A
 dialog lists them (AccountsDialog: a row for each account seen and one for another account, where its page
-opens, and your Claude profiles). Its steps are accountwords.py's, one copy with the terminal's: the sign-in is
+opens, and the Claude Code folders with an account of their own). Its steps are accountwords.py's, one copy with the terminal's: the sign-in is
 Claude Code's own (`claude auth login --email`, in a new tab), its page opening where you pick for that
 account with ←/→ (browsers: a profile, a private window, or the browser as links open), kept at once.
 
@@ -83,15 +83,15 @@ class Accounts(QObject):
         finally:
             self.send("read", shown)
 
-    def sign_in(self, email: str, place: str, places: list[Place]) -> None:
+    def sign_in(self, email: str, place: str, places: list[Place], folder: ClaudeProfile | None = None) -> None:
         """Claude Code's own sign-in in a new tab, its page where place says (accountwords.sign_in, which
-        writes browsers' launcher); said once the tab opened, or why it did not."""
-        self.start(self.sign_in_now, email, place, list(places))
+        writes browsers' launcher; folder: in that Claude Code folder); said once the tab opened, or why it did not."""
+        self.start(self.sign_in_now, email, place, list(places), folder)
 
-    def sign_in_now(self, email: str, place: str, places: list[Place]) -> None:
+    def sign_in_now(self, email: str, place: str, places: list[Place], folder: ClaudeProfile | None = None) -> None:
         if not self.demo:
             claudeupdate.before_opening(self.tell)
-        said = accountwords.sign_in(email, place, places, open_tabs, demo=self.demo)
+        said = accountwords.sign_in(email, place, places, open_tabs, demo=self.demo, folder=folder)
         if said is not None:
             self.say(said)
 
@@ -175,10 +175,13 @@ class People(Rows):
 class AccountsDialog(House):
     """↑↓ pick an account (the one signed in now is not one to pick), ←/→ or a click where its page opens (kept at
     once, for its email), Enter (or a double click) signs in with it (chosen: the email, "" for another account; the
-    place; the places), Esc leaves it. Under them the Claude profiles (config-dir folders with an account of their own):
-    Tab goes there, Enter or E changes one, R forgets one, + adds one. Never waited on."""
+    place; the places), Esc leaves it. That switches: one account at a time. Under them, for two at once, the Claude Code
+    folders with an account of their own ('claude_accounts'; in the code a profile, in words only a browser has one):
+    Tab goes there, Enter or E changes one, S signs in to it (folder_chosen: as chosen, and the folder), R forgets one,
+    + adds one. Never waited on."""
 
     chosen = Signal(str, str, object)
+    folder_chosen = Signal(str, str, object, object)
     profiles_changed = Signal()
 
     def __init__(self, parent: QWidget, shown: Seen, stopped: int, accent: str) -> None:
@@ -197,7 +200,7 @@ class AccountsDialog(House):
         self.profiles_card()
         self.close_btn = self.act("Close", "Esc", do=self.reject)
         self.sign_in_btn = self.act("Sign in", "Enter", "start", do=self.choose)
-        for keys, do in (("E", self.edit_profile), ("R", self.forget.press), ("+", self.add_profile),
+        for keys, do in (("E", self.edit_profile), ("S", self.sign_in_folder), ("R", self.forget.press), ("+", self.add_profile),
                          ("Ctrl+Z", self.undo)):
             QShortcut(QKeySequence(keys), self, do).setAutoRepeat(False)  # held, it is one press: R asks before it does
         self.finished.connect(self.deleteLater)
@@ -208,9 +211,7 @@ class AccountsDialog(House):
     # --- the accounts
 
     def people_card(self, stopped: int) -> None:
-        about = "Claude Code does it, in a new tab. tabmancer keeps only the emails"
-        about += ", and reads only your browsers' profile names." if self.places else "."
-        card = self.add(Card("Sign in with", about))
+        card = self.add(Card("Switch account", accountwords.SWITCH_ABOUT))
         cols = (Col("account", 206), Col("plan", 62), Col("last on", 94), Col("its limits then"))
         self.rows = card.rows(People(cols, self.accent, self.current.key if self.current is not None else ""))
         self.rows.fill([*(self.line(account, when) for account, when in self.seen),
@@ -220,6 +221,8 @@ class AccountsDialog(House):
         self.pick.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the arrows stay with the accounts
         self.where = card.add(Field("Its page opens in", self.pick))
         self.where.setVisible(bool(self.places))
+        self.kept_words = card.add(words(accountwords.kept_words(bool(self.places)), look.QUIET, 9))
+        self.kept_words.setContentsMargins(9, 2, 9, 4)
         self.stopped = card.add(words(accountwords.stopped_words(stopped) if stopped else "", look.AMBER, 9.4))
         self.stopped.setContentsMargins(9, 4, 9, 4)
         self.stopped.setVisible(bool(stopped))
@@ -262,7 +265,7 @@ class AccountsDialog(House):
         where = f", in {'your ' if self.place[key] == DEFAULT else ''}{named}" if self.places else ""
         self.tell(f"Opens Claude Code's sign-in{where}; you type the account there." if key == ANOTHER else
                   f"Opens Claude Code's sign-in for {self.email[key]}{where}.", look.GREEN,
-                  "↑↓ account · " + ("←→ where its page opens · " if self.places else "") + "Tab profiles")
+                  "↑↓ account · " + ("←→ where its page opens · " if self.places else "") + "Tab two at once")
 
     def place_picked(self, place: str) -> None:
         ids = [one.id for one in self.places]
@@ -304,32 +307,63 @@ class AccountsDialog(House):
         self.accept()
         self.chosen.emit(email, self.place.get(key, DEFAULT), list(self.places))
 
-    # --- the profiles
+    # --- two accounts at once: the folders with an account of their own
 
     def profiles_card(self) -> None:
-        card = self.add(Card("Profiles", "a second Claude Code folder each, its sessions in the list"))
+        card = self.add(Card("Two accounts at once", accountwords.TWO_ABOUT))
         self.edit_btn, self.remove_btn = Act("Edit", "E"), Act("Remove", "R", "danger")
-        self.add_btn = Act("Add", "+")
-        for act, do in ((self.edit_btn, self.edit_profile), (self.remove_btn, None), (self.add_btn, self.add_profile)):
+        self.add_btn, self.there_btn = Act("Add", "+"), Act("Sign in there", "S")
+        for act, do in ((self.there_btn, self.sign_in_folder), (self.edit_btn, self.edit_profile), (self.remove_btn, None), (self.add_btn, self.add_profile)):
             card.top.addWidget(act)
             if do is not None:
                 act.clicked.connect(lambda _=False, do=do: do())
         self.kept = Rows((Col("", 12), Col("name", 110), Col("folder", 220), Col("only for")), self.accent, most=5)
         self.kept_titles = Titles(self.kept, 0)
-        self.none_kept = words("None yet. With one for each account, their sessions are listed together and each goes "
-                               "on with its own.", look.QUIET, 9.4)
+        self.none_kept = words(accountwords.TWO_WHY, look.QUIET, 9.4)
         self.none_kept.setContentsMargins(9, 2, 9, 6)
-        for part in (self.kept_titles, self.kept, self.none_kept):
+        self.folder_now, self.folder_line = words("", look.QUIET, 9.4), words("", look.TEXT, 9.2)
+        self.folder_line.setFont(look.font(9.2))
+        self.folder_line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)  # to copy it
+        for part in (self.kept_titles, self.kept, self.none_kept, self.folder_now, self.folder_line):
             card.add(part)
+        for part in (self.folder_now, self.folder_line):
+            part.setContentsMargins(9, 2, 9, 2)
         self.forget = Twice(self, self.remove_btn, lambda: f"Really remove {self.profile().name}?" if self.profile() else "",
                             lambda: f"tabmancer forgets {self.profile().name}. Its folder and its sessions stay on the disk.",
                             self.remove_profile, self.show_profiles)
-        self.kept.picked.connect(lambda _key: self.forget.back())
+        self.kept.picked.connect(lambda _key: (self.forget.back(), self.show_folder()))
         self.kept.chosen.connect(lambda _key: self.edit_profile())
 
     def profile(self) -> ClaudeProfile | None:
         line = self.kept.line()
         return self.profiles[int(line.key)] if line is not None else None
+
+    def show_folder(self) -> None:
+        """Under the folders: whose account the picked one has, and the line that starts Claude Code on it."""
+        one = self.profile()
+        usual = one is not None and accounts.is_usual(one.dir)
+        self.folder_now.setVisible(one is not None)
+        for part in (self.folder_line, self.there_btn):  # the usual one's account is the card above's to switch
+            part.setVisible(one is not None and not usual)
+        if one is not None:
+            self.folder_now.setText(accountwords.usual_words(one.name) if usual else
+                                    accountwords.folder_words(one.name, accounts.claude_for_dir(one.dir)))
+            self.folder_line.setText(accountwords.folder_line(one.dir))
+        if self.isVisible():
+            self.fit()
+
+    def sign_in_folder(self) -> None:
+        """S: Claude Code's sign-in in the picked folder, once: for the account it has, its page where that one's
+        opens; for one it has none of yet, where another account's does."""
+        one = self.profile()
+        if one is None or accounts.is_usual(one.dir) or self.answered:
+            return
+        self.answered = True
+        its = accounts.claude_for_dir(one.dir)
+        self.accept()
+        self.folder_chosen.emit(its.email if its is not None else "",
+                                self.place.get(its.key if its is not None else ANOTHER, self.place[ANOTHER]),
+                                list(self.places), one)
 
     def show_profiles(self) -> None:
         self.kept.fill([Line(str(at), (Cell("■", one.color or look.MUTED), Cell(one.name, bold=True),
@@ -341,6 +375,7 @@ class AccountsDialog(House):
             part.setVisible(some)
         self.none_kept.setVisible(not some)
         self.remove_btn.setText("Remove")
+        self.show_folder()
         self.show_foot()
 
     def save_profiles(self, updated: list[ClaudeProfile]) -> None:

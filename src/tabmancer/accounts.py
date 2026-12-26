@@ -106,6 +106,28 @@ def claude_profiles() -> list[ClaudeProfile]:
     return out
 
 
+def is_usual(folder: str | Path) -> bool:
+    """Whether it is the folder Claude Code uses when nothing is said: ~/.claude, or the CLAUDE_CONFIG_DIR tabmancer
+    itself runs under. CLAUDE_CONFIG_DIR is never set for it: with it set, Claude Code looks for .claude.json (its MCP
+    servers, the folders you trust) in there, not in the home folder where it is."""
+    from . import sessions
+
+    return _norm_path(folder) == _norm_path(sessions.claude_dir())
+
+
+def claude_folders() -> list[ClaudeProfile]:
+    """Every Claude Code folder tabmancer goes by once 'claude_accounts' names one ([] before, all as with a single
+    account): the usual one first, named or not (name "": its sessions and limits look as they always did), then the
+    others. A second account added must never take the sessions of the first out of the list."""
+    from . import sessions
+
+    named = claude_profiles()
+    if not named:
+        return []
+    first = next((p for p in named if is_usual(p.dir)), None)
+    return [first or ClaudeProfile("", sessions.claude_dir()), *(p for p in named if p is not first)]
+
+
 def save_claude_profiles(profiles: list[ClaudeProfile]) -> None:
     """Persist configured Claude Code account profiles to config.json 'claude_accounts'."""
     from .config import merge_json
@@ -194,7 +216,10 @@ def copy_transcript_to_profile(session_path: Path, target_profile: ClaudeProfile
 
 def claude_file_for(folder: Path) -> Path:
     """Where a Claude config folder keeps .claude.json: inside the folder when present or for non-default
-    CLAUDE_CONFIG_DIR folders, else in the home folder for the default ~/.claude."""
+    CLAUDE_CONFIG_DIR folders, else in the home folder for the default ~/.claude. The usual one's is where Claude
+    Code looks with nothing said (claude_file), whatever else lies in the folder."""
+    if is_usual(folder):
+        return claude_file()
     inside = folder / ".claude.json"
     if inside.is_file():
         return inside
@@ -308,7 +333,7 @@ def signed_in() -> list[Account]:
     """Claude Code's account(s), then Codex's when its sessions are listed (turned on with ,)."""
     from . import clis
 
-    profiles = claude_profiles()
+    profiles = claude_folders()
     if profiles:
         found: list[Account | None] = [
             claude_for_dir(p.dir, profile_name=p.name, color=p.color) for p in profiles

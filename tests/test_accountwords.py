@@ -5,8 +5,9 @@ test_desktop_extra proves the module loads with neither Textual nor Qt."""
 
 from __future__ import annotations
 
+import shlex
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from tabmancer import accounts, accountwords, browsers, usage
 from tabmancer.accounts import Account
@@ -138,3 +139,12 @@ def test_the_other_accounts(monkeypatch):
     assert len(accountwords.other_accounts_words(None)) == 2
     toast, line = accountwords.other_accounts_note(ME, ME.key, None)
     assert toast.startswith("me@example.com: limit reached · b@example.com has room") and "A to switch" in line
+
+
+def test_the_line_that_starts_claude_on_another_folder(monkeypatch) -> None:
+    folder = PurePosixPath("/home/me/it's mine")
+    monkeypatch.setattr(accountwords.sys, "platform", "win32")
+    assert accountwords.folder_line(folder) == "$env:CLAUDE_CONFIG_DIR='/home/me/it''s mine'; claude"
+    monkeypatch.setattr(accountwords.sys, "platform", "linux")
+    line = accountwords.folder_line(folder)
+    assert shlex.split(line) == ["CLAUDE_CONFIG_DIR=/home/me/it's mine", "claude"]

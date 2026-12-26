@@ -7,6 +7,8 @@ puts them into rich Text, the desktop window into its own; both say the same."""
 
 from __future__ import annotations
 
+import shlex
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -14,7 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import accounts, browsers, usage
-from .accounts import Account
+from .accounts import Account, ClaudeProfile
 from .actions import Note
 from .browsers import DEFAULT, Place, guess
 from .launch import Launch, Mode
@@ -26,6 +28,12 @@ from .viewmodel import lifts
 
 ANOTHER = "+"  # the option for an account not seen yet
 TITLE = "Claude accounts"  # A's dialog: its heading, and in the window its title
+# The window's two cards. "Profile" is a browser's there, never a Claude Code folder.
+SWITCH_ABOUT = "One account at a time: your sessions go on with the one you sign in to."
+TWO_ABOUT = "each in a folder of its own"
+USUAL = "your usual account"  # the usual folder's, when it has no name of its own
+TWO_WHY = ("Only if you want two accounts working side by side, say one for work and one of your own. Their sessions "
+           "stand in one list, and each goes on with its own account.")
 # ←/→ when accounts.keep_opens_in could not keep the place (accounts.json there but unreadable, or not written).
 NOT_KEPT = ("Not saved for next time: accounts.json could not be read or written, or another tabmancer was "
             "changing it, so it was left as it is. This sign-in still opens there.")
@@ -140,6 +148,37 @@ def note(has_places: bool, stopped: int) -> str:
     return f"{out} {stopped_words(stopped)}" if stopped else out
 
 
+def kept_words(has_places: bool) -> str:
+    """Who signs you in, and what tabmancer reads and keeps of it (the window's dialog)."""
+    return ("Claude Code signs you in, in a new tab. tabmancer keeps only the emails"
+            + (", and reads only your browsers' profile names." if has_places else "."))
+
+
+def folder_line(folder: Path) -> str:
+    """The line that starts Claude Code on another folder, for a terminal: PowerShell's on Windows."""
+    if sys.platform == "win32":
+        quoted = str(folder).replace("'", "''")
+        return f"$env:CLAUDE_CONFIG_DIR='{quoted}'; claude"
+    return f"CLAUDE_CONFIG_DIR={shlex.quote(str(folder))} claude"
+
+
+def folder_words(name: str, account: Account | None) -> str:
+    """Whose account a folder of its own has, or what to do for it to have one; then folder_line, for its sessions."""
+    start = "Its new sessions start with this, in a terminal:"
+    if account is not None:
+        return f"{name} is signed in as {account.email}. {start}"
+    return f"Nobody is signed in to {name} yet: press Sign in there. {start}"
+
+
+def usual_words(name: str) -> str:
+    """Of the usual folder, given a name of its own here."""
+    return f"{name} is your usual folder: new sessions start on it, and its account is switched above."
+
+
+def folder_name(one: ClaudeProfile) -> str:
+    return one.name or USUAL
+
+
 def stopped_words(stopped: int) -> str:
     return (f"{stopped} session{' is' if stopped == 1 else 's are'} stopped at a usage limit: "
             "once you are signed in with another account, c continues "
@@ -159,18 +198,24 @@ def key_pairs(has_places: bool) -> list[tuple[str, str]]:
     return [("Enter", "sign in with it"), *((("←/→", "where it opens"),) if has_places else ()), ("Esc", "cancel")]
 
 
-def sign_in_launch(email: str, place: str) -> Launch:
+def sign_in_launch(email: str, place: str, folder: ClaudeProfile | None = None) -> Launch:
     """Claude Code's own sign-in (`claude auth login`, with --email for a known account), in a new
     tab, its page opening where place says (browsers.login_environment sets BROWSER for it). From the desktop
-    window it opens in the dashboard's own Windows Terminal window: it is no project's."""
-    return Launch(title=f"Sign in{f': {email}' if email else ''}", cwd=str(Path.home()), mode=Mode.NEW,
+    window it opens in the dashboard's own Windows Terminal window: it is no project's. folder: signed in there, the
+    usual one's account left as it is."""
+    env = browsers.login_environment(place)
+    if folder is not None and not accounts.is_usual(folder.dir):
+        env += (("CLAUDE_CONFIG_DIR", str(folder.dir)),)
+    who = folder.name if folder is not None else email
+    return Launch(title=f"Sign in{f': {who}' if who else ''}", cwd=str(Path.home()), mode=Mode.NEW,
                   session_id="", options=("auth", "login", *(("--email", email) if email else ())),
-                  env=browsers.login_environment(place), window=DASHBOARD_WINDOW)
+                  env=env, window=DASHBOARD_WINDOW)
 
 
 def where_words(login: Launch, places: list[Place], place: str) -> str:
     """Where its page opens: the picked place's words, or 'your browser' with no BROWSER set."""
-    return next((p.words for p in places if p.id == place and login.env), "your browser")
+    picked = "BROWSER" in dict(login.env)
+    return next((p.words for p in places if p.id == place and picked), "your browser")
 
 
 def open_failed_note(error: OSError) -> Note:
@@ -183,26 +228,31 @@ def read_failed_note(error: Exception) -> Note:
                 seconds=15)
 
 
-def signing_in_note(email: str, where: str, left: list[str]) -> Note:
-    """Said once the sign-in tab opens; left: the command, when there was no terminal to open it in."""
+def signing_in_note(email: str, where: str, left: list[str], name: str = "") -> Note:
+    """Said once the sign-in tab opens; name: the folder's, signed in there; left: the command, when there was
+    no terminal to open it in."""
     if left:
         return Note(f"No terminal to open it in. Run it yourself: {left[0]}", seconds=15)
-    return Note(f"Signing in{f' as {email}' if email else ''} in a new tab: finish it in {where}. "
+    who = f" to {name}" if name else f" as {email}" if email else ""
+    return Note(f"Signing in{who} in a new tab: finish it in {where}. "
                 "The top bar says when it is done.", seconds=8)
 
 
 def sign_in(email: str, place: str, places: list[Place], open_tabs: Callable[[list[Launch]], list[str]],
-            demo: bool = False) -> Note | None:
+            demo: bool = False, folder: ClaudeProfile | None = None) -> Note | None:
     """Claude Code's own sign-in (sign_in_launch) opened in a new tab by open_tabs (the caller's, looked up
     when called: the demo stands in for it), and what to say of it: the tab opening, where its page opens,
-    or why it did not. demo: its stand-in says what would have opened, so only a command left is said."""
-    login = sign_in_launch(email, place)
+    or why it did not. demo: its stand-in says what would have opened, so only a command left is said. folder: signed in there (sign_in_launch), made
+    first when it is not there yet."""
+    login = sign_in_launch(email, place, folder)
     try:
+        if folder is not None and not demo:
+            folder.dir.mkdir(parents=True, exist_ok=True)
         left = open_tabs([login])
     except OSError as error:
         return open_failed_note(error)
     if left or not demo:
-        return signing_in_note(email, where_words(login, places, place), left)
+        return signing_in_note(email, where_words(login, places, place), left, folder.name if folder is not None else "")
     return None
 
 
