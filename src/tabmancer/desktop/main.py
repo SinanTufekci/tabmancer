@@ -514,6 +514,21 @@ class FilterBox(QLineEdit):
         super().keyPressEvent(event)
 
 
+class OtherKey(QObject):
+    """A window's, while one Enter on a closed team waits for its second: whatever else is pressed takes it back."""
+
+    MODIFIERS = (Qt.Key.Key_Shift, Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Meta)
+
+    def eventFilter(self, _watched: QObject, event: QEvent) -> bool:
+        kind = event.type()
+        pressed = kind in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride)
+        if (kind == QEvent.Type.MouseButtonPress
+                or pressed and event.key() not in (Qt.Key.Key_Return, Qt.Key.Key_Enter, *self.MODIFIERS)):
+            QApplication.instance().removeEventFilter(self)
+            self.parent().front.team_keys().take_back_enter()
+        return False
+
+
 class MainWindow(QMainWindow):
     update_moved = Signal(object)  # updating.Progress, from the update's thread
     update_placed = Signal()  # the new version is in place, from there too: the window closes and comes back
@@ -564,6 +579,7 @@ class MainWindow(QMainWindow):
         self.updater: updating.Updater | None = None  # the update asked for: it outlives its card
         self.update_moved.connect(self.update_told)
         self.update_placed.connect(self.restart_for_update)
+        self.other_key = OtherKey(self)
         self.reopening = False  # 'Restart now': once closed, the window opens again (run)
         self._pending_update: tuple[str, str] | None = None
         self.nothing_yet = False  # the first reading found no session
@@ -2912,7 +2928,8 @@ class MainWindow(QMainWindow):
     def open_key(self) -> None:
         """Enter: from the words' box or the rail, back to the sessions. Else the ticked sessions open, or
         the picked one: an open one's tab comes to the front, and on a team's card the Teams panel comes to the
-        front, eased onto it (as Enter on its row opens the team's view in the terminal)."""
+        front, eased onto it (as Enter on its row opens the team's view in the terminal); a closed one in the List
+        opens on the second press (enter_team)."""
         if (self.filter_box.hasFocus() or self.rail.projects.hasFocus()
                 or (hasattr(self, "canvas") and self.canvas.top_hud.search_input.hasFocus())):
             self.back_to_board()
@@ -2924,11 +2941,15 @@ class MainWindow(QMainWindow):
         team = self.picked_team()
         if team is not None and not ticks:
             state = snap.team_states.get(team)
-            if (self.workspace_mode == "canvas" and state is not None
-                    and (not VM.members_open(state, snap.sessions) or in_space)
-                    and actions.start_team(state.team, self.members_now(state), self.front.recent()).launches):
+            starts = (state is not None and (not VM.members_open(state, snap.sessions) or in_space and self.workspace_mode == "canvas")
+                      and actions.start_team(state.team, self.members_now(state), self.front.recent()).launches)
+            if starts and in_space:
                 self.front.start_team(state.team, self.members_now(state))
                 return
+            if starts and not self.for_pick:  # its button and its menu say Focus in Teams, and do that
+                self.enter_team(state)
+                if self.workspace_mode == "canvas":
+                    return
             self.show_teams()
             self.teams.space.focus(team)
             return
@@ -2944,6 +2965,15 @@ class MainWindow(QMainWindow):
                     self.say_note(warn, 8, "warning")
                     break
             self.opener.open(chosen, snap)
+
+    def enter_team(self, state: teams.TeamState) -> None:
+        """Enter on a closed team in the List: the second press opens all of it; any other key, a click or some
+        seconds take the first back (TeamKeys.enter)."""
+        app = QApplication.instance()
+        app.removeEventFilter(self.other_key)
+        self.front.team_keys().enter(state.team, self.members_now(state))
+        if self.front.team_keys().entered is not None:
+            app.installEventFilter(self.other_key)
 
     def took_open(self, opened) -> None:
         """What an Enter came to (actions.Opened): the ones opened, or open already, unticked; said (the

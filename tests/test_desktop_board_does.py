@@ -317,6 +317,18 @@ def test_a_team_double_clicked_is_shown_among_the_teams_and_a_closed_one_started
     assert shown.teams.space.focused == "shop" and started == ["site"] * canvas
 
 
+def test_enter_twice_opens_a_closed_team_from_the_board_too(shown, on, monkeypatch):
+    opened = []
+    monkeypatch.setattr(shown.front, "open_team", lambda team, launches: opened.append((team.name, len(launches))))
+    with_site(shown)
+    taking(shown)
+    on.go(SITE)
+    press(shown, "Enter")
+    assert opened == [] and shown.bit_line.text().startswith("Enter again opens the 2 of site.")
+    press(shown, "Enter")
+    assert opened == [("site", 2)]
+
+
 # --- the keys -----------------------------------------------------------------------------------------
 
 

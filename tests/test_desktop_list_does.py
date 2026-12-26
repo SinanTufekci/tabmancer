@@ -9,7 +9,7 @@ import dataclasses
 import importlib
 import os
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -38,7 +38,7 @@ from test_desktop_main import (
     world,  # noqa: F401  (a fixture)
 )
 
-from tabmancer import rowwords, teams
+from tabmancer import actions, rowwords, teams
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import listdraw
 from tabmancer.desktop.table import COLUMN, KEY, PARTS, drawer_key
@@ -545,16 +545,61 @@ def test_enter_on_a_team_at_work_shows_it_among_the_teams(shown, listed):
     assert shown.in_canvas_space() == (shown.workspace_mode == "canvas")
 
 
-def test_enter_on_a_closed_team_starts_it_in_the_canvas_and_shows_it_in_the_classic_one(shown, listed, monkeypatch):
+@pytest.fixture
+def closed_team(shown, listed, monkeypatch) -> list[tuple[str, int]]:
+    """The closed team picked; what opens is kept here: which team, how many."""
     with_site(shown)
-    started = []
-    monkeypatch.setattr(shown.front, "start_team", lambda team, members: started.append(team.name))
+    opened = []
+    monkeypatch.setattr(shown.front, "open_team", lambda team, launches: opened.append((team.name, len(launches))))
+    listed.go(SITE)
+    return opened
+
+
+def test_enter_twice_on_a_closed_team_opens_all_of_it_and_the_first_says_so(shown, closed_team):
+    press(shown, "Enter")
+    assert closed_team == [] and shown.bit_line.text().startswith("Enter again opens the 2 of site.")
+    assert shown.teams.space.hasFocus() == (shown.workspace_mode == "classic")  # there it is shown among the teams, as before
+    press(shown, "Enter")
+    assert closed_team == [("site", 2)]
+    press(shown, "Enter")
+    assert len(closed_team) == 1  # a first one again
+
+
+@pytest.mark.parametrize("between", ["Down", "f", "click", "late", "shift"])
+def test_another_key_a_click_or_some_seconds_take_the_first_enter_back(qapp, shown, listed, closed_team, monkeypatch, between):  # noqa: F811
+    press(shown, "Enter")
+    if between == "click":
+        QTest.mouseClick(shown.rail, Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
+    elif between == "late":
+        now = time.monotonic()
+        monkeypatch.setattr(time, "monotonic", lambda: now + 60)
+    else:
+        key = {"Down": Qt.Key.Key_Down, "f": Qt.Key.Key_F, "shift": Qt.Key.Key_Shift}[between]
+        QTest.keyClick(QApplication.focusWidget() or shown, key)
     listed.go(SITE)
     press(shown, "Enter")
-    if shown.workspace_mode == "canvas":
-        assert started == ["site"] and not shown.in_canvas_space()
-    else:
-        assert started == [] and shown.teams.space.hasFocus()
+    assert closed_team == ([("site", 2)] if between == "shift" else [])
+
+
+def test_the_first_enter_says_what_a_cold_team_costs_and_the_second_does_not_ask_again(shown, closed_team, monkeypatch):
+    monkeypatch.setattr(actions, "cold", lambda *_: actions.Cold(2, 340_000, 280_000, datetime.now()))
+    press(shown, "Enter")
+    assert "writes 340k of conversation again" in shown.bit_line.text() and "280k less" in shown.bit_line.text()
+    press(shown, "Enter")
+    assert closed_team == [("site", 2)]
+
+
+def test_a_closed_teams_button_shows_it_among_the_teams_as_it_says(shown, closed_team):
+    shown.run_key("Enter")
+    assert closed_team == [] and shown.teams.space.focused == "site" and shown.teams.space.hasFocus()
+
+
+def test_ticked_ones_open_at_once_with_a_closed_team_picked(qapp, shown, listed, closed_team, monkeypatch):  # noqa: F811
+    asked = recorded(monkeypatch)
+    shown.selected = {"web-app"}
+    press(shown, "Enter")
+    settled(qapp, shown)
+    assert [one.session_id for opened in asked["opened"] for one in opened] == ["web-app"] and closed_team == []
 
 
 def test_j_picks_the_next_one_that_needs_you_in_the_list(qapp, shown, listed, monkeypatch):  # noqa: F811
