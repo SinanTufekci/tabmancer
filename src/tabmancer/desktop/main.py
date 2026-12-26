@@ -265,6 +265,7 @@ IN_SPACE = {  # the same said where Space fills the window and there is no Teams
     GOAL_PICK: "g changes a team's goal: pick its row or a member's, or click its name in Space (v).",
     TEAMS_SAID: "Your teams, in Space: T again (or + Team below) starts a new one.",
 }
+ALL_IN_LIST = "a ticks every session shown in the List: v goes there. In Space, with a team picked, it adds members."
 NEW_TEAM = "New team"  # in the Teams panel's head
 NEW_TEAM_TIP = "A new team: several sessions on one project with an orchestrator (T too, with the Teams panel in front)"
 START_ELSEWHERE = "s starts a team, or summarizes a session: pick one."
@@ -2109,11 +2110,14 @@ class MainWindow(QMainWindow):
     def toggle_all(self) -> None:
         """a: every session shown ticked, or unticked when they all were; on a team (its card or row, else the one
         the Teams panel is on), new members asked for and added (teamkeysdialogs.ask_add: TeamKeys.add, at work
-        they open and introduce themselves to the lead, closed they join it)."""
+        they open and introduce themselves to the lead, closed they join it). In Space, where no tick is seen, none."""
         state = self.team_at_hand()
         if state is not None:
             teamkeysdialogs.ask_add(self, self.accent, self.front.team_keys, state.team,
                                     self.team_members(state.team.name))
+            return
+        if self.in_canvas_space():
+            self.say(ALL_IN_LIST)
             return
         ids = {s.session_id for s in self.shown() if VM.tickable(s)}
         if ids:

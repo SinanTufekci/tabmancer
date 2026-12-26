@@ -290,3 +290,13 @@ def test_a_head_out_of_sight_comes_into_it(qapp, window):  # noqa: F811
     shown.toggle_canvas_mode()
     space.snap_still()
     assert space.chosen == head.key and space.in_view([head])
+
+
+def test_a_in_space_ticks_nothing_unseen_and_says_where_it_does(qapp, window, monkeypatch):  # noqa: F811
+    shown, _ = in_space(qapp, window)
+    words, before = heard(shown, monkeypatch), set(shown.selected)
+    shown.actions_by_key["a"].trigger()
+    assert words == [main.ALL_IN_LIST] and shown.selected == before
+    shown.canvas.set_mode("list")
+    shown.actions_by_key["a"].trigger()
+    assert shown.selected > before
