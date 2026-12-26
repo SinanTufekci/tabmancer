@@ -763,12 +763,13 @@ def build(sessions: dict[str, Session], *, hidden: set[str], pinned: set[str], g
         state = team_states.get(member[0]) if member else None
         return teams.cap_of(session.session_id, state.team if state is not None else None)
 
-    views = [session_view(s, hidden=s.session_id in hidden, pinned=s.session_id in pinned,
-                          member=grouped.members.get(s.session_id), lead=s.session_id in leads,
-                          git=git_of(s.cwd), tokens=(use.total if (use := tokens.get(s.session_id)) else None),
-                          armed=armed.get(s.session_id), queued=queued.get(s.session_id),
-                          cap=cap_of(s), default_cap=default_cap)
-             for s in sessions.values()]
+    with picks.read_once():  # not once a session
+        views = [session_view(s, hidden=s.session_id in hidden, pinned=s.session_id in pinned,
+                              member=grouped.members.get(s.session_id), lead=s.session_id in leads,
+                              git=git_of(s.cwd), tokens=(use.total if (use := tokens.get(s.session_id)) else None),
+                              armed=armed.get(s.session_id), queued=queued.get(s.session_id),
+                              cap=cap_of(s), default_cap=default_cap)
+                 for s in sessions.values()]
     groups = [{"name": name, "teams": grouped.placed.get(name, []),
                "sessions": [s.session_id for s in items if s.session_id not in grouped.members]}
               for name, items in grouped.groups]

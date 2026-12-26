@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from tabmancer import sessions
+from tabmancer import picks, sessions
 from tabmancer import viewmodel as VM
 from tabmancer.sessions import Exit, Session, Status
 
@@ -195,3 +195,11 @@ def test_of_those_that_want_you_as_much_the_one_that_has_waited_longest_comes_fi
     for s in shown[:6]:  # they write on, and nobody's state changed: nobody moves
         s.last_active = datetime.now() + timedelta(minutes=len(s.title))
     assert [s.session_id for s in VM.by_urgency([], shown)] == order
+
+
+def test_a_view_of_many_sessions_looks_at_the_picks_once(monkeypatch):
+    looks, real = [], picks._stamp
+    monkeypatch.setattr(picks, "_stamp", lambda: looks.append(1) or real())
+    many = {f"s{n}": dataclasses.replace(session(), session_id=f"s{n}", last_active=datetime.now()) for n in range(20)}
+    view = VM.build(many, hidden=set(), pinned=set(), git={}, team_states={}, tokens={}, limits=[], armed={}, queued={})
+    assert len(view.sessions) == 20 and len(looks) <= 2
