@@ -342,10 +342,16 @@ def _message(p: QPainter, row: Row, x: float, mid: float, room: float, see: See)
         say(p, x, mid, "".join(words for words, _ in cell), ink, (9.4, False, False), room)
 
 
+def under(mid: float, kind: Say, high: float = 22.0) -> int:
+    """Where a plate under words that `say` puts round mid begins: as much of it over their capitals as under them."""
+    metrics = font(kind)[1]
+    return round(round(mid + (metrics.ascent() - metrics.descent()) / 2) - metrics.capHeight() / 2 - high / 2)
+
+
 def _loud(p: QPainter, x: float, mid: float, words: str, state: str, room: float) -> float:
     """What wants something of you: the one filled mark of a row."""
     long = min(room, wide(words, STATUS_BOLD) + 16)
-    plate(p, QRectF(round(x - 8), round(mid - 11), round(long), 22), ALARM if state == "needs" else ASK)
+    plate(p, QRectF(round(x - 8), under(mid, STATUS_BOLD), round(long), 22), ALARM if state == "needs" else ASK)
     say(p, x, mid, words, "#ffffff" if state == "needs" else "#1a1a1f", STATUS_BOLD, long - 15)
     return long
 
@@ -359,7 +365,7 @@ def _status(p: QPainter, row: Row, mid: float, see: See) -> None:
     lit = see.lit(row.key)
     if lit > 0.02:
         long = min(room, wide(row.status, kind) + (16 if row.mark else 0)) + 16
-        plate(p, QRectF(x - 8, round(mid - 11), long, 22), mixed(look.CARD, HUE[row.state], 0.42 * lit).name())
+        plate(p, QRectF(x - 8, under(mid, kind), long, 22), mixed(look.CARD, HUE[row.state], 0.42 * lit).name())
     if row.mark:
         signs.draw(p, row.mark, x + 5, mid, 12, HUE[row.state])
         x, room = x + 16, room - 16

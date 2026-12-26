@@ -15,7 +15,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QRectF
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 from test_desktop_listrows import TODAY, crew, listing_of, one
 
@@ -25,6 +25,8 @@ from tabmancer.desktop import listdraw as D
 from tabmancer.desktop import listrows as L
 from tabmancer.desktop import look
 from tabmancer.sessions import INPUT_NEEDED, Exit, Status
+
+look.fonts_for_offscreen()
 
 WIDTHS = (487, 685, 880, 1130, 1376)
 LONG = "Old invoices without a customer: shall I keep them apart, or drop them with everything that hangs on them?"
@@ -150,3 +152,18 @@ def test_every_row_is_drawn_picked_and_pointed_at_too(live, now):
     D.draw_names(p, QRectF(0, 0, 1130, 34), seen(1130, live))
     p.end()
     assert image.pixelColor(1, 1).name() == look.GROUND.lower()
+
+
+def test_the_words_on_a_plate_stand_in_its_middle():
+    """They stood a pixel low."""
+    image = QImage(200, 60, QImage.Format.Format_RGB32)
+    for mid in (30.0, 30.5):
+        image.fill(QColor(look.GROUND))
+        p = QPainter(image)
+        D._loud(p, 20, mid, "NEEDS OK", "needs", 200)
+        p.end()
+        plate = [y for y in range(60) if image.pixelColor(14, y).name() == D.ALARM.lower()]
+        words = [y for y in range(plate[0], plate[-1] + 1)
+                 if any(image.pixelColor(x, y).green() > 150 for x in range(20, 90))]
+        over, below = words[0] - plate[0], plate[-1] - words[-1]
+        assert len(plate) == 22 and abs(over - below) <= 1
