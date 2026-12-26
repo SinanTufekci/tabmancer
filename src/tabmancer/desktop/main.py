@@ -142,6 +142,7 @@ from . import (
     limit,
     look,
     newsession,
+    panelparts,
     panelpeople,
     peek,
     peeknews,
@@ -2125,7 +2126,7 @@ class MainWindow(QMainWindow):
         state = self.team_at_hand()
         if state is not None:
             teamkeysdialogs.ask_add(self, self.accent, self.front.team_keys, state.team,
-                                    self.team_members(state.team.name))
+                                    self.team_members(state.team.name), self.crew_of(state.team.name))
             return
         if self.in_canvas_space():
             self.say(ALL_IN_LIST)
@@ -2307,7 +2308,11 @@ class MainWindow(QMainWindow):
             self.say_where(GOAL_PICK)
             return
         teamkeysdialogs.ask_goal(self, self.accent, self.front.team_keys, state.team,
-                                 self.team_members(state.team.name))
+                                 self.team_members(state.team.name), self.crew_of(state.team.name))
+
+    def crew_of(self, team: str) -> list[panelparts.Face]:
+        """A team's faces as Space has them, for a small window about it."""
+        return panelpeople.faces_for(self.teams.space, self.snap, VM.TEAM_CARD + team) if self.snap is not None else []
 
     def remove_key(self) -> None:
         """d, twice: the member at hand taken off its team, its sessions kept (TeamKeys.remove: the first press
@@ -2327,7 +2332,7 @@ class MainWindow(QMainWindow):
     def delete_team_key(self) -> None:
         """Del, a team card's Delete team…, or the palette: the saved teams, the picked one (or the picked member's)
         first in view; d twice deletes one, its sessions kept (teamkeysdialogs.ask_delete: TeamKeys.delete)."""
-        teamkeysdialogs.ask_delete(self, self.accent, self.front.team_keys, self.team_of_pick())
+        teamkeysdialogs.ask_delete(self, self.accent, self.front.team_keys, self.team_of_pick(), self.teams.space.tint)
 
     def member_handover_key(self) -> None:
         """H: the member at hand alone handed over to a fresh session with its name and role, asked how first

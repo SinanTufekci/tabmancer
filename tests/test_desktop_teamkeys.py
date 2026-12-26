@@ -137,8 +137,9 @@ def test_a_on_a_team_card_adds_members_who_open_while_it_is_at_work(qapp, window
     shown = window()
     assert shown.board.reveal(VM.TEAM_CARD + SHOP)
     asked = by_key(qapp, shown, "a", AddMembersDialog)
+    assert [face.name for face in asked.crew.crew] == ["lead", "api", "ui", "tests"]  # its team, by face
     QTest.keyClicks(asked.line, "qa: the made-up checks")
-    QTest.keyClick(asked.line, Qt.Key.Key_Return)
+    QTest.keyClick(asked.line, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
     qapp.processEvents()
     assert members_of() == ["lead", "api", "ui", "tests", "qa"]  # saved
     assert [tab.title for tab in world.tabs] == ["shop: qa"]  # at work: it opens and says hello to the lead

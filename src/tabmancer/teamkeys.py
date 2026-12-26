@@ -36,6 +36,7 @@ DELETE_KEY = "delete a saved team (d twice; the picked one first in the list): i
 DELETE_TITLE = "Delete a team"
 DELETE_BUTTON = "Delete team…"  # on a team's card: its menu, the drawer's button
 NO_TEAM_TO_DELETE = "There is no saved team to delete."
+DELETE_LOSES = "The line-up, the goal and a handover waiting there go. Its sessions and open tabs stay."
 
 
 def delete_again(team: str) -> str:
