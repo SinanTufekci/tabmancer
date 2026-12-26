@@ -477,15 +477,17 @@ def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] 
     out = QPixmap(math.ceil(ROOM * size / 2), math.ceil(ROOM * size / 2))
     out.fill(Qt.GlobalColor.transparent)
     p = QPainter(out)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    middle, q = QPointF(ROOM * size / 4, ROOM * size / 4), Pose(look_x=gaze[0], look_y=gaze[1]) if gaze else Pose()
-    seen = max(PLAIN, size / 4)
-    begin(p, middle, size / 4)
-    draw_head(p, cli, (*shades(tint, state), second_of(tint, state)), state, seen, own, False, q)
-    p.restore()
-    if gaze is not None:
-        eyes(p, middle, size / 4, state, q=q, seen=seen, own=own)
-    p.end()
+    try:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        middle, q = QPointF(ROOM * size / 4, ROOM * size / 4), Pose(look_x=gaze[0], look_y=gaze[1]) if gaze else Pose()
+        seen = max(PLAIN, size / 4)
+        begin(p, middle, size / 4)
+        draw_head(p, cli, (*shades(tint, state), second_of(tint, state)), state, seen, own, False, q)
+        p.restore()
+        if gaze is not None:
+            eyes(p, middle, size / 4, state, q=q, seen=seen, own=own)
+    finally:  # left open, it would end the program with the picture
+        p.end()
     return out
 
 

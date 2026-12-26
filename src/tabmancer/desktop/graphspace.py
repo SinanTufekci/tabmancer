@@ -2889,10 +2889,12 @@ class GraphSpace(Flights, QWidget):
         out.setDevicePixelRatio(ratio)
         out.fill(Qt.GlobalColor.transparent)
         p = QPainter(out)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        draw(p, now)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            draw(p, now)
+        finally:  # left open, it would end the program with the picture
+            p.end()
         return out
 
     @faces.framed

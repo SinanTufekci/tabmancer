@@ -1430,18 +1430,20 @@ class TeamGraph(QWidget):
                 picture.setDevicePixelRatio(ratio)
                 picture.fill(ground)
                 q = QPainter(picture)
-                q.setRenderHint(QPainter.RenderHint.Antialiasing)
-                q.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-                if not layers:
-                    self.draw_scene(q, spots, centre, {name: 1.0 for name in spots}, words, now, skip=moving)
-                else:
-                    assert self.view is not None
-                    for member in self.view.members:
-                        if member.name in moving and member.name in spots:
-                            self.draw_member(q, member, spots[member.name], 1.0)
-                            if member.name in words:
-                                self.draw_label(q, member.name, words[member.name])
-                q.end()
+                try:
+                    q.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    q.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+                    if not layers:
+                        self.draw_scene(q, spots, centre, {name: 1.0 for name in spots}, words, now, skip=moving)
+                    else:
+                        assert self.view is not None
+                        for member in self.view.members:
+                            if member.name in moving and member.name in spots:
+                                self.draw_member(q, member, spots[member.name], 1.0)
+                                if member.name in words:
+                                    self.draw_label(q, member.name, words[member.name])
+                finally:  # left open, it would end the program with the picture
+                    q.end()
                 layers.append(picture)
             self.still, self.over = layers
             self.still_key = key

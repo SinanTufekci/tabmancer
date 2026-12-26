@@ -749,8 +749,10 @@ class Peek(QWidget):
         image = QImage(self.size(), QImage.Format.Format_ARGB32_Premultiplied)
         image.fill(Qt.GlobalColor.transparent)
         p = QPainter(image)
-        self.draw(p)
-        p.end()
+        try:
+            self.draw(p)
+        finally:  # left open, it would end the program with the picture
+            p.end()
         return image
 
     def on_bit(self, at: QPoint) -> bool:

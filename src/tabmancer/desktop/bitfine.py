@@ -1020,10 +1020,12 @@ def blank(ratio: float) -> QImage:
 def on_image(image: QImage, ratio: float, painted: Callable[[QPainter], None]) -> None:
     """Paint with the origin where Bit's feet stand in a picture."""
     p = QPainter(image)
-    p.scale(ratio, ratio)
-    p.translate(OVER[0] + BOX[0] / 2, OVER[1] + BOX[1] - 1)
-    painted(p)
-    p.end()
+    try:
+        p.scale(ratio, ratio)
+        p.translate(OVER[0] + BOX[0] / 2, OVER[1] + BOX[1] - 1)
+        painted(p)
+    finally:  # left open, it would end the program with the picture
+        p.end()
 
 
 def own_pixels(figure: QImage, ratio: float) -> QRegion:

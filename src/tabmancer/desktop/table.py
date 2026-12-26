@@ -413,28 +413,30 @@ class Table(QTreeView):
         elif not self.stale:
             return
         see, painter, moving = self.see(), QPainter(self.still), []
-        for at in self.in_sight():
-            row, box = self.drawn[at], self.box(at)
-            anew = self.stale is None or row.key in self.stale
-            if anew and self.stale is not None:
-                painter.fillRect(box, QColor(look.GROUND))
-            if anew:
-                listdraw.draw_row(painter, row, box, see)
-            awake = row.text("sel") == "[x]"
-            painter.save()
-            painter.setClipRect(box)  # a face's edge does not reach into its neighbour's row
-            for seat in listdraw.seats(row, box, see.columns):
-                tint = see.tint(row)
-                if seat.head.opened and self.motion != "off":
-                    moving.append((seat, tint))
-                if not anew:
-                    continue
-                painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-                listdraw.draw_round(painter, seat, row.mark)
-                if not seat.head.opened or self.motion == "off":
-                    listdraw.draw_face(painter, seat, tint, awake=awake)
-            painter.restore()
-        painter.end()
+        try:
+            for at in self.in_sight():
+                row, box = self.drawn[at], self.box(at)
+                anew = self.stale is None or row.key in self.stale
+                if anew and self.stale is not None:
+                    painter.fillRect(box, QColor(look.GROUND))
+                if anew:
+                    listdraw.draw_row(painter, row, box, see)
+                awake = row.text("sel") == "[x]"
+                painter.save()
+                painter.setClipRect(box)  # a face's edge does not reach into its neighbour's row
+                for seat in listdraw.seats(row, box, see.columns):
+                    tint = see.tint(row)
+                    if seat.head.opened and self.motion != "off":
+                        moving.append((seat, tint))
+                    if not anew:
+                        continue
+                    painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+                    listdraw.draw_round(painter, seat, row.mark)
+                    if not seat.head.opened or self.motion == "off":
+                        listdraw.draw_face(painter, seat, tint, awake=awake)
+                painter.restore()
+        finally:  # left open, it would end the program with the picture
+            painter.end()
         self.moving, self.stale = moving, set()
         self.spots = {seat.key: (seat, tint) for seat, tint in moving}
 
