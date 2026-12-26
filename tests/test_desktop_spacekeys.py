@@ -26,6 +26,7 @@ from tabmancer import teambus, teams
 from tabmancer.desktop import board, frame, keyslist, look, rail
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import main as desktop_main
+from tabmancer.desktop.actmenu import Menu
 from tabmancer.desktop.spaceshapes import BACK
 from tabmancer.sessions import Status
 
@@ -665,7 +666,7 @@ def test_a_team_is_arranged_from_its_actions_the_menus_and_the_palette(qapp, win
         win.popup.close()
         win.canvas_undo()
         assert not moved() and win.heard[-1] == f"Undone: the new shape of {lead.team}."
-    menu = QMenu()
+    menu = Menu()
     win.canvas_arrange_menu(menu)
     next(a for a in shapes_in(menu).actions() if a.text() == "Grid").trigger()
     assert moved()

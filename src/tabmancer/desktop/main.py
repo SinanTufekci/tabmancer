@@ -135,6 +135,7 @@ from ..store import DAYS, DashboardStore, DashSnapshot, Read
 from ..teamforms import JoinTeam, TellTeam
 from ..wrapstory import Story
 from . import (
+    actmenu,
     bitpet,
     commandbar,
     commandwho,
@@ -156,7 +157,8 @@ from . import (
     updatecard,
 )
 from .backgrounds import OPEN, BackgroundDialog, Jobs
-from .board import TITLES, Board, title_of
+from .bands import Bands
+from .board import TITLES, title_of
 from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
 from .closing import CloseDialog, waits
@@ -204,6 +206,8 @@ ELSEWHERE = "Not in the window yet."
 # Keys the window does without, in their own words: V lays out the terminal's list and preview, where the window's
 # panels drag, split and float.
 TERMINALS = {"V": "Not needed in the window: its panels drag, split and float (Panels)."}
+# Why a member cannot be woken, in the few words a menu's line has room for (wake.Offer.why).
+NOT_WOKEN = {wake.NOT_WINDOWS: "only on Windows", wake.NOT_SURE: "its tab is not certain", wake.LISTENS: "it listens already"}
 # The keys the window leaves out altogether: t (one theme here), M (teams live in Canvas Space now).
 LEFT_OUT = {"t", "M"}
 # The dashboard's keys that work here (KEYS names them all); the rest are greyed, saying why (done_where).
@@ -601,7 +605,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("tabmancer")
         self.resize(QSize(1500, 950).boundedTo(screen_room(self)))  # a small screen, or one of 150 %: all of it in sight
         self.build()
-        self.drawer.modes = self.table.modes = self.opener.modes  # m: what the preview and Open as say
+        self.drawer.modes = self.table.modes = self.board.modes = self.opener.modes  # m: what the preview and Open as say
         self.default_state = self.saveState(frame.LAYOUT_VERSION)
         known = frame.restore_layout(self, LAYOUT_KEY)
         frame.place_new(self, known, self.docks["Teams"], [self.docks["Preview"]],  # new in look 2: over Preview
@@ -642,7 +646,7 @@ class MainWindow(QMainWindow):
         self.signin.said.connect(self.say_note)
         self.reading_accounts = False  # A pressed, its accounts not read yet
         self.for_pick = False  # a button, or a menu's row, of the picked one is being done (as_picked)
-        self.popup: QMenu | None = None  # a card's or a row's menu, while it is shown
+        self.popup: actmenu.Menu | None = None  # a card's or a row's menu, while it is shown
         self.leaving = False  # closing anyway: the handovers queued here dropped (CloseDialog), or the app quit
         self.close_after = False  # closed while a handover was written: closes once it is (finish_closing)
         self.quitting = False  # q, or Quit in the tray's menu: a close quits, never to the tray
@@ -1024,17 +1028,19 @@ class MainWindow(QMainWindow):
         box.setContentsMargins(12, 10, 12, 10)
         self.dock_boxes[title] = box
         if title == "Sessions":
-            self.board = Board(self.accent)
+            self.board = Bands(self.accent)
+            self.board.set_motion(teamgraph.motion())
             self.table = Table(self.accent)
             self.table.set_motion(teamgraph.motion())
             self.last_hour = LiveHour(self.accent)  # Live: a lane for each open session
             self.last_hour.set_motion(teamgraph.motion())
             self.hours = HourFeed(self.last_hour, self)
-            self.list_answers = ListAnswers(self)  # a question's answers are buttons in its row, and in its lane
-            for listed in (self.table, self.last_hour):
+            self.list_answers = ListAnswers(self)  # a question's answers are buttons in its row, its card, its lane
+            for listed, again in ((self.board, self.board.show_again), (self.table, self.table.show_rows),
+                                  (self.last_hour, self.last_hour.show_rows)):
                 listed.asks, listed.given = self.list_answers.waiting, self.list_answers.option
                 listed.answer.connect(self.list_answers.give)
-                self.list_answers.changed.connect(listed.show_rows)
+                self.list_answers.changed.connect(again)
             self.list_answers.taken.connect(self.list_answered)
             self.list_answers.failed.connect(self.list_answer_failed)
             self.sessions_shown = QStackedWidget()  # the board, the table, or Live
@@ -1055,8 +1061,8 @@ class MainWindow(QMainWindow):
             made.titleBarWidget().set_count(self.token_panel.count)  # 'counting…' till the first count
         elif title == "Teams":
             self.teams = TeamsSpace(self.accent)
-            for listed in (self.table, self.last_hour):
-                listed.tint_of_team = self.teams.space.tint  # a team has one colour in the list and in Space
+            for listed in (self.board, self.table, self.last_hour):
+                listed.tint_of_team = self.teams.space.tint  # a team has one colour everywhere
                 self.teams.told.connect(listed.tell_of)  # a message between two of its faces
             box.setContentsMargins(10, 2, 8, 0)
             box.addWidget(self.teams)
@@ -1516,7 +1522,7 @@ class MainWindow(QMainWindow):
             self._sync_list_widget()
         return self.board.reveal(key) if self.view == "board" else self.shown_now().show_key(key)
 
-    def shown_now(self) -> Board | Table | LiveHour:
+    def shown_now(self) -> Bands | Table | LiveHour:
         return {"board": self.board, "live": self.last_hour}.get(self.view, self.table)
 
     def bit_in_live(self, here: bool) -> None:
@@ -1618,17 +1624,15 @@ class MainWindow(QMainWindow):
             profiles = accounts.claude_profiles()
             if len(profiles) < 2:
                 return
-            menu = QMenu(self)
-            menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            menu.setToolTipsVisible(True)
-            for prof in profiles:
-                mark = "✓ " if session.account and session.account.casefold() == prof.name.casefold() else ""
-                act = menu.addAction(f"{mark}{prof.name.replace('&', '&&')}")
-                warn = actions.resume_account_warning(session, prof)
-                if warn:
-                    act.setToolTip(warn)
-                act.triggered.connect(partial(self.resume_on_account, session, prof))
+            menu = actmenu.Menu(self)
+            self.account_acts(menu, session, profiles)
             menu.popup(QCursor.pos())
+
+    def account_acts(self, menu: actmenu.Menu, session: Session, profiles: list[accounts.ClaudeProfile]) -> None:
+        for prof in profiles:
+            own = bool(session.account) and session.account.casefold() == prof.name.casefold()
+            menu.act(f"{actmenu.TICKED if own else ''}{prof.name}", partial(self.resume_on_account, session, prof),
+                     tip=actions.resume_account_warning(session, prof) or "")
 
     def _double_click_open(self, key: str) -> None:
         """Double-clicking a session card/row opens or focuses that specific item directly."""
@@ -1707,53 +1711,58 @@ class MainWindow(QMainWindow):
         """A card or a row right-clicked (picked by it), or the menu key: the drawer's buttons for it as a
         menu at this place, each with its key, greyed as there and saying why. On one of several ticked rows it is
         for all of those, and says how many."""
+        if self._drawer_dirty:  # read again while the Preview was closed: the drawer is as it was before that
+            self._drawer_dirty = False
+            self.show_pick(self.picked_now())
         many = self.ticked_menu()
         offered = self.drawer.offered_ticked(self.snap) if many and self.snap is not None else self.drawer.alone
         if not offered:
             return
         if self.popup is not None:
             self.popup.close()
-        menu = QMenu(self)
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.setToolTipsVisible(True)
-        title = menu.addAction(TICKED_MENU.format(many) if many else self.pick_name().replace("&", "&&"))
-        title.setEnabled(False)
-        menu.addSeparator()
-        for key, words in offered:
-            item = menu.addAction(f"{words.replace('&', '&&')}\t{key}")  # the key right of it, as menus put one
-            item.setData(key)
-            why = self.why_not(key)
-            item.setEnabled(why is None)
-            item.setToolTip(why or "")
-        snap = self.snap
-        picked = self.picked_now()
-        session = snap.sessions.get(picked) if snap is not None and picked and not many else None
+        menu, snap, picked = actmenu.Menu(self), self.snap, self.picked_now()
+        session = snap.sessions.get(picked) if snap is not None and picked else None
+        heading = self.menu_heading(picked, session)
+        if many:
+            heading = replace(heading, words=TICKED_MENU.format(many), says=f"{heading.words} and {many - 1} more", ink=look.QUIET)
+            session = None  # what only one can be asked is left out
+        menu.head(heading, heading.words if many else self.pick_name())
+        actmenu.keyed(menu, offered, self.menu_why, team=not many and picked.startswith(VM.TEAM_CARD))
         if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
             profiles = accounts.claude_profiles()
             if len(profiles) >= 2:
-                menu.addSeparator()
-                acct_menu = menu.addMenu("Resume on account")
-                for prof in profiles:
-                    mark = "✓ " if session.account and session.account.casefold() == prof.name.casefold() else ""
-                    act = acct_menu.addAction(f"{mark}{prof.name.replace('&', '&&')}")
-                    warn = actions.resume_account_warning(session, prof)
-                    if warn:
-                        act.setToolTip(warn)
-                    act.triggered.connect(partial(self.resume_on_account, session, prof))
+                self.account_acts(menu.sub("Resume on account", "resume"), session, profiles)
         if session is not None:
             cross_target = "agy" if session.cli == "claude" else "claude" if session.cli == "agy" else ""
             if cross_target and cross_target in clis.enabled() and clis.installed(cross_target):
                 label = clis.CLIS[cross_target].label
-                menu.addSeparator()
-                item = menu.addAction(f"Hand over to {label}")
-                why = self.why_not("h")
-                item.setEnabled(why is None)
-                item.setToolTip(why or f"Write a handover from the transcript and continue in {label}")
-                item.triggered.connect(partial(self.handover_to_cli, session, cross_target))
+                menu.act(f"Hand over to {label}", partial(self.handover_to_cli, session, cross_target), lines="handover",
+                         why=self.why_not("h"), tip=f"Write a handover from the transcript and continue in {label}")
         menu.triggered.connect(self.menu_chose)
         menu.aboutToHide.connect(self.popup_gone)  # at once, not when it is deleted later
         self.popup = menu
         menu.popup(at)
+
+    def menu_why(self, key: str) -> tuple[str, str] | None:
+        """Why the picked thing's menu does not do a key now: in a few words and in full (None: it does it): what the
+        window leaves out, and what would do nothing to a team as it is."""
+        if (why := self.why_not(key)) is not None:
+            return why, why
+        snap, picked = self.snap, self.picked_now()
+        name = picked.removeprefix(VM.TEAM_CARD)
+        state = snap.team_states.get(name) if snap is not None and picked.startswith(VM.TEAM_CARD) else None
+        if state is None or key == "h" and name in self.engine.state.kept_handovers:  # that one is only shown again
+            return None
+        return actmenu.team_why(key, state.team, self.members_now(state), self.front.recent())
+
+    def menu_heading(self, key: str, session: Session | None) -> actmenu.Heading:
+        """Who the picked thing's menu is for, with the face and the colour it has in Space."""
+        if session is not None:
+            return actmenu.session_heading(session, session.title or key, self.table.lone_tint(key))
+        name = key.removeprefix(VM.TEAM_CARD)
+        state = self.snap.team_states.get(name) if self.snap is not None else None
+        return actmenu.team_heading(name, state.team.ordered if state is not None else [],
+                                    self.members_now(state) if state is not None else {}, self.table.team_tint(name))
 
     def pick_name(self) -> str:
         """The menu's heading: the picked session's title, or the team's name."""
@@ -2412,8 +2421,7 @@ class MainWindow(QMainWindow):
         clock = datetime.now().strftime("%H:%M:%S")
         if self.clock.text() != clock:
             self.clock.setText(clock)
-        if self.view != "board":
-            (self.last_hour if self.view == "live" else self.table).tick(now)  # the faces in sight move, a lit row fades
+        self.shown_now().tick(now)  # the faces in sight move, a lit row fades
 
     def show_keys(self) -> None:
         KeysDialog(self, "Keys · tabmancer", [(OWN_GROUP, OWN_KEYS), *WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
@@ -2533,33 +2541,27 @@ class MainWindow(QMainWindow):
             if team and snap is not None and team in snap.team_states:
                 state = snap.team_states[team]
                 if actions.start_team(state.team, self.members_now(state), self.front.recent()).launches:
-                    self.popup.addSeparator()
+                    self.popup.line()
                     label = f"Start team {team}" if not VM.members_open(state, snap.sessions) else f"Start rest of {team}"
-                    start_act = self.popup.addAction(f"{label}\ts")
-                    start_act.triggered.connect(partial(self._start_team_by_name, team))
+                    self.popup.act(label, partial(self._start_team_by_name, team), key="s", lines="team")
             woken = self.wake_offer(session) if session else None
             if woken is not None:
-                self.popup.addSeparator()
-                wake_act = self.popup.addAction(f"{woken.label}: read its unread messages")
-                wake_act.setToolTip(woken.tip)
-                wake_act.setEnabled(not woken.why)
-                self.popup.setToolTipsVisible(True)
-                wake_act.triggered.connect(partial(self._wake_from_menu, session))
+                self.popup.line()
+                self.popup.act(f"{woken.label}: read its unread messages", partial(self._wake_from_menu, session),
+                               lines="mail", why=NOT_WOKEN.get(woken.why, "not now") if woken.why else None, full=woken.why,
+                               tip=woken.tip)
             if session:
                 has_rel = any(session in p for p in self.canvas_links)
-                self.popup.addSeparator()
+                self.popup.line()
                 pinned = self.teams.space.is_pinned(session)
-                pin_act = self.popup.addAction("Unpin position" if pinned else "Pin position")
-                pin_act.triggered.connect(partial(self.canvas_toggle_pin, session))
+                self.popup.act("Unpin position" if pinned else "Pin position", partial(self.canvas_toggle_pin, session), lines="pin")
                 if team:
                     self.canvas_arrange_menu(self.popup, team)
                 if team or has_rel:
                     if team:
-                        intro_act = self.popup.addAction(f"Introduce team {team} (connect live)")
-                        intro_act.triggered.connect(partial(self.introduce_team, team))
+                        self.popup.act(f"Introduce team {team} (connect live)", partial(self.introduce_team, team), lines="introduce")
                     lbl = f"Unlink from team {team}" if team else "Remove visual link"
-                    unlink_act = self.popup.addAction(lbl)
-                    unlink_act.triggered.connect(partial(self.canvas_unlink_node, team, session))
+                    self.popup.act(lbl, partial(self.canvas_unlink_node, team, session), lines="unlink")
 
     def _wake_from_menu(self, session: str, _checked: bool = False) -> None:
         self.wake_member(session)
@@ -2577,6 +2579,7 @@ class MainWindow(QMainWindow):
         self.teams.set_motion(teamgraph.motion())
         self.table.set_motion(teamgraph.motion())
         self.last_hour.set_motion(teamgraph.motion())
+        self.board.set_motion(teamgraph.motion())
         self.canvas.set_motion(teamgraph.motion())
         self.pet.set_motion(teamgraph.motion())
         if self._update_card is not None:
@@ -3650,14 +3653,13 @@ class MainWindow(QMainWindow):
 
     def canvas_link_menu(self, sid_a: str, sid_b: str, at: QPoint) -> None:
         """A link tied by hand right-clicked."""
-        menu = QMenu(self)
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu = actmenu.Menu(self)
         self.canvas_link_action(menu, sid_a, sid_b)
         menu.popup(at)
 
-    def canvas_link_action(self, menu: QMenu, sid: str, other: str) -> None:
+    def canvas_link_action(self, menu: actmenu.Menu, sid: str, other: str) -> None:
         ends = " and ".join(self.teams.space.name_of(s) or "a closed session" for s in (sid, other))
-        menu.addAction(f"Remove the link between {ends}".replace("&", "&&"), partial(self.canvas_remove_link, sid, other))
+        menu.act(f"Remove the link between {ends}", partial(self.canvas_remove_link, sid, other), lines="unlink")
 
     def canvas_let_go(self) -> None:
         self.teams.space.pick_together([])
@@ -4151,15 +4153,14 @@ class MainWindow(QMainWindow):
         if len(tied) + bool(team) <= 1:
             self.canvas_unlink_node(team, session_id)
             return
-        menu = QMenu(self)
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu = actmenu.Menu(self)
         for other in tied:
             self.canvas_link_action(menu, session_id, other)
         if len(tied) > 1:
-            menu.addAction(f"Remove all {len(tied)} links", partial(self.unlink_related_sessions, session_id))
+            menu.act(f"Remove all {len(tied)} links", partial(self.unlink_related_sessions, session_id), lines="unlink")
         if team:
-            menu.addSeparator()
-            menu.addAction(f"Take it off team {team}", partial(self.canvas_unlink_node, team, session_id))
+            menu.line()
+            menu.act(f"Take it off team {team}", partial(self.canvas_unlink_node, team, session_id), lines="close")
         menu.popup(QCursor.pos())
 
     def canvas_unlink_node(self, team: str, session_id: str) -> None:
@@ -4202,15 +4203,12 @@ class MainWindow(QMainWindow):
             return
         if self.popup is not None:
             self.popup.close()
-        menu = QMenu(self)
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu = actmenu.Menu(self)
         menu.aboutToHide.connect(self.popup_gone)
         self.popup = menu
-
-        rel_act = menu.addAction("Link as related  (visual dashed line)")
-        rel_act.triggered.connect(partial(self.link_related_sessions, source_sid, target_sid))
-
-        menu.addSeparator()
+        merge = partial(self.merge_into_team, source_sid)
+        menu.act("Link as related  (visual dashed line)", partial(self.link_related_sessions, source_sid, target_sid), lines="link")
+        menu.line()
         both_live = src_s.exit is Exit.RUNNING and (
             (tgt_s is not None and tgt_s.exit is Exit.RUNNING)
             or (bool(target_team) and target_team in snap.team_states
@@ -4218,17 +4216,14 @@ class MainWindow(QMainWindow):
                         for s in snap.team_states[target_team].sessions.values()))
         )
         if target_team and target_team in snap.team_states:
-            join_act = menu.addAction(f"Join team {target_team}")
-            join_act.triggered.connect(partial(self.merge_into_team, source_sid, target_team, target_sid, introduce=False))
+            menu.act(f"Join team {target_team}", partial(merge, target_team, target_sid, introduce=False), lines="add")
             if both_live:
-                intro_act = menu.addAction(f"Join team {target_team} && introduce live")
-                intro_act.triggered.connect(partial(self.merge_into_team, source_sid, target_team, target_sid, introduce=True))
+                menu.act(f"Join team {target_team} & introduce live", partial(merge, target_team, target_sid, introduce=True),
+                         lines="introduce")
         else:
-            make_act = menu.addAction("Make real team")
-            make_act.triggered.connect(partial(self.merge_into_team, source_sid, "", target_sid, introduce=False))
+            menu.act("Make real team", partial(merge, "", target_sid, introduce=False), lines="add")
             if both_live:
-                intro_act = menu.addAction("Make real team && introduce live")
-                intro_act.triggered.connect(partial(self.merge_into_team, source_sid, "", target_sid, introduce=True))
+                menu.act("Make real team & introduce live", partial(merge, "", target_sid, introduce=True), lines="introduce")
         menu.popup(at)
 
     def canvas_face_picked(self, team: str, session: str) -> None:
@@ -4283,18 +4278,17 @@ class MainWindow(QMainWindow):
             self.say(f"{who}: {NAMES[shape].lower()}. Drag anyone on from there; Ctrl+Z puts it back.", 4)
         self.canvas.action_pill.shapes.set_back(space.can_unshape(self.canvas.action_pill.team))
 
-    def canvas_arrange_menu(self, menu: QMenu, team: str = "") -> None:
+    def canvas_arrange_menu(self, menu: actmenu.Menu, team: str = "") -> None:
         """The shapes in a menu: a team's, or the ground's for every team."""
         space = self.teams.space
         if not space.can_shape(team):
             return
-        shapes = menu.addMenu(f"Arrange team {team}".replace("&", "&&") if team else "Arrange all teams")
+        shapes = menu.sub(f"Arrange team {team}" if team else "Arrange all teams", "arrange")
         for shape, name in NAMES.items():
-            shapes.addAction(shape_icon(shape), name).triggered.connect(partial(self.canvas_arrange, shape, team))
-        shapes.addSeparator()
-        back = shapes.addAction(BACK_WORDS)
-        back.setEnabled(space.can_unshape(team))
-        back.triggered.connect(partial(self.canvas_arrange, BACK, team))
+            shapes.act(name, partial(self.canvas_arrange, shape, team)).setIcon(shape_icon(shape))
+        shapes.line()
+        shapes.act(BACK_WORDS, partial(self.canvas_arrange, BACK, team), lines="back",
+                   why=None if space.can_unshape(team) else "no shape yet")
 
     def canvas_answer(self, team: str, session_id: str) -> None:
         """A click on a question's bubble: the question opens there with its options (spacebubble) when it can be
@@ -4357,7 +4351,7 @@ class MainWindow(QMainWindow):
         self.teams.answered_here(session_id, words)
 
     def list_answered(self, session_id: str, words: str) -> None:
-        (self.last_hour if self.view == "live" else self.table).answered(session_id)
+        self.shown_now().answered(session_id)
         self.teams.answered_here(session_id, words)
 
     def list_answer_failed(self, session_id: str, why: str) -> None:
@@ -4430,25 +4424,25 @@ class MainWindow(QMainWindow):
     def canvas_background_menu(self, at: QPoint) -> None:
         if self.workspace_mode != "canvas":
             return
-        menu = QMenu(self)
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.addAction("+ New Session\tn", self.new_sessions_key)
-        menu.addAction("+ New Team\tT", self.new_team)
-        menu.addSeparator()
-        menu.addAction("Fit space\tHome", self.teams.space.fit)
-        menu.addAction("Tidy up (place everyone again)", self.teams.space.arrange_again)
+        menu, space = actmenu.Menu(self), self.teams.space
+        menu.act("New Session", self.new_sessions_key, key="n", lines="add")
+        menu.act("New Team", self.new_team, key="T", lines="add")
+        menu.line()
+        menu.act("Fit space", space.fit, key="Home", lines="fit")
+        menu.act("Tidy up: place everyone again", space.arrange_again, lines="tidy")
         self.canvas_arrange_menu(menu)
         if self.canvas_steps:
-            menu.addAction(f"Undo {self.canvas_steps[-1].words}\tCtrl+Z", self.canvas_undo)
-        pinned_n = len(self.teams.space.pinned_positions)
+            menu.act(f"Undo {self.canvas_steps[-1].words}", self.canvas_undo, key="Ctrl+Z", lines="back")
+        pinned_n = len(space.pinned_positions)
         if pinned_n:
-            menu.addAction(f"Unpin all nodes ({pinned_n})", self.canvas_unpin_all)
-        cluster_act = menu.addAction("Cluster by project")
+            menu.act(f"Unpin all nodes ({pinned_n})", self.canvas_unpin_all, lines="pin")
+        menu.line()
+        cluster_act = menu.act("Cluster by project")
         cluster_act.setCheckable(True)
-        cluster_act.setChecked(self.teams.space.space.cluster_projects)
-        cluster_act.toggled.connect(self.teams.space.set_cluster_projects)
-        menu.addAction("Physics settings", self.open_canvas_physics)
-        menu.addAction("Switch to List\tv", self.toggle_canvas_mode)
+        cluster_act.setChecked(space.space.cluster_projects)
+        cluster_act.toggled.connect(space.set_cluster_projects)
+        menu.act("Physics settings", self.open_canvas_physics, lines="tune")
+        menu.act("Switch to List", self.toggle_canvas_mode, key="v", lines="list")
         menu.popup(at)
 
     def jump_needs_you_canvas(self) -> None:

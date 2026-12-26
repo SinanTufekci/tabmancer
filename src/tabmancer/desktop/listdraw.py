@@ -364,7 +364,7 @@ def _loud(p: QPainter, x: float, mid: float, words: str, state: str, room: float
 def _status(p: QPainter, row: Row, mid: float, see: See) -> None:
     x, room = see.columns["status"].left, see.columns["status"].width - 12.0
     if row.state in ("needs", "asks"):
-        _since(p, row, x + _loud(p, x, mid, row.status, row.state, room + 8) - 3, mid, x + room + 8)
+        how_long(p, row.since, x + _loud(p, x, mid, row.status, row.state, room + 8) - 3, mid, x + room + 8)
         return
     kind = STATUS_BOLD if row.state in ("waiting", "working") else STATUS
     lit = see.lit(row.key)
@@ -378,13 +378,13 @@ def _status(p: QPainter, row: Row, mid: float, see: See) -> None:
     if row.status.endswith(" · quiet"):
         shorter = "quiet"
     long = say(p, x, mid, fitting(kind, room, row.status, shorter), HUE[row.state], kind, room)
-    _since(p, row, x + long + 5, mid, x + room + 8)
+    how_long(p, row.since, x + long + 5, mid, x + room + 8)
 
 
-def _since(p: QPainter, row: Row, x: float, mid: float, end: float) -> float:
-    """How long it has wanted that of you, in quiet ink beside it, where it has room up to end; how wide it is."""
-    words = f"· {row.since}"
-    return say(p, x, mid, words, look.QUIET, STATUS) if row.since and x + wide(words, STATUS) <= end else 0.0
+def how_long(p: QPainter, since: str, x: float, mid: float, end: float) -> float:
+    """How long it has wanted that of you (Row.since), in quiet ink beside it, where it has room up to end; how wide it is."""
+    words = f"· {since}"
+    return say(p, x, mid, words, look.QUIET, STATUS) if since and x + wide(words, STATUS) <= end else 0.0
 
 
 def _facts(p: QPainter, row: Row, mid: float, see: See) -> None:
@@ -474,7 +474,7 @@ def _counts(p: QPainter, row: Row, mid: float, folded: bool, see: See) -> None:
     else:
         long = say(p, x, mid - up, words, HUE[state], (9.4, RANK[state] <= RANK["working"], False), end - x) + 14
     if folded:  # open, each has a row of its own
-        told = _since(p, row, x + long - 9, mid - up, end)
+        told = how_long(p, row.since, x + long - 9, mid - up, end)
         long += told + 5 if told else 0
     x, y = (x, mid + 11) if below else (x + long, mid)
     left = row.counts[1:]

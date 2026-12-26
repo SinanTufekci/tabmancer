@@ -138,8 +138,8 @@ def test_a_team_card_offers_delete_team_and_it_opens_on_that_team(qapp, window):
     board = shown.board
     assert board.reveal(card)
     assert ("Del", teamkeys.DELETE_BUTTON) in shown.drawer.offered  # the drawer's button
-    lane = next(view for view in board.views.values() if view.column.rect_of(card) is not None)
-    right_click(lane.column, lane.column.rect_of(card).center().toPoint())
+    pane = next(pane for pane in board.panes.values() if pane.rect_of(card) is not None)
+    right_click(pane.viewport(), pane.rect_of(card).center().toPoint())
     assert (f"{teamkeys.DELETE_BUTTON}\tDel", True, "") in menu_items(shown)  # and its menu's
     chosen = next(item for item in shown.popup.actions() if item.data() == "Del")
     chosen.trigger()

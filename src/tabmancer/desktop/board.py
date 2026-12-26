@@ -600,12 +600,16 @@ class Board(QWidget):
         self.row = 0  # where the pick is among keys(): kept_row puts it back near there
         self.opened: set[str] = set()  # lanes that fold, opened with a click
         self.ticked: frozenset[str] = frozenset()  # the sessions ticked (Space), by id
+        self.build()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def build(self) -> None:
         self.views: dict[str, LaneView] = {}
         row = QHBoxLayout(self)
         row.setContentsMargins(8, 8, 8, 8)
         row.setSpacing(GAP)
         for key, *_rest in VM.LANES:
-            lane = LaneView(key, accent)
+            lane = LaneView(key, self.accent)
             lane.clicked.connect(self.click)
             lane.open_requested.connect(self.open_requested)
             lane.menu.connect(self.menu_at)
@@ -613,7 +617,6 @@ class Board(QWidget):
             lane.card.connect(self.card)
             self.views[key] = lane
             row.addWidget(lane, 1)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def set(self, snap: DashSnapshot, shown: list[Session] | None = None, on: str | None = None,
             ticked: Collection[str] | None = None) -> None:
@@ -658,6 +661,12 @@ class Board(QWidget):
                     card.tick = tick_mark(ids, self.ticked)
                     made.append(card)
                     self.cards[card.key] = card
+        self.keep_pick()
+        for lane in self.lanes:
+            self.views[lane.key].set(lane, by_lane[lane.key], self.pick, lane.key in self.opened, lane.key == self.on)
+
+    def keep_pick(self) -> None:
+        """The pick on its card after a reading, or on the one that took its place."""
         keys, before = self.keys(), self.meant()
         if self.member:
             card = self.card_of(self.member)
@@ -667,8 +676,6 @@ class Board(QWidget):
         place = VM.kept_row(keys, self.pick, self.row, True)
         self.pick = keys[place] if place is not None else (keys[0] if keys else None)
         self.row = keys.index(self.pick) if self.pick is not None else 0
-        for lane in self.lanes:
-            self.views[lane.key].set(lane, by_lane[lane.key], self.pick, lane.key in self.opened, lane.key == self.on)
         if self.meant() != before:
             self.picked.emit(self.meant())
 
@@ -706,11 +713,14 @@ class Board(QWidget):
             return
         self.pick, self.member = key, ""
         self.row = self.keys().index(key) if key in self.keys() else 0
-        for lane in self.lanes:
-            self.views[lane.key].column.set_picked(key)
-            if key in lane.items:
-                self.views[lane.key].show_card(key)
+        self.show_picked()
         self.picked.emit(key)
+
+    def show_picked(self) -> None:
+        for lane in self.lanes:
+            self.views[lane.key].column.set_picked(self.pick)
+            if self.pick in lane.items:
+                self.views[lane.key].show_card(self.pick)
 
     def step(self, by: int) -> None:
         """The pick on down its lane (by 1) or up it (-1), as the arrows move it; it stays at either end."""
