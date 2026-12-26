@@ -569,6 +569,8 @@ def test_what_a_limit_check_finds_and_bit_says(monkeypatch):
                                                                        "lifted")
     lifted = stopped("old", datetime.now() - timedelta(minutes=1))
     assert actions.limit_say([lifted], lambda when: "").words == "old: the limit has lifted. c continues now"
+    five = [replace(lifted, session_id=str(n), cwd=f"C:/dev/p{n}") for n in range(5)]  # all of them, not three as if all
+    assert actions.limit_say(five, lambda when: "").words.startswith("p0, p1, p2 and 2 more: the limit has lifted")
 
 
 @pytest.fixture

@@ -3,6 +3,8 @@ extra."""
 
 import importlib
 import os
+from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -14,6 +16,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from test_desktop_main import qapp, read, window, world  # noqa: F401 (fixtures)
 
+from tabmancer import sessions
+from tabmancer import viewmodel as VM
 from tabmancer.desktop import look, main
 
 look.fonts_for_offscreen()
@@ -41,3 +45,20 @@ def test_a_key_names_the_place_to_go_to_that_this_window_has(qapp, window, monke
     for said in words:
         assert ("Teams panel" in said) == (workspace == "classic") and ("Space" in said) == (workspace == "canvas"), said
     assert set(words) == set(main.IN_SPACE.values() if workspace == "canvas" else main.IN_SPACE)
+
+
+def test_up_next_says_till_when_a_limit_holds_and_that_it_lifted(qapp, window):  # noqa: F811
+    shown = window(workspace="canvas", view="table")
+    read(qapp, shown)
+    one = next(s for s in shown.snap.sessions.values() if s.status is sessions.Status.LIMIT and VM.at_limit(s))
+
+    def said(resets) -> str:
+        snap = replace(shown.snap, sessions={one.session_id: replace(one, resets=resets)}, team_states={})
+        shown.take(shown.store, snap, False, "")
+        qapp.processEvents()
+        [item] = [i for i in shown.canvas.activity_hud._items if i.key == one.session_id]
+        return item.said()[0]
+
+    now = datetime.now()
+    assert said(now + timedelta(hours=1))== f"limit until {VM.lifts(now + timedelta(hours=1))}"
+    assert said(now - timedelta(minutes=5)) == "limit lifted"

@@ -3716,7 +3716,10 @@ class MainWindow(QMainWindow):
                             VM.at_limit(s) or s.status is Status.LIMIT or VM.urgency(s) < 2):
                         more.append(s.project or actions.clip(s.title, 22))
                     continue
-                if s.exit is Exit.RUNNING:
+                if VM.at_limit(s):
+                    st_words, tone = VM.limit_words(s)  # till when, or that it lifted, as the List has it
+                    st_words = st_words.replace(" · ", " until ")  # what follows a dot is the title here
+                elif s.exit is Exit.RUNNING:
                     st_words, tone = VM.state_of(s)[:2]
                 else:
                     st_words, tone = VM.STATUS[s.status]
