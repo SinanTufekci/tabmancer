@@ -3972,6 +3972,7 @@ class MainWindow(QMainWindow):
             self.popup.close()
         menu = QMenu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.aboutToHide.connect(self.popup_gone)
         self.popup = menu
 
         rel_act = menu.addAction("Link as related  (visual dashed line)")

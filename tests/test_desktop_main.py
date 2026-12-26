@@ -1800,6 +1800,19 @@ def test_a_right_click_on_a_card_or_a_row_picks_it_and_offers_the_drawers_button
     assert shown.popup is None
 
 
+def test_the_menu_of_a_drop_in_space_is_forgotten_once_it_is_closed(qapp, window):
+    """It was kept after it was gone: the next right click, or closing the window, ran into a deleted menu."""
+    shown = window()
+    read(qapp, shown)
+    one, other = list(shown.snap.sessions)[:2]
+    for _ in range(2):
+        shown.canvas_drop_merge(one, "", other, QPoint(30, 30))
+        assert shown.popup is not None
+        shown.popup.close()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert shown.popup is None
+
+
 def test_the_demo_window_says_what_would_have_opened(qapp, monkeypatch):
     for name in frame.DEMO_ENV:  # made_up_world points these at its own home, and puts them back
         monkeypatch.setenv(name, os.environ.get(name, ""))
