@@ -60,6 +60,7 @@ class LiveHour(QAbstractScrollArea):
     spanned = Signal(str)
     away_closed = Signal()
     bit_here = Signal(bool)
+    opened = Signal()  # it came in sight
 
     # A face here holds itself, turns and is glad of a message as one in the List does: the same few lines.
     draw_face = Table.draw_face
@@ -951,6 +952,7 @@ class LiveHour(QAbstractScrollArea):
             self.lay_out()
             if self.pick in self.goal.order:
                 self.row = self.goal.order.index(self.pick or "")
+        self.opened.emit()
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)

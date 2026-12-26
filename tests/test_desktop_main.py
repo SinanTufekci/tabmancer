@@ -2143,6 +2143,7 @@ def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_pa
     bit = pet.stage.bit
     pet.pause()  # no stroll between the checks: they are about where Bit is drawn
     at = QRect(bit.geometry())
+    shown.hours.close()  # with news of a while away Live has Bit in its line (test_desktop_list_does)
     for view in ("table", "live", "board"):
         shown.set_view(view)
         qapp.processEvents()

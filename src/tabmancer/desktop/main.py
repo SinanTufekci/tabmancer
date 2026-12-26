@@ -168,6 +168,7 @@ from .formparts import screen_room
 from .frame import made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
+from .hourfeed import HourFeed
 from .keyslist import KeysDialog
 from .listanswers import ListAnswers
 from .livedot import LiveDot
@@ -1027,6 +1028,7 @@ class MainWindow(QMainWindow):
             self.table.set_motion(teamgraph.motion())
             self.last_hour = LiveHour(self.accent)  # Live: a lane for each open session
             self.last_hour.set_motion(teamgraph.motion())
+            self.hours = HourFeed(self.last_hour, self)
             self.list_answers = ListAnswers(self)  # a question's answers are buttons in its row, and in its lane
             for listed in (self.table, self.last_hour):
                 listed.asks, listed.given = self.list_answers.waiting, self.list_answers.option
@@ -1229,6 +1231,7 @@ class MainWindow(QMainWindow):
         for thread in (self.reader, self.indexer, self.looker):
             if thread is not None:
                 thread.join(seconds)
+        self.hours.settle(seconds)
         self.opener.settle(seconds)
         self.renamer.settle(seconds)
         self.jobs.settle(seconds)
@@ -1302,6 +1305,7 @@ class MainWindow(QMainWindow):
         if came_up is not None:
             self.say_note(came_up.words, came_up.seconds or 4, came_up.severity)
         self.refilter()
+        self.hours.refresh(snap, self.engine.state.acts and not self.demo)
         self.pick_new_team()
         if starting:
             self.loaded()
@@ -4587,6 +4591,7 @@ class MainWindow(QMainWindow):
             self.save_canvas_prefs()
         if self.looker is not None:
             self.looker.join(LOOK_WAIT)  # a look under way could take the lock just as it goes
+        self.hours.close()  # before the lock goes: it writes only while this window acts
         self.engine.unmount()  # a real quit, never the tray: the actor lock goes, for another dashboard to take
         if self.tray is not None:
             self.tray.remove()
