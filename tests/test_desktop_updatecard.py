@@ -206,7 +206,7 @@ def test_the_windows_bit_is_out_of_sight_while_it_is_in_the_card(qapp, window):
     assert card.scene is not None and not pet.isVisible() and shown.canvas_extra_floors() == []
     shown.say("Something to say.", 5)
     speech = pet.stage.speech
-    assert speech.isVisible() and speech.geometry().bottom() <= card.y() + 1  # over the card
+    assert speech.isVisible() and speech.stands.bottom() <= card.y() + 1  # over the card
     shown.bit_reacts("alert", next(iter(shown.snap.sessions)))
     assert card.scene is None and pet.isVisible() and pet.seat is None  # it goes there
     shown.update_told(now("restart_waits"))
@@ -349,7 +349,7 @@ def test_bits_words_are_not_under_the_card(qapp, window):
         spot = card.geometry().bottomLeft()
         at = QRect(spot.x() - beside, spot.y() - 40, bitpet.SPRITE_W, bitpet.SPRITE_H)
         pet.stage.speak("Nothing here yet. Start one and it shows up here.", look.TEXT, at)
-        said = pet.stage.speech.geometry()
+        said = pet.stage.speech.stands
         assert not said.intersects(card.geometry())
         if at.center().x() < card.x():  # still over Bit; with half of it behind the card: beside it
             assert said.left() <= at.center().x() <= said.right() and said.bottom() < at.top()

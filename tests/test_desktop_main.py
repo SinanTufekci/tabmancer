@@ -2684,7 +2684,7 @@ def test_bit_says_at_the_start_that_an_installed_cli_is_off_but_never_over_the_d
         shown = window()
         shown.demo, shown.engine.state.acts = demo_on, True
         said = []
-        monkeypatch.setattr(shown.front, "show_bit", lambda bit, said=said: said.append(bit.words))
+        monkeypatch.setattr(shown.front, "put", lambda bit, kind="", said=said: said.append(bit.words))
         read(qapp, shown)
         assert len(asked) == times and ("Codex is installed but off here" in said) == bool(times)
 

@@ -20,7 +20,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tabmancer import demo, shutdowns
-from tabmancer.desktop import bitpet, drawer, frame, look, main, panelparts, panelslide
+from tabmancer.desktop import bitpet, bitspeech, drawer, frame, look, main, panelparts, panelslide
 from tabmancer.desktop import spacecanvas as SC
 
 look.fonts_for_offscreen()
@@ -479,7 +479,7 @@ def test_words_are_cut_to_their_lines_and_say_themselves_whole():
 
 def test_bits_words_do_not_cover_the_bar_they_are_about(qapp, win):
     pet = win.pet
-    bars = [win.findChild(QWidget, name) for name in bitpet.TOP_BARS]
+    bars = [win.findChild(QWidget, name) for name in bitspeech.TOP_BARS]
     assert all(bar is not None and bar.isVisible() for bar in bars)
     bars = [QRect(bar.mapTo(win, QPoint(0, 0)), bar.size()) for bar in bars]
     edge = max(bar.bottom() for bar in bars) + 1
@@ -487,8 +487,8 @@ def test_bits_words_do_not_cover_the_bar_they_are_about(qapp, win):
         for y in (edge + 4, edge + 20):
             at = QRect(x, y, bitpet.SPRITE_W, bitpet.SPRITE_H)
             pet.stage.speak("Hi! 2 were open when you shut down.", look.TEXT, at)
-            said = pet.stage.speech.geometry()
+            said = pet.stage.speech.stands
             assert win.rect().contains(said) and not said.intersects(at)
             assert not any(said.intersects(bar) for bar in bars), (x, y)
     pet.stage.speak("Hello", look.TEXT, at.translated(0, 300))
-    assert pet.stage.speech.geometry().bottom() < at.top() + 300  # elsewhere: over Bit as ever
+    assert pet.stage.speech.stands.bottom() < at.top() + 300  # elsewhere: over Bit as ever

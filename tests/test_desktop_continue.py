@@ -119,7 +119,7 @@ def said(shown) -> str:
 
 def heard(shown) -> list[str]:
     """Bit's line and the words waiting their turn there (the stopped one's limit is said first)."""
-    return [said(shown), *(words for words, _seconds, _colour in shown.front.waiting)]
+    return [said(shown), *(words for words, *_ in shown.front.waiting)]
 
 
 def test_c_shows_the_stopped_with_only_now_and_the_handover_where_the_window_never_acts(qapp, window):
@@ -283,7 +283,7 @@ def test_join_with_typing_off_is_said_and_its_goal_put_on_the_clipboard(qapp, wi
 
 def waiting_words(shown) -> list[str]:
     """Bit's words waiting their turn behind what was said (WindowFront.waiting)."""
-    return [words for words, _seconds, _colour in shown.front.waiting]
+    return [words for words, *_ in shown.front.waiting]
 
 
 def test_now_on_one_the_acting_dashboard_continues_at_its_reset_leaves_that_there_and_says_so(qapp, window, world):

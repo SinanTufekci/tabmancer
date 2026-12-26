@@ -83,7 +83,7 @@ def test_the_first_list_says_what_was_left_out_in_amber(qapp, window, counted):
     counted["TypeError: made up"] += 2
     shown = window()
     read(qapp, shown)  # the demo's limit note may come first: then it waits its turn
-    assert [words for words, _, _ in shown.front.waiting].count(unread(2)) + (shown.bit_line.text() == unread(2)) == 1
+    assert [words for words, *_ in shown.front.waiting].count(unread(2)) + (shown.bit_line.text() == unread(2)) == 1
     turn_of(shown, unread(2))
     assert TONES["amber"] in shown.bit_line.styleSheet()
     assert shown.said_timer.isActive() and shown.said_timer.interval() == 15_000
@@ -95,7 +95,7 @@ def test_after_the_shutdown_hello_it_waits_its_turn(qapp, window, counted, monke
     shown = window()
     read(qapp, shown)
     assert shown.bit_line.text() == "Hi! 2 were open when you shut down."  # the hello first, not covered
-    assert unread(2) in [words for words, _, _ in shown.front.waiting]
+    assert unread(2) in [words for words, *_ in shown.front.waiting]
     turn_of(shown, unread(2))
 
 
@@ -108,4 +108,4 @@ def test_a_later_reading_does_not_say_it_again_and_none_unreadable_says_nothing(
     shown.front.waiting = []
     read(qapp, shown)
     assert "could not be read" not in shown.bit_line.text()
-    assert not any("could not be read" in words for words, _, _ in shown.front.waiting)
+    assert not any("could not be read" in words for words, *_ in shown.front.waiting)
