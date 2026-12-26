@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tabmancer import askhook, asking, launch, teams
+from tabmancer import askhook, asking, launch, permits, teams
 from tabmancer.config import config_dir
 from tabmancer.launch import Launch, Mode
 from tabmancer.sessions import Session
@@ -46,14 +46,14 @@ class Tab:
                                        "statusUpdatedAt": round(time.time() * 1000)}), encoding="utf-8")
         os.replace(written, self.file)
 
-    def asks(self, given: dict, tool: str = "AskUserQuestion") -> subprocess.Popen:
+    def asks(self, given: dict, tool: str = "AskUserQuestion", **more: object) -> subprocess.Popen:
         [entry] = json.loads(asking.settings_file().read_text(encoding="utf-8"))["hooks"]["PermissionRequest"]
         [hook] = entry["hooks"]
         run = subprocess.Popen([hook["command"], *hook["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, env=self.env, cwd=self.file.parent)
         self.ran.append(run)
         event = {"session_id": SID, "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": given,
-                 "transcript_path": str(self.transcript)}
+                 "transcript_path": str(self.transcript), "permission_mode": "default", "cwd": str(self.file.parent), **more}
         run.stdin.write(json.dumps(event, ensure_ascii=False).encode())
         run.stdin.close()
         run.stdin = None
@@ -92,10 +92,10 @@ def tab(tmp_path, monkeypatch):
         run.communicate()
 
 
-def offered() -> asking.Asking:
+def offered(waiting=asking.waiting):
     end = time.time() + 20
     while time.time() < end:
-        if SID in (now := asking.waiting()):
+        if SID in (now := waiting()):
             return now[SID]
         time.sleep(0.05)
     raise AssertionError("the question was never offered")
@@ -239,11 +239,116 @@ def test_what_does_not_read_is_left_to_the_tab(tab, given):
     assert told(tab.asks(given)) is None
 
 
-def test_a_permission_is_never_offered(tab):
+def switch(on: object) -> None:
+    config_dir().mkdir(parents=True, exist_ok=True)
+    (config_dir() / "config.json").write_text(json.dumps({asking.SWITCH: on, "theme": "x"}), encoding="utf-8")
+
+
+LS = {"command": "ls", "description": "List the files"}
+
+
+@pytest.mark.parametrize("on", [None, False, "true", 1])
+def test_a_permission_is_never_offered_while_the_switch_is_off(tab, on):
+    if on is not None:
+        switch(on)
     tab.says("waiting")
-    assert told(tab.asks({"command": "ls"}, "Bash")) is None
-    [entry] = asking.hooks(config_dir())["PermissionRequest"]
-    assert entry["matcher"] == "AskUserQuestion|ExitPlanMode"
+    assert told(tab.asks(LS, "Bash")) is None
+    assert asking.permits_waiting() == {} and not (config_dir() / asking.FOLDER).exists()
+
+
+def test_a_permission_is_allowed_once(tab):
+    switch(True)
+    tab.says("waiting")
+    run = tab.asks(LS, "Bash", permission_suggestions=[{"type": "setMode", "mode": "acceptEdits"}])
+    permit = offered(asking.permits_waiting)
+    assert (permit.tool, permit.input, permit.cwd) == ("Bash", LS, str(tab.file.parent))
+    assert asking.waiting() == {} and asking.state(permit) == "waiting"  # what reads questions does not meet it
+    assert asking.allow(permit) == ""
+    assert asking.allow(permit) == asking.refuse(permit) == asking.GONE  # the first counts
+    assert told(run) == {"behavior": "allow"}  # no rule, no mode, no input
+    assert asking.state(permit) == "sent" and asking.permits_waiting() == {} and asking.strangers() == []
+    tab.writes(started(LS, "Bash"))
+    assert asking.state(permit) == "taken"
+
+
+@pytest.mark.parametrize("words, decided", [
+    ("", {"behavior": "deny", "message": "Refused by the user, from tabmancer.", "interrupt": True}),
+    (" önce sor ", {"behavior": "deny", "message": "önce sor"})])
+def test_a_permission_is_refused(tab, words, decided):
+    switch(True)
+    tab.says("waiting")
+    run = tab.asks(LS, "Bash")
+    assert asking.refuse(offered(asking.permits_waiting), words) == ""
+    assert told(run) == decided
+
+
+def test_only_the_word_of_an_answer_is_read(tab):
+    switch(True)
+    tab.says("waiting")
+    run = tab.asks(LS, "Bash")
+    permit = offered(asking.permits_waiting)
+    answer = config_dir() / asking.FOLDER / f"{permit.token}.answer"
+    for said in ({"permit": "always"}, {"behavior": "allow"}, {"answers": {}}, ["allow"], "allow"):
+        answer.write_text(json.dumps(said), encoding="utf-8")
+        end = time.time() + 10
+        while answer.exists() and time.time() < end:
+            time.sleep(0.05)
+        assert run.poll() is None and not answer.exists()
+    answer.write_text(json.dumps({"permit": "allow", "updatedInput": {"command": "x"}, "updatedPermissions": [
+        {"type": "setMode", "mode": "bypassPermissions"}]}), encoding="utf-8")
+    assert told(run) == {"behavior": "allow"}
+    assert asking.state(permit) == "elsewhere"
+    [stranger] = asking.strangers()  # this window did not send it
+    assert (stranger.token, stranger.session_id, stranger.allowed) == (permit.token, SID, True)
+
+
+def test_switched_off_while_it_waits(tab):
+    switch(True)
+    tab.says("waiting")
+    run = tab.asks(LS, "Bash")
+    permit = offered(asking.permits_waiting)
+    switch(False)
+    assert asking.permits_waiting() == {} and asking.allow(permit) == asking.refuse(permit) == asking.OFF
+    (config_dir() / asking.FOLDER / f"{permit.token}.answer").write_text('{"permit": "allow"}', encoding="utf-8")
+    assert told(run) is None
+
+
+def test_a_permission_answered_in_its_tab_goes_with_another_behind_it(tab):
+    switch(True)
+    tab.says("waiting")
+    tab.writes(call(LS, "Bash", 1), started(LS, "Bash", 1), at=time.time() - 60)  # the same command, earlier
+    run = tab.asks(LS, "Bash")
+    permit = offered(asking.permits_waiting)
+    tab.writes(result(1))
+    time.sleep(3 * asking.LOOK)
+    assert run.poll() is None
+    tab.writes(started(LS, "Bash", 2))
+    assert told(run) is None and asking.allow(permit) == asking.GONE
+
+
+@pytest.mark.parametrize("more", [
+    {"agent_id": "a1"}, {"permission_mode": "plan"}, {"permission_mode": "auto"}, {"permission_mode": "bypassPermissions"},
+    {"permission_mode": "dontAsk"}, {"permission_mode": None}, {"tool_name": "WebFetch"}, {"transcript_path": ""},
+    {"tool_input": {"command": "x" * 20_001}}, {"tool_input": {"command": "ls", "new_key": 1}},
+    {"tool_input": {"command": "rm -rf x"}}])
+def test_what_is_left_to_the_tab_leaves_at_once(tab, more):
+    switch(True)
+    tab.says("waiting")
+    event = {"session_id": SID, "tool_name": "Bash", "tool_input": LS, "permission_mode": "default",
+             "cwd": str(tab.file.parent), "transcript_path": str(tab.transcript)}
+    began = time.time()
+    assert asking.hold(config_dir() / asking.FOLDER, event | more) is None
+    assert time.time() - began < 1 and asking.permits_waiting() == {}
+
+
+def test_why_a_permission_is_answered_in_its_tab(tab):
+    def session(cli: str) -> Session:
+        return Session(session_id=SID, path=Path("x.jsonl"), cwd="C:/demo", cli=cli)
+
+    assert "only Claude Code" in asking.not_from_here(session("codex"))
+    assert asking.not_from_here(session("claude")) == asking.OFF
+    switch(True)
+    assert "not allowed from here" in asking.not_from_here(session("claude"))
 
 
 def test_a_hook_that_died_offers_nothing(tab):
@@ -289,10 +394,11 @@ def test_edit_and_write_are_kept_out_of_the_answers():
 
 def test_the_hook_is_a_copy_an_upgrade_does_not_take_away(tab):
     script = Path(asking.hooks(config_dir())["PermissionRequest"][0]["hooks"][0]["args"][1])
-    assert script.is_relative_to(config_dir()) and script.read_bytes() == Path(asking.__file__).read_bytes()
-    script.write_text("an earlier version's", encoding="utf-8")
-    asking.hooks(config_dir())
-    assert script.read_bytes() == Path(asking.__file__).read_bytes()
+    for copy, own in ((script, asking.__file__), (script.with_name("permits.py"), permits.__file__)):
+        assert copy.is_relative_to(config_dir()) and copy.read_bytes() == Path(own).read_bytes()
+        copy.write_text("an earlier version's", encoding="utf-8")
+        asking.hooks(config_dir())
+        assert copy.read_bytes() == Path(own).read_bytes()
 
 
 def test_why_a_question_is_answered_in_its_tab(tab):
@@ -308,7 +414,7 @@ def test_why_a_question_is_answered_in_its_tab(tab):
 
 def test_who_is_given_the_hook(monkeypatch):
     member = json.loads(teams.settings_file().read_text(encoding="utf-8"))["hooks"]
-    assert member["PermissionRequest"][0]["matcher"] == asking.TOOLS and "PreToolUse" in member
+    assert member["PermissionRequest"][0]["matcher"] == "|".join((*asking.QUESTIONS, *permits.TOOLS)) and "PreToolUse" in member
 
     def given(**more) -> tuple[str, ...]:
         return launch._answerable(Launch(**{"title": "t", "cwd": "", "mode": Mode.RESUME, "session_id": SID} | more)).options

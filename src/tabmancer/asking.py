@@ -3,7 +3,9 @@
 As Claude Code puts such a question on the screen it runs the PermissionRequest hooks, and it goes on showing the
 question while they run: whichever answers first counts, the tab or a hook (seen on 2.1.358; a PreToolUse hook would
 hold the question back). So the settings tabmancer hands the sessions it opens (settings_file; your own are not
-touched) run this file as such a hook, for these two tools alone: never for a permission.
+touched) run this file as such a hook, for these two tools, and for a permission (a command, a change to a file) only
+while you have switched that on: config.json's "answer_permissions", off by default and read as the hook runs. Off, the
+hook ends at once and the permission is the tab's alone.
 
 The hook keeps the whole question in <tabmancer's folder>/asking/<token>.json and waits for <token>.answer beside it.
 The token is that one question's: an answer cannot reach another. Nothing is typed anywhere. It ends, saying nothing,
@@ -17,7 +19,11 @@ An answer is your word, and only the window writes one. The same settings keep E
 (denied), so that no teammate answers for you by the way. That is no wall: whatever can run a shell command as you can
 still write there. So the window remembers what it sent, and an answer it did not send reads "elsewhere" in state().
 
-For the window: waiting(), answer(), approve(), send_back(), state(), why_not().
+A permission (Permit) is allowed or refused once, that one request: no rule, mode or changed input is ever passed on,
+whatever the answer file says. permits.left() says which are not offered at all.
+
+For the window: waiting(), answer(), approve(), send_back(), state(), why_not(); of permissions permits_on(),
+permits_waiting(), allow(), refuse(), state(), not_from_here().
 
 Run as `python -I asking.py <folder>`, from a copy in tabmancer's folder: a hook whose file is away for a moment (an
 upgrade) would end with 2, which turns the question down. So nothing of tabmancer is imported at the top."""
@@ -25,23 +31,28 @@ upgrade) would end with 2, which turns the question down. So nothing of tabmance
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import json
 import os
 import re
 import sys
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from types import ModuleType
+
     from .sessions import Session
 
 FOLDER = "asking"
 SETTINGS = "ask-settings.json"
-TOOLS = "AskUserQuestion|ExitPlanMode"
+QUESTIONS = ("AskUserQuestion", "ExitPlanMode")
+SWITCH = "answer_permissions"  # config.json's: true, and permissions can be answered from here
 SHOWN_WITHIN = 5.0  # seconds from the hook's start to the session saying that it waits
 SLACK = 2.0  # seconds its pid file may have said so before the hook ran
 LOOK = 0.25  # seconds between two looks for an answer
@@ -90,6 +101,20 @@ class Asking:
         return "ExitPlanMode" if self.plan else "AskUserQuestion"
 
 
+@dataclass(frozen=True)
+class Permit:
+    """One permission a session waits for: this request alone, by its token."""
+
+    token: str
+    session_id: str
+    at: float
+    tool: str  # one of permits.TOOLS
+    input: dict = field(compare=False)  # what the tool is to be run with, whole, as the hook was given it
+    cwd: str = field(default="", compare=False)
+    stamp: float = field(default=0, compare=False)
+    transcript: str = field(default="", compare=False)
+
+
 def _questions(given: object) -> tuple[Question, ...]:
     """AskUserQuestion's; () where one does not read, or two have the same words (an answer goes by them)."""
     out = []
@@ -120,6 +145,31 @@ def _read(data: object) -> Asking | None:
         return None
 
 
+def _read_permit(data: object) -> Permit | None:
+    if not isinstance(data, dict) or not TOKEN.fullmatch(str(data.get("token") or "")) \
+            or data.get("tool") not in _permits().TOOLS or not isinstance(data.get("input"), dict):
+        return None
+    try:
+        return Permit(data["token"], str(data["session"]), float(data["at"]), data["tool"], data["input"],
+                      str(data.get("cwd") or ""), float(data["stamp"]), str(data.get("transcript") or ""))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _permits() -> ModuleType:
+    """permits.py; the hook's copy of it, beside this file's own."""
+    if __package__:
+        from . import permits
+
+        return permits
+    name = "tabmancer_permits"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("permits.py"))
+        sys.modules[name] = module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
 def wrong(asking: Asking, answers: dict[str, str | list[str]]) -> str:
     """Why these answers do not do, in plain words; "" when every question has its one. By the question's text: one
     option's label or your own words, and for a `multi` question a list of them."""
@@ -137,7 +187,20 @@ def wrong(asking: Asking, answers: dict[str, str | list[str]]) -> str:
 
 # --- for the window ----------------------------------------------------------------------------------------
 
+Held = TypeVar("Held", Asking, Permit)
+
 _sent: set[str] = set()  # the tokens answered by this process
+_BEGAN = time.time()
+
+
+@dataclass(frozen=True)
+class Stranger:
+    """A permission answered by something else than this window."""
+
+    token: str
+    session_id: str
+    at: float
+    allowed: bool
 
 
 def _folder() -> Path:
@@ -149,7 +212,11 @@ def _folder() -> Path:
 def waiting() -> dict[str, Asking]:
     """session id -> the question it waits on that can be answered here now: its hook is there and unanswered. Cheap
     enough for each reading of the sessions."""
-    out: dict[str, Asking] = {}
+    return _held(_read)
+
+
+def _held(read: Callable[[object], Held | None]) -> dict[str, Held]:
+    out: dict[str, Held] = {}
     now = time.time()
     try:
         files = list(_folder().glob("*.json"))
@@ -159,7 +226,7 @@ def waiting() -> dict[str, Asking]:
         try:
             if abs(now - path.stat().st_mtime) > ALIVE or path.with_suffix(".answer").exists():
                 continue
-            asking = _read(json.loads(path.read_text(encoding="utf-8")))
+            asking = read(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             continue
         if asking is not None and (asking.session_id not in out or asking.at > out[asking.session_id].at):
@@ -186,7 +253,57 @@ def send_back(asking: Asking, words: str) -> str:
     return _send(asking, {"plan": "back", "words": words.strip()[:MOST]}) if words.strip() else "Say what to change."
 
 
-def _send(asking: Asking, data: dict) -> str:
+def permits_on(folder: Path | None = None) -> bool:
+    """Whether permissions may be answered from here at all: off unless you switched it on."""
+    try:
+        saved = json.loads(((folder or _folder()).parent / "config.json").read_text(encoding="utf-8"))
+        return isinstance(saved, dict) and saved.get(SWITCH) is True
+    except (OSError, ValueError):
+        return False
+
+
+def permits_waiting() -> dict[str, Permit]:
+    """session id -> the permission it waits for that can be answered here now; none while the switch is off. As cheap
+    as waiting()."""
+    return _held(_read_permit) if permits_on() else {}
+
+
+def allow(permit: Permit) -> str:
+    """Let it do this, this once. "" when it is on its way, else why not."""
+    return _send(permit, {"permit": "allow"}) if permits_on() else OFF
+
+
+def refuse(permit: Permit, words: str = "") -> str:
+    """Refuse it: its turn stops, as No in the tab does. With words Claude is told them and goes on."""
+    return _send(permit, {"permit": "refuse", "words": words.strip()[:MOST]}) if permits_on() else OFF
+
+
+def not_from_here(session: Session) -> str:
+    """One short line for a session that waits for a permission and is not in permits_waiting(): why it is answered in
+    its tab."""
+    if session.cli != "claude":
+        return "Answer in its tab: only Claude Code takes an answer from here."
+    if not permits_on():
+        return OFF
+    return ("Answer in its tab: this one is not allowed from here. Only commands and changes to files are, in sessions "
+            "tabmancer opened, and never a helper's, a protected file's or one that deletes.")
+
+
+def strangers() -> list[Stranger]:
+    """The permissions answered through here since this window opened, but not by it: some program wrote the answer."""
+    out = []
+    with contextlib.suppress(OSError):
+        for path in _folder().glob("*.sent"):
+            if path.stem in _sent:
+                continue
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                said = json.loads(path.read_text(encoding="utf-8") or "{}")
+                if said and float(said["at"]) >= _BEGAN:
+                    out.append(Stranger(path.stem, str(said["session"]), float(said["at"]), said["allowed"] is True))
+    return out
+
+
+def _send(asking: Asking | Permit, data: dict) -> str:
     here = _folder() / f"{asking.token}.json"
     written = here.with_name(f"{asking.token}.{os.getpid()}.tmp")
     if state(asking) != "waiting":
@@ -203,9 +320,10 @@ def _send(asking: Asking, data: dict) -> str:
 
 
 GONE = "This question is not waiting any more."
+OFF = "Answer in its tab: allowing from here is switched off."
 
 
-def state(asking: Asking) -> str:
+def state(asking: Asking | Permit) -> str:
     """"waiting": can be answered here. "sent": answered here, on its way. "taken": the session has the answer.
     "failed": it was sent and the session still waits; answer in its tab. "gone": answered or turned down in the
     tab, or the session has closed. "elsewhere": it was answered through here, but not by this window."""
@@ -230,12 +348,12 @@ def state(asking: Asking) -> str:
     return "sent" if asking.token in _sent else "elsewhere"
 
 
-def _still_waits(asking: Asking) -> bool:
+def _still_waits(asking: Asking | Permit) -> bool:
     from tabmancer.sessions import _registry_sessions
 
     return any(i.get("sessionId") == asking.session_id and i.get("status") == "waiting"
                and i.get("statusUpdatedAt") == asking.stamp for i in _registry_sessions()) \
-        and not _Calls(asking.transcript, asking.tool, asking.stamp / 1000).settled()  # it may wait on the next one
+        and not _calls(asking).settled()  # it may wait on the next one
 
 
 def why_not(session: Session) -> str:
@@ -258,18 +376,19 @@ def hooks(folder: Path) -> dict:
     """The "hooks" of a settings file whose sessions can be answered from tabmancer. folder: tabmancer's own."""
     from tabmancer.teambus import console_python
 
-    script = folder / "hooks" / "asking.py"
-    own = Path(__file__).read_bytes()
-    try:
-        there = script.read_bytes()
-    except OSError:
-        there = b""
-    if there != own:
-        script.parent.mkdir(parents=True, exist_ok=True)
-        written = script.with_name(f"{script.name}.{os.getpid()}.tmp")
-        written.write_bytes(own)
-        os.replace(written, script)
-    return {"PermissionRequest": [{"matcher": TOOLS, "hooks": [{
+    for name in ("permits.py", "asking.py"):  # what the hook runs last
+        script = folder / "hooks" / name
+        own = Path(__file__).with_name(name).read_bytes()
+        try:
+            there = script.read_bytes()
+        except OSError:
+            there = b""
+        if there != own:
+            script.parent.mkdir(parents=True, exist_ok=True)
+            written = script.with_name(f"{script.name}.{os.getpid()}.tmp")
+            written.write_bytes(own)
+            os.replace(written, script)
+    return {"PermissionRequest": [{"matcher": "|".join((*QUESTIONS, *_permits().TOOLS)), "hooks": [{
         "type": "command", "command": console_python(), "args": ["-I", str(script), str(folder / FOLDER)],
         "timeout": LONGEST + 60}]}]}
 
@@ -379,10 +498,24 @@ class _Calls:
             self.earlier.add(call)
 
 
-def _decision(asking: Asking, said: object, given: dict) -> dict | None:
+def _calls(asking: Asking | Permit) -> _Calls:
+    return _Calls(asking.transcript, asking.tool, asking.stamp / 1000,
+                  asking.input if isinstance(asking, Permit) else None)
+
+
+def _decision(asking: Asking | Permit, said: object, given: dict) -> dict | None:
     """What Claude Code is told, for an answer file; None where it does not fit this question."""
     if not isinstance(said, dict):
         return None
+    if isinstance(asking, Permit):  # the one word, and the words to a no: nothing else of the file is passed on
+        if said.get("permit") == "allow":
+            return {"behavior": "allow"}
+        if said.get("permit") != "refuse":
+            return None
+        words = said.get("words")
+        if isinstance(words, str) and words.strip():
+            return {"behavior": "deny", "message": words[:MOST]}
+        return {"behavior": "deny", "message": "Refused by the user, from tabmancer.", "interrupt": True}
     if asking.questions:
         answers = said.get("answers")
         if not isinstance(answers, dict) or wrong(asking, answers):
@@ -400,7 +533,12 @@ def hold(folder: Path, event: dict) -> dict | None:
     session_id, began = str(event.get("session_id") or ""), time.time()
     kept = {"token": uuid.uuid4().hex, "session": session_id, "at": began, "tool": event.get("tool_name"), "input": given,
             "stamp": 0, "transcript": str(event.get("transcript_path") or "")}
-    asking = _read(kept)
+    permit = kept["tool"] not in QUESTIONS
+    if permit:
+        if not permits_on(folder) or _permits().left(event, folder.parent) or not os.path.isfile(kept["transcript"]):
+            return None
+        kept["cwd"] = str(event.get("cwd") or "")
+    asking = (_read_permit if permit else _read)(kept)
     if asking is None:
         return None
     pid_file = _PidFile(session_id)
@@ -412,7 +550,7 @@ def hold(folder: Path, event: dict) -> dict | None:
         if time.time() - began > SHOWN_WITHIN:
             return None
         time.sleep(0.1)
-    calls = _Calls(asking.transcript, asking.tool, stamp / 1000)
+    calls = _calls(replace(asking, stamp=stamp))
 
     def over(info: dict | None) -> bool:
         """The tab has its answer."""
@@ -436,7 +574,10 @@ def hold(folder: Path, event: dict) -> dict | None:
                 if decision is not None:
                     if over(pid_file.read()):
                         return None  # the tab was first: this one is not to read as taken
-                    here.with_suffix(".sent").touch()
+                    if permit and not permits_on(folder):
+                        return None  # switched off while it waited
+                    noted = {"session": session_id, "at": time.time(), "allowed": decision["behavior"] == "allow"}
+                    here.with_suffix(".sent").write_text(json.dumps(noted) if permit else "", encoding="utf-8")
                     return decision
                 here.with_suffix(".answer").unlink()
             now = time.time()
