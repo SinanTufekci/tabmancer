@@ -56,6 +56,8 @@
   takes no click while rows move, or right after, so a click meant for something else answers nothing.
 - **It moves when something happens, and only then.** A session whose state changed glides to its new place, a team's faces
   go to rows of their own as it opens, a message flies from face to face. With Reduce motion the rows are there at once.
+- **A row's menu is for that row.** Its `Hide` and `Pin` acted on the ticked sessions. On one of several ticked it is for all of
+  them and says how many (`7 ticked sessions`, `Hide 7`); the buttons beside the list go by the same rule.
 - What you read stays where it is when a session comes or goes; the list jumped back to the picked row. It follows the
   pick only while that is in sight.
 - A title or line that is cut is told whole under the pointer, a face in a folded team says whose it is, and a screen reader
