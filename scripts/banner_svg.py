@@ -19,6 +19,7 @@ import itertools
 import math
 import os
 import random
+import re
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -31,6 +32,7 @@ from bit_stage import FPS, MIDDLE, K, Spot, Step, bit, follow, in_air, way
 from bit_vectors import Clock, Pen, Seen, moved, num, row
 from PySide6.QtCore import QPointF
 
+from tabmancer import facemarks
 from tabmancer.desktop import bitair, bitfine, bitpet, faces, look, poses, spacepixels
 from tabmancer.desktop.bitacts import ease, eyes, hang
 from tabmancer.desktop.bitbody import Body
@@ -253,9 +255,12 @@ SMALL = Scene(SPACE, SENT, YOURS, "lead")
 POINT = f'<circle r="7" fill="{look.GROUND}" stroke="#fff" stroke-opacity=".9" stroke-width="1.8"/><circle r="3.2" fill="#fff"/>'  # you
 
 
+SHADES: dict[str, str] = {}  # the heads' gradients, each with its name; a name of their own, or they took Bit's
+
+
 def pictured(draw) -> str:
     """What faces.py draws, as it stands."""
-    pen = Pen({})
+    pen = Pen(SHADES, "bh")
     draw(pen)
     return "".join(bit_vectors.still(s) for s in pen.shapes)
 
@@ -272,17 +277,23 @@ def on_off(clock: Clock, inner: str, times: list[tuple[float, float]], other: bo
     return f'<g visibility="{said[0]}">{clock.steps("visibility", said)}{inner}</g>' if len(set(said)) > 1 else inner if seen[0] else ""
 
 
+def marks(head: Head) -> facemarks.Own:
+    """What it wears of its own, as in Space; but no band over its top, which is a line cut off half way: Pen cuts nothing."""
+    own = facemarks.of(f"shop/{head.name}")
+    return replace(own, top="") if own.top == "band" else own
+
+
 def stands_there(head: Head) -> str:
     """A head with the eyes of its state."""
     at, r = QPointF(0, 0), head.r
-    return (pictured(lambda p: faces.head(p, at, r, head.cli, head.tint, head.state, lead=head.lead))
+    return (pictured(lambda p: faces.head(p, at, r, head.cli, head.tint, head.state, lead=head.lead, own=marks(head)))
             + pictured(lambda p: faces.eyes(p, at, r, head.state)))
 
 
 def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene = SMALL) -> str:
     """A head, its eyes after what it does, on what comes to it, and glad as it is there."""
     at, r = QPointF(0, 0), head.r
-    out = pictured(lambda p: faces.head(p, at, r, head.cli, head.tint, head.state, lead=head.lead))
+    out = pictured(lambda p: faces.head(p, at, r, head.cli, head.tint, head.state, lead=head.lead, own=marks(head)))
     comes = [(m.at + m.long, heads[m.a]) for m in scene.sent if m.b == head.name]
     glad = [(t, t + 1.0) for t, _ in comes]
     looks = [(t - 1.0, t, math.atan2(other.y - head.y, other.x - head.x)) for t, other in comes]
@@ -535,13 +546,14 @@ def without_bit() -> tuple[str, str, str]:
 
 def main(out_path: str | Path, bit_too: bool = True) -> None:
     said, defs, picture = with_bit() if bit_too else without_bit()
+    shades = "".join(re.sub(r"^<(\w+)", rf'<\1 id="{name}"', shade) for shade, name in SHADES.items())
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-labelledby="t d">
 <title id="t">tabmancer</title>
 <desc id="d">{said}</desc>
 <style>@media (prefers-reduced-motion:reduce){{.still{{display:inline!important}}.moving{{display:none!important}}}}</style>
 <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0e11"/><stop offset="1" stop-color="#08080a"/></linearGradient>
 <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#fff" stroke-opacity=".022"/></pattern>
-{defs}</defs>
+{defs}{shades}</defs>
 <rect width="{W}" height="{H}" fill="url(#bg)"/><rect width="{W}" height="{H}" fill="url(#grid)"/>
 {picture}
 </svg>
