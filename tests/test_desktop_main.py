@@ -2613,6 +2613,20 @@ def test_the_ticked_open_from_the_lower_bar_in_space_too(qapp, window, monkeypat
     assert opened == [ticked] and len(ticked) == 2
 
 
+def test_space_hears_where_the_minimap_stands(qapp, window):
+    shown = window()
+    read(qapp, shown)
+    shown.apply_workspace("canvas", save=False)
+    shown.canvas.set_mode("space")
+    shown.resize(1660, 800)
+    qapp.processEvents()
+    small, graph = shown.canvas.minimap_hud, shown.teams.space
+    _, bounds, view = graph.minimap_data()
+    shown.canvas.update_minimap(([(float(n), 0.0, "#4db6a8", True) for n in range(20)], bounds, view))  # many: it is wanted
+    assert small.isVisible() and graph.corner.toRect() == small.geometry()
+    assert small.geometry().topLeft() == graph.mapFrom(shown.canvas, small.pos())  # the two count from the same corner
+
+
 def test_space_counts_every_session_after_live_which_counts_the_open_ones(qapp, window):
     shown = window()
     read(qapp, shown)

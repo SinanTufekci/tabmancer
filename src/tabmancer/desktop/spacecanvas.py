@@ -1696,6 +1696,8 @@ class SpaceCanvas(QWidget):
         # Push asymmetric HUD margins into GraphSpace so aim_fit() centers in the open sky
         if self.mode == "space" and self._teams_space is not None:
             graph = getattr(self._teams_space, "space", None)
+            if graph is not None and hasattr(graph, "set_corner"):
+                graph.set_corner(QRectF(spot) if spot is not None else QRectF())
             if graph is not None and hasattr(graph, "set_hud_margins"):
                 hud_left = (lw + MARGIN * 2) if not self.left_hud.collapsed else 0.0
                 if self.preview_open:

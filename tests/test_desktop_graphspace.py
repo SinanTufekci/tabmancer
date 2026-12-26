@@ -259,6 +259,22 @@ def test_a_click_on_a_dot_picks_its_session_and_one_on_a_team_name_the_team(qapp
 
 
 
+def test_a_teams_name_leaves_the_minimaps_corner_and_the_others_stay(qapp):
+    space, _ = two_teams(qapp)
+    space.grab()
+    before = {team: QRectF(box) for team, box in space.labels.items()}
+    corner = before["shop"].adjusted(-8, -8, 8, 8)
+    others = [team for team, box in before.items() if team != "shop" and not box.intersects(corner)]
+    space.set_corner(corner)
+    space.grab()
+    assert not space.labels["shop"].intersects(corner)
+    assert others and all(space.labels[team] == before[team] for team in others)
+    there = QRectF(space.labels["shop"])
+    space.set_corner(QRectF())  # the minimap gone: no name hops back
+    space.grab()
+    assert space.labels["shop"] == there
+
+
 def two_teams(qapp, size=(640, 420)):
     """shop (four) and docs (two) with a lone session tied to you, settled."""
     lone = G.Member("", "Fix it", state="idle", session="lone-id")

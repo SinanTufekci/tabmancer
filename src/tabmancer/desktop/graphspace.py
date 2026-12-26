@@ -692,6 +692,7 @@ class GraphSpace(Flights, QWidget):
         self.unplaced: set[str] = set()  # new dots with nobody of their team here: at their place once it is known
         self.threads: dict[tuple[str, str], Thread] = {}  # what is said between two teams, as one line (thread_of)
         self.thread_over: tuple[str, str] | None = None  # the one the pointer is on: opened into who talks to whom
+        self.corner = QRectF()  # where the minimap stands, on the screen (set_corner): no team's name goes under it
         self.name_at: dict[str, tuple[float, bool, float]] = {}  # where a name stands (name_over), kept while it is clear
         self.frame_from: QPointF | None = None  # Shift and a drag over the ground: the frame's first corner
         self.frame_to = QPointF()
@@ -1752,6 +1753,16 @@ class GraphSpace(Flights, QWidget):
             if self.fitting and self.space.alive():
                 self.redraw()
 
+    def set_corner(self, box: QRectF) -> None:
+        """Where the minimap stands now (empty: nowhere): the names it lies on look for another place, the others stay."""
+        if box != self.corner:
+            self.corner = QRectF(box)
+            under = [team for team, label in self.labels.items() if label.intersects(box)]
+            for team in under:
+                self.name_at.pop(team, None)
+            if under:
+                self.redraw()
+
     def team_has_closed(self, team: str) -> bool:
         """Whether any alive node in `team` is currently closed or unstarted."""
         return bool(team) and any(n.team == team and not n.live for n in self.space.alive())
@@ -1907,6 +1918,8 @@ class GraphSpace(Flights, QWidget):
             on_x, on_y = self.width() / 2 + (x - self.aim.x) * s, self.view_height() / 2 + (y - self.aim.y) * s
             total, down = 0.0 if 0 <= on_y < self.height() - 18 else 6.0, y + 18 / s
             x += (max(half, min(on_x, self.width() - half)) - on_x) / s if 0 < on_x < self.width() else 0.0  # as spot_of keeps it in
+            if self.corner.intersects(QRectF(on_x - half, on_y - 2, 2 * half, 22)):
+                total += 24.0  # unread there
             for ox, oy, n in there:
                 if abs(ox - x) < half / s + n.radius + 4 / s and oy - n.radius - 6 / s < down and y < oy + n.radius + 3 / s:
                     total += 16.0
