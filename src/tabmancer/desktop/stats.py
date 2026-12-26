@@ -553,7 +553,7 @@ class Elided(QLabel):
         self.colour = colour
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setFont((look.font if mono else look.ui_font)(size, bold))
-        self.setToolTip(words_)
+        self.setToolTip(look.tip(words_))
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
     def minimumSizeHint(self) -> QSize:
@@ -1929,7 +1929,7 @@ class StatsDialog(QDialog):
     def say(self, note: Note) -> None:
         self.note.colour = NOTE_COLOURS.get(note.severity, look.TEXT)
         self.note.setText(note.words)
-        self.note.setToolTip(note.words)
+        self.note.setToolTip(look.tip(note.words))
 
     def _resolve_queued_project(self) -> None:
         if self._queued_project_step and self.projects and self._queued_project is None:

@@ -392,7 +392,7 @@ class AnswerCard(GlassCard):
         waits, q, asked = self.state == "waiting", self.question(), self.asking
         words = self.said or OVER.get(self.state) or ("Sending…" if self.state == "sent" else "")
         self.line.setText(words)
-        self.line.setToolTip(words)
+        self.line.setToolTip(look.tip(words))
         if self.go is not None:
             if asked.plan:  # words of yours never go lost in an OK
                 change = bool(self.draft().words.strip())

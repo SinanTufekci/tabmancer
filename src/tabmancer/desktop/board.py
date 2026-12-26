@@ -280,7 +280,7 @@ class Column(QWidget):
         if event.type() == QEvent.Type.ToolTip:
             card = self.at(QPointF(event.pos()))
             if card is not None:
-                QToolTip.showText(event.globalPos(), card.tip, self)
+                QToolTip.showText(event.globalPos(), look.tip(card.tip), self)
             else:
                 QToolTip.hideText()
             return True

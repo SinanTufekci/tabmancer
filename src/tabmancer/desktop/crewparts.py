@@ -228,7 +228,7 @@ class Painted(QWidget):
             key = self.place(QPointF(event.pos()))
             words = self.tips.get(key) or self.tips.get(key.partition("=")[0], "") or self.toolTip()
             if words:
-                QToolTip.showText(event.globalPos(), words, self)
+                QToolTip.showText(event.globalPos(), look.tip(words), self)
             else:
                 QToolTip.hideText()
             return True

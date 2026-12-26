@@ -238,7 +238,7 @@ class Lanes(QWidget):
         if event.type() == QEvent.Type.ToolTip:
             tip = self.tip_at(event.position() if hasattr(event, "position") else QPointF(event.pos()))
             if tip:
-                QToolTip.showText(event.globalPos(), tip, self)
+                QToolTip.showText(event.globalPos(), look.tip(tip), self)
             else:
                 QToolTip.hideText()
                 event.ignore()

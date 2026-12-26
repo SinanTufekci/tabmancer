@@ -190,7 +190,7 @@ class MemberCard(QFrame):
         self.facts.setText(facts)
         self.facts.setVisible(bool(facts))
         self.last.setText(last_words(member, colours))
-        self.last.setToolTip(member.last.text if member.last else "")
+        self.last.setToolTip(look.tip(member.last.text) if member.last else "")
 
 
 class HourChart(QWidget):

@@ -14,7 +14,7 @@ import sys
 from dataclasses import astuple, dataclass
 from html import escape
 
-from PySide6.QtGui import QColor, QFont, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase, Qt
 
 from .. import palette
 
@@ -138,6 +138,12 @@ def styled(words: str, style: str = "", default: str = TEXT, mono: bool = False)
            + (f"font-family:'{mono_family()}';" if mono else ""))
     text = SPACES.sub("&nbsp;", escape(words)).replace("\n", "<br>")
     return f'<span style="{css}">{text}</span>'
+
+
+def tip(words: str) -> str:
+    """Words for a tip, as they are: Qt reads a tip with a tag in it ("Fix the <div> layout") as HTML, and the tag is
+    gone."""
+    return f"<p>{escape(words).replace(chr(10), '<br>')}</p>" if Qt.mightBeRichText(words) else words
 
 
 def percent_colour(percent: float) -> str:

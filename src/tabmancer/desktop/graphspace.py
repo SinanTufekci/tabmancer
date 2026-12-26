@@ -3068,7 +3068,7 @@ class GraphSpace(Flights, QWidget):
             self.redraw()
         self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team or tied
                        else Qt.CursorShape.ArrowCursor)
-        tip = f"{question(asker.asks) or 'It asks you something'}\nClick to answer" if asker else LINK_TIP if tied else ""
+        tip = look.tip(f"{question(asker.asks) or 'It asks you something'}\nClick to answer") if asker else LINK_TIP if tied else ""
         if self.toolTip() != tip:
             self.setToolTip(tip)
 

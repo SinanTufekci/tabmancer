@@ -20,7 +20,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, Qt, QTextDocument
 from PySide6.QtWidgets import QApplication
 
 from tabmancer.desktop import look
@@ -208,3 +208,14 @@ def test_wherever_qts_application_is_made_its_days_are_english():
                 made += 1
                 assert after.strip() == "look.english_days()", f"{file.name}: {row.strip()}"
     assert made == 2
+
+
+@pytest.mark.parametrize("words", ["Fix the <div> layout", "<b>bold</b> it is\nand a second line", "a < b", "List<String> & more", "plain"])
+def test_a_tip_says_the_words_as_they_are_also_with_a_tag_in_them(qapp, words):
+    label = QTextDocument()
+    shown = look.tip(words)
+    if not Qt.mightBeRichText(shown):
+        assert shown == words
+        return
+    label.setHtml(shown)
+    assert label.toPlainText() == words

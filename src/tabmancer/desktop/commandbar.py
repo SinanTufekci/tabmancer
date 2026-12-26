@@ -170,7 +170,7 @@ class CommandBar(QFrame):
         for command in self.shown:
             item = QListWidgetItem(command.words)
             item.setData(COMMAND, command)
-            item.setToolTip(command.why or command.said)
+            item.setToolTip(look.tip(command.why or command.said))
             self.rows.addItem(item)
         if self.shown:
             self.rows.setCurrentRow(0)

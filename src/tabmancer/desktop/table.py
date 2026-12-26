@@ -740,7 +740,7 @@ class Table(QTreeView):
             elif index.isValid() and index.row() < len(self.drawn):
                 words, place = listdraw.hint(self.drawn[index.row()], self.box(index.row()), self.see(), QPointF(event.pos()))
             if words:
-                QToolTip.showText(event.globalPos(), words, self.viewport(), place)
+                QToolTip.showText(event.globalPos(), look.tip(words), self.viewport(), place)
             else:
                 QToolTip.hideText()
             return True

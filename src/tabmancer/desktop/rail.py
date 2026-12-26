@@ -219,9 +219,9 @@ class ProjectList(QWidget):
         if event.type() == QEvent.Type.ToolTip:
             index = self.row_at(event.pos().y())
             if one := self.face_at(QPointF(event.pos())):
-                QToolTip.showText(event.globalPos(), self.face_tip(one), self)
+                QToolTip.showText(event.globalPos(), look.tip(self.face_tip(one)), self)
             elif index is not None:
-                QToolTip.showText(event.globalPos(), self.tip(self.rows[index]), self)
+                QToolTip.showText(event.globalPos(), look.tip(self.tip(self.rows[index])), self)
             else:
                 QToolTip.hideText()
             return True
@@ -700,7 +700,7 @@ class WeekChart(QWidget):
     def event(self, event) -> bool:
         if event.type() == QEvent.Type.ToolTip:
             if words := self.tip_at(QPointF(event.pos())):
-                QToolTip.showText(event.globalPos(), words, self)
+                QToolTip.showText(event.globalPos(), look.tip(words), self)
             else:
                 QToolTip.hideText()
             return True

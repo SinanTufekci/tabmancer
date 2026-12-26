@@ -940,7 +940,7 @@ class NextRows(QWidget):
     def hover(self, k: int) -> None:
         if k != self.hovered:
             self.hovered = k
-            self.setToolTip((self.items[k].tooltip or f"{self.items[k].title}\n{self.items[k].subtitle}") if k >= 0 else "")
+            self.setToolTip(look.tip(self.items[k].tooltip or f"{self.items[k].title}\n{self.items[k].subtitle}") if k >= 0 else "")
             self.update()
 
     def mouseReleaseEvent(self, event) -> None:
@@ -1721,7 +1721,7 @@ class NodeActionPill(GlassCard):
         asks = ground.asks or words.startswith("? ")
         shown = QFontMetrics(self.status_lbl.font()).elidedText(words, Qt.TextElideMode.ElideRight, 216)
         self.status_lbl.setText(shown)
-        self.status_lbl.setToolTip(words)
+        self.status_lbl.setToolTip(look.tip(words))
         self.status_lbl.setStyleSheet(f"QLabel {{ background: transparent; border: none; color: {'#ffb3b0' if asks else look.MUTED};"
                                       " padding: 0px 4px; }")
         told = ground.told or words.split(" · ")[0].casefold() in ground.says.casefold()
