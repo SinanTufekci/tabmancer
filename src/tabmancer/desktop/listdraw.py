@@ -136,6 +136,7 @@ class Seat:
     at: QPointF
     r: float
     name: float = 0.0
+    mark: str = ""  # why it stopped, for its sign (Row.mark)
 
 
 def strip(row: Row, box: QRectF, columns: Columns) -> tuple[list[Seat], int]:
@@ -157,7 +158,7 @@ def strip(row: Row, box: QRectF, columns: Columns) -> tuple[list[Seat], int]:
             apart = min((abs(n - other) for other in named if other != n), default=len(kept)) * slot
             long = min(apart - 5, 2 * (x - title.left) + 8, 2 * (title.left + title.width - 8 - x))
         seats.append(Seat(heads[i].session or f"{row.team}/{heads[i].name}", heads[i], QPointF(x, y),
-                          min(STRIP_R, slot * 0.27 + 1.5), long if long >= NAME_LEAST else 0.0))
+                          min(STRIP_R, slot * 0.27 + 1.5), long if long >= NAME_LEAST else 0.0, row.mark))
     return seats, len(heads) - fits
 
 
@@ -172,7 +173,7 @@ def seats(row: Row, box: QRectF, columns: Columns) -> list[Seat]:
     mid = (first + second) / 2 + (1.5 if second == first else -0.75)  # beside one line: the middle of its letters
     r = EARLY_R if not row.opened else MEMBER_R if member else LONE_R
     return [Seat(row.key, Head(row.member, row.state, row.cli, row.key, row.lead, row.opened),
-                 QPointF(columns.face + (8 if member else 0), mid), r)]
+                 QPointF(columns.face + (8 if member else 0), mid), r, mark=row.mark)]
 
 
 def box_of(row: Row, box: QRectF) -> QRectF | None:
@@ -556,22 +557,21 @@ def reach_of(seat: Seat) -> tuple[float, float]:
     return faces.ring_at(seat.r, seat.head.cli, size), size * 1.05
 
 
-def draw_round(p: QPainter, seat: Seat, mark: str = "", alpha: float = 1.0) -> None:
-    """What stands still round a face: its ring where that does not turn, else the track under it; its sign."""
+def draw_round(p: QPainter, seat: Seat, alpha: float = 1.0) -> None:
+    """What stands still round a face: its ring where that does not turn, else the track under it."""
     head = seat.head
     if not head.opened or head.state == "idle":
         return
     reach, size = reach_of(seat)
     draw = faces.track if head.state in faces.TURNING else faces.ring
     draw(p, seat.at, reach, head.state, 255 * alpha, size=size, cli=head.cli)
-    if head.state in ("needs", "waiting", "stopped", "aside"):
-        faces.badge(p, seat.at, seat.r, head.state, mark, 255 * alpha, size, cli=head.cli)
 
 
 def draw_face(p: QPainter, seat: Seat, tint: str, now: float | None = None, *, q: Pose | None = None, awake: bool = False,
-              alpha: float = 1.0, before: str = "", since: float = 99.0) -> None:
-    """The face, and its ring where that turns: what a beat draws again. now, q: the moment and how it holds itself then
-    (None: it stands still). awake: a closed one that is ticked, to be opened. before: the state it had, since seconds ago."""
+              alpha: float = 1.0, before: str = "", since: float = 99.0, sign: bool = True) -> None:
+    """The face, its ring where that turns, and its sign over what it wears: what a beat draws again. now, q: the moment and
+    how it holds itself then (None: it stands still). awake: a closed one that is ticked, to be opened. before: the state it
+    had, since seconds ago."""
     head, at, r, full = seat.head, seat.at, seat.r, 255.0 * alpha
     if not head.opened and not awake:
         faces.closed(p, at, r, head.cli, tint, full, seen=r, lead=head.lead, key=seat.key)
@@ -583,6 +583,8 @@ def draw_face(p: QPainter, seat: Seat, tint: str, now: float | None = None, *, q
     if not faces.head(p, at, r, head.cli, tint, state, full, lead=head.lead, seen=r, q=q, before=before,
                       part=clamp(since / 0.4), key=seat.key):
         faces.eyes(p, at, r, state, full, key=seat.key, now=now, seen=r, q=q, before=before, since=since)
+    if sign and head.opened and state in ("needs", "waiting", "stopped", "aside"):
+        faces.badge(p, at, r, state, seat.mark, full, reach_of(seat)[1], cli=head.cli)
 
 
 def draw_faces(p: QPainter, row: Row, box: QRectF, see: See, now: float | None = None) -> None:

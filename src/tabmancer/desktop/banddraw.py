@@ -158,12 +158,12 @@ def seats(band: Band, box: QRectF, at: Places) -> list[Seat]:
     if not band.team:
         begin = lone_side(band, at)[0]
         head = Head("", row.state, row.cli, row.key, False, row.opened)
-        return [Seat(row.key, head, QPointF(begin + FACE_X, top + 25 + at.over), 12.0, 0)]
+        return [Seat(row.key, head, QPointF(begin + FACE_X, top + 25 + at.over), 12.0, 0, row.mark)]
     who = crew(band, at)
-    out = [Seat(head.session, head, QPointF(at.waiting[0] + FACE_X, top + y + 18), 12.0, 0) for head, y in who.waits]
+    out = [Seat(head.session, head, QPointF(at.waiting[0] + FACE_X, top + y + 18), 12.0, 0, row.mark) for head, y in who.waits]
     for n, head in enumerate(who.rest):
         spot = QPointF(at.open[0] + at.slot * (n % who.a_row) + 22, top + at.over + 24 + UNDER * (n // who.a_row))
-        out.append(Seat(head.session or f"{row.team}/{head.name}", head, spot, 11.0, at.slot - 4))
+        out.append(Seat(head.session or f"{row.team}/{head.name}", head, spot, 11.0, at.slot - 4, row.mark))
     return out
 
 
@@ -367,7 +367,7 @@ def card_seats(band: Band, box: QRectF) -> list[Seat]:
     row = band.row
     lead = next((head for head in row.heads if head.lead), row.heads[0] if row.heads else None) if band.team else None
     head = lead or Head("", row.state, row.cli, row.key, False, row.opened)
-    return [Seat(head.session or row.key, head, QPointF(box.left() + 25, box.top() + 26), 10.0, 0)]
+    return [Seat(head.session or row.key, head, QPointF(box.left() + 25, box.top() + 26), 10.0, 0, row.mark)]
 
 
 def draw_card(p: QPainter, band: Band, box: QRectF, *, picked: bool = False, hovered: bool = False) -> None:

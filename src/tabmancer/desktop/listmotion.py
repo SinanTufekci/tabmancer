@@ -145,7 +145,7 @@ def _turning(p: QPainter, on: Glide, u: float, rows: Sequence[Row], tops: Sequen
                 face(p, goal, one, v)
                 continue
             at = QPointF(between(seat.at.x(), goal.at.x(), v), between(seat.at.y(), goal.at.y(), v ** 0.8))
-            face(p, Seat(goal.key, goal.head, at, between(seat.r, goal.r, v)), one, 1.0)
+            face(p, Seat(goal.key, goal.head, at, between(seat.r, goal.r, v), mark=goal.mark), one, 1.0)
     for seat in side.values():  # it has no row of its own
         if f < 0.5:
             face(p, seat, closed, 1 - 2 * f)
