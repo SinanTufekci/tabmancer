@@ -77,6 +77,19 @@ def test_its_tail_ends_at_bits_face_whichever_side_it_stands(speech):
     assert speech.side == "left" and speech.stands.right() < over.left() and tip.x() > speech.stands.right() - 2
 
 
+@pytest.mark.parametrize("card", [QRect(440, 200, 300, 80), QRect(160, 200, 240, 80), QRect(250, 180, 320, 110)])
+def test_it_keeps_off_the_updates_card_which_is_drawn_over_it(speech, host, card):
+    there = QWidget(host, objectName=bitspeech.UPDATE_CARD)
+    there.setGeometry(card)
+    over = bit(400, 300)
+    speech.say("Two of the maps team have finished", look.TEXT, over)
+    assert speech.stands.intersects(card)  # a card that is not shown is in nobody's way
+    there.show()
+    speech.say("Two of the maps team have finished", look.TEXT, over)
+    assert not speech.stands.intersects(card) and host.rect().contains(speech.stands)
+    assert over.contains((speech.tip() + QPointF(speech.pos())).toPoint())  # and still points at Bit
+
+
 def test_at_a_seat_with_no_bit_there_its_tail_stops_short(speech):
     over = bit(400, 300)
     speech.say("Undone: ring.", look.TEXT, over, face=False)
