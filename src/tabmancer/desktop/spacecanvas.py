@@ -33,7 +33,8 @@ from PySide6.QtWidgets import (
 
 from .. import clis
 from .. import viewmodel as VM
-from . import bitpet, faces, look, signs
+from . import bars, bitpet, faces, look, signs
+from .barstrip import Strip
 from .panelparts import Act, Face, draw_face, write
 from .panelslide import Slide
 from .rail import COUNTING, Rail
@@ -1936,7 +1937,8 @@ class SpaceCanvas(QWidget):
     team_start_requested = Signal(str)
     menu_requested = Signal()
     clear_filters_requested = Signal()
-    accounts_requested = Signal()
+    untick_requested = Signal()
+    open_ticked_requested = Signal()
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1968,11 +1970,11 @@ class SpaceCanvas(QWidget):
 
         # Floating frosted-glass HUD overlays (with Bit roofs!)
         self.left_hud = LeftHud(accent, self)
-        self.top_hud = TopHud(accent, self)
         self.activity_hud = ActivityHud(accent, self)
         self.right_hud = RightHud(accent, self)
-        self.bottom_hud = BottomHud(accent, self)
-        self.zoom_hud = ZoomHud(self)
+        self.bottom_hud = bars.Dock(self)
+        self.top_hud = bars.Top(accent, self.bottom_hud, self)
+        self.zoom_hud = bars.Zoom(self)
         self.minimap_hud = MinimapHud(accent, self)
         self.action_pill = NodeActionPill(accent, self)
         self.many_hud = ManyHud(accent, self)
@@ -1992,10 +1994,12 @@ class SpaceCanvas(QWidget):
         self.top_hud.open_clicked.connect(self.open_clicked)
         self.top_hud.menu_clicked.connect(self.menu_requested)
         self.top_hud.filter_clear_clicked.connect(self.clear_filters_requested)
-        self.top_hud.accounts_clicked.connect(self.accounts_requested)
+        self.top_hud.untick_clicked.connect(self.untick_requested)
+        self.top_hud.ticked_clicked.connect(self.open_ticked_requested)
         self.top_hud.usage_clicked.connect(self.stats_requested)
         self.top_hud.layout_changed.connect(self.layout_huds)
         self.bottom_hud.stats.connect(self.stats_requested)
+        self.bottom_hud.resized.connect(self.layout_huds)
         self.right_hud.closed.connect(self.close_preview)
         self.action_pill.hover_changed.connect(self._on_pill_hover_changed)
 
@@ -2022,8 +2026,8 @@ class SpaceCanvas(QWidget):
 
     def panels(self) -> list[QRect]:
         """What lies over the space now, on the screen: the panels, the actions at a head, the open question."""
-        return [QRect(card.mapToGlobal(QPoint(0, 0)), card.size())
-                for card in self.findChildren(GlassCard, options=Qt.FindChildOption.FindDirectChildrenOnly) if card.isVisible()]
+        return [QRect(card.mapToGlobal(QPoint(0, 0)), card.size()) for kind in (GlassCard, Strip)
+                for card in self.findChildren(kind, options=Qt.FindChildOption.FindDirectChildrenOnly) if card.isVisible()]
 
     def attach(self, teams_space: QWidget, sessions_shown: QWidget, rail_widget: QWidget,
                tokens_widget: QWidget, drawer_widget: QWidget) -> None:
@@ -2047,9 +2051,7 @@ class SpaceCanvas(QWidget):
         self.mode = mode
         self.stage.setCurrentWidget(self.space_page if mode == "space" else self.list_page)
         self.top_hud.set_mode(mode)
-        self.bottom_hud.physics_btn.setVisible(mode == "space")
         self.zoom_hud.setVisible(mode == "space")
-        self.bottom_hud.adjustSize()
         if mode != "space":
             self.action_pill.hide()
             self.minimap_hud.hide()
@@ -2061,15 +2063,6 @@ class SpaceCanvas(QWidget):
         if wanted != self._minimap_wanted:
             self._minimap_wanted = wanted
             self.layout_huds()
-
-    def set_filter_pill(self, text: str) -> None:
-        self.top_hud.set_filter_pill(text)
-
-    def set_account_html(self, html: str, tip: str = "") -> None:
-        self.top_hud.set_account_html(html, tip=tip)
-
-    def set_usage_html(self, html: str, tip: str = "") -> None:
-        self.top_hud.set_usage_html(html, tip=tip)
 
     def show_node_actions(self, team: str, session_id: str, anchor: QPoint, *, live: bool, context: float,
                           can_unlink: bool = False, can_introduce: bool = False, pinned: bool = False,
@@ -2131,6 +2124,9 @@ class SpaceCanvas(QWidget):
 
         def place(widget: QWidget, rect: QRect) -> None:
             nonlocal changed
+            if isinstance(widget, Strip):  # it knows how wide it is, and grows from the side it stands at
+                widget.stand({-1: rect.left(), 0: rect.center().x(), 1: rect.right() + 1}[widget.side], rect.y())
+                return
             slide = self.slides.get(widget)
             if slide is None:
                 if widget.geometry() != rect:
@@ -2155,13 +2151,10 @@ class SpaceCanvas(QWidget):
                 widget.setVisible(visible)
                 changed = True
 
-        # Top HUD (unified chrome: Menu + filter pill | live status + Space|List + Search | Accounts/Usage)
+        # The three islands on top: how it is, the views, the limits (they share the width among themselves)
         self.top_hud.fit_budget(max(240, w - MARGIN * 2))
-        tw = min(w - MARGIN * 2, self.top_hud.sizeHint().width() + 6)
-        th = 36
-        top_rect = QRect(max(MARGIN, (w - tw) // 2), 10, tw, th)
-        place(self.top_hud, top_rect)
-        top_band = top_rect.adjusted(-4, 0, 4, 0)
+        limits = self.top_hud.right
+        right_from = max(SKY_TOP, 10 + limits.tall + 10) if self.top_hud.rows else SKY_TOP
 
         # Left HUD (starts at SKY_TOP so Bit has a real sky runway above it!)
         if self.left_hud.collapsed:
@@ -2172,15 +2165,14 @@ class SpaceCanvas(QWidget):
             lh = self.left_hud.fit(max(240, h - SKY_TOP - 76), lw)
         left_rect = QRect(MARGIN, SKY_TOP, lw, lh)
         place(self.left_hud, left_rect)
-        left_room = max(0, min(lw, top_band.left() - left_rect.left()))
         self.left_hud.setProperty(bitpet.ROOM_LEFT, 0)
-        self.left_hud.setProperty(bitpet.ROOM_RIGHT, left_room)
+        self.left_hud.setProperty(bitpet.ROOM_RIGHT, 0)  # an island stands over its roof: no floor for Bit
 
         # Top-Right Up Next Activity HUD (y=SKY_TOP Bit runway!); while the inspector is open one line each, over it
         aw, act_rect = 0, QRect()
         rw = min(RIGHT_WIDTH, max(296, int(w * 0.30))) if self.preview_open else 0
-        right_top = SKY_TOP
-        room = h - SKY_TOP - 76  # the right column's height
+        right_top = right_from
+        room = h - right_from - 76  # the right column's height
         if self.mode == "space" and (not self.preview_open or room - 42 >= LEAST_INSPECTOR - 72):
             up = self.activity_hud
             up.set_low(self.preview_open)
@@ -2190,14 +2182,13 @@ class SpaceCanvas(QWidget):
                 aw, ah = up.folded_width(), 34
             else:
                 aw = rw or min(ACTIVITY_WIDTH, max(244, int(w * 0.24)))
-                ah = min(max(126, h - SKY_TOP - 110), up.expanded.sizeHint().height())
-            act_rect = QRect(w - aw - MARGIN, SKY_TOP, aw, ah)
+                ah = min(max(126, h - right_from - 110), up.expanded.sizeHint().height())
+            act_rect = QRect(w - aw - MARGIN, right_from, aw, ah)
             place(self.activity_hud, act_rect)
             show_if(self.activity_hud, True)
             if self.preview_open:
                 right_top = act_rect.bottom() + 1 + 8
-            act_left = max(0, min(aw, top_band.right() + 1 - act_rect.left()))
-            self.activity_hud.setProperty(bitpet.ROOM_LEFT, act_left)
+            self.activity_hud.setProperty(bitpet.ROOM_LEFT, aw)
             self.activity_hud.setProperty(bitpet.ROOM_RIGHT, aw)
         else:
             show_if(self.activity_hud, False)
@@ -2207,13 +2198,12 @@ class SpaceCanvas(QWidget):
             rh = max(260, h - right_top - 76)
             right_rect = QRect(w - rw - MARGIN, right_top, rw, rh)
             place(self.right_hud, right_rect)
-            right_left = max(0, min(rw, top_band.right() + 1 - right_rect.left()))
-            self.right_hud.setProperty(bitpet.ROOM_LEFT, right_left)
+            self.right_hud.setProperty(bitpet.ROOM_LEFT, 0)
             # Up next stands on it: Bit has the room beside that alone
-            self.right_hud.setProperty(bitpet.ROOM_RIGHT, rw if right_top == SKY_TOP else max(right_left, rw - aw - 8))
+            self.right_hud.setProperty(bitpet.ROOM_RIGHT, 0 if right_top == right_from else max(0, rw - aw - 8))
 
         # Bottom action bar (wide central Bit runway!)
-        bw = min(w - MARGIN * 2, self.bottom_hud.sizeHint().width() + 6)
+        bw = min(w - MARGIN * 2, self.bottom_hud.sizeHint().width())
         bh = 38
         bx = max(MARGIN, (w - bw) // 2)
         place(self.bottom_hud, QRect(bx, h - bh - MARGIN, bw, bh))
@@ -2228,7 +2218,7 @@ class SpaceCanvas(QWidget):
         if self.mode == "space":
             beside = w - (bx + bw + 10) - MARGIN
             if beside > 0 and self.zoom_hud.fit_budget(beside):
-                zw = self.zoom_hud.sizeHint().width() + 6
+                zw = round(bars.wide(self.zoom_hud.parts))
                 zh = 36
                 zx = w - zw - MARGIN
                 show_if(self.zoom_hud, True)
@@ -2256,14 +2246,14 @@ class SpaceCanvas(QWidget):
         if self.mode == "space" and self._minimap_wanted:
             mw, mh = self.minimap_hud.width(), self.minimap_hud.height()
             my = h - mh - MARGIN - 1
-            taken = [left_rect, top_rect, QRect(bx, h - bh - MARGIN, bw, bh)]
+            taken = [left_rect, QRect(bx, h - bh - MARGIN, bw, bh)]
             if self.activity_hud.isVisibleTo(self):
                 taken.append(act_rect)
             if rw:
                 taken.append(right_rect)
             over = 0  # on the right it stands over the zoom
             if self.zoom_hud.isVisibleTo(self):
-                taken.append(self.zoom_hud.geometry())
+                taken.append(QRect(zx, h - zh - MARGIN - 1, zw, zh))
                 over = self.zoom_hud.height() + 8
             if self.many_hud.count:
                 taken.append(self.many_hud.geometry())
@@ -2292,7 +2282,7 @@ class SpaceCanvas(QWidget):
         # List page padding so table frames cleanly between HUDs (clearing collapsed LeftHud pill too)
         if self.mode == "list":
             left_pad = (lw + MARGIN * 2) if not self.left_hud.collapsed else MARGIN
-            top_pad = (SKY_TOP + lh + 8) if self.left_hud.collapsed else SKY_TOP
+            top_pad = (SKY_TOP + lh + 8) if self.left_hud.collapsed else right_from
             right_pad = (rw + MARGIN * 2) if self.preview_open else MARGIN
             cur_m = self.list_layout.contentsMargins()
             if (cur_m.left(), cur_m.top(), cur_m.right(), cur_m.bottom()) != (left_pad, top_pad, right_pad, bh + MARGIN * 2):
@@ -2300,7 +2290,7 @@ class SpaceCanvas(QWidget):
                 changed = True
 
         if changed:
-            for hud in (self.left_hud, self.top_hud, self.activity_hud, self.right_hud, self.bottom_hud,
+            for hud in (self.left_hud, self.top_hud, self.top_hud.left, self.top_hud.right, self.activity_hud, self.right_hud, self.bottom_hud,
                         self.zoom_hud, self.minimap_hud, self.many_hud, self.action_pill):
                 if hud.isVisible():
                     hud.raise_()

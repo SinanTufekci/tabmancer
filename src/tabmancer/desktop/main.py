@@ -144,6 +144,7 @@ from . import (
     icon,
     jobmenu,
     limit,
+    limitrows,
     listdraw,
     look,
     newsession,
@@ -816,8 +817,9 @@ class MainWindow(QMainWindow):
         self.canvas.list_view_requested.connect(self.pick_view)
         self.canvas.team_start_requested.connect(self._start_team_by_name)
         self.canvas.menu_requested.connect(self.open_canvas_menu)
-        self.canvas.clear_filters_requested.connect(self.clear_pill)
-        self.canvas.accounts_requested.connect(self.accounts_key)
+        self.canvas.clear_filters_requested.connect(self.clear_filters)
+        self.canvas.untick_requested.connect(self.untick_all)
+        self.canvas.open_ticked_requested.connect(self.open_ticked)
         self.canvas.top_hud.limit_clicked.connect(self.continue_key)
         self.canvas.top_hud.scope_toggled.connect(self.canvas_scope_changed)
         self.canvas.top_hud.search_changed.connect(self.words_changed)
@@ -829,7 +831,7 @@ class MainWindow(QMainWindow):
         self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
         self.canvas.bottom_hud.new_team.connect(self.new_team)
         self.canvas.bottom_hud.search.connect(self.find_words)
-        self.canvas.bottom_hud.physics.connect(self.open_canvas_physics)
+        self.canvas.zoom_hud.physics.connect(self.open_canvas_physics)
         self.canvas.bottom_hud.wrapped.connect(self.wrapped_key)
         self.canvas.zoom_hud.zoom_in.connect(self.canvas_zoom_in)
         self.canvas.zoom_hud.zoom_out.connect(self.canvas_zoom_out)
@@ -1889,9 +1891,20 @@ class MainWindow(QMainWindow):
         shown = "  ·  ".join(parts)
         if shown != self.pills.text():
             self.pills.setText(shown)
-            if hasattr(self, "canvas"):
-                self.canvas.set_filter_pill(shown)
             self.fit_accounts()
+        if hasattr(self, "canvas"):
+            narrowed = " · ".join(part.split(" · ")[0] for part in parts[:len(parts) - bool(self.selected)])
+            self.canvas.top_hud.set_chosen(narrowed, len(self.selected), self.ticks_tip())
+
+    def ticks_tip(self) -> str:
+        """Over how many are ticked: which they are, and what a click does."""
+        if not self.selected or self.snap is None:
+            return ""
+        names = [s.title or s.project for sid in self.selected if (s := self.snap.sessions.get(sid)) is not None]
+        some = [actions.clip(name, 48) for name in sorted(names, key=str.casefold)[:8]]
+        more = [f"and {len(names) - len(some)} more"] if len(names) > len(some) else []
+        since = " They were open at the last shutdown." if self.selected <= self.preselected else ""
+        return "\n".join((f"Opens them, each in a tab.{since}", *some, *more))
 
     def set_project(self, key: str) -> None:
         """A click on the rail: only that project's sessions, or every project again; in Canvas Space,
@@ -2018,7 +2031,11 @@ class MainWindow(QMainWindow):
         (never both at once: the ticks may be a choice of yours, made one by one)."""
         if self.narrowed():
             self.clear_filters()
-        elif self.selected:
+        else:
+            self.untick_all()
+
+    def untick_all(self) -> None:
+        if self.selected:
             self.flip(set(self.selected))
 
     def index_words(self) -> None:
@@ -2054,10 +2071,11 @@ class MainWindow(QMainWindow):
         self.info.setText(info)
         self.info.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
         self.info.setToolTip(info)
-        usage_html = parts_html(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first))
-        self.usage.setText(usage_html)
+        self.usage.setText(parts_html(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first)))
         if hasattr(self, "canvas"):
-            self.canvas.set_usage_html(usage_html, "Click to open Stats (u)")
+            who = next((a for a in snap.accounts if a.cli == "claude"), None)
+            self.canvas.top_hud.set_limits(limitrows.rows(snap.limits, snap.agy_bar, self.agy_first, clis.enabled()),
+                                           accounts.words(who, 80) if who is not None else "")
         self.fit_accounts()
 
     def fit_accounts(self) -> None:
@@ -2082,8 +2100,6 @@ class MainWindow(QMainWindow):
         shown = parts_html(parts, mono=look.an_email)  # its email an id: mono
         if shown != self.account.text():
             self.account.setText(shown)
-        if hasattr(self, "canvas"):
-            self.canvas.set_account_html(shown, "Click to manage accounts (A)")
 
     def show_bit(self) -> None:
         """Bit's words at rest: who acts. This window once it holds the lock; else another dashboard when the last
@@ -2950,12 +2966,21 @@ class MainWindow(QMainWindow):
         elif not ticks and chosen[0].status is Status.RUNNING:
             self.opener.go_to(chosen[0])
         else:
-            for item in chosen:
-                warn = actions.resume_account_warning(item)
-                if warn:
-                    self.say_note(warn, 8, "warning")
-                    break
-            self.opener.open(chosen, snap)
+            self.open_all(chosen, snap)
+
+    def open_all(self, chosen: list[Session], snap: DashSnapshot) -> None:
+        for item in chosen:
+            warn = actions.resume_account_warning(item)
+            if warn:
+                self.say_note(warn, 8, "warning")
+                break
+        self.opener.open(chosen, snap)
+
+    def open_ticked(self) -> None:
+        """A click on how many are ticked, in Space too, where Enter is about the head: every one of them opens."""
+        snap = self.snap
+        if snap is not None and (chosen := [s for s in snap.sessions.values() if s.session_id in self.selected]):
+            self.open_all(chosen, snap)
 
     def took_open(self, opened) -> None:
         """What an Enter came to (actions.Opened): the ones opened, or open already, unticked; said (the
@@ -3654,9 +3679,6 @@ class MainWindow(QMainWindow):
             left_col, tok_fold = frame.load_canvas_prefs()
             self.canvas.left_hud.set_collapsed(left_col)
             self.canvas.left_hud.set_tokens_folded(tok_fold)
-            self.canvas.set_filter_pill(self.pills.text())
-            self.canvas.set_usage_html(self.usage.text(), "Click to open Stats (u)")
-            self.canvas.set_account_html(self.account.text(), "Click to manage accounts (A)")
             self.canvas.show()
             self.canvas.layout_huds()
             self.sync_canvas_hud()
@@ -3887,7 +3909,9 @@ class MainWindow(QMainWindow):
         limited = sum(1 for s in shown if VM.at_limit(s) or s.status is Status.LIMIT)
         self.canvas.left_hud.set_summary(projects, self.token_panel.count, waiting=waiting,
                                          summary=self.token_panel.summary)
-        self.canvas.top_hud.set_counts(waiting, open_now, limited, len(shown))
+        crew = sorted((s for s in shown if VM.needs_attention(s)), key=VM.in_turn)[:5] if snap is not None else []
+        self.canvas.top_hud.set_counts(waiting, open_now, limited, len(shown), [
+            face for s in crew for face in panelpeople.faces_for(self.teams.space, snap, s.session_id)])
         self.canvas.zoom_hud.set_percent(self.teams.space.zoom_percent())
         if snap is not None:
             items: list[ActivityItem] = []
@@ -4619,7 +4643,7 @@ class MainWindow(QMainWindow):
             )
             self.teams.tuner.changed.connect(self.teams.space.tune)
             self.teams.tuner.cluster_changed.connect(self.teams.space.set_cluster_projects)
-        self.teams.tuner.open_under(self.canvas.bottom_hud.physics_btn, prefer_above=True)
+        self.teams.tuner.open_under(self.canvas.zoom_hud.physics_btn, prefer_above=True)
 
     def reset_layout(self) -> None:
         if self.workspace_mode == "canvas":
