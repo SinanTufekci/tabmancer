@@ -23,7 +23,7 @@ def home(tmp_path, monkeypatch):
 
 
 def meets(*members):
-    team = SimpleNamespace(name="shop", created="2026-01-01", members=[SimpleNamespace(name=who) for who in members])
+    team = SimpleNamespace(name="shop", created="2026-01-01", members=[SimpleNamespace(name=who, focus="", lead=False) for who in members])
     facemarks.meet([SimpleNamespace(team=team, sessions={})])
 
 

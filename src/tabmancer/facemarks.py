@@ -27,6 +27,7 @@ class Own:
 
 GEAR = {"build": "helmet", "test": "goggles", "review": "lens", "design": "beret", "docs": "pencil", "research": "hat",
         "speed": "wings", "ops": "headset", "data": "beanie", "security": "shield"}  # what a member wears by its work (jobs.of)
+NOTHING = "none"  # picked by hand: it wears its own look and nothing of a job
 PLAIN = Own()  # nobody's in particular: a sign's, a legend's
 
 
@@ -65,10 +66,14 @@ class Book:
         self.teams: dict[str, tuple[str, list[str]]] = {}  # a team's name: when it was made, who joined it, also who left
         self.owns: dict[str, Own] = {}  # "team/member"
         self.gear: dict[str, str] = {}  # "team/member": what it wears by its work
+        self.jobs: dict[str, dict[str, str]] = {}  # a team's name: whose work was picked by hand, and which (or NOTHING)
         self.members: dict[str, str] = {}  # a session's id: its "team/member"
         for name, row in kept.items() if isinstance(kept, dict) else ():
             if isinstance(row, dict) and isinstance(row.get("joined"), list):
                 self.hand(str(name), str(row.get("made") or ""), [str(who) for who in row["joined"]])
+                picked = row.get("jobs")
+                self.jobs[str(name)] = {str(who): job for who, job in (picked.items() if isinstance(picked, dict) else ())
+                                        if job in (*GEAR, NOTHING)}
 
     def hand(self, team: str, made: str, joined: list[str]) -> None:
         self.teams[team] = made, joined
@@ -80,14 +85,24 @@ class Book:
         was, joined = self.teams.get(team, ("", []))
         if was != made:  # another team of that name
             joined = []
+            self.jobs.pop(team, None)
         new = [who for who in members if who not in joined]
         if not new and was == made:
             return False
         self.hand(team, made, [*joined, *new])
         return True
 
+    def dress(self, team: str, name: str, focus: str, lead: bool) -> None:
+        """What it wears by its work as it is told now: picked by hand, else read from its name and what it is to do."""
+        job = "" if lead else self.jobs.get(team, {}).get(name) or jobs.of(name, focus)
+        if job in GEAR:
+            self.gear[f"{team}/{name}"] = GEAR[job]
+        else:
+            self.gear.pop(f"{team}/{name}", None)
+
     def told(self) -> dict[str, dict]:
-        return {name: {"made": made, "joined": joined} for name, (made, joined) in self.teams.items()}
+        return {name: {"made": made, "joined": joined, **({"jobs": self.jobs[name]} if self.jobs.get(name) else {})}
+                for name, (made, joined) in self.teams.items()}
 
 
 BOOK = Book()
@@ -124,10 +139,41 @@ def meet(states: Iterable, keep: bool = True) -> None:
         team = state.team
         news = BOOK.meet(team.name, team.created, [m.name for m in team.members]) or news
         for m in team.members:
-            if not m.lead and (job := jobs.of(m.name, m.focus)):
-                BOOK.gear[f"{team.name}/{m.name}"] = GEAR[job]
+            BOOK.dress(team.name, m.name, m.focus, m.lead)
         for who, session in state.sessions.items():
             if session is not None:
                 BOOK.members[session.session_id] = f"{team.name}/{who}"
     if news and keep and not _unread:
         merge_json(FILE, teams=BOOK.told())
+
+
+def crew_of(team: str, members: Iterable, joined: Iterable[str] = ()) -> dict[str, Own]:
+    """What each of these members (their name, focus and lead) has in that team, also of one that is only being put
+    together: its marks by the order they join in, after those who joined before, and what it wears by its work."""
+    members = list(members)
+    order = dict.fromkeys([*joined, *(m.name for m in members)])
+    given, picked = handed(f"{team}/{who}" for who in order), BOOK.jobs.get(team, {}) if joined else {}
+    out = {}
+    for m in members:
+        job = "" if m.lead else picked.get(m.name) or jobs.of(m.name, m.focus)
+        own = given[f"{team}/{m.name}"]
+        out[m.name] = replace(own, top=GEAR[job]) if job in GEAR else own
+    return out
+
+
+def job_of(team: str, name: str) -> str:
+    """The work picked for this member by hand: one of jobs.JOBS, NOTHING, or "" where its name and its task tell it."""
+    return BOOK.jobs.get(team, {}).get(name, "")
+
+
+def pick_job(team: str, name: str, focus: str, job: str, keep: bool = True) -> bool:
+    """Its work picked by hand ("": as its name and its task tell it). Whether that is written down."""
+    if team not in BOOK.teams:
+        return False
+    picked = BOOK.jobs.setdefault(team, {})
+    if job:
+        picked[name] = job
+    else:
+        picked.pop(name, None)
+    BOOK.dress(team, name, focus, False)
+    return keep and not _unread and merge_json(FILE, teams=BOOK.told())

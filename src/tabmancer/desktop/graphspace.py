@@ -1561,7 +1561,7 @@ class GraphSpace(Flights, QWidget):
             self.wake(physics=False)
 
     def aura_rect(self, n: Node):
-        spot, reach = self.to_screen(n.x, n.y), (n.radius + 17) * self.cam.s + 3
+        spot, reach = self.to_screen(n.x, n.y), max(n.radius + 17, n.radius * faces.reach(n.key, n.lead, True)) * self.cam.s + 3
         return QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect()
 
     def face_rect(self, n: Node, now: float) -> QRect:
@@ -1570,7 +1570,7 @@ class GraphSpace(Flights, QWidget):
                 or self.letters_of(n.key, now) is not NO_LETTERS):
             return self.aura_rect(n)
         up = 1.95 * n.radius if n.state == "idle" and poses.zed(n.key, now) < 1.2 else 0.0  # its z
-        spot, reach = self.to_screen(n.x, n.y), max(up, 1.6 * n.radius, n.radius + 9.0) * self.cam.s + 2
+        spot, reach = self.to_screen(n.x, n.y), max(up, 1.6 * n.radius, n.radius + 9.0, n.radius * faces.reach(n.key, n.lead)) * self.cam.s + 2
         return QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect()
 
     def lit_rects(self, now: float) -> list:

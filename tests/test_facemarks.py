@@ -16,7 +16,7 @@ def book(tmp_path, monkeypatch):
 
 def team(name, *members, made="2026-01-01", ids=()):
     sessions = {who: SimpleNamespace(session_id=sid) for who, sid in ids}
-    return SimpleNamespace(team=SimpleNamespace(name=name, created=made, members=[SimpleNamespace(name=who) for who in members]),
+    return SimpleNamespace(team=SimpleNamespace(name=name, created=made, members=[SimpleNamespace(name=who, focus="", lead=False) for who in members]),
                            sessions={who: sessions.get(who) for who in members})
 
 

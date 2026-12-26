@@ -834,12 +834,12 @@ class TeamGraph(QWidget):
             if name in self.drawn:
                 # the pulse reaches r + 3 + 11 x its scale and its pen: only that changes on a breath (the heads and
                 # words over it are the still over layer, drawn again where it is asked)
-                spot, reach = self.drawn[name], max(1.95 * r, r + 4 + 14 * self.aura_scale(name))  # a z goes up as far
+                spot, reach = self.drawn[name], max((2.3 if name in self.turned else 1.95) * r, r + 4 + 14 * self.aura_scale(name))  # a z goes up as far
                 self.update(QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect())
 
     def face_rect(self, name: str, spot: QPointF) -> QRect:
         """As far as a face reaches, with all it does."""
-        reach = 1.95 * self.radius.get(name, 20)
+        reach = (2.3 if name in self.turned else 1.95) * self.radius.get(name, 20)  # a hat in the air
         return QRectF(spot.x() - reach, spot.y() - reach, reach * 2, reach * 2).toAlignedRect()
 
     def showEvent(self, event) -> None:

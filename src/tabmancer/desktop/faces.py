@@ -388,7 +388,7 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
     whole, wears = shape(cli), own.top
     puts = jobgear.WEAR[wears](cli, float(state in jobgear.AT_WORK), 99.0, False, q.look_x, q.look_y, 0.0) if wears in jobgear.WEAR else []
     if puts:
-        jobgear.draw(p, puts, cli, base, second, seen, True, moving=True)
+        jobgear.draw(p, puts, cli, base, second, seen, True)
     if not plain:
         for one, rim in worn(cli, wears):
             if edged:
@@ -439,7 +439,7 @@ def draw_head(p: QPainter, cli: str, colours: tuple[str, ...], state: str, seen:
     draw_glass(p, cli, (base, top, lip), state, seen, q.look_x)
     p.restore()
     if puts:
-        jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
+        jobgear.draw(p, puts, cli, base, second, seen, False)
 
 
 def draw_glass(p: QPainter, cli: str, colours: tuple[str, str, str], state: str, seen: float, look_x: float) -> None:
@@ -507,6 +507,12 @@ ROOM, WIDE = 1.4, 1.72  # half as wide as a kept picture is, in heads: with its 
 
 def room_of(own: Own) -> float:
     return WIDE if own.top in jobgear.WEAR else ROOM
+
+
+def reach(key: str, lead: bool, turning: bool = False) -> float:
+    """How far a face goes with what it wears, in heads, for who paints only round it: a hat, also one in the air (turning:
+    its work began or ended a moment ago). 0 for one that wears nothing."""
+    return 0.0 if not geared(facemarks.of(key), lead) else 2.3 if turning else 1.66
 
 
 def stamp(cli: str, tint: str, state: str, size: int, gaze: tuple[float, float] | None, own: Own = NOBODY) -> QPixmap:
