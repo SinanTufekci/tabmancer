@@ -141,11 +141,11 @@ def written(raw: str, *, name: str | None = None, area: str | None = None, owns:
 
 def changed(text: str, piece: Piece, **what: str) -> Edit:
     """The edit that makes these changes to a member (written's names). A ';' typed into an area may not start
-    another member there: it becomes a comma."""
+    another member there, nor one in a folder: it becomes a comma."""
     raw = text[piece.start:piece.end]
     new = written(raw, **what)
     if len([s for s in spans(new) if new[s[0]:s[1]].strip()]) > 1:
-        new = written(raw, **{**what, "area": what.get("area", "").replace(";", ",")})
+        new = written(raw, **{key: words.replace(";", ",") if key in ("area", "owns") else words for key, words in what.items()})
     return Edit(piece.start, piece.end, new)
 
 

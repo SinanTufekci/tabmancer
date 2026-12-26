@@ -96,3 +96,10 @@ def test_one_more_and_one_less():
     assert lineup.without(text, piece(text, "member")).apply(text) == "api: a\nmember-2"
     assert lineup.without(text, piece(text, "member-2")).apply(text) == "api: a\nmember"
     assert lineup.added("")[0].apply("") == "member"
+
+
+def test_a_folder_with_a_semicolon_starts_no_member_and_takes_no_words_away():
+    text = "api: endpoints"
+    new = lineup.changed(text, piece(text, "api"), owns="src; web: pages").apply(text)
+    (one,) = teams.parse_members(new)
+    assert (one.name, one.focus, one.owns) == ("api", "endpoints", "src, web: pages")
