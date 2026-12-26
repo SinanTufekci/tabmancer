@@ -68,7 +68,7 @@ from .. import accounts, clis
 from .. import viewmodel as VM
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
-from . import faces, look, poses, signs
+from . import faces, jobgear, look, poses, signs
 from .faces import mark_of
 from .rail import NO_TEAMS, Face, TeamsPanel
 from .spaceacts import LINK_STEP, Ground, boxed
@@ -190,7 +190,7 @@ FOCUS_MOST = 1.6  # a focused team is eased onto, in to this at most
 DIMMED = 0.22  # what is left of the dots a focus leaves out (hover still lights any)
 TEAM_PX = 14  # a team's name, the same size at any zoom
 TEAM_ABOVE = 22.0  # its name over the heads under it: pixels...
-TEAM_CLEAR = {"lead": 21.0, "member": 14.0}  # ...and world units (the ring, the context's bar, over a lead's antenna)
+TEAM_CLEAR = {"lead": 21.0, "member": 14.0}  # ...and world units (the ring, the context's bar, over a lead's hat)
 NARROW = QSize(160, 150)  # under this the Teams cards stand in for the space
 CLIS = {cli: clis.short(cli) for cli in ("claude", "agy", "codex")}  # the foot's key to the shapes
 STATES = {"asks": "asks", "needs": "needs", "waiting": "waiting", "working": "working", "aside": "aside", "stopped": "stopped", "resting": "idle"}  # teamgraph.standing's
@@ -1560,6 +1560,10 @@ class GraphSpace(Flights, QWidget):
                 self.viewport_changed.emit()
             self.wake(physics=False)
 
+    @staticmethod
+    def bar_box(n: Node, at: QPointF, r: float) -> QRectF:
+        return faces.bar_box(at, r, n.lead, faces.wearing(n.key, n.lead) in jobgear.TALL)
+
     def aura_rect(self, n: Node):
         spot, reach = self.to_screen(n.x, n.y), max(n.radius + 17, n.radius * faces.reach(n.key, n.lead, True)) * self.cam.s + 3
         return QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect()
@@ -2327,12 +2331,12 @@ class GraphSpace(Flights, QWidget):
         if r <= 0.3:
             return
         (faces.track if n.state in faces.TURNING else faces.ring)(
-            p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli, lead=n.lead)
+            p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli)
         self.draw_context(p, n, spot, r, alpha)
 
     def draw_context(self, p: QPainter, n: Node, spot: QPointF, r: float, alpha: float) -> None:
         if n.context is not None and n.context >= faces.HALF and r >= 0.6 * n.radius:
-            faces.bar(p, faces.bar_box(spot, r, n.lead), n.context, self.colour_of(n), alpha)
+            faces.bar(p, self.bar_box(n, spot, r), n.context, self.colour_of(n), alpha)
 
     def closed_ink(self, n: Node, much: float = 1.0) -> str:
         """The colour of one whose session is closed: its own, duller (much: how far it is there)."""
@@ -2349,7 +2353,7 @@ class GraphSpace(Flights, QWidget):
         seen = r * self.cam.s * (1.0 if n.live else CLOSED)
         q = poses.still(n.face, seen)
         if n.live:
-            faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli, lead=n.lead)
+            faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli)
             if not faces.head(p, spot, r, n.cli, self.colour_of(n), n.state, alpha, lead=n.lead, seen=seen, q=q,
                               key=n.key):
                 faces.eyes(p, spot, r, n.state, alpha, seen=seen, q=q, key=n.key)
@@ -2359,7 +2363,7 @@ class GraphSpace(Flights, QWidget):
             near = n.key in lit or n.key in (self.chosen, self.hovered)
             ink = self.colour_of(n) if near else self.closed_ink(n)
             if n.state == "stopped":
-                faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, 0.8 * alpha, cli=n.cli, lead=n.lead)
+                faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, 0.8 * alpha, cli=n.cli)
             faces.closed(p, spot, r, n.cli, ink, alpha, seen=seen, lead=n.lead, key=n.key)
         self.draw_marks(p, n, spot, r, alpha, q)
 
@@ -2373,7 +2377,7 @@ class GraphSpace(Flights, QWidget):
         if n.pinned and grown:
             p.setPen(Qt.PenStyle.NoPen)
             for half, colour in ((4.6, QColor(look.GROUND)), (3.2, tinted(look.AMBER, alpha))):
-                x, y = n.x - (r + 0.8) * 0.80, n.y - (r + 0.8) * 0.66  # left of a lead's antenna
+                x, y = n.x - (r + 0.8) * 0.80, n.y - (r + 0.8) * 0.66  # left of what it wears
                 p.setBrush(colour)
                 p.drawPolygon(QPolygonF([QPointF(x, y - half), QPointF(x + half, y), QPointF(x, y + half), QPointF(x - half, y)]))
         if n.account and grown:
@@ -2451,7 +2455,7 @@ class GraphSpace(Flights, QWidget):
         if n.live:
             reach = faces.ring_at(r, n.cli)
             if n.state in faces.TURNING:
-                faces.ring(p, spot, reach, n.state, alpha, now, cli=n.cli, lead=n.lead)
+                faces.ring(p, spot, reach, n.state, alpha, now, cli=n.cli)
             faces.pulse(p, spot, reach, n.state, alpha, now, cli=n.cli)
         if not faces.head(p, spot, r, n.cli, tint, way, alpha, lead=n.lead, seen=seen, q=q, before=n.before, part=part,
                           key=n.key):
@@ -2545,7 +2549,7 @@ class GraphSpace(Flights, QWidget):
             spot, r = self.to_screen(n.x, n.y), n.radius * self.grow(n, now)
             dots.append((spot, (r + 5.0) * s))
             if n.live and n.context is not None and n.context >= faces.HALF:  # its bar of context over it
-                box = faces.bar_box(QPointF(0, 0), r, n.lead)
+                box = self.bar_box(n, QPointF(0, 0), r)
                 bars[n.key] = QRectF(spot.x() + box.left() * s, spot.y() + box.top() * s, box.width() * s, box.height() * s)
                 boxes.append(bars[n.key])
         sky = self.open_sky()
@@ -3366,7 +3370,7 @@ class GraphSpace(Flights, QWidget):
             at, r = self.to_screen(o.x, o.y), (o.radius + 4.0) * s
             box = QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r)
             if o.live and o.context is not None and o.context >= faces.HALF:  # its bar of context over it
-                bar = faces.bar_box(QPointF(0, 0), o.radius, o.lead)
+                bar = self.bar_box(o, QPointF(0, 0), o.radius)
                 box = box.united(QRectF(at.x() + bar.left() * s, at.y() + bar.top() * s, bar.width() * s, bar.height() * s))
             return box
 
@@ -3412,7 +3416,7 @@ class GraphSpace(Flights, QWidget):
             at, r = self.to_screen(o.x, o.y), (o.radius + 5.0) * s
             full.append(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r))
             if o.live and o.context is not None and o.context >= faces.HALF:
-                bar = faces.bar_box(QPointF(0, 0), o.radius, o.lead)
+                bar = self.bar_box(o, QPointF(0, 0), o.radius)
                 full.append(QRectF(at.x() + bar.left() * s, at.y() + bar.top() * s, bar.width() * s, bar.height() * s))
         w, h, reach = size.width(), size.height(), (n.radius + 5.0) * s
         places = [QRectF(spot.x() + dx * (reach + off + w / 2) - w / 2, spot.y() + dy * (reach + off + h / 2) - h / 2, w, h)

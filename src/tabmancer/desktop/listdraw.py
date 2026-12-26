@@ -563,7 +563,7 @@ def draw_round(p: QPainter, seat: Seat, mark: str = "", alpha: float = 1.0) -> N
         return
     reach, size = reach_of(seat)
     draw = faces.track if head.state in faces.TURNING else faces.ring
-    draw(p, seat.at, reach, head.state, 255 * alpha, size=size, cli=head.cli, lead=head.lead)
+    draw(p, seat.at, reach, head.state, 255 * alpha, size=size, cli=head.cli)
     if head.state in ("needs", "waiting", "stopped", "aside"):
         faces.badge(p, seat.at, seat.r, head.state, mark, 255 * alpha, size, cli=head.cli)
 
@@ -579,7 +579,7 @@ def draw_face(p: QPainter, seat: Seat, tint: str, now: float | None = None, *, q
     state = head.state if head.opened else "waiting"
     if head.opened and state in faces.TURNING:
         reach, size = reach_of(seat)
-        faces.ring(p, at, reach, state, full, now or 0.0, size, cli=head.cli, lead=head.lead)
+        faces.ring(p, at, reach, state, full, now or 0.0, size, cli=head.cli)
     if not faces.head(p, at, r, head.cli, tint, state, full, lead=head.lead, seen=r, q=q, before=before,
                       part=clamp(since / 0.4), key=seat.key):
         faces.eyes(p, at, r, state, full, key=seat.key, now=now, seen=r, q=q, before=before, since=since)
