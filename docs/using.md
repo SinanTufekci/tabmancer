@@ -260,7 +260,9 @@ with their eyes shut, or takes them away.
   ten minutes after its last word and is back when you hover one of the two. All that two teams say to each
   other is one line between them, from the one's colour to the other's: hover it to see who talks to whom.
 
-A click on a face opens it at the right side; a click on a team's name shows that team. Drop one
+A click on a face opens it at the right side; a click on a team's name shows that team. The keys, the menu and the
+buttons are for the one whose name stands there: with a face picked `s` sums it up and `h` hands it over, with a team's
+name picked they start and hand over the whole team. Ticks made in the list count there alone. Drop one
 session on another to tie them with a dashed line of your own, or to make them a team.
 
 **The panels at the sides.** Projects and Up next fold to a button (`«`, `»`); `Esc` or `×` closes the one you picked.

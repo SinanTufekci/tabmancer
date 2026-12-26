@@ -37,6 +37,10 @@
   It is the same face in Space, the List, the panels, the stats and Wrapped.
 - They read while they work, hop for your OK, lean towards a message and are glad of it, and sleep with a z. From one state
   to the next the eyes go over, they no longer jump. With nobody at work Space stands still, and costs nothing.
+- **What you do at a head is done to that one.** `Close`, `x` and `f` there acted on the sessions ticked in the List, `s` and `h` on the
+  whole team, and with the Board as the list's view a member's menu was its team's, `Close team` in it. The keys, the menu
+  and the buttons are for the one whose name stands at the right side now; for the team, click its name first.
+- A right click after a menu that a drop had opened no longer runs into an error.
 - Zooming in Space and in the stats no longer waits for the faces to be drawn anew at each size.
 - A team's name no longer lies on the face of a session that is in no team: those get their places beside it, and where one
   already stands there the name goes to the side or below. Nobody you placed yourself is moved.
