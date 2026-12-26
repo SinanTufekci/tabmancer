@@ -27,6 +27,7 @@ FACE = 10.5
 SAID = "tab_said"  # an action's own looks, kept on it as properties: its picture's name...
 KIND = "tab_kind"  # ...and MAIN (what Enter does) or DANGER (closes or takes away)
 WHY = "tab_why"  # ...and why it cannot be done now
+NOTE = "tab_note"  # ...or a word of it, where a key would stand
 MAIN, DANGER = "main", "danger"
 TICKED = "✓ "  # words that begin so are the one of several that holds now
 PLAIN, BOLD, SMALL, KEY = (9.4, False, False), (9.4, True, False), (8.6, False, False), (8.4, False, True)
@@ -48,6 +49,16 @@ class Heading:
     ink: str
     seat: listdraw.Seat
     tint: str
+
+
+@dataclass(frozen=True)
+class Dress:
+    """What a thing to do wears that is a choice among a few: a face for its picture, its words' colour ("" as the others),
+    whether it is the one that holds now."""
+
+    face: Callable[[QPainter, QPointF], None]
+    ink: str = ""
+    on: bool = False
 
 
 def session_heading(session: Session, words: str, tint: str, lead: bool = False) -> Heading:
@@ -130,25 +141,29 @@ class Menu(QMenu):
             f"QMenu::item {{ padding: {air // 2}px {END + 9}px {air - air // 2}px {WORDS}px; margin: 0; border: none; }}"
             "QMenu::separator { height: 1px; margin: 4px 0; }")
         self.end: QAction | None = None  # the line over the last ones
+        self.dress: dict[QAction, Dress] = {}
+        self.top: Top | None = None
 
     def head(self, heading: Heading, said: str = "") -> QAction:
         """said: its name for whoever reads the menu's actions (a screen reader, a test)."""
         top = QWidgetAction(self)
         top.setText((said or heading.words).replace("&", "&&"))
-        top.setDefaultWidget(Top(heading))
+        self.top = Top(heading)
+        top.setDefaultWidget(self.top)
         top.setEnabled(False)
         self.addAction(top)
         return top
 
     def act(self, words: str, run: Callable[..., object] | None = None, *, key: str = "", lines: str = "", kind: str = "",
-            why: str | None = None, full: str = "", tip: str = "", last: bool = False) -> QAction:
+            why: str | None = None, full: str = "", tip: str = "", note: str = "", last: bool = False) -> QAction:
         """why: it cannot be done now, and the reason in a few words (they stand where its key does); full: all of the
-        reason, for the tooltip. last: under the line at the menu's end."""
-        end = why or key
+        reason, for the tooltip. note: a few words there of one that can. last: under the line at the menu's end."""
+        end = why or note or key
         item = QAction(words.replace("&", "&&") + (f"\t{end.replace('&', '&&')}" if end else ""), self)
         item.setProperty(SAID, lines)
         item.setProperty(KIND, kind)
         item.setProperty(WHY, why or "")
+        item.setProperty(NOTE, note)
         item.setEnabled(why is None)
         item.setToolTip((full or why or "") if why is not None else tip)
         if run is not None:
@@ -162,8 +177,9 @@ class Menu(QMenu):
         """A thin line before what comes next."""
         self.insertSeparator(self.end)
 
-    def sub(self, words: str, lines: str = "") -> Menu:
-        menu = Menu(self)
+    def sub(self, words: str, lines: str = "", menu: Menu | None = None) -> Menu:
+        """menu: one made for it, else an empty one."""
+        menu = Menu(self) if menu is None else menu
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)  # opened again and again; it goes with this one
         menu.setTitle(words.replace("&", "&&"))
         menu.menuAction().setProperty(SAID, lines)
@@ -193,8 +209,11 @@ class Menu(QMenu):
         ink = (look.DIM if not able else look.RED if on and kind == DANGER
                else look.TEXT if on or kind == MAIN else listdraw.READ)
         words, _, end = item.text().replace("&&", "&").partition("\t")
-        at = QPointF(box.left() + PICTURE, mid)
-        if words.startswith(TICKED):
+        at, dress = QPointF(box.left() + PICTURE, mid), self.dress.get(item)
+        if dress is not None:
+            dress.face(p, at)
+            ink = dress.ink or ink
+        elif words.startswith(TICKED):
             words = words.removeprefix(TICKED)
             signs.draw(p, "✓", at.x(), at.y(), 13, ink)
         elif item.isCheckable():
@@ -208,8 +227,10 @@ class Menu(QMenu):
         if item.menu() is not None:
             signs.draw(p, "▸", right - 4, mid, 11, look.QUIET)
             return
-        if end:  # the menu is as wide as its words and what stands here ask for
-            kind = SMALL if item.property(WHY) else KEY
+        if dress is not None and dress.on:
+            signs.draw(p, "✓", right - 5, mid, 13, look.TEXT)
+        elif end:  # the menu is as wide as its words and what stands here ask for
+            kind = SMALL if item.property(WHY) or item.property(NOTE) else KEY
             listdraw.say(p, right - listdraw.wide(end, kind), mid, end, look.QUIET if on else look.DIM, kind)
 
 

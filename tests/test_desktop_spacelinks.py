@@ -289,7 +289,7 @@ def snapshot(**conversations):
     people = {"shop": ["lead", "api", "ui"], "docs": ["lead", "api", "ui"], "blog": ["lead", "api"]}
     return SimpleNamespace(sessions={}, team_states={
         name: SimpleNamespace(said=conversations.get(name, []), sessions={},
-                              team=SimpleNamespace(members=[SimpleNamespace(name=n) for n in names]))
+                              team=SimpleNamespace(created="", members=[SimpleNamespace(name=n) for n in names]))
         for name, names in people.items()})
 
 

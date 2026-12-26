@@ -145,6 +145,8 @@ def test_a_right_click_offers_what_can_be_done_with_that_one_and_each_does_it(li
     title = f"Team {key.removeprefix(VM.TEAM_CARD)}" if key.startswith(VM.TEAM_CARD) else listed.shown.snap.sessions[key].title
     assert whose(menu).rstrip("…") in title and len(whose(menu)) > 5
     said = offers(menu)
+    colours = [said.pop(words) for words in list(said) if words.startswith("Colour > ")]  # test_desktop_team_colour has these
+    assert len(colours) == (13 if key.startswith(VM.TEAM_CARD) else 0) and all(can for _, can in colours)
     assert {words: pressed for words, (pressed, _) in said.items()} == OFFERED[key]
     assert {pressed for pressed, can in said.values() if not can} == GREY.get(key, set())
     can = {words: pressed for words, (pressed, able) in said.items() if able}
@@ -348,7 +350,7 @@ def test_a_teams_menu_in_space(sky):
     assert spots
     right_click(space, spots[len(spots) // 2])
     assert sky.popup is not None and whose(sky.popup) == "Team shop" and sky.picked_now() == SHOP
-    said = offers(sky.popup)
+    said = {words: one for words, one in offers(sky.popup).items() if not words.startswith("Colour > ")}
     keyed = {words: key for words, (key, _) in said.items() if key}
     wanted = {words: key for words, key in OFFERED[SHOP].items() if key != "Enter"}  # it is among the teams already
     assert keyed == wanted and said.keys() - keyed.keys() == arranged("shop")

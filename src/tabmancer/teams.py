@@ -33,7 +33,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import askhook, asking, claudeupdate, clis, picks, router, teambus, wakehook
+from . import askhook, asking, claudeupdate, clis, picks, router, teambus, teamtints, wakehook
 from .config import Busy, config_dir, locked, read_json, write_json
 from .launch import Launch, Mode, team_window
 from .sessions import (
@@ -649,6 +649,7 @@ def _cleanup_team_files(name: str) -> None:
     if bdir.is_dir():
         with suppress(OSError):
             shutil.rmtree(bdir)
+    teamtints.forget(name)
 
 
 def drop(name: str, tries: int | None = None) -> None:

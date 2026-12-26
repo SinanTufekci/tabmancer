@@ -64,11 +64,11 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QStackedLayout, QWidget
 
-from .. import accounts, clis
+from .. import accounts, clis, teamtints
 from .. import viewmodel as VM
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
-from . import faces, look, poses, signs
+from . import faces, jobgear, look, poses, signs
 from .faces import mark_of
 from .rail import NO_TEAMS, Face, TeamsPanel
 from .spaceacts import LINK_STEP, Ground, boxed
@@ -129,7 +129,8 @@ from .teamgraph import (
 FRAME_MS = 16  # 60 a second, only while something moves
 QUICK_MS = 33  # a head's hop, or its going over into another state
 RESETTLE_MS = 90  # calm or no motion: a setting's new rest this long after its slider last moved
-TINTS = ["#4db6a8", "#a08ce0", "#9cc05a", "#d48fc0", "#c9b38a", "#8fa8c8"]  # a team's (not a state's colour)
+PICKED_TINTS = list(teamtints.COLOURS.values())  # a team's, none a state's: what you can give one, and the order they are given
+TINTS = PICKED_TINTS[:6]  # the first of them, which what is no team wears too
 READING = "Reading your teams…"  # before the first reading: not yet known to be none
 LONE_TINT = "#a3a3ad"  # a lone session of no project: a quiet grey
 # a lone session's project's (by its name: the same each time): brighter than the teams', none of theirs, none
@@ -190,7 +191,7 @@ FOCUS_MOST = 1.6  # a focused team is eased onto, in to this at most
 DIMMED = 0.22  # what is left of the dots a focus leaves out (hover still lights any)
 TEAM_PX = 14  # a team's name, the same size at any zoom
 TEAM_ABOVE = 22.0  # its name over the heads under it: pixels...
-TEAM_CLEAR = {"lead": 21.0, "member": 14.0}  # ...and world units (the ring, the context's bar, over a lead's antenna)
+TEAM_CLEAR = {"lead": 21.0, "member": 14.0}  # ...and world units (the ring, the context's bar, over a lead's hat)
 NARROW = QSize(160, 150)  # under this the Teams cards stand in for the space
 CLIS = {cli: clis.short(cli) for cli in ("claude", "agy", "codex")}  # the foot's key to the shapes
 STATES = {"asks": "asks", "needs": "needs", "waiting": "waiting", "working": "working", "aside": "aside", "stopped": "stopped", "resting": "idle"}  # teamgraph.standing's
@@ -199,6 +200,15 @@ NEEDS_OK = VM.LIVE["permission"][0]  # 'needs your OK'
 TEAM_WORDS = (("asks", "asks you", "ask you"), ("needs", "needs you", "need you"),
               ("waiting", "waits for you", "wait for you"), ("working", "working", "working"), ("aside", "bg", "bg"),
               ("stopped", "stopped", "stopped"))
+
+@dataclass(frozen=True)
+class Trying:
+    """A team shown in a colour that is not kept yet, and the one it has."""
+
+    team: str
+    tint: str
+    was: str
+
 
 @functools.lru_cache(maxsize=64)
 def word_font(pixels: int, bold: bool, mono: bool) -> QFont:
@@ -669,7 +679,9 @@ class GraphSpace(Flights, QWidget):
         self.panning: QPointF | None = None
         self.pressed: QPointF | None = None
         self.last_frame = now()
-        self.tints: dict[str, str] = {}
+        self.tints: dict[str, str] = {}  # every view's: a team has one colour everywhere
+        self.picked_tints: dict[str, str] = {}  # the teams you gave a colour, here or not
+        self.trying: Trying | None = None  # a team shown in a colour not kept yet
         self.labels: dict[str, QRectF] = {}  # each team's name where it was drawn last (a click picks the team)
         self.shown_once = False  # the first call lays the space out at once: nothing grows in
         self.teams_known = 0  # teams in the view, open members or not (the words when none is open)
@@ -731,14 +743,40 @@ class GraphSpace(Flights, QWidget):
             self.tints[team] = self.next_tint(team)
         return self.tints[team]
 
-    def next_tint(self, team: str = "") -> str:
-        """The colour a team new here gets (one of this name its own of before, where it is free); not given yet."""
-        used = {self.tints[t] for t in self.teams() if t in self.tints}
+    def next_tint(self, team: str = "", fresh: bool = False) -> str:
+        """The colour a team new here gets: one of this name its own of before (not when fresh), where it is free; none that
+        another has or that you gave one, as long as there are any; not given yet."""
+        used = {self.tints[t] for t in self.teams() if t in self.tints and t != team}
+        used.update(tint for t, tint in self.picked_tints.items() if t != team)
         home = self.canvas_homes.get(f"team:{team}")
-        free = [t for t in TINTS if t not in used]
-        if home is not None and home.tint in free:  # the one it had before the restart
+        free = [t for t in PICKED_TINTS if t not in used]
+        if home is not None and home.tint in free and not fresh:  # the one it had before the restart
             return home.tint
         return free[0] if free else TINTS[len(self.tints) % len(TINTS)]
+
+    def pick_tints(self, picked: Mapping[str, str]) -> None:
+        """The colours you gave: a team has yours whatever others have, and one that got the same by itself takes a free one."""
+        if picked == self.picked_tints:
+            return
+        trying, was = self.trying, self.picked_tints
+        self.try_tint()
+        known, theirs, self.picked_tints = list(self.tints), set(picked.values()), dict(picked)
+        for team in known:
+            if team not in picked and (team in was or self.tints[team] in theirs):
+                self.tints[team] = self.next_tint(team, fresh=True)
+        self.tints.update(picked)
+        if trying is not None:  # read again meanwhile
+            self.try_tint(trying.team, trying.tint)
+
+    def try_tint(self, team: str = "", tint: str = "") -> None:
+        """A team shown in a colour while you look at it (none: the one it would get by itself); no team: as it was."""
+        if self.trying is not None:
+            self.tints[self.trying.team] = self.trying.was
+            self.trying = None
+        if team:
+            was = self.tint(team)
+            self.trying = Trying(team, tint, was)
+            self.tints[team] = tint or (self.next_tint(team, fresh=True) if team in self.picked_tints else was)
 
     def colour_of(self, n: Node) -> str:
         """A dot's colour: its team's tint; a lone session's, its project's hue (grey with none)."""
@@ -863,7 +901,7 @@ class GraphSpace(Flights, QWidget):
             self.chosen = next((n.key for n in self.space.alive() if n.session == self.left), None)
         here = set(self.teams())
         for team in sorted(here - before):  # back again, its colour another's by now: a free one
-            if any(self.tint(team) == self.tint(other) for other in here - {team}):
+            if team not in self.picked_tints and any(self.tint(team) == self.tint(other) for other in here - {team}):
                 del self.tints[team]
         for team in touched:
             self.relink(team, now, animate=animate)
@@ -1012,7 +1050,8 @@ class GraphSpace(Flights, QWidget):
                 home.seen = today
         for team in self.teams():
             home = self.canvas_homes.setdefault(f"team:{team}", Home())
-            home.seen, home.tint = today, self.tint(team)
+            home.seen = today
+            home.tint = self.trying.was if self.trying is not None and self.trying.team == team else self.tint(team)
         told = {key: {"x": round(h.x, 1), "y": round(h.y, 1), "order": list(h.order), "made": h.made, "tint": h.tint,
                       "seen": h.seen}
                 for key, h in self.canvas_homes.items()}
@@ -1560,8 +1599,12 @@ class GraphSpace(Flights, QWidget):
                 self.viewport_changed.emit()
             self.wake(physics=False)
 
+    @staticmethod
+    def bar_box(n: Node, at: QPointF, r: float) -> QRectF:
+        return faces.bar_box(at, r, n.lead, faces.wearing(n.key, n.lead) in jobgear.TALL)
+
     def aura_rect(self, n: Node):
-        spot, reach = self.to_screen(n.x, n.y), (n.radius + 17) * self.cam.s + 3
+        spot, reach = self.to_screen(n.x, n.y), max(n.radius + 17, n.radius * faces.reach(n.key, n.lead, True)) * self.cam.s + 3
         return QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect()
 
     def face_rect(self, n: Node, now: float) -> QRect:
@@ -1570,7 +1613,7 @@ class GraphSpace(Flights, QWidget):
                 or self.letters_of(n.key, now) is not NO_LETTERS):
             return self.aura_rect(n)
         up = 1.95 * n.radius if n.state == "idle" and poses.zed(n.key, now) < 1.2 else 0.0  # its z
-        spot, reach = self.to_screen(n.x, n.y), max(up, 1.6 * n.radius, n.radius + 9.0) * self.cam.s + 2
+        spot, reach = self.to_screen(n.x, n.y), max(up, 1.6 * n.radius, n.radius + 9.0, n.radius * faces.reach(n.key, n.lead)) * self.cam.s + 2
         return QRectF(spot.x() - reach, spot.y() - reach, 2 * reach, 2 * reach).toAlignedRect()
 
     def lit_rects(self, now: float) -> list:
@@ -2327,12 +2370,12 @@ class GraphSpace(Flights, QWidget):
         if r <= 0.3:
             return
         (faces.track if n.state in faces.TURNING else faces.ring)(
-            p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli, lead=n.lead)
+            p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli)
         self.draw_context(p, n, spot, r, alpha)
 
     def draw_context(self, p: QPainter, n: Node, spot: QPointF, r: float, alpha: float) -> None:
         if n.context is not None and n.context >= faces.HALF and r >= 0.6 * n.radius:
-            faces.bar(p, faces.bar_box(spot, r, n.lead), n.context, self.colour_of(n), alpha)
+            faces.bar(p, self.bar_box(n, spot, r), n.context, self.colour_of(n), alpha)
 
     def closed_ink(self, n: Node, much: float = 1.0) -> str:
         """The colour of one whose session is closed: its own, duller (much: how far it is there)."""
@@ -2349,7 +2392,7 @@ class GraphSpace(Flights, QWidget):
         seen = r * self.cam.s * (1.0 if n.live else CLOSED)
         q = poses.still(n.face, seen)
         if n.live:
-            faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli, lead=n.lead)
+            faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, alpha, cli=n.cli)
             if not faces.head(p, spot, r, n.cli, self.colour_of(n), n.state, alpha, lead=n.lead, seen=seen, q=q,
                               key=n.key):
                 faces.eyes(p, spot, r, n.state, alpha, seen=seen, q=q, key=n.key)
@@ -2359,7 +2402,7 @@ class GraphSpace(Flights, QWidget):
             near = n.key in lit or n.key in (self.chosen, self.hovered)
             ink = self.colour_of(n) if near else self.closed_ink(n)
             if n.state == "stopped":
-                faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, 0.8 * alpha, cli=n.cli, lead=n.lead)
+                faces.ring(p, spot, faces.ring_at(r, n.cli), n.state, 0.8 * alpha, cli=n.cli)
             faces.closed(p, spot, r, n.cli, ink, alpha, seen=seen, lead=n.lead, key=n.key)
         self.draw_marks(p, n, spot, r, alpha, q)
 
@@ -2373,7 +2416,7 @@ class GraphSpace(Flights, QWidget):
         if n.pinned and grown:
             p.setPen(Qt.PenStyle.NoPen)
             for half, colour in ((4.6, QColor(look.GROUND)), (3.2, tinted(look.AMBER, alpha))):
-                x, y = n.x - (r + 0.8) * 0.80, n.y - (r + 0.8) * 0.66  # left of a lead's antenna
+                x, y = n.x - (r + 0.8) * 0.80, n.y - (r + 0.8) * 0.66  # left of what it wears
                 p.setBrush(colour)
                 p.drawPolygon(QPolygonF([QPointF(x, y - half), QPointF(x + half, y), QPointF(x, y + half), QPointF(x - half, y)]))
         if n.account and grown:
@@ -2451,7 +2494,7 @@ class GraphSpace(Flights, QWidget):
         if n.live:
             reach = faces.ring_at(r, n.cli)
             if n.state in faces.TURNING:
-                faces.ring(p, spot, reach, n.state, alpha, now, cli=n.cli, lead=n.lead)
+                faces.ring(p, spot, reach, n.state, alpha, now, cli=n.cli)
             faces.pulse(p, spot, reach, n.state, alpha, now, cli=n.cli)
         if not faces.head(p, spot, r, n.cli, tint, way, alpha, lead=n.lead, seen=seen, q=q, before=n.before, part=part,
                           key=n.key):
@@ -2545,7 +2588,7 @@ class GraphSpace(Flights, QWidget):
             spot, r = self.to_screen(n.x, n.y), n.radius * self.grow(n, now)
             dots.append((spot, (r + 5.0) * s))
             if n.live and n.context is not None and n.context >= faces.HALF:  # its bar of context over it
-                box = faces.bar_box(QPointF(0, 0), r, n.lead)
+                box = self.bar_box(n, QPointF(0, 0), r)
                 bars[n.key] = QRectF(spot.x() + box.left() * s, spot.y() + box.top() * s, box.width() * s, box.height() * s)
                 boxes.append(bars[n.key])
         sky = self.open_sky()
@@ -3366,7 +3409,7 @@ class GraphSpace(Flights, QWidget):
             at, r = self.to_screen(o.x, o.y), (o.radius + 4.0) * s
             box = QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r)
             if o.live and o.context is not None and o.context >= faces.HALF:  # its bar of context over it
-                bar = faces.bar_box(QPointF(0, 0), o.radius, o.lead)
+                bar = self.bar_box(o, QPointF(0, 0), o.radius)
                 box = box.united(QRectF(at.x() + bar.left() * s, at.y() + bar.top() * s, bar.width() * s, bar.height() * s))
             return box
 
@@ -3412,7 +3455,7 @@ class GraphSpace(Flights, QWidget):
             at, r = self.to_screen(o.x, o.y), (o.radius + 5.0) * s
             full.append(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r))
             if o.live and o.context is not None and o.context >= faces.HALF:
-                bar = faces.bar_box(QPointF(0, 0), o.radius, o.lead)
+                bar = self.bar_box(o, QPointF(0, 0), o.radius)
                 full.append(QRectF(at.x() + bar.left() * s, at.y() + bar.top() * s, bar.width() * s, bar.height() * s))
         w, h, reach = size.width(), size.height(), (n.radius + 5.0) * s
         places = [QRectF(spot.x() + dx * (reach + off + w / 2) - w / 2, spot.y() + dy * (reach + off + h / 2) - h / 2, w, h)
@@ -3879,6 +3922,8 @@ class TeamsSpace(QWidget):
     def set(self, snap: DashSnapshot) -> None:
         self.snap = snap
         members, links = members_of(snap, include_recent=self.include_recent)
+        teams = {name: teamtints.CHOSEN.of(name, state.team.created) for name, state in snap.team_states.items()}
+        self.space.pick_tints({name: tint for name, tint in teams.items() if tint})
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
         self.space.set_mail(waiting_mail(snap, members))

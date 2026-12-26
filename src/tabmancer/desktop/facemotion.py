@@ -9,7 +9,7 @@ from PySide6.QtCore import QRect, QRectF, QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
-from . import faces, listdraw, listmotion, poses, spacepixels
+from . import faces, jobgear, listdraw, listmotion, poses, spacepixels
 
 
 class FaceMotion:
@@ -45,10 +45,10 @@ class FaceMotion:
     def squares_of(self, tick: listmotion.Tick) -> list[spacepixels.Square]:
         return tick.squares(self.spots[tick.key][0], self.clock(), self.motion != "full")
 
-    @staticmethod
-    def round_of(seat: listdraw.Seat) -> QRect:
-        """What a beat paints again round a face: its ring too, where that turns."""
-        reach = seat.r * (1.42 if seat.head.state in faces.TURNING else 1.28) + 2
+    def round_of(self, seat: listdraw.Seat) -> QRect:
+        """What a beat paints again round a face: its ring too, where that turns, and what it wears."""
+        turning = self.clock() - self.turns.get(seat.key, ("", -99.0))[1] < jobgear.LONG + 0.5  # longer: the last one too
+        reach = seat.r * max(1.42 if seat.head.state in faces.TURNING else 1.28, faces.reach(seat.key, seat.head.lead, turning)) + 2
         return QRectF(seat.at.x() - reach, seat.at.y() - reach - 2, 2 * reach, 2 * reach + 2).toAlignedRect()
 
     def tell_of(self, a: str, b: str) -> None:

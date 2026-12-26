@@ -26,13 +26,14 @@ from ..statstext import TOP
 from ..teamstats import PeriodUse
 from ..tokens import Report
 from . import look
-from .graphspace import LONE_TINTS, TINTS
+from .graphspace import LONE_TINTS, PICKED_TINTS, TINTS
 
 # Checked side by side in this order: clear of the ground, and told apart by the colour-blind too.
-FILLS = dict(zip(TINTS, ("#38a899", "#9880e6", "#8aab3f", "#cf74b4", "#bd9530", "#5b93dc"), strict=True))
+FILLS = dict(zip(PICKED_TINTS, ("#38a899", "#9880e6", "#8aab3f", "#cf74b4", "#bd9530", "#5b93dc",
+                                "#e2d02e", "#a5f3d6", "#cfc0f8", "#b23fc0", "#5f7a3c", "#f2a9b4"), strict=True))
 NEAR = dict(zip(LONE_TINTS, (TINTS[3], TINTS[5], TINTS[1], TINTS[0], TINTS[4], TINTS[3]), strict=True))  # a lone project's
 OTHERS = "#5a5f6a"  # the small ones together, and what has no project
-SHOWN = len(FILLS)
+SHOWN = len(TINTS)
 KINDS = {"Cache reads": "#254f8d", "Fresh input": "#2370cd", "Cache writes": "#4a9af0", "Output": "#c4dffc",
          "Not split": OTHERS}
 TRACK = "#141418"  # what a bar runs on
