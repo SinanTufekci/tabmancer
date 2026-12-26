@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from . import claudeupdate, clis, shortcuts, workspaces, workspacewords, wrapstory
 from .config import Busy, change_json, merge_json
@@ -950,12 +950,8 @@ def print_sessions(days: float, include_all: bool, as_json: bool) -> None:
     preselected = open_at_shutdown(sessions, recent_shutdowns())
     if as_json:
         rows = [dict(asdict(s), path=str(s.path), status=s.status.value, exit=s.exit.value,
-                     started=s.started.isoformat() if s.started else None,
-                     last_active=s.last_active.isoformat(),
-                     warm_until=s.warm_until.isoformat() if s.warm_until else None,
-                     resets=s.resets.isoformat() if s.resets else None,
                      open_at_shutdown=s.session_id in preselected) for s in sessions]
-        json.dump(rows, sys.stdout, ensure_ascii=False, indent=2)
+        json.dump(rows, sys.stdout, ensure_ascii=False, indent=2, default=datetime.isoformat)  # its times, each of them
         print()
         return
     if not sessions:
