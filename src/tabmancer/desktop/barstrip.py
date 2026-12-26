@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QToolTip, QWidget
 
 from . import bitpet, faces, look, spaceacts, teamgraph
 from .panelparts import Face
@@ -93,6 +93,8 @@ class Strip(QWidget):
         self.live: dict[str, Live] = {}
         self.leaving: list[Part] = []
         self.hot = self.down = ""
+        self.pointer: QPoint | None = None  # on the screen, while it is over the bar
+        self.asks = 0  # how often fit() may still ask what is under it
         self.anchor = QPoint(0, 0)  # where its side stands, and its top
         self.fields: dict[str, QWidget] = {}  # real widgets that stand in a part
         self.clock, self.last = time.monotonic, 0.0
@@ -117,6 +119,7 @@ class Strip(QWidget):
             elif part.key in before and before[part.key].says != part.says:
                 self.live[part.key].since = now
         self.parts = list(parts)
+        self.asks = 3
         self.go()
 
     def wanted(self, part: Part) -> float:
@@ -200,11 +203,15 @@ class Strip(QWidget):
             if (field := self.fields.get(part.key)) is not None:
                 box = self.box(part)
                 field.setGeometry(round(box.x()), round(box.center().y()) - 12, max(1, round(box.width())), 24)
-                field.setVisible(one.there > 0.5 and part not in self.leaving)
+                field.setVisible(part not in self.leaving)  # from the first step on: one hidden for a moment loses the keys
         if rect != self.geometry():
             self.setGeometry(rect)
             self.resized.emit()
         self.update()
+        if self.pointer is not None and self.asks and not self.runs.isActive():  # the parts moved under a pointer at rest
+            self.asks -= 1
+            part = self.part_at(self.mapFromGlobal(self.pointer).x())
+            self.point_at(part.key if part is not None else "")
 
     def shown(self) -> list[Part]:
         """In their order; one that leaves stays where it was till it is gone."""
@@ -267,12 +274,13 @@ class Strip(QWidget):
             self.go()
 
     def mouseMoveEvent(self, event) -> None:
+        self.pointer, self.asks = event.globalPosition().toPoint(), 3
         part = self.part_at(event.position().x())
         self.setCursor(Qt.CursorShape.PointingHandCursor if part is not None else Qt.CursorShape.ArrowCursor)
         self.point_at(part.key if part is not None else "")
 
     def leaveEvent(self, event) -> None:
-        self.down = ""
+        self.down, self.pointer = "", None
         self.point_at("")
 
     def mousePressEvent(self, event) -> None:
@@ -291,6 +299,9 @@ class Strip(QWidget):
         if event.type() == QEvent.Type.ToolTip:
             part = self.part_at(event.pos().x())
             self.setToolTip(part.tip if part is not None else "")
+            if part is None:  # the one before it would stand on
+                QToolTip.hideText()
+                return True
         return super().event(event)
 
 
@@ -363,8 +374,9 @@ def head(p: QPainter, face: Face, at: QPointF, r: float, hop: float = 9.0, ringe
 
 
 def count(key: str, crew: Sequence[Face], number: int, was: int, word: str, act: Callable[[], None], *, tip: str = "", colour: str = look.TEXT,
-          words: str = "hover", r: float = 7.6, gap: float = 3.0) -> Part:
-    """How many, beside a face in that state, or beside their own faces, one over the other."""
+          words: str = "hover", r: float = 7.6, gap: float = 3.0, came: int = 0) -> Part:
+    """How many, beside a face in that state, or beside their own faces, one over the other. came: which of them came last: it
+    hops as the number grows."""
     crew = list(crew)
     several = len(crew) > 1  # side by side, without rings: the red number says what of them all
     step, side = r * 2.35, r + 4.5
@@ -375,7 +387,7 @@ def count(key: str, crew: Sequence[Face], number: int, was: int, word: str, act:
     def draw(p: QPainter, box: QRectF, one: Live, now: float) -> None:
         ground(p, box, one)
         for i in reversed(range(len(crew))):
-            head(p, crew[i], QPointF(box.left() + side + step * i, box.center().y() + 0.5), r, now - one.since if i == 0 else 9.0, ringed=not several)
+            head(p, crew[i], QPointF(box.left() + side + step * i, box.center().y() + 0.5), r, now - one.since if number > was and i == (came if several else 0) else 9.0, ringed=not several)
         x = roll(p, now, one, str(was), str(number), box.left() + heads + 2, box, colour)
         if box.width() > rest + 3:
             say(p, word, "word", x + 5, box, look.TEXT, (box.width() - rest) / (full - rest))
