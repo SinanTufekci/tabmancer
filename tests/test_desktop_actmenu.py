@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import importlib
+import os
 from pathlib import Path
 
 import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):  # the CI job with the extra: Qt missing fails it, never skips
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
+
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QAction, QColor, QImage
 from test_desktop_board import made, running
