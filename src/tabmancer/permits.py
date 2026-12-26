@@ -1,0 +1,273 @@
+"""Which of a session's permission requests may be allowed or refused from tabmancer, and how one is written out so that
+nothing of it stays unseen.
+
+left() is asked by the hook that holds a request (asking.py): it names why one is left to its tab, and that one is never
+offered. What it knows of protected files and of commands that delete is a brake for the hasty, not a wall: a command
+can say the same thing in a hundred ways, and reading it is what protects. written() is for the window: the whole
+request, with everything that does not show by itself (hidden characters, letters that look like others, long gaps,
+tabs) as a mark.
+
+The hook runs from a copy of this file beside its own, where there is no tabmancer: nothing of it is imported here."""
+
+from __future__ import annotations
+
+import difflib
+import os
+import re
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .asking import Permit
+
+SHELLS = ("Bash", "PowerShell")
+KEYS = {  # what each tool's input may hold: written() has a place for all of it
+    **{shell: {"command", "description", "timeout", "run_in_background"} for shell in SHELLS},
+    "Edit": {"file_path", "old_string", "new_string", "replace_all"},
+    "Write": {"file_path", "content", "description"},
+    "NotebookEdit": {"notebook_path", "new_source", "cell_id", "cell_type", "edit_mode"},
+}
+NEEDS = {**dict.fromkeys(SHELLS, ("command",)), "Edit": ("file_path", "old_string", "new_string"),
+         "Write": ("file_path", "content"), "NotebookEdit": ("notebook_path", "new_source")}
+TOOLS = tuple(KEYS)
+MODES = ("default", "manual", "acceptEdits")  # the others decide by themselves, or let nothing through
+MOST = 20_000  # characters of one request
+GAP = 4  # spaces side by side inside a line: a mark from here on
+INDENT = 16  # what a line may be set in before that is a mark too
+
+
+# --- what is left to the tab -------------------------------------------------------------------------------
+
+# Claude Code's own protected paths (docs/en/permission-modes, 2026-12-26)
+PROTECTED = (
+    ".git", ".config/git", ".vscode", ".idea", ".husky", ".cargo", ".devcontainer", ".yarn", ".mvn", ".claude",
+    ".gitconfig", ".gitmodules", ".bashrc", ".bash_profile", ".bash_login", ".bash_aliases", ".bash_logout", ".zshrc",
+    ".zprofile", ".zshenv", ".zlogin", ".zlogout", ".profile", ".envrc", ".npmrc", ".yarnrc", ".yarnrc.yml", ".pnp.cjs",
+    ".pnp.loader.mjs", ".pnpmfile.cjs", "bunfig.toml", ".bunfig.toml", ".bazelrc", ".bazelversion", ".bazeliskrc",
+    ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
+    "gradle-wrapper.properties", "maven-wrapper.properties", ".devcontainer.json", ".ripgreprc", "pyrightconfig.json",
+    ".mcp.json", ".claude.json", "remote-settings.json",
+    ".ssh", "microsoft.powershell_profile.ps1", "profile.ps1")  # and these
+_PROTECTED = re.compile(rf"(?<![\w.-])(?:{'|'.join(map(re.escape, PROTECTED))})(?![\w-])")
+_WORKTREE = re.compile(r"/\.claude/worktrees/[^/\s\"']+")  # a session's own copy of the project: not protected
+_OWN = re.compile(r"(?:appdata\W*|roaming/|\.config/)tabmancer\b|tabmancer/(?:asking|hooks|config\.json)")
+
+_ENDS = re.compile(r"""  # one look over the whole command
+      \|\s*(?:\S*/)?(?:ba|z|da|k)?sh\b | \|\s*(?:iex|invoke-expression|pwsh|powershell)\b
+    | \|\s*(?:python|node|perl|ruby)[\d.]*\s*-?\s*(?:$|[;|&\n])
+    """, re.VERBOSE)
+_ALONE = re.compile(r"""  # in one part of it
+      \b(?:rmdir|rd|del|erase|shred|sdelete|truncate|mkfs|diskpart|vssadmin|bcdedit)\b | \bformat\s+[a-z]:
+    | \b(?:remove-item|ri|clear-content|remove-itemproperty|clear-disk|format-volume|clear-recyclebin)\b
+    | \b(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|taskkill|pkill|killall|stop-process)\b
+    | \bkill\s+- | \b(?:icacls|takeown|cacls)\b | \b(?:sudo|doas|runas|su)\s | \breg(?:\.exe)?\s+delete\b
+    | \b(?:iex|invoke-expression)\b | \beval\s | \s-enc(?:odedcommand)?\b | \bdelete\s+from\b
+    | \b(?:drop|truncate)\s+(?:table|database|schema)\b | \bnpm\s+unpublish\b
+    """, re.VERBOSE)
+_DROPS = (r"\b(?:clean|restore|filter-(?:branch|repo)|stash\s+(?:drop|clear)|reflog\s+(?:expire|delete)|worktree\s+remove)\b"
+          r"|--prune")
+_TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one part of it
+    (r"(?<![\w-])rm\b", r"\s-{1,2}\w*[rf]"),
+    (r"\bdd\b", r"\bof="),
+    (r"\bfind\b", r"\s-(?:delete|exec|execdir)\b"),
+    (r"\b(?:chmod|chown|chgrp)\b", r"\s-{1,2}\w*r"),
+    (r"\bgit\b", r"\bpush\b", r"\s-\w*[fd]\b|\s--(?:force|delete|mirror|prune)|\s[+:]"),
+    (r"\bgit\b", r"\breset\b", r"--(?:hard|merge)"),
+    (r"\bgit\b", r"\b(?:checkout|switch)\b", r"\s(?:--|\.|-f|--force|--discard-changes)(?:\s|$)"),
+    (r"\bgit\b", r"\b(?:branch|tag|update-ref)\b", r"\s(?:-\w*d|--delete)\b"),
+    (r"\bgit\b", _DROPS),
+    (r"\bdocker\b", r"\s(?:prune|rm|rmi)\b|\bdown\b"),
+    (r"\b(?:kubectl|gh)\b", r"\bdelete\b"),
+    (r"\b(?:terraform|tofu|pulumi)\b", r"\bdestroy\b"))]
+
+
+def _destructive(command: str) -> bool:
+    said = command.lower().replace("\\\n", " ").replace("`\n", " ")
+    for way in {said, re.sub(r"[`^]", "", said)}:  # PowerShell and cmd take r`m and r^m for rm
+        if _ENDS.search(way):
+            return True
+        for part in re.split(r"[;|&\n]+", way):
+            if _ALONE.search(part) or any(all(word.search(part) for word in words) for words in _TOGETHER):
+                return True
+    return False
+
+
+def left(event: dict, own: Path) -> str:
+    """Why this request (a PermissionRequest hook's event) is answered in its tab only; "" when it may be offered.
+    own: tabmancer's folder."""
+    tool, given = event.get("tool_name"), event.get("tool_input")
+    if event.get("agent_id"):
+        return "One of its helpers asks."
+    if event.get("permission_mode") not in MODES:
+        return "Its permission mode decides by itself."
+    if tool not in KEYS or not isinstance(given, dict):
+        return "Only commands and changes to files can be allowed from here."
+    if set(given) - KEYS[tool] or not all(isinstance(given.get(key), str) for key in NEEDS[tool]) or not _plain(given):
+        return "It asks for something tabmancer does not know."
+    if sum(len(value) for value in given.values() if isinstance(value, str)) > MOST:
+        return "It is too long to read here."
+    if tool in SHELLS:
+        said = given["command"]
+        if not said.strip():
+            return "It asks for something tabmancer does not know."
+        if _destructive(said):
+            return "The command may delete or stop something for good."
+        return _guarded(said, own) or _guarded(str(event.get("cwd") or ""), own)
+    path = file_of(tool, given)
+    if not path.strip() or path.startswith(("\\\\", "//")):  # looking at one on the network may sign in there
+        return "The file is not on this computer."
+    try:
+        full = os.path.join(str(event.get("cwd") or ""), os.path.expanduser(path))
+        return _guarded(os.path.normpath(full), own) or _guarded(os.path.realpath(full), own)
+    except (OSError, ValueError):
+        return "It asks for something tabmancer does not know."
+
+
+def _plain(given: dict) -> bool:
+    kinds = {"timeout": (int, float), "run_in_background": bool, "replace_all": bool}
+    return all(value is None or isinstance(value, kinds.get(key, str)) for key, value in given.items())
+
+
+def _guarded(said: str, own: Path) -> str:
+    flat = _flat(said)
+    here = _flat(str(own))
+    if _OWN.search(flat) or here in flat or here[1:2] == ":" and f"/{here[0]}{here[2:]}" in flat:  # /c/x: Git Bash's
+        return "It touches tabmancer's own folder."
+    return "It touches a protected file or folder." if _PROTECTED.search(_WORKTREE.sub("", flat)) else ""
+
+
+def _flat(said: str) -> str:
+    """One way of writing a path: small letters, slashes, none of Windows' ways to write the same name twice."""
+    flat = re.sub(r"[\\/]+", "/", said.lower())
+    return re.sub(r"::?\$(?:data|index_allocation)|(?<=\w)[. ]+(?=/)", "", flat).replace("/./", "/")
+
+
+def file_of(tool: str, given: dict) -> str:
+    """The file a request is about; "" for a command."""
+    return "" if tool in SHELLS else str(given.get("notebook_path" if tool == "NotebookEdit" else "file_path") or "")
+
+
+# --- how it is written out ---------------------------------------------------------------------------------
+
+Runs = tuple[tuple[str, bool], ...]  # (text, mark): mark, the text stands for something that does not show by itself
+
+
+@dataclass(frozen=True)
+class Line:
+    side: str  # "" a command's; of a file: "-" gone, "+" new, " " as it was
+    runs: Runs
+
+
+@dataclass(frozen=True)
+class Written:
+    """All of one request."""
+
+    verb: str  # "run a command", "change a file"...
+    where: Runs  # the file, or the folder the command runs in
+    note: Runs  # Claude's own words for it, () without any: beside the request, never in its place
+    also: tuple[str, ...]  # what else it does, a short sentence each
+    lines: tuple[Line, ...]
+    whole: bool  # one line with nothing hidden and nothing more to say: fit for a row, if the row shows all of it
+
+    @property
+    def row(self) -> Runs:
+        """What a row shows of it: the command, its line ends as marks, or the file. All of the request only if whole."""
+        if self.lines and self.lines[0].side:
+            return self.where
+        return tuple(run for n, line in enumerate(self.lines) for run in ((("↵", True),) * bool(n) + line.runs))
+
+
+def written(permit: Permit) -> Written:
+    tool, given, cwd = permit.tool, permit.input, permit.cwd
+    note, also = runs(str(given.get("description") or "").strip()), []
+    if tool in SHELLS:
+        lines = tuple(Line("", runs(line)) for line in str(given.get("command") or "").split("\n"))
+        if given.get("run_in_background"):
+            also.append("It runs on in the background.")
+        whole = len(lines) == 1 and not also and not any(mark for _, mark in (*lines[0].runs, *note))
+        return Written("run a command" if tool == "Bash" else "run a PowerShell command", runs(cwd), note, tuple(also),
+                       lines, whole)
+    where = file_of(tool, given)
+    if tool == "Edit":
+        verb = "change a file"
+        lines = _changes(str(given.get("old_string") or ""), str(given.get("new_string") or ""))
+        if given.get("replace_all"):
+            also.append("Every place in the file that reads so is changed.")
+    else:
+        mode = str(given.get("edit_mode") or "replace")
+        verb = "write a file" if tool == "Write" else "change a notebook"
+        text = str(given.get("content" if tool == "Write" else "new_source") or "")
+        lines = tuple(Line("+", runs(line)) for line in text.split("\n"))
+        full = os.path.join(cwd, where)
+        if tool == "Write" and not full.startswith(("\\\\", "//")) and os.path.exists(full):
+            also.append("The file is there already: all of it is replaced.")
+        if tool == "NotebookEdit":
+            cell = f" {_bare(given['cell_id'])}" if given.get("cell_id") else ""
+            also.append({"insert": f"A new cell{f', after{cell}' if cell else ', the first one'}.",
+                         "delete": f"The cell{cell} is deleted.",
+                         "replace": f"All of the cell{cell} is replaced."}.get(mode, f"The cell{cell}: {_bare(mode)}."))
+            if given.get("cell_type"):
+                also.append(f"The cell's kind: {_bare(given['cell_type'])}.")
+    return Written(verb, runs(where), note, tuple(also), lines, False)
+
+
+def _bare(said: object) -> str:
+    """A word of the request inside a sentence of ours, its marks as text."""
+    return "".join(text for text, _ in runs(str(said)))
+
+
+def _changes(old: str, new: str) -> tuple[Line, ...]:
+    gone, come = old.split("\n"), new.split("\n")
+    out: list[Line] = []
+    for what, a, b, c, d in difflib.SequenceMatcher(None, gone, come, autojunk=False).get_opcodes():
+        if what == "equal":
+            out += (Line(" ", runs(line)) for line in gone[a:b])
+        else:
+            out += (Line("-", runs(line)) for line in gone[a:b])
+            out += (Line("+", runs(line)) for line in come[c:d])
+    return tuple(out)
+
+
+_NAMES = {"\t": "TAB", "\r": "CR", "\n": "LF", "\u00a0": "NBSP"}
+_BLANK = "\u115f\u1160\u2800\u3164\uffa0"  # letters and signs without a shape
+_LIKE = re.compile(r"SOLIDUS|SLASH|HYPHEN|DASH|MINUS|QUOTATION|APOSTROPHE|PRIME|COLON|COMMA|FULL STOP|VERTICAL|TILDE|ASTERISK"
+                   r"|AMPERSAND|GREATER-THAN|LESS-THAN|DOLLAR|NUMBER SIGN|EXCLAMATION|PERCENT")
+
+
+def runs(line: str) -> Runs:
+    """A line's text and marks, in turn. A mark takes the place of what does not show; a letter that looks like another
+    stays, its code behind it."""
+    out: list[tuple[str, bool]] = []
+    text = ""
+    for found in re.finditer(r" +|[^ ]", line):
+        piece = found.group()
+        if piece[0] == " ":
+            start, end = found.span()
+            long = end == len(line) or len(piece) >= (GAP if start else INDENT + 1)
+            shown, mark = ("", f"␣×{len(piece)}") if long else (piece, "")
+        elif " " < piece <= "~":
+            shown, mark = piece, ""
+        else:
+            shown, mark = _shown(piece)
+        text += shown
+        if mark:
+            out += [(text, False)] * bool(text) + [(mark, True)]
+            text = ""
+    return (*out, (text, False)) if text else tuple(out)
+
+
+def _shown(sign: str) -> tuple[str, str]:
+    """(what is drawn, the mark behind it) for one sign outside of ASCII, or a control one."""
+    code = f"U+{ord(sign):04X}"
+    kind = unicodedata.category(sign)
+    if kind[0] in "CZM" or sign in _BLANK:
+        return "", _NAMES.get(sign, code)
+    name = unicodedata.name(sign, "")
+    if kind[0] == "L":
+        latin = name.startswith("LATIN") and (sign < "\u0180" or unicodedata.normalize("NFD", sign)[0] < "\x80")
+        odd = not latin or unicodedata.normalize("NFKC", sign) != sign
+    else:
+        odd = kind[0] == "N" or unicodedata.normalize("NFKC", sign) != sign or bool(_LIKE.search(name))
+    return sign, code if odd else ""
