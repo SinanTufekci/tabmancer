@@ -211,7 +211,7 @@ class BackgroundDialog(House):
     def remove_words(self) -> str:
         job = self.current()
         first = "It is stopped first. " if job is not None and job.running else ""
-        return f"{first}Its conversation stays: open it from the list again."
+        return f"{first}Its conversation stays: it can be opened again."
 
     def tidy_words(self) -> str:
         return f"{together([job.project for job in self.loose()])}: idle or stopped. Their conversations stay."

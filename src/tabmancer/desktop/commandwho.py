@@ -18,7 +18,7 @@ MOST_FACES = 8
 
 class Told:
     """One reading of the dashboard, for the palette while it is open. team_tint: a team's colour, as the List and Space
-    have it; where: what the window shows them in ('Space', 'the list')."""
+    have it; where: what the window shows them in ('Space', 'the Table')."""
 
     def __init__(self, snap: DashSnapshot | None, team_tint: Callable[[str], str], where: str) -> None:
         self.team_tint, self.where = team_tint, where

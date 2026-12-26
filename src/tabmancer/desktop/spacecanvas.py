@@ -651,7 +651,7 @@ class ActivityHud(GlassCard):
         self.badge.setText(str(len(items) + len(more)))
         self.more_btn.words = f"+{len(more)} more"
         self.more_btn.setText(self.more_btn.words)
-        self.more_btn.setToolTip("Also: " + ", ".join(more[:12]) + ("…" if len(more) > 12 else "") + "\nClick for the list")
+        self.more_btn.setToolTip("Also: " + ", ".join(more[:12]) + ("…" if len(more) > 12 else "") + "\nClick to see them all")
         self.more_btn.setVisible(bool(more))
         self.pill.setText(f"«  Up next · {len(items) + len(more)}" if items else "«  Up next")
         self.rows.set(self._items)
@@ -1165,7 +1165,7 @@ class NodeActionPill(GlassCard):
         self.pin_btn.setText("Unpin" if pinned else "Pin")
         self.pin_btn.set_colour(look.AMBER if pinned else "")
         self.close_btn.setText("Close" if live else "Hide")
-        self.close_btn.setToolTip("Close or hide this session (x)" if live else "Hide this closed session from list (x)")
+        self.close_btn.setToolTip("Close or hide this session (x)" if live else "Hide this closed session (x)")
         self._gaps[0].setVisible(has_sess and (can_introduce or can_arrange or can_unlink or starts))
         self._gaps[1].setVisible(has_sess)
 

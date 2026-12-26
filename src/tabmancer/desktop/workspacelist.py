@@ -16,7 +16,7 @@ from ..workspaces import Workspace
 from . import look
 from .house import Card, Cell, Col, House, Line, Rows, Twice
 
-KEYS = "w in the list saves the ticked ones as one"
+KEYS = "w saves the ticked ones as one"
 
 
 class WorkspacesDialog(House):
