@@ -41,6 +41,8 @@
   whole team, and with the Board as the list's view a member's menu was its team's, `Close team` in it. The keys, the menu
   and the buttons are for the one whose name stands at the right side now; for the team, click its name first.
 - A right click after a menu that a drop had opened no longer runs into an error.
+- **What a session of no team says flies as it is sent.** To a team's member it was seen once that one had read it, up to twelve
+  seconds later, and between two sessions of no team it never flew. The link between them stays, as between teams.
 - Zooming in Space and in the stats no longer waits for the faces to be drawn anew at each size.
 - Unread letters no longer cost anything while they lie there (they were a third of what Space painted at rest), and minimised
   or in the tray the window's faces and clock stand still.
