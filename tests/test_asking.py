@@ -239,25 +239,34 @@ def test_what_does_not_read_is_left_to_the_tab(tab, given):
     assert told(tab.asks(given)) is None
 
 
-def switch(on: object) -> None:
-    config_dir().mkdir(parents=True, exist_ok=True)
-    (config_dir() / "config.json").write_text(json.dumps({asking.SWITCH: on, "theme": "x"}), encoding="utf-8")
+def left_there() -> list[str]:
+    return [p.name for p in (config_dir() / asking.FOLDER).iterdir() if p.name != asking.SWITCH]
 
 
 LS = {"command": "ls", "description": "List the files"}
 
 
-@pytest.mark.parametrize("on", [None, False, "true", 1])
+@pytest.mark.parametrize("on", [None, "", '{"on": false}', '{"on": "true"}', '{"on": 1}', "true", "[]"])
 def test_a_permission_is_never_offered_while_the_switch_is_off(tab, on):
+    folder = config_dir() / asking.FOLDER
+    folder.mkdir(parents=True)
     if on is not None:
-        switch(on)
+        (folder / asking.SWITCH).write_text(on, encoding="utf-8")
+    (config_dir() / "config.json").write_text(json.dumps({"on": True, asking.SWITCH: {"on": True}}), encoding="utf-8")
     tab.says("waiting")
     assert told(tab.asks(LS, "Bash")) is None
-    assert asking.permits_waiting() == {} and not (config_dir() / asking.FOLDER).exists()
+    assert asking.permits_waiting() == {} and left_there() == []
+
+
+def test_the_switch():
+    assert not asking.permits_on()
+    assert asking.switch_permits(True) and asking.permits_on() and asking.waiting() == {}
+    assert asking.switch_permits(True) and left_there() == []
+    assert asking.switch_permits(False) and not asking.permits_on() and asking.switch_permits(False)
 
 
 def test_a_permission_is_allowed_once(tab):
-    switch(True)
+    asking.switch_permits(True)
     tab.says("waiting")
     run = tab.asks(LS, "Bash", permission_suggestions=[{"type": "setMode", "mode": "acceptEdits"}])
     permit = offered(asking.permits_waiting)
@@ -275,7 +284,7 @@ def test_a_permission_is_allowed_once(tab):
     ("", {"behavior": "deny", "message": "Refused by the user, from tabmancer.", "interrupt": True}),
     (" önce sor ", {"behavior": "deny", "message": "önce sor"})])
 def test_a_permission_is_refused(tab, words, decided):
-    switch(True)
+    asking.switch_permits(True)
     tab.says("waiting")
     run = tab.asks(LS, "Bash")
     assert asking.refuse(offered(asking.permits_waiting), words) == ""
@@ -283,7 +292,7 @@ def test_a_permission_is_refused(tab, words, decided):
 
 
 def test_only_the_word_of_an_answer_is_read(tab):
-    switch(True)
+    asking.switch_permits(True)
     tab.says("waiting")
     run = tab.asks(LS, "Bash")
     permit = offered(asking.permits_waiting)
@@ -303,18 +312,18 @@ def test_only_the_word_of_an_answer_is_read(tab):
 
 
 def test_switched_off_while_it_waits(tab):
-    switch(True)
+    asking.switch_permits(True)
     tab.says("waiting")
     run = tab.asks(LS, "Bash")
     permit = offered(asking.permits_waiting)
-    switch(False)
+    asking.switch_permits(False)
     assert asking.permits_waiting() == {} and asking.allow(permit) == asking.refuse(permit) == asking.OFF
     (config_dir() / asking.FOLDER / f"{permit.token}.answer").write_text('{"permit": "allow"}', encoding="utf-8")
     assert told(run) is None
 
 
 def test_a_permission_answered_in_its_tab_goes_with_another_behind_it(tab):
-    switch(True)
+    asking.switch_permits(True)
     tab.says("waiting")
     tab.writes(call(LS, "Bash", 1), started(LS, "Bash", 1), at=time.time() - 60)  # the same command, earlier
     run = tab.asks(LS, "Bash")
@@ -332,7 +341,7 @@ def test_a_permission_answered_in_its_tab_goes_with_another_behind_it(tab):
     {"tool_input": {"command": "x" * 20_001}}, {"tool_input": {"command": "ls", "new_key": 1}},
     {"tool_input": {"command": "rm -rf x"}}])
 def test_what_is_left_to_the_tab_leaves_at_once(tab, more):
-    switch(True)
+    asking.switch_permits(True)
     tab.says("waiting")
     event = {"session_id": SID, "tool_name": "Bash", "tool_input": LS, "permission_mode": "default",
              "cwd": str(tab.file.parent), "transcript_path": str(tab.transcript)}
@@ -347,7 +356,7 @@ def test_why_a_permission_is_answered_in_its_tab(tab):
 
     assert "only Claude Code" in asking.not_from_here(session("codex"))
     assert asking.not_from_here(session("claude")) == asking.OFF
-    switch(True)
+    asking.switch_permits(True)
     assert "not allowed from here" in asking.not_from_here(session("claude"))
 
 
