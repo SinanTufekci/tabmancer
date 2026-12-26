@@ -108,6 +108,18 @@ def test_a_change_while_another_tabmancer_changes_workspaces_json_is_refused_and
     assert W.keep(web) and W.load() == {"other": other, "web": web}
 
 
+def test_when_it_was_last_opened_is_noted_and_a_deleted_one_stays_deleted(folders):
+    one = W.Workspace("One", [W.Entry("C:/work/one")])
+    assert W.keep(one) and W.load()["One"].opened == ""
+    before = datetime.now().replace(microsecond=0)
+    assert W.opened_now("One") and before <= datetime.fromisoformat(W.load()["One"].opened) <= datetime.now()
+    assert W.load()["One"].entries == one.entries
+    assert W.opened_now("Gone") and set(W.load()) == {"One"}
+    path = config_dir() / W.FILE  # as an older version wrote it
+    path.write_text(json.dumps({"workspaces": [{"name": "Old", "entries": [{"cwd": "C:/work/a"}]}]}), encoding="utf-8")
+    assert W.load()["Old"].opened == ""
+
+
 def test_clean_name_strips_characters_that_break_shortcuts():
     assert W.clean_name(' a/b:c;d"e ') == "a-b-c-d-e"
 

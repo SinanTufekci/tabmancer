@@ -291,9 +291,9 @@ def test_c_where_the_window_acts_keeps_the_sessions_to_continue_itself_and_conti
     QTimer.singleShot(0, shown.actions_by_key["c"].trigger)
     until(qapp, lambda: isinstance(QApplication.activeWindow(), LimitDialog))
     (asked,) = [d for d in shown.findChildren(LimitDialog) if d.isVisible()]
-    assert "lift" in [way for way, _ in asked.ways]  # offered here: this window acts
-    asked.way = [way for way, _ in asked.ways].index("lift")
-    QTest.keyClick(asked, Qt.Key.Key_Return)
+    assert "lift" in asked.ways  # offered here: this window acts
+    asked.way_rows.go_to("lift")
+    QTest.keyClick(asked.way_rows, Qt.Key.Key_Return)
     qapp.processEvents()
     assert set(store.read_armed()) == ids == set(shown.engine.state.armed)
     read(qapp, shown)

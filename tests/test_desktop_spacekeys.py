@@ -23,7 +23,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QPushButton
 
 from tabmancer import teambus, teams
-from tabmancer.desktop import board, frame, look, rail
+from tabmancer.desktop import board, frame, keyslist, look, rail
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import main as desktop_main
 from tabmancer.desktop.spaceshapes import BACK
@@ -567,11 +567,13 @@ def test_no_dot_stands_under_a_hud_at_any_width(qapp, window):
 
 def test_every_key_of_space_is_in_the_keys_list(qapp, window):
     window.show_keys()
-    (dialog,) = [w for w in qapp.topLevelWidgets() if isinstance(w, frame.KeysDialog) and w.isVisible()]
-    lines = [dialog.rows.item(n).text() for n in range(dialog.rows.count())]
+    (dialog,) = [w for w in qapp.topLevelWidgets() if isinstance(w, keyslist.KeysDialog) and w.isVisible()]
+    lines = dialog.plain().splitlines()
     for key, _, words in desktop_main.SPACE_KEYS:
         (line,) = [line for line in lines if line.endswith(words)]
-        assert line.startswith(f"{key}  ")
+        assert line.startswith(key)
+        dialog.rows.go_to(f"{desktop_main.SPACE_GROUP}:{key}")
+        assert dialog.go.isEnabled() == (key in ("Home", "Ctrl+Z", "Ctrl+Enter"))  # the others are done by hand there
     dialog.close()
     space = window.teams.space
     space.zoom_by(3.0)

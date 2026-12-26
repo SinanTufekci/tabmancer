@@ -116,8 +116,10 @@ def test_the_h_dialog_asks_how_in_the_terminals_words(qapp, window, monkeypatch)
     asked = HandoverDialog(shown, session, answers.append, shown.accent)
     asked.open()
     assert asked.ids() == [way.id for way in handoverwords.ways(session)] == ["self", "transcript"]
-    assert asked.ways.currentRow() == 0 and asked.focusWidget() is asked.ways  # the most complete way first, for Enter
-    assert "A fresh session takes over, with a full handover" in asked.about.text()
+    assert asked.way == "self" == asked.ways.line().key and asked.focusWidget() is asked.ways  # the most complete one
+    lines = asked.ways.lines()
+    assert [line.cells[0].words for line in lines] == [way.title for way in handoverwords.ways(session)]
+    assert [line.on for line in lines] == [True, False]
     QTest.keyClick(asked.ways, Qt.Key.Key_Down)
     QTest.keyClick(asked.ways, Qt.Key.Key_Return)
     assert answers == ["transcript"] and not asked.isVisible()
@@ -151,7 +153,7 @@ def test_h_asks_then_the_handover_is_written_on_a_thread_and_the_fresh_session_o
     assert shown.board.reveal(session.session_id)
     QTest.keyClick(shown, Qt.Key.Key_H)
     asked = dialog_of(shown)
-    asked.ways.setCurrentRow(1)  # from the transcript
+    asked.ways.go_to("transcript")  # from the transcript
     QTest.keyClick(asked.ways, Qt.Key.Key_Return)
     assert shown.bit_line.text() == handoverwords.started_note(session, "transcript").words
     until(qapp, lambda: world.opened)
@@ -197,7 +199,7 @@ def test_cross_cli_handover_failure_clears_handover_target_and_dialog_buttons_wo
     assert asked.focusWidget() is asked.ways
     assert asked.confirm_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
     assert asked.cancel_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
-    asked.ways.setCurrentRow(1)
+    asked.ways.go_to("transcript")
     QTest.mouseClick(asked.confirm_btn, Qt.MouseButton.LeftButton)
     assert answers == ["transcript"] and not asked.isVisible()
 
@@ -459,9 +461,11 @@ def test_closing_with_handovers_queued_here_asks_first_and_keeps_them_unless_clo
         shown.close()
         shown.close()  # asked once, however often
         asked = close_dialog_of(shown)
-        assert handoverwords.queued_on_closing(1) in asked.question.text()
-        assert shown.front.who(busy) in asked.names.text() and asked.focusWidget() is asked.keep
-        QTest.keyClick(asked.focusWidget(), key)
+        assert asked.about.text() == "1 handover waits here" and "nothing hands it over" in asked.now.text()
+        (line,) = asked.rows.lines()
+        assert line.cells[0].words == shown.front.who(busy) and line.cells[1] == busy.title and line.face is not None
+        assert line.cells[2].words == "working" and not asked.rows.hasFocus()
+        QTest.keyClick(asked, key)
         qapp.processEvents()
         assert not asked.isVisible() and shown.isVisible()
         assert shown.engine.state.queued == {busy.session_id: "transcript"}
@@ -469,6 +473,22 @@ def test_closing_with_handovers_queued_here_asks_first_and_keeps_them_unless_clo
     close_dialog_of(shown).leave.click()
     qapp.processEvents()
     assert not shown.isVisible() and not shown.engine.state.queued and actions.read_queued() == {}
+
+
+def test_a_members_handover_waiting_is_told_by_its_part_and_an_unknown_one_by_its_id(qapp, window):
+    shown = window()
+    read(qapp, shown)
+    state = next(iter(shown.snap.team_states.values()))
+    member = next(m for m in state.team.members if not m.lead and state.sessions.get(m.name))
+    sid = state.sessions[member.name].session_id
+    shown.engine.state.queued.update({sid: "self", "gone-0123456789": "self"})
+    shown.ask_to_close()
+    asked = close_dialog_of(shown)
+    first, second = asked.rows.lines()
+    assert member.name in first.cells[0].words and first.cells[1] == member.focus and first.face.key.endswith(f"/{member.name}")
+    assert second.cells[0].words == "gone-012" and second.face is None and "2 handovers" in asked.about.text()
+    shown.engine.state.queued.clear()
+    asked.reject()
 
 
 def test_closing_anyway_while_another_window_saves_the_queue_waits_only_a_moment(qapp, window, monkeypatch):

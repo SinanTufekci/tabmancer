@@ -27,8 +27,7 @@ from test_desktop_handover import until
 
 from tabmancer import actions, alerts, claudeupdate, demo, handoverwords, launch, picks, shutdowns, teams
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import frame, look, teamhandover
-from tabmancer.desktop.handover import parts_html
+from tabmancer.desktop import frame, house, look, teamhandover
 from tabmancer.desktop.teamhandover import TeamHandoverDialog
 from tabmancer.sessions import Exit
 
@@ -101,7 +100,16 @@ def ctrl_s(dialog: TeamHandoverDialog) -> None:
     QTest.keyClick(dialog.lineup, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
 
 
-def test_the_dialog_shows_the_handover_and_the_lineup_in_the_terminals_words(qapp, world):
+def rows(dialog: TeamHandoverDialog) -> list[tuple[str, str, str]]:
+    return [(line.key, line.face.cli, line.sub) for line in dialog.rows.lines()]
+
+
+def click(dialog: TeamHandoverDialog, cap: str) -> None:
+    spot = next(r.center() for key, _, r in dialog.cap.places() if key == cap)
+    QTest.mouseClick(dialog.cap, Qt.MouseButton.LeftButton, pos=spot.toPoint())
+
+
+def test_the_dialog_shows_the_handover_who_goes_on_and_the_cap(qapp, world):
     parent = QWidget()
     parent.resize(1100, 700)
     parent.show()
@@ -111,34 +119,63 @@ def test_the_dialog_shows_the_handover_and_the_lineup_in_the_terminals_words(qap
     dialog.open()
     qapp.processEvents()
     assert dialog.windowTitle() == "Hand the team over · garden"
-    assert dialog.text.isReadOnly() and dialog.text.toPlainText() == "# Done\n<b>never markup</b>"  # plain text
+    assert dialog.text.isReadOnly() and dialog.text.toPlainText() == "Done\n<b>never markup</b>"  # a heading, and words
     assert not dialog.lineup.isReadOnly() and dialog.focusWidget() is dialog.lineup
     assert [m.name for m in dialog.members()] == ["api", "qa"]  # the lead goes on as it was
-    assert [m.cli for m in dialog.members()] == ["claude", "agy"]
-
-    def preview(cap: str) -> str:
-        parts = handoverwords.lineup_parts(dialog.members(), picks.cap_tokens(cap), dialog.problems())
-        return parts_html(parts).replace("\n", "<br>")
-
-    assert dialog.cap.value == "300k" and dialog.preview.text() == preview("300k")
-    assert dialog.cap_words.text() == look.span(handoverwords.cap_words("300k"), look.MUTED)
+    assert [(name, cli) for name, cli, _ in rows(dialog)] == [("lead", "claude"), ("api", "claude"), ("qa", "agy")]
+    assert rows(dialog)[1][2] == "the endpoints" and "as it was" in rows(dialog)[0][2]
+    assert dialog.now.text() == "Opens 3 tabs in garden. The old sessions stay, and can be opened again."
+    assert dialog.cap.value == "300k" and dialog.under.about.text() == handoverwords.cap_words("300k")
     QTest.keyClick(dialog.cap, Qt.Key.Key_Right)  # ←→ move the cap, as in the terminal
-    assert dialog.cap.value == "400k" and dialog.preview.text() == preview("400k")
+    assert dialog.cap.value == "400k" and dialog.under.about.text() == handoverwords.cap_words("400k")
     for _ in range(3):
         QTest.keyClick(dialog.cap, Qt.Key.Key_Left)
-    assert dialog.cap.value == picks.NO_CAP and "with no cap" in dialog.preview.text()  # round to the last
-    assert dialog.cap_words.text() == look.span(handoverwords.cap_words(picks.NO_CAP), look.MUTED)
-    QTest.mouseClick(dialog.cap.group.button(1), Qt.MouseButton.LeftButton)  # a click picks
-    assert dialog.cap.value == "300k" and dialog.cap.group.button(1).text() == "● 300k"
+    assert dialog.cap.value == picks.NO_CAP  # round to the last
+    assert dialog.under.about.text() == handoverwords.cap_words(picks.NO_CAP)
+    click(dialog, "300k")
+    assert dialog.cap.value == "300k"
     dialog.lineup.setPlainText("lead: only the lead")
     ctrl_s(dialog)  # the line-up needs a member: said, and the dialog stays
-    assert answers == [] and dialog.isVisible() and not dialog.warning.isHidden()
-    assert "a member at least" in dialog.warning.text() and "needs a member at least" in dialog.preview.text()
+    assert answers == [] and dialog.isVisible() and [name for name, _, _ in rows(dialog)] == ["lead"]
+    assert dialog.now.text() == "Still needed: a member at least, one a line." and look.AMBER in dialog.now.styleSheet()
     dialog.lineup.setPlainText(LINEUP)
-    assert dialog.warning.isHidden()  # given since
+    assert dialog.now.text().startswith("Opens 3 tabs")  # given since
     ctrl_s(dialog)
     assert answers == [("api: the endpoints @sonnet\nqa: the tests @agy", "300k")]  # the lead's line left out
     parent.close()
+
+
+def test_a_row_picked_goes_to_its_line_and_the_line_written_is_the_picked_row(qapp, world):
+    parent = QWidget()
+    parent.show()
+    dialog = TeamHandoverDialog(parent, made_up_team(), "# Done", LINEUP, True, lambda _: None, look.ORANGE)
+    dialog.open()
+    qapp.processEvents()
+    dialog.rows.go_to("qa")
+    assert dialog.lineup.textCursor().block().text() == "qa: the tests @agy"
+    QTest.keyClick(dialog.lineup, Qt.Key.Key_Up)
+    assert dialog.rows.line().key == "lead"
+    QTest.keyClick(dialog.lineup, Qt.Key.Key_Up)
+    assert dialog.rows.line().key == "api"
+    QTest.keyClicks(dialog.lineup, "new-")  # written where the cursor is, which no row takes away
+    assert dialog.lineup.toPlainText().startswith("new-api: the endpoints") and dialog.rows.line().key == "new-api"
+    dialog.reject()
+    parent.close()
+
+
+def test_a_team_in_the_background_says_what_opens(qapp, world):
+    parent = QWidget()
+    parent.show()
+    dialog = TeamHandoverDialog(parent, made_up_team(background=True), "# Done", LINEUP, True, lambda _: None, look.ORANGE)
+    assert dialog.now.text().startswith("Opens the lead's tab in garden, and starts 2 in the background.")
+    dialog.reject()
+    parent.close()
+
+
+def test_the_leads_words_as_a_page():
+    page = teamhandover.as_page("## Next\n- api: `a < b`\n  - and more\n\n1. first\n#hash is no heading")
+    assert "##" not in page and "a &lt; b" in page and "#hash is no heading" in page and "1. first" in page
+    assert page.count("·&nbsp;") == 2 and page.count("font-weight:600") == 1
 
 
 def test_a_cap_of_its_own_shows_first_and_stays_picked(qapp, world):
@@ -151,10 +188,8 @@ def test_a_cap_of_its_own_shows_first_and_stays_picked(qapp, world):
     dialog = TeamHandoverDialog(parent, team, "THE HANDOVER", LINEUP, True, answers.append, look.ORANGE)
     dialog.open()
     qapp.processEvents()
-    assert dialog.cap.words == ["500k", *picks.CAPS, picks.NO_CAP] and dialog.cap.value == "500k"
-    assert dialog.cap.group.button(0).text() == "● 500k"
-    assert dialog.cap_words.text() == look.span(f"500k: {picks.OWN_CAP}", look.MUTED)
-    assert "Each under a 500k context cap." in dialog.preview.text()
+    assert [key for key, _ in dialog.cap.choices] == ["500k", *picks.CAPS, picks.NO_CAP] and dialog.cap.value == "500k"
+    assert dialog.under.about.text() == f"500k: {picks.OWN_CAP}"
     QTest.keyClick(dialog.cap, Qt.Key.Key_Right)
     QTest.keyClick(dialog.cap, Qt.Key.Key_Left)  # away and back: still there
     ctrl_s(dialog)
@@ -206,7 +241,7 @@ def test_h_twice_on_a_team_writes_its_handover_on_a_thread_and_ctrl_s_starts_the
     dialog = dialog_of(shown)
     assert dialog.text.toPlainText() == "THE TEAM HANDOVER" and dialog.lineup.toPlainText() == LINEUP
     assert team.name in shown.engine.state.kept_handovers
-    QTest.mouseClick(dialog.cap.group.button(2), Qt.MouseButton.LeftButton)  # 400k
+    click(dialog, "400k")
     ctrl_s(dialog)
     fresh = teams.load()[team.name]
     assert [(m.name, m.cli) for m in fresh.members] == [("lead", "claude"), ("api", "claude"), ("qa", "agy")]
@@ -315,7 +350,7 @@ def test_team_handover_dialog_clickable_start_and_cancel_buttons(qapp, world):
 
 def test_many_members_scroll_in_the_preview_and_the_lineup_keeps_its_lines(qapp, world, monkeypatch):
     room = QSize(1264, 632)
-    monkeypatch.setattr(teamhandover, "screen_room", lambda widget: room)
+    monkeypatch.setattr(house, "screen_room", lambda widget: room)
     parent = QWidget()
     parent.show()
     lines = "\n".join(f"member{at}: area {at} @sonnet" for at in range(13))
@@ -324,8 +359,7 @@ def test_many_members_scroll_in_the_preview_and_the_lineup_keeps_its_lines(qapp,
     qapp.processEvents()
     assert dialog.height() <= room.height()
     assert dialog.lineup.viewport().height() >= teamhandover.LINEUP_LINES * dialog.lineup.fontMetrics().lineSpacing()
-    area = dialog.preview_scroll
-    assert area.verticalScrollBar().maximum() > 0  # the last ones are there to scroll to, none cut away
-    assert dialog.preview.height() >= dialog.preview.sizeHint().height()
+    assert len(dialog.rows.lines()) == 14 and dialog.rows.verticalScrollBar().maximum() > 0  # the last ones are there to scroll to
+    assert dialog.rows.height() >= teamhandover.ROWS_LEAST * dialog.rows.TWO_LINES
     dialog.reject()
     parent.close()

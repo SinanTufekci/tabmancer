@@ -121,7 +121,6 @@ NAMED_NONE = "Claude's answer named no members."  # Ctrl+R's answer with no line
 ADD_QUESTION = "Add members as name: area (several with ;, @agy picks Antigravity, @sonnet picks a model)"
 ADD_EXAMPLE = "docs: the README and the user guide @agy"
 ADD_ENTER = "add them"
-ADD_KEYS = [("Enter", ADD_ENTER), ("Esc", "cancel")]
 ADD_TITLE = "Add members"  # the window's dialog title, with the team's name (team_title)
 # g in a team's view: its goal, its lines kept
 GOAL_TITLE = "The team's goal"

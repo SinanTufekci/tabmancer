@@ -261,6 +261,7 @@ def test_ctrl_l_keeps_the_line_up_under_a_name(qapp, world, opened):
     ctrl(dialog.name, Qt.Key.Key_L)
     [asked] = dialog.findChildren(naming.NameDialog)
     asked.line.setText("api and screens")
+    assert asked.go.text() == "Keep" and asked.now.text() == "Kept as api and screens: Ctrl+T comes to it from now on."
     key(asked.line, Qt.Key.Key_Return)
     assert "api and screens" in dialog.form.lineups
     assert teams.saved_lineups()["api and screens"] == "api: endpoints\nui: screens"
@@ -276,7 +277,7 @@ def test_ctrl_g_shows_what_the_member_is_told(qapp, world, opened):
     dialog.members.setTextCursor(cursor)
     ctrl(dialog.members, Qt.Key.Key_G)
     [shown] = dialog.findChildren(newteam.RoleDialog)
-    assert "What checkout-api is told" in text_of(shown.heading)
+    assert shown.windowTitle() == "What checkout-api is told"
     assert "endpoints" in shown.role.toPlainText()
     key(shown.role, Qt.Key.Key_Escape)
     assert closed(shown)

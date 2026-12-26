@@ -181,7 +181,7 @@ def test_a_clean_up_that_fails_is_said_and_never_left_measuring(qapp, logged, mo
     monkeypatch.setattr(diskclean, "collect", broken)
     shown = cleanup.CleanupDialog(None, "#7aa2f7")
     drained(qapp, shown.disk)
-    assert not shown.busy and "projects folder locked" in shown.note.text()
+    assert not shown.busy and "projects folder locked" in shown.now.text()
     assert "in desktop.cleanup.collect" in logged()
     shown.close()
 

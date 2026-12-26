@@ -15,7 +15,6 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from test_desktop_main import menu_items, read, right_click
@@ -89,20 +88,27 @@ def test_d_twice_in_the_list_deletes_the_picked_team_and_says_so(qapp):
                                                            "shop"))
     try:
         assert dialog.windowTitle() == teamkeys.DELETE_TITLE
-        assert [dialog.teams.item(i).text() for i in range(dialog.teams.count())] == ["docs", "shop", "web"]
+        assert [line.key for line in dialog.teams.lines()] == ["docs", "shop", "web"]
         assert dialog.picked() == "shop"  # the card's team first in view
-        assert "d d" in shown_words(dialog) and "sessions kept" in shown_words(dialog)
-        assert not [made for made in dialog.findChildren(QShortcut) if made.autoRepeat()]  # held down: one press
+        assert dialog.go.text() == "Delete shop" and "its sessions stay" in shown_words(dialog)
         QTest.keyClick(dialog, Qt.Key.Key_D)
-        assert teamkeys.delete_again("shop") in shown_words(dialog) and set(teams.load()) == {"docs", "shop", "web"}
+        assert dialog.go.text() == "Really delete shop?" and teamkeys.DELETE_LOSES in shown_words(dialog) and set(teams.load()) == {"docs", "shop", "web"}
         assert surface.said == [teamkeys.delete_again("shop")]  # on the window's line too
         QTest.keyClick(dialog, Qt.Key.Key_Delete)  # Delete counts as d
         assert set(teams.load()) == {"docs", "web"}
-        assert [dialog.teams.item(i).text() for i in range(dialog.teams.count())] == ["docs", "web"]
+        assert [line.key for line in dialog.teams.lines()] == ["docs", "web"]
         assert teamkeys.deleted("shop") in shown_words(dialog)
-        QTest.keyClick(dialog, Qt.Key.Key_Down)
-        QTest.keyClick(dialog, Qt.Key.Key_D)  # another team: a first press on that one
-        assert set(teams.load()) == {"docs", "web"} and teamkeys.delete_again(dialog.picked()) in shown_words(dialog)
+        was = dialog.picked()
+        QTest.keyClick(dialog, Qt.Key.Key_D)
+        QTest.keyClick(dialog.teams, Qt.Key.Key_Up)
+        assert dialog.picked() != was and "Really" not in dialog.go.text()  # another team takes the question back
+        QTest.keyClick(dialog.teams, Qt.Key.Key_Down)
+        assert dialog.picked() == was
+        QTest.keyClick(dialog, Qt.Key.Key_D)  # and back on the first one it is asked again, not done
+        assert set(teams.load()) == {"docs", "web"} and dialog.go.text() == f"Really delete {was}?"
+        dialog.asks.back()  # as the seconds do
+        QTest.keyClick(dialog, Qt.Key.Key_D)
+        assert set(teams.load()) == {"docs", "web"} and dialog.go.text() == f"Really delete {was}?"
     finally:
         dialog.reject()
         parent.deleteLater()

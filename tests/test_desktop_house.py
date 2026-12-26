@@ -11,7 +11,8 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt
+from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -49,6 +50,32 @@ def rows_in(window: QWidget, count: int = 4, **how) -> tuple[House, Rows]:
     rows.setFocus()
     QApplication.processEvents()
     return dialog, rows
+
+
+def test_a_window_is_as_high_as_it_needs_the_first_time_it_is_seen(window) -> None:
+    dialog = House(window, "Accounts", "whose they are", bit="idle", wide=700)
+    card = dialog.add(Card("Sign in with"))
+    card.add(Field("Its page opens in", Pick([("", "default browser"), ("a", "Chrome · Personal"), ("b", "Chrome · Work")], "a")))
+    dialog.tell("Opens the sign-in.")
+    dialog.open()
+    first = dialog.height()
+    QApplication.processEvents()
+    dialog.fit()
+    assert first == dialog.height()
+    dialog.reject()
+
+
+def test_a_choice_without_a_key_is_picked_by_a_click_like_any_other(window) -> None:
+    pick = Pick([("", "the default browser"), ("b", "Chrome")], "b")
+    pick.setParent(window)
+    pick.resize(600, Pick.HIGH)
+    pick.show()
+    assert pick.hot is None  # nothing under the pointer: neither is lit for it
+    changed: list[str] = []
+    pick.changed.connect(changed.append)
+    QTest.mouseClick(pick, Qt.MouseButton.LeftButton, pos=pick.places()[0][2].center().toPoint())
+    QTest.mouseClick(pick, Qt.MouseButton.LeftButton, pos=QPoint(590, 10))  # beside them: nothing
+    assert changed == [""] and pick.value == ""
 
 
 def test_keys_pick_tick_and_choose_and_the_rest_are_the_windows(window) -> None:
@@ -255,6 +282,22 @@ def test_what_cannot_be_undone_is_asked_once_and_taken_back(window) -> None:
     assert button.text() == "Delete" and done == ["k1"]
 
 
+def test_a_double_click_on_a_button_is_one_click_and_answers_no_question(window) -> None:
+    dialog, _rows = rows_in(window)
+    button, done = dialog.act("Delete", "D"), []
+    twice = house.Twice(dialog, button, lambda: "Really delete it?", str, lambda: done.append(True), lambda: None)
+    at = button.rect().center()
+    # as Windows sends it: press, release, double click, release
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick,
+                 QEvent.Type.MouseButtonRelease):
+        held = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else Qt.MouseButton.LeftButton
+        QApplication.sendEvent(button, QMouseEvent(kind, at.toPointF(), button.mapToGlobal(at).toPointF(),
+                                                   Qt.MouseButton.LeftButton, held, Qt.KeyboardModifier.NoModifier))
+    assert twice.armed and done == []
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton, pos=at)
+    assert done == [True]
+
+
 def test_what_loses_nothing_is_done_at_once_and_nothing_to_do_asks_nothing(window) -> None:
     dialog, _ = rows_in(window)
     done: list[bool] = []
@@ -266,3 +309,30 @@ def test_what_loses_nothing_is_done_at_once_and_nothing_to_do_asks_nothing(windo
     twice = house.Twice(dialog, empty, lambda: "", str, lambda: done.append(False), lambda: None)
     empty.click()
     assert not twice.armed and done == [True]
+
+
+def test_the_key_of_a_button_that_is_off_asks_nothing_as_a_click_there(window) -> None:
+    dialog, _ = rows_in(window)
+    done: list[bool] = []
+    button = dialog.act("Delete", "D")
+    twice = house.Twice(dialog, button, lambda: "Really delete it?", str, lambda: done.append(True), lambda: None)
+    key = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_D, Qt.KeyboardModifier.NoModifier, "d")
+    button.setEnabled(False)
+    twice.by_key(key)
+    assert not twice.armed
+    button.setEnabled(True)
+    twice.by_key(key)
+    twice.by_key(key)
+    assert done == [True]
+
+
+def test_a_key_held_down_on_a_row_is_one_press(window) -> None:
+    """Held, Enter chose again and again, and so answered what the first one asked (26 Dec)."""
+    _dialog, rows = rows_in(window)
+    said: list[str] = []
+    rows.chosen.connect(lambda key: said.append(f"chosen {key}"))
+    rows.ticked.connect(lambda key: said.append(f"ticked {key}"))
+    for key in (Qt.Key.Key_Return, Qt.Key.Key_Space):
+        for held in (False, True, True):
+            QApplication.sendEvent(rows, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier, "", held))
+    assert said == ["chosen k0", "ticked k0"]

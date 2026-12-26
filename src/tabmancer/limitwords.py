@@ -8,14 +8,13 @@ dialog's rules (first_way, pick_refusal) are here too, one copy."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime
 
 from . import accountwords, actions
 from .accounts import Account
 from .actions import Note, clip
-from .palette import AMBER, GREEN, MUTED, RED, TEXT
+from .palette import AMBER, MUTED, TEXT
 from .sessions import Session
 from .teamwords import Part
 from .tokens import human
@@ -27,6 +26,8 @@ KEY_PAIRS = [("Space", "tick"), ("Tab", "the sessions or the ways"), ("Enter", "
 # Where c's dialog does not act (a window while another dashboard acts): why it offers no "when the limit lifts"
 NOT_HERE = ("Continuing when the limit lifts is set in the dashboard that acts: it continues them by itself "
             "then. This window only watches while another one acts.")
+# Said with the handover where a conversation would go to another organisation
+DIGEST = "Only a digest goes: your prompts, its last replies and commits, not what its tools read."
 # What "now" does with an open one: typed into its tab, or, where the window does not type into tabs (the
 # desktop window with front.TYPES_INTO_TABS off), its prompt put on the clipboard to paste there
 NOW_OPEN_TYPED = "  an open one gets the prompt in its tab, a closed one opens in a new tab"
@@ -90,12 +91,33 @@ def ways(when: str, room: bool, armed: bool, away: bool, acts: bool = True,
     over = ("handover", [("Hand the ticked over", f"bold {TEXT}"),
                          ("  each a fresh session, its handover written from the transcript\n", MUTED),
                          ("  cheap on another account: the old context is not sent again", MUTED),
-                         ("\n  only a digest goes: your prompts, its last replies and commits, not what its tools read"
-                          if away else "", AMBER)])
+                         (f"\n  {DIGEST[0].lower()}{DIGEST[1:-1]}" if away else "", AMBER)])
     out = [now, later, over] if room else [later, now, over]
     if armed:
         out.append(("off", [("Do not continue them by themselves", f"bold {TEXT}"), ("  they wait for you", MUTED)]))
     return out if acts else [(way, parts) for way, parts in out if way not in ("lift", "off")]
+
+
+def way_words(way: str, when: str) -> tuple[str, str]:
+    """(what it is, why) for a way in the desktop window's rows; ways says the same in the terminal's lines."""
+    return {
+        "lift": (f"Continue when the limit lifts, {when}", "leave tabmancer open; each goes on by itself then"),
+        "now": ("Continue now", "if you signed in with another account, or the limit has lifted"),
+        "handover": ("Hand over", "each a fresh session: cheap on another account, the old context is not sent again"),
+        "off": ("Do not continue them by themselves", "they wait for you"),
+    }[way]
+
+
+def does_words(way: str, count: int, when: str, types: bool = True) -> str:
+    """What that way does with so many ticked, as the desktop window's foot says it."""
+    one = count == 1
+    return {
+        "lift": f"{'It goes' if one else 'Both go' if count == 2 else f'All {count} go'} on by {'itself' if one else 'themselves'} {when}.",
+        "now": ("An open one gets the prompt in its tab" if types else "An open one's prompt goes on the clipboard, to paste into its tab")
+        + "; a closed one opens in a new tab.",
+        "handover": f"Opens {'a fresh session' if one else f'{count} fresh sessions'}, each handover written from the transcript.",
+        "off": f"{'It stays' if one else 'They stay'} stopped till you go on with {'it' if one else 'them'}.",
+    }[way]
 
 
 def title_words(count: int, when: str) -> tuple[str, str, str]:
@@ -150,42 +172,3 @@ def away_parts(ticked: list[str], away: dict[str, list[str]], where: str) -> lis
             f"{'it goes' if one else 'they go'} on")
     return [(said, AMBER), (f" ({' / '.join(held)} content in {'it' if one else 'them'})" if held else "",
                             f"bold {AMBER}"), (".", AMBER)]
-
-
-PERCENT = re.compile(r"(\d+%)")
-
-
-def _percent_style(token: str) -> str:
-    value = int(token[:-1])
-    if value >= 85:
-        return f"bold {RED}"
-    if value >= 60:
-        return f"bold {AMBER}"
-    if value <= 35:
-        return f"bold {GREEN}"
-    return f"bold {TEXT}"
-
-
-def plan_parts(plan: str) -> list[list[Part]]:
-    """Format Ask.plan into per-line styled Parts while preserving the exact plain text:
-    percentages are color-coded by severity (red >= 85%, amber >= 60%, green <= 35%) for quick scanning."""
-    if not plan:
-        return []
-    lines: list[list[Part]] = []
-    for line in plan.splitlines():
-        parts: list[Part] = []
-        cursor = 0
-        prefix = "Your plan now: "
-        if line.startswith(prefix):
-            parts.append((prefix, MUTED))
-            cursor = len(prefix)
-        for match in PERCENT.finditer(line, cursor):
-            if match.start() > cursor:
-                chunk = line[cursor:match.start()]
-                parts.append((chunk, MUTED if chunk.strip() == "·" else TEXT))
-            parts.append((match.group(1), _percent_style(match.group(1))))
-            cursor = match.end()
-        if cursor < len(line):
-            parts.append((line[cursor:], MUTED if not parts else TEXT))
-        lines.append(parts)
-    return lines

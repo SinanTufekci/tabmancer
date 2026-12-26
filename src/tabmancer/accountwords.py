@@ -137,11 +137,22 @@ def note(has_places: bool, stopped: int) -> str:
     else:
         out = ("Claude Code signs you in, in a new tab: your browser opens with the account filled in, and "
                "every session goes on with it. tabmancer keeps only the emails it has seen.")
-    if stopped:
-        out += (f" {stopped} session{' is' if stopped == 1 else 's are'} stopped at a usage limit: "
-                "once you are signed in with another account, c continues "
-                f"{'it' if stopped == 1 else 'them'} at once.")
-    return out
+    return f"{out} {stopped_words(stopped)}" if stopped else out
+
+
+def stopped_words(stopped: int) -> str:
+    return (f"{stopped} session{' is' if stopped == 1 else 's are'} stopped at a usage limit: "
+            "once you are signed in with another account, c continues "
+            f"{'it' if stopped == 1 else 'them'} at once.")
+
+
+def place_about(place: str) -> str:
+    """What signing in is like there (the window's dialog, under the places)."""
+    if place == DEFAULT:
+        return "Your browser as links open, with the account filled in."
+    if place.endswith(":private"):
+        return "A private window: it asks you to sign in."
+    return "Signed in to that account there already? Then it takes one click."
 
 
 def key_pairs(has_places: bool) -> list[tuple[str, str]]:

@@ -6,10 +6,14 @@ which `tabmancer open` loads without the dashboard's notes (actions)."""
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
+
 from .actions import Note
+from .bgjobs import ago
 from .palette import MUTED, TEXT
 from .teamwords import Part
-from .workspaces import Workspace
+from .workspaces import NEW, Workspace
 
 TITLE = "Workspaces"  # o's list
 PLACEHOLDER = "e.g. PCB work"  # w's name
@@ -38,13 +42,39 @@ def option_parts(workspace: Workspace) -> list[Part]:
     return [(workspace.name, f"bold {TEXT}"), ("   ", ""), (workspace.summary, MUTED)]
 
 
+def opens_words(workspace: Workspace) -> str:
+    """What opening it does, as the window's foot says it: 'Opens 3 tabs: 2 go on where they were, 1 starts new.'"""
+    many = len(workspace.entries)
+    new = sum(entry.mode == NEW for entry in workspace.entries)
+    kept = many - new
+    if many == 1:
+        return f"Opens 1 tab, {'a new session' if new else 'going on where it was'}."
+    how = [f"{kept} go{'es' * (kept == 1)} on where {'it was' if kept == 1 else 'they were'}" if kept else "",
+           f"{new} start{'s' * (new == 1)} new" if new else ""]
+    return f"Opens {many} tabs: {', '.join(part for part in how if part)}." if kept and new else (
+        f"Opens {many} tabs, {'each going on where it was' if kept else 'each a new session'}.")
+
+
+def opened_words(workspace: Workspace) -> str:
+    """When its tabs were last opened: '3d ago'; '' for one not opened since that is noted."""
+    try:
+        return ago(datetime.fromisoformat(workspace.opened))
+    except (ValueError, TypeError):
+        return ""
+
+
+def folders_words(workspace: Workspace) -> str:
+    """Its folders by name, a fresh one marked: 'web-app, docs-site (new)'."""
+    return ", ".join((Path(entry.cwd).name or entry.cwd) + " (new)" * (entry.mode == NEW) for entry in workspace.entries)
+
+
 def saved_note(workspace: Workspace) -> Note:
     return Note(f"Saved workspace '{workspace.name}': {workspace.summary}")
 
 
-def delete_again_words(name: str) -> str:
-    """The first d in the window's list: what a second one does."""
-    return f"Press d again to delete the workspace '{name}'. Its folders and sessions stay."
+def delete_again_words() -> str:
+    """The first d in the window's list, whose button asks whether really: what a second one leaves."""
+    return "d again deletes it; its folders and sessions stay."
 
 
 def deleted_note(name: str) -> Note:

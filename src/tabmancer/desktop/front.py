@@ -392,7 +392,8 @@ class WindowFront(QObject):
                        then: Callable[[tuple[str, str] | None], None]) -> None:
         """The team handover dialog, over the window; then with (the line-up, the cap), or None."""
         window = self.window()
-        TeamHandoverDialog(self.over(), team, written, lineup, suggested, then, window.accent).open()
+        tint = window.teams.space.tint(team.name)
+        TeamHandoverDialog(self.over(), team, written, lineup, suggested, then, window.accent, tint).open()
 
     def adopt_team(self, team: teams.Team) -> None:
         """The team as saved now: read again (the store reads the teams with the sessions)."""

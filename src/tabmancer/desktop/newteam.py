@@ -36,6 +36,7 @@ from ..teamforms import JoinTeam, TellTeam
 from . import look
 from .formparts import Card, Choice, keys_html
 from .handover import label
+from .memberrole import RoleDialog
 from .naming import NameDialog
 from .newsession import SEVERITY, SPIN_MS, Asker, Improving, put_improved
 
@@ -44,7 +45,6 @@ SUGGEST, IMPROVE = "suggest", "improve-goal"  # what the Asker was asked
 # for Ctrl+E and for the Runs card's keys, which the terminal names on its rows.
 KEYS = [*teamforms.keys_with_improve(teamforms.KEYS)[:-1], ("Ctrl+B", "tabs or background"), ("Ctrl+O", "worktrees"),
         ("Ctrl+K", "quiet workers"), teamforms.KEYS[-1]]
-ROLE_KEYS = (("Esc", "close"),)
 # The form's tones (teamforms: 'strong', 'muted', 'amber', 'green') in the window's colours.
 TONES = {"strong": f"bold {look.TEXT}", "muted": look.MUTED, "amber": f"bold {look.AMBER}", "green": f"bold {look.GREEN}"}
 BOX_IDS = ("team-name", "team-folder", "team-goal", "team-members", "team-most", "team-cap", "team-advisor")
@@ -113,43 +113,6 @@ def drawing(team: teams.Team) -> str:
                      + (look.span(f"  {member.focus}", look.TEXT) if member.focus and not member.lead else ""))
     lines += [look.span(note, look.AMBER) for note in teams.agy_notes(team)]
     return "<br>".join(lines)
-
-
-class RoleDialog(QDialog):
-    """Ctrl+G: what a member is told when it starts: its role word for word, and its first message
-    (teamforms.role_words). Esc, Enter or Ctrl+G closes it."""
-
-    def __init__(self, parent: QWidget, team: teams.Team, member: teams.Member) -> None:
-        super().__init__(parent)
-        said = teamforms.role_words(team, member)
-        self.setWindowTitle(said.head)
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumSize(640, 420)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(18, 14, 18, 12)
-        box.setSpacing(8)
-        self.heading = label(look.span(said.head, f"bold {look.TEXT}")
-                             + "".join(look.span(f"  {part}", look.MUTED) for part in said.about), wrap=True)
-        box.addWidget(self.heading)
-        self.role = QPlainTextEdit(said.role)
-        self.role.setReadOnly(True)
-        self.role.setFont(look.ui_font(9.5))
-        box.addWidget(self.role, 1)
-        self.first = label(look.span("Its first message: ", look.MUTED) + look.span(said.first, look.TEXT)
-                           if said.first else look.span(said.instead, look.MUTED), wrap=True)
-        box.addWidget(self.first)
-        box.addWidget(label(keys_html(ROLE_KEYS)))
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}"
-                           f"QPlainTextEdit {{ color:{look.TEXT}; background:{look.BLACK}; border:none; }}")
-        closer = QShortcut(QKeySequence("Ctrl+G"), self)
-        closer.activated.connect(self.reject)
-        self.finished.connect(self.deleteLater)
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.reject()
-        else:
-            super().keyPressEvent(event)
 
 
 def row(name: str, widget: QWidget, aside: str = "") -> QWidget:
@@ -486,7 +449,7 @@ class NewTeamDialog(QDialog):
         if isinstance(found, Note):
             self.say(found)
         elif found is not None:
-            RoleDialog(self, *found).open()
+            RoleDialog(self, *found, accent=self.accent).open()
 
     # --- Ctrl+R and Ctrl+E, asked off the window's thread -------------------------------------------------
 

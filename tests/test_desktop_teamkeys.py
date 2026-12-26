@@ -137,8 +137,9 @@ def test_a_on_a_team_card_adds_members_who_open_while_it_is_at_work(qapp, window
     shown = window()
     assert shown.board.reveal(VM.TEAM_CARD + SHOP)
     asked = by_key(qapp, shown, "a", AddMembersDialog)
+    assert [face.name for face in asked.crew.crew] == ["lead", "api", "ui", "tests"]  # its team, by face
     QTest.keyClicks(asked.line, "qa: the made-up checks")
-    QTest.keyClick(asked.line, Qt.Key.Key_Return)
+    QTest.keyClick(asked.line, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
     qapp.processEvents()
     assert members_of() == ["lead", "api", "ui", "tests", "qa"]  # saved
     assert [tab.title for tab in world.tabs] == ["shop: qa"]  # at work: it opens and says hello to the lead
@@ -219,7 +220,7 @@ def test_h_hands_the_member_whose_row_is_picked_alone_over_asked_how_as_h_asks(q
     written = []
     monkeypatch.setattr(shown.front, "write", lambda session, how: written.append((session.session_id, how)))
     asked = by_key(qapp, shown, "H", HandoverDialog)
-    assert ui.title[:20] in asked.findChildren(type(asked.about))[0].text()  # its title heads the dialog
+    assert asked.session.session_id == ui.session_id and ui.title in asked.scene.toolTip()  # it is drawn at the top
     QTest.keyClick(asked.ways, Qt.Key.Key_Return)  # the first way: a full handover
     until(qapp, lambda: bool(written))
     assert written == [(ui.session_id, "self")]

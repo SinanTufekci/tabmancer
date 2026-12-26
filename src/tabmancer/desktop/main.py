@@ -129,6 +129,7 @@ from .. import viewmodel as VM
 from ..bgjobs import Job
 from ..config import NOT_SAVED, UI_TRIES, Busy
 from ..keys import KEYS, MONITOR_KEYS
+from ..launch import Mode
 from ..sessions import Exit, Session, Status, folder_key, unreadable_words
 from ..store import DAYS, DashboardStore, DashSnapshot, Read
 from ..teamforms import JoinTeam, TellTeam
@@ -136,11 +137,13 @@ from ..wrapstory import Story
 from . import (
     bitpet,
     commandbar,
+    commandwho,
     frame,
     icon,
     limit,
     look,
     newsession,
+    panelparts,
     panelpeople,
     peek,
     peeknews,
@@ -156,19 +159,20 @@ from .backgrounds import OPEN, BackgroundDialog, Jobs
 from .board import TITLES, Board, title_of
 from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
-from .closing import CloseDialog
+from .closing import CloseDialog, waits
 from .columns import Columns
 from .crewcards import Head
 from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer, member_ids
 from .formparts import screen_room
-from .frame import KeysDialog, made_up_world, sequences
+from .frame import made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
+from .keyslist import KeysDialog
 from .listanswers import ListAnswers
 from .livedot import LiveDot
 from .loading import Loading, transcripts_words
-from .naming import NameDialog, PromptDialog, Renamer
+from .naming import PromptDialog, RenameDialog, Renamer, WorkspaceDialog
 from .opening import Opener
 from .rail import Rail, TokensPanel
 from .shows import hues
@@ -256,6 +260,7 @@ SPACE_KEYS = [
     ("1–9", "space_answer", "with a question open there: that option; Enter sends the answer, Esc closes it"),
     ("Ctrl+Z", "space_undo", "undo the last link, pin or move by hand (never a message sent or a tab closed)"),
 ]
+SPACE_RUNS = {"Home", "Ctrl+Z", "Ctrl+Enter"}  # those of them the ? list can run there (canvas_run_key)
 CANVAS_STEPS = 50  # as many of those are kept
 PICK_MEMBER = "d and H act on a team's member: click one in the Teams panel (T), or pick its row in the Table."
 GOAL_PICK = "g changes a team's goal: pick its row or a member's, or click its name in the Teams panel (T)."
@@ -2124,7 +2129,7 @@ class MainWindow(QMainWindow):
         state = self.team_at_hand()
         if state is not None:
             teamkeysdialogs.ask_add(self, self.accent, self.front.team_keys, state.team,
-                                    self.team_members(state.team.name))
+                                    self.team_members(state.team.name), self.crew_of(state.team.name))
             return
         if self.in_canvas_space():
             self.say(ALL_IN_LIST)
@@ -2306,7 +2311,11 @@ class MainWindow(QMainWindow):
             self.say_where(GOAL_PICK)
             return
         teamkeysdialogs.ask_goal(self, self.accent, self.front.team_keys, state.team,
-                                 self.team_members(state.team.name))
+                                 self.team_members(state.team.name), self.crew_of(state.team.name))
+
+    def crew_of(self, team: str) -> list[panelparts.Face]:
+        """A team's faces as Space has them, for a small window about it."""
+        return panelpeople.faces_for(self.teams.space, self.snap, VM.TEAM_CARD + team) if self.snap is not None else []
 
     def remove_key(self) -> None:
         """d, twice: the member at hand taken off its team, its sessions kept (TeamKeys.remove: the first press
@@ -2326,7 +2335,7 @@ class MainWindow(QMainWindow):
     def delete_team_key(self) -> None:
         """Del, a team card's Delete team…, or the palette: the saved teams, the picked one (or the picked member's)
         first in view; d twice deletes one, its sessions kept (teamkeysdialogs.ask_delete: TeamKeys.delete)."""
-        teamkeysdialogs.ask_delete(self, self.accent, self.front.team_keys, self.team_of_pick())
+        teamkeysdialogs.ask_delete(self, self.accent, self.front.team_keys, self.team_of_pick(), self.teams.space.tint)
 
     def member_handover_key(self) -> None:
         """H: the member at hand alone handed over to a fresh session with its name and role, asked how first
@@ -2386,7 +2395,9 @@ class MainWindow(QMainWindow):
 
     def show_keys(self) -> None:
         KeysDialog(self, "Keys · tabmancer", [(OWN_GROUP, OWN_KEYS), *WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
-                   HERE | {key for key, _, _ in [*OWN_KEYS, *SPACE_KEYS]}, ELSEWHERE, own=TERMINALS, run=self.canvas_run_key).show()
+                   HERE | {key for key, _, _ in [*OWN_KEYS, *SPACE_KEYS]}, ELSEWHERE, own=TERMINALS, run=self.canvas_run_key,
+                   by_hand={key for key, _, _ in SPACE_KEYS if key not in SPACE_RUNS or not self.in_canvas_space()},
+                   accent=self.accent).open()
 
     def open_commands(self) -> None:
         """Ctrl+K: the palette, over every key of the dashboard (the ones not done here greyed, saying
@@ -2405,7 +2416,8 @@ class MainWindow(QMainWindow):
             entries += commands.project_jumps(self.rail.projects.rows[1:])
             entries += commands.session_jumps(view for view in self.snap.view.sessions if not view.hidden)
             sessions = self.snap.sessions
-        self.command_bar.offer(entries, sessions)
+        told = commandwho.Told(self.snap, self.table.team_tint, "Space" if self.in_canvas_space() else "the list")
+        self.command_bar.offer(entries, sessions, told.wants(entries), told.who)
 
     def palette_chose(self, command: commands.Command) -> None:
         """Ctrl+K: as run_command; in Space a team or a session is gone to there, as from Up next."""
@@ -2918,9 +2930,7 @@ class MainWindow(QMainWindow):
             self.say_note(refused, 6, "warning")
             return
         self.naming = session
-        asked = NameDialog(self, rename.heading(session), session.title, rename.PLACEHOLDER,
-                           (("Enter", rename.enter_words(session)), ("Esc", "cancel")), self.accent,
-                           rename.OPEN_WORDS if session.exit is Exit.RUNNING else "")
+        asked = RenameDialog(self, session, self.accent)
         asked.named.connect(self.rename_to)
         asked.open()
 
@@ -2966,8 +2976,8 @@ class MainWindow(QMainWindow):
             self.tell_note(workspacewords.tick_first_note())
             return
         self.workspace_from = chosen
-        asked = NameDialog(self, workspacewords.name_heading(len(chosen)), "", workspacewords.PLACEHOLDER,
-                           workspacewords.NAME_KEYS, self.accent)
+        fresh = {s.session_id for s in chosen if self.opener.modes.get(s.session_id) is Mode.NEW}
+        asked = WorkspaceDialog(self, chosen, fresh, workspaces.load(UI_TRIES), self.accent)
         asked.named.connect(self.save_workspace_as)
         asked.open()
 
@@ -3019,7 +3029,8 @@ class MainWindow(QMainWindow):
             self.say_note(refused, 6, "warning")
             return
         self.writing_to = session
-        asked = PromptDialog(self, session, self.accent)
+        view = next((view for view in snap.view.sessions if view.id == session.session_id), None)
+        asked = PromptDialog(self, session, self.accent, view.context if view else None, bool(view and view.crowded))
         asked.sent.connect(self.prompt_to)
         asked.open()
 
@@ -4619,12 +4630,24 @@ class MainWindow(QMainWindow):
         """The handovers queued here, by name: closed anyway (accepted), they are dropped; else nothing changes."""
         if any(asked.isVisible() for asked in self.findChildren(CloseDialog)):
             return  # asked already
-        sessions = self.engine.state.sessions
-        names = [self.front.who(sessions[sid]) if sid in sessions else sid[:8] for sid in self.engine.state.queued]
-        asked = CloseDialog(self, names, self.accent)
+        sessions, snap = self.engine.state.sessions, self.snap
+        waiting = []
+        for sid in self.engine.state.queued:
+            session = sessions.get(sid)
+            face = next(iter(panelpeople.faces_for(self.teams.space, snap, sid)), None) if snap is not None else None
+            waiting.append(waits(sid, self.front.who(session) if session else sid[:8], self.about(sid), face))
+        asked = CloseDialog(self, waiting, self.accent)
         asked.accepted.connect(self.close_anyway)
         asked.rejected.connect(self.stay)
         asked.open()
+
+    def about(self, sid: str) -> str:
+        """What a session is about in a few words: a member's part in its team, else its title."""
+        session = self.engine.state.sessions.get(sid)
+        team, name = self.front.members.get(sid, ("", ""))
+        state = self.snap.team_states.get(team) if self.snap is not None else None
+        part = next((m.focus for m in state.team.members if m.name == name), "") if state is not None else ""
+        return part or (session.title if session is not None else "")
 
     def close_anyway(self) -> None:
         """The handovers queued here dropped, the other dashboards told (they showed them queued), and closed. On

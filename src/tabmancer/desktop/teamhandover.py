@@ -1,163 +1,189 @@
-"""h twice on a team in the window: the handover its lead wrote, and the line-up it suggests for the team's
-next generation, asked as the terminal dashboard's team handover dialog asks it (teamview.TeamHandoverDialog),
-in the same words (handoverwords: what handing a team over does, the line-up's preview and what it still
-needs, the cap's words). The dialog only asks: Ctrl+S answers (the line-up, the cap) and the window's engine
-starts the new generation (Engine.team_start); Esc answers None and the team stays closed (h again shows
-this again)."""
+"""h twice on a team in the window: the handover its lead wrote, and the line-up it suggests for the team's next
+generation, both in sight, and who goes on with what as that line-up is changed. In the small windows' frame (house);
+what the line-up still needs and the cap's words are the terminal dashboard's (handoverwords). The dialog only asks:
+Ctrl+S answers (the line-up, the cap) and the window's engine starts the new generation (Engine.team_start); Esc
+answers None and the team stays closed (h again shows this again)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from html import escape
+from pathlib import PureWindowsPath
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut, QShowEvent
-from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from .. import handoverwords, picks, teams
 from ..newforms import CAP_SHORT
+from ..rolewords import runs_on
 from . import look
-from .formparts import Card, Choice, keys_html, screen_room, scroll_area
-from .handover import label, parts_html
+from .graphspace import TINTS
+from .house import FACE_WIDE, GAP, Card, Cell, Col, Face, Field, House, Line, Pick, Rows, page, words
 
-HINT = (("Ctrl+S", "start the new team"), ("Tab", "next box"), ("←→", "the cap"),
-        ("Esc", "not now: the team stays closed, h shows this again"))
-CAPS = (*picks.CAPS, picks.NO_CAP)
-LINEUP_LINES = 6  # of the line-up in sight at the least: it is the part to change
-
-
-def _divider() -> QFrame:
-    line = QFrame()
-    line.setFixedHeight(1)
-    line.setStyleSheet(f"background:{look.LINE}; border:none;")
-    return line
+KEYS = "Tab next box · ←→ context · not now: h shows this again"
+SHAPE = "name: what it does [its folder] @CLI @model @effort"  # a line of the line-up (teams.parse_members)
+LINEUP_LINES, LINES_MOST = 6, 9  # of the line-up in sight, at the least and at the most: it is the part to change
+ROWS, ROWS_LEAST = 4, 3  # who goes on in sight; on a small screen
+READ = "#c9c9d0"  # the handover's words
 
 
-def _hairline_card(title: str, about: str = "") -> Card:
-    card = Card(title, about)
-    card.setStyleSheet(
-        f"QFrame#card {{ background:{look.CARD}; border:1px solid {look.LINE};"
-        f" border-radius:{look.RADIUS}px; }}"
-    )
-    return card
+def as_page(text: str) -> str:
+    """The lead's words as a page: its headings bold, its points with a dot, a line as a line; never markup of theirs."""
+    out, apart = [], False
+    for line in text.split("\n"):
+        said = line.strip()
+        inset = 12 * ((len(line) - len(line.lstrip())) // 2)
+        if not said:
+            apart = bool(out)
+        elif said.startswith("#") and said.lstrip("#").startswith(" "):
+            out.append(f'<p style="margin:{10 if out else 0}px 0 3px 0; font-weight:600; color:{look.TEXT};">'
+                       f'{escape(said.lstrip("#").strip())}</p>')
+            apart = False
+        else:
+            point = said[:2] in ("- ", "* ")
+            hang = f"margin:{6 if apart else 0}px 0 3px {inset + (12 if point else 0)}px;"
+            hang += " text-indent:-10px;" if point else ""
+            out.append(f'<p style="{hang} color:{READ}; white-space:pre-wrap;">'
+                       f'{"·&nbsp;&nbsp;" + escape(said[2:]) if point else escape(said)}</p>')
+            apart = False
+    return "".join(out)
 
 
-def text_box(text: str, read_only: bool, accent: str = look.ACCENT) -> QPlainTextEdit:
-    """Plain text, never markup (the lead's words); Tab goes to the next box, as in the terminal."""
-    box = QPlainTextEdit(text)
-    box.setReadOnly(read_only)
-    box.setTabChangesFocus(True)
-    box.setFont(look.ui_font(9.5))
-    focus_css = "" if read_only else f"QPlainTextEdit:focus {{ border-color:{accent}; }}"
-    box.setStyleSheet(
-        f"QPlainTextEdit {{ background:{look.GROUND}; color:{look.TEXT};"
-        f" border:1px solid {look.LINE}; border-radius:{look.RADIUS_SMALL}px; padding:4px 6px; }}"
-        + focus_css
-    )
-    return box
+class Going(Rows):
+    """Who goes on: with the same room however many they are, so that nothing moves while the line-up is written."""
+
+    def show_most(self, most: int) -> None:
+        self.setFixedHeight(most * self.TWO_LINES + 2)
+        self.scrollTo(self.currentIndex())
 
 
-class TeamHandoverDialog(QDialog):
-    """The handover (to read), the line-up (one member a line, as `tabmancer team new` takes them: yours
-    to change) and the context cap the members start under. Ctrl+S calls then with (the line-up, the cap),
-    unless the line-up still needs something (said in the dialog, which stays); Esc, or closing it, calls
-    then with None. Once, however it closes. Window-modal and never waited on (open(), not exec())."""
+class TeamHandoverDialog(House):
+    """The handover (to read), the line-up (one member a line, as `tabmancer team new` takes them: yours to change),
+    who goes on by it, and the context cap the members start under. Ctrl+S calls then with (the line-up, the cap),
+    unless the line-up still needs something (said at the foot; the dialog stays); Esc, or closing it, calls then with
+    None. Once, however it closes."""
 
     def __init__(self, parent: QWidget, team: teams.Team, written: str, lineup: str, suggested: bool,
-                 then: Callable[[tuple[str, str] | None], None], accent: str) -> None:
-        super().__init__(parent)
-        self.team, self.then, self.answered = team, then, False
+                 then: Callable[[tuple[str, str] | None], None], accent: str, tint: str = TINTS[3]) -> None:
+        super().__init__(parent, "Hand the team over",
+                         f"{team.name} starts again under its name: a fresh lead with this handover, fresh members",
+                         bit="carry", wide=1060, accent=accent)
+        self.team, self.then, self.tint, self.answered, self.syncing = team, then, tint, False, False
         self.setWindowTitle(f"Hand the team over · {team.name}")
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-        room = screen_room(parent)
-        self.setMinimumSize(min(980, room.width()), min(600, room.height()))
-        box = QVBoxLayout(self)
-        box.setContentsMargins(18, 14, 18, 12)
-        box.setSpacing(8)
-        box.addWidget(label(look.span("Hand the team over  ", f"bold {look.TEXT}")
-                            + look.span(team.name, f"bold {look.CYAN}") + look.span("  its new generation", look.MUTED)))
-        box.addWidget(label(look.span(handoverwords.TEAM_ABOUT, look.MUTED), wrap=True))
         body = QHBoxLayout()
-        body.setSpacing(10)
-        box.addLayout(body, 1)
-        handed = _hairline_card("Handover")
-        self.text = handed.add(text_box(written, read_only=True, accent=accent), 1)
-        body.addWidget(handed, 11)
+        body.setSpacing(GAP)
+        self.body.addLayout(body, 1)
+        handed = Card("The handover", "the lead wrote it for the next one")
+        self.text = handed.add(page(as_page(written), html=True), 1)
+        self.text.setMinimumHeight(200)
+        body.addWidget(handed, 9)
         side = QVBoxLayout()
-        side.setSpacing(10)
-        body.addLayout(side, 9)
-        lined = _hairline_card("Line-up", "the lead's suggestion" if suggested else "as it was: the lead suggested none")
-        self.lineup = lined.add(text_box(lineup, read_only=False, accent=accent), 1)
-        self.lineup.setMinimumHeight(LINEUP_LINES * self.lineup.fontMetrics().lineSpacing() + 18)  # and its edges
-        side.addWidget(lined, 3)
-        capped = _hairline_card("Context")
-        self.cap = capped.add(Choice(CAPS, team.cap or picks.default_cap(), accent, CAP_SHORT))
-        self.cap_words = capped.add(label("", wrap=True))
-        side.addWidget(capped)
-        self.preview = label("")
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.preview_scroll = scroll_area(self.preview, min_height=70)
-        side.addWidget(self.preview_scroll, 2)
-        self.warning = label("", wrap=True)
-        self.warning.hide()
-        box.addWidget(self.warning)
-        box.addWidget(_divider())
-        foot = QHBoxLayout()
-        foot.setContentsMargins(0, 4, 0, 0)
-        foot.setSpacing(8)
-        foot.addWidget(label(keys_html(HINT)))
-        foot.addStretch(1)
-        self.cancel_btn = self._button("Cancel", accent, primary=False)
-        self.cancel_btn.clicked.connect(self.reject)
-        self.start_btn = self._button("Start new team  Ctrl+S", accent, primary=True)
-        self.start_btn.clicked.connect(self.start)
-        foot.addWidget(self.cancel_btn)
-        foot.addWidget(self.start_btn)
-        box.addLayout(foot)
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }}")
-        QWidget.setTabOrder(self.lineup, self.cap)
+        side.setSpacing(GAP)
+        body.addLayout(side, 11)
+        lined = Card("Line-up", "the lead's suggestion, yours to change" if suggested
+                     else "as it was: the lead suggested none; yours to change")
+        self.lineup = lined.add(page(lineup, edit=True, mono=True, accent=accent), 1)
+        line = self.lineup.fontMetrics().lineSpacing()
+        shown = min(max(LINEUP_LINES, lineup.count("\n") + 2), LINES_MOST)
+        self.lineup.setMinimumHeight(LINEUP_LINES * line + 20)  # and its edges
+        self.lineup.setMaximumHeight(shown * line + 20)
+        shape = lined.add(words(SHAPE, look.DIM, 9))
+        shape.setContentsMargins(9, 1, 9, 3)
+        side.addWidget(lined)
+        going = Card("Who goes on")
+        self.rows = going.rows(Going((Col(), Col("runs with", 190)), accent, most=ROWS), FACE_WIDE)
+        going.box.addStretch(1)  # what is over goes under its rows
+        side.addWidget(going, 1)
+        under = Card()
+        own = [team.cap] if team.cap and team.cap not in (*picks.CAPS, picks.NO_CAP) else []
+        self.cap = Pick([(cap, CAP_SHORT.get(cap, cap)) for cap in (*own, *picks.CAPS, picks.NO_CAP)],
+                        team.cap or picks.default_cap(), accent)
+        self.under = under.add(Field("Context", self.cap, wide=70))
+        side.addWidget(under)
+        self.cancel_btn = self.act("Not now", "Esc", do=self.reject)
+        self.start_btn = self.act("Start the new team", "Ctrl+S", "start", do=self.start)
+        QWidget.setTabOrder(self.lineup, self.rows)
+        QWidget.setTabOrder(self.rows, self.cap)
         QWidget.setTabOrder(self.cap, self.text)
-        self.lineup.textChanged.connect(self.show_preview)
-        self.cap.changed.connect(self.show_preview)
+        self.lineup.textChanged.connect(self.show_who)
+        self.lineup.cursorPositionChanged.connect(self.to_row)
+        self.rows.picked.connect(self.to_line)
+        self.cap.changed.connect(self.show_who)
         QShortcut(QKeySequence("Ctrl+S"), self, self.start)
         self.finished.connect(self.closed)
         self.finished.connect(self.deleteLater)
-        self.show_preview()
-
-    def _button(self, text: str, accent: str, *, primary: bool) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setFont(look.ui_font(9, bold=primary))
-        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setStyleSheet(look.button_qss("primary" if primary else "secondary", accent,
-                                          pad="5px 14px" if primary else "5px 12px"))
-        return btn
-
-    def showEvent(self, event: QShowEvent) -> None:
-        super().showEvent(event)
+        self.show_who()
         self.lineup.setFocus()  # the line-up is the part to change
+
+    def give_way(self) -> bool:
+        """On a small screen a row less in sight."""
+        if self.rows.most <= ROWS_LEAST:
+            return False
+        self.rows.most -= 1
+        self.rows.show_most(self.rows.most)
+        return True
 
     def members(self) -> list[teams.Member]:
         """The line-up's members, the lead left out (it goes on as it was)."""
-        lead = self.team.lead.name if self.team.lead is not None else teams.LEAD
-        return [m for m in teams.parse_members(self.lineup.toPlainText()) if m.name != lead]
+        return [m for m in teams.parse_members(self.lineup.toPlainText()) if m.name != self.lead_name()]
+
+    def lead_name(self) -> str:
+        return self.team.lead.name if self.team.lead is not None else teams.LEAD
 
     def problems(self) -> list[str]:
         return handoverwords.lineup_problems(self.team, self.members())
 
-    def show_preview(self) -> None:
-        chosen = self.cap.value
-        self.cap_words.setText(look.span(handoverwords.cap_words(chosen), look.MUTED))
-        parts = handoverwords.lineup_parts(self.members(), picks.cap_tokens(chosen), self.problems())
-        self.preview.setText(parts_html(parts).replace("\n", "<br>"))
-        if not self.problems():
-            self.warning.hide()  # what a Ctrl+S said it needed, given since
+    def show_who(self) -> None:
+        """Who goes on by the line-up as it is now, under what, and what Ctrl+S does."""
+        others, problems = self.members(), self.problems()
+        lead = self.team.lead or teams.Member(teams.LEAD, lead=True)
+        lines = [self.line(lead, "goes on as it was: starts with the handover, hands out the work")]
+        lines += [self.line(m, m.focus or "what the lead gives it") for m in others]
+        self.syncing = True  # rows filled anew pick by themselves: that is no wish to go to a line
+        self.rows.fill(lines)
+        self.syncing = False
+        self.to_row()
+        self.under.say(handoverwords.cap_words(self.cap.value))
+        if problems:
+            self.tell(f"Still needed: {'; '.join(problems)}.", look.AMBER, KEYS)
+        else:
+            self.tell(f"{self.opens(len(others))} The old sessions stay, and can be opened again.", look.GREEN, KEYS)
+
+    def line(self, m: teams.Member, does: str) -> Line:
+        face = Face(m.cli, self.tint, "working" if m.lead else "idle", m.lead, f"{self.team.name}/{m.name}")
+        return Line(m.name, (Cell(m.name, bold=True), Cell(runs_on(m), look.QUIET)), sub=does, face=face)
+
+    def opens(self, others: int) -> str:
+        where = PureWindowsPath(self.team.cwd).name or self.team.cwd
+        if others and self.team.background:
+            return f"Opens the lead's tab in {where}, and starts {others} in the background."
+        return f"Opens {others + 1} tab{'s' if others else ''} in {where}."
+
+    def named(self, line: str) -> str:
+        return next((m.name for m in teams.parse_members(line, lead_ok=True)), "")
+
+    def to_row(self) -> None:
+        """The line being written is that member's row."""
+        if not self.syncing:
+            self.syncing = True
+            self.rows.go_to(self.named(self.lineup.textCursor().block().text()))
+            self.syncing = False
+
+    def to_line(self, name: str) -> None:
+        """A row picked: the line that says it, to change."""
+        block = self.lineup.document().begin()
+        while not self.syncing and block.isValid():
+            if self.named(block.text()) == name:
+                self.syncing = True
+                self.lineup.setTextCursor(QTextCursor(block))
+                self.syncing = False
+                return
+            block = block.next()
 
     def start(self) -> None:
-        """Ctrl+S: the new generation, unless its line-up still needs something (said here; it stays)."""
-        problems = self.problems()
-        if problems:
-            self.warning.setText(look.span("The new team needs " + "; ".join(problems) + ".", look.AMBER))
-            self.warning.show()
+        """Ctrl+S: the new generation, unless its line-up still needs something (the foot says what; it stays)."""
+        if self.problems():
+            self.lineup.setFocus()
             return
         self.answer(("\n".join(m.line() for m in self.members()), self.cap.value))
 
@@ -170,5 +196,5 @@ class TeamHandoverDialog(QDialog):
         self.then(given)
 
     def closed(self) -> None:
-        """Esc, or closed by its window's button: not now (then with None), unless it was answered."""
+        """Esc, or closed another way: not now (then with None), unless it was answered."""
         self.answer(None)

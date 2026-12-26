@@ -2697,6 +2697,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
             launches, notes = workspaces.resolve(workspace, newest_first)
             if launches:
                 self.open_sessions(launches)
+                workspaces.opened_now(workspace.name, UI_TRIES)
             else:
                 self.say_note(workspacewords.nothing_note(notes))
 

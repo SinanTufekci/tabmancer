@@ -179,6 +179,7 @@ class Opener(QObject):
             self.say(workspacewords.nothing_note(notes))
             return
         self.open_now(launches, background)
+        workspaces.opened_now(workspace.name)
 
     # --- p ----------------------------------------------------------------------------------------
 

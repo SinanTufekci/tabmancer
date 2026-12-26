@@ -69,14 +69,17 @@ their plans, and lets you configure or switch between multiple **Claude Code acc
 }
 ```
 
+The profiles have a list of their own in `A`: `Tab` goes there, `Enter` or `E` edits the one you are on,
+`+` adds one, and `R` twice removes it (its folder stays; `Ctrl+Z` brings the profile back).
+
 Each profile can define `name`, `dir` (passed as `CLAUDE_CONFIG_DIR`), optional `color`, and
 optional `allowed_folders` guardrails: if you open or resume a session whose folder is outside a
 profile's `allowed_folders`, tabmancer warns you before launching. Each profile tracks its own
 live quota bars (`session` / `week`), and sessions can be resumed directly under another profile
 (cross-account resume) without signing out. Enter on an unconfigured account opens Claude Code's
 own sign-in in a new tab (`claude auth login --email`). Its page signs in whichever claude.ai
-account the browser is signed in to (the email is only filled in), so under each account `A` says
-where its page opens, and `←`/`→` picks another place:
+account the browser is signed in to (the email is only filled in), so for the account you are on `A`
+says where its page opens, and `←`/`→` or a click picks another place:
 
 - **A browser profile** (Chrome, Edge, Brave, Chromium) that is signed in to that account:
   one click on Authorize finishes it. An account opens in the profile that syncs with the
@@ -100,9 +103,9 @@ on right away.
 
 An account is a Claude account in one organisation: the same email in your personal plan and
 in a Team is two accounts, listed with the organisation's name. Limits are per account, and
-each reading is kept with the account it was read on. Under an account you are not signed in
-with now, `A` says how its limits stood when last read (`session 100% · opens 16:00 · week
-40% · read 2h ago`), and `c` lists the same for the other accounts. At a limit, Bit and the
+each reading is kept with the account it was read on. Beside each account `A` says how its limits
+stood when last read (`session 100% · opens 16:00 · week 40% · read 2h ago`, in red while one is
+full), and `c` lists the same for the other accounts. At a limit, Bit and the
 desktop note say whether another account has room (`… has room (session 12%, 45m ago): A to
 switch`) or all are full, and which opens first. Nothing switches by itself.
 
@@ -178,7 +181,7 @@ what you can do with it. The terminal dashboard has the same keys, with a footer
 | `/` | find by project, title, or anything said in a session (`Esc` clears) |
 | `1` `2` `3`, click a lane's heading | only what OPEN NOW, WAITING FOR YOU or TO CONTINUE counts; again (or `Esc`) shows all |
 | `w` | save the ticked sessions' folders as a workspace |
-| `o` | open a workspace (`d` deletes one) |
+| `o` | open a workspace (`d` twice deletes one) |
 | `s` | AI summary of the highlighted session; on a team's row, start every member not open |
 | `l` | switch to the live view and back |
 | `e`, click `▸` | in the List, a team's members under its row (again to fold) |
@@ -417,7 +420,7 @@ running Claude or Antigravity tab, or resumes a closed session).
   dashboard shows it working and tells you when it needs you. `Enter` on it attaches.
   `B` stops or removes it when you are done (see [Background sessions](#background-sessions)).
 
-The dashboard stays open either way, so you can write to several sessions in a row.
+`Shift+Enter` is a new line. The dashboard stays open either way, so you can write to several sessions in a row.
 
 A session that is already open in another tab cannot be written to from outside, so for
 those `p` (or `Enter`) takes you there instead. It selects that session's tab and brings
@@ -465,6 +468,9 @@ ends. Both pile up. Press `B` to see every background session Claude Code knows:
   resumed. If the worktree has unpushed commits, Claude Code does not discard them; it reports them instead.
 - **c** cleans up: it removes every background session that is idle or has stopped,
   after a second press. Sessions that are working or waiting for you are left alone.
+
+In the window the buttons ask themselves (`Really remove 3?`): the same key or button again does it, `Esc` or another
+row takes it back.
 
 Bit mentions it when background sessions sit idle.
 

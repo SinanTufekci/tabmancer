@@ -44,8 +44,11 @@ from PySide6.QtWidgets import (
 
 from .. import bitmoves
 from ..backgroundwords import CONFIRM_SECONDS
+from ..sessions import Session
 from . import bitfine, bitpet, faces, look, poses, teamgraph
 from .formparts import screen_room
+from .listrows import state_of
+from .loading import hue_of
 from .paint import mixed, tinted
 
 ROW = Qt.ItemDataRole.UserRole + 1  # a row's Line
@@ -114,12 +117,17 @@ class Face:
     tint: str = "#59b6d9"
     state: str = "waiting"
     lead: bool = False
-    key: str = ""
+    key: str = ""  # whose it is, for the marks of its own (facemarks): "team/member" or a session's id
+
+
+def face_of(session: Session, tint: str = "", lead: bool = False) -> Face:
+    """A session's own face, as the List shows it; tint: its team's colour, else its project's."""
+    return Face(session.cli, tint or hue_of(session.project), state_of(session), lead, session.session_id)
 
 
 def head(p: QPainter, at: QPointF, r: float, face: Face) -> None:
     pose = poses.still(face.state, r)
-    faces.head(p, at, r, face.cli, face.tint, face.state, 255, lead=face.lead, seen=r, q=pose)
+    faces.head(p, at, r, face.cli, face.tint, face.state, 255, lead=face.lead, seen=r, q=pose, key=face.key)
     faces.eyes(p, at, r, face.state, 255, key=face.key, seen=r, q=pose)
 
 
@@ -209,9 +217,10 @@ class Drawn(QStyledItemDelegate):
 
 
 class Rows(QListView):
-    """Rows in real columns: ↑↓ pick, Space or a click on the tick ticks, Enter or a double click chooses; any other
+    """Rows in real columns: ↑↓ pick, round the list, Space or a click on the tick ticks, Enter or a double click chooses; any other
     key is the window's. More than `most` of them scroll here, so that the window stays on its screen.
-    one: round ticks, one of them on; a click anywhere on such a row ticks it."""
+    one: round ticks, one of them on; a click anywhere on such a row ticks it.
+    whole: the same with several ticks, and a double click there is two clicks: it chooses nothing."""
 
     ticked = Signal(str)
     chosen = Signal(str)
@@ -221,8 +230,10 @@ class Rows(QListView):
     BETWEEN = 14  # two columns
     MOVES = (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Home, Qt.Key.Key_End, Qt.Key.Key_PageUp, Qt.Key.Key_PageDown)
 
-    def __init__(self, cols: Iterable[Col], accent: str, *, one: bool = False, most: int = 9, tall: int = 32) -> None:
+    def __init__(self, cols: Iterable[Col], accent: str, *, one: bool = False, whole: bool = False, most: int = 9,
+                 tall: int = 32) -> None:
         super().__init__()
+        self.whole = whole
         self.cols, self.accent, self.one, self.most, self.tall = tuple(cols), accent, one, most, tall
         self.setModel(QStandardItemModel(self))
         self.setItemDelegate(Drawn(self))
@@ -292,8 +303,13 @@ class Rows(QListView):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         line, key = self.line(), event.key()
-        if key in self.MOVES:
+        ends = {Qt.Key.Key_Up: 0, Qt.Key.Key_Down: self.model().rowCount() - 1}
+        if line is not None and self.currentIndex().row() == ends.get(key):  # round the list
+            self.setCurrentIndex(self.model().index(ends[Qt.Key.Key_Down] - ends[key], 0))
+        elif key in self.MOVES:
             super().keyPressEvent(event)
+        elif event.isAutoRepeat() and key in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()  # held down: one press, not the answer to what the first one asks
         elif line is not None and not line.off and line.on is not None and key == Qt.Key.Key_Space:
             self.ticked.emit(line.key)
         elif line is not None and not line.off and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -309,12 +325,12 @@ class Rows(QListView):
         super().mouseReleaseEvent(event)
         line = self.line_at(event)
         on_tick = event.position().x() < self.INSET + TICK_WIDE - 3
-        if line is not None and line.on is not None and not line.off and (self.one or on_tick):
+        if line is not None and line.on is not None and not line.off and (self.one or self.whole or on_tick):
             self.ticked.emit(line.key)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         line = self.line_at(event)
-        if line is not None and not line.off:
+        if line is not None and not line.off and not self.whole:
             self.chosen.emit(line.key)
 
 
@@ -346,7 +362,8 @@ class Pick(QWidget):
 
     def __init__(self, choices: Iterable[tuple[str, str]], value: str, accent: str = look.ACCENT) -> None:
         super().__init__()
-        self.choices, self.value, self.accent, self.hot = list(choices), value, accent, ""
+        self.choices, self.value, self.accent = list(choices), value, accent
+        self.hot: str | None = None  # the one under the pointer; '' may be a choice's own key
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -377,12 +394,12 @@ class Pick(QWidget):
             self.update()
             self.changed.emit(key)
 
-    def at(self, spot: QPointF) -> str:
-        return next((key for key, _, r in self.places() if r.contains(spot)), "")
+    def at(self, spot: QPointF) -> str | None:
+        return next((key for key, _, r in self.places() if r.contains(spot)), None)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         key = self.at(event.position())
-        if key:
+        if key is not None:
             self.pick(key)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -392,7 +409,7 @@ class Pick(QWidget):
             self.update()
 
     def leaveEvent(self, _event) -> None:
-        self.hot = ""
+        self.hot = None
         self.update()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -534,6 +551,10 @@ class Act(QAbstractButton):
             wide += 8 + QFontMetricsF(look.ui_font(8.8)).horizontalAdvance(self.key)
         return QSize(round(wide) + 32, 32)
 
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        """A double click is one click: its second half would answer the question its first one asks (Twice)."""
+        event.accept()
+
     def enterEvent(self, _event) -> None:
         self.update()
 
@@ -578,8 +599,14 @@ class Twice(QObject):
         self.clock.timeout.connect(self.back)
         act.clicked.connect(self.press)
 
+    def by_key(self, event: QKeyEvent) -> None:
+        """Its key: a held one comes again by itself after half a second, and that is no second press.
+        With its button off it does nothing, as a click there."""
+        if self.act.isEnabled() and not event.isAutoRepeat():
+            self.press()
+
     def press(self) -> None:
-        """A click on the button, or its key."""
+        """A click on the button, or its key (by_key)."""
         if self.armed:
             self.disarm()
             self.do()
@@ -773,11 +800,20 @@ class House(QDialog):
         room = screen_room(self)
         self.setFixedWidth(min(self.wide, room.width()))
         for _ in range(40):
-            self.layout().activate()
+            self.settle()
             asks = self.layout().totalHeightForWidth(self.width())
             if asks <= room.height() or not self.give_way():
                 break
         self.setFixedHeight(min(asks, room.height()))
+
+    def settle(self) -> None:
+        """Everything in it laid out at its real width, from the inside out: picks that stood in two lines while they were
+        narrow take one, and what holds them hears of it now, not with the next event."""
+        self.layout().activate()
+        for held in reversed(self.findChildren(QWidget)):
+            if held.layout() is not None:
+                held.layout().activate()
+        self.layout().activate()
 
     def give_way(self) -> bool:
         """One row less in sight in the list that shows most; whether there was one to give."""
