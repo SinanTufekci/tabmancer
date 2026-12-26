@@ -112,6 +112,17 @@ def test_what_is_not_whole_yet_is_read_on_at_once(feed):
     assert len(feed.reader.reads()) == 2 and feed.view.hour.whole
 
 
+def test_the_parts_of_a_long_reading_are_shown_once_a_second_at_most_and_the_whole_at_once(feed, monkeypatch):
+    shown = []
+    monkeypatch.setattr(feed.view, "set_hour", shown.append)
+    monkeypatch.setattr(feed, "go", lambda: None)
+    parts = [the_hour(whole=False) for _ in range(5)] + [the_hour()]
+    feed.shown_at = 0.0 - hourfeed.PARTS
+    for part in parts:
+        feed.take(part)
+    assert [one.whole for one in shown] == [False, True]
+
+
 def test_a_reading_that_fails_leaves_live_as_it_was(feed, tmp_path, monkeypatch):
     said = []
     monkeypatch.setattr(hourfeed.errorlog, "log_error", lambda where, _caught: said.append(where))

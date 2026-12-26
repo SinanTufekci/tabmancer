@@ -18,6 +18,7 @@ from ..store import DashSnapshot
 from . import livelanes
 from .livehour import LiveHour
 
+PARTS = 1.0  # seconds from one part of a long first reading (Today) to the next that is shown: each is drawn anew
 BUDGET = 0.4  # seconds a first reading may take before what it has is shown, the rest at the next one
 
 
@@ -53,6 +54,7 @@ class HourFeed(QObject):
         self.snap: DashSnapshot | None = None
         self.thread_: threading.Thread | None = None
         self.under_way = self.again = self.closed = False
+        self.shown_at = 0.0
         self.relay = Relay(self)
         self.relay.done.connect(self.take)
         view.opened.connect(self.go)
@@ -91,8 +93,9 @@ class HourFeed(QObject):
 
     def take(self, hour) -> None:
         self.under_way = False
-        if hour is not None:
+        if hour is not None and (hour.whole or time.monotonic() - self.shown_at >= PARTS):
             self.view.set_hour(hour)
+            self.shown_at = time.monotonic()
         if self.again or (hour is not None and not hour.whole):
             self.go()
 
