@@ -15,9 +15,10 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QPainter
 from PySide6.QtWidgets import QMenu, QWidget, QWidgetAction
 
+from .. import actions, handover, teamkeys
 from .. import viewmodel as VM
 from ..sessions import Exit, Session
-from ..teams import Member
+from ..teams import Member, Team
 from . import house, listdraw, listrows, look, poses, signs, spaceacts, teamgraph
 
 HIGH, HEAD_H, LEAST = 27, 44, 236  # a row, the head, the least width
@@ -140,14 +141,16 @@ class Menu(QMenu):
         return top
 
     def act(self, words: str, run: Callable[..., object] | None = None, *, key: str = "", lines: str = "", kind: str = "",
-            why: str | None = None, tip: str = "", last: bool = False) -> QAction:
-        """why: it cannot be done now, and the reason. last: under the line at the menu's end."""
-        item = QAction(words.replace("&", "&&") + (f"\t{key}" if key else ""), self)
+            why: str | None = None, full: str = "", tip: str = "", last: bool = False) -> QAction:
+        """why: it cannot be done now, and the reason in a few words (they stand where its key does); full: all of the
+        reason, for the tooltip. last: under the line at the menu's end."""
+        end = why or key
+        item = QAction(words.replace("&", "&&") + (f"\t{end.replace('&', '&&')}" if end else ""), self)
         item.setProperty(SAID, lines)
         item.setProperty(KIND, kind)
         item.setProperty(WHY, why or "")
         item.setEnabled(why is None)
-        item.setToolTip(why or tip)
+        item.setToolTip((full or why or "") if why is not None else tip)
         if run is not None:
             item.triggered.connect(lambda *_checked: run())
         if last and self.end is None:
@@ -189,7 +192,7 @@ class Menu(QMenu):
             listdraw.plate(p, box, look.LIFTED)
         ink = (look.DIM if not able else look.RED if on and kind == DANGER
                else look.TEXT if on or kind == MAIN else listdraw.READ)
-        words, _, key = item.text().replace("&&", "&").partition("\t")
+        words, _, end = item.text().replace("&&", "&").partition("\t")
         at = QPointF(box.left() + PICTURE, mid)
         if words.startswith(TICKED):
             words = words.removeprefix(TICKED)
@@ -200,23 +203,37 @@ class Menu(QMenu):
             item.icon().paint(p, round(at.x()) - 8, round(at.y()) - 8, 16, 16)
         elif item.property(SAID):
             spaceacts.draw_lines(p, item.property(SAID), at, ink if on or not able else look.QUIET)
-        long = listdraw.say(p, box.left() + WORDS, mid, words, ink, BOLD if kind == MAIN else PLAIN, box.width() - WORDS - END)
+        listdraw.say(p, box.left() + WORDS, mid, words, ink, BOLD if kind == MAIN else PLAIN, box.width() - WORDS - END)
         right = box.right() - END
         if item.menu() is not None:
             signs.draw(p, "▸", right - 4, mid, 11, look.QUIET)
             return
-        room = right - box.left() - WORDS - long - 12
-        why = "" if able else item.property(WHY)
-        if why and listdraw.wide(why, SMALL) <= room:
-            listdraw.say(p, right - listdraw.wide(why, SMALL), mid, why, look.DIM, SMALL)
-        elif key:
-            listdraw.say(p, right - listdraw.wide(key, KEY), mid, key, look.QUIET if on else look.DIM, KEY)
+        if end:  # the menu is as wide as its words and what stands here ask for
+            kind = SMALL if item.property(WHY) else KEY
+            listdraw.say(p, right - listdraw.wide(end, kind), mid, end, look.QUIET if on else look.DIM, kind)
 
 
-def keyed(menu: Menu, offered: Sequence[tuple[str, str]], why_not: Callable[[str], str | None], team: bool) -> None:
+def team_why(key: str, team: Team, members: Mapping[str, Session | None], coming: set[str] | None = None) -> tuple[str, str] | None:
+    """Why a team's key would do nothing now: in a few words, and in full. None: it does what it says. coming: its
+    sessions opened from here a moment ago."""
+    opened = actions.open_members(team, members)
+    if key == "s" and not (start := actions.start_team(team, members, coming)).launches:
+        return "all open" if len(opened) == len(team.members) else "opening already", start.words
+    if key == "h" and (problem := actions.team_handover_problem(team, members)) is not None:
+        if team.lead is None:
+            return "it has no lead", problem
+        lead, busy = members.get(team.lead.name), sum(one.live_state not in handover.IDLE for one in opened.values())
+        return "its lead has not begun" if lead is None or lead.path is None else f"{busy} still busy", problem
+    if key == "x" and not opened:
+        return "nobody is open", teamkeys.NOBODY_OPEN
+    return None
+
+
+def keyed(menu: Menu, offered: Sequence[tuple[str, str]], why_not: Callable[[str], tuple[str, str] | None], team: bool) -> None:
     """The picked thing's own keys (drawer.offered); each action's data is its key."""
     pictures = TEAM_KEYED if team else KEYED
     for key, words in offered:
-        item = menu.act(words, key=key, lines=pictures.get(key, ""), why=why_not(key), last=key in LAST,
+        why, full = why_not(key) or (None, "")
+        item = menu.act(words, key=key, lines=pictures.get(key, ""), why=why, full=full, last=key in LAST,
                         kind=DANGER if key in ENDS else MAIN if key == "Enter" else "")
         item.setData(key)

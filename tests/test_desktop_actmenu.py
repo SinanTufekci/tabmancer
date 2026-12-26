@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QAction, QImage
+from test_desktop_board import made, running
 from test_desktop_main import qapp, read, window, world  # noqa: F401 (fixtures)
 
+from tabmancer import teams
 from tabmancer.desktop import actmenu, listdraw, listrows, look, spaceacts
 from tabmancer.desktop.actmenu import DANGER, KIND, MAIN, SAID, Menu
 
@@ -33,15 +37,15 @@ def menu(qapp):  # noqa: F811
 
 def test_what_closes_or_deletes_is_last_and_what_is_added_later_stands_over_it(menu):
     menu.head(heading(), "Team atlas")
-    actmenu.keyed(menu, OFFERED, lambda key: "all 3 are open" if key == "s" else None, team=True)
+    actmenu.keyed(menu, OFFERED, lambda key: ("all open", "Every member is open already.") if key == "s" else None, team=True)
     menu.line()
     menu.act("Introduce team atlas", lines="introduce")
     menu.sub("Arrange team atlas", "arrange").act("Ring")
-    assert words(menu) == ["Team atlas", "Focus in Teams Enter", "Start rest s", "Hand team over h", "Add members a",
+    assert words(menu) == ["Team atlas", "Focus in Teams Enter", "Start rest all open", "Hand team over h", "Add members a",
                            "Edit goal g", "-", "Introduce team atlas", "Arrange team atlas", "-", "Close team x", "Delete team… Del"]
     by_key = {item.data(): item for item in menu.actions() if item.data()}
     assert [by_key[key].property(KIND) for key in ("Enter", "s", "x", "Del")] == [MAIN, "", DANGER, DANGER]
-    assert not by_key["s"].isEnabled() and by_key["s"].toolTip() == "all 3 are open"
+    assert not by_key["s"].isEnabled() and by_key["s"].toolTip() == "Every member is open already."
     assert all(item.property(SAID) in spaceacts.LINES for item in by_key.values())
 
 
@@ -63,6 +67,40 @@ def test_an_ampersand_is_one_on_the_screen_and_no_shortcut(menu):
     finally:
         listdraw.say = real
     assert seen == ["Join team R&D & introduce live", "j"]
+
+
+def test_one_that_cannot_be_done_says_why_where_its_key_stands_and_the_menu_has_room_for_it(menu):
+    item = menu.act("Wake: read its unread messages", key="k", why="its tab is not certain", full="All of the reason.", tip="What it does")
+    menu.resize(menu.sizeHint())
+    seen = []
+    real, listdraw.say = listdraw.say, lambda p, x, mid, said, *rest, **more: seen.append((x, said)) or real(p, x, mid, said, *rest, **more)
+    try:
+        menu.grab()
+    finally:
+        listdraw.say = real
+    (at, words), (right, why) = seen
+    assert (words, why, item.toolTip()) == ("Wake: read its unread messages", "its tab is not certain", "All of the reason.")
+    assert at + listdraw.wide(words, actmenu.PLAIN) + 8 <= right and right + listdraw.wide(why, actmenu.SMALL) <= menu.width()
+
+
+def test_a_teams_key_that_would_do_nothing_says_why():
+    team = teams.new_team("shop", "C:/work/shop", "Pay", teams.parse_members("api: endpoints; ui: screens"))
+    crew = {"lead": running("lead-1", "idle"), "api": running("api-1", "busy"), "ui": running("ui-1", "idle")}
+    for one in crew.values():
+        one.path = Path("C:/work/shop/one.jsonl")
+
+    def why(key, among=crew, of=team, coming=None):
+        return (actmenu.team_why(key, of, among, coming) or ("",))[0]
+
+    assert [why(key) for key in ("s", "h", "x", "a", "g", "Del", "Enter")] == ["all open", "1 still busy", "", "", "", "", ""]
+    assert actmenu.team_why("h", team, crew)[1].startswith("api is working")
+    crew["api"].live_state = "idle"
+    assert why("h") == ""
+    closed = {name: made(f"{name}-1", minutes=5) for name in crew}
+    assert [why(key, closed) for key in ("s", "h", "x")] == ["", "its lead has not begun", "nobody is open"]
+    assert why("s", closed, coming={"lead-1", "api-1", "ui-1"}) == "opening already"
+    peers = teams.new_team("two", "C:/work/two", "Pay", teams.parse_members("a: one; b: two"), peers=True)
+    assert why("h", {"a": crew["api"], "b": None}, peers) == "it has no lead" and why("s", {"a": crew["api"], "b": None}, peers) == ""
 
 
 def test_a_click_runs_it_with_nothing_said_of_a_tick(menu):

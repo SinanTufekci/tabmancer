@@ -1817,7 +1817,9 @@ def test_a_right_click_on_a_card_or_a_row_picks_it_and_offers_the_drawers_button
     right_click(*card_spot(VM.TEAM_CARD + team))  # a team's card: its menu
     items = menu_items(shown)
     assert board.pick == VM.TEAM_CARD + team and items[0] == (f"Team {team}", False, "")
-    assert any(words.endswith("\th") and enabled for words, enabled, _ in items)
+    assert ("Add members\ta", True, "") in items
+    busy = [(words, tip) for words, enabled, tip in items if words.startswith("Hand team over") and not enabled]
+    assert busy == [("Hand team over\t3 still busy", "lead, api, tests are working: hand the team over once they wait for you.")]  # not now, and why
     shown.set_view("table")
     table = shown.table
     open_one = next(key for key in table.keys if key in snap.sessions and snap.sessions[key].exit is sessions.Exit.RUNNING)

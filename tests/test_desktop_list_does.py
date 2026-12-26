@@ -659,10 +659,10 @@ def test_a_right_click_offers_what_can_be_done_with_that_row_and_each_does_its_k
     assert listed.pick == key and items[0][0].startswith(name)
     keyed = [item for item in shown.popup.actions() if item.data() is not None]
     assert [item.data() for item in keyed] == acts
-    assert all(item.isEnabled() == (shown.why_not(item.data()) is None) for item in keyed)
+    assert all(item.isEnabled() == (shown.menu_why(item.data()) is None) for item in keyed)
     for item in keyed:
         item.trigger()
-    assert ran == [(act, key) for act in acts if shown.why_not(act) is None] and ran
+    assert ran == [(act, key) for act in acts if shown.menu_why(act) is None] and ran
 
 
 def test_the_menu_opens_pins_and_hides_the_row_and_x_lists_the_hidden_ones(qapp, shown, listed, monkeypatch):  # noqa: F811

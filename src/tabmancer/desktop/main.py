@@ -204,6 +204,8 @@ ELSEWHERE = "Not in the window yet."
 # Keys the window does without, in their own words: V lays out the terminal's list and preview, where the window's
 # panels drag, split and float.
 TERMINALS = {"V": "Not needed in the window: its panels drag, split and float (Panels)."}
+# Why a member cannot be woken, in the few words a menu's line has room for (wake.Offer.why).
+NOT_WOKEN = {wake.NOT_WINDOWS: "only on Windows", wake.NOT_SURE: "its tab is not certain", wake.LISTENS: "it listens already"}
 # The keys the window leaves out altogether: t (one theme here), M (teams live in Canvas Space now).
 LEFT_OUT = {"t", "M"}
 # The dashboard's keys that work here (KEYS names them all); the rest are greyed, saying why (done_where).
@@ -1705,7 +1707,7 @@ class MainWindow(QMainWindow):
             heading = replace(heading, words=TICKED_MENU.format(many), says=f"{heading.words} and {many - 1} more", ink=look.QUIET)
             session = None  # what only one can be asked is left out
         menu.head(heading, heading.words if many else self.pick_name())
-        actmenu.keyed(menu, offered, self.why_not, team=not many and picked.startswith(VM.TEAM_CARD))
+        actmenu.keyed(menu, offered, self.menu_why, team=not many and picked.startswith(VM.TEAM_CARD))
         if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
             profiles = accounts.claude_profiles()
             if len(profiles) >= 2:
@@ -1720,6 +1722,18 @@ class MainWindow(QMainWindow):
         menu.aboutToHide.connect(self.popup_gone)  # at once, not when it is deleted later
         self.popup = menu
         menu.popup(at)
+
+    def menu_why(self, key: str) -> tuple[str, str] | None:
+        """Why the picked thing's menu does not do a key now: in a few words and in full (None: it does it): what the
+        window leaves out, and what would do nothing to a team as it is."""
+        if (why := self.why_not(key)) is not None:
+            return why, why
+        snap, picked = self.snap, self.picked_now()
+        name = picked.removeprefix(VM.TEAM_CARD)
+        state = snap.team_states.get(name) if snap is not None and picked.startswith(VM.TEAM_CARD) else None
+        if state is None or key == "h" and name in self.engine.state.kept_handovers:  # that one is only shown again
+            return None
+        return actmenu.team_why(key, state.team, self.members_now(state), self.front.recent())
 
     def menu_heading(self, key: str, session: Session | None) -> actmenu.Heading:
         """Who the picked thing's menu is for, with the face and the colour it has in Space."""
@@ -2514,9 +2528,9 @@ class MainWindow(QMainWindow):
             woken = self.wake_offer(session) if session else None
             if woken is not None:
                 self.popup.line()
-                wake_act = self.popup.act(f"{woken.label}: read its unread messages", partial(self._wake_from_menu, session),
-                                          lines="mail", tip=woken.tip)
-                wake_act.setEnabled(not woken.why)
+                self.popup.act(f"{woken.label}: read its unread messages", partial(self._wake_from_menu, session),
+                               lines="mail", why=NOT_WOKEN.get(woken.why, "not now") if woken.why else None, full=woken.why,
+                               tip=woken.tip)
             if session:
                 has_rel = any(session in p for p in self.canvas_links)
                 self.popup.line()
@@ -4251,7 +4265,8 @@ class MainWindow(QMainWindow):
         for shape, name in NAMES.items():
             shapes.act(name, partial(self.canvas_arrange, shape, team)).setIcon(shape_icon(shape))
         shapes.line()
-        shapes.act(BACK_WORDS, partial(self.canvas_arrange, BACK, team), lines="back").setEnabled(space.can_unshape(team))
+        shapes.act(BACK_WORDS, partial(self.canvas_arrange, BACK, team), lines="back",
+                   why=None if space.can_unshape(team) else "no shape yet")
 
     def canvas_answer(self, team: str, session_id: str) -> None:
         """A click on a question's bubble: the question opens there with its options (spacebubble) when it can be
