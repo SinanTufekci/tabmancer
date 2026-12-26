@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> None:
     serving.add_argument("--team", default="", help="default: TABMANCER_TEAM")
     serving.add_argument("--member", default="", help="default: TABMANCER_MEMBER")
     plugging = sub.add_parser("agy-plugin", help="Antigravity plugin for agy team members: the team bus as tools "
-                                                 "and messages handed over when a turn ends (changes agy's plugins)")
+                                                 "and messages handed over at work and at a turn's end (changes agy's plugins)")
     plugging.add_argument("action", nargs="?", choices=["install", "remove", "status"], default="status")
     statusing = sub.add_parser("agy-statusline", help="keep what agy tells its status line (context window size, "
                                                       "quota) for the dashboard, and run your status line as before "

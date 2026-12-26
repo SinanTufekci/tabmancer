@@ -1,4 +1,4 @@
-"""tabmancer's agy plugin: the Stop hook (quota notes, messages handed over) and install/remove."""
+"""tabmancer's agy plugin: its hooks (quota notes, messages handed over) and install/remove."""
 
 import io
 import json
@@ -16,10 +16,10 @@ from tabmancer import agy, agyplugin, teambus
 TEAM = {"TABMANCER_TEAM": "shop", "TABMANCER_MEMBER": "ui"}
 
 
-def _hook(event, environ=None) -> str:
+def _hook(event, environ=None, mail=False) -> str:
     out = io.StringIO()
     text = event if isinstance(event, str) else json.dumps(event)
-    assert agyplugin.hook(io.StringIO(text), out, environ if environ is not None else {}) == 0
+    assert agyplugin.hook(io.StringIO(text), out, environ if environ is not None else {}, mail=mail) == 0
     return out.getvalue()
 
 
@@ -195,6 +195,75 @@ def test_without_the_members_own_recent_transcript_everything_goes_with_a_cautio
     assert "TASK-2: reply DONE-2" in answer["reason"]
     assert "Your listen may have shown you some of them already" in answer["reason"]
     assert teambus.unread("shop", "ui") == []
+
+
+BEFORE = {"hookEventName": "PreInvocation", "invocationNum": 3, "initialNumSteps": 10, "conversationId": "conv-ui",
+          "rootConversationId": "conv-ui"}
+
+
+def _injected(said: str) -> str:
+    [step] = json.loads(said)["injectSteps"]  # agy's documented shape
+    return step["systemMessage"]["systemMessage"]
+
+
+@pytest.mark.parametrize("mail", [False, True])
+def test_the_transcript_agy_names_is_the_one_looked_in(tmp_path, monkeypatch, capsys, mail):
+    teambus.send("shop", "lead", "ui", "TASK-2: reply DONE-2")
+    _transcript("conv-ui", "[tabmancer:shop-ui] go", _listen_output(monkeypatch, capsys))
+    teambus.send("shop", "lead", "ui", "TASK-3")
+    said = _hook({**BEFORE, "executionNum": 0, "transcriptPath": str(agy.transcript_path("conv-ui"))}, TEAM, mail=mail)
+    assert "TASK-3" in said and "TASK-2" not in said and "may have shown" not in said
+
+
+def test_a_member_at_work_without_a_listen_gets_its_mail_between_two_steps():
+    _transcript("conv-ui", "[tabmancer:shop-ui] go")
+    assert _hook(BEFORE, TEAM, mail=True) == ""  # nothing waits
+    teambus.send("shop", "lead", "ui", "stop the export — ünïcode")
+    assert len(teambus.unread("shop", "ui")) == 1 and _hook(BEFORE, {}, mail=True) == ""  # no team's session
+    said = _hook(BEFORE, TEAM, mail=True)
+    assert said.isascii() and "from lead]: stop the export — ünïcode" in _injected(said)
+    assert "decision" not in json.loads(said) and "may have shown" not in said
+    assert teambus.unread("shop", "ui") == [] and _hook(BEFORE, TEAM, mail=True) == ""  # once
+
+
+def test_while_its_listen_runs_the_listen_brings_the_mail(monkeypatch):
+    _transcript("conv-ui", "[tabmancer:shop-ui] go")
+    teambus.send("shop", "lead", "ui", "x")
+    with monkeypatch.context() as m:
+        m.setattr(teambus, "listener", lambda team, member: {"pid": 1})
+        assert _hook(BEFORE, TEAM, mail=True) == ""
+    assert len(teambus.unread("shop", "ui")) == 1 and _hook(BEFORE, TEAM, mail=True)
+
+
+def test_mail_a_listen_already_showed_is_not_put_in_again(monkeypatch, capsys):
+    teambus.send("shop", "lead", "ui", "TASK-2: reply DONE-2")
+    _transcript("conv-ui", "[tabmancer:shop-ui] go", _listen_output(monkeypatch, capsys))
+    assert _hook(BEFORE, TEAM, mail=True) == "" and teambus.unread("shop", "ui") == []
+
+
+def test_where_it_cannot_tell_the_mail_waits_for_the_turns_end():
+    teambus.send("shop", "lead", "ui", "x")
+    assert _hook(BEFORE, TEAM, mail=True) == "" and len(teambus.unread("shop", "ui")) == 1
+    assert "from lead]: x" in json.loads(_hook({"executionNum": 0}, TEAM))["reason"]
+
+
+def test_a_subagent_never_gets_its_members_mail():
+    _transcript("conv-ui", "[tabmancer:shop-ui] go")
+    teambus.send("shop", "lead", "ui", "x")
+    helper = {"conversationId": "conv-helper", "rootConversationId": "conv-ui"}
+    assert _hook({**BEFORE, **helper}, TEAM, mail=True) == _hook({"executionNum": 0, **helper}, TEAM) == ""
+    assert len(teambus.unread("shop", "ui")) == 1
+
+
+def test_the_mail_hook_as_written_runs_through_cmd(tmp_path):
+    command = json.loads(agyplugin.files()["hooks.json"])["tabmancer-mail"]["PreInvocation"][0]["command"]
+    home, path = tmp_path / "home", tmp_path / "transcript.jsonl"
+    path.write_text(json.dumps({"content": "[tabmancer:shop-ui] go"}) + "\n", encoding="utf-8")
+    teambus.send("shop", "lead", "ui", "from the real hook")
+    done = subprocess.run(command, shell=True, input=json.dumps({**BEFORE, "transcriptPath": str(path)}),
+                          capture_output=True, text=True, encoding="utf-8", env={**os.environ, **TEAM, "USERPROFILE": str(home), "HOME": str(home)},
+                          timeout=60, check=False)
+    assert done.returncode == 0 and "from the real hook" in _injected(done.stdout), done.stderr
 
 
 def test_the_hook_command_as_written_runs_through_cmd_and_hands_messages_over(tmp_path):
@@ -521,7 +590,7 @@ def test_the_team_tools_are_the_ones_claude_members_run_unasked():
 
 def test_the_plugin_has_no_pretool_hook_any_more():
     """agy 1.5.15 asked all the same after a PreToolUse "allow": the allow list does it instead."""
-    assert set(json.loads(agyplugin.files()["hooks.json"])) == {"tabmancer-stop"}
+    assert set(json.loads(agyplugin.files()["hooks.json"])) == {"tabmancer-stop", "tabmancer-mail"}
     assert not hasattr(agyplugin, "pretool")
 
 

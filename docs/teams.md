@@ -302,9 +302,10 @@ tabmancer agy-plugin remove     # agy plugin uninstall, the allow entries it add
 
 `agy` asks before every MCP tool call. A hook can't turn that off; only `agy`'s own allow list can. So the install adds the five team tools, `mcp(tabmancer_tabmancer/team_send)`, `team_inbox`, `team_wait`, `team_who` and `team_status`, to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`. It never adds `team_request`, so a lead's start or add is still asked of you. The install adds only the entries that are missing and leaves everything else in the file as it was. If the file can't be read as JSON, it installs nothing and says why. The entries hold for every `agy` session, which does no harm: these tools only touch tabmancer's team bus, and outside a team they say so and do nothing. `remove` takes away the entries the install added. Entries you allowed yourself in a tab stay. `tabmancer doctor` and `agy-plugin status` name any team tool `agy` will still ask for.
 
-The plugin has two parts, and both leave `agy` sessions outside a tabmancer team alone:
+The plugin has three parts, and all of them leave `agy` sessions outside a tabmancer team alone:
 
 - **The tools above**, as an MCP server that takes the member from the environment `agy` passes on. The member's role tells it so. Waiting stays with the background listen.
+- **A mail hook**, run before each time `agy` asks its model: a member that works without a listen gets its messages there, between two steps, instead of when its turn ends. While its listen runs, the listen brings them. A subagent never gets its member's messages. Written after `agy`'s documentation; not yet seen at work.
 - **A Stop hook**, run when each turn ends:
   - If the turn failed on quota (`RESOURCE_EXHAUSTED … Resets in 4h7m`), it notes the model as out until then, so the next pick skips it.
   - If messages arrived for the member during the turn, it sends the member round once more with them, marking them read only once they are out. It does this at most 3 times in a row, so a message that keeps being ignored cannot loop.
