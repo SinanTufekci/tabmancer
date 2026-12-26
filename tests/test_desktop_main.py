@@ -2595,6 +2595,23 @@ def test_a_click_on_the_bars_words_takes_the_filter_off_and_then_the_ticks(qapp,
     assert set(shown.shown_now().ticked) == set()  # nor in the List
 
 
+def test_esc_puts_an_empty_search_away_before_it_closes_the_window(qapp, window, monkeypatch):
+    shown = window()
+    read(qapp, shown)
+    shown.apply_workspace("canvas", save=False)
+    shown.canvas.set_mode("space")
+    closed, field = [], shown.canvas.top_hud.search_input
+    monkeypatch.setattr(shown, "close", lambda: closed.append(True))
+    shown.find_words()
+    qapp.processEvents()
+    assert field.isVisible()
+    shown.back_to_board()  # a click on the ground: the keys are the space's
+    shown.back()
+    assert closed == [] and not field.isVisible()
+    shown.back()
+    assert closed == [True]
+
+
 def test_space_counts_every_session_after_live_which_counts_the_open_ones(qapp, window):
     shown = window()
     read(qapp, shown)
