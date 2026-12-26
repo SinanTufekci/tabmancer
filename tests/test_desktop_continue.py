@@ -108,8 +108,8 @@ def asked_by_c(qapp, shown) -> LimitDialog:
 
 def choose(qapp, asked: LimitDialog, way: str) -> None:
     """The way picked and Enter, every session ticked as the dialog starts."""
-    asked.way = [w for w, _ in asked.ways].index(way)
-    QTest.keyClick(asked, Qt.Key.Key_Return)
+    asked.way_rows.go_to(way)
+    QTest.keyClick(asked.way_rows, Qt.Key.Key_Return)
     qapp.processEvents()
 
 
@@ -129,15 +129,16 @@ def test_c_shows_the_stopped_with_only_now_and_the_handover_where_the_window_nev
     assert len(names) == 2  # the demo's two, closed at a session limit
     asked = asked_by_c(qapp, shown)
     assert set(asked.ticked) == names  # every one ticked
-    assert sorted(way for way, _ in asked.ways) == ["handover", "now"]  # no "lift", no "off"
+    assert sorted(asked.ways) == ["handover", "now"]  # no "lift", no "off"
     assert asked.not_here.isVisibleTo(asked)  # why continuing when the limit lifts is not here
-    assert limitwords.NOW_OPEN_TYPED in now_words(asked)  # an open one's prompt typed into its tab, as it is
+    assert "An open one gets the prompt in its tab" in now_words(asked)  # typed into it, as it is
     asked.reject()
 
 
 def now_words(asked: LimitDialog) -> str:
     """What the dialog says continuing now does."""
-    return "".join(words for words, _style in dict(asked.ways)["now"])
+    asked.way_rows.go_to("now")
+    return asked.now.text()
 
 
 def test_c_with_nothing_at_a_limit_says_so_and_asks_nothing(qapp, window):
@@ -155,7 +156,7 @@ def test_with_typing_off_now_opens_a_closed_one_with_the_prompt_and_hands_you_an
     closed = stopped(shown)
     still = open_at_limit(shown)
     asked = asked_by_c(qapp, shown)
-    assert limitwords.NOW_OPEN_CLIPBOARD in now_words(asked)  # the dialog says it as it is
+    assert "prompt goes on the clipboard" in now_words(asked)  # the dialog says it as it is
     choose(qapp, asked, "now")
     assert sorted(t.session_id for t in world.tabs) == sorted(s.session_id for s in closed)  # each in a new tab
     prompt = limit_prompt()
