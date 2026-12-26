@@ -232,6 +232,66 @@ def test_all_of_it_wraps_and_the_card_stays_in_its_place(card, hooks, bounds, to
         assert card.text.left + sum(card.text.plate(t) + 2 if m else card.text.metrics.horizontalAdvance(t) for t, m in row.runs) <= room
 
 
+@pytest.mark.parametrize("bounds", [SKY, QRect(10, 50, 460, 330)])
+@pytest.mark.parametrize("command, marks", [
+    ("echo ok" + " " * 3000 + "; next", 1), ("echo ok" + "\t" * 400 + "; next", 400), ("echo ok" + "\n" * 300 + "next", 0),
+    ("first\recho ok", 1), ("a\x00b\x1b[2Kc", 2), ("echo \u202e x ; txt.a\u202c b", 2), ("e" + "\u0301" * 900 + "; next", 900),
+    ("echo " + "\u6f22\u5b57" * 500 + "; next", None), ("echo " + "\ufdfd" * 200 + "; next", None)],
+    ids=["spaces", "tabs", "lines", "return", "escape", "turned", "accents", "wide letters", "widest letter"])
+def test_nothing_of_it_can_be_put_out_of_sight(card, hooks, command, marks, bounds):
+    """What pushes the end away, writes over the beginning or turns the order round is drawn, or keeps Allow asleep."""
+    shown(card, hooks.asks("s", command=command), bounds)
+    text = card.text
+    assert "".join(t for row in text.rows for t, _ in row.runs) == "".join(t for line in card.written.lines for t, _ in line.runs)
+    for row in text.rows:
+        wide = sum(text.plate(t) + 2 if m else text.metrics.horizontalAdvance(permitcard.AS_IT_IS + t) for t, m in row.runs)
+        assert text.left + wide <= text.viewport().width()
+    if marks is not None:
+        assert sum(m for row in text.rows for _, m in row.runs) == marks
+    assert card.yes.isEnabled() is (text.under() == 0)
+    assert bounds.contains(card.geometry()) and card.rect().contains(QRect(text.mapTo(card, QPoint(0, 0)), text.size()))
+
+
+def test_of_two_at_once_the_one_you_read_is_allowed(card, hooks):
+    first = hooks.asks("s")
+    time.sleep(0.02)
+    second = hooks.asks("s", command="npm publish")
+    shown(card, first)
+    assert asking.permits_waiting()["s"] == second
+    click(card.yes)
+    assert hooks.said(first) == {"permit": "allow"} and hooks.said(second) is None
+
+
+def test_a_late_yes_is_not_written_where_nobody_waits_any_more(card, hooks):
+    permit = hooks.asks("s")
+    shown(card, permit)
+    os.utime(hooks.folder / f"{permit.token}.json", (1, 1))  # its hook is gone, its session closed
+    click(card.yes)
+    assert hooks.said(permit) is None and card.state == "gone" and not card.yes.isVisible() and card.told == []
+
+
+def test_a_session_closed_after_your_yes_is_not_told_as_allowed(card, hooks):
+    permit = hooks.asks("s")
+    click(shown(card, permit).yes)
+    hooks.registry.clear()
+    for suffix in (".json", ".answer"):
+        (hooks.folder / f"{permit.token}{suffix}").unlink()
+    card.look_again()
+    assert card.state == "gone" and card.told == []
+
+
+def test_with_less_room_it_stays_in_sight(card, hooks):
+    shown(card, hooks.asks("s", command=LONG))
+    room = QRect(10, 50, 460, 330)
+    card.follow(HEAD, room)
+    assert room.contains(card.geometry())
+
+
+def test_it_says_that_the_files_name_goes_on(card, hooks):
+    shown(card, hooks.asks("s", "Write", file_path="C:/demo/" + "/".join(["folder with a long name"] * 40) + "/run.py", content="x"))
+    assert not card.yes.isEnabled() and card.line.text()
+
+
 # --- in the window ---------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -360,3 +420,17 @@ def test_the_tip_says_what_it_wants(window, hooks):
     space.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, at, QPointF(space.mapToGlobal(at.toPoint())), Qt.MouseButton.NoButton,
                                      Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
     assert "npm run build" in space.toolTip() and "allow or refuse" in space.toolTip()
+
+
+def test_the_heads_that_move_do_not_keep_it_deaf(window, hooks, monkeypatch):
+    monkeypatch.setattr(spacebubble, "DEAF", 0.4)  # as it is: a card that moves takes nothing for so long
+    space, card, node = window.teams.space, window.permit_card, needy(window)
+    permit = hooks.asks(node.session)
+    window.teams.set(window.snap)
+    assert space.lively()
+    window.canvas_answer(node.team, node.session)
+    until = time.monotonic() + 8.0
+    while not (card.ready() and card.yes.isEnabled()) and time.monotonic() < until:
+        QTest.qWait(20)
+    click(card.yes)
+    assert hooks.said(permit) == {"permit": "allow"}
