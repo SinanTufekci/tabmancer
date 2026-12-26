@@ -142,6 +142,24 @@ def test_several_questions_go_together_and_own_words_stand_beside_the_options(ca
     assert hooks.said(asked) == {"answers": {"Which colour?": "dark green", "Which extras?": ["Icon", "Shadow", "a ribbon"]}}
 
 
+def test_with_less_room_the_card_stays_in_sight_with_what_you_did(card, hooks):
+    room = QRect(10, 50, 460, 330)
+    card.show_for(hooks.asks("api", plan="# Search\n\n" + "\n".join(f"- step {i}" for i in range(200))), "shop", "api", "api", "#9ccc65", HEAD, SKY, lively=False)
+    card.plan.verticalScrollBar().setValue(card.plan.verticalScrollBar().maximum())
+    QTest.keyClicks(card.box, "smaller steps")
+    card.follow(HEAD, room)
+    assert room.contains(card.geometry()) and card.box.text() == "smaller steps" and card.back.isEnabled()
+    assert card.plan.verticalScrollBar().value() == card.plan.verticalScrollBar().maximum() > 0
+    card.follow(HEAD, SKY)
+    assert SKY.contains(card.geometry()) and card.plan.height() > 200
+    card.leave()
+    card.show_for(hooks.asks("api", ONE, MANY), "shop", "api", "api", "#9ccc65", HEAD, SKY, lively=False)
+    card.pick("Blue")  # and on to the second
+    card.pick("Border")
+    card.follow(HEAD, room)
+    assert card.step == 1 and [row.isChecked() for row in card.rows] == [False, True, False] and card.answers()["Which colour?"] == "Blue"
+
+
 def test_a_plan_is_there_whole_and_its_words_are_not_lost_in_an_ok(card, hooks):
     plan = "# Search\n\n" + "\n".join(f"- step {i}" for i in range(200)) + "\n\nThe last line."
     asked = hooks.asks("api", plan=plan)
@@ -161,7 +179,7 @@ def test_a_plan_is_there_whole_and_its_words_are_not_lost_in_an_ok(card, hooks):
     assert hooks.said(other) == {"plan": "ok"}
 
 
-@pytest.mark.parametrize(("end", "words"), [("gone", "in its tab"), ("elsewhere", "elsewhere")])
+@pytest.mark.parametrize(("end", "words"), [("gone", "not waiting any more"), ("elsewhere", "elsewhere")])
 def test_answered_where_you_did_not_look_it_says_so_and_keeps_your_words(card, hooks, end, words):
     asked = hooks.asks("api", ONE)
     show(card, asked)
