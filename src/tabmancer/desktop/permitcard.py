@@ -258,7 +258,7 @@ class PermitCard(BesideCard):
         again = self.permit is not None and self.permit.token == permit.token and self.isVisible()
         self.anchor, self.bounds = anchor, bounds
         if again:
-            self.place()
+            self.fit_anew()
             return
         self.permit, self.team, self.session, self.who, self.colour = permit, team, session, who, colour
         self.written = written(permit)
@@ -273,6 +273,19 @@ class PermitCard(BesideCard):
         self.no.setFocus()
         self.look_down()
 
+    def lay_anew(self) -> None:
+        """The same request, with your words, what was read of it and where you were."""
+        texts = [text for text in (self.text, self.where) if text is not None]
+        were = [(text.verticalScrollBar().value(), text.verticalScrollBar().maximum(), text.seen) for text in texts]
+        self.pressed, self.tallest = "", 0
+        self.build()
+        for text, (value, end, seen) in zip([text for text in (self.text, self.where) if text is not None], were, strict=True):
+            text.seen = seen
+            bar = text.verticalScrollBar()
+            bar.setValue(bar.maximum() if value >= end else value * bar.maximum() // end)
+        self.look_down()
+        self.refresh()
+
     def leave(self) -> None:
         """Closed, nothing answered: your words are kept while the request stands."""
         if not self.isVisible():
@@ -284,6 +297,9 @@ class PermitCard(BesideCard):
         self.opening.stop()
         self.hide()
         self.closed.emit()
+
+    def keys_at(self) -> QWidget:
+        return self.no
 
     def look_down(self) -> None:
         if self.opening.state() != self.opening.State.Running:
@@ -384,16 +400,18 @@ class PermitCard(BesideCard):
 
     def whole_read(self) -> None:
         """The end of the command has been in sight, and of the file's name."""
-        if not self.text.seen or self.where is not None and not self.where.seen:
-            return
-        self.read.add(self.permit.token)
+        if self.text.seen and (self.where is None or self.where.seen):
+            self.read.add(self.permit.token)
         self.refresh()
 
     def refresh(self, _value: int = 0) -> None:
         """What can be pressed now, and the line at the foot."""
         waits, own, read = self.state == "waiting", bool(self.words.strip()), self.permit.token in self.read
-        below = self.text.under()
-        hint = "" if read or not waits else f"{below} more line{'s' * (below != 1)} below: read to the end to allow" if below else ""
+        below, hint = self.text.under(), ""
+        if waits and not read and not self.text.seen and below:
+            hint = f"{below} more line{'s' * (below != 1)} below: read {'them' if below != 1 else 'it'} first"
+        elif waits and not read and self.where is not None and not self.where.seen and self.where.under():
+            hint = "The name above goes on: read it first"
         self.line.setText(self.said or OVER.get(self.state) or ("Sending…" if self.state == "sent" else hint))
         self.line.setToolTip(look.tip(self.line.text()))
         self.yes.setEnabled(waits and read and not own)

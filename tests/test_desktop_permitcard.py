@@ -196,7 +196,7 @@ def test_answered_in_its_tab_it_says_so_and_cannot_be_allowed(card, hooks):
     (hooks.folder / f"{permit.token}.json").unlink()
     hooks.registry.clear()
     card.look_again()
-    assert card.isVisible() and "in its tab" in card.line.text() and not card.yes.isVisible() and not card.no.isVisible()
+    assert card.isVisible() and card.line.text() == "It is not waiting any more." and not card.yes.isVisible() and not card.no.isVisible()
     assert card.told == [] and card.leaves.isActive()
 
 
@@ -287,9 +287,36 @@ def test_with_less_room_it_stays_in_sight(card, hooks):
     assert room.contains(card.geometry())
 
 
+def test_laid_out_for_another_room_it_has_your_words_and_what_was_read_and_no_press_goes_over(card, hooks, monkeypatch):
+    permit = hooks.asks("s", command=LONG)
+    shown(card, permit)
+    bar = card.text.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    small, wide = QRect(10, 50, 460, 330), SKY
+    card.follow(HEAD, small)
+    assert not card.yes.isEnabled() and "below" in card.line.text() and 0 < card.text.verticalScrollBar().value()  # not read to its end
+    card.text.verticalScrollBar().setValue(card.text.verticalScrollBar().maximum())
+    assert card.yes.isEnabled()
+    QTest.mousePress(card.yes, Qt.MouseButton.LeftButton)
+    monkeypatch.setattr(spacebubble, "DEAF", 0.4)
+    card.follow(HEAD, wide)
+    assert card.yes.isEnabled() and card.pressed == "" and wide.contains(card.geometry())  # read is read
+    QTest.mouseRelease(card.yes, Qt.MouseButton.LeftButton)
+    click(card.yes)  # deaf: it stands elsewhere
+    assert hooks.said(permit) is None
+    card.box.setFocus()
+    QTest.keyClicks(card.box, "use the test key")
+    card.box.setCursorPosition(3)
+    card.follow(HEAD, small)
+    assert card.words == card.box.text() == "use the test key" and card.box.cursorPosition() == 3
+    assert not card.yes.isEnabled() and small.contains(card.geometry())
+
+
 def test_it_says_that_the_files_name_goes_on(card, hooks):
     shown(card, hooks.asks("s", "Write", file_path="C:/demo/" + "/".join(["folder with a long name"] * 40) + "/run.py", content="x"))
-    assert not card.yes.isEnabled() and card.line.text()
+    assert not card.yes.isEnabled() and "name" in card.line.text()
+    card.where.verticalScrollBar().setValue(card.where.verticalScrollBar().maximum())
+    assert card.yes.isEnabled() and card.line.text() == ""
 
 
 # --- in the window ---------------------------------------------------------------------------------------

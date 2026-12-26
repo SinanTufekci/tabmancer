@@ -29,6 +29,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -56,7 +57,7 @@ OPENS = 150  # milliseconds it takes to open
 GAP, UNDER = 14, 48  # pixels from the head; under it, clear of its words
 KEPT = 8  # questions closed half way: what you picked and typed in them
 HEADINGS = {1: 12.5, 2: 11.0, 3: 10.0}  # points, a plan's
-OVER = {"gone": "Answered or turned down in its tab.", "elsewhere": "Answered elsewhere.",
+OVER = {"gone": "It is not waiting any more.", "elsewhere": "Answered elsewhere.",
         "failed": "It did not take the answer. Please answer in its tab."}
 
 
@@ -173,6 +174,7 @@ class BesideCard(GlassCard):
         self.setObjectName(name)
         self.accent, self.team, self.session = accent, "", ""
         self.anchor, self.bounds = QRect(), QRect()
+        self.fitted = QSize()  # the room it was laid out for
         self.tallest = 0  # pixels, of all it shows one after another
         self.since = 0.0  # when it opened
         self.body: QWidget | None = None
@@ -187,7 +189,7 @@ class BesideCard(GlassCard):
 
     def come(self, lively: bool) -> None:
         """Seen from now on: it grows out of its anchor, or is there at once."""
-        self.since = time.monotonic()
+        self.since, self.fitted = time.monotonic(), self.bounds.size()
         self.show()
         self.raise_()
         if lively:
@@ -210,8 +212,30 @@ class BesideCard(GlassCard):
         """Its head stands elsewhere on the screen now; None: it is not in Space any more."""
         if self.isVisible() and anchor is not None and (anchor, bounds) != (self.anchor, self.bounds):
             self.anchor, self.bounds = anchor, bounds
-            self.place()
+            self.fit_anew()
             self.raise_()
+
+    def fit_anew(self) -> None:
+        """In its place; laid out again where the room is another: the keys and what is typed stay where they were."""
+        if self.bounds.size() == self.fitted:
+            self.place()
+            return
+        self.fitted = self.bounds.size()
+        keys, box = QApplication.focusWidget(), getattr(self, "box", None)
+        mine, typing = keys is not None and (keys is self or self.isAncestorOf(keys)), keys is not None and keys is box
+        at = box.cursorPosition() if box is not None else 0
+        self.lay_anew()
+        self.since = time.monotonic()  # nothing is where it was: deaf for a moment
+        self.box.setCursorPosition(at)
+        if mine:
+            (self.box if typing else self.keys_at()).setFocus()
+
+    def lay_anew(self) -> None:
+        """The same again, for the room there is now."""
+
+    def keys_at(self) -> QWidget:
+        """What has the keys while nothing is typed."""
+        return self
 
     def label(self, words: str, size: float, colour: str, *, bold: bool = False, wrap: int = 0) -> QLabel:
         out = QLabel(words)
@@ -303,7 +327,7 @@ class AnswerCard(BesideCard):
         self.asking, self.team, self.session, self.who, self.colour = asked, team, session, who, colour
         self.anchor, self.bounds, self.lively = anchor, bounds, lively
         if again:
-            self.place()
+            self.fit_anew()
             return
         kept = self.drafts.pop(asked.token, None) or {q.text: Draft() for q in asked.questions} or {"": Draft()}
         self.drafts = {**dict(list(self.drafts.items())[-KEPT:]), asked.token: kept}
@@ -326,6 +350,16 @@ class AnswerCard(BesideCard):
         self.opening.stop()
         self.hide()
         self.closed.emit()
+
+    def lay_anew(self) -> None:
+        bar = self.plan.verticalScrollBar() if self.plan is not None else None
+        read = bar.value() / max(1, bar.maximum()) if bar is not None else 0.0
+        here, self.tallest = self.step, 0
+        for step in (*(k for k in range(len(self.asking.questions)) if k != here), here):  # its place fits the tallest
+            self.step = step
+            self.build()
+        if self.plan is not None:
+            self.plan.verticalScrollBar().setValue(round(read * self.plan.verticalScrollBar().maximum()))
 
     # --- what is in it
 
