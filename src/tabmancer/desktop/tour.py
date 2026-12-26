@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QKeyEvent, QPainter, QPainterPa
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .. import bitmoves
-from . import bitfine, faces, look, poses, teamgraph
+from . import bitfine, bitpet, faces, look, poses, teamgraph
 from .paint import ease_out
 
 
@@ -96,6 +96,8 @@ class Picture(QWidget):
             self.clock.start()
         else:
             self.clock.stop()
+        if (pet := bitpet.host_of(self)) is not None:  # one Bit: while a card shows it, it is there
+            (pet.lend if self.isVisible() and self.shown == "bit" else pet.give_back)(self)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -103,7 +105,7 @@ class Picture(QWidget):
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
-        self.clock.stop()
+        self.go_on()
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)

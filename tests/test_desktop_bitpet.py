@@ -329,6 +329,28 @@ def test_a_run_to_call_is_off_once_nobody_needs_you_any_more():
     assert "call" not in seen
 
 
+def test_answered_while_bit_flies_there_it_lands_first_and_never_jumps_to_its_floor():
+    bit = on(FLOORS[0], FLOORS[0].left + 2)
+    far = FLOORS[-1]
+    bit.set_mood(1, 1)
+    bit.run_to((far.right, far.y), "call")
+    for _ in range(400):
+        if bit.action == "hop":
+            break
+        bit.advance(400, 300)
+    assert bit.action == "hop" and bit.hop_for <= bitpet.NEWS_FRAMES
+    for _ in range(4):
+        bit.advance(400, 300)
+    bit.set_mood(1, 0)  # answered
+    assert bit.action == "hop" and bit.then == bitpet.REST
+    was = (bit.x, bit.y)
+    while bit.action == "hop":
+        bit.advance(400, 300)
+        assert abs(bit.x - was[0]) + abs(bit.y - was[1]) < 14
+        was = (bit.x, bit.y)
+    assert bit.resting() and bit.on == far.name
+
+
 def test_another_move_calls_the_run_off_and_lets_the_cards_picture_go():
     bit = on(BOTTOM, 0.0)
     bit.fetch((100.0, HIGH), (20.0, HIGH))

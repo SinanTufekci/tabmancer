@@ -705,7 +705,8 @@ class MainWindow(QMainWindow):
         self.pet.way = bitpet.saved_way()
         self.pet.set_motion(teamgraph.motion())
         self.pet.asked.connect(self.bit_asked)
-        self.pet.hide()  # Loading has Bit till it is on its floor (bit_landed: shown again, never earlier)
+        self.pet.lent_out.connect(self.free_bit)
+        self.pet.lend("loading")  # Loading has Bit till it is on its floor (bit_landed: shown again, never earlier)
         self.docks = {name: self.dock(name) for name in PANELS}
         self.setContentsMargins(10, 0, 10, 4)  # the cards off the window's edges, on its floor
         # The projects beside the board, the teams and the preview beside them both: in the side areas,
@@ -1308,7 +1309,7 @@ class MainWindow(QMainWindow):
         what it had to say meanwhile."""
         if self.closed:
             return
-        self.pet.show()
+        self.pet.give_back("loading")
         if self.said_timer.isActive():
             self.said_timer.start()  # its words from now on, as long as they were to stay
         if self.nothing_yet:
@@ -2433,7 +2434,7 @@ class MainWindow(QMainWindow):
 
     def spot_of(self, session_id: str) -> QRect | None:
         """Where Bit goes for a session, on the screen: in Canvas Space mode, directly onto the node in
-        GraphSpace (jetpack spatial guide!); otherwise its card on the board or its row in the Table."""
+        GraphSpace (jetpack spatial guide!); otherwise its card on the board or its face in its row of the Table."""
         if not self.pet.isVisible():
             return None
         if self.workspace_mode == "canvas" and self.canvas.mode == "space":
@@ -2459,7 +2460,11 @@ class MainWindow(QMainWindow):
         port = table.viewport()
         if not row.isValid() or row.bottom() < 0 or row.top() >= port.height():
             return None  # scrolled away
-        return QRect(port.mapToGlobal(QPoint(0, row.top())), QSize(port.width(), row.height()))
+        face = table.spots.get(session_id)
+        if face is None:  # not painted yet
+            return QRect(port.mapToGlobal(QPoint(0, row.top())), QSize(port.width(), row.height()))
+        wide = bitpet.SPRITE_W + 2 * bitpet.EDGE  # Bit stands under its face
+        return QRect(port.mapToGlobal(QPoint(round(face[0].at.x()) - wide // 2, row.top())), QSize(wide, row.height()))
 
     def bit_area(self) -> QRect:
         """Where Bit lives, in the window: all of it under the top bar, over the key bar."""
@@ -3080,12 +3085,20 @@ class MainWindow(QMainWindow):
             self.peek.forward.connect(self.come_forward)
             self.peek.opened.connect(self.peek_picked)
             self.peek.wrapped.connect(self.peek_wrapped)
+            self.peek.home.connect(self.bit_home)
             self.tell_peek()
             self.pet.set_peek(self.peek)
         if self.peek is not None:
             self.tell_peek()
-            place = self.normalGeometry()  # where the window was: Bit comes from there
-            self.peek.set_away(away, self.screen(), QPoint(place.center().x(), place.top() + round(place.height() * 0.7)))
+            if away:
+                self.pet.lend("taskbar")
+            place = self.screen().availableGeometry() if self.isMaximized() or self.isFullScreen() else self.normalGeometry()
+            self.peek.set_away(away, self.screen(), place.topLeft() + (self.pet.last_at or QPoint(place.width() // 2, place.height() // 2)))  # Bit comes from where it stood
+
+    def bit_home(self, seen: bool) -> None:
+        """Bit gone from the taskbar, the window back (seen: it went down behind the edge): it comes up here."""
+        below = self.peek.geometry().center().x() if self.peek is not None else 0
+        self.pet.give_back("taskbar", QPoint(self.mapFromGlobal(QPoint(below, 0)).x(), self.height() + bitpet.SPRITE_H) if seen else None)
 
     def tell_peek(self) -> None:
         """Who needs you and who is at work, for Bit by the clock, with the faces and colours they have in Space."""
@@ -3275,12 +3288,12 @@ class MainWindow(QMainWindow):
         card, pet = self._update_card, self.pet
         if seated and card is not None:
             pet.seat = card.bit_at()
-            pet.hide()
+            pet.lend("update")
         elif not seated:
             pet.seat = None
             if card is not None and pet.wait_on(card, 0.5):
                 pet.life.fall_now()  # it was hidden on its way somewhere: standing on the edge now
-            pet.show()
+            pet.give_back("update")
             pet.refloor()
 
     def free_bit(self) -> None:

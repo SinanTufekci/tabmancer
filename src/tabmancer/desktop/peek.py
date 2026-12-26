@@ -280,6 +280,7 @@ class Peek(QWidget):
 
     forward = Signal()  # a click on Bit: the window in front again
     opened = Signal(str)  # a click on one that needs you: its tab
+    home = Signal(bool)  # the window is back and Bit gone from here: whether it was seen to go
     wrapped = Signal()  # a click while it holds the week's present: the window, and Wrapped
 
     def __init__(self, accent: str, seed: int | None = None) -> None:
@@ -470,6 +471,7 @@ class Peek(QWidget):
         self.on_it = False
         if not self.isVisible() or self.calm() or self.flight is not None:
             self.out_of_sight()
+            self.home.emit(False)
             return
         self.leaving, self.began, self.speed = True, self.time(), self.high  # speed: how high it was as it went
         self.step()
@@ -608,6 +610,7 @@ class Peek(QWidget):
         if self.leaving:
             if now - self.began >= DOWN_S:
                 self.out_of_sight()
+                self.home.emit(True)
                 return
         else:
             moving = self.talk(now) or moving

@@ -15,11 +15,11 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QPoint, QRect
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tabmancer import updates, updating, whatsnew
-from tabmancer.desktop import bitpet, frame, look, main, teamgraph, updatecard
+from tabmancer.desktop import bitpet, frame, house, look, main, teamgraph, updatecard
 
 NEWS = ("Teams keep their places.", "Bit helps with the update.")
 BY_HAND = 'uv tool install --force "tabmancer[desktop]"'
@@ -353,3 +353,62 @@ def test_with_several_needing_you_in_space_bit_goes_up_to_one_and_says_how_many(
     pet.aim()
     assert (pet.visited, pet.life.visiting) == (heads[0], "call")
     shown.pet.pause()
+
+
+def test_one_bit_at_a_time_a_small_window_has_it_and_gives_it_back(qapp, window):
+    shown = window()
+    pet, small = shown.pet, house.House(shown, "Something small", bit="idle")
+    assert pet.isVisible()
+    small.show()
+    assert not pet.isVisible() and pet.at.isNull()
+    shown.pet.lend("update")
+    small.hide()
+    assert not pet.isVisible()  # the update's card has it still
+    pet.give_back("update")
+    assert pet.isVisible() and not pet.lent
+    small.show()
+    shown.update_told(now("ready"))
+    small.hide()
+    assert (shown._update_card.scene is not None) != pet.isVisible()  # here, or in the card
+    small.deleteLater()
+
+
+def test_told_while_bit_is_elsewhere_it_goes_there_after_if_it_is_still_so(qapp, window, monkeypatch):
+    shown = window()
+    pet, sid = shown.pet, next(iter(shown.snap.sessions))
+    planned = []
+    monkeypatch.setattr(pet, "aim", lambda: None)
+    real = pet.plan
+    monkeypatch.setattr(pet, "plan", lambda then, *a: (planned.append(then) if not pet.lent else None, real(then, *a)))
+    pet.set_wanting([sid])
+    for still, last in (([sid], ["call"]), ([], [])):
+        planned.clear()
+        pet.lend("a")
+        pet.needs_you(lambda: None, sid)
+        pet.done(None, None, lambda: None, sid)  # never over one that needs you
+        pet.set_wanting(still)
+        pet.give_back("a")
+        assert planned == last
+    planned.clear()
+    pet.lend("taskbar")  # told there already
+    pet.done(None, None, lambda: None, sid)
+    pet.give_back("taskbar")
+    assert planned == []
+
+
+def test_bit_comes_home_from_beyond_the_windows_edge(qapp, window):
+    shown = window()
+    pet = shown.pet
+    pet.set_motion("full")
+    pet.life.fall_now()
+    stood = pet.last_at
+    pet.lend("taskbar")
+    pet.give_back("taskbar", QPoint(shown.width() // 2, shown.height() + 60))
+    assert pet.life.action == "hop" and pet.life.jetpack and pet.at.top() > shown.height() - 60
+    tops = []
+    for _ in range(bitpet.HOME_FRAMES + 2):
+        pet.life.advance(*pet.room())
+        tops.append(pet.life.y)
+    assert pet.life.action != "hop" and pet.life.on is not None and min(tops) >= -bitpet.SPRITE_H / bitpet.OCTANT
+    pet.draw()
+    assert abs(pet.last_at.x() - stood.x()) < 12

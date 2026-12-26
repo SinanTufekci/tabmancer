@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 from .. import card, share, wrapstory
 from ..actions import Note
 from ..wrapstory import MONTH, SHOWS, WEEK, Story
-from . import faces, look, shows
+from . import bitpet, faces, look, shows
 from .handover import label
 from .shows import STAGE, Show, pictures, waiting
 from .stats import Worker
@@ -566,6 +566,13 @@ class WrappedDialog(QDialog):
     def showEvent(self, event: QEvent) -> None:
         super().showEvent(event)
         self.setFocus()
+        if (pet := bitpet.host_of(self)) is not None:
+            pet.lend(self)  # one Bit: it is in the show
+
+    def hideEvent(self, event: QEvent) -> None:
+        super().hideEvent(event)
+        if (pet := bitpet.host_of(self)) is not None:
+            pet.give_back(self)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

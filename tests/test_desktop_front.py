@@ -318,6 +318,8 @@ def test_a_session_needing_you_sends_bit_to_its_card_on_the_board_and_to_its_row
     drawn = shown.table.visualRect(index)
     assert row is not None and row.top() == shown.table.viewport().mapToGlobal(QPoint(0, drawn.top())).y()
     assert shown.board.isVisible() is False
+    face = shown.table.spots[other.session_id][0].at  # Bit stands under its face
+    assert abs(row.center().x() - shown.table.viewport().mapToGlobal(face.toPoint()).x()) <= 1
     still(shown)
     taking(shown, replace(other, live_state="idle"))
     aim_now(shown)

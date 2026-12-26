@@ -167,6 +167,9 @@ JET_CLIMB = 8.0
 JET_ARC = 20.0
 JET_PACE = 0.85  # graceful cruise speed (~75-120 px/s even across wide windows)
 JET_FRAMES = (54, 240)
+NEWS_FRAMES = 110  # at most, a flight on its way to a session that needs you, or is done
+MISSED_S = 20.0  # news told while Bit was lent: a session done is no news after this
+HOME_FRAMES = 90  # at most, in from beyond the window's edge (Pet.come_from): it is awaited there
 JET_STYLES = ("arc", "swoop", "hover", "loop")
 HOVER_PACE = 1.25  # smooth buoyant climb/descent speed in octant px/frame (~112 px/s)
 HOVER_ASCENT = (26, 240)  # min/max frames to climb from floor to mid-air hover spot
@@ -340,6 +343,12 @@ def way_round(by: Spot, far: Spot, off: tuple[float, float, float, float], wide:
         return 1000.0 * (crossed + outside) + sum(math.dist(p, q) for p, q in itertools.pairwise(way))
 
     return min(bows, key=cost)
+
+
+def rise_under(y0: float, y1: float, rise: float, top: float = 0.0) -> float:
+    """How high a flight from y0 to y1 may arc over the way there: rise, or less where it would go out at the window's top."""
+    top = min(top, y0, y1)
+    return min([rise, *((y0 + (y1 - y0) * bitmoves.ease(n / 24) - top) / math.sin(math.pi * n / 24) for n in range(1, 24))])
 
 
 def clamp(value: float, most: float) -> float:
@@ -575,6 +584,8 @@ class Life:
             chosen = "arc"
             frames = round(dist / HOP_PACE)
             count = max(HOP_FRAMES[0], min(HOP_FRAMES[1], frames))
+        if self.then != REST:
+            count = min(count, NEWS_FRAMES)  # someone waits for it there
         origin = self.on or ""
         self.face(to[0] - self.x)
         self.start("hop", count)
@@ -963,6 +974,13 @@ class Life:
         if wide and self.slim():
             self.at_once()
 
+    def stand_down(self) -> None:
+        """What it was on its way for is over: it stands where it is; in the air, it lands where it was going first."""
+        if self.action in AIR:
+            self.goal, self.then, self.ahead = None, REST, None
+        else:
+            self.rest()
+
     def look(self, eyes: str, frames: int) -> None:
         self.eyes, self.eyes_left = eyes, frames
         self.stir()
@@ -1008,7 +1026,9 @@ class Life:
         if first and not self.planned and self.action != "held":  # planned: it calls where it walks to
             self.call()
         elif not waiting and (self.action == "call" or self.then == "call"):
-            self.rest()
+            self.stand_down()
+            if not self.drowsy():
+                self.look("happy", 30)
         elif not waiting and self.visiting in ("call", "alarm"):
             self.leave()
         return news
@@ -1566,18 +1586,18 @@ class Life:
                     else:
                         prog = 0.5 + 0.5 * bitmoves.ease((u - 0.72) / 0.28)
                     hover_bob = math.sin((u - 0.28) * 24.0) * 1.6 if 0.28 <= u <= 0.72 else 0.0
-                    rise = JET_ARC * 1.08 + max(0.0, y0 - y1) * HOP_CLIMB
+                    rise = rise_under(y0, y1, JET_ARC * 1.08 + max(0.0, y0 - y1) * HOP_CLIMB, 1.6)
                     self.x = x0 + (x1 - x0) * prog
                     self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise + hover_bob
                 elif self.jet_style == "swoop":
                     prog = bitmoves.ease(u)
-                    rise = JET_ARC * 0.9 + max(0.0, y0 - y1) * HOP_CLIMB
+                    rise = rise_under(y0, y1, JET_ARC * 0.9 + max(0.0, y0 - y1) * HOP_CLIMB, 4.0)
                     wave = math.sin(2 * math.pi * u) * 5.8 * math.sin(math.pi * u)
                     self.x = x0 + (x1 - x0) * prog
                     self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise - wave
                 else:  # "arc" or "loop"
                     prog = bitmoves.ease(u)
-                    rise = (JET_ARC * 1.18 if self.jet_style == "loop" else JET_ARC) + max(0.0, y0 - y1) * HOP_CLIMB
+                    rise = rise_under(y0, y1, (JET_ARC * 1.18 if self.jet_style == "loop" else JET_ARC) + max(0.0, y0 - y1) * HOP_CLIMB)
                     self.x = x0 + (x1 - x0) * prog
                     self.y = y0 + (y1 - y0) * prog - math.sin(math.pi * u) * rise
             else:
@@ -2199,6 +2219,17 @@ def single(owner: QObject, then) -> QTimer:
     made.setSingleShot(True)
     made.timeout.connect(then)
     return made
+
+
+def host_of(widget: QWidget) -> Pet | None:
+    """The Bit of the window this one stands over (a small window, its parts): the one to lend."""
+    window: QWidget | None = widget.window()
+    while window is not None:
+        if isinstance(pet := getattr(window, "pet", None), Pet):
+            return pet
+        over = window.parentWidget()
+        window = over.window() if over is not None else None
+    return None
 
 
 class BitPicture(QWidget):
@@ -2885,6 +2916,7 @@ class Pet(QWidget):
     and a minimised or hidden window stops it."""
 
     asked = Signal()  # Bit clicked: it is asked what it has said last
+    lent_out = Signal()  # a small window over this one has it now
 
     def __init__(self, accent: str, seed: int | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2916,6 +2948,9 @@ class Pet(QWidget):
         self._pet_last_t = 0.0
         self._pet_cooldown_t = 0.0
         self.burnt: list[QPointF] = []  # where its flames ended last frame: their lines go on from there
+        self.lent: set[str | int] = set()  # who shows Bit instead of the window now (lend)
+        self.missed: tuple[str, Callable[[], QRect | None], str, float] | None = None  # news told meanwhile (plan)
+        self.last_at = QPoint()  # where it stood last, in the window
         self.peek: Peek | None = None  # Bit by the clock while the window is away, told what this one is told
         self.speech: tuple[str, str] | None = None  # what it says now: words, and the colour they come in
         self.hush_timer = single(self, self.hush)
@@ -3019,6 +3054,47 @@ class Pet(QWidget):
         self.draw()
         self.resume()
 
+    def lend(self, to: object) -> None:
+        """There is one Bit: while something else shows it (a small window with Bit in it, Wrapped, the update's card, the
+        first reading, the taskbar), it is not here too."""
+        self.lent.add(to if isinstance(to, str) else id(to))
+        self.hide()
+        if not isinstance(to, str):
+            self.lent_out.emit()
+
+    def give_back(self, to: object, start: QPoint | None = None) -> None:
+        """It is here again, once nothing else has it: where it was, or come from start (in the window; its edge, where
+        that is past it) by jetpack."""
+        self.lent.discard(to if isinstance(to, str) else id(to))
+        if self.lent or self.isVisibleTo(self.parentWidget()):
+            return
+        self.show()
+        self.refloor()  # the window may have another size now
+        if start is not None:
+            self.come_from(start)
+        missed, self.missed = self.missed, None
+        if missed is not None:
+            then, where, session, at = missed
+            if session in self.wanting if then in ("call", "ask") else to != "taskbar" and time.monotonic() - at < MISSED_S:
+                self.plan(then, None, None, where, session)  # still so: it goes there now
+
+    def come_from(self, start: QPoint) -> None:
+        """In from beyond the window's edge, to where it stands."""
+        life, room = self.life, self.settle_in() if self.lively() else None
+        if room is None or life.calm:
+            return
+        life.set_ledges(self.ledges())
+        floor = life.ledge() or life.under(life.x, life.y)
+        if floor is None:
+            return
+        spot, area = (floor.holds(life.x), floor.y), self.stage.area()
+        life.x = min(room[0], max(0.0, (start.x() - area.x() - SPRITE_W / 2) / OCTANT))
+        life.y = min(room[1] + SPRITE_H / OCTANT, max(0.0, (start.y() - area.y() - SPRITE_H) / OCTANT))
+        life.hop_to(spot, floor.name, jetpack=True, style="arc")
+        life.left = life.hop_for = max(42, min(HOME_FRAMES, round(life.hop_for * 0.45)))
+        self.draw()
+        self.go()
+
     def set_peek(self, peek: Peek) -> None:
         """Bit by the clock while the window is away: b, motion and the sessions' mood passed on from now."""
         self.peek = peek
@@ -3096,7 +3172,7 @@ class Pet(QWidget):
             if life.visiting == "ask":
                 life.leave()
             elif life.action == "ask" or life.then == "ask":
-                life.rest()
+                life.stand_down()
                 self.draw()
         if new and self.lively():
             first = self.wanting[0] if self.wanting else ""
@@ -3261,6 +3337,10 @@ class Pet(QWidget):
         news). Out of sight, away, with motion off, or held in the hand: nothing runs (the line and the call held
         still say it). News told in one reading: the last aimed, but a call is never lost to a cheer (one needing
         you first), nor a question."""
+        if self.lent and "loading" not in self.lent:  # for when it is here again
+            if self.missed is None or PLANS.index(self.missed[0]) <= PLANS.index(then):
+                self.missed = (then, where, session, time.monotonic())
+            return
         if not self.lively() or self.dragging:
             return
         if self.planned is not None and PLANS.index(self.planned[0]) > PLANS.index(then):
@@ -4070,6 +4150,8 @@ class Pet(QWidget):
             else:
                 stage.hide()
         self.at, self.shown, self.held = at, key, held
+        if not at.isNull():
+            self.last_at = QPoint(at.center().x(), at.bottom() + 1)
         self.speak()
 
     def held_place(self, at: QRect) -> tuple[QRect, float] | None:
@@ -4111,6 +4193,8 @@ class Pet(QWidget):
         if app is not None:
             app.removeEventFilter(self)
         self.pause()
+        if self.life.action == "held":  # nobody holds it any more: it does not hang there till it is seen again
+            self.life.fall_now()
         self.hand, self.dragging, self._air_grabbed = None, False, False
         self._drag_samples.clear()
         if self.stage is not None:

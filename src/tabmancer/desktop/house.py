@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
 
 from .. import bitmoves
 from ..backgroundwords import CONFIRM_SECONDS
-from . import bitfine, faces, look, poses, teamgraph
+from . import bitfine, bitpet, faces, look, poses, teamgraph
 from .formparts import screen_room
 from .paint import mixed, tinted
 
@@ -622,12 +622,16 @@ class Bit(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if (pet := bitpet.host_of(self)) is not None:
+            pet.lend(self)  # one Bit: it is in here now
         if teamgraph.motion() != "off":
             self.clock.start()
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
         self.clock.stop()
+        if (pet := bitpet.host_of(self)) is not None:
+            pet.give_back(self)
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
