@@ -21,7 +21,7 @@ from test_desktop_table import Clock, qapp, running, shown_of, shown_table  # no
 
 from tabmancer import asking
 from tabmancer.asking import Asking, Option, Question
-from tabmancer.desktop import listdraw, table
+from tabmancer.desktop import listdraw, listrows, table
 from tabmancer.desktop.listanswers import ListAnswers
 from tabmancer.sessions import INPUT_NEEDED
 
@@ -212,3 +212,51 @@ def test_only_the_left_button_let_go_gives_an_answer(listed, told):
     assert told.given == []
     QTest.mouseRelease(listed.viewport(), LEFT, pos=spot)
     assert len(told.given) == 1
+
+
+# --- what your OK is wanted for: drawn, and Allow once only where all of it stands there ---------------------
+
+
+def wanting(table_, **what) -> list[str]:
+    """The buttons at the session that wants your OK, its request being this."""
+    wants = listrows.Wants("needs", "t1", **{"shown": "npm test", "whole": True, **what})
+    table_.wants = lambda: {"needs": wants}
+    table_.show_rows()
+    at = table_.keys.index("needs")
+    row, box = table_.drawn[at], table_.box(at)
+    assert row.second.wants is wants and row.height == listrows.OPEN_H + listrows.WANTS_H
+    made = listdraw.answers(row, box, table_.places)
+    first, _ = listdraw.lines(row, box)
+    assert all(b.top() >= first + 11 and b.bottom() <= box.bottom() and b.right() <= table_.places["exit"].left for _, b in made)
+    return [words for words, _ in made]
+
+
+@pytest.fixture
+def wants(qapp, shown_table):  # noqa: F811
+    snap = test_desktop_table.world()
+    snap.sessions["needs"] = running("needs", "waiting", title="Ship them", waits_for="permission prompt")
+    shown = shown_table(snap)
+    shown.set(snap, shown_of(snap))
+    return shown
+
+
+@pytest.mark.parametrize("wide", [900, 1300])
+def test_allow_once_stands_only_beside_the_whole_of_what_is_wanted(wants, qapp, wide):  # noqa: F811
+    wants.resize(wide, 600)
+    qapp.processEvents()
+    assert wanting(wants) == [listdraw.ALLOW, listdraw.REFUSE]
+    assert wanting(wants, said="Runs the tests") == [listdraw.ALLOW, listdraw.REFUSE]
+    assert wanting(wants, shown="npm test && " * 40) == [listdraw.LOOK]  # cut
+    assert wanting(wants, whole=False) == [listdraw.LOOK]  # a file's change, or something hidden in it
+
+
+def test_no_letter_of_a_command_beside_allow_once_is_ever_cut(wants):
+    allowed = 0
+    for long in range(4, 200, 3):
+        words = "x" * long
+        buttons = wanting(wants, shown=words)
+        row = wants.drawn[wants.keys.index("needs")]
+        _, there, _ = listdraw.allowing(row.second, wants.places, listdraw.end_of(row, wants.places))
+        assert (there == words) or buttons == [listdraw.LOOK]
+        allowed += listdraw.ALLOW in buttons
+    assert 0 < allowed < 66

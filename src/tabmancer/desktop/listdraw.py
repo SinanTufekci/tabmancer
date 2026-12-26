@@ -42,6 +42,7 @@ RISES = 5.0  # a new second line comes up from so far under its place
 ARROW_X = 26  # a team's arrow, a closed one's box
 SAMPLE, SAMPLE_WIDE = "needs your OK, waiting for team", 169.0  # and how wide it is in the letters the columns were made for
 Say = tuple[float, bool, bool]  # a font: its size, bold, mono
+COMMAND: Say = (8.4, False, True)  # what your OK is wanted for
 STATUS, STATUS_BOLD, SECOND, SECOND_BOLD, MONO, COUNT = ((9.2, False, False), (9.2, True, False), (8.8, False, False),
                                                   (8.8, True, False), (8.4, False, True),
                                                          (8.6, False, False))
@@ -124,6 +125,8 @@ def lines(row: Row, box: QRectF) -> tuple[float, float]:
         return first, top + GAP + TEAM_H + LINE_H / 2 - 2.5
     if row.second is None:
         return top + high / 2, top + high / 2
+    if row.second.wants is not None:
+        return top + 14.5, top + 37.0
     return top + 14.5, top + (30.0 if row.kind == "member" else 31.5)
 
 
@@ -185,12 +188,39 @@ def box_of(row: Row, box: QRectF) -> QRectF | None:
 
 def end_of(row: Row, columns: Columns) -> float:
     """How far a second line may go: under the columns that have one line, but not under a filled mark in its own row."""
-    loud = row.kind != "team" and row.state in ("needs", "asks")
+    loud = row.kind != "team" and row.state in ("needs", "asks") and (row.second is None or row.second.wants is None)
     return columns["status" if loud else "exit"].left - 20.0
 
 
+ALLOW, REFUSE, LOOK = "Allow once", "Refuse", "Look"
+
+
+def allowing(second: Second, columns: Columns, end: float) -> tuple[float, str, tuple[str, ...]]:
+    """Where what it wants your OK for begins, that in the room there is, and its buttons: Allow once and Refuse only where
+    all of it stands there to be read, else Look."""
+    wants = second.wants
+    assert wants is not None
+    left = columns["title"].left + (wide(second.who, SECOND_BOLD) + 9 if second.who else 0.0)
+
+    def room(buttons: tuple[str, ...]) -> float:
+        return end + 8 - left - 12 - sum(wide(one, SECOND_BOLD) + 24 for one in buttons) + 6
+
+    if wants.whole and wide(wants.shown, COMMAND) <= room((ALLOW, REFUSE)):
+        return left, wants.shown, (ALLOW, REFUSE)
+    return left, font(COMMAND)[1].elidedText(wants.shown, Qt.TextElideMode.ElideRight, int(room((LOOK,)))), (LOOK,)
+
+
 def answers(row: Row, box: QRectF, columns: Columns) -> list[tuple[str, QRectF]]:
-    """The buttons of a question that one click answers, right after its words; [] where they have no room."""
+    """The buttons of a question that one click answers, or of what your OK is wanted for, right after its words; [] where
+    they have no room."""
+    if row.second is not None and row.second.wants is not None:
+        left, words, buttons = allowing(row.second, columns, end_of(row, columns))
+        made, x = [], left + wide(words, COMMAND) + 12
+        for one in buttons:
+            long = wide(one, SECOND_BOLD) + 18
+            made.append((one, QRectF(round(x), round(lines(row, box)[1] - 9.5), round(long), 19)))
+            x += long + 6
+        return made
     if row.second is None or not row.second.options:
         return []
     end = end_of(row, columns)
@@ -506,6 +536,19 @@ def _second(p: QPainter, row: Row, box: QRectF, mid: float, see: See) -> None:
             plate(p, button, spaceacts.MAIN_ON if way in ("on", "down") else spaceacts.MAIN,
                   spaceacts.EDGE_ON if way == "down" else spaceacts.MAIN_EDGE)
             say(p, button.left() + 9, mid, option, look.QUIET if way == "off" else look.TEXT, SECOND_BOLD)
+        return
+    if second.wants is not None:
+        x, words, _ = allowing(second, columns, end)
+        say(p, x, mid, words, READ, COMMAND, end - x)
+        for n, (option, button) in enumerate(answers(row, box, columns)):
+            way, main = see.stands(second, n), option == ALLOW
+            plate(p, button, spaceacts.MAIN_ON if way in ("on", "down") else spaceacts.MAIN if main else look.RAISED,
+                  spaceacts.EDGE_ON if way == "down" else spaceacts.MAIN_EDGE if main or way == "on" else look.EDGE_STRONG)
+            say(p, button.left() + 9, mid, option, look.QUIET if way == "off" else look.TEXT, SECOND_BOLD)
+            x = button.right() + 12
+        said = f"“{second.words}”"  # Claude's words about it: beside it, never in its place, and only where they are whole
+        if second.words and x + wide(said, SECOND) <= end:
+            say(p, x, mid, said, "#6d6e78", SECOND)
         return
     x += wide(second.who, SECOND_BOLD) + 9 if second.who else 0.0
     room = end - x
