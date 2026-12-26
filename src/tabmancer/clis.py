@@ -155,6 +155,9 @@ def option_parts(name: str, on: bool) -> list[Part]:
             ("installed" if found else "not found", GREEN if found else MUTED), (f"\n    {cli.reads}", MUTED)]
 
 
+ONLY_MAINS = "Codex can't be the main one: tabmancer's own calls run on Claude Code or Antigravity only."
+
+
 def main_parts(main: str) -> list[Part]:
     """The main CLI and what it costs: tabmancer's own calls run on it."""
     return [("Main CLI: ", MUTED), (label(main), f"bold {CYAN}"),
@@ -220,8 +223,11 @@ class Picked:
 
     def turn_main(self) -> None:
         """m: Claude Code and agy in turn; agy as main is turned on in the list too."""
-        self.main = next_main(self.main)
-        self.on.add(self.main)
+        self.take_main(next_main(self.main))
+
+    def take_main(self, name: str) -> None:
+        self.main = name
+        self.on.add(name)
 
     def save(self) -> Saved:
         """Enter: the main CLI, then which are on, saved."""

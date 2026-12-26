@@ -1,30 +1,25 @@
 """, in the window: which CLIs' sessions the window lists, and which of them is the main one, as the terminal
-dashboard's , dialog picks them (CliSettingsDialog: a heading, a row for each CLI, the main CLI and the
-keys). What it says and what its keys do are clis.py's (Picked, Saved and the dialog's words): one copy with
-the terminal's. Nothing is saved till Enter.
+dashboard's , dialog picks them. What its keys do and most of what it says are clis.py's (Picked, Saved and the
+dialog's words): one copy with the terminal's. Nothing is saved till Enter.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QMargins, Qt, Signal
-from PySide6.QtGui import QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import (
-    QCheckBox,
-    QDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QEvent, QMargins, QModelIndex, QObject, Qt, Signal
+from PySide6.QtGui import QKeySequence, QMouseEvent, QShortcut
+from PySide6.QtWidgets import QLabel, QWidget
 
 from .. import clis
 from . import look
-from .formparts import fit_height, keys_html
-from .handover import label
+from .house import Card, Cell, Col, Face, Field, House, Line, Pick, Rows
 
 TITLE = "CLI settings"  # the dialog's window title
+TINTS = {"claude": "#59b6d9", "codex": "#a98be8", "agy": "#9cc05a"}
+DEEPER = "agy-deeper"  # the last row's key
+ABOUT_DEEPER = "when each model's quota comes back, and which sessions are open; may break when Antigravity changes"
+TIP_DEEPER = ("Reads Antigravity's undocumented internal SQLite WAL/SHM and protobuf step metadata "
+              "for individual model quota resets and open-session detection. May break across agy updates.")
+KEYS = "↑↓ pick · Space on or off · M the main one"
 
 
 def parts_html(parts: list[clis.Part]) -> str:
@@ -34,18 +29,6 @@ def parts_html(parts: list[clis.Part]) -> str:
 
 ROOM = QMargins(10, 5, 10, 5)  # round a row's words: its own margins, counted in its size (a style
 # sheet's padding is not, at 200% it cut a row's foot)
-BOX, NAME = 30, 128  # a row's columns: its [x] (mono), the CLI's name; installed after them, what it reads under
-
-
-def option_html(parts: list[clis.Part]) -> str:
-    """A CLI's row (clis.option_parts) laid out in columns, as the terminal's padding lines them up in its cells:
-    [x] in mono, the name, installed; what it reads on a line of its own under the name."""
-    (box, box_style), (name, name_style), (found, found_style), (reads, reads_style) = parts
-    cell = '<td style="padding:0;" width="{}">{}</td>'
-    top = (cell.format(BOX, look.styled(box.strip(), box_style, mono=True))
-           + cell.format(NAME, look.styled(name.strip(), name_style)) + cell.format("", look.styled(found, found_style)))
-    under = cell.format(BOX, "") + f'<td colspan="2" style="padding:0;">{look.styled(reads.strip(), reads_style)}</td>'
-    return f'<table width="100%" cellspacing="0" cellpadding="0"><tr>{top}</tr><tr>{under}</tr></table>'
 
 
 class Row(QLabel):
@@ -82,135 +65,105 @@ class PickRow(Row):
             super().mouseDoubleClickEvent(event)
 
 
-class CliSettingsDialog(QDialog):
-    """↑↓ pick a CLI, Space (or a click) turns it on or off, m picks the main CLI, Enter saves (saved, and it
-    closes), Esc leaves things as they were. Window-modal, never waited on."""
+class CliSettingsDialog(House):
+    """↑↓ pick a CLI, Space (or a click on its tick) turns it on or off, m picks the main CLI, Enter saves (saved, and
+    it closes), Esc leaves things as they were. Window-modal, never waited on."""
 
     saved = Signal(object)  # what Enter came to (clis.Saved)
 
     def __init__(self, parent: QWidget, accent: str) -> None:
-        super().__init__(parent)
-        self.picked = clis.Picked.saved()
-        self.names = list(clis.CLIS)
-        self.at = 0
-        self.accent = accent
-        self.answered = False
+        super().__init__(parent, clis.SETTINGS_TITLE, clis.SETTINGS_ABOUT, bit="wrench", wide=760, accent=accent)
         self.setWindowTitle(TITLE)
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumWidth(680)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # the keys are the dialog's: nothing in it takes the focus
-        box = QVBoxLayout(self)
-        box.setContentsMargins(18, 14, 18, 12)
-        box.setSpacing(8)
-        box.addWidget(label(look.span(clis.SETTINGS_TITLE, f"bold {look.TEXT}")))
-        box.addWidget(label(look.span(clis.SETTINGS_ABOUT, look.MUTED), wrap=True))
-        listed = QFrame()
-        listed.setObjectName("listed")
-        rows = QVBoxLayout(listed)
-        rows.setContentsMargins(0, 4, 0, 4)
-        rows.setSpacing(2)
-        self.rows: list[Row] = []
-        for at in range(len(self.names)):
-            row = Row(at)
-            row.setWordWrap(True)  # its columns (option_html) laid out at its width, its height to fit them
-            row.clicked.connect(self.click)
-            rows.addWidget(row)
-            self.rows.append(row)
-        box.addWidget(listed)
-        self.main = label("", wrap=True)
-        box.addWidget(self.main)
-        self.agy_exp = QCheckBox("Experimental Antigravity live telemetry (SQLite/protobuf probes — off by default)")
-        self.agy_exp.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.agy_exp.setFont(look.ui_font(9.0))
-        self.agy_exp.setStyleSheet(f"QCheckBox {{ color:{look.MUTED}; padding:2px 0; }}")
-        self.agy_exp.setToolTip(
-            "Reads Antigravity's undocumented internal SQLite WAL/SHM and protobuf step metadata "
-            "for individual model quota resets and open-session detection. May break across agy updates."
-        )
-        self._agy_exp_initial = clis.agy_experimental()
-        self.agy_exp.setChecked(self._agy_exp_initial)
-        box.addWidget(self.agy_exp)
-
-        foot_rule = QFrame()
-        foot_rule.setFixedHeight(1)
-        foot_rule.setStyleSheet(f"background: {look.LINE}; border: none;")
-        box.addWidget(foot_rule)
-
-        btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(0, 4, 0, 0)
-        btn_row.setSpacing(8)
-        self.keys = label(keys_html(clis.SETTINGS_KEYS))
-        self.cancel_btn = QPushButton("Cancel")
-        self.cancel_btn.setObjectName("clisettings-cancel-btn")
-        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.cancel_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.cancel_btn.setFont(look.ui_font(9))
-        self.cancel_btn.setStyleSheet(look.button_qss("secondary", accent, pad="5px 12px"))
-        self.cancel_btn.clicked.connect(self.reject)
-        self.save_btn = QPushButton("Save  Enter")
-        self.save_btn.setObjectName("clisettings-save-btn")
-        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.save_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.save_btn.setFont(look.ui_font(9, bold=True))
-        self.save_btn.setStyleSheet(look.button_qss("primary", accent, pad="5px 14px"))
-        self.save_btn.clicked.connect(self.save)
-        btn_row.addWidget(self.keys)
-        btn_row.addStretch(1)
-        btn_row.addWidget(self.cancel_btn)
-        btn_row.addWidget(self.save_btn)
-        box.addLayout(btn_row)
-
-        self.setStyleSheet(f"QDialog {{ background:{look.GROUND}; }} {look.card_qss('listed')}")
+        self.picked = clis.Picked.saved()
+        self.deeper = self.was_deeper = clis.agy_experimental()
+        self.found = {name: clis.installed(name) for name in clis.CLIS}
+        self.answered = False
+        listed = self.add(Card())
+        self.rows = listed.add(Rows((Col(wide=190), Col(), Col(wide=90, right=True)), accent))
+        one = self.add(Card("The main one", "starts by default, and runs tabmancer's own calls"))
+        self.main = Pick([(name, clis.label(name)) for name in clis.MAINS], self.picked.main, accent)
+        self.cost = one.add(Field("Main CLI", self.main, wide=92))
+        self.for_agy = self.add(Card("Only for Antigravity"))
+        self.more = self.for_agy.add(Rows((Col(),), accent))
+        self.more.setToolTip(TIP_DEEPER)
+        self.cancel_btn = self.act("Cancel", "Esc", do=self.reject)
+        self.save_btn = self.act("Save", "Enter", "start", do=self.save)
+        for rows in (self.rows, self.more):
+            rows.ticked.connect(self.toggle)
+            rows.chosen.connect(self.save)
+            rows.installEventFilter(self)
+        self.main.changed.connect(self.take_main)
+        QShortcut(QKeySequence("M"), self, self.turn_main)
+        for key in ("Return", "Enter"):
+            QShortcut(QKeySequence(key), self, self.save)
         self.finished.connect(self.deleteLater)
-        fit_height(self)  # at 680 px (200%) its rows' second lines were cut off
         self.draw()
+        self.more.setCurrentIndex(QModelIndex())
+        self.rows.setFocus()
 
     def draw(self) -> None:
-        """Each CLI's row as the terminal's dialog words it, the picked one lit; the main CLI below."""
-        for at, (name, row) in enumerate(zip(self.names, self.rows, strict=True)):
-            row.setText(option_html(clis.option_parts(name, name in self.picked.on)))
-            edge, ground = (self.accent, look.PANEL) if at == self.at else ("transparent", "transparent")
-            row.setStyleSheet(f"background:{ground}; border-left:2px solid {edge};")
-        self.main.setText(parts_html(clis.main_parts(self.picked.main)))
-        self.agy_exp.setVisible("agy" in self.picked.on)
+        on = self.picked.on
+        self.rows.fill([Line(name, (Cell(cli.label, bold=True), "",
+                                    Cell("installed", look.GREEN) if self.found[name] else Cell("not found", look.QUIET)),
+                             sub=cli.reads, on=name in on,
+                             face=Face(name, TINTS[name], "working" if name in on else "idle", key=name))
+                        for name, cli in clis.CLIS.items()])
+        at = self.more.currentIndex().isValid()
+        self.more.fill([Line(DEEPER, (Cell("Look deeper into its sessions (experimental)", bold=True),),
+                             sub=ABOUT_DEEPER, on=self.deeper)])
+        if not at:
+            self.more.setCurrentIndex(QModelIndex())
+        self.for_agy.setVisible("agy" in on)
+        self.main.pick(self.picked.main)
+        self.cost.say(f"{clis.MAIN_COST[self.picked.main]}\n{clis.ONLY_MAINS}")
+        names = [clis.label(name) for name in clis.CLIS if name in on]
+        if names:
+            self.tell("Lists sessions from " + " and ".join(part for part in (", ".join(names[:-1]), names[-1]) if part)
+                      + ".", look.GREEN, KEYS)
+        else:
+            self.tell(f"One has to stay: with none ticked, {clis.label(clis.DEFAULT[0])} stays on.", look.AMBER, KEYS)
+        if self.isVisible():
+            self.fit()
 
-    def click(self, at: int) -> None:
-        self.at = at
-        self.toggle()
-
-    def toggle(self) -> None:
-        self.picked.toggle(self.names[self.at])
+    def toggle(self, name: str) -> None:
+        if name == DEEPER:
+            self.deeper = not self.deeper
+        else:
+            self.picked.toggle(name)
         self.draw()
 
-    def step(self, by: int) -> None:
-        self.at = (self.at + by) % len(self.names)
+    def take_main(self, name: str) -> None:
+        self.picked.take_main(name)
         self.draw()
 
     def turn_main(self) -> None:
         self.picked.turn_main()
         self.draw()
 
-    def save(self) -> None:
+    def save(self, _key: str = "") -> None:
         if self.answered:
             return
         self.answered = True
         saved = self.picked.save()
-        if self.agy_exp.isChecked() != self._agy_exp_initial:
-            clis.set_agy_experimental(self.agy_exp.isChecked())
+        if self.deeper != self.was_deeper:
+            clis.set_agy_experimental(self.deeper)
         self.accept()
         self.saved.emit(saved)
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        key = event.key()
-        if key == Qt.Key.Key_Up:
-            self.step(-1)
-        elif key == Qt.Key.Key_Down:
-            self.step(1)
-        elif key == Qt.Key.Key_Space:
-            self.toggle()
-        elif key == Qt.Key.Key_M and event.modifiers() == Qt.KeyboardModifier.NoModifier:
-            self.turn_main()
-        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.save()
-        else:
-            super().keyPressEvent(event)  # Esc: rejected, nothing saved
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Up and down go through both lists, and round."""
+        if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            by = 1 if event.key() == Qt.Key.Key_Down else -1
+            places = [(self.rows, i) for i in range(self.rows.model().rowCount())]
+            if self.for_agy.isVisible():
+                places.append((self.more, 0))
+            now = (watched, max(0, watched.currentIndex().row()))
+            rows, at = places[(places.index(now) + by) % len(places)]
+            rows.setCurrentIndex(rows.model().index(at, 0))
+            rows.setFocus()
+            return True
+        if event.type() == QEvent.Type.FocusIn and watched is self.more and not self.more.currentIndex().isValid():
+            self.more.setCurrentIndex(self.more.model().index(0, 0))
+        if event.type() == QEvent.Type.FocusOut and watched is self.more:
+            self.more.setCurrentIndex(QModelIndex())
+        return super().eventFilter(watched, event)
