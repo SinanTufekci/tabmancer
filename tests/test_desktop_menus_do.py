@@ -33,7 +33,7 @@ from test_desktop_main import (
 
 from tabmancer import accounts, clis, teamkeys, wake
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import drawer
+from tabmancer.desktop import actmenu, drawer
 from tabmancer.desktop.spaceshapes import BACK_WORDS, NAMES
 from tabmancer.desktop.table import COLUMN, drawer_key
 from tabmancer.sessions import Exit, Status
@@ -47,6 +47,9 @@ def offers(menu: QMenu, under: str = "") -> dict[str, tuple[str, bool]]:
     out = {}
     for item in menu.actions():
         words, _, key = item.text().replace("&&", "&").partition("\t")
+        if item.property(actmenu.WHY):  # the reason stands where the key does
+            assert item.toolTip() and not item.isEnabled(), words
+            key = item.data() or ""
         if item.menu() is not None:
             out.update(offers(item.menu(), f"{under}{words} > "))
         elif not item.isSeparator() and item is not menu.actions()[0]:
@@ -91,6 +94,9 @@ OFFERED = {  # on whom -> the words and their keys
            "Add members": "a", "Edit goal": "g", teamkeys.DELETE_BUTTON: "Del"},
     SITE: {drawer.TEAM_ENTER_BUTTON: "Enter", "Start team": "s", "Hand team over": "h", "Hide team": "x",
            "Add members": "a", "Edit goal": "g", teamkeys.DELETE_BUTTON: "Del"}}
+
+
+GREY = {SHOP: {"s", "h"}, SITE: {"x"}}  # all four open, three at work; nobody open: these would do nothing
 
 
 class Listed:
@@ -140,7 +146,7 @@ def test_a_right_click_offers_what_can_be_done_with_that_one_and_each_does_it(li
     assert whose(menu).rstrip("…") in title and len(whose(menu)) > 5
     said = offers(menu)
     assert {words: pressed for words, (pressed, _) in said.items()} == OFFERED[key]
-    assert all(can == (listed.shown.why_not(pressed) is None) for pressed, can in said.values())
+    assert {pressed for pressed, can in said.values() if not can} == GREY.get(key, set())
     can = {words: pressed for words, (pressed, able) in said.items() if able}
     for words in can:
         run(listed.menu(key), words)
@@ -358,7 +364,7 @@ def test_the_grounds_menu_in_space(sky, monkeypatch):
                   and space.link_at(QPoint(x, y).toPointF()) is None and space.bubble_at(QPoint(x, y).toPointF()) is None)
     right_click(space, corner)
     everyone = {f"Arrange all teams > {shape}" for shape in (*SHAPES, BACK_WORDS)}
-    always = {"+ New Session": "n", "+ New Team": "T", "Fit space": "Home", "Tidy up (place everyone again)": "",
+    always = {"New Session": "n", "New Team": "T", "Fit space": "Home", "Tidy up: place everyone again": "",
               "Cluster by project": "", "Physics settings": "", "Switch to List": "v"}
     assert {words: key for words, (key, _) in offers(opened[-1]).items()} == {**always, **dict.fromkeys(everyone, "")}
     sky.canvas_toggle_pin("cli-tool")
@@ -366,7 +372,7 @@ def test_the_grounds_menu_in_space(sky, monkeypatch):
     said = offers(opened[-1])
     assert "Unpin all nodes (1)" in said and any(words.startswith("Undo ") and key == "Ctrl+Z" for words, (key, _) in said.items())
     undo = next(words for words in said if words.startswith("Undo "))
-    for words in ("+ New Session", "+ New Team", undo, "Unpin all nodes (1)", "Physics settings", "Switch to List"):
+    for words in ("New Session", "New Team", undo, "Unpin all nodes (1)", "Physics settings", "Switch to List"):
         run(opened[-1], words)
     assert asked == ["new_sessions_key", "new_team", "canvas_undo", "canvas_unpin_all", "open_canvas_physics", "toggle_canvas_mode"]
     was = space.space.cluster_projects

@@ -8,6 +8,7 @@ import dataclasses
 import importlib
 import os
 from datetime import datetime, timedelta
+from unittest import mock
 
 import pytest
 
@@ -18,7 +19,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QMouseEvent, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from test_desktop_list_does import (
@@ -52,7 +53,7 @@ from test_desktop_main import (
 
 from tabmancer import marks
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import teamgraph
+from tabmancer.desktop import banddraw, bands, listdraw, teamgraph
 from tabmancer.launch import Mode
 from tabmancer.sessions import Exit, Status
 
@@ -86,8 +87,8 @@ def twice(pane: QWidget, spot: QPoint) -> None:
 
 
 class OnBoard:
-    """The Board as someone at the window has it: what its cards and headings say and what a pointer does on them. Cards
-    go by the drawer's words: a session's id, or a team's card (VM.TEAM_CARD + its name)."""
+    """The Board as someone at the window has it: what its bands and headings say and what a pointer does on them. A band
+    (or a card) goes by the drawer's words: a session's id, or a team's card (VM.TEAM_CARD + its name)."""
 
     def __init__(self, shown) -> None:
         self.shown, self.board = shown, shown.board
@@ -95,7 +96,7 @@ class OnBoard:
     # what is on it
 
     def lanes(self) -> dict[str, list[str]]:
-        """The cards that can be picked, by lane."""
+        """The ones that can be picked, by lane."""
         return {lane.key: [] if lane.folded else self.board.lane_keys(lane) for lane in self.board.lanes}
 
     def count(self, lane: str) -> int:
@@ -105,11 +106,22 @@ class OnBoard:
         return next(one.folded for one in self.board.lanes if one.key == lane)
 
     def says(self, key: str) -> str:
-        """Every word a card has, on it or under the pointer."""
-        card = self.board.cards[key]
-        return "\n".join([card.head, card.corner, card.title, *("".join(words for words, _ in group) for group in card.meta),
-                          card.marks, "" if card.context is None else f"{card.context:.0%}",
-                          *(words for words, _ in card.chips), card.tip])
+        """Every word drawn on it (cut where it is cut), and what it says under the pointer."""
+        pane, drawn, say = self.pane(key), [], listdraw.say
+        band = self.board.cards[key]
+
+        def heard(p, x, mid, words, colour, kind, room=9999.0, **more):
+            long = say(p, x, mid, words, colour, kind, room, **more)
+            if long:
+                drawn.append(listdraw.font(kind)[1].elidedText(words, Qt.TextElideMode.ElideRight, max(1, int(room) + 1)))
+            return long
+
+        picture = QPixmap(max(1, pane.viewport().width()), 600)
+        p = QPainter(picture)
+        with mock.patch.object(banddraw, "say", heard), mock.patch.object(listdraw, "say", heard):
+            pane.draw_words(p, band, pane.rect_of(key).translated(0, -pane.rect_of(key).top()))
+        p.end()
+        return "\n".join([*drawn, band.tip])
 
     def tick(self, key: str) -> str:
         """✓ ticked, – some of a team's, '' not."""
@@ -118,21 +130,33 @@ class OnBoard:
     def starred(self, key: str) -> bool:
         return self.board.cards[key].pinned
 
+    def title(self, lane: str):
+        """Its heading, and what it stands on."""
+        return next((head, one) for head in self.board.heads.values() for one in head.titles if one.lane.key == lane)
+
     def heading(self, lane: str) -> str:
         """What a lane's heading says, and under the pointer."""
-        head = self.board.views[lane].heading
-        return "\n".join([head.lane.title, str(head.lane.count), *head.lines(), head.toolTip()])
+        _, one = self.title(lane)
+        return "\n".join([bands.TITLES[lane], str(one.lane.count), *one.words, one.tip])
 
     def lit(self, lane: str) -> bool:
-        return self.board.views[lane].heading.on
+        return self.title(lane)[1].lit
 
     # the pointer
 
+    def pane(self, key: str):
+        return next(pane for pane in self.board.columns() if pane.rect_of(key) is not None)
+
     def spot(self, key: str) -> tuple[QWidget, QPoint]:
-        """Where a card can be clicked (scrolled to)."""
-        lane = next(view for view in self.board.views.values() if view.column.rect_of(key) is not None)
-        lane.show_card(key)
-        return lane.column, lane.column.rect_of(key).center().toPoint()
+        """Where it can be clicked, beside its faces and answers (scrolled to)."""
+        pane = self.pane(key)
+        pane.show_band(key)
+        box = pane.rect_of(key)
+        for x in range(4, int(box.width()), 4):
+            spot = QPointF(box.left() + x, box.center().y())
+            if not pane.member_at(spot) and pane.button_at(spot) is None and pane.band_at(spot) is not None:
+                return pane.viewport(), spot.toPoint()
+        raise AssertionError(f"no place on {key}")
 
     def click(self, key: str) -> None:
         pane, spot = self.spot(key)
@@ -143,20 +167,20 @@ class OnBoard:
         twice(*self.spot(key))
 
     def click_heading(self, lane: str) -> None:
-        QTest.mouseClick(self.board.views[lane].heading, LEFT)
+        head, one = self.title(lane)
+        QTest.mouseClick(head, LEFT, pos=QPoint(round(one.x) + 12, 18))
         QApplication.processEvents()
 
     def click_folded(self) -> None:
         """On DONE while it is folded."""
-        QTest.mouseClick(self.board.views["done"].strip, LEFT)
+        QTest.mouseClick(self.board.shelf, LEFT)
         QApplication.processEvents()
 
     def in_sight(self, key: str) -> bool:
-        """The card's top and bottom between its lane's edges."""
-        lane = next(view for view in self.board.views.values() if view.column.rect_of(key) is not None)
-        port, box = lane.scroller.viewport(), lane.column.rect_of(key).toRect()
-        return (lane.column.mapTo(port, box.topLeft()).y() >= -1
-                and lane.column.mapTo(port, box.bottomLeft()).y() <= port.height() + 1)
+        """Its top and bottom between its pane's edges."""
+        pane = self.pane(key)
+        box = pane.rect_of(key)
+        return box.top() >= -1 and box.bottom() <= pane.viewport().height() + 1
 
     # the pick
 
@@ -165,7 +189,7 @@ class OnBoard:
         return self.board.pick or ""
 
     def go(self, key: str) -> None:
-        """The pick put on a card, without a key or the pointer."""
+        """The pick put on one, without a key or the pointer."""
         assert self.board.reveal(key), key
         QApplication.processEvents()
 
