@@ -9,7 +9,7 @@
   nearly full says when it starts anew. In a narrow window the coloured blocks go first; a name or a window's word never does.
 - The sessions ticked are a short `7 ticked` in the bar below, `Open them` under the pointer, with an `×` that unticks them.
   The account's address is in the tip of Claude's limits (and in `A`).
-- **`Enter` twice opens a closed team in the List.** The first press says how many sessions that is and, when it was closed for
+- **`Enter` twice opens a closed team in the Table and on the Board.** The first press says how many sessions that is and, when it was closed for
   long, what it costs; one press opened them all. `Focus in Teams` on a closed team no longer starts it.
 - **Bit speaks in a bubble of its own kind now**, cream and in squares, from its mouth: the face and the name of the session it
   speaks of, in its team's colour, and what it wants under it. A click on the bubble goes to that session, the pointer
@@ -21,6 +21,23 @@
 - Space: the minimap no longer covers a team's name.
 - A team whose last Codex or Antigravity member is taken off keeps its team bus: those who stay were started on it. One of them
   closed and opened again came back without it, and could no longer be written to.
+- Space: a team's name no longer goes under the Projects panel, and a small window is filled by its heads.
+- Preview says what the OK is for that a session needs, not only its last words.
+- Table, Board or Live picked in a menu or with a key from Space is shown, also when it was the view behind it.
+
+### Codex and Antigravity
+
+- **A Codex session that waits for your OK says so.** Codex writes nothing down when it asks, so it showed as working; now it
+  is told by a call that is not back when it had to be, some seconds late.
+- What a Codex session does is said in words, `Run pytest` or `Edit note.txt`, where it was `exec`, and the files it changed are
+  counted.
+- `could not start the turn` is no longer said of a message that did arrive at a Codex member.
+- **An Antigravity member gets its messages between two steps** of its work, not only when its turn ends. This needs its plugin
+  installed again: `tabmancer agy-plugin install`.
+- New: `tabmancer codex-hooks install` lets a Codex member get its messages while it works, and tells tabmancer at once when
+  Codex asks for your OK. It is off until you install it, and Codex asks you for each of the two in its `/hooks`. Not tried in a
+  running Codex yet.
+- The limits stay when only the folder of a second account is signed in.
 
 ## 0.5.0
 

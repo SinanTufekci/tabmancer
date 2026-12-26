@@ -155,7 +155,7 @@ the preview says `clean`) and says `killed` when it died without cleaning up (a 
 power loss, killed from Task Manager). **Open as** is shown only when a session would not
 simply be resumed.
 
-Each colour means one thing in the whole window, in Space, the List, the Board and the panels: red needs you
+Each colour means one thing in the whole window, in Space, the Table, the Board, Live and the panels: red needs you
 (it wants your OK), white asks you a question, green is your turn (its reply is done and it waits for you), blue is
 at work, amber is work to continue (cut off, unanswered, at a limit), grey is done. The picked card or row takes the accent colour. Under the projects, a legend says what their marks
 mean. (The terminal dashboard has your turn in red too, and calls that lane NEED YOU.)
@@ -181,21 +181,21 @@ what you can do with it, with its face at the top; a line that can do nothing no
 |---|---|
 | `?` | every key, explained; type to find one, `Enter` runs the one picked |
 | `Ctrl+K` | in the window: find a command, a view, a team, a project or a session by its name, and run it |
-| `v` | in the window: from Space to the List, or back |
+| `v` | in the window: from Space to the Table, Board or Live behind it, or back |
 | `[` | in the window: fold the projects and the tokens away, or bring them back |
 | `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` on the Board: from the bands to To continue and Done |
 | `Space`, click `[ ]` | tick / untick a session; on a closed team's row, all its members |
-| `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team at work, its tab in the Team panel; on a closed team in the List, `Enter` twice opens all of it (the first says how many, and what it costs where their cache is gone; another key, a click or a few seconds take it back). The ones ticked by themselves after a restart are there for `Enter` and `w` alone: until you tick one yourself, every other key is for the row you are on |
+| `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team at work, its tab in the Team panel; on a closed team in the Table or on the Board, `Enter` twice opens all of it (the first says how many, and what it costs where their cache is gone; another key, a click or a few seconds take it back). The ones ticked by themselves after a restart are there for `Enter` and `w` alone: until you tick one yourself, every other key is for the row you are on |
 | `j` | go to the next open session that needs you (a question, a permission), the one that has waited longest first, again for the one after; when none does, the ones waiting for you |
 | `m` | cycle how it opens: resume → auto-continue → fork → new |
-| `a` | tick / untick everything visible (in the List: Space shows no ticks); on a team's row, add members |
+| `a` | tick / untick everything visible (not in Space, which shows no ticks); on a team's row, add members |
 | `/` | find by project, title, or anything said in a session (`Esc` clears) |
 | `1` `2` `3`, click a lane's heading | only what OPEN NOW, WAITING FOR YOU or TO CONTINUE counts; again (or `Esc`) shows all |
 | `w` | save the ticked sessions' folders as a workspace |
 | `o` | open a workspace (`d` twice deletes one) |
 | `s` | AI summary of the highlighted session; on a team's row, start every member not open |
 | `l` | switch to the live view and back; there `+` and `-` show less or more time |
-| `e`, click `▸` | in the List, a team's members under its row (again to fold) |
+| `e`, click `▸` | in the Table, a team's members under its row (again to fold) |
 | `E` | every team's members under its row, or every team back to one row; each press goes the other way |
 | `p` | write a prompt to the highlighted session |
 | `n` | start fresh sessions in several projects at once |
@@ -244,10 +244,10 @@ the front, to paste. Team members keep their names, since the team finds them by
 
 ## Space
 
-Space is the window's first view (`v` switches between it and the List): every open session is a
+Space is the window's first view (`v` switches between it and the Table, Board or Live behind it): every open session is a
 small face, and what they have to do with each other is drawn between them.
 
-**The bars** say the same in Space and in the List. Above on the left are the menu and those who need you, with their own
+**The bars** say the same in every view. Above on the left are the menu and those who need you, with their own
 faces, then how many are open and how many stopped at a limit; a click on a number goes to the next one that needs you, shows
 the open ones, or continues the stopped. In the middle you go to Space, the Table, the Board or Live, and the sleeping face
 beside them adds the closed sessions to Space or takes them away. On the right are your plan's limits, a CLI by its name with its
@@ -485,7 +485,7 @@ one that needs you is out of sight, a small plate at that edge says who, and a c
 
 Hold the pointer on a lane and it tells what ran last by that minute, and how each ended where that is known; on a name or a face, the title, the model, the
 effort, the context and when it last wrote. `↑` `↓` pick a lane, and every key of a session, the right click and a double click work there as in
-the List. `+` and `-`, the mouse wheel with `Ctrl`, or the names at the top change the time in sight: 15 minutes, an
+the Table. `+` and `-`, the mouse wheel with `Ctrl`, or the names at the top change the time in sight: 15 minutes, an
 hour, or today.
 
 **While you were away.** When you come back after five minutes or more, Bit stands at the top and says, of the sessions
@@ -502,7 +502,7 @@ it, and the pointer says "maybe for longer".
 The old list of open sessions is the Table with `1` pressed. The terminal dashboard keeps its own live view
 (`tabmancer --terminal live`): a list, sorted by what needs you first.
 
-In the List, in Up next and in Space, a session that needs you or waits for you says for how long, from one minute on
+In every view and in Up next, a session that needs you or waits for you says for how long, from one minute on
 (`needs your OK · 12m`, `waiting for you · 22m`). The one that has waited longest comes first. Where a CLI does not say since
 when, nothing is said.
 

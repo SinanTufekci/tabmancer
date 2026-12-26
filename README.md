@@ -174,7 +174,7 @@ tabmancer wrapped --show --share x   # or bluesky, threads, instagram
 | `m` | how it opens: resume → auto-continue → fork → new |
 | `p` | write a prompt to a session (an open one: go to its tab) |
 | `j` | the next open session that needs you, else the next one waiting for you |
-| `v` | from Space to the List, or back (`[` folds the projects and the tokens away, or brings them back) |
+| `v` | from Space to the Table, Board or Live behind it, or back (`[` folds the projects and the tokens away, or brings them back) |
 | `/` | find by project, title, or anything said in a session |
 | `n` | unified New session / New team dialog: pick projects, improve prompt (`Ctrl+E`), or let the cross-CLI router (`Ctrl+R`) choose Session or Team, CLI and models |
 | `T` | the teams: in the window Space (in Classic Panels the Teams panel), and `T` again starts a new one; in the terminal dashboard their list |

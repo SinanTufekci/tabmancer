@@ -88,7 +88,7 @@ tabmancer --terminal team watch [team]  # a team's monitor in the terminal dashb
 ### The window and the terminal dashboard
 
 `tabmancer` (or `tabmancer desktop`) opens the dashboard in a window of its own: the top bar, the
-sessions in Space or in the List (as a Table, a Board or Live: `v` turns from Space to the List, `l` brings
+sessions in Space or as a Table, a Board or Live (`v` turns from Space to the one of them behind it, `l` brings
 Live), the teams, and panels you can move, float and close, kept as you left them. Its
 menus name every key. It opens once: `tabmancer` again brings it to the front, and `tabmancer live`
 brings it on its Live view. Closing it puts it in the tray; `q`, `Esc` or Quit in the tray's menu
