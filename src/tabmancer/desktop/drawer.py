@@ -329,7 +329,7 @@ class Drawer(QScrollArea):
         self.want_to = CutLabel(look.ui_font(8.4), look.MUTED)
         self.want_now = CutLabel(look.ui_font(10.0, True), look.TEXT, most=2)
         self.want_last = CutLabel(look.ui_font(9.4), look.TEXT, most=LINES)
-        for part in (self.want_head, self.want_to, self.want_now, self.want_last):
+        for part in (self.want_head, self.want_now, self.want_to, self.want_last):
             want.addWidget(part)
         self.want_box = Under(self.want, 11)
         box.addWidget(self.want_box)
@@ -675,6 +675,9 @@ class Drawer(QScrollArea):
     def say_want(self, session: Session, said: list[sessionwords.Row], face: Face, colour: str,
                  sent: list[teams.Message]) -> None:
         """What it wants of you or does now, and its last words: a member's to its team where that is whom it talks to."""
+        # Imported late: it reads graphspace, whose settings (spacetune) read this file.
+        from .listrows import second_of
+
         state = face.state if face.live else ""
         self.reply = next((row for row in said if row[0] == sessionwords.agent(session)), None)
         last, to = plain_words(self.reply[1]) if self.reply else "", ""
@@ -683,6 +686,8 @@ class Drawer(QScrollArea):
             last, to = " ".join(message.text.split()), f"to {message.receiver}, {when(message.at, datetime.now())}"
         now = question(session.asks) if state == "asks" else session.last_action if state == "working" else (
             "" if face.activity in PLAIN_NEEDS else face.activity)
+        if state == "needs" and not now and (wanted := second_of(session, state)) is not None:  # as its row in the Table has it
+            now = ": ".join(words for words in (wanted.words, wanted.what) if words)
         self.want_head.setText(WANTS.get(state, LAST))
         self.want_head.setStyleSheet(f"color: {colour}; background: transparent;")
         self.want.setStyleSheet(f"QFrame#drawerwant {{ background: transparent; border: none; border-left: 2px solid {colour}; }}")

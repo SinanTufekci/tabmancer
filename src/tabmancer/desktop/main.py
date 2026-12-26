@@ -1575,11 +1575,16 @@ class MainWindow(QMainWindow):
         to the one shown before it."""
         if name == "live" and self.view != "live":
             self.before_live = self.view
+        if name == self.view and self.in_canvas_space():  # it is behind Space
+            self.canvas.set_mode("list")
+            self.shown_now().setFocus()
         self.set_view(name)
 
     def toggle_live(self) -> None:
         """l: the live view, and l again goes back to the view before it."""
-        if self.view == "live":
+        if self.view == "live" and self.in_canvas_space():
+            self.pick_view("live")
+        elif self.view == "live":
             self.set_view(self.before_live)
         else:
             self.before_live = self.view

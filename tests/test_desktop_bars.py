@@ -92,6 +92,19 @@ def test_every_picture_does_what_it_says(canvas, qapp):
     assert told == ["clear", "stats"]
 
 
+@pytest.mark.parametrize("wide", [1920, 1280])
+def test_the_four_views_stand_where_they_are_whichever_is_shown(canvas, qapp, wide):
+    canvas.resize(wide, 800)
+    top, spots = canvas.top_hud, {}
+    for view in ("space", "table", "board", "live", "space"):
+        top.pick(view)
+        qapp.processEvents()
+        for part in top.shown():
+            if part.key in ("space", "table", "board", "live"):
+                spots.setdefault(part.key, set()).add(round(top.x() + top.box(part).center().x()))
+    assert len(spots) == 4 and all(max(xs) - min(xs) <= 3 for xs in spots.values()), spots  # the one shown is a little bolder
+
+
 def test_one_needs_you_and_several_need_you(canvas):
     canvas.resize(2200, 760)
     for many, words in ((1, "needs you"), (4, "need you")):

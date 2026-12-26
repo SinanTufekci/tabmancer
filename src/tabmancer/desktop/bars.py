@@ -239,12 +239,13 @@ class Top(Strip):
             self.room = room
             self.redo()
 
-    def views(self, words: str) -> list[Part]:
-        """words: 'always', 'hover' (the one you are in says its word all the same), 'least' (that one too only so), 'never'."""
+    def views(self, words: str, whole: bool = False) -> list[Part]:
+        """words: 'always', 'hover' (the one you are in says its word all the same), 'least' (that one too only so), 'never'.
+        whole: with the closed ones' switch, which only Space has, wherever you are."""
         now = "space" if self.mode == "space" else self.list_view
         parts = [B.icon(key, key, word, lambda key=key: self.pick(key), chosen=key == now, words="hover" if words in ("least", "never") else "always" if key == now else words, gap=2, tip=word + hint)
                  for key, word, hint in VIEWS]
-        if self.mode == "space":
+        if self.mode == "space" or whole:
             parts.append(B.shut(self.show_all_space, self._toggle_scope, "Closed sessions in Space: shown, or only the open ones"))
         return parts
 
@@ -303,10 +304,17 @@ class Top(Strip):
         self.right.setVisible(bool(right))
         self.left.stand(SIDE, TOP)
         self.right.stand(SIDE + self.room, TOP)
-        half, middle = (wide(views) + comes_out(views)) / 2, SIDE + self.room / 2
+        # The four have the middle and Space's switch hangs right of them, in every view where it has the room: they stand
+        # still under a pointer that goes through them.
+        whole = self.views(tabs, True)
+        if tabs == "never" or spare - wide(whole) + wide(views) < comes_out(left) + comes_out(whole):
+            whole = views
+        switch = sum(part.rest + part.gap for part in whole if part.key == "closed")
+        half, middle = (wide(whole) + comes_out(whole)) / 2, SIDE + (self.room + switch) / 2
         least = SIDE + wide(left) + comes_out(left) + BETWEEN + half
         most = SIDE + self.room - (wide(right) + comes_out(right) + BETWEEN if right else 0) - half
-        self.stand(round(max(least, min(middle, most)) if most >= least else (least + most) / 2), TOP)
+        at = max(least, min(middle, most)) if most >= least else (least + most) / 2
+        self.stand(round(at - (wide(whole) - wide(views)) / 2), TOP)
         ticks = []
         if self.ticked:
             ticks = [B.chip(self.ticked, "Open them", self.ticked_clicked.emit, self.accent, gap=0, tip=self.ticks_tip or "Open the ticked ones (Enter)"),
