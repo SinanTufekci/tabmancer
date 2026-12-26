@@ -223,7 +223,7 @@ def test_a_tick_by_hand_makes_them_yours_unticking_one_does_not(qapp, window):  
 def test_the_pill_says_where_enter_opens_them(qapp, window):  # noqa: F811
     shown, _, _ = restarted(qapp, window)
     shown.canvas.set_mode("space")
-    assert "Enter in the List opens them" in shown.pills.text()
+    assert "Enter in the Table opens them" in shown.pills.text()
     shown.canvas.set_mode("list")
     assert "· Enter opens them" in shown.pills.text()
     shown.set_view("live")
@@ -295,7 +295,7 @@ def test_a_in_space_ticks_nothing_unseen_and_says_where_it_does(qapp, window, mo
     shown, _ = in_space(qapp, window)
     words, before = heard(shown, monkeypatch), set(shown.selected)
     shown.actions_by_key["a"].trigger()
-    assert words == [main.ALL_IN_LIST] and shown.selected == before
+    assert words == [main.ALL_BEHIND.format("the Table")] and shown.selected == before
     shown.canvas.set_mode("list")
     shown.actions_by_key["a"].trigger()
     assert shown.selected > before

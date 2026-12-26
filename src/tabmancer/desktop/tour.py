@@ -144,7 +144,7 @@ class Picture(QWidget):
     def draw_menu(self, p: QPainter, now: float | None) -> None:
         self.face(p, QPointF(34, 33), 19, TINTS[2], "waiting", now)
         x = 78.0
-        for words, key in (("Focus", "Enter"), ("Reply", "p"), ("Space  List", "v")):
+        for words, key in (("Focus", "Enter"), ("Reply", "p"), ("Space  Table", "v")):
             wide = QFontMetricsF(look.ui_font(9.0)).horizontalAdvance(words) + 22
             p.setPen(QPen(QColor(look.EDGE_STRONG), 1))
             p.setBrush(QColor(look.RAISED))

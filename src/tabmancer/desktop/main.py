@@ -255,7 +255,7 @@ WINDOW_KEYS = [(group, [(key, action, OWN_WORDS.get(key, words)) for key, action
 OWN_GROUP = "This window"
 OWN_KEYS = [
     (commandbar.KEY, "find_command", "find a command, a view, a team, a project or a session by its name, and run it"),
-    ("v", "toggle_mode", "from Space to the List, or back"),
+    ("v", "toggle_mode", "from Space to the view behind it, and back"),
     ("[", "toggle_rail", "fold the projects and the tokens away, or bring them back"),
     ("↑ ↓", "", "the row or card above or below; Home and End: the first and the last; ← → the next lane of the Board"),
     ("+ −", "", "in Live: less or more time in sight, 15 minutes, an hour or today; the wheel with Ctrl too"),
@@ -280,11 +280,11 @@ PICK_MEMBER = "d and H act on a team's member: click one in the Teams panel (T),
 GOAL_PICK = "g changes a team's goal: pick its row or a member's, or click its name in the Teams panel (T)."
 TEAMS_SAID = "The Teams panel: T again (or New team in its head) starts a new team."
 IN_SPACE = {  # the same said where Space fills the window and there is no Teams panel (say_where)
-    PICK_MEMBER: "d and H act on a team's member: click its head in Space (v), or pick its row in the List (e unfolds a team).",
+    PICK_MEMBER: "d and H act on a team's member: click its head in Space (v), or pick its row in the Table (e unfolds a team).",
     GOAL_PICK: "g changes a team's goal: pick its row or a member's, or click its name in Space (v).",
     TEAMS_SAID: "Your teams, in Space: T again (or + Team below) starts a new one.",
 }
-ALL_IN_LIST = "a ticks every session shown in the List: v goes there. In Space, with a team picked, it adds members."
+ALL_BEHIND = "a ticks every session shown in {}: v goes there. In Space, with a team picked, it adds members."
 NEW_TEAM = "New team"  # in the Teams panel's head
 NEW_TEAM_TIP = "A new team: several sessions on one project with an orchestrator (T too, with the Teams panel in front)"
 START_ELSEWHERE = "s starts a team, or summarizes a session: pick one."
@@ -355,6 +355,7 @@ TOKENS_ROOM = 76  # the Tokens panel's card under Projects: the week's chart; a 
 ANY_HEIGHT = 16777215  # Qt's QWIDGETSIZE_MAX: no limit
 TEAMS_SHARE = 0.5  # the right column's share the Teams panel starts with, over Preview (a team's words and keys)
 VIEWS = (("board", "Board"), ("table", "Table"), ("live", "Live"))  # what the Sessions panel shows
+IN_WORDS = {"board": "the Board", "table": "the Table", "live": "Live"}  # each in a sentence
 HINTS = {
     "board": f"↑ ↓ ← → pick a card · 1 2 3 or a lane's heading narrows it · / finds · {commandbar.KEY} any command",
     "table": f"↑ ↓ pick a row · Enter opens · e or a click on ▸ unfolds a team · 1 2 3 narrows · / finds · {commandbar.KEY} any command",
@@ -1174,7 +1175,7 @@ class MainWindow(QMainWindow):
             self.workspace_actions[mode_id] = ws_act
         self.workspace_group.triggered.connect(self.workspace_picked)
         # Quick workspace shortcuts: v (Space <-> List in Canvas), [ (collapse left Projects/Tokens)
-        act_toggle_mode = QAction("Toggle Space / List", self)
+        act_toggle_mode = QAction("Space, or the view behind it", self)
         act_toggle_mode.setShortcut(Qt.Key.Key_V)
         act_toggle_mode.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         act_toggle_mode.triggered.connect(self.toggle_canvas_mode)
@@ -1570,6 +1571,10 @@ class MainWindow(QMainWindow):
         """Views ▸ Board, Table or Live."""
         self.pick_view(str(action.data()))
 
+    def behind(self) -> str:
+        """The view that stands behind Space, or is shown now, as it is called in a sentence."""
+        return IN_WORDS[self.view]
+
     def pick_view(self, name: str) -> None:
         """A view picked (the Views menu, Ctrl+K, `tabmancer live` at the door): the live one goes back, on l,
         to the one shown before it."""
@@ -1913,7 +1918,7 @@ class MainWindow(QMainWindow):
             ticked = VM.ticked_words(self.selected, self.preselected)
             if not self.ticked_by_you:
                 ticked += (" · Enter opens them" if self.ticks(opening=True)
-                           else f" · Enter in the {'List' if self.in_canvas_space() else 'Table'} opens them")
+                           else f" · Enter in {self.behind() if self.in_canvas_space() else 'the Table'} opens them")
             parts.append(ticked)
         shown = "  ·  ".join(parts)
         if shown != self.pills.text():
@@ -2348,7 +2353,7 @@ class MainWindow(QMainWindow):
                                     self.team_members(state.team.name), self.crew_of(state.team.name))
             return
         if self.in_canvas_space():
-            self.say(ALL_IN_LIST)
+            self.say(ALL_BEHIND.format(self.behind()))
             return
         ids = {s.session_id for s in self.shown() if VM.tickable(s)}
         if ids:
@@ -2382,7 +2387,7 @@ class MainWindow(QMainWindow):
         elif self.view == "live":
             self.say("Live shows every member already: E unfolds the teams in the Table.")
         elif not self.table.fold_teams():
-            self.say("No team in the list to unfold.")
+            self.say("No team in the Table to unfold.")
 
     def toggle_hidden(self) -> None:
         """X: the hidden sessions (and projects) listed too, or not."""
@@ -2574,7 +2579,7 @@ class MainWindow(QMainWindow):
         """x on the rail: the project picked there out of sight (its open sessions still show), or back."""
         snap, key = self.snap, self.project
         if snap is None or key == VM.ALL_PROJECTS:
-            self.say("Pick a project on the rail to hide it, or a session in the list.")
+            self.say("Pick a project on the rail, or a session, to hide it.")
             return
         sessions = [s for s in snap.sessions.values() if folder_key(s.cwd) == key]
         done = marks.change(partial(marks.hide_project, key=key, sessions=sessions))
@@ -2633,7 +2638,7 @@ class MainWindow(QMainWindow):
             entries += commands.project_jumps(self.rail.projects.rows[1:])
             entries += commands.session_jumps(view for view in self.snap.view.sessions if not view.hidden)
             sessions = self.snap.sessions
-        told = commandwho.Told(self.snap, self.table.team_tint, "Space" if self.in_canvas_space() else "the list")
+        told = commandwho.Told(self.snap, self.table.team_tint, "Space" if self.in_canvas_space() else self.behind())
         self.command_bar.offer(entries, sessions, told.wants(entries), told.who)
 
     def palette_chose(self, command: commands.Command) -> None:
@@ -4659,7 +4664,7 @@ class MainWindow(QMainWindow):
         cluster_act.setChecked(space.space.cluster_projects)
         cluster_act.toggled.connect(space.set_cluster_projects)
         menu.act("Physics settings", self.open_canvas_physics, lines="tune")
-        menu.act("Switch to List", self.toggle_canvas_mode, key="v", lines="list")
+        menu.act(f"Switch to {self.behind()}", self.toggle_canvas_mode, key="v", lines="list")
         menu.popup(at)
 
     def jump_needs_you_canvas(self) -> None:

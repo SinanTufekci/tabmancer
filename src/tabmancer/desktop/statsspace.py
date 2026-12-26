@@ -535,7 +535,7 @@ class StatsSpace(QWidget):
             say(p, x, y + 76, f"tokens, {part} of {inside if head and inside else 'all'}", 13, DIM)
             self.spots.append(Spot(QRectF(x, y + 22, SIDE, 58), tip=lambda n=facts.tokens: f"{n:,} tokens"))
             y += 102
-            link = (("show in the list", "list", "Close the stats and show it (Enter)") if head is not None and head.session else
+            link = (("show this session", "list", "Close the stats and show it (Enter)") if head is not None and head.session else
                     ("this project alone", "project/" + group.key.removeprefix("at/"), "Every page counts this project alone")
                     if head is None and group.place and group.key.startswith("at/") else
                     ("this project alone", "project/" + head.key.removeprefix("at/"), "Every page counts this project alone")

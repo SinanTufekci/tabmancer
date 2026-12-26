@@ -744,7 +744,7 @@ class StatsTimeline(QWidget):
         model = context.short_model(session.model, 40) if session.model else ""
         return "\n".join((cut(plain(session.title), 420), f"{count:,} tokens here, {session.use.total:,} in the period",
                           ", ".join(filter(None, (f"{duration(session.seconds)} at work", clis.label(session.cli), model))),
-                          "Click: shown in the list" if session.known else "In no list any more"))
+                          "Click: shows the session" if session.known else "In no list any more"))
 
     def _closing(self, p: QPainter, use: PeriodUse) -> None:
         """What it was done with, what is worth remembering, where."""
