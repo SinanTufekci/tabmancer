@@ -99,6 +99,7 @@ class Trace:
         self.here: list[float] = []  # ...or did something else in it: stopped it, turned a call down, typed a command
         self.unsure: list[tuple[float, float]] = []  # when it may have waited for your OK
         self.last = 0.0  # when the last record was written
+        self.prior = 0.0  # ...and the one before it
         self.cwd = ""
         self.sure = False  # a mode that never asks
         self.starts: dict[str, float] = {}  # begun, and the call itself not written down yet: Claude Code does it in that order
@@ -117,7 +118,7 @@ class Trace:
         if (turn is not None and turn.end is None and turn.state == WORKING and at - self.last > SILENT
                 and not self.open):
             turn.end = max(self.last, turn.start)
-        self.last = max(self.last, at)
+        self.prior, self.last = self.last, max(self.last, at)
 
     def work(self, at: float, reply: str = "") -> None:
         """At work from then on, if it was not."""
@@ -142,14 +143,18 @@ class Trace:
 
     def prompt(self, at: float) -> None:
         """Something new to do: the calls with no result never get one."""
-        if self.open:
-            self.open.clear()  # neither running nor ended: how they went is not known
-            turn = self.turns[-1] if self.turns else None
-            if turn is not None and turn.end is None and at - self.last > SILENT:
-                turn.end = max(self.last, turn.start)
+        self.leave(at)
         self.queue.clear()
         self.starts.clear()
         self.work(at)
+
+    def leave(self, at: float) -> None:
+        """It goes on without the results that are not there: how those calls went is not known, nor when they ended."""
+        if self.open:
+            self.open.clear()
+            turn = self.turns[-1] if self.turns else None
+            if turn is not None and turn.end is None and at - self.prior > SILENT:
+                turn.end = max(self.prior, turn.start)
 
     def call(self, key: str, at: float, words: str, ran: str = "", waits: bool = False) -> None:
         self.work(at, self.reply)
@@ -337,7 +342,9 @@ def _claude(trace: Trace, line: bytes) -> None:
 
 def _claude_reply(trace: Trace, record: dict, at: float) -> None:
     message = record["message"]
-    trace.reply = str(message.get("id") or "")
+    if not (reply := str(message.get("id") or "")) or reply != trace.reply:
+        trace.leave(at)
+    trace.reply = reply
     status = _conversation_status(record)
     if record.get("isApiErrorMessage"):
         trace.rest(at, LIMIT if record.get("error") == "rate_limit" else "")

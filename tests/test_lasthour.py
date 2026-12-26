@@ -381,3 +381,25 @@ def test_the_first_reading_may_stop_in_between(world):
     while not (hour := world.hour(budget=1e-9)).whole:
         pass
     assert all(lane.you for lane in hour.lanes.values())
+
+
+def test_a_call_the_session_went_on_without_runs_no_more(world):
+    world.one("api", asked(50), reply(49, use("a", "npm run dev")), begun(49, "a"), reply(20, use("b", "ls")), gave(19, "b"), live="busy")
+    assert world.told("api") == [(50, 49, LH.WORKING), (20, None, LH.WORKING)]  # nothing for half an hour, and no result ever
+    assert [a.ended for a in world.hour().lanes["api"].acts] == ["", LH.OK]
+
+
+def test_the_demo_has_an_hour_to_show(tmp_path, monkeypatch):
+    from tabmancer import demo, sessions
+    from tabmancer.store import DashboardStore
+
+    for name in demo.ENVIRON:
+        monkeypatch.setenv(name, "")  # prepare sets them: put back after the test
+    live = demo.prepare(tmp_path / "demo")
+    monkeypatch.setattr(sessions, "_agents_json", lambda *a, **k: live)
+    snap = DashboardStore(ask_limits=False).poll()
+    hour = LH.Reader(acts=False).read(snap)
+    assert len(hour.lanes) == len(live) and len(hour.said) == len(demo.TALK)
+    for lane in hour.lanes.values():
+        sound(lane)
+        assert lane.acts and lane.you and all(s.known for s in lane.stretches[:-1])

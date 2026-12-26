@@ -145,6 +145,34 @@ LIVE = [
     {"sessionId": "api-server", "kind": "interactive", "status": "idle"},
     {"sessionId": "nightly", "kind": "background", "state": "blocked"},
 ]
+# The last hour of the open ones, for Live: minutes ago you asked, and what each ran: (from, to, its words, the command, it went well).
+ASKED = {"cli-tool": 19, "api-server": 33, "nightly": 21}
+RAN = {
+    "cli-tool": [(18.6, 18.4, "Find where list prints its rows", "grep -rn 'def list' src", True), (15, 13.5, "Run the tests of list", "pytest tests/test_list.py", False),
+                 (8, 6.6, "Run the tests of list", "pytest tests/test_list.py", True), (3, 2.2, "Run every test", "pytest", True)],
+    "api-server": [(32.5, 32.2, "Look for the middleware", "grep -rn middleware internal", True), (24, 21, "Run the limiter's tests", "go test ./internal/limit", False),
+                   (15, 12, "Run the limiter's tests", "go test ./internal/limit", True), (9, 5, "Send 500 requests with one key", "hey -n 500 http://localhost:8080/v1/items", True)],
+    "nightly": [(20.5, 19, "Count yesterday's errors by service", "python count_errors.py --day yesterday", True)],
+    "shop-lead-id": [(19.4, 18.8, "Read the plan", "cat docs/checkout.md", True), (18, 15.2, "Look at the shop as it is", "npm run routes", True)],
+    "shop-api-id": [(13.2, 12.6, "List the endpoints there are", "npm run routes", True), (11.5, 9.4, "Run the api's tests", "npm test -- api", True)],
+    "shop-ui-id": [(12, 11, "See which forms there are", "grep -rn '<form' src", True), (8, 6.4, "Build the pages", "npm run build", True)],
+    "shop-tests-id": [(12, 10, "Install the test browser", "npx playwright install chromium", True), (7, 3.4, "Run the end-to-end tests", "npx playwright test", False)],
+}
+
+
+def hour(sid: str) -> list[dict]:
+    """What an open session ran in the last hour, as its transcript has it."""
+    out = []
+    for n, (start, end, words, command, well) in enumerate(RAN.get(sid, ())):
+        key = f"{sid}-ran-{n}"
+        out.append({"type": "assistant", "timestamp": _ago(start), "message": {"id": f"msg_{key}", "stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": key, "name": "Bash", "input": {"command": command, "description": words}}]}})
+        out.append({"type": "call-started", "timestamp": _ago(start), "toolUseId": key, "name": "Bash"})
+        out.append({"type": "user", "timestamp": _ago(end), "message": {"content": [
+            {"type": "tool_result", "tool_use_id": key, "content": "ok" if well else "Exit code 1", "is_error": not well}]}})
+    return out
+
+
 DEMO_REPORT = """# Work report · the last 14 days
 
 Two weeks of finishing touches: the public API got its rate limits, the login loop is
@@ -196,8 +224,13 @@ def build_home(home: Path) -> None:
         owner = [{"type": "session-owner", "accountUuid": org["accountUuid"],  # as Claude Code starts one
                   "organizationUuid": org["organizationUuid"], "sessionId": sid}] if org else []
         # The made-up turns sit before the session's last records, which decide how it ended.
-        for record in [*owner, records[0], *turns(sid, project, ended), {"type": "ai-title", "aiTitle": title},
-                       *records[1:]]:
+        first, last = records[0], records[1:]
+        before = [*owner, first, *turns(sid, project, ended)]
+        if sid in ASKED:  # open: what it was asked and did in the last hour, in the order it happened
+            opened = {"type": "system", "subtype": "informational", "timestamp": _ago((NOW - ended) / 60 + 60)}  # when it began
+            before = [*owner, opened, *turns(sid, project, ended - 3600), first | {"timestamp": _ago(ASKED[sid])}, *hour(sid)]
+            last = [record | {"timestamp": _ago((NOW - ended) / 60)} for record in last]
+        for record in [*before, {"type": "ai-title", "aiTitle": title}, *last]:
             record = json.loads(json.dumps(record).replace("ROOT", ROOT.replace("\\", "\\\\")))
             if record["type"] in ("user", "assistant"):
                 record.update(cwd=cwd, gitBranch=branch)
@@ -270,20 +303,22 @@ def build_team(home: Path):
         records = [{"type": "user", "cwd": folder, "entrypoint": "cli", "timestamp": _ago(20),
                     "message": {"content": "Add Stripe checkout" if name == "lead" else f"work on {name}"}},
                    {"type": "custom-title", "customTitle": f"shop-{name}"},
-                   {"type": "assistant", "cwd": folder, "timestamp": _ago(1), "effort": "xhigh" if name == "lead" else "high",
+                   {"type": "assistant", "cwd": folder, "timestamp": _ago(19.8), "effort": "xhigh" if name == "lead" else "high",
                     "message": {"model": "claude-opus-5-6" if name == "lead" else "claude-sonnet-5-6",
                                 "content": [{"type": "text", "text": "On it."}],
                                 "usage": {"input_tokens": 2, "cache_creation_input_tokens": 1000,
                                           "cache_read_input_tokens": used - 1002, "output_tokens": 300}}}]
-        for minutes, sender, receiver, summary in TALK:
+        said = []
+        for n, (minutes, sender, receiver, summary) in enumerate(TALK):
             if sender == name:
-                records.append({"type": "assistant", "cwd": folder, "timestamp": _ago(minutes), "message": {
-                    "content": [{"type": "tool_use", "id": "t", "name": "SendMessage", "input": {
+                said.append({"type": "assistant", "cwd": folder, "timestamp": _ago(minutes), "message": {
+                    "id": f"msg_{sid}_{minutes}", "content": [{"type": "tool_use", "id": f"{sid}-said-{n}", "name": "SendMessage", "input": {
                         "to": f"shop-{receiver}", "message": summary, "summary": summary}}]}})
             if receiver == name:
-                records.append({"type": "user", "isMeta": True, "timestamp": _ago(minutes - 0.5),
+                said.append({"type": "user", "isMeta": True, "timestamp": _ago(minutes - 0.5),
                                 "origin": {"kind": "peer", "name": f"shop-{sender}", "body": summary},
                                 "message": {"content": summary}})
+        records += sorted([*said, *hour(sid)], key=lambda r: r["timestamp"])
         (project / f"{sid}.jsonl").write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in records),
                                               encoding="utf-8")
         live.append({"sessionId": sid, "kind": "interactive", "status": state})
