@@ -43,16 +43,23 @@ def ways(session: Session) -> list[Way]:
     return out
 
 
-def about(session: Session) -> str:
-    """What handing over does, for this one: closed first when open, after it finishes when busy."""
+CARRIES = "the goal, the decisions, what is done, what is open, the gotchas and the next steps"
+COMPACT = "To go on with the same work in the same session instead, /compact in its tab shrinks its context."
+
+
+def closes_words(session: Session) -> str:
+    """What becomes of the session itself: closed first when open, after it finishes when busy; '' for a closed one."""
     is_open = session.exit is Exit.RUNNING
     busy = is_open and session.live_state not in handover.IDLE
-    return ("A fresh session takes over, with a full handover as its first message: the goal, "
-            "the decisions, what is done, what is open, the gotchas and the next steps."
-            + (" This session is closed first (its tab closes); you can still resume it later." if is_open else "")
-            + (" It is working now, so this happens as soon as it finishes." if busy else "")
-            + (" To go on with the same work in the same session instead, /compact in its tab "
-               "shrinks its context." if is_open else ""))
+    return ("This session is closed first (its tab closes); you can still resume it later." if is_open else "") + (
+        " It is working now, so this happens as soon as it finishes." if busy else "")
+
+
+def about(session: Session) -> str:
+    """What handing over does, for this one: closed first when open, after it finishes when busy."""
+    parts = [f"A fresh session takes over, with a full handover as its first message: {CARRIES}.", closes_words(session),
+             COMPACT if session.exit is Exit.RUNNING else ""]
+    return " ".join(part for part in parts if part)
 
 
 def started_note(session: Session, how: str) -> Told:

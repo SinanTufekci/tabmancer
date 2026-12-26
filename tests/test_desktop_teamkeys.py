@@ -219,7 +219,7 @@ def test_h_hands_the_member_whose_row_is_picked_alone_over_asked_how_as_h_asks(q
     written = []
     monkeypatch.setattr(shown.front, "write", lambda session, how: written.append((session.session_id, how)))
     asked = by_key(qapp, shown, "H", HandoverDialog)
-    assert ui.title[:20] in asked.findChildren(type(asked.about))[0].text()  # its title heads the dialog
+    assert asked.session.session_id == ui.session_id and ui.title in asked.scene.toolTip()  # it is drawn at the top
     QTest.keyClick(asked.ways, Qt.Key.Key_Return)  # the first way: a full handover
     until(qapp, lambda: bool(written))
     assert written == [(ui.session_id, "self")]

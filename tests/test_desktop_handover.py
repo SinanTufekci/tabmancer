@@ -116,8 +116,10 @@ def test_the_h_dialog_asks_how_in_the_terminals_words(qapp, window, monkeypatch)
     asked = HandoverDialog(shown, session, answers.append, shown.accent)
     asked.open()
     assert asked.ids() == [way.id for way in handoverwords.ways(session)] == ["self", "transcript"]
-    assert asked.ways.currentRow() == 0 and asked.focusWidget() is asked.ways  # the most complete way first, for Enter
-    assert "A fresh session takes over, with a full handover" in asked.about.text()
+    assert asked.way == "self" == asked.ways.line().key and asked.focusWidget() is asked.ways  # the most complete one
+    lines = asked.ways.lines()
+    assert [line.cells[0].words for line in lines] == [way.title for way in handoverwords.ways(session)]
+    assert [line.on for line in lines] == [True, False]
     QTest.keyClick(asked.ways, Qt.Key.Key_Down)
     QTest.keyClick(asked.ways, Qt.Key.Key_Return)
     assert answers == ["transcript"] and not asked.isVisible()
@@ -151,7 +153,7 @@ def test_h_asks_then_the_handover_is_written_on_a_thread_and_the_fresh_session_o
     assert shown.board.reveal(session.session_id)
     QTest.keyClick(shown, Qt.Key.Key_H)
     asked = dialog_of(shown)
-    asked.ways.setCurrentRow(1)  # from the transcript
+    asked.ways.go_to("transcript")  # from the transcript
     QTest.keyClick(asked.ways, Qt.Key.Key_Return)
     assert shown.bit_line.text() == handoverwords.started_note(session, "transcript").words
     until(qapp, lambda: world.opened)
@@ -197,7 +199,7 @@ def test_cross_cli_handover_failure_clears_handover_target_and_dialog_buttons_wo
     assert asked.focusWidget() is asked.ways
     assert asked.confirm_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
     assert asked.cancel_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
-    asked.ways.setCurrentRow(1)
+    asked.ways.go_to("transcript")
     QTest.mouseClick(asked.confirm_btn, Qt.MouseButton.LeftButton)
     assert answers == ["transcript"] and not asked.isVisible()
 
