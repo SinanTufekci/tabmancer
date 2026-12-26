@@ -26,7 +26,7 @@ class Own:
 
 
 GEAR = {"build": "helmet", "test": "goggles", "review": "lens", "design": "beret", "docs": "pencil", "research": "hat",
-        "speed": "wings"}  # what a member wears by its work (jobs.of)
+        "speed": "wings", "ops": "headset", "data": "beanie", "security": "shield"}  # what a member wears by its work (jobs.of)
 PLAIN = Own()  # nobody's in particular: a sign's, a legend's
 
 

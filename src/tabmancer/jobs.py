@@ -6,10 +6,16 @@ from __future__ import annotations
 import functools
 import re
 
-JOBS = ("build", "test", "review", "design", "docs", "research", "speed")
+JOBS = ("build", "test", "review", "design", "docs", "research", "speed", "ops", "data", "security")
 # Whole words, or how they begin (-). What is told by a rarer word stands first: the first to be found is taken.
 WORDS = {
     "speed": "perf- speed- fast- latency optimi- benchmark- profil- hız- hiz hizlan- performans-",
+    "security": "security secur- auth authent- permission- secret- vulnerab- threat- pentest- crypto- encrypt- hardening privacy güvenlik- "
+                "guvenlik- yetki- şifre- sifre- gizlilik-",
+    "ops": "ops devops sre deploy- release- ci cd infra infrastructure pipeline- docker- kubernetes k8s monitor- host- server-setup packag- publish- "
+           "yayın- yayin- dağıt- dagit- sürüm- surum- altyapı- altyapi- kurulum-",
+    "data": "data database- db sql dataset- etl import- ingest- index- schema- ml train- embed- scrap- crawl- csv veri- veritaban- tablo- "
+            "eğitim- egitim- içe-aktar-",
     "test": "test- qa quality regression- verif- e2e fuzz- coverage doğrula- dogrula- sına- kalite",
     "review": "review- audit- critic- criti- inspect- check- approve- second-opinion denet- incele- gözden kontrol-",
     "docs": "doc docs document- readme changelog write-up writer writes guide- translat- copy manual belge- yazar yazı- "
@@ -18,7 +24,7 @@ WORDS = {
     "design": "design- ui ux look- layout- visual- style- icon- brand- animat- motion- film- video- draw- art graphic- tasar- "
               "arayüz- arayuz- görsel- çiz- animasyon-",
     "build": "build- implement- code- coding develop- backend frontend server client api engine- module- feature- fix- port- "
-             "migrat- refactor- core infra- deploy- release- database db data app web mobile router picker sim simulat- cad "
+             "migrat- refactor- core app web mobile router picker sim simulat- cad "
              "geliştir- gelistir- yaz- kodla- motor- makine modül- modul- sunucu- yap- kur- düzelt-",
 }
 
