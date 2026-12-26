@@ -20,18 +20,21 @@ collect() counts a period with them, or all of it (days=None).
 from __future__ import annotations
 
 import json
+import os
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 
 from . import tokens
-from .config import read_json, write_json
+from .config import config_dir, locked, read_json, write_json
 from .sessions import claude_dir, find_sessions, folder_key
 from .tokens import Day, Report, Tokens, cut
 
 FILE = "history.json"
 FORMAT = 1
 CLAUDE_STATS = "stats-cache.json"
+BROKEN = "history-broken.json"
 _writing = threading.Lock()
 CLAUDE_TAKES_OVER = 0.5  # a day of Claude Code's record stands in when the files left hold less than this of it
 
@@ -120,6 +123,43 @@ def load() -> dict[int, Day]:
     return out
 
 
+def _readable() -> bool:
+    """Whether load() told all there is: a file that is there and could not be read (held for a moment, or a newer
+    tabmancer's) reads as no days, and saved over, every day kept would be gone. One that is no JSON is put aside."""
+    path = config_dir() / FILE
+    saved = read_json(FILE)
+    if isinstance(saved, dict) and saved.get("format") == FORMAT and isinstance(saved.get("days"), dict):
+        return True
+    if not os.path.lexists(path):
+        return True
+    try:
+        json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        try:
+            os.replace(path, path.with_name(BROKEN))
+        except OSError:
+            return False
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _change(put: Callable[[dict[int, Day]], None]) -> bool:
+    """The days kept, changed by put, one at a time in all of tabmancer; False, and all of it as it was, where the
+    file cannot be read or had now."""
+    try:
+        with _writing, locked(FILE):
+            if not _readable():
+                return False
+            days = load()
+            put(days)
+            save(days)
+    except OSError:  # Busy too
+        return False
+    return True
+
+
 def save(days: dict[int, Day]) -> None:
     write_json(FILE, {"format": FORMAT, "days": {date.fromordinal(o).isoformat(): _to_json(d)
                                                  for o, d in sorted(days.items())}}, indent=None)
@@ -130,6 +170,8 @@ def record(report: Report) -> bool:
     in than was kept (its files only grow, until Claude Code deletes them). Each with whose work it was
     (teamstats.kept: a session's name goes with its files), a day kept before that was, too, while its files
     still tell all of it. True when it changed."""
+    if not _readable():
+        return False  # what is kept cannot be compared with
     today = date.today().toordinal()
     days = load()
     fresh: list[int] = []
@@ -147,23 +189,24 @@ def record(report: Report) -> bool:
     from . import teamstats  # it counts with this module's days: imported here, not at the top
 
     named = teamstats.kept(report, fresh, {s.session_id: s for s in find_sessions(report.days, quick=True)})
-    with _writing:
-        days = load()  # as it is by now: keep_said writes too
+
+    def put(days: dict[int, Day]) -> None:
         for ordinal in fresh:
             days[ordinal] = report.day(ordinal)
             days[ordinal].teams = named[ordinal]
-        save(days)
-    return True
+
+    return _change(put)
 
 
 def keep_said(said: dict[int, dict[str, int]]) -> None:
     """The few numbers of these days (wraptell.of_days), to the days already kept."""
-    with _writing:
-        days = load()
+
+    def put(days: dict[int, Day]) -> None:
         for ordinal, numbers in said.items():
             if ordinal in days:
                 days[ordinal].said = numbers
-        save(days)
+
+    _change(put)
 
 
 # --- Claude Code's own record ----------------------------------------------------------------

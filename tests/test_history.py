@@ -148,3 +148,41 @@ def test_odd_history_files_are_read_as_far_as_they_make_sense(home):
     assert day.use.total == 10 and day.hours == [0.0] * 24 and day.projects == {} and day.seconds == 0
     write_json(history.FILE, {"format": 99, "days": {}})
     assert history.load() == {}
+
+
+def kept_days(home, *stamps):
+    history.save({date.fromisoformat(stamp).toordinal(): T.Day() for stamp in stamps})
+    assert len(history.load()) == len(stamps)
+
+
+def test_what_is_kept_is_not_written_over_while_it_cannot_be_read(home, monkeypatch):
+    kept_days(home, "2026-01-05", "2026-01-06")
+    said = {date(2026, 1, 5).toordinal(): {"words": 1}}
+    with monkeypatch.context() as held:
+        held.setattr(history, "read_json", lambda *_a, **_k: None)  # as a file another program holds reads
+        history.keep_said(said)
+        write(home, "s1", [reply("a", 3)])
+        T.collect(14)  # it keeps the days it has seen finish
+    assert len(history.load()) == 2 and all(day.said is None for day in history.load().values())
+    history.keep_said(said)
+    assert history.load()[date(2026, 1, 5).toordinal()].said == {"words": 1}
+
+
+def test_a_newer_tabmancers_history_is_left_and_a_broken_one_is_put_aside(home):
+    path = history.config_dir() / history.FILE
+    write_json(history.FILE, {"format": history.FORMAT + 1, "days": {"2026-01-05": "in another way"}})
+    before = path.read_bytes()
+    history.keep_said({1: {}})
+    assert path.read_bytes() == before
+    path.write_text('{"format": 1, "days": {', encoding="utf-8")
+    history.keep_said({1: {}})
+    assert path.with_name(history.BROKEN).read_text(encoding="utf-8") == '{"format": 1, "days": {'
+    assert history.load() == {}
+
+
+def test_the_history_waits_for_another_tabmancer_and_leaves_it_when_that_takes_long(home, monkeypatch):
+    kept_days(home, "2026-01-05")
+    monkeypatch.setattr("tabmancer.config.BUSY_TRIES", 2)
+    with history.locked(history.FILE):
+        history.keep_said({date(2026, 1, 5).toordinal(): {"words": 1}})
+    assert history.load()[date(2026, 1, 5).toordinal()].said is None
