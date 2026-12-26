@@ -87,6 +87,15 @@ def test_every_picture_does_what_it_says(canvas, qapp):
     assert told == ["clear", "stats"]
 
 
+def test_one_needs_you_and_several_need_you(canvas):
+    canvas.resize(2200, 760)
+    for many, words in ((1, "needs you"), (4, "need you")):
+        canvas.top_hud.set_counts(many, 9, 0, 20, CREW[:many])
+        part = next(one for one in canvas.top_hud.left.parts if one.key == "needs")
+        alone = bars.B.count("needs", CREW[:many], many, many, words, part.act, words="always")
+        assert part.says == many and part.rest == alone.rest and canvas.top_hud.left.says("limit") is None
+
+
 def test_a_press_let_go_elsewhere_does_nothing(canvas):
     told, dock = [], canvas.bottom_hud
     dock.new_team.connect(lambda: told.append("team"))
