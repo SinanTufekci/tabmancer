@@ -131,6 +131,7 @@ class Top(Strip):
         self.ticked, self.searching, self.room = 0, False, 1200  # till the canvas says how much there is
         self.stands = (0, 0, 0, 0)
         self.setObjectName("canvas-top-hud")
+        self.hangs = "closed"
         self.left, self.right = Strip(parent, -1, 36), Strip(parent, 1, 36)
         self.left.setObjectName("canvas-top-left")
         self.right.setObjectName("canvas-top-right")
@@ -243,7 +244,8 @@ class Top(Strip):
         """words: 'always', 'hover' (the one you are in says its word all the same), 'least' (that one too only so), 'never'.
         whole: with the closed ones' switch, which only Space has, wherever you are."""
         now = "space" if self.mode == "space" else self.list_view
-        parts = [B.icon(key, key, word, lambda key=key: self.pick(key), chosen=key == now, words="hover" if words in ("least", "never") else "always" if key == now else words, gap=2, tip=word + hint)
+        parts = [B.icon(key, key, word, lambda key=key: self.pick(key), chosen=key == now, words="hover" if words in ("least", "never") else "always" if key == now else words, gap=2, tip=word + hint,
+                        steady=True)
                  for key, word, hint in VIEWS]
         if self.mode == "space" or whole:
             parts.append(B.shut(self.show_all_space, self._toggle_scope, "Closed sessions in Space: shown, or only the open ones"))
@@ -314,7 +316,7 @@ class Top(Strip):
         least = SIDE + wide(left) + comes_out(left) + BETWEEN + half
         most = SIDE + self.room - (wide(right) + comes_out(right) + BETWEEN if right else 0) - half
         at = max(least, min(middle, most)) if most >= least else (least + most) / 2
-        self.stand(round(at - (wide(whole) - wide(views)) / 2), TOP)
+        self.stand(round(at - switch / 2), TOP)
         ticks = []
         if self.ticked:
             ticks = [B.chip(self.ticked, "Open them", self.ticked_clicked.emit, self.accent, gap=0, tip=self.ticks_tip or "Open the ticked ones (Enter)"),
