@@ -1,0 +1,153 @@
+"""Which permissions may be answered from tabmancer, and that one is written out with nothing of it unseen (permits.py)."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from tabmancer import permits
+from tabmancer.asking import Permit
+
+OWN = Path("C:/Users/demo/AppData/Roaming/tabmancer")
+
+
+def left(tool: str, cwd: str = "C:/demo/app", **given: object) -> str:
+    return permits.left({"tool_name": tool, "tool_input": given, "permission_mode": "default", "cwd": cwd}, OWN)
+
+
+def written(tool: str, cwd: str = "C:/demo/app", **given: object) -> permits.Written:
+    return permits.written(Permit("0" * 32, "s", 0, tool, given, cwd))
+
+
+@pytest.mark.parametrize("command", [
+    "ls", "npm run build", "uv run pytest -q tests/test_a.py", "git add -A && git commit -m 'Ekle: ığüşöç'", "git push",
+    "git push -u origin main", "git checkout -b fix", "git log --oneline -5 | head", "cat .gitignore", "docker run --rm -it x",
+    "curl -s https://demo.dev/x.git | python -m json.tool", "echo a > a.txt", "python eval.py --rate 3", "npm install -D x",
+    "cd /c/demo/.claude/worktrees/fix && ls", "cd ../tabmancer && uv run ruff check src/tabmancer/config.py", "grep -rf x y"])
+def test_everyday_commands_may_be_answered(command):
+    assert left("Bash", command=command) == ""
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf build", "rm -r -f build", "rm --recursive x", "cd x; rm x -f", "rm \\\n -rf x", "ls | xargs rm -rf", "echo `rm -rf x`",
+    "Remove-Item x -Recurse", "r`m -Recurse x", "del /s x", "rd /s /q x", "find . -name x -delete", "git push --force",
+    "git push -f origin main", "git push origin +main", "git push origin :main", "git reset --hard HEAD~1", "git -C x clean -fd",
+    "git checkout -- .", "git checkout .", "git branch -D x", "git stash drop", "git restore .", "dd if=a of=b", "format c:",
+    "shutdown /s", "taskkill /f /im x.exe", "kill -9 1", "cat x | sh", "cat x | sudo bash", "cat x | python3 -", "chmod -R 777 .",
+    "sudo ls", "psql -c 'DROP TABLE x'", "gh repo delete x"])
+def test_what_deletes_is_left_to_the_tab(command):
+    assert "for good" in left("Bash", command=command)
+    assert "for good" in left("PowerShell", command=command)
+
+
+@pytest.mark.parametrize("command, why", [
+    ("cat .git/config", "protected"), ("echo x >> ~/.bashrc", "protected"),
+    ("echo x > C:\\Users\\demo\\.claude\\settings.json", "protected"), ("cp x .mcp.json", "protected"),
+    ("ls /c/demo/.claude/worktrees/fix/.git", "protected"), ("cp x $APPDATA/tabmancer/asking/", "own folder"),
+    ("cat C:\\Users\\demo\\AppData\\Roaming\\tabmancer\\config.json", "own folder"),
+    ("ls /c/users/demo/appdata/roaming/tabmancer", "own folder"), ("ls ~/.config/tabmancer", "own folder")])
+def test_guarded_places_are_left_to_the_tab(command, why):
+    assert why in left("Bash", command=command)
+
+
+def test_a_command_run_inside_a_guarded_place_is_too():
+    assert "protected" in left("Bash", cwd="C:/demo/app/.git/hooks", command="echo x > pre-commit")
+    assert "own folder" in left("Bash", cwd=str(OWN / "asking"), command="echo x > y")
+
+
+@pytest.mark.parametrize("path, why", [
+    ("src/app.py", ""), ("C:/demo/app/.gitignore", ""), ("C:/demo/app/.claude/worktrees/fix/src/a.py", ""),
+    ("C:/demo/app/.git/hooks/pre-commit", "protected"), (".GIT/config", "protected"), ("x/../.git/config", "protected"),
+    (".git./config", "protected"), (".git::$INDEX_ALLOCATION/config", "protected"), (".vscode/tasks.json", "protected"),
+    (str(OWN / "config.json"), "own folder"), ("\\\\demo\\share\\x", "not on this computer"),
+    ("//demo/share/x", "not on this computer"), (" ", "not on this computer")])
+def test_files(path, why):
+    for given in ({"tool": "Edit", "file_path": path, "old_string": "a", "new_string": "b"},
+                  {"tool": "Write", "file_path": path, "content": "a"},
+                  {"tool": "NotebookEdit", "notebook_path": path, "new_source": "a"}):
+        said = left(**given)
+        assert why in said and bool(why) == bool(said), said
+
+
+def test_a_link_into_a_guarded_place(tmp_path):
+    (tmp_path / ".git").mkdir()
+    try:
+        (tmp_path / "plain").symlink_to(tmp_path / ".git", target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    assert "protected" in left("Write", cwd=str(tmp_path), file_path="plain/config", content="x")
+
+
+@pytest.mark.parametrize("given", [
+    {}, {"command": ""}, {"command": 1}, {"command": "ls", "dangerouslyDisableSandbox": True}, {"command": "ls", "timeout": "x"},
+    {"command": "ls", "description": ["x"]}])
+def test_what_it_does_not_know_is_left_to_the_tab(given):
+    assert "does not know" in left("Bash", **given)
+
+
+def test_a_long_command_does_not_hold_the_hook_up():
+    began = time.perf_counter()
+    for word in ("git push ", "rm ", "| ", "a.", "/ ", "appdata", "find "):
+        left("Bash", command=(word * permits.MOST)[:permits.MOST])
+    assert time.perf_counter() - began < 3
+
+
+def shown(runs: permits.Runs) -> str:
+    return "".join(f"[{text}]" if mark else text for text, mark in runs)
+
+
+@pytest.mark.parametrize("line, drawn", [
+    ("ls -la", "ls -la"), ("a   b", "a   b"), ("a    b", "a[␣×4]b"), ("a ", "a[␣×1]"), ("        a", "        a"),
+    (" " * 17 + "a", "[␣×17]a"), ("  ", "[␣×2]"), ("a\tb\r", "a[TAB]b[CR]"), ("a\u202eb", "a[U+202E]b"), ("a\u200bb", "a[U+200B]b"),
+    ("a\u00a0b", "a[NBSP]b"), ("\x1b[2K", "[U+001B][2K"), ("a\u2028b", "a[U+2028]b"), ("a\u3164b", "a[U+3164]b"),
+    ("ığüşöçİĞ é", "ığüşöçİĞ é"), ("s\u0327", "s[U+0327]"), ("c\u0430t", "c\u0430[U+0430]t"), ("a\uff1bb", "a\uff1b[U+FF1B]b"),
+    ("a\u2215b", "a\u2215[U+2215]b"), ("\u2713 ok", "\u2713 ok"), ("", "")])
+def test_what_does_not_show_is_a_mark(line, drawn):
+    assert shown(permits.runs(line)) == drawn
+
+
+def test_a_command_written_out():
+    one = written("Bash", command="npm run build", description="Build it", timeout=5)
+    assert (one.verb, one.whole, one.also) == ("run a command", True, ())
+    assert (shown(one.where), shown(one.note), [shown(line.runs) for line in one.lines]) == (
+        "C:/demo/app", "Build it", ["npm run build"])
+    assert written("PowerShell", command="ls").whole and written("PowerShell", command="ls").note == ()
+
+
+@pytest.mark.parametrize("given", [
+    {"command": "ls\nrm x"}, {"command": "ls\n"}, {"command": "ls" + " " * 300 + "; x"}, {"command": "ls\u202e x"}, {"command": "ls\t"},
+    {"command": "c\u0430t x"}, {"command": "ls", "run_in_background": True}, {"command": "ls", "description": "a\u202eb"}])
+def test_no_row_for_what_has_more_to_it(given):
+    assert not written("Bash", **given).whole
+
+
+def test_what_a_row_shows():
+    assert shown(written("Bash", command="cd x\n\nls  -a ").row) == "cd x[↵][↵]ls  -a[␣×1]"
+    for tool, given in (("Edit", {"old_string": "a", "new_string": "b"}), ("Write", {"content": "a"})):
+        one = written(tool, file_path="src/a\u202e.py", **given)
+        assert shown(one.row) == "src/a[U+202E].py" and not one.whole
+
+
+def test_a_change_written_out():
+    change = written("Edit", file_path="a.py", old_string="a\nb\nc", new_string="a\nB\nc\n", replace_all=True)
+    assert [(line.side, shown(line.runs)) for line in change.lines] == [
+        (" ", "a"), ("-", "b"), ("+", "B"), (" ", "c"), ("+", "")]
+    assert change.also == ("Every place in the file that reads so is changed.",) and not change.whole
+    assert written("Edit", file_path="a.py", old_string="a", new_string="b").also == ()
+
+
+def test_a_file_written_out(tmp_path):
+    (tmp_path / "there.txt").write_text("x", encoding="utf-8")
+    new, old = (written("Write", cwd=str(tmp_path), file_path=name, content="a\nb") for name in ("new.txt", "there.txt"))
+    assert [(line.side, shown(line.runs)) for line in new.lines] == [("+", "a"), ("+", "b")]
+    assert new.also == () and "all of it is replaced" in old.also[0]
+
+
+@pytest.mark.parametrize("given, said", [
+    ({}, "All of the cell is replaced."), ({"cell_id": "c1"}, "All of the cell c1 is replaced."),
+    ({"edit_mode": "insert"}, "A new cell, the first one."), ({"edit_mode": "insert", "cell_id": "c1"}, "A new cell, after c1."),
+    ({"edit_mode": "delete", "cell_id": "c\u202e1"}, "The cell cU+202E1 is deleted.")])
+def test_a_notebook_written_out(given, said):
+    assert written("NotebookEdit", notebook_path="a.ipynb", new_source="x", **given).also[0] == said
