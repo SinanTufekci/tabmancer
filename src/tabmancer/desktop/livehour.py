@@ -114,6 +114,8 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.tick_ground = QRegion()
         self.spots: dict[str, tuple[listdraw.Seat, str]] = {}  # the faces in sight, by session
         self.moving: list[tuple[listdraw.Seat, str]] = []
+        self.faces: dict[str, tuple[tuple, QPoint, QPixmap]] = {}  # each as it was drawn last: of what, where, the picture
+        self.due: set[str] = set()  # whose turn it is to be drawn anew
         self.still = QPixmap()
         self.still_of: tuple = ()
         self.stale: QRegion | None = None  # what of it is to be drawn anew (None: all)
@@ -190,7 +192,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         self.set_span(SPANS[max(0, min(SPANS.index(self.span) + by, len(SPANS) - 1))].key)
 
     def set_motion(self, motion: str) -> None:
-        self.motion = motion
+        self.motion, self.faces = motion, {}
         if motion != "full":
             self.was, self.notes, self.turns, self.ticks = {}, [], {}, []
             self.plan = self.goal
@@ -519,6 +521,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
                 if self.motion == "off":
                     listdraw.draw_face(p, seat, spot.lane.tint)
         self.spots, self.moving = spots, moving
+        self.faces = {key: kept for key, kept in self.faces.items() if key in spots}
 
     def is_quiet(self, a: Lane, b: Lane) -> bool:
         """Whether the line of a message between them goes over the lanes of others, and the pointer is on neither."""
@@ -608,13 +611,34 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         painter.setClipRect(self.lanes_port(), Qt.ClipOperation.IntersectClip)
         for seat, tint in self.moving:
             if event.region().intersects(self.round_of(seat)):
-                self.draw_face(painter, seat, tint)
+                self.show_face(painter, seat, tint)
+        self.due.clear()
         self.draw_notes(painter)
         self.draw_calls(painter)
         painter.restore()
         self.draw_bit(painter)
         self.draw_told(painter)
         painter.end()
+
+    def show_face(self, p: QPainter, seat: listdraw.Seat, tint: str) -> None:
+        """A face: drawn anew when it is its turn, else as it was. With what they wear two neighbours overlap, so one
+        that moves has both of them painted again."""
+        ratio, moves = self.devicePixelRatioF(), seat.key in self.turns or any(seat.key in (n.a, n.b) for n in self.notes)
+        kept, made_of = self.faces.get(seat.key), (seat, tint, ratio)
+        if kept is None or kept[0] != made_of or seat.key in self.due or moves:
+            box = self.round_of(seat).adjusted(-2, -2, 2, 2)
+            picture = QPixmap(math.ceil(box.width() * ratio), math.ceil(box.height() * ratio))
+            picture.setDevicePixelRatio(ratio)
+            picture.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(picture)
+            try:
+                painter.setRenderHints(p.renderHints())
+                painter.translate(-box.topLeft())
+                self.draw_face(painter, seat, tint)
+            finally:  # left open, it would end the program with the picture
+                painter.end()
+            kept = self.faces[seat.key] = made_of, box.topLeft(), picture.copy()  # without what it was drawn with
+        p.drawPixmap(kept[1], kept[2])
 
     # --- Bit ---------------------------------------------------------------------------------------
 
@@ -1021,6 +1045,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
                 room += here + self.tick_ground
                 self.tick_ground = here
         self.ticks = [tick for tick in self.ticks if not tick.over_with(now)]
+        self.due |= busy
         for key in busy & self.spots.keys():
             room += self.round_of(self.spots[key][0]).adjusted(-3, -3, 3, 3)
         self.viewport().update(room)
@@ -1062,4 +1087,5 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
             if state == "idle" and not poses.in_turn(seat.key, seconds, resting):
                 continue
             if (at + self.beat) % poses.beats(state, seat.key, seconds, seat.r) == 0:
+                self.due.add(seat.key)
                 self.viewport().update(self.round_of(seat))

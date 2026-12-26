@@ -510,6 +510,25 @@ def test_a_lane_that_grows_moves_the_others_there_and_not_with_less_motion(live)
     assert shown.plan.spots["mine"].box.top() == was
 
 
+def test_a_beat_draws_the_faces_whose_turn_it_is_and_the_picture_is_the_same(live, monkeypatch):
+    shown, drawn = live(), []
+    shown.grab()
+    draw = type(shown).draw_face
+    monkeypatch.setattr(type(shown), "draw_face", lambda self, p, seat, *more: (drawn.append(seat.key), draw(self, p, seat, *more)))
+    shown.viewport().update()
+    shown.grab()
+    assert not drawn  # all as they were
+    shown.due = {"api-1"}
+    before = shown.grab().toImage()
+    assert drawn == ["api-1"]
+    shown.faces.clear()
+    assert shown.grab().toImage() == before and set(drawn) == {seat.key for seat, _ in shown.moving}
+    shown.set_motion("calm")
+    drawn.clear()
+    shown.grab()
+    assert len(drawn) == len(shown.moving)
+
+
 def test_a_beat_draws_no_lane_again(live, monkeypatch):
     shown = live()
     shown.grab()
