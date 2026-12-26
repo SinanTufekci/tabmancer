@@ -25,7 +25,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QContextMenuEvent, QTextDocument
+from PySide6.QtGui import QContextMenuEvent, QKeyEvent, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -70,6 +70,7 @@ from tabmancer.desktop import (
     drawer,
     frame,
     graphspace,
+    keyslist,
     livedot,
     look,
     main,
@@ -1901,7 +1902,7 @@ def test_question_mark_lists_the_keys_and_q_closes(qapp, window):
     shown = window()
     QTest.keyClick(shown, Qt.Key.Key_Question, Qt.KeyboardModifier.ShiftModifier)
     qapp.processEvents()
-    dialogs = [w for w in qapp.topLevelWidgets() if isinstance(w, frame.KeysDialog) and w.isVisible()]
+    dialogs = [w for w in qapp.topLevelWidgets() if isinstance(w, keyslist.KeysDialog) and w.isVisible()]
     assert dialogs
     for dialog in dialogs:
         dialog.close()
@@ -1912,11 +1913,11 @@ def test_question_mark_lists_the_keys_and_q_closes(qapp, window):
     assert not shown.isVisible()
 
 
-def keys_dialog(qapp, shown) -> frame.KeysDialog:
+def keys_dialog(qapp, shown) -> keyslist.KeysDialog:
     """? pressed: the list it opens."""
     shown.actions_by_key["?"].trigger()
     qapp.processEvents()
-    (dialog,) = [w for w in qapp.topLevelWidgets() if isinstance(w, frame.KeysDialog) and w.isVisible()]
+    (dialog,) = [w for w in qapp.topLevelWidgets() if isinstance(w, keyslist.KeysDialog) and w.isVisible()]
     return dialog
 
 
@@ -1928,11 +1929,10 @@ def keys_list(qapp, shown) -> str:
     return text
 
 
-def pick_line(dialog: frame.KeysDialog, key: str) -> None:
-    rows = dialog.rows
-    (item,) = [rows.item(n) for n in range(rows.count()) if rows.item(n).data(frame.KEY_ROLE) == key]
-    rows.setCurrentItem(item)
-    rows.scrollToItem(item)  # in sight, for a click on it
+def pick_line(dialog: keyslist.KeysDialog, key: str) -> None:
+    (at,) = [one[0] for one in dialog.every if one[1] == key]
+    dialog.rows.go_to(at)
+    dialog.rows.scrollTo(dialog.rows.currentIndex())  # in sight, for a click on it
 
 
 def test_one_look_here_t_in_no_list_and_the_theme_picked_in_the_terminal_never_read(qapp, window):
@@ -1978,19 +1978,24 @@ def test_enter_on_a_line_of_question_mark_runs_its_key_as_the_terminals_menu_doe
     before = shown.view
     assert before != "live"
     dialog = keys_dialog(qapp, shown)
-    assert dialog.picked() is not None and dialog.rows.hasFocus()
-    for _ in range(dialog.rows.count()):
-        QTest.keyClick(dialog.rows, Qt.Key.Key_Down)
-        assert dialog.picked() is not None  # never a heading nor a gap
+    assert dialog.picked() == "Ctrl+K" and dialog.find.hasFocus()
+    been = set()
+    for _ in dialog.every:
+        QTest.keyClick(dialog.find, Qt.Key.Key_Down)
+        been.add(dialog.one())
+    assert been == set(dialog.every) and dialog.picked() == "Ctrl+K"  # each once, and round
     pick_line(dialog, "l")
-    assert dialog.note.text() == frame.KEYS_NOTE
-    QTest.keyClick(dialog.rows, Qt.Key.Key_Return)
+    assert dialog.now.text() == keyslist.RUNS
+    held = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, "\r", True)
+    QApplication.sendEvent(dialog.find, held)
+    assert dialog.isVisible()  # one held since before the list came runs nothing
+    QTest.keyClick(dialog.find, Qt.Key.Key_Return)
     qapp.processEvents()
     assert not dialog.isVisible() and shown.view == "live"
     dialog = keys_dialog(qapp, shown)
     pick_line(dialog, "l")
     rows = dialog.rows
-    at = rows.visualItemRect(rows.currentItem()).center()
+    at = rows.visualRect(rows.currentIndex()).center()
     QTest.mouseClick(rows.viewport(), Qt.MouseButton.LeftButton, pos=at)  # picked (it was): nothing runs yet
     qapp.processEvents()
     assert dialog.isVisible() and shown.view == "live"
@@ -1999,10 +2004,10 @@ def test_enter_on_a_line_of_question_mark_runs_its_key_as_the_terminals_menu_doe
     assert not dialog.isVisible() and shown.view == before
     dialog = keys_dialog(qapp, shown)
     pick_line(dialog, "?")
-    assert dialog.note.text() == frame.KEYS_SELF
-    QTest.keyClick(dialog.rows, Qt.Key.Key_Return)
+    assert dialog.now.text() == keyslist.ITSELF
+    QTest.keyClick(dialog.find, Qt.Key.Key_Return)
     qapp.processEvents()
-    assert not [w for w in qapp.topLevelWidgets() if isinstance(w, frame.KeysDialog) and w.isVisible()]
+    assert not [w for w in qapp.topLevelWidgets() if isinstance(w, keyslist.KeysDialog) and w.isVisible()]
 
 
 def test_a_greyed_line_of_question_mark_says_why_and_runs_nothing(qapp, window, monkeypatch):
@@ -2013,14 +2018,54 @@ def test_a_greyed_line_of_question_mark_says_why_and_runs_nothing(qapp, window, 
     monkeypatch.setattr(shown, "run_key", ran.append)
     dialog = keys_dialog(qapp, shown)
     pick_line(dialog, "V")
-    assert dialog.note.text() == main.TERMINALS["V"] and look.AMBER not in dialog.note.styleSheet()
-    QTest.keyClick(dialog.rows, Qt.Key.Key_Return)
+    assert dialog.now.text() == main.TERMINALS["V"] and look.AMBER not in dialog.now.styleSheet()
+    assert not dialog.go.isEnabled() and dialog.rows.line().off
+    QTest.keyClick(dialog.find, Qt.Key.Key_Return)
     qapp.processEvents()
-    assert dialog.isVisible() and ran == [] and look.AMBER in dialog.note.styleSheet()
+    assert dialog.isVisible() and ran == [] and look.AMBER in dialog.now.styleSheet()
+    pick_line(dialog, "↑ ↓")
+    QTest.keyClick(dialog.find, Qt.Key.Key_Return)  # done by hand: said, and the list stays
+    assert dialog.isVisible() and ran == [] and dialog.now.text() == keyslist.BY_HAND
     pick_line(dialog, "j")
-    QTest.keyClick(dialog.rows, Qt.Key.Key_Return)
+    QTest.keyClick(dialog.find, Qt.Key.Key_Return)
     qapp.processEvents()
     assert ran == ["j"]  # what is done here goes to the window's own run_key
+
+
+def test_what_is_typed_finds_a_key_or_what_it_does(qapp, window):
+    shown = window()
+    dialog = keys_dialog(qapp, shown)
+    high, every = dialog.height(), len(dialog.rows.lines())
+    QTest.keyClicks(dialog.find, "hand over")
+    found = dialog.found()
+    assert 0 < len(found) < every and all("hand" in one[3].lower() and "over" in one[3].lower() for one in found)
+    assert dialog.height() == high  # it does not jump about under the typing
+    for typed in ("h", "H"):
+        dialog.find.setText(typed)
+        assert dialog.picked() == typed  # the key itself first, a capital another key
+    dialog.find.setText("no such thing")
+    assert dialog.rows.lines() == [] and dialog.now.text() == keyslist.NONE and not dialog.go.isEnabled()
+    QTest.keyClick(dialog.find, Qt.Key.Key_Return)
+    assert dialog.isVisible()
+    dialog.find.setText("se")
+    QTest.keyClicks(dialog.find, "q")  # typed among other letters it is a letter
+    assert dialog.isVisible() and dialog.find.text() == "seq"
+    dialog.find.clear()
+    assert len(dialog.rows.lines()) == every
+    for closes in ("q", "?"):
+        dialog = keys_dialog(qapp, shown) if not dialog.isVisible() else dialog
+        QTest.keyClicks(dialog.find, closes)
+        qapp.processEvents()
+        assert not dialog.isVisible()
+
+
+def test_every_keys_words_are_whole_under_the_list(qapp, window):
+    shown = window()
+    dialog = keys_dialog(qapp, shown)
+    for one in dialog.every:
+        dialog.rows.go_to(one[0])
+        assert dialog.more.heightForWidth(dialog.more.width()) <= dialog.more.height(), one[1]
+    dialog.close()
 
 
 def test_b_makes_bit_lively_calm_or_away_and_the_terminals_bit_too(qapp, window):
@@ -2248,7 +2293,7 @@ def test_q_and_question_mark_close_the_keys_list_and_never_quit(qapp, window):
     for key, held in ((Qt.Key.Key_Q, Qt.KeyboardModifier.NoModifier),
                       (Qt.Key.Key_Question, Qt.KeyboardModifier.ShiftModifier)):
         dialog = keys_dialog(qapp, shown)
-        QTest.keyClick(dialog.rows, key, held)
+        QTest.keyClick(dialog.find, key, held)
         qapp.processEvents()
         assert not dialog.isVisible() and shown.isVisible()
 

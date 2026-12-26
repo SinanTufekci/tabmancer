@@ -165,9 +165,10 @@ from .crewcards import Head
 from .dockhead import DockHead
 from .drawer import BUTTONS, ROOM, TEAM_BUTTONS, Drawer, member_ids
 from .formparts import screen_room
-from .frame import KeysDialog, made_up_world, sequences
+from .frame import made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
+from .keyslist import KeysDialog
 from .listanswers import ListAnswers
 from .livedot import LiveDot
 from .loading import Loading, transcripts_words
@@ -259,6 +260,7 @@ SPACE_KEYS = [
     ("1–9", "space_answer", "with a question open there: that option; Enter sends the answer, Esc closes it"),
     ("Ctrl+Z", "space_undo", "undo the last link, pin or move by hand (never a message sent or a tab closed)"),
 ]
+SPACE_RUNS = {"Home", "Ctrl+Z", "Ctrl+Enter"}  # those of them the ? list can run there (canvas_run_key)
 CANVAS_STEPS = 50  # as many of those are kept
 PICK_MEMBER = "d and H act on a team's member: click one in the Teams panel (T), or pick its row in the Table."
 GOAL_PICK = "g changes a team's goal: pick its row or a member's, or click its name in the Teams panel (T)."
@@ -2393,7 +2395,9 @@ class MainWindow(QMainWindow):
 
     def show_keys(self) -> None:
         KeysDialog(self, "Keys · tabmancer", [(OWN_GROUP, OWN_KEYS), *WINDOW_KEYS, (SPACE_GROUP, SPACE_KEYS)],
-                   HERE | {key for key, _, _ in [*OWN_KEYS, *SPACE_KEYS]}, ELSEWHERE, own=TERMINALS, run=self.canvas_run_key).show()
+                   HERE | {key for key, _, _ in [*OWN_KEYS, *SPACE_KEYS]}, ELSEWHERE, own=TERMINALS, run=self.canvas_run_key,
+                   by_hand={key for key, _, _ in SPACE_KEYS if key not in SPACE_RUNS or not self.in_canvas_space()},
+                   accent=self.accent).open()
 
     def open_commands(self) -> None:
         """Ctrl+K: the palette, over every key of the dashboard (the ones not done here greyed, saying
