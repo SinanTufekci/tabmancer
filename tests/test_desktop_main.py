@@ -2557,7 +2557,7 @@ def test_canvas_node_resume_ignores_hidden_preselect_and_summary_never_starts_te
 
 
 def test_canvas_clear_filters_syncs_top_hud_search_and_keeps_space_focus(qapp, window):
-    """P0 regression: clear_filters clears both filter_box and canvas TopHud search_input, and
+    """P0 regression: clear_filters clears both filter_box and the canvas's search_input, and
     picking a team in Canvas Space does not steal focus to the hidden Table/Board."""
     shown = window()
     read(qapp, shown)

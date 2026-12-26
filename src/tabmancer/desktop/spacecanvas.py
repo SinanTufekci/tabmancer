@@ -1641,7 +1641,7 @@ class SpaceCanvas(QWidget):
             mw = min(w - MARGIN * 2, 460)
             place(self.many_hud, QRect((w - mw) // 2, h - bh - MARGIN - 48, mw, 40))
 
-        # Bottom-right Zoom & Legend bar (adapts legend detail to room beside BottomHud)
+        # Bottom-right Zoom & Legend bar (as much of the legend as there is room for beside the lower bar)
         if self.mode == "space":
             beside = w - (bx + bw + 10) - MARGIN
             if beside > 0 and self.zoom_hud.fit_budget(beside):

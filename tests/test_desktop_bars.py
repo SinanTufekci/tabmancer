@@ -1,5 +1,6 @@
 """The canvas's bars: three islands above, Bit's short floor below, each as wide as it has something to say."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 
@@ -11,7 +12,8 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from tabmancer.desktop import bars, bitpet, teamgraph
+from tabmancer import agy, usage
+from tabmancer.desktop import bars, bitpet, limitpart, limitrows, teamgraph
 from tabmancer.desktop.limitrows import Line, Row
 from tabmancer.desktop.panelparts import Face
 from tabmancer.desktop.spacecanvas import SpaceCanvas
@@ -19,6 +21,9 @@ from tabmancer.desktop.spacecanvas import SpaceCanvas
 LATER = datetime.now() + timedelta(days=4)
 ROWS = [Row("claude", "Claude", (Line("5-hour", 34, LATER), Line("weekly", 61, LATER), Line("weekly", 72, LATER, "Fable"))),
         Row("codex", "Codex", (Line("weekly", 88, LATER),)), Row("agy", "Antigravity", said="not read yet")]
+FULL = [Row("claude", "Claude", (Line("5-hour", 100, LATER), Line("weekly", 97, LATER), Line("weekly", 91, LATER, "Fable"))),
+        Row("codex", "Codex", (Line("5-hour", 86, LATER), Line("weekly", 88, LATER))), Row("agy", "Antigravity", (Line("5-hour", 99, LATER), Line("weekly", 95, LATER)))]
+WORK = Row("claude", "Claude a-long-name-for-the-work-account", (Line("5-hour", 12, LATER), Line("weekly", 70, LATER)))
 CREW = [Face(name, "claude", "needs", True, False, "#4db6a8", key=f"shop/{name}") for name in ("api", "ui", "docs")]
 
 
@@ -49,18 +54,17 @@ def press(bar, key: str) -> None:
     QTest.mouseClick(bar, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, bar.rect_of(key).center())
 
 
-@pytest.mark.parametrize("form", ["table", "lines", "columns"])
 @pytest.mark.parametrize("wide", [900, 1100, 1280, 1660, 2200])
-def test_the_islands_never_lie_over_each_other_nor_out_of_the_window(canvas, qapp, monkeypatch, form, wide):
-    monkeypatch.setattr(bars, "FORM", form)
+def test_the_islands_never_lie_over_each_other_nor_out_of_the_window(canvas, qapp, wide):
     canvas.resize(wide, 760)
-    for rows in ([], ROWS[:1], ROWS[:2], ROWS):
+    for rows in ([], ROWS[:1], ROWS[:2], ROWS, FULL, [*FULL, WORK]):
         canvas.top_hud.set_limits(rows)
         qapp.processEvents()
         found = islands(canvas)
         assert len(found) == 2 + bool(rows)
         for key in ("", "needs", "open"):  # with a word out too
             canvas.top_hud.left.point_at(key)
+            canvas.top_hud.right.point_at(canvas.top_hud.right.parts[-1].key if key == "open" and rows else "")
             places = [bar.geometry() for bar in found]
             assert places[0].left() >= 0 and places[-1].right() < wide
             assert all(one.right() < other.left() for one, other in pairwise(places)), (rows, key, places)
@@ -143,15 +147,77 @@ def test_the_search_stands_in_the_lower_bar(canvas, qapp):
     assert not field.isVisible() and field.text() == "" and canvas.bottom_hud.says("find") is not None
 
 
-def test_what_gives_way_in_a_narrow_window_is_never_a_name_or_a_windows_word(canvas, qapp):
-    top = canvas.top_hud
-    top.set_limits(ROWS)
-    for wide in (2200, 1280, 900):
-        canvas.resize(wide, 760)
+def drawn(monkeypatch, bar) -> list[str]:
+    """The words a bar draws."""
+    said, say = [], limitpart.say
+    monkeypatch.setattr(limitpart, "say", lambda p, words, *more: (said.append(words), say(p, words, *more))[1])
+    bar.grab()
+    monkeypatch.setattr(limitpart, "say", say)
+    return said
+
+
+@pytest.mark.parametrize("wide", [900, 1100, 1280, 1660, 2200])
+def test_a_clis_name_and_a_windows_word_stand_at_every_width(canvas, qapp, monkeypatch, wide):
+    canvas.resize(wide, 760)
+    for rows in (ROWS, FULL, [*FULL, WORK]):
+        canvas.top_hud.set_limits(rows)
         qapp.processEvents()
-        tip = "\n".join(part.tip for part in top.right.parts)
-        assert all(words in tip for words in ("Claude", "Codex", "Antigravity", "5-hour: 34% used", "weekly: 88% used", "not read yet"))
-        assert top.left.says("needs") == 3 and top.says("space") is not None
+        said = drawn(monkeypatch, canvas.top_hud.right)
+        assert {"Claude", "Codex", "Antigravity"} <= set(said)
+        for row in rows:
+            for line in row.lines:
+                assert (line.word in said and f"{line.percent}%" in said) or (line.model and not line.near)
+            assert row.lines or "not read yet" in said
+        times, near = sum(words.startswith(("in 4d", "in 3d", "resets in ")) for words in said), sum(line.near for row in rows for line in row.lines)
+        assert times == near or (wide == 900 and times == 0)  # the last to go; the tip has them
+
+
+def test_only_the_narrowest_window_has_the_clis_under_each_other(canvas, qapp):
+    top = canvas.top_hud
+    top.set_limits(FULL[:2])
+    canvas.resize(2200, 760)
+    qapp.processEvents()
+    assert top.right.height() == top.height() and [part.key for part in top.right.parts] == ["use-Claude", "bar-Codex", "use-Codex"]
+    top.set_limits([*FULL, WORK])
+    canvas.resize(900, 760)
+    qapp.processEvents()
+    assert top.right.height() == limitpart.tall(top.rows) > top.height() and "Codex\n5-hour: 86% used" in top.right.parts[0].tip
+
+
+def test_a_clis_part_says_under_the_pointer_when_its_windows_start_anew(canvas, qapp, monkeypatch):
+    canvas.resize(3000, 760)
+    top = canvas.top_hud
+    top.set_limits(ROWS, "you@example.com")
+    qapp.processEvents()
+    slim = top.right.width()
+    assert not any("resets in" in words for words in drawn(monkeypatch, top.right)[:8])
+    QTest.mouseMove(top.right, top.right.rect_of("use-Claude").center())
+    assert top.right.width() > slim and sum("resets in" in words for words in drawn(monkeypatch, top.right)) == 4  # three of Claude's, Codex's near its end
+    assert top.right.parts[0].tip.endswith("you@example.com") and "you@" not in top.right.parts[-1].tip
+
+
+def test_a_second_account_is_cut_where_it_is_long_and_whole_in_its_tip():
+    assert limitpart.named(ROWS[1]) == "Codex" and limitpart.named(replace(WORK, name="Claude work")) == "Claude work"
+    short = limitpart.named(WORK)
+    assert short.startswith("Claude a-long") and short.endswith("…") and "a-long-name-for-the-work-account" in WORK.tip()
+
+
+def test_what_codex_and_antigravity_write_themselves_stands_in_the_island(canvas, qapp, monkeypatch):
+    """From Codex's own token count and Antigravity's own /usage to the bar, with nothing by hand between."""
+    now, soon = datetime.now(), datetime.now() + timedelta(hours=3, minutes=1)
+    codex = usage.codex_limits({"primary": {"used_percent": 12.4, "window_minutes": 300, "resets_at": soon.timestamp()},
+                                "secondary": {"used_percent": 88.0, "window_minutes": 10080, "resets_at": LATER.timestamp()}}, now)
+    monkeypatch.setattr(agy, "installed", lambda: "/bin/agy")
+    monkeypatch.setattr(agy, "_run_usage", lambda timeout: "Gemini Models\tWeekly Limit Remaining\t78%\t2099-11-25T08:53:36Z\n"
+                                                           "Gemini Models\tFive Hour Limit Remaining\t53%\t2099-11-25T06:53:36Z\n")
+    monkeypatch.setattr(agy, "_last_read", None)
+    assert agy.refresh_quota()
+    rows = limitrows.rows(codex, agy.bar_view(), on=["claude", "codex"])
+    canvas.resize(3000, 760)
+    canvas.top_hud.set_limits(rows)
+    qapp.processEvents()
+    said = drawn(monkeypatch, canvas.top_hud.right)
+    assert said == ["Claude", "not read yet", "Codex", "5-hour", "12%", "weekly", "88%", "resets in 3d", "Antigravity", "5-hour", "47%", "weekly", "22%"]
 
 
 def test_bits_floor_is_the_lower_bar_and_no_roof_under_an_island(canvas, qapp):
@@ -162,7 +228,12 @@ def test_bits_floor_is_the_lower_bar_and_no_roof_under_an_island(canvas, qapp):
         left, right = panel.property(bitpet.ROOM_LEFT), panel.property(bitpet.ROOM_RIGHT)
         roof = range(panel.x() + left, panel.x() + right)
         assert all(not (bar.x() <= x <= bar.geometry().right()) for x in roof for bar in islands(canvas))
-    assert canvas.activity_hud.y() > canvas.top_hud.right.geometry().bottom()  # a taller island: the column under it begins lower
+    tall = SpaceCanvas("#d97757")
+    tall.resize(900, 760)
+    tall.top_hud.set_limits([*FULL, WORK])
+    tall.layout_huds()
+    assert tall.top_hud.right.height() > 100 and tall.activity_hud.y() > tall.top_hud.right.geometry().bottom()  # what is under it begins lower
+    tall.deleteLater()
     canvas.top_hud.set_limits([])
     qapp.processEvents()
     assert canvas.activity_hud.property(bitpet.ROOM_RIGHT) == canvas.activity_hud.width()  # nothing stands over it: his again

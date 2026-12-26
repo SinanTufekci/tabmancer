@@ -623,7 +623,7 @@ class GraphSpace(Flights, QWidget):
     team_menu_asked = Signal(str, QPoint)  # a right-click on a team's header (or unstarted member): team, where
     background_clicked = Signal()  # a left-click on blank canvas space (dismiss contextual preview)
     background_menu = Signal(QPoint)  # a right-click on blank canvas space (canvas actions)
-    zoom_changed = Signal(int)  # zoom percentage for floating ZoomHud
+    zoom_changed = Signal(int)  # the zoom in percent, for the bar at the lower right
     node_hovered = Signal(str, str, QPointF, bool, float, bool, bool)  # team, sid, pos, live, ctx, can_unlink, can_intro
     drop_merge = Signal(str, str, str, QPoint)  # source_sid, target_team, target_sid, global_pos
     pins_changed = Signal(object)  # dict[str, tuple[float, float]] of pinned session positions

@@ -1,23 +1,25 @@
-"""The limits' island: each CLI by its name, each window by its word ('5-hour', 'weekly'), drawn from limitrows.Row. Where there is
-little room the blocks go first, then a model's own limit that is not near its end; the names and the words never."""
+"""The limits' island: the CLIs beside each other, each by its name with its windows over one another, each window by its word
+('5-hour', 'weekly'); drawn from limitrows.Row. Where there is little room the blocks go first, then a model's own limit that is
+not near its end; in a narrower window the CLIs stand under each other, and last goes when one starts anew (the tip says it).
+The names and the words never go."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QFontMetricsF, QPainter
 
 from . import barstrip as B
 from . import look
 from .barstrip import Live, Part, say, wide
-from .limitrows import ORDER, Line, Row
+from .limitrows import Line, Row
 from .panelparts import Face
 
 TINTS = {"claude": "#d98a63", "codex": "#8fb3c9", "agy": "#7f9ae0"}
 BLOCKS = 46.0
-LEVELS = 3  # 0 everything, 1 without blocks, 2 without a model's own limit too
-HEAD, ROW = 12.0, 14.0  # the table's heights
+TALL, BAND = 36, 30.0  # the island with one row; each row of several under each other
+ACCOUNT = 90.0  # so much of an account's name after its CLI's
 
 
 def ink(line: Line) -> str:
@@ -33,21 +35,28 @@ def kept(row: Row, level: int) -> list[Line]:
     return [line for line in row.lines if level < 2 or not line.model or line.near]
 
 
-def name(p: QPainter | None, row: Row, x: float, box: QRectF, r: float = 7.0) -> float:
+def named(row: Row) -> str:
+    """'Codex'; with an account of its own, that too, cut where it is long (the tip has it whole)."""
+    cli, _, account = row.name.partition(" ")
+    if not account:
+        return cli
+    return f"{cli} {QFontMetricsF(B.ui('strong')).elidedText(account, Qt.TextElideMode.ElideRight, ACCOUNT)}"
+
+
+def draw(p: QPainter | None, row: Row, box: QRectF, level: int, times: float, room: float = 0.0) -> float:
+    """The name, and its windows over each other: word, blocks, share, and when it starts anew: near its end always, else as much
+    as times says. Where it ends (p None: measured only). level: 0 everything, 1 without blocks, 2 without a model's own limit too, 3 without
+    the times. room: what the name takes at least, so that rows under each other line up."""
+    x, mid = box.left() + 5, box.center().y()
     if p is not None:
-        B.head(p, Face(cli=row.cli, tint=TINTS.get(row.cli, "#b8c0d4")), QPointF(x + r + 1, box.center().y()), r, ringed=False)
-        say(p, row.name, "strong", x + 2 * r + 7, box, look.TEXT)
-    return x + 2 * r + 7 + wide(row.name, "strong")
-
-
-def in_lines(p: QPainter | None, row: Row, box: QRectF, level: int, times: float) -> float:
-    """The name, and its windows over each other: word, blocks, share."""
-    x = name(p, row, box.left() + 5, box) + 9
-    if not row.lines:
+        B.head(p, Face(cli=row.cli, tint=TINTS.get(row.cli, "#b8c0d4")), QPointF(x + 8, mid), 7.0, ringed=False)
+        say(p, named(row), "strong", x + 21, box, look.TEXT)
+    x += 30 + max(room, wide(named(row), "strong"))
+    lines = kept(row, level)
+    if not lines:
         if p is not None:
             say(p, row.said, "small", x, box, look.MUTED)
         return x + wide(row.said, "small") + 6
-    lines = kept(row, level)
     for at in range(0, len(lines), 2):
         pair = lines[at:at + 2]
         words, share = max(wide(line.word, "small") for line in pair), max(wide(f"{line.percent}%", "small") for line in pair)
@@ -62,7 +71,7 @@ def in_lines(p: QPainter | None, row: Row, box: QRectF, level: int, times: float
             if p is not None:
                 say(p, f"{line.percent}%", "small", to + share - wide(f"{line.percent}%", "small"), band, ink(line))
             to += share
-            much = 1.0 if line.near else times
+            much = 0.0 if level > 2 else 1.0 if line.near else times
             if much > 0 and (said := when(line, level > 0)):
                 if p is not None:
                     say(p, said, "small", to + 6, band, look.MUTED, much)
@@ -72,79 +81,39 @@ def in_lines(p: QPainter | None, row: Row, box: QRectF, level: int, times: float
     return x - 4
 
 
-def in_columns(p: QPainter | None, row: Row, box: QRectF, level: int, times: float) -> float:
-    """The name, and its windows beside each other: word and share, the blocks under them."""
-    x = name(p, row, box.left() + 5, box) + 10
-    if not row.lines:
-        if p is not None:
-            say(p, row.said, "small", x, box, look.MUTED)
-        return x + wide(row.said, "small") + 6
-    for line in kept(row, level):
-        band = box.translated(0, -5) if level == 0 else box
-        share, to = f"{line.percent}%", x
-        if p is not None:
-            say(p, line.word, "small", x, band, B.WORD)
-        to += wide(line.word, "small") + 5
-        if p is not None:
-            say(p, share, "number", to, band, ink(line))
-        to += wide(share, "number")
-        much = 1.0 if line.near else times
-        if much > 0 and (said := when(line, level > 0)):
-            if p is not None:
-                say(p, said, "small", to + 5, band, look.MUTED, much)
-            to += (5 + wide(said, "small")) * much
-        to = max(to, x + BLOCKS) if level == 0 else to
-        if p is not None and level == 0:
-            B.cells(p, x, box.center().y() + 8, line.percent, ink(line), to - x, 4.0)
-        x = to + 12
-    return x - 6
+def told(row: Row, account: str) -> str:
+    return row.tip() + (f"\n{account}" if account and row.name == "Claude" else "")
 
 
-def part(row: Row, draw: Callable, level: int, act: Callable[[], None], *, open_: bool, gap: float, account: str = "") -> Part:
-    rest, full = draw(None, row, QRectF(), level, 0.0), draw(None, row, QRectF(), level, 1.0)
+def beside(rows: Sequence[Row], level: int, act: Callable[[], None], account: str = "") -> list[Part]:
+    """A part a CLI: under the pointer it says when its windows start anew."""
+    parts: list[Part] = []
+    for row in rows:
+        rest, full = draw(None, row, QRectF(), level, 0.0), draw(None, row, QRectF(), level, 1.0)
+
+        def paint(p: QPainter, box: QRectF, one: Live, _now: float, row: Row = row, rest: float = rest, full: float = full) -> None:
+            B.ground(p, box, one)
+            draw(p, row, box, level, max(0.0, min(1.0, (box.width() - rest) / (full - rest))) if full > rest else 0.0)
+
+        if parts:
+            parts.append(B.bar(f"bar-{row.name}", 5.0))
+        parts.append(Part(f"use-{row.name}", rest, paint, told(row, account), act, full if full > rest else 0.0, 5.0 if parts else 0, (row, level)))
+    return parts
+
+
+def under(rows: Sequence[Row], level: int, act: Callable[[], None], account: str = "") -> list[Part]:
+    """The same rows under each other, as one part; how tall its island is then: tall()."""
+    room = max(wide(named(row), "strong") for row in rows)
 
     def paint(p: QPainter, box: QRectF, one: Live, _now: float) -> None:
         B.ground(p, box, one)
-        draw(p, row, box, level, max(0.0, min(1.0, (box.width() - rest) / (full - rest))) if full > rest else 0.0)
-
-    tip = row.tip() + (f"\n{account}" if account else "")
-    return Part(f"use-{row.name}", rest, paint, tip, act, full if open_ and full > rest else 0.0, gap, (row, level))
-
-
-def in_table(rows: Sequence[Row], level: int, act: Callable[[], None], account: str = "") -> tuple[Part, int]:
-    """One small table: a column a window with its word over it, a line a CLI; and how tall its bar is."""
-    lines = {row.name: kept(row, level) for row in rows}
-    words = sorted({line.word for found in lines.values() for line in found}, key=lambda word: (word not in ORDER, ORDER.index(word) if word in ORDER else 0, word))
-    names = max(name(None, row, 5, QRectF(), 5.0) for row in rows)
-    share = wide("100%", "small")
-    blocks = BLOCKS + 6 if level == 0 else 0.0
-    columns, x = {}, names + 14
-    for word in words:
-        said = max((wide(when(line, level > 0), "small") + 6 for found in lines.values() for line in found if line.word == word and line.near and when(line, True)), default=0.0)
-        columns[word] = x
-        x += max(blocks + share + said, wide(word, "small")) + 14
-    full = x - 8
-    full = max(full, max((names + 14 + wide(row.said, "small") + 6 for row in rows if not lines[row.name]), default=0.0))
-
-    def paint(p: QPainter, box: QRectF, one: Live, _now: float) -> None:
-        B.ground(p, box, one)
-        top = box.top() + (box.height() - HEAD - ROW * len(rows)) / 2
-        head = QRectF(box.left(), top, box.width(), HEAD)
-        for word, at in columns.items():
-            say(p, word, "small", box.left() + at, head, B.WORD)
+        top = box.center().y() - BAND * len(rows) / 2
         for k, row in enumerate(rows):
-            band = QRectF(box.left(), top + HEAD + ROW * k, box.width(), ROW)
-            name(p, row, box.left() + 5, band, 5.0)
-            if not lines[row.name]:
-                say(p, row.said, "small", box.left() + names + 14, band, look.MUTED)
-            for line in lines[row.name]:
-                at = box.left() + columns[line.word]
-                if level == 0:
-                    at = B.cells(p, at, band.center().y(), line.percent, ink(line)) + 6
-                words_ = f"{line.percent}%"
-                at = say(p, words_, "small", at + share - wide(words_, "small"), band, ink(line)) if level == 0 else say(p, words_, "small", at, band, ink(line))
-                if line.near:
-                    say(p, when(line, level > 0), "small", at + 6, band, look.MUTED)
+            draw(p, row, QRectF(box.left(), top + BAND * k, box.width(), BAND), level, 0.0, room)
 
-    tip = "\n\n".join(row.tip() for row in rows) + (f"\n{account}" if account else "")
-    return Part("uses", full, paint, tip, act, gap=0, says=(tuple(rows), level)), max(36, round(8 + 4 + HEAD + ROW * len(rows)))
+    rest = max(draw(None, row, QRectF(), level, 0.0, room) for row in rows)
+    return [Part("uses", rest, paint, "\n\n".join(told(row, account) for row in rows), act, gap=0, says=(tuple(rows), level))]
+
+
+def tall(rows: Sequence[Row]) -> int:
+    return round(TALL + BAND * (len(rows) - 1))

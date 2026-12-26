@@ -944,7 +944,7 @@ class MainWindow(QMainWindow):
         return holder
 
     def build_toolbar(self) -> QWidget:
-        """Under the top bar: Space/List view switcher matching Space's TopHud, key hint, and filter box (/)."""
+        """Under the top bar: the switch between Space and the List, key hint, and filter box (/)."""
         bar = QWidget()
         bar.setObjectName("toolbar")
         bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -1957,7 +1957,7 @@ class MainWindow(QMainWindow):
         self.toggle_card("continue")
 
     def find_words(self) -> None:
-        """/: open inline TopHud search in Canvas Mode (staying in Space with live spotlight dimming,
+        """/: the search in the canvas's lower bar (staying in Space with live spotlight dimming,
         or filtering List), or focus toolbar filter in Classic."""
         if self.workspace_mode == "canvas":
             self.canvas.top_hud.open_search(self.words)
@@ -4587,7 +4587,7 @@ class MainWindow(QMainWindow):
         menu.popup(at)
 
     def jump_needs_you_canvas(self) -> None:
-        """Click on TopHud's red 'needs you' pill: focus the waiting node in Space and open its Preview."""
+        """A click on the top bar's 'needs you': focus the waiting node in Space and open its Preview."""
         snap = self.snap
         if snap is None:
             return
@@ -4663,7 +4663,7 @@ class MainWindow(QMainWindow):
         self.say(f"Copied prompt and focused {session.project} — press Ctrl+V, Enter.", 5)
 
     def open_canvas_physics(self) -> None:
-        """Anchor GraphSpace's TunePopover upward above the floating BottomHud Physics button."""
+        """Anchor GraphSpace's TunePopover upward above the zoom bar's Physics."""
         if self.teams.tuner is None:
             from .spacetune import TunePopover
 

@@ -323,7 +323,7 @@ def test_popover_opens_above_button_when_at_bottom_or_prefer_above(qapp):
     pop = spacetune.TunePopover(owner, DEFAULT)
 
     btn_top = button.mapToGlobal(button.rect().topLeft()).y()
-    # Explicit prefer_above (used by Canvas BottomHud Physics button)
+    # Explicit prefer_above (used by Canvas zoom bar's Physics)
     pop.open_under(button, prefer_above=True)
     assert pop.isVisible() and pop.geometry().bottom() < btn_top
     pop.hide()

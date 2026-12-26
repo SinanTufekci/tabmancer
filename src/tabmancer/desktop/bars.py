@@ -3,7 +3,7 @@ has left (Top.right). Below, Bit's floor: what is ticked and what you can begin 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLineEdit, QWidget
@@ -17,7 +17,6 @@ from .panelparts import Face
 VIEWS = (("space", "Space", " (v)"), ("table", "Table", ""), ("board", "Board", ""), ("live", "Live", " (l)"))
 GREY = "#b8c0d4"  # a head that stands for all of them
 TOP, SIDE, BETWEEN = 10, 12, 10  # from the window's edges; the least between two islands
-FORM = "table"  # how the limits stand: lines, columns or table (being picked)
 
 
 def wide(parts: Sequence[Part]) -> float:
@@ -222,8 +221,9 @@ class Top(Strip):
             self.redo()
 
     def views(self, words: str) -> list[Part]:
+        """words: 'always', 'hover' (the one you are in says its word all the same), 'least' (that one too only so), 'never'."""
         now = "space" if self.mode == "space" else self.list_view
-        parts = [B.icon(key, key, word, lambda key=key: self.pick(key), chosen=key == now, words="always" if key == now else words, gap=2, tip=word + hint)
+        parts = [B.icon(key, key, word, lambda key=key: self.pick(key), chosen=key == now, words="hover" if words in ("least", "never") else "always" if key == now else words, gap=2, tip=word + hint)
                  for key, word, hint in VIEWS]
         if self.mode == "space":
             parts.append(B.shut(self.show_all_space, self._toggle_scope, "Closed sessions in Space: shown, or only the open ones"))
@@ -249,41 +249,29 @@ class Top(Strip):
                                  tip="Continue those stopped at a limit (c)", colour=look.AMBER, words=words))
         return parts
 
-    def limits(self, level: int, open_: bool, form: str = "") -> tuple[list[Part], int]:
-        act, form = self.usage_clicked.emit, form or FORM
-        if not self.rows:
-            return [], 36
-        if form == "table":
-            part, tall = limitpart.in_table(self.rows, level, act, self.account)
-            return [part], tall
-        draw: Callable = limitpart.in_columns if form == "columns" else limitpart.in_lines
-        parts: list[Part] = []
-        for row in self.rows:
-            if parts:
-                parts.append(B.bar(f"bar-{row.name}", 5.0))
-            parts.append(limitpart.part(row, draw, level, act, open_=open_, gap=0 if not parts else 5.0, account=self.account if row.name == "Claude" else ""))
-        return parts, 36
-
     def redo(self) -> None:
         """What fits, from everything to the least: first the limits' blocks go, then the counts' words, the views' words, how
-        many of those that need you show their own face, and a model's own limit that is not near its end. A CLI's name, and
-        which window a share is of, never."""
+        many of those that need you show their own face, a model's own limit that is not near its end, the word of the view you
+        are in; then the CLIs stand under each other, and last goes when a window starts anew. A CLI's name, and which window a
+        share is of, never go."""
         parent = self.parentWidget()
         if parent is None:
             return
         room = self.room - 2 * BETWEEN
         steps = [("always", 5, "always", 0), ("always", 5, "always", 1), ("hover", 5, "always", 1), ("hover", 3, "hover", 1), ("hover", 1, "hover", 1),
-                 ("hover", 1, "hover", 2)]
-        for words, own, tabs, level in steps:
-            left, views, (right, tall) = self.state(words, own), self.views(tabs), self.limits(level, True)
+                 ("hover", 1, "hover", 2), ("hover", 1, "least", 2)]
+        steps = [(*step, False) for step in steps] + [("hover", 3, "always", 0, True), ("hover", 3, "hover", 0, True), ("hover", 1, "hover", 1, True),
+                                                      ("hover", 1, "least", 2, True), ("never", 1, "never", 2, True), ("never", 1, "never", 3, True)]
+        for words, own, tabs, level, piled in steps:
+            left, views = self.state(words, own), self.views(tabs)
+            if tabs == "never":  # no word comes out any more: the tips say them
+                for part in (*left, *views):
+                    part.open = 0.0
+            right = (limitpart.under if piled else limitpart.beside)(self.rows, level, self.usage_clicked.emit, self.account) if self.rows else []
             spare = room - wide(left) - wide(views) - (wide(right) if right else 0)
             if spare >= comes_out(left) + comes_out(views):
                 break
-        else:  # not even so: the limits as a table, the narrowest, and no word comes out (the tips say them)
-            right, tall = self.limits(2, False, "table")
-            for part in (*left, *views):
-                part.open = 0.0
-            spare = 0.0
+        tall = limitpart.tall(self.rows) if right and piled else limitpart.TALL
         if comes_out(right) > spare - comes_out(left) - comes_out(views):
             for part in right:
                 part.open = 0.0

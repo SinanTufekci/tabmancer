@@ -199,7 +199,7 @@ def test_graphspace_distinguishes_live_and_closed_nodes(qapp) -> None:
 
 def test_canvas_demo_shows_mixed_live_and_closed_and_zoom_hud(qapp, tmp_path, monkeypatch) -> None:
     """In the real demo world, All nodes displays both live and closed sessions with clear closed labels,
-    Live only filters to open ones, and ZoomHud (including the Live/Closed legend) fits cleanly."""
+    Live only filters to open ones, and the zoom bar (with the Live/Closed legend) fits cleanly."""
     import time
 
     from tabmancer.desktop import frame
