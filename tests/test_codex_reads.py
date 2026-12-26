@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -702,3 +703,60 @@ def test_an_open_codex_whose_call_is_not_back_in_time_needs_your_ok(home, poll):
     poll.codexes = set()
     today(home, LIVE, said("write it"), {**asks, "timestamp": ago(200)})
     assert poll.again()[LIVE].live_state == "busy"  # closed: nobody waits (exit says it is not open)
+
+
+@pytest.mark.parametrize("text", [
+    "// don't stop\nconst r = await tools.exec_command({cmd:\"pytest -q\"});\n// it's done\ntext(r)",
+    "/* what's new */ await tools.exec_command({cmd:\"pytest -q\"}); /* that's it */"])
+def test_an_apostrophe_in_a_comment_hides_no_call(text):
+    assert (codex._script_action(text), codex._script_seconds(text)) == ("Run pytest -q", (10.0, 1))
+
+
+def test_an_address_in_a_command_is_no_comment():
+    text = 'await tools.exec_command({cmd:"curl https://demo.dev/x"}); await tools.exec_command({cmd:"ls"})'
+    assert codex._script_seconds(text) == (20.0, 2)
+
+
+def test_a_sign_written_in_two_halves_is_whole_again():
+    assert codex._script_action('await tools.exec_command({cmd:"echo \\ud83d\\ude00 ok"})') == "Run echo \U0001f600 ok"
+
+
+# --- which Codex runs, off Windows (the others above are told it) ------------------------------------------
+
+UUID1, UUID2 = "019a1111-2222-7333-8444-555555555555", "019A2222-2222-7333-8444-555555555555"
+RUNS = [
+    ([["/usr/local/bin/codex", "resume", UUID1]], True, {UUID1}),
+    ([["node", "/opt/homebrew/bin/codex", "resume", UUID2]], True, {UUID2.lower()}),
+    ([["/opt/codex/codex"], ["bash", "-lc", "ls"]], True, set()),
+    ([["vim", "codex.md", UUID1], ["node", "server.js", "--name", "codex", UUID1], ["grep", "codex"]], False, set()),
+    ([], False, set())]
+
+
+@pytest.mark.parametrize("rows, runs, named", RUNS)
+@pytest.mark.parametrize("system", ["linux", "darwin"])
+def test_the_codexes_running_and_the_sessions_they_name(tmp_path, monkeypatch, system, rows, runs, named):
+    proc = tmp_path / "proc"
+    for pid, words in enumerate(rows, 100):
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "cmdline").write_bytes(b"\0".join(word.encode() for word in words) + b"\0")
+    (proc / "self").mkdir(parents=True)
+    (proc / "99").mkdir()  # gone while it is looked at
+    table = "".join(" ".join(words) + "\n" for words in rows)
+    monkeypatch.setattr(codex, "_proc_cache", (-1e9, (False, frozenset())))
+    with monkeypatch.context() as there:
+        there.setattr(codex.sys, "platform", system)
+        there.setattr(codex, "Path", lambda path: proc if path == "/proc" else Path(path))
+        there.setattr(codex.subprocess, "run", lambda *_args, **_kw: SimpleNamespace(stdout=table))
+        found = codex._live_codex_processes()
+    assert found == (runs, frozenset(named))
+
+
+def test_no_list_of_processes_is_no_codex(monkeypatch):
+    def none(*_args, **_kwargs):
+        raise FileNotFoundError("ps")
+
+    monkeypatch.setattr(codex, "_proc_cache", (-1e9, (True, frozenset())))
+    with monkeypatch.context() as there:
+        there.setattr(codex.sys, "platform", "darwin")
+        there.setattr(codex.subprocess, "run", none)
+        assert codex._live_codex_processes() == (False, frozenset())
