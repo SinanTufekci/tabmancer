@@ -3888,7 +3888,7 @@ class TeamsSpace(QWidget):
     def feed_cards(self) -> None:
         if self.snap is not None and self.fed is not self.snap:
             self.fed = self.snap
-            self.cards.set(self.snap)
+            self.cards.set(self.snap, self.space.tints)
 
     def cards_shown(self) -> bool:
         return self.stack.currentWidget() is self.cards

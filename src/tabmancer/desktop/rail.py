@@ -428,7 +428,7 @@ class TeamCard(QFrame):
 
     def __init__(self, name: str, accent: str) -> None:
         super().__init__()
-        self.name, self.accent = name, accent
+        self.name, self.accent, self.tint = name, accent, ""
         self.setObjectName("railteam")
         self.setStyleSheet(f"QFrame#railteam {{ background: {look.CARD}; border: 1px solid {look.LINE};"
                            f" border-radius: {look.RADIUS}px; }}")
@@ -451,7 +451,8 @@ class TeamCard(QFrame):
         self.graph.hint = TEAM_HINT  # its clicks go on to the card (mouseReleaseEvent)
         column.addWidget(self.graph)
 
-    def set(self, view: VM.TeamView, state: teams.TeamState | None) -> None:
+    def set(self, view: VM.TeamView, state: teams.TeamState | None, tint: str = "") -> None:
+        """tint: the team's colour in Space, worn by its lead here."""
         words, colour = team_counts(view)
         if words != self.counts.text():
             self.counts.setText(words)
@@ -460,8 +461,8 @@ class TeamCard(QFrame):
         if state is None:
             return
         names = [member.name for member in state.team.members]
-        if names != self.coloured:  # a member joined or left: the colours picked again, as the monitor does
-            self.colours, self.coloured = teamwords.colours(state.team, self.accent), names
+        if (names, tint) != (self.coloured, self.tint):  # a member joined or left: the colours picked again, as the monitor does
+            self.colours, self.coloured, self.tint = teamwords.colours(state.team, tint or look.TEXT), names, tint
         self.graph.set(view, state.said, self.colours)
 
     def mousePressEvent(self, event) -> None:
@@ -486,8 +487,8 @@ class TeamList(QWidget):
         self.column.setContentsMargins(0, 0, 0, 0)
         self.column.setSpacing(6)
 
-    def set(self, snap: DashSnapshot) -> None:
-        views = snap.view.teams
+    def set(self, snap: DashSnapshot, tints: Mapping[str, str] | None = None) -> None:
+        views, tints = snap.view.teams, tints or {}
         if [view.name for view in views] != [card.name for card in self.cards]:
             for card in self.cards:
                 card.hide()
@@ -500,7 +501,7 @@ class TeamList(QWidget):
                 self.column.addWidget(card)
                 self.cards.append(card)
         for card, view in zip(self.cards, views, strict=True):
-            card.set(view, snap.team_states.get(view.name))
+            card.set(view, snap.team_states.get(view.name), tints.get(view.name, ""))
 
     def set_motion(self, mode: str) -> None:
         for card in self.cards:
@@ -531,8 +532,8 @@ class TeamsPanel(QScrollArea):
         column.addStretch(1)
         self.setWidget(inside)
 
-    def set(self, snap: DashSnapshot) -> None:
-        self.teams.set(snap)
+    def set(self, snap: DashSnapshot, tints: Mapping[str, str] | None = None) -> None:
+        self.teams.set(snap, tints)
         self.none.setVisible(not self.teams.cards)
 
 

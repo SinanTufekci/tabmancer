@@ -198,7 +198,7 @@ def test_team_in_space_promotes_start_rest_and_extra_actions(qapp, side):
     side.set_in_space(False)
     side.set(snap, VM.TEAM_CARD + "shop", None, why)
     lead_line = side.crew.lines[0]
-    assert lead_line.face.name == "lead" and lead_line.ink == lead_line.face.tint != ACCENT  # the accent is for what is picked
+    assert lead_line.face.name == "lead" and {line.ink for line in side.crew.lines} == {look.TEXT}  # the face has the colour
     assert side.offered[0] == ("Enter", drawer.TEAM_ENTER_BUTTON)
     assert {k for k, _ in side.offered} >= {"Enter", "s", "a", "g", "Del"}
     primary_list = [b.property("key") for b in side.made if b.property("primary")]

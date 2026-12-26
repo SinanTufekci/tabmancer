@@ -723,16 +723,12 @@ class Drawer(QScrollArea):
     def say_messages(self, snap: DashSnapshot, name: str, state: teams.TeamState, me: str | None = None) -> None:
         """Over Space the lanes are its members' faces, in the team's one colour; beside the table, the table's."""
         faces = {face.name: face for face in self.faces_of(snap, VM.TEAM_CARD + name)}
-        colours, crew = self.colours_of(state, faces), faces if self.in_space else {}
+        # the lead's the team's own, as its face: the window's is for what is picked
+        lead = faces.get(state.team.lead.name) if state.team.lead is not None else None
+        colours, crew = teamwords.colours(state.team, lead.tint if lead is not None else look.TEXT), faces if self.in_space else {}
         if crew:
             colours = {who: crew[who].tint if who in crew else colour for who, colour in colours.items()}
         self.history.set(name, state.said, colours, me=me, faces=crew)
-
-    @staticmethod
-    def colours_of(state: teams.TeamState, faces: Mapping[str, Face]) -> dict[str, str]:
-        """The members' colours; the lead's is the team's own (its face's), not the window's: that is for what is picked."""
-        lead = state.team.lead
-        return teamwords.colours(state.team, faces[lead.name].tint if lead is not None and lead.name in faces else look.TEXT)
 
     def show_team(self, snap: DashSnapshot, name: str, *, in_space: bool | None = None) -> None:
         view = next((team for team in snap.view.teams if team.name == name), None)
@@ -745,7 +741,6 @@ class Drawer(QScrollArea):
         for member in view.members:
             crew.setdefault(member.name, Face(member.name, member.cli, live=member.state not in ("closed", "not-started"),
                                                key=f"{name}/{member.name}"))
-        colours = self.colours_of(state, crew)
         open_now = VM.members_open(state, snap.sessions)  # as the list has them, the count its row goes by
         words = teamwords.team_detail(state, state.tokens(snap.session_tokens), self.accent, open_now)
         self.nothing.hide()
@@ -771,7 +766,7 @@ class Drawer(QScrollArea):
         self.context.setText("")
         self.reply, self.before_rows = None, []
         # who wants something of you
-        lines = [self.crew_line(member, crew[member.name], colours, space_mode) for member in view.members]
+        lines = [self.crew_line(member, crew[member.name], space_mode) for member in view.members]
         self.wanting = [line for line in lines if line.wants]
         self.askers.set(self.wanting, space_mode)
         self.askers_box.setVisible(bool(self.wanting))
@@ -808,7 +803,7 @@ class Drawer(QScrollArea):
         self.foot.hide()
         self.set_extra_actions([])
 
-    def crew_line(self, member: VM.MemberView, face: Face, colours: dict[str, str], space_mode: bool) -> CrewLine:
+    def crew_line(self, member: VM.MemberView, face: Face, space_mode: bool) -> CrewLine:
         """A member's line: its state in Space's colour and as Space or the table says it, its model and tokens, the rest of its facts as far as
         they fit; whole on hover, with the last that was said to or by it."""
         state, colour = state_line(member)
@@ -828,7 +823,7 @@ class Drawer(QScrollArea):
         whole = [f"{member.name}  ·  {teamwords.member_status_words(member)}", "  ·  ".join(told),
                  f"{last.at:%H:%M}  {last.sender} → {last.receiver}: {cut(last.text, 220)}" if last is not None
                  else f"Nothing said to or by {member.name} yet."]
-        return CrewLine(face, look.TEXT if space_mode else colours.get(member.name, look.TEXT), bare(state), colour,
+        return CrewLine(face, look.TEXT, bare(state), colour,
                         "  ·  ".join(brief), "\n".join(whole), wants)
 
     # --- the buttons --------------------------------------------------------------------------------

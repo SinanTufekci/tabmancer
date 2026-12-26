@@ -898,7 +898,7 @@ def test_the_teams_panel_draws_each_team_and_a_click_picks_its_card_and_eases_on
     assert card.graph.compact and card.graph.view == view and not card.grab().isNull()
     graph = card.graph  # measured as the Preview's at the card's width, as high as that asks
     assert graph.panel and graph.height() == graph.heightForWidth(graph.width())
-    assert card.graph.colours == colours(snap.team_states[view.name].team, shown.accent)
+    assert card.graph.colours == colours(snap.team_states[view.name].team, shown.teams.space.tints[view.name])
     assert "a click: its card on the board" in card.toolTip()
     other = next(row for row in shown.rail.projects.rows[1:] if row.name != view.project)
     shown.set_project(other.key)  # the team's card is off the board now
