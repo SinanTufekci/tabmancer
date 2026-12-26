@@ -576,6 +576,7 @@ class MainWindow(QMainWindow):
         self.words = ""  # and words (/)
         self.selected: set[str] = set()  # the sessions ticked (Space), by id
         self.preselected: set[str] = set()  # of those, the ones ticked at the start: open at the last shutdown
+        self.canvas_was = ""  # Space or List, before the last switch
         self.ticked_by_you = False  # one ticked by hand: from then on the ticks are for every key, not for Enter alone
         self.show_hidden = False  # X: the hidden ones listed too
         self.remark: marks.Marks | None = None  # saved while a read was under way: its snapshot gets them too
@@ -1372,6 +1373,11 @@ class MainWindow(QMainWindow):
         self.canvas.layout_huds()
         self.drawer.set_in_space(self.in_canvas_space())
         self.show_pills()
+        before, self.canvas_was = self.canvas_was, mode
+        if mode == "space" and before == "list" and self.snap is not None and (row := self.picked_in_list()):
+            self.row_to_space(row)
+            self.show_pick(self.picked_now() or row)
+            return
         if mode == "list" and self._list_dirty:
             self._sync_list_widget()
         if mode == "list":
@@ -1447,6 +1453,33 @@ class MainWindow(QMainWindow):
         if space.chosen != (head.key if head is not None else None):
             space.chosen = head.key if head is not None else None
             space.redraw()
+
+    def row_to_space(self, key: str) -> None:
+        """From the List to Space with this row picked: its head has the ring there (a team's row: the team in
+        focus). The view stays as it is when that is in sight, and else moves only as far as it must."""
+        space = self.teams.space
+        if key.startswith(VM.TEAM_CARD):
+            team = key[len(VM.TEAM_CARD):]
+            heads = [n for n in space.space.alive() if n.team == team]
+            space.chosen = None
+            if heads and space.focused != team and space.in_view(heads):
+                space.focused, space.fitting = team, False
+                space.redraw()
+            elif space.focused != team:
+                space.focus(team if heads else None)
+            return
+        self.pick_in_space(key)  # with no head there: on none, and every team in view
+        head = space.space.nodes.get(space.chosen) if space.chosen else None
+        if head is None:
+            return
+        if space.focused is not None and space.focused != head.team:
+            if space.in_view([head]):
+                space.focused, space.fitting = None, False
+            else:
+                space.focus(None)
+        elif not space.in_view([head]):
+            space.keep_in_sight(head)
+        space.redraw()
 
     def reveal(self, key: str) -> bool:
         """A session's card or row (or its team's) picked and in view, in the view shown."""

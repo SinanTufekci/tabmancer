@@ -251,3 +251,42 @@ def test_g_on_a_member_is_for_its_team_whatever_team_space_is_on(qapp, window, m
         assert shown.picked_now() == member
     shown.actions_by_key["g"].trigger()
     assert asked == [name]
+
+
+# --- from the List to Space ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["v", "T"])
+def test_the_row_picked_in_the_list_has_the_ring_in_space_and_the_view_stays(qapp, window, key):  # noqa: F811
+    shown, space = in_space(qapp, window)
+    space.snap_still()
+    shown.canvas.set_mode("list")
+    head = next(n for n in space.space.alive() if n.session and not n.team)
+    assert shown.reveal(head.session) and space.in_view([head]) and space.chosen != head.key
+    aim = (space.aim.x, space.aim.y, space.aim.s)
+    shown.toggle_canvas_mode() if key == "v" else shown.actions_by_key["T"].trigger()
+    assert shown.canvas.mode == "space" and space.chosen == head.key and shown.picked_now() == head.session
+    assert shown.drawer.key == head.session and (space.aim.x, space.aim.y, space.aim.s) == aim
+
+
+def test_a_teams_row_is_its_team_in_space(qapp, window):  # noqa: F811
+    shown, space = in_space(qapp, window)
+    shown.canvas.set_mode("list")
+    team = next(iter(shown.snap.team_states))
+    assert shown.reveal(VM.TEAM_CARD + team)
+    shown.toggle_canvas_mode()
+    assert space.focused == team and shown.picked_now() == VM.TEAM_CARD + team == shown.drawer.key
+
+
+def test_a_head_out_of_sight_comes_into_it(qapp, window):  # noqa: F811
+    shown, space = in_space(qapp, window)
+    space.snap_still()
+    head = next(n for n in space.space.alive() if n.session and not n.team)
+    space.fitting = False
+    space.aim.x += 4000
+    space.snap_still()
+    shown.canvas.set_mode("list")
+    assert shown.reveal(head.session) and not space.in_view([head])
+    shown.toggle_canvas_mode()
+    space.snap_still()
+    assert space.chosen == head.key and space.in_view([head])
