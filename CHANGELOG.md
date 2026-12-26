@@ -11,6 +11,12 @@
   The account's address is in the tip of Claude's limits (and in `A`).
 - **`Enter` twice opens a closed team in the List.** The first press says how many sessions that is and, when it was closed for
   long, what it costs; one press opened them all. `Focus in Teams` on a closed team no longer starts it.
+- **Bit speaks in a bubble of its own kind now**, cream and in squares, from its mouth: the face and the name of the session it
+  speaks of, in its team's colour, and what it wants under it. A click on the bubble goes to that session, the pointer
+  holds it, and it stays as long as its words need: 3 seconds for a short answer (it was 7), up to 14 for a long tip. At the taskbar
+  it speaks the same way.
+- **Right-click Bit ▸ Speech** says what it speaks of: sessions that need you, sessions that are done, tips, small talk, and
+  whether it speaks at the taskbar too, where it has a menu of its own now.
 - In Up next a single session's question is white, as everywhere else; it was red, which is for what needs your OK.
 - Space: the minimap no longer covers a team's name.
 

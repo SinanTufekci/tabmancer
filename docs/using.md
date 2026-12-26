@@ -376,7 +376,10 @@ falls to the next floor below. A strip narrower than Bit is a floor for its quie
 does not call or cheer there: it hops to a wider floor first), and one narrower still is none.
 What Bit says, who acts and what a key just did, is a bubble over it (under it when the window's
 top is too near), wherever it stands; who acts when another window does or none does stays in it
-until that changes or a click on Bit puts it away. Drag it with the mouse and let go anywhere: it falls onto the floor below that point, and the next window starts it there. It
+until that changes or a click on Bit puts it away. A bubble about sessions has their faces: a click on it goes to the one
+whose face is under it, and it stays while the pointer is on it. **Right-click Bit ▸ Speech** says what it speaks of:
+sessions that need you, sessions that are done, tips, small talk, and whether it speaks at the taskbar too. Answers to a
+key you just pressed, a limit reached and what went wrong are always said. Drag it with the mouse and let go anywhere: it falls onto the floor below that point, and the next window starts it there. It
 takes a click only on its own pixels, never on the table, the cards or anything else under it:
 a click on Bit makes it hop. When there is news it walks (and hops) to the session: to the
 Sessions panel's floor over its card on the board or its row in the Table or Live view, its
