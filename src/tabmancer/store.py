@@ -96,7 +96,7 @@ def fresh_sessions(known: dict[str, Session], live: dict[str, dict], full: bool)
     longer lists, which is how a session is found closed.
     """
     watched = set(live) | ({sid for sid, s in known.items() if s.exit is Exit.RUNNING} if full else set())
-    multi_profile = len(accounts.claude_profiles()) > 1
+    multi_profile = len(accounts.claude_folders()) > 1
     updates: dict[str, Session] = {}
     for sid in watched:
         old = known.get(sid)
@@ -255,8 +255,8 @@ def kept_git(known: dict[str, gitstate.GitState], states: dict[str, gitstate.Git
 
 
 def _primary_claude_account() -> accounts.Account | None:
-    """First signed-in Claude account across configured claude_accounts profiles, else accounts.claude()."""
-    profiles = accounts.claude_profiles()
+    """The usual Claude Code folder's account, else the first signed in among those claude_accounts names."""
+    profiles = accounts.claude_folders()
     if profiles:
         for prof in profiles:
             found = accounts.claude_for_dir(prof.dir, profile_name=prof.name, color=prof.color)

@@ -381,25 +381,22 @@ def claude_dir() -> Path:
 
 def claude_dirs() -> list[tuple[Path, str]]:
     """Every Claude Code config folder to scan: [(dir, profile_name), ...].
-    Uses config.json 'claude_accounts' when configured, else [(claude_dir(), '')]."""
+    the usual one first, then those config.json 'claude_accounts' names (accounts.claude_folders)."""
     from . import accounts
 
-    profiles = accounts.claude_profiles()
-    if profiles:
-        return [(p.dir, p.name) for p in profiles]
-    return [(claude_dir(), "")]
+    return [(p.dir, p.name) for p in accounts.claude_folders()] or [(claude_dir(), "")]
 
 
 def _tag_account(session: Session) -> None:
-    """Attach configured Claude profile name & dir to a Claude session when claude_accounts is set."""
+    """Attach configured Claude profile name & dir to a Claude session when claude_accounts is set. The usual folder's
+    have no account_dir: Claude Code finds it by itself (accounts.is_usual)."""
     if session.cli != "claude" or not session.path:
         return
     from . import accounts
 
     prof = accounts.profile_for_dir(session.path)
-    if prof is not None:
-        session.account = prof.name
-        session.account_dir = str(prof.dir)
+    session.account = prof.name if prof is not None else ""
+    session.account_dir = str(prof.dir) if prof is not None and not accounts.is_usual(prof.dir) else ""
 
 
 MOST_DAYS = 36500  # how far back --days may look: a hundred years
@@ -1304,7 +1301,7 @@ def live_sessions() -> dict[str, dict]:
     """
     from . import accounts
 
-    profiles = accounts.claude_profiles()
+    profiles = accounts.claude_folders()
     if not profiles:
         entries = _agents_json()
         if entries is None:
@@ -1312,7 +1309,10 @@ def live_sessions() -> dict[str, dict]:
         return _with_moments({entry["sessionId"]: entry for entry in entries})
     merged: dict[str, dict] = {}
     for prof in profiles:
-        entries = _agents_json(config_dir_override=prof.dir)
+        usual = accounts.is_usual(prof.dir)
+        if not usual and not prof.dir.is_dir():
+            continue  # added, not signed in to yet: nothing runs there
+        entries = _agents_json(config_dir_override=None if usual else prof.dir)
         if entries is None:
             entries = _registry_sessions_in(prof.dir)
         for entry in entries:
@@ -1496,11 +1496,15 @@ def find_sessions(days: float = 14, include_all: bool = False, quick: bool = Fal
     for `claude agents --json`; refine with live_sessions() afterwards.
     progress: how many of Claude Code's transcripts are read, of how many, and which one (_read_cached).
     """
+    from . import accounts
+
     cutoff = (datetime.now() - timedelta(days=days)).timestamp()
     paths: list[Path] = []
+    folders = claude_dirs()
     path_account: dict[str, tuple[str, str]] = {}
     seen_real: set[str] = set()
-    for folder, profile_name in claude_dirs():
+    for folder, profile_name in folders:
+        its_dir = "" if accounts.is_usual(folder) else str(folder)
         for path in _glob(folder / "projects", "*/*.jsonl"):
             try:
                 if path.stat().st_mtime < cutoff:
@@ -1512,8 +1516,7 @@ def find_sessions(days: float = 14, include_all: bool = False, quick: bool = Fal
                 continue  # shared across profiles (e.g. NTFS junction): list once
             seen_real.add(real)
             paths.append(path)
-            if profile_name:
-                path_account[str(path)] = (profile_name, str(folder))
+            path_account[str(path)] = (profile_name, its_dir)
     from . import clis, teams
 
     on = clis.enabled()
@@ -1528,7 +1531,7 @@ def find_sessions(days: float = 14, include_all: bool = False, quick: bool = Fal
                 live_query = pool.submit(live_sessions)  # spawns the CLI; overlap it with parsing
                 sessions = _read_cached(paths, progress=progress)
                 live = live_query.result()
-        if path_account:
+        if len(folders) > 1 or folders[0][1]:
             # Stamp profile metadata (even for cached sessions) and deduplicate identical session IDs
             # that were copied between two Claude accounts, keeping the newest copy.
             by_sid: dict[str, Session] = {}

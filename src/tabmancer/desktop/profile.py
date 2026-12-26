@@ -1,5 +1,5 @@
-"""A Claude profile, added or changed: a second Claude Code folder (CLAUDE_CONFIG_DIR) with its own account, its name
-and colour on its sessions, and the folders it is for ('claude_accounts' in config.json). Over the accounts window
+"""A second Claude account beside the first, added or changed: a Claude Code folder of its own (CLAUDE_CONFIG_DIR), its
+name and colour on its sessions, and the projects it is for ('claude_accounts' in config.json). Over the accounts window
 (signin.py), which saves it."""
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from .graphspace import _ACCOUNT_FALLBACKS, LONE_TINTS, clip, tone
 from .house import Act, Card, Face, Field, House, box, entry, head, page, say
 
 PROFILE_COLORS = ("#8B5CF6", "#F97316", "#10B981", "#3B82F6", "#EC4899")
-FOLDER_ABOUT = "Claude Code calls it CLAUDE_CONFIG_DIR."
+FOLDER_ABOUT = "It need not be there yet. Claude Code calls it CLAUDE_CONFIG_DIR."
 ONLY_ABOUT = "A folder a line; anywhere else tabmancer warns you. Empty: any project."
 KEYS = "Tab next · ←→ colour"
 COLOUR_ABOUT = "Any hex colour. Empty: tabmancer picks one."
@@ -123,8 +123,8 @@ class ProfileDialog(House):
 
     def __init__(self, parent: QWidget, accent: str, profile: ClaudeProfile | None = None,
                  existing: list[ClaudeProfile] | None = None) -> None:
-        super().__init__(parent, f"Edit {profile.name}" if profile is not None else "Add a Claude profile",
-                         "a second Claude Code folder, with its own account", bit="box", wide=640, accent=accent)
+        super().__init__(parent, f"Edit {profile.name}" if profile is not None else "Add a second account",
+                         "in a Claude Code folder of its own", bit="box", wide=640, accent=accent)
         self.editing, self.existing = profile, list(existing or [])
         self.result_profile: ClaudeProfile | None = None
         self.name_input = entry(profile.name if profile is not None else "", "Work, Personal …", accent=accent)
@@ -146,7 +146,7 @@ class ProfileDialog(House):
         looks = self.add(Card("Its sessions in Space"))
         self.shown = looks.add(Shown())
         self.cancel_btn = self.act("Cancel", "Esc", do=self.reject)
-        self.save_btn = self.act("Save" if profile is not None else "Add profile", "Enter", "start", do=self.save)
+        self.save_btn = self.act("Save" if profile is not None else "Add", "Enter", "start", do=self.save)
         self.swatches.changed.connect(self.color_input.setText)
         for box_ in (self.name_input, self.dir_input, self.color_input, self.allowed_input):
             box_.textChanged.connect(self.draw)
@@ -157,7 +157,7 @@ class ProfileDialog(House):
         self.name_input.setFocus()
 
     def taken(self) -> str:
-        """The profile that has this folder already."""
+        """The one that has this folder already."""
         raw = self.dir_input.text().strip()
         if not raw:
             return ""
@@ -180,7 +180,7 @@ class ProfileDialog(House):
         self.swatches.show_value(colour)
         self.shown.show_one(name, "" if bad else colour)
         if taken:
-            self.where.wrong(f"The profile {taken} has this folder already.")
+            self.where.wrong(f"{taken} has this folder already.")
         else:
             self.where.say(FOLDER_ABOUT)
         if bad:

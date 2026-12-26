@@ -56,30 +56,13 @@ session to finish, asked for in both, is handed over once.
 
 ### Another account
 
-`A` (or a click on the account in the top bar) lists the Claude accounts you have used, with
-their plans, and lets you configure or switch between multiple **Claude Code account profiles**
-(`claude_accounts` in `config.json`):
+`A` (or a click on the account in the top bar) lists the Claude accounts you have used, with their
+plans. There are two ways to use more than one.
 
-```json
-{
-  "claude_accounts": [
-    {"name": "Personal", "dir": "~/.claude", "color": "#d97757"},
-    {"name": "Work", "dir": "~/.claude-work", "color": "#58a6ff", "allowed_folders": ["~/work"]}
-  ]
-}
-```
-
-The profiles have a list of their own in `A`: `Tab` goes there, `Enter` or `E` edits the one you are on,
-`+` adds one, and `R` twice removes it (its folder stays; `Ctrl+Z` brings the profile back).
-
-Each profile can define `name`, `dir` (passed as `CLAUDE_CONFIG_DIR`), optional `color`, and
-optional `allowed_folders` guardrails: if you open or resume a session whose folder is outside a
-profile's `allowed_folders`, tabmancer warns you before launching. Each profile tracks its own
-live quota bars (`session` / `week`), and sessions can be resumed directly under another profile
-(cross-account resume) without signing out. Enter on an unconfigured account opens Claude Code's
-own sign-in in a new tab (`claude auth login --email`). Its page signs in whichever claude.ai
-account the browser is signed in to (the email is only filled in), so for the account you are on `A`
-says where its page opens, and `←`/`→` or a click picks another place:
+**Switch account: one at a time.** Pick an account and press `Enter`: Claude Code's own sign-in opens
+in a new tab (`claude auth login --email`), and your sessions go on with that account. The sign-in page
+takes whichever claude.ai account the browser is signed in to (the email is only filled in), so `A` says
+where the page opens, and `←`/`→` or a click picks another place:
 
 - **A browser profile** (Chrome, Edge, Brave, Chromium) that is signed in to that account:
   one click on Authorize finishes it. An account opens in the profile that syncs with the
@@ -100,6 +83,32 @@ go on at once.
 Sign in with another account in a session stopped at a limit (`/login` in it) and it says
 `◐ signed in again`: `c` continues it now, and if it was waiting for its limit to lift it goes
 on right away.
+
+**Two accounts at once.** Only if you want two working side by side, say one for work and one of your
+own. The second one gets a Claude Code folder of its own (Claude Code calls it `CLAUDE_CONFIG_DIR`):
+
+1. In `A`, `+` adds it: a name, a folder such as `~/.claude-work` (it need not be there yet) and a colour.
+2. `Tab` to it and press `S`: Claude Code's sign-in opens for that folder. Your usual account stays as it is.
+3. Start its new sessions in a terminal with the line `A` shows under it. tabmancer's own **New** opens
+   sessions on your usual account only.
+
+Its sessions stand in the same list with their name and colour, its limits beside yours, and each session
+goes on with its own account. **Resume on account…**, in a closed session's menu, continues it on the
+other one (its conversation is copied there). `Enter` or `E` edits the one you are on, and `R` twice takes
+it out of the list; its folder stays, and `Ctrl+Z` brings it back.
+
+With folders under **Only for**, tabmancer warns you before a session from anywhere else opens on that
+account. It is all kept in `config.json`; your usual folder needs no entry, and may have one for a name
+and a colour:
+
+```json
+{
+  "claude_accounts": [
+    {"name": "Personal", "dir": "~/.claude", "color": "#d97757"},
+    {"name": "Work", "dir": "~/.claude-work", "color": "#58a6ff", "allowed_folders": ["~/work"]}
+  ]
+}
+```
 
 An account is a Claude account in one organisation: the same email in your personal plan and
 in a Team is two accounts, listed with the organisation's name. Limits are per account, and

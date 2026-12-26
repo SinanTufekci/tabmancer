@@ -29,10 +29,10 @@
   minutes; that is a local command, not a model call. With Codex on, its limits show too.
   Beside them, the account each is signed in with and its plan (`you@example.com · Max 5x`),
   read from the CLIs' own files: after a `/login` with another account, the bar says so
-  within seconds. `A` switches to another of your accounts (or configured `claude_accounts`
-  profiles in `config.json`, with optional `color` and `allowed_folders` guardrails), showing
-  per-account quota bars and supporting cross-account resume without signing out. When a project
-  is outside a profile's `allowed_folders`, tabmancer warns before launching.
+  within seconds. `A` switches to another of your accounts, or keeps two side by side: the second
+  in a Claude Code folder of its own, its sessions in the same list, its limits beside yours, and a
+  closed session can go on with the other one. An account can be kept for some folders only:
+  tabmancer warns before a session from anywhere else opens on it.
   An account is one email in one organisation (personal and a Team seat are two), and each
   keeps its own limits: `A` shows how the others stood when last read, and at a limit Bit
   says whether another account has room.

@@ -1599,8 +1599,8 @@ class MainWindow(QMainWindow):
         extras: list[tuple[str, str, str]] = []
         session = self.snap.sessions.get(key) if self.snap is not None and key else None
         if session is not None:
-            if session.cli == "claude" and session.status is not Status.RUNNING and len(accounts.claude_profiles()) >= 2:
-                extras.append(("resume_account", "Resume on account…", "Open this session with a specific Claude account profile"))
+            if session.cli == "claude" and session.status is not Status.RUNNING and len(accounts.claude_folders()) >= 2:
+                extras.append(("resume_account", "Resume on account…", "Go on with this session on another of your Claude accounts"))
             cross_target = "agy" if session.cli == "claude" else "claude" if session.cli == "agy" else ""
             if cross_target and cross_target in clis.enabled() and clis.installed(cross_target) and self.why_not("h") is None:
                 lbl = clis.CLIS[cross_target].label
@@ -1626,7 +1626,7 @@ class MainWindow(QMainWindow):
             self.wake_member(session.session_id)
             return
         if action_id == "resume_account":
-            profiles = accounts.claude_profiles()
+            profiles = accounts.claude_folders()
             if len(profiles) < 2:
                 return
             menu = actmenu.Menu(self)
@@ -1635,8 +1635,8 @@ class MainWindow(QMainWindow):
 
     def account_acts(self, menu: actmenu.Menu, session: Session, profiles: list[accounts.ClaudeProfile]) -> None:
         for prof in profiles:
-            own = bool(session.account) and session.account.casefold() == prof.name.casefold()
-            menu.act(f"{actmenu.TICKED if own else ''}{prof.name}", partial(self.resume_on_account, session, prof),
+            own, name = session.account.casefold() == prof.name.casefold(), accountwords.folder_name(prof)
+            menu.act(f"{actmenu.TICKED if own else ''}{name[0].upper()}{name[1:]}", partial(self.resume_on_account, session, prof),
                      tip=actions.resume_account_warning(session, prof) or "")
 
     def _double_click_open(self, key: str) -> None:
@@ -1738,7 +1738,7 @@ class MainWindow(QMainWindow):
         if session is not None:
             self.job_acts(menu, session)
         if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
-            profiles = accounts.claude_profiles()
+            profiles = accounts.claude_folders()
             if len(profiles) >= 2:
                 self.account_acts(menu.sub("Resume on account", "resume"), session, profiles)
         if session is not None:
@@ -2146,7 +2146,7 @@ class MainWindow(QMainWindow):
                      if any(s is not None and s.session_id == key for s in state.sessions.values())), None)
 
     def resume_on_account(self, session: Session, profile: accounts.ClaudeProfile) -> None:
-        """Resume/open a closed Claude session on a specific configured Claude account profile."""
+        """Resume/open a closed Claude session on one of the Claude Code folders (accounts.claude_folders)."""
         snap = self.snap
         if snap is None:
             return
@@ -2161,7 +2161,7 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.opener.open_on_account(session, profile, snap)
-        self.say(f"Opening on {profile.name}…", 4)
+        self.say(f"Opening on {accountwords.folder_name(profile)}…", 4)
 
     def handover_to_cli(self, session: Session, target_cli: str) -> None:
         """One-click cross-CLI handover (e.g. Claude -> Antigravity or Antigravity -> Claude)."""
@@ -3272,15 +3272,16 @@ class MainWindow(QMainWindow):
         stopped = sum(1 for s in snap.sessions.values() if VM.at_limit(s)) if snap is not None and "c" in HERE else 0
         asked = AccountsDialog(self, shown, stopped, self.accent)
         asked.chosen.connect(self.signin.sign_in)
+        asked.folder_chosen.connect(self.signin.sign_in)
         asked.profiles_changed.connect(self.profiles_changed)
         asked.open()
 
     def profiles_changed(self) -> None:
-        """Claude config-dir profiles changed in AccountsDialog: relist sessions & re-read quotas."""
+        """The Claude Code folders changed in AccountsDialog: relist sessions & re-read quotas."""
         self.store.relist()
         self.store.read_limits_again()
         self.poll()
-        self.say("Updated Claude account profiles — refreshing sessions and quotas.", 4)
+        self.say("Claude accounts changed: reading sessions and limits again.", 4)
 
     def next_waiting(self) -> None:
         """j: the next open session that needs you, else the next one waiting for you: picked in the list

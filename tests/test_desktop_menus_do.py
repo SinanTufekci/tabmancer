@@ -190,16 +190,16 @@ def test_the_menu_is_about_the_picked_one_as_it_is_now(listed):
 def test_with_two_accounts_a_closed_claude_one_can_open_on_either_and_its_own_is_ticked(listed, monkeypatch, tmp_path):
     if listed.shown.view == "live":
         pytest.skip("no closed one in Live")
-    both = [accounts.ClaudeProfile(name, str(tmp_path / name)) for name in ("Home", "Work & co")]
+    both = [accounts.ClaudeProfile("Work & co", tmp_path / "work")]  # one added: the usual one is there anyway
     monkeypatch.setattr(accounts, "claude_profiles", lambda: both)
-    taking(listed.shown, dataclasses.replace(listed.shown.snap.sessions["web-app"], account="Home"))
+    taking(listed.shown, dataclasses.replace(listed.shown.snap.sessions["web-app"], account=""))
     asked = []
     monkeypatch.setattr(listed.shown, "resume_on_account", lambda session, prof, *_: asked.append((session.session_id, prof.name)))
     said = {words for words in offers(listed.menu("web-app")) if " > " in words}
-    assert said == {"Resume on account > ✓ Home", "Resume on account > Work & co"}
+    assert said == {"Resume on account > ✓ Your usual account", "Resume on account > Work & co"}
     for words in sorted(said):
         run(listed.menu("web-app"), words)
-    assert asked == [("web-app", "Work & co"), ("web-app", "Home")]
+    assert sorted(asked) == [("web-app", ""), ("web-app", "Work & co")]
     assert not any(" > " in words for words in offers(listed.menu("cli-tool")))  # at work: it is on its own already
 
 
