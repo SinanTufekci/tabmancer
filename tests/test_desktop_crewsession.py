@@ -19,6 +19,8 @@ from tabmancer import picks
 from tabmancer.desktop import crewsession, look
 from tabmancer.desktop.crewsession import MORE, Segments, SessionCard
 
+look.fonts_for_offscreen()
+
 K = Qt.Key
 
 

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication, QPlainTextEdit, QVBoxLayout, QWidget
 from tabmancer import agy, clis, picks, teams
 from tabmancer.desktop import crewcards, look
 
+look.fonts_for_offscreen()
 K = Qt.Key
 TEXT = "lead: hands out the work @opus @high\napi: the endpoints [src/api] @sonnet\nui: the screens @agy"
 
