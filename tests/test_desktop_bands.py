@@ -3,6 +3,7 @@ be continued beside them; on made-up sessions. Skipped without the desktop extra
 
 import importlib
 import os
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -18,7 +19,7 @@ from test_desktop_board import made, qapp, running, world  # noqa: F401
 
 from tabmancer import viewmodel as VM
 from tabmancer.asking import Asking, Option, Question
-from tabmancer.desktop import banddraw, bands, listmotion, table
+from tabmancer.desktop import banddraw, bands, listdraw, listmotion, table
 from tabmancer.sessions import INPUT_NEEDED
 
 LEFT, SHOP = Qt.MouseButton.LeftButton, "team:shop"
@@ -210,6 +211,54 @@ def test_a_member_that_comes_to_wait_for_you_walks_over_and_the_bands_glide(show
     snap.team_states["shop"].sessions["api"].live_state = "busy"
     shown.set(snap)
     assert pane.glide is None  # there at once
+
+
+def ago(minutes: int) -> datetime:
+    return datetime.now() - timedelta(minutes=minutes, seconds=5)
+
+
+def words_of(shown) -> list[str]:
+    """What is written in the bands across, as it is drawn."""
+    said, real = [], listdraw.say
+
+    def say(p, x, mid, words, *rest, **more):
+        said.append(words)
+        return real(p, x, mid, words, *rest, **more)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(listdraw, "say", say)
+        patch.setattr(banddraw, "say", say)
+        shown.across.redraw()
+        shown.across.grab()
+    return said
+
+
+def test_each_that_waits_says_how_long_it_has_and_the_longest_stands_first(shown_bands):
+    snap = a_world(running("long", "idle", title="Waits longest", since=ago(50)), running("old", "blocked", title="Needs", since=ago(25)))
+    snap.sessions["asks"].since, snap.sessions["waits"].since, snap.sessions["busy"].since = ago(3), ago(12), ago(77)
+    crew = snap.team_states["shop"].sessions
+    crew["lead"].live_state = crew["api"].live_state = "blocked"
+    crew["lead"].since, crew["api"].since = ago(4), ago(15)
+    shown = shown_bands(snap)
+    assert keys_of(shown)["across"] == ["old", SHOP, "asks", "long", "waits", "busy"]
+    assert shown.keys()[:5] == ["old", SHOP, "asks", "long", "waits"]  # the keys go as they are drawn
+    band = next(band for band in shown.across.bands if band.key == SHOP)
+    assert [head.name for head in band.row.heads[:2]] == ["api", "lead"] and seat_of(shown, "api-1").at.y() < seat_of(shown, "lead-1").at.y()
+    assert [words for words in words_of(shown) if words.startswith("· ")] == ["· 25m", "· 15m", "· 4m", "· 3m", "· 50m", "· 12m"]
+    assert "api: " in band.tip and " · 15m" in band.tip and " · 12m · " in shown.cards["waits"].tip
+    snap.sessions["waits"].since = ago(0)
+    shown.set(snap)
+    assert "· 12m" not in words_of(shown) and "· 0m" not in words_of(shown)
+
+
+def test_a_minute_more_draws_only_the_bands_it_is_about(shown_bands):
+    snap = a_world()
+    snap.sessions["waits"].since = ago(12)
+    shown = shown_bands(snap)
+    shown.grab()
+    snap.sessions["waits"].since = ago(13)
+    shown.set(snap)
+    assert shown.across.stale == {"waits"} and shown.across.glide is None
 
 
 def test_a_reading_that_says_nothing_new_draws_nothing_and_a_beat_only_faces(shown_bands, qapp):  # noqa: F811

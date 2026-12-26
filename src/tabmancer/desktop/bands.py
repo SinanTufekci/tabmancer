@@ -38,6 +38,15 @@ TITLES = {"waiting": "Waiting for you", "open": "Open now", "continue": "To cont
 INKS = (("need", look.RED), ("your turn", look.GREEN), ("working", look.BLUE))  # a heading's words that have a colour
 
 
+def in_turn(one: tuple[listrows.Head, Session]) -> tuple[int, float]:
+    """Sorts those that wait: what wants the most of you first, and of those that want the same the one that has longest."""
+    return listrows.RANK[one[0].state], VM.in_turn(one[1])[1]
+
+
+def after(since: str) -> str:
+    return f" · {since}" if since else ""
+
+
 def made(listing: rowwords.Listing, lane: VM.Lane, snap: DashSnapshot, asked: Mapping[str, Asking],
          team_tint: Callable[[str], str], ticked: Collection[str]) -> list[Band]:
     """A lane's bands, in its order."""
@@ -50,13 +59,18 @@ def made(listing: rowwords.Listing, lane: VM.Lane, snap: DashSnapshot, asked: Ma
                 continue
             key = rowwords.TEAM_ROW + team.name
             row = listrows.team_row(listing, key, rowwords.row(listing, key, None).cells, asked)
-            says = {head.session: second for head, session in listrows.crew_of(listing, team.name)
-                    if session is not None and head.opened and head.state in D.CALLS
-                    and (second := listrows.second_of(session, head.state, asked.get(head.session))) is not None}
+            calls = sorted(((head, session) for head, session in listrows.crew_of(listing, team.name)
+                            if session is not None and head.opened and head.state in D.CALLS), key=in_turn)
+            says = {head.session: second for head, session in calls
+                    if (second := listrows.second_of(session, head.state, asked.get(head.session))) is not None}
+            since = {head.session: VM.waited(session) for head, session in calls}
+            first = tuple(head for head, _ in calls)
+            row = replace(row, heads=(*first, *(head for head in row.heads if head not in first)))
             goal = team.goal or "no goal written"
-            tip = "\n".join([f"team {team.name}: {goal}", *(f"{'★ ' if m.lead else ''}{m.name}: {m.label}" for m in team.members)])
+            tip = "\n".join([f"team {team.name}: {goal}", *(f"{'★ ' if m.lead else ''}{m.name}: {m.label}{after(since.get(m.session or '', ''))}" for m in team.members)])
             out.append(Band(item, row, goal, team.project, team_tint(team.name), f"{team.open} of {len(team.members)} open",
                             pinned=any(m.session in snap.pinned for m in team.members), says=says,
+                            since=since, began=in_turn(calls[0])[1] if calls else 0.0,
                             tick=board.tick_mark(VM.members_closed(state, snap.sessions), ticked), tip=tip))
             continue
         view, session = views.get(item), snap.sessions.get(item)
@@ -66,9 +80,9 @@ def made(listing: rowwords.Listing, lane: VM.Lane, snap: DashSnapshot, asked: Ma
         row = listrows.session_row(listing, item, session, rowwords.row(listing, item, session).cells, asked.get(item))
         out.append(Band(item, row, f"hidden · {title}" if view.hidden else title, view.project, project_tint(session),
                         marks=("±" if git.get("changed") else "") + ("↑" if git.get("ahead") else ""), pinned=view.pinned,
-                        tick="✓" if item in ticked else "",
+                        tick="✓" if item in ticked else "", began=VM.in_turn(session)[1],
                         armed=f"▶ at {VM.lifts(view.armed)}" if view.armed is not None else "▶ hand over" if view.queued else "",
-                        tip="\n".join(part for part in (title, f"{row.status} · {view.project}", view.folder) if part)))
+                        tip="\n".join(part for part in (title, f"{row.status}{after(row.since)} · {view.project}", view.folder) if part)))
     return out
 
 
@@ -704,8 +718,8 @@ class Bands(board.Board):
         for lane in self.lanes:
             lane.folded = lane.folded and lane.key not in self.opened
             bands = made(listing, lane, snap, self.asked, self.tint_of_team, self.ticked)
-            if lane.key == "waiting":  # what needs an OK or an answer before a turn that is over; pinned ones before all
-                bands.sort(key=lambda band: (not band.pinned, listrows.RANK[band.row.state]))
+            if lane.key == "waiting":  # what needs an OK or an answer before a turn that is over, the longest first; pinned before all
+                bands.sort(key=lambda band: (not band.pinned, listrows.RANK[band.row.state], band.began))
             by_lane[lane.key] = bands
         self.cards = {band.key: band for bands in by_lane.values() for band in bands}
         for pane in self.panes.values():

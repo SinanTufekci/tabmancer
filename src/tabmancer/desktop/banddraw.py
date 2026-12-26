@@ -43,7 +43,9 @@ class Band:
     tick: str = ""  # ✓ ticked, – some of a team's
     armed: str = ""  # what it will do by itself: goes on at a time, is handed over
     tip: str = ""
-    says: Mapping[str, Second] = field(default_factory=dict)  # a team's: the second lines of those that wait, by session
+    says: Mapping[str, Second] = field(default_factory=dict)  # a team's: the second lines of those that wait, by session...
+    since: Mapping[str, str] = field(default_factory=dict)  # ...and how long each has (Row.since)
+    began: float = 0.0  # when the first of those that want the most of you began to (VM.in_turn)
 
     @property
     def team(self) -> bool:
@@ -303,9 +305,10 @@ def _team(p: QPainter, band: Band, y: float, at: Places, member: str, stands: St
         top = y + down
         after = x + say(p, x, top + 10, head.name, look.ACCENT if head.session == member else look.TEXT, MEMBER, room * 0.5) + 9
         if head.state == "waiting":
-            say(p, after, top + 10, SAYS[head.state], HUE[head.state], STATUS_BOLD, x + room - after)
+            after += say(p, after, top + 10, SAYS[head.state], HUE[head.state], STATUS_BOLD, x + room - after) + 5
         else:
-            loud(p, after, top + 10, SAYS[head.state], head.state)
+            after = loud(p, after, top + 10, SAYS[head.state], head.state) - 4
+        listdraw.how_long(p, band.since.get(head.session, ""), after, top + 10, x + room)
         second = band.says.get(head.session)
         if second is not None and second.kind == "asks":
             question(p, x, top + 29, second, room, stands, head.session)
@@ -333,6 +336,8 @@ def _lone(p: QPainter, band: Band, y: float, at: Places, stands: Stands) -> None
     say(p, x, y + 16, band.title, look.TEXT, TITLE if row.state in CALLS else PLAIN, room)
     if row.state in ("needs", "asks"):
         after = loud(p, x, y + 40, row.status, row.state)
+        long = listdraw.how_long(p, row.since, after - 4, y + 40, x + room)
+        after += long + 5 if long else 0
         if row.second is not None and row.second.kind == "asks":
             question(p, x, y + 61, row.second, at.waiting[1] - WORDS_X - 4, stands, row.key)
             return
@@ -340,6 +345,8 @@ def _lone(p: QPainter, band: Band, y: float, at: Places, stands: Stands) -> None
     else:
         down = y + 34
         after = x + say(p, x, down, row.status, HUE[row.state], STATUS_BOLD, room) + 9
+        long = listdraw.how_long(p, row.since, after - 4, down, x + room)
+        after += long + 5 if long else 0
     if band.armed:
         after += say(p, after, down, band.armed, look.TEXT, listdraw.STATUS, x + room - after) + 9
     if row.second is not None:
