@@ -98,7 +98,8 @@
 - **`Esc` keeps what you typed** in New session and New team, with the ticks and picks, until you start it or close tabmancer.
 - `d` on a workspace asks for a second press, as everywhere else.
 - **A key held down is one press.** Where `x`, `d` or `h` waits for a second one, holding it closed a team's tabs, took a member
-  off or handed the whole team over by itself.
+  off or handed the whole team over by itself. In the New window `Del` held down took every member out, and `Ctrl+L` forgot
+  a kept line-up.
 - The New window, the limit's, the workspaces' and a team's handover fit a small screen: the middle scrolls, the title
   and the buttons stand.
 - The limit's button names what it does (`Continue 2 when it lifts`), Clean up says that it moves, a note at the foot of the New
@@ -109,6 +110,9 @@
   needs you: it climbs up and calls, with a card. Once each it tells that all are done, that a limit was reached and when it
   lifts, and that your week is ready. At night it sleeps there. `Settings ▸ Names at the taskbar` lets the card say who and what for;
   it is off at first, and then no name stands over your other programs.
+- **There is one Bit.** While a small window, Wrapped, the tour, an update or the taskbar has it, it is not in the window too;
+  after the taskbar it comes up from below by jetpack to where it stood. It gets sooner to a session that needs you, and
+  in the List it stands under that one's face, where it went to the row's far end.
 - **The Quick Tour is five short cards with a small moving picture each.** Four of the five had cut their last line.
 - The menus and `Ctrl+K` name each key by words that stand alone (`Find by project, title or anything said`, where it said
   `Find by project`). The `?` list has the window's own keys too: `Ctrl+K`, `v`, `[`.
