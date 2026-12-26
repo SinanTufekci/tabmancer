@@ -461,9 +461,11 @@ def test_closing_with_handovers_queued_here_asks_first_and_keeps_them_unless_clo
         shown.close()
         shown.close()  # asked once, however often
         asked = close_dialog_of(shown)
-        assert handoverwords.queued_on_closing(1) in asked.question.text()
-        assert shown.front.who(busy) in asked.names.text() and asked.focusWidget() is asked.keep
-        QTest.keyClick(asked.focusWidget(), key)
+        assert asked.about.text() == "1 handover waits here" and "nothing hands it over" in asked.now.text()
+        (line,) = asked.rows.lines()
+        assert line.cells[0].words == shown.front.who(busy) and line.cells[1] == busy.title and line.face is not None
+        assert line.cells[2].words == "working" and not asked.rows.hasFocus()
+        QTest.keyClick(asked, key)
         qapp.processEvents()
         assert not asked.isVisible() and shown.isVisible()
         assert shown.engine.state.queued == {busy.session_id: "transcript"}
@@ -471,6 +473,22 @@ def test_closing_with_handovers_queued_here_asks_first_and_keeps_them_unless_clo
     close_dialog_of(shown).leave.click()
     qapp.processEvents()
     assert not shown.isVisible() and not shown.engine.state.queued and actions.read_queued() == {}
+
+
+def test_a_members_handover_waiting_is_told_by_its_part_and_an_unknown_one_by_its_id(qapp, window):
+    shown = window()
+    read(qapp, shown)
+    state = next(iter(shown.snap.team_states.values()))
+    member = next(m for m in state.team.members if not m.lead and state.sessions.get(m.name))
+    sid = state.sessions[member.name].session_id
+    shown.engine.state.queued.update({sid: "self", "gone-0123456789": "self"})
+    shown.ask_to_close()
+    asked = close_dialog_of(shown)
+    first, second = asked.rows.lines()
+    assert member.name in first.cells[0].words and first.cells[1] == member.focus and first.face.key.endswith(f"/{member.name}")
+    assert second.cells[0].words == "gone-012" and second.face is None and "2 handovers" in asked.about.text()
+    shown.engine.state.queued.clear()
+    asked.reject()
 
 
 def test_closing_anyway_while_another_window_saves_the_queue_waits_only_a_moment(qapp, window, monkeypatch):

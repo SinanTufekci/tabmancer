@@ -157,7 +157,7 @@ from .backgrounds import OPEN, BackgroundDialog, Jobs
 from .board import TITLES, Board, title_of
 from .cleanup import CleanupDialog
 from .clisettings import CliSettingsDialog
-from .closing import CloseDialog
+from .closing import CloseDialog, waits
 from .columns import Columns
 from .crewcards import Head
 from .dockhead import DockHead
@@ -4621,12 +4621,24 @@ class MainWindow(QMainWindow):
         """The handovers queued here, by name: closed anyway (accepted), they are dropped; else nothing changes."""
         if any(asked.isVisible() for asked in self.findChildren(CloseDialog)):
             return  # asked already
-        sessions = self.engine.state.sessions
-        names = [self.front.who(sessions[sid]) if sid in sessions else sid[:8] for sid in self.engine.state.queued]
-        asked = CloseDialog(self, names, self.accent)
+        sessions, snap = self.engine.state.sessions, self.snap
+        waiting = []
+        for sid in self.engine.state.queued:
+            session = sessions.get(sid)
+            face = next(iter(panelpeople.faces_for(self.teams.space, snap, sid)), None) if snap is not None else None
+            waiting.append(waits(sid, self.front.who(session) if session else sid[:8], self.about(sid), face))
+        asked = CloseDialog(self, waiting, self.accent)
         asked.accepted.connect(self.close_anyway)
         asked.rejected.connect(self.stay)
         asked.open()
+
+    def about(self, sid: str) -> str:
+        """What a session is about in a few words: a member's part in its team, else its title."""
+        session = self.engine.state.sessions.get(sid)
+        team, name = self.front.members.get(sid, ("", ""))
+        state = self.snap.team_states.get(team) if self.snap is not None else None
+        part = next((m.focus for m in state.team.members if m.name == name), "") if state is not None else ""
+        return part or (session.title if session is not None else "")
 
     def close_anyway(self) -> None:
         """The handovers queued here dropped, the other dashboards told (they showed them queued), and closed. On

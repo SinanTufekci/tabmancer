@@ -98,13 +98,6 @@ QUEUED_WHY = ("Each is handed over by the window that queued it, once its sessio
               "hands them over. The sessions stay as they are.")
 
 
-def queued_on_closing(count: int) -> str:
-    """Asked on closing a window with handovers queued in it (h on sessions at work): they go with it."""
-    many = count != 1
-    return (f"{count} handover{'s' if many else ''} {'are' if many else 'is'} queued here: closing drops "
-            f"{'them' if many else 'it'}. Close anyway?")
-
-
 def queued_on_quit(count: int, key: str) -> Note:
     """Said on the terminal's first quit key (q, Ctrl+Q, Esc) with handovers queued in it: they go with it,
     and the same key again quits (app.QUIT_AGAIN_SECONDS)."""

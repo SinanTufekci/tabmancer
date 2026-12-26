@@ -94,9 +94,10 @@ def test_bits_bubble_and_a_forms_card_title_are_in_the_ui_family(qapp):
 
 
 def test_a_dialogs_words_are_in_the_ui_family_its_keys_and_emails_in_mono_on_the_windows_ground(qapp):
-    from PySide6.QtWidgets import QPushButton, QWidget
+    from PySide6.QtWidgets import QWidget
 
-    from tabmancer.desktop.closing import CloseDialog
+    from tabmancer.desktop.closing import CloseDialog, waits
+    from tabmancer.desktop.house import Act
 
     assert look.mono_family() in look.span("C:/work", mono=True) and look.mono_family() not in look.span("Close")
     assert look.mono_family() in look.styled("[x]", mono=True) and look.mono_family() not in look.styled("[x]")
@@ -105,8 +106,8 @@ def test_a_dialogs_words_are_in_the_ui_family_its_keys_and_emails_in_mono_on_the
     keys = formparts.keys_html([("Enter", "save")])
     assert keys.count(look.mono_family()) == 1 and keys.index(look.mono_family()) < keys.index("Enter")
     parent = QWidget()
-    asked = CloseDialog(parent, ["shop · api"], "#d97757")
-    assert {button.font().family() for button in asked.findChildren(QPushButton)} == {look.ui_family()}
+    asked = CloseDialog(parent, [waits("a", "shop · api")], "#d97757")
+    assert {word.font().family() for word in (asked.title, asked.now)} == {look.ui_family()} and len(asked.findChildren(Act)) == 2
     assert f"background:{look.GROUND}" in asked.styleSheet()  # the window's ground, as its cards stand on
     card = formparts.Card("Model")
     assert f"background: {look.CARD}; border: 1px solid {look.LINE}" in card.styleSheet()  # Obsidian hairline card
