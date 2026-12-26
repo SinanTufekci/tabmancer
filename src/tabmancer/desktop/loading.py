@@ -19,7 +19,7 @@ from collections import deque
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF, QRegion
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QRegion
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .. import bitart, bitmoves
@@ -243,8 +243,6 @@ class Loading(QWidget):
         self.hues: list[str] = []  # the projects read, the last one last
         self.hue, self.hue_since = LONE_TINT, -1e9
         self.in_at: float | None = None  # when the list was in
-        self.top_was: tuple[QRect, QPixmap] | None = None
-        self.top_now: tuple[QRect, QPixmap] | None = None
         self.drawn = QRegion()  # what the last frame drew that moves
         self.pressed: QPoint | None = None
         self.listening: QObject | None = None
@@ -317,11 +315,8 @@ class Loading(QWidget):
         self.retry.emit()
 
     def list_read(self) -> None:
-        """The list is in, the window about to show it: the top bar as it is now, for the way to the new one."""
-        top = self.win().canvas.top_hud
-        if self.moves and self.isVisible() and top.isVisible():
-            self.top_was = (self.rect_of(top), top.grab())
-        top.set_reading("")
+        """The list is in, the window about to show it: the bar goes from what is read to how it is, by itself."""
+        self.win().canvas.top_hud.set_reading("")
         if self.failure is not None:
             self.failure.hide()
             self.failure.deleteLater()
@@ -336,9 +331,6 @@ class Loading(QWidget):
         if not self.isVisible() or not self.moves:
             self.skip()
             return
-        if self.top_was is not None and win.canvas.top_hud.isVisible():
-            top = win.canvas.top_hud
-            self.top_now = (self.rect_of(top), top.grab())
         space = win.teams.space
         if space.isVisible():
             quick = self.first_read is None or time.monotonic() - self.first_read < QUICK
@@ -429,7 +421,6 @@ class Loading(QWidget):
             self.take_off()
         elif not (self.flies or self.down):
             self.touch_down()
-        self.follow_top()
         moved = QRegion()
         if self.way is not None:
             moved = self.fly(dt)
@@ -565,15 +556,6 @@ class Loading(QWidget):
 
     # --- the window under it -------------------------------------------------------------------------------
 
-    def follow_top(self) -> None:
-        """The top bar gets its last width a moment after the list is in: its picture as it is by now, or both show."""
-        if self.top_now is None:
-            return
-        top = self.win().canvas.top_hud
-        if self.rect_of(top) != self.top_now[0]:
-            self.update(self.top_now[0])
-            self.top_now = (self.rect_of(top), top.grab())
-
     def rect_of(self, widget: QWidget) -> QRect:
         return QRect(widget.mapTo(self.win(), QPoint(0, 0)), widget.size())
 
@@ -588,7 +570,6 @@ class Loading(QWidget):
 
     def fading(self) -> list[QRect]:
         out = [rect for rect, _, _ in self.quiet()]
-        out += [at[0] for at in (self.top_was, self.top_now) if at is not None]
         out += [QRect(round(x - s) - 3, round(y - s) - 3, round(2 * s) + 6, round(2 * s) + 6)
                 for _, x, y, s, _ in self.dots]
         return out
@@ -666,7 +647,6 @@ class Loading(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         since = self.t - self.in_at if self.in_at is not None else -1.0
         self.draw_quiet(p, event.region(), since)
-        self.draw_top(p, since)
         self.draw_dots(p, event.region(), since)
         self.draw_trail(p)
         self.draw_bit(p)
@@ -718,26 +698,6 @@ class Loading(QWidget):
             wide = box.width() * (0.42 + zlib.crc32(b"%d" % i) % 40 / 100)
             p.drawRoundedRect(QRectF(box.left(), box.top() + i * step, wide, 8), 2, 2)
             i += 1
-
-    def draw_top(self, p: QPainter, since: float) -> None:
-        """The top bar widening from the few words it had to all it has to say."""
-        k = ease(since / 0.30)
-        if self.top_was is None or self.top_now is None or since < 0 or k >= 1:
-            return
-        (small, was), (big, now) = self.top_was, self.top_now
-        real = self.rect_of(self.win().canvas.top_hud)  # under the picture, wider or narrower till the next frame
-        p.fillRect(small.united(big).united(real), QColor(look.GROUND))
-        box = QRectF(mix(small.left(), big.left(), k), big.top(), mix(small.width(), big.width(), k), big.height())
-        p.setPen(QPen(QColor(look.LINE), 1))
-        p.setBrush(QColor(look.CARD))
-        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS, look.RADIUS)
-        p.save()
-        p.setClipRect(box)
-        for (rect, picture), seen in (((small, was), 1 - ease(k * 2)), ((big, now), ease(k * 2 - 1))):
-            if seen > 0:
-                p.setOpacity(seen)
-                p.drawPixmap(rect.topLeft(), picture)
-        p.restore()
 
     def draw_dots(self, p: QPainter, region: QRegion, since: float) -> None:
         gone = 1 - ease(since / 0.12) if since >= 0 else 1.0  # the heads are there from the first frame on, growing

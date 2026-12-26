@@ -767,7 +767,7 @@ def test_the_menu_key_opens_the_picked_rows_menu(shown, listed):
 def test_the_pick_goes_along_to_the_board_and_the_live_view_and_back(shown, listed):
     listed.go("cli-tool")
     if shown.workspace_mode == "canvas":  # its switch in the top bar
-        shown.canvas.top_hud.board_btn.click()
+        shown.canvas.top_hud.click("board")
     else:
         shown.view_actions["board"].trigger()
     assert shown.view == "board" and shown.board.isVisible() and shown.board.pick == "cli-tool"
@@ -776,7 +776,7 @@ def test_the_pick_goes_along_to_the_board_and_the_live_view_and_back(shown, list
     press(shown, "l")
     assert shown.view == "board"
     if shown.workspace_mode == "canvas":
-        shown.canvas.top_hud.table_btn.click()
+        shown.canvas.top_hud.click("table")
     else:
         shown.view_actions["table"].trigger()
     assert shown.view == "table" and listed.pick == "cli-tool" and listed.has_keys()

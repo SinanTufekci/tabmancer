@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QEvent, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QLineEdit, QWidget
 
 from . import barstrip as B
@@ -17,7 +17,7 @@ from .panelparts import Face
 VIEWS = (("space", "Space", " (v)"), ("table", "Table", ""), ("board", "Board", ""), ("live", "Live", " (l)"))
 GREY = "#b8c0d4"  # a head that stands for all of them
 TOP, SIDE, BETWEEN = 10, 12, 10  # from the window's edges; the least between two islands
-FORM = "lines"  # how the limits stand: lines, columns or table (being picked)
+FORM = "table"  # how the limits stand: lines, columns or table (being picked)
 
 
 def wide(parts: Sequence[Part]) -> float:
@@ -126,7 +126,8 @@ class Top(Strip):
         self.waiting: list[Face] = []
         self.rows: list[Row] = []
         self.account = self.reading = self.narrowed = self.ticks_tip = ""
-        self.ticked, self.searching, self.room = 0, False, 0
+        self.ticked, self.searching, self.room = 0, False, 1200  # till the canvas says how much there is
+        self.stands = (0, 0, 0, 0)
         self.setObjectName("canvas-top-hud")
         self.left, self.right = Strip(parent, -1, 36), Strip(parent, 1, 36)
         self.left.setObjectName("canvas-top-left")
@@ -248,14 +249,14 @@ class Top(Strip):
                                  tip="Continue those stopped at a limit (c)", colour=look.AMBER, words=words))
         return parts
 
-    def limits(self, level: int, open_: bool) -> tuple[list[Part], int]:
-        act = self.usage_clicked.emit
+    def limits(self, level: int, open_: bool, form: str = "") -> tuple[list[Part], int]:
+        act, form = self.usage_clicked.emit, form or FORM
         if not self.rows:
             return [], 36
-        if FORM == "table":
+        if form == "table":
             part, tall = limitpart.in_table(self.rows, level, act, self.account)
             return [part], tall
-        draw: Callable = limitpart.in_columns if FORM == "columns" else limitpart.in_lines
+        draw: Callable = limitpart.in_columns if form == "columns" else limitpart.in_lines
         parts: list[Part] = []
         for row in self.rows:
             if parts:
@@ -268,7 +269,7 @@ class Top(Strip):
         many of those that need you show their own face, and a model's own limit that is not near its end. A CLI's name, and
         which window a share is of, never."""
         parent = self.parentWidget()
-        if parent is None or self.room <= 0:
+        if parent is None:
             return
         room = self.room - 2 * BETWEEN
         steps = [("always", 5, "always", 0), ("always", 5, "always", 1), ("hover", 5, "always", 1), ("hover", 3, "hover", 1), ("hover", 1, "hover", 1),
@@ -276,10 +277,16 @@ class Top(Strip):
         for words, own, tabs, level in steps:
             left, views, (right, tall) = self.state(words, own), self.views(tabs), self.limits(level, True)
             spare = room - wide(left) - wide(views) - (wide(right) if right else 0)
-            if spare >= max(comes_out(left), comes_out(views)):
+            if spare >= comes_out(left) + comes_out(views):
                 break
-        if comes_out(right) > spare:
-            right, tall = self.limits(level, False)
+        else:  # not even so: the limits as a table, the narrowest, and no word comes out (the tips say them)
+            right, tall = self.limits(2, False, "table")
+            for part in (*left, *views):
+                part.open = 0.0
+            spare = 0.0
+        if comes_out(right) > spare - comes_out(left) - comes_out(views):
+            for part in right:
+                part.open = 0.0
         self.right.tall = tall
         self.left.show_parts(left)
         self.show_parts(views)
@@ -287,7 +294,7 @@ class Top(Strip):
         self.right.setVisible(bool(right))
         self.left.stand(SIDE, TOP)
         self.right.stand(SIDE + self.room, TOP)
-        half, middle = wide(views) / 2, SIDE + self.room / 2
+        half, middle = (wide(views) + comes_out(views)) / 2, SIDE + self.room / 2
         least = SIDE + wide(left) + comes_out(left) + BETWEEN + half
         most = SIDE + self.room - (wide(right) + comes_out(right) + BETWEEN if right else 0) - half
         self.stand(round(max(least, min(middle, most)) if most >= least else (least + most) / 2), TOP)
@@ -295,9 +302,9 @@ class Top(Strip):
         if self.ticked:
             ticks = [B.chip(self.ticked, "Open them", self.ticked_clicked.emit, self.accent, gap=0, tip=self.ticks_tip or "Open the ticked ones (Enter)"),
                      B.icon("untick", "close", "", self.untick_clicked.emit, words="never", tip="Untick them", gap=1, size=22), B.bar("bar-ticks")]
-        self.dock.show_parts([*ticks, *self.dock.acts(self.searching)])
-
-    def event(self, event) -> bool:
-        if event.type() == QEvent.Type.Resize:
+        below = [*ticks, *self.dock.acts(self.searching)]
+        self.dock.show_parts(below)
+        stands = (round(wide(left)), round(wide(right)) if right else 0, tall, round(wide(below)))
+        if stands != self.stands:  # what is beside and under them moves too
+            self.stands = stands
             self.layout_changed.emit()
-        return super().event(event)

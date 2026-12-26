@@ -3,16 +3,15 @@
 The window becomes an edge-to-edge living Session Space (GraphSpace) with a camera-tracked dot grid,
 surrounded by elevated frosted-glass HUD surfaces that also act as real perches for Bit:
 - LeftHud: collapsible Projects + foldable Tokens glass card (y=64 runway for Bit; « or [ collapses to pill)
-- TopHud: live pulse badges (needs you / open / limit) + Space | List segmented switcher + inline Search
+- bars.Top: three islands: who needs you, open, at a limit; the four views; what each CLI has left
 - ActivityHud: collapsible top-right Up Next / Recent Activity glass card (y=64 runway; yields to RightHud)
 - RightHud: contextual slide-over Preview & Actions drawer hosting real Drawer + inline Quick Reply bar
-- BottomHud: floating Spotlight action dock (+ New Session, + Team, / Search, Physics, W Wrapped; Bit runway)
-- ZoomHud: bottom-right Zoom (- / 100% / + / Fit) & CLI legend capsule (Bit perch)
+- bars.Dock: what is ticked, New session, New team, Search, Stats, Wrapped (Bit's floor)
+- bars.Zoom: zoom, fit, Physics and what the heads' looks mean (Bit's floor too)
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 
@@ -32,7 +31,6 @@ from PySide6.QtWidgets import (
 )
 
 from .. import clis
-from .. import viewmodel as VM
 from . import bars, bitpet, faces, look, signs
 from .barstrip import Strip
 from .panelparts import Act, Face, draw_face, write
@@ -413,452 +411,6 @@ class LeftHud(GlassCard):
 
     def toggle_tokens(self) -> None:
         self.set_tokens_folded(not self.tokens_folded)
-
-
-class _ClickableHtmlLabel(QLabel):
-    """Compact clickable rich-text HTML chip for floating TopHud status metadata."""
-
-    clicked = Signal()
-
-    def __init__(self, obj_name: str, tip: str = "", parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName(obj_name)
-        self.setTextFormat(Qt.TextFormat.RichText)
-        self.setOpenExternalLinks(False)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFont(look.ui_font(8.3))
-        if tip:
-            self.setToolTip(tip)
-        self.setStyleSheet(
-            f"QLabel {{ background: transparent; color: {look.MUTED};"
-            f" border-radius: {look.RADIUS_SMALL}px; padding: 2px 6px; }}"
-            f"QLabel:hover {{ background: {look.RAISED}; }}"
-        )
-        self.hide()
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            event.accept()
-            self.clicked.emit()
-            return
-        super().mousePressEvent(event)
-
-
-class _TopLiveDot(QWidget):
-    """Subtle emerald live-monitoring indicator dot on the right edge of TopHud."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("canvas-top-live-dot")
-        self.setFixedSize(12, 18)
-        self.setToolTip("Live session watcher active")
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        c = QPointF(self.width() / 2.0, self.height() / 2.0)
-        halo = QColor(look.GREEN)
-        halo.setAlpha(48)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(c, 4.6, 4.6)
-        p.setBrush(QColor(look.GREEN))
-        p.drawEllipse(c, 2.7, 2.7)
-        p.end()
-
-
-class TopHud(GlassCard):
-    """Unified floating top glass chrome: Menu + filter pill | live status + Space|List + Search | Accounts/Usage."""
-
-    needs_you_clicked = Signal()
-    open_clicked = Signal()
-    limit_clicked = Signal()
-    menu_clicked = Signal()
-    filter_clear_clicked = Signal()
-    accounts_clicked = Signal()
-    usage_clicked = Signal()
-    mode_picked = Signal(str)  # "space" or "list"
-    list_view_picked = Signal(str)  # "table", "board", or "live"
-    scope_toggled = Signal(bool)  # True = show all recent sessions in Space, False = live open only
-    search_changed = Signal(str)
-    search_closed = Signal()
-    layout_changed = Signal()
-
-    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent=parent, radius=float(look.RADIUS), bit_perch=False)
-        self.accent = accent
-        self.mode = "space"
-        self.list_view = "table"
-        self.show_all_space = True
-        self._total_count = 0
-        self._filter_text = ""
-        self._account_html = ""
-        self._usage_html = ""
-        self.setObjectName("canvas-top-hud")
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(6, 4, 6, 4)
-        row.setSpacing(5)
-        r = look.RADIUS_SMALL
-
-        # Left flank: Menu trigger + active filter pill
-        self.menu_btn = QToolButton()
-        self.menu_btn.setObjectName("canvas-top-menu")
-        self.menu_btn.setText("☰")
-        self.menu_btn.setFont(look.ui_font(9.5, bold=True))
-        self.menu_btn.setFixedSize(24, 24)
-        self.menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.menu_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.menu_btn.setToolTip("Menu (Views, Session, Team, Settings, Help)")
-        self.menu_btn.setStyleSheet(
-            f"QToolButton {{ background: {look.RAISED}; color: {look.TEXT};"
-            f" border: 1px solid {look.LINE}; border-radius: {r}px; }}"
-            f"QToolButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
-        )
-        self.menu_btn.clicked.connect(self.menu_clicked)
-
-        self.filter_pill = QPushButton("")
-        self.filter_pill.setObjectName("canvas-top-filter")
-        self.filter_pill.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.filter_pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.filter_pill.setFont(look.ui_font(8.2, bold=True))
-        self.filter_pill.setToolTip("Click to clear the filters, then the ticks")
-        self.filter_pill.setStyleSheet(
-            f"QPushButton {{ background: {look.RAISED}; color: {accent};"
-            f" border: 1px solid #383842; border-radius: {r}px; padding: 2px 7px; }}"
-            f"QPushButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; }}"
-        )
-        self.filter_pill.clicked.connect(self.filter_clear_clicked)
-        self.filter_pill.hide()
-
-        self.left_sep = QFrame()
-        self.left_sep.setFrameShape(QFrame.Shape.VLine)
-        self.left_sep.setStyleSheet(f"background: {look.LIFTED}; max-width: 1px; border: none;")
-
-        self.needs_btn = _hud_button("● 0 needs you", look.RED, primary=False, tip="Jump to session needing you (j)")
-        self.needs_btn.setObjectName("canvas-top-needs")
-        self.needs_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {look.RED};"
-            f" border: 1px solid transparent; border-radius: {r}px; padding: 3px 8px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
-        )
-        self.needs_btn.clicked.connect(self.needs_you_clicked)
-        self.needs_btn.hide()
-
-        self.open_lbl = QPushButton("● 0 open")
-        self.open_lbl.setObjectName("canvas-top-open")
-        self.open_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.open_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.open_lbl.setFont(look.ui_font(8.5, bold=True))
-        self.open_lbl.setToolTip("Show open sessions (1)")
-        self.open_lbl.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {look.GREEN};"
-            f" border: 1px solid transparent; border-radius: {r}px; padding: 3px 7px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
-        )
-        self.open_lbl.clicked.connect(self.open_clicked)
-
-        self.reading_lbl = QLabel("")  # how far the first reading is, in the counts' place
-        self.reading_lbl.setObjectName("canvas-top-reading")
-        self.reading_lbl.setFont(look.ui_font(8.5, bold=True))
-        self.reading_lbl.setStyleSheet(f"color: {look.MUTED}; background: transparent; padding: 0px 7px;")
-        self.reading_lbl.hide()
-
-        self.limit_btn = _hud_button("▲ 0 limit", look.AMBER, primary=False, tip="Continue limited sessions (c)")
-        self.limit_btn.setObjectName("canvas-top-limit")
-        self.limit_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {look.AMBER};"
-            f" border: 1px solid transparent; border-radius: {r}px; padding: 3px 8px; font-weight: 600; }}"
-            f"QPushButton:hover {{ background: {look.RAISED}; border-color: {look.LINE}; }}"
-        )
-        self.limit_btn.clicked.connect(self.limit_clicked)
-        self.limit_btn.hide()
-
-        self.sep = QFrame()
-        self.sep.setFrameShape(QFrame.Shape.VLine)
-        self.sep.setStyleSheet(f"background: {look.LIFTED}; max-width: 1px; border: none;")
-
-        # Flat segmented Space | List bar
-        seg = QFrame()
-        seg.setStyleSheet(
-            f"QFrame {{ background: #101013; border: 1px solid {look.LINE}; border-radius: {r}px; }}"
-        )
-        srow = QHBoxLayout(seg)
-        srow.setContentsMargins(2, 2, 2, 2)
-        srow.setSpacing(2)
-
-        self.space_btn = QPushButton("◉ Space")
-        self.space_btn.setObjectName("canvas-mode-space")
-        self.space_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.space_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.space_btn.setToolTip("Session Space view (v)")
-        self.space_btn.clicked.connect(lambda: self.mode_picked.emit("space"))
-
-        self.list_btn = QPushButton("☰ List")
-        self.list_btn.setObjectName("canvas-mode-list")
-        self.list_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.list_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.list_btn.setToolTip("Sessions List & Search view (v)")
-        self.list_btn.clicked.connect(lambda: self.mode_picked.emit("list"))
-        srow.addWidget(self.space_btn)
-        srow.addWidget(self.list_btn)
-
-        # Inline expandable search input (opens on / or / Search)
-        self.search_input = QLineEdit()
-        self.search_input.setObjectName("canvas-top-search")
-        self.search_input.setFont(look.ui_font(8.8))
-        self.search_input.setPlaceholderText("Filter projects, titles, messages…")
-        self.search_input.setClearButtonEnabled(True)
-        self.search_input.setFixedWidth(220)
-        self.search_input.setStyleSheet(
-            f"QLineEdit {{ background: {look.GROUND}; color: {look.TEXT};"
-            f" border: 1px solid {accent}; border-radius: {r}px; padding: 3px 8px; }}"
-        )
-        self.search_input.textChanged.connect(self.search_changed)
-        self.search_input.returnPressed.connect(self.search_closed)
-        self.search_input.hide()
-
-        self.scope_btn = QPushButton("All nodes")
-        self.scope_btn.setObjectName("canvas-scope-btn")
-        self.scope_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.scope_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.scope_btn.setFont(look.ui_font(8.4, bold=True))
-        self.scope_btn.setToolTip("Toggle showing recent & actionable sessions in Space, or live open only")
-        self.scope_btn.setStyleSheet(
-            f"QPushButton {{ background: {look.RAISED}; color: {look.TEXT}; border: 1px solid {look.LINE};"
-            f" border-radius: {r}px; padding: 3px 9px; }}"
-            f"QPushButton:hover {{ background: {look.LIFTED}; border-color: #3a3a44; }}"
-        )
-        self.scope_btn.clicked.connect(self._toggle_scope)
-
-        # Compact List sub-view segmented switcher (Table | Board | Live), visible only in List mode
-        self.list_views_seg = QFrame()
-        self.list_views_seg.setObjectName("canvas-list-views")
-        self.list_views_seg.setStyleSheet(
-            f"QFrame {{ background: #101013; border: 1px solid {look.LINE}; border-radius: {r}px; }}"
-        )
-        lv_row = QHBoxLayout(self.list_views_seg)
-        lv_row.setContentsMargins(2, 2, 2, 2)
-        lv_row.setSpacing(2)
-
-        def sub_btn(key: str, label: str, tip: str) -> QPushButton:
-            b = QPushButton(label)
-            b.setObjectName(f"canvas-list-{key}")
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda _=False, k=key: self._pick_list_view(k))
-            lv_row.addWidget(b)
-            return b
-
-        self.table_btn = sub_btn("table", "Table", "Table view")
-        self.board_btn = sub_btn("board", "Board", "Board cards view")
-        self.live_btn = sub_btn("live", "Live", "Live sessions view (l)")
-
-        self.right_sep = QFrame()
-        self.right_sep.setFrameShape(QFrame.Shape.VLine)
-        self.right_sep.setStyleSheet(f"background: {look.LIFTED}; max-width: 1px; border: none;")
-        self.right_sep.hide()
-
-        self.account_lbl = _ClickableHtmlLabel("canvas-top-account", "Accounts (A)")
-        self.account_lbl.clicked.connect(self.accounts_clicked)
-
-        self.usage_lbl = _ClickableHtmlLabel("canvas-top-usage", "Usage & Stats (u)")
-        self.usage_lbl.clicked.connect(self.usage_clicked)
-
-        self.live_dot = _TopLiveDot()
-
-        row.addWidget(self.menu_btn)
-        row.addWidget(self.filter_pill)
-        row.addWidget(self.left_sep)
-        row.addWidget(self.needs_btn)
-        row.addWidget(self.open_lbl)
-        row.addWidget(self.reading_lbl)
-        row.addWidget(self.limit_btn)
-        row.addSpacing(2)
-        row.addWidget(self.sep)
-        row.addSpacing(2)
-        row.addWidget(seg)
-        row.addWidget(self.scope_btn)
-        row.addWidget(self.list_views_seg)
-        row.addWidget(self.search_input)
-        row.addWidget(self.right_sep)
-        row.addWidget(self.account_lbl)
-        row.addWidget(self.usage_lbl)
-        row.addWidget(self.live_dot)
-        self.set_list_view(self.list_view)
-        self.set_mode("space")
-
-    def _toggle_scope(self) -> None:
-        self.set_scope(not self.show_all_space)
-        self.scope_toggled.emit(self.show_all_space)
-
-    def set_scope(self, show_all: bool) -> None:
-        self.show_all_space = show_all
-        self.scope_btn.setText("All nodes" if show_all else "Live only")
-        self.adjustSize()
-        self.layout_changed.emit()
-
-    def open_search(self, initial: str = "") -> None:
-        self.search_input.setVisible(True)
-        if initial and self.search_input.text() != initial:
-            self.search_input.setText(initial)
-        self.search_input.setFocus()
-        self.search_input.selectAll()
-        self.adjustSize()
-        self.layout_changed.emit()
-
-    def close_search(self, clear: bool = False) -> None:
-        if clear:
-            self.search_input.clear()
-        self.search_input.hide()
-        self.adjustSize()
-        self.layout_changed.emit()
-
-    def _sync_right_flank(self) -> None:
-        self.right_sep.setVisible(self.account_lbl.isVisibleTo(self) or self.usage_lbl.isVisibleTo(self))
-
-    def set_filter_pill(self, text: str) -> None:
-        clean = " ".join((text or "").split())
-        self._filter_text = clean
-        if clean:
-            label = clean if clean.endswith("×") else f"{clean} ×"
-            self.filter_pill.setText(label)
-            self.filter_pill.show()
-        else:
-            self.filter_pill.setText("")
-            self.filter_pill.hide()
-        self.adjustSize()
-        self.layout_changed.emit()
-
-    def set_account_html(self, html: str, tip: str = "") -> None:
-        clean = (html or "").strip()
-        self._account_html = clean
-        self.account_lbl.setText(clean)
-        self.account_lbl.setToolTip(tip or "Accounts (A)")
-        self.account_lbl.setVisible(bool(clean))
-        self._sync_right_flank()
-        self.adjustSize()
-        self.layout_changed.emit()
-
-    def set_usage_html(self, html: str, tip: str = "") -> None:
-        clean = (html or "").strip()
-        self._usage_html = clean
-        self.usage_lbl.setText(clean)
-        self.usage_lbl.setToolTip(tip or "Click to open Stats (u)")
-        self.usage_lbl.setVisible(bool(clean))
-        self._sync_right_flank()
-        self.adjustSize()
-        self.layout_changed.emit()
-
-    def fit_budget(self, max_w: int) -> None:
-        """Compact secondary flanks smoothly when available width tightens so primary chrome never clips."""
-        self.search_input.setFixedWidth(200)
-        self.list_btn.setText(f"☰ List ({self._total_count})" if self._total_count else "☰ List")
-        if self._filter_text:
-            clean = self._filter_text
-            self.filter_pill.setText(clean if clean.endswith("×") else f"{clean} ×")
-            self.filter_pill.show()
-        else:
-            self.filter_pill.hide()
-        self.account_lbl.setVisible(bool(self._account_html))
-        self.usage_lbl.setVisible(bool(self._usage_html))
-        self.live_dot.show()
-        self._sync_right_flank()
-        self.adjustSize()
-        if self.sizeHint().width() <= max_w:
-            return
-        if self.search_input.isVisibleTo(self):
-            self.search_input.setFixedWidth(148)
-            self.adjustSize()
-        if self.sizeHint().width() > max_w:
-            self.live_dot.hide()
-            self.list_btn.setText("☰ List")
-            self.adjustSize()
-        if self.sizeHint().width() > max_w and self.account_lbl.isVisibleTo(self):
-            self.account_lbl.hide()
-            self._sync_right_flank()
-            self.adjustSize()
-        if self.sizeHint().width() > max_w and self.usage_lbl.isVisibleTo(self):
-            self.usage_lbl.hide()
-            self._sync_right_flank()
-            self.adjustSize()
-        if self.sizeHint().width() > max_w and self.search_input.isVisibleTo(self):
-            self.search_input.setFixedWidth(116)
-            self.adjustSize()
-        if self.sizeHint().width() > max_w and self.filter_pill.isVisibleTo(self):
-            self.filter_pill.hide()
-            self.adjustSize()
-
-    def set_reading(self, words: str) -> None:
-        """How far the first reading is, in place of the counts it has not got yet; no words: the counts again. As
-        wide at the first transcript as at the last, so the bar stands still under it."""
-        if words == self.reading_lbl.text():
-            return
-        room = QFontMetrics(self.reading_lbl.font()).horizontalAdvance(re.sub(r"\d+", "000", words)) + 16
-        same = bool(words) == bool(self.reading_lbl.text()) and room <= self.reading_lbl.minimumWidth()
-        self.reading_lbl.setText(words)
-        if same:
-            return
-        self.reading_lbl.setMinimumWidth(room if words else 0)
-        self.reading_lbl.setVisible(bool(words))
-        self.open_lbl.setVisible(not words)
-        self.adjustSize()
-        self.layout_changed.emit()
-
-    def set_counts(self, waiting: int, open_now: int, limited: int, total: int) -> None:
-        self._total_count = max(0, int(total))
-        self.needs_btn.setVisible(waiting > 0)
-        if waiting > 0:
-            self.needs_btn.setText(f"● {VM.need_words(waiting)}")
-        self.open_lbl.setText(f"● {open_now} open")
-        self.limit_btn.setVisible(limited > 0)
-        if limited > 0:
-            self.limit_btn.setText(f"▲ {limited} limit")
-        self.list_btn.setText(f"☰ List ({self._total_count})" if self._total_count else "☰ List")
-        self.adjustSize()
-        self.layout_changed.emit()
-
-    def set_mode(self, mode: str) -> None:
-        self.mode = mode
-        active = (
-            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: none; border-radius: 2px;"
-            f" padding: 3px 10px; font-weight: 600; }}"
-        )
-        idle = (
-            f"QPushButton {{ background: transparent; color: {look.MUTED}; border: none; border-radius: 2px;"
-            f" padding: 3px 10px; }}"
-            f"QPushButton:hover {{ background: {look.RAISED}; color: {look.TEXT}; }}"
-        )
-        self.space_btn.setFont(look.ui_font(8.6, bold=(mode == "space")))
-        self.list_btn.setFont(look.ui_font(8.6, bold=(mode == "list")))
-        self.space_btn.setStyleSheet(active if mode == "space" else idle)
-        self.list_btn.setStyleSheet(active if mode == "list" else idle)
-        self.scope_btn.setVisible(mode == "space")
-        self.list_views_seg.setVisible(mode == "list")
-        self.adjustSize()
-
-    def _pick_list_view(self, view: str) -> None:
-        self.set_list_view(view)
-        self.list_view_picked.emit(view)
-
-    def set_list_view(self, view: str) -> None:
-        if view not in ("table", "board", "live"):
-            return
-        self.list_view = view
-        active = (
-            f"QPushButton {{ background: {look.LIFTED}; color: {look.TEXT}; border: none; border-radius: 2px;"
-            f" padding: 3px 8px; font-weight: 600; }}"
-        )
-        idle = (
-            f"QPushButton {{ background: transparent; color: {look.MUTED}; border: none; border-radius: 2px;"
-            f" padding: 3px 8px; }}"
-            f"QPushButton:hover {{ background: {look.RAISED}; color: {look.TEXT}; }}"
-        )
-        for key, btn in (("table", self.table_btn), ("board", self.board_btn), ("live", self.live_btn)):
-            btn.setFont(look.ui_font(8.3, bold=(key == view)))
-            btn.setStyleSheet(active if key == view else idle)
-        self.adjustSize()
 
 
 class NextRows(QWidget):
@@ -1266,52 +818,6 @@ class RightHud(GlassCard):
         self.reply_sent.emit(words)  # to the card of key
 
 
-class BottomHud(GlassCard):
-    """Bottom-center floating Spotlight-style action dock (also Bit's wide central runway!)."""
-
-    new_session = Signal()
-    new_team = Signal()
-    search = Signal()
-    physics = Signal()
-    stats = Signal()
-    wrapped = Signal()
-
-    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
-        super().__init__(radius=float(look.RADIUS), bit_perch=True, parent=parent)
-        self.setObjectName("canvas-bottom-hud")
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(6, 5, 6, 5)
-        row.setSpacing(6)
-
-        self.new_btn = _hud_button("+ New Session", accent, primary=True, tip="Start new session (n)")
-        self.new_btn.setObjectName("canvas-act-new")
-        self.team_btn = _hud_button("+ Team", tip="Start a new team (T)")
-        self.team_btn.setObjectName("canvas-act-team")
-        self.search_btn = _hud_button("/ Search", tip="Search sessions & conversations (/)")
-        self.search_btn.setObjectName("canvas-act-search")
-        self.physics_btn = _hud_button("⚙ Physics", tip="Tune Space physics & layout")
-        self.physics_btn.setObjectName("canvas-act-physics")
-        self.stats_btn = _hud_button("◔ Stats", tip="Open token & usage stats (u)")
-        self.stats_btn.setObjectName("canvas-act-stats")
-        self.wrapped_btn = _hud_button("✦ Wrapped", tip="Open tabmancer Wrapped (W)")
-        self.wrapped_btn.setObjectName("canvas-act-wrapped")
-
-        for b in (self.new_btn, self.team_btn, self.search_btn, self.physics_btn, self.stats_btn, self.wrapped_btn):
-            b.setFixedHeight(28)
-
-        self.new_btn.clicked.connect(self.new_session)
-        self.team_btn.clicked.connect(self.new_team)
-        self.search_btn.clicked.connect(self.search)
-        self.physics_btn.clicked.connect(self.physics)
-        self.stats_btn.clicked.connect(self.stats)
-        self.wrapped_btn.clicked.connect(self.wrapped)
-
-        for btn in (self.new_btn, self.team_btn, self.search_btn, self.physics_btn, self.stats_btn, self.wrapped_btn):
-            row.addWidget(btn)
-        self.adjustSize()
-
-
 class CliLegend(QWidget):
     """The key to the heads: an open session's and a closed one's, then each CLI's shape (faces: as in the Space).
     Supports compact mode (Live/Closed only) on narrower windows so the legend stays visible at 1280px."""
@@ -1377,89 +883,6 @@ class CliLegend(QWidget):
             for cli in ("claude", "agy", "codex"):
                 entry(clis.short(cli), "#a6adc0", cli)
         p.end()
-
-
-class ZoomHud(GlassCard):
-    """Bottom-right floating canvas zoom/fit controls + vector Live/Closed & CLI legend (Bit perch!)."""
-
-    zoom_in = Signal()
-    zoom_out = Signal()
-    fit_view = Signal()
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(radius=float(look.RADIUS), bit_perch=True, parent=parent)
-        self.setObjectName("canvas-zoom-hud")
-        row = QHBoxLayout(self)
-        row.setContentsMargins(6, 4, 8, 4)
-        row.setSpacing(5)
-
-        trough = QFrame()
-        trough.setStyleSheet(
-            f"QFrame {{ background: #101013; border: 1px solid {look.LINE};"
-            f" border-radius: {look.RADIUS_SMALL}px; }}"
-        )
-        trow = QHBoxLayout(trough)
-        trow.setContentsMargins(2, 1, 2, 1)
-        trow.setSpacing(1)
-
-        def mini(txt: str, tip: str, slot, w: int = 22) -> QToolButton:
-            b = QToolButton()
-            b.setText(txt)
-            b.setFont(look.font(8.6, bold=True))
-            b.setFixedSize(w, 22)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(tip)
-            b.setStyleSheet(
-                f"QToolButton {{ background: transparent; color: {look.TEXT}; border: none; border-radius: 2px; }}"
-                f"QToolButton:hover {{ background: {look.LIFTED}; }}"
-            )
-            b.clicked.connect(slot)
-            return b
-
-        self.out_btn = mini("−", "Zoom out", self.zoom_out)
-        self.pct_lbl = QLabel("100%")
-        self.pct_lbl.setFont(look.font(8.0, bold=True))
-        self.pct_lbl.setStyleSheet(f"color: {look.TEXT}; background: transparent; min-width: 34px;")
-        self.pct_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.in_btn = mini("+", "Zoom in", self.zoom_in)
-        self.fit_btn = mini("Fit", "Fit all clusters (double-click canvas)", self.fit_view, w=28)
-
-        trow.addWidget(self.out_btn)
-        trow.addWidget(self.pct_lbl)
-        trow.addWidget(self.in_btn)
-        trow.addWidget(self.fit_btn)
-
-        self.sep = QFrame()
-        self.sep.setFrameShape(QFrame.Shape.VLine)
-        self.sep.setStyleSheet(f"background: {PILL_BORDER}; max-width: 1px; border: none;")
-
-        self.legend = CliLegend()
-
-        row.addWidget(trough)
-        row.addWidget(self.sep)
-        row.addWidget(self.legend)
-        self.adjustSize()
-
-    def fit_budget(self, room: int) -> bool:
-        """Adapt legend detail to available horizontal room beside BottomHud (full -> Live/Closed -> zoom only)."""
-        self.sep.show()
-        self.legend.show()
-        self.legend.set_show_clis(True)
-        self.adjustSize()
-        if self.sizeHint().width() + 6 <= room:
-            return True
-        self.legend.set_show_clis(False)
-        self.adjustSize()
-        if self.sizeHint().width() + 6 <= room:
-            return True
-        self.sep.hide()
-        self.legend.hide()
-        self.adjustSize()
-        return self.sizeHint().width() + 6 <= room
-
-    def set_percent(self, pct: int) -> None:
-        self.pct_lbl.setText(f"{pct}%")
 
 
 def keeps_key(event: QEvent, *keys: Qt.Key) -> bool:
@@ -1999,7 +1422,6 @@ class SpaceCanvas(QWidget):
         self.top_hud.usage_clicked.connect(self.stats_requested)
         self.top_hud.layout_changed.connect(self.layout_huds)
         self.bottom_hud.stats.connect(self.stats_requested)
-        self.bottom_hud.resized.connect(self.layout_huds)
         self.right_hud.closed.connect(self.close_preview)
         self.action_pill.hover_changed.connect(self._on_pill_hover_changed)
 
@@ -2019,6 +1441,8 @@ class SpaceCanvas(QWidget):
         """Every side panel where it was going, now."""
         for slide in self.slides.values():
             slide.settle()
+        for bar in (self.top_hud, self.top_hud.left, self.top_hud.right, self.bottom_hud, self.zoom_hud):
+            bar.settle()
 
     def bit_perches(self) -> tuple[QWidget, ...]:
         """Floating glass HUD widgets Bit can land, walk, and nap on."""
@@ -2165,8 +1589,10 @@ class SpaceCanvas(QWidget):
             lh = self.left_hud.fit(max(240, h - SKY_TOP - 76), lw)
         left_rect = QRect(MARGIN, SKY_TOP, lw, lh)
         place(self.left_hud, left_rect)
-        self.left_hud.setProperty(bitpet.ROOM_LEFT, 0)
-        self.left_hud.setProperty(bitpet.ROOM_RIGHT, 0)  # an island stands over its roof: no floor for Bit
+        # Bit's floor on a panel's roof: what no island stands over
+        self.left_hud.setProperty(bitpet.ROOM_LEFT, min(lw, max(0, round(bars.wide(self.top_hud.left.parts)) + 4)))
+        self.left_hud.setProperty(bitpet.ROOM_RIGHT, lw)
+        open_to = w - MARGIN - (round(bars.wide(limits.parts)) + 4 if self.top_hud.rows else 0)
 
         # Top-Right Up Next Activity HUD (y=SKY_TOP Bit runway!); while the inspector is open one line each, over it
         aw, act_rect = 0, QRect()
@@ -2188,8 +1614,8 @@ class SpaceCanvas(QWidget):
             show_if(self.activity_hud, True)
             if self.preview_open:
                 right_top = act_rect.bottom() + 1 + 8
-            self.activity_hud.setProperty(bitpet.ROOM_LEFT, aw)
-            self.activity_hud.setProperty(bitpet.ROOM_RIGHT, aw)
+            self.activity_hud.setProperty(bitpet.ROOM_LEFT, 0)
+            self.activity_hud.setProperty(bitpet.ROOM_RIGHT, max(0, min(aw, open_to - act_rect.left())))
         else:
             show_if(self.activity_hud, False)
 
@@ -2199,11 +1625,11 @@ class SpaceCanvas(QWidget):
             right_rect = QRect(w - rw - MARGIN, right_top, rw, rh)
             place(self.right_hud, right_rect)
             self.right_hud.setProperty(bitpet.ROOM_LEFT, 0)
-            # Up next stands on it: Bit has the room beside that alone
-            self.right_hud.setProperty(bitpet.ROOM_RIGHT, 0 if right_top == right_from else max(0, rw - aw - 8))
+            # with Up next on it Bit has the room beside that alone
+            self.right_hud.setProperty(bitpet.ROOM_RIGHT, max(0, min(rw, open_to - right_rect.left()) if right_top == right_from else rw - aw - 8))
 
         # Bottom action bar (wide central Bit runway!)
-        bw = min(w - MARGIN * 2, self.bottom_hud.sizeHint().width())
+        bw = min(w - MARGIN * 2, round(bars.wide(self.bottom_hud.parts) + bars.comes_out(self.bottom_hud.parts)))  # with a word out
         bh = 38
         bx = max(MARGIN, (w - bw) // 2)
         place(self.bottom_hud, QRect(bx, h - bh - MARGIN, bw, bh))

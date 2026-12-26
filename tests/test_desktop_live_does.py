@@ -143,7 +143,10 @@ def test_every_way_in_keeps_the_pick_and_l_goes_back_to_the_view_before(qapp, sh
     if way == "l":
         press(shown, "l")
     elif way == "switch":  # the three words over the list
-        (shown.canvas.top_hud.live_btn if shown.workspace_mode == "canvas" else shown.classic_view_btns["live"]).click()
+        if shown.workspace_mode == "canvas":
+            shown.canvas.top_hud.click("live")
+        else:
+            shown.classic_view_btns["live"].click()
     elif way == "views":
         shown.view_actions["live"].trigger()
     elif way == "palette":

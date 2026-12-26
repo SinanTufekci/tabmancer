@@ -1,6 +1,6 @@
 """Option B (Infinite Space Canvas + Floating Frosted Glass HUDs) & collapsible left rail tests.
 
-Verifies default Canvas Space startup, collapsible LeftHud (Projects + foldable Tokens), TopHud
+Verifies default Canvas Space startup, collapsible LeftHud (Projects + foldable Tokens), the bars
 Space <-> List mode switching (v and /), contextual RightHud Preview slide-over + blank-canvas/Esc
 dismissal, Canvas <-> Classic workspace switching in Views, and Classic Projects/Tokens dock folding.
 """
@@ -68,21 +68,21 @@ def test_canvas_mode_is_default_with_floating_huds_and_collapsible_left_rail(qap
         assert win.canvas.top_hud.isVisible() and win.canvas.bottom_hud.isVisible()
         assert win.canvas.activity_hud.isVisible() and win.canvas.zoom_hud.isVisible()
         assert win.toolbar.isHidden() and win.statusBar().isHidden()
-        assert win.menus.isHidden() and win.topbar.isHidden() and win.canvas.top_hud.menu_btn.isVisible()
+        assert win.menus.isHidden() and win.topbar.isHidden() and win.canvas.top_hud.left.isVisible()
         assert win.teams.include_recent is True
 
-        # Bit sees elevated glass HUD roofs + floating team cluster perches in Canvas Mode
+        # Bit stands on the bars below, and on a panel's roof only as far as no island stands over it
         win.teams.space.settle()
         win.teams.space.fit()
         qapp.processEvents()
         floor_names = {name for name, *_ in win.pet.stage.floors()}
-        assert {"canvas-left-hud", "canvas-activity-hud", "canvas-bottom-hud", "canvas-zoom-hud"} <= floor_names
+        assert {"canvas-bottom-hud", "canvas-zoom-hud"} <= floor_names
 
-        # ZoomHud controls adjust GraphSpace zoom cleanly
+        # The zoom bar's buttons adjust GraphSpace zoom cleanly
         before_zoom = win.teams.space.zoom_percent()
-        win.canvas.zoom_hud.in_btn.click()
+        win.canvas.zoom_hud.click("more")
         assert win.teams.space.zoom_percent() >= before_zoom
-        win.canvas.zoom_hud.fit_btn.click()
+        win.canvas.zoom_hud.click("fit")
 
         # Collapse LeftHud ([ shortcut) and fold Tokens
         win.toggle_left_rail()
@@ -228,7 +228,7 @@ def test_canvas_demo_shows_mixed_live_and_closed_and_zoom_hud(qapp, tmp_path, mo
 
             # Switch to Live only
             win.teams.space.set_motion("off")
-            win.canvas.top_hud.scope_btn.click()
+            win.canvas.top_hud.click("closed")
             qapp.processEvents()
             remaining = [n for n in win.teams.space.space.alive() if n.key != "you"]
             assert remaining and all(n.live for n in remaining)
@@ -628,11 +628,11 @@ def test_canvas_scope_persists_across_restarts(qapp, tmp_path, monkeypatch) -> N
         win1 = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
         try:
             assert win1.canvas.top_hud.show_all_space is True
-            assert win1.canvas.top_hud.scope_btn.text() == "All nodes"
-            win1.canvas.top_hud.scope_btn.click()
+            assert win1.canvas.top_hud.says("closed") is True
+            win1.canvas.top_hud.click("closed")
             qapp.processEvents()
             assert win1.canvas.top_hud.show_all_space is False
-            assert win1.canvas.top_hud.scope_btn.text() == "Live only"
+            assert win1.canvas.top_hud.says("closed") is False
             assert frame.load_canvas_scope() is False
         finally:
             win1.settle()
@@ -644,9 +644,9 @@ def test_canvas_scope_persists_across_restarts(qapp, tmp_path, monkeypatch) -> N
         win2 = desktop_main.MainWindow(start=False, demo=True, workspace="canvas")
         try:
             assert win2.canvas.top_hud.show_all_space is False
-            assert win2.canvas.top_hud.scope_btn.text() == "Live only"
+            assert win2.canvas.top_hud.says("closed") is False
             assert win2.teams.include_recent is False
-            win2.canvas.top_hud.scope_btn.click()
+            win2.canvas.top_hud.click("closed")
             qapp.processEvents()
             assert frame.load_canvas_scope() is True
         finally:
@@ -777,8 +777,7 @@ def test_aside_background_command_node_draws_and_breathes(qapp) -> None:
 
 
 def test_canvas_huds_list_controls_collapsed_left_clearance_and_team_start_button(qapp) -> None:
-    """List mode shows Table|Board|Live switcher & clears collapsed LeftHud pill; TopHud open_lbl and
-    BottomHud Stats emit signals; ActivityHud closed/partial team rows expose clickable Resume/Start."""
+    """The four views stand in the top bar in Space and in the List; a collapsed LeftHud pill keeps clear of the list; ActivityHud closed/partial team rows expose clickable Resume/Start."""
     from PySide6.QtWidgets import QPushButton
 
     from tabmancer.desktop.spacecanvas import SKY_TOP, ActivityItem, SpaceCanvas
@@ -788,8 +787,6 @@ def test_canvas_huds_list_controls_collapsed_left_clearance_and_team_start_butto
     canvas.show()
     qapp.processEvents()
 
-    # Space mode hides list_views_seg; List mode reveals it and updates active view
-    assert canvas.top_hud.list_views_seg.isHidden()
     lv_fired: list[str] = []
     open_fired: list[bool] = []
     stats_fired: list[bool] = []
@@ -801,11 +798,9 @@ def test_canvas_huds_list_controls_collapsed_left_clearance_and_team_start_butto
     canvas.team_start_requested.connect(team_starts.append)
     canvas.activity_hud.item_clicked.connect(lambda k, t: item_clicks.append((k, t)))
 
-    canvas.set_mode("list")
-    qapp.processEvents()
-    assert canvas.top_hud.list_views_seg.isVisible()
-    canvas.top_hud.board_btn.click()
-    assert lv_fired == ["board"] and canvas.top_hud.list_view == "board"
+    assert canvas.mode == "space"
+    canvas.top_hud.click("board")  # from Space, in one click
+    assert lv_fired == ["board"] and canvas.top_hud.list_view == "board" and canvas.mode == "list"
     canvas.set_list_view("live")
     assert canvas.top_hud.list_view == "live"
 
@@ -814,9 +809,9 @@ def test_canvas_huds_list_controls_collapsed_left_clearance_and_team_start_butto
     qapp.processEvents()
     assert canvas.list_layout.contentsMargins().top() >= SKY_TOP + canvas.left_hud.height()
 
-    # Clickable open_lbl and BottomHud Stats button
-    canvas.top_hud.open_lbl.click()
-    canvas.bottom_hud.stats_btn.click()
+    # How many are open, and Stats
+    canvas.top_hud.left.click("open")
+    canvas.bottom_hud.click("stats")
     assert open_fired == [True] and stats_fired == [True]
 
     # ActivityHud startable team row emits team_start_requested without firing row item_clicked
@@ -864,7 +859,7 @@ def test_minimap_docks_beside_preview_and_detects_asymmetric_hud_occlusion(qapp)
     assert not mini_geo.intersects(canvas.left_hud.geometry())
     assert not mini_geo.intersects(canvas.bottom_hud.geometry())
 
-    canvas.resize(1100, 640)
+    canvas.resize(900, 640)
     qapp.processEvents()
     assert not canvas.minimap_hud.isVisible()
     canvas.resize(1700, 640)
@@ -878,7 +873,7 @@ def test_minimap_docks_beside_preview_and_detects_asymmetric_hud_occlusion(qapp)
 
 def test_node_action_pill_unstarted_compact_width_and_top_hud_bit_clearance(qapp) -> None:
     """NodeActionPill supports unstarted team Resume, constrains width on narrow canvases, and Bit perch
-    spans on top HUDs never overlap TopHud."""
+    spans on the panels' roofs never lie under one of the islands."""
     from PySide6.QtCore import QEvent, QPoint, QPointF
     from PySide6.QtGui import QEnterEvent
 
@@ -929,11 +924,12 @@ def test_node_action_pill_unstarted_compact_width_and_top_hud_bit_clearance(qapp
     assert space._pill_hovered is False
     assert space.hovered is None
 
-    # 4. Opening inline search in TopHud keeps LeftHud / ActivityHud Bit spans clear of TopHud
+    # 4. The search open: Bit's floor on the panels' roofs lies under no island
     canvas.resize(900, 620)
     canvas.top_hud.open_search("test")
     qapp.processEvents()
-    top_geo = canvas.top_hud.geometry()
+    canvas.settle_panels()
+    islands = [bar.geometry() for bar in (canvas.top_hud, canvas.top_hud.left, canvas.top_hud.right) if bar.isVisible()]
     for hud in (canvas.left_hud, canvas.activity_hud):
         if hud.isVisible():
             r_left = hud.property(bitpet.ROOM_LEFT)
@@ -942,7 +938,7 @@ def test_node_action_pill_unstarted_compact_width_and_top_hud_bit_clearance(qapp
             if r_right > r_left:
                 span_left = hud.x() + r_left
                 span_right = hud.x() + r_right
-                assert span_right <= top_geo.left() or span_left >= top_geo.right()
+                assert all(span_right <= bar.left() or span_left >= bar.right() for bar in islands)
 
     canvas.close()
     canvas.deleteLater()
@@ -950,61 +946,14 @@ def test_node_action_pill_unstarted_compact_width_and_top_hud_bit_clearance(qapp
     qapp.processEvents()
 
 
-def test_unified_top_chrome_signals_html_chips_and_node_pill_status_peek(qapp) -> None:
-    """Unified TopHud exposes menu, filter pill, account & usage chips cleanly inside narrow budgets;
-    NodeActionPill renders optional live micro-peek status_text cleanly."""
-    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-    from PySide6.QtGui import QMouseEvent
+def test_node_pill_status_peek(qapp) -> None:
+    """NodeActionPill renders optional live micro-peek status_text cleanly."""
+    from PySide6.QtCore import QPoint
 
     from tabmancer.desktop.spacecanvas import SpaceCanvas
 
     canvas = SpaceCanvas("#d97757")
-    canvas.resize(1200, 720)
     canvas.show()
-    qapp.processEvents()
-
-    menus: list[bool] = []
-    clears: list[bool] = []
-    accts: list[bool] = []
-    stats: list[bool] = []
-    canvas.menu_requested.connect(lambda: menus.append(True))
-    canvas.clear_filters_requested.connect(lambda: clears.append(True))
-    canvas.accounts_requested.connect(lambda: accts.append(True))
-    canvas.stats_requested.connect(lambda: stats.append(True))
-
-    canvas.top_hud.menu_btn.click()
-    assert menus == [True]
-
-    canvas.set_filter_pill("project:api")
-    assert canvas.top_hud.filter_pill.isVisible() and canvas.top_hud.filter_pill.text() == "project:api ×"
-    canvas.top_hud.filter_pill.click()
-    assert clears == [True]
-    canvas.set_filter_pill("")
-    assert not canvas.top_hud.filter_pill.isVisible()
-
-    canvas.set_account_html("<span>Work</span>", "Account profile")
-    canvas.set_usage_html("<span>42%</span>", "Plan usage")
-    qapp.processEvents()
-    assert canvas.top_hud.account_lbl.isVisible() and canvas.top_hud.usage_lbl.isVisible()
-    assert canvas.top_hud.right_sep.isVisible()
-
-    def left_click(w):
-        pt = QPointF(w.width() / 2.0, w.height() / 2.0)
-        w.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress, pt, pt,
-                                      Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
-
-    left_click(canvas.top_hud.account_lbl)
-    left_click(canvas.top_hud.usage_lbl)
-    assert accts == [True] and stats == [True]
-
-    # Responsive narrow layout clamps TopHud within canvas margins
-    canvas.top_hud.open_search("tabmancer")
-    canvas.resize(680, 560)
-    qapp.processEvents()
-    assert canvas.top_hud.geometry().left() >= 12
-    assert canvas.top_hud.geometry().right() <= canvas.width() - 12
-    assert canvas.top_hud.menu_btn.isVisible() and canvas.top_hud.space_btn.isVisible()
-
     # Live micro-peek chip on NodeActionPill
     canvas.resize(1200, 720)
     canvas.show_node_actions("shop", "sid-1", QPoint(600, 380), live=True, context=0.82,
@@ -1014,10 +963,6 @@ def test_unified_top_chrome_signals_html_chips_and_node_pill_status_peek(qapp) -
     assert canvas.action_pill.status_lbl.text() == "Edit app.py · 82%"
     canvas.show_node_actions("shop", "sid-1", QPoint(600, 380), live=True, context=0.82)
     assert not canvas.action_pill.status_lbl.isVisible()
-
-    canvas.set_account_html("")
-    canvas.set_usage_html("")
-    assert not canvas.top_hud.right_sep.isVisible()
 
     canvas.close()
     canvas.deleteLater()

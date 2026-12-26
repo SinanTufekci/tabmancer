@@ -124,13 +124,7 @@ class Strip(QWidget):
 
     def go(self) -> None:
         if teamgraph.motion() == "off":
-            for part in self.parts:
-                one = self.live[part.key]
-                one.wide, one.there, one.hot = self.wanted(part), 1.0, float(part.key == self.hot)
-            for part in self.leaving:
-                self.live.pop(part.key, None)
-            self.leaving = []
-            self.fit()
+            self.settle()
         elif not self.runs.isActive():
             self.last = self.clock()
             self.runs.start()
@@ -164,6 +158,16 @@ class Strip(QWidget):
             self.runs.stop()
         self.fit()
 
+    def settle(self) -> None:
+        """Everything where it was going, now."""
+        for part in self.leaving:
+            self.live.pop(part.key, None)
+        self.leaving = []
+        for part in self.parts:
+            one = self.live[part.key]
+            one.wide, one.there, one.hot = self.wanted(part), 1.0, float(part.key == self.hot)
+        self.fit()
+
     # --- where it stands ------------------------------------------------------------------------------
 
     def width_now(self) -> float:
@@ -186,6 +190,9 @@ class Strip(QWidget):
         w = round(self.width_now())
         rect = QRect(self.anchor.x() - (0 if self.side < 0 else w // 2 if self.side == 0 else w), self.anchor.y(), w, self.tall)
         x = PAD
+        for key, field in self.fields.items():
+            if key not in self.live:
+                field.hide()
         for part in self.shown():
             one = self.live[part.key]
             one.x = x
@@ -216,6 +223,15 @@ class Strip(QWidget):
         """Where one is, for a menu that opens at it."""
         part = next((one for one in self.parts if one.key == key), None)
         return self.box(part).toRect() if part is not None else QRect()
+
+    def says(self, key: str) -> object:
+        """What a part says, None where there is none."""
+        return next((part.says for part in self.parts if part.key == key), None)
+
+    def click(self, key: str) -> None:
+        part = next(one for one in self.parts if one.key == key)
+        if part.act is not None:
+            part.act()
 
     # --- drawn ----------------------------------------------------------------------------------------
 

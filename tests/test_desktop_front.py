@@ -463,14 +463,7 @@ def test_another_clis_question_is_said_once_without_a_call_and_counted_everywher
     words = f"{asks.project} asks: Auth method?"
     assert said.count(words) == 1 and shown.bit_line.text() == words
     assert reacted == [] and (life.waiting, life.asking) == (0, 1) and shown.pet.planned[0] == "ask"
-    assert shown.canvas.top_hud.needs_btn.text() == "● 1 needs you"
+    assert shown.canvas.top_hud.left.says("needs") == 1
     assert shown.opener.next_waiting(shown.snap.sessions.values()).session_id == asks.session_id
     taking(shown, asks)
     assert said.count(words) == 1  # it stands: not again
-
-
-def test_the_top_bar_counts_one_that_needs_you_and_several_that_need_you(qapp, window):
-    hud = window().canvas.top_hud
-    for many, words in ((1, "● 1 needs you"), (4, "● 4 need you")):
-        hud.set_counts(many, 9, 0, 20)
-        assert hud.needs_btn.text() == words

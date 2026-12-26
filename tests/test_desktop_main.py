@@ -2565,15 +2565,33 @@ def test_a_click_on_the_bars_words_takes_the_filter_off_and_then_the_ticks(qapp,
     shown.apply_workspace("canvas", save=False)
     shown.set_view(view)
     shown.canvas.set_mode("space")
-    pill, ticked = shown.canvas.top_hud.filter_pill, set(shown.selected)
+    top, ticked = shown.canvas.top_hud, set(shown.selected)
     shown.words_changed("login")
-    assert len(ticked) == 2 and "login" in pill.text() and "2 ticked" in pill.text()
-    pill.click()  # the filter alone: the ticks may have been chosen one by one
-    assert shown.words == "" and shown.selected == ticked and pill.text().startswith("2 ticked")
-    pill.click()
-    assert shown.selected == set() == set(shown.drawer.ticked) and pill.text() == "" and not pill.isVisibleTo(shown.canvas.top_hud)
+    assert len(ticked) == 2 == top.dock.says("ticked") and "login" in top.left.says("narrowed")[0]
+    top.left.click("narrowed")  # the filter alone: the ticks may have been chosen one by one
+    assert shown.words == "" and shown.selected == ticked and top.left.says("narrowed") is None and top.dock.says("ticked") == 2
+    shown.clear_pill()  # as a click on the classic window's words, which say both
+    assert shown.selected == set() == set(shown.drawer.ticked) and top.dock.says("ticked") is None
+    shown.flip(ticked)
+    top.dock.click("untick")
+    assert shown.selected == set() and top.dock.says("untick") is None
     shown.canvas.set_mode("list")
     assert set(shown.shown_now().ticked) == set()  # nor in the List
+
+
+def test_the_ticked_open_from_the_lower_bar_in_space_too(qapp, window, monkeypatch):
+    monkeypatch.setattr(shutdowns, "open_at_shutdown", OPEN_AT_SHUTDOWN)
+    shown = window()
+    read(qapp, shown)
+    shown.apply_workspace("canvas", save=False)
+    shown.canvas.set_mode("space")
+    opened = []
+    monkeypatch.setattr(shown.opener, "open", lambda chosen, snap: opened.append({s.session_id for s in chosen}))
+    ticked, dock = set(shown.selected), shown.canvas.bottom_hud
+    chip = next(part for part in dock.parts if part.key == "ticked")
+    assert "Route the power plane" in chip.tip and "open at the last shutdown" in chip.tip
+    dock.click("ticked")
+    assert opened == [ticked] and len(ticked) == 2
 
 
 def test_space_counts_every_session_after_live_which_counts_the_open_ones(qapp, window):
@@ -2582,21 +2600,17 @@ def test_space_counts_every_session_after_live_which_counts_the_open_ones(qapp, 
     shown.apply_workspace("canvas", save=False)
     shown.canvas.set_mode("space")
     top = shown.canvas.top_hud
-
-    def bar() -> tuple[str, str, bool]:
-        return top.list_btn.text(), top.limit_btn.text(), top.limit_btn.isVisibleTo(top)
-
-    every, before = shown.shown(), bar()
+    every, before = shown.shown(), top.counts
     running = [s for s in every if s.exit is sessions.Exit.RUNNING]
-    assert before[2] and len(running) < len(every)
-    shown.pick_view("live")
-    assert len(shown.shown()) == len(running) and bar()[0] == f"☰ List ({len(running)})"
-    shown.canvas.set_mode("space")  # by a click on Space
-    assert bar() == before and len(shown.shown()) == len(every)
+    assert before[2] == top.left.says("limit") > 0 and before[3] == len(every) > len(running)
+    top.click("live")
+    assert len(shown.shown()) == len(running) == top.counts[3] and shown.view == "live"
+    top.click("space")
+    assert top.counts == before and len(shown.shown()) == len(every)
     shown.refilter()  # and as the next reading has it
-    assert bar() == before
-    shown.canvas.set_mode("list")  # Live again, with the open ones alone
-    assert bar()[0] == f"☰ List ({len(running)})" and set(shown.last_hour.keys) <= {s.session_id for s in running}
+    assert top.counts == before
+    top.click("live")  # again, with the open ones alone
+    assert top.counts[3] == len(running) and set(shown.last_hour.keys) <= {s.session_id for s in running}
 
 
 

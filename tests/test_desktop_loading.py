@@ -17,13 +17,13 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QHideEvent
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QHideEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tabmancer import marks
-from tabmancer.desktop import bitpet, frame, loading, look, main, teamgraph
+from tabmancer.desktop import bitpet, frame, loading, main, teamgraph
 from tabmancer.store import SESSIONS_STEP, TEAMS_STEP, Read
 
 STEP = 1 / 30
@@ -127,17 +127,17 @@ def test_it_flies_the_eight_leaves_the_sessions_read_as_dots_and_they_become_its
     flown = shown.loading
     snap = snapshot(shown)
     live = [s for s in snap.sessions.values() if s.cli == "claude"][:6]
-    top = shown.canvas.top_hud
+    top = shown.canvas.top_hud.left
     step(shown, 1.0)
     assert flown.way is not None and shown.pet.isHidden()
     for n, s in enumerate(live, 1):
         shown.reading_told(SESSIONS_STEP, n, 9, Read(s.session_id, s.project, True))
         step(shown, 0.2)
-    assert top.reading_lbl.isVisible() and top.reading_lbl.text() == "Reading 6 of 9" and not top.open_lbl.isVisible()
-    wide = top.width()
+    assert top.isVisible() and top.says("reading") == "Reading 6 of 9" and top.says("open") is None
+    wide = top.width_then()
     shown.reading_told(SESSIONS_STEP, 9, 9, Read("old", "blog", False))
     step(shown, 0.2)
-    assert top.width() == wide and set(flown.spots) == {s.session_id for s in live} | {"old"}
+    assert top.width_then() == wide and set(flown.spots) == {s.session_id for s in live} | {"old"}
     assert len({hue for *_, hue in flown.dots}) > 1 and flown.trail
     assert not flown.grab().toImage().isNull()
     shown.reading_told(TEAMS_STEP, 0, 0)
@@ -146,7 +146,7 @@ def test_it_flies_the_eight_leaves_the_sessions_read_as_dots_and_they_become_its
     clock = [space.now()]
     space.now = lambda: clock[0]
     shown.take(shown.store, snap, False, "", more=True)
-    assert shown.snap is snap and top.open_lbl.isVisible() and not top.reading_lbl.isVisible()  # yours at once
+    assert shown.snap is snap and top.says("open") is not None and top.says("reading") is None  # yours at once
     assert shown.loading is flown and shown.pet.isHidden()
     for n in space.space.alive():
         if n.session in flown.spots and not n.pinned:
@@ -171,23 +171,6 @@ def flown_floor(shown):
 def feet(shown):
     at = shown.pet.at
     return at.center().x(), at.bottom() + 1
-
-
-def test_the_top_bar_is_seen_once_when_it_gets_its_width_after_the_list(qapp, window):
-    shown = window()
-    flown = shown.loading
-    step(shown, 1.0)
-    shown.reading_told(SESSIONS_STEP, 1, 9, Read("one", "blog", True))
-    shown.take(shown.store, snapshot(shown), False, "", more=True)
-    top = shown.canvas.top_hud
-    top.setGeometry(top.geometry().adjusted(-60, 0, 60, 0))  # its numbers came in
-    left = top.mapTo(shown, QPoint(4, top.height() // 2))
-    ground = shown.grab(QRect(left, QSize(1, 1))).toImage().pixelColor(0, 0)
-    assert ground.name() == QColor(look.GROUND).name()  # still the narrow one, widening, and nothing beside it
-    step(shown, STEP)
-    assert flown.top_now[0] == flown.rect_of(top)
-    step(shown, 0.4)
-    assert shown.grab(QRect(left, QSize(1, 1))).toImage().pixelColor(0, 0) != ground  # and there it is
 
 
 def test_a_reading_over_before_it_is_up_flies_one_eight_at_the_most(qapp, window):
@@ -221,7 +204,7 @@ def test_a_key_or_a_drag_sends_it_down_at_once_and_a_click_goes_through(qapp, wi
         assert not shown.pet.isHidden() and shown.loading is flown  # down on its floor, the reading goes on
         shown.reading_told(SESSIONS_STEP, 4, 9)
         step(shown, 0.1)
-        assert shown.canvas.top_hud.reading_lbl.text() == "Reading 4 of 9"
+        assert shown.canvas.top_hud.left.says("reading") == "Reading 4 of 9"
 
 
 @pytest.mark.parametrize("still", ["off", "calm", "away", "small"])
@@ -236,13 +219,13 @@ def test_no_flight_with_no_motion_no_bit_or_no_room(qapp, window, monkeypatch, s
     assert flown.way is None and flown.down and not shown.pet.isHidden()
     shown.reading_told(SESSIONS_STEP, 2, 9, Read("a", "blog", True))
     step(shown, 0.2)
-    assert not flown.dots and shown.canvas.top_hud.reading_lbl.text() == "Reading 2 of 9"
+    assert not flown.dots and shown.canvas.top_hud.left.says("reading") == "Reading 2 of 9"
     assert not flown.grab().toImage().isNull()
     shown.take(shown.store, snapshot(shown), False, "", more=True)
     if still in ("off", "calm"):
         assert shown.loading is None and shown.teams.space.gathered_till == -math.inf  # at once
     step(shown, 1.0)
-    assert shown.loading is None and not shown.canvas.top_hud.reading_lbl.isVisible()
+    assert shown.loading is None and shown.canvas.top_hud.left.says("reading") is None
 
 
 @pytest.mark.parametrize("where", ["list", "classic"])
@@ -299,7 +282,7 @@ def test_a_failure_stays_through_the_tries_and_bit_stands_on_it(qapp, window):
     box = shown.canvas.activity_hud
     assert panel.pos() == box.mapTo(shown, QPoint(0, 0)) and panel.width() == box.width()
     assert abs(feet(shown)[1] - panel.y()) <= 2 and panel.x() < feet(shown)[0] < panel.geometry().right()
-    assert shown.canvas.top_hud.reading_lbl.text() == "Not read"
+    assert shown.canvas.top_hud.left.says("reading") == "Not read"
     panel.again.click()
     assert asked == [True] and not panel.again.isEnabled()
     shown.reading_told(SESSIONS_STEP, 1, 4)
@@ -307,7 +290,7 @@ def test_a_failure_stays_through_the_tries_and_bit_stands_on_it(qapp, window):
     shown.take(shown.store, None, False, "OSError: gone")
     assert flown.failure is panel and panel.again.isEnabled()
     shown.take(shown.store, snapshot(shown), False, "", more=True)
-    assert flown.failure is None and not shown.canvas.top_hud.reading_lbl.isVisible()
+    assert flown.failure is None and shown.canvas.top_hud.left.says("reading") is None
     step(shown, 1.0)
     assert shown.loading is None
 
