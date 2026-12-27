@@ -348,12 +348,14 @@ def test_the_month_comes_after_its_fourth_week_and_can_be_seen_again(window: Cal
     assert w.told == [(LAST, WEEK)] and not w.dialog.month_button.isVisible()
     to_the_end(w)
     assert w.dialog.month_button.isVisible() and wrapdays.fresh(TODAY) == [MONTH]
+    assert w.dialog.share_button.styleSheet() == look.button_qss()  # one filled button: the month
     w.click()  # on from the week's end
     assert w.stage.words == wrapped.READING[MONTH]
     w.worker.go()
     assert w.told[-1] == (LAST, MONTH) and w.stage.play.story.period == MONTH and w.made[0] != w.made[1]
     to_the_end(w)
     assert not w.dialog.month_button.isVisible() and wrapdays.fresh(TODAY) == []
+    assert w.dialog.share_button.styleSheet() == look.button_qss("primary", w.dialog.accent)
     w.click()  # nothing after it
     assert w.stage.ended() and len(w.told) == 2
     shown = w.made[1]

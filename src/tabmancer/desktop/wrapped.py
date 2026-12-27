@@ -52,7 +52,7 @@ TRY = "R tries again."
 EMPTY = {WEEK: "Nothing ran that week", MONTH: "Nothing ran in four weeks"}
 GO_ON, THE_END = "Click to go on", "The end   ·   R plays it again"
 MONTH_TOO, MONTH_NOW = "Your month is here too", "Watch your month"
-AGAIN, MONTH_AGAIN = "Watch it again", "Your month again"
+ASKS, AGAIN, MONTH_AGAIN = "Do you want to watch it again?", "Watch it again", "Your month again"
 SAID: dict[tuple[date, str], Story] = {}  # told already, by the last day and the period
 
 
@@ -357,7 +357,11 @@ class WrappedDialog(QDialog):
         self.month_again_button = self.button(MONTH_AGAIN, lambda: self.again(MONTH))
         self.again_button.setStyleSheet(look.button_qss("primary", accent))
         self.month_again_button.setStyleSheet(look.button_qss())
+        asks = QLabel(ASKS)
+        asks.setStyleSheet(f"color:{look.TEXT};")
         two.addStretch(1)
+        two.addWidget(asks)
+        two.addSpacing(8)
         two.addWidget(self.again_button)
         two.addWidget(self.month_again_button)
         two.addStretch(1)
@@ -515,7 +519,9 @@ class WrappedDialog(QDialog):
         self.scenes.setVisible(self.stage.play is not None)
         self.scenes.updateGeometry()
         self.scenes.update()
-        self.month_button.setVisible(self.month_waits())
+        if (waits := self.month_waits()) != self.month_button.isVisibleTo(self):
+            self.month_button.setVisible(waits)
+            self.share_button.setStyleSheet(look.button_qss() if waits else look.button_qss("primary", self.accent))  # one is filled
         words = "" if self.stage.play is None else MONTH_TOO if self.month_waits() else THE_END if self.stage.ended() else GO_ON if self.stage.rests() else ""
         self.hint.setText(look.styled(words, look.MUTED))
 
