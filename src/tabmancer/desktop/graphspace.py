@@ -3014,7 +3014,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        has_flights = bool(self.flights or self.smoke or (self.flows is not None and self.flows.going))
+        has_flights = bool(self.flights or self.smoke or (self.flows is not None and self.flows.seen()))
         if self.full:  # reshaping: all of it, each frame
             self.draw_under(p, now)
             self.draw_auras(p, now)

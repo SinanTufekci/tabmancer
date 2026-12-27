@@ -206,7 +206,7 @@ class Kind:
     leave: str
     arrive: str
     breath: float  # seconds the speaker draws breath
-    lasts: tuple[float, float]  # seconds from nose to tail, of a short message and of a long one
+    lasts: tuple[float, float]  # seconds from nose to tail, of a short message and of a long one (long: what takes it from its weight)
     speed: float
     points: Callable[[float], Sequence[Point]]
     more: Callable[[float, float], Now] = lambda u, pace: PLAIN_NOW
@@ -216,6 +216,9 @@ class Kind:
     aimed: Callable[[float, Site], Sequence[Point]] | None = None  # in place of points: they depend on where the heads stand
     forms: Callable[[Site, Path, list[tuple[float, float]]], list[Form]] | None = None  # the pictures it becomes; when it waits
     like: str = ""  # which of KINDS it is, a special one
+    long: Callable[[float], float] | None = None
+    part: float = 1.0  # how full its body is
+    there: int | None = None  # at which of its waits it is with its listener, one that stands there before it goes in
 
 
 def _question(gap: float) -> list[Point]:
@@ -324,6 +327,8 @@ class Site(NamedTuple):
     line: Line
     ra: float
     rb: float
+    weight: float = 0.35  # how long the words are
+    scale: float = 1.0  # of a square: less on a small map
 
     @property
     def leftward(self) -> bool:
@@ -423,12 +428,6 @@ def weighs(letters: int, kind: str = "") -> float:
     return clamp(math.log(max(1, letters) / LETTERS[0]) / math.log(LETTERS[1] / LETTERS[0]))
 
 
-def passes(kind: str, weight: float) -> float:
-    """Seconds from the first of it out of its speaker to the last."""
-    how = KINDS.get(kind, KINDS["plain"])
-    return mix(*how.lasts, weight) + (NEXT * (cars(weight) - 1) if how.train else 0.0)
-
-
 def _box(squares: Sequence[Square]) -> list[tuple[float, float, float, float]]:
     if not squares:
         return []
@@ -458,14 +457,14 @@ class Flow:
 
     def __init__(self, kind: str, way: Sequence[Spot], rims: tuple[float, float], colours: tuple[str, str], start: float, *,
                  weight: float = 0.35, own: bool = False, many: int = 1, seed: float = 0.5, still: bool = False,
-                 how: Kind | None = None) -> None:
+                 how: Kind | None = None, scale: float = 1.0) -> None:
         """way: from the one's middle to the other's; rims: their heads' radii; colours: theirs; weight: 0 short words to 1
         long ones (weighs); many: to how many this is said at once, each with its own Flow and the same start and seed; how: a special
-        one, in place of its kind."""
+        one, in place of its kind; scale: as frame's size."""
         self.kind = "own" if own else kind if kind in KINDS else "plain"
         self.how = KINDS["plain"] if still else how or KINDS[self.kind]
         self.start, self.own, self.many, self.seed, self.still = start, own, many, seed, still
-        self.weight = clamp(weight)
+        self.weight, self.scale = clamp(weight), scale
         self.line = Line(way)
         self.rims = rims
         self.inks = _inks(CREAM, CREAM) if own else _inks(*colours)
@@ -476,12 +475,16 @@ class Flow:
         if self.how.train and not still:
             each = [(NEXT * i, 0.6) for i in range(cars(self.weight))]
         else:
-            each = [(0.0, max(1.0, 1.5 / math.sqrt(many)) if self.kind == "all" else 1.0)]
+            each = [(0.0, max(1.0, 1.5 / math.sqrt(many)) if self.kind == "all" else self.how.part)]
         for i, (after, part) in enumerate(each):
-            lasts, out = mix(*self.how.lasts, self.weight), self.how.breath + after
+            lasts = mix(*self.how.lasts, self.weight) if self.how.long is None else self.how.long(self.weight)
+            out = self.how.breath + after
             self.bodies.append(Body(i, out, lasts, part, path, out + path.seconds + lasts))
         self.leaves = start + self.bodies[0].out + path.out  # the first of it is out of the one's head
-        self.lands = start + self.bodies[0].out + path.seconds - path.into  # and comes to the other's
+        self.passes = self.bodies[-1].out + self.bodies[-1].lasts - self.bodies[0].out  # seconds from its nose to its tail
+        there = self.how.there
+        meets = path.seconds - path.into if there is None or still else self.waits[there][0]
+        self.lands = start + self.bodies[0].out + meets  # and comes to the other's
         self.end = start + (STILL if still else self.bodies[-1].end)
         self._last: tuple[object, Frame] = (None, NOTHING)
 
@@ -497,7 +500,7 @@ class Flow:
         leave, arrive = LEAVES[self.how.leave], ARRIVALS[self.how.arrive]
         first, last = leave.curve(ra, here), arrive.curve(rb, there)
         pace = self.how.speed * (max(1.0, gap / 200) ** 0.4 if self.how.quicker else 1.0)  # a long way is run quicker
-        site = Site(line, ra, rb)
+        site = Site(line, ra, rb, self.weight, self.scale)
         course = _kind_curve(self.how, round(gap), pace) if self.how.aimed is None else Curve(self.how.aimed(gap, site), pace)
         a, c = (door.seconds or curve.long / door.speed for door, curve in ((leave, first), (arrive, last)))
         b = course.long / pace
@@ -551,8 +554,9 @@ class Flow:
         rows.append(rows[-1])
         over.append(over[-1])
         path = Path((n - 1) / HZ, a, c, rows, over)
+        self.waits = [(a + b * u, a + b * w) for u, w in course.holds]
         if self.how.forms is not None:
-            self.forms = self.how.forms(site, path, [(a + b * u, a + b * w) for u, w in course.holds])
+            self.forms = self.how.forms(site, path, self.waits)
         return path
 
     # --- what the heads want to know ---
@@ -574,6 +578,8 @@ class Flow:
     def heard(self, now: float) -> float:
         """How much of it is in the listener: 0 to 1."""
         first, last = self.bodies[0], self.bodies[-1]
+        if self.how.there is not None:
+            return self._share(now, self.lands - self.start, self.lands - self.start + 0.4)
         return self._share(now, first.out + first.path.seconds - first.path.into, last.end - 0.5 * last.path.into)
 
     def _share(self, now: float, a: float, b: float) -> float:

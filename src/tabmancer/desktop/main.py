@@ -141,6 +141,7 @@ from . import (
     bitsays,
     commandbar,
     commandwho,
+    flowing,
     frame,
     icon,
     jobmenu,
@@ -319,6 +320,10 @@ CLEAN_UP_DEMO = "Not in the demo: its sessions are made up"
 PEEK_NAMES = "Names at the taskbar"
 PEEK_NAMES_TIP = ("While the window is away, Bit's card at the taskbar says who needs you and what for, over your other "
              "programs. Off: how many need you, no names.")
+# Settings ▸ Special message animations: flowing's special ways
+SPECIALS = "Special message animations"
+SPECIALS_TIP = ("In Space a message now and then becomes something small on its way: a flag for work that is done, a train for a "
+                "long report. Off: every message goes in its plain form")
 WAKING = "Wake idle members for team messages"
 WAKING_TIP = (f"A Claude Code member of a team that sits idle wakes when a message comes for it: a turn of its own, at most "
               f"{wakehook.MOST} an hour until you write to it. Never one you stopped with Esc. Members opened from now on")
@@ -1209,6 +1214,13 @@ class MainWindow(QMainWindow):
         self.waking.setStatusTip(WAKING_TIP)
         self.waking.triggered.connect(self.set_waking)
         settings.addAction(self.waking)
+        self.specials = QAction(SPECIALS, self)
+        self.specials.setCheckable(True)
+        self.specials.setChecked(flowing.specials_on())
+        self.specials.setToolTip(SPECIALS_TIP)
+        self.specials.setStatusTip(SPECIALS_TIP)
+        self.specials.triggered.connect(self.set_specials)
+        settings.addAction(self.specials)
         self.names_action = QAction(PEEK_NAMES, self)
         self.names_action.setCheckable(True)
         self.names_action.setChecked(peeknews.names_on())
@@ -4199,6 +4211,15 @@ class MainWindow(QMainWindow):
         self.say("An idle Claude Code member wakes by itself for a team message, at most "
                  f"{wakehook.MOST} times an hour without a word from you." if on else
                  "Members no longer wake by themselves; their own listen goes on as before.", 7)
+
+    def set_specials(self, on: bool) -> None:
+        """Settings ▸ Special message animations: read anew for each message (flowing.specials_on)."""
+        if not flowing.set_specials(on):
+            self.specials.setChecked(flowing.specials_on())
+            self.say(NOT_SAVED, 8)
+            return
+        self.say("Now and then a message in Space becomes something small on its way." if on else
+                 "Every message in Space goes in its plain form now.", 5)
 
     def wake_offer(self, session_id: str) -> wake.Offer | None:
         """The Wake click of a team's member: it has mail, sits at its prompt and does not listen; None: none to show."""
