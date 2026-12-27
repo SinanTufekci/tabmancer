@@ -91,10 +91,10 @@ class Talk:
             at = flow.end + BETWEEN
         self.lasts = at - BETWEEN + AFTER
 
-    def squares(self, now: float) -> tuple[list[pixelflow.Square], list[pixelflow.Square]]:
-        """Under the heads, and over them."""
+    def squares(self, now: float, ratio: float = 1.0) -> tuple[list[pixelflow.Square], list[pixelflow.Square]]:
+        """Under the heads, and over them. ratio: the screen's pixels in one of ours."""
         at = self.flows[0].start if self.still else now % self.lasts
-        frames = [flow.frame(at) for flow in self.flows]
+        frames = [flow.frame(at, ratio=ratio) for flow in self.flows]
         return [q for f in frames for q in f.under], [q for f in frames for q in f.over]
 
     def works(self, name: str, now: float) -> tuple[str, str, float]:
@@ -225,7 +225,7 @@ class Picture(QWidget):
         p.setPen(QPen(QColor(TINTS[0]).darker(190), 1.4))
         for name in ("helmet", "goggles", "pencil"):
             p.drawLine(spots["lead"], spots[name])
-        under, over = talk.squares(now or 0.0)
+        under, over = talk.squares(now or 0.0, self.devicePixelRatioF())
         pixelflow.paint(p, under)
         for name, cli in (("helmet", "claude"), ("goggles", "codex"), ("pencil", "agy"), ("lead", "claude")):
             state, before, since = talk.works(name, now or 0.0)

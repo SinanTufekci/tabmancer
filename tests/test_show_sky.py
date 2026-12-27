@@ -4,6 +4,7 @@ has no scene for what is not known."""
 from __future__ import annotations
 
 import os
+from collections import Counter
 from dataclasses import replace
 from itertools import pairwise
 
@@ -19,7 +20,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication
 
-from tabmancer.desktop import look
+from tabmancer.desktop import look, pixelflow
 from tabmancer.desktop.shows import POST, TALL, demo, made, sky
 from tabmancer.desktop.shows.pictures import painter
 from tabmancer.wrapstory import Crew, Face
@@ -97,6 +98,27 @@ def test_nothing_jumps_at_a_click_and_something_lives_while_it_waits(name):
         assert unlike(rests, drawn(lambda p, stop=stop, now=now: show.paint(p, stop + 0.0001, now))) == 0
         assert unlike(rests, drawn(lambda p, stop=stop, now=now: show.paint(p, stop + 0.034, now))) < 0.05  # it sets off softly
         assert any(drawn(lambda p, stop=stop, now=now, k=k: show.paint(p, stop, now + 0.4 * k)) != rests for k in range(1, 4))
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.0, 1.25, 1.5, 3.0])
+def test_a_messages_squares_are_whole_pixels_in_a_film_of_any_size(scale, monkeypatch):
+    """1080p is one and a half times the stage: a square of three there is 4.5 pixels, so every other one was larger."""
+    show, seen, paint = made("sky")(demo.week()), [], pixelflow.paint
+    monkeypatch.setattr(pixelflow, "paint", lambda p, squares: paint(p, seen.append(list(squares)) or seen[-1]))
+    talk = show.film.talks[0]
+    for k in range(6):
+        drawn(lambda p, k=k: show.paint(p, (talk.start + talk.end) / 2, 5 + 0.31 * k), scale=scale)
+    looked = 0
+    for body in seen:
+        side = Counter(q.side for q in body).most_common(1)[0][0] if body else 0  # a whole one; the others are at an edge
+        lefts = sorted({pixelflow.whole(q.x - side / 2) for q in body if q.side == side})
+        if len(lefts) < 4:
+            continue  # it only just leaves, or is nearly in
+        cell = min(b - a for a, b in pairwise(lefts))
+        assert side == pytest.approx(round(side)) and not any((b - a) % cell for a, b in pairwise(lefts))
+        assert cell == round(side) if scale < 2 else 0 < cell - side < 3  # on the finest a thin line stays between them
+        looked += 1
+    assert looked > 2
 
 
 def test_what_is_not_known_or_did_not_happen_has_no_scene():
@@ -224,8 +246,11 @@ def test_messages_are_squares_between_the_faces_however_large_the_stage_is_shown
                       QPointF(max(x + r for x, y, r in ends), max(y + r for x, y, r in ends))).adjusted(-40, -40, 40, 40)
         found = [going(show, monkeypatch, show._messages, at, at + n * 0.3) for n in range(12)]
         assert sum(map(bool, found)) > 8 and all(room.contains(QPointF(sq.x, sq.y)) for squares in found for sq in squares)
-        small = going(show, monkeypatch, show._messages, at, at + 0.6, 0.5)
-        assert [(round(sq.x, 3), round(sq.y, 3)) for sq in small] == [(round(sq.x, 3), round(sq.y, 3)) for sq in found[2]]
+        small = going(show, monkeypatch, show._messages, at, at + 0.6, 0.5)  # of whole pixels there too, so not the same squares
+        assert bool(small) == bool(found[2])
+        for n in (0, 1) if small else ():
+            here, there = ([sq[n] for sq in squares] for squares in (small, found[2]))
+            assert (min(here), max(here)) == pytest.approx((min(there), max(there)), abs=12)
 
 
 def test_your_message_is_there_as_its_receiver_smiles(monkeypatch):

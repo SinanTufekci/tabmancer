@@ -1533,7 +1533,8 @@ class TeamGraph(QWidget):
             if flight.flow is None or not flight.start <= now < flight.end or not {flight.sender, flight.receiver} <= spots.keys():
                 continue
             a, b = spots[flight.sender] - flight.ends[0], spots[flight.receiver] - flight.ends[1]
-            out.append((flight, flight.flow.frame(now, (size, 0.0, 0.0), ((a.x(), a.y()), (b.x(), b.y())), size=size)))
+            out.append((flight, flight.flow.frame(now, (size, 0.0, 0.0), ((a.x(), a.y()), (b.x(), b.y())),
+                                                   self.devicePixelRatioF(), size)))
         return out
 
     def caption(self, now: float) -> list[tuple[Said, float]]:

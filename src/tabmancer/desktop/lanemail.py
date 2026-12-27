@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QWidget
 
 from .. import messagekind, teams
 from . import pixelflow
@@ -71,10 +72,11 @@ class Mail(QObject):
     """The messages of one Lanes that are on their way. ends: from which x to which a message goes, and at which y
     (None: it has no row); tint: a name's colour; changed: this part is to be drawn anew; seen: whether that y is in sight."""
 
-    def __init__(self, parent: QObject, now: Callable[[], float],
+    def __init__(self, parent: QWidget, now: Callable[[], float],
                  ends: Callable[[teams.Message], tuple[float, list[float], float] | None],
                  tint: Callable[[str], str], changed: Callable[[QRect], None], seen: Callable[[float], bool]) -> None:
         super().__init__(parent)
+        self.lanes = parent
         self.now, self.ends, self.tint, self.changed, self.seen = now, ends, tint, changed, seen
         self.known: set[Key] | None = None  # None: nothing seen yet
         self.newest: object = None
@@ -174,7 +176,7 @@ class Mail(QObject):
         if found is None or len(found[1]) != len(c.flows):
             return []
         x, tos, y = found
-        return [flow.frame(now, (SIZE, 0.0, 0.0), ((x - x0, y - y0), (to - to0, y - y0)), size=SIZE)
+        return [flow.frame(now, (SIZE, 0.0, 0.0), ((x - x0, y - y0), (to - to0, y - y0)), self.lanes.devicePixelRatioF(), SIZE)
                 for (flow, x0, to0, y0), to in zip(c.flows, tos, strict=True)]
 
     def drawn(self, m: teams.Message) -> dict[bool, float] | None:

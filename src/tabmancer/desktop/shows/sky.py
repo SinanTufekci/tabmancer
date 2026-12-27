@@ -1154,9 +1154,10 @@ class Sky:
         if not 0 <= since < flow.end:
             return
         (ax, ay), (bx, by) = start if a is None else view(a.x, a.y), view(b.x, b.y)
-        now = flow.frame(since, (size, 0.0, 0.0), ((ax - start[0], ay - start[1]), (bx - end[0], by - end[1])), size=size)
         to = p.worldTransform()  # the stage as large as it is shown: paint asks for the screen's own pixels
         k, left, top = to.m11(), to.dx(), to.dy()
+        now = flow.frame(since, (size, 0.0, 0.0), ((ax - start[0], ay - start[1]), (bx - end[0], by - end[1])),
+                         ratio=p.deviceTransform().m11() or 1.0, size=size)  # its squares are whole pixels in a film of any size
         pixelflow.paint(p, [pixelflow.Square(x * k + left, y * k + top, side * k * much, ink) for x, y, side, ink in (*now.under, *now.over)])
 
     def _messages(self, p: QPainter, view: Look, at: float, now: float) -> None:
