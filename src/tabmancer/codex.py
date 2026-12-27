@@ -24,6 +24,7 @@ from .sessions import (
     Exit,
     Session,
     Status,
+    _asked,
     _glob,
     _parse_lines,
     _path_leaf,
@@ -189,6 +190,16 @@ def _message(record: dict) -> tuple[str, str] | None:
         text = "\n".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
         return ("user" if item["type"] == "UserMessage" else "assistant", text)
     return None
+
+
+def _with_picture(record: dict) -> bool:
+    """Whether a message event of yours came with a picture: a user_message lists them (images by address,
+    local_images by path), a UserMessage item holds them among its parts."""
+    payload = record["payload"]
+    item = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+    parts = item.get("content") if isinstance(item.get("content"), list) else []
+    return bool(payload.get("images") or payload.get("local_images")) or any(
+        isinstance(p, dict) and p.get("type") in ("image", "local_image") for p in parts)
 
 
 def _said(record: dict, role: str) -> str | None:
@@ -607,7 +618,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
         if kind in CALL_EVENTS:
             (calls.add if kind.endswith("_begin") else calls.discard)(str(payload.get("call_id")))
         if message and message[0] == "user":
-            session.last_prompt = _shorten(message[1], 300)
+            _asked(session, message[1], _with_picture(record), _stamp(record.get("timestamp")))
             status, worked = Status.UNANSWERED, False
             live_state, turn_over, last_action = "busy", False, ""
         elif kind == "task_started":
