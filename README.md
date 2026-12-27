@@ -88,7 +88,7 @@ installed (`tabmancer doctor` says when).
 
 ![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a session's question answered in a card beside it](docs/session-space.webp)
 
-`v` switches between Space and the **List**, which has three views:
+Beside Space there are three more views, a click each in the bar above (`v` goes to the last one and back):
 
 - **Table.** A team is one block of faces, and a second line says what each one wants, asks or runs. A simple question has
   its answers there as buttons.
@@ -120,7 +120,7 @@ Codex: its members message each other over tabmancer's own bus, with a lead or a
 
 ![The New team dialog: a goal, the router's answer, and a line-up of Claude Code, Antigravity and Codex members](docs/new-dialog.png)
 
-![The List workspace: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
+![The Table: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
 
 ### Easy on your plan
 
