@@ -183,6 +183,10 @@ def _own(q: Held, t: float, x: float) -> None:
 
 THEN: dict[str, Callable[[Held, float, float], None]] = {
     "plain": _plain, "question": _question, "answer": _answer, "done": _done, "trouble": _trouble, "all": _all, "report": _report, "own": _own}
+# A special way's own (by its name): what its listener does once it is in, in place of its kind's; and what either of the two
+# does by the message's clock, on top of the rest: (the pose, the message, whether this one is its listener, now).
+ALSO: dict[str, Callable[[Held, Heard, bool, float], None]] = {}
+LONGEST = 0.9  # seconds a breath takes at the most: a way that is built first (a bridge) is begun long before
 
 
 # --- a message, by the clock ---------------------------------------------------------------------------------------------
@@ -206,6 +210,7 @@ class Heard:
     inside: bool = True  # it goes into its listener; else a scene shows what becomes of it (pixelheads)
     nose: Way | None = None  # where the first of it is on the screen
     gone: bool = False  # one of the two closed
+    special: str = ""  # the special way it goes
 
 
 OUTSIDE = ("waits", "wakes", "runs down")  # special ways that end beside a head (pixelheads)
@@ -227,9 +232,10 @@ class Talk:
             h = self.known.get(g)
             if h is None:
                 flow, first, last = g.flow, g.flow.bodies[0], g.flow.bodies[-1]
-                h = Heard(g.a, g.b, g.kind, g.turn, flow.start, flow.leaves, flow.start + last.out + last.path.out + last.lasts,
+                h = Heard(g.a, g.b, g.kind, g.turn, max(flow.start, flow.leaves - LONGEST), flow.leaves, flow.start + last.out + last.path.out + last.lasts,
                           flow.start + first.out + first.path.seconds - first.path.into, flow.start + last.end - 0.5 * last.path.into,
-                          flow.toward, flow.whence, not g.special.startswith(OUTSIDE))
+                          flow.toward, flow.whence, not g.special.startswith(OUTSIDE),
+                          special=g.special)
                 self.all.append(h)
             h.nose = g.nose
             h.gone = h.gone or g.broken is not None
@@ -283,6 +289,8 @@ def react(q: Held, key: str, state: str, at: Spot, heard: Iterable[Heard], now: 
         elif h.turn not in told:  # said to several at once: one breath
             told.add(h.turn)
             _speaks(q, h, now)
+        if h.special in ALSO:
+            ALSO[h.special](q, h, h.a != key, now)
 
 
 def _speaks(q: Held, h: Heard, now: float) -> None:
@@ -346,7 +354,7 @@ def _hears(q: Held, h: Heard, state: str, at: Spot, now: float) -> None:
     if last > 0:
         if last < 0.5 and h.kind != "report":
             q.tall -= 0.10 * ring(last, 3, 8)
-        THEN.get(h.kind, _plain)(q, last, x)
+        (THEN.get(h.special) or THEN.get(h.kind, _plain))(q, last, x)
 
 
 SEES, AROUND = 125.0, 50.0  # pixels: how far off one it is not for looks after a message, and over how many that fades

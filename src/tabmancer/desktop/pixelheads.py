@@ -242,6 +242,8 @@ class Block:
     ink: str
     into: float | None = None  # its squares gather from then; None: its message has not set out yet
     on: float = -math.inf  # it lies
+    read: bool = False  # before it was seen to come
+    beside: bool = True  # its message ends here and not in the head
     gone: float = math.inf  # it is swallowed from then
 
 
@@ -253,23 +255,31 @@ class Stack(Act):
 
     def tell(self, unread: Sequence[Unread], colour, now: float, quiet: bool) -> None:
         """What is not read now. quiet: nothing of it is shown happening."""
+        if quiet:
+            self.blocks = [b for b in self.blocks if b.gone == math.inf and b.into is not None]
         kept, left = {u.id for u in unread}, max((b.gone + GULP for b in self.blocks if b.gone < math.inf), default=0.0)
         for b in list(self.blocks):
             if b.unread.id in kept or b.gone < math.inf:
                 continue
-            if quiet or b.into is None:
-                self.blocks.remove(b)
-                continue
-            b.gone = left = max(left, now + 0.35, b.on + 0.35)
-            left += GULP
+            if quiet or (b.into is not None and b.into > now and not b.beside):
+                self.blocks.remove(b)  # it went into the head and was read there
+            elif b.into is None:
+                b.read = True
+            else:
+                b.gone = left = max(left, now + 0.35, b.on + 0.35)
+                left += GULP
         known = {b.unread.id for b in self.blocks}
         for u in unread:
             if u.id not in known:
-                self.blocks.append(Block(u, colour(u.sender) if u.sender else look.MUTED, now if quiet else None))
+                self.blocks.append(Block(u, colour(u.sender) if u.sender else look.MUTED, now - 1 if quiet else None))
         if self.blocks and not quiet and all(b.gone < math.inf for b in self.blocks):
             self.end = max(b.gone for b in self.blocks) + 3.0
         else:
             self.end = math.inf if self.blocks else now
+
+    def swallow(self, b: Block, now: float) -> None:
+        b.gone = max(now + 0.35, b.on + 0.35, max((o.gone + GULP for o in self.blocks if o.gone < math.inf), default=0.0))
+        self.end = max(b.gone + 3.0, self.end if self.end < math.inf else 0.0) if all(o.gone < math.inf for o in self.blocks) else math.inf
 
     def level(self, sender: str) -> int:
         """Which place the next message of this one is to have."""
@@ -283,19 +293,29 @@ class Stack(Act):
 
     def claim(self, going: Sequence[Going], taken: set[Going], now: float) -> None:
         """Each new one lies there once its message is: that comes to the stack, or, to one that was at rest, went in."""
-        for b in self.blocks:
+        for b in list(self.blocks):
             if b.into is not None:
                 continue
             g = next((g for g in going if g.b == self.key and g.a == b.unread.sender and g not in taken), None)
+            if g is not None:
+                taken.add(g)
+                if g.flow is None:
+                    continue
+            b.beside = g is None or g.special.startswith("waits")
+            if b.read and (g is None or not b.beside):
+                self.blocks.remove(b)
+                continue
             if g is None:
                 b.into, b.on = now, now + 0.3
-            else:
-                taken.add(g)
-                if g.flow is not None and g.special.startswith("waits"):
-                    path = g.flow.bodies[0].path
-                    b.into, b.on = g.flow.lands + 0.86 * path.into, g.flow.end + 0.02
-                elif g.flow is not None:
-                    b.into, b.on = g.flow.end + 0.6, g.flow.end + 0.9
+            elif b.beside:
+                b.into, b.on = g.flow.lands + 0.86 * g.flow.bodies[0].path.into, g.flow.end + 0.02
+            else:  # it went into the head: only if it is not read then either
+                b.into = g.flow.end + (5.0 if g.special == "wakes" else 0.6)
+                b.on = b.into + 0.3
+            if b.read:
+                self.swallow(b, now)
+        if not self.blocks:
+            self.end = now
 
     def moves(self, now: float) -> bool:
         return any(b.into is None or now < b.on + GLANCE + 0.2 or b.gone < math.inf for b in self.blocks)
@@ -844,22 +864,38 @@ class Scenes:
         """How things stand now, before what is new is said."""
         now, first = self.space.now(), not self.told
         self.ahead = (time.time() if wall is None else wall) - now
-        self.known, self.told, self.on = known, True, specials_on()
+        was, on = {act: kept[1] for act, kept in self.kept.items()}, self.on
+        self.known, self.told, self.on = known, True, self.space.flows is not None and specials_on()
+        if self.on != on:  # the letters of mail not read stand in its place
+            self.space.redraw()
         quiet = first or not self.space.lively() or not self.space.can_move()
         if not self.on:
             self.clear()
             return
-        for key in self.stacks.keys() | known.unread.keys():
-            unread = [] if key in known.lifts and self.space.lively() else known.unread.get(key, [])
-            if unread or key in self.stacks:
-                self.stacks.setdefault(key, Stack(key)).tell(unread, self.stage.colour, now, quiet)
-        self.stacks = {key: stack for key, stack in self.stacks.items() if stack.blocks}
         if self.space.lively():
             self.sand(known, now, quiet)
             self.ask(known, now)
         else:
             self.glasses, self.snails, self.acts = {}, {}, []
+        for key in self.stacks.keys() | known.unread.keys():
+            sand = key in self.glasses  # that is where they are
+            unread = [] if sand else known.unread.get(key, [])
+            if unread or key in self.stacks:
+                self.stacks.setdefault(key, Stack(key)).tell(unread, self.stage.colour, now, quiet or sand)
+        self.stacks = {key: stack for key, stack in self.stacks.items() if stack.blocks}
+        self.kept = {}
+        self.tidy(was, now)
         self.wants(now)
+
+    def tidy(self, was: dict[Act, Shown], now: float) -> None:
+        """What stood and is gone or another now is drawn anew: no frame does it."""
+        still = {act: self.shown(act, now) for act in self.every() if not self.space.lively() or not act.moves(now)}
+        for act in was.keys() | still.keys():
+            old, new = was.get(act), still.get(act)
+            if old != new:
+                for box in (shown.box() for shown in (old, new) if shown is not None):
+                    if box is not None:
+                        self.space.update(box)
 
     def sand(self, known: Known, now: float, quiet: bool) -> None:
         for key, till in known.lifts.items():
@@ -876,9 +912,10 @@ class Scenes:
                 glass.lift(now)
 
     def ask(self, known: Known, now: float) -> None:
-        old = {pair: at - self.ahead for pair, at in known.asked.items() if at - self.ahead > now - FORGOTTEN and at - self.ahead + ASKED <= now}
+        old = {pair: at - self.ahead for pair, at in known.asked.items() if at - self.ahead > now - FORGOTTEN and at - self.ahead + ASKED <= now
+               and all((n := self.space.space.nodes.get(key)) is not None and n.live and n.gone is None for key in pair)}
         for pair in sorted(old, key=lambda pair: -old[pair])[:SNAILS]:
-            if pair not in self.snails and self.stage.spot(pair[0]) is not None and self.stage.spot(pair[1]) is not None:
+            if pair not in self.snails:
                 self.snails[pair] = Crawl(*pair, old[pair] + ASKED if now - old[pair] > ASKED + 10 else now)
         going = self.space.flows.going if self.space.flows is not None else []
         fetched = {(g.b, g.a) for g in going if g.special == "fetches"}
@@ -926,13 +963,15 @@ class Scenes:
                 self.begin(g, g.flow)
         for key, glass in self.glasses.items():
             if glass.into == math.inf and not any(g.b == key and g.special == "runs down" for g in going):
-                glass.into = now  # its message is not seen
+                glass.into = max(now, glass.start + glass.STAND)  # its message is not seen
         self.stacks = {key: stack for key, stack in self.stacks.items() if stack.blocks and now < stack.end and self.stage.spot(key) is not None}
         self.glasses = {key: glass for key, glass in self.glasses.items() if now < glass.end and self.stage.spot(key) is not None}
         self.snails = {pair: crawl for pair, crawl in self.snails.items() if now < crawl.end and all(self.stage.spot(key) is not None for key in pair)}
         self.acts = [act for act in self.acts if now < act.end]
         every = set(self.every())
-        self.kept = {act: kept for act, kept in self.kept.items() if act in every}
+        for act in self.kept.keys() - every:
+            if (box := self.kept.pop(act)[1].box()) is not None:
+                self.space.update(box)
         if not self.busy():
             self.wants(now)
 
@@ -986,7 +1025,10 @@ class Scenes:
         for act in self.every():
             shown = self.shown(act, now)
             if squares := shown.over if over else shown.under:
+                nodes = self.space.space.nodes
+                p.setOpacity(min((nodes[key].shade for key in act.keys if key in nodes), default=1.0))
                 paint(p, squares)
+                p.setOpacity(1.0)
 
     def pose(self, key: str, q: Pose, now: float) -> Pose:
         return q  # they have their say before (hold), with what the messages do
@@ -1002,4 +1044,4 @@ class Scenes:
                 act.hold(key, q, now, state)
 
     def clear(self) -> None:
-        self.stacks, self.glasses, self.snails, self.acts, self.kept = {}, {}, {}, [], {}
+        self.stacks, self.glasses, self.snails, self.acts, self.kept, self.met = {}, {}, {}, [], {}, set()
