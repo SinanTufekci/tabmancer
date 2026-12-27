@@ -43,6 +43,7 @@ GROUND = QColor(look.GROUND)
 BUSY = ("working", "aside", "needs", "asks")  # in the middle of a turn: what comes waits
 SLEEPS = 600.0  # seconds at rest after which one is tickled awake
 ASKED = 60.0  # seconds a question waits before its snail sets out,
+NAMED = 0.38  # farther out than this no head has words (graphspace.NO_NAMES)
 TELLING = ("waits", "wakes", "runs down", "fetches")  # how things stand: they come whenever it is so (Flows.telling)
 STEP = 25.0  # from one step of it to the next,
 FORGOTTEN = 1800.0  # and after which it is taken off the map
@@ -167,6 +168,14 @@ class Stage:
         r = at.r if at is not None else 0.0
         return r * (1.55 if wearing(key, n.lead) in jobgear.TALL else 1.16)
 
+    def words(self, key: str) -> tuple[float, float, float, float] | None:
+        """Where a head's name is and what it does, at their own size at any zoom: left, top, right, bottom. None: too far
+        away for them."""
+        n, at = self.space.space.nodes[key], self.spot(key)
+        if at is None or self.space.cam.s <= NAMED:
+            return None
+        return at.x - n.half, at.y + at.r, at.x + n.half, at.y + at.r + n.below - 2 * n.radius
+
     def colour(self, key: str) -> str:
         n = self.space.space.nodes.get(key)
         return self.space.colour_of(n) if n is not None else look.MUTED
@@ -188,7 +197,7 @@ class Stage:
     def stands(self, keys: Iterable[str]) -> tuple:
         """All that a scene's places depend on but the time."""
         cam, nodes = self.space.cam, self.space.space.nodes
-        return (cam.x, cam.y, cam.s, self.ratio, *((n.x, n.y) for key in keys if (n := nodes.get(key)) is not None))
+        return (cam.x, cam.y, cam.s, self.ratio, *((n.x, n.y, n.half, n.below) for key in keys if (n := nodes.get(key)) is not None))
 
 
 def _square(x: float, y: float, ink: QColor, size: float, scale: float) -> Square:
@@ -488,6 +497,9 @@ class Wake(Act):
 # --- 3. a question nobody answers: a snail --------------------------------------------------------------------------------
 
 
+ROOM = 16.0  # the least a snail has to go, pixels
+
+
 class Crawl(Act):
     """A snail on the way from who owes the answer to who asked, a step now and then (pixelspecials.Snail)."""
 
@@ -505,9 +517,12 @@ class Crawl(Act):
             self.laid, line, one, other = stands, stage.line(self.owing, self.asker), stage.spot(self.owing), stage.spot(self.asker)
             self.snail = None
             if line is not None and one is not None and other is not None and line.long - one.r - other.r > 75:
-                self.snail = Snail([row[:2] for row in line.rows], (one.r, other.r), stage.colour(self.owing), self.start, STEP)
-                if self.answer is not None:
-                    self.snail.answered(self.answer)
+                words = [box for key in self.keys if (box := stage.words(key)) is not None]
+                snail = Snail([row[:2] for row in line.rows], (one.r, other.r), stage.colour(self.owing), self.start, STEP, words)
+                if snail.room >= ROOM:  # else there is only the words to stand on
+                    self.snail = snail
+                    if self.answer is not None:
+                        snail.answered(self.answer)
         return self.snail
 
     def answered(self, flow: Flow, stage: Stage) -> None:
@@ -942,7 +957,7 @@ class Scenes:
             return "fetches", SPECIALS["answer.fetches"]
         if b in self.glasses and self.glasses[b].into == math.inf:
             return "runs down", RUNS_DOWN
-        if n.state == "idle" and now + self.ahead - self.known.rested.get(b, math.inf) > SLEEPS:
+        if n.state == "idle" and said.kind in ("plain", "question", "answer") and now + self.ahead - self.known.rested.get(b, math.inf) > SLEEPS:
             return "wakes", WAKES
         if n.state in BUSY and b in self.stacks and 0 <= (level := self.stacks[b].level(a)) < MOST:
             return "waits", WAITS[level]

@@ -26,17 +26,34 @@ class Snail:
     STEP = 0.52  # what one takes
     WAKES = 0.5  # to be built, and before its first step
     AHEAD = 15.0  # of the answer that pushes it
+    BOX = (-24.0, -26.0, 24.0, 1.0)  # all of it, round where it is on the link
 
-    def __init__(self, way: Sequence[Spot], rims: tuple[float, float], colour: str, start: float, every: float = STEP) -> None:
-        """way: from the one who owes it to the one who asked; every: seconds from a step to the next."""
+    def __init__(self, way: Sequence[Spot], rims: tuple[float, float], colour: str, start: float, every: float = STEP,
+                 words: Sequence[tuple[float, float, float, float]] = ()) -> None:
+        """way: from the one who owes it to the one who asked; every: seconds from a step to the next; words: the boxes
+        (left, top, right, bottom) it must not stand on."""
         self.line, self.rims, self.colour = Line(way), rims, colour
         self.start, self.every = start, max(self.STEP, every)
         self.first = rims[0] + 19
         self.last = max(self.first, self.line.long - rims[1] - 40)
+        while self.first < self.last and self._covers(self.first, words):
+            self.first += 3
+        while self.last > self.first and self._covers(self.last, words):
+            self.last -= 3
         self.flip = self.line.rows[-1][0] < self.line.rows[0][0]
         self.dots = tint(QColor(colour), QColor(look.GROUND), 0.30)
         self.hit = self.end = math.inf  # when the answer reaches it, and when it is in the asker with it
         self.answer: Flow | None = None
+
+    @property
+    def room(self) -> float:
+        """How far it has to go."""
+        return self.last - self.first
+
+    def _covers(self, s: float, words: Sequence[tuple[float, float, float, float]]) -> bool:
+        x, y = self.line.at(s)[:2]
+        left, top, right, bottom = (at + by for at, by in zip((x, y, x, y), self.BOX))
+        return any(left < r and l < right and top < b and t < bottom for l, t, r, b in words)
 
     def answered(self, flow: Flow) -> None:
         """The answer is on its way: along the same link, from the snail's head to the asker."""
