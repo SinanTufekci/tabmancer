@@ -27,7 +27,7 @@ def test_every_picture_is_small_neat_and_whole():
     assert drawn.keys() == pp.pictures().keys() and {"flag", "cat", "s-snail", "s-shell"} <= drawn.keys()
     for name, made in drawn.items():
         high, wide = len(made["frames"][0]), len(made["frames"][0][0])
-        assert high <= 14 and wide <= 16, name  # 48 pixels at most
+        assert high <= 14 and wide <= (25 if name == "poke" else 16), name  # 48 pixels at most; the hand's squares are finer
         for frame in made["frames"]:
             assert [len(row) for row in frame] == [wide] * high and set("".join(frame)) <= set(".01234"), name
         assert 0 <= made["at"][0] < wide and 0 <= made["at"][1] < high, name

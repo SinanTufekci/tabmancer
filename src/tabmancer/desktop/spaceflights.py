@@ -21,6 +21,7 @@ import math
 import random
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -235,6 +236,7 @@ class Flights:
         self.smoke: list[SmokePuff] = []  # the sparks of bursts
         # Your shots flown as you sent them, their sessions not told of them yet: when each was sent.
         self._shots_owed: dict[str, list[float]] = {}
+        self.wrote: dict[str, float] = getattr(self, "wrote", None) or {}  # when you last wrote to each since the window is there (epoch seconds)
         self.space_rings: list[SpaceRing] = []  # lifecycle halo rings (spawn, leave, needs ping, team join)
         self._last_flight_rects: list[QRect] = []  # previous frame's dirty rects to avoid particle smears
 
@@ -249,7 +251,7 @@ class Flights:
                 self._shots_owed[b] = owed[1:]
             if owed or now - self._last_user_shot.get(b, -math.inf) < 3.0:
                 return  # sent from here, flown then: this is its session telling of it
-            self.launch_yours(nodes[b], said, now)
+            self.launch_yours(nodes[b], self.dawns(said) if said is not None else None, now)
             return
         if a not in nodes:
             return
@@ -364,8 +366,24 @@ class Flights:
         now = self.now()
         self._last_user_shot[target.key] = now
         self._shots_owed.setdefault(target.key, []).append(now)
-        self.launch_yours(target, yours(target.key, words, many, nth), now)
+        said = yours(target.key, words, many, nth)
+        self.launch_yours(target, self.dawns(said) if words else said, now)
         return True
+
+    def dawns(self, said: Spoken) -> Spoken:
+        """Yours, with what only the map knows of it: that it is your first word to it today, or wakes one long asleep. By
+        morning all of them are asleep, so the day comes first; to one you never wrote to yet it is said only of a word
+        that is nothing else."""
+        now = self.now() + self.scenes.ahead
+        wrote, self.wrote[said.b] = max(self.scenes.known.written.get(said.b, -1.0), self.wrote.get(said.b, -1.0)), now
+        if said.own not in ("", "long") or not self.scenes.told:
+            return said
+        first = wrote >= 0 and datetime.fromtimestamp(wrote).date() < datetime.fromtimestamp(now).date()
+        if first and wrote > 0:
+            return said._replace(own="morning")
+        if self.scenes.sleeps(said.b):
+            return said._replace(own="wake")
+        return said._replace(own="morning") if first and not said.own else said
 
     def launch_yours(self, target: Node, said: Spoken | None, now: float) -> None:
         """A message of yours to a dot, along your link to it where there is a dot for you."""
@@ -437,6 +455,14 @@ class Flights:
         spot, r = self.to_screen(n.x, n.y), n.radius * self.cam.s
         if g.special == "own.answer" and (bubble := self.bubbles.get(g.b)) is not None:
             return bubble.box.left() + 10.0 - spot.x(), bubble.box.top() - 4.0 - spot.y()
+        if g.special == "own.morning":
+            return 0.0, -self.scenes.stage.hat(g.b) - 12.0 * self.flows.size()
+        if g.special in ("own.picture", "own.wake"):
+            size, start = self.flows.size(), self.way_of(g.a, g.b)
+            x = self.to_screen(*start[0]).x() if start else self.width() / 2
+            heads = [(at.x(), at.y(), o.radius * self.cam.s) for o in self.space.alive() if o is not n for at in (self.to_screen(o.x, o.y),)]
+            side = pixelown.side_of((spot.x(), spot.y()), r, x, heads, self.width(), size)
+            return (side * 0.9 * r, -0.46 * r) if g.special == "own.wake" else (side * (r + 34.0 * size), -4.0 * size)
         if g.special == "own.ok":  # clear of the words under it
             way = self.way_of(g.a, g.b)
             words = self.scenes.stage.words(g.b)

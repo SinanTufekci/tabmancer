@@ -1,7 +1,8 @@
 """Your own messages in the Space. Each day's sets out of your ring: that comes apart into the squares that go, and grows
 again behind them. And what one is on an occasion of its own: an answer knocks the question's mark out and stands
 there as a tick; your OK lifts the bar before the one that waited for it; thanks burst into small hearts over a
-head; one word to several opens over them as one firework, and each has its share of it.
+head; one word to several opens over them as one firework, and each has its share of it; a picture unfolds beside the
+one it is for; a hand pokes one long asleep; a long word is one long wave; the first of the day is a small sunrise.
 
 Which one a message is, Spoken.own says (spacemessages, spaceflights): only what tabmancer knows, else it is the
 everyday one. How each goes is in OWN, special ways as pixelway's; what their listeners do is told to reacts."""
@@ -18,7 +19,23 @@ from PySide6.QtGui import QColor
 
 from . import look, reacts
 from .paint import ASK_SIGN
-from .pixelflow import CREAM, HAT, LEAVES, SIDE, Brush, Door, Flow, Form, Kind, Line, Now, Path, Point, Site
+from .pixelflow import (
+    CELL,
+    CREAM,
+    HAT,
+    LEAVES,
+    SIDE,
+    Brush,
+    Door,
+    Flow,
+    Form,
+    Kind,
+    Line,
+    Now,
+    Path,
+    Point,
+    Site,
+)
 from .pixelflow import ring as round_
 from .pixelpictures import Spot, Square, chance, clamp, mix, smooth, stamp, tone, whole
 from .reacts import between, rise, wag
@@ -345,6 +362,207 @@ def _all_leap(q: Held, t: float, x: float) -> None:
     q.be("glad", between(0.05, 0.2, 1.7, 2.1, t))
 
 
+# --- beside its head: a picture, a hand -----------------------------------------------------------------------------------
+
+ROOM = 56.0  # pixels from its rim: so much stands beside a head
+
+
+def side_of(spot: Spot, r: float, you: float, heads: Iterable[tuple[float, float, float]], width: float, scale: float = 1.0) -> int:
+    """On which side of a head what you send it stands, -1 or 1: on yours (you: where across the screen you are), but where
+    somebody or the edge is in the way and on the other side nothing."""
+    mine, near, others = 1 if you >= spot[0] else -1, ROOM * scale, list(heads)
+
+    def free(side: int) -> bool:
+        a, b = sorted((spot[0] + side * r, spot[0] + side * (r + near)))
+        return a >= 0 and b <= width and not any(
+            math.dist((clamp(x, a, b), clamp(y, spot[1] - r - 14 * scale, spot[1] + 10 * scale)), (x, y)) < radius for x, y, radius in others)
+
+    return mine if free(mine) or not free(-mine) else -mine
+
+
+def _comes_to(gap: float, site: Site, x: float, y: float, stays: float) -> Sequence[Point]:
+    """To a place so far from the listener's middle, where it stays for a while; where that is behind it, over its head."""
+    (x, up), k = site.beside(x, y), site.scale
+    over = [(*site.beside(0, -site.hat - 14 * k), 1.05)] if x > gap + 0.5 * site.rb else []
+    near = max(0.55 * x, x - 80) if not over else 0.7 * gap
+    last = (mix(over[0][0], x, 0.7), over[0][1], 0.9) if over else (mix(near, x, 0.6), up + 7 * k, 0.95)
+    return [(0, 0, 0.8), (0.3 * near, 9, 1), (0.7 * near, 7, 1.05), (near, 6, 1.05), *over, last, (x, up, 0.7, stays), (x, up, 2), (gap, 0, 4)]
+
+
+# --- the first word of the day: a small sun ---------------------------------------------------------------------------------
+
+SUN, RISES, SETS = "#f3cf7a", 0.55, 2.65  # its colour; seconds after your word is there
+DAWNS = SETS + 0.68  # and then all of it is in
+
+
+def _to_the_east(gap: float, site: Site) -> Sequence[Point]:
+    x, y = site.mark or (0.0, -site.hat - 10 * site.scale)
+    side = -1 if site.line.rows[0][0] < site.line.rows[-1][0] else 1
+    return _comes_to(gap, site, x + side * 16 * site.scale, y, DAWNS)
+
+
+def _sunrise(site: Site, path: Path, waits: Waits) -> list[Form]:
+    there, (bx, by) = waits[0][0], site.line.rows[-1][:2]
+    mx, my = site.mark or (0.0, -site.hat - 10 * site.scale)
+    side = -1 if site.line.rows[0][0] < site.line.rows[-1][0] else 1
+
+    def sun(t: float, brush: Brush) -> list[Square]:
+        s, k, out = t - there, brush.scale, []
+        gone = clamp((s - SETS - 0.25) / 0.4)
+        if s < 0 or gone >= 1:
+            return out
+        x, y = brush.spot((bx + mx, by + my), 1.0)
+        hx, hy = brush.spot((bx, by - site.rb), 1.0)
+        cell = CELL * k
+        rows = math.floor(6 * smooth(s - RISES) + 0.2) - math.floor(6 * smooth((s - SETS) / 0.45) + 0.2)
+        if rows > 0:  # row by row it comes out from behind the horizon
+            out += [q for q in stamp("sun", x, y - cell + (6 - rows) * cell, SUN, t=t, ratio=brush.ratio, scale=k) if q.y < y - 0.6 * cell]
+        for i in range(13):  # from where your word comes in
+            got, n = clamp((s - i * 0.045) / 0.16), side * (6 - i)
+            if got > 0:
+                e = smooth(gone * 1.3 - abs(n) / 20)
+                out.append(Square(mix(x + n * cell, hx, e), mix(y - (5 * k * math.sin(math.pi * got) if got < 1 else 0), hy, e),
+                                  cell * (1 - 0.8 * e) * mix(0.4, 1, got), tone(CREAM, 2 if abs(n) > 4 else 3)))
+        return out
+
+    return [Form(start=there - 0.05, stop=99.0, end="in", rise=0.4, hides=True), Form(paint=sun)]
+
+
+def _stretches(q: Held, h: Heard, listener: bool, now: float) -> None:
+    """It looks up, stretches with its eyes shut as the sun is up, and is glad of the day."""
+    if h.flow is None or not listener:
+        return
+    t = now - h.flow.lands
+    q.be("woken", between(-0.6, -0.3, SETS + 2.0, SETS + 2.6, t))
+    q.look(0, -1, between(-0.3, 0.1, RISES + 0.5, RISES + 0.8, t))
+    s = t - RISES - 0.6
+    on = between(0, 0.5, 1.0, 1.5, s)
+    q.tall, q.wide, q.hat = q.tall + 0.2 * on, q.wide - 0.06 * on, q.hat - 0.12 * on
+    q.tilt += 5 * math.sin(5 * s) * on
+    q.lid = min(q.lid, 1 - 0.95 * between(0, 0.3, 0.9, 1.2, s))
+    q.be("glad", between(SETS + 0.3, SETS + 0.5, SETS + 2.1, SETS + 2.5, t))
+    q.hop(t - SETS - 0.55, 0.3, 0.3)
+
+
+# --- a picture: it unfolds beside the one it is for -----------------------------------------------------------------------------
+
+PAPER, LOOKED = "#e8d9b8", 2.2  # its colour; seconds it is looked at
+
+
+def _with_a_picture(gap: float, site: Site) -> Sequence[Point]:
+    x, y = site.mark or (-site.rb - 34 * site.scale, -4 * site.scale)
+    return _comes_to(gap, site, x, y, LOOKED + 0.4)
+
+
+def _unfolds(site: Site, path: Path, waits: Waits) -> list[Form]:
+    there, (bx, by) = waits[0][0], site.line.rows[-1][:2]
+    mx, my = site.mark or (-site.rb - 34 * site.scale, -4 * site.scale)
+
+    def photo(t: float, brush: Brush) -> list[Square]:
+        s, k = t - there + 0.04, brush.scale
+        built = 1 - clamp((s - LOOKED) / 0.36)
+        if s < 0 or built <= 0:
+            return []
+        x, y = brush.spot((bx + mx, by + my), 1.0)
+        home, half = brush.spot((bx, by), 1.0), (whole(6 * smooth(s / 0.28)) + 0.5) * CELL * k
+        drawn = stamp("photo", x, y + (10 + 1.2 * reacts.ring(s - 0.25, 2.6, 8)) * k, PAPER, built=built, home=lambda i: home, ratio=brush.ratio, scale=k)
+        return drawn if s > 0.4 else [q for q in drawn if abs(q.x - x) <= half]
+
+    return [Form("photo-small", min(path.out + 0.16, there - 0.5), there, "in", sink=0.12, up=lambda t: 1.5 * math.sin(9 * t), flip=False),
+            Form(start=there - 0.04, stop=99.0, end="in", rise=0.12, hides=True), Form(paint=photo)]
+
+
+def _looks_at_it(q: Held, h: Heard, listener: bool, now: float) -> None:
+    """It leans to it, its eyes grow and go over it, and it takes it in with a hop."""
+    if h.flow is None or not listener:
+        return
+    t, side = now - h.flow.lands, 1 if h.flow.mark is None and h.whence[0] > 0 or h.flow.mark is not None and h.flow.mark[0] > 0 else -1
+    q.be("woken", between(-0.6, -0.3, 4.2, 4.8, t))
+    on = between(-0.4, 0.1, LOOKED, LOOKED + 0.2, t)
+    q.look(side * (1 - 0.5 * math.sin(3.2 * t) * rise(0, 0.4, t)), 0.1 * math.cos(4 * t), on)
+    q.tilt, q.x, q.lid = q.tilt + side * 6 * on, q.x + side * 0.12 * on, mix(q.lid, 1, on)
+    q.be("startled", 0.9 * between(0.15, 0.3, 1.0, 1.3, t))
+    q.be("glad", between(1.15, 1.35, 3.4, 3.8, t))
+    q.hop(t - LOOKED - 0.35, 0.4, 0.32)
+
+
+# --- one long asleep: a hand pokes it with a fingertip --------------------------------------------------------------------------
+
+FINE = 2 / 3  # the hand's squares are finer, so that it is one
+POKES, OPENS, ENTERS = (0.95, 1.40), 2.10, 3.15  # seconds after your word is there: twice; its eyes open; and it goes in
+SLANT = 0.80, -0.60  # the way the forefinger points, seen from its tip
+
+
+def _hand_at(site: Site) -> tuple[float, float, int]:
+    """Where its tip touches the head, from that one's middle, and on which side."""
+    x, y = site.mark or (-0.9 * site.rb, -0.46 * site.rb)
+    return x, y, 1 if x > 0 else -1
+
+
+def _to_its_side(gap: float, site: Site) -> Sequence[Point]:
+    x, y, side = _hand_at(site)
+    return _comes_to(gap, site, x + side * 28 * site.scale, y - 12 * site.scale, ENTERS + 0.45)
+
+
+def _pokes(site: Site, path: Path, waits: Waits) -> list[Form]:
+    there, (bx, by), (tx, ty, side) = waits[0][0], site.line.rows[-1][:2], _hand_at(site)
+
+    def hand(t: float, brush: Brush) -> list[Square]:
+        s, k = t - there, brush.scale
+        goes = clamp((s - ENTERS) / 0.42)
+        built = 1 - goes if goes > 0 else clamp((s + 0.05) / 0.42)
+        if built <= 0 or goes >= 1:
+            return []
+        near = sum(between(at - 0.20, at, at + 0.07, at + 0.28, s) for at in POKES)
+        # The tip lifts before it comes down; once the other is awake it lifts twice: hello.
+        lifts = any(at - 0.30 < s < at - 0.09 for at in POKES) or any(0 < s - ENTERS + at < 0.14 for at in (0.52, 0.24))
+        far = (9 * (1 - near) + (0.7 * math.sin(3 * s) if s > OPENS else 0)) * k
+        x, y = brush.spot((bx + tx, by + ty), 1.0)
+        home = brush.spot((bx, by), 1.0) if goes > 0 else (x + side * 32 * k, y - 10 * k)
+        x, y = x + side * SLANT[0] * far, y + SLANT[1] * far
+        return stamp("poke", x, y, CREAM, frame=int(lifts), flip=side > 0, built=built, home=lambda i: home, ratio=brush.ratio, scale=FINE * k, mixed=True)
+
+    return [Form(start=there - 0.05, stop=99.0, end="in", rise=0.42, hides=True), Form(paint=hand)]
+
+
+def _wakes_up(q: Held, h: Heard, listener: bool, now: float) -> None:
+    """Asleep till the second touch is past; then its eyes open a little, then all the way, it sees who it is and is glad."""
+    if h.flow is None or not listener:
+        return
+    t, side = now - h.flow.lands, 1 if h.flow.mark is None and h.whence[0] > 0 or h.flow.mark is not None and h.flow.mark[0] > 0 else -1
+    asleep = rise(0, 0.25, now - h.start) * (1 - rise(OPENS, OPENS + 0.1, t))
+    q.lid, q.tilt, q.y, q.tall = min(q.lid, 1 - asleep), mix(q.tilt, -5, asleep), mix(q.y, 0.05, asleep), mix(q.tall, 0.97, asleep)
+    for at in POKES:
+        give = reacts.ring(t - at + 0.02, 2.6, 8)
+        q.x, q.y, q.tilt, q.hat_turn = q.x - side * 0.07 * give, q.y + 0.05 * give, q.tilt - side * 5 * give, q.hat_turn - side * 4 * give
+    if t < OPENS:
+        return
+    q.lid = min(q.lid, 0.36 + 0.64 * rise(OPENS + 0.32, OPENS + 0.42, t))
+    q.be("woken", between(OPENS, OPENS + 0.16, ENTERS + 1.6, ENTERS + 2.4, t))
+    q.tall += 0.09 * between(OPENS + 0.32, OPENS + 0.44, OPENS + 0.5, OPENS + 0.75, t)
+    q.look(side, -0.5, between(OPENS, OPENS + 0.15, ENTERS + 0.3, ENTERS + 0.6, t))
+    q.be("glad", between(ENTERS - 0.2, ENTERS, ENTERS + 1.3, ENTERS + 1.8, t))
+    q.hop(t - ENTERS - 0.35, 0.3, 0.3)
+
+
+# --- a long word: one long wave --------------------------------------------------------------------------------------------------
+
+
+def _wave(gap: float) -> Sequence[Point]:
+    return [(0, 0, 0.7), (0.13 * gap, 17, 1), (0.36 * gap, -13, 1), (0.60 * gap, 6, 1), (0.83 * gap, -17, 1), (gap, 0, 0.9)]
+
+
+def _full_of_it(q: Held, t: float, x: float) -> None:
+    """Full to the brim, it holds it a moment, shakes itself, and all of it has its place."""
+    full = 1 - rise(0.3, 0.6, t)
+    q.wide, q.tall = q.wide + 0.22 * full * rise(0, 0.16, t), q.tall + 0.12 * full * rise(0, 0.16, t)
+    s = t - 0.3
+    if s > 0:
+        v = math.sin(TAU * 5 * s) * rise(0, 0.08, s) * math.exp(-2.6 * s)
+        q.x, q.tilt, q.hat_turn = q.x + 0.2 * v, q.tilt + 10 * v, q.hat_turn - 14 * v
+    q.be("glad", between(0.8, 1.1, 2.2, 2.7, t))
+
+
 # --- all of them -----------------------------------------------------------------------------------------------------------
 
 
@@ -360,11 +578,16 @@ OWN = {
     # the first of them has the sparks, the others only their share
     "own.many": Kind("from within", "dive", 0.32, (0.3, 0.3), 250, _none, aimed=_by_the_burst, forms=_firework, like="own", where=_opens),
     "own.many.too": Kind("from within", "dive", 0.32, (0.3, 0.3), 250, _none, aimed=_by_the_burst, like="own", where=_opens),
+    "own.picture": Kind("wind", "in", 0.3, (0.4, 0.4), 190, _none, aimed=_with_a_picture, forms=_unfolds, like="own", there=0, stays=True),
+    "own.wake": Kind("wind", "in", 0.3, (0.42, 0.42), 215, _none, lambda u, pace: Now(1.15), aimed=_to_its_side, forms=_pokes, like="own", there=0,
+                     stays=True),
+    "own.long": Kind("hop", "slip", 0.45, (1.75, 1.75), 175, _wave, lambda u, pace: Now(1.25), like="own", part=3.4),
+    "own.morning": Kind("wind", "in", 0.45, (0.6, 0.6), 190, _none, aimed=_to_the_east, forms=_sunrise, like="own", there=0, stays=True),
 }
 assert HAT > 0
 
-reacts.WHOLE["own.answer"] = _relieved
-reacts.THEN.update({"own.ok": _off, "own.thanks": _pleased, "own.many": _all_leap, "own.many.too": _all_leap})
+reacts.WHOLE.update({"own.answer": _relieved, "own.picture": _looks_at_it, "own.wake": _wakes_up, "own.morning": _stretches})
+reacts.THEN.update({"own.long": _full_of_it, "own.ok": _off, "own.thanks": _pleased, "own.many": _all_leap, "own.many.too": _all_leap})
 
 
 def way_of(said: Spoken | None, occasions: bool) -> tuple[str, Kind]:

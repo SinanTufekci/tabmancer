@@ -8,6 +8,7 @@ whichever team that is in, or a lone session. One between two teams stands in bo
 
 from __future__ import annotations
 
+import re
 import time
 from collections import Counter
 from collections.abc import Iterator
@@ -61,13 +62,21 @@ class Spoken(NamedTuple):
     nth: int = 0
     kept: bool = False  # done, and in git
     fits: bool = False  # the answer to a question that was asked
-    own: str = ""  # yours, on an occasion of its own (pixelown): "thanks", "many", "answer", "ok"
+    own: str = ""  # yours, on an occasion of its own (pixelown): "thanks", "many", "picture", "wake", "long", "morning", "answer", "ok"
 
 
-def yours(key: str, words: str, many: int = 1, nth: int = 0) -> Spoken:
-    """A message of yours to a dot; many: the same words went to so many at once, and which of them this is."""
-    own = "many" if many > 1 else "thanks" if messagekind.is_thanks(words) else ""
-    return Spoken(YOU, key, "own", weighs(len(words)) if words else 0.35, many, nth, own=own)
+LONG = 600  # letters: more than these are a long word of yours
+SHOWN = re.compile(r"\[Image(?: #\d+)?\]\s*")  # a picture's place among the words
+
+
+def yours(key: str, words: str, many: int = 1, nth: int = 0, *, letters: int = 0, picture: bool = False) -> Spoken:
+    """A message of yours to a dot; many: the same words went to so many at once, and which of them this is; letters: how
+    many they really are, where the words are cut; picture: one came with them. Whether it wakes the one it is for, or is
+    the first of the day, the space says (spaceflights)."""
+    letters = max(letters, len(words))
+    thanks = messagekind.is_thanks(SHOWN.sub("", words) if picture else words)
+    own = "many" if many > 1 else "thanks" if thanks else "picture" if picture else "long" if letters > LONG else ""
+    return Spoken(YOU, key, "own", weighs(letters) if words else 0.35, many, nth, own=own)
 
 
 def together(out: list[Spoken], words: dict[int, str]) -> list[Spoken]:
@@ -206,6 +215,8 @@ class Messages:
         self.looked: dict[str, tuple] = {}  # each team's list at the last look, in short: the same, nothing new
         self.seen_lone: dict[str, str] = {}
         self.talks = messagekind.Talks()
+        # When you last wrote to each dot (epoch seconds; 0: never yet). Not in it: that is not known.
+        self.written: dict[str, float] = {}
 
     def new(self, snap: DashSnapshot, members: list[Member], now: float | None = None) -> list[tuple[str, str]]:
         return [(said.a, said.b) for said in self.said(snap, members, now)]
@@ -225,6 +236,9 @@ class Messages:
             before = self.in_team.get(team, {})
             sessions = lone_sessions(snap, members) if team == LONE else sessions_of(snap.team_states[team])
             self.in_team[team] = sessions
+            if team != LONE:
+                for name in names.opened.get(team, ()):
+                    self.written.setdefault(f"{team}/{name}", 0.0)
             other = {name for name in before.keys() | sessions.keys() if before.get(name) != sessions.get(name)}
             listed = Counter((m.sender, m.receiver, m.text) for m in said)
             unread = Counter((m.sender, m.receiver, m.text) for m in said if not m.delivered)
@@ -241,6 +255,9 @@ class Messages:
                 if count[key] <= told.listed:
                     continue
                 told.listed = count[key]
+                if m.sender == YOU:
+                    for _, b in self.ends(names, team, m):
+                        self.written[b] = max(self.written.get(b, 0.0), at)
                 if at <= told.gone:  # it was gone, and is back
                     continue
                 if told.due and m.delivered:  # sent in a session its sender left, read now
@@ -274,7 +291,8 @@ class Messages:
         a, b = ends[0]
         if a == YOU:
             self.talks.hear(a, f"{team}/*" if to_all else b, m.at.timestamp(), m.text, m.summary, to_all=to_all)
-            return [yours(b, m.text, len(ends), nth) for nth, (_, b) in enumerate(ends)]
+            letters, picture = getattr(m, "letters", 0), getattr(m, "picture", False)
+            return [yours(b, m.text, len(ends), nth, letters=letters, picture=picture) for nth, (_, b) in enumerate(ends)]
         fits = not to_all and self.talks.last.get((b, a), (0.0, ""))[1] == messagekind.QUESTION
         what = self.talks.hear(a, f"{team}/*" if to_all else b, m.at.timestamp(), m.text, m.summary, to_all=to_all)
         weight = weighs(len(m.text), what.kind)
@@ -314,13 +332,18 @@ class Messages:
             if not (m.live and m.session) or (m.team and m.cli != "codex"):
                 continue
             told.add(m.session)
-            prompt = str(getattr(sessions.get(m.session), "last_prompt", "") or "").strip()
+            session = sessions.get(m.session)
+            prompt = str(getattr(session, "last_prompt", "") or "").strip()
             if BUS_NOTE in prompt[:120]:
                 continue
+            when = getattr(session, "prompt_at", None)
+            if when is not None or not prompt:  # one without a time: not known
+                self.written[m.key] = max(self.written.get(m.key, 0.0), when.timestamp() if when is not None else 0.0)
             before = self.seen_lone.get(m.session)
             self.seen_lone[m.session] = prompt
             if before is not None and prompt and prompt != before:
-                out.append((yours(m.key, prompt), prompt))
+                out.append((yours(m.key, prompt, letters=getattr(session, "prompt_letters", 0),
+                                  picture=getattr(session, "prompt_picture", False)), prompt))
         for gone in set(self.seen_lone) - told:
             del self.seen_lone[gone]
         return out

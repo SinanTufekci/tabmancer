@@ -5,6 +5,7 @@ import importlib
 import itertools
 import math
 import os
+from datetime import datetime
 
 import pytest
 
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import QApplication
 from tabmancer.desktop import flowing, look, pixelown
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import pixelflow as pf
+from tabmancer.desktop.pixelheads import Known
 from tabmancer.desktop.spacemessages import Spoken, together, yours
 
 look.fonts_for_offscreen()
@@ -130,6 +132,68 @@ def test_which_one_a_message_of_yours_is():
     names = [pixelown.way_of(said, True)[0] for said in (None, yours("a", "go"), yours("a", "thanks"), yours("a", "x", 2, 0), yours("a", "x", 2, 1))]
     assert names == ["own.ring", "own.ring", "own.thanks", "own.many", "own.many.too"]
     assert pixelown.way_of(yours("a", "thanks"), False)[0] == "own.ring"
+
+
+def test_a_picture_and_a_long_word_are_known_by_what_came_with_them():
+    assert [yours("a", *w, **more).own for w, more in (
+        (("[Image #3]",), {"picture": True}), (("[Image #1] Thanks!",), {"picture": True}), (("Look", 2, 0), {"picture": True}),
+        (("x" * 600,), {}), (("x" * 601,), {}), (("x" * 400,), {"letters": 900}), (("x" * 900,), {"picture": True}))
+    ] == ["picture", "thanks", "many", "", "long", "long", "picture"]
+    assert yours("a", "x" * 400, letters=2000).weight == yours("a", "x" * 2000).weight > yours("a", "x" * 400).weight
+
+
+NOON = datetime(2026, 5, 20, 12).timestamp()
+API, HOUR = "shop/api", 3600.0
+
+
+@pytest.mark.parametrize(("wrote", "rests", "words", "way"), [
+    (NOON - 24 * HOUR, 0, "Go on", "own.morning"),
+    (NOON - 24 * HOUR, 9 * HOUR, "Go on", "own.morning"),  # by morning every one is asleep: the day comes first
+    (NOON - 24 * HOUR, 0, "x" * 700, "own.morning"),
+    (NOON - 24 * HOUR, 0, "Thanks!", "own.thanks"),
+    (NOON - HOUR, 0, "Go on", "own.ring"),
+    (NOON - HOUR, 700, "Go on", "own.wake"),
+    (NOON - HOUR, 500, "Go on", "own.ring"),
+    (NOON - HOUR, 700, "x" * 700, "own.wake"),
+    (NOON - HOUR, 0, "x" * 700, "own.long"),
+    (0.0, 0, "Go on", "own.morning"),  # never yet
+    (0.0, 0, "x" * 700, "own.long"),
+    (0.0, 700, "Go on", "own.wake"),
+    (None, 0, "Go on", "own.ring"),  # when you last wrote is not known: no guess
+])
+def test_the_day_and_a_long_sleep_are_known_by_the_space(space, wrote, rests, words, way):
+    space.scenes.know(Known(written={} if wrote is None else {API: wrote}, rested={API: NOON - rests} if rests else {}), NOON)
+    space.send(G.YOU, API, yours(API, words))
+    assert ways(space) == [(API, way)]
+    space.flows.clear()
+    space.send(G.YOU, API, yours(API, "And this"))
+    assert ways(space)[0][1] != "own.morning"  # once a day
+
+
+def test_what_woke_it_may_be_read_when_it_is_at_work_already(space):
+    space.scenes.know(Known(rested={API: NOON - 700}), NOON)
+    space.scenes.know(Known(), NOON + 2)
+    assert space.scenes.sleeps(API)
+    space.clock.at += 15
+    assert not space.scenes.sleeps(API)
+
+
+def test_a_picture_stands_where_there_is_room():
+    side = pixelown.side_of
+    assert side((300, 200), 14, 600, [], 900) == 1 and side((300, 200), 14, 20, [], 900) == -1
+    assert side((300, 200), 14, 600, [(350, 195, 15)], 900) == -1
+    assert side((300, 200), 14, 600, [(350, 195, 15), (250, 195, 15)], 900) == 1
+    assert side((40, 200), 14, 20, [], 900) == 1
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_the_fingertip_touches_the_head_twice(side):
+    f = own("own.wake", mark=(side * 0.9 * R[1], -0.46 * R[1]))
+    tip = [min(math.dist((q.x, q.y), ENDS[0]) for q in squares(f, f.lands + s)) for s in (0.7, 0.95, 1.2, 1.4, 1.9)]
+    assert max(tip[1], tip[3]) < R[1] + 2 and min(tip[0], tip[2], tip[4]) > R[1] + 3
+    hand = squares(f, f.lands + 1.9)
+    assert all(side * (q.x - ENDS[0][0]) > 0 and q.y < ENDS[0][1] + 2 for q in hand)  # beside it, clear of its name
+    assert max(q.x for q in hand) - min(q.x for q in hand) < 52
 
 
 def test_the_same_words_to_several_are_one_message():

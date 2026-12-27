@@ -220,6 +220,7 @@ class Kind:
     part: float = 1.0  # how full its body is
     there: int | None = None  # at which of its waits it is with its listener, one that stands there before it goes in
     alone: bool = False  # the next one between the two waits till it is there
+    stays: bool = False  # it is in only once its wait there is over, and the next one waits for that
     where: Callable[[float, float, Site], Now] | None = None  # in place of more: by where on its way it is (along, up)
 
 
@@ -516,6 +517,9 @@ class Flow:
         if self.how.alone:
             self.passes = self.lands - start
         self.taken = self.lands + 0.4 if there is not None and not still else start + self.bodies[-1].end - 0.5 * path.into  # all of it is in
+        if self.how.stays and not still:
+            self.taken = start + self.bodies[0].out + self.waits[there or 0][1]
+            self.passes = self.taken - self.start
         self.end = start + (STILL if still else self.bodies[-1].end)
         self._last: tuple[object, Frame] = (None, NOTHING)
 

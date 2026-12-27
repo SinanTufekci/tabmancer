@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -286,3 +287,23 @@ def test_yours_are_known_for_thanks_or_one_word_to_several():
     said = messages.said(*world(shop=[*shop, msg(teams.YOU, "api", "Run the tests", 3)], blog=[msg(teams.YOU, "post", "Run the tests", 3)],
                                 prompts={"n": "Run the tests"}))
     assert sorted((s.b, s.own, s.many, s.nth) for s in said) == [("/n", "many", 3, 2), ("blog/post", "many", 3, 1), ("shop/api", "many", 3, 0)]
+
+
+def test_when_you_last_wrote_to_each_is_known_from_the_first_look():
+    messages = SM.Messages()
+    snap, members = world(shop=[msg(teams.YOU, "api", "Go", 1), msg("lead", "api", "And this", 9)], prompts={"n": "go"})
+    snap.sessions["n"].prompt_at = datetime(2026, 5, 20, 12)
+    assert messages.said(snap, members) == []
+    assert messages.written == {"shop/api": msg("", "", minutes=1).at.timestamp(), "shop/lead": 0.0, "blog/lead": 0.0, "blog/post": 0.0,
+                                "/n": datetime(2026, 5, 20, 12).timestamp()}
+    messages = SM.Messages()
+    messages.said(*world(prompts={"n": "go"}))
+    assert "/n" not in messages.written  # its record says no time
+
+
+def test_a_picture_and_the_true_length_of_yours_go_with_it():
+    messages = SM.Messages()
+    messages.said(*world(prompts={"n": "go"}))
+    snap, members = world(shop=[replace(msg(teams.YOU, "api", "x" * 400, 1), letters=900)], prompts={"n": "[Image #2]"})
+    snap.sessions["n"].prompt_picture = True
+    assert [(s.b, s.own) for s in messages.said(snap, members)] == [("shop/api", "long"), ("/n", "picture")]

@@ -4102,7 +4102,7 @@ class TeamsSpace(QWidget):
                 lifts[m.key] = session.resets.timestamp()
             elif m.state == "idle":
                 rested[m.key] = (session.since or session.last_active).timestamp()
-        return Known(unread, lifts, rested, open_questions(self.messages), fresh_teams(snap))
+        return Known(unread, lifts, rested, open_questions(self.messages), fresh_teams(snap), dict(self.messages.written))
 
     def faces(self) -> list[Face]:
         """The open sessions as they stand in the space, for the projects' lines (rail.py): a team's together, its lead

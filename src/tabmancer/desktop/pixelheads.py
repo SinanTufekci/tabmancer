@@ -42,6 +42,7 @@ sin, cos, pi = math.sin, math.cos, math.pi
 GROUND = QColor(look.GROUND)
 BUSY = ("working", "aside", "needs", "asks")  # in the middle of a turn: what comes waits
 SLEEPS = 600.0  # seconds at rest after which one is tickled awake
+WOKE = 10.0  # and so long after it woke a word of yours may still be what woke it
 ASKED = 60.0  # seconds a question waits before its snail sets out,
 NAMED = 0.38  # farther out than this no head has words (graphspace.NO_NAMES)
 TELLING = ("waits", "wakes", "runs down", "fetches")  # how things stand: they come whenever it is so (Flows.telling)
@@ -66,6 +67,7 @@ class Known(NamedTuple):
     rested: Mapping[str, float] = {}  # those at rest, since when
     asked: Mapping[tuple[str, str], float] = {}  # who asked whom with no answer yet, when
     fresh: frozenset[str] = frozenset()  # teams just made that no word to all was said in yet
+    written: Mapping[str, float] = {}  # when you last wrote to each, before what is new now; 0: never; not in it: not known
 
 
 # --- where a message ends beside a head ------------------------------------------------------------------------------
@@ -873,13 +875,23 @@ class Scenes:
         self.acts: list[Act] = []
         self.met: set[Going] = set()
         self.kept: dict[Act, tuple[object, Shown]] = {}
+        self.slept: dict[str, tuple[float, float]] = {}  # who was at rest: since when, and till when (inf: it still is)
 
     # --- what is known
+
+    def sleeps(self, key: str) -> bool:
+        """Whether one has been asleep for long, or was till just now: what wakes it is often read when it is at work already."""
+        since, till = self.slept.get(key, (math.inf, math.inf))
+        now = self.space.now() + self.ahead
+        return min(now, till) - since > SLEEPS and now - min(now, till) < WOKE
 
     def know(self, known: Known, wall: float | None = None) -> None:
         """How things stand now, before what is new is said."""
         now, first = self.space.now(), not self.told
         self.ahead = (time.time() if wall is None else wall) - now
+        wall = now + self.ahead
+        self.slept = ({key: (since, wall if till == math.inf else till) for key, (since, till) in self.slept.items() if min(wall, till) > wall - WOKE}
+                      | {key: (since, math.inf) for key, since in known.rested.items()})
         was, on = {act: kept[1] for act, kept in self.kept.items()}, self.on
         self.known, self.told, self.on = known, True, specials_on()
         if self.on != on:  # the letters of mail not read stand in its place
