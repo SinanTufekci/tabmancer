@@ -282,7 +282,7 @@ def _handover(site: Site, path: Path, waits: Waits) -> list[Form]:
 def handed(q: Held, h: Heard, listener: bool, now: float) -> None:
     """What the two do at it, in place of all else: the one leans into the box, the other takes hold and pulls; then they
     nod to each other, and the one is rid of it."""
-    flow = getattr(h, "flow", None)
+    flow = h.flow
     if flow is None or len(flow.waits) < 3:
         return
     at, t = _acts(flow.waits), now - flow.start - flow.bodies[0].out

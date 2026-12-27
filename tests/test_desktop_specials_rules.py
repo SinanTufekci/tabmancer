@@ -120,7 +120,7 @@ def test_the_listeners_eyes_are_never_covered(space, name, a, b):
 def test_one_that_closes_meanwhile_leaves_nothing_behind(space, name, gone):
     for wait in (0.05, 0.8, 1.9):
         space.set_members(MEMBERS)
-        fly(space, 30)
+        fly(space, pixelway.MINUTE)
         space.flows.gone.clear()  # as after flowing.AGAIN
         space.flows.seen_last.clear()
         g = special(space, name)

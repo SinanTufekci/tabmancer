@@ -116,8 +116,7 @@ def test_the_box_goes_from_the_one_to_the_other_and_the_gear_with_it(b):
 def test_the_two_push_and_pull_and_nod():
     f = special("handover.box", (330.0, 200.0))
     at, begin = pw._acts(f.waits), f.bodies[0].out
-    h = reacts.Heard("a", "b", "handover", 1, 0.0, f.leaves, f.leaves, f.lands, f.taken, f.toward, f.whence, special="handover.box")
-    h.flow = f
+    h = reacts.Heard("a", "b", "handover", 1, 0.0, f.leaves, f.leaves, f.lands, f.taken, f.toward, f.whence, special="handover.box", flow=f)
 
     def held(listener, t):
         q = reacts.Held(Pose())
