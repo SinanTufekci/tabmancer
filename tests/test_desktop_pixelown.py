@@ -231,6 +231,28 @@ def test_an_answer_that_is_never_seen_leaves_no_bubble_behind(space):
     assert space.answered == {}
 
 
+@pytest.mark.parametrize("before", [0.0, 0.3])  # seconds: its way not known yet, or on its way
+@pytest.mark.parametrize("then", ["calm", "off", "no specials", "hidden"])
+def test_what_is_changed_while_an_answer_is_on_its_way_leaves_no_bubble(space, then, before):
+    asking(space)
+    space.answer("shop/api", "answer", "The dark one")
+    fly(space, before)
+    if then == "no specials":
+        flowing.set_specials(False)
+    elif then == "hidden":
+        space.hide()
+        fly(space, 20, still=True)
+        space.clock.at += 20
+        space.show()
+    else:
+        space.set_motion(then)
+    for _ in range(3):  # as the window has it: frames only while it asks for them, and a paint now and then
+        fly(space, 20, still=True)
+        space.clock.at += 1
+        space.grab()
+    assert space.answered == {} and space.bubbles == {}
+
+
 def test_an_ok_lifts_the_bar_and_a_refusal_is_the_cross_still(space):
     space.answer("shop/api", "given")
     space.answer("shop/lead", "refused")
