@@ -49,6 +49,8 @@ def made(key: str) -> Callable[[Story], Show]:
         from .paper import Paper as show
     elif key == "cassette":
         from .cassette import Cassette as show
+    elif key == "match":
+        from .match import Match as show
     else:
         raise KeyError(key)
     return show
