@@ -151,11 +151,11 @@ status means, every key, writing to a session, background sessions, workspaces) 
 ## tabmancer Wrapped
 
 <p align="center">
-  <img src="docs/wrapped-moving.gif" alt="A moment of each of the four: the week as a sky, as a game Bit runs through, as posters, as a collector's card" width="68%">
+  <img src="docs/wrapped-moving.gif" alt="A moment of each of the seven films: a flight through the week's sky where every star is one thing done, Bit crosses a bridge built of messages, a poster of 62.4M tokens, the collector's card is turned over, the newspaper's photo of the four who came back, two sessions sing out of a cassette player, and a goal in the match against last week" width="70%">
+  <img src="docs/wrapped-story.png" alt="A made-up week as a tall picture for a story: the collector's card of the Comeback Kid" width="22%">
 </p>
 <p align="center">
-  <img src="docs/wrapped-slides.png" alt="The last picture of each, of a made-up week: The Comeback Kid, 62.4M tokens, 14 sessions, 4 of them at work at once" width="78%">
-  <img src="docs/wrapped-story.png" alt="The same week as a tall picture for a story: the collector's card" width="20%">
+  <img src="docs/wrapped-slides.png" alt="The picture each of the seven leaves you, of the same made-up week: the Comeback Kid, 62.4M tokens, 14 sessions, 214 messages between them, as a sky, a game, posters, a card, a front page, a mixtape and a match won 62.4M to 41M" width="100%">
 </p>
 
 On the day you choose, your week is a little film, and `W` plays it. There are **seven of them and they take turns**: a flight through
