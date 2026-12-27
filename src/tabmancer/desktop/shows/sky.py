@@ -20,6 +20,7 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetricsF,
+    QImage,
     QPainter,
     QPainterPath,
     QPen,
@@ -39,6 +40,10 @@ R = 620.0  # the map's radius, in the world's units
 SMALL = 17  # pixels of the screen: a face of that size keeps its eyes as they are, but for a blink
 STARS = 1250  # at most: more things done than that share one
 MAIL = 1.9  # seconds from one of your letters to the next, on each of two ways
+TONES = ("#11152e", "#1a1538", "#0f1f36", "#1d1634", "#0d2230", "#151a3d", "#20142f")  # the sky's own colour, a day after another
+DAWN = ((492, "#191a3c"), (540, "#241e49"), (588, "#352654"), (636, "#4c2d5d"), (672, "#6f385f"), (696, "#a04f5e"))  # from where on
+VEIL = 15.5  # a square of the veils of colour, in the world's units
+QUARTER = math.pi / 2
 FLY, POP = 0.75, 0.42  # seconds a star flies out of its face; a face comes up
 W, H = STAGE
 LEFT, LOW = 72, 640  # where the words stand
@@ -101,6 +106,14 @@ class Star:
     step: int
     born: float = 0.0
     bend: float = 0.0
+    cross: bool = False  # a large one
+
+    def drawn(self, x: float, y: float, size: float) -> tuple[QRectF, ...]:
+        """Its squares: a large one is a cross of five."""
+        if not self.cross:
+            return (QRectF(x - size / 2, y - size / 2, size, size),)
+        arm = size / 3
+        return QRectF(x - size / 2, y - arm / 2, size, arm), QRectF(x - arm / 2, y - size / 2, arm, arm), QRectF(x - arm / 2, y + arm / 2, arm, arm)
 
 
 def nice(n: float) -> int:
@@ -124,6 +137,7 @@ class World:
         self.each = nice(story.calls / STARS)  # things done to a star
         self.stars = self._stars(rng)
         self.lines = self._lines()
+        self._veils = self._woven(random.Random(rng.random()))
 
     def _turn(self, who: Face) -> float:
         worked = [(k, n) for k, n in enumerate(who.steps) if n > 0]
@@ -207,8 +221,16 @@ class World:
             for _ in range(60):
                 x, y = where()
                 if free(x, y):
-                    made.append(Star(x, y, rng.choice((5.2, 6.2, 6.2, 8.0)) * (0.8 if most > 700 else 1.0) * size,
-                                     mixed(tint, WHITE, rng.choice((0.1, 0.35, 0.6))).name(), one, step, bend=rng.uniform(-1, 1)))
+                    small = (0.8 if most > 700 else 1.0) * size
+                    kind = rng.choices((4.4, 7.0, 12.6), (0.52, 0.36, 0.12))[0]
+                    if kind > 12:  # a cross: nothing stands at its arms
+                        beside = {(round(x / cell) + i, round(y / cell) + j) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j}
+                        if beside & taken or any(math.hypot(x - o.x, y - o.y) < o.r + 14 for o in self.ones):
+                            kind = 7.0
+                        else:
+                            taken.update(beside)
+                    made.append(Star(x, y, kind * small,
+                                     mixed(tint, WHITE, rng.choice((0.1, 0.35, 0.6))).name(), one, step, bend=rng.uniform(-1, 1), cross=kind > 12))
                     return
 
         def near(one: One) -> Point:
@@ -245,6 +267,54 @@ class World:
         return lines
 
 
+    # --- each day's own sky: veils of colour in squares, where that day is on the map
+
+    def _woven(self, rng: random.Random) -> list[dict[tuple[int, int], tuple[str, float]]]:
+        """For every step its squares: whose colour, and how much of it. The more was done, the more of them."""
+        most, far = max((step.tokens for step in self.story.steps), default=0) or 1, math.floor(R / VEIL)
+        woven = []
+        for k, step in enumerate(self.story.steps):
+            tints, shares = [t for t, _ in step.parts], [max(0.01, s) for _, s in step.parts]
+            clouds = []
+            much = math.sqrt(step.tokens / most) if step.tokens else 0.0
+            there = sorted((o for o in self.ones if k < len(o.who.steps) and o.who.steps[k]), key=lambda o: -o.who.steps[k])[:2]
+            for n in range(2 + round(6 * much) if much else 0):
+                if n < len(there):  # behind those who did most of it
+                    x, y, tint = there[n].x + rng.uniform(-60, 60), there[n].y + rng.uniform(-40, 40), there[n].who.tint
+                else:
+                    x, y = polar((k + rng.uniform(0.08, 0.92)) / self.steps, R * rng.uniform(0.3, 0.95))
+                    tint = rng.choices(tints, shares)[0] if tints else "#8f9bc4"
+                hue = QColor(tint).hue()
+                tint = mixed(tint, "#a8407e", 0.42 if 15 < hue < 75 else 0.08).name()  # yellow on night blue would be mud
+                clouds.append((x / VEIL, y / VEIL, rng.uniform(4.5, 8.5) * (0.6 + 0.4 * much), rng.uniform(0.4, 1.0), tint))
+            squares_: dict[tuple[int, int], tuple[str, float]] = {}
+            for cx, cy, reach, flat, tint in clouds:
+                for j in range(math.floor(cy - reach), math.ceil(cy + reach) + 1):
+                    for i in range(math.floor(cx - 1.7 * reach), math.ceil(cx + 1.7 * reach) + 1):
+                        if math.hypot(i + 0.5, j + 0.5) > far:
+                            continue
+                        near = 1 - math.hypot((i - cx) / 1.7, (j - cy) / (0.55 + 0.45 * flat)) / reach
+                        near += 0.16 * math.sin(i * 0.9 + j * 0.5) * math.sin(j * 1.1 - i * 0.3)
+                        level = 3 if near > 0.62 else 2 if near > 0.34 else 1 if near > 0.14 or near > 0.04 and (i + j) % 2 else 0
+                        if level > squares_.get((i, j), ("", 0))[1]:
+                            squares_[i, j] = tint, level
+            woven.append(squares_)
+        return woven
+
+    @functools.lru_cache(maxsize=16)  # noqa: B019 - a world is there as long as its show
+    def veil(self, first: int, last: int) -> QImage:
+        """The veils of the steps from first to last, a pixel to a square."""
+        side = 2 * math.ceil(R / VEIL)
+        image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        p = QPainter(image)
+        for squares_ in self._veils[first:last + 1]:
+            for (i, j), (tint, level) in squares_.items():
+                p.fillRect(i + side // 2, j + side // 2, 1, 1, tinted(tint, (0, 17, 32, 50)[int(level)]))
+        p.end()
+        return image
+
+
 # --- the camera -------------------------------------------------------------------------------------------------
 
 
@@ -257,20 +327,34 @@ class Look:
     z: float
     ax: float
     ay: float
+    turn: float = 0.0  # how far the world is turned under it, clockwise; the faces in it stay upright
 
     def __call__(self, x: float, y: float) -> Point:
-        return (x - self.x) * self.z + self.ax, (y - self.y) * self.z + self.ay
+        (c, s), x, y = self.round, (x - self.x) * self.z, (y - self.y) * self.z
+        return x * c - y * s + self.ax, x * s + y * c + self.ay
+
+    @functools.cached_property
+    def way(self) -> QTransform:
+        """The same for a painter."""
+        c, s = self.round
+        return QTransform(c, s, -s, c, self.ax, self.ay).scale(self.z, self.z).translate(-self.x, -self.y)
+
+    @functools.cached_property
+    def round(self) -> Point:
+        """The turn's cosine and sine: a quarter is one exactly, or squares would shiver as it comes to rest."""
+        return round(math.cos(self.turn), 6), round(math.sin(self.turn), 6)
 
 
-def framed(ones: Sequence[One], nearest: float = 3.0, room: QRectF = ROOM) -> Look:
+def framed(ones: Sequence[One], nearest: float = 3.0, room: QRectF = ROOM, turn: float = 0.0) -> Look:
     """The camera so that these faces fill the room beside the words."""
     if not ones:
-        return Look(0, 0, 0.6, room.center().x(), room.center().y())
-    pad = 1.9 * max(o.r for o in ones)
-    x0, x1 = min(o.x for o in ones) - pad, max(o.x for o in ones) + pad
-    y0, y1 = min(o.y for o in ones) - pad, max(o.y for o in ones) + pad
+        return Look(0, 0, 0.6, room.center().x(), room.center().y(), turn)
+    pad, c, s = 1.9 * max(o.r for o in ones), math.cos(turn), math.sin(turn)
+    across, down = [o.x * c - o.y * s for o in ones], [o.x * s + o.y * c for o in ones]
+    x0, x1, y0, y1 = min(across) - pad, max(across) + pad, min(down) - pad, max(down) + pad
     z = min(room.width() / (x1 - x0), room.height() / (y1 - y0), nearest, 118.0 / max(o.r for o in ones))
-    return Look((x0 + x1) / 2, (y0 + y1) / 2, z, room.center().x(), room.center().y())
+    x, y = (x0 + x1) / 2, (y0 + y1) / 2
+    return Look(x * c + y * s, y * c - x * s, z, room.center().x(), room.center().y(), turn)
 
 
 def unhurried(keys: Sequence[tuple[float, Look, bool]]) -> list[tuple[float, Look, bool]]:
@@ -305,7 +389,7 @@ def travelled(keys: Sequence[tuple[float, Look, bool]], at: float) -> Look:
         return 0.0 if m0 * m1 <= 0 else 2 * m0 * m1 / (m0 + m1)
 
     got = []
-    for name in ("x", "y", "z", "ax", "ay"):
+    for name in ("x", "y", "z", "ax", "ay", "turn"):
         p, q, m0, m1 = value(i, name), value(i + 1, name), slope(i, name) * long, slope(i + 1, name) * long
         v = (2 * u ** 3 - 3 * u ** 2 + 1) * p + (u ** 3 - 2 * u ** 2 + u) * m0 + (3 * u ** 2 - 2 * u ** 3) * q + (u ** 3 - u ** 2) * m1
         got.append(math.exp(v) if name == "z" else v)
@@ -478,6 +562,7 @@ class Sky:
         self.story = story
         self.world = World(story)
         self.film = Film()
+        self._quarter = 0  # how the world is turned now, in quarters: no scene looks at a team from where the last one did
         self._write()
         self.film.camera = unhurried(self.film.camera)
         self.film.bit.sort(key=lambda spot: spot[0])
@@ -486,8 +571,9 @@ class Sky:
         self._ready: dict[str, tuple[list[float], list[QRectF]]] = {}
         for star in sorted(self.world.stars, key=lambda s: s.born):
             born, rects = self._ready.setdefault(star.tint, ([], []))
-            born.append(star.born + FLY)
-            rects.append(QRectF(star.x - star.size / 2, star.y - star.size / 2, star.size, star.size))
+            for square in star.drawn(star.x, star.y, star.size):
+                born.append(star.born + FLY)
+                rects.append(square)
         self._late = sorted(self.world.stars, key=lambda s: s.born)
         self._births = [s.born for s in self._late]
 
@@ -598,7 +684,7 @@ class Sky:
             if quiet and not any(one.text.startswith("A quiet") for one in film.lines):
                 film.lines.append(Line(t + 0.25, t + long - 0.05, "A quiet day." if story.period == WEEK else "A quiet week."))
             if worked and (k < to or seen):
-                view = framed(worked, 1.45)
+                view = framed(worked, 1.45, turn=self._quarter * QUARTER)
                 film.camera.append((t + 0.62 * long, view, False))
             t += long
             moved = True
@@ -610,7 +696,7 @@ class Sky:
 
     def _view(self, ones: Sequence[One], nearest: float, told: set[int], text: str, number: str = "") -> Look:
         """The camera on these faces, moved until no other one is behind the words or cut by the edge."""
-        base = framed(ones, nearest)
+        base = framed(ones, nearest, turn=self._quarter * QUARTER)
         boxes = [QRectF(LEFT, LOW - 40, wide(text, size_of(text)), 50), QRectF(LEFT, 66, 330, 44), QRectF(230, 160, 140, 120)]
         if self.film.you:
             boxes.append(QRectF(470, 184, 60, 92))
@@ -624,7 +710,7 @@ class Sky:
         for near in (1.0, 0.92, 0.84, 0.76, 0.68):
             for dx in (0, 50, 100, -50, 150):
                 for dy in (0, -50, 50, -100, 100):
-                    view = Look(base.x, base.y, base.z * near, base.ax + dx, base.ay + dy)
+                    view = Look(base.x, base.y, base.z * near, base.ax + dx, base.ay + dy, base.turn)
                     cost = 4 * (1 - near) + (abs(dx) + abs(dy)) / 400
                     for one in there:
                         (x, y), r, much = view(one.x, one.y), 1.2 * one.r * view.z, 12.0 if one.index in mine else others
@@ -640,6 +726,10 @@ class Sky:
                     if cost < least:
                         best, least = view, cost
         return best
+
+    def _turned(self, quarter: int) -> None:
+        """The next scene is seen from another side: a quarter at a time, never half round."""
+        self._quarter = quarter if abs(quarter - self._quarter) < 2 else 0
 
     def _stop(self, t: float, view: Look) -> float:
         film = self.film
@@ -684,6 +774,7 @@ class Sky:
         text = f"messages, {' and '.join(named)}"
         if not all(named) or wide(text, size_of(text)) > ROOM:
             text = "messages between these two"
+        self._turned(0)
         view = self._view([a, b], 2.8, told, text, count(story.pair[2]))
         stop = t + 2.9
         film.names.append((t + 0.1, ""))  # of all its days, not of this one
@@ -713,6 +804,7 @@ class Sky:
         groups: dict[int, list[One]] = {}
         for one in dark:
             groups.setdefault(one.who.crew if one.who.crew is not None else 100 + one.index, []).append(one)
+        self._turned(-1)
         view = self._view(dark, 1.9, told, "The computer restarts.", count(story.back))
         film.camera.append((t + 0.7, view, False))
         for n, one in enumerate(dark):
@@ -761,6 +853,7 @@ class Sky:
             film.talks.append(Talk(t + 0.6, stop + 0.2, pairs + tuple((b, a) for a, b in pairs), min(12, 3 * len(pairs))))
         self._perch(film.numbers[-1], t + 1.45, stop, ("dance", "stand", "cheer", "stand"))
         self._only(t + 0.4, stop, here)
+        self._turned(1)
         view = self._view(here, 1.75, told, "sessions at work at once", count(story.at_once))
         film.camera.append((t + 1.3, view, False))
         return self._stop(stop, view)
@@ -776,6 +869,7 @@ class Sky:
         self._perch(film.numbers[-1], t + 1.45, stop, ("coffee", "stand", "whistle", "stand"))
         self._only(t + 0.4, stop, (one,))
         film.works.append((t + 1.0, stop + 0.3, one))
+        self._turned(0)
         view = self._view([one], 2.6, told, LONGEST, text)
         film.camera.append((t + 1.2, view, False))
         return self._stop(stop, view)
@@ -787,6 +881,7 @@ class Sky:
         film.names.append((t + 0.1, ""))
         if story.yours:
             here = self._crew(0, told)
+            self._turned(1)
             view = self._view(here, 1.75, told, f"messages from you{whole}", count(story.yours))
             stop = t + 2.6
             film.camera.append((t + 0.9, view, False))
@@ -802,7 +897,8 @@ class Sky:
         # The teams there are, not the first one again: as many as can be looked at beside the words.
         here = [o for k in range(min(3, len(story.crews))) for o in self._crew(k, told)] or [o for o in ones if o.index in told][:6]
         said = "between themselves" if story.yours else f"messages between them{whole}"
-        view = self._view(here, 1.75, told, said, count(story.between or 0))
+        self._turned(0)
+        view = self._view(here, 1.35, told, said, count(story.between or 0))
         stop = t + 2.7
         film.camera.append((t + 1.1, view, False))
         film.lines.append(Line(t + 0.6, stop, said))
@@ -924,16 +1020,9 @@ class Sky:
     def _sky(self, p: QPainter, view: Look, at: float, now: float, stage: QRectF, disc: float | None, zones: Sequence[tuple[QRectF, float]]) -> None:
         """The dark, the stars there are, those that fly, and the lines."""
         p.setPen(Qt.PenStyle.NoPen)
-        if disc is None:
-            p.fillRect(stage, QColor(SKY))
-        else:
-            p.fillRect(stage, QColor(PAPER))
-            p.setBrush(QColor(SKY))
-            p.drawEllipse(QPointF(*view(0, 0)), disc * view.z, disc * view.z)
+        self._behind(p, view, at, stage, disc)
         p.save()
-        p.translate(view.ax, view.ay)
-        p.scale(view.z, view.z)
-        p.translate(-view.x, -view.y)
+        p.setTransform(view.way, True)
         for tint, (born, rects) in self._ready.items():
             there = bisect_right(born, at)
             if there:
@@ -949,10 +1038,15 @@ class Sky:
                 x = mix(one.x, star.x, g) - (star.y - one.y) * b
                 y = mix(one.y, star.y, g) + (star.x - one.x) * b
                 size = star.size * (1.7 - 0.7 * g)
-            p.fillRect(QRectF(x - size / 2, y - size / 2, size, size), QColor(star.tint))
+            for square in star.drawn(x, y, size):
+                p.fillRect(square, QColor(star.tint))
         p.restore()
-        for box, share in zones:  # the sky's own colour under words: no star stands in them
-            p.fillPath(self._hush(view, at, QRectF(box.adjusted(-8, -4, 8, 4).toAlignedRect())), tinted(SKY, 255 * share))
+        for box, share in zones:  # the sky itself again under words: no star stands in them
+            p.save()
+            p.setClipPath(self._hush(view, at, QRectF(box.adjusted(-8, -4, 8, 4).toAlignedRect())), Qt.ClipOperation.IntersectClip)
+            p.setOpacity(share)
+            self._behind(p, view, at, stage, disc)
+            p.restore()
         aside = self._aside(at)
         for a, b, team in self.world.lines:
             share = smooth((at - max(a.born, b.born) - 0.15) / 0.5)
@@ -964,18 +1058,60 @@ class Sky:
             dim *= min(aside(a), aside(b))
             self._line(p, view, a, b, share, (235 if team else 120) * dim, (3.4 if team else 2.0) * min(1.0, self.world.r / 24), not team, zones)
 
+    def _behind(self, p: QPainter, view: Look, at: float, stage: QRectF, disc: float | None) -> None:
+        """The sky before there is a star in it: its colour, which is another every day, the veils of the days there were, and
+        the first morning."""
+        film = self.film
+        k = max(0, bisect_right([a for a, _ in film.days], at) - 1)
+        dark = mixed(TONES[max(0, k - 1) % len(TONES)], TONES[k % len(TONES)], smooth((at - film.days[k][0]) / 0.8)) if film.days else QColor(SKY)
+        dark = mixed(dark.name(), SKY, smooth((at - film.end) / 0.5))
+        if disc is None:
+            p.fillRect(stage, dark)
+        else:
+            p.fillRect(stage, QColor(PAPER))
+            p.setBrush(dark)
+            p.drawEllipse(QPointF(*view(0, 0)), disc * view.z, disc * view.z)
+        there = [smooth((at - a) / 1.1) for a, _ in film.days]
+        whole = next((n for n, share in enumerate(there) if share < 1), len(there))
+        p.save()
+        p.setTransform(view.way, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        side = 2 * math.ceil(R / VEIL) * VEIL
+        box, much = QRectF(-side / 2, -side / 2, side, side), p.opacity()
+        if whole:
+            p.drawImage(box, self.world.veil(0, whole - 1))
+        for n in range(whole, len(there)):
+            if there[n] > 0:
+                p.setOpacity(much * there[n])
+                p.drawImage(box, self.world.veil(n, n))
+        p.restore()
+        if disc is None and at < film.stops[0] + 0.9:
+            low = 210 * (1 - out((at + 0.25) / 1.6)) + 520 * max(0.0, at - film.stops[0]) ** 2
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            for n, (y, tint) in enumerate(DAWN):  # its upper edge in squares
+                y += round(low * (1 + 0.12 * n) / 4) * 4
+                p.fillRect(QRectF(stage.x(), y, stage.width(), max(0.0, H - y)), QColor(tint))
+                for i in range(54):
+                    high = (i * 7 + n * 5) % 11
+                    if high < 5:
+                        p.fillRect(QRectF(i * 24, y - 12, 24, 12), QColor(tint))
+                    if high == 2:
+                        p.fillRect(QRectF(i * 24, y - 24, 24, 12), QColor(tint))
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
     def _hush(self, view: Look, at: float, box: QRectF) -> QPainterPath:
         """The words' box, and whole every star its edge would cut: half a star is a stroke."""
-        corner = QPointF((box.x() - view.ax) / view.z + view.x, (box.y() - view.ay) / view.z + view.y)
-        there = QRectF(corner, box.size() / view.z)
+        there = view.way.inverted()[0].mapRect(box)
         path = QPainterPath()
         path.setFillRule(Qt.FillRule.WindingFill)
         path.addRect(box)
-        for born, rects in self._ready.values():
-            for star in rects[:bisect_right(born, at)]:
-                if there.intersects(star) and not there.contains(star):
-                    x, y = view(star.x(), star.y())
-                    path.addRect(x - 1, y - 1, star.width() * view.z + 2, star.height() * view.z + 2)
+        for star in self._late[:bisect_right(self._births, at - FLY)]:
+            half = star.size / 2
+            if there.left() < star.x + half and star.x - half < there.right() and there.top() < star.y + half and star.y - half < there.bottom():
+                seen = view.way.mapRect(QRectF(star.x - half, star.y - half, star.size, star.size))
+                if seen.intersects(box) and not box.contains(seen):
+                    path.addRect(seen.adjusted(-1, -1, 1, 1))
         return path
 
     def _line(self, p: QPainter, view: Look, a: One, b: One, share: float, alpha: float, thick: float, dashed: bool, zones) -> None:
@@ -1199,8 +1335,7 @@ class Sky:
     def _rim(self, p: QPainter, view: Look, share: float) -> None:
         """The days round the map."""
         p.save()
-        p.translate(*view(0, 0))
-        p.scale(view.z, view.z)
+        p.setTransform(view.way, True)
         p.setPen(QPen(tinted(INK, 255 * share), 3.2))
         n = self.world.steps
         for k in range(n):

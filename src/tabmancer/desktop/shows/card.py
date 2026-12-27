@@ -63,6 +63,7 @@ PICTURE = QRectF(28, 74, 444, 249.75)  # as wide to as high as the stage, so tha
 WINE, TABLE_TOP, TABLE_LOW, EDGE = "#5a2036", "#7c3a4e", "#431728", "#975062"
 K, FLOOR, AT = 0.72, 628.0, 930.0  # a card's size on the table, where it stands and where on it
 SEAT = 694.0, 640.0  # Bit's place beside it
+LANDS = 1.0  # when in its scene a strength's number is in its row
 SHOWN = 12  # cards in the open album
 CELL_W, CELL_H = 158.0, 158 * H / W
 
@@ -112,9 +113,9 @@ def between(a: date, b: date) -> str:
     return f"{start} – {b.day} {MONTHS[b.month - 1]} {b.year}"
 
 
-def front(p: QPainter, look: Look, now: float, scene: float = 1e3, filled: tuple[int, ...] | None = None) -> None:
+def front(p: QPainter, look: Look, now: float, scene: float = 1e3, filled: tuple[int, ...] | None = None, lit: tuple[int, float] = (-1, 0.0)) -> None:
     """At (0, 0), W x H. scene: how far its picture has played. filled: the squares there of each strength, 0: not its
-    number yet either (None: all)."""
+    number yet either (None: all). lit: the row that is being told, and how much of its light is on."""
     one = look.past
     tint = one.tint
     deep, soft, line = blend(tint, "#0d1a26", 0.62), blend(tint, CREAM, 0.80), blend(tint, CREAM, 0.5)
@@ -131,10 +132,11 @@ def front(p: QPainter, look: Look, now: float, scene: float = 1e3, filled: tuple
     high = 200 if look.who else 278
     p.fillPath(stepped(28, 370, 444, high, 4), soft)
     if look.rows:
-        apart = 46 if len(look.rows) == 4 else 58
-        top = 370 + (high - apart * len(look.rows)) / 2
+        apart = _apart(look)
         for k, (name, text, squares) in enumerate(look.rows):
-            y, on = top + k * apart + apart / 2, 5 if filled is None else filled[k]
+            y, on = row_at(look, k), 5 if filled is None else filled[k]
+            if k == lit[0] and lit[1] > 0:
+                box(p, 32, y - apart / 2 + 1, 436, apart - 2, blend(soft, blend(tint, "#ffffff", 0.35), 0.75 * lit[1]))
             if k:
                 box(p, 44, y - apart / 2 - 1, 412, 2, line)
             say(p, 46, y + 8, name, 25, INK, most=(306 if squares else 446) - wide(text, 3) - 46)
@@ -158,6 +160,15 @@ def front(p: QPainter, look: Look, now: float, scene: float = 1e3, filled: tuple
     pix(p, W - 30, 657, look.foot, 3, INK, "r")
     left, right = 32 + said_wide(look.dates, 20), W - 30 - wide(look.foot, 3)
     say(p, (left + right) / 2, 673, "tabmancer", 20, INK, "c", most=right - left - 16)
+
+
+def _apart(look: Look) -> int:
+    return 46 if len(look.rows) == 4 else 58
+
+
+def row_at(look: Look, k: int) -> float:
+    """How far down a card its k-th strength stands."""
+    return 370 + ((200 if look.who else 278) - _apart(look) * len(look.rows)) / 2 + (k + 0.5) * _apart(look)
 
 
 def picture(p: QPainter, title: str, t: float, now: float, who: tuple[Who, ...], rect: QRectF) -> None:
@@ -221,19 +232,58 @@ def _specks(x: float, y: float, w: float, table: float) -> QPainterPath:
     return path
 
 
-def wall(p: QPainter, x: float, y: float, w: float, h: float, table: float) -> None:
-    """Wallpaper down to the table, from (x, y) on."""
-    box(p, x, y, w, table - y, WINE)
+@dataclass(frozen=True)
+class Light:
+    """What comes in by the window: how the wall looks in it, and where its panes lie on the wall."""
+
+    wall: str
+    tint: str
+    much: float
+    x: float
+    slant: float  # how far a pane leans, to the right as it goes down
+    y: float
+
+
+EVENING = Light(WINE, "#ffb27a", 0.10, 300, 0.45, 60)
+LIGHTS = {"At work": Light("#6c2f42", "#ffe6b8", 0.17, 180, 0.15, 40),  # noon, sunset, the moon, the next morning
+          "Side by side": Light("#74343a", "#ff9a55", 0.24, -40, 0.95, 130),
+          "Talk": Light("#372347", "#a9bcff", 0.15, 420, -0.35, 30),
+          "Long haul": Light("#5d2f58", "#ffb9c6", 0.20, 520, -0.95, 90)}
+PANE, STEP = (150, 154), 14
+
+
+def lit_by(a: Light, b: Light, u: float) -> Light:
+    if a == b or u <= 0:
+        return a
+    return Light(blend(a.wall, b.wall, u).name(), blend(a.tint, b.tint, u).name(),
+                 *(mix(getattr(a, name), getattr(b, name), u) for name in ("much", "x", "slant", "y")))
+
+
+def wall(p: QPainter, x: float, y: float, w: float, h: float, table: float, light: Light = EVENING) -> None:
+    """Wallpaper down to the table, from (x, y) on, and on it what light there is."""
+    box(p, x, y, w, table - y, light.wall)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-    p.fillPath(_specks(x, y, w, table), blend(WINE, "#ffffff", 0.055))
+    p.fillPath(_specks(x, y, w, table), blend(light.wall, "#ffffff", 0.055))
+    shines = tone(light.tint, 255 * light.much)
+    for row in range(2):
+        for j in range(PANE[1] // STEP):
+            down = row * (PANE[1] + STEP) + j * STEP
+            for pane in range(2):
+                box(p, light.x + round(light.slant * down / STEP) * STEP + pane * (PANE[0] + STEP), light.y + down, PANE[0], STEP, shines)
+    low = table - 92  # panels under it
+    box(p, x, low, w, table - low, blend(light.wall, INK, 0.22))
+    box(p, x, low, w, 6, blend(light.wall, "#ffffff", 0.13))
+    for k in range(math.floor(x / 128), math.ceil((x + w) / 128)):
+        box(p, k * 128 + 14, low + 20, 100, 58, blend(light.wall, INK, 0.31))
+        box(p, k * 128 + 14, low + 74, 100, 4, blend(light.wall, "#ffffff", 0.07))
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    box(p, x, table, w, y + h - table, TABLE_TOP)
-    box(p, x, table, w, 4, EDGE)
+    box(p, x, table, w, y + h - table, blend(TABLE_TOP, light.wall, 0.28))
+    box(p, x, table, w, 4, blend(EDGE, light.wall, 0.2))
 
 
-def room(p: QPainter) -> None:
-    wall(p, -640, -384, 2560, 1500, FLOOR - 14)
-    box(p, -640, FLOOR + 34, 2560, 600, TABLE_LOW)
+def room(p: QPainter, light: Light = EVENING) -> None:
+    wall(p, -640, -384, 2560, 1500, FLOOR - 14, light)
+    box(p, -640, FLOOR + 34, 2560, 600, blend(TABLE_LOW, light.wall, 0.15))
 
 
 def shade(p: QPainter, x: float, w: float) -> None:
@@ -384,45 +434,62 @@ class Card:
         return out_
 
     def _at_work(self, p: QPainter, u: float, now: float) -> None:
-        """Each stands on a day: the more work, the more blocks under it."""
-        steps, high = self.story.steps, 25
-        who, best = varied(self.who, len(steps)), max(1.0, *(step.seconds for step in self.story.steps))
-        apart = 624 / len(steps)
-        r = min(38.0, 0.42 * apart)
+        """They sit at their screens, and what they do flies up and makes the days."""
+        steps, crew = self.story.steps, varied(self.who, 4)
+        best, apart = max(1.0, *(step.seconds for step in steps)), 624 / len(steps)
+        across, busiest = min(64.0, 0.72 * apart), max(range(len(steps)), key=lambda k: steps[k].seconds)
+        r = 66
+        seats = [62 + 78 + k * 156 for k in range(len(crew))]
         for k, step in enumerate(steps):
-            x, one = 62 + (k + 0.5) * apart, who[k % len(who)] if who else None
-            n = max(1, round(6 * step.seconds / best)) if step.seconds else 0
-            say(p, x, 711, step.short, 22, ROSE, "c", most=apart - 6)
-            up = 0.0
-            for j in range(n):
-                v = ease(part(u, 0.05 * k + 0.09 * j, 0.05 * k + 0.09 * j + 0.2))
-                if v > 0:
-                    box(p, x - r, 684 - (j + 1) * high, 2 * r, (high - 4) * v, blend(one.tint if one else CREAM, WINE, 0.30 if j % 2 else 0.18))
-                    up += high * v
-            v = over(part(u, 0.05 * k, 0.05 * k + 0.32))
-            if one is not None and v > 0:
-                hop = 0.3 * r * abs(math.sin(now * 3.4 + k)) * ease(u) if n else 0.0
-                face(p, x, 684 - up - r - hop, r * v, one, now, "working" if n else "idle")
-
-    def _side_by_side(self, p: QPainter, u: float, now: float) -> None:
-        """As many faces as there were at once, in rows, the back ones first."""
-        there = varied(self.who, self.story.at_once)
-        n = len(there)
-        across = 4 if n <= 4 else 6 if n <= 12 else 8 if n <= 24 else 10
-        rows = [min(across, n - k) for k in range(0, n, across)]
-        r, apart = {4: (74, 164), 6: (48, 104), 8: (37, 78), 10: (29, 62)}[across]
-        for j in range(len(rows) - 1, -1, -1):
-            for i in range(rows[j]):
-                k = j * across + i
-                v = u - 0.75 * k / n
+            x, tint = 62 + (k + 0.5) * apart, step.parts[0][0] if step.parts else CREAM
+            say(p, x, 470, step.short, 22, CREAM if k == busiest else ROSE, "c", most=apart - 6)
+            box(p, x - across / 2, 440, across, 4, tone(CREAM, 60))
+            for j in range(max(1, round(6 * step.seconds / best)) if step.seconds else 0):
+                v = ease(part(u, 0.1 + 0.03 * k + 0.09 * j, 0.42 + 0.03 * k + 0.09 * j))
                 if v <= 0:
                     continue
-                x = 62 + r + i * apart + (apart / 2 if j % 2 else 0)
-                y = 690 - r - j * r * 1.8
-                hop = 0.18 * r * abs(math.sin(now * 2.2 + k * 0.9)) * ease((v - 0.4) / 0.4)
-                drop = max(0.0, 1 - v / 0.26)
-                face(p, x, y - hop - 330 * (1 - (1 - drop) ** 2), r, there[k], now, glad=1.0 if k % 3 == 1 else 0.0,
-                     gaze=(0, -0.2) if k % 3 == 1 else (0, 0))
+                y, colour = 440 - (j + 1) * 17, blend(tint, CREAM, 0.45 if k == busiest else 0.1)
+                if v >= 1 or not seats:
+                    box(p, x - across / 2, y, across, 14, colour)
+                else:
+                    s = mix(10, 16, v)
+                    box(p, mix(seats[(k + j) % len(seats)], x, v) - s / 2, mix(620, y, v) - 40 * arc(v), s, s, colour)
+        for k, (x, who) in enumerate(zip(seats, crew, strict=True)):
+            v = over(part(u, 0.06 * k, 0.06 * k + 0.34))
+            if v <= 0:
+                continue
+            types = math.sin(now * 11 + k * 2.1) * (math.sin(now * 1.3 + k * 1.7) > -0.5)  # and a pause to think
+            face(p, x, 596 + 2.5 * types, r * v, who, now, gaze=(0.25 * math.sin(now * 2.3 + k), 0.55))
+            with held(p):
+                p.translate(x, 692)
+                p.scale(v, v)
+                p.fillPath(stepped(-56, -62, 112, 56, 4), tone(blend(INK, who.tint, 0.18)))  # its screen, from behind
+                p.fillPath(stepped(-50, -56, 100, 44, 4), tone(blend(INK, who.tint, 0.32)))
+                box(p, -8, -42, 16, 16, blend(who.tint, CREAM, 0.35 + 0.25 * types))
+                box(p, -66, -8, 132, 10, blend(INK, who.tint, 0.45))
+            for lane in range(2):  # it goes on
+                turn, w = divmod(now * 0.8 + k * 0.37 + lane / 2, 1.0)
+                s = 9 * min(1.0, 5 * w, 3 * (1 - w)) * ease(part(u, 1.0, 1.4))
+                box(p, x + (64 + 8 * math.sin(turn * 2.4 + k)) * (1 if lane else -1) - s / 2, 628 - 74 * w - s / 2, s, s, blend(who.tint, CREAM, 0.4))
+
+    def _side_by_side(self, p: QPainter, u: float, now: float) -> None:
+        """As many faces as there were at once, as for a photograph: the back ones first, and higher."""
+        there = varied(self.who, self.story.at_once)
+        n = len(there)
+        if n <= 4:  # one row, every second one a step back
+            r, places = 84, [(62 + 92 + i * (0 if n < 2 else min(196.0, 470 / (n - 1))), 690 - 84 - 50 * (i % 2)) for i in range(n)]
+        else:
+            across = math.ceil(n / 2) if n <= 10 else 7 if n <= 21 else 9
+            r, apart = (62, 122) if n <= 10 else (44, 88) if n <= 21 else (33, 67)
+            places = [(62 + r + 10 + i % across * apart + (apart / 2 if i // across % 2 else 0), 690 - r - i // across * r * 1.62) for i in range(n)]
+        for k in sorted(range(n), key=lambda k: places[k][1]):
+            (x, y), v = places[k], u - 0.6 * k / n
+            if v <= 0:
+                continue
+            hop = 0.16 * r * abs(math.sin(now * 2.2 + k * 0.9)) * ease((v - 0.4) / 0.4)
+            drop = max(0.0, 1 - v / 0.26)
+            face(p, x, y - hop - 330 * (1 - (1 - drop) ** 2), r, there[k], now, glad=1.0 if k % 3 == 1 else 0.0,
+                 gaze=(0, -0.2) if k % 3 == 1 else (0, 0))
 
     def _talk(self, p: QPainter, u: float, now: float) -> None:
         a, b = self.story.pair[:2] if self.story.pair else (0, min(1, len(self.who) - 1))
@@ -434,20 +501,20 @@ class Card:
                 w = max(0.0, v - 0.045 * q)
                 w = w if j % 2 == 0 else 1 - w
                 s = (20 - q * 5) * much
-                x, y = mix(206, 560, w), 690 - 120 - 130 * math.sin(math.pi * w) * (1 + 0.2 * (j % 3))
+                x, y = mix(236, 540, w), 690 - 150 - 104 * math.sin(math.pi * w) * (1 + 0.2 * (j % 3))
                 c = CREAM if q == 0 else blend((left, right)[j % 2].tint, CREAM, 0.35)
                 box(p, round((x - s / 2) / 4) * 4, round((y - s / 2) / 4) * 4, s, s, c)
-        for who, x, r, side, off in ((left, 128, 80, 1, 0.0), (right, 640, 78, -1, 0.5)):
+        for who, x, r, side, off in ((left, 166, 100, 1, 0.0), (right, 606, 98, -1, 0.5)):
             glad = max(0.0, math.sin((beat * 3 + off) * 2 * math.pi)) * much
             v = over(part(u, 0, 0.35))
             face(p, x, 690 - r - 4 * glad, r * v, who, now, glad=glad, gaze=(side, -0.4), smile=0.6 + 0.4 * glad)
 
     def _long_haul(self, p: QPainter, u: float, now: float) -> None:
         go = ease(u / 1.35)
-        x = mix(90, 610, go)
-        self._clock(p, 370, 462, self.story.longest * out(u / 0.8) + now, over(part(u, 0.0, 0.35)))
+        x = mix(110, 588, go)
+        self._clock(p, 300, 430, self.story.longest * out(u / 0.8) + now, over(part(u, 0.0, 0.35)))
         for k in range(24):
-            if 40 + k * 24 < x - 40:
+            if 40 + k * 24 < x - 60:
                 box(p, 40 + k * 24, 682, 14, 8, "#d9919f")
         k = self.story.longest_by
         rest = (4 * abs(math.sin(now * 2)) + 26 * arc(part(now % 1.9, 0.0, 0.42))) * ease((go - 0.9) * 10)
@@ -455,7 +522,7 @@ class Card:
             bit(p, x, 690, 2.2, leap(walk(u * 1.5), cheer(now), (u - 1.35) / 0.4))
             return
         hop = 10 * abs(math.sin(u * 9)) * min(1.0, (1 - go) * 6)
-        face(p, x, 690 - 84 - hop - rest, 84, self.who[k], now, turn=720 * go, glad=ease((go - 0.9) * 10), gaze=(0, 0.1))
+        face(p, x, 690 - 106 - hop - rest, 106, self.who[k], now, turn=720 * go, glad=ease((go - 0.9) * 10), gaze=(0, 0.1))
 
     @staticmethod
     def _clock(p: QPainter, x: float, y: float, seconds: float, much: float) -> None:
@@ -487,7 +554,7 @@ class Card:
             near, x, y = self._view(at)
             p.setTransform(QTransform().translate(640, 360).scale(near, near).translate(-x, -y), True)
             if not self.scene_at <= at <= self.out_at:  # then the picture is all there is to see
-                room(p)
+                room(p, self._light(at))
             if at < self.scene_at:
                 self._comes(p, at, now)
             elif at <= self.duel_at:
@@ -506,6 +573,13 @@ class Card:
         if at > self.end_at and not self.month:
             self._album(p, at - self.end_at, now)
 
+    def _light(self, at: float) -> Light:
+        """Every strength has its hour of the day; before them and after it is evening."""
+        light = EVENING
+        for one, begun in zip(self.strengths, self.strength_at, strict=True):
+            light = lit_by(light, LIGHTS[one.name], ease((at - begun) / 0.7))
+        return lit_by(light, EVENING, ease((at - self.duel_at) / 0.6)) if self.strengths else light
+
     def _view(self, at: float) -> View:
         there = NEAR if self.strengths else FAR
         if at < self.in_at:
@@ -518,11 +592,23 @@ class Card:
 
     def _front(self, p: QPainter, now: float, at: float) -> None:
         """This week's card, as much of it as has been told."""
-        done = [max(0, min(9, math.ceil((at - begun - 0.15) / 0.11))) for begun in self.strength_at]
+        done = [max(0, min(9, math.ceil((at - begun - LANDS) / 0.09))) for begun in self.strength_at]
         named = {s.name: n for s, n in zip(self.strengths, done, strict=True)}
         told = 9 if at >= self.out_at else 0  # one that has no scene of its own
         filled = tuple(named.get(name, told) for name, _, _ in self.look.rows)
-        front(p, self.look, now, max(0.0, at - self.scene_at), filled)
+        front(p, self.look, now, max(0.0, at - self.scene_at), filled, self._told_now(at))
+
+    def _told_now(self, at: float) -> tuple[int, float]:
+        """The row the scene is about, and how much it is lit: it goes with the scene."""
+        names = [name for name, _, _ in self.look.rows]
+        for one, begun, stop in zip(self.strengths, self.strength_at, self.stops[3:], strict=False):
+            if begun < at < stop + 0.12:
+                return names.index(one.name), min(ease((at - begun) / 0.3), 1 - ease((at - stop) / 0.12))
+        return -1, 0.0
+
+    def _landed(self, at: float) -> float:
+        """Seconds since the last number came into its row."""
+        return min((at - begun - LANDS for begun in self.strength_at if at >= begun + LANDS), default=9.0)
 
     def _comes(self, p: QPainter, t: float, now: float) -> None:
         """Bit brings it on two ropes and turns it over."""
@@ -631,13 +717,17 @@ class Card:
         if not self.scene_at <= t <= self.out_at:
             shade(p, AT, W * K)
         with held(p):
-            onto(p, AT, FLOOR, K)
+            since = self._landed(t)
+            onto(p, AT, FLOOR, K, tall=1 - 0.022 * math.exp(-since * 9) * math.cos(since * 26))
             self._front(p, now, t)
         if t > self.out_at:
-            self._sits(p, now)
+            self._sits(p, now, self._landed(t))
 
-    def _sits(self, p: QPainter, now: float) -> None:
-        bit(p, AT + 96, 126, 1.45, self._on_top(now))
+    def _sits(self, p: QPainter, now: float, since: float) -> None:
+        """Bit up there: it is thrown up a little when a number comes in under it."""
+        thrown = arc(part(since, 0.0, 0.3))
+        pose = toward(self._on_top(now), Fine(turn=-20, knees=0.3, left=up(10), right=up(10), lids=eyes("happy"), look=(-1, 5)), thrown)
+        bit(p, AT + 96, 126 - 24 * thrown, 1.45, pose)
 
     def _says_fact(self, p: QPainter, at: float, now: float) -> None:
         t, gone = at - self.scene_at, at - self.out_at
@@ -674,6 +764,19 @@ class Card:
             say(p, 64, 264, one.what, 38, CREAM)
             say(p, 64, 310, one.more, 32, ROSE, most=640)
             one.draw(p, u, now)
+        fly = part(u, LANDS - 0.42, LANDS)
+        if 0 < fly < 1:  # a copy of it goes into its row
+            row = next(n for n, (name, _, _) in enumerate(self.look.rows) if name == one.name)
+            near, mx, my = self._view(at)
+            end = 3 * K * near
+            x = 640 + (AT + ((312 if self.look.rows[row][2] else 452) - W / 2) * K - mx) * near - wide(full, end)
+            y = 360 + (FLOOR + (row_at(self.look, row) - 10 - H) * K - my) * near
+            v = ease(fly)
+            size, end_, soft = mix(min(15, 620 / wide(full, 1)), end, v), part(fly, 0.82, 1.0), blend(self.look.past.tint, CREAM, 0.80)
+            x, y, m = mix(62, x, v), mix(112, y, v) - 70 * arc(v), 2.4 * size * min(1.0, 6 * fly)  # on a slip of its own: it is
+            if m > 1:  # read over the wall and over the card
+                p.fillPath(stepped(x - m, y - m, wide(full, size) + 2 * m, 7 * size + 2 * m, 3), blend(INK, soft, end_))
+            pix(p, x, y, full, size, blend(CREAM, INK, end_))
 
     # -- against last week ------------------------------------------------------------------------------------------------
 

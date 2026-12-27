@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
 
@@ -164,7 +165,7 @@ def test_no_star_is_cut_by_the_box_the_words_stand_in(name):
             hush = show._hush(view, at, box)
             for born, rects in show._ready.values():
                 for when, star in zip(born, rects, strict=True):
-                    seen = QRectF(QPointF(*view(star.x(), star.y())), star.size() * view.z)
+                    seen = view.way.mapRect(star).adjusted(0.01, 0.01, -0.01, -0.01)
                     if when <= at and seen.intersects(box):
                         assert hush.contains(seen)
                         cut += not box.contains(seen)
@@ -214,3 +215,37 @@ def test_the_small_world_leaves_the_words_free():
 
     assert min(world(3.0)) > longest + 20
     assert not world(show.stops[0] + 0.9)
+
+
+def test_a_camera_that_turned_sees_the_same_world_for_faces_and_for_the_painter():
+    view = sky.Look(40, -25, 1.7, 860, 320, sky.QUARTER)
+    x, y = view(90, 60)
+    there = view.way.map(QPointF(90, 60))
+    assert (there.x(), there.y()) == pytest.approx((x, y)) and view(40, -25) == pytest.approx((860, 320))
+
+
+def test_no_scene_looks_at_the_team_from_where_the_one_before_did():
+    """And the world stands straight again for the map; between two scenes it goes round by a quarter at most."""
+    for name in ("week", "huge", "month"):
+        film = made("sky")(demo.STORIES[name]()).film
+        looks = [view for _, view, stands in film.camera if stands]
+        assert looks[-1].turn == 0 and any(view.turn for view in looks)
+        assert all(abs(b.turn - a.turn) < 1.01 * sky.QUARTER for a, b in pairwise(looks))
+        seen = [(round(v.turn, 2), round(v.x), round(v.y), round(v.z, 1)) for v in looks]
+        assert all(a != b for a, b in pairwise(seen))
+
+
+def test_every_day_has_its_own_sky_and_a_day_without_work_no_veil():
+    story = demo.week()
+    quiet = replace(story, steps=(*story.steps[:2], replace(story.steps[2], tokens=0, parts=()), *story.steps[3:]))
+    world = made("sky")(quiet).world
+    assert not world._veils[2] and all(world._veils[k] for k in (0, 1, 3, 4, 5, 6))
+    assert len({frozenset(one) for one in world._veils}) == 7 and len(set(sky.TONES)) == 7
+
+
+def test_stars_come_in_three_sizes_and_the_large_ones_have_room():
+    stars = made("sky")(demo.week()).world.stars
+    assert len({round(star.size, 2) for star in stars}) == 3 and {star.cross for star in stars} == {True, False}
+    for star in stars:
+        if star.cross:
+            assert all(max(abs(star.x - other.x), abs(star.y - other.y)) > 0.45 * star.size for other in stars if other is not star)
