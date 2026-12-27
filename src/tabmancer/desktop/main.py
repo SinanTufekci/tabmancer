@@ -1775,6 +1775,8 @@ class MainWindow(QMainWindow):
             self.colour_acts(menu, picked.removeprefix(VM.TEAM_CARD))
         if session is not None:
             self.job_acts(menu, session)
+            if team := member_ids(snap.team_states).get(session.session_id, ("", ""))[0]:
+                self.colour_acts(menu, team, "Team's colour")
         if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
             profiles = accounts.claude_folders()
             if len(profiles) >= 2:
@@ -1790,8 +1792,9 @@ class MainWindow(QMainWindow):
         self.popup = menu
         menu.popup(at)
 
-    def colour_acts(self, menu: actmenu.Menu, name: str) -> None:
-        """A team's colours: one looked at is on it in every view, Enter or a click keeps it."""
+    def colour_acts(self, menu: actmenu.Menu, name: str, words: str = "Colour") -> None:
+        """A team's colours, in its own menu and in each member's: one looked at is on it in every view, Enter or a
+        click keeps it."""
         state = self.snap.team_states.get(name) if self.snap is not None else None
         if state is None or menu.top is None:
             return
@@ -1810,7 +1813,7 @@ class MainWindow(QMainWindow):
 
         colours.tried.connect(look_at)
         colours.chosen.connect(lambda tint: self.give_tint(state.team, tint))
-        menu.sub("Colour", "colour", colours)
+        menu.sub(words, "colour", colours)
 
     def job_acts(self, menu: actmenu.Menu, session: Session) -> None:
         """What a member does, for what it wears; its lead has its antenna instead."""
@@ -2104,8 +2107,9 @@ class MainWindow(QMainWindow):
         self.usage.setText(parts_html(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first)))
         if hasattr(self, "canvas"):
             who = next((a for a in snap.accounts if a.cli == "claude"), None)
-            self.canvas.top_hud.set_limits(limitrows.rows(snap.limits, snap.agy_bar, self.agy_first, clis.enabled()),
-                                           accounts.words(who, 80) if who is not None else "")
+            signed_in = accounts.words(who, 80, org=who.email in snap.shared_emails) if who is not None else ""
+            self.canvas.top_hud.set_limits([replace(row, who=signed_in) if row.name == limitrows.NAMES["claude"] else row for row
+                                            in limitrows.rows(snap.limits, snap.agy_bar, self.agy_first, clis.enabled())])
         self.fit_accounts()
 
     def fit_accounts(self) -> None:

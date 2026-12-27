@@ -42,6 +42,9 @@ from tabmancer.sessions import Exit, Status
 SHAPES = set(NAMES.values())
 
 
+COLOURS = "Team's colour > "  # in each member's menu; test_desktop_team_colour has what they do
+
+
 def offers(menu: QMenu, under: str = "") -> dict[str, tuple[str, bool]]:
     """What can be chosen: its words (a submenu's after 'its name > ') -> its key, whether it can be done now. Not the
     heading, which is only who it is for."""
@@ -150,6 +153,8 @@ def test_a_right_click_offers_what_can_be_done_with_that_one_and_each_does_it(li
     said = offers(menu)
     colours = [said.pop(words) for words in list(said) if words.startswith("Colour > ")]  # test_desktop_team_colour has these
     assert len(colours) == (13 if key.startswith(VM.TEAM_CARD) else 0) and all(can for _, can in colours)
+    of_its_team = [said.pop(words) for words in list(said) if words.startswith(COLOURS)]
+    assert len(of_its_team) == (13 if key in drawer.member_ids(listed.shown.snap.team_states) else 0)
     assert {words: pressed for words, (pressed, _) in said.items()} == OFFERED[key]
     assert {pressed for pressed, can in said.values() if not can} == GREY.get(key, set())
     can = {words: pressed for words, (pressed, able) in said.items() if able}
@@ -294,6 +299,7 @@ def arranged(team: str) -> set[str]:
 def test_a_members_menu_in_space(sky, monkeypatch):
     menu = on_head(sky, UI)
     said = offers(menu)
+    assert len([said.pop(words) for words in list(said) if words.startswith(COLOURS)]) == 13
     assert {words: key for words, (key, _) in said.items() if key} == AT_WORK
     assert {words for words, (key, _) in said.items() if not key} == {
         "Pin position", "Introduce team shop (connect live)", "Unlink from team shop", *arranged("shop"),

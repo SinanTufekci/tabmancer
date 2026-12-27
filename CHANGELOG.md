@@ -8,7 +8,8 @@
 - **Your limits say what they are.** Each CLI stands there by its name, and each line says `5-hour` or `weekly`. One that is
   nearly full says when it starts anew. In a narrow window the coloured blocks go first; a name or a window's word never does.
 - The sessions ticked are a short `7 ticked` in the bar below, `Open them` under the pointer, with an `×` that unticks them.
-  The account's address is in the tip of Claude's limits (and in `A`).
+- The account Claude Code is signed in as stands under its name in the limits' bar, whole in its tip.
+- A team's colour can be changed from the right-click menu of each of its members too (`Team's colour`), not only from the team's own.
 - **`Enter` twice opens a closed team in the Table and on the Board.** The first press says how many sessions that is and, when it was closed for
   long, what it costs; one press opened them all. `Focus in Teams` on a closed team no longer starts it.
 - **Bit speaks in a bubble of its own kind now**, cream and in squares, from its mouth: the face and the name of the session it

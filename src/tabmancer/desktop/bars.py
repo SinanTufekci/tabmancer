@@ -127,7 +127,7 @@ class Top(Strip):
         self.waiting: list[Face] = []
         self.came = -1  # which of them came last
         self.rows: list[Row] = []
-        self.account = self.reading = self.narrowed = self.ticks_tip = ""
+        self.reading = self.narrowed = self.ticks_tip = ""
         self.ticked, self.searching, self.room = 0, False, 1200  # till the canvas says how much there is
         self.stands = (0, 0, 0, 0)
         self.setObjectName("canvas-top-hud")
@@ -161,9 +161,9 @@ class Top(Strip):
         self.waiting = list(crew)
         self.redo()
 
-    def set_limits(self, rows: Sequence[Row], account: str = "") -> None:
-        if (list(rows), account) != (self.rows, self.account):
-            self.rows, self.account = list(rows), account
+    def set_limits(self, rows: Sequence[Row]) -> None:
+        if list(rows) != self.rows:
+            self.rows = list(rows)
             self.redo()
 
     def set_chosen(self, narrowed: str, ticked: int, tip: str = "") -> None:
@@ -291,7 +291,7 @@ class Top(Strip):
             if tabs == "never":  # no word comes out any more: the tips say them
                 for part in (*left, *views):
                     part.open = 0.0
-            right = (limitpart.under if piled else limitpart.beside)(self.rows, level, self.usage_clicked.emit, self.account) if self.rows else []
+            right = (limitpart.under if piled else limitpart.beside)(self.rows, level, self.usage_clicked.emit) if self.rows else []
             spare = room - wide(left) - wide(views) - (wide(right) if right else 0)
             if spare >= comes_out(left) + comes_out(views):
                 break
