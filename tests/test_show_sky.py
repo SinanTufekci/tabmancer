@@ -184,7 +184,7 @@ def test_a_line_too_long_for_its_room_is_written_smaller():
     assert (long, sky.size_of(long)) in seen
 
 
-def test_whoever_gets_a_letter_of_yours_smiles(monkeypatch):
+def test_whoever_gets_a_message_of_yours_smiles(monkeypatch):
     show = made("sky")(replace(demo.week(), back=0))  # nobody restarted: then the glad ones rest their smile now and then
     (start, end, ones), = show.film.mail
     assert all(one.dark == float("inf") for one in ones)
@@ -198,6 +198,50 @@ def test_whoever_gets_a_letter_of_yours_smiles(monkeypatch):
     p.end()
     met = {(one.who, n / 10) for one in ones for n in range(120) if show._hop(one, at, n / 10)[1]}
     assert met and all(glad == 1.0 for who, now, glad in seen if (who, now) in met)
+
+
+def going(show, monkeypatch, part, at: float, now: float, scale: float = 1.0) -> list:
+    """The squares of the messages that part of the show draws, in the stage's measures."""
+    seen = []
+    monkeypatch.setattr(sky.pixelflow, "paint", lambda p, squares: seen.extend(squares))
+    image = QImage(sky.W, sky.H, QImage.Format.Format_RGB32)
+    p = painter(image)
+    p.scale(scale, scale)
+    part(p, sky.travelled(show.film.camera, at), at, now)
+    p.end()
+    return [square._replace(x=square.x / scale, y=square.y / scale, side=square.side / scale) for square in seen]
+
+
+@pytest.mark.parametrize("name", ["week", "huge", "month", "big"])
+def test_messages_are_squares_between_the_faces_however_large_the_stage_is_shown(monkeypatch, name):
+    show = made("sky")(STORIES[name]())
+    assert show.film.talks
+    for talk in show.film.talks:
+        at = (talk.start + talk.end) / 2
+        view = sky.travelled(show.film.camera, at)
+        ends = [(*view(one.x, one.y), one.r * view.z) for pair in talk.pairs for one in pair]
+        room = QRectF(QPointF(min(x - r for x, y, r in ends), min(y - r for x, y, r in ends)),
+                      QPointF(max(x + r for x, y, r in ends), max(y + r for x, y, r in ends))).adjusted(-40, -40, 40, 40)
+        found = [going(show, monkeypatch, show._messages, at, at + n * 0.3) for n in range(12)]
+        assert sum(map(bool, found)) > 8 and all(room.contains(QPointF(sq.x, sq.y)) for squares in found for sq in squares)
+        small = going(show, monkeypatch, show._messages, at, at + 0.6, 0.5)
+        assert [(round(sq.x, 3), round(sq.y, 3)) for sq in small] == [(round(sq.x, 3), round(sq.y, 3)) for sq in found[2]]
+
+
+def test_your_message_is_there_as_its_receiver_smiles(monkeypatch):
+    show = made("sky")(demo.week())
+    (start, end, ones), = show.film.mail
+    at = (start + end) / 2
+    flows = {one.index: show._body(None, one, -0.12, at)[0] for one in ones}
+    assert all(0.3 < flow.lands < 2.2 for flow in flows.values())
+    sent = []
+    monkeypatch.setattr(show, "_send", lambda p, view, a, b, bend, when, since, much: sent.append((b.index, since)))
+    for n in range(400):
+        now = n / 50
+        sent.clear()
+        show._goes_on(None, sky.travelled(show.film.camera, at), at, now)
+        there = {index for index, since in sent if 0.02 < since - flows[index].lands < 0.3}
+        assert there <= {one.index for one in ones if show._hop(one, at, now)[1]}
 
 
 def test_the_small_world_leaves_the_words_free():

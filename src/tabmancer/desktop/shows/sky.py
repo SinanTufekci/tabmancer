@@ -13,7 +13,7 @@ import math
 import random
 from bisect import bisect_right
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
@@ -30,16 +30,17 @@ from PySide6.QtGui import (
 
 from ... import tokens
 from ...wrapstory import DAYS, MONTHS, WEEK, Face, Step, Story, dates, varied
-from .. import faces, look
+from .. import faces, look, pixelflow
 from ..paint import clamp, mixed, tinted
-from ..spaceflights import _draw_letter
+from ..teamgraph import SMALL as SLIM
 from . import POST, STAGE, TALL, gamebit
 
 SKY, PAPER, INK, SOFT, WHITE = "#11152e", "#f4ecdd", "#1c1f35", "#6c6a72", "#ffffff"
 R = 620.0  # the map's radius, in the world's units
 SMALL = 17  # pixels of the screen: a face of that size keeps its eyes as they are, but for a blink
 STARS = 1250  # at most: more things done than that share one
-MAIL = 1.9  # seconds from one of your letters to the next, on each of two ways
+MAIL = 1.9  # seconds from one of your messages to the next, on each of two ways
+TALK = 1.7  # and from one message between two to the next, on each way
 TONES = ("#11152e", "#1a1538", "#0f1f36", "#1d1634", "#0d2230", "#151a3d", "#20142f")  # the sky's own colour, a day after another
 DAWN = ((492, "#191a3c"), (540, "#241e49"), (588, "#352654"), (636, "#4c2d5d"), (672, "#6f385f"), (696, "#a04f5e"))  # from where on
 VEIL = 15.5  # a square of the veils of colour, in the world's units
@@ -47,6 +48,8 @@ QUARTER = math.pi / 2
 FLY, POP = 0.75, 0.42  # seconds a star flies out of its face; a face comes up
 W, H = STAGE
 LEFT, LOW = 72, 640  # where the words stand
+BODY = replace(SLIM, part=0.9)  # how a message goes: as in the small team picture, but fuller
+YOURS = 532, 214  # and where your messages set off: at your number
 CELL = 34.0  # a square of a large number
 LONGEST = "one session, without a long pause"
 WHOLE = QRectF(0, 0, W, H)
@@ -513,7 +516,7 @@ class Number:
 
 @dataclass(frozen=True)
 class Talk:
-    """Letters between faces, by the clock that never stands: from when, till when, how many at a time."""
+    """Messages between faces, by the clock that never stands: from when, till when, how many at a time."""
 
     start: float
     end: float
@@ -537,7 +540,7 @@ class Film:
     perches: list[tuple[float, float, tuple[str, ...]]] = field(default_factory=list)  # when it lands and leaves, what it does
     about: list[tuple[float, float, frozenset[int]]] = field(default_factory=list)  # whom a scene is about: the others dim
     works: list[tuple[float, float, One]] = field(default_factory=list)  # one that goes on working while you look
-    mail: list[tuple[float, float, tuple[One, ...]]] = field(default_factory=list)  # your letters, to each of these by turns
+    mail: list[tuple[float, float, tuple[One, ...]]] = field(default_factory=list)  # your messages, to each of these by turns
     you: tuple[float, float] | None = None
     end: float = 0.0  # when the camera begins to go back
     map: float = 0.0  # when it is there
@@ -976,7 +979,7 @@ class Sky:
                     self._number(p, view, at, number, n)
         if at < film.stops[0] + 0.9:
             self._ground(p, at, now, film.stops[0])
-        self._letters(p, view, at, now)
+        self._messages(p, view, at, now)
         self._goes_on(p, view, at, now)
         self._faces(p, view, at, now, zones)
         if film.you:
@@ -1130,27 +1133,44 @@ class Sky:
         p.drawLine(QPointF(x0, y0), QPointF(mix(x0, x1, share), mix(y0, y1, share)))
         p.setPen(Qt.PenStyle.NoPen)
 
-    def _letters(self, p: QPainter, view: Look, at: float, now: float) -> None:
+    @functools.lru_cache(maxsize=256)  # noqa: B019 - a film is there as long as its show
+    def _body(self, a: One | None, b: One, bend: float, when: float) -> tuple[pixelflow.Flow, float, Point, Point]:
+        """A message as in the Space, a body of squares, from a (None: out of your number) to b, from second 0 on; its size
+        against the Space's; and where its two ends are as the camera stands at that time of the film. bend: how far its
+        way swings out to its left, as a share of it."""
+        view = travelled(self.film.camera, when)
+        size = min(2.4, max(0.5, b.r * view.z / 34))
+        start, end = YOURS if a is None else view(a.x, a.y), view(b.x, b.y)
+        across = (start[1] - end[1]) * 2 * bend, (end[0] - start[0]) * 2 * bend
+        way = [tuple((mix(start[n], end[n], u) + across[n] * 2 * u * (1 - u)) / size for n in (0, 1)) for u in (k / 24 for k in range(25))]
+        flow = pixelflow.Flow("plain", way, (4 / size if a is None else a.r * view.z / size, b.r * view.z / size),
+                              tuple(mixed((one or b).who.tint, WHITE, 0.35).name() for one in (a, b)), 0.0, own=a is None, weight=0.3,
+                              seed=pixelflow.chance(b.index), how=BODY)
+        return flow, size, start, end
+
+    def _send(self, p: QPainter, view: Look, a: One | None, b: One, bend: float, when: float, since: float, much: float) -> None:
+        """Its squares, since seconds after it set off; it goes with its two faces as the camera moves."""
+        flow, size, start, end = self._body(a, b, bend, when)
+        if not 0 <= since < flow.end:
+            return
+        (ax, ay), (bx, by) = start if a is None else view(a.x, a.y), view(b.x, b.y)
+        now = flow.frame(since, (size, 0.0, 0.0), ((ax - start[0], ay - start[1]), (bx - end[0], by - end[1])), size=size)
+        to = p.worldTransform()  # the stage as large as it is shown: paint asks for the screen's own pixels
+        k, left, top = to.m11(), to.dx(), to.dy()
+        pixelflow.paint(p, [pixelflow.Square(x * k + left, y * k + top, side * k * much, ink) for x, y, side, ink in (*now.under, *now.over)])
+
+    def _messages(self, p: QPainter, view: Look, at: float, now: float) -> None:
         """Those on their way now: by the clock that never stands, so they go on while you wait."""
         for talk in self.film.talks:
             much = min(smooth((at - talk.start) / 0.3), smooth((talk.end - at) / 0.3))
             if much <= 0:
                 continue
-            for lane in range(talk.many):
-                period = 1.05 + 0.07 * (lane % 4)
-                turn, part = divmod(now / period + lane * 0.618, 1.0)
-                u = part * period / 0.72
-                if u >= 1:
-                    continue
-                rng = random.Random(lane * 7919 + int(turn) * 31 + int(talk.start * 10))
-                a, b = rng.choice(talk.pairs)
-                off, far = rng.uniform(-1, 1), math.hypot(b.x - a.x, b.y - a.y) or 1.0
-                ux, uy = (b.x - a.x) / far, (b.y - a.y) / far
-                d = mix(a.r * 1.15, far - b.r * 1.15, mix(u, smooth(u), 0.6))
-                side = off * min(30.0, 0.2 * far) * math.sin(math.pi * u)
-                x, y = view(a.x + ux * d - uy * side, a.y + uy * d + ux * side)
-                size = min(20.0, max(5.0, 0.2 * self.world.r * view.z)) * min(1.0, u * 6, (1 - u) * 6 + 0.3) * much
-                _draw_letter(p, QPointF(x, y), size, a.who.tint, 255, off * 14)
+            many = len(talk.pairs)
+            for lane in range(min(talk.many, max(4, many))):
+                turn, part = divmod(now / TALK + lane * 0.618, 1.0)
+                for back_ in (0, 1):  # a long one is on its way still as the next sets off
+                    a, b = talk.pairs[(lane + 5 * (int(turn) - back_)) % many]
+                    self._send(p, view, a, b, 0.07 + 0.09 * (lane // many), (talk.start + talk.end) / 2, (part + back_) * TALK, much)
 
     @staticmethod
     def _ground(p: QPainter, at: float, now: float, sinks: float) -> None:
@@ -1172,7 +1192,7 @@ class Sky:
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
     def _goes_on(self, p: QPainter, view: Look, at: float, now: float) -> None:
-        """What the number tells goes on while you look: one works, a star after another; your letters arrive."""
+        """What the number tells goes on while you look: one works, a star after another; your messages arrive."""
         for start, end, one in self.film.works:
             much = min(smooth((at - start) / 0.3), smooth((end - at) / 0.3))
             x, y = view(one.x, one.y)
@@ -1190,14 +1210,13 @@ class Sky:
                 continue
             for lane in range(2):
                 turn, part = divmod(now / MAIL + lane / 2, 1.0)
-                one, u = ones[(int(turn) * 2 + lane) % len(ones)], part / 0.8
-                if u < 1:
-                    x, y = view(one.x, one.y)
-                    size = 17 * min(1.0, u * 5, (1 - u) * 5 + 0.3) * much
-                    _draw_letter(p, QPointF(mix(532, x, smooth(u)), mix(214, y, smooth(u)) - 150 * u * (1 - u)), size, WHITE, 255, 10 * math.sin(turn))
+                for on in (0, 1):  # it is there at 0.8 of its turn (_hop), and may set off before that
+                    one = ones[((int(turn) + on) * 2 + lane) % len(ones)]
+                    lands = self._body(None, one, -0.12, (start + end) / 2)[0].lands
+                    self._send(p, view, None, one, -0.12, (start + end) / 2, (part - on - 0.8) * MAIL + lands, much)
 
     def _hop(self, one: One, at: float, now: float) -> tuple[float, bool]:
-        """How far over its place one is, in its own size, and whether it is glad: a letter came; at the end they hop
+        """How far over its place one is, in its own size, and whether it is glad: a message came; at the end they hop
         once round the map, day after day."""
         film = self.film
         if at > film.map + 1.0:
@@ -1401,7 +1420,11 @@ class Sky:
             elif kind == "line":
                 p.setPen(QPen(QColor(self._tint()), 4 * k))
                 p.drawLine(QPointF(mx - 18 * k, my + 8 * k), QPointF(mx + 18 * k, my - 8 * k))
-                _draw_letter(p, QPointF(mx, my), 11 * k, self._tint(), 255, -10)
+                for j, row in enumerate((".####", "#####", "####.")):  # a message on it, on its way up
+                    for i, there in enumerate(row):
+                        if there == "#":
+                            ink = mixed(self._tint(), INK, (0.18, 0.36, 0.56)[j])
+                            p.fillRect(QRectF(mx + (i * 6 - 14.5) * k, my + (j * 6 - 8.5 - (i - 2) * 2.7) * k, 5 * k, 5 * k), ink)
             elif kind == "star":
                 for (dx, dy, s), c in zip(((-12, 6, 9), (3, -9, 11), (13, 8, 8), (-3, 14, 6), (-14, -10, 6)), tints + tints[:1], strict=True):
                     p.fillRect(QRectF(mx + (dx - s / 2) * k, my + (dy - s / 2) * k, s * k, s * k), QColor(mixed(c, INK, 0.12)))
