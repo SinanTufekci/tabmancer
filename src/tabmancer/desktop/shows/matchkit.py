@@ -340,11 +340,11 @@ def shout(p: QPainter, u: float, w: float, words: str = "GOAL!", y: float = 130,
 
 def podium(p: QPainter, x: float, foot: float, w: float, h: float, place: int, rise: float = 0.0) -> None:
     first = place == 1
-    box(p, x - w / 2, foot - h + rise, w, h + 400, US if first else STEEL)
+    box(p, x - w / 2 - 10, foot + 16 + rise, w + 20, 10, tone(SHADE, 150))
+    box(p, x - w / 2, foot - h + rise, w, h + 20, US if first else STEEL)
     box(p, x - w / 2, foot - h + rise, w, 10, "#a5ddd6" if first else "#565f8c")
-    s = w / 20 if first else w / 28
-    if h > 9 * s:
-        pix(p, x, foot - h + 26 + rise, str(place), s, INK if first else PALE, "c")
+    s = w / 20 if first else w / 30
+    pix(p, x, foot + 15 - h / 2 - 3.5 * s + rise, str(place), s, INK if first else PALE, "c")
 
 
 def rows_of(n: int) -> tuple[int, ...]:

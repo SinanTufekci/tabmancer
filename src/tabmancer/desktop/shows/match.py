@@ -15,8 +15,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import accumulate
 
-from PySide6.QtCore import QRectF
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QPainter, QPen
 
 from ...tokens import human
 from ...wrapstory import DAYS, MONTH, MONTHS, Step, Story, clock, dates
@@ -48,6 +48,7 @@ from .cardkit import (
     wide,
 )
 from .matchkit import GOLD, INK, NIGHT, PALE, STEEL, THEM, US, Clock, Player, crowd, hop, pitch, player
+from .tapekit import cut
 
 W, H = STAGE
 CUT = 0.34  # seconds till the bars that cross the picture cover it all; then the next scene begins
@@ -64,6 +65,11 @@ class Scene:
     start: float
     stop: float
     draw: Callable[[QPainter, float, float], None]  # seconds since it began, and now
+
+
+def lasted(seconds: float) -> str:
+    """3H 01M, or 40 MIN: 40M would be taken for tokens."""
+    return clock(seconds).upper() if round(seconds / 60) >= 60 else f"{round(seconds / 60)} MIN"
 
 
 class Match:
@@ -84,10 +90,15 @@ class Match:
         self.won = self._won()
         self.stars = tuple(self._star(k) for k in range(len(story.steps)))
         self.text = self._text()
-        self.lights: list[int] = [k for k, one in enumerate(story.cast) if one.back][:6]
+        self.guards = self._guards()
+        self.lights = [k for k, one in enumerate(story.cast) if one.back][:min(6, story.back)]
         self.scenes = self._scenes()
         self.stops = tuple(scene.stop for scene in self.scenes)
         self._starts = [scene.start for scene in self.scenes]
+
+    def _named(self, k: int, size: float, most: float) -> str:
+        """The name, cut where it would be longer than that; nothing while names are off."""
+        return cut(self.names[k], lambda text: said_wide(text, size), most)
 
     # -- what happened ---------------------------------------------------------------------------------------------------
 
@@ -128,7 +139,7 @@ class Match:
 
         facts = [many(s.sessions, "SESSION")]
         facts += [f"{s.at_once} AT ONCE"] if s.at_once > 1 else []
-        facts += [f"{clock(s.seconds).upper()} AT WORK"] if s.seconds >= 60 else []
+        facts += [f"{lasted(s.seconds)} AT WORK"] if s.seconds >= 60 else []
         facts += [many(s.between, "MESSAGE") + " BETWEEN THEM"] if s.between else []
         facts += [many(s.calls, "TOOL CALL")] if s.calls else []
         while wide("   ".join([*facts, ""]), 4) < W:  # few of them: said again, so that no gap runs by
@@ -158,7 +169,7 @@ class Match:
             scenes.append(Scene(name, start, start + long + (CUT if scenes else 0.0), draw))
 
         scene("kick-off", 3.3, self._kick_off)
-        self.eleven = kit.places(rows := kit.rows_of(min(11, len(self.who))), QRectF(270, 130, 930, 470))
+        self.eleven = kit.places(rows := kit.rows_of(min(11, len(self.who))), QRectF(270, 116, 930, 540))
         self.formation = "-".join(str(n) for n in rows[1:])
         if self.who:
             scene("line-up", 1.7 + 0.12 * len(self.eleven), self._line_up)
@@ -218,20 +229,18 @@ class Match:
             here = stand(now, turn=-26, squash=1 - 0.06 * blow, right=up(0))
         x = 780 + 240 * (1 - part(t, 0, 0.9))
         bit(p, x, 612, 3.0, here)
-        box(p, x - 36, 545, 16, 11, GOLD)  # its whistle
-        box(p, x - 42, 545, 8, 6, GOLD)
+        box(p, x - 76, 556, 18, 13, GOLD)  # its whistle
+        box(p, x - 62, 556, 14, 6, GOLD)
         if blow > 0:
             for k in range(3):
-                box(p, x - 56 - 20 * k - 16 * blow, 512 + 24 * k, 14, 6, CREAM)
+                box(p, x - 104 - 22 * k * (k == 1) - 16 * blow, 536 + 22 * k, 16, 6, CREAM)
 
     def _circle(self, p: QPainter, x: float, y: float) -> None:
         with held(p):
             p.translate(x, y)
             p.scale(1, 0.285)
-            pen = p.pen()
-            pen.setColor(tone(kit.LINE))
-            pen.setWidthF(5)
-            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(tone(kit.LINE), 5))
             p.drawEllipse(QRectF(-260, -260, 520, 520))
         box(p, x - 3, 418, 6, 302, kit.LINE)
 
@@ -295,8 +304,7 @@ class Match:
     def _label(self, p: QPainter, x: float, y: float, i: int) -> None:
         """Under a player: the name, where names are shown, else what it did."""
         tokens = self.story.cast[i].tokens
-        words = self.names[i] or (human(tokens) if tokens else f"No. {i + 1}")
-        say(p, x, y, words, 20, CREAM, "c", most=210)
+        say(p, x, y, self._named(i, 20, 210) or (human(tokens) if tokens else f"No. {i + 1}"), 20, CREAM, "c")
 
     # .. the two who talked most
 
@@ -337,7 +345,7 @@ class Match:
                 x += 26 * math.exp(-hit * 4) * math.cos(hit * 14)
                 y = min(548.0, 440 + 588 * hit * hit)
         kit.ball(p, x, y, min(t, shot + 0.7) * 9, 5.4, foot - 30)
-        names = self.names[a], self.names[b]
+        names = self._named(a, 24, 220), self._named(b, 24, 220)
         words = f"messages between {names[0]} and {names[1]}" if all(names) else "messages between these two"
         told = many if u >= 1 else round(many * u ** 1.55)
         self._plate(p, t, hit, f"{told:,}", words, 1 - f if waits else 0)
@@ -350,7 +358,7 @@ class Match:
         if away < 1:
             with held(p):
                 p.translate(0, -330 * away - 330 * (1 - out(part(t, 0, 0.35))))
-                kit.plate(p, 640, 112, number, words, swell=swell)
+                kit.plate(p, 640, 112, number, words, most=800, swell=swell)
 
     # .. those who came back
 
@@ -365,8 +373,8 @@ class Match:
         crowd(p, now, W, mad * lit, 0, 0)
         pitch(p, W, H, self.text, now, 0, 330, 1 - lit)
         box(p, 0, 0, W, H, tone("#080b18", 215 * (1 - lit)))
-        kit.mast(p, 90, lit, 20)
-        kit.mast(p, 1190, lit, 20)
+        kit.mast(p, 96, lit, 84)
+        kit.mast(p, 1184, lit, 84)
         self._comes_back(p, since, now)
         if dark:
             box(p, 176, 420, 74, 110, STEEL)  # the switch
@@ -446,8 +454,8 @@ class Match:
                 x += 28 * math.exp(-hit * 4) * math.cos(hit * 14)
                 y = min(548.0, 404 + 560 * hit * hit)
         kit.ball(p, x, y, min(t, shot + 0.8) * 9, 5.4, foot - 20)
-        name = self.names[by]
-        self._plate(p, t, hit, clock(60 * round(s.longest / 60 * part(t, 0.1, 2.2))).upper(),
+        name = self._named(by, 24, 340)
+        self._plate(p, t, hit, lasted(60 * round(s.longest / 60 * part(t, 0.1, 2.2))),
                     f"{name} at work without a long pause" if name else "at work without a long pause")
         kit.shout(p, hit, W)
         self._tag(p, "run", t, self._ran_on())
@@ -458,7 +466,17 @@ class Match:
         """Where the ball is after that day: as far along the pitch as the tokens till then are of last week's."""
         goal = self.before or self.sums[self.won or 0]
         lane = BY[k % 7] if len(self.sums) > 4 else (2, 5, 1, 4)[k]
-        return FIELD.x() + 60 + (FIELD.width() - 60) * min(1.0, self.sums[k] / goal), FIELD.y() + 40 + 62 * lane
+        return FIELD.x() + 60 + (FIELD.width() - 60) * min(1.0, self.sums[k] / goal), FIELD.y() + 36 + 58 * lane
+
+    def _guards(self) -> list[tuple[float, float]]:
+        """Where their two defenders stand: before their goal, on nobody's toes."""
+        taken = [self._at(k) for k, step in enumerate(self.story.steps) if step.tokens] if self.sums[-1] else []
+        taken = [(min(x, FIELD.right() - 300) if k == self.won else x - 34, y) for k, (x, y) in enumerate(taken)]
+        out_: list[tuple[float, float]] = []
+        for side in (-1, 1):
+            spots = [(FIELD.right() - far, FIELD.center().y() + side * up_) for far in (200, 150, 250, 100, 330) for up_ in (110, 150, 70, 190)]
+            out_.append(max(spots, key=lambda at: min([90.0, *(math.dist(at, other) for other in taken)])))
+        return out_
 
     def _days(self, p: QPainter, t: float, now: float) -> None:
         s, n, won = self.story, len(self.sums), self.won
@@ -474,7 +492,7 @@ class Match:
             box(p, end + 3, y, 74, 6, "#ffffff")
         saves = 1 if won is not None else 0
         dive = ease((hit + 0.12) / 0.2) * saves
-        for i, (x, y) in enumerate(((end - 210, middle - 120), (end - 190, middle + 130))):
+        for i, (x, y) in enumerate(self.guards):
             kit.head(p, x, y + 14 * math.sin(now * 2 + i * 2), 26, self.rivals[i], now, "idle" if hit > 0.3 else "working", gaze=(-1, 0))
         kit.head(p, end - 26, middle + 10 * math.sin(now * 3) * (1 - dive) + 70 * dive, 28, self.rivals[2], now, gaze=(-1, 0) if hit < 0 else (0.6, -0.8), turn=60 * dive)
         spots = [(FIELD.x() + 24, middle), *(self._at(k) for k in range(n))]
@@ -491,7 +509,7 @@ class Match:
                     kit.head(p, x - 34, y, 27 * here, self.who[star], now, gaze=(1, 0), glad=ease((hit - 0.1) / 0.2) if hit > 0 else 0,
                              turn=5 * math.sin(now * 3 + k))
                 if u > 0.4:
-                    pix(p, x - 34, y + 34, self._day(k), 3, CREAM, "c")
+                    pix(p, x - 34, y + (34 if star is not None else -10), self._day(k), 3, CREAM, "c")
                 target = (x + 4, y + 10)
                 if u >= 0:
                     from_ = ball
@@ -533,13 +551,13 @@ class Match:
         star, near = self.stars[won] or 0, 1.75
         u = part(t, 0.0, 2.2)
         shot = part(u, 0.3, 0.8)
-        hit = (u - 0.8) * 1.3 if u > 0.8 else -1.0
+        hit = (u - 0.8) * 2.6 if u > 0.8 else -1.0
         with held(p):
             p.translate(640, 392)
             p.scale(near, near)
             p.translate(-mix(640, 850, ease(u)), -468)
             crowd(p, now, 1500, 0.2 + 0.4 * ease(hit * 5))
-            pitch(p, 1500, H, self.text, now, 0, 330, 1.0)
+            pitch(p, 1500, H, self.text, now)
             kit.goal(p, 900, 560, hit, 150)
             leaps = arc(part(u, 0.42, 1.05))
             player(p, 846 - 26 * leaps, 566, 40, self.rivals[3], now, high=92 * leaps, turn=-64 * leaps, gaze=(-1, -0.3) if hit < 0 else (1, 0.2))
@@ -556,7 +574,7 @@ class Match:
         pix(p, 80, 19, "REPLAY", 3.8, CREAM)
         pix(p, W - 40, 19, self._day(won) if self.month else DAYS[self.story.steps[won].first.weekday()].upper(), 3.8, PALE, "r")
         does = "takes it past" if self.before else "scores against"
-        who = self.names[star] or ("This one" if self.before else "It")
+        who = self._named(star, 26, 480) or ("This one" if self.before else "It")
         words = f"{who} did most that {'week' if self.month else 'day'}, and {does} {self.sides[1].lower()}"
         say(p, W / 2, H - 27, words, 26, CREAM, "c", most=1200)
 
@@ -565,13 +583,13 @@ class Match:
     def _full_time(self, p: QPainter, t: float, now: float) -> None:
         crowd(p, now, W, 0.8, 0, 0, 13)
         pitch(p, W, H, self.text, now, 0, 470, 1 - part(t, 1.5, 2.0))
-        self._stage(p, 330, 640, 1.0, t, now)
+        self._stage(p, 330, 662, 1.0, t, now)
         kit.confetti(p, t - 1.0, W, 470 + 250)
         with held(p):
             p.translate(720 * (1 - out(part(t, 0.3, 0.7))), 0)
             self._panel(p, 640, 46, 596, 1.0, out(part(t, 0.6, 1.5)), t > 1.5)
         u = t - 1.4
-        if u > 0:
+        if u > 0 and self.who:  # else it stands up there already
             bit(p, mix(1400, 1060, out(u / 0.7)), 660, 3.0, walk(u, -1) if u < 0.7 else cheer(now), shadow=True)
 
     def _stage(self, p: QPainter, x: float, foot: float, k: float, t: float, now: float) -> None:
@@ -579,21 +597,21 @@ class Match:
         with held(p):
             p.translate(x, foot)
             p.scale(k, k)
-            for i, (at, high) in enumerate(((-176, 60), (176, 44)), 1):
+            for i, (at, high) in enumerate(((-176, 84), (176, 64)), 1):
                 rise = 200 * (1 - over(part(t, 0.1, 0.5)))
                 if i < len(self.who):
                     kit.podium(p, at, 0, 150, high, i + 1, rise)
                     player(p, at, rise - high, 42, self.who[i], now, high=hop(now, i), glad=1)
             rise = 260 * (1 - over(part(t, 0.25, 0.7)))
-            kit.podium(p, 0, 0, 184, 120, 1, rise)
+            kit.podium(p, 0, 0, 184, 140, 1, rise)
             lift = over(part(t, 1.0, 1.35))
             sway = 10 * math.sin(now * 5)
             if self.who:
-                player(p, 0, rise - 120, 66, self.who[0], now, high=10 * abs(math.sin(now * 5)), glad=1, turn=4 * math.sin(now * 5))
+                player(p, 0, rise - 140, 66, self.who[0], now, high=10 * abs(math.sin(now * 5)), glad=1, turn=4 * math.sin(now * 5))
             else:
-                bit(p, 0, rise - 120, 3.0, cheer(now))
+                bit(p, 0, rise - 140, 3.0, cheer(now))
             if t > 0.95:
-                kit.cup(p, 0, -318 - 40 * lift + sway, 9 * min(1.0, 0.4 + lift * 0.6))
+                kit.cup(p, 0, (-338 if self.who else -276) - 40 * lift + sway, 9 * min(1.0, 0.4 + lift * 0.6))
 
     def _panel(self, p: QPainter, x: float, y: float, w: float, k: float, much: float = 1.0, said: bool = True) -> None:
         """Full time: the score, what it comes to, and the title the week has earned."""
@@ -605,15 +623,15 @@ class Match:
         if s.tokens and self.before:
             ours, theirs = human(round(s.tokens * much)), human(self.before)
             size = min(11 * k, room / wide(f"{human(s.tokens)}-{theirs}", 1))
-            left = mid - wide(f"{human(s.tokens)}-{theirs}", size) / 2 + wide(human(s.tokens), size)
+            left = mid - wide(f"{human(s.tokens)}-{theirs}", size) / 2 + wide(human(s.tokens), size)  # where ours ends
             top = y + 112 * k - 3.5 * size
             pix(p, left, top, ours, size, GOLD, "r")
-            pix(p, left + size, top, "-", size, CREAM)
+            box(p, left + 2 * size, top + 3 * size, 3 * size, size, CREAM)
             pix(p, left + 7 * size, top, theirs, size, THEM)
             say(p, left - wide(human(s.tokens), size) / 2, y + 182 * k, self.sides[0].lower(), 21 * k, CREAM, "c")
             say(p, left + 7 * size + wide(theirs, size) / 2, y + 182 * k, self.sides[1].lower(), 21 * k, PALE, "c")
         else:
-            big = human(round(s.tokens * much)) if s.tokens else clock(s.seconds * much).upper() if s.seconds >= 60 else f"{s.sessions:,}"
+            big = human(round(s.tokens * much)) if s.tokens else lasted(s.seconds * much) if s.seconds >= 60 else f"{s.sessions:,}"
             pix(p, mid, y + 72 * k, big, 11 * k, GOLD, "c", most=room)
             what = "tokens" if s.tokens else "at work" if s.seconds >= 60 else "sessions"
             say(p, mid, y + 182 * k, f"{what}, {self.sides[0].lower()}", 21 * k, CREAM, "c")
@@ -623,7 +641,7 @@ class Match:
         say(p, mid, y + 218 * k, words, 21 * k, PALE, "c", most=room)
         box(p, x + 40 * k, y + 240 * k, w - 70 * k, 3 * k, STEEL)
         pix(p, mid, y + 262 * k, s.title.upper(), 5 * k, GOLD, "c", most=room)
-        rows = lines(s.why, 22 * k, room)[:2] if s.why else []
+        rows = [s.why] if said_wide(s.why, 22 * k) < 1.15 * room else lines(s.why, 22 * k, room)[:2]  # a little too long: a little smaller
         for i, row in enumerate(rows):
             say(p, mid, y + (334 if len(rows) == 1 else 324 + 26 * i) * k, row, 22 * k, CREAM, "c", most=room)
 
@@ -663,12 +681,14 @@ class Match:
         kit.grass(p, w, h, 0, 560)
         kit.boards(p, w, 560, self.text, 0.4)
         box(p, 0, 574, w, 5, kit.LINE)
-        self._stage(p, 400, 812, 1.2, 9, now)
+        box(p, 0, h - 62, w, 62, INK)
+        self._stage(p, 356 if self.who else 428, 806, 1.12, 9, now)
         kit.confetti(p, 2.0, w, h, 110)
         self._panel(p, 800, 52, 744, 1.18)
-        self._tiles(p, 800, 640, 744, 1.0, 2)
-        bit(p, 716, 806, 2.7, cheer(0.05), shadow=True)
-        self._said(p, 56, 872, 1.0, 560)
+        self._tiles(p, 800, 600, 744, 1.0, 2)
+        if self.who:
+            bit(p, 716, 822, 2.6, cheer(0.05), shadow=True)
+        self._said(p, 56, 880, 1.0, 700)
 
     def tall(self, p: QPainter) -> None:
         w, h = TALL
@@ -679,9 +699,11 @@ class Match:
         box(p, 0, 1156, w, 6, kit.LINE)
         box(p, 60, 84, w - 120, 104, INK)
         pix(p, w / 2, 110, f"MATCH OF THE {self.word.upper()}", 7.4, GOLD, "c", most=w - 180)
-        self._stage(p, w / 2 - 60, 1430, 1.62, 9, now)
+        self._stage(p, 444 if self.who else w / 2, 1444, 1.5, 9, now)
         kit.confetti(p, 2.0, w, h, 150)
         self._panel(p, 60, 212, w - 120, 1.56)
-        self._tiles(p, 60, 1500, w - 120, 1.32, 2)
-        bit(p, 960, 1424, 3.6, cheer(0.05), shadow=True)
-        self._said(p, 60, 1862, 1.3, 620)
+        self._tiles(p, 60, 1510, w - 120, 1.32, 2)
+        if self.who:
+            bit(p, 946, 1474, 3.6, cheer(0.05), shadow=True)
+        box(p, 0, h - 96, w, 96, INK)
+        self._said(p, 60, 1886, 1.3, 620)
