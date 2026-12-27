@@ -1,6 +1,6 @@
 """The space's messages as bodies of squares (pixelflow): which are on their way now, whose turn it is, and where they
 are on the map as it stands. Flights (spaceflights) hands each message on to it, steps it, and has it drawn: under the
-heads and over them, never over names. With TABMANCER_FLOW=0 the space's comets and pictures of before are there again.
+heads and over them, never over names.
 
 A path is worked out while its speaker draws breath, a few in a frame, so many at once hold no frame up. With motion
 reduced a message is one still body for a moment.
@@ -13,7 +13,6 @@ animations)."""
 from __future__ import annotations
 
 import itertools
-import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, Protocol
@@ -48,10 +47,6 @@ MORE = 0.15  # what a plain one that is waiting grows by for each that finds no 
 AGAIN = 600.0  # seconds till the same special way may come again between the same two,
 ANYWHERE = 120.0  # and between any two
 SETTING = "special_messages"  # config.json's
-
-
-def wanted() -> bool:
-    return os.environ.get("TABMANCER_FLOW") != "0"
 
 
 def specials_on() -> bool:

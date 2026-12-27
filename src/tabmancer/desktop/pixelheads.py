@@ -192,7 +192,7 @@ class Stage:
 
     @property
     def scale(self) -> float:
-        return self.space.flows.size() if self.space.flows is not None else 1.0
+        return self.space.flows.size()
 
     def stands(self, keys: Iterable[str]) -> tuple:
         """All that a scene's places depend on but the time."""
@@ -881,7 +881,7 @@ class Scenes:
         now, first = self.space.now(), not self.told
         self.ahead = (time.time() if wall is None else wall) - now
         was, on = {act: kept[1] for act, kept in self.kept.items()}, self.on
-        self.known, self.told, self.on = known, True, self.space.flows is not None and specials_on()
+        self.known, self.told, self.on = known, True, specials_on()
         if self.on != on:  # the letters of mail not read stand in its place
             self.space.redraw()
         quiet = first or not self.space.lively() or not self.space.can_move()
@@ -933,7 +933,7 @@ class Scenes:
         for pair in sorted(old, key=lambda pair: -old[pair])[:SNAILS]:
             if pair not in self.snails:
                 self.snails[pair] = Crawl(*pair, old[pair] + ASKED if now - old[pair] > ASKED + 10 else now)
-        going = self.space.flows.going if self.space.flows is not None else []
+        going = self.space.flows.going
         fetched = {(g.b, g.a) for g in going if g.special == "fetches"}
         for pair, crawl in list(self.snails.items()):
             if crawl.answer is not None or pair in fetched:
@@ -968,7 +968,7 @@ class Scenes:
     # --- flowing.Scene
 
     def step(self, now: float) -> None:
-        going = self.space.flows.going if self.space.flows is not None else []
+        going = self.space.flows.going
         taken: set[Going] = set()
         for stack in self.stacks.values():
             stack.claim(going, taken, now)

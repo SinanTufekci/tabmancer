@@ -151,8 +151,7 @@ def members(state="working", asks=""):
 
 
 @pytest.fixture
-def space(qapp, monkeypatch):
-    monkeypatch.setenv("TABMANCER_FLOW", "")
+def space(qapp):
     clock = Clock()
     space = G.GraphSpace(clock)
     space.resize(900, 560)
@@ -177,11 +176,11 @@ def ways(space):
 
 
 def test_sent_from_here_it_goes_by_its_words(space):
-    space.shoot_to_session("s2", "", "Now the tests")
-    space.shoot_to_session("s1", "", "Teşekkürler!")
+    space.shoot_to_session("s2", "Now the tests")
+    space.shoot_to_session("s1", "Teşekkürler!")
     assert ways(space) == [("shop/api", "own.ring"), ("shop/lead", "own.thanks")]
     fly(space, 12)
-    space.shoot_to_many(["s1", "s2", "n1"], "", "Stop here")
+    space.shoot_to_many(["s1", "s2", "n1"], "Stop here")
     assert ways(space) == [("shop/lead", "own.many"), ("shop/api", "own.many.too"), ("/n1", "own.many.too")]
     fly(space, 0.4)
     assert len({g.start for g in space.flows.going}) == 1 and len({g.turn for g in space.flows.going}) == 1
@@ -190,7 +189,7 @@ def test_sent_from_here_it_goes_by_its_words(space):
 
 
 def test_you_are_drawn_in_pieces_only_while_your_ring_is(space):
-    space.shoot_to_session("s2", "", "Now the tests")
+    space.shoot_to_session("s2", "Now the tests")
     fly(space, 0.5)
     assert G.YOU in space.sprung and space.unwound(space.clock.at)
     space.grab()
@@ -236,10 +235,10 @@ def test_an_answer_that_is_never_seen_leaves_no_bubble_behind(space):
 
 
 def test_only_those_on_the_map_share_a_firework(space):
-    space.shoot_to_many(["nowhere", "s2", "s2", "n1"], "", "Stop here")
+    space.shoot_to_many(["nowhere", "s2", "s2", "n1"], "Stop here")
     assert [special for _, special in ways(space)] == ["own.many", "own.many.too"]
     fly(space, 9)
-    space.shoot_to_many(["nowhere", "s2"], "", "Stop here")
+    space.shoot_to_many(["nowhere", "s2"], "Stop here")
     assert ways(space) == [("shop/api", "own.ring")]
 
 
@@ -275,13 +274,13 @@ def test_an_ok_lifts_the_bar_and_a_refusal_is_the_cross_still(space):
 
 def test_with_special_ones_off_or_motion_reduced_it_is_as_before(space):
     assert flowing.set_specials(False)
-    space.shoot_to_session("s2", "", "Thanks")
+    space.shoot_to_session("s2", "Thanks")
     space.answer("shop/api", "given")
     assert flowing.set_specials(True)
     assert ways(space) == [("shop/api", "own.ring")] and [shot.kind for shot in space.user_shots] == ["given"]
     fly(space, 9)
     space.set_motion("calm")
-    space.shoot_to_session("s2", "", "Thanks")
+    space.shoot_to_session("s2", "Thanks")
     assert ways(space) == [("shop/api", "")] and space.flows.going[0].flow.still
     space.answer("shop/api", "answer", "x")
     assert [shot.still for shot in space.user_shots] == [True]
@@ -289,7 +288,7 @@ def test_with_special_ones_off_or_motion_reduced_it_is_as_before(space):
 
 def test_what_is_drawn_anew_holds_all_that_is_drawn(space):
     space.answer("shop/api", "given")
-    space.shoot_to_session("s1", "", "Thanks a lot")
+    space.shoot_to_session("s1", "Thanks a lot")
     for _ in range(200):
         fly(space, 0.016)
         boxes = space.flows.rects()

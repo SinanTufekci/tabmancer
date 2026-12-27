@@ -450,7 +450,7 @@ def test_a_message_goes_along_its_link_and_is_gone(qapp):
     link = space.space.links[G.pair("shop/api", "shop/ui")]
     assert link.kind == "bus" and link.count == 0 and space.flows.going and space.frames.isActive()
     run(space, clock)
-    assert space.flows.going == [] and space.ripples == [] and link.lit_at == -math.inf  # nothing glows after it
+    assert space.flows.going == [] and link.lit_at == -math.inf  # nothing glows after it
     space.send("shop/lead", G.YOU)
     assert space.space.links[G.pair("shop/lead", G.YOU)].kind == "you"
     space.send("shop/gone", "shop/ui")  # nobody: nothing
@@ -956,7 +956,7 @@ def test_activity_msg_alone_does_not_fire_packet_pulse(qapp):
     """Message flights come from Messages.new(), not from the 'Msg → peer' activity string alone."""
     space, clock = made(qapp, members(states={"api": "working"}))
     run(space, clock)
-    assert space.flights == []
+    assert space.flows.going == []
 
     updated = [
         G.Member("shop", "lead", True, "idle", "claude", "opus", session="shop-lead-id"),
@@ -965,7 +965,7 @@ def test_activity_msg_alone_does_not_fire_packet_pulse(qapp):
         G.Member("shop", "tests", False, "idle", "claude", "opus", session="shop-tests-id"),
     ]
     space.set_members(updated)
-    assert space.flights == []
+    assert space.flows.going == []
     assert space.space.nodes["shop/api"].activity == "Msg → ui"
     spots = space.word_spots(clock(), list(space.space.nodes.values()), set())
     api_words = ["".join(r[0] for r in runs) for n, runs, _, _ in spots if n.key == "shop/api"]
@@ -978,7 +978,7 @@ def test_your_shot_flies_once_comes_to_rest_and_respects_motion(qapp):
     run(space, clock)
     space.grab()
 
-    assert space.shoot_to_session("shop-api-id", "#d97757") is True
+    assert space.shoot_to_session("shop-api-id") is True
     assert [g.kind for g in space.flows.going] == ["own"] and space.frames.isActive()
     going = space.flows.going[0]
     for _ in range(25):
@@ -995,12 +995,12 @@ def test_your_shot_flies_once_comes_to_rest_and_respects_motion(qapp):
     # Calm mode clears what flies, and yours only stands on its way for a moment; off mode does nothing
     space.set_motion("calm")
     assert space.flows.going == [] and space.smoke == []
-    assert space.shoot_to_session("shop-tests-id", "#d97757") is True
+    assert space.shoot_to_session("shop-tests-id") is True
     assert [g.flow.still for g in space.flows.going] == [True]
     assert space.space.links[G.pair(G.YOU, "shop/tests")].lit_at == -math.inf
 
     space.set_motion("off")
-    assert space.shoot_to_session("shop-api-id", "#d97757") is False
+    assert space.shoot_to_session("shop-api-id") is False
 
 
 def test_large_dense_team_spreads_cleanly_and_header_clears_top_node(qapp):
@@ -1185,7 +1185,7 @@ def test_send_from_you_fires_without_you_node_and_dedups_recent_shot(qapp):
     assert space.flows.going == [] and space.smoke == []
 
     # Quick-reply shoot_to_session followed shortly by Messages.new() send(YOU, ...) must not double-fire
-    assert space.shoot_to_session("shop-api-id", "#d97757") is True
+    assert space.shoot_to_session("shop-api-id") is True
     assert len(space.flows.going) == 1
     clock.at += 0.5
     space.send(G.YOU, "shop/api")
@@ -1223,45 +1223,8 @@ def test_messages_broadcast_to_all_fans_out_to_every_open_member(qapp):
         G.Member("shop", "ui", False, "idle", "agy", "Neon (High)", session="shop-ui-id"),
         G.Member("shop", "tests", False, "idle", "agy", "Neon (High)", session="shop-tests-id"),
     ])
-    assert space.flights == []
+    assert space.flows.going == []
     run(space, clock)
-
-
-def test_link_lit_glow_renders_dynamically_over_static_cache(qapp, monkeypatch):
-    """Glowing links (link.lit_at) render in the dynamic draw_auras pass over cached draw_under,
-    keep flying() active until GLOW_SECONDS elapses, and expose dirty rects in flight_rects(). With the comets of before only."""
-    monkeypatch.setenv("TABMANCER_FLOW", "0")
-    space, clock = made(qapp, members())
-    run(space, clock)
-    before_img = space.grab().toImage()  # populates static self.cache
-    assert space.cache is not None and not space.full
-
-    # Send message and advance past flight landing + ripples, while link glow is still active
-    space.send("shop/lead", "shop/api")
-    flight = space.flights[0]
-    link = space.space.links[G.pair("shop/lead", "shop/api")]
-    clock.at = flight.lands + 0.05
-    space.on_frame()
-    assert link.lit_at == flight.lands
-    assert space.cache is not None and not space.full
-    assert space.flying(clock()) is True
-    assert space.flight_rects()
-
-    # Dynamic aura pass draws visibly brighter pixels along the lit lead-to-api link over cached ground
-    during_img = space.grab().toImage()
-    pa = space.to_screen(space.space.nodes["shop/lead"].x, space.space.nodes["shop/lead"].y)
-    pb = space.to_screen(space.space.nodes["shop/api"].x, space.space.nodes["shop/api"].y)
-    mid_x = round((pa.x() + pb.x()) * 0.5 * during_img.devicePixelRatio())
-    mid_y = round((pa.y() + pb.y()) * 0.5 * during_img.devicePixelRatio())
-    diff = sum(
-        abs(during_img.pixelColor(mid_x + dx, mid_y + dy).getRgb()[c]
-            - before_img.pixelColor(mid_x + dx, mid_y + dy).getRgb()[c])
-        for dx in (-1, 0, 1) for dy in (-1, 0, 1) for c in range(3)
-    )
-    assert diff > 30
-
-    run(space, clock)
-    assert not space.frames.isActive() and space.flying(clock()) is False
 
 
 def test_lone_session_prompt_fires_user_shot_without_cold_load_spam_and_dedups(qapp):
@@ -1287,7 +1250,7 @@ def test_lone_session_prompt_fires_user_shot_without_cold_load_spam_and_dedups(q
     run(panel.space, clock)
 
     # Quick Reply shoot_to_session + subsequent poll prompt update within 3s deduplicates cleanly
-    assert panel.space.shoot_to_session("s1", "#d97757") is True
+    assert panel.space.shoot_to_session("s1") is True
     assert len(panel.space.flows.going) == 1
     clock.at += 0.6
     rows[0] = lone_row("s1", "API work", "working", cli="agy", model="gemini-4-neon-high", last_prompt="quick reply")
