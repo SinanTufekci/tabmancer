@@ -14,9 +14,9 @@ other stories); share.py takes them there. Besides the card that sums it up, sli
 each (who you were, the tokens, the time, the sessions, the tools: SLIDES), each to share on its
 own, and any of them moving: its numbers counting up, as a GIF (moving).
 
-On Fridays from noon (or the weekend, if the dashboard was not open then) the dashboard says the
-week is ready, once a week; W shows the card, `tabmancer wrapped` saves it any day, and
-`tabmancer wrapped off` stops the Friday word.
+On the day you chose (wrapdays; Friday until then) from noon on the dashboard says the week is ready,
+once a week; W shows the card, `tabmancer wrapped` saves it any day, and `tabmancer wrapped off` stops
+that word.
 """
 
 from __future__ import annotations
@@ -29,13 +29,12 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-from . import bitart, card, stats, wrapped_poses
+from . import bitart, card, stats, wrapdays, wrapped_poses
 from .bitart import Colour
 from .config import kept_json, locked, merge_json, read_json, write_json
 from .sessions import Session
 from .tokens import ALONE_SECONDS, IDLE_SECONDS, Day, Report, duration, human
 
-DAY, HOUR = 4, 12  # Friday, from noon: the week is told of then, or the first time after it
 OPENED = "opened.json"  # the sessions tabmancer opened again, for the card
 KEEP_DAYS = 60
 UNIT = 3  # saved and copied: three real pixels a design pixel
@@ -552,7 +551,7 @@ def opened_sessions() -> list[dict]:
     return [e for e in saved if isinstance(e, dict)] if isinstance(saved, list) else []
 
 
-# --- on Fridays -------------------------------------------------------------------------------
+# --- on your day ------------------------------------------------------------------------------
 
 def enabled() -> bool:
     saved = read_json("config.json")
@@ -564,23 +563,14 @@ def set_enabled(on: bool) -> bool:
     return merge_json("config.json", wrapped=on)
 
 
-def week_key(now: datetime) -> str:
-    year, number, _ = now.isocalendar()
-    return f"{year}-W{number:02d}"
-
-
 def due(now: datetime | None = None) -> bool:
-    """Whether to say the week is ready: Friday from noon, or the weekend after, once a week."""
-    now = now or datetime.now()
-    if not enabled() or now.weekday() < DAY or (now.weekday() == DAY and now.hour < HOUR):
-        return False
-    saved = read_json("config.json")
-    return not (isinstance(saved, dict) and saved.get("wrapped_told") == week_key(now))
+    """Whether to say the week is ready: on your day from noon, or the first time after it, once a week."""
+    return enabled() and wrapdays.due(now or datetime.now())
 
 
 def told(now: datetime | None = None) -> bool:
     """False when that could not be kept: say it another time, or it would be said again and again."""
-    return merge_json("config.json", wrapped_told=week_key(now or datetime.now()))
+    return wrapdays.told(now or datetime.now())
 
 
 # --- the numbers ------------------------------------------------------------------------------

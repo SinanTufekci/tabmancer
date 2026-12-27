@@ -168,7 +168,7 @@ def main(argv: list[str] | None = None) -> None:
     claude_updating.add_argument("action", nargs="?", choices=["on", "off", "now"])
     checking.add_argument("action", nargs="?", choices=["on", "off"])
     wrapping = sub.add_parser("wrapped", help="tabmancer Wrapped: your week (or month, or all time) as a picture "
-                                              "to share; on or off: the dashboard's word on Fridays")
+                                              "to share; on or off: the dashboard's word once a week")
     wrapping.add_argument("action", nargs="?", choices=["on", "off"])
     wrapping.add_argument("--out", help="where to save the picture (default: Downloads)")
     wrapping.add_argument("--story", action="store_true", help="the tall card for stories (1080x1920), not the wide one")
@@ -1041,17 +1041,17 @@ def print_report(days: float, save: bool) -> None:
 def save_wrapped(action: str | None, out: str | None, shape: str = "wide", where: str | None = None,
                  period: str = "week", slide: str = "summary", moving: bool = False, names: bool = False) -> None:
     """tabmancer Wrapped: the week, the month or all of it saved as a picture (a GIF with moving),
-    or taken where it is shared; on/off: the Friday word."""
+    or taken where it is shared; on/off: the word once a week."""
     from pathlib import Path
 
-    from . import card, history, share, wrapped
+    from . import card, history, share, wrapdays, wrapped
     from .palette import DEFAULT_THEME, THEMES
 
     if action:
         if not _said_unless(wrapped.set_enabled(action == "on")):
             return
-        print("On Fridays from noon the dashboard says your week is ready (W shows it)." if action == "on" else
-              "The dashboard no longer says so on Fridays; W and tabmancer wrapped still show your week.")
+        print(f"On {wrapstory.DAYS[wrapdays.days().day]}s from noon the dashboard says your week is ready (W shows it)." if action == "on" else
+              "The dashboard no longer says that your week is ready; W and tabmancer wrapped still show it.")
         return
     days = {"week": 7, "month": 30, "all": None}[period]
     report = history.collect(None if days is None else days * 2)
@@ -1097,12 +1097,12 @@ def save_show(show: str, out: str | None, tall: bool = False, where: str | None 
         from .desktop.shows import hues, pictures
     except ImportError:
         sys.exit('This picture needs the desktop extra: pip install "tabmancer[desktop]"')
-    from . import card, share, wraptell
+    from . import card, share, wrapdays, wraptell
 
-    story = wraptell.told(wrapstory.finished(date.today()), period, hues=hues.of_space({}), names=names)
+    story = wraptell.told(wrapdays.last(date.today()), period, hues=hues.of_space({}), names=names)
     if not story.sessions:
         sys.exit(f"Nothing ran in that {period}: {wrapstory.dates(story)}.")
-    key = wrapstory.turn(story.last, period) if show == "turn" else show
+    key = wrapdays.show_of(story.last, period) if show == "turn" else show
     place = next((one for one in share.PLACES if one.label.lower() == where), None)
     shape = pictures.STORY if tall or (place is not None and place.shape == "story") else pictures.WIDE
     data = pictures.without_a_window(story, key, shape)

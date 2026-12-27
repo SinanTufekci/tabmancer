@@ -35,7 +35,7 @@ def drawn(now: float, words: str = "Reading your week…", more: str = "", mood:
     return out
 
 
-@pytest.mark.parametrize("mood", [waiting.READING, waiting.EMPTY, waiting.FAILED])
+@pytest.mark.parametrize("mood", [waiting.READING, waiting.EMPTY, waiting.FAILED, waiting.WATCHED])
 def test_it_lives_and_is_the_same_for_the_same_clock(mood: str) -> None:
     one = drawn(3.0, mood=mood)
     assert drawn(3.4, mood=mood) != one
@@ -54,6 +54,8 @@ def test_all_words_fit(monkeypatch: pytest.MonkeyPatch) -> None:
     for words in (*wrapped.READING.values(), *wrapped.EMPTY.values(), wrapped.FAILED):
         for more in ("", wrapped.FIRST_TIME, "PermissionError: " + "a-long-path/" * 30):
             drawn(1.0, words, more, waiting.EMPTY)
+    for day in ("today", "on Wednesday, 23 September"):
+        drawn(1.0, "No new Wrapped", f"You watched your week {day}. The next one comes on Wednesday, 30 September.", waiting.WATCHED)
     assert not out and "Nothing ran that week" in seen
 
 

@@ -1,10 +1,12 @@
-"""W in the window: tabmancer Wrapped, your finished week (or the last four) as a show. There are four of them
-(desktop/shows), a different one each week in turn (wrapstory.turn), and the same week can be watched in any of them.
+"""W in the window: tabmancer Wrapped, your finished week as a show, and with every fourth the last four as one more.
+Which show tells it is not chosen: they take turns (wrapdays.show_of; desktop/shows has them).
+
+What is new plays, the week and then the month. Watched already, the window says when the next one comes, and plays the
+last one again if you like.
 
 You move it on: a scene plays to its stop and stays, alive, till a click, Space, Enter or →; ← goes a scene back, R plays
-it again. 1 and 2 take the week and the month, T the next show, N puts the names of teams and projects in, S saves the
-picture (A the tall one for a story), C copies it, V makes the film, P takes it where you share it. Nothing is posted
-until you post it.
+it again. N puts the names of teams and projects in, S saves the picture (A the tall one for a story), C copies it, V makes
+the film, P takes it where you share it. Nothing is posted until you post it.
 
 The week is told off the window's thread (wraptell.told); what was told stays for as long as the window is open."""
 
@@ -20,7 +22,6 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, S
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import (
     QDialog,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import card, errorlog, share, wrapstory
+from .. import card, errorlog, share, wrapdays, wrapstory
 from ..actions import Note
 from ..wrapstory import MONTH, SHOWS, WEEK, Story
 from . import bitpet, faces, look, shows
@@ -47,8 +48,11 @@ NOTE_COLOURS = {"information": look.TEXT, "warning": look.AMBER, "error": look.R
 READING = {WEEK: "Reading your week…", MONTH: "Reading your last four weeks…"}
 FIRST_TIME = "The first time it looks through all your weeks: about a minute."
 FAILED, UNSHOWN = "This could not be read", "This one could not be shown"
-EMPTY = {WEEK: "Nothing ran that week. It starts again on Friday.", MONTH: "Nothing ran in four weeks"}
+TRY = "R tries again."
+EMPTY = {WEEK: "Nothing ran that week", MONTH: "Nothing ran in four weeks"}
 GO_ON, THE_END = "Click to go on", "The end   ·   R plays it again"
+MONTH_TOO, MONTH_NOW = "Your month is here too", "Watch your month"
+ASKS, AGAIN, MONTH_AGAIN = "Do you want to watch it again?", "Watch it again", "Your month again"
 SAID: dict[tuple[date, str], Story] = {}  # told already, by the last day and the period
 
 
@@ -56,7 +60,7 @@ TELLING = threading.Lock()
 
 
 def told_once(tell: Tell, last: date, period: str) -> Story:
-    """A period's story, on a thread: read once, however many ask (Friday's reading ahead, then W)."""
+    """A period's story, on a thread: read once, however many ask (the reading ahead on your day, then W)."""
     with TELLING:
         if (last, period) not in SAID:
             SAID[last, period] = tell(last, period)
@@ -68,11 +72,13 @@ class Stage(QWidget):
 
     moved = Signal()  # another scene, or this one has come to its stop
     broke = Signal(str)  # a frame could not be drawn, and why
+    over = Signal()  # a click after its end
 
     def __init__(self, still: bool = False, now: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
         self.still, self.clock = still, now
         self.play: Show | None = None
+        self.sign = ""  # on a board beside Bit (shows/waiting.py)
         self.words, self.more, self.mood = "", "", waiting.READING  # instead of a show: Bit, and these words (shows/waiting.py)
         self.scene, self.at, self.now, self.rush = 0, 0.0, 0.0, False
         self.last = now()
@@ -90,9 +96,9 @@ class Stage(QWidget):
 
     # --- what it shows --------------------------------------------------------------------------------------
 
-    def set(self, play: Show | None, words: str = "", more: str = "", *, mood: str = waiting.READING, keep: bool = False) -> None:
+    def set(self, play: Show | None, words: str = "", more: str = "", *, mood: str = waiting.READING, sign: str = "", keep: bool = False) -> None:
         """Another show from its beginning (keep: the same one drawn anew, where it is), or words in its place."""
-        self.play, self.words, self.more, self.mood = play, words, more, mood
+        self.play, self.words, self.more, self.mood, self.sign = play, words, more, mood, sign
         if not keep:
             self.now = 0.0
             self.go(0)
@@ -116,9 +122,11 @@ class Stage(QWidget):
 
     def on(self) -> None:
         """A click: the next scene; while this one still plays, it hurries to its stop."""
-        if self.play is None or self.ended():
+        if self.play is None:
             return
-        if self.rests():
+        if self.ended():
+            self.over.emit()
+        elif self.rests():
             self.go(self.scene + 1)
         else:
             self.rush = True
@@ -189,7 +197,7 @@ class Stage(QWidget):
             if self.play is not None:
                 self.play.paint(p, self.at, self.now)
             else:
-                waiting.paint(p, waiting.STILL if self.still else self.now, self.words, self.more, self.mood)
+                waiting.paint(p, waiting.STILL if self.still else self.now, self.words, self.more, self.mood, self.sign)
         except Exception as error:
             if self.play is None:
                 raise
@@ -279,16 +287,19 @@ class WrappedDialog(QDialog):
     its key (shows.made)."""
 
     def __init__(self, parent: QWidget | None, tell: Tell, accent: str, *, today: date | None = None, still: bool = False,
-                 first_time: bool = False, worker: Worker | None = None,
+                 first_time: bool = False, worker: Worker | None = None, keep: bool = True,
                  made: Callable[[str], Callable[[Story], Show]] = shows.made) -> None:
         super().__init__(parent)
         self.tell, self.accent, self.made = tell, accent, made
-        self.last = wrapstory.finished(today or date.today())
+        self.today, self.keep = today or date.today(), keep  # keep: what is watched is kept (not in a made-up world)
+        self.last = wrapdays.last(self.today)
         self.period, self.names = WEEK, False
         self.story: Story | None = None
-        self.show_key = wrapstory.turn(self.last)
+        self.show_key = wrapdays.show_of(self.last)
         self.first_time = first_time
-        self.telling: set[str] = set()  # the periods a thread is on: asked for again meanwhile, it is not told twice
+        self.telling: set[tuple[date, str]] = set()  # what a thread is on: asked for again meanwhile, it is not told twice
+        self.failed: set[str] = set()  # the shows that could not be shown
+        self.fresh = wrapdays.fresh(self.today) if keep else [WEEK, MONTH]
         self.filming: pictures.Filming | None = None
         self.worker = worker or Worker(self)
         self.setWindowTitle("tabmancer Wrapped")
@@ -299,6 +310,8 @@ class WrappedDialog(QDialog):
         self.scenes = Scenes(self.stage)
         self.strip = Strip(self.stage)
         self.stage.moved.connect(self.told_where)
+        self.stage.moved.connect(self.watched)
+        self.stage.over.connect(self.go_on)
         self.stage.broke.connect(self.fell)
         self.stage.timer.timeout.connect(self.scenes.update)
         self.scenes.picked.connect(self.stage.go)
@@ -311,26 +324,15 @@ class WrappedDialog(QDialog):
         self.heading = label("")
         top.addWidget(self.heading)
         top.addStretch(1)
-        self.periods = {period: self.button(words, lambda _=False, period=period: self.take(period), tip)
-                        for period, words, tip in ((WEEK, "Week", "The finished week, Friday to Thursday (1)"),
-                                                   (MONTH, "Month", "The last four weeks (2)"))}
-        self.ways = {key: self.button(shows.LABELS[key], lambda _=False, key=key: self.turn_to(key),
-                                      "The same time, told this way (T: the next one)") for key in SHOWS}
-        for button in self.periods.values():
-            top.addWidget(button)
-        rule = QFrame()
-        rule.setFixedSize(1, 18)
-        rule.setStyleSheet(f"background:{look.LINE}; border:none;")
-        top.addSpacing(6)
-        top.addWidget(rule)
-        top.addSpacing(6)
-        for button in self.ways.values():
-            top.addWidget(button)
         box.addLayout(top)
         box.addWidget(self.stage, 1)
 
-        low = QHBoxLayout()
+        self.foot = QWidget()  # the film's own; the page without one has other buttons
+        low = QHBoxLayout(self.foot)
+        low.setContentsMargins(0, 0, 0, 0)
         low.setSpacing(6)
+        self.month_button = self.button(MONTH_NOW, self.go_on, MONTH_TOO)
+        self.month_button.setStyleSheet(look.button_qss("primary", accent))
         self.hint, self.note = label(""), label("")
         self.note.setMinimumWidth(1)  # never what makes the window wider
         self.names_button = self.button("Names", self.turn_names, "The names of your teams and projects: off for a picture you share (N)")
@@ -344,13 +346,36 @@ class WrappedDialog(QDialog):
         low.addWidget(self.hint)
         low.addStretch(1)
         low.addWidget(self.note)
-        for button in (self.names_button, self.save_button, self.share_button):
+        for button in (self.month_button, self.names_button, self.save_button, self.share_button):
             low.addWidget(button)
-        box.addLayout(low)
+        box.addWidget(self.foot)
+        self.page = QWidget()
+        two = QHBoxLayout(self.page)
+        two.setContentsMargins(0, 0, 0, 0)
+        two.setSpacing(8)
+        self.again_button = self.button(AGAIN, self.again)
+        self.month_again_button = self.button(MONTH_AGAIN, lambda: self.again(MONTH))
+        self.again_button.setStyleSheet(look.button_qss("primary", accent))
+        self.month_again_button.setStyleSheet(look.button_qss())
+        asks = QLabel(ASKS)
+        asks.setStyleSheet(f"color:{look.TEXT};")
+        two.addStretch(1)
+        two.addWidget(asks)
+        two.addSpacing(8)
+        two.addWidget(self.again_button)
+        two.addWidget(self.month_again_button)
+        two.addStretch(1)
+        box.addWidget(self.page)
+        high = max(self.foot.sizeHint().height(), self.page.sizeHint().height())  # the stage keeps its size
+        self.foot.setFixedHeight(high)
+        self.page.setFixedHeight(high)
         self.setStyleSheet(f"QDialog#wrapped {{ background:{look.GROUND}; }} QLabel {{ color:{look.TEXT}; }}")
         self.resize(self.fitting())
         self.finished.connect(self.closed)
-        self.take(WEEK)
+        if self.fresh:
+            self.take(self.fresh[0])
+        else:
+            self.nothing_new()
 
     def fitting(self) -> QSize:
         """The show at its own size, or as large as the screen it opens on has room for."""
@@ -371,39 +396,79 @@ class WrappedDialog(QDialog):
 
     # --- what is told ---------------------------------------------------------------------------------------
 
-    def take(self, period: str) -> None:
-        """The week or the month: told already, or told now, off this thread."""
-        self.period = period
+    def nothing_new(self) -> None:
+        """All of it watched: when the next one comes, and the last one again if you like."""
         self.story = None
-        self.show_key = wrapstory.turn(self.last, period)
+        self.turn_page(True)
+        words, more = wrapdays.nothing_new(self.today)
+        days = (wrapdays.following(self.today) - self.today).days
+        self.stage.set(None, words, more, mood=waiting.WATCHED, sign=f"IN {days} DAYS" if days > 1 else "TOMORROW")
+        self.month_again_button.setVisible(wrapdays.last_month(self.today) is not None)
+        self.say_all()
+
+    def turn_page(self, on: bool) -> None:
+        self.page.setVisible(on)
+        self.foot.setVisible(not on)
+
+    def again(self, period: str = WEEK) -> None:
+        """What was watched already, in the show it was then."""
+        self.take(period, wrapdays.last_month(self.today) if period == MONTH else None)
+
+    def go_on(self) -> None:
+        """After the week's end: the month, where it is new."""
+        if self.month_waits():
+            self.take(MONTH)
+
+    def month_waits(self) -> bool:
+        return self.period == WEEK and MONTH in self.fresh and self.stage.ended()
+
+    def watched(self) -> None:
+        """Seen to its end, or to the end of its last scene but one: it is not new any more."""
+        stage = self.stage
+        if not self.keep or self.story is None or stage.play is None:
+            return
+        left = len(stage.play.stops) - 1 - stage.scene
+        if left <= 0 or left == 1 and stage.rests():
+            wrapdays.watched(self.last, self.period, self.today)
+
+    def take(self, period: str, last: date | None = None) -> None:
+        """The week or the month (that ended on last): told already, or told now, off this thread."""
+        self.period, self.last = period, last or wrapdays.last(self.today)
+        self.story = None
+        self.failed = set()
+        self.show_key = wrapdays.show_of(self.last, period)
+        self.turn_page(False)
         if (known := SAID.get((self.last, period))) is not None:
-            self.came(period, known)
+            self.came(self.last, period, known)
             return
         self.stage.set(None, READING[period], FIRST_TIME if self.first_time else "")
         self.say_all()
-        if period in self.telling:
+        if (key := (self.last, period)) in self.telling:
             return
-        self.telling.add(period)
+        self.telling.add(key)
 
         def work() -> Story | str:
             try:
-                return told_once(self.tell, self.last, period)
+                return told_once(self.tell, *key)
             except Exception as error:  # noqa: BLE001 - whatever it is, the window says it and stays
                 return f"{type(error).__name__}: {error}"
 
-        self.worker.run(work, lambda story: self.came(period, story))
+        self.worker.run(work, lambda story: self.came(*key, story))
 
-    def came(self, period: str, story: Story | str) -> None:
-        self.telling.discard(period)
+    def came(self, last: date, period: str, story: Story | str) -> None:
+        self.telling.discard((last, period))
         if isinstance(story, Story):
-            SAID[self.last, period] = story
+            SAID[last, period] = story
             self.first_time = False
-        if period != self.period:
+        if (last, period) != (self.last, self.period):
             return  # the other one was asked for meanwhile
         if isinstance(story, str):
-            self.stage.set(None, FAILED, story, mood=waiting.FAILED)
+            self.stage.set(None, FAILED, f"{story}. {TRY}", mood=waiting.FAILED)
         elif not story.sessions:
-            self.stage.set(None, EMPTY[period], mood=waiting.EMPTY)
+            if self.keep:
+                wrapdays.watched(last, period, self.today)  # there is nothing to come back for
+            self.stage.set(None, EMPTY[period], f"The next one comes {wrapdays.on(wrapdays.following(self.today), self.today)}.",
+                           mood=waiting.EMPTY)
         else:
             self.story = story
             self.begin()
@@ -417,18 +482,20 @@ class WrappedDialog(QDialog):
                 errorlog.log_error("desktop.wrapped", error)
                 self.fell(f"{type(error).__name__}: {error}")
                 return
+            if self.keep:
+                wrapdays.shown(self.last, self.period, self.show_key)
             self.stage.set(play, keep=keep and self.stage.scene < len(play.stops))
 
     def fell(self, why: str) -> None:
-        """This show cannot be shown: said in its place; T, or a name at the top, takes another."""
-        self.stage.set(None, UNSHOWN, why, mood=waiting.FAILED)
-        self.told_where()
-
-    def turn_to(self, key: str) -> None:
-        if key != self.show_key:
+        """This show cannot be shown: the next one tells it, or, where none can, that is said in its place."""
+        self.failed.add(self.show_key)
+        at = SHOWS.index(self.show_key)
+        if (key := next((key for key in (*SHOWS[at:], *SHOWS[:at]) if key not in self.failed), None)) is not None:
             self.show_key = key
             self.begin()
-            self.say_all()
+        else:
+            self.stage.set(None, UNSHOWN, why, mood=waiting.FAILED)
+        self.told_where()
 
     def turn_names(self) -> None:
         self.names = not self.names
@@ -439,13 +506,8 @@ class WrappedDialog(QDialog):
 
     def say_all(self) -> None:
         when = f"   {wrapstory.dates(self.story)}" if self.story else ""
-        self.heading.setText(look.styled("Your week" if self.period == WEEK else "Your month", f"bold {look.TEXT}")
-                             + look.styled(when, look.MUTED))
-        for period, button in self.periods.items():
-            button.setStyleSheet(look.segment_qss(period == self.period, look.EDGE_STRONG))
-        for key, button in self.ways.items():
-            button.setStyleSheet(look.segment_qss(key == self.show_key, self.accent))
-            button.setEnabled(self.story is not None)
+        what = "Wrapped" if self.stage.mood == waiting.WATCHED and self.stage.play is None else "Your week" if self.period == WEEK else "Your month"
+        self.heading.setText(look.styled(what, f"bold {look.TEXT}") + look.styled(when, look.MUTED))
         self.names_button.setStyleSheet(look.segment_qss(self.names, look.EDGE_STRONG))
         for button in (self.names_button, self.save_button, self.share_button):
             button.setEnabled(self.story is not None)
@@ -457,13 +519,17 @@ class WrappedDialog(QDialog):
         self.scenes.setVisible(self.stage.play is not None)
         self.scenes.updateGeometry()
         self.scenes.update()
-        words = "" if self.stage.play is None else THE_END if self.stage.ended() else GO_ON if self.stage.rests() else ""
+        if (waits := self.month_waits()) != self.month_button.isVisibleTo(self):
+            self.month_button.setVisible(waits)
+            self.share_button.setStyleSheet(look.button_qss() if waits else look.button_qss("primary", self.accent))  # one is filled
+        words = "" if self.stage.play is None else MONTH_TOO if self.month_waits() else THE_END if self.stage.ended() else GO_ON if self.stage.rests() else ""
         self.hint.setText(look.styled(words, look.MUTED))
 
     def say(self, note: Note) -> None:
         """Beside the buttons where there is room for it, else over the show's foot."""
         html = look.span(note.words, NOTE_COLOURS.get(note.severity, look.TEXT))
         taken = sum(one.sizeHint().width() for one in (self.scenes, self.hint, self.names_button, self.save_button, self.share_button))
+        taken += self.month_button.sizeHint().width() if self.month_waits() else 0
         fits = self.note.fontMetrics().horizontalAdvance(note.words) <= self.width() - 28 - taken - 50
         self.note.setText(html if fits else "")
         self.strip.say("" if fits else html)
@@ -568,7 +634,10 @@ class WrappedDialog(QDialog):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key, text, stage = event.key(), event.text().lower(), self.stage
-        if key == Qt.Key.Key_Space and stage.play is not None and (own := getattr(stage.play, "key", None)) is not None and not stage.rests():
+        paged = stage.play is None and stage.mood == waiting.WATCHED
+        if paged and (text == "r" or key in (Qt.Key.Key_Right, Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter)):
+            self.again()
+        elif key == Qt.Key.Key_Space and stage.play is not None and (own := getattr(stage.play, "key", None)) is not None and not stage.rests():
             own("space", stage.now)  # Bit's game: it jumps
         elif key in (Qt.Key.Key_Right, Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             stage.on()
@@ -577,13 +646,10 @@ class WrappedDialog(QDialog):
         elif event.text() in ("W", "q"):
             self.reject()
         elif text == "r":
-            stage.go(0)
-        elif text in ("1", "2"):
-            failed = stage.play is None and stage.mood == waiting.FAILED  # then it is read again
-            if self.period != (wanted := WEEK if text == "1" else MONTH) or failed:
-                self.take(wanted)
-        elif text == "t" and self.story is not None:
-            self.turn_to(SHOWS[(SHOWS.index(self.show_key) + 1) % len(SHOWS)])
+            if stage.play is None and stage.mood == waiting.FAILED:
+                self.take(self.period, self.last)  # read once more
+            else:
+                stage.go(0)
         elif text == "n" and self.story is not None:
             self.turn_names()
         elif text == "s":
