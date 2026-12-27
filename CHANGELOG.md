@@ -29,6 +29,8 @@
   message: the same one waits ten minutes between the same two. `Settings > Special message animations` turns them off.
 - **Yours have moments of their own.** The answer to a question knocks the `?` out of its bubble and puts a tick there, your OK lifts the
   barrier it waited at, a word to several bursts over them all, and a thank-you ends in hearts.
+  Your first word of the day to a session brings a small sunrise over it, a picture you send unfolds beside it, a long word goes as one
+  long wave, and one that has slept for more than ten minutes is poked awake with a fingertip.
 - **The space shows how messages stand.** What a busy session has not read yet is a stack beside it, a question nobody answers has a
   snail on its way back, a message to one at its limit is an hourglass till the limit lifts, one that slept for long is
   tickled awake, two teams lay a bridge for theirs, a word to all is a cell that parts, and the first one to a new team is a flower.
