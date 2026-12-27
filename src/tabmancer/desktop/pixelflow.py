@@ -219,6 +219,7 @@ class Kind:
     long: Callable[[float], float] | None = None
     part: float = 1.0  # how full its body is
     there: int | None = None  # at which of its waits it is with its listener, one that stands there before it goes in
+    alone: bool = False  # the next one between the two waits till it is there
 
 
 def _question(gap: float) -> list[Point]:
@@ -510,6 +511,9 @@ class Flow:
         there = self.how.there
         meets = path.seconds - path.into if there is None or still else self.waits[there][0]
         self.lands = start + self.bodies[0].out + meets  # and comes to the other's
+        if self.how.alone:
+            self.passes = self.lands - start
+        self.taken = self.lands + 0.4 if there is not None and not still else start + self.bodies[-1].end - 0.5 * path.into  # all of it is in
         self.end = start + (STILL if still else self.bodies[-1].end)
         self._last: tuple[object, Frame] = (None, NOTHING)
 
@@ -602,10 +606,7 @@ class Flow:
 
     def heard(self, now: float) -> float:
         """How much of it is in the listener: 0 to 1."""
-        first, last = self.bodies[0], self.bodies[-1]
-        if self.how.there is not None:
-            return self._share(now, self.lands - self.start, self.lands - self.start + 0.4)
-        return self._share(now, first.out + first.path.seconds - first.path.into, last.end - 0.5 * last.path.into)
+        return self._share(now, self.lands - self.start, self.taken - self.start)
 
     def _share(self, now: float, a: float, b: float) -> float:
         return 1.0 if self.still else clamp((now - self.start - a) / max(0.05, b - a))

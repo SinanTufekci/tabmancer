@@ -45,7 +45,8 @@ WEIGHTY = ("trouble", "question", "own", "all")  # never left out for a plain on
 MORE = 0.15  # what a plain one that is waiting grows by for each that finds no room
 
 
-AGAIN = 60.0  # seconds till the same special way may come again between the same two
+AGAIN = 600.0  # seconds till the same special way may come again between the same two,
+ANYWHERE = 120.0  # and between any two
 SETTING = "special_messages"  # config.json's
 
 
@@ -121,6 +122,8 @@ class Flows:
         self.pickers: list[Picker] = [pixelway.Talk().pick]  # each is asked about every message; the first whose way may be taken has it
         self.scenes: list[Scene] = []
         self.gone: dict[tuple[frozenset[str], str], float] = {}  # between whom which special way began last, and when
+        self.seen_last: dict[str, float] = {}  # the same between any two
+        self.telling: set[str] = set()  # special ways that show how things stand: they come whenever it is so
         self.whole: tuple[int, Way | None] = (0, None)  # the last word to all that goes so: its turn, and how
         self.at = 0.0  # the moment everything stands at, and how the map was then
         self.stood = (0.0, 0.0, 0.0, 0.0)
@@ -151,7 +154,7 @@ class Flows:
             return None
         g = Going(a, b, kind, weight, start, self.said, many, *(special or ()), seed=pixelflow.chance(self.said))
         if special:
-            self.gone[frozenset((a, b)), special[0]] = now
+            self.gone[frozenset((a, b)), special[0]] = self.seen_last[special[0]] = now
         self.going.append(g)
         if not lively:
             self.make(g)
@@ -159,7 +162,7 @@ class Flows:
 
     def special(self, a: str, b: str, said: Spoken | None, now: float) -> Way | None:
         """The special way this message goes, if any. All to whom one word goes have the same."""
-        if said is None:
+        if said is None or a == YOU:  # the user's own goes in its plain form
             return None
         if said.many > 1 and self.whole[0] == self.said:
             return self.whole[1]
@@ -169,7 +172,8 @@ class Flows:
         taken = any({g.a, g.b} == pair and (g.special or (said.kind == "plain" and not g.begun)) for g in self.going)
         if not found or taken or not self.space.lively() or not specials_on():
             return None
-        way = next((way for way in found if now - self.gone.get((pair, way[0]), -AGAIN) >= AGAIN), None)
+        way = next((way for way in found if way[0] in self.telling or (now - self.gone.get((pair, way[0]), -AGAIN) >= AGAIN
+                                                                       and now - self.seen_last.get(way[0], -ANYWHERE) >= ANYWHERE)), None)
         if way is not None and said.many > 1:
             self.whole = self.said, way
         return way

@@ -223,7 +223,9 @@ SETTING_UP = re.compile(r"""\s*(?:\#[^\n]*(?:\n|$)
 # A git commit in a command, at the start of one of its parts, once what is only written in it (a text in quotes, a
 # here-document) is taken out: a message that tells of one is none.
 WRITTEN = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1.*?^[ \t]*\2[ \t]*$|@'\n.*?^'@|@"\n.*?^"@|'[^']*'|"(?:\\.|[^"\\])*\"""", re.DOTALL | re.MULTILINE)
-COMMITS = re.compile(r"(?:^|[;&|(\n])\s*git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b(?![^;&|\n]*\s--dry-run)")
+COMMITS = re.compile(r"(?:^|[;&|(\n])[ \t]*(?:\w+=\S*\s+)*git(?:\.exe)?(?:\s+-[cC]\s+\S+|\s+--?(?![cC]\s)\w[\w-]*(?:=\S+)?)*\s+commit(?![\w-])"
+                     r"(?![^;&|\n]*\s--dry-run)")
+COMMANDS_MOST = 20_000  # letters of a command looked through for a commit
 COMMAND_MOST = 2000  # letters of a command looked at for that: a script written in one can be very long
 
 
@@ -248,7 +250,7 @@ def command_words(command: str, sentence: str = "") -> str:
 
 def commits(command: str) -> bool:
     """Whether a command makes a commit."""
-    return "commit" in command and COMMITS.search(WRITTEN.sub("x", command)) is not None
+    return "commit" in command and COMMITS.search(WRITTEN.sub("x", command[:COMMANDS_MOST])) is not None
 
 
 def command_beside(command: str, sentence: str) -> list[str]:

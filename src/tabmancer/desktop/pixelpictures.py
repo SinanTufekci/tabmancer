@@ -110,10 +110,11 @@ def cell_at(ratio: float, scale: float = 1.0) -> float:
 
 def stamp(name: str, x: float, y: float, colour: str, *, t: float = 0.0, frame: int | None = None, flip: bool = False,
           built: float = 1.0, home: Callable[[int], Spot] | None = None, fall: float = 0.0, ratio: float = 1.0,
-          scale: float = 1.0, more: float = 0.0) -> list[Square]:
+          scale: float = 1.0, more: float = 0.0, mixed: bool = False) -> list[Square]:
     """A picture on the place (x, y). built: how much of it is, 0 to 1, its squares coming from `home`, from below first;
     fall: how far it has fallen apart; frame: which one, else by the time t; ratio: the screen's pixels in one of ours; scale: of all of it, on a
-    small map; more: lighter or darker, -1 to 1."""
+    small map; more: lighter or darker, -1 to 1; mixed: built
+    from everywhere at once."""
     picture = pictures()[name]
     if built <= 0 or fall >= 1:
         return []
@@ -122,7 +123,7 @@ def stamp(name: str, x: float, y: float, colour: str, *, t: float = 0.0, frame: 
     x0, y0 = whole(x * ratio) / ratio, whole(y * ratio) / ratio  # all of it on whole pixels: it stays neat as it moves
     out, more = [], round(more * 24) / 24
     for i, (column, row, tones, first, far) in enumerate(picture.bits):
-        u = 1.0 if built >= 1 else smooth((built - (0.72 * i / n + 0.28 * first) * 0.62) / 0.38)
+        u = 1.0 if built >= 1 else smooth((built - (first if mixed else 0.72 * i / n + 0.28 * first) * 0.62) / 0.38)
         n_tone = tones[shown]
         if u <= 0 or (u >= 1 and n_tone < 0):
             continue

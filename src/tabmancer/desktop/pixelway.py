@@ -1,5 +1,6 @@
 """Messages that become something small on their way: work that is done a flag, a cup when it is in git too, a long report
-a train, an answer the piece that fits its question; two who talk back and forth play ping-pong, and one who sends
+a train, an answer the piece that fits its question, trouble a bug out of a torn picture, work handed over a gear in a box
+that one pushes and the other pulls; two who talk back and forth play ping-pong, and one who sends
 short word after short word sends a snake. Which one a message is, Talk says (one of Flows' pickers); how each goes is in
 SPECIALS, special ways of the kinds of pixelflow."""
 
@@ -8,12 +9,15 @@ from __future__ import annotations
 import math
 from collections import deque
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
-from .pixelflow import Brush, Form, Kind, Path, Point, Site, weighs
-from .pixelpictures import Spot, Square, chance, clamp, smooth, stamp, tone
+from . import reacts
+from .pixelflow import HAT, Brush, Form, Kind, Path, Point, Site, weighs
+from .pixelpictures import Spot, Square, chance, clamp, mix, smooth, stamp, tone, whole
+from .reacts import between, ring
 
 if TYPE_CHECKING:
+    from .reacts import Heard, Held
     from .spacemessages import Spoken
 
 Waits = list[tuple[float, float]]
@@ -116,6 +120,197 @@ def _puzzle(site: Site, path: Path, waits: Waits) -> list[Form]:
     return [Form("piece-a", 0.02, end, "in", 0.42, 0.34, at=there, dx=lambda t: -side * 12 + nudge(t), flip=side < 0, home=(x, y - 6),
                  more=lambda t: flash(t) - 0.20, beside=True),
             Form("piece-b", path.out + 0.02, end, "in", 0.26, 0.34, dx=nudge, flip=side < 0, more=flash), Form(paint=sparks)]
+
+
+# --- trouble: a bug -----------------------------------------------------------------------------------------------------
+
+JERK = 0.15  # seconds it stands still between two steps
+
+
+def _creeping(gap: float) -> Sequence[Point]:
+    x = 0.42 * gap
+    return [(0, 0, 0.8), (0.2 * gap, 6, 1.2), (x, 3, 0.1, 0.85), (x + 6, 4, 0.28), (x + 26, 7, 0.5), (x + 34, -5, 0.08, 0.16),
+            (mix(x, gap, 0.72), -6, 0.5), (gap - 24, 5, 0.1, 0.2), (gap - 10, 2, 0.4), (gap, 0, 0.4)]
+
+
+def _vermin(site: Site, path: Path, waits: Waits) -> list[Form]:
+    torn, out, end = waits[0][0] - 0.04, waits[0][1], path.seconds - path.into - 0.02
+    left, stands = site.leftward, waits[0][0] + 0.05
+
+    def tear(t: float, brush: Brush) -> list[Square]:
+        """The message as on a broken screen: its rows slip, its light and its dark part company."""
+        if not torn < t < out + 0.3:
+            return []
+        k, beat, squares = brush.scale, math.floor(t * 15), []
+        (x, y), colour = brush.at(stands), brush.colour(path.at(stands)[8])
+        wild = between(torn, torn + 0.12, out - 0.1, out + 0.3, t)
+        gap = 13 * between(torn + 0.22, torn + 0.42, out + 0.02, out + 0.26, t)
+        for r in range(-4, 5):
+            if chance(r * 91 + beat * 7) > 0.55 + 0.5 * wild:
+                continue
+            slip, n = whole((chance(r * 37 + beat * 101) - 0.5) * 13 * wild), 6 - math.floor(abs(r) * 0.8)
+            apart = 1 + whole(3 * wild * chance(r * 11 + beat))
+            for aside, n_tone in ((apart, 0), (-apart, 4), (0, 2)):
+                ink = tone(colour, n_tone)
+                squares += [Square(x + 3 * k * (i + slip + aside), y + 3 * k * r, 3 * k, ink) for i in range(-n, n + 1) if abs(i * 3) >= gap - abs(r) * 2]
+        return squares
+
+    def bug(t: float, brush: Brush) -> list[Square]:
+        if not out - 0.30 <= t <= end + 0.22:
+            return []
+        k, squares = brush.scale, []
+        step = out if t < out else out + math.floor((t - out) / JERK) * JERK
+        (x, y), late = brush.at(min(step, end)), t - step
+        colour, going = brush.colour(path.at(stands)[8]), t > out + JERK
+        built = clamp((t - out + 0.30) / 0.24) if t < out else 1 - (t - end) / 0.22 if t > end else 1.0
+        home = brush.at(path.seconds) if t > end else brush.at(stands)
+        if going and late < 0.07:  # where it was a moment ago a few squares are left
+            px, py = brush.at(max(out, step - JERK))
+            squares = [Square(px + (chance(i * 13 + whole(step * 100)) - 0.5) * 34 * k, py + (chance(i * 17 + whole(step * 60)) - 0.5) * 22 * k, 3 * k,
+                              tone(colour, 1 if i % 3 else 4)) for i in range(9)]
+        jolt = (3 if left else -3) * k if going and late < 0.045 else 0.0
+        return squares + stamp("vermin", x + jolt, y, colour, frame=whole((step - out) / JERK) % 2, flip=left, built=built, home=lambda i: home,
+                               ratio=brush.ratio, scale=k, mixed=True)
+
+    return [Form(start=torn - 0.02, stop=99.0, end="in", rise=0.1, hides=True), Form(paint=tear), Form(paint=bug)]
+
+
+# --- work handed over: a gear in a box ----------------------------------------------------------------------------------
+
+PUSHED, HOLD, TURNS = 1.15, 0.4, 2.35  # seconds: till it is pushed, both hold it, and it stands with its new owner
+BESIDE = 19.0  # pixels from a head's rim to the middle of the box
+
+
+def _carried(gap: float, site: Site) -> Sequence[Point]:
+    """Beside the one, half way, beside the other: the longer the link, the longer the push and the pull."""
+    side, mid = min(BESIDE, gap / 2 - 1), gap / 2
+    return [(0, 0, 1), (side, 0, 0.6, PUSHED), (mid, 0, 0.6, HOLD), (gap - side, 0, 0.6, TURNS), (gap, 0, 4)]
+
+
+class Handover(NamedTuple):
+    """When what happens, in seconds since it began."""
+
+    push: float  # the box begins to go
+    held: float  # it is half way, both hold it
+    pull: float
+    here: float  # it stands by its new owner
+
+    @property
+    def jumps(self) -> float:  # the gear, into the box
+        return self.push - 0.55
+
+    @property
+    def shut(self) -> float:
+        return self.push - 0.17
+
+    @property
+    def out(self) -> float:  # and out of it
+        return self.here + 0.18
+
+    @property
+    def sits(self) -> float:
+        return self.here + 0.60
+
+    @property
+    def end(self) -> float:
+        return self.here + 1.98
+
+
+def _acts(waits: Waits) -> Handover:
+    return Handover(waits[0][1], *waits[1], waits[2][0])
+
+
+def _land(t: float) -> float:
+    return ring(t, 2.6, 8)
+
+
+def _handover(site: Site, path: Path, waits: Waits) -> list[Form]:
+    at, line, gap = _acts(waits), site.line, site.line.long - site.ra - site.rb
+    a, b = line.rows[0][:2], line.rows[-1][:2]
+    first, mid = site.ra + min(BESIDE, gap / 2 - 1), site.ra + gap / 2
+    last = 2 * mid - first
+
+    def box(t: float, brush: Brush) -> Spot:
+        far = mix(first, mid, smooth((t - at.push) / (at.held - at.push))) if t < at.held else mix(mid, last, smooth((t - at.pull) / (at.here - at.pull)))
+        x, y = brush.spot(line.at(far)[:2], far / line.long)
+        shakes = between(at.push, at.push + 0.05, at.held - 0.05, at.held, t) + between(at.pull, at.pull + 0.05, at.here - 0.05, at.here, t)
+        return x, y + (6 - 3 * abs(math.sin(t * 16)) * shakes) * brush.scale
+
+    def over(head: Spot, radius: float, share: float, brush: Brush, up: float) -> Spot:
+        x, y = brush.spot(head, share)
+        return x, y - (radius + up) * brush.scale
+
+    def crate(t: float, brush: Brush) -> list[Square]:
+        fold = clamp((t - at.sits) / 0.4)
+        if t <= 0.35 or fold >= 1:
+            return []
+        shut, home = at.shut <= t <= at.out - 0.08, brush.spot(a, 0.0)
+        return stamp("box", *box(t, brush), brush.colour(0.0), frame=int(shut), built=clamp((t - 0.35) / 0.4), home=lambda i: home, fall=fold,
+                     ratio=brush.ratio, scale=brush.scale)
+
+    def gear(t: float, brush: Brush) -> list[Square]:
+        k, floor = brush.scale, math.inf
+        x, y = box(t, brush)
+        one, other = over(a, site.ra, 0.0, brush, HAT + 13), over(b, site.rb, 1.0, brush, HAT + 13)
+        built, home = 1.0, brush.spot(a, 0.0)
+
+        def leaps(p: Spot, q: Spot, u: float, high: float) -> Spot:
+            return mix(p[0], q[0], u), mix(p[1], q[1], u) - high * 4 * u * (1 - u) * k
+
+        if t < at.jumps:
+            (gx, gy), built = one, clamp((t - 0.02) / 0.4)
+        elif t < at.shut:
+            u = (t - at.jumps) / 0.36
+            if u >= 1:
+                return []
+            gx, gy = leaps(one, (x, y - 12 * k), u, 14)
+            floor = y - 21 * k if u > 0.5 else math.inf  # behind the box's front
+        elif at.out < t < at.end + 0.3:
+            u = clamp((t - at.out) / 0.42)
+            gx, gy = leaps((x, y - 12 * k), other, u, 16)
+            gy -= 2 * abs(_land(t - at.sits)) * k
+            floor = y - 21 * k if u < 0.45 else math.inf
+            built, home = 1 - clamp((t - at.end) / 0.3), over(b, site.rb, 1.0, brush, 0.0)
+        else:
+            return []
+        return [q for q in stamp("gear", gx, gy, brush.colour(0.0), t=t, built=built, home=lambda i: home, ratio=brush.ratio, scale=k, more=0.1)
+                if q.y + q.side / 2 <= floor]
+
+    return [Form(start=-1.0, stop=99.0, end="in", rise=0.01, hides=True), Form(paint=crate), Form(paint=gear)]
+
+
+def handed(q: Held, h: Heard, listener: bool, now: float) -> None:
+    """What the two do at it, in place of all else: the one leans into the box, the other takes hold and pulls; then they
+    nod to each other, and the one is rid of it."""
+    if h.flow is None or len(h.flow.waits) < 3:
+        return
+    at, t = _acts(h.flow.waits), now - h.flow.start - h.flow.bodies[0].out
+    x, y = h.whence if listener else h.out
+    see = between(1.2, 1.6, at.sits, at.sits + 0.2, t) if listener else between(0.5, 0.7, at.sits + 0.05, at.sits + 0.4, t)
+    q.look(x, y, see)
+    q.lid = mix(q.lid, 1, see)
+    q.be("woken", between(0.2, 0.4, at.here + 2.2, at.here + 2.6, t))
+    if listener:
+        reach, much = between(at.held - 0.1, at.held + 0.12, at.pull + 0.05, at.here, t), 0.34
+        back = between(at.pull, at.pull + 0.2, at.here, at.here + 0.2, t)
+        q.x, q.tilt = q.x - 0.14 * x * back, q.tilt - 8 * x * back
+        up = between(at.sits + 0.1, at.sits + 0.2, at.sits + 0.35, at.sits + 0.5, t)
+        q.ly, q.tall = mix(q.ly, -1, up), q.tall - 0.12 * abs(_land(t - at.sits))
+    else:
+        reach, much = between(at.push - 0.12, at.held - 0.05, at.pull, at.pull + 0.2, t), 0.42
+        q.x -= 0.1 * x * between(at.push - 0.3, at.push - 0.15, at.push - 0.12, at.push, t)
+        q.tall -= 0.08 * abs(_land(t - at.shut))
+        q.y += 0.05 * between(at.here + 0.73, at.here + 0.93, at.here + 1.03, at.here + 1.13, t)
+    q.x, q.y, q.tilt, q.tall = q.x + much * x * reach, q.y + much * y * reach, q.tilt + 12 * x * reach, q.tall - 0.06 * reach
+    turned = at.here + (1.13 if listener else 1.08)
+    for nod in (1.31, 1.61) if listener else (1.18, 1.48):
+        u = between(at.here + nod, at.here + nod + 0.1, at.here + nod + 0.13, at.here + nod + 0.27, t)
+        q.y, q.ly, q.tall, q.tilt = q.y + 0.15 * u, q.ly + 0.9 * u, q.tall - 0.06 * u, q.tilt + 3 * x * u
+    q.lx = mix(q.lx, x, between(turned - 0.1, turned, at.here + 1.83, at.here + 2.13, t))
+    q.be("glad", between(at.here + 1.03, at.here + 1.23, at.here + 2.18, at.here + 2.48, t))
+
+
+reacts.WHOLE["handover.box"] = handed
 
 
 # --- back and forth: ping-pong -------------------------------------------------------------------------------------------
@@ -233,6 +428,10 @@ SPECIALS = {
                          long=lambda weight: NEXT_CAR * (carriages(weight) - 1)),
     # the question's piece waits over the one who asked; the answer comes and fits
     "answer.puzzle": Kind("shot", "in", 0.16, (0.2, 0.2), 260, _none, aimed=_fitting, forms=_puzzle, like="answer", part=0.9, there=1),
+    # the message tears like a broken screen; out of the tear comes a bug, and jerks along
+    "trouble.vermin": Kind("push", "in", 0.2, (0.24, 0.24), 300, _creeping, forms=_vermin, like="trouble"),
+    # work handed over: a gear goes into a box, one pushes it half way, the other pulls it home; there the gear turns now
+    "handover.box": Kind("shot", "in", 0.05, (0.05, 0.05), 250, _none, aimed=_carried, forms=_handover, like="handover", there=2, alone=True),
     # a bat before each of the two, and a ball
     "plain.rally": Kind("shot", "dive", 0.28, (0.1, 0.1), 270, _rallying, forms=_rally, like="plain", part=0.5),
     # it eats what lies on the link and grows
@@ -242,8 +441,8 @@ SPECIALS = {
 # --- which one -------------------------------------------------------------------------------------------------------------
 
 RALLY, MINUTE = 4, 60.0  # so many between two within so many seconds
-IN_A_ROW, PAUSE = 5, 600.0  # so many short ones with no word back, none longer than so many seconds after the one before
-SHORT = weighs(200)  # letters: about thirty words
+IN_A_ROW, PAUSE = 3, 600.0  # so many short ones with no word back, none longer than so many seconds after the one before
+SHORT = weighs(800)  # letters: about 130 words
 
 
 class Talk:
@@ -270,6 +469,10 @@ class Talk:
             return "done.cup" if said.kept else "done.flag"
         if said.kind == "report":
             return "report.train"
+        if said.kind == "trouble":
+            return "trouble.vermin"
+        if said.kind == "handover":
+            return "handover.box"
         if said.kind == "answer" and said.fits:
             return "answer.puzzle"
         if said.kind == "plain":
