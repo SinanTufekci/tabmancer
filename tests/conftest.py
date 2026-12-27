@@ -240,6 +240,9 @@ def isolated(monkeypatch, tmp_path):
 
     # The week's word only where a test asks for it: run on a Friday afternoon, every dashboard said it.
     monkeypatch.setattr(wrapped, "due", lambda now=None: False)
+    from tabmancer import wrapdays
+
+    monkeypatch.setattr(wrapdays, "asked", lambda: True)  # and no card that asks for its day
     monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "tabmancer-config"))
     monkeypatch.setenv("TABMANCER_BUS_DIR", str(tmp_path / "tabmancer-bus"))
     from tabmancer import actor

@@ -1,4 +1,4 @@
-"""The shows of tabmancer Wrapped: four ways to tell the same week, one in turn (wrapstory.turn). The window
+"""The shows of tabmancer Wrapped: four ways to tell the same week, one in turn (wrapdays.show_of). The window
 (desktop/wrapped.py) has the clock, the keys, saving and sharing; a show only draws.
 
 You move it on: a scene plays to its stop and stays there, alive, until a click. So a show has two clocks. `at` is where

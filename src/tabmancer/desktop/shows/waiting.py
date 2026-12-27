@@ -49,6 +49,16 @@ def bed(n: int) -> tuple[float, float]:
     return x + 21 * ox / far, y + 19 * oy / far
 
 
+def guards(now: float) -> Frame:
+    """Bit with the next present: held, put down and shaken, and up with it again. It stays shut."""
+    t = now % (HOLDS + SHAKES + 0.6)
+    if t < HOLDS:
+        return bit.between(bitacts.gift(bit.moment(0.2)), bitacts.gift(bit.moment(0.44)), 0.5 + 0.5 * math.sin(now * 2.2))
+    if t < HOLDS + SHAKES:
+        return bitacts.gift(bit.moment(0.45 + (t - HOLDS) / SHAKES * 1.28))
+    return bitacts.gift(bit.moment(max(0.44, 0.95 - (t - HOLDS - SHAKES) / 0.6 * 0.5)))
+
+
 class Waiting(Scene):
     def __init__(self) -> None:  # no story yet
         pass
@@ -93,7 +103,7 @@ class Waiting(Scene):
             px.moon(p, 236, 34, 13)
             frame = bitacts.sleep(bit.moment(now))
         elif mood == WATCHED:
-            frame = self.guards(now)
+            frame = guards(now)
         else:
             t = now % 5.2
             pose = bitfine.fine(bit.stand(now).pose)
@@ -105,16 +115,6 @@ class Waiting(Scene):
             px.write(p, 190, floor - 52 + 1.6 * math.sin(now * 2.2), "?", 3, GOLD)
         bit.draw(p, 160, floor, frame, BIT, 1 / UNIT, 0.0, now)
 
-    @staticmethod
-    def guards(now: float) -> Frame:
-        """The next present: held, put down and shaken, and up with it again. It stays shut."""
-        t = now % (HOLDS + SHAKES + 0.6)
-        if t < HOLDS:
-            return bit.between(bitacts.gift(bit.moment(0.2)), bitacts.gift(bit.moment(0.44)), 0.5 + 0.5 * math.sin(now * 2.2))
-        if t < HOLDS + SHAKES:
-            return bitacts.gift(bit.moment(0.45 + (t - HOLDS) / SHAKES * 1.28))
-        return bitacts.gift(bit.moment(max(0.44, 0.95 - (t - HOLDS - SHAKES) / 0.6 * 0.5)))
-
     def words(self, p: QPainter, words: str, more: str) -> None:
         if px.wide(words, 2) > W - 16 and ". " in words:  # its first sentence large, the rest under it
             words, rest = words.split(". ", 1)
@@ -124,7 +124,10 @@ class Waiting(Scene):
         room = W - 30
         while room > 100 and len(px.lines(more, room - 10)) <= len(px.lines(more, W - 30)):  # lines of about one length
             room -= 10
-        for n, line in enumerate(px.lines(more, room)[:2]):
+        told = px.lines(more, room)
+        if more.count(". ") == 1 and all(px.wide(one) <= W - 30 for one in more.split(". ")):  # a sentence a line
+            told = more.replace(". ", ".\n").split("\n")
+        for n, line in enumerate(told[:2]):
             line = px.cut(line, W - 30)
             px.write(p, (W - px.wide(line)) / 2, 158 + 10 * n, line, 1, QUIET)
 
@@ -148,7 +151,7 @@ def paint(p: QPainter, now: float, words: str, more: str = "", mood: str = READI
     else:
         scene.alone(p, now, mood)
     if sign:
-        px.board(p, 206, 84, sign)
+        px.board(p, 206, 108, sign, 16)
     scene.words(p, words, more)
     if now < 0.35:  # out of the dark
         tone = QColor(DARK)

@@ -74,13 +74,19 @@ def following(today: date) -> date:
     return next(day for day in (today + timedelta(days=k) for k in range(1, 15)) if last(day, chosen) != now)
 
 
+def coming(today: date) -> date:
+    """The first day of yours from today on that brings a new one: today itself, where that is one."""
+    ended = last(today)
+    new = today.weekday() == days().day and ended + timedelta(days=1) == today and seen(ended) is None
+    return today if new else following(today)
+
+
 def number(ended: date) -> int:
-    """The how many-eth week since you chose the day ended then; 0: one before that."""
+    """The how many-eth week since you chose the day ended then; 0: one before that, or none was chosen."""
     chosen = days()
     if chosen.since is None:
-        first = date(2026, 12, 4)  # a Friday: so that every fourth is one too where nobody chose
-    else:
-        first = chosen.since + timedelta(days=(chosen.day - chosen.since.weekday()) % 7)
+        return 0
+    first = chosen.since + timedelta(days=(chosen.day - chosen.since.weekday()) % 7)
     return max(0, (ended + timedelta(days=1) - first).days // 7 + 1)
 
 
@@ -99,6 +105,8 @@ def due(now: datetime) -> bool:
     ended = last(today, chosen)
     came = (today - ended).days - 1  # days ago
     if came < 0 or (came == 0 and now.hour < HOUR):
+        return False
+    if not fresh(today):  # W was quicker
         return False
     if chosen.since is None and came >= UNASKED or chosen.since is not None and ended < chosen.since - timedelta(days=1):
         return False

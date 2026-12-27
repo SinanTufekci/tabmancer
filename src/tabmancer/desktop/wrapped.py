@@ -299,7 +299,7 @@ class WrappedDialog(QDialog):
         self.first_time = first_time
         self.telling: set[tuple[date, str]] = set()  # what a thread is on: asked for again meanwhile, it is not told twice
         self.failed: set[str] = set()  # the shows that could not be shown
-        self.fresh = wrapdays.fresh(self.today) if keep else [WEEK]
+        self.fresh = wrapdays.fresh(self.today) if keep else [WEEK, MONTH]
         self.filming: pictures.Filming | None = None
         self.worker = worker or Worker(self)
         self.setWindowTitle("tabmancer Wrapped")

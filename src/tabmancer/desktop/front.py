@@ -163,6 +163,7 @@ class WindowFront(QObject):
         self.members: dict[str, tuple[str, str]] = {}  # session id -> (team, member), as the last reading had them
         self.workers: list[threading.Thread] = []
         self.reading_week: threading.Thread | None = None
+        self.stories: list[Story] = []  # what it read
         self.week_read.connect(self.week_ready)
         self.handing: dict[threading.Thread, str] = {}  # the handovers being written: thread -> what is handed over
         self.waiting: list[tuple[str, float, str]] = []  # Bit's words waiting their turn: (words, seconds, colour)
@@ -515,21 +516,26 @@ class WindowFront(QObject):
         """The week is read before it is said to be ready, on a thread of its own: W then opens on it at once."""
         window = self.window()
         window.ask_wrapped_day()
-        if not window.engine.state.acts or not wrapped.due(window.engine.clock()):
+        if window.asking_the_day() or not window.engine.state.acts or not wrapped.due(window.engine.clock()):
             return
         if self.reading_week is None or not self.reading_week.is_alive():
             self.start(self.read_week, window.week_teller())
             self.reading_week = self.workers[-1]
 
     def read_week(self, tell: Callable[[date, str], Story]) -> None:
+        self.stories = []
         try:
             for period in wrapdays.fresh(today := date.today()):
-                told_once(tell, wrapdays.last(today), period)
+                self.stories.append(told_once(tell, wrapdays.last(today), period))
         finally:
             self.emit("week_read")  # not read, it is said all the same: W tells why
 
     def week_ready(self) -> None:
-        """The week can be said to be ready (Engine.wrapped); said, Bit brings a present and opens it."""
+        """The week can be said to be ready (Engine.wrapped); said, Bit brings a present and opens it. One in which nothing
+        ran is not spoken of."""
+        if self.stories and not any(story.sessions for story in self.stories):
+            wrapped.told(self.window().engine.clock())
+            return
         if self.window().engine.wrapped():
             self.window().pet.present()
 
@@ -540,8 +546,8 @@ class WindowFront(QObject):
         window.say(event.note.words, 15, kind=bitsays.TIPS, spoken=Spoken(title, "Click here to watch it.", (), link=alerts.WRAPPED))
         if not toast.enabled() or not window.engine.state.acts or self.looked_at():
             return
-        if (note := getattr(window.tray, "note", None)) is not None:
-            note(title, "Click here to watch it.", window.peek_wrapped)
+        if window.tray is not None:
+            window.tray.note(title, "Click here to watch it.", window.peek_wrapped)
         else:
             self.send_toast(title, "tabmancer Wrapped is ready: W in the window shows it.")
 

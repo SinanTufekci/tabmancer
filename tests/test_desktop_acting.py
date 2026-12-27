@@ -46,6 +46,7 @@ from tabmancer import (
 from tabmancer.config import merge_json
 from tabmancer.desktop import frame, front, main
 from tabmancer.desktop.limit import LimitDialog
+from tabmancer.desktop.shows import demo as told
 
 HOUR = 3_600_000  # a poll timer this slow never reads by itself in a test: read() does
 
@@ -116,7 +117,7 @@ def test_at_its_start_a_free_lock_is_taken_and_what_acting_runs_starts(qapp, win
     wrapped, read = [], []
     monkeypatch.setattr(alerts, "wrapped_event", lambda at: wrapped.append(at))
     monkeypatch.setattr(front.wrapped, "due", lambda now: True)  # Friday or not
-    monkeypatch.setattr(front, "told_once", lambda tell, last, period: read.append((last, period)))
+    monkeypatch.setattr(front, "told_once", lambda tell, last, period: read.append((last, period)) or told.week())
     shown = window()
     assert shown.engine.state.acts and actor.holds()
     assert shown.actor_timer.isActive() and shown.actor_timer.interval() == main.ACTOR_MS == 10_000
