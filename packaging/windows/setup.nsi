@@ -91,22 +91,32 @@ Var From  ; what uv installs
   ${EndIf}
 !macroend
 
-; A folder with a running program in it cannot be renamed: so this says whether tabmancer runs, and which programs these
-; are does not matter (the window, a session's `team listen`).
+; Whatever runs from here (the window, a session's `team listen`) runs one of these two, and Windows opens a program that runs
+; for nobody to write in. (Renaming its folder says nothing: Windows allows that.)
 !macro WaitTillClosed UN
 Function ${UN}WaitTillClosed
   again:
-  ${IfNot} ${FileExists} "$INSTDIR\tools\*.*"
-    Return
-  ${EndIf}
-  ClearErrors
-  Rename "$INSTDIR\tools" "$INSTDIR\tools.try"
-  ${If} ${Errors}
+  StrCpy $1 ""
+  ${ForEach} $2 1 2 + 1
+    StrCpy $3 "$INSTDIR\tools\tabmancer\Scripts\python.exe"
+    ${If} $2 == 2
+      StrCpy $3 "$INSTDIR\tools\tabmancer\Scripts\pythonw.exe"
+    ${EndIf}
+    ${If} ${FileExists} "$3"
+      ClearErrors
+      FileOpen $4 "$3" a
+      ${If} ${Errors}
+        StrCpy $1 "runs"
+      ${Else}
+        FileClose $4
+      ${EndIf}
+    ${EndIf}
+  ${Next}
+  ${If} $1 == "runs"
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "tabmancer is running.$\r$\n$\r$\nQuit it (right-click Bit by the clock, then Quit tabmancer) and close your teams' tabs. Then press Retry." /SD IDCANCEL IDRETRY again
     SetErrorLevel 3
     Quit
   ${EndIf}
-  Rename "$INSTDIR\tools.try" "$INSTDIR\tools"
 FunctionEnd
 !macroend
 !insertmacro WaitTillClosed ""
@@ -152,6 +162,15 @@ Section "tabmancer"
   DetailPrint "Fetching tabmancer, its Python and the window's parts. This takes a few minutes the first time."
   nsExec::ExecToLog '"$INSTDIR\uv.exe" tool install --force --python 3.13 "$From"'
   Pop $0
+  ${If} $0 != 0
+  ${AndIf} ${FileExists} "$INSTDIR\tools\*.*"
+    DetailPrint "An earlier one is in the way: taking it out and trying once more."  ; cut short once, uv does not get over it
+    RMDir /r "$INSTDIR\tools"
+    RMDir /r "$INSTDIR\bin"
+    RMDir /r "$INSTDIR\python"
+    nsExec::ExecToLog '"$INSTDIR\uv.exe" tool install --force --python 3.13 "$From"'
+    Pop $0
+  ${EndIf}
   ${IfNot} ${Silent}
     SendMessage $1 ${PBM_SETMARQUEE} 0 0
     IntOp $2 $2 ^ ${PBS_MARQUEE}
@@ -185,7 +204,7 @@ Section "tabmancer"
   WriteRegStr HKCU "$Key" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU "$Key" "NoModify" 1
   WriteRegDWORD HKCU "$Key" "NoRepair" 1
-  WriteRegDWORD HKCU "$Key" "EstimatedSize" 620000
+  WriteRegDWORD HKCU "$Key" "EstimatedSize" 350000
 SectionEnd
 
 ; By way of the desktop, which has the new PATH already; this setup and what it starts have the old one.

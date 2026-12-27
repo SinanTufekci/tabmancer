@@ -326,7 +326,7 @@ def test_a_newer_version_is_a_note_that_updates(qapp, window, icons, monkeypatch
 
     shown = window(start=False)
     begun = []
-    shown.tray.update.connect(lambda: begun.append(True))
+    monkeypatch.setattr(shown, "update_now", lambda: begun.append(True))
     monkeypatch.setattr(shown, "isActiveWindow", lambda: False)
     shown.tell_newer("9.9.9")  # a checkout of the source: nothing it could do by itself
     assert not icons.said

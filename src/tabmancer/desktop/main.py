@@ -692,7 +692,6 @@ class MainWindow(QMainWindow):
             self.tray = tray.Tray(self)
             self.tray.opened.connect(self.come_forward)
             self.tray.quit.connect(self.quit_key)
-            self.tray.update.connect(self.update_now)
         self.sign = taskbar.Sign()  # how many need you, on its button in the taskbar
         self.tick()
         if self.workspace_mode == "canvas":
@@ -3652,7 +3651,7 @@ class MainWindow(QMainWindow):
     def tell_newer(self, version: str) -> None:
         """A newer version, told on the desktop too while this window is not the one you look at."""
         if self.tray is not None and not self.isActiveWindow() and toast.enabled() and updates.upgrade_argv() is not None:
-            self.tray.tell_newer(version)
+            self.tray.note(f"tabmancer {version} is out", tray.NEWER, self.update_now)
 
     def update_now(self) -> None:
         """The desktop's note was clicked: the window in front, and the update begins, as with its card's Update."""
