@@ -10,9 +10,12 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from .poses import Pose, Way, lean
+
+if TYPE_CHECKING:
+    from .flowing import Going
 
 sin, cos, exp, pi = math.sin, math.cos, math.exp, math.pi
 AFTER = 3.0  # seconds a head goes on about a message once all of it is in, or out
@@ -205,11 +208,39 @@ class Heard:
     gone: bool = False  # one of the two closed
 
 
+OUTSIDE = {"waits", "wakes", "runs down"}  # special ways that end beside a head (pixelheads)
+
+
 class Talk:
     """The messages the heads still feel."""
 
     def __init__(self) -> None:
         self.all: list[Heard] = []
+        self.known: dict[Going, Heard] = {}
+
+    def note(self, going: Iterable[Going]) -> None:
+        """What is on its way just now."""
+        known = {}
+        for g in going:
+            if g.flow is None or g.flow.still:
+                continue
+            h = self.known.get(g)
+            if h is None:
+                flow, first, last = g.flow, g.flow.bodies[0], g.flow.bodies[-1]
+                h = Heard(g.a, g.b, g.kind, g.turn, flow.start, flow.leaves, flow.start + last.out + last.path.out + last.lasts,
+                          flow.start + first.out + first.path.seconds - first.path.into, flow.start + last.end - 0.5 * last.path.into,
+                          flow.toward, flow.whence, g.special not in OUTSIDE)
+                self.all.append(h)
+            h.nose = g.nose
+            h.gone = h.gone or g.broken is not None
+            known[g] = h
+        for g, h in self.known.items():
+            if g not in known:
+                h.nose = None
+        self.known = known
+
+    def noses(self) -> list[tuple[Heard, Way]]:
+        return [(h, h.nose) for h in self.known.values() if h.nose is not None]
 
     def step(self, now: float) -> None:
         self.all = [h for h in self.all if not h.gone and now < max(h.heard, h.told) + AFTER]
