@@ -291,7 +291,7 @@ def handed(q: Held, h: Heard, listener: bool, now: float) -> None:
     q.lid = mix(q.lid, 1, see)
     q.be("woken", between(0.2, 0.4, at.here + 2.2, at.here + 2.6, t))
     if listener:
-        reach, much = between(at.held - 0.1, at.held + 0.12, at.pull + 0.05, at.here, t), 0.34
+        reach, much = between(at.held - 0.1, at.held + 0.12, at.pull + 0.05, max(at.here, at.pull + 0.25), t), 0.34
         back = between(at.pull, at.pull + 0.2, at.here, at.here + 0.2, t)
         q.x, q.tilt = q.x - 0.14 * x * back, q.tilt - 8 * x * back
         up = between(at.sits + 0.1, at.sits + 0.2, at.sits + 0.35, at.sits + 0.5, t)
