@@ -1,7 +1,8 @@
 """What stands in Wrapped's window while there is no show yet: a night in which the sessions of that week lie asleep here
 and there. Bit flies its figure eight through it, wakes each as it comes by, and they follow it. After a few rounds they
 drop off again, so it can last two seconds or a minute and may end at any moment. A week in which nothing ran has Bit
-asleep too; one that could not be read has it wondering."""
+asleep too; one that could not be read has it wondering. All of it watched already, it has the next one in its hands, and
+cannot leave it alone."""
 
 from __future__ import annotations
 
@@ -23,7 +24,8 @@ from .game import UNIT, H, Scene, W
 from .gamebit import mix, smooth
 from .pixels import DARK, GOLD, INK, QUIET
 
-READING, EMPTY, FAILED = "reading", "empty", "failed"
+READING, EMPTY, FAILED, WATCHED = "reading", "empty", "failed", "watched"
+HOLDS, SHAKES = 3.4, 1.5  # seconds it keeps the present still, and shakes it
 NIGHT: px.Tones = ("#10132e", "#232a66", "#43509c")
 TINTS = ("#4db6ac", "#a08ce0", "#e8c268", "#4fc3f7", "#d48fbd", "#5ed6a0")
 KINDS = ("claude", "codex", "agy", "claude", "agy", "codex")
@@ -90,6 +92,8 @@ class Waiting(Scene):
         if mood == EMPTY:
             px.moon(p, 236, 34, 13)
             frame = bitacts.sleep(bit.moment(now))
+        elif mood == WATCHED:
+            frame = self.guards(now)
         else:
             t = now % 5.2
             pose = bitfine.fine(bit.stand(now).pose)
@@ -100,6 +104,16 @@ class Waiting(Scene):
                 px.note(p, x, base - self.hill.at(x + 3) - 5 - (6 if n == 2 else 0), TINTS[tint])
             px.write(p, 190, floor - 52 + 1.6 * math.sin(now * 2.2), "?", 3, GOLD)
         bit.draw(p, 160, floor, frame, BIT, 1 / UNIT, 0.0, now)
+
+    @staticmethod
+    def guards(now: float) -> Frame:
+        """The next present: held, put down and shaken, and up with it again. It stays shut."""
+        t = now % (HOLDS + SHAKES + 0.6)
+        if t < HOLDS:
+            return bit.between(bitacts.gift(bit.moment(0.2)), bitacts.gift(bit.moment(0.44)), 0.5 + 0.5 * math.sin(now * 2.2))
+        if t < HOLDS + SHAKES:
+            return bitacts.gift(bit.moment(0.45 + (t - HOLDS) / SHAKES * 1.28))
+        return bitacts.gift(bit.moment(max(0.44, 0.95 - (t - HOLDS - SHAKES) / 0.6 * 0.5)))
 
     def words(self, p: QPainter, words: str, more: str) -> None:
         if px.wide(words, 2) > W - 16 and ". " in words:  # its first sentence large, the rest under it
@@ -120,7 +134,7 @@ def _waiting() -> Waiting:
     return Waiting()
 
 
-def paint(p: QPainter, now: float, words: str, more: str = "", mood: str = READING) -> None:
+def paint(p: QPainter, now: float, words: str, more: str = "", mood: str = READING, sign: str = "") -> None:
     """The whole stage, in STAGE units. now: seconds since these words are there."""
     scene = _waiting()
     p.save()
@@ -133,6 +147,8 @@ def paint(p: QPainter, now: float, words: str, more: str = "", mood: str = READI
         scene.reading(p, now)
     else:
         scene.alone(p, now, mood)
+    if sign:
+        px.board(p, 206, 84, sign)
     scene.words(p, words, more)
     if now < 0.35:  # out of the dark
         tone = QColor(DARK)

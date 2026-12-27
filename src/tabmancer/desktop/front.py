@@ -12,7 +12,7 @@ thread, then the tabs). A handover being written is never cut short: the window 
 
 The window acts once it holds the actor lock (MainWindow.mount, then Engine.seen at each look), as the terminal
 dashboard does: start_acting starts what acting runs on a timer (engine.SCHEDULE's acting ones: a newer
-tabmancer, the sessions to continue at their reset, Friday's Wrapped), the desktop notes go out while you are not
+tabmancer, the sessions to continue at their reset, the week's Wrapped), the desktop notes go out while you are not
 looking at the window, and the plan limits it reads are recorded (DashboardStore.acts). Lost to another
 dashboard, those stop and Bit says who acts. A handover queued here (h on a busy one) starts once that one
 finishes: one queued in another window is that window's (state.queued is each window's own, and actor.first_to
@@ -56,8 +56,8 @@ from .. import (
     toast,
     updates,
     whatsnew,
+    wrapdays,
     wrapped,
-    wrapstory,
 )
 from .. import viewmodel as VM
 from ..launch import Launch
@@ -506,12 +506,13 @@ class WindowFront(QObject):
         window.every("continue_due", window.engine.due)
 
     def start_wrapped(self) -> None:
-        """Friday's word on the week (Engine.wrapped): after Bit's hello, then looked for again."""
+        """The word on the week (Engine.wrapped): after Bit's hello, then looked for again."""
         self.window().every("tell_wrapped", self.tell_wrapped)
 
     def tell_wrapped(self) -> None:
         """The week is read before it is said to be ready, on a thread of its own: W then opens on it at once."""
         window = self.window()
+        window.ask_wrapped_day()
         if not window.engine.state.acts or not wrapped.due(window.engine.clock()):
             return
         if self.reading_week is None or not self.reading_week.is_alive():
@@ -520,7 +521,8 @@ class WindowFront(QObject):
 
     def read_week(self, tell: Callable[[date, str], Story]) -> None:
         try:
-            told_once(tell, wrapstory.finished(date.today()), wrapstory.WEEK)
+            for period in wrapdays.fresh(today := date.today()):
+                told_once(tell, wrapdays.last(today), period)
         finally:
             self.emit("week_read")  # not read, it is said all the same: W tells why
 
@@ -528,6 +530,18 @@ class WindowFront(QObject):
         """The week can be said to be ready (Engine.wrapped); said, Bit brings a present and opens it."""
         if self.window().engine.wrapped():
             self.window().pet.present()
+
+    def wrapped_ready(self, event: alerts.Event) -> None:
+        """The week is ready: Bit says it, and the desktop while you are elsewhere. A click on either plays it."""
+        window = self.window()
+        title, _ = event.desktop
+        window.say(event.note.words, 15, kind=bitsays.TIPS, spoken=Spoken(title, "Click here to watch it.", (), link=alerts.WRAPPED))
+        if not toast.enabled() or not window.engine.state.acts or self.looked_at():
+            return
+        if (note := getattr(window.tray, "note", None)) is not None:
+            note(title, "Click here to watch it.", window.peek_wrapped)
+        else:
+            self.send_toast(title, "tabmancer Wrapped is ready: W in the window shows it.")
 
     def stop_acting(self) -> None:
         """The lock is lost: what acting runs on a timer stops, and it no longer acts (Engine.stopped)."""

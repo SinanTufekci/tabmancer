@@ -65,7 +65,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
 )
 
 KEYS = (("n", "a new session or a team"), ("j", "to the next one that needs you"), ("/", "find by what was said in it"),
-        ("Ctrl+K", "any command by its name"), ("W", "your week as a film, new every Friday"))
+        ("Ctrl+K", "any command by its name"), ("W", "your week as a film, a new one every week"))
 STATES = (("working", "at work"), ("needs", "needs your OK"), ("asks", "asks you"), ("waiting", "your turn"), ("aside", "command runs"))
 TINTS = ("#4db6ac", "#b39ddb", "#4fc3f7", "#e8c468", "#9ccc65")
 

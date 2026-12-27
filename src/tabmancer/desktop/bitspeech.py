@@ -65,6 +65,7 @@ class Spoken:
     what: str = ""
     code: bool = False  # what is a command
     tone: str = look.TEXT  # of how they are
+    link: str = ""  # what a click on it gives, where it is about no session
 
     @property
     def words(self) -> str:
@@ -453,7 +454,7 @@ class Speech(QWidget):
         self.folding.hide()
         self.update()
         self.show()
-        if spoken is not None and spoken.whos:
+        if spoken is not None and (spoken.whos or spoken.link):
             self.touch.setGeometry(self.body().toRect().translated(whole.topLeft()))
             self.touch.show()
             if new and self.touch.on:  # other words, the pointer still there
@@ -525,6 +526,8 @@ class Speech(QWidget):
 
     def who_at(self, at: QPointF) -> str:
         """Whose face is there in the body (its session), else the first's."""
+        if self.spoken is not None and self.spoken.link:
+            return self.spoken.link
         at = at + self.body().topLeft()
         heads = self.faces_at()
         under = [who for spot, who in reversed(heads) if math.dist(spot.toTuple(), at.toTuple()) <= HEAD + 2.5]
