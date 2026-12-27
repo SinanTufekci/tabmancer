@@ -196,3 +196,13 @@ def test_w_opens_one_window(qapp, window, monkeypatch):
     assert len(open_ones) == 1
     open_ones[0].reject()
     QApplication.processEvents()
+
+
+def test_it_comes_after_the_tour(window, unasked):
+    shown = window()
+    shown._tour = SimpleNamespace(deleteLater=lambda: None)
+    shown.ask_wrapped_day()
+    assert not shown.asking_the_day()  # not over it
+    shown._tour_finished()
+    QTest.qWait(800)
+    assert shown.asking_the_day()
