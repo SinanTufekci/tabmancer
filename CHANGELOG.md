@@ -12,6 +12,8 @@
   On that day a note on the desktop says it is ready, and a click plays it. The films take turns by themselves, and with
   every fourth week your month comes too. Once you watched it, `W` says when the next one comes and asks whether you want to
   see it again. The buttons for the film, `Week` and `Month`, and the keys `T`, `1` and `2` are gone with that.
+- **Two of Wrapped's films are drawn finer.** In the sky each day has its own colour, those who worked leave clouds in theirs, and the
+  team is seen from another side each time. On the card each number flies into its row, and the room's light goes from noon to night.
 - **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
   question turns back once and waits, an answer comes back quicker with a loop, `done` bursts open over the listener, trouble
   comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and the fullest.
