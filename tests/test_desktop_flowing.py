@@ -4,7 +4,7 @@ with the map, and what is left as it was without the switch."""
 import importlib
 import math
 import os
-from itertools import pairwise
+from itertools import combinations, pairwise
 
 import pytest
 
@@ -115,9 +115,12 @@ def test_what_is_drawn_anew_holds_the_squares_that_are_drawn(space):
 def test_the_same_two_speak_one_after_the_other_and_a_flood_stays_out(space):
     for _ in range(5):
         space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api"))
-    starts = [g.start for g in space.flows.going]
-    assert len(starts) == flowing.SAME_WAY
-    assert all(b - a > pixelflow.passes("plain", 0.35) for a, b in pairwise(starts))
+    going = list(space.flows.going)
+    assert len(going) == flowing.SAME_WAY and going[-1].weight > 0.35  # what found no room makes the last one longer
+    while space.flows.going:
+        fly(space, 0.05)
+        assert space.clock.at < 200
+    assert all(b.start - a.start > pixelflow.passes("plain", 0.35) for a, b in pairwise(going))
 
 
 def test_to_all_leaves_as_one_and_others_a_moment_apart(space):
@@ -134,10 +137,10 @@ def test_to_all_leaves_as_one_and_others_a_moment_apart(space):
 
 def test_many_at_once_are_made_a_few_in_a_frame_before_any_leaves(space):
     keys = [k for k in space.space.nodes if k != G.YOU]
-    for a, b in [(a, b) for a in keys for b in keys if a != b][:11]:
+    for a, b in combinations(keys, 2):
         space.send(a, b, Spoken(a, b, "answer"))
     going, before = list(space.flows.going), 0
-    assert len(going) == 11
+    assert len(going) == 10
     while any(g.flow is None for g in going):
         fly(space, 0.016)
         ready = sum(g.flow is not None for g in going)
@@ -162,13 +165,22 @@ def test_it_goes_along_with_the_map_and_a_dragged_head(space):
     assert going.flow is flow and going.frame.boxes[0][2] > before[2]
 
 
-def test_a_head_that_goes_takes_its_messages_with_it(space):
+def test_a_head_that_closes_ends_what_comes_to_it_and_not_what_it_said(space):
     space.send("shop/lead", "shop/api")
     space.send("shop/lead", "shop/ui")
     fly(space, 0.5)
     space.space.nodes["shop/ui"].gone = space.clock.at
-    fly(space, 0.02)
-    assert [g.b for g in space.flows.going] == ["shop/api"]
+    fly(space, pixelflow.APART_IN + 0.02)
+    (going,) = space.flows.going
+    assert going.b == "shop/api" and going.frame.boxes
+    api = head(space, "shop/api")
+    space.drop("shop/lead")
+    noses = []
+    while space.flows.going:
+        fly(space, 0.016)
+        assert not space.grab().isNull()
+        noses += [going.nose] if going.nose else []
+    assert max(math.dist(a, b) for a, b in pairwise(noses)) < 20 and math.dist(noses[-1], api) < 12
 
 
 def test_with_motion_reduced_one_still_body_and_no_frames(space):
@@ -187,6 +199,10 @@ def test_with_motion_reduced_one_still_body_and_no_frames(space):
     assert not going.frame.under and not going.frame.over
     space.send("shop/lead", "shop/api")  # and it is let go with the next one
     assert [g.b for g in space.flows.going] == ["shop/api"]
+    space.clock.at += 1.0
+    space.send("shop/ui", "shop/api")  # each in its own time: this one does not hold the one before it
+    assert space.flows.rests(space.clock.at) == pytest.approx(pixelflow.STILL - 1.0)
+    space.flows.clear()
     for _ in range(flowing.AT_ONCE + 5):  # however many come, the newest is seen, and at once
         space.clock.at += 0.1
         space.send("shop/lead", "shop/api")
@@ -243,3 +259,17 @@ def test_the_heads_look_out_for_it_and_are_glad_of_it(space):
     assert x * ahead < 0 and glad == 0 and space.letters_of("shop/api", space.clock.at).way[0] * ahead < 0
     fly(space, 0.4)
     assert space.gaze_of("shop/api", space.clock.at)[2] > 0.9
+
+
+def test_on_a_small_map_a_body_is_smaller(space):
+    sides = []
+    for zoom in (1.0, 0.45):
+        space.flows.clear()
+        space.cam.s = space.aim.s = zoom
+        space.send("shop/lead", "blog/lead")
+        fly(space, 0.02)
+        space.fitting, space.cam.s, space.aim.s = False, zoom, zoom
+        fly(space, 0.7)
+        (going,) = space.flows.going
+        sides.append(max(q.side for q in (*going.frame.under, *going.frame.over)))
+    assert sides[1] < 0.75 * sides[0]

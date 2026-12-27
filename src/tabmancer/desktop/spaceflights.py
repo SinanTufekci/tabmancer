@@ -41,7 +41,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from . import faces, flowing, jobgear, look, pixelflow, poses, spacepixels
+from . import faces, flowing, jobgear, look, poses, spacepixels
 from .paint import clamp, ease_out, mixed, tinted
 from .spacemessages import Spoken, pair
 from .teamgraph import (
@@ -491,10 +491,16 @@ class Flights:
         """A message as a body of squares: seen where the space is, else only told of."""
         going = self.flows.send(a, b, said, now) if self.flows is not None and self.can_move() else None
         if going is not None and not self.lively():
-            self.unlit.start(int(pixelflow.STILL * 1000) + 30)
-            self.redraw()
+            self.put_out()
         self.tell_mail(a, b, going)
         self.wake(physics=False)
+
+    def put_out(self) -> None:
+        """Calm: a lit link and a still body go back to nothing, each in its time."""
+        rests = self.flows.rests(self.now()) if self.flows is not None else None
+        if rests is not None:
+            self.unlit.start(int(rests * 1000) + 30)
+        self.redraw()
 
     def tell_mail(self, a: str, b: str, flying: Flight | UserShot | flowing.Going | None = None) -> None:
         """A message leaving, for whoever listens (on_mail)."""

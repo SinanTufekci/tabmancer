@@ -102,19 +102,21 @@ def pictures() -> dict[str, Picture]:
     return out
 
 
-def cell_at(ratio: float) -> float:
+def cell_at(ratio: float, scale: float = 1.0) -> float:
     """A picture's squares lie on whole pixels of the screen, all alike: at 125 % they are 4 of them, so 3.2 of ours."""
-    return max(1, whole(CELL * ratio)) / ratio
+    return max(1, whole(CELL * scale * ratio)) / ratio
 
 
 def stamp(name: str, x: float, y: float, colour: str, *, t: float = 0.0, frame: int | None = None, flip: bool = False,
-          built: float = 1.0, home: Callable[[int], Spot] | None = None, fall: float = 0.0, ratio: float = 1.0) -> list[Square]:
+          built: float = 1.0, home: Callable[[int], Spot] | None = None, fall: float = 0.0, ratio: float = 1.0,
+          scale: float = 1.0) -> list[Square]:
     """A picture on the place (x, y). built: how much of it is, 0 to 1, its squares coming from `home`, from below first;
-    fall: how far it has fallen apart; frame: which one, else by the time t; ratio: the screen's pixels in one of ours."""
+    fall: how far it has fallen apart; frame: which one, else by the time t; ratio: the screen's pixels in one of ours; scale: of all of it, on a
+    small map."""
     picture = pictures()[name]
     if built <= 0 or fall >= 1:
         return []
-    cell, n, way = cell_at(ratio), len(picture.bits), -1 if flip else 1
+    cell, n, way = cell_at(ratio, scale), len(picture.bits), -1 if flip else 1
     shown = (math.floor(t * picture.fps) if frame is None else frame) % picture.frames
     x0, y0 = whole(x * ratio) / ratio, whole(y * ratio) / ratio  # all of it on whole pixels: it stays neat as it moves
     out = []
@@ -129,8 +131,8 @@ def stamp(name: str, x: float, y: float, colour: str, *, t: float = 0.0, frame: 
             px, py, side = mix(hx, px, u) + turn * 0.6, mix(hy, py, u) - abs(turn) * 0.7, cell * mix(0.55, 1, u)
         if fall > 0:
             gone = clamp(fall * 1.35 - far * 0.35)
-            px += (first - 0.5) * 46 * gone * way + 3 * math.sin(gone * 7 + 9 * far)
-            py += -16 * (0.4 + far) * gone + 34 * gone * gone
+            px += scale * (first - 0.5) * 46 * gone * way + 3 * math.sin(gone * 7 + 9 * far)
+            py += scale * (34 * gone * gone - 16 * (0.4 + far) * gone)
             side = cell * ((1 - gone) / 0.45 if gone > 0.55 else 1)
             if side < 0.4:
                 continue

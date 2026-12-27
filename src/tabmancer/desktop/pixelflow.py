@@ -436,6 +436,23 @@ def _box(squares: Sequence[Square]) -> list[tuple[float, float, float, float]]:
     return [(min(xs) - CELL, min(ys) - CELL, max(xs) + CELL, max(ys) + CELL)]
 
 
+APART_IN = 0.35  # seconds
+
+
+def apart(frame: Frame, t: float) -> Frame:
+    """What is left of a body whose listener is gone, t seconds after: its squares drift off and shrink, none at once."""
+    u, out = clamp(t / APART_IN), []
+    for squares in (frame.under, frame.over):
+        left = []
+        for i, (x, y, side, ink) in enumerate(squares):
+            h, g = chance(i * 3 + 1), chance(i * 3 + 2)
+            size = side * clamp((1 - u) / (0.35 + 0.65 * h))
+            if size > 0.5:
+                left.append(Square(x + (g - 0.5) * 26 * u, y - 9 * h * u + 20 * u * u, size, ink))
+        out.append(left)
+    return Frame(out[0], out[1], _box([*out[0], *out[1]]))
+
+
 class Flow:
     """One message on its way. All places are the screen's as it was when this was made."""
 
@@ -565,11 +582,12 @@ class Flow:
     # --- a moment of it ---
 
     def frame(self, now: float, view: tuple[float, float, float] = AS_IT_WAS,
-              pull: tuple[Spot, Spot] = ((0.0, 0.0), (0.0, 0.0)), ratio: float = 1.0) -> Frame:
+              pull: tuple[Spot, Spot] = ((0.0, 0.0), (0.0, 0.0)), ratio: float = 1.0,
+              size: float = 1.0) -> Frame:
         """Its squares now. view: how the map went since it was made; pull: how far its two heads were dragged since then;
-        ratio: the screen's pixels in one of ours.
+        ratio: the screen's pixels in one of ours; size: of a square and the body, on a small map.
         Asked again for the same moment it is the same frame: once for what to draw anew, once for drawing it."""
-        key = now, view, pull, ratio
+        key = now, view, pull, ratio, size
         if self._last[0] == key:
             return self._last[1]
         under: list[Square] = []
@@ -580,22 +598,22 @@ class Flow:
             if 0.0 <= t < STILL:
                 b = self.bodies[0]  # as it is with its middle half way
                 half = b.path.out + (b.path.seconds - b.path.out - b.path.into) / 2
-                self._squares(b, b.out + half + b.lasts / 2, view, pull, ratio, under, over)
+                self._squares(b, b.out + half + b.lasts / 2, view, pull, ratio, size, under, over)
                 boxes = _box([*under, *over])
         else:
             for b in self.bodies:
                 if b.out < t < b.end:
                     m, n = len(under), len(over)
-                    self._squares(b, t, view, pull, ratio, under, over)
+                    self._squares(b, t, view, pull, ratio, size, under, over)
                     boxes += _box(under[m:] + over[n:])
         self._last = key, Frame(under, over, boxes)
         return self._last[1]
 
     def _squares(self, b: Body, now: float, view: tuple[float, float, float], pull: tuple[Spot, Spot],
-                 ratio: float, under: list[Square], over: list[Square]) -> None:
+                 ratio: float, scale: float, under: list[Square], over: list[Square]) -> None:
         """The body is laid over a raster that glides with its nose, so its front never flickers; a square at its edge is
         the smaller the less of it is covered, so none pops."""
-        path, t0, lasts = b.path, now - b.out, b.lasts
+        path, t0, lasts, cell = b.path, now - b.out, b.lasts, CELL * scale
         zoom, vx, vy = view
         (ax, ay), (bx, by) = pull
         ends = path.seconds
@@ -609,7 +627,7 @@ class Flow:
             s = clamp(row[8])
             return row[0] * zoom + vx + ax + (bx - ax) * s, row[1] * zoom + vy + ay + (by - ay) * s, row, k
 
-        broad = (BROAD_OWN if self.own else BROAD) * 1.08 * min(1.1, math.sqrt(b.weight) * 1.03) * mix(0.9, 1.06, self.weight)
+        broad = (BROAD_OWN if self.own else BROAD) * scale * 1.08 * min(1.1, math.sqrt(b.weight) * 1.03) * mix(0.9, 1.06, self.weight)
         seed = self.seed * TAU + b.n * 1.7
         ox, oy, _, _ = place(t0)
         come, go = 1 / min(0.34, path.out * 0.9), 1 / min(0.40, path.into * 0.8)
@@ -620,7 +638,7 @@ class Flow:
         deepest: dict[int, float] = {}
         whose: dict[int, int] = {}
         spine: list[tuple] = []
-        least, most = lasts / LEAST, CELL * LAID / zoom
+        least, most = lasts / LEAST, cell * LAID / zoom
         lag, step = max(0.0, t0 - ends), 0.0
         while lag <= lasts and lag <= t0:
             t = t0 - lag
@@ -648,7 +666,7 @@ class Flow:
             w *= clamp(min(t / 0.06, (ends - t) / 0.07))
             if w < 0.4:
                 continue
-            wave = (0.5 + 2.6 * along) * (1 - ball) * math.sin(TAU * (along * lasts * 2 - now * 2.1) + seed)
+            wave = scale * (0.5 + 2.6 * along) * (1 - ball) * math.sin(TAU * (along * lasts * 2 - now * 2.1) + seed)
             x -= dy * wave
             y += dx * wave
             if ball > 0:  # it mills about
@@ -658,9 +676,9 @@ class Flow:
             band = math.sin(TAU * (along * 1.5 - now * 1.15) + seed) * 0.42
             mine = len(spine)
             spine.append((y, w, here, band, self.inks[round(HUES * smooth((s - 0.2) / 0.6))], round(light * 4), befores[k]))
-            reach = w + 0.5 * CELL
-            gx, gy = (x - ox) / CELL, (y - oy) / CELL
-            far = reach / CELL
+            reach = w + 0.5 * cell
+            gx, gy = (x - ox) / cell, (y - oy) / cell
+            far = reach / cell
             for j in range(math.ceil(gy - far), math.floor(gy + far) + 1):
                 e = (j - gy) * (j - gy)
                 span = far * far - e
@@ -688,12 +706,12 @@ class Flow:
                 size *= smooth(built)
             if size < 0.2:
                 continue
-            py = oy + j * CELL
+            py = oy + j * cell
             up = (y - py) / w
             up = 1.0 if up > 1 else max(up, -1.0)
             lit, edge = up * 0.75 + band, deep < 1.4
             tone = 0 if edge and up > 0.35 else 1 if lit > 0.32 else 2 if lit > -0.42 and not (edge and up < -0.3) else 3
-            (over if before_it else under).append(Square(ox + g * CELL, py, SIDE * (0.35 + 0.65 * size), inks[light, tone]))
+            (over if before_it else under).append(Square(ox + g * cell, py, SIDE * scale * (0.35 + 0.65 * size), inks[light, tone]))
         # Single ones: they hop out of its back on the way, and are all of it when it bursts.
         many = round(104 * b.weight * (1.118 if self.own else 1.0) / self.many**0.25)
         opened = any(rows[i][6] > 0.02 for i in range(lo, hi + 1))
@@ -706,14 +724,14 @@ class Flow:
             loose, e = row[6], chance(i * 3 + 2)
             h, g = chance(i * 3 + 1), chance(i * 3 + 3)
             if loose > 0.02:
-                far, a = 30 * loose * math.sqrt(0.15 + 0.85 * h), e * TAU + now * 0.8
+                far, a = 30 * scale * loose * math.sqrt(0.15 + 0.85 * h), e * TAU + now * 0.8
                 x += math.cos(a) * far
-                y += math.sin(a) * far * 0.85 - 4 * loose
+                y += math.sin(a) * far * 0.85 - 4 * scale * loose
                 size = smooth(loose * 4) * mix(0.7, 1.1, g)
             elif i % 11 == 0:
                 j = (now * (1 + 0.8 * e) + g * 5) % 1
-                x -= row[2] * 8 * j
-                y -= (6 + 11 * h) * 4 * j * (1 - j) + broad * 0.5
+                x -= row[2] * 8 * scale * j
+                y -= (6 + 11 * h) * scale * 4 * j * (1 - j) + broad * 0.5
                 size = 4 * j * (1 - j) * smooth(row[4] * zoom / 60) * 0.85 * clamp(min(t, ends - t) / 0.15)
                 if forms:
                     size *= 1 - max(form.takes(t0) for form in forms)
@@ -721,11 +739,12 @@ class Flow:
                 continue
             if size > 0.25:
                 ink = self.inks[round(HUES * smooth((row[8] - 0.2) / 0.6))][round(row[7] * 4), i % 3]
-                (over if path.over[k] else under).append(Square(x, y, SIDE * min(1.1, size), ink))
+                (over if path.over[k] else under).append(Square(x, y, SIDE * scale * min(1.1, size), ink))
         for form in forms:
-            under += self._form(form, b, t0, place, ratio)
+            under += self._form(form, b, t0, place, ratio, scale)
 
-    def _form(self, form: Form, b: Body, t: float, place: Callable[[float], tuple], ratio: float) -> list[Square]:
+    def _form(self, form: Form, b: Body, t: float, place: Callable[[float], tuple], ratio: float,
+              scale: float) -> list[Square]:
         """The picture a body is just then."""
         late = t - form.stop
         built, fall = clamp((t - form.start) / form.rise), 0.0
@@ -738,7 +757,7 @@ class Flow:
             return []
         x, y, row, _ = place(t if form.at is None else form.at)
         into = place(b.path.seconds)[:2]
-        broad = (BROAD_OWN if self.own else BROAD) * 0.8
+        broad = (BROAD_OWN if self.own else BROAD) * scale * 0.8
 
         def home(i: int) -> Spot:  # each square has its own place in the body
             if form.end == "in" and late > 0:
@@ -747,8 +766,8 @@ class Flow:
             aside = broad * (2 * chance(i * 29 + 1) - 1)
             return hx - r[3] * aside, hy + r[2] * aside
 
-        return stamp(form.pic, x + form.dx, y - form.up(t), self.colours[round(HUES * smooth((row[8] - 0.2) / 0.6))], t=t,
-                     frame=None if form.frame is None else form.frame(t), built=built, home=home, fall=fall, ratio=ratio,
+        return stamp(form.pic, x + form.dx * scale, y - form.up(t) * scale, self.colours[round(HUES * smooth((row[8] - 0.2) / 0.6))], t=t,
+                     frame=None if form.frame is None else form.frame(t), built=built, home=home, fall=fall, ratio=ratio, scale=scale,
                      flip=self.line.rows[-1][0] < self.line.rows[0][0] if form.flip is None else form.flip)
 
 

@@ -714,7 +714,7 @@ class GraphSpace(Flights, QWidget):
         self.frames.timeout.connect(self.on_frame)
         self.unlit = QTimer(self)  # calm: a link lit by a message goes back after LIT_SECONDS
         self.unlit.setSingleShot(True)
-        self.unlit.timeout.connect(self.redraw)
+        self.unlit.timeout.connect(self.put_out)
         self.unsaid = QTimer(self)  # calm, no motion: an answered question's bubble goes
         self.unsaid.setSingleShot(True)
         self.unsaid.timeout.connect(self.redraw)
