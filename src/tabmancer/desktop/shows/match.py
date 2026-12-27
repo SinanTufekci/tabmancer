@@ -91,6 +91,7 @@ class Match:
         self.stars = tuple(self._star(k) for k in range(len(story.steps)))
         self.text = self._text()
         self.guards = self._guards()
+        self.cup = not self.before or not story.tokens or (story.tokens > self.before and human(story.tokens) != human(self.before))
         self.lights = [k for k, one in enumerate(story.cast) if one.back][:min(6, story.back)]
         self.scenes = self._scenes()
         self.stops = tuple(scene.stop for scene in self.scenes)
@@ -271,14 +272,14 @@ class Match:
             u = t - 0.3 - 0.12 * (n - 1 - i)
             if u < -0.25:
                 continue
-            r = 40 if s.cast[i].lead else 35
-            y -= 14
+            r = 36 if s.cast[i].lead else 35
+            y -= 5 if s.cast[i].lead else 14  # its cap wants room under the words of who is over it
             box(p, x - r * 0.8, y + r - 2, r * 1.6, 8, tone(kit.SHADE, 150))
             kit.head(p, x, y - 300 * fall(u + 0.25, 0.25), r, self.who[i], now, glad=ease((t - 0.4 - 0.12 * n) / 0.2) if i < 3 else 0,
                      turn=5 * math.sin(now * 3 + i))
             puffs(p, x, y + r, r, u / 0.4, "#bfe3c4", 4)
             if u > 0.1:
-                self._label(p, x, y + r + 26, i)
+                self._label(p, x, y + r + 22, i)
         box(p, 0, 0, 176, H, INK)
         box(p, 176, 0, 6, H, US)
         pix(p, 88, 40, "LINE", 6, GOLD, "c")
@@ -326,7 +327,7 @@ class Match:
         ax, bx, jump = 270 + 130 * ease(t / 2.6), 640 + 110 * ease(t / 2.6), 34 * abs(math.sin(now * 7)) * glad
         looks = 1 if k % 2 else -1
         waits = t < shot
-        for i, (x, y) in enumerate(((770 + 60 * math.sin(now), 470), (560, 690))):  # they only turn their heads after it
+        for i, (x, y) in enumerate(((860 + 30 * math.sin(now), 440), (560, 690))):  # they only turn their heads after it
             player(p, x, y, 36, self.rivals[i], now, run=0.4 if waits else 0, turn=8 * looks if waits else 0, gaze=(looks * 0.9, 0.2) if waits else (1, 0),
                    state="working" if waits else "idle")
         leaps = arc((t - shot - 0.16) / 0.5)
@@ -394,12 +395,12 @@ class Match:
             pix(p, 300, 412, f"+{s.back}", 6, "#7be08a", "c", most=140)
         if since > 0.55:
             when = s.back_at
-            day = "" if when is None else f"{when.day} {MONTHS[when.month - 1]}, " if self.month else f"{DAYS[when.weekday()]}, "
+            day = "" if when is None else f"{when.day} {MONTHS[when.month - 1]}" if self.month else DAYS[when.weekday()]
             one = "session" if s.back == 1 else "sessions"
             words = f"{one} came back after the restart" if dark else f"{one} opened again"
             with held(p):
                 p.translate(0, -330 * fall(since - 0.55, 0.28))
-                kit.plate(p, 640, 112, f"{s.back:,}", f"{day}{when:%H:%M}: {words}" if when else words)
+                kit.plate(p, 640, 112, f"{s.back:,}", f"{words}, {day} {when:%H:%M}" if when else words)
         self._tag(p, "back", t)
 
     def _comes_back(self, p: QPainter, since: float, now: float) -> None:
@@ -584,16 +585,20 @@ class Match:
         crowd(p, now, W, 0.8, 0, 0, 13)
         pitch(p, W, H, self.text, now, 0, 470, 1 - part(t, 1.5, 2.0))
         self._stage(p, 330, 662, 1.0, t, now)
-        kit.confetti(p, t - 1.0, W, 470 + 250)
+        if self.cup:
+            kit.confetti(p, t - 1.0, W, 470 + 250)
         with held(p):
             p.translate(720 * (1 - out(part(t, 0.3, 0.7))), 0)
             self._panel(p, 640, 46, 596, 1.0, out(part(t, 0.6, 1.5)), t > 1.5)
         u = t - 1.4
         if u > 0 and self.who:  # else it stands up there already
-            bit(p, mix(1400, 1060, out(u / 0.7)), 660, 3.0, walk(u, -1) if u < 0.7 else cheer(now), shadow=True)
+            bit(p, mix(1400, 1060, out(u / 0.7)), 660, 3.0, walk(u, -1) if u < 0.7 else cheer(now) if self.cup else stand(now, left=up(0)), shadow=True)
 
     def _stage(self, p: QPainter, x: float, foot: float, k: float, t: float, now: float) -> None:
-        """The three who did most, or as many as there were, and the cup; nobody known: Bit takes it."""
+        """The three who did most, or as many as there were; nobody known: Bit. The cup is there only where it was won,
+        else the first of them keeps the ball up for the rematch, and all look at it."""
+        won, beat = self.cup, now * 1.5 % 1
+        up_, ball = 4 * beat * (1 - beat), part(t, 0.9, 1.2)
         with held(p):
             p.translate(x, foot)
             p.scale(k, k)
@@ -601,17 +606,24 @@ class Match:
                 rise = 200 * (1 - over(part(t, 0.1, 0.5)))
                 if i < len(self.who):
                     kit.podium(p, at, 0, 150, high, i + 1, rise)
-                    player(p, at, rise - high, 42, self.who[i], now, high=hop(now, i), glad=1)
+                    player(p, at, rise - high, 42, self.who[i], now, high=hop(now, i) if won else 0, glad=float(won),
+                           gaze=(0, 0) if won else ((1 if at < 0 else -1) * 0.8, -0.4 - 0.5 * up_))
             rise = 260 * (1 - over(part(t, 0.25, 0.7)))
             kit.podium(p, 0, 0, 184, 140, 1, rise)
             lift = over(part(t, 1.0, 1.35))
             sway = 10 * math.sin(now * 5)
-            if self.who:
+            if not self.who:
+                bit(p, 0, rise - 140, 3.0, cheer(now) if won else stand(now))
+            elif won:
                 player(p, 0, rise - 140, 66, self.who[0], now, high=10 * abs(math.sin(now * 5)), glad=1, turn=4 * math.sin(now * 5))
             else:
-                bit(p, 0, rise - 140, 3.0, cheer(now))
-            if t > 0.95:
-                kit.cup(p, 0, (-338 if self.who else -276) - 40 * lift + sway, 9 * min(1.0, 0.4 + lift * 0.6))
+                nods = 9 * max(0.0, 1 - min(beat, 1 - beat) / 0.16)
+                player(p, 0, rise - 140, 66, self.who[0], now, high=nods, gaze=(0, -1))
+            over_ = -(338 if self.who else 276)
+            if won and t > 0.95:
+                kit.cup(p, 0, over_ - 40 * lift + sway, 9 * min(1.0, 0.4 + lift * 0.6))
+            elif not won and ball:
+                kit.ball(p, 6 * math.sin(now * 2.1), over_ + 18 - 74 * up_ - 260 * (1 - ball), now * 5, 5.4)
 
     def _panel(self, p: QPainter, x: float, y: float, w: float, k: float, much: float = 1.0, said: bool = True) -> None:
         """Full time: the score, what it comes to, and the title the week has earned."""
@@ -683,11 +695,12 @@ class Match:
         box(p, 0, 574, w, 5, kit.LINE)
         box(p, 0, h - 62, w, 62, INK)
         self._stage(p, 356 if self.who else 428, 806, 1.12, 9, now)
-        kit.confetti(p, 2.0, w, h, 110)
+        if self.cup:
+            kit.confetti(p, 2.0, w, h, 110)
         self._panel(p, 800, 52, 744, 1.18)
         self._tiles(p, 800, 600, 744, 1.0, 2)
         if self.who:
-            bit(p, 716, 822, 2.6, cheer(0.05), shadow=True)
+            bit(p, 716, 822, 2.6, cheer(0.05) if self.cup else stand(0.05, left=up(0)), shadow=True)
         self._said(p, 56, 880, 1.0, 700)
 
     def tall(self, p: QPainter) -> None:
@@ -700,10 +713,11 @@ class Match:
         box(p, 60, 84, w - 120, 104, INK)
         pix(p, w / 2, 110, f"MATCH OF THE {self.word.upper()}", 7.4, GOLD, "c", most=w - 180)
         self._stage(p, 444 if self.who else w / 2, 1444, 1.5, 9, now)
-        kit.confetti(p, 2.0, w, h, 150)
+        if self.cup:
+            kit.confetti(p, 2.0, w, h, 150)
         self._panel(p, 60, 212, w - 120, 1.56)
         self._tiles(p, 60, 1510, w - 120, 1.32, 2)
         if self.who:
-            bit(p, 946, 1474, 3.6, cheer(0.05), shadow=True)
+            bit(p, 946, 1474, 3.6, cheer(0.05) if self.cup else stand(0.05, left=up(0)), shadow=True)
         box(p, 0, h - 96, w, 96, INK)
         self._said(p, 60, 1886, 1.3, 620)

@@ -187,6 +187,19 @@ def test_a_draw_and_a_week_far_ahead():
     assert Match(replace(demo.week(), before=1_000))._result() == "62.4M tokens ahead of last week"
 
 
+def test_the_cup_is_only_where_it_was_won(monkeypatch):
+    lifted = []
+    real = matchkit.cup
+    monkeypatch.setattr(matchkit, "cup", lambda *args: lifted.append(args) or real(*args))
+    for story, won in ((demo.week(), True), (first(), True), (short(), False), (replace(demo.week(), before=62_410_000), False)):
+        lifted.clear()
+        show = Match(story)
+        at(show, show.stops[-1])
+        drawn(show.post, POST, 0.2)
+        drawn(show.tall, TALL, 0.2)
+        assert len(lifted) == (3 if won else 0) and show.cup is won
+
+
 def test_no_name_is_said_while_names_are_off_and_none_too_long(monkeypatch):
     long = "the-quick-brown-fox-jumps-over-the-lazy-dog"
     story = replace(demo.week(), cast=tuple(replace(one, name=long) for one in demo.week().cast))
