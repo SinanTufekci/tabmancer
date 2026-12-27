@@ -61,6 +61,25 @@ class Spoken(NamedTuple):
     nth: int = 0
     kept: bool = False  # done, and in git
     fits: bool = False  # the answer to a question that was asked
+    own: str = ""  # yours, on an occasion of its own (pixelown): "thanks", "many", "answer", "ok"
+
+
+def yours(key: str, words: str, many: int = 1, nth: int = 0) -> Spoken:
+    """A message of yours to a dot; many: the same words went to so many at once, and which of them this is."""
+    own = "many" if many > 1 else "thanks" if messagekind.is_thanks(words) else ""
+    return Spoken(YOU, key, "own", weighs(len(words)) if words else 0.35, many, nth, own=own)
+
+
+def together(out: list[Spoken], words: dict[int, str]) -> list[Spoken]:
+    """Yours with the same words to several (words: of those in out, by their place): one message to all of them."""
+    said: dict[str, dict[str, int]] = {}
+    for i, text in words.items():
+        said.setdefault(text, {}).setdefault(out[i].b, i)
+    for places in said.values():
+        if len(places) > 1:
+            for nth, i in enumerate(places.values()):
+                out[i] = out[i]._replace(many=len(places), nth=nth, own="many")
+    return out
 
 
 JUST_KEPT = 900.0  # seconds: a commit this long before its session says "done" is that work's
@@ -194,6 +213,7 @@ class Messages:
     def said(self, snap: DashSnapshot, members: list[Member], now: float | None = None) -> list[Spoken]:
         names, now = Names(snap, members), time.time() if now is None else now
         out: list[Spoken] = []
+        yours_to: dict[int, str] = {}  # your words in it, by their place
         # The teams known first: a message of theirs is not lost to the first look at the other team it is in.
         for team, own, said in sorted(all_said(snap), key=lambda told: told[0] not in self.seen):
             short = (len(said), said[-1].at, said[-1].sender, said[-1].receiver, said[-1].text) if said else (0,)
@@ -233,12 +253,18 @@ class Messages:
                         self.meant(names, team, m, snap, members)
                     continue
                 if not self.known(names, team, m, told.ever):
-                    out.extend(self.meant(names, team, m, snap, members))
+                    new = self.meant(names, team, m, snap, members)
+                    if len(new) == 1 and new[0].a == YOU:
+                        yours_to[len(out)] = m.text
+                    out.extend(new)
         for gone in set(self.seen) - set(snap.team_states) - {LONE}:
             del self.seen[gone]
             self.looked.pop(gone, None)
             self.in_team.pop(gone, None)
-        return out + self.prompts(snap, members)
+        for said, words in self.prompts(snap, members):
+            yours_to[len(out)] = words
+            out.append(said)
+        return together(out, yours_to)
 
     def meant(self, names: Names, team: str, m: Message, snap: DashSnapshot, members: list[Member]) -> list[Spoken]:
         """What a message is, to each it goes to."""
@@ -246,6 +272,9 @@ class Messages:
         if not ends:
             return []
         a, b = ends[0]
+        if a == YOU:
+            self.talks.hear(a, f"{team}/*" if to_all else b, m.at.timestamp(), m.text, m.summary, to_all=to_all)
+            return [yours(b, m.text, len(ends), nth) for nth, (_, b) in enumerate(ends)]
         fits = not to_all and self.talks.last.get((b, a), (0.0, ""))[1] == messagekind.QUESTION
         what = self.talks.hear(a, f"{team}/*" if to_all else b, m.at.timestamp(), m.text, m.summary, to_all=to_all)
         weight = weighs(len(m.text), what.kind)
@@ -276,8 +305,8 @@ class Messages:
             to = [names.key(team, m.receiver)]
         return [(a, b) for b in to if b is not None and b != a]
 
-    def prompts(self, snap: DashSnapshot, members: list[Member]) -> list[Spoken]:
-        """Your new prompts to the open sessions no team's list tells of."""
+    def prompts(self, snap: DashSnapshot, members: list[Member]) -> list[tuple[Spoken, str]]:
+        """Your new prompts to the open sessions no team's list tells of, and their words."""
         out = []
         sessions = getattr(snap, "sessions", None) or {}
         told: set[str] = set()
@@ -291,7 +320,7 @@ class Messages:
             before = self.seen_lone.get(m.session)
             self.seen_lone[m.session] = prompt
             if before is not None and prompt and prompt != before:
-                out.append(Spoken(YOU, m.key, "own", weighs(len(prompt))))
+                out.append((yours(m.key, prompt), prompt))
         for gone in set(self.seen_lone) - told:
             del self.seen_lone[gone]
         return out

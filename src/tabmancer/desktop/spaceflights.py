@@ -8,6 +8,8 @@ Yours is made of squares (spacepixels): your dot goes to pieces, they put a smal
 receiver's head and drop into it. An answer to its question is a tick that drops into the question's bubble
 (answer). Yours are drawn over everything, words too (draw_yours). A receiver out of the open sky, or under a panel:
 the picture stands at the sky's edge nearest to it and drops its way.
+That is so with TABMANCER_FLOW=0, and for answers with motion reduced or special ones off; else all of yours are bodies
+of squares too, and pixelown has how each goes (goes, mark_of, unwound).
 Mail nobody read yet stays as a small letter at its dot (set_mail), in every motion setting. Calm: nothing
 travels: the way of a message lights and its receiver has a still ring for a moment, your picture comes up over the
 head and drops in; no motion: nothing.
@@ -41,9 +43,10 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from . import faces, flowing, jobgear, look, pixelheads, poses, reacts, spacepixels
+from . import faces, flowing, jobgear, look, pixelflow, pixelheads, pixelown, poses, reacts, spacepixels
 from .paint import clamp, ease_out, mixed, tinted
-from .spacemessages import Spoken, pair
+from .pixelflow import weighs
+from .spacemessages import Spoken, pair, yours
 from .teamgraph import (
     GLOW_SECONDS,
     LIT_SECONDS,
@@ -319,10 +322,13 @@ class Answered:
     words: str  # yours, "" when they are not known
     lands: float
     folds: bool = True  # else it only goes (calm, no motion)
+    says: float = TOLD_FOR  # seconds
+    signed: float = 0.0  # from when after it the tick stands in it: till then there is no sign, yours is over it
+    going: flowing.Going | None = None  # your answer on its way: lands is known once its own way is
 
     @property
     def leaves(self) -> float:
-        return self.lands + TOLD_FOR
+        return self.lands + self.says
 
     @property
     def over(self) -> float:
@@ -587,8 +593,14 @@ class Flights:
     def letter_half(self) -> float:
         return max(LETTER, LETTER_LEAST / max(0.05, self.cam.s))
 
-    def shoot_to_session(self, session_id: str, colour: str = "") -> bool:
-        """Your message to a session, sent from here: it leaves at once. `colour`: its link's when many fly already."""
+    def shoot_to_many(self, sessions: list[str], colour: str = "", words: str = "") -> None:
+        """One message of yours to all of these at once."""
+        for nth, session_id in enumerate(sessions):
+            self.shoot_to_session(session_id, colour, words, len(sessions), nth)
+
+    def shoot_to_session(self, session_id: str, colour: str = "", words: str = "", many: int = 1, nth: int = 0) -> bool:
+        """Your message to a session, sent from here: it leaves at once. `colour`: its link's when many fly already;
+        words: how it goes is told from them (pixelown), and nothing of them is kept."""
         if not session_id or self.mode == "off":
             return False
         target = next((n for n in self.space.alive() if n.session == session_id), None)
@@ -597,7 +609,7 @@ class Flights:
         now = self.now()
         self._last_user_shot[target.key] = now
         self._shots_owed.setdefault(target.key, []).append(now)
-        self._launch_user_shot(target, colour or look.accent(), now)
+        self._launch_user_shot(target, colour or look.accent(), now, said=yours(target.key, words, many, nth))
         return True
 
     def _launch_user_shot(self, target: Node, colour: str, now: float, kind: str = "",
@@ -646,6 +658,12 @@ class Flights:
         n, now = self.space.nodes.get(key), self.now()
         if n is None or n.gone is not None:
             return
+        going = self.goes(key, kind, words, now) if kind != "refused" else None
+        if going is not None:
+            if kind == "answer" and key in self.bubbles:
+                self.answered[key] = Answered(words, math.inf, says=pixelown.SAYS, signed=pixelown.DROPS + 0.12, going=going)
+            self.redraw()
+            return
         shot = self._launch_user_shot(n, look.accent(), now, kind) if self.mode != "off" else None
         if kind != "answer" or key not in self.bubbles or not self.can_move():
             return
@@ -654,11 +672,71 @@ class Flights:
             self.unsaid.start(int((said.over - now) * 1000) + 30)
         self.redraw()
 
+    def goes(self, key: str, kind: str, words: str, now: float) -> flowing.Going | None:
+        """Your answer or your OK as a body of squares; None: a tick as before (calm, those turned off, no room)."""
+        if self.flows is None or not self.can_move() or not self.lively() or not flowing.specials_on():
+            return None
+        return self.flows.send(YOU, key, Spoken(YOU, key, "own", weighs(len(words)), own="answer" if kind == "answer" else "ok"), now)
+
+    def answers_come(self, now: float) -> None:
+        """When each of your answers is at its bubble, as soon as its own way is known; from then the bubble says it."""
+        for said in self.answered.values():
+            if (going := said.going) is None:
+                continue
+            if going.flow is not None and going.broken is None:
+                said.lands = going.flow.lands
+            elif self.flows is None or going not in self.flows.going:  # it was not seen on its way
+                said.lands = min(said.lands, now)
+            if now >= said.lands:
+                said.going, self.cache = None, None
+
+    def mark_of(self, g: flowing.Going) -> Point | None:
+        """The place of its own a message of yours goes by, from its receiver's middle on the screen: the top of the
+        bubble it answers, the bar before one that waited, where one word to several opens."""
+        n = self.space.nodes[g.b]
+        spot, r = self.to_screen(n.x, n.y), n.radius * self.cam.s
+        if g.special == "own.answer" and (bubble := self.bubbles.get(g.b)) is not None:
+            return bubble.box.left() + 10.0 - spot.x(), bubble.box.top() - 4.0 - spot.y()
+        if g.special == "own.ok":  # clear of the words under it
+            way = self.way_of(g.a, g.b)
+            words = self.scenes.stage.words(g.b)
+            if len(way) < 2 or words is None:
+                return None
+            line, far = pixelflow.Line([(q.x(), q.y()) for q in (self.to_screen(x, y) for x, y in way)]), r + pixelown.BEFORE
+            left, top, right, bottom = words
+            while far < line.long - 40:
+                x, y = line.at(line.long - far)[:2]
+                if not (left - 16 < x < right + 16 and top - 16 < y < bottom + 16):
+                    break
+                far += 3
+            return x - spot.x(), y - spot.y()
+        if g.special.startswith("own.many"):
+            you = self.space.nodes.get(YOU)
+            heads = [(at.x(), at.y(), o.radius * self.cam.s) for e in self.flows.going if e.turn == g.turn
+                     and (o := self.space.nodes.get(e.b)) is not None for at in (self.to_screen(o.x, o.y),)]
+            foot = QPointF(self.width() / 2, max(24.0, self.view_height() - 28.0)) if you is None else self.to_screen(you.x, you.y)
+            x, y = pixelown.burst_spot((foot.x(), foot.y()), heads)
+            return x - spot.x(), y - spot.y()
+        return None
+
+    def unwound(self, now: float) -> list[pixelflow.Flow]:
+        """The messages your ring is in pieces for."""
+        return [] if self.flows is None else [flow for g, flow in self.flows.moving() if g.a == YOU and pixelown.apart(flow, now)]
+
+    def draw_unwound(self, p: QPainter, n: Node, flows: list[pixelflow.Flow], now: float) -> None:
+        """You while your ring is in pieces."""
+        spot, scale = self.to_screen(n.x, n.y), self.flows.size()
+        squares, middle = pixelown.ring_of(flows, (spot.x(), spot.y()), n.radius * self.cam.s, now, scale)
+        faces.you(p, QPointF(n.x, n.y), n.radius, 255.0 * n.shade, ring=False, middle=middle)
+        pixelflow.paint(p, squares)
+
     def spring(self, now: float) -> None:
         """The dots your squares move are drawn anew each frame, the rest stay as they stand. All of them till the last
         one is still: the still picture is made again for each change, and never in the middle of a flight."""
         moved: set[str] = set()
         if self.lively():
+            if self.unwound(now):
+                moved.add(YOU)
             for shot in self.user_shots:
                 if shot.still:
                     continue
@@ -980,6 +1058,7 @@ class Flights:
             self.flows.step(now)
             self.talk.note(self.flows.going)
             self.talk.step(now)
+        self.answers_come(now)
         drag = math.exp(-dt * 2.1)
         for sp in self.smoke:
             sp.x += sp.vx * dt

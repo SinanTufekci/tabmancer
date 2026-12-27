@@ -63,6 +63,19 @@ YES = re.compile(r"^(?:yes|no|yep|right|correct|exactly|agreed|ok|okay|sure|evet
                  r"^(?:yes|evet) |^(?:my |your |the )?(?:answers?|cevab\w*|cevap)\b|^you (?:were|are) right\b|^haklisin\b")
 
 
+THANKS = re.compile(r"\b(?:many thanks|thanks|thank you|thank u|thx|tesekkur\w*|tesekkurler|sag ?ol\w*|saol\w*|eyvallah|(?:eline|ellerine) saglik|"
+                    r"emegine saglik)(?=$|\W)")
+WELL = re.compile(r"\b(?:harika\w*|super\w*|mukemmel\w*|muhtesem\w*|sahane\w*|bravo|aferin|perfect|great|awesome|excellent|brilliant|well done|good job|"
+                  r"nice work|cok guzel)\b")
+WITH = some(  # and what goes along with it
+    "a lot so very much for the this that it all your you help work job i we really ok okay yes and is was looks good nice "
+    "cok her sey sana size icin bu bunu gercekten tamam evet oldu olmus oldular is isi isin ederim ederiz eder tekrar hepiniz hepinize guzel iyi ya de da ve "
+    "arkadaslar ekip team everyone herkese")
+BUT = some("but however still yet not no dont didnt doesnt isnt why how what though although except ama fakat ancak lakin hala degil yok neden niye nasil "
+           "yine olmadi olmamis hata error bug broken bozuk")
+FEW = 14  # words: a longer message says more than thanks
+
+
 IN_GIT = re.compile(r"\b(?:commit(?:s|ted)?|merged|landed|pushed)\b[^\n]{0,40}?\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b|"
                     r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b[^\n]{0,25}?\b(?:committed|merged|landed|pushed)\b", re.IGNORECASE)
 
@@ -83,6 +96,21 @@ def fold(text: str) -> str:
 def in_git(text: str) -> bool:
     """A message that names the commit its work is in: "Done, commit 1a2b3c4"."""
     return IN_GIT.search(text) is not None
+
+
+def is_thanks(text: str) -> bool:
+    """A short message that is mostly thanks, or nothing but praise. "Thanks, but it is still broken" is none."""
+    said = fold(text)
+    words = re.findall(r"\w+", said.replace("'", ""))
+    if not 0 < len(words) <= FEW or "?" in said or BUT.intersection(words):
+        return False
+
+    def rest(part: str) -> int:
+        return sum(w not in WITH for w in re.findall(r"\w+", WELL.sub(" ", THANKS.sub(" ", part))))
+
+    if (thanks := THANKS.search(said)) is None:
+        return WELL.search(said) is not None and not rest(said)
+    return not rest(said[:thanks.start()]) and 2 * rest(said) <= len(words)  # said first, or after a kind word
 
 
 def first(text: str) -> str:

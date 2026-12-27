@@ -220,6 +220,7 @@ class Kind:
     part: float = 1.0  # how full its body is
     there: int | None = None  # at which of its waits it is with its listener, one that stands there before it goes in
     alone: bool = False  # the next one between the two waits till it is there
+    where: Callable[[float, float, Site], Now] | None = None  # in place of more: by where on its way it is (along, up)
 
 
 def _question(gap: float) -> list[Point]:
@@ -330,6 +331,7 @@ class Site(NamedTuple):
     rb: float
     weight: float = 0.35  # how long the words are
     scale: float = 1.0  # of a square: less on a small map
+    mark: Spot | None = None  # a place of its own the message goes by, from the listener's middle on the screen
 
     @property
     def leftward(self) -> bool:
@@ -483,14 +485,14 @@ class Flow:
 
     def __init__(self, kind: str, way: Sequence[Spot], rims: tuple[float, float], colours: tuple[str, str], start: float, *,
                  weight: float = 0.35, own: bool = False, many: int = 1, seed: float = 0.5, still: bool = False,
-                 how: Kind | None = None, scale: float = 1.0) -> None:
+                 how: Kind | None = None, scale: float = 1.0, mark: Spot | None = None) -> None:
         """way: from the one's middle to the other's; rims: their heads' radii; colours: theirs; weight: 0 short words to 1
         long ones (weighs); many: to how many this is said at once, each with its own Flow and the same start and seed; how: a special
-        one, in place of its kind; scale: as frame's size."""
+        one, in place of its kind; scale: as frame's size; mark: Site's."""
         self.kind = "own" if own else kind if kind in KINDS else "plain"
         self.how = KINDS["plain"] if still else how or KINDS[self.kind]
         self.start, self.own, self.many, self.seed, self.still = start, own, many, seed, still
-        self.weight, self.scale = clamp(weight), scale
+        self.weight, self.scale, self.mark = clamp(weight), scale, mark
         self.line = Line(way)
         self.rims = rims
         self.inks = _inks(CREAM, CREAM) if own else _inks(*colours)
@@ -529,7 +531,7 @@ class Flow:
         leave, arrive = LEAVES[self.how.leave], ARRIVALS[self.how.arrive]
         first, last = leave.curve(ra, here), arrive.curve(rb, there)
         pace = self.how.speed * (max(1.0, gap / 200) ** 0.4 if self.how.quicker else 1.0)  # a long way is run quicker
-        site = Site(line, ra, rb, self.weight, self.scale)
+        site = Site(line, ra, rb, self.weight, self.scale, self.mark)
         course = _kind_curve(self.how, round(gap), pace) if self.how.aimed is None else Curve(self.how.aimed(gap, site), pace)
         a, c = (door.seconds or curve.long / door.speed for door, curve in ((leave, first), (arrive, last)))
         b = course.long / pace
@@ -545,7 +547,7 @@ class Flow:
             elif t <= a + b:
                 u = (t - a) / b
                 x, up, pace = course.at(u)
-                now = self.how.more(u, pace)
+                now = self.how.more(u, pace) if self.how.where is None else self.how.where(x, up, site)
                 if self.how.trembles:
                     up += 2.4 * clamp(1.25 - 2.5 * pace) * math.sin(u * 110)
                 s = ra + x / (round(gap) if self.how.aimed is None else gap) * (line.long - ra - rb)

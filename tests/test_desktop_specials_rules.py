@@ -168,7 +168,7 @@ def test_whatever_is_said_specials_stay_apart_and_all_ends(space):
 
 def test_yours_and_a_word_to_all_stay_what_they_are(space):
     for _ in range(3):
-        assert say(space, G.YOU, API, "done", 0.9, kept=True).special == ""
+        assert say(space, G.YOU, API, "done", 0.9, kept=True).special == "own.ring"  # each day's way
         fly(space, 15)
         for nth, b in enumerate((API, UI)):
             assert say(space, LEAD, b, "all", 0.5, many=2, nth=nth).special == ""

@@ -1048,11 +1048,12 @@ def bar(p: QPainter, box: QRectF, share: float, tint: str, alpha: float) -> None
         p.drawRoundedRect(QRectF(box.left(), box.top(), wide, box.height()), box.height() / 2, box.height() / 2)
 
 
-def you(p: QPainter, at: QPointF, r: float, alpha: float) -> None:
-    """You in the Space: no head, a clean ring with a full middle."""
+def you(p: QPainter, at: QPointF, r: float, alpha: float, *, ring: bool = True, middle: float = 1.0) -> None:
+    """You in the Space: no head, a clean ring with a full middle. ring: it is whole; middle: how large that is."""
     p.setBrush(QColor(look.GROUND))
-    p.setPen(QPen(tinted("#ffffff", 0.9 * alpha), 1.8))
-    p.drawEllipse(at, r, r)
+    if ring:
+        p.setPen(QPen(tinted("#ffffff", 0.9 * alpha), 1.8))
+        p.drawEllipse(at, r, r)
     p.setPen(NO)
     p.setBrush(tinted("#ffffff", 0.95 * alpha))
-    p.drawEllipse(at, r * 0.45, r * 0.45)
+    p.drawEllipse(at, r * 0.45 * middle, r * 0.45 * middle)

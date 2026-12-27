@@ -164,3 +164,18 @@ def test_only_the_last_word_of_each_two_is_kept():
     for n in range(500):
         talks.hear("a", "b", float(n), "More of it.")
     assert len(talks.last) == 1
+
+
+@pytest.mark.parametrize("words", [
+    "Thanks!", "thank you so much", "Teşekkürler", "tesekkurler", "çok teşekkür ederim", "Sağ ol", "sag olun", "Eline sağlık", "ellerine saglik, harika olmuş",
+    "Thanks for fixing the tests", "ok thanks", "Harika!", "süper olmuş", "Great work", "Perfect."])
+def test_a_short_message_that_is_mostly_thanks(words):
+    assert messagekind.is_thanks(words)
+
+
+@pytest.mark.parametrize("words", [
+    "", "thanks but it is still broken", "Teşekkürler ama hala çalışmıyor", "no thanks", "Thanks, now run all of the tests and push the branch",
+    "teşekkürler, şimdi testleri çalıştır", "Can you say thanks?", "harika bir fikir, hemen başla", "great, but the bar is broken", "Now the tests",
+    "Sağdaki kutuyu sola al", "add a thank you page to the shop", "Thanks. " + "And then this too. " * 6])
+def test_what_says_more_than_thanks_is_none(words):
+    assert not messagekind.is_thanks(words)

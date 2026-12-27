@@ -2475,7 +2475,10 @@ class GraphSpace(Flights, Arranged, QWidget):
         if r <= 0.3:
             return
         if n.key == YOU:
-            faces.you(p, spot, r, alpha)
+            if flows := self.unwound(now):
+                self.draw_unwound(p, n, flows, now)
+            else:
+                faces.you(p, spot, r, alpha)
             return
         seen = r * self.cam.s * (1.0 if n.live else CLOSED)
         q = poses.still(n.face, seen)
@@ -2846,7 +2849,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             p.fillPath(shape, QColor(ASK))
             sign = QRectF(box.left(), box.top(), 20.0 if bubble.words else box.width(), box.height())
             if said is not None and told:
-                self.draw_tick(p, sign.center(), clamp((now - said.lands) / 0.3) if lively else 1.0)
+                if (since := now - said.lands - said.signed) > 0.0 or not lively:
+                    self.draw_tick(p, sign.center(), clamp(since / 0.3) if lively else 1.0)
             else:
                 p.setFont(ui_px(13, True))
                 p.setPen(QColor(ASK_SIGN))

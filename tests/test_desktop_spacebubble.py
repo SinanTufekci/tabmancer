@@ -293,9 +293,10 @@ def test_a_question_is_answered_in_space_and_its_tick_flies_once(qapp, window, h
     hooks.takes(asked)
     card.look_again()
     assert not card.isVisible() and space.opened == ""
-    assert node.state == "working" and space.answered[node.key].words == "Blue" and len(space.user_shots) == 1
+    assert node.state == "working" and space.answered[node.key].words == "Blue"
+    assert [g.special for g in space.flows.going] == ["own.answer"] and space.user_shots == []
     window.teams.set(window.snap)  # a reading from before the answer: still asking there, answered here
-    assert node.state == "working" and len(space.user_shots) == 1
+    assert node.state == "working" and len(space.flows.going) == 1
 
 
 def test_one_that_cannot_be_answered_here_goes_to_its_tab_and_says_why(window, monkeypatch):
