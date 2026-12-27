@@ -24,7 +24,7 @@ DOCS = Path(__file__).resolve().parent.parent / "docs"
 GROUND = (9, 10, 13)
 GAP = 16  # between the pictures on the sheet
 FPS, SECONDS = 12, 3.2  # of the moving picture, for each show
-MOMENT = {"sky": 1, "game": 4, "posters": 1, "card": 1}  # the scene of each show that moves in it
+MOMENT = {"sky": 1, "game": 4, "posters": 1, "card": 1, "cassette": 1}  # the scene of each show that moves in it
 
 
 def of(image) -> Image.Image:
