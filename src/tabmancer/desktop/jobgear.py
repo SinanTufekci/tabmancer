@@ -457,6 +457,7 @@ WEAR: dict[str, Wear] = {"helmet": helmet, "goggles": goggles, "lens": lens, "be
 LEAD = "captain"  # what a lead wears
 TALL = ("helmet", "beret", "hat", "beanie", "captain")  # over the head: the context's bar goes over them
 ASIDE = {"pencil": (0.5, -7.0), "headset": (-3.5, -4.0), "wings": (0.0, -4.0), **dict.fromkeys(TALL, (-4.5, -2.5))}  # a letter beside it
+LOOSE = (*TALL, "pencil")  # they leave its head and come back (Pose.hat)
 LOOPS = ("pencil", "beanie")  # they go on while it works, so they are in no kept picture then
 SHAKES = (*TALL, "pencil", "goggles")  # they are shaken where a message comes or goes
 AT_WORK = ("working", "aside", "needs", "asks")  # in the middle of a turn, also where it waits for your OK
@@ -485,6 +486,13 @@ def shades(base: str, second: str) -> dict[str, str]:
 def shake(puts: list[Put], much: float) -> list[Put]:
     """What it wears a moment after a message came or left: its hat hops and tips (Pose.shaken)."""
     return [replace(put, y=put.y - 0.5 * abs(much), turn=put.turn + 26 * much) for put in puts]
+
+
+def tossed(puts: list[Put], up: float, turn: float) -> list[Put]:
+    """What it wears off its head: so high (up is less), turned about its own middle."""
+    a = math.radians(turn)
+    c, s, y0 = math.cos(a), math.sin(a), -0.95
+    return [replace(put, x=c * put.x - s * (put.y - y0), y=y0 + s * put.x + c * (put.y - y0) + up, turn=put.turn + turn) for put in puts]
 
 
 def parts_of(name: str, cli: str) -> tuple[Part, ...]:
