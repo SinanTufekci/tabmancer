@@ -67,6 +67,7 @@ class History(QWidget):
         (a broadcast by another too). Another team or member starts at PAGE again."""
         if (team, me) != (self.team, self.me):
             self.team, self.me, self.shown = team, me, PAGE
+            self.lanes.mail.forget()
         self.said = [m for m in said if me is None or mine(m, me)]
         self.colours = dict(colours)
         self.lanes.set_faces(faces or {})
