@@ -597,7 +597,7 @@ class Match:
     def _stage(self, p: QPainter, x: float, foot: float, k: float, t: float, now: float) -> None:
         """The three who did most, or as many as there were; nobody known: Bit. The cup is there only where it was won,
         else the first of them keeps the ball up for the rematch, and all look at it."""
-        won, beat = self.cup, now * 1.5 % 1
+        won, beat = self.cup, now * 1.35 % 1
         up_, ball = 4 * beat * (1 - beat), part(t, 0.9, 1.2)
         with held(p):
             p.translate(x, foot)
@@ -623,7 +623,7 @@ class Match:
             if won and t > 0.95:
                 kit.cup(p, 0, over_ - 40 * lift + sway, 9 * min(1.0, 0.4 + lift * 0.6))
             elif not won and ball:
-                kit.ball(p, 6 * math.sin(now * 2.1), over_ + 18 - 74 * up_ - 260 * (1 - ball), now * 5, 5.4)
+                kit.ball(p, 6 * math.sin(now * 2.1), over_ - 4 - 96 * up_ - 260 * (1 - ball), now * 5, 5.4)
 
     def _panel(self, p: QPainter, x: float, y: float, w: float, k: float, much: float = 1.0, said: bool = True) -> None:
         """Full time: the score, what it comes to, and the title the week has earned."""
