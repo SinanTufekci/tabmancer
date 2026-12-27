@@ -433,12 +433,12 @@ class Flights:
                 return  # sent from here, flown then: this is its session telling of it
             self._launch_user_shot(nodes[b], look.accent(), now, said=said)
             return
-        if a not in nodes or nodes[a].gone is not None:
+        if a not in nodes or (nodes[a].gone is not None and self.flows is None):
             return
         src, dst = nodes[a], nodes[b]
         across = YOU not in (a, b) and (src.team != dst.team or not src.team)
         colour = self.colour_of(src)
-        if across:
+        if across or src.gone is not None:
             link = self.space.links.get(pair(a, b))
         else:
             link = self.tie(a, b, "you" if YOU in (a, b) else "lead" if src.lead or dst.lead else "bus", 0.0)

@@ -732,6 +732,31 @@ def test_open_lone_sessions_are_dots_of_their_own_tied_to_you_while_they_wait(qa
     assert math.hypot(born.x - first.x, born.y - first.y) > 40  # on its own: not by another lone one, as by a team's
 
 
+def test_the_last_word_of_a_session_that_closes_is_seen(qapp):
+    """Done, and closed, both new in one look."""
+    whole, left = team_view("shop", member_view("lead"), member_view("api")), team_view("shop", member_view("lead"))
+    said = [teams.Message(T0, "lead", "api", "go")]
+    panel, heard, clock = G.TeamsSpace("#d97757"), [], Clock()
+    panel.told.connect(lambda a, b: heard.append((a, b)))
+    panel.space.now = clock
+    panel.resize(640, 420)
+    panel.show()
+    panel.set(snapshot(whole, said={"shop": said}))
+    run(panel.space, clock)
+    ids = {n.name: n.session for n in panel.space.space.alive()}
+    said.append(teams.Message(T0, "api", "lead", "done"))
+    panel.set(snapshot(left, said={"shop": said}))
+    assert [(g.a, g.b) for g in panel.space.flows.going] == [("shop/api", "shop/lead")] and heard == [(ids["api"], ids["lead"])]
+    for _ in range(80):
+        clock.at += 0.016
+        panel.space.on_frame()
+    (going,) = panel.space.flows.going
+    assert "shop/api" not in panel.space.space.nodes and going.frame.boxes  # its head is gone, its word is under way
+    run(panel.space, clock)
+    assert not panel.space.flows.going
+    panel.deleteLater()
+
+
 def test_new_messages_fly_and_the_first_look_only_takes_note(qapp):
     view = team_view("shop", member_view("lead"), member_view("api"))
     said = [teams.Message(T0, "lead", "api", "go")]
