@@ -18,7 +18,6 @@ from PySide6.QtGui import QPainter
 
 from .. import messagekind, teams
 from . import pixelflow
-from .flowing import wanted
 from .pixelflow import KINDS, Flow, Frame, Kind, Point
 from .teamgraph import motion
 
@@ -113,7 +112,7 @@ class Mail(QObject):
 
     def come(self, new: list[tuple[teams.Message, str]]) -> None:
         """They set out one after the other; more than MOST at once: the older stand there already."""
-        if not new or motion() != "full" or not wanted():
+        if not new or motion() != "full":
             return
         now = self.now()
         start = max([now, *(c.start + APART for c in self.going)])
