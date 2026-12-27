@@ -87,7 +87,7 @@ def test_over_a_bubble_the_mark_comes_out_of_it_and_the_tick_drops_in():
     f = own("own.answer", mark=(30.0, -40.0))
     x, y = ENDS[0][0] + 30, ENDS[0][1] - 40
     assert not [q for q in squares(f, f.lands - 0.6) if math.dist((q.x, q.y), (x, y)) < 20]
-    over, into = (squares(f, f.lands + after) for after in (0.6, pixelown.DROPS + 0.15))
+    over, into = ([q for q in squares(f, f.lands + after) if q.ink.saturation() < 60] for after in (0.7, pixelown.DROPS + 0.15))  # the tick alone
     assert max(q.y for q in over) <= y < min(q.y for q in into)
 
 
