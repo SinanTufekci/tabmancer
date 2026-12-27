@@ -1,7 +1,7 @@
 """docs/session-space.webp: Space (GraphSpace itself, offscreen) for some twenty seconds: two teams of mixed CLIs
 (Claude Code round, Antigravity square, Codex six-sided) and lone sessions beside them; a message in a team, a question to
-another team and its answer, a member's question to you answered in its card, one long asleep poked awake, and mail that
-waits beside a head until it is read. Demo names only. It is all played once before it is filmed, so the film starts as
+another team and its answer, a member's question to you answered in its card, one long asleep poked awake, and mail to
+one at work that stands beside it as a block till it is read. Demo names only. It is all played once before it is filmed, so the film starts as
 it ends.
 
 usage: uv run --with pillow python scripts/session_space_media.py [out.webp [preview.png]]"""
@@ -28,8 +28,9 @@ from tabmancer import asking, facemarks, teams
 from tabmancer.asking import Asking, Option, Question
 from tabmancer.desktop import look, signs, spacebubble
 from tabmancer.desktop.graphspace import YOU, GraphSpace, Member, pair
+from tabmancer.desktop.pixelheads import Known
 from tabmancer.desktop.spacebubble import AnswerCard
-from tabmancer.desktop.spacemessages import Spoken, Wire
+from tabmancer.desktop.spacemessages import Spoken, Unread, Wire
 
 WIDTH, HEIGHT = 960, 480
 HEADER_H = 34
@@ -146,17 +147,16 @@ EVENTS: list[tuple[float, str, tuple]] = [
     (13.0, "poke", ("shop/ui",)),
     (17.7, "state", ("shop/ui", "working")),  # as the hand has poked it twice and its eyes open
     (18.0, "state", ("shop/qa", "idle")),
-    (18.5, "send", ("docs-site/writer", "docs-site/examples", "plain", 0.3)),
-    (19.9, "mail", ({"docs-site/examples": 1},)),
-    (20.8, "state", ("shop/ui", "idle")),
-    (21.1, "mail", ({},)),
-    (21.1, "state", ("docs-site/examples", "working")),
+    (18.1, "state", ("docs-site/examples", "working")),
+    (18.6, "mail", ("docs-site/writer", "docs-site/examples")),
+    (20.6, "state", ("shop/ui", "idle")),
+    (21.2, "read", ()),
     (22.0, "state", ("docs-site/examples", "idle")),
 ]
 CAPTIONS = [(0.0, "In a team, a message runs along the link"), (2.2, "To another team, along their line: a question turns back and waits"),
             (4.9, "...and its answer comes back"), (6.9, "A session asks you..."), (7.9, "...a click on its bubble, and you answer right there"),
             (9.7, "Your answer goes to it, and it works on"), (13.0, "Your word to one long asleep wakes it"),
-            (18.5, "Mail not read yet stands beside its reader..."), (21.1, "...until it is read")]
+            (18.5, "Mail to one at work stands beside it..."), (21.1, "...until it is read")]
 POINTER = [(7.2, None), (7.85, "bubble"), (8.1, "bubble"), (9.1, "option"), (9.7, "option")]  # where your pointer is
 
 
@@ -188,6 +188,14 @@ def play(space: GraphSpace, card: AnswerCard, clock: list[float], members: list[
     def send(a: str, b: str, kind: str, weight: float) -> None:
         space.send(a, b, Spoken(a, b, kind, weight))
 
+    def waits(unread: dict[str, list[Unread]]) -> None:
+        space.set_mail({key: len(letters) for key, letters in unread.items()})
+        space.scenes.know(Known(unread), clock[0])
+
+    def mail(a: str, b: str) -> None:
+        waits({b: [Unread((a, "", clock[0]), a, 0.3, clock[0])]})  # it waits before it is seen on its way, as in the app
+        send(a, b, "plain", 0.3)
+
     def poke(key: str) -> None:
         space.send(YOU, key, Spoken(YOU, key, "own", own="wake"))
 
@@ -212,7 +220,8 @@ def play(space: GraphSpace, card: AnswerCard, clock: list[float], members: list[
         at = frame * DT
         while due and due[0][0] <= at + 1e-9:
             _, kind, args = due.pop(0)
-            {"send": send, "poke": poke, "state": state, "mail": space.set_mail, "open": open_card,
+            {"send": send, "poke": poke, "state": state, "mail": mail, "read": lambda: waits({}),
+             "open": open_card,
              "pick": lambda: card.rows[0].click(), "answered": answered}[kind](*args)
         if card.isVisible() and card.opening.currentTime() < spacebubble.OPENS:
             card.opening.setCurrentTime(card.opening.currentTime() + round(DT * 1000))
@@ -236,7 +245,10 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     space.resize(WIDTH - 10, HEIGHT - HEADER_H - 12)
     space.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     space.show()  # a space out of sight starts no flight of yours
-    space.flows.pickers.clear()  # each message in its kind's own way, the same each time the film is made
+    space.scenes.know(Known(), clock[0])
+    flows, pick = space.flows, space.scenes.pick
+    # What comes now and then is left out: each message goes in its kind's own way, the same each time the film is made.
+    flows.pickers[:] = [lambda *said: way if (way := pick(*said)) is not None and way[0] in flows.telling else None]
     members, links = demo_world()
     # The question is a made-up one: nothing is written for it, nothing asks whether it still waits.
     spacebubble.DEAF, asking.answer, asking.state = 0.0, lambda *_: "", lambda _: "waiting"
@@ -262,7 +274,7 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
         append_images=frames[1:],
         duration=round(1000 / FPS),
         loop=0,
-        quality=78,
+        quality=56,  # 2.9 MB; at 78 it is 3.8, and only the faint dots of the ground look better
         method=4,
     )
     print(f"wrote {out} ({out.stat().st_size // 1024} KB, {len(frames)} frames, {TOTAL_SECONDS:.1f}s)")
