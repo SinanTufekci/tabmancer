@@ -292,9 +292,11 @@ def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, al
     turns = q is not None and gear != "" and seen >= PLAIN and before != "" and (before in jobgear.AT_WORK) != work and q.since < jobgear.LONG
     puts: list[jobgear.Put] = []  # what it wears, where that moves; else it is in the picture
     shaken = q.shaken if q is not None and gear in jobgear.SHAKES and abs(q.shaken) > 0.015 else 0.0
-    if q is not None and seen >= PLAIN and (turns or shaken or work and gear in jobgear.LOOPS):
+    loose = q is not None and gear in jobgear.LOOSE and (q.hat != 0 or q.hat_turn != 0 or q.spin != 0)
+    if q is not None and seen >= PLAIN and (turns or shaken or loose or work and gear in jobgear.LOOPS):
         puts = jobgear.WEAR[gear](cli, float(work), q.since if turns else 99.0, work, q.look_x, q.look_y, q.now)
         puts = jobgear.shake(puts, shaken) if shaken else puts
+        puts = jobgear.tossed(puts, q.hat, q.hat_turn) if loose else puts
         gaze = None  # its eyes come after it
     if q is None:
         q = still(state, seen)
@@ -312,13 +314,17 @@ def head(p: QPainter, at: QPointF, r: float, cli: str, tint: str, state: str, al
             size, gaze = 2 * size, SMALL_ONE
         size, picture = STAMPS.take((cli, tint, state, gaze, own), size)
         room = room_of(own)
+        p.rotate(q.spin)
         p.drawPixmap(QRectF(-room, -room, 2 * room, 2 * room), picture, QRectF(0, 0, room * size / 2, room * size / 2))
+        p.rotate(-q.spin)
         if puts:
             jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
         p.restore()
         return gaze not in (None, SMALL_ONE)
     p.setOpacity(p.opacity() * clamp(alpha / 255.0))
+    p.rotate(q.spin)
     draw_head(p, cli, (base, top, under, lip, second), state, seen, own, q)
+    p.rotate(-q.spin)
     if puts:
         jobgear.draw(p, puts, cli, base, second, seen, False, moving=True)
     p.restore()
@@ -812,9 +818,10 @@ def eyes(p: QPainter, at: QPointF, r: float, state: str, alpha: float = 255.0, *
     awake = q.woken if state in ("idle", "stopped") else 0.0
     begin(p, at, r)
     hold(p, q)
+    p.rotate(q.spin)
     if seen < PLAIN:
         p.translate(q.look_x * 0.065, q.look_y * 0.05)
-        shown = "glad" if q.glad > 0.35 else "working" if awake > 0.5 else state
+        shown = "glad" if q.glad > 0.35 else "needs" if q.startled > 0.5 else "asks" if q.wonder > 0.5 else "working" if awake > 0.5 else state
         pixel_eyes(p, shown, alpha, ink or (look.AMBER if shown == "stopped" else DOZE if shown == "idle" else EYE))
         p.restore()
         return
@@ -832,7 +839,8 @@ def eyes(p: QPainter, at: QPointF, r: float, state: str, alpha: float = 255.0, *
             one = replace(one, ink=ink)
         if was is not None:  # from one to the other through a half blink
             one = lidded(between(was[k], one, smooth(since / MORPH)), 1 - 0.55 * math.sin(math.pi * clamp(since / 0.30)))
-        one = lidded(between(one, EYES["working"][k], awake), q.lid)
+        one = between(between(one, EYES["working"][k], awake), EYES["asks"][k], q.wonder)
+        one = lidded(between(one, EYES["needs"][k], q.startled), q.lid)
         one = own_eye(between(one, GLAD[k], q.glad), kind)
         if k and near > 1:  # behind its magnifier
             one = replace(one, w=one.w * near, up=one.up * near, down=one.down * near, black=one.black * near)
@@ -1040,11 +1048,12 @@ def bar(p: QPainter, box: QRectF, share: float, tint: str, alpha: float) -> None
         p.drawRoundedRect(QRectF(box.left(), box.top(), wide, box.height()), box.height() / 2, box.height() / 2)
 
 
-def you(p: QPainter, at: QPointF, r: float, alpha: float) -> None:
-    """You in the Space: no head, a clean ring with a full middle."""
+def you(p: QPainter, at: QPointF, r: float, alpha: float, *, ring: bool = True, middle: float = 1.0) -> None:
+    """You in the Space: no head, a clean ring with a full middle. ring: it is whole; middle: how large that is."""
     p.setBrush(QColor(look.GROUND))
-    p.setPen(QPen(tinted("#ffffff", 0.9 * alpha), 1.8))
-    p.drawEllipse(at, r, r)
+    if ring:
+        p.setPen(QPen(tinted("#ffffff", 0.9 * alpha), 1.8))
+        p.drawEllipse(at, r, r)
     p.setPen(NO)
     p.setBrush(tinted("#ffffff", 0.95 * alpha))
-    p.drawEllipse(at, r * 0.45, r * 0.45)
+    p.drawEllipse(at, r * 0.45 * middle, r * 0.45 * middle)

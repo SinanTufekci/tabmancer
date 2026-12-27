@@ -270,3 +270,137 @@ def test_no_letter_of_a_command_beside_allow_once_is_ever_cut(wants):
 def test_what_it_was_last_seen_to_do_never_stands_beside_allow_once(wants):
     wants.sessions[wants.keys.index("needs")].last_action = "Run npm run send"
     assert wanting(wants) == ("npm test", BOTH)
+
+
+# --- ...and given there: that one request, once --------------------------------------------------------------
+
+
+@pytest.fixture
+def ok(wants, monkeypatch):
+    """The same list, its buttons wired as the window wires them; what was sent, and how it stands."""
+    way = type("Way", (), {})()
+    way.sent, way.state, way.on, way.permits, way.looked = [], "sent", True, {}, []
+    monkeypatch.setattr(asking, "permits_on", lambda: way.on)
+    monkeypatch.setattr(asking, "waiting", dict)
+    monkeypatch.setattr(asking, "permits_waiting", lambda: dict(way.permits) if way.on else {})
+    monkeypatch.setattr(asking, "state", lambda _permit: way.state)
+
+    def sent(permit, words=None):
+        if not way.on:
+            return asking.OFF
+        way.sent.append((permit.token, "allow" if words is None else "refuse"))
+        way.permits.pop(permit.session_id, None)
+        return ""
+
+    monkeypatch.setattr(asking, "allow", sent)
+    monkeypatch.setattr(asking, "refuse", lambda permit, words="": sent(permit, words))
+    clock, answers = Clock(wants), ListAnswers(wants)
+    wants.asks, wants.given, wants.wants = answers.waiting, answers.option, answers.wants
+    wants.decided.connect(answers.decide)
+    wants.look_asked.connect(lambda session, _button: way.looked.append(session))
+    answers.changed.connect(wants.show_rows)
+
+    def asked(command="npm test", token="p1"):
+        way.permits["needs"] = Permit(token, "needs", 0.0, "Bash", {"command": command}, "C:/demo")
+        wants.show_rows()
+
+    def press(words: str, then=lambda: None, away=(0, 0)):
+        spot = spots(wants)[words]
+        QTest.mousePress(wants.viewport(), LEFT, pos=spot)
+        then()
+        QTest.mouseRelease(wants.viewport(), LEFT, pos=spot + QPoint(*away))
+
+    way.asked, way.press, way.answers, way.list, way.clock = asked, press, answers, wants, clock
+    asked()
+    for _ in range(3):
+        clock.on(1.0)
+    yield way
+    answers.looks.stop()
+
+
+def spots(shown) -> dict[str, QPoint]:
+    at = shown.keys.index("needs")
+    return {words: box.center().toPoint() for words, box in listdraw.answers(shown.drawn[at], shown.box(at), shown.places)}
+
+
+@pytest.mark.parametrize(("button", "said"), [(listdraw.ALLOW, "allow"), (listdraw.REFUSE, "refuse")])
+def test_a_click_allows_or_refuses_that_one_request_once(ok, button, said):
+    settled, opened = [], []
+    ok.answers.settled.connect(lambda session, allowed: (settled.append((session, allowed)), ok.list.answered(session, not allowed)))
+    ok.list.open_requested.connect(opened.append)
+    ok.press(button)
+    ok.press(button)
+    QTest.mouseDClick(ok.list.viewport(), LEFT, pos=spots(ok.list)[button])
+    assert ok.sent == [("p1", said)] and not settled and not opened
+    ok.state = "taken"
+    ok.answers.look()
+    assert settled == [("needs", said == "allow")] and ok.list.ticks[0].refused is (said == "refuse")
+    assert not spots(ok.list)
+    ok.clock.on(0.5)
+    assert ok.list.squares_of(ok.list.ticks[0])
+
+
+def test_while_it_is_switched_off_nothing_of_it_is_seen_or_given(ok):
+    def row():
+        return ok.list.drawn[ok.list.keys.index("needs")]
+
+    drawn, high = spots(ok.list), row().height
+    ok.press(listdraw.ALLOW, then=lambda: setattr(ok, "on", False))
+    assert drawn and not ok.sent
+    ok.list.show_rows()
+    assert not spots(ok.list) and row().height < high and (row().second is None or row().second.wants is None)
+
+
+def test_nothing_is_allowed_that_was_not_what_the_button_went_down_on(ok, monkeypatch):
+    ok.press(listdraw.ALLOW, away=(0, 60))
+    ok.press(listdraw.ALLOW, then=lambda: ok.asked("npm run send", "p2"))  # another by now, in the same place
+    ok.clock.on(1.0)
+    ok.asked("npm run build " * 40, "p3")
+    ok.clock.on(1.0)
+    assert list(spots(ok.list)) == [listdraw.LOOK] and not ok.sent
+    real = listdraw.answers
+    with monkeypatch.context() as wider:  # the list became wider meanwhile: Allow once stands where Look did
+        ok.press(listdraw.LOOK, then=lambda: wider.setattr(listdraw, "answers", lambda *row: [(listdraw.ALLOW, box) for _, box in real(*row)]))
+    assert not ok.sent and not ok.looked
+    ok.press(listdraw.LOOK)
+    assert ok.looked == ["needs"] and not ok.sent
+
+
+@pytest.mark.parametrize("what", ["comes", "scrolls", "narrows", "shows"])
+def test_for_a_moment_after_it_comes_or_moves_no_click_is_meant_for_it(ok, what):
+    if what == "comes":
+        ok.asked(token="p5")
+    elif what == "scrolls":
+        ok.list.scrollContentsBy(0, 0)
+    elif what == "narrows":
+        ok.list.resize(ok.list.width() - 60, ok.list.height())
+        ok.list.fit()
+    else:
+        ok.list.hide()
+        ok.list.show()
+    ok.press(listdraw.ALLOW)
+    ok.clock.on(table.DEAF - 0.1)
+    ok.press(listdraw.ALLOW)
+    assert not ok.sent
+    ok.clock.on(0.2)
+    ok.press(listdraw.ALLOW)
+    assert len(ok.sent) == 1
+
+
+def test_no_key_in_the_list_allows_or_refuses(ok):
+    ok.list.show_key("needs")
+    ok.list.setFocus()
+    for key in range(int(Qt.Key.Key_Space), int(Qt.Key.Key_AsciiTilde)):
+        QTest.keyClick(ok.list, Qt.Key(key))
+    for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab):
+        QTest.keyClick(ok.list, key)
+    assert not ok.sent and not ok.looked
+
+
+def test_an_ok_that_does_not_arrive_is_said_and_no_tick_goes(ok):
+    said = []
+    ok.answers.failed.connect(lambda session, why: said.append(why))
+    ok.press(listdraw.ALLOW)
+    ok.state = "gone"
+    ok.answers.look()
+    assert said == ["It is not waiting any more."] and not ok.answers.sent and not ok.list.ticks

@@ -58,7 +58,7 @@ ACTOR_SECONDS = 10  # a dashboard that only watches looks this often whether the
 GIT_SECONDS = 60  # where each project's folder stands in git (git status: local, no network)
 UPDATES_SECONDS = 6 * 3600  # a dashboard left open for days hears of a new tabmancer (PyPI: once a day)
 DUE_SECONDS = 10  # the sessions to continue at their reset: whether their limit has lifted
-WRAPPED_AFTER, WRAPPED_SECONDS = 8, 600  # Friday's word on the week: after Bit's hello, then looked for again
+WRAPPED_AFTER, WRAPPED_SECONDS = 8, 600  # the word on the week: after Bit's hello, then looked for again
 
 
 @dataclass(frozen=True)
@@ -887,7 +887,7 @@ class Engine:
         self.tell(alerts.newer_event(version, command))
 
     def wrapped(self) -> bool:
-        """On Fridays from noon, or the weekend after, once a week: the week is ready (W). Only the one
+        """On your day from noon, or the first time after it, once a week: the week is ready (W). Only the one
         that acts: wrapped.told is shared, and the desktop note goes out of the window, so one that
         watches does neither, whatever runs this. Whether it was said."""
         if not self.state.acts:
@@ -898,6 +898,9 @@ class Engine:
             return False
         if not wrapped.told(at):
             return False
+        if (ready := getattr(self.front, "wrapped_ready", None)) is not None:  # the window: a click plays it
+            ready(event)
+            return True
         self.front.show_bit(event.bit)
         self.front.say_note(event.note)
         if event.desktop and toast.enabled():

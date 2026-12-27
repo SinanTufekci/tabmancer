@@ -203,6 +203,19 @@ def test_the_pointer_holds_what_is_said_and_lets_it_go_a_moment_later(qapp):
     assert not timer.isActive()
 
 
+def test_holding_never_gives_back_more_than_was_left(qapp):
+    class Late(QTimer):  # as Linux tells a coarse timer's time: 5 % more than it was given
+        def remainingTime(self):
+            return self.interval() * 105 // 100
+
+    timer = Late()
+    timer.start(7000)
+    for _ in range(3):
+        bitpet.hold(timer, True)
+        bitpet.hold(timer, False)
+        assert timer.interval() == 7000
+
+
 # --- what it speaks of
 
 

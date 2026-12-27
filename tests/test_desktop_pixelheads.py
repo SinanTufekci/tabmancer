@@ -1,0 +1,316 @@
+"""The small scenes at the heads (pixelheads): which message goes with one, that each begins, ends and stands still in
+between, and what is drawn when nothing may move."""
+
+import importlib
+import os
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from tabmancer import teams
+from tabmancer.desktop import flowing, look
+from tabmancer.desktop import graphspace as G
+from tabmancer.desktop import pixelheads as PH
+from tabmancer.desktop import spacemessages as SM
+from tabmancer.desktop.spacemessages import Spoken, Unread
+from tabmancer.desktop.teamgraph import YOU
+
+look.fonts_for_offscreen()
+AHEAD = 1e6  # of the space's clock, the wall's
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-tests"])
+
+
+class Clock:
+    at = 100.0
+
+    def __call__(self) -> float:
+        return self.at
+
+
+def people(**state):
+    return [G.Member("shop", "lead", True, "waiting", session="s1"),
+            *(G.Member("shop", name, state=state.get(name, "working"), session=name) for name in ("api", "ui", "docs")),
+            G.Member("blog", "lead", True, "working", session="b1"), G.Member("blog", "post", state="working", session="b2")]
+
+
+@pytest.fixture
+def space(qapp):
+    clock = Clock()
+    space = G.GraphSpace(clock)
+    space.clock = clock
+    space.resize(900, 560)
+    space.show()
+    space.set_members(people(ui="idle", docs="stopped"), {})
+    fly(space, 8)
+    know(space)
+    yield space
+    space.close()
+    space.deleteLater()
+
+
+def fly(space, seconds):
+    end = space.clock.at + seconds
+    while space.clock.at < end:
+        space.clock.at += 1 / 60
+        space.on_frame()
+
+
+def know(space, unread=None, lifts=None, rested=None, asked=None, fresh=()):
+    """Times: of the space's clock."""
+    def wall(times):
+        return {key: at + AHEAD for key, at in (times or {}).items()}
+
+    space.scenes.know(PH.Known(unread or {}, wall(lifts), wall(rested), wall(asked), frozenset(fresh)), space.clock.at + AHEAD)
+
+
+def letter(space, sender="shop/lead", n=0):
+    return Unread((sender, str(n), 1.0), sender, 0.4, space.clock.at + AHEAD)
+
+
+def say(space, a, b, kind="plain", many=1, nth=0):
+    space.send(a, b, Spoken(a, b, kind, 0.4, many, nth))
+    return space.flows.going[-1].special
+
+
+def squares(space, act):
+    shown = act.show(space.clock.at, space.scenes.stage)
+    return len(shown.under) + len(shown.over)
+
+
+def quiet(space, seconds=30):
+    """Till nothing of the scenes moves; False: something does all that time."""
+    end = space.clock.at + seconds
+    while space.clock.at < end:
+        fly(space, 0.2)
+        if not space.scenes.busy() and not space.flows.going:
+            return True
+    return False
+
+
+def test_what_a_busy_one_has_not_read_stands_beside_it_till_it_reads(space):
+    letters = []
+    for n in range(3):
+        letters.append(letter(space, n=n))
+        know(space, unread={"shop/api": letters})
+        assert say(space, "shop/lead", "shop/api") == "waits"
+        fly(space, 6)
+    stack = space.scenes.stacks["shop/api"]
+    assert not space.scenes.busy() and len(stack.lying()) == 3
+    whole = squares(space, stack)
+    know(space)
+    fly(space, 1.0)
+    assert space.scenes.busy() and 0 < squares(space, stack) < whole
+    assert quiet(space) and not space.scenes.stacks
+
+
+def test_one_read_on_its_way_still_comes_and_is_swallowed(space):
+    know(space, unread={"shop/api": [letter(space)]})
+    say(space, "shop/lead", "shop/api")
+    fly(space, 0.3)
+    know(space)
+    most = 0
+    for _ in range(40):
+        fly(space, 0.1)
+        most = max(most, *(squares(space, stack) for stack in space.scenes.stacks.values()), 0)
+    assert most and quiet(space) and not space.scenes.stacks
+
+
+def test_more_than_five_are_five_and_a_sign(space):
+    for many in (5, 6, 12):
+        space.scenes.clear()
+        space.scenes.told = False
+        know(space, unread={"shop/api": [letter(space, n=n) for n in range(many)]})
+        drawn = squares(space, space.scenes.stacks["shop/api"])
+        assert drawn == 5 * 12 + (3 if many > 5 else 0)
+    assert say(space, "blog/post", "shop/api") != "waits"
+
+
+def test_what_waited_at_the_first_look_just_stands(space):
+    space.scenes.told = False
+    know(space, unread={"shop/api": [letter(space)]})
+    assert not space.scenes.busy() and squares(space, space.scenes.stacks["shop/api"])
+
+
+def test_one_long_asleep_is_woken_and_one_just_done_is_not(space):
+    know(space, rested={"shop/ui": space.clock.at - 60})
+    assert say(space, "shop/lead", "shop/ui") == ""
+    fly(space, 8)
+    know(space, rested={"shop/ui": space.clock.at - 700})
+    assert say(space, "shop/lead", "shop/ui") == "wakes"
+    fly(space, 1)
+    wake = space.scenes.acts[0]
+    n = space.space.nodes["shop/ui"]
+    fly(space, wake.sneeze - 0.5 - space.clock.at)
+    assert space.pose_of(n, space.clock.at, 14.0).woken < 0.1 and squares(space, wake)
+    fly(space, 0.8)
+    assert space.pose_of(n, space.clock.at, 14.0).startled > 0.9
+    assert quiet(space) and not space.scenes.acts
+
+
+def test_the_sand_runs_till_the_limit_lifts(space):
+    till = space.clock.at + 600
+    facts = {"unread": {"shop/docs": [letter(space)]}, "lifts": {"shop/docs": till}}
+    know(space, **facts)
+    assert say(space, "shop/lead", "shop/docs") == "runs down"
+    fly(space, 5)
+    know(space, **facts)
+    glass = space.scenes.glasses["shop/docs"]
+    assert not space.scenes.stacks  # they are in the glass
+    down = [sum(glass.turn(k) <= at for k in range(len(PH.BULB))) for at in (till - 599, till - 300, till)]
+    assert down[0] <= 1 and 8 <= down[1] <= 11 and down[2] == len(PH.BULB)
+    assert quiet(space, 5) and glass.next(space.clock.at) - space.clock.at < 40  # between two grains nothing moves
+    assert space.later.isActive()
+    know(space, unread=facts["unread"])
+    assert quiet(space, 10) and not space.scenes.glasses
+
+
+def test_a_limit_that_should_have_lifted_already_has_no_glass(space):
+    know(space, unread={"shop/docs": [letter(space)]}, lifts={"shop/docs": space.clock.at - 5})
+    fly(space, 3)
+    assert not space.scenes.glasses and space.scenes.stacks
+
+
+def test_a_question_sends_a_snail_and_its_answer_takes_it_along(space):
+    pair, at = ("shop/lead", "shop/api"), space.clock.at
+    know(space, asked={pair: at})
+    assert not space.scenes.snails  # not yet
+    fly(space, 61)
+    know(space, asked={pair: at})
+    snail = space.scenes.snails[pair]
+    fly(space, 3)
+    assert not space.scenes.busy() and space.later.isActive() and squares(space, snail)
+    know(space)
+    assert say(space, "shop/api", "shop/lead", "answer") == "fetches"
+    fly(space, 1)
+    know(space)
+    assert snail.answer is not None and quiet(space, 15) and not space.scenes.snails
+
+
+def test_a_snail_never_rests_on_the_words_under_a_head(space):
+    assert PH.NAMED == G.NO_NAMES
+    keys = [n.key for n in space.space.nodes.values() if n.key != YOU]
+    seen = 0
+    for zoom in (0.5, 1.0, 1.6):
+        space.cam.s = zoom
+        for a in keys:
+            for b in keys:
+                crawl = PH.Crawl(a, b, space.clock.at)
+                if a == b or (snail := crawl.at(space.scenes.stage)) is None:
+                    continue
+                seen += 1
+                words = [space.scenes.stage.words(key) for key in (a, b)]
+                for at in (0.6, 1e5):  # where it sets out, and where it waits
+                    body = [q for q in snail.squares(space.clock.at + at) if q.ink != snail.dots]
+                    assert body and not [q for q in body for l, t, r, low in words if l < q.x < r and t < q.y < low]
+    assert seen > 20
+
+
+@pytest.mark.parametrize("kind", ["done", "report", "trouble", "handover"])
+def test_what_has_a_way_of_its_own_keeps_it_to_one_at_rest(space, kind):
+    know(space, rested={"shop/ui": space.clock.at - 700})
+    now = space.clock.at
+    assert space.scenes.pick("shop/lead", "shop/ui", Spoken("shop/lead", "shop/ui", kind), now) is None
+    for other in ("plain", "question", "answer"):
+        assert space.scenes.pick("shop/lead", "shop/ui", Spoken("shop/lead", "shop/ui", other), now)[0] == "wakes"
+
+
+def test_a_forgotten_question_has_none_and_five_are_the_most(space):
+    keys = [n.key for n in space.space.nodes.values() if n.key != YOU]
+    know(space, asked={(keys[0], keys[1]): space.clock.at - 4000})
+    assert not space.scenes.snails
+    know(space, asked={(a, b): space.clock.at - 100 for a in keys for b in keys if a != b})
+    assert len(space.scenes.snails) == PH.SNAILS
+
+
+def test_between_teams_a_bridge_and_to_all_cells_or_flowers(space):
+    assert say(space, "shop/lead", "blog/lead") == "bridge"
+    fly(space, 1)
+    assert [type(act) for act in space.scenes.acts] == [PH.Bridge]
+    assert quiet(space)
+    everyone = ["shop/api", "shop/ui", "shop/docs"]
+    assert [say(space, "shop/lead", b, "all", 3, i) for i, b in enumerate(everyone)] == ["cells"] * 3
+    fly(space, 1)
+    cells, = space.scenes.acts
+    assert len(cells.ways) == 3 and squares(space, cells)
+    assert quiet(space)
+    know(space, fresh=["shop"])
+    assert [say(space, "shop/lead", b, "all", 3, i) for i, b in enumerate(everyone)] == ["seeds"] * 3
+    fly(space, 1)
+    assert [type(act) for act in space.scenes.acts] == [PH.Flower] * 3
+    assert quiet(space) and not space.scenes.acts
+
+
+def test_yours_goes_with_none(space):
+    know(space, rested={"shop/ui": space.clock.at - 7000})
+    assert space.scenes.pick(YOU, "shop/ui", Spoken(YOU, "shop/ui", "own", 0.4), space.clock.at) is None
+
+
+def test_with_motion_reduced_only_the_stack_and_it_stands(space):
+    space.set_motion("calm")
+    facts = {"lifts": {"shop/docs": space.clock.at + 600}, "asked": {("shop/lead", "shop/api"): space.clock.at - 100},
+             "rested": {"shop/ui": space.clock.at - 7000}}
+    know(space, unread={"shop/api": [letter(space)], "shop/docs": [letter(space)]}, **facts)
+    assert set(space.scenes.stacks) == {"shop/api", "shop/docs"} and [*space.scenes.every()] == [*space.scenes.stacks.values()]
+    assert say(space, "shop/lead", "shop/ui") == "" and not space.scenes.busy()
+    one = space.scenes.kept[space.scenes.stacks["shop/api"]][1]
+    assert one.under
+    know(space, unread={"shop/api": [letter(space), letter(space, n=1)]}, **facts)
+    assert len(space.scenes.kept[space.scenes.stacks["shop/api"]][1].under) == 2 * len(one.under)
+    know(space)
+    assert not space.scenes.stacks and not space.scenes.busy()
+
+
+def test_turned_off_the_letters_are_back(space, monkeypatch):
+    drawn = []
+    monkeypatch.setattr("tabmancer.desktop.spaceflights._draw_letter", lambda *a, **k: drawn.append(1))
+    space.set_mail({"shop/api": 1})
+    know(space, unread={"shop/api": [letter(space)]})
+    space.grab()
+    assert not drawn and space.scenes.stacks
+    monkeypatch.setattr(PH, "specials_on", lambda: False)
+    monkeypatch.setattr(flowing, "specials_on", lambda: False)
+    know(space, unread={"shop/api": [letter(space)]})
+    space.grab()
+    assert drawn and not space.scenes.stacks and say(space, "shop/lead", "blog/lead") == ""
+
+
+def test_what_stands_is_inside_what_is_drawn_anew(space):
+    know(space, unread={"shop/api": [letter(space)]}, rested={"shop/ui": space.clock.at - 7000})
+    say(space, "shop/lead", "shop/api")
+    say(space, "shop/lead", "shop/ui")
+    for _ in range(80):
+        fly(space, 0.1)
+        rects = space.scenes.rects()
+        for act in space.scenes.every():
+            if act.moves(space.clock.at):
+                shown = space.scenes.shown(act, space.clock.at)
+                for q in (*shown.under, *shown.over):
+                    assert any(r.left() <= q.x - q.side / 2 and q.x + q.side / 2 <= r.right() + 1 and r.top() <= q.y - q.side / 2
+                               and q.y + q.side / 2 <= r.bottom() + 1 for r in rects)
+
+
+def test_what_a_reading_tells_of_questions_and_new_teams():
+    now = datetime(2026, 1, 5, 10, 0)
+    seen = SM.Messages()
+    seen.talks.last = {("a/x", "a/y"): (5.0, "question"), ("a/y", "a/x"): (6.0, "plain"), (YOU, "a/x"): (7.0, "question")}
+    assert SM.open_questions(seen) == {("a/x", "a/y"): 5.0}
+
+    def team(age, *said):
+        return SimpleNamespace(team=SimpleNamespace(created=(now - timedelta(seconds=age)).isoformat()), said=list(said))
+
+    word = teams.Message(now, "lead", "*", "hi all")
+    snap = SimpleNamespace(team_states={"new": team(60, word), "said": team(60, word, word), "old": team(5000), "bad": SimpleNamespace(team=None)})
+    assert SM.fresh_teams(snap, now.timestamp()) == {"new"}

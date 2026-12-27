@@ -215,3 +215,24 @@ def test_bit_goes_from_one_pose_to_the_next_by_itself():
     assert cardkit.leap(a, b, 1) == b and cardkit.leap(a, b, 0).lift == 0
     steps = [cardkit.leap(a, b, k / 12) for k in range(13)]
     assert max(one.lift for one in steps) > 5 and all(abs(x.lift - y.lift) < 4 for x, y in pairwise(steps))
+
+
+def test_a_number_goes_into_its_row_before_the_scene_has_said_its_word():
+    card = Card(demo.week())
+    assert [one.name for one in card.strengths] == [name for name, _, _ in card.look.rows]
+    seen = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cards, "front", lambda p, look, now, scene=0.0, filled=None, lit=(-1, 0.0): seen.append((filled, lit)))
+        for k, begun in enumerate(card.strength_at):
+            seen.clear()
+            for moment in (begun + 0.5, begun + cards.LANDS + 0.05, card.stops[3 + k]):
+                at(card, moment, 3.0)
+            (before, _), (lands, lit), (told, _) = [one for one in seen if one[0] is not None]  # without the album's
+            assert before[k] == 0 < lands[k] and told[k] >= 5 and lit == (k, 1.0) and not any(before[k:])
+
+
+def test_every_strength_has_its_own_light_and_the_evening_comes_back():
+    card = Card(demo.week())
+    lights = [card._light(card.stops[3 + k]) for k in range(len(card.strengths))]
+    assert len(set(lights)) == 4 and cards.EVENING not in lights
+    assert card._light(card.scene_at) == cards.EVENING and card._light(card.stops[-1]).wall == cards.EVENING.wall

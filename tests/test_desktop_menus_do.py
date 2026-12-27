@@ -35,11 +35,15 @@ from test_desktop_main import (
 from tabmancer import accounts, clis, teamkeys, wake
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import actmenu, drawer, jobmenu
+from tabmancer.desktop.spacearrange import NAMES as WHOLE
 from tabmancer.desktop.spaceshapes import BACK_WORDS, NAMES
 from tabmancer.desktop.table import COLUMN, drawer_key
 from tabmancer.sessions import Exit, Status
 
 SHAPES = set(NAMES.values())
+
+
+COLOURS = "Team's colour > "  # in each member's menu; test_desktop_team_colour has what they do
 
 
 def offers(menu: QMenu, under: str = "") -> dict[str, tuple[str, bool]]:
@@ -150,6 +154,8 @@ def test_a_right_click_offers_what_can_be_done_with_that_one_and_each_does_it(li
     said = offers(menu)
     colours = [said.pop(words) for words in list(said) if words.startswith("Colour > ")]  # test_desktop_team_colour has these
     assert len(colours) == (13 if key.startswith(VM.TEAM_CARD) else 0) and all(can for _, can in colours)
+    of_its_team = [said.pop(words) for words in list(said) if words.startswith(COLOURS)]
+    assert len(of_its_team) == (13 if key in drawer.member_ids(listed.shown.snap.team_states) else 0)
     assert {words: pressed for words, (pressed, _) in said.items()} == OFFERED[key]
     assert {pressed for pressed, can in said.values() if not can} == GREY.get(key, set())
     can = {words: pressed for words, (pressed, able) in said.items() if able}
@@ -294,6 +300,7 @@ def arranged(team: str) -> set[str]:
 def test_a_members_menu_in_space(sky, monkeypatch):
     menu = on_head(sky, UI)
     said = offers(menu)
+    assert len([said.pop(words) for words in list(said) if words.startswith(COLOURS)]) == 13
     assert {words: key for words, (key, _) in said.items() if key} == AT_WORK
     assert {words for words, (key, _) in said.items() if not key} == {
         "Pin position", "Introduce team shop (connect live)", "Unlink from team shop", *arranged("shop"),
@@ -370,6 +377,7 @@ def test_the_grounds_menu_in_space(sky, monkeypatch):
                   and space.link_at(QPoint(x, y).toPointF()) is None and space.bubble_at(QPoint(x, y).toPointF()) is None)
     right_click(space, corner)
     everyone = {f"Arrange all teams > {shape}" for shape in (*SHAPES, BACK_WORDS)}
+    everyone |= {f"Arrange the space > {kind}" for kind in (*WHOLE.values(), BACK_WORDS, "Each team, the pinned…")}
     always = {"New Session": "n", "New Team": "T", "Fit space": "Home", "Tidy up: place everyone again": "",
               "Cluster by project": "", "Physics settings": "", "Switch to the Table": "v"}
     assert {words: key for words, (key, _) in offers(opened[-1]).items()} == {**always, **dict.fromkeys(everyone, "")}

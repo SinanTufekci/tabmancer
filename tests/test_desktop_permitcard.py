@@ -410,9 +410,13 @@ def test_answered_in_space_its_picture_flies_once(window, hooks, how, state):
     hooks.takes(permit)
     card.look_again()
     assert not card.isVisible() and space.opened == "" and node.state == state
-    assert [shot.kind for shot in space.user_shots] == ["given" if how == "allow" else "refused"]
+
+    def flew():  # your OK as a body of squares, a refusal as its cross
+        return [shot.kind for shot in space.user_shots] + [going.special for going in space.flows.going if going.b == node.key and going.special == "own.ok"]
+
+    assert flew() == ["own.ok" if how == "allow" else "refused"]
     window.teams.set(window.snap)  # a reading from before the answer
-    assert node.state == state and len(space.user_shots) == 1
+    assert node.state == state and len(flew()) == 1
     hooks.asks(node.session, command="npm publish")
     real = graphspace.members_of
     try:  # the next one, a moment later: it needs you again
@@ -468,3 +472,70 @@ def test_the_heads_that_move_do_not_keep_it_deaf(window, hooks, monkeypatch):
         QTest.qWait(20)
     click(card.yes)
     assert hooks.said(permit) == {"permit": "allow"}
+
+
+def test_look_in_a_row_opens_its_card_and_a_click_elsewhere_or_another_view_closes_it(window, hooks):
+    node = needy(window)
+    window.canvas.set_mode("list")
+    permit = hooks.asks(node.session, command=LONG)
+    button = QRect(window.canvas.mapToGlobal(QPoint(700, 200)), HEAD.size())
+    for away in (lambda: window.table.pressed.emit(window.table.currentIndex()), lambda: window.set_view("board")):
+        window.table.look_asked.emit(node.session, button)
+        assert window.permit_card.isVisible() and window.permit_card.permit == permit
+        away()
+        assert not window.permit_card.isVisible()
+    window.set_view("table")
+    asking.switch_permits(False)
+    window.permits_switched()
+    window.table.look_asked.emit(node.session, button)
+    assert not window.permit_card.isVisible()
+
+
+def test_in_the_window_of_docks_look_opens_its_card_too(window, hooks):
+    node = needy(window)
+    window.apply_workspace("classic", save=False)
+    hooks.asks(node.session)
+    window.look_from_row(node.session, QRect(window.mapToGlobal(QPoint(700, 300)), HEAD.size()))
+    assert window.permit_card.isVisible() and window.permit_card.parentWidget() is window.table.window()
+    window.apply_workspace("canvas", save=False)
+    assert not window.permit_card.isVisible()
+    window.canvas.set_mode("space")
+    assert window.look_permit(node.session) in (True, False) and (
+        not window.permit_card.isVisible() or window.permit_card.parentWidget() is window.canvas)
+
+
+def test_an_ok_that_another_program_gave_is_told_once(window, hooks, monkeypatch):
+    said = []
+    monkeypatch.setattr(window, "say", lambda words, *_: said.append(words))
+    permit = hooks.asks(needy(window).session)
+    (hooks.folder / f"{permit.token}.sent").write_text(json.dumps(
+        {"session": permit.session_id, "at": time.time() + 1, "allowed": True}), encoding="utf-8")
+    window.tell_strangers()
+    window.tell_strangers()
+    assert len(said) == 1 and "allowed by another program" in said[0]
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_allowed_or_refused_with_the_mouse_in_the_lists_row(window, hooks, qapp, monkeypatch, allow):
+    """The whole way: the hook's file, the row, the mouse, the answer's file, the session has it."""
+    from tabmancer.desktop import listdraw, listrows
+
+    monkeypatch.setattr(listrows, "state_of", lambda session, real=listrows.state_of: "needs" if session.session_id == node.session else real(session))
+    node, table = needy(window), window.table
+    told = []
+    monkeypatch.setattr(window.teams, "permitted_here", lambda *what: told.append(what))
+    window.canvas.set_mode("list")
+    permit = hooks.asks(node.session)
+    table.show_key(node.session)
+    table.show_rows()
+    end = time.monotonic() + 5.0
+    while (table.glide is not None or table.clock() < max(table.settled, table.stood)) and time.monotonic() < end:
+        QTest.qWait(20)
+    at = table.keys.index(node.session)
+    boxes = dict(listdraw.answers(table.drawn[at], table.box(at), table.places))
+    assert list(boxes) == [listdraw.ALLOW, listdraw.REFUSE]
+    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=boxes[listdraw.ALLOW if allow else listdraw.REFUSE].center().toPoint())
+    assert hooks.said(permit) == ({"permit": "allow"} if allow else {"permit": "refuse", "words": ""}) and not told
+    hooks.takes(permit)
+    window.list_answers.look()
+    assert told == [(node.session, allow, "")] and not window.list_answers.sent

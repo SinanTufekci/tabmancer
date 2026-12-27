@@ -31,7 +31,8 @@ def test_the_ones_the_engine_opened_and_never_came_up_are_named(qapp, window, mo
     read(qapp, shown)
     said: list[tuple[str, str]] = []
     real = shown.say_note
-    shown.say_note = lambda words, seconds, severity: said.append((words, severity)) or real(words, seconds, severity)
+    shown.say_note = lambda words, seconds, severity, *more: (said.append((words, severity)),
+                                                              real(words, seconds, severity, *more))[-1]
     closed = sorted((s for s in shown.snap.sessions.values() if s.exit is not Exit.RUNNING and s.cwd
                      and s.session_id not in shown.front.members), key=lambda s: s.project)
     up, gone = next(s for s in closed), next(s for s in closed if s.project != closed[0].project)

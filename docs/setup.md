@@ -24,7 +24,29 @@ tabmancer`) tabmancer has its commands but no dashboard, and `tabmancer` says ho
 the latest from GitHub:
 `uv tool install "tabmancer[desktop] @ git+https://github.com/SinanTufekci/tabmancer"`.
 
+### The Windows setup
+
+[tabmancer-setup.exe](https://github.com/SinanTufekci/tabmancer/releases/latest/download/tabmancer-setup.exe) (11 MB) is
+for who has no Python or would rather not type. It carries [uv](https://docs.astral.sh/uv/), which fetches the rest, about
+130 MB, from PyPI and from uv's own Python builds: tabmancer with both dashboards, a Python and Qt.
+
+- All of it goes into `%LOCALAPPDATA%\Programs\tabmancer`, for you alone, with no administrator. A uv or a Python you
+  have is not touched.
+- It adds `tabmancer` to the Start menu and to the end of your PATH, so the command works in a new terminal.
+- It is not signed yet: Windows may say "unknown publisher". More info, then Run anyway. Its SHA-256 is in the release's
+  notes on GitHub, and it is built there from this repository (`packaging/windows`).
+- Windows' Settings > Apps takes it away again. Your sessions, teams and tabmancer's settings (`%APPDATA%\tabmancer`)
+  stay; what tabmancer added to Codex or Antigravity goes, unless another tabmancer is there to use it.
+- `tabmancer-setup.exe /S` installs without a window. Installed with uv or pipx already? You do not need it.
+
 ## Updating
+
+In the window, press **Update** on the card that says a newer version is out, or click the note on your desktop. The new
+version is got ready aside and started there once, then put in place, and the window comes back by itself. Your terminals
+stay open. With a form open, words half typed or a handover on its way, it waits for that first. If anything goes wrong
+before it is put in place, the version you have is as it was.
+
+From a terminal:
 
 ```sh
 uv tool upgrade tabmancer    # or: pipx upgrade tabmancer
@@ -38,8 +60,9 @@ last install names); later upgrades keep them.
 `uvx --from "tabmancer[desktop]@latest" tabmancer` runs the newest without installing it (the
 window; `[terminal]` for the terminal one). Once a day the dashboard asks PyPI which version is
 the latest (that question only, nothing of yours goes with it), and when a newer one is out it
-says so: beside its name in the top bar and once in a note with the command that upgrades it the
-way you installed it. `tabmancer doctor` says it too.
+says so: beside its name in the top bar, on a card with an Update button, and in a note on your desktop
+while the window is not in front. An install the window cannot upgrade itself (uvx, a uv venv) is told
+the command instead, and so is the dashboard in the terminal. `tabmancer doctor` says it too.
 
 ```sh
 tabmancer updates        # this version, and whether a newer one is out
@@ -73,7 +96,7 @@ tabmancer list           # print recent sessions; * marks the ones open at the l
 tabmancer list --json    # the same as JSON
 tabmancer stats          # tokens, working hours, tools and limits (--json, --csv)
 tabmancer report         # a report of the week, written by Claude (--save)
-tabmancer wrapped        # your week as a picture to share, in Downloads (--show: the window's; --out, --story, --share x); off: no word on Fridays
+tabmancer wrapped        # your week as a picture to share, in Downloads (--show: the window's; --out, --story, --share x); off: none, and no word of it
 tabmancer --days 30      # look further back (default 14)
 tabmancer --all          # include claude -p, desktop app and IDE sessions
 tabmancer live           # the dashboard on its Live view (l)

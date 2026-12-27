@@ -597,6 +597,8 @@ def hint(row: Row, box: QRectF, see: See, at: QPointF) -> tuple[str, QRect]:
     if under:
         said = row.second
         assert said is not None
+        if said.wants is not None:
+            return "", QRect()  # all of it is behind Look
         words = " · ".join(filter(None, (said.words, said.what)))
         if said.kind == "asks":
             _, shown, room = asked(said, columns, end_of(row, columns))

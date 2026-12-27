@@ -676,3 +676,44 @@ def test_a_team_is_arranged_from_its_actions_the_menus_and_the_palette(qapp, win
     win.command_bar.hide()
     win.run_command(entry)
     assert moved()
+
+
+def test_the_whole_space_is_arranged_from_the_bar_the_menu_and_the_palette(qapp, window):
+    win, space = window, window.teams.space
+    homes, canvas = space.homes_now(), win.canvas
+
+    def moved():
+        now = space.homes_now()
+        return any(math.dist((now[k].x, now[k].y), (h.x, h.y)) > 0.6 for k, h in homes.items())
+
+    assert canvas.zoom_hud.says("arrange") is not None
+    canvas.zoom_hud.click("arrange")
+    panel = win.arrange_panel
+    assert panel.isVisible() and not panel.back.isEnabled()
+    panel.maps.look_at("rows")
+    assert space.tried is not None and not moved()
+    panel.close()
+    assert space.tried is None and not moved() and not win.canvas_steps
+    canvas.zoom_hud.click("arrange")
+    panel.maps.look_at("grid")
+    panel.keep("grid")
+    assert panel.isHidden() and moved() and space.tried is None and win.heard[-1].startswith("Grid. ")
+    win.canvas_undo()
+    assert not moved() and win.heard[-1] == "Undone: the new arrangement."
+    menu = Menu()
+    win.canvas_whole_menu(menu)
+    whole = next(a.menu() for a in menu.actions() if a.menu() is not None)
+    acts = {a.text().partition("\t")[0]: a for a in whole.actions()}
+    assert not acts["As it was"].isEnabled()
+    whole.hovered.emit(acts["Columns"])
+    assert space.tried is not None
+    whole.aboutToHide.emit()  # a menu goes before what was picked in it is done
+    acts["Columns"].trigger()
+    assert moved() and space.tried is None
+    win.open_commands()
+    entry = {c.words: c for c in win.command_bar.entries}
+    win.command_bar.hide()
+    win.run_command(entry["Arrange the space: as it was"])
+    assert not moved()
+    win.run_command(entry["Arrange the space: close together"])
+    assert moved()

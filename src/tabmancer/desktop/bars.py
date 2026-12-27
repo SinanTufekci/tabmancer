@@ -54,11 +54,12 @@ class Dock(Strip):
 
 
 class Zoom(Strip):
-    """Down on the right in Space: how near you are, Physics, and what the heads' looks mean."""
+    """Down on the right in Space: how near you are, how all of it is arranged, Physics, and what the heads' looks mean."""
 
     zoom_in = Signal()
     zoom_out = Signal()
     fit_view = Signal()
+    arrange = Signal()
     physics = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -94,6 +95,8 @@ class Zoom(Strip):
                  B.number("percent", f"{self.percent}%", self.fit_view.emit, "Fit all (double-click on the ground)"),
                  B.icon("more", "add", "", self.zoom_in.emit, words="never", tip="Zoom in", gap=1, size=24),
                  B.icon("fit", "fit", "", self.fit_view.emit, words="never", tip="Fit all (double-click on the ground)", gap=1, size=26),
+                 B.icon("arrange", "whole", "", self.arrange.emit, words="never", tip="Arrange the space: all teams and sessions at once",
+                        gap=1, size=26),
                  B.icon("physics", "tune", "", self.physics.emit, words="never", tip="Physics: how the space holds together", gap=1, size=26)]
         if level:
             self.legend.set_show_clis(level == 2)
@@ -127,10 +130,11 @@ class Top(Strip):
         self.waiting: list[Face] = []
         self.came = -1  # which of them came last
         self.rows: list[Row] = []
-        self.account = self.reading = self.narrowed = self.ticks_tip = ""
+        self.reading = self.narrowed = self.ticks_tip = ""
         self.ticked, self.searching, self.room = 0, False, 1200  # till the canvas says how much there is
         self.stands = (0, 0, 0, 0)
         self.setObjectName("canvas-top-hud")
+        self.hangs = "closed"
         self.left, self.right = Strip(parent, -1, 36), Strip(parent, 1, 36)
         self.left.setObjectName("canvas-top-left")
         self.right.setObjectName("canvas-top-right")
@@ -160,9 +164,9 @@ class Top(Strip):
         self.waiting = list(crew)
         self.redo()
 
-    def set_limits(self, rows: Sequence[Row], account: str = "") -> None:
-        if (list(rows), account) != (self.rows, self.account):
-            self.rows, self.account = list(rows), account
+    def set_limits(self, rows: Sequence[Row]) -> None:
+        if list(rows) != self.rows:
+            self.rows = list(rows)
             self.redo()
 
     def set_chosen(self, narrowed: str, ticked: int, tip: str = "") -> None:
@@ -243,7 +247,8 @@ class Top(Strip):
         """words: 'always', 'hover' (the one you are in says its word all the same), 'least' (that one too only so), 'never'.
         whole: with the closed ones' switch, which only Space has, wherever you are."""
         now = "space" if self.mode == "space" else self.list_view
-        parts = [B.icon(key, key, word, lambda key=key: self.pick(key), chosen=key == now, words="hover" if words in ("least", "never") else "always" if key == now else words, gap=2, tip=word + hint)
+        parts = [B.icon(key, key, word, lambda key=key: self.pick(key), chosen=key == now, words="hover" if words in ("least", "never") else "always" if key == now else words, gap=2, tip=word + hint,
+                        steady=True)
                  for key, word, hint in VIEWS]
         if self.mode == "space" or whole:
             parts.append(B.shut(self.show_all_space, self._toggle_scope, "Closed sessions in Space: shown, or only the open ones"))
@@ -289,7 +294,7 @@ class Top(Strip):
             if tabs == "never":  # no word comes out any more: the tips say them
                 for part in (*left, *views):
                     part.open = 0.0
-            right = (limitpart.under if piled else limitpart.beside)(self.rows, level, self.usage_clicked.emit, self.account) if self.rows else []
+            right = (limitpart.under if piled else limitpart.beside)(self.rows, level, self.usage_clicked.emit) if self.rows else []
             spare = room - wide(left) - wide(views) - (wide(right) if right else 0)
             if spare >= comes_out(left) + comes_out(views):
                 break
@@ -314,7 +319,7 @@ class Top(Strip):
         least = SIDE + wide(left) + comes_out(left) + BETWEEN + half
         most = SIDE + self.room - (wide(right) + comes_out(right) + BETWEEN if right else 0) - half
         at = max(least, min(middle, most)) if most >= least else (least + most) / 2
-        self.stand(round(at - (wide(whole) - wide(views)) / 2), TOP)
+        self.stand(round(at - switch / 2), TOP)
         ticks = []
         if self.ticked:
             ticks = [B.chip(self.ticked, "Open them", self.ticked_clicked.emit, self.accent, gap=0, tip=self.ticks_tip or "Open the ticked ones (Enter)"),

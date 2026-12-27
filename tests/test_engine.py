@@ -480,6 +480,7 @@ def test_a_newer_tabmancer_in_sight_and_told():
 def test_wrapped_once_a_week_by_the_clock_given(monkeypatch, desktop):
     monkeypatch.setattr(wrapped, "due", WRAPPED_DUE)
     monkeypatch.setattr(toast, "enabled", lambda: desktop)
+    monkeypatch.setattr(Front, "wrapped_ready", None, raising=False)  # the terminal's has none: the window says it its own way
     front = Front()
     eng = made(front, acts=True)
     assert not eng.wrapped()  # a Wednesday: not yet

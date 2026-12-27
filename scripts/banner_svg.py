@@ -5,7 +5,8 @@ away. Beside it the Sessions list (Claude Code, Antigravity and Codex), a team i
 14 days of tokens.
 
 Bit is the window's own (desktop/bitfine.py, moved by desktop/bitpet.py's Life and bitbody.py), as vectors
-(bit_vectors.py); the heads are Space's (desktop/faces.py), your message its squares (desktop/spacepixels.py). An SVG that
+(bit_vectors.py); the heads are Space's (desktop/faces.py), the messages its bodies of squares (desktop/pixelflow.py), yours out
+of your ring (desktop/pixelown.py). An SVG that
 GitHub shows as a picture: no script, no font or file from outside. Where less motion is asked for: a still picture.
 
 --without-bit: the same without Bit, for a page that has it elsewhere: the name large, and Space in its room, two teams and
@@ -15,7 +16,6 @@ usage: uv run python scripts/banner_svg.py [out.svg | --without-bit out.svg]   (
 
 from __future__ import annotations
 
-import itertools
 import math
 import os
 import random
@@ -33,11 +33,14 @@ from bit_vectors import Clock, Pen, Seen, moved, num, row
 from PySide6.QtCore import QPointF
 
 from tabmancer import facemarks
-from tabmancer.desktop import bitair, bitfine, bitpet, faces, look, poses, spacepixels
+from tabmancer.desktop import bitair, bitfine, bitpet, faces, look, pixelflow, pixelown, poses, spacepixels
 from tabmancer.desktop.bitacts import ease, eyes, hang
 from tabmancer.desktop.bitbody import Body
 from tabmancer.desktop.graphspace import TINTS
 from tabmancer.desktop.paint import ASK, ASK_INK, ASK_SIGN, mixed
+from tabmancer.desktop.pixelflow import Flow
+from tabmancer.desktop.pixelpictures import Square
+from tabmancer.desktop.pixelpictures import whole as nearest
 from tabmancer.desktop.statshues import FILLS
 
 W, H = 1720, 340
@@ -231,13 +234,11 @@ class Message:
     a: str
     b: str
     at: float
-    long: float
-    letter: bool = False
+    kind: str = "plain"  # how it goes (pixelflow.KINDS, or one of yours: pixelown.OWN)
 
 
-SENT = [Message("lead", "api", 0.6, 1.0), Message("api", "lead", 3.2, 1.0), Message("lead", "ui", 4.7, 1.0), Message("docs", "lead", 6.4, 1.3, True),
-        Message("ui", "qa", 8.3, 0.9), Message("qa", "lead", 12.0, 1.0)]
-YOURS = 9.9  # when your own message leaves
+SENT = [Message("lead", "api", 0.4), Message("api", "lead", 2.3, "question"), Message("lead", "ui", 3.4), Message("lead", "api", 5.8, "answer"),
+        Message("docs", "lead", 6.7), Message("ui", "qa", 7.7), Message("you", "lead", 9.2, "own.ring"), Message("qa", "lead", 11.3, "done")]
 
 
 @dataclass
@@ -246,13 +247,14 @@ class Scene:
 
     seconds: float
     sent: list[Message]
-    yours: float  # when your own message leaves...
-    to: str  # ...and whose it is
-    asks: float = 0.0  # when that one put its question to you (0: it did not)
+    bends: dict[tuple[str, str], int]  # of the links
+    asks: tuple[str, float] = ("", 0.0)  # who puts a question to you, and when; your answer is in `sent`
 
 
-SMALL = Scene(SPACE, SENT, YOURS, "lead")
-POINT = f'<circle r="7" fill="{look.GROUND}" stroke="#fff" stroke-opacity=".9" stroke-width="1.8"/><circle r="3.2" fill="#fff"/>'  # you
+BENDS = {("lead", "api"): 7, ("lead", "ui"): -7, ("ui", "qa"): 8, ("lead", "qa"): 6, ("docs", "lead"): -12, ("you", "lead"): 4}
+SMALL = Scene(SPACE, SENT, BENDS)
+RING = f'<circle r="7" fill="{look.GROUND}" stroke="#fff" stroke-opacity=".9" stroke-width="1.8"/>'
+DOT = '<circle r="3.2" fill="#fff"/>'  # you: a ring and a dot in it
 
 
 SHADES: dict[str, str] = {}  # the heads' gradients, each with its name; a name of their own, or they took Bit's
@@ -290,17 +292,14 @@ def stands_there(head: Head) -> str:
             + pictured(lambda p: faces.eyes(p, at, r, head.state)))
 
 
-def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene = SMALL) -> str:
+def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene, flows: list[Flow]) -> str:
     """A head, its eyes after what it does, on what comes to it, and glad as it is there."""
     at, r = QPointF(0, 0), head.r
     out = pictured(lambda p: faces.head(p, at, r, head.cli, head.tint, head.state, lead=head.lead, own=marks(head)))
-    comes = [(m.at + m.long, heads[m.a]) for m in scene.sent if m.b == head.name]
-    glad = [(t, t + 1.0) for t, _ in comes]
+    comes = [(flow.lands, heads[m.a]) for m, flow in zip(scene.sent, flows, strict=True) if m.b == head.name]
+    glad = [(flow.lands + 0.4, flow.lands + 2.2) if m.kind == "own.answer" else (flow.lands, flow.lands + 1.0)
+            for m, flow in zip(scene.sent, flows, strict=True) if m.b == head.name]
     looks = [(t - 1.0, t, math.atan2(other.y - head.y, other.x - head.x)) for t, other in comes]
-    if head.name == scene.to:
-        lands = scene.yours + spacepixels.MEETS
-        glad.append((lands, lands + 1.1))
-        looks.append((scene.yours + 0.6, lands, -math.pi / 2))
     gaze, wide = [], []
     for i in range(clock.frames):
         t = i / FPS
@@ -320,8 +319,8 @@ def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene = SMALL)
     pair = f'<g transform="translate(0 {num(-0.03 * r)})">{moved(clock, pair, "scale", wide, 0.08)}</g>'
     pair = moved(clock, pair, "translate", gaze, 0.12)
     arches = pictured(lambda p: faces.eyes(p, at, r, own, gaze=(0, 0, 1.0), smile=1.0))
-    if scene.asks and head.name == scene.to:  # its question's eyes, till it has your answer
-        waits = [(scene.asks, scene.yours + 0.6)]
+    if head.name == scene.asks[0]:  # its question's eyes, till it has your answer
+        waits = [(scene.asks[1], answer(scene, flows).lands + 0.4)]
         out += on_off(clock, pair, glad + waits, other=True) + on_off(clock, pictured(lambda p: faces.eyes(p, at, r, "asks")), waits)
     elif own == "working":
         out += on_off(clock, pair, glad, other=True)
@@ -341,64 +340,117 @@ def face(head: Head, heads: dict[str, Head], clock: Clock, scene: Scene = SMALL)
     return f'<g transform="translate({num(head.x)} {num(head.y)})">{moved(clock, out, "scale", hops, 0.012)}</g>'
 
 
-def wire(a: Head, b: Head, bend: float = 0.0) -> tuple[str, float]:
-    """The way between two, from edge to edge, bent aside; and how long it is."""
+def wire(a: Head, b: Head, bend: float = 0.0) -> tuple[str, list[tuple[float, float]]]:
+    """The way between two, from edge to edge, bent aside; and its places, from middle to middle."""
     far = math.dist((a.x, a.y), (b.x, b.y))
     ux, uy = (b.x - a.x) / far, (b.y - a.y) / far
     x0, y0, x1, y1 = a.x + ux * (a.r + 3), a.y + uy * (a.r + 3), b.x - ux * (b.r + 3), b.y - uy * (b.r + 3)
     cx, cy = (x0 + x1) / 2 - uy * bend, (y0 + y1) / 2 + ux * bend
     spots = [((1 - u) ** 2 * x0 + 2 * u * (1 - u) * cx + u * u * x1, (1 - u) ** 2 * y0 + 2 * u * (1 - u) * cy + u * u * y1)
              for u in (n / 40 for n in range(41))]
-    return (f"M{row((x0, y0), 1)}Q{row((cx, cy), 1)} {row((x1, y1), 1)}", sum(math.dist(p, q) for p, q in itertools.pairwise(spots)))
+    return (f"M{row((x0, y0), 1)}Q{row((cx, cy), 1)} {row((x1, y1), 1)}", [(a.x, a.y), *spots, (b.x, b.y)])
 
 
-BENDS = {("lead", "api"): 7, ("lead", "ui"): -7, ("ui", "qa"): 8, ("lead", "qa"): 6}
+def link(a: Head, b: Head, bends: dict[tuple[str, str], int]) -> tuple[str, list[tuple[float, float]]]:
+    """The way of the link between two: as a path from edge to edge, and its places from middle to middle."""
+    return wire(a, b, bends.get((a.name, b.name)) or -bends.get((b.name, a.name), 0) or 9)
 
 
-def flight(m: Message, heads: dict[str, Head], clock: Clock, bends: dict[tuple[str, str], int] = BENDS, seconds: float = SPACE) -> str:
-    """A message on its way: a bright line that runs along it, a white point at its head, a letter between two teams."""
-    a, b = heads[m.a], heads[m.b]
-    bend = bends.get((m.a, m.b)) or -bends.get((m.b, m.a), 0) or 9
-    path, long = wire(a, b, bend)
-    into = b.tint
-    start, end, over = (s / seconds for s in (m.at, m.at + m.long, m.at + m.long + 0.3))
-    when = ";".join(num(v, 4) for v in (0, start, end, over, 1))
+def launched(scene: Scene, heads: dict[str, Head]) -> list[Flow]:
+    """Every message as the app would send it."""
+    flows = []
+    for n, m in enumerate(scene.sent):
+        a, b, own = heads[m.a], heads[m.b], m.a == "you"
+        flows.append(Flow(m.kind, link(a, b, scene.bends)[1], (7.0 if own else a.r, b.r), (a.tint, b.tint), m.at, own=own, seed=n * 0.37 % 1,
+                          how=pixelown.OWN[m.kind] if own else None, mark=(ASKS_AT + 10.0, -b.r - 35.0) if m.kind == "own.answer" else None))
+        if flows[-1].end > scene.seconds:
+            raise ValueError(f"{m} ends after the loop does: {flows[-1].end:.2f}")
+    return flows
+
+
+def answer(scene: Scene, flows: list[Flow]) -> Flow:
+    return next(flow for m, flow in zip(scene.sent, flows, strict=True) if m.kind == "own.answer")
+
+
+FILM = 20  # pictures of the squares in a second
+
+
+def squares_of(made: list[Square]) -> dict[str, str]:
+    """A picture's squares as the app paints them, on whole pixels: a path for each colour, those side by side as one."""
+    rows: dict[str, dict[tuple[int, int], list[int]]] = {}
+    for x, y, side, ink in made:
+        s = nearest(side) or 1
+        rows.setdefault(ink.name(), {}).setdefault((nearest(y - s / 2), s), []).append(nearest(x - s / 2))
+    paths = {}
+    for ink, lines in rows.items():
+        said, at = "", (0, 0)
+        for (y, s), lefts in sorted(lines.items()):
+            runs: list[list[int]] = []
+            for x in sorted(set(lefts)):
+                if runs and x <= runs[-1][1]:
+                    runs[-1][1] = x + s
+                else:
+                    runs.append([x, x + s])
+            for x, right in runs:
+                said += f"{'m' if said else 'M'}{x - at[0]} {y - at[1]}h{right - x}v{s}h{x - right}z"
+                at = x, y
+        paths[ink] = said.replace(" -", "-")
+    return paths
+
+
+def film(clock: Clock, pictures: list[list[Square]]) -> str:
+    """Squares that move: one path for each colour, another one at every picture."""
+    drawn = [squares_of(made) for made in pictures]
     out = ""
-    for tail, wide, tone, clear in ((0.42, 3.4, a.tint, 0.4), (0.30, 1.9, a.tint, 0.8), (0.16, 1.5, "#ffffff", 0.95)):
-        dash = tail * long
-        ways = ";".join(num(v, 1) for v in (dash, dash, dash - long, -long, -long))
-        out += (f'<path d="{path}" fill="none" stroke="{tone}" stroke-width="{wide}" stroke-opacity="{clear}" '
-                f'stroke-dasharray="{num(dash, 1)} {num(long * 2, 1)}" stroke-dashoffset="{num(dash, 1)}"><animate attributeName="stroke-dashoffset" '
-                f'values="{ways}" keyTimes="{when}" {clock.tail()}/></path>')
-    tip = '<circle r="2.1" fill="#fff"/>'
-    if m.letter:
-        ink = mixed(a.tint, look.GROUND, 0.25).name()
-        tip = (f'<rect x="-6.5" y="-4.6" width="13" height="9.2" rx="1.4" fill="{mixed(a.tint, "#ffffff", 0.72).name()}" stroke="{look.CARD}"/>'
-               f'<path d="M-5.3-2.9L0 1L5.3-2.9" fill="none" stroke="{ink}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>')
-        bridge = (f'<path d="{path}" fill="none" stroke="{mixed(a.tint, into, 0.5).name()}" stroke-opacity=".55" stroke-width="1.2" '
-                  'stroke-dasharray="3 4.5" stroke-linecap="round"/>')
-        out = on_off(clock, bridge, [(m.at - 0.25, m.at + m.long + 0.5)]) + out
-    go = (f'<animateMotion path="{path}" keyPoints="0;0;1;1" keyTimes="{";".join(num(v, 4) for v in (0, start, end, 1))}" calcMode="linear" '
-          f'{clock.tail()}/>')
-    return out + on_off(clock, f"<g>{go}{tip}</g>", [(m.at, m.at + m.long)])
+    for ink in dict.fromkeys(ink for one in drawn for ink in one):
+        said = [one.get(ink, "M0 0") for one in drawn]
+        kept = [i for i, words in enumerate(said) if i == 0 or words != said[i - 1]]
+        out += (f'<path fill="{ink}" d="M0 0"><animate attributeName="d" calcMode="discrete" values="{";".join(said[i] for i in kept)}" '
+                f'keyTimes="{";".join(num(i / len(said), 4) for i in kept)}" {clock.tail()}/></path>')
+    return f'<g shape-rendering="crispEdges">{out}</g>'
 
 
-def yours(you: Head, lead: Head, clock: Clock, leaves: float = YOURS) -> str:
-    """Your own message: your point goes to pieces, they put a heart together over the lead's head, it drops in."""
-    cell, picture = 4.0, spacepixels.HEART
-    over, into = (lead.x, lead.y - lead.r - 25), (lead.x, lead.y - 2)
-    films = [spacepixels.squares(i / FPS - leaves, picture, 5, (you.x, you.y), over, into, cell=cell) for i in range(clock.frames)]
-    count = max(len(film) for film in films)
-    out = ""
-    for n in range(count):
-        ways = bit_vectors.held([(film[n].x, film[n].y) if film else None for film in films])
-        sizes = bit_vectors.held([(film[n].size / cell,) * 2 if film else None for film in films])
-        low = next(film[n].low for film in films if film)
-        square = f'<rect x="-2" y="-2" width="4" height="4" fill="{"#c3c8d6" if low else "#fff"}"/>'
-        out += moved(clock, moved(clock, square, "scale", sizes, 0.08), "translate", ways, 0.5)
-    left = [(spacepixels.yours(max(0.0, i / FPS - leaves)),) * 2 for i in range(clock.frames)]
-    return (f'<g transform="translate({num(you.x)} {num(you.y)})">{moved(clock, POINT, "scale", left, 0.04)}</g>'
-            + on_off(clock, out, [(leaves + 0.03, leaves + spacepixels.LANDS)]))
+def messages(scene: Scene, heads: dict[str, Head], flows: list[Flow], clock: Clock) -> tuple[str, str]:
+    """All that is said: what goes behind the heads, and what before them. Between two teams a dotted line stands for as long."""
+    under, over = "", ""
+    for m, flow in zip(scene.sent, flows, strict=True):
+        a, b = heads[m.a], heads[m.b]
+        if m.a != "you" and a.tint != b.tint:
+            line = (f'<path d="{link(a, b, scene.bends)[0]}" fill="none" stroke="{mixed(a.tint, b.tint, 0.5).name()}" stroke-opacity=".55" '
+                    'stroke-width="1.2" stroke-dasharray="3 4.5" stroke-linecap="round"/>')
+            under += on_off(clock, line, [(m.at - 0.25, flow.end + 0.2)])
+        frames = [flow.frame(i / FILM) if m.at <= i / FILM <= flow.end else pixelflow.NOTHING for i in range(round(scene.seconds * FILM))]
+        under += film(clock, [list(frame.under) for frame in frames])
+        over += film(clock, [list(frame.over) for frame in frames])
+    return under, over
+
+
+def yourself(you: Head, scene: Scene, flows: list[Flow], clock: Clock) -> str:
+    """You: your ring goes to pieces, they are the message, and it grows again behind it."""
+    mine = [flow for m, flow in zip(scene.sent, flows, strict=True) if m.a == "you"]
+    whole_, middle, pieces = [], [], []
+    for i in range(clock.frames):
+        t = i / FPS
+        apart = [flow for flow in mine if pixelown.apart(flow, t)]
+        whole_.append("hidden" if apart else "visible")
+        middle.append((pixelown.ring_of(apart, (0.0, 0.0), 7.0, t)[1] if apart else 1.0,) * 2)
+    for i in range(round(scene.seconds * FILM)):
+        apart = [flow for flow in mine if pixelown.apart(flow, i / FILM)]
+        pieces.append(pixelown.ring_of(apart, (0.0, 0.0), 7.0, i / FILM)[0] if apart else [])
+    ring = f"<g>{clock.steps('visibility', whole_)}{RING}</g>" if "hidden" in whole_ else RING
+    return f'<g transform="translate({num(you.x)} {num(you.y)})">{ring}{film(clock, pieces)}{moved(clock, DOT, "scale", middle, 0.04)}</g>'
+
+
+def in_space(scene: Scene, heads: dict[str, Head], you: Head, clock: Clock, still: str) -> tuple[str, list[Flow]]:
+    """The heads and all that goes between them; still: the heads where nothing moves, a message is on its way there too."""
+    everyone = {**heads, "you": you}
+    flows = launched(scene, everyone)
+    under, over = messages(scene, everyone, flows, clock)
+    faces_ = "".join(face(h, everyone, clock, scene, flows) for h in heads.values())
+    first = flows[0].frame(flows[0].start + 0.55 * (flows[0].lands - flows[0].start) + 0.2)
+    stands = "".join(f'<path fill="{ink}" d="{d}"/>' for ink, d in squares_of([*first.under, *first.over]).items())
+    at = f'<g transform="translate({num(you.x)} {num(you.y)})">{RING}{DOT}</g>'
+    return either(under + yourself(you, scene, flows, clock) + faces_ + over, f'<g shape-rendering="crispEdges">{stands}</g>{still}{at}'), flows
 
 
 def team(rx: int, gy: int, rw: int, gh: int) -> str:
@@ -409,17 +461,15 @@ def team(rx: int, gy: int, rw: int, gh: int) -> str:
         Head("docs", "agy", rx + 366, gy + 96, "working", LONE))}
     you = Head("you", "", rx + 108, gy + 126, "")
     ties = "".join(f'<path d="{wire(heads[a], heads[b], bend)[0]}" fill="none" stroke="{TEAM}" stroke-opacity=".42" stroke-width="1.5"/>'
-                   for (a, b), bend in BENDS.items())
-    ties += f'<path d="{wire(you, heads["lead"], 4)[0]}" fill="none" stroke="#fff" stroke-opacity=".2" stroke-width="1.2"/>'
+                   for (a, b), bend in BENDS.items() if heads.get(a, you).tint == heads[b].tint and a != "you")
+    ties += f'<path d="{link(you, heads["lead"], BENDS)[0]}" fill="none" stroke="#fff" stroke-opacity=".2" stroke-width="1.2"/>'
     names = "".join(f'<text x="{num(h.x)}" y="{num(h.y + h.r + 13)}" fill="{"#e6e3dd" if h.lead else "#b9bfc8"}"'
                     f'{" font-weight=" + chr(34) + "600" + chr(34) if h.lead else ""}>{h.name}</text>' for h in heads.values())
     return f'''{panel(rx, gy, rw, gh)}
 <text x="{rx + 20}" y="{gy + 26}" font-family="{SANS}" font-size="12" font-weight="600" letter-spacing="2" fill="#8b949e">TEAMS</text>
 <text x="{rx + rw - 20}" y="{gy + 26}" text-anchor="end" font-family="{MONO}" font-size="12" fill="#6e7681"><tspan fill="{TEAM}">shop</tspan> · live</text>
-{ties}{either("".join(flight(m, heads, clock) for m in SENT) + "".join(face(h, heads, clock) for h in heads.values()), "".join(
-        f'<g transform="translate({num(h.x)} {num(h.y)})">{stands_there(h)}</g>' for h in heads.values()))}
-<g font-family="{MONO}" font-size="11.5" text-anchor="middle">{names}<text x="{num(you.x)}" y="{num(you.y + 22)}" fill="#8b949e">you</text></g>
-{either(yours(you, heads["lead"], clock), f'<g transform="translate({num(you.x)} {num(you.y)})">{POINT}</g>')}'''
+{ties}{in_space(SMALL, heads, you, clock, "".join(f'<g transform="translate({num(h.x)} {num(h.y)})">{stands_there(h)}</g>' for h in heads.values()))[0]}
+<g font-family="{MONO}" font-size="11.5" text-anchor="middle">{names}<text x="{num(you.x)}" y="{num(you.y + 22)}" fill="#8b949e">you</text></g>'''
 
 
 # --- 14 days of tokens ---------------------------------------------------------------------------------------------------
@@ -457,30 +507,41 @@ def tokens(rx: int, ty: int, rw: int, th: int) -> str:
 
 # --- without Bit: Space has its room ------------------------------------------------------------------------------------------
 
-QUESTION = "Dark or light?"
-WIDE = Scene(16.0, [Message("lead", "api", 0.5, 1.0), Message("guide", "pages", 1.5, 0.9), Message("lead", "ui", 2.1, 0.9), Message("review", "guide", 4.4, 0.9),
-                    Message("guide", "lead", 5.9, 1.5, True), Message("lead", "qa", 7.7, 0.8), Message("api", "lead", 9.0, 1.0), Message("pages", "review", 9.6, 1.0),
-                    Message("ui", "lead", 11.2, 0.9), Message("lead", "guide", 12.5, 1.5, True), Message("guide", "review", 14.4, 0.9)], 7.6, "ui", 4.1)
+QUESTION, ANSWER = "Dark or light?", "Dark"
+ASKS_AT = 26.0  # where the bubble of a question begins, right of its head's middle
 WIDE_BENDS = {("lead", "api"): 9, ("lead", "ui"): -8, ("ui", "qa"): 26, ("lead", "qa"): 8, ("guide", "pages"): -8, ("guide", "review"): 8,
-              ("pages", "review"): -22, ("guide", "lead"): 16, ("lead", "guide"): 16}
+              ("pages", "review"): -22, ("guide", "lead"): 16, ("lead", "guide"): 16, ("you", "ui"): -14}
+WIDE = Scene(16.0, [Message("lead", "api", 0.4), Message("guide", "pages", 1.2), Message("lead", "ui", 1.9), Message("review", "guide", 3.2, "question"),
+                    Message("guide", "review", 6.4, "answer"), Message("guide", "lead", 4.6), Message("you", "ui", 7.0, "own.answer"),
+                    Message("api", "lead", 8.4, "done"), Message("pages", "review", 9.4), Message("lead", "guide", 11.0), Message("lead", "qa", 12.4),
+                    Message("ui", "lead", 13.2, "done")], WIDE_BENDS, ("ui", 4.1))
 
 
-def question(at: Head, clock: Clock, scene: Scene) -> str:
-    """The bubble of what a session asks you: up from its head, till your answer is there."""
-    wide, high = 122.0, 23.0
-    x, y = 26.0, -at.r - 31.0  # its left and top, from the head's middle
-    shape = (f'<path d="M{num(x)} {num(y + 4)}q0-4 4-4h{num(wide - 8)}q4 0 4 4v{num(high - 8)}q0 4-4 4h{num(-wide + 22)}l-15 8l6-8h-5q-4 0-4-4Z" '
-             f'fill="{ASK}"/><text x="{num(x + 9)}" y="{num(y + 16.5)}" font-size="14" font-weight="700" fill="{ASK_SIGN}">?</text>'
-             f'<text x="{num(x + 22)}" y="{num(y + 16)}" font-size="13" fill="{ASK_INK}">{QUESTION}</text>')
-    ends, sizes = scene.yours + spacepixels.MEETS, []
+def question(at: Head, clock: Clock, scene: Scene, flows: list[Flow]) -> str:
+    """The bubble of what a session asks you: up from its head; your answer knocks its mark out, drops in as a tick, and
+    then the bubble says it for a moment."""
+    x, y, high = ASKS_AT, -at.r - 31.0, 23.0  # its left and top, from the head's middle
+
+    def shape(words: str, wide: float) -> str:
+        return (f'<path d="M{num(x)} {num(y + 4)}q0-4 4-4h{num(wide - 8)}q4 0 4 4v{num(high - 8)}q0 4-4 4h{num(-wide + 22)}l-15 8l6-8h-5q-4 0-4-4Z" '
+                f'fill="{ASK}"/><text x="{num(x + 22)}" y="{num(y + 16)}" font-size="13" fill="{ASK_INK}">{words}</text>')
+
+    mark = f'<text x="{num(x + 9)}" y="{num(y + 16.5)}" font-size="14" font-weight="700" fill="{ASK_SIGN}">?</text>'
+    tick = f'<path d="M{num(x + 8)} {num(y + 12)}l3.4 3.6l6-7.4" fill="none" stroke="{ASK_SIGN}" stroke-width="2"/>'
+    comes = answer(scene, flows).lands
+    says, sizes = comes + pixelown.DROPS + 0.12, []
+    ends = says + pixelown.SAYS
     for i in range(clock.frames):
         t = i / FPS
-        up = max(0.0, min(1.0, (t - scene.asks) / 0.3))
+        up = max(0.0, min(1.0, (t - scene.asks[1]) / 0.3))
         big = 1.0 + 2.2 * (up - 1.0) ** 3 + 1.2 * (up - 1.0) ** 2 if up else 0.0
         big *= 1.0 - max(0.0, min(1.0, (t - ends) / 0.22))
         sizes.append((max(0.001, big),) * 2)
+    asks = shape(QUESTION, 122.0)
+    goes = (on_off(clock, asks, [(scene.asks[1], says)]) + on_off(clock, mark, [(scene.asks[1], comes - pixelown.KNOCKS)])
+            + on_off(clock, shape(ANSWER, 64.0) + tick, [(says, ends + 0.25)]))
     return (f'<g transform="translate({num(at.x)} {num(at.y)})" font-family="{SANS}">'
-            + either(on_off(clock, moved(clock, shape, "scale", sizes, 0.02), [(scene.asks, ends + 0.25)]), shape) + "</g>")
+            + either(on_off(clock, moved(clock, goes, "scale", sizes, 0.02), [(scene.asks[1], ends + 0.25)]), asks + mark) + "</g>")
 
 
 def two_teams(rx: int, gy: int, rw: int, gh: int) -> str:
@@ -493,18 +554,17 @@ def two_teams(rx: int, gy: int, rw: int, gh: int) -> str:
         Head("review", "codex", rx + 524, gy + 216, "working", LONE, r=17))}
     you = Head("you", "", rx + 72, gy + 222, "")
     ties = "".join(f'<path d="{wire(heads[a], heads[b], bend)[0]}" fill="none" stroke="{heads[a].tint}" stroke-opacity=".42" stroke-width="1.7"/>'
-                   for (a, b), bend in WIDE_BENDS.items() if heads[a].tint == heads[b].tint)
+                   for (a, b), bend in WIDE_BENDS.items() if a != "you" and heads[a].tint == heads[b].tint)
     names = "".join(f'<text x="{num(h.x)}" y="{num(h.y + h.r + 16)}" fill="{"#e6e3dd" if h.lead else "#b9bfc8"}"'
                     f'{" font-weight=" + chr(34) + "600" + chr(34) if h.lead else ""}>{h.name}</text>' for h in heads.values())
-    still = "".join(f'<g transform="translate({num(h.x)} {num(h.y)})">{stands_there(replace(h, state="asks") if h.name == scene.to else h)}</g>'
+    still = "".join(f'<g transform="translate({num(h.x)} {num(h.y)})">{stands_there(replace(h, state="asks") if h.name == scene.asks[0] else h)}</g>'
                     for h in heads.values())
+    moves, flows = in_space(scene, heads, you, clock, still)
     return f'''{panel(rx, gy, rw, gh)}
 <text x="{rx + 24}" y="{gy + 30}" font-family="{SANS}" font-size="13" font-weight="600" letter-spacing="2" fill="#8b949e">TEAMS</text>
 <text x="{rx + rw - 24}" y="{gy + 30}" text-anchor="end" font-family="{MONO}" font-size="13" fill="#6e7681"><tspan fill="{TEAM}">shop</tspan> · <tspan fill="{LONE}">docs</tspan> · live</text>
-{ties}{either("".join(flight(m, heads, clock, WIDE_BENDS, scene.seconds) for m in scene.sent) + "".join(face(h, heads, clock, scene) for h in heads.values()), still)}
-<g font-family="{MONO}" font-size="13" text-anchor="middle">{names}<text x="{num(you.x)}" y="{num(you.y + 25)}" fill="#8b949e">you</text></g>
-{question(heads[scene.to], clock, scene)}
-{either(yours(you, heads[scene.to], clock, scene.yours), f'<g transform="translate({num(you.x)} {num(you.y)})">{POINT}</g>')}'''
+{ties}{question(heads[scene.asks[0]], clock, scene, flows)}{moves}
+<g font-family="{MONO}" font-size="13" text-anchor="middle">{names}<text x="{num(you.x)}" y="{num(you.y + 25)}" fill="#8b949e">you</text></g>'''
 
 
 def brand(x: int, y: int) -> str:

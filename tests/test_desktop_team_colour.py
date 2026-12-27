@@ -21,6 +21,7 @@ from test_desktop_main import qapp, read, window, world  # noqa: F401 (fixtures)
 from tabmancer import teams, teamtints
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import graphspace, statshues, tintmenu, unifiednew
+from tabmancer.desktop.drawer import member_ids
 from tabmancer.desktop.graphspace import PICKED_TINTS, TINTS, GraphSpace, Member
 from tabmancer.sessions import folder_key
 
@@ -78,6 +79,24 @@ def test_a_colour_looked_at_is_on_the_team_till_it_is_left_and_enter_keeps_it(sh
     assert [one.text() for one, dress in menu.dress.items() if dress.on] == ["Lemon"]
     item(menu, tintmenu.BY_ITSELF).trigger()
     assert teamtints.CHOSEN.kept == {} and space.tint(name) != LEMON
+
+
+def test_a_members_own_menu_has_its_teams_colour_and_a_lone_sessions_has_none(shown):
+    mates = member_ids(shown.snap.team_states)
+    member, (name, _) = next(iter(mates.items()))
+    shown.pick_member(name, member)
+    shown.pick_menu(QPoint(60, 60))
+    menu = next(one.menu() for one in shown.popup.actions() if one.text() == "Team's colour")
+    menu.popup(QPoint(300, 60))
+    menu.setActiveAction(item(menu, "Lemon"))
+    assert shown.teams.space.tint(name) == LEMON and teamtints.CHOSEN.kept == {}
+    QTest.keyClick(menu, Qt.Key.Key_Return)
+    assert teamtints.CHOSEN.of(name, shown.snap.team_states[name].team.created) == LEMON
+
+    lone = next(one for one in shown.snap.sessions if one not in mates)
+    shown.pick_member("", lone)
+    shown.pick_menu(QPoint(60, 60))
+    assert not [one for one in shown.popup.actions() if "olour" in one.text()]
 
 
 def test_every_view_and_panel_has_the_colour_looked_at(shown):

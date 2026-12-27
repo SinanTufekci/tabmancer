@@ -212,7 +212,7 @@ what you can do with it, with its face at the top; a line that can do nothing no
 | `X` | show the hidden ones too (`x` on one brings it back) |
 | `f` | pin the ticked sessions, or the highlighted one, above the rest; again unpins |
 | `u` | stats: a timeline of your teams, the teams as a picture that plays, tokens, when you work, tools and files, plan limits, a written report; `5` all time, `p` one project, `b` by team or by project |
-| `W` | Wrapped: your finished week as a film, a different one each week; click it on, `2` the last four weeks, `T` another of the four, `S` saves, `P` shares ([stats](stats.md#tabmancer-wrapped)) |
+| `W` | Wrapped: your finished week as a film, a different one each week; click it on, `S` saves, `P` shares ([stats](stats.md#tabmancer-wrapped)) |
 | `B` | background sessions: attach, stop, remove, clean up |
 | `A` | your Claude accounts, their plans and limits: sign in with another ([above](#another-account)) |
 | `,` | which CLIs to list: Claude Code, Codex, Antigravity |
@@ -345,27 +345,45 @@ given in the tab.
 
 Space shows a message as it goes from one session to another, once tabmancer has read it:
 
-- **In a team** it is a comet along the link of the two members.
-- **Between two teams**, or between a team and a session of its own, it is a small letter. It
-  leaves in its sender's colour and comes into the receiver's on the way: from `shop/api` to
-  `blog/lead`, say. It goes along the line between the two, or, where they have none yet, over a
-  dashed one that fades after it. Such a message never pulls the two teams together.
-- **Your own words** fly from "you" to the session you wrote to, also those you type while it is
-  still working. An answer to you flies back.
-- **One to everyone** goes to each member at once.
+- **It is a body of small squares** in its sender's colour that runs along the link. It gathers at the head that speaks, and the
+  one that listens turns to it and takes it in. The more there is to say, the fuller it is.
+- **Each kind moves in its own way.** A question turns back once and waits, an answer comes back quicker with a loop, `done`
+  bursts open over the listener, trouble comes in jerks, and a long report comes as several, nose to tail.
+- **Between two teams**, or between a team and a session of its own, it goes along the line between the two, or, where they have
+  none yet, over a dashed one that fades after it. Such a message never pulls the two teams together.
+- **Your own words** are cream and come out of the ring round "you", also those you type while the session is still working. Your
+  answer to a question knocks the `?` out of its bubble and leaves a tick, your OK lifts a barrier, one word to several bursts
+  over them, a thank-you ends in hearts. The first word of the day to a session brings a small sunrise over its head, a picture you
+  send unfolds beside it and it looks, more than 600 letters go as one long wave, and one asleep for over ten minutes is
+  poked awake with a fingertip, twice. An answer to you comes back.
+- **One to everyone** is one body that parts, a piece for each member.
 
-Several messages between the same two in the same moment are one thicker comet. When a great many
-come at once, some only light up their receiver.
+Now and then a message becomes something small on its way:
 
-A **small letter beside a member** is mail it has not read yet, up to three on the pile. It goes
-once the member reads it, and after twelve hours in any case. Messages to everyone are not counted
-there, nor is mail for a session outside a team: tabmancer cannot tell whether those were read.
+| It is | when |
+|---|---|
+| a flag | work is done |
+| a cup | work is done and committed |
+| a train | the report is long |
+| a piece of a puzzle | the answer fits a question asked before |
+| a bug | something went wrong |
+| a box, pushed by one and pulled by the other | work is handed over |
+| ping-pong | the two have talked back and forth within a minute |
+| a snake | three short ones in a row went the same way |
+
+The same one waits ten minutes before the same two show it again. `Settings > Special message animations` turns them off:
+every message then goes in its plain form.
+
+**What waits stands on the map.** A **stack beside a member** is mail it has not read yet; it goes once the member reads it, and
+after twelve hours in any case. Messages to everyone are not counted there, nor is mail for a session outside a team: tabmancer
+cannot tell whether those were read. A question nobody answers has a snail on its way back to who asked. A message to one at
+its usage limit is an hourglass that runs down till the limit lifts.
 
 A member whose session is closed gets its message too, but it lands with one quiet dashed ring:
 nobody is in to read it yet.
 
 Views ▸ Reduce motion counts here. With **Calm** nothing travels: the way and the receiver light up
-for a moment. With **No motion** no message is shown on its way. The unread letters stay in both.
+for a moment. With **No motion** no message is shown on its way. The unread mail stays in both.
 
 ## Bit in the window
 

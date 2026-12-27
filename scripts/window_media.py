@@ -43,8 +43,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tabmancer import clis, commands, unirouter, usage
-from tabmancer.desktop import bitacts, bitpet, frame, look, main, unifiednew
+from tabmancer.desktop import bitacts, bitpet, bitspeech, frame, look, main, unifiednew
 from tabmancer.desktop.graphspace import YOU
+from tabmancer.desktop.spacemessages import Spoken
 from tabmancer.newforms import Project
 from tabmancer.sessions import folder_key
 
@@ -118,6 +119,9 @@ def bit_on(shown, floor: str, along: float, move: str = "", beat: int = 0) -> No
     steps(pet, max(1, beat))
     settle(0.1)
     pet.pause()
+    pet.hush()
+    for bubble in shown.findChildren(bitspeech.Folding):
+        bubble.hide()  # no half folded one either
 
 
 def bit_flies(shown, start: tuple[str, float], spot: tuple[int, int], after: int, style: str = "") -> None:
@@ -163,6 +167,9 @@ def frame_of(picture: Image.Image, caption: str) -> None:
 
 # --- the scenes: each gets the window, shoots what it is about, leaves the window as it found it ----------
 
+# Seconds: how much sooner yours sets out than the team's, and of the team's till its body is out and between the two
+# heads, in Space and in the Teams panel.
+YOURS, IN_SPACE, IN_TEAMS = 0.35, 1.31, 1.0
 LONG = frozenset(("work", "sit"))  # moves that go on by themselves till something ends them
 # Where the canvas's heads stand, in the space's own units from its middle: the same picture every time, no word
 # over another, and what is sent goes over open ground.
@@ -211,11 +218,12 @@ def scene_canvas(shown) -> None:
     mine = next(k for k in nodes if k.endswith("cli-tool"))
     settle(0.3)  # the bars stand where they belong now
     bit_on(shown, "canvas-bottom-hud", 0.72, "wave", 24)
+    space.flows.pickers.clear()  # each in its kind's own way
     with by_hand(space) as go:
-        space.send(YOU, mine)
-        go(0.87)
-        space.send(lead, api)
-        go(0.5)  # yours stands over its session, whole and before it drops in (spacepixels); the other is halfway
+        space.send(YOU, mine, Spoken(YOU, mine, "own", 0.5))
+        go(YOURS)
+        space.send(lead, api, Spoken(lead, api, "plain", 0.5))
+        go(IN_SPACE)
         still("canvas-space", grab(shown))
 
 
@@ -254,8 +262,10 @@ def scene_team(shown) -> None:
     space = shown.teams.space
     nodes = space.space.nodes
     with by_hand(space) as go:
-        space.send(next(k for k in nodes if k.endswith("/lead")), next(k for k in nodes if k.endswith("/tests")))
-        go(0.5)
+        space.flows.pickers.clear()
+        lead, api = (next(k for k in nodes if k.endswith(name)) for name in ("/lead", "/api"))
+        space.send(lead, api, Spoken(lead, api, "plain", 0.5))
+        go(IN_TEAMS)
         frame_of(grab(shown), "a team  ·  its row, its picture, and who said what to whom")
         still("team", grab(shown))
 

@@ -157,18 +157,19 @@ def _turning(p: QPainter, on: Glide, u: float, rows: Sequence[Row], tops: Sequen
 
 @dataclass(frozen=True)
 class Tick:
-    """You answered a session's question: a tick of squares goes from the button to its face, as in Space. at: where the
-    button was, from the face."""
+    """You answered a session's question: a tick of squares goes from the button to its face, as in Space; what you refused
+    is a cross that only stands over it. at: where the button was, from the face."""
 
     start: float
     key: str
     at: QPointF
+    refused: bool = False
 
     def squares(self, face: Seat, now: float, still: bool) -> list[spacepixels.Square]:
         head = (face.at.x(), face.at.y())
         over = (head[0], max(TICK_CELL * 3, head[1] - TICK_OVER))
-        if still:
-            return spacepixels.standing(now - self.start, spacepixels.TICK, over, head, cell=TICK_CELL)
+        if still or self.refused:
+            return spacepixels.standing(now - self.start, spacepixels.CROSS if self.refused else spacepixels.TICK, over, head, cell=TICK_CELL)
         begin = (head[0] + self.at.x(), head[1] + self.at.y())
         return spacepixels.squares(now - self.start, spacepixels.TICK, 5, begin, over, head, cell=TICK_CELL)
 

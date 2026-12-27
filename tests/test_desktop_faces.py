@@ -6,6 +6,7 @@ import importlib
 import itertools
 import math
 import os
+from dataclasses import replace
 from functools import partial
 from types import SimpleNamespace
 
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import QApplication
 
 from tabmancer import facemarks
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import faces, look, poses, spacecanvas, teamgraph
+from tabmancer.desktop import faces, jobgear, look, poses, spacecanvas, teamgraph
 from tabmancer.desktop import graphspace as G
 from tabmancer.sessions import Exit
 
@@ -374,15 +375,19 @@ def test_the_sender_leans_out_and_the_receiver_is_glad_of_a_message(qapp):
     a, b = space.space.nodes["shop/lead"], space.space.nodes["shop/idle0"]
     asleep = space.pose_of(b, clock.at, 20.0)
     space.send(a.key, b.key)
-    flight = space.flights[0]
-    clock.at = flight.start + 0.1
+    space.on_frame()  # its path is made
+    flight = space.flows.going[0].flow
+    clock.at = flight.leaves + 0.1
     space.on_frame()
     side = math.copysign(1, b.x - a.x)
     assert space.awake and space.pose_of(a, clock.at, 20.0).look_x * side > 0
-    clock.at = flight.lands + 0.4
+    clock.at = flight.lands
+    space.on_frame()
+    assert space.pose_of(b, clock.at, 20.0).look_x * side < 0
+    clock.at = space.talk.all[0].heard + 0.4  # it has swallowed all of it
     space.on_frame()
     glad = space.pose_of(b, clock.at, 20.0)
-    assert glad.glad > 0.9 and glad.woken > 0.9 and asleep.woken == 0 and glad.look_x * side < 0
+    assert glad.glad > 0.85 and glad.woken > 0.9 and asleep.woken == 0
 
 
 @pytest.mark.parametrize("state", [*STATES, "closed"])
@@ -690,3 +695,27 @@ def test_one_of_a_cli_it_does_not_know_has_a_round_head(qapp):
 
     for state, lead, top, r in itertools.product((*STATES, "closed"), (False, True), facemarks.TOPS, (8.0, 45.0)):
         assert drawn("later", state, lead, top, r) == drawn("claude", state, lead, top, r)
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.25])
+def test_a_head_that_neither_starts_nor_wonders_nor_turns_is_the_kept_picture(qapp, monkeypatch, ratio):
+    """What only a message does to a head (startled, wonder, spin, hat, hat_turn) costs nothing while it does not."""
+    apart = []
+    whole = jobgear.tossed
+    monkeypatch.setattr(jobgear, "tossed", lambda *a: apart.append(a) or whole(*a))
+    picture = QImage(140, 140, QImage.Format.Format_ARGB32_Premultiplied)
+    picture.setDevicePixelRatio(ratio)
+    for state in poses.STILL:
+        q = poses.pose(state, "shop/api", 12.34, seen=17)
+        assert (q.startled, q.wonder, q.spin, q.hat, q.hat_turn) == (0, 0, 0, 0, 0)
+        for gear in ("", *jobgear.LOOSE):
+            p = QPainter(picture)
+            faces.STAMPS.clear()
+            faces.head(p, QPointF(40, 40), 17, "claude", "#7aa2f7", state, seen=17, q=q, key="shop/api", own=facemarks.Own("oval", "", gear))
+            assert faces.STAMPS.kept and not apart
+            p.end()
+    p = QPainter(picture)
+    faces.head(p, QPointF(40, 40), 17, "claude", "#7aa2f7", "working", seen=17, q=replace(q, hat=-0.3), key="shop/api",
+               own=facemarks.Own("oval", "", jobgear.LOOSE[0]))
+    p.end()
+    assert apart
