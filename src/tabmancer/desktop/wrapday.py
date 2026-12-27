@@ -86,6 +86,10 @@ class DayCard(QWidget):
     def place(self, right: int, floor: int, _top: int) -> None:
         self.move(right - self.wide, floor - self.high)
 
+    def bit_at(self) -> QRect:
+        """Bit's place, in the window."""
+        return self.place_of_bit().translated(self.pos())
+
     def place_of_bit(self) -> QRect:
         return QRect(PAD - 8, 8, BIT + 16, BIT + 16)
 
