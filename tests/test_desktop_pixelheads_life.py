@@ -40,7 +40,6 @@ def people(states, closed=()):
 @pytest.fixture
 def space(monkeypatch):
     app = QApplication.instance() or QApplication(["tabmancer-tests"])
-    monkeypatch.setenv("TABMANCER_FLOW", "1")
     for module in (flowing, PH):
         monkeypatch.setattr(module, "specials_on", lambda: True)
     space = G.GraphSpace(Clock())

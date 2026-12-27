@@ -76,16 +76,7 @@ from .spaceacts import LINK_STEP, Ground, boxed
 from .spaceanswers import Answers
 from .spacearrange import Arranged, Before, Looked
 from .spacearrive import Arrivals
-from .spaceflights import (  # noqa: F401  (some only for those who import them from here)
-    FOLDS,
-    NO_LETTERS,
-    Flight,
-    Flights,
-    SmokePuff,
-    SpaceRing,
-    StreamMote,
-    UserShot,
-)
+from .spaceflights import FOLDS, Flights, SpaceRing
 from .spaceformation import (
     Dot,
     Home,
@@ -112,7 +103,6 @@ from .spacemessages import (
     said_in,
     waiting_letters,
 )
-from .spacepixels import Felt
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
 from .teamgraph import (
@@ -121,7 +111,6 @@ from .teamgraph import (
     ASK_SIGN,
     CALMS,
     GLOW_SECONDS,
-    LIT_SECONDS,
     NO_WORDS,
     YOU,
     Breaths,
@@ -174,7 +163,6 @@ GUEST_WAYS = ((1.0, 0.0), (-1.0, 0.0), (0.8, -0.8), (-0.8, -0.8), (0.0, -1.0), (
 GUEST_LIFTS = (4.0, 16.0, 32.0, 52.0)  # pixels from its rim
 BUBBLE_LIFTS = (0.0, 14.0, 30.0)  # farther off when nothing nearer is clear
 BOB, BOB_SECONDS, POP_SECONDS = 1.6, 2.8, 0.35
-STILL = Felt()  # a head nothing of yours comes to
 ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 PICK_MORE = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier  # with a click: one more
 LINK_TIP = "Tied by hand. Right-click: remove this link"
@@ -430,7 +418,7 @@ class Link:
     kind: str  # lead, bus, kin (a team nobody leads: drawn not), you, cross (between teams), rel (tied by hand)
     born: float
     count: int = 0
-    lit_at: float = -math.inf  # a message landed: the link glows in its colour, then fades
+    lit_at: float = -math.inf  # a new one: it glows in its colour, then fades
     lit: str = look.TEXT
     at: float = 0.0  # the last message, in epoch seconds (0: not known)
     last: str = ""  # who said it: a dot's key, or YOU
@@ -733,7 +721,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.frames.setTimerType(Qt.TimerType.PreciseTimer)
         self.frames.setInterval(FRAME_MS)
         self.frames.timeout.connect(self.on_frame)
-        self.unlit = QTimer(self)  # calm: a link lit by a message goes back after LIT_SECONDS
+        self.unlit = QTimer(self)  # calm: a message's still body goes
         self.unlit.setSingleShot(True)
         self.unlit.timeout.connect(self.put_out)
         self.later = QTimer(self)  # a scene that stands goes on then (call_again)
@@ -1654,7 +1642,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         if n.key in self.talk.heads(now) or n.key in self.scenes.heads(now):
             return self.react_rect(n)
         if (n.state in ("needs", "asks") or not n.live or now - n.turned < 2 * poses.TURN or n.key in self.sprung
-                or self.letters_of(n.key, now) is not NO_LETTERS):
+                or self.minds(n.key, now)):
             return self.aura_rect(n)
         up = 1.95 * n.radius if n.state == "idle" and poses.zed(n.key, now) < 1.2 else 0.0  # its z
         spot, reach = self.to_screen(n.x, n.y), max(up, 1.6 * n.radius, n.radius + 9.0, n.radius * faces.reach(n.key, n.lead)) * self.cam.s + 2
@@ -2109,7 +2097,6 @@ class GraphSpace(Flights, Arranged, QWidget):
             return
         self.world(p)
         held = self.held_team()
-        lit_calm = self.mode == "calm"
         self.threads = {}
         for link in self.space.links.values():
             if link.kind == "cross" and (a := nodes.get(link.a)) is not None and (b := nodes.get(link.b)) is not None:
@@ -2126,8 +2113,6 @@ class GraphSpace(Flights, Arranged, QWidget):
             shade = min(a.shade, b.shade)
             on = (self.hovered is not None and self.hovered in (link.a, link.b)) or (bool(held) and held == a.team == b.team)
             colour = self.colour_of(a if a.key != YOU else b)
-            if lit_calm and 0 <= now - link.lit_at < LIT_SECONDS:
-                colour, on = link.lit, True
             if link.kind == "cross" and not on and not self._opened(self.pair_of(a, b)):
                 continue  # in the thread between the two teams
             both_closed = a.key != YOU and b.key != YOU and not a.live and not b.live
@@ -2526,23 +2511,11 @@ class GraphSpace(Flights, Arranged, QWidget):
             p.drawEllipse(spot, r + 8.4, r + 8.4)
 
     def pose_of(self, n: Node, now: float, seen: float) -> poses.Pose:
-        """How a head holds itself now: its own way, a change of state, the messages it sends and gets; and its eyes on
-        your squares, or on Bit coming down (gaze_of)."""
+        """How a head holds itself now: its own way, a change of state, all that messages do to the two they go between
+        (reacts) and to the eyes of those they pass; else its eyes on your squares, or on Bit coming down (gaze_of)."""
         since = now - n.turned if now >= n.turned else 99.0  # on its way here it turns only once it is there
-        if self.flows is not None and n.live and self.lively():
-            return self.reacted(n, now, seen, since)
-        said = self.letters_of(n.key, now)
-        q = poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=since,
-                       came=said.came, way=said.way, went=said.went, out=said.out)
-        gaze = self.gaze_of(n.key, now) if said.came > poses.FELT else None
-        if gaze is None:
-            return q
-        since = min((now - shot.start for shot in self.user_shots if shot.b == n.key and shot.start <= now), default=99.0)
-        return poses.mix(q, poses.turned_to(q, gaze), poses.smooth((since - 0.3) / 0.2))
-
-    def reacted(self, n: Node, now: float, seen: float, since: float) -> poses.Pose:
-        """The same with messages of squares: all they do to the two they go between (reacts), and the eyes of those they
-        pass."""
+        if not n.live or not self.lively():
+            return poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=since)
         if self.crowded:
             now = math.floor(now * CROWD_HZ) / CROWD_HZ
         q = poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=since)
@@ -2560,7 +2533,6 @@ class GraphSpace(Flights, Arranged, QWidget):
         elif (gaze := self.gaze_of(n.key, now)) is not None:
             shot = min((now - shot.start for shot in self.user_shots if shot.b == n.key and shot.start <= now), default=99.0)
             q = poses.mix(q, poses.turned_to(q, gaze), poses.smooth((shot - 0.3) / 0.2))
-        assert self.flows is not None
         return self.flows.posed(n.key, q, now)
 
     def call_again(self, at: float) -> None:
@@ -2592,7 +2564,7 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     def draw_alive(self, p: QPainter, now: float, region: QRegion | None = None) -> None:
         """The heads while the space is awake, over what stands round them (draw_round): each in its pose (pose_of),
-        with its ring that turns, or its pulse. A dot your squares move (sprung) is drawn here whole. region: only those
+        with its ring that turns, or its pulse. Your dot while your squares move it (sprung) is drawn here. region: only those
         in it."""
         if not self.lively():
             return
@@ -2606,21 +2578,18 @@ class GraphSpace(Flights, Arranged, QWidget):
                 continue
             if region is not None and not region.intersects(self.face_rect(n, now)):
                 continue
-            felt = self.felt(n.key, now) if sprung else STILL
             p.save()
-            if felt is not STILL:
-                p.translate(n.x, n.y)
-                p.scale(felt.big * felt.wide, felt.big * felt.tall)
-                p.translate(-n.x, -n.y)
             if n.key == YOU:
+                left = self.left_of_you(now)
+                p.translate(n.x, n.y)
+                p.scale(left, left)
+                p.translate(-n.x, -n.y)
                 self.draw_dot(p, n, now, lit)
             else:
-                if sprung:
-                    self.draw_round(p, n, now)
-                self.draw_moving(p, n, now, felt.smile)
+                self.draw_moving(p, n, now)
             p.restore()
 
-    def draw_moving(self, p: QPainter, n: Node, now: float, smile: float) -> None:
+    def draw_moving(self, p: QPainter, n: Node, now: float) -> None:
         """A head in its pose, going over from the face it had before."""
         spot, r, alpha = self.dot_at(n, now)
         since = now - n.turned
@@ -2632,8 +2601,6 @@ class GraphSpace(Flights, Arranged, QWidget):
         seen, way = r * self.cam.s, n.face
         tint = self.closed_ink(n, shut) if shut else self.colour_of(n)
         q = self.pose_of(n, now, seen)
-        if smile:
-            q = poses.turned_to(q, None, smile)
         if n.live:
             reach = faces.ring_at(r, n.cli)
             if n.state in faces.TURNING:
@@ -3091,7 +3058,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        has_flights = bool(self.flights or self.smoke or (self.flows is not None and self.flows.seen()))
+        has_flights = bool(self.smoke) or self.flows.seen()
         if self.full:  # reshaping: all of it, each frame
             self.draw_under(p, now)
             self.draw_auras(p, now)

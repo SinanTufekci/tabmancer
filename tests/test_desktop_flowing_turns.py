@@ -31,9 +31,8 @@ class Clock:
 
 
 @pytest.fixture
-def space(monkeypatch):
+def space():
     app = QApplication.instance() or QApplication(["tabmancer-tests"])
-    monkeypatch.setenv("TABMANCER_FLOW", "1")
     space = G.GraphSpace(Clock())
     space.resize(900, 560)
     space.show()

@@ -1,5 +1,4 @@
-"""The space's messages as bodies of squares (flowing), the comets of before with TABMANCER_FLOW=0: whose turn it is, how they go along
-with the map, and what is left as it was without the switch."""
+"""The space's messages as bodies of squares (flowing): whose turn it is, and how they go along with the map."""
 
 import importlib
 import math
@@ -37,8 +36,7 @@ class Clock:
         return self.at
 
 
-def made(monkeypatch, on: bool = True):
-    monkeypatch.setenv("TABMANCER_FLOW", "" if on else "0")
+def made():
     clock = Clock()
     space = G.GraphSpace(clock)
     space.resize(900, 560)
@@ -53,8 +51,8 @@ def made(monkeypatch, on: bool = True):
 
 
 @pytest.fixture
-def space(qapp, monkeypatch):
-    space = made(monkeypatch)
+def space(qapp):
+    space = made()
     yield space
     space.close()
     space.deleteLater()
@@ -73,20 +71,11 @@ def head(space, key):
     return at.x(), at.y()
 
 
-def test_with_the_switch_off_all_is_as_it_was(qapp, monkeypatch):
-    space = made(monkeypatch, on=False)
-    space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api", "done"))
-    assert space.flows is None and len(space.flights) == 1
-    assert space.shoot_to_session("s2") and len(space.user_shots) == 1
-    space.close()
-    space.deleteLater()
-
-
 @pytest.mark.parametrize("a, b", [("shop/lead", "shop/api"), ("shop/api", "blog/lead"), ("/n1", "shop/ui"), (G.YOU, "shop/ui")])
 def test_a_message_goes_from_the_one_head_into_the_other_and_is_gone(space, a, b):
     space.send(a, b, Spoken(a, b, "question"))
     (going,) = space.flows.going
-    assert not space.flights and not space.user_shots and not space.space_rings
+    assert not space.user_shots and not space.space_rings
     assert (going.kind == "own") == (a == G.YOU)
     fly(space, 0.6)
     assert math.dist(going.nose, head(space, a)) < 90 and space.frames.isActive()
@@ -248,17 +237,16 @@ def test_yours_comes_from_the_foot_where_there_is_no_dot_for_you(space):
 
 
 def test_the_heads_look_out_for_it_and_are_glad_of_it(space):
-    """The speaker's pose knows it goes, the listener's that it comes and from where."""
+    """The speaker minds that it goes, the listener that it comes, and looks where from."""
     space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api", "done"))
     fly(space, 0.05)
     flow, a, b = space.flows.going[0].flow, space.space.nodes["shop/lead"], space.space.nodes["shop/api"]
     ahead = math.copysign(1, b.x - a.x)
     fly(space, flow.leaves - space.clock.at + 0.05)
-    said = space.letters_of("shop/lead", space.clock.at)
-    assert 0 <= said.went < 0.1 and said.out[0] * ahead > 0 and space.gaze_of("shop/api", space.clock.at) is None
+    assert space.minds("shop/lead", space.clock.at) and space.gaze_of("shop/api", space.clock.at) is None
     fly(space, flow.lands - space.clock.at - 0.2)
     x, _, glad = space.gaze_of("shop/api", space.clock.at)
-    assert x * ahead < 0 and glad == 0 and space.letters_of("shop/api", space.clock.at).way[0] * ahead < 0
+    assert x * ahead < 0 and glad == 0 and space.minds("shop/api", space.clock.at)
     fly(space, 0.4)
     assert space.gaze_of("shop/api", space.clock.at)[2] > 0.9
 
