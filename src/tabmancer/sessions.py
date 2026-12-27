@@ -173,7 +173,7 @@ class Session:
     # By when the call a Codex session runs had to be back, had it not stopped to ask for your OK, which Codex notes
     # nowhere (codex._due). None: nothing of the kind runs, or it may take any time.
     due: datetime | None = None
-    committed: datetime | None = None  # when it last made a commit (a Claude session's git commit that did not fail; local time)
+    committed: datetime | None = None  # when it last made a commit (a git commit that did not fail, by when its call began; local time)
     settled: datetime | None = None  # when a Codex session's turn began, or a call of it was last over: older questions are answered
 
     @property
