@@ -151,6 +151,8 @@ def due(now: datetime) -> bool:
         return False
     if ended < chosen.since - timedelta(days=1) if _set(chosen, today) else came >= UNASKED:
         return False
+    if _set(chosen, today) and ended == chosen.before != _own(chosen) and _close(chosen):
+        return False  # told now, it would put off the first of your new day, which you were promised
     return not _said(ended)
 
 
