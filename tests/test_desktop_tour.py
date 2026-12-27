@@ -11,6 +11,7 @@ pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -101,3 +102,61 @@ def test_the_arrows_turn_the_cards_and_esc_ends_it(card) -> None:
     assert card.step == 0
     QTest.keyClick(card, Qt.Key.Key_Escape)
     assert done == [True]
+
+
+def team_picture(wide: int, lively: bool) -> tour.Picture:
+    picture = tour.Picture()
+    picture.shown, picture.lively = "team", lively
+    picture.setFixedSize(wide, tour.Picture.TALL["team"])
+    return picture
+
+
+@pytest.mark.parametrize("wide", [412, 300, 240])
+def test_the_teams_messages_stay_in_their_picture(card, wide) -> None:
+    """A whole round and a little more, with room above and below: no more than a few squares leave it."""
+    picture, room = team_picture(wide, True), 20
+    tall, talk = picture.height(), picture.talking(True)
+    for k in range(int((talk.lasts + 1) / 0.12)):
+        drawn = QImage(wide, tall + 2 * room, QImage.Format.Format_ARGB32)
+        drawn.fill(0)
+        p = QPainter(drawn)
+        p.translate(0, room)
+        picture.draw_team(p, k * 0.12)
+        p.end()
+        out = sum(drawn.pixelColor(x, y).alpha() > 40 for y in (*range(room), *range(room + tall, tall + 2 * room)) for x in range(0, wide, 2))
+        assert out < 24, (k * 0.12, out)
+        under, over = talk.squares(k * 0.12)
+        assert all(-4 <= q.x <= wide + 4 for q in (*under, *over)), k * 0.12
+
+
+def test_what_a_team_says_goes_from_one_head_to_the_other(card) -> None:
+    talk = team_picture(412, True).talking(True)
+    for flow, (one, other, *_rest) in zip(talk.flows, tour.SAID, strict=True):
+        a, b = talk.heads[one], talk.heads[other]
+        begins, ends = flow.nose(flow.leaves + 0.02), flow.nose(flow.lands)
+        assert abs(begins[0] - a.x) < 2 * a.r and abs(ends[0] - b.x) < 2 * b.r, (one, other)
+        under, over = talk.squares((flow.leaves + flow.lands) / 2)
+        assert len(under) + len(over) > 30, (one, other)
+    under, over = talk.squares(talk.lasts - 0.1)
+    assert not under and not over
+
+
+def test_who_gets_a_job_in_the_picture_works_till_it_says_it_is_done(card) -> None:
+    talk = team_picture(412, True).talking(True)
+    got, done = talk.heard[0].heard, talk.heard[-1].told
+    at = {when: talk.works("helmet", when)[0] for when in (0.0, got - 0.1, got + 0.1, done - 0.1, done + 0.1, talk.lasts + 0.1, talk.lasts + got + 0.1)}
+    assert list(at.values()) == ["waiting", "waiting", "working", "working", "waiting", "waiting", "working"]
+    assert {talk.works("goggles", when)[0] for when in at} == {"working"}
+
+
+@pytest.mark.parametrize("motion", ["calm", "off"])
+def test_with_motion_reduced_one_message_stands_on_its_way(card, monkeypatch, motion) -> None:
+    monkeypatch.setattr(teamgraph, "motion", lambda: motion)
+    card.step = next(k for k, info in enumerate(tour.TOUR_STEPS) if info.picture == "team")
+    card._render_step()
+    assert card.picture.clock.isActive() == (motion == "calm")
+    talk = card.picture.talking(card.picture.clock.isActive())
+    assert len(talk.flows) == 1
+    under, over = talk.squares(0.0)
+    assert len(under) + len(over) > 30
+    assert all(talk.squares(now) == (under, over) for now in (0.7, 3.3, 9.0))

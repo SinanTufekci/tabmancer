@@ -12,8 +12,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QKeyEvent, QPainter, QPainterPa
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .. import bitmoves, facemarks
-from . import bitfine, bitpet, faces, look, poses, teamgraph
-from .paint import ease_out
+from . import bitfine, bitpet, faces, look, pixelflow, poses, reacts, teamgraph
 
 
 @dataclass(frozen=True)
@@ -45,8 +44,8 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "TEAMS",
         "Several of them, on one goal",
         "+ Team asks for the goal and suggests who it takes. Or drag a lone face onto another: link the two, or make them a team.\n\n"
-        "The one in the captain's hat leads, and the others wear what they do: goggles test, a helmet builds. When they write to each other you see the letter fly, between teams too. Arrange, on a team's "
-        "face, stands it in a ring, a row or a tree.",
+        "The one in the captain's hat leads, and the others wear what they do: goggles test, a helmet builds. What they write runs along "
+        "the lines as small squares, between teams too. Arrange, on a team's face, sets how it stands.",
         "center", "team",
     ),
     TourStep(
@@ -68,20 +67,74 @@ KEYS = (("n", "a new session or a team"), ("j", "to the next one that needs you"
         ("Ctrl+K", "any command by its name"), ("W", "your week as a film, a new one every week"))
 STATES = (("working", "at work"), ("needs", "needs your OK"), ("asks", "asks you"), ("waiting", "your turn"), ("aside", "command runs"))
 TINTS = ("#4db6ac", "#b39ddb", "#4fc3f7", "#e8c468", "#9ccc65")
+SAID = (("lead", "helmet", "plain", 0.6), ("lead", "pencil", "question", 0.3), ("pencil", "lead", "answer", 0.3), ("helmet", "lead", "done", 0.3))
+SLOW, FAST = 50, 25  # milliseconds between two frames; a message goes too quick for the slow ones
+BETWEEN, AFTER = 0.2, 1.3  # seconds from one of them to the next, and from the last to the first again
+
+
+class Talk:
+    """What a team says in its picture, over and over: the space's own messages (pixelflow), and what they do to its heads
+    (reacts). All of it follows from the time. still: one stands on its way, as in the space with motion reduced."""
+
+    def __init__(self, heads: dict[str, reacts.Spot], tint: str, still: bool) -> None:
+        self.heads, self.still = heads, still
+        self.flows: list[pixelflow.Flow] = []
+        self.heard: list[reacts.Heard] = []
+        at = 0.2
+        for turn, (a, b, kind, weight) in enumerate(SAID[:1] if still else SAID):
+            one, other = heads[a], heads[b]
+            flow = pixelflow.Flow(kind, [one[:2], other[:2]], (one.r, other.r), (tint, tint), at, weight=weight, still=still)
+            last = flow.bodies[-1]
+            self.flows.append(flow)
+            self.heard.append(reacts.Heard(a, b, kind, turn, flow.start, flow.leaves, flow.start + last.out + last.path.out + last.lasts,
+                                           flow.lands, flow.taken, flow.toward, flow.whence))
+            at = flow.end + BETWEEN
+        self.lasts = at - BETWEEN + AFTER
+
+    def squares(self, now: float) -> tuple[list[pixelflow.Square], list[pixelflow.Square]]:
+        """Under the heads, and over them."""
+        at = self.flows[0].start if self.still else now % self.lasts
+        frames = [flow.frame(at) for flow in self.flows]
+        return [q for f in frames for q in f.under], [q for f in frames for q in f.over]
+
+    def works(self, name: str, now: float) -> tuple[str, str, float]:
+        """The state of one, the one before it, and for how long: who gets a job works till it says that it is done."""
+        if self.still or name != SAID[0][1]:
+            return "working", "", 99.0
+        at, got, done = now % self.lasts, self.heard[0].heard, self.heard[-1].told
+        if got <= at < done:
+            return "working", "waiting", at - got
+        return ("waiting", "working", at - done) if at >= done else ("waiting", "working", at + self.lasts - done) if now >= self.lasts else ("waiting", "", 99.0)
+
+    def pose(self, name: str, state: str, q: poses.Pose, now: float) -> poses.Pose:
+        """A head's, with what it says and hears; the last ones of a round are still felt in the next."""
+        if self.still:
+            return q
+        held, at, r = reacts.Held(q), self.heads[name], self.heads[name].r
+        for when in (now % self.lasts, *([now % self.lasts + self.lasts] if now >= self.lasts else [])):
+            for h, flow in zip(self.heard, self.flows, strict=True):
+                h.nose = flow.nose(when)
+            mine = [h for h in self.heard if name == h.a and h.start < when < reacts.Talk.till(h)
+                    or name == h.b and reacts.Talk.sees(h) < when < reacts.Talk.over(h)]
+            reacts.react(held, name, state, at, mine, when)
+            if not mine:
+                reacts.watch(held, at, [h.nose for h in self.heard if h.nose is not None])
+        return held.pose(r)
 
 
 class Picture(QWidget):
     """What a card speaks of, drawn with Space's own faces and Bit. It lives a little; with motion off it stands."""
 
-    TALL: ClassVar[dict[str, int]] = {"faces": 78, "menu": 66, "team": 104, "keys": 126, "bit": 84}
+    TALL: ClassVar[dict[str, int]] = {"faces": 78, "menu": 66, "team": 116, "keys": 126, "bit": 84}
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.shown = ""
         self.began = time.monotonic()
         self.clock = QTimer(self)
-        self.clock.setInterval(50)
         self.clock.timeout.connect(self.update)
+        self.lively = False  # motion is on in full: messages go their way
+        self.talk: tuple[tuple, Talk] | None = None  # the team's, for the width and the motion it was made for
 
     def show_picture(self, name: str) -> None:
         self.shown, self.began = name, time.monotonic()
@@ -92,8 +145,10 @@ class Picture(QWidget):
 
     def go_on(self) -> None:
         """Move only where there is something to move, someone to see it, and motion is on."""
-        if self.isVisible() and self.shown not in ("", "keys") and teamgraph.motion() != "off":
-            self.clock.start()
+        motion = teamgraph.motion()
+        self.lively = motion == "full"
+        if self.isVisible() and self.shown not in ("", "keys") and motion != "off":
+            self.clock.start(FAST if self.shown == "team" and self.lively else SLOW)
         else:
             self.clock.stop()
         if (pet := bitpet.host_of(self)) is not None:  # one Bit: while a card shows it, it is there
@@ -116,11 +171,11 @@ class Picture(QWidget):
         p.end()
 
     def face(self, p: QPainter, at: QPointF, r: float, tint: str, state: str, now: float | None, *, cli: str = "claude",
-             lead: bool = False, glad: float = 0.0, wears: str = "", before: str = "", since: float = 99.0) -> None:
-        pose = poses.still(state, r) if now is None else poses.pose(state, tint, now, seen=r, since=since)
+             lead: bool = False, wears: str = "", before: str = "", since: float = 99.0, talk: Talk | None = None, key: str = "") -> None:
+        pose = poses.still(state, r) if now is None else poses.pose(state, key or tint, now, seen=r, since=since)
         own = facemarks.Own(top=wears)
-        if glad:
-            pose = poses.turned_to(pose, None, glad)
+        if talk is not None and now is not None:
+            pose = talk.pose(key, state, pose, now)
         faces.ring(p, at, faces.ring_at(r, cli), state, now=now, cli=cli)
         faces.head(p, at, r, cli, tint, state, lead=lead, seen=r, q=pose, own=own, before=before, part=min(1.0, since / 0.4))
         faces.eyes(p, at, r, state, key=tint, now=now, seen=r, q=pose, own=own, before=before, since=since)
@@ -153,31 +208,30 @@ class Picture(QWidget):
             self.say(p, x + wide / 2, 56, key, middle=True, mono=True)
             x += wide + (26 if key == "p" else 8)
 
+    def talking(self, moves: bool) -> Talk:
+        """The team's: a lead and three members; made anew for another width, and when motion is picked."""
+        still = not (moves and self.lively)
+        if self.talk is None or self.talk[0] != (self.width(), still):
+            x, far = self.width() / 2, min(140.0, self.width() / 2 - 26)
+            self.talk = (self.width(), still), Talk({  # the lead low down: what bursts over its head has room there
+                "lead": reacts.Spot(x + 0.1 * far, 94, 17), "helmet": reacts.Spot(x - far, 70, 14), "goggles": reacts.Spot(x - 0.48 * far, 95, 14),
+                "pencil": reacts.Spot(x + far, 76, 14)}, TINTS[0], still)
+        return self.talk[1]
+
     def draw_team(self, p: QPainter, now: float | None) -> None:
-        """A lead and three members on their lines; a letter goes from the lead to one of them after another."""
-        lead, others = QPointF(self.width() / 2, 40), (QPointF(self.width() / 2 - 128, 62), QPointF(self.width() / 2 + 6, 84), QPointF(self.width() / 2 + 128, 58))
-        turn, share = (0, 0.55) if now is None else (int(now / 1.6) % 3, min(1.0, now % 1.6 / 1.0))
+        """A lead and three members on their lines, and what they say to each other as the space shows it."""
+        talk = self.talking(now is not None)
+        spots = {name: QPointF(at.x, at.y) for name, at in talk.heads.items()}
         p.setPen(QPen(QColor(TINTS[0]).darker(190), 1.4))
-        for at in others:
-            p.drawLine(lead, at)
-        for k, (at, cli) in enumerate(zip(others, ("claude", "codex", "agy"), strict=True)):
-            glad = max(0.0, 1.0 - (now % 1.6 - 1.0) * 1.4) if now is not None and k == turn and share >= 1 else 0.0
-            before, since = ("", 99.0) if now is None or k == (turn + 1) % 3 else ("working" if k == turn else "waiting", now % 1.6)
-            self.face(p, at, 14, TINTS[0], "working" if k != turn else "waiting", now, cli=cli, glad=glad, wears=("helmet", "goggles", "pencil")[k],
-                      before=before, since=since)
-        self.face(p, lead, 17, TINTS[0], "working", now, lead=True)
-        if share < 1:
-            to = others[turn]
-            here = lead + (to - lead) * ease_out(share)
-            sheet = QRectF(here.x() - 7, here.y() - 5, 14, 10)
-            p.setPen(QPen(QColor(look.GROUND), 1))
-            p.setBrush(QColor("#f1efe8"))
-            p.drawRoundedRect(sheet, 1.5, 1.5)
-            flap = QPainterPath(sheet.topLeft())
-            flap.lineTo(sheet.center() + QPointF(0, 1.5))
-            flap.lineTo(sheet.topRight())
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(flap)
+        for name in ("helmet", "goggles", "pencil"):
+            p.drawLine(spots["lead"], spots[name])
+        under, over = talk.squares(now or 0.0)
+        pixelflow.paint(p, under)
+        for name, cli in (("helmet", "claude"), ("goggles", "codex"), ("pencil", "agy"), ("lead", "claude")):
+            state, before, since = talk.works(name, now or 0.0)
+            self.face(p, spots[name], talk.heads[name].r, TINTS[0], state, now, cli=cli, lead=name == "lead", wears="" if name == "lead" else name,
+                      before=before, since=since, talk=talk, key=name)
+        pixelflow.paint(p, over)
 
     def draw_keys(self, p: QPainter, _now: float | None) -> None:
         for k, (key, words) in enumerate(KEYS):
