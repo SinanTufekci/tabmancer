@@ -186,6 +186,14 @@ def test_the_note_is_off_the_pointer_the_two_and_bit(space):
         assert not now.contains(space.to_screen(n.x, n.y))
 
 
+@pytest.mark.parametrize("share", [0.35, 0.5, 0.65])
+def test_the_note_leaves_the_squares_on_its_link_in_sight(space, share):
+    pointer(space, on(space, "shop/api", "shop/lead", share))
+    noted(space)
+    note = QRectF(space.note.geometry())
+    assert not any(note.adjusted(-16, -16, 16, 16).contains(on(space, "shop/api", "shop/lead", i / 40)) for i in range(41))
+
+
 def test_a_note_stays_inside_the_open_sky():
     sky = QRectF(100, 50, 400, 300)
     for point in (QPointF(101, 51), QPointF(499, 349), QPointF(300, 200)):

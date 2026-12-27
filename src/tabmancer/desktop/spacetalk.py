@@ -158,7 +158,7 @@ def note_spot(point: QPointF, size: tuple[float, float], sky: QRectF, taken: lis
     reach = QRectF(point.x() - wide - 80, point.y() - tall - 100, 2 * wide + 160, 2 * tall + 200)
     near = [(other.left(), other.top(), other.right(), other.bottom(), weight) for other, weight in taken if other.intersects(reach)]
     for down in (*(FAR + n * STEP for n in range(4)), *(-tall - FAR - n * STEP for n in range(4)), -tall / 2):
-        for along in (FAR, -wide - FAR, *(-wide / 2 + n * wide / 6 for n in range(-3, 4))):
+        for along in (FAR, FAR + STEP, -wide - FAR, -wide - FAR - STEP, *(-wide / 2 + n * wide / 6 for n in range(-3, 4))):
             box = QRectF(point.x() + along, point.y() + down, wide, tall)
             box.moveLeft(max(sky.left(), min(box.left(), sky.right() - wide)))
             box.moveTop(max(sky.top(), min(box.top(), sky.bottom() - tall)))

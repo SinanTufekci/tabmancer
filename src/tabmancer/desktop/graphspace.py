@@ -181,6 +181,7 @@ FRESH_LEAST, FRESH_UNKNOWN = 0.42, 0.75
 TALK_WHOLE, TALK_GONE, TALK_STEPS = 120.0, 600.0, 12
 # The ways a link that would run through dots may take round them: how far it bows, of its length (0: straight).
 TITLE_HALF = 90.0  # half a team's title ('shop · 1 needs you · 2 working'), for the links to keep clear of
+ALONG, BESIDE = 24.0, 24.0  # pixels: of a link, how far a note over it stays from its line
 NOTE_AFTER_MS = 140
 THREAD_HAS = 7.0  # pixels: the pointer this near a thread between two teams opens it
 BOWS = (0.0, 0.1, -0.1, 0.2, -0.2, 0.34, -0.34, 0.5, -0.5, 0.75, -0.75)
@@ -2799,8 +2800,15 @@ class GraphSpace(Flights, Arranged, QWidget):
         for n in self.space.alive():
             spot, r = self.to_screen(n.x, n.y), (n.radius + 4.0) * s
             taken.append((QRectF(spot.x() - r, spot.y() - r, 2 * r, 2 * r), 4.0 if n.key in two else 3.0 if n.key in lit else 0.5 if lit or not n.live else 1.0))
-        if not self.on_link and (link := self.space.links.get(self.talk_over[0])) is not None:
-            path = self._link_path(link, self.space.nodes[link.a], self.space.nodes[link.b])
+        link = self.space.links.get(self.talk_over[0])
+        path = self._link_path(link, self.space.nodes[link.a], self.space.nodes[link.b]) if link is not None else None
+        if path is not None:  # a message's squares run beside it: they stay in sight
+            many = max(1, math.ceil(path.length() * s / ALONG))
+            for i in range(many + 1):
+                spot = path.pointAtPercent(i / many)
+                spot = self.to_screen(spot.x(), spot.y())
+                taken.append((QRectF(spot.x() - BESIDE, spot.y() - BESIDE, 2 * BESIDE, 2 * BESIDE), 1.5))
+        if path is not None and not self.on_link:
             mid = path.pointAtPercent(0.5)
             at = self.to_screen(mid.x(), mid.y())
             if (n := self.space.nodes.get(self.hovered or "")) is not None:  # its acts stand over it
