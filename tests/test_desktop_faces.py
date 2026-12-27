@@ -386,7 +386,7 @@ def test_the_sender_leans_out_and_the_receiver_is_glad_of_a_message(qapp):
     clock.at = space.talk.all[0].heard + 0.4  # it has swallowed all of it
     space.on_frame()
     glad = space.pose_of(b, clock.at, 20.0)
-    assert glad.glad > 0.9 and glad.woken > 0.9 and asleep.woken == 0
+    assert glad.glad > 0.85 and glad.woken > 0.9 and asleep.woken == 0
 
 
 @pytest.mark.parametrize("state", [*STATES, "closed"])

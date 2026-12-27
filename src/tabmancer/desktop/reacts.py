@@ -44,11 +44,11 @@ def between(a: float, b: float, c: float, d: float, t: float) -> float:
 
 def ring(t: float, turns: float, dies: float) -> float:
     """A spring let go at 0."""
-    return rise(0, 0.06, t) * exp(-dies * t) * cos(2 * pi * turns * t) if t > 0 else 0.0
+    return rise(0, 0.06, t) * exp(-dies * t) * cos(2 * pi * turns * t) if 0 < t < 60 else 0.0
 
 
 def wag(t: float, turns: float, dies: float) -> float:
-    return exp(-dies * t) * sin(2 * pi * turns * t) if t > 0 else 0.0
+    return exp(-dies * t) * sin(2 * pi * turns * t) if 0 < t < 60 else 0.0
 
 
 class Held:
@@ -208,7 +208,7 @@ class Heard:
     gone: bool = False  # one of the two closed
 
 
-OUTSIDE = {"waits", "wakes", "runs down"}  # special ways that end beside a head (pixelheads)
+OUTSIDE = ("waits", "wakes", "runs down")  # special ways that end beside a head (pixelheads)
 
 
 class Talk:
@@ -229,7 +229,7 @@ class Talk:
                 flow, first, last = g.flow, g.flow.bodies[0], g.flow.bodies[-1]
                 h = Heard(g.a, g.b, g.kind, g.turn, flow.start, flow.leaves, flow.start + last.out + last.path.out + last.lasts,
                           flow.start + first.out + first.path.seconds - first.path.into, flow.start + last.end - 0.5 * last.path.into,
-                          flow.toward, flow.whence, g.special not in OUTSIDE)
+                          flow.toward, flow.whence, not g.special.startswith(OUTSIDE))
                 self.all.append(h)
             h.nose = g.nose
             h.gone = h.gone or g.broken is not None

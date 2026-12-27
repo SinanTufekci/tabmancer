@@ -70,6 +70,7 @@ from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import faces, jobgear, look, poses, reacts, signs
 from .faces import mark_of
+from .pixelheads import Known
 from .rail import NO_TEAMS, Face, TeamsPanel
 from .spaceacts import LINK_STEP, Ground, boxed
 from .spaceanswers import Answers
@@ -98,7 +99,19 @@ from .spaceformation import (
     step_aside,
     through,
 )
-from .spacemessages import EVERYONE, Messages, Wire, cross_wires, key_of, pair, said_in, waiting_mail
+from .spacemessages import (
+    EVERYONE,
+    Messages,
+    Unread,
+    Wire,
+    cross_wires,
+    fresh_teams,
+    key_of,
+    open_questions,
+    pair,
+    said_in,
+    waiting_letters,
+)
 from .spacepixels import Felt
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
@@ -723,6 +736,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.unlit = QTimer(self)  # calm: a link lit by a message goes back after LIT_SECONDS
         self.unlit.setSingleShot(True)
         self.unlit.timeout.connect(self.put_out)
+        self.later = QTimer(self)  # a scene that stands goes on then (call_again)
+        self.later.setSingleShot(True)
+        self.later.timeout.connect(lambda: self.wake(physics=False))
         self.unsaid = QTimer(self)  # calm, no motion: an answered question's bubble goes
         self.unsaid.setSingleShot(True)
         self.unsaid.timeout.connect(self.redraw)
@@ -1635,7 +1651,7 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     def face_rect(self, n: Node, now: float) -> QRect:
         """As far as a head and what moves at it reach now: less than aura_rect for one that nothing happens to."""
-        if n.key in self.talk.heads(now):
+        if n.key in self.talk.heads(now) or n.key in self.scenes.heads(now):
             return self.react_rect(n)
         if (n.state in ("needs", "asks") or not n.live or now - n.turned < 2 * poses.TURN or n.key in self.sprung
                 or self.letters_of(n.key, now) is not NO_LETTERS):
@@ -2527,11 +2543,12 @@ class GraphSpace(Flights, Arranged, QWidget):
         if self.crowded:
             now = math.floor(now * CROWD_HZ) / CROWD_HZ
         q = poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=since)
-        heard, spot = self.talk.of(n.key, now), self.to_screen(n.x, n.y)
+        heard, spot, plays = self.talk.of(n.key, now), self.to_screen(n.x, n.y), n.key in self.scenes.heads(now)
         at = reacts.Spot(spot.x(), spot.y(), max(1.0, seen))
-        if heard:
+        if heard or plays:
             held = reacts.Held(q)
             reacts.react(held, n.key, n.state, at, heard, now)
+            self.scenes.hold(n.key, held, now, n.state)
             q = held.pose(seen)
         elif n.state in faces.ALIVE and (noses := [nose for h, nose in self.talk.noses() if math.dist(nose, at[:2]) < reacts.SEES]):
             held = reacts.Held(q)
@@ -2543,6 +2560,17 @@ class GraphSpace(Flights, Arranged, QWidget):
         assert self.flows is not None
         return self.flows.posed(n.key, q, now)
 
+    def call_again(self, at: float) -> None:
+        """Frames again from then on (the space's clock): at once, or never."""
+        now = self.now()
+        if at <= now:
+            self.later.stop()
+            self.wake(physics=False)
+        elif at < math.inf:
+            self.later.start(min(int((at - now) * 1000) + 5, 3_600_000))
+        else:
+            self.later.stop()
+
     def react_rect(self, n: Node) -> QRect:
         """As far as a head that does something about a message reaches: it leaps, and its hat over it."""
         spot, r, s = self.to_screen(n.x, n.y), n.radius, self.cam.s
@@ -2552,7 +2580,7 @@ class GraphSpace(Flights, Arranged, QWidget):
     def feel(self, now: float) -> None:
         """Those that do something about a message drawn anew, in each frame; where there are many, in every other."""
         nodes = self.space.nodes
-        heads = [nodes[key] for key in self.talk.heads(now) if key in nodes and key != YOU] if self.flows is not None else []
+        heads = [nodes[key] for key in self.talk.heads(now) | self.scenes.heads(now) if key in nodes and key != YOU]
         crowded, before = len(heads) > CROWD, self.felt_at
         self.crowded, self.felt_at = crowded, math.floor(now * CROWD_HZ)
         if not crowded or self.felt_at != before:
@@ -2613,7 +2641,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             faces.eyes(p, spot, r, way, alpha * (1 - 0.2 * shut), seen=seen, q=q, before=n.before, since=since,
                        ink=tint if way == "closed" else "", key=n.key)
         if way == "idle":
-            faces.zs(p, spot, r, n.key, now, alpha * self.stir_of(n, now))
+            faces.zs(p, spot, r, n.key, now, alpha * self.stir_of(n, now) * (1 - q.woken))
         self.draw_marks(p, n, spot, r, alpha, q)
 
     def draw_picks(self, p: QPainter) -> None:
@@ -4075,7 +4103,9 @@ class TeamsSpace(QWidget):
         self.space.pick_tints({name: tint for name, tint in teams.items() if tint})
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
-        self.space.set_mail(waiting_mail(snap, members))
+        unread = waiting_letters(snap, members)
+        self.space.set_mail({key: len(letters) for key, letters in unread.items()})
+        self.space.scenes.know(self.known(snap, members, unread))
         nodes, listed = self.space.space.nodes, {m.key for m in members}
         leaving = [Member(n.team, n.name, n.lead, session=n.session, project=n.project, live=False) for n in nodes.values()
                    if n.gone is not None and n.key != YOU and n.key not in listed]  # a last word, and closed: seen while its head shrinks
@@ -4089,6 +4119,19 @@ class TeamsSpace(QWidget):
         self.faces_worn.emit(self.faces())
         if self.cards_shown():
             self.feed_cards()
+
+    def known(self, snap: DashSnapshot, members: list[Member], unread: dict[str, list[Unread]]) -> Known:
+        """What the scenes at the heads tell of (pixelheads)."""
+        lifts, rested = {}, {}
+        for m in members:
+            session = snap.sessions.get(m.session) if m.live and m.session else None
+            if session is None:
+                continue
+            if m.state == "stopped" and session.resets is not None:
+                lifts[m.key] = session.resets.timestamp()
+            elif m.state == "idle":
+                rested[m.key] = (session.since or session.last_active).timestamp()
+        return Known(unread, lifts, rested, open_questions(self.messages), fresh_teams(snap))
 
     def faces(self) -> list[Face]:
         """The open sessions as they stand in the space, for the projects' lines (rail.py): a team's together, its lead
