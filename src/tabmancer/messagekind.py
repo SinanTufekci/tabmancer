@@ -63,6 +63,10 @@ YES = re.compile(r"^(?:yes|no|yep|right|correct|exactly|agreed|ok|okay|sure|evet
                  r"^(?:yes|evet) |^(?:my |your |the )?(?:answers?|cevab\w*|cevap)\b|^you (?:were|are) right\b|^haklisin\b")
 
 
+IN_GIT = re.compile(r"\b(?:commit(?:s|ted)?|merged|landed|pushed)\b[^\n]{0,40}?\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b|"
+                    r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b[^\n]{0,25}?\b(?:committed|merged|landed|pushed)\b", re.IGNORECASE)
+
+
 @dataclass(frozen=True)
 class Meant:
     kind: str = PLAIN
@@ -74,6 +78,11 @@ class Meant:
 def fold(text: str) -> str:
     """Small letters without the marks: a Turkish word is found whichever way it was typed."""
     return " ".join(text.replace("İ", "i").lower().translate(FOLD).split())
+
+
+def in_git(text: str) -> bool:
+    """A message that names the commit its work is in: "Done, commit 1a2b3c4"."""
+    return IN_GIT.search(text) is not None
 
 
 def first(text: str) -> str:

@@ -22,7 +22,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF
 from PySide6.QtGui import QPainter
 
 from ..config import merge_json, read_json
-from . import pixelflow
+from . import pixelflow, pixelway
 from .pixelflow import NOTHING, Flow, Frame, Kind, Spot
 from .teamgraph import YOU
 
@@ -118,7 +118,7 @@ class Flows:
         self.going: list[Going] = []
         self.said = 0
         self.last_all = ("", 0.0, 0)  # the last message to all: whose, when, and to how many of them it was handed on
-        self.pickers: list[Picker] = []  # each is asked about every message; the first whose way may be taken has it
+        self.pickers: list[Picker] = [pixelway.Talk().pick]  # each is asked about every message; the first whose way may be taken has it
         self.scenes: list[Scene] = []
         self.gone: dict[tuple[frozenset[str], str], float] = {}  # between whom which special way began last, and when
         self.whole: tuple[int, Way | None] = (0, None)  # the last word to all that goes so: its turn, and how
@@ -165,7 +165,8 @@ class Flows:
             return self.whole[1]
         found = [way for pick in self.pickers if (way := pick(a, b, said, now)) is not None]
         pair = frozenset((a, b))
-        taken = any(g.special and {g.a, g.b} == pair for g in self.going)
+        # A plain one with others still waiting between the two goes plainly: the last word is not kept long.
+        taken = any({g.a, g.b} == pair and (g.special or (said.kind == "plain" and not g.begun)) for g in self.going)
         if not found or taken or not self.space.lively() or not specials_on():
             return None
         way = next((way for way in found if now - self.gone.get((pair, way[0]), -AGAIN) >= AGAIN), None)

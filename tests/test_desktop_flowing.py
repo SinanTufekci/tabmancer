@@ -333,6 +333,7 @@ def test_a_scene_plays_beside_the_messages(space):
 def picking(space, *names):
     """Pickers that would each always take the same way."""
     asked = []
+    space.flows.pickers.clear()
     for name in names:
         space.flows.pickers.append(lambda a, b, said, now, name=name: asked.append(name) or (name, pixelflow.KINDS["answer"]))
     return asked
