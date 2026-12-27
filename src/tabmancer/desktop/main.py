@@ -162,6 +162,7 @@ from . import (
     unifiednew,
     updatecard,
 )
+from .arrangepanel import ArrangeMenu, ArrangePanel
 from .backgrounds import OPEN, BackgroundDialog, Jobs
 from .bands import Bands
 from .bitspeech import Spoken
@@ -188,6 +189,8 @@ from .opening import Opener
 from .rail import Rail, TokensPanel
 from .shows import hues
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
+from .spacearrange import NAMES as WHOLE_NAMES
+from .spacearrange import Ahead
 from .spacebubble import AnswerCard
 from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
 from .spaceshapes import BACK, BACK_WORDS, NAMES, shape_icon
@@ -855,6 +858,9 @@ class MainWindow(QMainWindow):
         self.canvas.bottom_hud.new_team.connect(self.new_team)
         self.canvas.bottom_hud.search.connect(self.find_words)
         self.canvas.zoom_hud.physics.connect(self.open_canvas_physics)
+        self.ahead = Ahead(self.teams.space, self)  # the arrangements of the whole space, for its panel and its menu
+        self.arrange_panel: ArrangePanel | None = None
+        self.canvas.zoom_hud.arrange.connect(self.open_canvas_arrange)
         self.canvas.bottom_hud.wrapped.connect(self.wrapped_key)
         self.canvas.zoom_hud.zoom_in.connect(self.canvas_zoom_in)
         self.canvas.zoom_hud.zoom_out.connect(self.canvas_zoom_out)
@@ -2636,6 +2642,8 @@ class MainWindow(QMainWindow):
                                          group="Space", target=f"arrange:{shape}:{team}")
                         for team in dict.fromkeys((self.teams.space.focused or "", "")) if self.teams.space.can_shape(team)
                         for shape, name in NAMES.items()]
+            entries += [commands.Command("view", f"Arrange the space: {name.lower()}", group="Space", target=f"whole:{kind}")
+                        for kind, name in (*WHOLE_NAMES.items(), *([(BACK, BACK_WORDS)] if self.teams.space.can_unarrange() else []))]
         sessions = {}
         if self.snap is not None:
             entries += commands.team_jumps(self.snap.view.teams)
@@ -2659,6 +2667,9 @@ class MainWindow(QMainWindow):
             action = self.actions_by_key.get(command.key)
             if action is not None and action.isEnabled():
                 action.trigger()
+            return
+        if command.kind == "view" and command.target.startswith("whole:"):
+            self.canvas_whole(command.target.removeprefix("whole:"))
             return
         if command.kind == "view" and command.target.startswith("arrange:"):
             self.canvas_arrange(*command.target.split(":", 2)[1:])
@@ -4504,6 +4515,47 @@ class MainWindow(QMainWindow):
             self.say(f"{who}: {NAMES[shape].lower()}. Drag anyone on from there; Ctrl+Z puts it back.", 4)
         self.canvas.action_pill.shapes.set_back(space.can_unshape(self.canvas.action_pill.team))
 
+    def open_canvas_arrange(self) -> None:
+        """The panel with every arrangement of the whole space, over the bar down on the right."""
+        space, canvas = self.teams.space, self.canvas
+        if not space.space.alive():
+            self.say("Nobody in Space to arrange yet.", 3)
+            return
+        if self.arrange_panel is None:
+            panel = self.arrange_panel = ArrangePanel(canvas, self.ahead, self.accent)
+            panel.looked.connect(self.canvas_look_at)
+            panel.chosen.connect(self.canvas_whole)
+            panel.back_asked.connect(partial(self.canvas_whole, BACK))
+        over = canvas.height() - canvas.zoom_hud.y() if canvas.zoom_hud.isVisibleTo(canvas) else 60
+        self.arrange_panel.open_at(QRect(canvas.mapToGlobal(QPoint(0, 0)), canvas.size()), over,
+                                   sum(n.pinned for n in space.space.alive()), space.can_unarrange())
+
+    def canvas_look_at(self, kind: str | None) -> None:
+        """An arrangement under the pointer, on the map till it leaves."""
+        self.teams.space.try_whole(None if kind is None else self.ahead.of(kind))
+
+    def canvas_whole(self, kind: str) -> None:
+        """The whole space arranged (one of spacewhole.WHOLE), or as it was before (BACK)."""
+        space = self.teams.space
+        if kind == BACK:
+            if space.unarrange():
+                self.say("The space as it was.", 3)
+        elif space.arrange_whole(self.ahead.of(kind)):
+            self.say(f"{WHOLE_NAMES[kind]}. Drag anyone on from there; Ctrl+Z puts it back.", 4)
+
+    def canvas_whole_menu(self, menu: actmenu.Menu) -> None:
+        """The arrangements of the whole space in the ground's menu."""
+        space = self.teams.space
+        if not space.space.alive():
+            return
+        whole = ArrangeMenu(menu, self.ahead)
+        whole.looked.connect(self.canvas_look_at)
+        whole.chosen.connect(self.canvas_whole)
+        whole.line()
+        whole.act(BACK_WORDS, partial(self.canvas_whole, BACK), lines="back", why=None if space.can_unarrange() else "not arranged yet")
+        whole.act("Each team, the pinned…", self.open_canvas_arrange, lines="whole", tip="Every arrangement on a small map, and a shape for each team")
+        menu.sub("Arrange the space", "whole", whole)
+
     def canvas_arrange_menu(self, menu: actmenu.Menu, team: str = "") -> None:
         """The shapes in a menu: a team's, or the ground's for every team."""
         space = self.teams.space
@@ -4656,6 +4708,7 @@ class MainWindow(QMainWindow):
         menu.line()
         menu.act("Fit space", space.fit, key="Home", lines="fit")
         menu.act("Tidy up: place everyone again", space.arrange_again, lines="tidy")
+        self.canvas_whole_menu(menu)
         self.canvas_arrange_menu(menu)
         if self.canvas_steps:
             menu.act(f"Undo {self.canvas_steps[-1].words}", self.canvas_undo, key="Ctrl+Z", lines="back")

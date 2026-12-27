@@ -73,6 +73,7 @@ from .faces import mark_of
 from .rail import NO_TEAMS, Face, TeamsPanel
 from .spaceacts import LINK_STEP, Ground, boxed
 from .spaceanswers import Answers
+from .spacearrange import Arranged, Before, Looked
 from .spacearrive import Arrivals
 from .spaceflights import (  # noqa: F401  (some only for those who import them from here)
     FOLDS,
@@ -339,6 +340,7 @@ class Node:
     context: float | None = None  # 0..1 context fullness
     activity: str = ""  # live tool trace while working
     pinned: bool = False  # locked by you: Tidy up, a team carried along and a drop beside it leave it there
+    bound: tuple[float, float] | None = None  # pinned elsewhere and on its way there: where
     account: str = ""  # configured multi-account profile name (e.g. "Work"), "" for single-dir
     account_color: str = ""  # configured profile hex accent color
     mark: str = ""  # why it stopped, as a sign (Member.mark)
@@ -389,7 +391,7 @@ class Node:
         if self.key == YOU:
             return Dot(YOU, YOU, half=24.0, above=self.radius + 6.0, below=self.radius + 22.0, you=True)
         return Dot(self.key, self.name, self.team, self.lead, self.room + 3.0, self.radius + (20.0 if self.lead else 13.0),
-                   self.radius + 37.0, self.project, (self.x, self.y) if self.pinned else None)
+                   self.radius + 37.0, self.project, (self.bound or (self.x, self.y)) if self.pinned else None)
 
 
 @dataclass
@@ -590,6 +592,7 @@ class Space:
                 n.x, n.y = n.fx, n.fy
             elif n.key in aims and n.key != self.ghost_key:
                 n.x, n.y = aims[n.key]
+            n.bound = None
         self.waits.clear()
         self.alpha = 0.0
 
@@ -615,7 +618,7 @@ class Thread:
         return out
 
 
-class GraphSpace(Flights, QWidget):
+class GraphSpace(Flights, Arranged, QWidget):
     """The space. set_members() gives it the open members and the wires each poll, send() a message to fly."""
 
     picked = Signal(str, str)  # a member's team and its session: the Preview follows it
@@ -701,6 +704,8 @@ class GraphSpace(Flights, QWidget):
         self.canvas_homes: dict[str, Home] = {}  # the canvas's: kept across restarts (homes_changed)
         self.homes_told: dict = {}
         self.shaped: dict[str, tuple[dict[str, Home], dict[str, Home]]] = {}  # a team put into a shape: before, after
+        self.tried: Looked | None = None  # an arrangement of all of it is only looked at (try_whole): what it was before
+        self.arranged: Before | None = None  # the last arrangement of all of it: the way back
         self.shaped_all: set[str] = set()  # the teams the last shape for all of them was for
         self.laid: tuple = ()  # what the bodies were last arranged for: the same again moves nothing
         self.laid_size = PLAIN_SKY  # the ground they were laid out for
@@ -1022,14 +1027,24 @@ class GraphSpace(Flights, QWidget):
         tall = self.view_height() - (SKY_ABOVE if self.canvas_mode and self.height() > 480 else TEAM_ABOVE)
         return max(300.0, self.width() - left - right), max(140.0, tall)
 
+    def sky_below(self) -> float:
+        """How far over the space's foot what fits in the view ends."""
+        return (SKY_ABOVE if self.canvas_mode and self.height() > 480 else 0.0) / 2
+
+    def standing(self) -> tuple:
+        """Who is here, and where those pinned are: what the places were last given for."""
+        space = self.space
+        return (frozenset((n.key, n.lead, (n.bound or (n.x, n.y)) if n.pinned else None) for n in space.alive()),
+                tuple(sorted((t, made) for t, (made, _) in space.rosters.items())))
+
     def arrange(self, force: bool = False) -> bool:
         """Whoever has no place yet given one, those gone let go: True when who is here changed (or force: all to
         their homes again). A new one alone in its team starts at its place, others glide there from their lead."""
-        space = self.space
-        wants = (frozenset((n.key, n.lead, (n.x, n.y) if n.pinned else None) for n in space.alive()),
-                 tuple(sorted((t, made) for t, (made, _) in space.rosters.items())))
+        space, wants = self.space, self.standing()
         if wants == self.laid and not force and not self.unplaced:
             return False
+        if self.tried is not None:  # somebody came or went while an arrangement is only looked at: back from it first
+            self.try_whole()
         self.laid = wants
         space.size = self.laid_size = self.open_ground()
         space.arrange(again=force)
@@ -1140,15 +1155,17 @@ class GraphSpace(Flights, QWidget):
         keys = [home_key(n.key) for n in self.space.alive() if n.team == team]
         return {k: replace(self.space.homes[k]) for k in keys if k in self.space.homes}
 
-    def put_down(self, words: str, homes: dict[str, Home]) -> None:
-        """Heads sent elsewhere by a click: drawn, saved and undone as after a drag. homes: as they were."""
+    def put_down(self, words: str, homes: dict[str, Home], pins: dict[str, tuple[float, float]] | None = None) -> None:
+        """Heads sent elsewhere by a click: drawn, saved and undone as after a drag. homes, pins: as they were."""
         self.moved = True
         self.clear_ways()
         self.changed()
         self.tell_homes()
-        self.before_hand = homes, dict(self.pinned_positions)
+        self.before_hand = homes, dict(self.pinned_positions) if pins is None else pins
         self.tell_moved(words)
         self.viewport_changed.emit()
+        if pins is not None and pins != self.pinned_positions:
+            self.pins_changed.emit(dict(self.pinned_positions))
 
     def set_pinned_positions(self, pins: dict[str, tuple[float, float]]) -> None:
         """Load saved session node pin positions and lock matching alive nodes in place."""
@@ -1761,6 +1778,8 @@ class GraphSpace(Flights, QWidget):
         """Where the minimap stands now (empty: nowhere): the names it lies on look for another place, the others stay."""
         if box != self.corner:
             self.corner = QRectF(box)
+            if self.fitting and self.space.alive():
+                self.redraw()
             under = [team for team, label in self.labels.items() if label.intersects(box)]
             for team in under:
                 self.name_at.pop(team, None)
@@ -1795,19 +1814,40 @@ class GraphSpace(Flights, QWidget):
             pad_left = pad_right = 320.0
         usable_w = max(120.0, self.width() - pad_left - pad_right)
         usable_h = max(90.0, self.view_height() - above - (136.0 if self.canvas_mode and self.height() > 480 else 0.0))
-        s = FOCUS_MOST if (focus is not None or spot is not None) else (1.55 if self.canvas_mode else FIT_MOST)
+        most = FOCUS_MOST if (focus is not None or spot is not None) else (1.55 if self.canvas_mode else FIT_MOST)
+        room = QRectF(pad_left, self.view_height() - self.sky_below() - usable_h, usable_w, usable_h)
+        views = [self.view_in(room, nodes, most)]
+        rooms = self.rooms(room)
+        if len(rooms) > 1 and self.on_map(nodes, views[0]):  # the minimap stands on one of them: over it, or beside it
+            views += [self.view_in(room, nodes, most) for room in rooms[1:]]
+            views = [max(views[1:], key=lambda view: view.s)]
+        self.aim = views[0]
+        self.tell_zoom()
+
+    def view_in(self, room: QRectF, nodes: list[Node], most: float) -> Camera:
+        """These heads and their words as large as they fit in this part of the screen."""
+        s = most
         for _ in range(10):  # farther out the words keep their size, so their boxes are larger there: a few steps to it
             left, top, right, bottom = boxes_round(nodes, s)
-            fits = max(0.2, min(s, usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top)))
+            fits = max(0.2, min(s, room.width() / max(1.0, right - left), room.height() / max(1.0, bottom - top)))
             if fits > s - 0.002:
                 break
             s = fits
         if s < NO_NAMES:  # no words there: as near as the heads alone let it be
             left, top, right, bottom = boxes_round(nodes, NO_NAMES)
-            s = max(s, min(NO_NAMES, usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top)))
-        cx = (left + right) / 2 - (pad_left - pad_right) / (2.0 * s)
-        self.aim = Camera(cx, (top + bottom) / 2 - above / 2 / s, s)
-        self.tell_zoom()
+            s = max(s, min(NO_NAMES, room.width() / max(1.0, right - left), room.height() / max(1.0, bottom - top)))
+        return Camera((left + right) / 2 - (room.center().x() - self.width() / 2) / s,
+                      (top + bottom) / 2 - (room.center().y() - self.view_height() / 2) / s, s)
+
+    def on_map(self, nodes: list[Node], view: Camera) -> bool:
+        """Whether the minimap would stand on one of them or on its words, seen so."""
+        box = self.map_box()
+        for n in nodes if not box.isEmpty() else ():
+            left, top, right, bottom = boxes_round([n], view.s)
+            at = QPointF((left - view.x) * view.s + self.width() / 2, (top - view.y) * view.s + self.view_height() / 2)
+            if box.intersects(QRectF(at, QSizeF((right - left) * view.s, (bottom - top) * view.s))):
+                return True
+        return False
 
     def in_view(self, nodes: list[Node]) -> bool:
         """Whether these will stand where you look now."""
@@ -3081,6 +3121,7 @@ class GraphSpace(Flights, QWidget):
         for key, (dx, dy) in self.held.items():
             if (n := self.space.nodes.get(key)) is not None:
                 n.x, n.y = n.fx, n.fy = wx + dx, wy + dy
+                n.bound = None
         return True
 
     def _find_drop_target(self, src_key: str, point: QPointF) -> str | None:
@@ -3363,8 +3404,7 @@ class GraphSpace(Flights, QWidget):
         for n in self.space.alive():
             at = self.pinned_positions.get(n.session) if n.session else None
             n.pinned = at is not None
-            if at is not None:
-                n.x, n.y = at
+            n.bound = at
         self.arrange(force=True)
         self.changed()
         if pins:

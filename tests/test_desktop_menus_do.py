@@ -35,6 +35,7 @@ from test_desktop_main import (
 from tabmancer import accounts, clis, teamkeys, wake
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import actmenu, drawer, jobmenu
+from tabmancer.desktop.spacearrange import NAMES as WHOLE
 from tabmancer.desktop.spaceshapes import BACK_WORDS, NAMES
 from tabmancer.desktop.table import COLUMN, drawer_key
 from tabmancer.sessions import Exit, Status
@@ -376,6 +377,7 @@ def test_the_grounds_menu_in_space(sky, monkeypatch):
                   and space.link_at(QPoint(x, y).toPointF()) is None and space.bubble_at(QPoint(x, y).toPointF()) is None)
     right_click(space, corner)
     everyone = {f"Arrange all teams > {shape}" for shape in (*SHAPES, BACK_WORDS)}
+    everyone |= {f"Arrange the space > {kind}" for kind in (*WHOLE.values(), BACK_WORDS, "Each team, the pinned…")}
     always = {"New Session": "n", "New Team": "T", "Fit space": "Home", "Tidy up: place everyone again": "",
               "Cluster by project": "", "Physics settings": "", "Switch to the Table": "v"}
     assert {words: key for words, (key, _) in offers(opened[-1]).items()} == {**always, **dict.fromkeys(everyone, "")}

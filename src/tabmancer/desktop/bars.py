@@ -54,11 +54,12 @@ class Dock(Strip):
 
 
 class Zoom(Strip):
-    """Down on the right in Space: how near you are, Physics, and what the heads' looks mean."""
+    """Down on the right in Space: how near you are, how all of it is arranged, Physics, and what the heads' looks mean."""
 
     zoom_in = Signal()
     zoom_out = Signal()
     fit_view = Signal()
+    arrange = Signal()
     physics = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -94,6 +95,8 @@ class Zoom(Strip):
                  B.number("percent", f"{self.percent}%", self.fit_view.emit, "Fit all (double-click on the ground)"),
                  B.icon("more", "add", "", self.zoom_in.emit, words="never", tip="Zoom in", gap=1, size=24),
                  B.icon("fit", "fit", "", self.fit_view.emit, words="never", tip="Fit all (double-click on the ground)", gap=1, size=26),
+                 B.icon("arrange", "whole", "", self.arrange.emit, words="never", tip="Arrange the space: all teams and sessions at once",
+                        gap=1, size=26),
                  B.icon("physics", "tune", "", self.physics.emit, words="never", tip="Physics: how the space holds together", gap=1, size=26)]
         if level:
             self.legend.set_show_clis(level == 2)
