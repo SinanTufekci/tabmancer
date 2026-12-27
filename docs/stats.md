@@ -151,7 +151,7 @@ count stays current every minute at next to no cost.
 ## tabmancer Wrapped
 
 `W` plays your finished week as a little film: the seven days before your day. **Which day that is, Bit asks you once**, after
-the first start; `Settings > Your Wrapped` changes it, or turns it off. There are **six films and they take turns**, so it is a
+the first start; `Settings > Your Wrapped` changes it, or turns it off. There are **seven films and they take turns**, so it is a
 different one each week, and you never have to pick:
 
 - **The sky.** Your week as Space: a camera flies through your teams, day by day, and draws back until the whole week
@@ -165,6 +165,8 @@ different one each week, and you never have to pick:
   ran each day, and small ads.
 - **The cassette.** A mixtape: Bit writes the label by hand, your sessions sing out of the speakers, the days are the equaliser, and
   a restart eats the tape till Bit winds it back with a pencil.
+- **The match.** This week plays last week, and the score is tokens: the line-up, two who pass the ball as often as they wrote to
+  each other, the longest run, the day it went past last week, and the cup. A first week plays against the clock.
 
 **You move it on.** A scene plays, stops and waits, alive, till you click (or `Space`, `Enter`, `→`); `←` goes one back, `R`
 starts again.
@@ -222,7 +224,7 @@ tabmancer wrapped                                  # that card, in your Download
 tabmancer wrapped --period month --slide tokens    # one slide of the last 30 days
 tabmancer wrapped --story --gif                    # the tall one, its numbers counting up
 tabmancer wrapped --show                           # the window's picture instead (needs the desktop extra)
-tabmancer wrapped --show card --period month       # of the four weeks, as the card (sky, game, posters, paper, cassette)
+tabmancer wrapped --show card --period month       # of the four weeks, as the card (sky, game, posters, paper, cassette, match)
 tabmancer wrapped --share x                        # or bluesky, threads, instagram
 tabmancer wrapped off                              # none, and no word of it (on again with: on)
 ```

@@ -158,9 +158,9 @@ status means, every key, writing to a session, background sessions, workspaces) 
   <img src="docs/wrapped-story.png" alt="The same week as a tall picture for a story: the collector's card" width="20%">
 </p>
 
-On the day you choose, your week is a little film, and `W` plays it. There are **six of them and they take turns**: a flight through
+On the day you choose, your week is a little film, and `W` plays it. There are **seven of them and they take turns**: a flight through
 your week's sky, a game Bit runs through, posters in letters as large as the page, a collector's card for your
-album, the front page of a newspaper and a mixtape. You click it on at your own pace. It tells who the week made you (the Conductor, the Night Owl, the Comeback Kid and
+album, the front page of a newspaper, a mixtape, and a match against the week before. You click it on at your own pace. It tells who the week made you (the Conductor, the Night Owl, the Comeback Kid and
 nine more), how many sessions worked and how many at once, what they said to each other and to you, and who came back
 after a restart. With every fourth week your month comes too. `S` saves the picture, `V` the film, and `P` takes it to X, Bluesky,
 Threads or Instagram. Nothing is posted until you post it, and the names of your teams and projects stay out unless

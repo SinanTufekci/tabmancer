@@ -12,9 +12,9 @@
   On that day a note on the desktop says it is ready, and a click plays it. The films take turns by themselves, and with
   every fourth week your month comes too. Once you watched it, `W` says when the next one comes and asks whether you want to
   see it again. The buttons for the film, `Week` and `Month`, and the keys `T`, `1` and `2` are gone with that.
-- **Two new films for Wrapped: the newspaper and the cassette.** Your week as the front page of *The Weekly Tab*, with the weather by
+- **Three new films for Wrapped: the newspaper, the cassette and the match.** Your week as the front page of *The Weekly Tab*, with the weather by
   how much ran each day and small ads that do not repeat; and as a mixtape whose label Bit writes by hand, your sessions singing
-  out of the two speakers.
+  out of the two speakers; and as a match on television, this week against the last, the score in tokens.
 - **Two of Wrapped's films are drawn finer.** In the sky each day has its own colour, those who worked leave clouds in theirs, and the
   team is seen from another side each time. On the card each number flies into its row, and the room's light goes from noon to night.
 - **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
