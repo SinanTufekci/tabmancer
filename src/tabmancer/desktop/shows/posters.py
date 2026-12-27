@@ -27,7 +27,8 @@ from . import POST, STAGE, TALL
 W, H = float(STAGE[0]), float(STAGE[1])
 INK, PAPER, NIGHT, GREY = "#0c0e13", "#f4f1ea", "#050608", "#a9adb6"
 MINT, YELLOW, VIOLET, PINK, SKY, LEAF, ROSE = "#5ed6a0", "#e9c46a", "#a08ce0", "#d48fc0", "#6cc4ee", "#a9cc6b", "#f2a7b5"
-PAGES = (MINT, YELLOW, VIOLET, PINK, SKY, LEAF, ROSE)
+CORAL = "#ee8375"
+PAGES = (MINT, YELLOW, VIOLET, PINK, SKY, LEAF, ROSE, CORAL)
 BALL_Y, BALL_UP = 520.0, 140.0  # what goes between the two: under the number, over the words
 WIPE, LATE = 0.66, 0.46  # seconds: a sheet over the one before; and after so many its own time begins
 CARD = QRectF(0, 0, W, H)
@@ -269,10 +270,15 @@ def far(a: str, b: str) -> float:
     return math.dist((one.red(), one.green(), one.blue()), (two.red(), two.green(), two.blue()))
 
 
-def ground_for(own: str, tints: Iterable[str], taken: Iterable[str] = (), paper: bool = True) -> str:
-    """The page's colour: its own, unless a head on it would be lost there; then the one that shows them best. paper: it
-    may be the paper's own white, where no other colour does."""
+def ground_for(own: str, tints: Iterable[str], taken: Iterable[str] = (), paper: bool = True, used: Iterable[str] = ()) -> str:
+    """The page's colour: its own, unless a head on it would be lost there; then the one that shows them best. taken: not
+    these; used: rather not these, they were a page's already. paper: it may be the paper's own white, where no other
+    colour does."""
     tints, taken = list(tints), set(taken)
+    if used := set(used) - taken:
+        fresh = ground_for(own, tints, taken | used, paper=False)
+        if min((far(fresh, tint) for tint in tints), default=999.0) >= 60:
+            return fresh
 
     def clear(colour: str) -> float:
         return min((far(colour, tint) for tint in tints), default=999.0)
@@ -282,6 +288,29 @@ def ground_for(own: str, tints: Iterable[str], taken: Iterable[str] = (), paper:
     free = [colour for colour in PAGES if colour not in taken]
     best = max(free, key=clear)
     return PAPER if paper and clear(best) < 36 else best
+
+
+def under(ground: str, much: float = 0.10) -> str:
+    """The page's colour a shade darker (lighter, on the dark page): what they stand on, and what lies under them."""
+    return mixed(ground, PAPER if ground in (INK, NIGHT) else INK, much).name()
+
+
+def floor(p: QPainter, ground: str, y: float) -> None:
+    p.fillRect(QRectF(0, y, W, H - y), QColor(under(ground)))
+
+
+def lies(p: QPainter, ground: str, x: float, y: float, r: float, up: float = 0.0) -> None:
+    """What a head, or Bit, up over the floor hides of it: flat, and smaller the higher it is."""
+    r *= max(0.0, 0.92 - up / 300)
+    if r > 1:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(under(ground, 0.24)))
+        p.drawEllipse(QPointF(x, y), r, r * 0.13)
+
+
+def crown(who: Face, r: float) -> float:
+    """How far over its middle a head ends, a lead's cap on it."""
+    return r * (1.6 if who.lead else 1.2)
 
 
 # --- the show ----------------------------------------------------------------------------------------------------
@@ -326,6 +355,7 @@ class Posters:
     def _grounds(self) -> dict[Page, str]:
         """Each page's colour: not one of those on it, and never twice after one another."""
         s, found, last, shown = self.story, {}, "", {page for page, _ in self.pages}
+        self.first_ground = ""
         for page, own, tints in (
                 (tokens, YELLOW, [self.neck(k)[1] for k in range(len(s.steps))]),
                 (together, VIOLET, [f.tint for f in self.crowd]),
@@ -333,7 +363,8 @@ class Posters:
                 (pingpong, PINK, [s.cast[k].tint for k in s.pair[:2]] if s.pair else []),
                 (longest, LEAF, [s.cast[s.longest_by].tint] if s.longest_by is not None else []),
                 (returned, MINT, [f.tint for f in self.back[:6]])):
-            found[page] = ground_for(own, tints, (last,), paper=page is not talk)  # your squares are white
+            found[page] = ground_for(own, tints, (last,), paper=page is not talk,  # your squares are white
+                                     used=[colour for one, colour in found.items() if one in shown])
             last = found[page] if page in shown else last  # the next one comes after the one before, then
         self.first_ground = ground_for(MINT, [f.tint for f in self.row[:2]], (found[tokens], found[together], found[pingpong]))
         return found
@@ -440,7 +471,7 @@ class Posters:
         four = self.crowd[:4]
         step = box.width() / len(four)
         for n, who in enumerate(four):
-            head(p, box.left() + step * (n + 0.5), box.bottom() - 34 * k + self.rise(here, n, now) * k, min(46 * k, step * 0.56), who, now, smile=1,
+            head(p, box.left() + step * (n + 0.5), box.bottom() - 52 * k + self.rise(here, n, now) * k, min(54 * k, step * 0.60), who, now, smile=1,
                  gaze=(1.0 if n < len(four) / 2 else -1.0, 0, 0))
         wide = number(p, box.left() + 24 * k, box.top() + 104 * k, str(self.story.at_once), 112 * k, here - 0.1)
         room = box.width() - wide - 56 * k
@@ -452,10 +483,10 @@ class Posters:
     def part_pair(self, p: QPainter, box: QRectF, k: float, now: float, here: float = 9.0) -> None:
         with_box(p, box, self.grounds[pingpong])
         a, b, many = self.story.pair or (0, 0, 0)
-        foot = box.bottom() - 46 * k
-        foot += self.rise(here, 0, now) * k
-        head(p, box.left() + 42 * k, foot, 60 * k, self.story.cast[a], now, gaze=(1, -0.3, 0), smile=1)
-        head(p, box.right() - 42 * k, foot, 60 * k, self.story.cast[b], now, gaze=(-1, -0.3, 0), smile=1)
+        r = min(56 * k, (box.height() - 146 * k) / 2.5)  # a cap stays under the words
+        foot = box.bottom() - 0.9 * r + self.rise(here, 0, now) * k
+        head(p, box.left() + 44 * k, foot, r, self.story.cast[a], now, gaze=(1, -0.3, 0), smile=1)
+        head(p, box.right() - 44 * k, foot, r, self.story.cast[b], now, gaze=(-1, -0.3, 0), smile=1)
         number(p, box.center().x(), box.top() + 104 * k, f"{many:,}", 112 * k, here - 0.1, at="middle", wide=box.width() - 40 * k)
         small(p, box.center().x(), box.top() + 138 * k, "messages between two", 22 * k, at="middle", wide=box.width() - 30 * k, since=here - 0.5)
         p.restore()
@@ -464,8 +495,9 @@ class Posters:
         with_box(p, box, ground_for(SKY, [f.tint for f in self.row[:5]], (self.grounds[tokens], self.first_ground, self.grounds[longest])))
         many = self.row[:5]
         step = box.width() / max(1, len(many))
+        r = min(56 * k, step * 0.5, (box.height() - 146 * k) / 2.5)
         for n, who in enumerate(many):
-            head(p, box.left() + step * (n + 0.5), box.bottom() - 36 * k + self.rise(here, n, now) * k, min(48 * k, step * 0.5), who, now, smile=1)
+            head(p, box.left() + step * (n + 0.5), box.bottom() - 0.95 * r + self.rise(here, n, now) * k, r, who, now, smile=1)
         number(p, box.left() + 24 * k, box.top() + 104 * k, f"{self.story.sessions:,}", 112 * k, here - 0.1)
         small(p, box.left() + 28 * k, box.top() + 138 * k, "sessions" if self.story.sessions > 1 else "session", 24 * k, since=here - 0.5)
         p.restore()
@@ -493,10 +525,11 @@ class Posters:
             came += 0.2 + 0.02 * len(word)
         room = box.width() - 80 * k if box.bottom() - y > 261 * k else 0.62 * box.width()  # so low, Bit stands beside it
         small(p, box.left() + 40 * k, y + 46 * k, self.story.why, 26 * k, wide=room, since=here - came - 0.15)
+        more = max(1.0, min(1.18, (box.bottom() - y - 46 * k) / (250 * k)))  # a short name leaves them more of the page
         for n, who in enumerate(self.row[:2]):
-            head(p, box.left() + (96 + 126 * n) * k, box.bottom() - (64 - 12 * n) * k + self.rise(here - 0.1, n, now) * k, (62 - 12 * n) * k, who, now, gaze=(0, 0, 1), smile=1)
+            head(p, box.left() + (96 + 126 * n) * k * more, box.bottom() - (64 - 12 * n) * k * more + self.rise(here - 0.1, n, now) * k * more, (62 - 12 * n) * k * more, who, now, gaze=(0, 0, 1), smile=1)
         down = 1 - out((here - 0.5) / 0.35) if here < 0.85 else 0.0  # Bit jumps in, once there is a floor
-        bit(p, box.right() - 180 * k, box.bottom() - 24 * k + 300 * k * down, 3.7 * k, now, self.story.title, fresh=here > 50)
+        bit(p, box.right() - (180 - 160 * (more - 1)) * k, box.bottom() - 24 * k + 340 * k * down, 3.7 * k * more, now, self.story.title, fresh=here > 50)
         p.restore()
 
 
@@ -514,27 +547,51 @@ def opening(s: Posters, p: QPainter, here: float, now: float) -> None:
     """They drop in one by one, and the number counts them."""
     p.fillRect(CARD, QColor(INK))
     row, whole = s.row, s.story.sessions
+    floor(p, INK, 620)
     each = 0.13 if len(row) > 4 else 0.34
     landed = [here - 0.35 - each * k - 0.34 for k in range(max(1, len(row)))]  # since each stands; nobody left to: the number alone
     many = sum(since > 0 for since in landed)
     n = whole if many >= len(landed) else round(whole * many / len(landed))
-    if n:
-        hit = max((struck(since, 0.2) for since in landed), default=0.0)
-        wide = number(p, 52, 330, f"{n:,}", 330, landed[0] + 0.12, PAPER, wide=760, hit=hit * (1.0 if many == len(landed) else 0.4))
-        says(p, 52 + wide + 34, 330, "sessions" if whole > 1 else "session", 150, landed[0] - 0.3, PAPER, wide=W - 52 - wide - 34 - 40)
     done = 0.35 + each * len(row) + 0.45
-    says(p, 60, 470, "went to work.", 110, here - done, YELLOW)
-    small(p, 60, 72, f"Your {s.of}  ·  {dates(s.story)}", 26, GREY, since=here + 0.05)
-    r = min(40.0, 560 / max(1, len(row))) if len(row) > 4 else 92.0
-    step = (W - 2 * 64) / max(1, len(row) - 1) if len(row) > 4 else 236.0
-    for k, who in enumerate(row):
+    whole_ = f"{whole:,}"
+    px, foot_ = min(540.0, 56_000 / long(whole_, 100)), 598.0  # as it ends: those behind it stand still while it counts
+    length, top = long(whole_, px), foot_ - 0.70 * px
+    digits = [k for k, one in enumerate(whole_) if one.isdigit()]
+    behind = min(len(digits), max(0, len(row) - 1))  # they look over the number, one on each digit
+    where = spots(whole_, BLACK)
+
+    def one(k: int, x: float, y: float, r: float, drop: float) -> None:
+        """The kth to come, its middle at (x, y) once it is there."""
         since = here - 0.35 - each * k
         if since <= 0:
-            continue
+            return
         land = max(0.0, 1 - abs(since - 0.34) / 0.09)
         nod, hop = 0.03 * math.sin(now * 3 + k), wave(now, k) if here > done + 0.4 else 0.0
-        head(p, (64 if len(row) > 4 else 150) + k * step, 696 - r - 700 * fall(since / 0.75) - 34 * hop, r, who, now, squash=0.24 * land + nod - 0.08 * hop,
-             smile=out((here - done) / 0.3) if k % 3 == 1 else min(1.0, 2 * hop))
+        up = drop * fall(since / 0.75) + 0.6 * r * hop
+        if k >= behind:
+            lies(p, INK, x, y + r - 2, r, up)
+        head(p, x, y - up, r, row[k], now, squash=0.24 * land + nod - 0.08 * hop, smile=out((here - done) / 0.3) if k % 3 == 1 else min(1.0, 2 * hop))
+    for k in range(behind):
+        own = written(whole_[digits[k]], BLACK)[1]
+        r = min(0.38 * own * px / 100, (top - 14) / (crown(row[k], 1.0) + 0.42))  # its eyes over the edge, its cap on the page
+        one(k, 44 + (where[digits[k]] + own / 2) * px / 100, top - 0.40 * r, r, 560)
+    x = 44 + length + 40
+    if n:
+        hit = max((struck(since, 0.2) for since in landed), default=0.0)
+        number(p, 44, foot_, f"{n:,}", px, landed[0] + 0.12, PAPER, wide=length, hit=hit * (1.0 if many == len(landed) else 0.4))
+        says(p, x, 344, "sessions" if whole > 1 else "session", 150, landed[0] - 0.3, PAPER, wide=W - x - 44)
+    says(p, x, 462, "went to work.", 110, here - done, YELLOW, wide=W - x - 44)
+    small(p, x, 178, f"Your {s.of}  ·  {dates(s.story)}", 26, GREY, since=here + 0.05, wide=W - x - 44)
+    rest = len(row) - behind
+    if rest > 4:
+        step = (W - 2 * 60) / (rest - 1)
+        r = min(66.0, 0.56 * step)
+        for k in range(rest):
+            one(behind + k, 60 + k * step, 700 - r, r, 700)
+    else:
+        r = 96.0
+        for k in range(rest):
+            one(behind + k, max(x + 86, 700.0) + k * min(200.0, (W - x - 200) / max(1, rest - 1)), 700 - r, min(r, 0.56 * (W - x - 100) / max(1, rest)), 700)
 
 
 def necks(s: Posters, p: QPainter, box: QRectF, here: float, now: float, *, r: float, top: float, room: float, labels: bool = False) -> str:
@@ -564,9 +621,9 @@ def necks(s: Posters, p: QPainter, box: QRectF, here: float, now: float, *, r: f
             grown = max(0.0, back((here - 0.12 * k) / 0.55, 2.2 if k == best else 1.1))
             who, tint = s.neck(k)
             stretch = 1 + 0.09 * wave(now, k, 5.2, 0.6) if here > 1.6 else 1.0  # now and then they look who is taller
-            tall = max(full * share, r * 0.35) * grown * stretch
+            tall = max(full * share, r * (1.0 if labels else 0.35)) * grown * stretch  # the smallest too stands over its day
             sway = 5 * math.sin(now * 2.2 + k) * share * r / 52
-            head_y, half = foot - tall + (2.3 * r + box.bottom() - foot) * (1 - unit(grown * 2.5)), r * 0.42  # up from under the page
+            head_y, half = foot - tall + (2.3 * r + box.bottom() - foot) * (1 - unit(grown * 2.5)), r * (0.62 if labels and len(steps) <= 4 else 0.42)  # up from under the page; room for a date
             shape = QPainterPath(QPointF(x - half, box.bottom() + r))
             shape.cubicTo(QPointF(x - half, foot - tall * 0.4), QPointF(x + sway - half, head_y + tall * 0.3), QPointF(x + sway - half, head_y))
             shape.lineTo(QPointF(x + sway + half, head_y))
@@ -574,11 +631,17 @@ def necks(s: Posters, p: QPainter, box: QRectF, here: float, now: float, *, r: f
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(mixed(tint, "#0a0a0c", 0.30).name()))
             p.drawPath(shape)
+            p.save()  # the light on its one side, as on the heads
+            p.setClipPath(shape, Qt.ClipOperation.IntersectClip)
+            p.translate(half * 1.45, 0)
+            p.setBrush(QColor(mixed(tint, "#0a0a0c", 0.12).name()))
+            p.drawPath(shape)
+            p.restore()
             aim = (0.0, 0.8, 0.0) if k == best else (math.copysign(0.8, best - k), -0.7 * (1 - share), 0.0)
             head(p, x + sway, head_y, r, who, now, "working" if share > 0.12 else "waiting", tint=tint,
                  gaze=aim if here > 1.4 and math.sin(now * 0.7 + k) > -0.5 else None, smile=1.0 if k == best else 0.0)
         if labels:
-            small(p, x, box.bottom() - 14, step.short, 24, "#ffffff" if step.tokens and long(step.short, 24, DEMI) < 0.8 * r else INK, at="middle", since=here - 0.12 * k)
+            small(p, x, box.bottom() - 14, step.short, 24, "#ffffff" if step.tokens and long(step.short, 24, DEMI) < r * (1.2 if len(steps) <= 4 else 0.8) else INK, at="middle", since=here - 0.12 * k)
     return side
 
 
@@ -589,7 +652,7 @@ def tokens(s: Posters, p: QPainter, here: float, now: float) -> None:
     what = f"The week to {best.last.day} {MONTHS[best.last.month - 1]}" if s.month else DAYS[best.first.weekday()]
     alone = f"{what} alone: {human(best.tokens)}."
     room = max(long(human(s.story.tokens), 232), long(f"tokens in a {s.of}.", 62), long(alone, 44, DEMI)) + 60
-    side = necks(s, p, QRectF(30, 0, 1220, H), here - 0.1, now, r=52 if len(s.story.steps) > 4 else 66, top=352, room=room, labels=True)
+    side = necks(s, p, QRectF(30, 0, 1220, H), here - 0.1, now, r=60 if len(s.story.steps) > 4 else 78, top=352, room=room, labels=True)
     x, back_ = (48, 1) if side == "left" else (W - 48, -1)
     number(p, x, 232, count, 232, here, at=side, wide=760, hit=struck(here - 1.5))
     says(p, x + 10 * back_, 300, f"tokens in a {s.of}.", 62, here - 0.8, at=side)
@@ -648,7 +711,7 @@ def talk(s: Posters, p: QPainter, here: float, now: float) -> None:
     it grows."""
     p.fillRect(CARD, QColor(s.grounds[talk]))
     yours, theirs = s.story.yours or 0, s.story.between or 0
-    per, across, size, gap = max(1, math.ceil((yours + theirs) / 372)), 62, 15.0, 4.0
+    per, across, size, gap = max(1, math.ceil((yours + theirs) / 195)), 39, 26.0, 5.0
     mine, all_ = max(1, round(yours / per)), max(2, round((yours + theirs) / per))
     laid = mine * unit(here / 0.8) + (all_ - mine) * unit((here - 1.0) / 1.5)
     seen = math.ceil(laid)
@@ -660,16 +723,16 @@ def talk(s: Posters, p: QPainter, here: float, now: float) -> None:
     for k, who in enumerate(crowd):  # they are there first, and go up with it
         came = here + 0.3 - 0.05 * k
         if came > 0:
-            x = 150 + k * (W - 300) / max(1, len(crowd) - 1) if len(crowd) > 1 else W / 2
+            x = 112 + k * (W - 224) / max(1, len(crowd) - 1) if len(crowd) > 1 else W / 2
             turn = 1.0 if (last > x if here < 2.5 else int(now * 1.1 + k * 0.6) % 2) else -1.0
-            head(p, x, top - 36 + 150 * (1 - back(came / 0.4)), 56, who, now, gaze=(turn, 0.5 if here < 2.5 else 0.0, 0.0),
+            head(p, x, top - 44 + 170 * (1 - back(came / 0.4)), 64, who, now, gaze=(turn, 0.5 if here < 2.5 else 0.0, 0.0),
                  smile=0.6 * unit((here - 1.0) / 0.3), squash=0.04 * math.sin(now * 8 + k))
     p.setPen(Qt.PenStyle.NoPen)
     newest = int(now * 9) % max(1, all_ - mine)
     for k in range(min(seen, all_)):
         col, row = k % across, k // across
-        hop = 5.0 if here > 2.6 and k - mine == newest else 0.0  # they go on: here and there one jumps
-        if here < 2.6 and (fresh := (laid - k) / (9 if k >= mine else 4)) < 1:  # each drops on the ones under it
+        hop = 7.0 if here > 2.6 and k - mine == newest else 0.0  # they go on: here and there one jumps
+        if here < 2.6 and (fresh := (laid - k) / (5 if k >= mine else 3)) < 1:  # each drops on the ones under it
             hop = 46 * (1 - max(0.0, fresh)) ** 2
         p.fillRect(QRectF(left + col * (size + gap), H - 34 - (row + 1) * (size + gap) - hop, size, size), QColor("#ffffff" if k < mine else INK))
     plate = max(long(f"{yours:,}", 130), long("messages from you.", 40, DEMI)) + 48  # white on dark, as its squares are white
@@ -708,9 +771,9 @@ def pingpong(s: Posters, p: QPainter, here: float, now: float) -> None:
     p.setPen(Qt.PenStyle.NoPen)
     if here < 0.5:
         return
-    for k in range(3):  # the message, three squares
-        lag = max(0.0, part - 0.05 * k)
-        g, side = lag if hits % 2 == 0 else 1 - lag, 26 - 6 * k
+    for k in reversed(range(5)):  # the message: a square, and the smaller ones after it
+        lag = max(0.0, part - 0.055 * k)
+        g, side = lag if hits % 2 == 0 else 1 - lag, 46 - 9 * k
         p.fillRect(QRectF(330 + 620 * g - side / 2, BALL_Y - BALL_UP * math.sin(math.pi * lag) - side / 2, side, side), QColor(INK))
 
 
@@ -724,13 +787,13 @@ def longest(s: Posters, p: QPainter, here: float, now: float) -> None:
     small(p, 60, 296, "One of them went on and on." if whole >= 7200 else "The longest at one go.", 44, since=here - 0.5)
     hours = whole / 3600
     every = next(n for n in (0.25, 0.5, 1, 2, 4, 6, 12, 24, 48) if hours / n <= 8 or n == 48)
-    left, right, y = -40.0, W - 150, 520.0
+    left, right, y, r = -40.0, W - 176, 500.0, 136.0
     tip = left + 60 + (right - left - 60) * share
     n = every
     while n < hours:  # the lines stand; the neck goes over them
         x = left + 60 + (right - left - 60) * n / hours
-        p.fillRect(QRectF(x - 1.5, 420, 3, 210), QColor(mixed(ground, INK, 0.35 if x < tip else 0.16).name()))
-        small(p, x, 672, f"{n:g}h" if n >= 1 else f"{n * 60:g}m", 34, at="middle")
+        p.fillRect(QRectF(x - 1.5, 400, 3, 246), QColor(mixed(ground, INK, 0.35 if x < tip else 0.16).name()))
+        small(p, x, 690, f"{n:g}h" if n >= 1 else f"{n * 60:g}m", 34, at="middle")
         n += every
     neck = QPainterPath(QPointF(left, y))
     bend = [QPointF(left + (tip - left) * k / 4, y + 20 * math.sin(now * 2.4 + k * 1.7) * (0 if k in (0, 4) else 1)) for k in range(5)]
@@ -738,13 +801,27 @@ def longest(s: Posters, p: QPainter, here: float, now: float) -> None:
         half = (two.x() - one.x()) / 2
         neck.cubicTo(QPointF(one.x() + half, one.y()), QPointF(two.x() - half, two.y()), two)
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(QColor(mixed(who.tint, "#0a0a0c", 0.30).name()), 70, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
+
+    def band(colour: QColor, thick: float) -> QPen:
+        return QPen(colour, thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(band(QColor(mixed(who.tint, "#0a0a0c", 0.34).name()), 108))
     p.drawPath(neck)
+    other = QPainterPath()  # a scarf: another shade from line to line
+    for k in range(1, math.ceil(hours / every), 2):
+        a = left + 60 + (right - left - 60) * k * every / hours
+        other.addRect(QRectF(a, 0, (right - left - 60) * every / hours, H))
+    p.save()
+    p.setClipPath(other, Qt.ClipOperation.IntersectClip)
+    p.setPen(band(QColor(mixed(who.tint, "#0a0a0c", 0.16).name()), 108))
+    p.drawPath(neck)
+    p.restore()
+    p.setPen(band(QColor(mixed(who.tint, "#0a0a0c", 0.48).name()), 16))  # its underside
+    p.drawPath(neck.translated(0, 46))
     tired = here > 2.9 and math.sin(now * 0.9) > 0.55
-    head(p, tip, y, 104, who, now, "waiting" if tired else "working", gaze=(1.0, 0.0, 0.0) if share < 1 else None, turn=3 * math.sin(now * 2.4 + 5),
+    head(p, tip, y, r, who, now, "waiting" if tired else "working", gaze=(1.0, 0.0, 0.0) if share < 1 else None, turn=3 * math.sin(now * 2.4 + 5),
          squash=0.16 * struck(here - 2.4, 0.4), smile=out((here - 2.5) / 0.3) if not tired else 0.0)
     if name := s.story.called(who):
-        small(p, tip, y - 128, name, 30, at="middle", wide=max(120.0, 2 * min(tip, W - tip) - 32))
+        small(p, tip, y - crown(who, r) - 12, name, 30, at="middle", wide=max(120.0, 2 * min(tip, W - tip) - 32))
 
 
 def returned(s: Posters, p: QPainter, here: float, now: float) -> None:
@@ -753,8 +830,9 @@ def returned(s: Posters, p: QPainter, here: float, now: float) -> None:
     begin, ground = 1.0, s.grounds[returned]
     lit = begin + 0.32 * len(who) + 0.45
     p.fillRect(CARD, QColor(NIGHT if here <= lit else ground))
-    r = 118.0 if len(who) <= 4 else 92.0
+    r, stand = (142.0 if len(who) <= 3 else 128.0 if len(who) == 4 else 104.0), 650.0
     room = W / (len(who) + 1)  # Bit has a place among them
+    y = stand - r
     places = [room * (k + 0.5 + (k >= (len(who) + 1) // 2)) for k in range(len(who))]
     mine = room * ((len(who) + 1) // 2 + 0.5)
     if here <= lit:
@@ -768,11 +846,11 @@ def returned(s: Posters, p: QPainter, here: float, now: float) -> None:
                 says(p, 60, 150, "The computer restarted." if s.story.restart else "They had stopped.", 84, here + 0.3, colour, wide=W - 120)
         words(PAPER)
         for k, x in enumerate(places):
-            head(p, x, 500 + 3 * math.sin(now * 1.6 + k), r, who[k], now, "closed", tint=mixed(who[k].tint, NIGHT, 0.6).name())
+            head(p, x, y + 3 * math.sin(now * 1.6 + k), r, who[k], now, "closed", tint=mixed(who[k].tint, NIGHT, 0.6).name())
         for k in range(8):  # it starts again
             a = math.tau * k / 8
             tone = QColor(mixed(PAPER, NIGHT, 0.15 + 0.8 * (((now * 1.2) % 1 * 8 - k) % 8) / 8).name())
-            p.fillRect(QRectF(mine + 34 * math.cos(a) - 7, 500 + 34 * math.sin(a) - 7, 14, 14), tone)
+            p.fillRect(QRectF(mine + 34 * math.cos(a) - 7, y + 34 * math.sin(a) - 7, 14, 14), tone)
         light, left = QPainterPath(), 0.0  # up from the foot of the page, one part each
         for k in range(n):
             right = places[k + 1] - room / 2 if k + 1 < len(who) else W
@@ -783,17 +861,24 @@ def returned(s: Posters, p: QPainter, here: float, now: float) -> None:
             p.save()
             p.setClipPath(light, Qt.ClipOperation.IntersectClip)
             p.fillRect(CARD, QColor(ground))
+            floor(p, ground, 600)
             words(INK)
             for k, x in enumerate(places[:n]):
                 since = here - begin - 0.32 * k
-                head(p, x, 500 - 24 * abs(math.sin(now * 5 + k * 0.7)) * unit(since / 0.4), r, who[k], now, gaze=(0, 0, out(since / 0.3)),
+                up = 24 * abs(math.sin(now * 5 + k * 0.7)) * unit(since / 0.4)
+                lies(p, ground, x, stand, r, up)
+                head(p, x, y - up, r, who[k], now, gaze=(0, 0, out(since / 0.3)),
                      smile=out((since - 0.15) / 0.2), squash=-0.16 * struck(since, 0.35))
             p.restore()
         return
     since = here - lit
+    floor(p, ground, 600)
     for k, x in enumerate(places):
-        head(p, x, 500 - 24 * abs(math.sin(now * 5 + k * 0.7)) * unit(since / 0.2), r, who[k], now, gaze=(0, 0, 1.0), smile=1.0)
-    bit(p, mine, 648 + 260 * (1 - back(since / 0.4)), 3.4, now, "The Comeback Kid")
+        up = 24 * abs(math.sin(now * 5 + k * 0.7)) * unit(since / 0.2)
+        lies(p, ground, x, stand, r, up)
+        head(p, x, y - up, r, who[k], now, gaze=(0, 0, 1.0), smile=1.0)
+    lies(p, ground, mine, 672, 76 * unit(since / 0.4))
+    bit(p, mine, 676 + 300 * (1 - back(since / 0.4)), min(4.4, room / 58), now, "The Comeback Kid")
     number(p, W / 2, 190, f"{whole} came back.", 190, since, at="middle", wide=W - 90)
 
 
