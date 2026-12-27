@@ -8,10 +8,21 @@
 - **One press updates.** `Update` gets the new version ready, tries it and puts it in place, and the window comes back by itself: no
   `Restart now` in between and no command to type. With a form open, words half typed or a handover on its way it waits for that first.
   A newer version is told on your desktop too, and a click on that note updates.
+- **Wrapped comes on the day you choose.** Bit asks once which day of the week you want it on; `Settings > Your Wrapped` changes it.
+  On that day a note on the desktop says it is ready, and a click plays it. The films take turns by themselves, and with
+  every fourth week your month comes too. Once you watched it, `W` says when the next one comes and asks whether you want to
+  see it again. The buttons for the film, `Week` and `Month`, and the keys `T`, `1` and `2` are gone with that.
 - **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
   question turns back once and waits, an answer comes back quicker with a loop, `done` bursts open over the listener, trouble
   comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and the fullest.
   An answer waits until its question is heard.
+- **Now and then a message becomes something small on its way**: work that is done a flag, and a cup when it is committed too; a long
+  report a train; an answer the piece of a puzzle that fits its question; trouble a bug; work handed over a box that one
+  pushes and the other pulls; two who talk back and forth play ping-pong, and three short words in a row are a snake. Not for each
+  message: the same one waits ten minutes between the same two. `Settings > Special message animations` turns them off.
+- **The space shows how messages stand.** What a busy session has not read yet is a stack beside it, a question nobody answers has a
+  snail on its way back, a message to one at its limit is an hourglass till the limit lifts, one that slept for long is
+  tickled awake, two teams lay a bridge for theirs, a word to all is a cell that parts, and the first one to a new team is a flower.
 - **Space: arrange everything at once.** The new button in the bar down on the right (or `Arrange the space` in the ground's menu,
   or Ctrl+K) opens eight small maps of your own space: a grid, round you, columns, rows, who needs you, by project, the largest in
   the middle, close together. Under the pointer the big map shows one, a click keeps it, and a team's own shape can go with it.

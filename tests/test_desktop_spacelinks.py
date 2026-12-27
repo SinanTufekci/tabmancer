@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QApplication
 from tabmancer import teams
 from tabmancer.desktop import faces, look, spacepixels
 from tabmancer.desktop import graphspace as G
-from tabmancer.desktop.spacemessages import Wire
+from tabmancer.desktop.spacemessages import Unread, Wire
 
 look.fonts_for_offscreen()
 T0 = datetime(2026, 1, 5, 10, 0).astimezone()
@@ -341,7 +341,8 @@ def test_a_stopped_one_wears_its_sign_and_no_open_light(qapp, monkeypatch):
 
 def test_the_panel_tells_the_space_the_links_and_the_mail(qapp, monkeypatch):
     monkeypatch.setattr(G, "members_of", lambda snap, **_: (world(), {}))
-    monkeypatch.setattr(G, "waiting_mail", lambda snap, members: {"shop/api": 2})
+    monkeypatch.setattr(G, "waiting_letters", lambda snap, members: {"shop/api": [
+        Unread(("lead", str(k), 1.0), "shop/lead", 0.3, 1.0) for k in range(2)]})
     panel = G.TeamsSpace(look.accent())
     snap = snapshot(shop=[said("api", "docs-lead")])
     snap.view = SimpleNamespace(teams=[], sessions=[])

@@ -1,5 +1,5 @@
 """W in the window (desktop/wrapped.py) and what is taken from it (desktop/shows/pictures.py): the film goes from stop to
-stop by clicks and keys; the week, the month, the next show, names; words where there is no show; the picture, the film
+stop by clicks and keys; what is new plays, the week and then the month, and the page when nothing is; names; words where there is no show; the picture, the film
 and the places it is shared at. A tiny show stands in for the real ones. Offscreen, with a clock and a teller of its own;
 nothing is opened, posted or saved outside tmp, and the clipboard is the offscreen platform's. Skipped without the desktop
 extra (pip install "tabmancer[desktop]")."""
@@ -30,8 +30,9 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QScreen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
+from shiboken6 import isValid
 
-from tabmancer import card, cli, share, wrapstory, wraptell
+from tabmancer import card, cli, share, wrapdays, wrapstory, wraptell
 from tabmancer.desktop import look, wrapped
 from tabmancer.desktop.shows import POST, STAGE, TALL, demo, pictures, waiting
 from tabmancer.wrapstory import MONTH, SHOWS, WEEK, Story
@@ -133,10 +134,11 @@ def app() -> QApplication:
 
 
 @pytest.fixture(autouse=True)
-def alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[object]:
-    """Nothing told before; Downloads is tmp; the pages and folders that would be opened, in a list."""
+def alone(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Nothing told or watched before; Downloads is tmp, and nothing else is kept there; the pages and folders that would be opened, in a list."""
     opened: list[object] = []
     monkeypatch.setattr(wrapped, "SAID", {})
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path_factory.mktemp("config")))
     monkeypatch.setattr(card, "downloads", lambda: tmp_path)
     monkeypatch.setattr(share, "open_page", opened.append)
     monkeypatch.setattr(share, "reveal", opened.append)
@@ -152,7 +154,8 @@ def window() -> Iterator[Callable[..., Window]]:
         return made[-1]
     yield one
     for each in made:
-        each.dialog.close()
+        if isValid(each.dialog):  # closed by the test, and events run since: gone
+            each.dialog.close()
 
 
 def says(dialog: wrapped.WrappedDialog) -> str:
@@ -282,37 +285,98 @@ def test_hidden_it_costs_nothing(window: Callable[..., Window]) -> None:
 # --- what is told ----------------------------------------------------------------------------------------------------
 
 
-def test_the_week_the_month_and_whose_turn_it_is(window: Callable[..., Window]) -> None:
+LAST = date(2026, 12, 24)
+MONTHLY = date(2026, 11, 28)  # chosen then, the week that ended on LAST is the fourth
+
+
+def to_the_end(w: Window) -> None:
+    w.rest()
+    for _ in Tiny.stops[1:]:
+        w.click()
+        w.rest()
+    assert w.stage.ended()
+
+
+def test_the_week_plays_and_whose_turn_it_is(window: Callable[..., Window]) -> None:
     w = window().open()
-    last = date(2026, 12, 24)
-    assert w.told == [(last, WEEK)] and w.dialog.show_key == wrapstory.turn(last) == w.made[-1]
+    assert w.told == [(LAST, WEEK)] and w.dialog.show_key == wrapstory.turn(LAST) == w.made[-1]
     assert "18 – 24 December 2026" in w.dialog.heading.text()
-    w.key("2")
-    assert w.stage.words == wrapped.READING[MONTH] and w.stage.play is None
-    w.worker.go()
-    assert w.told[-1] == (last, MONTH) and w.stage.play.story.period == MONTH
-    assert w.dialog.show_key == wrapstory.turn(last, MONTH)
-    w.key("1")
-    assert w.stage.play.story.period == WEEK and len(w.told) == 2 and not w.worker.waits  # told already
-    w.key("1")
-    assert len(w.told) == 2
+    for key in "12t":  # nothing chooses the show, or the time
+        w.key(key)
+    assert len(w.made) == len(w.told) == 1
+    assert wrapdays.show_of(LAST) == w.made[0]
+    following = SHOWS[(SHOWS.index(w.made[0]) + 1) % len(SHOWS)]
+    assert wrapdays.show_of(date(2026, 12, 31)) == following
 
 
-def test_the_next_show_and_any_of_them(window: Callable[..., Window]) -> None:
+def test_seen_to_its_last_scene_but_one_it_is_watched_and_closed_earlier_it_is_new(window: Callable[..., Window]) -> None:
     w = window().open()
     w.rest()
-    seen = [w.dialog.show_key]
-    for _ in SHOWS:
-        w.key("t")
-        seen.append(w.dialog.show_key)
-    assert sorted(seen[:-1]) == sorted(SHOWS) and seen[-1] == seen[0] and w.made == seen
-    assert w.stage.scene == 0 and w.stage.at == 0.0
-    other = SHOWS[(SHOWS.index(seen[0]) + 2) % len(SHOWS)]
-    w.dialog.ways[other].click()
-    assert w.made[-1] == other
-    before = len(w.made)
-    w.dialog.ways[other].click()  # the one that is on goes on
-    assert len(w.made) == before
+    w.dialog.close()
+    assert wrapdays.fresh(TODAY) == [WEEK]
+    w = window()  # told before
+    w.dialog.show()
+    w.rest()
+    w.click()
+    assert wrapdays.fresh(TODAY) == [WEEK]
+    w.rest()  # at the end of the last but one
+    assert wrapdays.fresh(TODAY) == [] and wrapdays.seen(LAST) == TODAY
+
+
+def test_nothing_new_is_said_and_the_last_one_plays_again_in_the_same_show(window: Callable[..., Window]) -> None:
+    w = window().open()
+    to_the_end(w)
+    w.dialog.close()
+    w = window()
+    w.dialog.show()
+    assert w.stage.play is None and w.stage.mood == waiting.WATCHED and w.stage.words == "No new Wrapped"
+    assert w.stage.more == "You watched your week today. The next one comes on Friday, 1 January."
+    assert w.stage.sign == "IN 7 DAYS" and not w.worker.waits
+    assert w.dialog.page.isVisible() and not w.dialog.foot.isVisible() and not w.dialog.month_again_button.isVisible()
+    size = w.stage.size()
+    for key in ("s", "c", "v", "p", "n"):
+        w.key(key)
+    assert w.dialog.filming is None and not w.dialog.names
+    w.dialog.again_button.click()
+    assert w.stage.play is not None and w.made == [wrapstory.turn(LAST)] and w.stage.size() == size
+    assert w.dialog.foot.isVisible() and not w.dialog.page.isVisible()
+
+
+def test_the_month_comes_after_its_fourth_week_and_can_be_seen_again(window: Callable[..., Window]) -> None:
+    wrapdays.choose(4, MONTHLY)
+    w = window().open()
+    assert w.told == [(LAST, WEEK)] and not w.dialog.month_button.isVisible()
+    to_the_end(w)
+    assert w.dialog.month_button.isVisible() and wrapdays.fresh(TODAY) == [MONTH]
+    assert w.dialog.share_button.styleSheet() == look.button_qss()  # one filled button: the month
+    w.click()  # on from the week's end
+    assert w.stage.words == wrapped.READING[MONTH]
+    w.worker.go()
+    assert w.told[-1] == (LAST, MONTH) and w.stage.play.story.period == MONTH and w.made[0] != w.made[1]
+    to_the_end(w)
+    assert not w.dialog.month_button.isVisible() and wrapdays.fresh(TODAY) == []
+    assert w.dialog.share_button.styleSheet() == look.button_qss("primary", w.dialog.accent)
+    w.click()  # nothing after it
+    assert w.stage.ended() and len(w.told) == 2
+    shown = w.made[1]
+    w.dialog.close()
+    w = window()
+    w.dialog.show()
+    w.dialog.month_again_button.click()
+    assert w.stage.play.story.period == MONTH and w.made == [shown]
+
+
+def test_the_month_alone_where_its_week_was_seen(window: Callable[..., Window]) -> None:
+    wrapdays.choose(4, MONTHLY)
+    wrapdays.watched(LAST, WEEK, TODAY)
+    w = window().open()
+    assert w.told == [(LAST, MONTH)] and "month" in w.dialog.heading.text()
+
+
+def test_a_made_up_world_keeps_nothing(window: Callable[..., Window]) -> None:
+    w = window(keep=False).open()
+    to_the_end(w)
+    assert wrapdays.fresh(TODAY) == [WEEK] and w.dialog.month_button.isVisible()
 
 
 def test_names_are_off_until_you_turn_them_on_and_the_film_stays_where_it_is(window: Callable[..., Window]) -> None:
@@ -322,8 +386,6 @@ def test_names_are_off_until_you_turn_them_on_and_the_film_stays_where_it_is(win
     w.click()
     w.key("n")
     assert w.stage.play.story.names is True and w.stage.scene == 1
-    w.key("t")
-    assert w.stage.play.story.names is True
     w.dialog.names_button.click()
     assert w.stage.play.story.names is False
 
@@ -337,11 +399,8 @@ def test_while_it_reads_a_click_does_nothing_and_nothing_is_told_twice(window: C
         w.key(key)
     assert w.stage.play is None and w.dialog.filming is None and not w.dialog.names and not w.made
     assert not w.dialog.save_button.isEnabled() and not w.dialog.share_button.isEnabled() and not w.dialog.scenes.isVisible()
-    w.dialog.periods[WEEK].click()
+    w.dialog.take(WEEK)
     assert len(w.worker.waits) == 1
-    w.key("2")
-    w.key("1")
-    assert len(w.worker.waits) == 2  # the week and the month, once each
     w.worker.go()
     assert w.stage.play is not None and w.dialog.save_button.isEnabled()
 
@@ -349,36 +408,29 @@ def test_while_it_reads_a_click_does_nothing_and_nothing_is_told_twice(window: C
 def test_a_week_that_comes_after_the_month_was_asked_for(window: Callable[..., Window]) -> None:
     w = window()
     w.dialog.show()
-    w.key("2")
+    w.dialog.take(MONTH)
     w.worker.go(0)
     assert w.stage.play is None and w.stage.words == wrapped.READING[MONTH]
     w.worker.go(0)
     assert w.stage.play.story.period == MONTH
-    w.key("1")
+    w.dialog.take(WEEK)
     assert w.stage.play.story.period == WEEK and len(w.told) == 2
 
 
 def test_nothing_ran_and_not_read(window: Callable[..., Window]) -> None:
     w = window(stories={WEEK: replace(demo.week(), sessions=0, cast=()), MONTH: OSError("no such disk")}).open()
     assert (w.stage.words, w.stage.mood) == (wrapped.EMPTY[WEEK], waiting.EMPTY)
+    assert w.stage.more == "The next one comes on Friday, 1 January."
     assert w.stage.play is None and not w.dialog.save_button.isEnabled()
-    w.key("2")
+    assert wrapdays.fresh(TODAY) == []  # nothing to come back for
+    w.dialog.take(MONTH)
     w.worker.go()
-    assert (w.stage.words, w.stage.more, w.stage.mood) == (wrapped.FAILED, "OSError: no such disk", waiting.FAILED)
+    assert (w.stage.words, w.stage.mood) == (wrapped.FAILED, waiting.FAILED)
+    assert w.stage.more == "OSError: no such disk. R tries again."
     w.stories[MONTH] = demo.month()
-    w.key("1")
-    w.key("2")
-    w.worker.go()  # what failed is tried again
-    assert w.stage.play.story.period == MONTH
-
-
-def test_what_failed_is_read_again_by_its_own_key(window: Callable[..., Window]) -> None:
-    w = window(stories={WEEK: OSError("busy"), MONTH: demo.month()}).open()
-    assert w.stage.mood == waiting.FAILED
-    w.stories[WEEK] = demo.week()
-    w.key("1")
+    w.key("r")
     w.worker.go()
-    assert w.stage.play is not None and w.stage.play.story.period == WEEK
+    assert w.stage.play.story.period == MONTH
 
 
 # --- the picture -----------------------------------------------------------------------------------------------------
@@ -599,29 +651,50 @@ def test_a_frame_that_cannot_be_drawn_is_said_and_ends_the_film_alone(
         pictures.still(Tiny(demo.week()), 0.1, 0.1)
 
 
-@pytest.mark.parametrize("where", ["__init__", "paint", "post"])
-def test_a_show_that_cannot_be_drawn_is_said_and_the_next_one_still_plays(
-        window: Callable[..., Window], monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+def test_a_picture_that_cannot_be_drawn_is_said_and_the_film_stays(window: Callable[..., Window], monkeypatch: pytest.MonkeyPatch) -> None:
     w = window().open()
-    logged: list[str] = []
-    monkeypatch.setattr(wrapped.errorlog, "log_error", lambda where, error: logged.append(where))
+    monkeypatch.setattr(wrapped.errorlog, "log_error", lambda where, error: None)
 
     def broken(*_: object) -> None:
         raise ValueError("no colour")
-    with monkeypatch.context() as patched:
-        patched.setattr(Tiny, where, broken)
-        if where == "post":
-            for key in "sc":
-                w.key(key)
-                assert "no colour" in says(w.dialog)
-            assert w.stage.play is not None
-            return
-        w.key("t")
-        QTest.qWait(60)
-        assert (w.stage.words, w.stage.more) == (wrapped.UNSHOWN, "ValueError: no colour") and len(logged) == 1  # once, not every frame
-    w.key("t")
-    QTest.qWait(30)
-    assert isinstance(w.stage.play, Tiny) and w.stage.words == ""
+    monkeypatch.setattr(Tiny, "post", broken)
+    for key in "sc":
+        w.key(key)
+        assert "no colour" in says(w.dialog)
+    assert w.stage.play is not None
+
+
+@pytest.mark.parametrize("where", ["__init__", "paint"])
+def test_a_show_that_cannot_be_drawn_leaves_it_to_the_next_one(
+        window: Callable[..., Window], monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    logged: list[str] = []
+    monkeypatch.setattr(wrapped.errorlog, "log_error", lambda where, error: logged.append(where))
+    real, falls = getattr(Tiny, where), [1]
+
+    def broken(self: Tiny, *a: object) -> None:
+        if falls[0] > 0:
+            if where == "__init__":
+                falls[0] -= 1
+            self.bad = True
+        if getattr(self, "bad", False):
+            falls[0] = 0
+            raise ValueError("no colour")
+        real(self, *a)
+    monkeypatch.setattr(Tiny, where, broken)
+    w = window().open()
+    QTest.qWait(60)
+    assert isinstance(w.stage.play, Tiny) and w.stage.words == "" and len(logged) == 1
+    assert w.dialog.show_key == SHOWS[(SHOWS.index(wrapstory.turn(LAST)) + 1) % len(SHOWS)] == wrapdays.show_of(LAST)
+    w.dialog.close()
+
+    def never(*_: object) -> None:
+        raise ValueError("no colour")
+    monkeypatch.setattr(Tiny, where, never)
+    w = window()
+    w.dialog.show()
+    QTest.qWait(100)
+    assert (w.stage.words, w.stage.more) == (wrapped.UNSHOWN, "ValueError: no colour")
+    assert len(logged) == 1 + len(SHOWS)  # each once, not every frame
 
 
 def test_tabmancer_ending_in_the_middle_of_a_film_leaves_nothing_of_it(ffmpeg: type[Ffmpeg], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

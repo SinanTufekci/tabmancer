@@ -127,6 +127,9 @@ from .. import (
     wakehook,
     workspaces,
     workspacewords,
+    wrapdays,
+    wrapped,
+    wrapstory,
     wraptell,
 )
 from .. import viewmodel as VM
@@ -144,6 +147,7 @@ from . import (
     bitsays,
     commandbar,
     commandwho,
+    flowing,
     frame,
     icon,
     jobmenu,
@@ -164,6 +168,7 @@ from . import (
     tray,
     unifiednew,
     updatecard,
+    wrapday,
 )
 from .arrangepanel import ArrangeMenu, ArrangePanel
 from .backgrounds import OPEN, BackgroundDialog, Jobs
@@ -323,6 +328,13 @@ CLEAN_UP_DEMO = "Not in the demo: its sessions are made up"
 PEEK_NAMES = "Names at the taskbar"
 PEEK_NAMES_TIP = ("While the window is away, Bit's card at the taskbar says who needs you and what for, over your other "
              "programs. Off: how many need you, no names.")
+# Settings ▸ Your Wrapped: the day it comes (wrapdays)
+WRAPPED_DAY = "Your Wrapped"
+WRAPPED_DAY_TIP = "The day of the week your Wrapped comes; every fourth brings your month too"
+# Settings ▸ Special message animations: flowing's special ways
+SPECIALS = "Special message animations"
+SPECIALS_TIP = ("In Space a message now and then becomes something small on its way: a flag for work that is done, a train for a "
+                "long report. Off: every message goes in its plain form")
 WAKING = "Wake idle members for team messages"
 WAKING_TIP = (f"A Claude Code member of a team that sits idle wakes when a message comes for it: a turn of its own, at most "
               f"{wakehook.MOST} an hour until you write to it. Never one you stopped with Esc. Members opened from now on")
@@ -584,6 +596,7 @@ class MainWindow(QMainWindow):
         self._update_checker: threading.Thread | None = None
         self._tour: tour.TourOverlay | None = None
         self._update_card: updatecard.UpdateCard | None = None
+        self._day_card: wrapday.DayCard | None = None
         self._update_command = ""  # what upgrades by hand
         self.new_here: tuple[str, tuple[str, ...]] | None = None  # what is new, at a version's first start
         self.updater: updating.Updater | None = None  # the update asked for: it outlives its card
@@ -1217,6 +1230,13 @@ class MainWindow(QMainWindow):
         self.waking.setStatusTip(WAKING_TIP)
         self.waking.triggered.connect(self.set_waking)
         settings.addAction(self.waking)
+        self.specials = QAction(SPECIALS, self)
+        self.specials.setCheckable(True)
+        self.specials.setChecked(flowing.specials_on())
+        self.specials.setToolTip(SPECIALS_TIP)
+        self.specials.setStatusTip(SPECIALS_TIP)
+        self.specials.triggered.connect(self.set_specials)
+        settings.addAction(self.specials)
         self.names_action = QAction(PEEK_NAMES, self)
         self.names_action.setCheckable(True)
         self.names_action.setChecked(peeknews.names_on())
@@ -1224,6 +1244,19 @@ class MainWindow(QMainWindow):
         self.names_action.setStatusTip(PEEK_NAMES_TIP)
         self.names_action.triggered.connect(self.set_names)
         settings.addAction(self.names_action)
+        coming = settings.addMenu(WRAPPED_DAY)
+        coming.setToolTip(WRAPPED_DAY_TIP)
+        self.wrapped_days = QActionGroup(self)
+        for day in (*range(7), None):
+            if day is None:
+                coming.addSeparator()
+            one = QAction(wrapday.NOT if day is None else f"On {wrapstory.DAYS[day]}s", self)
+            one.setCheckable(True)
+            one.setData(day)
+            self.wrapped_days.addAction(one)
+            coming.addAction(one)
+        self.wrapped_days.triggered.connect(self.wrapped_day_picked)  # no lambda: it would hold a closed window
+        coming.aboutToShow.connect(self.check_wrapped_day)
         shortcut = QAction(SHORTCUT, self)
         windows = shortcut_offered()
         shortcut.setToolTip(SHORTCUT_TIP if windows and not self.demo else
@@ -1351,7 +1384,7 @@ class MainWindow(QMainWindow):
         elif starting and not (self.demo or self.preselected) and self.engine.state.acts and (off := clis.off_words()):
             self.front.put(alerts.Bit("say", off, seconds=15), bitsays.TIPS)
         if starting and self.engine.state.acts:
-            self.front.start_wrapped()  # after Bit's hello: Friday's word on the week
+            self.front.start_wrapped()  # after Bit's hello: the word on the week
         came_up = self.opener.seen(snap.sessions)  # opened from here a while ago, and never showed open?
         if came_up is not None:
             self.say_note(came_up.words, came_up.seconds or 4, came_up.severity)
@@ -2241,6 +2274,9 @@ class MainWindow(QMainWindow):
         self.pet.hush()
         if self.said_timer.isActive():
             self.said_timer.start(bitpet.HELD_MS)  # then what waited
+        if session_id == alerts.WRAPPED:  # it said that your week is ready
+            self.peek_wrapped()
+            return
         if self.snap is None or session_id not in self.snap.sessions:
             return
         if self.in_canvas_space():
@@ -3181,7 +3217,10 @@ class MainWindow(QMainWindow):
     def wrapped_key(self) -> None:
         """W: tabmancer Wrapped (WrappedDialog), the finished week told by wraptell.told off this thread, its teams and
         projects in the colours they have in Space and on the stats' pages now."""
-        WrappedDialog(self, self.week_teller(), self.accent, still=teamgraph.motion() == "off", first_time=not wraptell.album()).open()
+        if any(isinstance(one, WrappedDialog) and one.isVisible() for one in self.children()):
+            return  # a click on the desktop's note, and it is open
+        WrappedDialog(self, self.week_teller(), self.accent, still=teamgraph.motion() == "off", first_time=not wraptell.album(),
+                      keep=not self.demo).open()
 
     def week_teller(self) -> Callable[[date, str], Story]:
         """What tells a finished week or month, on another thread: (its last day, the period) -> its Story."""
@@ -3598,6 +3637,7 @@ class MainWindow(QMainWindow):
         self._tour = None
         if not self.demo:
             frame.save_tutorial_seen(True)
+            QTimer.singleShot(600, self.ask_wrapped_day)
 
     def check_updates_now(self) -> None:
         """Help ▸ Check for updates…: ask PyPI on a worker thread and let Bit announce any newer release. One under way,
@@ -3670,6 +3710,7 @@ class MainWindow(QMainWindow):
                 self._update_card.raise_()
                 return
             self._update_card.put_away()
+        self.put_day_card_away()  # one at a time: it asks again after this one
         card = updatecard.UpdateCard(self, self.accent, self.updater, command=self._update_command, new=new,
                                      motion=teamgraph.motion(), with_bit=self.pet.way != "away")
         card.restart.connect(self.put_update_in_place)
@@ -3687,11 +3728,14 @@ class MainWindow(QMainWindow):
             self.bit_to_update_card()
 
     def place_update_card(self) -> None:
-        """In the empty part of the right column, on the bars under it; left of the Preview while that is open. Over the
-        list, and in the classic window's Sessions panel, only its words, in the lower corner: a scene would cover rows."""
-        card = self._update_card
-        if card is None:
-            return
+        for card in (self._update_card, self._day_card):
+            if card is not None:
+                card.place(*self.corner_for(card.wide))
+
+    def corner_for(self, wide: int) -> tuple[int, int, int]:
+        """Where a card's lower right corner is, and how far up it may go: in the empty part of the right column, on the
+        bars under it; left of the Preview while that is open. Over the list, and in the classic window's Sessions panel,
+        only its words, in the lower corner: a scene would cover rows."""
         if self.workspace_mode == "canvas":
             canvas = self.canvas
             at = canvas.mapTo(self, QPoint(0, 0))
@@ -3699,18 +3743,17 @@ class MainWindow(QMainWindow):
             if canvas.preview_open:
                 right = canvas.slides[canvas.right_hud].at.x() - MARGIN  # where it stands, not where it glides now
             for bar in (canvas.zoom_hud, canvas.bottom_hud, canvas.many_hud):
-                if bar.isVisibleTo(canvas) and bar.x() < right and bar.geometry().right() > right - card.wide:
+                if bar.isVisibleTo(canvas) and bar.x() < right and bar.geometry().right() > right - wide:
                     floor = min(floor, bar.y() - MARGIN)
             up = canvas.activity_hud
-            if up.isVisibleTo(canvas) and not canvas.preview_open and up.geometry().right() > right - card.wide:
+            if up.isVisibleTo(canvas) and not canvas.preview_open and up.geometry().right() > right - wide:
                 top = up.geometry().bottom() + 1 + MARGIN
             if canvas.mode != "space":
                 top = floor
-            card.place(at.x() + right, at.y() + floor, at.y() + top)
-            return
+            return at.x() + right, at.y() + floor, at.y() + top
         dock = self.docks["Sessions"]
         within = dock.geometry() if dock.isVisibleTo(self) and not dock.isFloating() else self.bit_area()
-        card.place(within.right() - MARGIN, within.bottom() - MARGIN, within.bottom() - MARGIN)
+        return within.right() - MARGIN, within.bottom() - MARGIN, within.bottom() - MARGIN
 
     def update_card_moved(self) -> None:
         """The card grows or moves: its upper edge is a floor for Bit, and Bit's words go with it."""
@@ -4263,6 +4306,63 @@ class MainWindow(QMainWindow):
         self.say("An idle Claude Code member wakes by itself for a team message, at most "
                  f"{wakehook.MOST} times an hour without a word from you." if on else
                  "Members no longer wake by themselves; their own listen goes on as before.", 7)
+
+    def ask_wrapped_day(self) -> None:
+        """Once: on which day your Wrapped shall come. Not over another card or the tour: later then (Front.tell_wrapped
+        asks again)."""
+        if (self.demo or self.closed or self._day_card is not None or self._update_card is not None or self._tour is not None
+                or self.snap is None or not self.engine.state.acts or wrapdays.asked()):
+            return
+        bit = self.pet.way != "away"
+        card = self._day_card = wrapday.DayCard(self, moves=teamgraph.motion() == "full", bit=bit)
+        card.picked.connect(self.set_wrapped_day)
+        card.closed.connect(self.day_card_closed)
+        if bit:
+            self.pet.lend("wrapped day")  # one Bit: it asks
+        self.place_update_card()
+        card.show()
+        card.raise_()
+
+    def asking_the_day(self) -> bool:
+        return self._day_card is not None
+
+    def put_day_card_away(self) -> None:
+        card, self._day_card = self._day_card, None
+        if card is not None:
+            card.hide()
+            card.deleteLater()
+            self.pet.give_back("wrapped day")
+
+    def set_wrapped_day(self, day: int | None) -> None:
+        """Your day, from the card or Settings ▸ Your Wrapped; None: it is not said any more."""
+        self.put_day_card_away()
+        today = date.today()
+        if not (wrapped.set_enabled(False) if day is None else wrapdays.choose(day, today)):
+            self.say(NOT_SAVED, 8)
+        elif day is None:
+            self.say("Your Wrapped is not announced any more. W shows it all the same.", 7)
+        else:
+            self.say(f"Your Wrapped comes on {wrapstory.DAYS[day]}s: the next one {wrapdays.on(wrapdays.coming(today), today)}.", 7)
+
+    def wrapped_day_picked(self, one: QAction) -> None:
+        self.set_wrapped_day(one.data())
+
+    def day_card_closed(self) -> None:
+        self.set_wrapped_day(wrapdays.FRIDAY)
+
+    def check_wrapped_day(self) -> None:
+        day = wrapdays.days().day if wrapped.enabled() else None
+        for one in self.wrapped_days.actions():
+            one.setChecked(one.data() == day)
+
+    def set_specials(self, on: bool) -> None:
+        """Settings ▸ Special message animations: read anew for each message (flowing.specials_on)."""
+        if not flowing.set_specials(on):
+            self.specials.setChecked(flowing.specials_on())
+            self.say(NOT_SAVED, 8)
+            return
+        self.say("Now and then a message in Space becomes something small on its way." if on else
+                 "Every message in Space goes in its plain form now.", 5)
 
     def wake_offer(self, session_id: str) -> wake.Offer | None:
         """The Wake click of a team's member: it has mail, sits at its prompt and does not listen; None: none to show."""

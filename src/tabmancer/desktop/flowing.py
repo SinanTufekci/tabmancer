@@ -3,25 +3,32 @@ are on the map as it stands. Flights (spaceflights) hands each message on to it,
 heads and over them, never over names. With TABMANCER_FLOW=0 the space's comets and pictures of before are there again.
 
 A path is worked out while its speaker draws breath, a few in a frame, so many at once hold no frame up. With motion
-reduced a message is one still body for a moment."""
+reduced a message is one still body for a moment.
+
+Now and then a message goes in a special way (pickers say which: pixelway by what is said), and small scenes play beside
+the messages (scenes). The rules for special ways are here, the same for whoever picks: one at a time between two, the
+same one again only after a while, none with motion reduced or when they are turned off (Settings ▸ Special message
+animations)."""
 
 from __future__ import annotations
 
 import itertools
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from PySide6.QtCore import QPointF, QRect, QRectF
 from PySide6.QtGui import QPainter
 
-from . import pixelflow
-from .pixelflow import NOTHING, Flow, Frame, Spot
+from ..config import merge_json, read_json
+from . import pixelflow, pixelway
+from .pixelflow import NOTHING, Flow, Frame, Kind, Spot
 from .teamgraph import YOU
 
 if TYPE_CHECKING:
     from .graphspace import GraphSpace
+    from .poses import Pose
     from .spacemessages import Spoken
 
 AT_ONCE = 14  # messages on their way or waiting for it at the most, and between the same two:
@@ -38,8 +45,38 @@ WEIGHTY = ("trouble", "question", "own", "all")  # never left out for a plain on
 MORE = 0.15  # what a plain one that is waiting grows by for each that finds no room
 
 
+AGAIN = 600.0  # seconds till the same special way may come again between the same two,
+ANYWHERE = 120.0  # and between any two
+SETTING = "special_messages"  # config.json's
+
+
 def wanted() -> bool:
     return os.environ.get("TABMANCER_FLOW") != "0"
+
+
+def specials_on() -> bool:
+    """Special message animations: on unless turned off."""
+    saved = read_json("config.json", tries=1)
+    return not (isinstance(saved, dict) and saved.get(SETTING) is False)
+
+
+def set_specials(on: bool) -> bool:
+    """False: it could not be kept."""
+    return merge_json("config.json", **{SETTING: on})
+
+
+Way = tuple[str, Kind]  # a special way's name, and how it goes
+Picker = Callable[[str, str, "Spoken", float], Way | None]  # who speaks, to whom, what, when
+
+
+class Scene(Protocol):
+    """Something small that plays beside the messages. With motion reduced nobody steps it: then it is drawn as it stands."""
+
+    def step(self, now: float) -> None: ...
+    def busy(self) -> bool: ...  # it moves
+    def rects(self) -> list[QRect]: ...  # what of the screen it needs drawn anew, for a frame
+    def draw(self, p: QPainter, now: float, over: bool) -> None: ...  # under the heads, or over them
+    def pose(self, key: str, q: Pose, now: float) -> Pose: ...  # a head's, as it changes it
 
 
 @dataclass(eq=False)
@@ -53,6 +90,8 @@ class Going:
     start: float  # not before it; when its turn comes, then
     turn: int  # one for all the words of a message to all
     many: int = 1
+    special: str = ""  # the special way it goes, and how
+    how: Kind | None = None
     begun: bool = False  # its turn has come
     seed: float = 0.5
     flow: Flow | None = None
@@ -80,6 +119,12 @@ class Flows:
         self.going: list[Going] = []
         self.said = 0
         self.last_all = ("", 0.0, 0)  # the last message to all: whose, when, and to how many of them it was handed on
+        self.pickers: list[Picker] = [pixelway.Talk().pick]  # each is asked about every message; the first whose way may be taken has it
+        self.scenes: list[Scene] = []
+        self.gone: dict[tuple[frozenset[str], str], float] = {}  # between whom which special way began last, and when
+        self.seen_last: dict[str, float] = {}  # the same between any two
+        self.telling: set[str] = set()  # special ways that show how things stand: they come whenever it is so
+        self.whole: tuple[int, Way | None] = (0, None)  # the last word to all that goes so: its turn, and how
         self.at = 0.0  # the moment everything stands at, and how the map was then
         self.stood = (0.0, 0.0, 0.0, 0.0)
 
@@ -104,13 +149,34 @@ class Flows:
             self.said += 1
             if lively and self.going and (last := max(g.start for g in self.going)) > now - APART:
                 start = last + APART
+        special = self.special(a, b, said, now)
         if not self.room(a, b, kind, many):
             return None
-        g = Going(a, b, kind, weight, start, self.said, many, seed=pixelflow.chance(self.said))
+        g = Going(a, b, kind, weight, start, self.said, many, *(special or ()), seed=pixelflow.chance(self.said))
+        if special:
+            self.gone[frozenset((a, b)), special[0]] = self.seen_last[special[0]] = now
         self.going.append(g)
         if not lively:
             self.make(g)
         return g
+
+    def special(self, a: str, b: str, said: Spoken | None, now: float) -> Way | None:
+        """The special way this message goes, if any. All to whom one word goes have the same."""
+        if said is None or a == YOU:  # the user's own goes in its plain form
+            return None
+        if said.many > 1 and self.whole[0] == self.said:
+            return self.whole[1]
+        found = [way for pick in self.pickers if (way := pick(a, b, said, now)) is not None]
+        pair = frozenset((a, b))
+        # A plain one with others still waiting between the two goes plainly: the last word is not kept long.
+        taken = any({g.a, g.b} == pair and (g.special or (said.kind == "plain" and not g.begun)) for g in self.going)
+        if not found or taken or not self.space.lively() or not specials_on():
+            return None
+        way = next((way for way in found if way[0] in self.telling or (now - self.gone.get((pair, way[0]), -AGAIN) >= AGAIN
+                                                                       and now - self.seen_last.get(way[0], -ANYWHERE) >= ANYWHERE)), None)
+        if way is not None and said.many > 1:
+            self.whole = self.said, way
+        return way
 
     def room(self, a: str, b: str, kind: str, many: int) -> bool:
         """Whether one more may come. One that weighs takes the place of a plain one still waiting; a plain one that
@@ -146,7 +212,7 @@ class Flows:
     def before(e: Going, g: Going, now: float, heard: float) -> bool:
         """Whether g has to wait for e, that was said before it."""
         if (e.a, e.b) == (g.a, g.b):
-            return not e.begun or now < e.start + pixelflow.passes(e.kind, e.weight) + BEHIND
+            return e.flow is None or now < e.start + e.flow.passes + BEHIND
         return (e.a, e.b) == (g.b, g.a) and (e.flow is None or e.flow.heard(now) < heard)
 
     def make(self, g: Going) -> None:
@@ -162,7 +228,8 @@ class Flows:
         mine = sp.colour_of(to)
         g.corner, g.ends = sp.to_world(QPointF(0, 0)), (way[0], way[-1])
         g.flow = Flow(g.kind, spots, rims, (sp.colour_of(one) if one is not None else mine, mine), g.start, weight=g.weight,
-                      own=g.kind == "own", many=g.many, seed=g.seed, still=not sp.lively())
+                      own=g.kind == "own", many=g.many, seed=g.seed, still=not sp.lively(),
+                      how=g.how, scale=self.size())
 
     def stands(self) -> tuple[float, float, float, float]:
         """The map as it is on the screen."""
@@ -190,6 +257,12 @@ class Flows:
             else:
                 self.place(g, now)
         self.going = [g for g in self.going if not g.landed]
+        for scene in self.scenes:
+            scene.step(now)
+
+    def size(self) -> float:
+        """Of a body and its squares."""
+        return 1.0 if self.space.cam.s >= SMALL else 2 / 3
 
     def place(self, g: Going, now: float) -> None:
         """Where it is on the map as it stands now: this moved and grew, or a head was dragged, since its path was made."""
@@ -201,19 +274,28 @@ class Flows:
         g.pull = one, other
         view = zoom / g.zoom, corner.x(), corner.y()
         pull = (one[0] * zoom, one[1] * zoom), (other[0] * zoom, other[1] * zoom)
-        size = 1.0 if zoom >= SMALL else 2 / 3
-        g.frame = g.flow.frame(now if g.broken is None else g.broken, view, pull, sp.devicePixelRatioF(), size)
+        g.frame = g.flow.frame(now if g.broken is None else g.broken, view, pull, sp.devicePixelRatioF(), self.size())
         g.nose = g.flow.nose(now, view) if g.broken is None else None
         if g.broken is not None:
             g.frame = pixelflow.apart(g.frame, now - g.broken)
 
     def busy(self) -> bool:
         """Something moves. A still body does not."""
-        return any(g.flow is None or not g.flow.still for g in self.going)
+        return any(g.flow is None or not g.flow.still for g in self.going) or any(scene.busy() for scene in self.scenes)
+
+    def seen(self) -> bool:
+        """There is something to draw."""
+        return bool(self.going or self.scenes)
+
+    def posed(self, key: str, q: Pose, now: float) -> Pose:
+        """A head's pose as the scenes have it."""
+        for scene in self.scenes:
+            q = scene.pose(key, q, now)
+        return q
 
     def rects(self) -> list[QRect]:
         return [QRectF(left, top, right - left, bottom - top).toAlignedRect()
-                for g in self.going for left, top, right, bottom in g.frame.boxes]
+                for g in self.going for left, top, right, bottom in g.frame.boxes] + [r for scene in self.scenes for r in scene.rects()]
 
     def rests(self, now: float) -> float | None:
         """Seconds till the next still body is over."""
@@ -226,6 +308,8 @@ class Flows:
                 self.place(g, now if g.flow.still else self.at)
         if dragged:
             self.stood = self.stands()
+        for scene in self.scenes:
+            scene.draw(p, now, over)
         if any(g.frame.over if over else g.frame.under for g in self.going):
             pixelflow.paint(p, itertools.chain.from_iterable(g.frame.over if over else g.frame.under for g in self.going))
 

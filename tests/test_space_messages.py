@@ -253,3 +253,24 @@ def test_each_new_message_says_what_it_is_and_how_long():
     seen.said(*world(shop=told, prompts={"blog-post-id": "go"}), now)
     (mine,) = seen.said(*world(shop=told, prompts={"blog-post-id": "go on"}), now)
     assert (mine.a, mine.b, mine.kind) == (SM.YOU, "blog/post", "own")
+
+
+def test_done_is_kept_when_its_work_is_in_git_and_an_answer_fits_a_question():
+    """By the commit its session made just before, or the one its words name."""
+    now = (T0 + timedelta(minutes=9)).timestamp()
+
+    def last(*said, commit=None):
+        seen = SM.Messages()
+        seen.said(*world(), now)
+        snap, members = world(shop=said)
+        snap.sessions["shop-api-id"].committed = commit
+        return seen.said(snap, members, now)[-1]
+
+    done = msg("api", "lead", "The cart is done.", 5)
+    assert last(done).kind == "done" and not last(done).kept
+    assert last(done, commit=T0 + timedelta(minutes=4)).kept
+    assert not last(done, commit=T0 - timedelta(minutes=30)).kept and not last(done, commit=T0 + timedelta(minutes=6)).kept
+    assert last(msg("api", "lead", "The cart is done, commit 1a2b3c4.", 5)).kept
+    fits = last(msg("lead", "api", "Which port is free?", 4), msg("api", "lead", "8080", 5))
+    assert (fits.kind, fits.fits) == ("answer", True)
+    assert not last(msg("api", "lead", "Yes, as you say.", 5)).fits

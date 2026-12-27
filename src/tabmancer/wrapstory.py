@@ -1,4 +1,4 @@
-"""What tabmancer Wrapped tells: a finished week (Friday to Thursday) or the last four of them, as one Story that
+"""What tabmancer Wrapped tells: a finished week (the seven days before your day: wrapdays) or the last four of them, as one Story that
 every show draws (desktop/shows). No UI, and nothing a show may not say: a fact that is not known is None, one that
 did not happen is 0, and a show leaves the scene of either out."""
 
@@ -137,15 +137,15 @@ DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def finished(today: date) -> date:
-    """The last day (a Thursday) of the week that is finished: from Friday to Thursday it stays the same one."""
-    return today - timedelta(days=(today.weekday() - 3) % 7 or 7)
+def finished(today: date, day: int = 4) -> date:
+    """The last day of the week that is finished, one that is told on `day` (0: Monday; Friday: Friday to Thursday): it
+    stays the same one till the next such day."""
+    return today - timedelta(days=(today.weekday() - day) % 7 + 1)
 
 
-def turn(last: date, period: str = WEEK) -> str:
-    """Whose turn it is to tell the period that ended on `last`: the next show every week, always the same one for the
-    same week; a month is told by the one after its last week's."""
-    return SHOWS[((last - FIRST).days // 7 + (period == MONTH)) % len(SHOWS)]
+def turn(last: date) -> str:
+    """Whose turn it is where no week was shown yet: the next show every week, always the same one for the same week."""
+    return SHOWS[(last - FIRST).days // 7 % len(SHOWS)]
 
 
 def clock(seconds: float) -> str:

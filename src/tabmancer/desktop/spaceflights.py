@@ -41,7 +41,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from . import faces, flowing, jobgear, look, poses, spacepixels
+from . import faces, flowing, jobgear, look, pixelheads, poses, reacts, spacepixels
 from .paint import clamp, ease_out, mixed, tinted
 from .spacemessages import Spoken, pair
 from .teamgraph import (
@@ -408,6 +408,13 @@ class Flights:
     def clear_flights(self) -> None:
         """Nothing in the air: at the start, and when the motion setting goes to calm or none."""
         self.flows = flowing.Flows(self) if flowing.wanted() else None  # type: ignore[arg-type]
+        self.talk = reacts.Talk()  # what the heads still feel of them
+        self.scenes = getattr(self, "scenes", None) or pixelheads.Scenes(self)  # type: ignore[arg-type]
+        self.scenes.clear()
+        if self.flows is not None:
+            self.flows.scenes.append(self.scenes)
+            self.flows.pickers.insert(0, self.scenes.pick)
+            self.flows.telling.update(pixelheads.TELLING)
         self.flights: list[Flight] = []
         self.user_shots: list[UserShot] = []  # yours, on their way or being taken in
         self.answered: dict[str, Answered] = {}  # the questions you answered whose bubbles still stand
@@ -558,6 +565,8 @@ class Flights:
             if n is None or before.get(key, 0) == waiting.get(key, 0):
                 continue
             self.update(self.mail_rect(n))
+            if self.scenes.on:  # they stand in a stack beside it
+                continue
             if key not in waiting and n.gone is None and n.live and self.lively() and self.can_move():  # read
                 x, y = self.mail_spot(n)
                 colour = self.colour_of(n)
@@ -925,7 +934,7 @@ class Flights:
         """A message on its way, yours too, a burst's sparks, a glowing link, or a ripple."""
         return (
             any(f.lands + self.flight_after(f) > now for f in self.flights)
-            or (self.flows is not None and self.flows.busy())
+            or (self.flows is not None and (self.flows.busy() or bool(self.talk.heads(now)) or bool(self.scenes.heads(now))))
             or bool(self.user_shots)  # one frame more lets go those that were over while nobody looked
             or (self.lively() and bool(self.answered))
             or any(now - sp.born < sp.life for sp in self.smoke)
@@ -969,6 +978,8 @@ class Flights:
         self.let_go(now)
         if self.flows is not None:
             self.flows.step(now)
+            self.talk.note(self.flows.going)
+            self.talk.step(now)
         drag = math.exp(-dt * 2.1)
         for sp in self.smoke:
             sp.x += sp.vx * dt
@@ -1049,8 +1060,7 @@ class Flights:
             if (bubble := self.bubbles.get(key)) is not None and (n := self.space.nodes.get(key)) is not None:
                 spot = self.to_screen(n.x, n.y)
                 out.append(bubble.reach().united(QRectF(spot.x() - 2, spot.y() - 2, 4, 4)).toAlignedRect())
-        flows = self.flows.going if self.flows is not None else []
-        for key in {end for f in (*self.flights, *flows) for end in (f.a, f.b)} | {s.b for s in self.user_shots} | self.answered.keys():
+        for key in {end for f in self.flights for end in (f.a, f.b)} | {s.b for s in self.user_shots} | self.answered.keys():
             if key in self.space.nodes and self.gaze_of(key, now) is not None or self.letters_of(key, now) is not NO_LETTERS:  # it moves
                 out.append(self.aura_rect(self.space.nodes[key]))
         for sp in self.smoke:
@@ -1083,6 +1093,8 @@ class Flights:
 
     def draw_mail(self, p: QPainter) -> None:
         """Mail not read yet, in the world's coordinates: it stands still, so it is in the still picture."""
+        if self.scenes.on:  # they stand in a stack beside it
+            return
         half = self.letter_half()
         for key, many in self.mail.items():
             n = self.space.nodes.get(key)

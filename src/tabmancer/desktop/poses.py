@@ -45,6 +45,11 @@ class Pose:
     woken: float = 0.0  # how far the eyes of one at rest have opened, for a message
     since: float = 99.0  # seconds since its state changed, and what the clock says: for what it wears (jobgear)
     now: float = 0.0
+    startled: float = 0.0  # how far its eyes have gone over to the wide ones of one that needs you, and to one raised
+    wonder: float = 0.0
+    spin: float = 0.0  # degrees its head has turned round under its hat
+    hat: float = 0.0  # its hat off its head, up is less, and how far that has turned
+    hat_turn: float = 0.0
 
 
 STRAIGHT = Pose()
@@ -103,7 +108,7 @@ GAZES = frozenset({(0.0, 0.0), *LINES, (0.75, -0.7), (-0.55, 0.35), (0.25, 0.0),
 def gaze_at(q: Pose) -> Way | None:
     """Where its open eyes rest, one of a few places; None: they move, blink or are at something else."""
     at = round(q.look_x, 3) + 0.0, round(q.look_y, 3) + 0.0
-    return at if q.lid >= 1 and not (q.woken or q.glad) and at in GAZES else None
+    return at if q.lid >= 1 and not (q.woken or q.glad or q.startled or q.wonder) and at in GAZES else None
 
 
 def openness(key: str, now: float, every: float = BLINK, long: float = LONG) -> float:
@@ -159,7 +164,7 @@ def pose(state: str, key: str, now: float, *, seen: float = 99.0, stir: float = 
     towards where that comes from and goes to."""
     q = own_way(state, key, now) if stir > 0 else STILL.get(state, STILL["idle"])
     q = mix(STILL.get(state, STILL["idle"]), q, stir)
-    x, y, tilt, _, tall, lx, ly, lid, shaken, glad, woken = _parts(q)
+    x, y, tilt, _, tall, lx, ly, lid, shaken, glad, woken = _parts(q)[:MOVES]
     if since < TURN:  # a quick gather and a soft let go
         soft = max(0.0, since - 0.08)
         tall -= 0.15 * smooth(since / 0.08) * exp(-7 * soft) * cos(15 * soft)
@@ -233,11 +238,15 @@ def mix(a: Pose, b: Pose, u: float) -> Pose:
     """From one pose to another."""
     if u <= 0 or u >= 1:
         return b if u >= 1 else a
-    return Pose(*(s + (m - s) * u for s, m in zip(_parts(a), _parts(b), strict=True)), b.since, b.now)
+    parts = [s + (m - s) * u for s, m in zip(_parts(a), _parts(b), strict=True)]
+    return Pose(*parts[:MOVES], b.since, b.now, *parts[MOVES:])
+
+
+MOVES = 11  # of the parts are what every head does; the others only one that hears something (reacts)
 
 
 def _parts(q: Pose) -> tuple[float, ...]:
-    return q.x, q.y, q.tilt, q.wide, q.tall, q.look_x, q.look_y, q.lid, q.shaken, q.glad, q.woken
+    return q.x, q.y, q.tilt, q.wide, q.tall, q.look_x, q.look_y, q.lid, q.shaken, q.glad, q.woken, q.startled, q.wonder, q.spin, q.hat, q.hat_turn
 
 
 def turned_to(q: Pose, gaze: tuple[float, float, float] | None, smile: float = 0.0) -> Pose:
