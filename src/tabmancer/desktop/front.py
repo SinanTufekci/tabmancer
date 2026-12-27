@@ -513,10 +513,11 @@ class WindowFront(QObject):
         self.window().every("tell_wrapped", self.tell_wrapped)
 
     def tell_wrapped(self) -> None:
-        """The week is read before it is said to be ready, on a thread of its own: W then opens on it at once."""
+        """The week is read before it is said to be ready, on a thread of its own: W then opens on it at once. While the card
+        still asks for your day it is Friday."""
         window = self.window()
         window.ask_wrapped_day()
-        if window.asking_the_day() or not window.engine.state.acts or not wrapped.due(window.engine.clock()):
+        if not window.engine.state.acts or not wrapped.due(window.engine.clock()):
             return
         if self.reading_week is None or not self.reading_week.is_alive():
             self.start(self.read_week, window.week_teller())
@@ -555,6 +556,7 @@ class WindowFront(QObject):
         """The lock is lost: what acting runs on a timer stops, and it no longer acts (Engine.stopped)."""
         window = self.window()
         window.stop_every()
+        window.put_day_card_away()  # the one that acts asks
         window.engine.stopped()
 
     def say_who_acts(self, held: dict | None = None) -> None:

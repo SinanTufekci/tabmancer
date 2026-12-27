@@ -4,6 +4,7 @@ is new and what was watched, and the words for it."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 
 import pytest
 
@@ -93,8 +94,44 @@ def test_the_month_comes_with_every_fourth_week_from_the_day_you_chose():
     kept = read_json("config.json")
     wrapdays.choose(6, date(2027, 1, 10))  # the same day again: the count goes on
     assert read_json("config.json") == kept
-    wrapdays.choose(5, date(2027, 1, 10))
-    assert wrapdays.number(date(2027, 1, 15)) == 1
+    wrapdays.choose(5, date(2027, 1, 10))  # another day: it goes on all the same
+    assert [wrapdays.number(date(2027, 1, 9) + timedelta(days=k)) for k in (-7, 0, 6, 13)] == [2, 3, 4, 5]
+    assert wrapdays.month_full(date(2027, 1, 15))
+
+
+@pytest.mark.parametrize("old", range(7))
+def test_another_day_tells_no_days_twice_over_and_no_month_late(monkeypatch, old):
+    """Every new day, chosen on each day of a week: from one week told to the next at least 4 days, at most 12 (your new day
+    had just gone by), and the month with every fourth of them."""
+    start = date(2026, 11, 2)
+    files: dict[str, dict] = {}  # kept in memory: some ten thousand days are walked
+    monkeypatch.setattr(wrapdays, "read_json", files.get)
+    monkeypatch.setattr(wrapdays, "merge_json", lambda name, **keys: files.setdefault(name, {}).update(keys) is None)
+    for new in range(7):
+        for k in range(7):
+            files.clear()
+            assert wrapdays.choose(old, start)
+            told, months, change, watch = [], [], start + timedelta(days=14 + k), (new + k) % 2
+            for n in range(48):
+                today = start + timedelta(days=n)
+                if wrapdays.due(at(today)):
+                    told.append(wrapdays.last(today))
+                    months.append(MONTH in wrapdays.fresh(today))
+                    for period in wrapdays.fresh(today) if watch else ():
+                        wrapdays.watched(told[-1], period, today)
+                    wrapdays.told(at(today))
+                if today == change:
+                    wrapdays.choose(new, today)
+            apart = [(b - a).days for a, b in pairwise(told)]
+            assert min(apart) >= wrapdays.CLEAR and max(apart) <= 12, (old, new, k, apart)
+            assert months == [(n + 1) % 4 == 0 for n in range(len(told))], (old, new, k, months)
+
+
+def test_a_day_chosen_while_the_clock_was_ahead_is_as_good_as_none():
+    wrapdays.choose(2, date(2027, 12, 25))
+    ends = {wrapdays.last(FRIDAY + timedelta(days=k)) for k in range(14)}
+    assert len(ends) == 3 and all(end.weekday() == 1 for end in ends)
+    assert wrapdays.choose(2, FRIDAY) and wrapdays.days().since == FRIDAY  # chosen again, it counts from now
 
 
 def test_the_shows_take_turns_and_a_week_keeps_its_own():

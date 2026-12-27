@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QApplication
 from test_desktop_front import read
 from test_desktop_handover import until
 
-from tabmancer import alerts, launch, shutdowns, toast, wrapdays, wrapped
+from tabmancer import alerts, config, launch, shutdowns, toast, wrapdays, wrapped
 from tabmancer import demo as made_up
 from tabmancer.config import read_json
 from tabmancer.desktop import frame, front, main, wrapday
@@ -98,6 +98,43 @@ def test_closed_it_stays_friday_and_not_at_all_turns_it_off(window, unasked):
     assert wrapdays.days().day == wrapdays.FRIDAY and wrapped.enabled() and wrapdays.asked()
     shown.set_wrapped_day(None)
     assert not wrapped.enabled()
+
+
+def test_answered_in_another_window_the_card_goes_and_the_day_stays(window, unasked):
+    shown = window()
+    shown.ask_wrapped_day()
+    wrapdays.choose(2, date.today())
+    shown._day_card.shut.click()
+    assert shown._day_card is None and wrapdays.days().day == 2
+
+
+def test_it_goes_by_itself_once_answered_and_where_the_window_only_watches_now(window, unasked):
+    shown = window()
+    shown.ask_wrapped_day()
+    wrapdays.choose(2, date.today())
+    shown.front.tell_wrapped()
+    assert shown._day_card is None and shown.pet.isVisible()
+    kept = {key: one for key, one in read_json("config.json").items() if key != "wrapped_day"}
+    config.write_json("config.json", kept)
+    shown.ask_wrapped_day()
+    assert shown.asking_the_day()
+    shown.front.stop_acting()
+    assert shown._day_card is None and not wrapdays.asked()
+
+
+def test_a_card_left_alone_does_not_keep_the_week_from_you(qapp, window, unasked, monkeypatch):
+    shown = window()
+    shown.ask_wrapped_day()
+    monkeypatch.setattr(wrapped, "due", lambda now=None: True)
+    monkeypatch.setattr(front, "told_once", lambda tell, last, period: demo.week())
+    shown.front.tell_wrapped()
+    shown.front.settle()
+    qapp.processEvents()
+    assert shown.asking_the_day() and read_json("config.json")["wrapped_told"] == wrapdays.last(date.today()).isoformat()
+    speech = shown.pet.stage.speech
+    assert speech.isVisible() and shown.pet.seat == shown._day_card.bit_at()  # said by the Bit in the card
+    shown._day_card.days[4].click()
+    assert shown.pet.seat is None and shown.pet.isVisible()
 
 
 def test_not_at_all_from_the_card(window, unasked):

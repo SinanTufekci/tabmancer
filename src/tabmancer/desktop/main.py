@@ -3731,6 +3731,9 @@ class MainWindow(QMainWindow):
         for card in (self._update_card, self._day_card):
             if card is not None:
                 card.place(*self.corner_for(card.wide))
+        if self._day_card is not None and self._day_card.bit:
+            self.pet.seat = self._day_card.bit_at()
+            self.pet.speak()
 
     def corner_for(self, wide: int) -> tuple[int, int, int]:
         """Where a card's lower right corner is, and how far up it may go: in the empty part of the right column, on the
@@ -4310,7 +4313,10 @@ class MainWindow(QMainWindow):
 
     def ask_wrapped_day(self) -> None:
         """Once: on which day your Wrapped shall come. Not over another card or the tour: later then (Front.tell_wrapped
-        asks again)."""
+        asks again). Answered in another window meanwhile, the card goes by itself."""
+        if self._day_card is not None and (wrapdays.asked() or not self.engine.state.acts):
+            self.put_day_card_away()
+            return
         if (self.demo or self.closed or self._day_card is not None or self._update_card is not None or self._tour is not None
                 or self.snap is None or not self.engine.state.acts or wrapdays.asked()):
             return
@@ -4319,7 +4325,7 @@ class MainWindow(QMainWindow):
         card.picked.connect(self.set_wrapped_day)
         card.closed.connect(self.day_card_closed)
         if bit:
-            self.pet.lend("wrapped day")  # one Bit: it asks
+            self.pet.lend("wrapped day")  # one Bit: it asks, and what it says meanwhile it says from there
         self.place_update_card()
         card.show()
         card.raise_()
@@ -4332,7 +4338,9 @@ class MainWindow(QMainWindow):
         if card is not None:
             card.hide()
             card.deleteLater()
+            self.pet.seat = None
             self.pet.give_back("wrapped day")
+            self.pet.speak()
 
     def set_wrapped_day(self, day: int | None) -> None:
         """Your day, from the card or Settings ▸ Your Wrapped; None: it is not said any more."""
@@ -4349,7 +4357,11 @@ class MainWindow(QMainWindow):
         self.set_wrapped_day(one.data())
 
     def day_card_closed(self) -> None:
-        self.set_wrapped_day(wrapdays.FRIDAY)
+        """Without a word it stays Friday; a day chosen in another window meanwhile stays that one."""
+        if wrapdays.asked():
+            self.put_day_card_away()
+        else:
+            self.set_wrapped_day(wrapdays.FRIDAY)
 
     def check_wrapped_day(self) -> None:
         day = wrapdays.days().day if wrapped.enabled() else None

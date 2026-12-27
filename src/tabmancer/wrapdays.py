@@ -1,8 +1,9 @@
 """When tabmancer Wrapped comes: the day of the week you chose for it, the month with every fourth week, which show
 tells it, and what of it you have watched already. No UI.
 
-The week told is the seven days before your day (Friday, until you choose: Friday to Thursday). The weeks count from the
-first one after you chose, and with every fourth the last four come as a month too. The shows take turns week after week;
+The week told is the seven days before your day (Friday, until you choose: Friday to Thursday). With every fourth week,
+counted on through a change of the day, the last four come as a month too. After such a change the first new week ends at
+least CLEAR days after the last one you were told: no two tell nearly the same days. The shows take turns week after week;
 a month has another than its week's. What was shown is kept (wrapped-seen.json), so a week watched again is the same show."""
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from .wrapstory import DAYS, LONG, MONTH, SHOWS, WEEK, finished, turn
 FRIDAY, HOUR = 4, 12  # until you choose; it is said from noon on
 UNASKED = 3  # days it is said in while no day was chosen: that day and the weekend
 WEEKS = 4  # of a month
+CLEAR = 4  # days from the last week you were told to the first one of another day of yours: at most three come twice
 SEEN = "wrapped-seen.json"  # {"week": {its last day: {"show": key, "seen": the day it was watched}}, "month": ...}
 KEEP = 60  # of each
 
@@ -24,6 +26,7 @@ class Days(NamedTuple):
     day: int = FRIDAY  # 0: Monday
     since: date | None = None  # when it was chosen; None: not yet
     before: date | None = None  # the last day of the week that was the finished one then
+    weeks: int = 0  # how many had come by then, that one with them
 
 
 def _date(words: object) -> date | None:
@@ -39,7 +42,9 @@ def days() -> Days:
     day = saved.get("wrapped_day")
     if not isinstance(day, int) or isinstance(day, bool) or not 0 <= day <= 6:
         return Days()
-    return Days(day, _date(saved.get("wrapped_since")), _date(saved.get("wrapped_before")))
+    weeks = saved.get("wrapped_weeks")
+    return Days(day, _date(saved.get("wrapped_since")), _date(saved.get("wrapped_before")),
+                weeks if isinstance(weeks, int) and not isinstance(weeks, bool) and weeks > 0 else 0)
 
 
 def asked() -> bool:
@@ -52,19 +57,53 @@ def choose(day: int, today: date) -> bool:
     """Your day from now on, its first one today or after. The same one again changes nothing but that you want it. False:
     it could not be kept."""
     was = days()
-    if was.since is not None and was.day == day:
+    if _set(was, today) and was.day == day:
         return merge_json("config.json", wrapped=True)
+    before = last(today, was)
+    new = Days(day, today, before)
+    weeks = number(before, was) if _set(was, today) else int(_told(before) or _close(new))
     return merge_json("config.json", wrapped=True, wrapped_day=day, wrapped_since=today.isoformat(),
-                      wrapped_before=last(today, was).isoformat())
+                      wrapped_before=before.isoformat(), wrapped_weeks=weeks)
+
+
+def _set(chosen: Days, today: date) -> bool:
+    """Whether a day was chosen; on one that is still to come (the clock was ahead) counts as none."""
+    return chosen.since is not None and chosen.since <= today
+
+
+def _own(chosen: Days) -> date:
+    """The last day of the first week of your day, from the day you chose it on."""
+    since = chosen.since
+    return since + timedelta(days=(chosen.day - since.weekday()) % 7 - 1)
+
+
+def _close(chosen: Days) -> bool:
+    """Whether that week has most of its days in common with the one before."""
+    return chosen.before is not None and (_own(chosen) - chosen.before).days < CLEAR
+
+
+def _told(ended: date) -> bool:
+    """You were told of it, or have watched it."""
+    return _said(ended) or seen(ended) is not None
+
+
+def _said(ended: date) -> bool:
+    saved = read_json("config.json")
+    said = saved.get("wrapped_told") if isinstance(saved, dict) else None
+    year, week, _ = (ended + timedelta(days=1)).isocalendar()
+    return said in (ended.isoformat(), f"{year}-W{week:02d}")  # versions up to 0.4 kept the week's number
 
 
 def last(today: date, chosen: Days | None = None) -> date:
     """The last day of the week that is told now: from your day on till the next one it stays the same."""
     chosen = days() if chosen is None else chosen
     ended = finished(today, chosen.day)
-    if chosen.since is not None and ended < chosen.since - timedelta(days=1):  # your first day is still to come
-        return min(chosen.before, today - timedelta(days=1)) if chosen.before is not None else ended
-    return ended
+    if not _set(chosen, today) or chosen.before is None or chosen.before >= today:
+        return ended
+    first = _own(chosen)
+    if _close(chosen) and _told(chosen.before):
+        first += timedelta(days=7)
+    return ended if ended >= first else chosen.before  # until then the one before stays
 
 
 def following(today: date) -> date:
@@ -81,13 +120,15 @@ def coming(today: date) -> date:
     return today if new else following(today)
 
 
-def number(ended: date) -> int:
-    """The how many-eth week since you chose the day ended then; 0: one before that, or none was chosen."""
-    chosen = days()
+def number(ended: date, chosen: Days | None = None) -> int:
+    """The how many-eth week it is that ended then, whichever days were yours meanwhile; 0: none was chosen yet."""
+    chosen = days() if chosen is None else chosen
     if chosen.since is None:
         return 0
-    first = chosen.since + timedelta(days=(chosen.day - chosen.since.weekday()) % 7)
-    return max(0, (ended + timedelta(days=1) - first).days // 7 + 1)
+    if chosen.before is not None and ended <= chosen.before:
+        return max(0, chosen.weeks + (ended - chosen.before).days // 7)
+    # a first week close to the one before stands in its place, or, that one told, is left out: the count is the same
+    return max(0, chosen.weeks + (ended - _own(chosen)).days // 7 + (not _close(chosen)))
 
 
 def month_full(ended: date) -> bool:
@@ -108,12 +149,9 @@ def due(now: datetime) -> bool:
         return False
     if not fresh(today):  # W was quicker
         return False
-    if chosen.since is None and came >= UNASKED or chosen.since is not None and ended < chosen.since - timedelta(days=1):
+    if ended < chosen.since - timedelta(days=1) if _set(chosen, today) else came >= UNASKED:
         return False
-    saved = read_json("config.json")
-    told = saved.get("wrapped_told") if isinstance(saved, dict) else None
-    year, week, _ = (ended + timedelta(days=1)).isocalendar()
-    return told not in (ended.isoformat(), f"{year}-W{week:02d}")  # versions up to 0.4 kept the week's number
+    return not _said(ended)
 
 
 def told(now: datetime) -> bool:
