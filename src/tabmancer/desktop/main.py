@@ -218,6 +218,7 @@ TICK_MS = 100  # the live dot breathes and the clock goes on
 # percentile, 124 at worst), at 1 ms 32 (47), the count itself no slower; shorter still slows the count.
 SWITCH_SECONDS = 0.001
 INFO_LEAST = 20  # characters the info line keeps before the accounts give way
+ASK_AFTER_MS = 600  # the day of your Wrapped is asked for this long after the tour, or the card before it
 UPDATE_WAIT_MS = 2000  # how often one that is ready looks whether something here is still unfinished
 IN_TRAY = "tabmancer_in_tray"  # a window of the window's that went to the tray with it
 LAYOUT_KEY = "main"  # desktop.json's
@@ -1424,10 +1425,8 @@ class MainWindow(QMainWindow):
             self.said_timer.start()  # its words from now on, as long as they were to stay
         if self.nothing_yet:
             self.say(NOTHING_YET, 20)
-        if self.new_here is not None:
-            self.open_update_card(self.new_here)  # a newer one found meanwhile: after it (update_card_closed)
-        elif self._pending_update is not None and self.snap is not None:
-            self.show_update(*self._pending_update)
+        if self.new_here is not None or self._pending_update is not None:
+            self.next_card()
 
     def loading_over(self) -> None:
         if self.loading is not None:
@@ -3620,14 +3619,24 @@ class MainWindow(QMainWindow):
         self.place_update_card()
 
     def start_tour(self) -> None:
-        """The Quick Tour over the window, from its first card; in the canvas window over Space, which it speaks of."""
+        """The Quick Tour over the window, from its first card; in the canvas window over Space, which it speaks of. A card
+        that only asks or tells something goes aside for it, and comes back after it."""
         if self.closed:
             return
         if self._tour is not None:
+            self._tour.finished.disconnect(self._tour_finished)  # it begins anew, nothing is over
             self._tour.dismiss()
         overlay = tour.TourOverlay(self, self.accent)
         overlay.finished.connect(self._tour_finished)
         self._tour = overlay
+        self.put_day_card_away()
+        card = self._update_card
+        if card is not None and (card.new is not None or card.now.stage == ""):
+            if card.new is not None:
+                self.new_here = card.new
+            else:
+                self._pending_update = (card.now.version, self._update_command)
+            card.put_away()
         overlay.show()
         overlay.reposition()
         overlay.raise_()
@@ -3637,7 +3646,7 @@ class MainWindow(QMainWindow):
         self._tour = None
         if not self.demo:
             frame.save_tutorial_seen(True)
-            QTimer.singleShot(600, self.ask_wrapped_day)
+        self.next_card()
 
     def check_updates_now(self) -> None:
         """Help ▸ Check for updates…: ask PyPI on a worker thread and let Bit announce any newer release. One under way,
@@ -3672,11 +3681,11 @@ class MainWindow(QMainWindow):
         self.say(f"You're on the latest tabmancer ({__version__}).", 5, look.GREEN)
 
     def show_update(self, version: str, command: str, *, defer_while_loading: bool = False) -> None:
-        """A newer tabmancer is out: its card (updatecard), once Bit is on its floor (found during the first reading).
-        command: what upgrades by hand."""
+        """A newer tabmancer is out: its card (updatecard), once Bit is on its floor (found during the first reading) and the
+        tour is over (next_card). command: what upgrades by hand."""
         if self.closed:
             return
-        if defer_while_loading and self.loading is not None and not self.loading.down:
+        if defer_while_loading and (self._tour is not None or not self.bit_is_down()):
             self._pending_update = (version, command)
             return
         self._pending_update = None
@@ -3688,6 +3697,23 @@ class MainWindow(QMainWindow):
         if self.update_wanted:
             self.update_now()
 
+    def bit_is_down(self) -> bool:
+        """The first reading's flight is over."""
+        return self.loading is None or self.loading.down
+
+    def next_card(self) -> None:
+        """The cards that come by themselves, one at a time and none over the tour: what is new here, a newer version, and
+        which day you want your Wrapped on."""
+        if self.closed or self._tour is not None or self._update_card is not None or not self.bit_is_down():
+            return
+        if self.new_here is not None:
+            new, self.new_here = self.new_here, None
+            self.open_update_card(new)
+        elif self._pending_update is not None and self.snap is not None:
+            self.show_update(*self._pending_update)
+        else:
+            QTimer.singleShot(ASK_AFTER_MS, self.ask_wrapped_day)
+
     def tell_newer(self, version: str) -> None:
         """A newer version, told on the desktop too while this window is not the one you look at."""
         if self.tray is not None and not self.isActiveWindow() and toast.enabled() and updates.upgrade_argv() is not None:
@@ -3697,6 +3723,9 @@ class MainWindow(QMainWindow):
         """The desktop's note was clicked: the window in front, and the update begins, as with its card's Update."""
         self.come_forward()
         self.update_wanted = self._pending_update is not None
+        if self.update_wanted and self._tour is not None and self.bit_is_down():
+            self.show_update(*self._pending_update)  # it waited for the tour: you want it now
+            return
         if self.update_wanted or self.updater is None:
             return  # still loading: once its card is there (show_update)
         self.open_update_card()
@@ -3863,8 +3892,7 @@ class MainWindow(QMainWindow):
         self._update_card = None
         if self.pet.stage is not None:
             self.pet.stage.later.start()  # its edge is no floor any more
-        if self._pending_update is not None and self.snap is not None:
-            self.show_update(*self._pending_update)
+        self.next_card()
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
