@@ -203,7 +203,7 @@ names in them. Nothing is posted until you post it. LinkedIn is not in the list:
 post with words in it.
 
 On your day from noon, or the first time the window is open after that, tabmancer reads the week and says once that it is ready:
-Bit in the window, and a note on the desktop. A click on either plays it. A week in which nothing ran is
+Bit in the window, and a note on the desktop while you are elsewhere. A click on either plays it. A week in which nothing ran is
 not spoken of. The very first time it looks through all the weeks it can still find, which takes about a
 minute; after that a few seconds.
 
