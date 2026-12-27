@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from tabmancer import facemarks, teams, teamwords
 from tabmancer import viewmodel as VM
 from tabmancer.config import read_json
-from tabmancer.desktop import look, poses, teamgraph
+from tabmancer.desktop import look, pixelflow, poses, teamgraph
 
 look.fonts_for_offscreen()
 T0 = datetime(2026, 1, 5, 10, 0)
@@ -166,17 +166,58 @@ def test_calm_starts_them_together_and_off_flies_none(graph):
     off.set(resting_team(), said(("lead", "api")), COLOURS)
     assert off.lit(off.flights[0], off.clock.at) == 1.0  # its wire lights
     assert not off.frames.isActive() and not off.breaths.isActive()  # nothing moves
-    lit_ms = (off.flights[0].seconds + teamgraph.LIT_SECONDS) * 1000  # its wire's time, then lit a while
+    assert off.flights[0].flow is None
+    lit_ms = teamgraph.LIT_SECONDS * 1000
     assert off.lights.isActive() and lit_ms <= off.lights.interval() <= lit_ms + 50  # one paint puts it out
-    off.clock.at += off.flights[0].seconds + teamgraph.LIT_SECONDS
+    off.clock.at += teamgraph.LIT_SECONDS
     assert off.lit(off.flights[0], off.clock.at) == 0.0  # then goes out
     off.lights.stop()  # as when it fires: a single shot
     off.lights_out()
     assert not off.lights.isActive() and off.flights == []  # nothing lit is left: nothing more to paint
-    calm.clock.at += max(f.seconds for f in calm.flights) + 0.01  # landed: no frames, but its wire still lit a while
-    calm.on_frame()
-    assert not calm.frames.isActive() and calm.lights.isActive()
+    assert all(f.flow.still for f in calm.flights) and not calm.frames.isActive()  # one still body each: no frames at all
+    assert calm.lights.interval() == pytest.approx(pixelflow.STILL * 1000, abs=50)  # one paint takes them away
+    picture = calm.grab().toImage()
+    calm.clock.at += pixelflow.STILL + 0.01
+    calm.lights.stop()
+    calm.lights_out()
+    assert calm.grab().toImage() != picture and not any(body.boxes for _, body in calm.bodies(calm.drawn, calm.clock.at))
+    assert not calm.frames.isActive() and calm.lights.isActive()  # its wire still lit a while
     assert calm.lights.interval() <= teamgraph.LIT_SECONDS * 1000 + 30
+
+
+def middle(boxes):
+    left, top, right, bottom = boxes[0]
+    return QPointF((left + right) / 2, (top + bottom) / 2)
+
+
+@pytest.mark.parametrize("a, b", [("lead", "api"), ("api", "lead"), ("tests", "ui"), (teams.YOU, "lead")])
+@pytest.mark.parametrize("width", [600, 150])
+def test_a_message_goes_as_small_squares_from_the_one_to_the_other(graph, width, a, b):
+    g = graph(panel=True)
+    g.resize(width, g.heightForWidth(width))
+    before = said((teams.YOU, "ui"))
+    g.set(resting_team(), before, COLOURS)
+    g.set(resting_team(), [*before, teams.Message(T0 + timedelta(minutes=1), a, b, "Take the cart page")], COLOURS)
+    flight = g.flights[0]
+    spots, seen = g.stands()[0], []
+    while g.clock.at < flight.end:
+        g.clock.at += 0.05
+        for _, body in g.bodies(spots, g.clock.at):
+            seen += [middle([box]) for box in body.boxes]
+            assert all(square.side <= 3 for square in (*body.under, *body.over))  # light: pixels of 2, nothing larger
+    away = [math.dist(at.toTuple(), spots[a].toTuple()) for at in (seen[0], seen[-1])]
+    assert away[0] < away[1] and math.dist(seen[-1].toTuple(), spots[b].toTuple()) < g.radius[b] + 14
+    g.on_frame()
+    assert g.bodies(spots, g.clock.at) == []
+
+
+def test_its_words_are_said_where_it_is(graph):
+    g = graph(panel=True)
+    g.set(resting_team(), [], COLOURS)
+    g.set(resting_team(), said(("lead", "api")), COLOURS)
+    g.clock.at = (g.flights[0].leaves + g.flights[0].lands) / 2
+    (_, body), = g.bodies(g.stands()[0], g.clock.at)
+    assert "message 0 from lead to api" in g.words_at(middle(body.boxes))
 
 
 def test_the_clock_runs_only_while_something_moves(graph):
@@ -185,7 +226,7 @@ def test_the_clock_runs_only_while_something_moves(graph):
     assert not g.frames.isActive() and not g.breaths.isActive()  # a resting team: no timer at all
     g.set(resting_team(), said(("lead", "api")), COLOURS)
     assert g.frames.isActive()  # a message on its way
-    g.clock.at += teamgraph.FLY_SECONDS + teamgraph.GLOW_SECONDS + 0.01
+    g.clock.at = max(g.flights[0].end, g.flights[0].lands + teamgraph.GLOW_SECONDS) + 0.01
     g.on_frame()
     assert not g.frames.isActive() and not g.breaths.isActive()  # landed and faded: stopped again
 
@@ -331,16 +372,13 @@ def test_a_bubble_shows_what_it_said_for_a_moment_once_it_lands(graph):
 
 
 def test_one_bubble_a_member_the_newest(graph):
-    """The one said last, not the one that landed last: an arc round the ring takes longer than a hop
-    from the lead, so in calm (all leaving together) the older lands after the newer."""
+    """The one said last."""
     for mode in ("full", "calm"):
         g = graph(mode=mode, words_over=True)
         g.set(resting_team(), [], COLOURS)
         g.set(resting_team(), [teams.Message(T0, "ui", "api", "first"),
                                teams.Message(T0 + timedelta(seconds=1), "lead", "api", "second"),
                                teams.Message(T0 + timedelta(seconds=2), "lead", "tests", "third")], COLOURS)
-        if mode == "calm":
-            assert g.flights[0].lands > g.flights[1].lands  # the older one, round the ring, lands last
         g.clock.at = max(f.lands for f in g.flights) + 0.1
         assert sorted(f.words for f, _ in g.bubbles(g.clock.at)) == ["second", "third"], mode
 
@@ -624,10 +662,7 @@ def test_words_on_the_wire_between_two_other_members_do_not_stand_clear(qapp):
     qapp.processEvents()
 
 
-def test_a_message_takes_its_wires_time_and_its_receiver_swells_as_it_catches_it(graph, monkeypatch):
-    assert teamgraph.flight_seconds(0) == teamgraph.FLY_SHORTEST == 0.6
-    assert teamgraph.flight_seconds(180) == pytest.approx(0.65) and teamgraph.flight_seconds(900) == 1.15
-    assert teamgraph.flight_seconds(5000) == teamgraph.FLY_SECONDS
+def test_a_message_takes_its_wires_time_and_its_receiver_swells_as_it_catches_it(graph):
     assert teamgraph.swell(0) == teamgraph.swell(1) == 0 and teamgraph.swell(0.3) > 0.5
     assert teamgraph.in_out(0.5) == 0.5 and teamgraph.in_out(0.1) < 0.1 and teamgraph.in_out(0.9) > 0.9
     for panel in (False, True):
@@ -635,24 +670,9 @@ def test_a_message_takes_its_wires_time_and_its_receiver_swells_as_it_catches_it
         g.set(resting_team(), [], COLOURS)
         g.grab()
         g.set(resting_team(), said(("lead", "api"), ("tests", "ui")), COLOURS)
-        spots = g.stands()[0]
-        for flight in g.flights:
-            path = g.flight_path(flight, spots)[0]
-            assert flight.seconds == pytest.approx(teamgraph.flight_seconds(path.length())), panel
         flight = g.flights[0]
-        shares = []
-        real_comet = teamgraph.comet
-
-        def drawn_at(p, path, at, *rest, shares=shares, real=real_comet):
-            shares.append(at)
-            return real(p, path, at, *rest)
-
-        monkeypatch.setattr(teamgraph, "comet", drawn_at)
-        g.clock.at = flight.start + flight.seconds / 4
-        g.grab()
-        assert shares and shares[0] == pytest.approx(teamgraph.in_out(0.25)), panel  # eased: slow to leave
-        assert g.lit(flight, g.clock.at) == pytest.approx(0.25 + 0.75 * teamgraph.in_out(0.25))  # its wire too
-        monkeypatch.setattr(teamgraph, "comet", real_comet)
+        g.clock.at = flight.start + (flight.lands - flight.start) / 4
+        assert g.lit(flight, g.clock.at) == pytest.approx(0.25 + 0.75 * teamgraph.in_out(0.25))  # its wire
         grown = {}
 
         def drawing(p, one, spot, grow, grown=grown, real=g.draw_member):
@@ -667,7 +687,7 @@ def test_a_message_takes_its_wires_time_and_its_receiver_swells_as_it_catches_it
         g.grab()
         assert grown["api"] == 1
         g.set_motion("calm")
-        assert g.catch("api", flight.lands + teamgraph.CATCH_SECONDS * 0.3) == 0  # calm: nothing swells
+        assert g.flights == [] and g.catch("api", flight.lands + teamgraph.CATCH_SECONDS * 0.3) == 0  # calm: nothing swells
         del g.draw_member
 
 
@@ -993,7 +1013,7 @@ def test_without_words_over_the_line_at_the_foot_says_it_alone(graph, monkeypatc
         g.words_over = over
         g.set(resting_team(), [], COLOURS)
         g.set(resting_team(), said(("lead", "api")), COLOURS)
-        g.clock.at += teamgraph.FLY_SECONDS / 2
+        g.clock.at = (g.flights[0].leaves + g.flights[0].lands) / 2
         corners.clear()
         g.grab()
         boxes[over] = len(corners)

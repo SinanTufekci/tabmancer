@@ -3,9 +3,9 @@
 The lead in the middle, the members round it in the order whose wires cross least: a straight wire
 from the lead to each member it talked with, an arc between two members, thicker the more it carried.
 Each member is a face (faces) in its own colour, as in the Space, and its words on a dark backing, never
-past the picture's edge. A new message flies along its wire from the sender to the receiver (a dot with
-a short trail, eased, quicker over a short hop), the receiver catches it (a swell that settles, a
-ripple), and the wire glows in the sender's colour, then fades; the line at the foot says the latest
+past the picture's edge. A new message goes along its wire from the sender to the receiver (a small body of
+squares, as in the Space: pixelflow, always the plain way), the receiver catches it (a swell that settles, a
+ripple), and the wire lights in the sender's colour, then fades; the line at the foot says the latest
 message, who to whom and its words, the one before fading out under it. In the wide picture its first
 words may ride along too, and what it said show over the receiver for a moment (a bubble: words_over,
 off as it comes). A working member looks about and its blue ring goes round, one that needs you pulses red,
@@ -24,8 +24,8 @@ too narrow for every name and state word to stand clear of the others, the rings
 not a set width), the Rows instead: the lead on the left, each member a row with its name, state, model
 and context, wires fanning out from the lead.
 
-Motion (config.json "motion", the windows' View menu): full; calm, fewer moves (a message still
-travels, as a plain dot; nothing breathes, ripples, swells or grows, a bubble just shows), also whenever
+Motion (config.json "motion", the windows' View menu): full; calm, fewer moves (a message is one
+still body half way for a moment, as in the Space; nothing breathes, ripples, swells or grows, a bubble just shows), also whenever
 Bit is calm (b); off, nothing moves (a message lights its wire for a moment, no bubble). The same facts
 in each.
 
@@ -44,7 +44,7 @@ import functools
 import math
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import permutations
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
@@ -60,7 +60,6 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
-    QRadialGradient,
     QWindow,
 )
 from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QToolTip, QWidget
@@ -70,13 +69,13 @@ from .. import teams, teamwords
 from .. import viewmodel as VM
 from ..config import merge_json, read_json
 from ..sessions import NO_WORDS
-from . import faces, look, poses
+from . import faces, look, pixelflow, poses
 from .paint import ASK, ASK_INK, ASK_PERIOD, ASK_SIGN, NEEDS_PERIOD, clamp, ease_out, mixed, tinted  # noqa: F401
 from .widgets import tone_colour
 
 MOTIONS = {"full": "Full motion", "calm": "Calm: fewer moves", "off": "No motion"}
-FLY_SECONDS = 1.15  # the longest a message is on its way (a long wire); a short hop is quicker
-FLY_SHORTEST = 0.6
+BODY = 2 / 3  # of the Space's: a message's body in the panel picture, its squares 2 pixels
+OFF_WIRE = 5.0  # how far one goes off its wire, in the Space's pixels
 STAGGER = 0.35  # messages read in one poll leave one after another
 MOST_FLYING = 6  # a burst read at once (after a sleep): its newest fly, the rest only count on their wires
 GLOW_SECONDS = 1.4  # a wire's glow fading after its message lands
@@ -184,12 +183,6 @@ def swell(x: float) -> float:
     """0, a quick rise, then back to 0 (a catch)."""
     x = clamp(x)
     return math.sin(math.pi * x) * (1 - x) ** 0.6
-
-
-def flight_seconds(length: float) -> float:
-    """How long a message is on its way along a wire this long (pixels): a short hop quick, a long one
-    a little longer."""
-    return max(FLY_SHORTEST, min(FLY_SECONDS, 0.45 + length / 900))
 
 
 def px_font(size: float, bold: bool = False) -> QFont:
@@ -389,56 +382,39 @@ def stroked(path: QPainterPath, width: float = 2.0) -> QPainterPath:
     return stroker.createStroke(path)
 
 
-def glow(p: QPainter, spot: QPointF, inner: float, outer: float, colour: str, alpha: float) -> None:
-    """A soft disc of colour: even out to inner, fading to nothing at outer."""
-    shade = QRadialGradient(spot, outer)
-    shade.setColorAt(0.0, tinted(colour, alpha))
-    shade.setColorAt(clamp(inner / outer), tinted(colour, alpha))
-    shade.setColorAt(1.0, tinted(colour, 0))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(shade)
-    p.drawEllipse(spot, outer, outer)
+def near(gap: float) -> list[pixelflow.Point]:
+    """The Space's plain way, as near to the wire as a small picture needs it."""
+    way = pixelflow.KINDS["plain"].points(gap)
+    flat = min(1.0, OFF_WIRE / max(1.0, *(abs(point[1]) for point in way)))
+    return [(point[0], point[1] * flat, *point[2:]) for point in way]
 
 
-TRAIL = 0.16  # a message's trail: this share of its wire behind the dot
-TRAIL_STEPS = 10
-
-
-def comet(p: QPainter, path: QPainterPath, at: float, colour: str, backwards: bool, size: float) -> None:
-    """A message on its way: a white dot with a soft glow in its sender's colour and a short trail fading
-    behind it, at share `at` of path (eased by the caller)."""
-
-    def point(share: float) -> QPointF:
-        share = clamp(share)
-        return path.pointAtPercent(1 - share if backwards else share)
-
-    for k in range(TRAIL_STEPS):
-        a, b = at - TRAIL * k / TRAIL_STEPS, at - TRAIL * (k + 1) / TRAIL_STEPS
-        if b < 0:
-            break
-        share = 1 - k / TRAIL_STEPS
-        p.setPen(QPen(tinted(colour, 200 * share ** 1.6), (0.8 + 2.6 * share) * size, Qt.PenStyle.SolidLine,
-                      Qt.PenCapStyle.RoundCap))
-        p.drawLine(point(a), point(b))
-    spot = point(at)
-    glow(p, spot, 1.5 * size, 9 * size, colour, 150)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(tinted("#ffffff", 245))
-    p.drawEllipse(spot, 2.6 * size, 2.6 * size)
+# How each goes here, yours too: slim, out and in without a turn round a head, and quicker than in the Space.
+SMALL = replace(pixelflow.KINDS["plain"], points=near, leave="shot", arrive="slip", breath=0.08, part=0.55,
+                speed=1.3 * pixelflow.KINDS["plain"].speed)
 
 
 @dataclass
 class Flight:
+    """A message in the picture, from when it sets out till its wire is dark again."""
+
     sender: str  # nodes: member names or YOU
     receiver: str
     words: str
     colour: str
     start: float
-    seconds: float = FLY_SECONDS  # on its way (flight_seconds of its wire)
+    lands: float  # it is there (calm: its still body goes; off: at once)
+    flow: pixelflow.Flow | None = None  # its squares, and where its two ends stood when they were made (off: none)
+    ends: tuple[QPointF, QPointF] = (QPointF(), QPointF())
 
     @property
-    def lands(self) -> float:
-        return self.start + self.seconds
+    def leaves(self) -> float:
+        return self.start if self.flow is None else self.flow.leaves
+
+    @property
+    def end(self) -> float:
+        """Nothing of it is to be seen any more, but its wire's light."""
+        return self.lands if self.flow is None else self.flow.end
 
 
 @dataclass
@@ -682,10 +658,9 @@ class TeamGraph(QWidget):
             start = now + (i * STAGGER if self.mode == "full" else 0.0)
             colour = str(colours.get(message.sender) or look.TEXT) if a != YOU else look.TEXT
             words = one_line(message.summary or message.text)
-            flight = Flight(a, b, words, colour, start)
-            found = self.flight_path(flight, spots)
-            if found is not None:
-                flight.seconds = flight_seconds(found[0].length())
+            flight = Flight(a, b, words, colour, start, start)
+            if self.mode != "off":
+                self.make_body(flight, len(message.text), spots)
             self.flights.append(flight)
             self.captions.append(Said(start, a, b, words, colour))
         self.captions = self.captions[-(MOST_FLYING + 1):]
@@ -693,6 +668,29 @@ class TeamGraph(QWidget):
             self.updateGeometry()  # the Orbit and the Rows are not as high: the panel lays it out again
         self.wake()
         self.update()
+
+    def make_body(self, flight: Flight, long: int, spots: dict[str, QPointF]) -> None:
+        """Its squares, along its wire as it lies now; in the Space's measures, drawn smaller."""
+        found = self.flight_path(flight, spots)
+        if found is None:
+            return
+        path, backwards = found
+        size, steps = self.body_size(), max(2, math.ceil(path.length() / 6))
+        way = [path.pointAtPercent(k / steps) for k in range(steps + 1)]
+        if backwards:
+            way.reverse()
+        a, b, own = flight.sender, flight.receiver, flight.sender == YOU
+        flow = pixelflow.Flow("plain", [(at.x() / size, at.y() / size) for at in way],
+                              (self.radius.get(a, 16) / size, self.radius.get(b, 16) / size),
+                              (flight.colour, str(self.colours.get(b) or look.TEXT)), flight.start, own=own,
+                              weight=pixelflow.weighs(long, "own" if own else "plain"), seed=pixelflow.chance(long),
+                              still=self.mode == "calm", how=SMALL)
+        flight.flow, flight.ends = flow, (spots[a], spots[b])
+        flight.lands = flow.end if flow.still else flow.lands
+
+    def body_size(self) -> float:
+        """How large a message's body is against the Space's."""
+        return BODY if self.panel else 0.5 if self.small else 0.8 * self.sizes()[1]
 
     def said_last(self, said: list[teams.Message], members: set[str], colours: dict[str, str]) -> Said | None:
         """The last message between two of the picture's nodes, as the foot says it from the start."""
@@ -717,6 +715,7 @@ class TeamGraph(QWidget):
     def set_motion(self, mode: str) -> None:
         if mode != self.mode:
             self.mode = mode
+            self.flights = []  # they were on their way as it was before
             self.version += 1
             self.wake()
             self.update()
@@ -746,12 +745,9 @@ class TeamGraph(QWidget):
     # --- the clock: running only while something moves ------------------------------------------
 
     def busy(self, now: float) -> bool:
-        if self.mode == "off":
+        if self.mode != "full":
             return False
-        tail = GLOW_SECONDS if self.mode == "full" else 0.0
-        if any(f.lands + tail > now for f in self.flights):
-            return True
-        return self.mode == "full" and now - self.moved_at < MOVE_SECONDS
+        return any(max(f.end, f.lands + GLOW_SECONDS) > now for f in self.flights) or now - self.moved_at < MOVE_SECONDS
 
     def breathing(self) -> bool:
         return bool(self.moving())
@@ -764,7 +760,7 @@ class TeamGraph(QWidget):
         now = self.now()
         turned = {name for name, (_, at) in self.turned.items() if now - at < poses.TURN}
         if (turned or any(face_of(m) in faces.ALIVE for m in self.view.members)
-                or any(f.start - poses.LEAVES <= now < f.lands + poses.FELT for f in self.flights)):
+                or any(f.start <= now < f.lands + poses.FELT for f in self.flights)):
             if now - self.last_stir > CALMS:
                 self.roused = now
             self.last_stir = now
@@ -784,7 +780,7 @@ class TeamGraph(QWidget):
     def wake(self) -> None:
         """Run the frames while something moves, the breaths while only members breathe, nothing else."""
         now = self.now()
-        self.flights = [f for f in self.flights if f.lands + max(GLOW_SECONDS, LIT_SECONDS) > now]
+        self.flights = [f for f in self.flights if max(f.end, f.lands + LIT_SECONDS) > now]
         if not self.can_move():
             self.frames.stop()
             self.breaths.stop()
@@ -800,7 +796,7 @@ class TeamGraph(QWidget):
                     self.breaths.start()
             else:
                 self.breaths.stop()
-        ends = [f.lands + LIT_SECONDS for f in self.flights]
+        ends = [f.lands + LIT_SECONDS for f in self.flights] + [f.end for f in self.flights]
         if self.mode == "calm" and not self.compact and self.words_over:
             ends += [f.lands + BUBBLE_SECONDS for f in self.flights]
         left = [end - now for end in ends if end > now]
@@ -1459,6 +1455,8 @@ class TeamGraph(QWidget):
             p.setFont(ui(STATE_PT) if self.panel else ui_px(round(11 * self.sizes()[1])))
             p.drawText(QRectF(centre.x() - 60, centre.y() - 9, 120, 18), Qt.AlignmentFlag.AlignCenter, "peers")
         self.draw_wires(p, spots, now)
+        bodies = self.bodies(spots, now)
+        pixelflow.paint(p, [square for _, body in bodies for square in body.under])
         for name, spot in self.went.items():
             share = (now - self.moved_at) / MOVE_SECONDS
             if share < 1 and self.mode == "full":
@@ -1474,12 +1472,12 @@ class TeamGraph(QWidget):
             caught = 1 + CATCH_SWELL * self.catch(member.name, now)
             self.draw_member(p, member, spots[member.name], grow.get(member.name, 1.0) * caught)
             self.draw_alive(p, member, spots[member.name], grow.get(member.name, 1.0) * caught, now)
+        pixelflow.paint(p, [square for _, body in bodies for square in body.over])
         for member in shown:
             if member.name in words:
                 self.draw_label(p, member.name, words[member.name])
         if YOU in spots:
             self.draw_you(p, spots[YOU])
-        self.draw_flights(p, spots, now)
         self.draw_caption(p, now)
 
     def flight_path(self, flight: Flight, spots: dict[str, QPointF]) -> tuple[QPainterPath, bool] | None:
@@ -1498,7 +1496,7 @@ class TeamGraph(QWidget):
         if now < flight.start:
             return 0.0
         if now < flight.lands:
-            return 0.25 + 0.75 * in_out((now - flight.start) / flight.seconds)
+            return 0.25 + 0.75 * in_out((now - flight.start) / (flight.lands - flight.start))
         return max(0.0, 1 - ease_out((now - flight.lands) / GLOW_SECONDS))
 
     def catch(self, name: str, now: float) -> float:
@@ -1528,26 +1526,15 @@ class TeamGraph(QWidget):
                               Qt.PenCapStyle.RoundCap))
                 p.drawPath(found[0])
 
-    def draw_flights(self, p: QPainter, spots: dict[str, QPointF], now: float) -> None:
-        """Each message on its way: a dot with its trail in full motion, a plain dot in calm, nothing with
-        motion off."""
-        if self.mode == "off":
-            return
-        size = 1.0 if self.panel else 0.7 if self.small else self.sizes()[1]
+    def bodies(self, spots: dict[str, QPointF], now: float) -> list[tuple[Flight, pixelflow.Frame]]:
+        """The squares of each message on its way, moved with its two ends where those went since (members making room)."""
+        size, out = self.body_size(), []
         for flight in self.flights:
-            if not flight.start <= now < flight.lands:
+            if flight.flow is None or not flight.start <= now < flight.end or not {flight.sender, flight.receiver} <= spots.keys():
                 continue
-            found = self.flight_path(flight, spots)
-            if found is None:
-                continue
-            path, backwards = found
-            at = in_out((now - flight.start) / flight.seconds)
-            if self.mode == "full":
-                comet(p, path, at, flight.colour, backwards, size)
-                continue
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(flight.colour))
-            p.drawEllipse(path.pointAtPercent(1 - at if backwards else at), 4 * size, 4 * size)
+            a, b = spots[flight.sender] - flight.ends[0], spots[flight.receiver] - flight.ends[1]
+            out.append((flight, flight.flow.frame(now, (size, 0.0, 0.0), ((a.x(), a.y()), (b.x(), b.y())), size=size)))
+        return out
 
     def caption(self, now: float) -> list[tuple[Said, float]]:
         """What the line at the foot says now, each with how much it shows: the latest message, the one
@@ -1602,15 +1589,12 @@ class TeamGraph(QWidget):
             return
         font = ui(8.2)
         metrics = QFontMetricsF(font)
-        for flight in self.flights:
-            if not flight.start <= now < flight.lands:
+        for flight, body in self.bodies(spots, now):
+            if not body.boxes:
                 continue
-            found = self.flight_path(flight, spots)
-            if found is None:
-                continue
-            path, backwards = found
-            share = (now - flight.start) / flight.seconds
-            head = path.pointAtPercent(clamp(1 - in_out(share) if backwards else in_out(share)))
+            left, top, right, _ = body.boxes[0]
+            head = QPointF((left + right) / 2, top + 8)
+            share = clamp((now - flight.start) / (flight.end - flight.start))
             fade = min(ease(share / 0.15), ease((1 - share) / 0.2))
             text = metrics.elidedText(flight.words, Qt.TextElideMode.ElideRight, 250)
             box = QRectF(head.x() - 60, head.y() - 34, metrics.horizontalAdvance(text) + 16, 20)
@@ -1807,8 +1791,8 @@ class TeamGraph(QWidget):
             x, y = (b.x() - a.x()) / far, (b.y() - a.y()) / far
             if name == flight.receiver and abs(now - flight.lands) < abs(out.get("came", 99.0)):
                 out |= {"came": now - flight.lands, "way": (-x, -y)}
-            elif name == flight.sender and abs(now - flight.start) < abs(out.get("went", 99.0)):
-                out |= {"went": now - flight.start, "out": (x, y)}
+            elif name == flight.sender and abs(now - flight.leaves) < abs(out.get("went", 99.0)):
+                out |= {"went": now - flight.leaves, "out": (x, y)}
         return out
 
     def draw_label(self, p: QPainter, name: str, words: tuple[QRectF, list[Line]]) -> None:
@@ -1819,7 +1803,7 @@ class TeamGraph(QWidget):
             self.draw_words(p, *words)
 
     def draw_words(self, p: QPainter, box: QRectF, lines: list[Line]) -> None:
-        """A member's lines on a dark backing (the wires and the comets under them stay faintly seen)."""
+        """A member's lines on a dark backing (the wires and the messages under them stay faintly seen)."""
         p.setPen(Qt.PenStyle.NoPen)
         if self.panel:
             p.setBrush(tinted(self.ground(), 215))
@@ -1924,14 +1908,10 @@ class TeamGraph(QWidget):
             return "<br>".join(lines)
         now = self.now()
         spots, _, _ = self.placed(now)
-        for flight in self.flights:
-            found = self.flight_path(flight, spots) if flight.start <= now < flight.lands else None
-            if found is not None:
-                share = in_out((now - flight.start) / flight.seconds)
-                head = found[0].pointAtPercent(clamp(1 - share if found[1] else share))
-                if math.hypot((point - head).x(), (point - head).y()) < 14:
-                    return (look.span(f"{flight.sender} → {flight.receiver}  ", f"bold {flight.colour}")
-                            + look.span(flight.words[:240], look.TEXT))
+        for flight, body in self.bodies(spots, now):
+            if any(left - 6 <= point.x() <= right + 6 and top - 6 <= point.y() <= bottom + 6 for left, top, right, bottom in body.boxes):
+                return (look.span(f"{flight.sender} → {flight.receiver}  ", f"bold {flight.colour}")
+                        + look.span(flight.words[:240], look.TEXT))
         for (a, b), count in self.pairs().items():
             if a in spots and b in spots and stroked(self.wire(a, b, spots), 10).contains(point):
                 return look.span(f"{a} ↔ {b}", f"bold {look.TEXT}") + look.span(
