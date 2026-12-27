@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Space: arrange everything at once.** The new button in the bar down on the right (or `Arrange the space` in the ground's menu,
+  or Ctrl+K) opens eight small maps of your own space: a grid, round you, columns, rows, who needs you, by project, the largest in
+  the middle, close together. Under the pointer the big map shows one, a click keeps it, and a team's own shape can go with it.
+  Nobody is pinned by it, and what you pinned stays unless you tick it. `As it was` and Ctrl+Z bring back what was.
 - **The bars of the window are drawn anew.** Above are three small ones: those who need you with their own faces and the
   counts, then Space, Table, Board and Live a click each, then your limits. Below is a short one of pictures that say their word under
   the pointer. The bars grow and shrink smoothly, and orange is only for what you ticked.
