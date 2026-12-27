@@ -19,7 +19,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from tabmancer.desktop import look
-from tabmancer.desktop.shows import POST, STAGE, TALL, demo, game, pixels
+from tabmancer.desktop.shows import POST, STAGE, TALL, demo, game, grounds, pixels
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -132,17 +132,54 @@ def test_letters() -> None:
     assert [game.short(n) for n in (0, 950, 1400, 62_400_000, 900e6, 1.2e9)] == ["0", "950", "1k", "62.4M", "900M", "1.2B"]
 
 
-@pytest.mark.parametrize("how", pixels.WAYS)
-@pytest.mark.parametrize("closing", [True, False])
-def test_each_way_from_scene_to_scene_goes_from_clear_to_dark(how: str, closing: bool) -> None:
-    def dark(much: float) -> float:
-        image = drawn((game.W, game.H), lambda p: pixels.shut(p, game.W, game.H, much, closing, how, (300.0, 150.0)))
-        there = [image.pixelColor(x, y).name() == pixels.DARK for x in range(1, game.W, 7) for y in range(1, game.H, 7)]
-        return sum(there) / len(there)
+@pytest.mark.parametrize("name", list(demo.STORIES))
+def test_the_light_stays_on_from_scene_to_scene(name: str) -> None:
+    """The picture runs on to the next scene: never dark, no jump where it begins or ends, and one Bit all the way."""
+    show = game.Game(demo.STORIES[name]())
+    bits = []
+    real = game.bit.draw
 
-    shares = [dark(n / 8) for n in range(9)]
-    assert shares[0] == 0 and shares[-1] == 1 and shares == sorted(shares)
-    assert 0.1 < shares[4] < 0.95
+    def small(at: float) -> QImage:
+        return drawn(STAGE, lambda p: show.paint(p, at, at + 2)).scaled(80, 45)
+
+    def unlike(a: QImage, b: QImage) -> float:
+        far = sum(abs(a.pixelColor(x, y).lightness() - b.pixelColor(x, y).lightness()) > 60 for x in range(80) for y in range(45))
+        return far / 3600
+    game.bit.draw = lambda *args, **more: (bits.append(args[1]), real(*args, **more))
+    try:
+        for scene, start, after in zip(show.scenes, show.starts[1:], show.scenes[1:]):
+            if after.joins:
+                continue
+            for u in (0.2, 0.5, 0.8):
+                bits.clear()
+                image = small(start - game.CHANGE * (1 - u))
+                dark = sum(image.pixelColor(x, y).name() == pixels.DARK for x in range(80) for y in range(45)) / 3600
+                assert dark < 0.12 and len(bits) == 1 and 0 < bits[0] < game.W, (type(scene).__name__, u)
+            assert unlike(small(start - 0.002), small(start + 0.002)) < 0.02, type(after).__name__
+            assert unlike(small(start - game.CHANGE - 0.002), small(start - game.CHANGE + 0.002)) < 0.02, type(scene).__name__
+    finally:
+        game.bit.draw = real
+
+
+def test_each_day_has_a_ground_of_its_own() -> None:
+    show = game.Game(demo.week())
+    assert len(set(show.kinds)) == 7 and show.kinds[2] == "meadow"  # Sunday, the quietest
+    assert len(set(game.Game(demo.month()).kinds)) == 4
+    assert grounds.kinds([0, 5, 0]) == ["blossom", "meadow", "sand"] and grounds.kinds([]) == []
+    tops = [bytes(grounds.top(kind).constBits()) for kind in grounds.TOPS]
+    assert len(set(tops)) == len(tops) == len(grounds.KINDS)  # the bricks keep the edge they had
+    grains = [bytes(grounds.grain(kind).constBits()) for kind in ("meadow", *grounds.KINDS)]
+    assert len(set(grains)) == 7 and all(any(one) for one in grains)
+
+
+def test_what_grows_can_be_drawn_and_none_floats_over_the_hole() -> None:
+    assert set(grounds.GROWS) == {"meadow", *grounds.KINDS}
+    for names in grounds.GROWS.values():
+        for name in names:
+            assert set("".join(grounds.THINGS[name])) <= {".", *grounds.INKS} and len({len(row) for row in grounds.THINGS[name]}) == 1, name
+    world = game.Game(demo.week()).world
+    assert world.hole and world.things
+    assert not [x for x, _ in world.things if world.hole[0] - 9 < x < world.hole[1] + 9]
 
 
 def test_what_a_number_means_is_written_large(monkeypatch: pytest.MonkeyPatch) -> None:
