@@ -174,6 +174,7 @@ def test_a_short_message_that_is_mostly_thanks(words):
 
 
 @pytest.mark.parametrize("words", [
+    "Thanks, that is wrong", "thanks for nothing", "thanks, now commit it", "Thanks! Push it", "teşekkürler, devam et", "sağ ol, bunu da düzelt",
     "", "thanks but it is still broken", "Teşekkürler ama hala çalışmıyor", "no thanks", "Thanks, now run all of the tests and push the branch",
     "teşekkürler, şimdi testleri çalıştır", "Can you say thanks?", "harika bir fikir, hemen başla", "great, but the bar is broken", "Now the tests",
     "Sağdaki kutuyu sola al", "add a thank you page to the shop", "Thanks. " + "And then this too. " * 6])

@@ -72,8 +72,11 @@ WITH = some(  # and what goes along with it
     "cok her sey sana size icin bu bunu gercekten tamam evet oldu olmus oldular is isi isin ederim ederiz eder tekrar hepiniz hepinize guzel iyi ya de da ve "
     "arkadaslar ekip team everyone herkese")
 BUT = some("but however still yet not no dont didnt doesnt isnt why how what though although except ama fakat ancak lakin hala degil yok neden niye nasil "
-           "yine olmadi olmamis hata error bug broken bozuk")
-FEW = 14  # words: a longer message says more than thanks
+           "yine olmadi olmamis hata error bug broken bozuk wrong yanlis nothing")
+DO = some("now then next please simdi sonra lutfen commit push merge run go start stop continue add fix remove delete try make do check test write send open "
+          "close update use change commitle pushla calistir basla baslat dur durdur devam ekle duzelt sil dene yap et kontrol yaz gonder ac kapat kullan degistir "
+          "bak gec")  # an order comes with it
+FEW, LEFT = 14, 3  # words: a longer message says more than thanks, and so does one with more of them about something else
 
 
 IN_GIT = re.compile(r"\b(?:commit(?:s|ted)?|merged|landed|pushed)\b[^\n]{0,40}?\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b|"
@@ -102,7 +105,7 @@ def is_thanks(text: str) -> bool:
     """A short message that is mostly thanks, or nothing but praise. "Thanks, but it is still broken" is none."""
     said = fold(text)
     words = re.findall(r"\w+", said.replace("'", ""))
-    if not 0 < len(words) <= FEW or "?" in said or BUT.intersection(words):
+    if not 0 < len(words) <= FEW or "?" in said or (BUT | DO).intersection(words):
         return False
 
     def rest(part: str) -> int:
@@ -110,7 +113,7 @@ def is_thanks(text: str) -> bool:
 
     if (thanks := THANKS.search(said)) is None:
         return WELL.search(said) is not None and not rest(said)
-    return not rest(said[:thanks.start()]) and 2 * rest(said) <= len(words)  # said first, or after a kind word
+    return not rest(said[:thanks.start()]) and rest(said) <= min(LEFT, len(words) // 2)  # said first, or after a kind word
 
 
 def first(text: str) -> str:
