@@ -41,6 +41,12 @@ class Clock:
         return self.at
 
 
+@pytest.fixture(autouse=True)
+def comets(monkeypatch):
+    """The flights of before the bodies of squares (test_desktop_flowing), while they can still be had."""
+    monkeypatch.setenv("TABMANCER_FLOW", "0")
+
+
 @pytest.fixture
 def space(qapp):
     clock = Clock()

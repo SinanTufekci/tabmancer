@@ -720,7 +720,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.frames.timeout.connect(self.on_frame)
         self.unlit = QTimer(self)  # calm: a link lit by a message goes back after LIT_SECONDS
         self.unlit.setSingleShot(True)
-        self.unlit.timeout.connect(self.redraw)
+        self.unlit.timeout.connect(self.put_out)
         self.unsaid = QTimer(self)  # calm, no motion: an answered question's bubble goes
         self.unsaid.setSingleShot(True)
         self.unsaid.timeout.connect(self.redraw)
@@ -3014,7 +3014,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        has_flights = bool(self.flights or self.smoke)
+        has_flights = bool(self.flights or self.smoke or (self.flows is not None and self.flows.going))
         if self.full:  # reshaping: all of it, each frame
             self.draw_under(p, now)
             self.draw_auras(p, now)
@@ -3520,6 +3520,30 @@ class GraphSpace(Flights, Arranged, QWidget):
                       [box.translated(away) for box in others], ways,
                       told=n.live and (n.state not in SAID_STATES or bool(n.activity)), asks=n.live and n.state in ("needs", "asks"), says=says)
 
+    def words_now(self) -> list[QRectF]:
+        """What there is to read in the space, in this widget's pixels: the words, the teams' names and the questions where
+        they were drawn last, moved with the view, and the heads' bars. said_at is another list each time they are drawn
+        anew."""
+        cam, was, full = self.cam, self.said_cam, []
+        for box in (*self.said_at, *self.labels.values(), *(bubble.reach() for bubble in self.bubbles.values())):
+            at = box.center()
+            x, y = was.x + (at.x() - self.width() / 2) / was.s, was.y + (at.y() - self.view_height() / 2) / was.s
+            full.append(box.translated((x - cam.x) * cam.s + self.width() / 2 - at.x(),
+                                       (y - cam.y) * cam.s + self.view_height() / 2 - at.y()))
+        for n in self.space.alive():
+            if n.live and n.context is not None and n.context >= faces.HALF:
+                at, bar = self.to_screen(n.x, n.y), self.bar_box(n, QPointF(0, 0), n.radius)
+                full.append(QRectF(at.x() + bar.left() * cam.s, at.y() + bar.top() * cam.s, bar.width() * cam.s, bar.height() * cam.s))
+        return full
+
+    def taken_now(self) -> list[QRectF]:
+        """All that stands in the space: what there is to read (words_now) and every head."""
+        full = self.words_now()
+        for n in self.space.alive():
+            at, r = self.to_screen(n.x, n.y), (n.radius + 5.0) * self.cam.s
+            full.append(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r))
+        return full
+
     def spot_beside(self, session: str, size: QSize, taken: Collection[QRect] = ()) -> QRect | None:
         """A free place of this size close by a session's head, on the screen, for a guest (Bit): off every head,
         their words and bars, the teams' names, the questions and what else is taken (panels, on the screen too). Its
@@ -3531,18 +3555,8 @@ class GraphSpace(Flights, Arranged, QWidget):
         s, spot, sky = self.cam.s, self.to_screen(n.x, n.y), self.open_sky()
         if not sky.contains(spot):
             return None
-        cam, was, full = self.cam, self.said_cam, []
-        for box in (*self.said_at, *self.labels.values(), *(bubble.reach() for bubble in self.bubbles.values())):
-            at = box.center()  # the view may have moved on since they were drawn
-            x, y = was.x + (at.x() - self.width() / 2) / was.s, was.y + (at.y() - self.view_height() / 2) / was.s
-            full.append(box.translated((x - cam.x) * s + self.width() / 2 - at.x(), (y - cam.y) * s + self.view_height() / 2 - at.y()))
+        full = self.taken_now()
         full += [QRectF(QPointF(self.mapFromGlobal(box.topLeft())), QSizeF(box.size())) for box in taken]
-        for o in self.space.alive():
-            at, r = self.to_screen(o.x, o.y), (o.radius + 5.0) * s
-            full.append(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r))
-            if o.live and o.context is not None and o.context >= faces.HALF:
-                bar = self.bar_box(o, QPointF(0, 0), o.radius)
-                full.append(QRectF(at.x() + bar.left() * s, at.y() + bar.top() * s, bar.width() * s, bar.height() * s))
         w, h, reach = size.width(), size.height(), (n.radius + 5.0) * s
         places = [QRectF(spot.x() + dx * (reach + off + w / 2) - w / 2, spot.y() + dy * (reach + off + h / 2) - h / 2, w, h)
                   for off in GUEST_LIFTS for dx, dy in GUEST_WAYS]
@@ -4018,9 +4032,9 @@ class TeamsSpace(QWidget):
                                rosters_of(snap))
         self.space.set_mail(waiting_mail(snap, members))
         sessions = {n.key: n.session for n in self.space.space.alive()}
-        for a, b in self.messages.new(snap, members):
-            self.space.send(a, b)
-            self.told.emit(sessions.get(a, ""), sessions.get(b, ""))
+        for said in self.messages.said(snap, members):
+            self.space.send(said.a, said.b, said)
+            self.told.emit(sessions.get(said.a, ""), sessions.get(said.b, ""))
         for said in self.answers.new(snap, members):
             self.space.answer(said.key, said.kind, said.words)
         self.none.setVisible(not snap.view.teams)
