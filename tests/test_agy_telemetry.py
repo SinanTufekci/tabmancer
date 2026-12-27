@@ -486,3 +486,17 @@ def test_since_when_an_agy_session_waits_for_you_is_told_only_where_its_records_
         for record in told:
             reader.take(record)
         assert reader.since() == (agy._when(told[-1]["created_at"]) if known else None), told
+
+
+@pytest.mark.parametrize("said, kept", [
+    ("Command exited with code 0.\nCommand output\n[main 1a2b3c4] Mend", True), ("\t\tThe command completed successfully.\nOutput:\nx", True),
+    ("Command exited with code 1.\nCommand output\nCommand exited with code 0.", False), ("The command failed with exit code: 1\nOutput:", False),
+    ("Tool is running as a background task with task id: a/task-1", False), ("", False)])
+def test_a_commit_of_an_agy_session_is_known_by_its_exit_code(written, said, kept):
+    written(_reply(_call("view_file", AbsolutePath="C:/w/a.py"), _call("run_command", CommandLine="git add -A && git commit -m 'Mend'"),
+                   created_at="2026-11-20T10:00:00Z"), {"type": "GENERIC", "status": "DONE", "content": "x"},
+            {"type": "GENERIC", "status": "DONE", "created_at": "2026-11-20T10:00:05Z", "content": f"Created At: x\nCompleted At: y\n{said}"})
+    found = agy._read_transcript(agy.transcript_path(SID))["committed"]
+    assert found == (datetime.fromisoformat("2026-11-20T10:00:00+00:00").astimezone().replace(tzinfo=None) if kept else None)
+    updates = agy._refresh_live_fields(_session())
+    assert updates.get("committed") == found

@@ -32,6 +32,7 @@ from .sessions import (
     _shorten,
     closing_words,
     command_words,
+    commits,
     path_of,
     question_words,
     questions_asked,
@@ -66,6 +67,8 @@ SCRIPT_REPEATS = re.compile(r"\b(?:for|while|setTimeout)\s*\(|\.(?:map|forEach|r
 STILL_RUNS = re.compile(r"\s*Script running with cell ID (\S+)")
 YIELDS = 10.0  # seconds a command runs before its call is back, done or not, where the call does not say
 AT_ONCE = {"apply_patch", *(f"mcp__tabmancer__team_{what}" for what in ("send", "inbox", "status", "who"))}
+SHELLS = ("shell", "shell_command", "exec_command", "local_shell", "container.exec")
+EXITED = re.compile(r"^(?:Exit code:|Process exited with code) (-?\d+)\s*$", re.MULTILINE)  # above a command's output
 SLOW = 5.0  # seconds more a call is given before it counts as stopped to ask you
 
 
@@ -291,7 +294,7 @@ def _tool_action(name: str, args: object) -> str:
         match = PATCHED.search(text)
         leaf = _path_leaf(match.group(1)) if match else ""
         return f"Edit {leaf}" if leaf else "Editing"
-    if low in ("shell", "shell_command", "exec_command", "local_shell", "container.exec"):
+    if low in SHELLS:
         cmd = _cmd_text(parsed.get("command") or parsed.get("cmd") or (args if isinstance(args, str) and not parsed else ""))
         return command_words(cmd)
     if low in ("read_file", "view_file", "cat"):
@@ -444,6 +447,20 @@ class _Scripts:
         return min((at + timedelta(seconds=seconds + SLOW) for at, seconds, _ in self.running.values()), default=None)
 
 
+def _went_well(payload: dict) -> bool:
+    """Whether a command's result says that it ended, and with no error."""
+    code = EXITED.search(_output_text(payload).partition("Output:")[0])
+    return code is not None and code[1] == "0"
+
+
+def _commit_ended(done: dict, at: datetime | None) -> datetime | None:
+    """When a command that is over began, if it made a commit and says that nothing went wrong."""
+    if at is None or done.get("exit_code") != 0 or not commits(_cmd_text(done.get("command"))):
+        return None
+    long = done.get("duration") if isinstance(done.get("duration"), dict) else {}
+    return at - timedelta(seconds=_count(long.get("secs")) + _count(long.get("nanos")) / 1e9)
+
+
 ITEMS = ("CommandExecution", "McpToolCall", "FileChange")  # the items of calls that are over
 
 
@@ -510,6 +527,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     before: dict = {}
     scripts = _Scripts()
     settled: datetime | None = None
+    committing: dict[str, datetime | None] = {}  # git commits with no result yet: call id -> begun
     for record in [*records, {}]:  # one more, for how it stands after the last
         if (live_state, bool(asking)) != stood:
             stood, since = (live_state, bool(asking)), _stamp(before.get("timestamp"))
@@ -528,10 +546,16 @@ def _read_tail(records: list[dict], session: Session) -> None:
                 calls.discard(str(payload.get("call_id")))
                 if scripts.back(payload):
                     settled = _stamp(record.get("timestamp")) or settled
+                begun = committing.pop(str(payload.get("call_id")), None)
+                if begun is not None and _went_well(payload):
+                    session.committed = begun
             if pkind == "function_call_output":
                 asking.pop(str(payload.get("call_id")), None)
             elif pkind == "function_call" and (asked := questions_asked(pname, _arguments(payload))):
                 asking[str(payload.get("call_id"))] = asked
+            elif (pkind == "function_call" and pname in SHELLS and isinstance(given := _arguments(payload), dict)
+                    and commits(_cmd_text(given.get("command") or given.get("cmd")))):
+                committing[str(payload.get("call_id"))] = _stamp(record.get("timestamp"))
             if pname == "apply_patch":
                 text = payload.get("input") or payload.get("arguments") or ""
                 for target in PATCHED.findall(text if isinstance(text, str) else ""):
@@ -614,11 +638,15 @@ def _read_tail(records: list[dict], session: Session) -> None:
                 last_action = act or last_action
                 settled = _stamp(record.get("timestamp")) or settled
                 scripts.done(_stamp(record.get("timestamp")))
+                if item.get("type") == "CommandExecution":
+                    session.committed = _commit_ended(item, _stamp(record.get("timestamp"))) or session.committed
                 for target in changed:
                     files.pop(target, None)
                     files[target] = None
             elif kind in ("exec_command_end", "patch_apply_end", "mcp_tool_call_end", "web_search_end"):
                 live_state, turn_over = "busy", False
+                if kind == "exec_command_end":
+                    session.committed = _commit_ended(payload, _stamp(record.get("timestamp"))) or session.committed
             if kind == "patch_apply_begin" and isinstance(payload.get("changes"), dict):
                 for target in payload["changes"]:
                     if isinstance(target, str) and target:
