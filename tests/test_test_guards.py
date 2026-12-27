@@ -69,3 +69,14 @@ def test_probe_the_openers_without_the_terminal_dashboard(monkeypatch, tmp_path)
 def test_probe_fake_home_without_the_terminal_dashboard(fake_home):
     assert "tabmancer.app" not in sys.modules
     assert shutdowns.recent_shutdowns() == cli.recent_shutdowns() == doctor.recent_shutdowns() == []
+
+
+@pytest.mark.parametrize("argv", [["uv", "tool", "upgrade", "tabmancer"], ["C:/some/where/uv.exe", "--version"],
+                                  ["pipx", "upgrade", "tabmancer"], [sys.executable, "-m", "pip", "--version"], "uv --version"])
+def test_no_test_installs_anything_here(argv):
+    from tabmancer import updates
+
+    for start in (subprocess.run, subprocess.Popen, updates.subprocess.run):
+        with pytest.raises(AssertionError, match="stand in for it"):
+            start(argv)
+    assert subprocess.run([sys.executable, "-c", "print(1)"], capture_output=True, check=True).stdout.strip() == b"1"

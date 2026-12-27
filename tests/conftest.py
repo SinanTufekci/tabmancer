@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -144,9 +145,21 @@ def isolated(monkeypatch, tmp_path):
     def no_rename(session, name):
         raise OSError("no claude calls in tests")
 
+    class NoInstalls(subprocess.Popen):
+        """No test installs, upgrades or takes away anything on this machine: once one that pressed 'Restart now' ran the
+        real `uv tool upgrade tabmancer` (2026-12-27)."""
+
+        def __init__(self, args, *more, **named):
+            said = [args] if isinstance(args, (str, Path)) else list(args)
+            first = Path(str(said[0]).split()[0] if len(said) == 1 else str(said[0])).stem.lower()
+            if first in ("uv", "uvx", "pipx", "pip") or [str(word) for word in said[1:3]] == ["-m", "pip"]:
+                raise AssertionError(f"a test ran {said}: stand in for it")
+            super().__init__(args, *more, **named)
+
     def no_detach(argv, home):
         raise AssertionError("a test started the window on its own: stand in for launch.detach_window")
 
+    monkeypatch.setattr(subprocess, "Popen", NoInstalls)  # run goes through it too
     monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: [])
     monkeypatch.setattr(summarize, "ask", no_model)  # reports fall back
     monkeypatch.setattr(handover, "write_itself", no_resume)
