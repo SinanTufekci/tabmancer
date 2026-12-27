@@ -156,7 +156,7 @@ different one each week, and you never have to pick:
 
 - **The sky.** Your week as Space: a camera flies through your teams, day by day, and draws back until the whole week
   is one picture.
-- **Bit's game.** The week as a level Bit runs through, its days the ground: a bridge built of messages, a gate where you
+- **Bit's game.** The week as a level Bit runs through, its days the ground, each of its own kind from sand to snow: a bridge built of messages, a gate where you
   answer the questions, those who fell in a restart fetched from the pit. `Space` makes Bit jump.
 - **Posters.** Each fact a page of one colour, in letters as large as the page, with your sessions' faces among them.
 - **The card.** Bit brings the week's collector's card: it is turned over, filled in, held against last week's and put in

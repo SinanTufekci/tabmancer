@@ -15,8 +15,10 @@
 - **Three new films for Wrapped: the newspaper, the cassette and the match.** Your week as the front page of *The Weekly Tab*, with the weather by
   how much ran each day and small ads that do not repeat; and as a mixtape whose label Bit writes by hand, your sessions singing
   out of the two speakers; and as a match on television, this week against the last, the score in tokens.
-- **Two of Wrapped's films are drawn finer.** In the sky each day has its own colour, those who worked leave clouds in theirs, and the
+- **Wrapped's first four films are drawn finer.** In the sky each day has its own colour, those who worked leave clouds in theirs, and the
   team is seen from another side each time. On the card each number flies into its row, and the room's light goes from noon to night.
+  In Bit's game each day is its own ground, from sand to snow, everyone has legs to walk on, and the picture runs on from scene to scene
+  where it went dark. On the posters each page has a colour of its own, and the first number is as large as its page.
 - **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
   question turns back once and waits, an answer comes back quicker with a loop, `done` bursts open over the listener, trouble
   comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and leave from the ring round `you`, which comes apart and grows again.
