@@ -1612,3 +1612,19 @@ def test_how_long_one_has_wanted_you_is_told_at_its_head_when_pointed_at(qapp):
     space.hovered = "shop/api"
     assert " · 12m" in under("shop/api") and "waiting" not in under("shop/api")
     space.hovered = None
+
+
+def test_a_first_message_between_two_draws_only_the_lines_again(qapp):
+    space, clock = made(qapp, members())
+    run(space, clock)
+    space.grab()
+    kept = space.cache
+    clock.at += 1.0
+    space.tie("shop/api", "shop/tests", "bus")
+    quick = space.grab().toImage()
+    assert space.cache[0] is not kept[0] and space.cache[1:] == kept[1:]
+    space.cache = None
+    assert space.grab().toImage() == quick  # as if all of it had been drawn
+    space.hovered = "shop/api"
+    space.tie("shop/api", "shop/ui", "bus")  # the one under the pointer has its lines and words lit: all of it
+    assert space.cache is None

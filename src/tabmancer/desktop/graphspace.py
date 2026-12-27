@@ -713,6 +713,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.held: dict[str, tuple[float, float]] = {}  # the heads a drag takes along, each from the pointer
         self.carrying: str | None = None  # the team a drag takes along by its lead or its name
         self.cache: tuple[QPixmap, ...] | None = None  # the still picture: under the auras, over them, over the messages
+        self.new_line = False  # a link more than in it: only the lowest of the three is drawn again
         self.frames = QTimer(self)
         self.frames.setTimerType(Qt.TimerType.PreciseTimer)
         self.frames.setInterval(FRAME_MS)
@@ -1364,7 +1365,10 @@ class GraphSpace(Flights, Arranged, QWidget):
         link = self.space.links.get(k)
         if link is None:
             link = self.space.links[k] = Link(k[0], k[1], kind, self.now() if self.lively() else -math.inf)
-            self.cache = None
+            if self.hovered is None:
+                self.new_line = True
+            else:  # what is lit, and the words at the lines of the one under the pointer
+                self.cache = None
         return link
 
     def lay_again(self) -> None:
@@ -3026,6 +3030,14 @@ class GraphSpace(Flights, Arranged, QWidget):
         if self.cache is None or self.cache[0].devicePixelRatio() != ratio:  # still (messages may fly over it): the picture
             # once, then only where asked; anew on a screen of another scale
             self.cache = tuple(self.layer(draw, now) for draw in (self.draw_under, self.draw_over, self.draw_tops))
+        elif self.new_line:
+            named = self.labels
+            under = self.layer(self.draw_under, now)
+            if self.labels == named:
+                self.cache = under, *self.cache[1:]
+            else:  # a team's name went out of its way: the words under the heads make room for it
+                self.cache = under, self.layer(self.draw_over, now), self.layer(self.draw_tops, now)
+        self.new_line = False
         area = QRectF(event.rect())
         source = QRectF(area.x() * ratio, area.y() * ratio, area.width() * ratio, area.height() * ratio)
         p.drawPixmap(area, self.cache[0], source)
