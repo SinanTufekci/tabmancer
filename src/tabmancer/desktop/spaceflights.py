@@ -594,9 +594,11 @@ class Flights:
         return max(LETTER, LETTER_LEAST / max(0.05, self.cam.s))
 
     def shoot_to_many(self, sessions: list[str], colour: str = "", words: str = "") -> None:
-        """One message of yours to all of these at once."""
-        for nth, session_id in enumerate(sessions):
-            self.shoot_to_session(session_id, colour, words, len(sessions), nth)
+        """One message of yours to all of these at once; those that are not on the map do not count."""
+        here = {n.session for n in self.space.alive()}
+        there = [session_id for session_id in dict.fromkeys(sessions) if session_id and session_id in here]
+        for nth, session_id in enumerate(there):
+            self.shoot_to_session(session_id, colour, words, len(there), nth)
 
     def shoot_to_session(self, session_id: str, colour: str = "", words: str = "", many: int = 1, nth: int = 0) -> bool:
         """Your message to a session, sent from here: it leaves at once. `colour`: its link's when many fly already;

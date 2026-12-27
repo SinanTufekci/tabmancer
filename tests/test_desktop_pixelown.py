@@ -231,6 +231,14 @@ def test_an_answer_that_is_never_seen_leaves_no_bubble_behind(space):
     assert space.answered == {}
 
 
+def test_only_those_on_the_map_share_a_firework(space):
+    space.shoot_to_many(["nowhere", "s2", "s2", "n1"], "", "Stop here")
+    assert [special for _, special in ways(space)] == ["own.many", "own.many.too"]
+    fly(space, 9)
+    space.shoot_to_many(["nowhere", "s2"], "", "Stop here")
+    assert ways(space) == [("shop/api", "own.ring")]
+
+
 @pytest.mark.parametrize("before", [0.0, 0.3])  # seconds: its way not known yet, or on its way
 @pytest.mark.parametrize("then", ["calm", "off", "no specials", "hidden"])
 def test_what_is_changed_while_an_answer_is_on_its_way_leaves_no_bubble(space, then, before):
