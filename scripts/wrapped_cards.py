@@ -23,8 +23,9 @@ from tabmancer.wrapstory import SHOWS
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 GROUND = (9, 10, 13)
 GAP = 16  # between the pictures on the sheet
-FPS, SECONDS = 12, 3.2  # of the moving picture, for each show
-MOMENT = {"sky": 1, "game": 4, "posters": 1, "card": 1}  # the scene of each show that moves in it
+ACROSS, WIDE = 4, 720  # in a row of the sheet, and pixels each; a last row that is not full stands in the middle
+FPS, SECONDS = 12, 2.6  # of the moving picture, for each show
+MOMENT = {"game": 4}  # the scene of a show that moves in it, where it is not the second
 
 
 def of(image) -> Image.Image:
@@ -32,17 +33,22 @@ def of(image) -> Image.Image:
 
 
 def sheet(all_: dict[str, shows.Show]) -> Image.Image:
-    four = [of(pictures.picture(show)).resize((960, 540), Image.Resampling.LANCZOS) for show in all_.values()]
-    out = Image.new("RGB", (960 * 2 + GAP, 540 * 2 + GAP), GROUND)
-    for k, one in enumerate(four):
-        out.paste(one, (k % 2 * (960 + GAP), k // 2 * (540 + GAP)))
+    size = WIDE, WIDE * 9 // 16
+    those = [of(pictures.picture(show)).resize(size, Image.Resampling.LANCZOS) for show in all_.values()]
+    rows = [those[k:k + ACROSS] for k in range(0, len(those), ACROSS)]
+    most = max(map(len, rows))
+    out = Image.new("RGB", (most * (size[0] + GAP) - GAP, len(rows) * (size[1] + GAP) - GAP), GROUND)
+    for y, row in enumerate(rows):
+        left = (most - len(row)) * (size[0] + GAP) // 2
+        for x, one in enumerate(row):
+            out.paste(one, (left + x * (size[0] + GAP), y * (size[1] + GAP)))
     return out
 
 
 def moving(all_: dict[str, shows.Show]) -> list[Image.Image]:
     frames = []
     for key, show in all_.items():
-        k = min(MOMENT[key], len(show.stops) - 1)
+        k = min(MOMENT.get(key, 1), len(show.stops) - 1)
         at = show.stops[k - 1] if k else 0.0
         for n in range(round(FPS * SECONDS)):
             frames.append(of(pictures.still(show, min(at + n / FPS, show.stops[k]), at + n / FPS, 0.5)))
