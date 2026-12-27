@@ -12,8 +12,10 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from tabmancer.desktop import poses, reacts
+# Each of the special ways' modules puts its own answers into THEN when it is loaded: all of them, or this file sees only a part.
+from tabmancer.desktop import pixelheads, pixelown, pixelway, poses, reacts
 
+WAYS = pixelheads, pixelown, pixelway
 AT = reacts.Spot(300.0, 200.0, 14.0)
 MOST = {"x": 0.16, "y": 0.2, "tilt": 9.0, "tall": 0.15, "wide": 0.1, "glad": 0.3, "startled": 0.35, "wonder": 0.3, "hat": 0.3}  # in a sixtieth
 
@@ -48,7 +50,9 @@ def test_no_head_jumps_and_each_is_at_rest_again(kind, key, x):
 
 
 def test_each_kind_is_another():
-    films = {kind: tuple(tuple(round(getattr(q, w), 2) for w in MOST) for q in film("b", heard(kind))[1][140:]) for kind in reacts.THEN}
+    """Two names may share one on purpose (each who gets one word to several leaps); no two answers look the same."""
+    kinds = {then: kind for kind, then in reacts.THEN.items()}
+    films = {kind: tuple(tuple(round(getattr(q, w), 2) for w in MOST) for q in film("b", heard(kind))[1][140:]) for kind in kinds.values()}
     assert len(set(films.values())) == len(films)
 
 
