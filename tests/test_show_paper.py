@@ -148,6 +148,8 @@ def test_one_is_one_and_three_times_is_not_a_percentage():
     assert (one["back"], one["sessions"], one["calls"], one["questions"]) == ("1 session", "1 session", "1 tool call", "1 question")
     assert PW.facts(replace(demo.week(), before=10_000_000))["grown"] == "6 times the tokens of"
     assert PW.facts(demo.week())["grown"] == "52% more tokens than"
+    assert PW.facts(replace(demo.week(), tokens=100, before=10_000_000))["less"] == "99%"
+    assert PW.facts(replace(demo.week(), back=1))["them"] == "it"
     fell = replace(demo.week(), before=100_000_000)
     assert PW.facts(fell)["less"] == "38%" and "grown" not in PW.facts(fell)
     much_the_same = PW.words_of(replace(demo.week(), before=62_000_000), 3).rows[0]
@@ -173,6 +175,56 @@ def test_ads_stay_apart_whatever_is_known_from_week_to_week():
     for k in range(60):
         a, b = (PW.ads_of(PW.facts(one), one.title, k + j) for j, one in enumerate((ones[k * 7 % 6], ones[(k * 11 + 1) % 6])))
         assert not {says for _, says in a} & {says for _, says in b}, k
+
+
+def flat(first: int, most: float = 1.0) -> Story:
+    """All days alike but one, that had a little more."""
+    return replace(demo.week(), steps=tuple(replace(step, tokens=round(1e6 * (most if k == first else 0.97))) for k, step in enumerate(demo.week().steps)))
+
+
+@pytest.mark.parametrize("worst", [0, 3, 6])
+def test_lightning_strikes_once_and_is_over_at_the_stop(worst):
+    show = made("paper")(flat(worst))
+    p_at = lambda moment, now: drawn(lambda p: show._weather(p, moment, now), (1000, 1420))
+    middle = round(0.4 * (40 + 920 / 7 * (worst + 0.5)))
+    white = [m for m in range(260) if p_at(m / 100, 1.0).pixelColor(middle - 22, 357).name() == "#ffffff"]
+    assert 0 < len(white) <= 12 and white == list(range(white[0], white[-1] + 1))  # one flash, a tenth of a second long
+    rest = show.stops[2] - show.SKY
+    assert white[-1] / 100 < rest and 0.24 * worst + papers.STRIKES[1] < rest
+    for now in (1.0, 1.013, 1.026):  # the face does not shake for as long as you look: at rest only the rain falls
+        assert p_at(rest, now).pixelColor(middle - 22, 357).name() == "#59658a"
+
+
+def test_a_flat_week_has_one_storm():
+    show = made("paper")(flat(2))
+    image = drawn(lambda p: show._weather(p, 9.0, 1.0), (1000, 1420))
+    skies = [image.pixelColor(round(0.4 * (40 + 920 / 7 * (k + 0.5))) - 22, 357).name() for k in range(7)]
+    assert skies.count("#59658a") == 1 and skies[2] == "#59658a"
+
+
+def test_long_names_are_told_so_that_they_can_be_read():
+    for name in ("the-quick-brown-fox-jumps-over-the-lazy-dog", "docs"):
+        story = replace(demo.week(), names=True, cast=tuple(replace(f, name=name) for f in demo.week().cast))
+        caption = made("paper")(story)._caption()
+        assert said_wide(caption, 21) <= 1.5 * papers.PHOTO_W and caption.startswith("From the left: ")  # 14 px at the least
+    assert caption.count("docs") == 4
+
+
+def test_a_month_has_no_weeks_number_and_not_one_weekend():
+    month = replace(demo.month(), title="The Weekend Warrior", why="48% of the work at the weekend")
+    said = [PW.words_of(later(month, k), 4) for k in range(12)]
+    assert all(one.number == "Four weeks in one" and "Two days" not in one.deck for one in said)
+    assert any("Two days" in PW.words_of(later(replace(demo.week(), title=month.title, why=month.why), k), 4).deck for k in range(4))
+
+
+def test_what_a_title_says_is_still_understood():
+    """The share and the files are read out of its sentence (wraptell.titled): said in other words, they would fall silent."""
+    calm = replace(demo.week(), back=0, at_once=1, between=0, longest=0, album=())
+    for hours, title, hole in ((wraptell._Hours(night=0.5, timed=1e6), "The Night Owl", "share"), (wraptell._Hours(early=0.5, timed=1e6), "The Early Bird", "share"),
+                               (wraptell._Hours(weekend=0.9, timed=1e6), "The Weekend Warrior", "share"), (wraptell._Hours(files=212), "The Builder", "files")):
+        story = replace(calm, steps=(replace(calm.steps[0], tokens=0), *calm.steps[1:]))
+        told = wraptell.titled(story, hours)
+        assert told[0] == title and hole in PW.facts(replace(story, title=told[0], why=told[1])), told
 
 
 def test_names_are_only_told_when_they_may_be():

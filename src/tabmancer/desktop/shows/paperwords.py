@@ -52,7 +52,7 @@ def facts(story: Story) -> dict[str, str]:
         if story.pair is not None and story.pair[2] > 1:
             out["pair"] = f"{story.pair[2]:,}"
     if story.back:
-        out["back"] = s(story.back, "session")
+        out["back"], out["them"] = s(story.back, "session"), "it" if story.back == 1 else "them"
         out["after_restart" if story.restart else "opened"] = ""
         if story.back_at is not None:
             out["back_at"] = f"{story.back_at:%H:%M}"
@@ -69,12 +69,13 @@ def facts(story: Story) -> dict[str, str]:
         if grown >= 1.1:
             out["grown"] = f"{round(100 * grown - 100)}% more tokens than" if grown < 3 else f"{grown:,.0f} times the tokens of"
         elif grown <= 0.9:
-            out["less"] = f"{max(1, round(100 - 100 * grown))}%"
+            out["less"] = f"{min(99, round(100 - 100 * grown))}%"
     if found := re.match(r"(\d+%) of the work", story.why):
         out["share"] = found[1]
     if found := re.match(r"([\d,]+ files?) edited", story.why):
         out["files"] = found[1]
     if not month:
+        out["one_weekend"] = ""
         out["first_day"], out["last_day"] = _when(story.first, month), _when(story.last, month)
     if any(past.title == story.title for past in story.album):
         out["again"] = ""
@@ -102,7 +103,7 @@ def pick(templates: tuple[str, ...], known: dict[str, str], issue: int) -> str:
 # Under the headline, which is the title the week earned. {after_restart} and the like say nothing: they only have to be so.
 DECKS: dict[str, tuple[str, ...]] = {
     "The Comeback Kid": (
-        "{after_restart}A restart sent them home. {back} came back at {back_at}.",
+        "{after_restart}A restart sent {them} home. {back} came back at {back_at}.",
         "{after_restart}The computer went down, {back} got up again.",
         "{after_restart}Lights out, lights on: {back} back at work.",
         "{after_restart}The restart did not last. Neither did the silence: {back} returned.",
@@ -139,7 +140,7 @@ DECKS: dict[str, tuple[str, ...]] = {
         "{share} of the work fell on the weekend.",
         "Saturday, Sunday, {share} of the work.",
         "The weekend was not off: {share} of the work.",
-        "Two days of weekend, {share} of the work."),
+        "{one_weekend}Two days of weekend, {share} of the work."),
     "The Record Breaker": (
         "{tokens} tokens: no week before it had as many.",
         "The old mark is gone. The new one: {tokens} tokens.",
@@ -180,7 +181,7 @@ CAPTIONS = {"some": ("{n} of the {period}, a minute later. Photo: Bit", "Hold st
             "none": ("The place itself. Photo: Bit", "Nobody in the picture. Photo: Bit", "A fine view, though. Photo: Bit",
                      "The photographer came alone. Photo: Bit")}
 FIGURES = ("IN FIGURES", "BY NUMBERS", "THE COUNT", "IT ADDS UP")
-SKIES = ("THE WEATHER", "SUN AND RAIN", "THE OUTLOOK", "RAIN OR SHINE")
+SKIES = ("THE WEATHER", "SUN AND RAIN", "THE SKY REPORT", "RAIN OR SHINE")
 SKIES_SAY = ("by how much ran each {step}", "the more tokens, the more rain", "storms where the tokens fell",
              "umbrellas for the busy {step}s")
 CRIES = (("HOT OFF", "THE PRESS"), ("READ ALL", "ABOUT IT"), ("PAPER!", "GET A PAPER!"), ("STILL WARM,", "STILL WET"))
@@ -312,7 +313,7 @@ def words_of(story: Story, shown: int) -> Words:
     caption = CAPTIONS["none" if not shown else "one" if shown == 1 else "some"]
     counted = {**known, "step": "week" if month else "day", "n": ("Two", "Three", "Four")[min(shown, 4) - 2]}
     title = pick(DECKS.get(story.title, ()), known, issue) or (f"{story.why}." if story.why else pick(ANY, known, issue))
-    return Words(issue, "THE MONTHLY TAB" if month else "THE WEEKLY TAB", f"No. {story.number}", dates(story),
+    return Words(issue, "THE MONTHLY TAB" if month else "THE WEEKLY TAB", "Four weeks in one" if month else f"No. {story.number}", dates(story),
                  f"Price: {known['tokens']} tokens" if "tokens" in known else "Price: one smile", KICKERS[kind][issue % len(KICKERS[kind])],
                  story.title.upper(), title, pick(caption, counted, issue), FIGURES[issue % len(FIGURES)], rows_of(story, known),
                  SKIES[issue % len(SKIES)], pick(SKIES_SAY, counted, issue + issue // 4), ads_of(known, story.title, issue), CRIES[issue % len(CRIES)])

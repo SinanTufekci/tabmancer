@@ -49,7 +49,7 @@ RED, TEAL, VIOLET, BLUE = "#c8503f", "#2f8f86", "#7a63c4", "#3a6fb0"
 HEADLINES = (RED, BLUE, TEAL, VIOLET, "#b1622a")
 PHOTO_W, PHOTO_H, PHOTO_Y = 590.0, 370.0, 390.0
 SKY_Y, ADS_Y = 808.0, 1156.0
-GLOOM = 0.95  # of the most: a storm
+STRIKES = 0.5, 0.84  # seconds since its day came up: the lightning, once, and over before the scene comes to rest
 
 
 # --- pictures of squares ----------------------------------------------------------------------------------------------------
@@ -349,7 +349,14 @@ class Paper:
 
     def _caption(self) -> str:
         names = [name for k in self.posed if (name := self.story.called(self.story.cast[k]))]
-        return f"From the left: {', '.join(names)}. Photo: Bit" if len(names) > 1 else f"{names[0]}. Photo: Bit" if names else self.words.caption
+        if len(names) < 2:
+            return f"{names[0]}. Photo: Bit" if names else self.words.caption
+        words = f"From the left: {', '.join(names)}. Photo: Bit"
+        for told in range(min(len(names) - 1, 2), 0, -1):  # long names: not all of them, but to be read
+            if said_wide(words, 21) <= 1.2 * PHOTO_W:
+                break
+            words = f"From the left: {', '.join(names[:told])} and {('one', 'two', 'three')[len(names) - told - 1]} more. Photo: Bit"
+        return words
 
     # --- the page ---------------------------------------------------------------------------------------------------------------
 
@@ -434,41 +441,42 @@ class Paper:
         for k, step in enumerate(steps):
             x, u, share = 40 + across * (k + 0.5), t - 0.24 * k, step.tokens / self.most
             half = across / 2 - 2.7
-            storm = share >= GLOOM and u > 0.8 and (u - 0.8) % 1.7 < 0.34
+            worst = k == self.story.best  # one storm, however flat the week was
+            strikes = worst and STRIKES[0] < u < STRIKES[1]
             with held(p):
                 p.setClipRect(QRectF(x - half, 876, 2 * half, 212), Qt.ClipOperation.IntersectClip)
-                sky = "#d8e6ea" if share < 0.15 else "#cfdbe4" if share < 0.45 else "#b9c5d6" if share < 0.7 else "#93a2bd" if share < GLOOM else "#59658a"
-                bright = storm and (u - 0.8) % 1.7 < 0.1
+                sky = "#d8e6ea" if share < 0.15 else "#cfdbe4" if share < 0.45 else "#b9c5d6" if share < 0.7 else "#59658a" if worst else "#93a2bd"
+                bright = strikes and u < STRIKES[0] + 0.1
                 box(p, x - half, 876, 2 * half, 212, blend(PAPER, "#ffffff" if bright else sky, out(u / 0.3)))
                 if u > 0:
-                    self._heaven(p, x, half, u, share, storm, now + k)
+                    self._heaven(p, x, half, u, share, worst, now + k)
             if u <= 0:
                 continue
             one = self.does_most[k]
             if one is not None:
                 if share >= 0.7:
-                    art(p, BROLLY, x + 4, 1010 + 2 * math.sin(now * 2 + k), 7 if share < GLOOM else 7.5, out(u / 0.3))
-                face(p, x - 8 + (2 * math.sin(now * 40) if storm else 0), 1049, 30 * over(min(1.0, u / 0.35)), one, now,
+                    art(p, BROLLY, x + 4, 1010 + 2 * math.sin(now * 2 + k), 7.5 if worst else 7, out(u / 0.3))
+                face(p, x - 8 + (2 * math.sin(u * 40) if strikes else 0), 1049, 30 * over(min(1.0, u / 0.35)), one, now,
                      "idle" if share < 0.15 else "working", glad=1 if 0.15 <= share < 0.45 else 0)
             say(p, x, 1114, step.short if self.month else DAYS[step.first.weekday()][:3], 21, INK, "c")
             if step.tokens:
-                pix(p, x, 1124, human(step.tokens), 3, RED if share >= GLOOM else INK, "c")
+                pix(p, x, 1124, human(step.tokens), 3, RED if worst else INK, "c")
             else:
                 say(p, x, 1143, "a day off" if not self.month else "a week off", 18, SOFT, "c")
 
     @staticmethod
-    def _heaven(p: QPainter, x: float, half: float, u: float, share: float, storm: bool, now: float) -> None:
+    def _heaven(p: QPainter, x: float, half: float, u: float, share: float, worst: bool, now: float) -> None:
         lift = 22 * (1 - over(min(1.0, u / 0.35)))
         if share < 0.45:
             clear = share < 0.15
             art(p, SUN, x - (0 if clear else 20), 923 + lift - (0 if clear else 8), 6.5 if clear else 5)
         if share >= 0.15:
-            art(p, CLOUD, x + 4 * math.sin(now * 1.3), 930 + lift, 6 if share < GLOOM else 7.5, dark=0 if share < 0.7 else 0.22 if share < GLOOM else 0.5)
+            art(p, CLOUD, x + 4 * math.sin(now * 1.3), 930 + lift, 7.5 if worst else 6, dark=0.5 if worst else 0.22 if share >= 0.7 else 0)
         if share >= 0.7:
-            n = round((7 if share < GLOOM else 13) * half / 63)
+            n = round((13 if worst else 7) * half / 63)
             boxes(p, [QRectF(x + (half - 10) * (2 * ((i * 37 + 11) % 100) / 100 - 1), 954 + ((now * 150 + i * 53) % 128), 3, 11) for i in range(n)],
-                  "#3f6fa8" if share < GLOOM else "#cfe0ff")
-        if storm:
+                  "#cfe0ff" if worst else "#3f6fa8")
+        if worst and u > STRIKES[0]:
             art(p, BOLT, x + 20, 974, 7)
 
     def _blank(self, p: QPainter, now: float) -> None:
