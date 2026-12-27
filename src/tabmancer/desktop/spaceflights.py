@@ -8,6 +8,8 @@ Yours is made of squares (spacepixels): your dot goes to pieces, they put a smal
 receiver's head and drop into it. An answer to its question is a tick that drops into the question's bubble
 (answer). Yours are drawn over everything, words too (draw_yours). A receiver out of the open sky, or under a panel:
 the picture stands at the sky's edge nearest to it and drops its way.
+That is so with TABMANCER_FLOW=0, and for answers with motion reduced or special ones off; else all of yours are bodies
+of squares too, and pixelown has how each goes (goes, mark_of, unwound).
 Mail nobody read yet stays as a small letter at its dot (set_mail), in every motion setting. Calm: nothing
 travels: the way of a message lights and its receiver has a still ring for a moment, your picture comes up over the
 head and drops in; no motion: nothing.
