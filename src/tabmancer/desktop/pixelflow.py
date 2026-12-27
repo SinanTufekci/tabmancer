@@ -784,6 +784,8 @@ class Flow:
         """The picture a body is just then."""
         if form.paint is not None:
             return form.paint(t0, Brush(lambda t: place(t)[:2], stand, self.colour, scale, ratio))
+        if not form.pic:
+            return []
         behind = 0.0 if form.lag is None else form.lag * b.lasts
         t = t0 - behind
         late = t - form.stop

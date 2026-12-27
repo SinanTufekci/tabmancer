@@ -27,7 +27,8 @@ MEMBERS = [G.Member("shop", "lead", True, "idle", session="s1"), G.Member("shop"
            G.Member("shop", "ui", session="s3"), G.Member("blog", "lead", True, "idle", session="b1")]
 # What is said for each of them to come: the last of these is the special one.
 SAID = {"done.flag": [("done", {})], "done.cup": [("done", {"kept": True})], "report.train": [("report", {"weight": 1.0})],
-        "answer.puzzle": [("answer", {"fits": True})], "plain.snake": [("plain", {"weight": 0.1})] * pixelway.IN_A_ROW}
+        "answer.puzzle": [("answer", {"fits": True})], "trouble.vermin": [("trouble", {})], "handover.box": [("handover", {})],
+        "plain.snake": [("plain", {"weight": 0.1})] * pixelway.IN_A_ROW}
 
 
 class Clock:
@@ -58,6 +59,13 @@ def fly(space, seconds: float, till_still: bool = False) -> None:
     while space.now.at < end and not (till_still and not space.frames.isActive()):
         space.now.at += 0.016
         space.on_frame()
+
+
+def later(space, seconds: float) -> None:
+    """So much later, without a frame for each moment nothing moves in."""
+    fly(space, 30, till_still=True)
+    assert not space.flows.going
+    space.now.at += seconds
 
 
 def say(space, a: str, b: str, kind: str = "plain", weight: float = 0.35, **more):
@@ -119,7 +127,8 @@ def test_the_listeners_eyes_are_never_covered(space, name, a, b):
 def test_one_that_closes_meanwhile_leaves_nothing_behind(space, name, gone):
     for wait in (0.05, 0.8, 1.9):
         space.set_members(MEMBERS)
-        fly(space, flowing.AGAIN + 30)
+        later(space, flowing.AGAIN)
+        fly(space, 1)
         g = special(space, name)
         fly(space, wait)
         space.set_members([m for m in MEMBERS if m.key != gone])
@@ -133,20 +142,25 @@ def test_one_that_closes_meanwhile_leaves_nothing_behind(space, name, gone):
 
 def test_whatever_is_said_specials_stay_apart_and_all_ends(space):
     rng, heads = random.Random(5), [LEAD, API, UI, BLOG]
-    kinds = ["plain"] * 6 + ["done", "report", "answer", "question", "trouble", "handover"]
+    kinds = ["plain"] * 4 + ["done", "report", "answer", "question", "trouble", "handover"]
     began: dict[tuple[frozenset, str], float] = {}
+    last: dict[str, float] = {}
     seen = set()
-    for _ in range(260):
+    for _ in range(300):
         a, b = rng.sample(heads, 2)
         g = say(space, a, b, rng.choice(kinds), rng.choice([0.1, 0.35, 0.9]), kept=rng.random() < 0.3, fits=rng.random() < 0.5)
         now, pair = space.now.at, frozenset((a, b))
         assert sum(bool(o.special) for o in space.flows.going if {o.a, o.b} == pair) <= 1
         if g is not None and g.special:
             assert g.special.startswith(g.kind + ".") and now - began.get((pair, g.special), -1e9) >= flowing.AGAIN
-            began[pair, g.special] = now
+            assert now - last.get(g.special, -1e9) >= flowing.ANYWHERE
+            began[pair, g.special] = last[g.special] = now
             seen.add(g.special)
-        fly(space, rng.choice([0.0, 0.3, 2.0, 9.0]))
-    assert {"done.flag", "done.cup", "report.train", "answer.puzzle"} <= seen
+        if rng.random() < 0.12:
+            later(space, 400)
+        else:
+            fly(space, rng.choice([0.0, 0.3, 2.0, 5.0]))
+    assert {"done.flag", "done.cup", "report.train", "answer.puzzle", "trouble.vermin", "handover.box"} <= seen
     fly(space, 60)
     assert not space.flows.going
 

@@ -530,7 +530,7 @@ class Crawl(Act):
 
     def next(self, now: float) -> float:
         done, _ = self._step(now)
-        return self.start + Snail.WAKES + (done + 1) * STEP if done + 1 < Snail.STEPS else math.inf
+        return min(self.end, self.start + Snail.WAKES + (done + 1) * STEP if done + 1 < Snail.STEPS else math.inf)
 
     def heads(self, now: float) -> Iterable[str]:
         return (self.asker,) if self.moves(now) else ()
