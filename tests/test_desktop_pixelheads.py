@@ -105,7 +105,7 @@ def test_what_a_busy_one_has_not_read_stands_beside_it_till_it_reads(space):
     for n in range(3):
         letters.append(letter(space, n=n))
         know(space, unread={"shop/api": letters})
-        assert say(space, "shop/lead", "shop/api") == f"waits {n}"
+        assert say(space, "shop/lead", "shop/api") == "waits"
         fly(space, 6)
     stack = space.scenes.stacks["shop/api"]
     assert not space.scenes.busy() and len(stack.lying()) == 3
@@ -135,7 +135,7 @@ def test_more_than_five_are_five_and_a_sign(space):
         know(space, unread={"shop/api": [letter(space, n=n) for n in range(many)]})
         drawn = squares(space, space.scenes.stacks["shop/api"])
         assert drawn == 5 * 12 + (3 if many > 5 else 0)
-    assert say(space, "blog/post", "shop/api") != "waits 5"
+    assert say(space, "blog/post", "shop/api") != "waits"
 
 
 def test_what_waited_at_the_first_look_just_stands(space):

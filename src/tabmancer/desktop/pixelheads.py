@@ -43,6 +43,7 @@ GROUND = QColor(look.GROUND)
 BUSY = ("working", "aside", "needs", "asks")  # in the middle of a turn: what comes waits
 SLEEPS = 600.0  # seconds at rest after which one is tickled awake
 ASKED = 60.0  # seconds a question waits before its snail sets out,
+TELLING = ("waits", "wakes", "runs down", "fetches")  # how things stand: they come whenever it is so (Flows.telling)
 STEP = 25.0  # from one step of it to the next,
 FORGOTTEN = 1800.0  # and after which it is taken off the map
 SNAILS = 5  # at the most, the newest questions'
@@ -944,7 +945,7 @@ class Scenes:
         if n.state == "idle" and now + self.ahead - self.known.rested.get(b, math.inf) > SLEEPS:
             return "wakes", WAKES
         if n.state in BUSY and b in self.stacks and 0 <= (level := self.stacks[b].level(a)) < MOST:
-            return f"waits {level}", WAITS[level]  # each place in the stack is a way of its own
+            return "waits", WAITS[level]
         if one.team and n.team and one.team != n.team:
             return "bridge", BRIDGE
         return None

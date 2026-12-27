@@ -414,6 +414,7 @@ class Flights:
         if self.flows is not None:
             self.flows.scenes.append(self.scenes)
             self.flows.pickers.insert(0, self.scenes.pick)
+            self.flows.telling.update(pixelheads.TELLING)
         self.flights: list[Flight] = []
         self.user_shots: list[UserShot] = []  # yours, on their way or being taken in
         self.answered: dict[str, Answered] = {}  # the questions you answered whose bubbles still stand
