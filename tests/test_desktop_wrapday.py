@@ -22,6 +22,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_desktop_front import read
+from test_desktop_handover import until
 
 from tabmancer import alerts, launch, shutdowns, toast, wrapdays, wrapped
 from tabmancer import demo as made_up
@@ -198,11 +199,11 @@ def test_w_opens_one_window(qapp, window, monkeypatch):
     QApplication.processEvents()
 
 
-def test_it_comes_after_the_tour(window, unasked):
+def test_it_comes_after_the_tour(qapp, window, unasked):
     shown = window()
-    shown._tour = SimpleNamespace(deleteLater=lambda: None)
+    until(qapp, lambda: shown._tour is not None)  # a first start: it opens by itself
     shown.ask_wrapped_day()
     assert not shown.asking_the_day()  # not over it
-    shown._tour_finished()
-    QTest.qWait(800)
-    assert shown.asking_the_day()
+    shown._tour.dismiss()
+    until(qapp, shown.asking_the_day)
+    assert shown._tour is None
