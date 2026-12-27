@@ -273,3 +273,21 @@ def test_on_a_small_map_a_body_is_smaller(space):
         (going,) = space.flows.going
         sides.append(max(q.side for q in (*going.frame.under, *going.frame.over)))
     assert sides[1] < 0.75 * sides[0]
+
+
+def test_many_to_and_fro_do_not_keep_the_last_word_long(space):
+    for i in range(6):
+        a, b = ("shop/lead", "shop/api")[:: 1 if i % 2 else -1]
+        space.send(a, b, Spoken(a, b))
+    going, begin = list(space.flows.going), space.clock.at
+    fly(space, 11)
+    assert going[-1].begun and going[-1].start - begin < 10 and all(a.start < b.start for a, b in pairwise(going))
+
+
+def test_what_waited_while_the_space_was_hidden_is_not_played_late(space):
+    for _ in range(3):
+        space.send("shop/lead", "shop/api")
+    fly(space, 0.1)
+    space.clock.at += 600
+    fly(space, 0.05)
+    assert not space.flows.going

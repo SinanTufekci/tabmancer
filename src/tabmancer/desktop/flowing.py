@@ -28,7 +28,9 @@ AT_ONCE = 14  # messages on their way or waiting for it at the most, and between
 SAME_WAY = 3
 APART = 0.04  # seconds between two that come at once, each with its own words
 BEHIND = 0.35  # and from the tail of one to the breath of the next on the same way
-HEARD = 0.6  # so much of a message is in its listener before what the other says back sets out
+HEARD, IN_HASTE = 0.6, 0.3  # so much of a message is in its listener before what the other says back sets out,
+CROWD = 3  # and so much while this many between the two wait for their turn
+STALE = 20.0  # seconds: what has waited longer (the space was hidden) is not shown any more
 TOGETHER = 0.25  # seconds within which the words of one message to all are handed on
 SMALL = 0.7  # the map smaller than this: a body's squares are of 2 pixels, else it hides the heads
 MADE = 2  # paths worked out in one frame
@@ -129,7 +131,10 @@ class Flows:
         """Whose turn has come: after those before it on the same way, and once what it answers is heard."""
         held = set()
         for i, g in enumerate(self.going):
-            if not g.begun and (now < g.start or any(self.before(e, g, now) for e in self.going[:i] if e.turn != g.turn)):
+            if g.begun:
+                continue
+            haste = sum(not e.begun and {e.a, e.b} == {g.a, g.b} for e in self.going) >= CROWD
+            if now < g.start or any(self.before(e, g, now, IN_HASTE if haste else HEARD) for e in self.going[:i] if e.turn != g.turn):
                 held.add(g.turn)
         for g in self.going:
             if not g.begun and g.turn not in held:
@@ -138,11 +143,11 @@ class Flows:
                     g.start = now
 
     @staticmethod
-    def before(e: Going, g: Going, now: float) -> bool:
+    def before(e: Going, g: Going, now: float, heard: float) -> bool:
         """Whether g has to wait for e, that was said before it."""
         if (e.a, e.b) == (g.a, g.b):
             return not e.begun or now < e.start + pixelflow.passes(e.kind, e.weight) + BEHIND
-        return (e.a, e.b) == (g.b, g.a) and (e.flow is None or e.flow.heard(now) < HEARD)
+        return (e.a, e.b) == (g.b, g.a) and (e.flow is None or e.flow.heard(now) < heard)
 
     def make(self, g: Going) -> None:
         """Its path, over the map as it is now."""
@@ -167,6 +172,7 @@ class Flows:
     def step(self, now: float) -> None:
         """One frame: whose turn it is, paths made for those that begin, those over let go, and where each is."""
         nodes, made, self.at, self.stood = self.space.space.nodes, 0, now, self.stands()
+        self.going = [g for g in self.going if g.begun or now - g.start < STALE]
         self.turns(now)
         for g in self.going:
             to = nodes.get(g.b)
