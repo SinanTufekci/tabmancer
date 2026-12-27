@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
+  question turns back once and waits, an answer comes back quicker with a loop, `done` bursts open over the listener, trouble
+  comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and the fullest.
+  An answer waits until its question is heard.
 - **Space: arrange everything at once.** The new button in the bar down on the right (or `Arrange the space` in the ground's menu,
   or Ctrl+K) opens eight small maps of your own space: a grid, round you, columns, rows, who needs you, by project, the largest in
   the middle, close together. Under the pointer the big map shows one, a click keeps it, and a team's own shape can go with it.
