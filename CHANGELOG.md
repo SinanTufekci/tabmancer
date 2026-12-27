@@ -12,16 +12,21 @@
   On that day a note on the desktop says it is ready, and a click plays it. The films take turns by themselves, and with
   every fourth week your month comes too. Once you watched it, `W` says when the next one comes and asks whether you want to
   see it again. The buttons for the film, `Week` and `Month`, and the keys `T`, `1` and `2` are gone with that.
+- **Two new films for Wrapped: the newspaper and the cassette.** Your week as the front page of *The Weekly Tab*, with the weather by
+  how much ran each day and small ads that do not repeat; and as a mixtape whose label Bit writes by hand, your sessions singing
+  out of the two speakers.
 - **Two of Wrapped's films are drawn finer.** In the sky each day has its own colour, those who worked leave clouds in theirs, and the
   team is seen from another side each time. On the card each number flies into its row, and the room's light goes from noon to night.
 - **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
   question turns back once and waits, an answer comes back quicker with a loop, `done` bursts open over the listener, trouble
-  comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and the fullest.
+  comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and leave from the ring round `you`, which comes apart and grows again.
   An answer waits until its question is heard.
 - **Now and then a message becomes something small on its way**: work that is done a flag, and a cup when it is committed too; a long
   report a train; an answer the piece of a puzzle that fits its question; trouble a bug; work handed over a box that one
   pushes and the other pulls; two who talk back and forth play ping-pong, and three short words in a row are a snake. Not for each
   message: the same one waits ten minutes between the same two. `Settings > Special message animations` turns them off.
+- **Yours have moments of their own.** The answer to a question knocks the `?` out of its bubble and puts a tick there, your OK lifts the
+  barrier it waited at, a word to several bursts over them all, and a thank-you ends in hearts.
 - **The space shows how messages stand.** What a busy session has not read yet is a stack beside it, a question nobody answers has a
   snail on its way back, a message to one at its limit is an hourglass till the limit lifts, one that slept for long is
   tickled awake, two teams lay a bridge for theirs, a word to all is a cell that parts, and the first one to a new team is a flower.

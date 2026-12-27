@@ -158,9 +158,9 @@ status means, every key, writing to a session, background sessions, workspaces) 
   <img src="docs/wrapped-story.png" alt="The same week as a tall picture for a story: the collector's card" width="20%">
 </p>
 
-On the day you choose, your week is a little film, and `W` plays it. There are **four of them and they take turns**: a flight through
-your week's sky, a game Bit runs through, posters in letters as large as the page, and a collector's card for your
-album. You click it on at your own pace. It tells who the week made you (the Conductor, the Night Owl, the Comeback Kid and
+On the day you choose, your week is a little film, and `W` plays it. There are **six of them and they take turns**: a flight through
+your week's sky, a game Bit runs through, posters in letters as large as the page, a collector's card for your
+album, the front page of a newspaper and a mixtape. You click it on at your own pace. It tells who the week made you (the Conductor, the Night Owl, the Comeback Kid and
 nine more), how many sessions worked and how many at once, what they said to each other and to you, and who came back
 after a restart. With every fourth week your month comes too. `S` saves the picture, `V` the film, and `P` takes it to X, Bluesky,
 Threads or Instagram. Nothing is posted until you post it, and the names of your teams and projects stay out unless
@@ -187,7 +187,7 @@ tabmancer wrapped --show --share x   # or bluesky, threads, instagram
 | `h` | hand a session over to a fresh one; on a team, the whole team (twice) |
 | `c` | continue the sessions stopped at a usage limit |
 | `u` | stats; `5` all time, `p` one project |
-| `W` | Wrapped: your finished week as a film; click it on, `2` the last four weeks, `T` another of the four, `S` saves, `P` shares |
+| `W` | Wrapped: your finished week as a film; click it on, `S` saves, `P` shares |
 | `?` | every key, explained; `Enter` runs the one picked (in the window `Ctrl+K` finds one by a few words) |
 
 In the window the menus name every key too, and `Ctrl+K` finds and runs any of them by a few

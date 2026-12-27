@@ -351,8 +351,9 @@ Space shows a message as it goes from one session to another, once tabmancer has
   bursts open over the listener, trouble comes in jerks, and a long report comes as several, nose to tail.
 - **Between two teams**, or between a team and a session of its own, it goes along the line between the two, or, where they have
   none yet, over a dashed one that fades after it. Such a message never pulls the two teams together.
-- **Your own words** are cream and leave from "you", also those you type while the session is still working. An answer to you
-  comes back.
+- **Your own words** are cream and come out of the ring round "you", also those you type while the session is still working. Your
+  answer to a question knocks the `?` out of its bubble and leaves a tick, your OK lifts a barrier, one word to several bursts
+  over them, a thank-you ends in hearts. An answer to you comes back.
 - **One to everyone** is one body that parts, a piece for each member.
 
 Now and then a message becomes something small on its way:

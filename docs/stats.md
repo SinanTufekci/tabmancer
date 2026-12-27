@@ -151,7 +151,7 @@ count stays current every minute at next to no cost.
 ## tabmancer Wrapped
 
 `W` plays your finished week as a little film: the seven days before your day. **Which day that is, Bit asks you once**, after
-the first start; `Settings > Your Wrapped` changes it, or turns it off. There are **four films and they take turns**, so it is a
+the first start; `Settings > Your Wrapped` changes it, or turns it off. There are **six films and they take turns**, so it is a
 different one each week, and you never have to pick:
 
 - **The sky.** Your week as Space: a camera flies through your teams, day by day, and draws back until the whole week
@@ -161,6 +161,10 @@ different one each week, and you never have to pick:
 - **Posters.** Each fact a page of one colour, in letters as large as the page, with your sessions' faces among them.
 - **The card.** Bit brings the week's collector's card: it is turned over, filled in, held against last week's and put in
   your album.
+- **The newspaper.** *The Weekly Tab*, hot off the press: the week's title as its headline, a photo by Bit, the weather by how much
+  ran each day, and small ads.
+- **The cassette.** A mixtape: Bit writes the label by hand, your sessions sing out of the speakers, the days are the equaliser, and
+  a restart eats the tape till Bit winds it back with a pencil.
 
 **You move it on.** A scene plays, stops and waits, alive, till you click (or `Space`, `Enter`, `→`); `←` goes one back, `R`
 starts again.
@@ -218,7 +222,7 @@ tabmancer wrapped                                  # that card, in your Download
 tabmancer wrapped --period month --slide tokens    # one slide of the last 30 days
 tabmancer wrapped --story --gif                    # the tall one, its numbers counting up
 tabmancer wrapped --show                           # the window's picture instead (needs the desktop extra)
-tabmancer wrapped --show card --period month       # of the four weeks, as the card (sky, game, posters)
+tabmancer wrapped --show card --period month       # of the four weeks, as the card (sky, game, posters, paper, cassette)
 tabmancer wrapped --share x                        # or bluesky, threads, instagram
 tabmancer wrapped off                              # none, and no word of it (on again with: on)
 ```
