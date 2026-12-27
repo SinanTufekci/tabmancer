@@ -186,6 +186,8 @@ THEN: dict[str, Callable[[Held, float, float], None]] = {
 # A special way's own (by its name): what its listener does once it is in, in place of its kind's; and what either of the two
 # does by the message's clock, on top of the rest: (the pose, the message, whether this one is its listener, now).
 ALSO: dict[str, Callable[[Held, Heard, bool, float], None]] = {}
+# The same, in place of everything else, for both from the message's start till a while after it.
+WHOLE: dict[str, Callable[[Held, Heard, bool, float], None]] = {}
 LONGEST = 0.9  # seconds a breath takes at the most: a way that is built first (a bridge) is begun long before
 
 
@@ -231,9 +233,10 @@ class Talk:
                 continue
             h = self.known.get(g)
             if h is None:
-                flow, first, last = g.flow, g.flow.bodies[0], g.flow.bodies[-1]
-                h = Heard(g.a, g.b, g.kind, g.turn, max(flow.start, flow.leaves - LONGEST), flow.leaves, flow.start + last.out + last.path.out + last.lasts,
-                          flow.start + first.out + first.path.seconds - first.path.into, flow.start + last.end - 0.5 * last.path.into,
+                flow, last = g.flow, g.flow.bodies[-1]
+                h = Heard(g.a, g.b, g.kind, g.turn, flow.start if g.special in WHOLE else max(flow.start, flow.leaves - LONGEST), flow.leaves,
+                          flow.start + last.out + last.path.out + last.lasts, flow.lands,
+                          getattr(flow, "taken", flow.start + last.end - 0.5 * last.path.into),
                           flow.toward, flow.whence, not g.special.startswith(OUTSIDE),
                           special=g.special)
                 self.all.append(h)
@@ -252,24 +255,32 @@ class Talk:
         self.all = [h for h in self.all if not h.gone and now < max(h.heard, h.told) + AFTER]
 
     def of(self, key: str, now: float) -> list[Heard]:
-        return [h for h in self.all if h.start < now and (key == h.a and now < h.told + AFTER or key == h.b and h.inside and self.sees(h) < now < h.heard + AFTER
-                                                          or key == h.b and not h.inside and self.sees(h) < now < h.lands + 0.5)]
+        return [h for h in self.all if key == h.a and h.start < now < self.till(h) or key == h.b and self.sees(h) < now < self.over(h)]
 
     def heads(self, now: float) -> set[str]:
         """Those that do something about one just now."""
         out: set[str] = set()
         for h in self.all:
-            if h.start < now:
-                if now < h.told + AFTER:
-                    out.add(h.a)
-                if self.sees(h) < now < (h.heard + AFTER if h.inside else h.lands + 0.5):
-                    out.add(h.b)
+            if h.start < now < self.till(h):
+                out.add(h.a)
+            if self.sees(h) < now < self.over(h):
+                out.add(h.b)
         return out
+
+    @staticmethod
+    def till(h: Heard) -> float:
+        """How long its speaker feels it,"""
+        return (h.heard if h.special in WHOLE else h.told) + AFTER
+
+    @staticmethod
+    def over(h: Heard) -> float:
+        """and its listener."""
+        return h.heard + AFTER if h.inside or h.special in WHOLE else h.lands + 0.5
 
     @staticmethod
     def sees(h: Heard) -> float:
         """From when on its listener knows of it: half way."""
-        return h.leaves + (h.lands - h.leaves) / 2
+        return h.start if h.special in WHOLE else h.leaves + (h.lands - h.leaves) / 2
 
 
 class Spot(NamedTuple):
@@ -284,7 +295,9 @@ def react(q: Held, key: str, state: str, at: Spot, heard: Iterable[Heard], now: 
     """What a head's messages do to it."""
     told: set[int] = set()
     for h in heard:
-        if h.a != key:
+        if h.special in WHOLE:
+            WHOLE[h.special](q, h, h.a != key, now)
+        elif h.a != key:
             _hears(q, h, state, at, now)
         elif h.turn not in told:  # said to several at once: one breath
             told.add(h.turn)

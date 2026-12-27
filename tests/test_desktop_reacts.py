@@ -65,3 +65,14 @@ def test_a_special_way_brings_its_own_answer(monkeypatch):
     film("a", heard("plain", special="plain.odd"))
     film("b", heard("plain", special="plain.odd"))
     assert {*called} == {"then", True, False}
+
+
+def test_a_special_way_may_have_both_heads_to_itself(monkeypatch):
+    called = []
+    monkeypatch.setitem(reacts.WHOLE, "plain.odd", lambda q, h, listener, now: called.append(listener))
+    h = heard("plain", special="plain.odd", inside=False)
+    assert all(q.tall == 1 and q.woken == 0 for key in "ab" for q in film(key, h)[1]) and {*called} == {True, False}
+    talk = reacts.Talk()
+    talk.all = [h]
+    assert [talk.heads(at) for at in (-0.1, 0.1, h.heard + 2.9, h.heard + 3.1)] == [set(), {"a", "b"}, {"a", "b"}, set()]
+    assert talk.of("b", 0.1) == [h]
