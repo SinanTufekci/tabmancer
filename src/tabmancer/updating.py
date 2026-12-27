@@ -11,7 +11,6 @@ The window closes its own way after that, and opens again as the last thing it d
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import shutil
 import subprocess
@@ -64,7 +63,7 @@ class Progress:
 
 def aside() -> bool:
     """Whether the new version can be got ready aside: installed with uv, and uv is there."""
-    return updates.upgrade_command() == "uv tool upgrade tabmancer" and shutil.which("uv") is not None
+    return updates.upgrade_command() == "uv tool upgrade tabmancer" and updates.uv() is not None
 
 
 def tidy() -> None:
@@ -196,8 +195,8 @@ class Updater:
 
         named = extras.requirement()
         here = config_dir() / FOLDER
-        env = {**os.environ, "UV_TOOL_DIR": str(here / "tools"), "UV_TOOL_BIN_DIR": str(here / "bin")}
-        argv = ["uv", "tool", "install", "--force", "--python", getattr(sys, "_base_executable", "") or sys.executable,
+        env = {**updates.uv_env(), "UV_TOOL_DIR": str(here / "tools"), "UV_TOOL_BIN_DIR": str(here / "bin")}
+        argv = [updates.uv() or "uv", "tool", "install", "--force", "--python", getattr(sys, "_base_executable", "") or sys.executable,
                 f"tabmancer{f'[{named}]' if named else ''}=={self.progress.version}"]
         said = ""
         try:

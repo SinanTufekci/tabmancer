@@ -1,0 +1,218 @@
+; tabmancer's setup for Windows. Build it with packaging/windows/build.py, which hands over VERSION, UV (a uv.exe), ART
+; (side.bmp, head.bmp, setup.ico from scripts/setup_art.py), LICENSES and OUT.
+;
+; It carries uv alone and lets it fetch the rest (a Python, Qt, tabmancer from PyPI) into $INSTDIR: tools, bin, python and
+; cache. So the window's own update works as in any uv install, and nothing of a uv or a Python you have is touched.
+; No administrator: it is yours alone. The PATH and the Start menu are winsetup.py's: a string here ends at 1024 letters.
+;
+; Silent: tabmancer-setup.exe /S [/D=C:\a\folder]. For a try (tests): TABMANCER_SETUP_KEY, a registry key under
+; HKEY_CURRENT_USER to use instead of your own, TABMANCER_SHORTCUT_DIR for the shortcuts, TABMANCER_SETUP_FROM, what uv is
+; asked for instead of the version on PyPI.
+
+Unicode true
+!include MUI2.nsh
+!include LogicLib.nsh
+!include WinVer.nsh
+!include x64.nsh
+
+Name "tabmancer"
+OutFile "${OUT}"
+InstallDir "$LOCALAPPDATA\Programs\tabmancer"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+ManifestDPIAware true
+BrandingText "tabmancer ${VERSION}"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey ProductName "tabmancer"
+VIAddVersionKey ProductVersion "${VERSION}"
+VIAddVersionKey FileVersion "${VERSION}"
+VIAddVersionKey FileDescription "tabmancer setup"
+VIAddVersionKey LegalCopyright "Apache-2.0"
+
+!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\tabmancer"
+!define PYTHON "$INSTDIR\tools\tabmancer\Scripts\python.exe"
+!define PBS_MARQUEE 0x08
+
+!define MUI_ICON "${ART}\setup.ico"
+!define MUI_UNICON "${ART}\setup.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${ART}\side.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH AspectFitHeight
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "${ART}\side.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP_STRETCH AspectFitHeight
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "${ART}\head.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "${ART}\head.bmp"
+!define MUI_HEADERIMAGE_BITMAP_STRETCH AspectFitHeight
+!define MUI_HEADERIMAGE_UNBITMAP_STRETCH AspectFitHeight
+!define MUI_BGCOLOR 09090B
+!define MUI_TEXTCOLOR E4E4E7
+!define MUI_ABORTWARNING
+
+!define MUI_WELCOMEPAGE_TITLE "tabmancer ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "All your coding agents in one window.$\r$\n$\r$\nThis puts tabmancer on this computer, for you alone. It fetches about 130 MB: tabmancer, a Python of its own and the window's parts (Qt).$\r$\n$\r$\nYour sessions stay where they are. You need Claude Code, Codex or Antigravity for there to be any."
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TITLE "tabmancer is here"
+!define MUI_FINISHPAGE_TEXT "It is in the Start menu. It says when a newer version is out, and one press updates it."
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Open tabmancer"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenIt
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Var Key   ; where it writes in the registry: your own, or a try's
+Var From  ; what uv installs
+
+!macro SayIn NAME VALUE
+  System::Call 'kernel32::SetEnvironmentVariable(t "${NAME}", t "${VALUE}")i.r0'
+!macroend
+
+; uv stays inside $INSTDIR: the same names as winsetup.env.
+!macro UvInside
+  !insertmacro SayIn UV_TOOL_DIR "$INSTDIR\tools"
+  !insertmacro SayIn UV_TOOL_BIN_DIR "$INSTDIR\bin"
+  !insertmacro SayIn UV_PYTHON_INSTALL_DIR "$INSTDIR\python"
+  !insertmacro SayIn UV_CACHE_DIR "$INSTDIR\cache"
+  !insertmacro SayIn UV_PYTHON_PREFERENCE "only-managed"
+  !insertmacro SayIn UV_PYTHON_INSTALL_REGISTRY "0"
+  !insertmacro SayIn PYTHONUTF8 "1"
+!macroend
+
+!macro FindKey
+  ReadEnvStr $Key TABMANCER_SETUP_KEY
+  ${If} $Key == ""
+    StrCpy $Key "${UNINSTALL}"
+  ${Else}
+    StrCpy $Key "$Key\Uninstall"
+  ${EndIf}
+!macroend
+
+; A folder with a running program in it cannot be renamed: so this says whether tabmancer runs, and which programs these
+; are does not matter (the window, a session's `team listen`).
+!macro WaitTillClosed UN
+Function ${UN}WaitTillClosed
+  again:
+  ${IfNot} ${FileExists} "$INSTDIR\tools\*.*"
+    Return
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\tools" "$INSTDIR\tools.try"
+  ${If} ${Errors}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "tabmancer is running.$\r$\n$\r$\nQuit it (right-click Bit by the clock, then Quit tabmancer) and close your teams' tabs. Then press Retry." /SD IDCANCEL IDRETRY again
+    SetErrorLevel 3
+    Quit
+  ${EndIf}
+  Rename "$INSTDIR\tools.try" "$INSTDIR\tools"
+FunctionEnd
+!macroend
+!insertmacro WaitTillClosed ""
+!insertmacro WaitTillClosed "un."
+
+Function .onInit
+  ${IfNot} ${AtLeastWin10}
+  ${OrIfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "tabmancer needs Windows 10 or later, 64-bit." /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  !insertmacro FindKey
+  ReadEnvStr $From TABMANCER_SETUP_FROM
+  ${If} $From == ""
+    StrCpy $From "tabmancer[desktop,terminal]>=${VERSION}"
+  ${EndIf}
+  ${If} ${FileExists} "$APPDATA\uv\tools\tabmancer\uv-receipt.toml"
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "tabmancer is on this computer already, installed from a terminal. It updates itself, so you do not need this setup.$\r$\n$\r$\nPut a second one beside it anyway?" /SD IDYES IDYES beside
+    SetErrorLevel 1
+    Quit
+    beside:
+  ${EndIf}
+FunctionEnd
+
+Section "tabmancer"
+  Call WaitTillClosed
+  SetOutPath "$INSTDIR"
+  SetOverwrite on
+  File "/oname=uv.exe" "${UV}"
+  File "${ART}\setup.ico"
+  File /r "${LICENSES}"
+  !insertmacro UvInside
+
+  ${IfNot} ${Silent}
+    FindWindow $1 "#32770" "" $HWNDPARENT
+    GetDlgItem $1 $1 1004
+    System::Call 'user32::GetWindowLong(p r1, i -16)i.r2'
+    IntOp $2 $2 | ${PBS_MARQUEE}
+    System::Call 'user32::SetWindowLong(p r1, i -16, i r2)i'
+    SendMessage $1 ${PBM_SETMARQUEE} 1 30
+  ${EndIf}
+  DetailPrint "Fetching tabmancer, its Python and the window's parts. This takes a few minutes the first time."
+  nsExec::ExecToLog '"$INSTDIR\uv.exe" tool install --force --python 3.13 "$From"'
+  Pop $0
+  ${IfNot} ${Silent}
+    SendMessage $1 ${PBM_SETMARQUEE} 0 0
+    IntOp $2 $2 ^ ${PBS_MARQUEE}
+    System::Call 'user32::SetWindowLong(p r1, i -16, i r2)i'
+  ${EndIf}
+  ${If} $0 != 0
+    SetDetailsView show
+    DetailPrint "It did not work: the lines above say why."
+    MessageBox MB_OK|MB_ICONSTOP "tabmancer could not be fetched. Are you online?$\r$\n$\r$\nThe list behind this says what went wrong. You can start this setup again at any time." /SD IDOK
+    SetErrorLevel 4
+    Abort
+  ${EndIf}
+
+  DetailPrint "Putting it in the Start menu..."
+  nsExec::ExecToLog '"${PYTHON}" -m tabmancer.winsetup made'
+  Pop $0
+  ${If} $0 != 0
+    SetDetailsView show
+    MessageBox MB_OK|MB_ICONSTOP "tabmancer is there, but it does not start. The list behind this says why." /SD IDOK
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteRegStr HKCU "$Key" "DisplayName" "tabmancer"
+  WriteRegStr HKCU "$Key" "DisplayIcon" "$INSTDIR\setup.ico"
+  WriteRegStr HKCU "$Key" "Publisher" "tabmancer (open source)"
+  WriteRegStr HKCU "$Key" "URLInfoAbout" "https://github.com/SinanTufekci/tabmancer"
+  WriteRegStr HKCU "$Key" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "$Key" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "$Key" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKCU "$Key" "NoModify" 1
+  WriteRegDWORD HKCU "$Key" "NoRepair" 1
+  WriteRegDWORD HKCU "$Key" "EstimatedSize" 620000
+SectionEnd
+
+; By way of the desktop, which has the new PATH already; this setup and what it starts have the old one.
+Function OpenIt
+  Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\tabmancer.lnk"'
+FunctionEnd
+
+Function un.onInit
+  !insertmacro FindKey
+FunctionEnd
+
+Section "Uninstall"
+  Call un.WaitTillClosed
+  DetailPrint "Taking it off your PATH and out of the Start menu..."
+  nsExec::ExecToLog '"${PYTHON}" -m tabmancer.winsetup leaving'
+  Pop $0
+  ; By name: were anything of yours in this folder, it would stay.
+  RMDir /r "$INSTDIR\tools"
+  RMDir /r "$INSTDIR\bin"
+  RMDir /r "$INSTDIR\python"
+  RMDir /r "$INSTDIR\cache"
+  RMDir /r "$INSTDIR\licenses"
+  Delete "$INSTDIR\uv.exe"
+  Delete "$INSTDIR\setup.ico"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "$Key"
+  DetailPrint "Gone. Your sessions, your teams and tabmancer's settings ($APPDATA\tabmancer) are still there."
+  SetDetailsView show
+SectionEnd

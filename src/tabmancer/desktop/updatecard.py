@@ -77,6 +77,9 @@ def telling(now: updating.Progress, command: str, *, open_news: bool = False, ca
     if now.stage == "restarting":
         return Telling("Restarting", "The window comes back by itself.")
     if now.stage == "failed":
+        if now.touched and now.command.startswith("https:"):  # the Windows setup's: no command, the setup again
+            return Telling(f"{version} could not be put in place", "This one still runs. Get the setup, quit tabmancer and run it.",
+                           now.why, buttons=("Get the setup", "Later"))
         if now.touched:
             return Telling(f"{version} could not be put in place", "This one still runs. To do it by hand, close it and run:",
                            now.why, now.command, buttons=("Copy", "Later"))
@@ -463,6 +466,8 @@ class UpdateCard(QWidget):
             button = self.buttons["Copy"]
             button.setText("Copied")
             QTimer.singleShot(1600, button, lambda: button.setText("Copy"))
+        elif name == "Get the setup":
+            webbrowser.open(self.now.command)
         elif name == "What is new":
             if self.now.news:
                 self.open_news = not self.open_news
