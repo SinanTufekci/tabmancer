@@ -24,6 +24,7 @@ from .sessions import (
     Exit,
     Session,
     Status,
+    _asked,
     _glob,
     _parse_lines,
     _path_leaf,
@@ -617,7 +618,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
         if kind in CALL_EVENTS:
             (calls.add if kind.endswith("_begin") else calls.discard)(str(payload.get("call_id")))
         if message and message[0] == "user":
-            session.last_prompt, session.prompt_picture = _shorten(message[1], 300), _with_picture(record)
+            _asked(session, message[1], _with_picture(record), _stamp(record.get("timestamp")))
             status, worked = Status.UNANSWERED, False
             live_state, turn_over, last_action = "busy", False, ""
         elif kind == "task_started":

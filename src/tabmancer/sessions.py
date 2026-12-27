@@ -29,7 +29,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 20  # bump when Session or the parser changes shape (20: whether your last prompt had a picture; 19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 20  # bump when Session or the parser changes shape (20: your last prompt's picture, length and time; 19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -124,6 +124,8 @@ class Session:
     first_prompt: str = ""
     last_prompt: str = ""
     prompt_picture: bool = False  # that prompt came with a picture: only that, not which
+    prompt_letters: int = 0  # how long it was before it was cut (0: not known)
+    prompt_at: datetime | None = None  # when you gave it, where its record says so
     last_reply: str = ""
     closing: str = ""  # what that reply comes to in one sentence: the question it ends with, else its first (closing_words)
     git_branch: str = ""
@@ -675,6 +677,11 @@ def _shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def letters(text: str) -> int:
+    """How long a text is that _shorten may cut."""
+    return len(" ".join(text.split()))
+
+
 def read_session(path: Path, strict: bool = False, follow: bool = False) -> Session | None:
     """Summarise one transcript. None if it holds no real prompt (nothing to resume), or (unless
     strict, when the error is raised) when it cannot be read.
@@ -1073,6 +1080,12 @@ def _stamp(record: dict) -> datetime | None:
         return None
 
 
+def _asked(session: Session, text: str, picture: bool, at: datetime | None) -> None:
+    """Your last prompt, and what is known of it."""
+    session.last_prompt = _shorten(text, 300)
+    session.prompt_picture, session.prompt_letters, session.prompt_at = picture, letters(text), at
+
+
 def _read_tail(f, size: int, session: Session) -> tuple[_Tail, int]:
     """The session's state from the end of its transcript, and how far that read went (the end of
     its last whole line)."""
@@ -1111,8 +1124,8 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
         elif kind == "last-prompt":
             tail.last_prompt_record = record
         elif kind == "attachment":
-            if typed := _shorten(typed_mid_turn(record), 300):
-                session.last_prompt, session.prompt_picture = typed, with_picture(record)
+            if typed := typed_mid_turn(record):
+                _asked(session, typed, with_picture(record), _stamp(record))
         elif kind == "cost-state":
             tail.last_cost, tail.cost_state = i, record
         elif kind in ("mode", "permission-mode"):
@@ -1181,7 +1194,7 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                             tail.files.pop(target, None)
                             tail.files[target] = None
             elif _is_real_prompt(record):
-                session.last_prompt, session.prompt_picture = _shorten(_text(content), 300), with_picture(record)
+                _asked(session, _text(content), with_picture(record), _stamp(record))
                 session.last_action = ""
                 tail.calls.clear()
             else:
@@ -1460,6 +1473,7 @@ def _to_cache(session: Session | None) -> dict | None:
                 since=session.since.isoformat() if session.since else None,
                 due=session.due.isoformat() if session.due else None,
                 committed=session.committed.isoformat() if session.committed else None,
+                prompt_at=session.prompt_at.isoformat() if session.prompt_at else None,
                 settled=session.settled.isoformat() if session.settled else None)
 
 
@@ -1473,6 +1487,7 @@ def _from_cache(data: dict) -> Session:
         since=datetime.fromisoformat(data["since"]) if data.get("since") else None,
         due=datetime.fromisoformat(data["due"]) if data.get("due") else None,
         committed=datetime.fromisoformat(data["committed"]) if data.get("committed") else None,
+        prompt_at=datetime.fromisoformat(data["prompt_at"]) if data.get("prompt_at") else None,
         settled=datetime.fromisoformat(data["settled"]) if data.get("settled") else None))
 
 

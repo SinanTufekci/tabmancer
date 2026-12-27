@@ -806,5 +806,7 @@ def test_a_commit_of_a_codex_session_is_known_by_its_exit_code(home):
 def test_whether_your_last_words_to_codex_came_with_a_picture(home, message, has):
     kept = codex.read(rollout(home, [meta(), at(0, "event_msg", {"type": "user_message", "message": "go"}), at(3, "event_msg", message)]))
     assert (kept.last_prompt, kept.prompt_picture) == ("like this", has) and "a.png" not in repr(kept)
+    when = datetime.fromisoformat("2026-12-02T10:00:03+00:00").astimezone().replace(tzinfo=None)
+    assert (kept.prompt_letters, kept.prompt_at) == (9, when)
     after = at(5, "event_msg", {"type": "user_message", "message": "go on"})
     assert not codex.read(rollout(home, [meta(), at(3, "event_msg", message), after])).prompt_picture

@@ -509,6 +509,8 @@ def test_whether_your_last_words_to_agy_came_with_a_picture(written, media, has)
     written({**said, "media": media} if media is not None else said)
     path = agy.transcript_path(SID)
     assert [event["picture"] for event in agy.user_events(path)] == [has]
-    assert agy._refresh_live_fields(_session()).get("prompt_picture", False) is has
+    fresh = agy._refresh_live_fields(_session())
+    when = datetime.fromisoformat("2026-11-20T10:00:00+00:00").astimezone().replace(tzinfo=None)
+    assert (fresh.get("prompt_picture", False), fresh["prompt_letters"], fresh["prompt_at"]) == (has, 9, when)
     written({**said, "media": [{"mime_type": "image/png", "uri": "x"}]}, {**said, "content": "go on"})
     assert agy._read_transcript(path)["picture"] is False
