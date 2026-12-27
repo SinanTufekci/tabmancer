@@ -21,7 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from test_desktop_front import HOUR, read
+from test_desktop_front import read
 
 from tabmancer import alerts, launch, shutdowns, toast, wrapdays, wrapped
 from tabmancer import demo as made_up
@@ -31,6 +31,7 @@ from tabmancer.desktop.shows import demo
 from tabmancer.desktop.wrapped import WrappedDialog
 from tabmancer.wrapstory import MONTH, WEEK
 
+HOUR = 3_600_000  # a poll timer this slow never reads by itself in a test: read() does
 real_asked = wrapdays.asked  # the tests' own setup turns it off
 
 

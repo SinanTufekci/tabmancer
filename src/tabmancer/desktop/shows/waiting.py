@@ -151,7 +151,7 @@ def paint(p: QPainter, now: float, words: str, more: str = "", mood: str = READI
     else:
         scene.alone(p, now, mood)
     if sign:
-        px.board(p, 206, 108, sign, 16)
+        px.board(p, 215, 109, sign, 16)
     scene.words(p, words, more)
     if now < 0.35:  # out of the dark
         tone = QColor(DARK)

@@ -1253,9 +1253,9 @@ class MainWindow(QMainWindow):
             one = QAction(wrapday.NOT if day is None else f"On {wrapstory.DAYS[day]}s", self)
             one.setCheckable(True)
             one.setData(day)
-            one.triggered.connect(lambda _=False, day=day: self.set_wrapped_day(day))
             self.wrapped_days.addAction(one)
             coming.addAction(one)
+        self.wrapped_days.triggered.connect(self.wrapped_day_picked)  # no lambda: it would hold a closed window
         coming.aboutToShow.connect(self.check_wrapped_day)
         shortcut = QAction(SHORTCUT, self)
         windows = shortcut_offered()
@@ -4316,7 +4316,7 @@ class MainWindow(QMainWindow):
         bit = self.pet.way != "away"
         card = self._day_card = wrapday.DayCard(self, moves=teamgraph.motion() == "full", bit=bit)
         card.picked.connect(self.set_wrapped_day)
-        card.closed.connect(lambda: self.set_wrapped_day(wrapdays.FRIDAY))
+        card.closed.connect(self.day_card_closed)
         if bit:
             self.pet.lend("wrapped day")  # one Bit: it asks
         self.place_update_card()
@@ -4343,6 +4343,12 @@ class MainWindow(QMainWindow):
             self.say("Your Wrapped is not announced any more. W shows it all the same.", 7)
         else:
             self.say(f"Your Wrapped comes on {wrapstory.DAYS[day]}s: the next one {wrapdays.on(wrapdays.coming(today), today)}.", 7)
+
+    def wrapped_day_picked(self, one: QAction) -> None:
+        self.set_wrapped_day(one.data())
+
+    def day_card_closed(self) -> None:
+        self.set_wrapped_day(wrapdays.FRIDAY)
 
     def check_wrapped_day(self) -> None:
         day = wrapdays.days().day if wrapped.enabled() else None
