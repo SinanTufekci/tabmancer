@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A setup for Windows: `tabmancer-setup.exe`.** No terminal, no Python and no administrator needed. It puts tabmancer into a folder
+  of its own and into the Start menu, and Windows' Settings > Apps takes it away again. It is not signed yet, so Windows may say
+  "unknown publisher".
+- **One press updates.** `Update` gets the new version ready, tries it and puts it in place, and the window comes back by itself: no
+  `Restart now` in between and no command to type. With a form open, words half typed or a handover on its way it waits for that first.
+  A newer version is told on your desktop too, and a click on that note updates.
 - **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
   question turns back once and waits, an answer comes back quicker with a loop, `done` bursts open over the listener, trouble
   comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and the fullest.

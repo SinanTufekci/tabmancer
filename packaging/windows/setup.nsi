@@ -58,6 +58,7 @@ VIAddVersionKey LegalCopyright "Apache-2.0"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open tabmancer"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenIt
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW LightTick
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -159,7 +160,7 @@ Section "tabmancer"
     System::Call 'user32::SetWindowLong(p r1, i -16, i r2)i'
     SendMessage $1 ${PBM_SETMARQUEE} 1 30
   ${EndIf}
-  DetailPrint "Fetching tabmancer, its Python and the window's parts. This takes a few minutes the first time."
+  DetailPrint "Fetching tabmancer. This can take a few minutes."
   nsExec::ExecToLog '"$INSTDIR\uv.exe" tool install --force --python 3.13 "$From"'
   Pop $0
   ${If} $0 != 0
@@ -206,6 +207,12 @@ Section "tabmancer"
   WriteRegDWORD HKCU "$Key" "NoRepair" 1
   WriteRegDWORD HKCU "$Key" "EstimatedSize" 350000
 SectionEnd
+
+; Windows' own look for a tick box has no say in the colour of its words: black on this ground.
+Function LightTick
+  System::Call 'uxtheme::SetWindowTheme(p $mui.FinishPage.Run, w " ", w " ")'
+  SetCtlColors $mui.FinishPage.Run ${MUI_TEXTCOLOR} ${MUI_BGCOLOR}
+FunctionEnd
 
 ; By way of the desktop, which has the new PATH already; this setup and what it starts have the old one.
 Function OpenIt
