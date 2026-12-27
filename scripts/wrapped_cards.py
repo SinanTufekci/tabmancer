@@ -25,7 +25,7 @@ GROUND = (9, 10, 13)
 GAP = 16  # between the pictures on the sheet
 ACROSS, WIDE = 4, 720  # in a row of the sheet, and pixels each; a last row that is not full stands in the middle
 FPS, SECONDS = 12, 2.6  # of the moving picture, for each show
-MOMENT = {"game": 4}  # the scene of a show that moves in it, where it is not the second
+MOMENT = {"game": 4, "match": 2}  # the scene of a show that moves in it, where it is not the second
 
 
 def of(image) -> Image.Image:
