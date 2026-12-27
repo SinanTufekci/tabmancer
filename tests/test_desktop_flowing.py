@@ -349,13 +349,24 @@ def test_a_special_way_is_taken_once_at_a_time_and_not_again_soon(space):
     first = say()
     assert first.special == "one" and first.how is pixelflow.KINDS["answer"]
     assert say("shop/api", "shop/lead").special == ""  # the way is taken, whichever way it goes
-    assert say("shop/ui", "blog/lead").special == "one"  # others have theirs
+    assert say("shop/ui", "blog/lead").special == "two"  # others have theirs, another one
     fly(space, 8)
-    assert say().special == "two"
-    fly(space, 8)
-    assert say().special == "" and len(asked) == 10  # each hears of every message
+    assert say().special == "" and len(asked) == 8  # each hears of every message
+    fly(space, flowing.ANYWHERE)
+    assert say().special == "two" and say("shop/ui", "blog/lead").special == "one"  # each new to these two
+    fly(space, flowing.ANYWHERE)
+    assert say().special == ""
     fly(space, flowing.AGAIN)
     assert say().special == "one"
+
+
+def test_what_shows_how_things_stand_comes_each_time(space):
+    picking(space, "one")
+    space.flows.telling.add("one")
+    for _ in range(3):
+        space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api"))
+        assert space.flows.going[-1].special == "one"
+        fly(space, 8)
 
 
 def test_no_special_way_when_turned_off_or_with_motion_reduced(space):
