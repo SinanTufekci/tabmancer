@@ -137,7 +137,7 @@ class Flows:
         pull = tuple(((n.x - x) * zoom, (n.y - y) * zoom) if (n := nodes.get(key)) is not None else (0.0, 0.0)
                      for key, (x, y) in zip((g.a, g.b), g.ends, strict=True))
         view = zoom / g.zoom, corner.x(), corner.y()
-        g.frame = g.flow.frame(now, view, (pull[0], pull[1]))
+        g.frame = g.flow.frame(now, view, (pull[0], pull[1]), sp.devicePixelRatioF())
         g.nose = g.flow.nose(now, view)
 
     def busy(self) -> bool:

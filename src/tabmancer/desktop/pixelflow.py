@@ -23,13 +23,13 @@ from typing import NamedTuple
 from PySide6.QtGui import QColor, QPainter, QTransform
 
 from . import look
+from .pixelpictures import CELL, Spot, Square, chance, clamp, mix, smooth, stamp, tint, whole
 
-Spot = tuple[float, float]
-Point = tuple[float, float, float]  # along, up (to the top of the screen), pace
+Row = tuple[float, float, float]  # along, up (to the top of the screen), pace
+Point = Row | tuple[float, float, float, float]  # and how many seconds it waits there
 
 TAU = 2 * math.pi
 HZ = 60  # samples of a path in a second
-CELL = 3.0  # pixels from one square to the next
 SIDE = 2.7  # and a square's own side
 BROAD, BROAD_OWN = 7.0, 8.0  # pixels: half of a body where it is fullest
 CREAM = "#efe6d3"
@@ -40,30 +40,9 @@ REPORT = 300, 1200  # words: the same of a report
 STILL = 1.6  # seconds a still body stands
 
 
-def clamp(v: float, a: float = 0.0, b: float = 1.0) -> float:
-    return a if v < a else min(v, b)
-
-
-def mix(a: float, b: float, u: float) -> float:
-    return a + (b - a) * u
-
-
-def smooth(u: float) -> float:
-    u = clamp(u)
-    return u * u * (3 - 2 * u)
-
-
 def hump(u: float, a: float = 0.0, b: float = 1.0) -> float:
     """Up and down again, softly, as u goes from a to b."""
     return math.sin(math.pi * clamp((u - a) / (b - a))) ** 2
-
-
-def chance(n: int) -> float:
-    """0 to 1, by the look of it at random, and always the same for the same whole number."""
-    t = ((n ^ 0x9E3779B9) * 0x85EBCA6B) & 0xFFFFFFFF
-    t ^= t >> 13
-    t = (t * 0xC2B2AE35) & 0xFFFFFFFF
-    return (t ^ (t >> 16)) / 4294967296
 
 
 # --- a movement: a smooth curve by a few points, run at their pace -----------------------------------------------------
@@ -73,23 +52,32 @@ PIECES = 10  # and made of so many between two points
 
 
 class Curve:
-    """Through [along, up, pace] points (it cuts their corners a little): a loop in it is round however long the link is."""
+    """Through [along, up, pace] points (it cuts their corners a little): a loop in it is round however long the link is.
+    speed: pixels a second at pace 1, for the points at which it waits."""
 
-    def __init__(self, points: Sequence[Point]) -> None:
+    def __init__(self, points: Sequence[Point], speed: float = 1.0) -> None:
         p = [points[0], points[0], *points, points[-1], points[-1]]
-        rows: list[Point] = []
+        drawn: list[Row] = []
         for a, b, c, d in zip(p, p[1:], p[2:], p[3:]):
-            rows += [(q * a[0] + r * b[0] + s * c[0] + t * d[0], q * a[1] + r * b[1] + s * c[1] + t * d[1],
-                      q * a[2] + r * b[2] + s * c[2] + t * d[2]) for q, r, s, t in _WEIGHTS]
-        rows.append(points[-1])
-        when = [0.0]
-        for a, b in itertools.pairwise(rows):
+            drawn += [(q * a[0] + r * b[0] + s * c[0] + t * d[0], q * a[1] + r * b[1] + s * c[1] + t * d[1],
+                       q * a[2] + r * b[2] + s * c[2] + t * d[2]) for q, r, s, t in _WEIGHTS]
+        drawn.append(points[-1][:3])
+        waits = {min((j + 1) * PIECES, len(drawn) - 1): q[3] * speed for j, q in enumerate(points) if len(q) > 3}
+        rows, when, holds = [drawn[0]], [0.0], []
+        for i, (a, b) in enumerate(itertools.pairwise(drawn)):
+            if i in waits:
+                holds.append((when[-1], when[-1] + waits[i]))
+                rows.append(a)
+                when.append(when[-1] + waits[i])
+            rows.append(b)
             when.append(when[-1] + math.hypot(b[0] - a[0], b[1] - a[1]) / max(0.03, (a[2] + b[2]) / 2))
         self.long = when[-1]  # seconds, at a speed of one pixel a second
-        self.rows: list[Point] = []
+        self.holds = [(a / self.long, b / self.long) for a, b in holds]  # from when to when it waits, as shares of it
+        self.steps = ROWS * (3 if holds else 1)
+        self.rows: list[Row] = []
         i = 1
-        for n in range(ROWS + 1):
-            t = self.long * n / ROWS
+        for n in range(self.steps + 1):
+            t = self.long * n / self.steps
             while i < len(when) - 1 and when[i] < t:
                 i += 1
             u = clamp((t - when[i - 1]) / max(1e-6, when[i] - when[i - 1]))
@@ -97,8 +85,8 @@ class Curve:
             self.rows.append((mix(a[0], b[0], u), mix(a[1], b[1], u), mix(a[2], b[2], u)))
         self.rows.append(self.rows[-1])
 
-    def at(self, u: float) -> Point:
-        f = clamp(u) * ROWS
+    def at(self, u: float) -> Row:
+        f = clamp(u) * self.steps
         i = int(f)
         u = f - i
         a, b = self.rows[i], self.rows[i + 1]
@@ -148,6 +136,7 @@ class Door:
     points: Callable[[float, Compass], Sequence[Point]]
     more: Callable[[float, float, float, bool], Now] = lambda u, out, up, before: PLAIN_NOW  # out, up: in radii
     turned: bool = False  # it is another one for another direction of the link
+    seconds: float = 0.0  # how long it takes, whatever the head's size, in place of a speed
 
     def curve(self, r: float, way: Compass) -> Curve:
         return _door_curve(self, round(r, 1), way if self.turned else None)
@@ -155,7 +144,7 @@ class Door:
 
 @functools.lru_cache(maxsize=256)
 def _door_curve(door: Door, r: float, way: Compass | None) -> Curve:
-    return Curve([(x * r, y * r, v) for x, y, v in door.points(r, way or Compass(1.0, 0.0, 0.0, -1.0))])
+    return Curve([(p[0] * r, p[1] * r, p[2]) for p in door.points(r, way or Compass(1.0, 0.0, 0.0, -1.0))])
 
 
 def before(out: float, up: float, way: Compass) -> bool:
@@ -195,6 +184,7 @@ LEAVES = {
 ARRIVALS = {
     "slip": Door(110, lambda r, w: [(1, 0, 0.8), (0.5, 0, 0.7), (-0.2, 0, 0.4), (-0.3, 0.15, 0.3), (0, 0, 0.3)],
                  lambda u, out, up, front: Now(1 - 0.4 * u)),
+    "in": Door(0, lambda r, w: [(1, 0, 1), (0, 0, 1)], seconds=0.1),  # its picture is there already: nothing more to see
     "dive": Door(190, lambda r, w: [(1, 0, 1), (0.4, 0, 0.8), (0, 0, 0.5)]),
     "turn": Door(150, lambda r, w: [(1, 0, 0.5), *ring(0, 0, 1.42, 25, 200, 0.85), (-0.8, -0.7, 0.7), (0, 0, 0.4)],
                  lambda u, out, up, front: Now(1 - 0.4 * u, over=front)),
@@ -222,6 +212,10 @@ class Kind:
     more: Callable[[float, float], Now] = lambda u, pace: PLAIN_NOW
     trembles: bool = False  # where it stands
     train: bool = False  # several bodies, nose to tail
+    quicker: bool = True  # on a long way
+    aimed: Callable[[float, Site], Sequence[Point]] | None = None  # in place of points: they depend on where the heads stand
+    forms: Callable[[Site, Path, list[tuple[float, float]]], list[Form]] | None = None  # the pictures it becomes; when it waits
+    like: str = ""  # which of KINDS it is, a special one
 
 
 def _question(gap: float) -> list[Point]:
@@ -278,8 +272,8 @@ KINDS = {
 
 
 @functools.lru_cache(maxsize=256)
-def _kind_curve(name: str, long: int) -> Curve:
-    return Curve(KINDS[name].points(float(long)))
+def _kind_curve(how: Kind, long: int, speed: float) -> Curve:
+    return Curve(how.points(float(long)), speed)
 
 
 # --- the link ----------------------------------------------------------------------------------------------------------
@@ -324,6 +318,60 @@ class Line:
 # --- a message ---------------------------------------------------------------------------------------------------------
 
 
+class Site(NamedTuple):
+    """Where the two heads stand, for a way that ends at a place of its own beside one of them."""
+
+    line: Line
+    ra: float
+    rb: float
+
+    @property
+    def leftward(self) -> bool:
+        return self.line.rows[-1][0] < self.line.rows[0][0]
+
+    @property
+    def hat(self) -> float:
+        """How far over the listener's middle the top of its hat is."""
+        return self.rb + HAT
+
+    def beside(self, x: float, y: float) -> Spot:
+        """A place so far from the listener's middle on the screen, as a point of the way: along from the speaker's rim, up."""
+        rim = self.line.long - self.rb
+        ax, ay, dx, dy, nx, ny = self.line.at(rim)
+        bx, by = self.line.rows[-1][:2]
+        x, y = bx + x - ax, by + y - ay
+        return rim - self.ra + x * dx + y * dy, x * nx + y * ny
+
+
+HAT = 11.0
+
+
+@dataclass(frozen=True)
+class Form:
+    """A picture a body becomes for a while. Times are seconds since the body began, places pixels; what takes the time
+    is asked anew for each frame."""
+
+    pic: str
+    start: float  # it begins to be built out of the body
+    stop: float  # and to end:
+    end: str = "back"  # as the body again; "fall": it falls apart; "in": its squares go into the listener
+    rise: float = 0.36  # how long it takes to be built
+    sink: float = 0.30  # and to end; falling apart takes FALLS
+    at: float | None = None  # it stands where the nose is then, else it goes along with it
+    dx: float = 0.0  # from there
+    up: Callable[[float], float] = lambda t: 0.0
+    frame: Callable[[float], int] | None = None  # which of its frames, else by its own time
+    flip: bool | None = None  # mirrored; None: it looks the way the message goes
+
+    def takes(self, t: float) -> float:
+        """How much of the body it has, 0 to 1."""
+        got = clamp((t - self.start) / (self.rise * 0.8))
+        return min(got, clamp((self.stop + self.sink - t) / (self.sink * 0.8))) if self.end == "back" else got
+
+
+FALLS = 0.85
+
+
 class Path(NamedTuple):
     """What a nose does, HZ times a second: from the speaker's middle into the listener's."""
 
@@ -332,7 +380,10 @@ class Path(NamedTuple):
     into: float  # and the arriving
     rows: list[tuple[float, ...]]  # x, y, dx, dy, speed, wide, loose, light, how far along the link (a share)
     over: list[bool]
-    quickest: float  # pixels a second
+
+    def at(self, t: float) -> tuple[float, ...]:
+        """Its row at a time, the nearest."""
+        return self.rows[whole(clamp(t, 0.0, self.seconds) * HZ)]
 
 
 @dataclass(eq=False)
@@ -346,13 +397,6 @@ class Body:
     path: Path
     end: float
     draws: dict[int, float] = field(default_factory=dict)  # the squares' own chances
-
-
-class Square(NamedTuple):
-    x: float  # its middle, on the screen
-    y: float
-    side: float
-    ink: QColor
 
 
 class Frame(NamedTuple):
@@ -396,17 +440,21 @@ class Flow:
     """One message on its way. All places are the screen's as it was when this was made."""
 
     def __init__(self, kind: str, way: Sequence[Spot], rims: tuple[float, float], colours: tuple[str, str], start: float, *,
-                 weight: float = 0.35, own: bool = False, many: int = 1, seed: float = 0.5, still: bool = False) -> None:
+                 weight: float = 0.35, own: bool = False, many: int = 1, seed: float = 0.5, still: bool = False,
+                 how: Kind | None = None) -> None:
         """way: from the one's middle to the other's; rims: their heads' radii; colours: theirs; weight: 0 short words to 1
-        long ones (weighs); many: to how many this is said at once, each with its own Flow and the same start and seed."""
+        long ones (weighs); many: to how many this is said at once, each with its own Flow and the same start and seed; how: a special
+        one, in place of its kind."""
         self.kind = "own" if own else kind if kind in KINDS else "plain"
-        self.how = KINDS["plain" if still else self.kind]
+        self.how = KINDS["plain"] if still else how or KINDS[self.kind]
         self.start, self.own, self.many, self.seed, self.still = start, own, many, seed, still
         self.weight = clamp(weight)
         self.line = Line(way)
         self.rims = rims
         self.inks = _inks(CREAM, CREAM) if own else _inks(*colours)
+        self.colours = _colours(CREAM, CREAM) if own else _colours(*colours)
         self.bodies: list[Body] = []
+        self.forms: list[Form] = []
         path = self._path()
         if self.how.train and not still:
             each = [(NEXT * i, 0.6) for i in range(cars(self.weight))]
@@ -431,9 +479,11 @@ class Flow:
         self.whence = -dx, -dy
         leave, arrive = LEAVES[self.how.leave], ARRIVALS[self.how.arrive]
         first, last = leave.curve(ra, here), arrive.curve(rb, there)
-        course = _kind_curve("plain" if self.still else self.kind, round(gap))
-        a, c = first.long / leave.speed, last.long / arrive.speed
-        b = course.long / (self.how.speed * max(1.0, gap / 200) ** 0.4)  # a long way is run quicker
+        pace = self.how.speed * (max(1.0, gap / 200) ** 0.4 if self.how.quicker else 1.0)  # a long way is run quicker
+        site = Site(line, ra, rb)
+        course = _kind_curve(self.how, round(gap), pace) if self.how.aimed is None else Curve(self.how.aimed(gap, site), pace)
+        a, c = (door.seconds or curve.long / door.speed for door, curve in ((leave, first), (arrive, last)))
+        b = course.long / pace
         n = math.ceil((a + b + c) * HZ) + 1
         cols: list[list[float]] = [[] for _ in range(6)]
         share, over = [], []
@@ -449,7 +499,7 @@ class Flow:
                 now = self.how.more(u, pace)
                 if self.how.trembles:
                     up += 2.4 * clamp(1.25 - 2.5 * pace) * math.sin(u * 110)
-                s = ra + x / round(gap) * (line.long - ra - rb)
+                s = ra + x / (round(gap) if self.how.aimed is None else gap) * (line.long - ra - rb)
             else:
                 u = (t - a - b) / c
                 x, up, _ = last.at(u)
@@ -483,7 +533,10 @@ class Flow:
                 in zip(xs, ys, ways, speeds, wide, loose, light, share)]
         rows.append(rows[-1])
         over.append(over[-1])
-        return Path((n - 1) / HZ, a, c, rows, over, max(speeds))
+        path = Path((n - 1) / HZ, a, c, rows, over)
+        if self.how.forms is not None:
+            self.forms = self.how.forms(site, path, [(a + b * u, a + b * w) for u, w in course.holds])
+        return path
 
     # --- what the heads want to know ---
 
@@ -512,10 +565,11 @@ class Flow:
     # --- a moment of it ---
 
     def frame(self, now: float, view: tuple[float, float, float] = AS_IT_WAS,
-              pull: tuple[Spot, Spot] = ((0.0, 0.0), (0.0, 0.0))) -> Frame:
-        """Its squares now. view: how the map went since it was made; pull: how far its two heads were dragged since then.
+              pull: tuple[Spot, Spot] = ((0.0, 0.0), (0.0, 0.0)), ratio: float = 1.0) -> Frame:
+        """Its squares now. view: how the map went since it was made; pull: how far its two heads were dragged since then;
+        ratio: the screen's pixels in one of ours.
         Asked again for the same moment it is the same frame: once for what to draw anew, once for drawing it."""
-        key = now, view, pull
+        key = now, view, pull, ratio
         if self._last[0] == key:
             return self._last[1]
         under: list[Square] = []
@@ -526,19 +580,19 @@ class Flow:
             if 0.0 <= t < STILL:
                 b = self.bodies[0]  # as it is with its middle half way
                 half = b.path.out + (b.path.seconds - b.path.out - b.path.into) / 2
-                self._squares(b, b.out + half + b.lasts / 2, view, pull, under, over)
+                self._squares(b, b.out + half + b.lasts / 2, view, pull, ratio, under, over)
                 boxes = _box([*under, *over])
         else:
             for b in self.bodies:
                 if b.out < t < b.end:
                     m, n = len(under), len(over)
-                    self._squares(b, t, view, pull, under, over)
+                    self._squares(b, t, view, pull, ratio, under, over)
                     boxes += _box(under[m:] + over[n:])
         self._last = key, Frame(under, over, boxes)
         return self._last[1]
 
     def _squares(self, b: Body, now: float, view: tuple[float, float, float], pull: tuple[Spot, Spot],
-                 under: list[Square], over: list[Square]) -> None:
+                 ratio: float, under: list[Square], over: list[Square]) -> None:
         """The body is laid over a raster that glides with its nose, so its front never flickers; a square at its edge is
         the smaller the less of it is covered, so none pops."""
         path, t0, lasts = b.path, now - b.out, b.lasts
@@ -562,7 +616,7 @@ class Flow:
         lo, hi = max(0, int((t0 - lasts) * HZ)), min(len(path.rows) - 1, int(t0 * HZ) + 1)
         if lo >= hi:
             return
-        rows, befores = path.rows, path.over
+        rows, befores, forms = path.rows, path.over, self.forms
         deepest: dict[int, float] = {}
         whose: dict[int, int] = {}
         spine: list[tuple] = []
@@ -579,6 +633,8 @@ class Flow:
             along, lag = lag / lasts, lag + step
             loose += (loose1 - loose) * u
             here = min(1.0, t * come + 0.1, (ends - t) * go + 0.1, 1 - 1.5 * loose)
+            if forms:
+                here = min(here, 1 - max(form.takes(t0) for form in forms))
             if here <= 0:
                 continue
             x, y, dx, dy, s = x + (x1 - x) * u, y + (y1 - y) * u, dx + (dx1 - dx) * u, dy + (dy1 - dy) * u, s + (s1 - s) * u
@@ -659,11 +715,41 @@ class Flow:
                 x -= row[2] * 8 * j
                 y -= (6 + 11 * h) * 4 * j * (1 - j) + broad * 0.5
                 size = 4 * j * (1 - j) * smooth(row[4] * zoom / 60) * 0.85 * clamp(min(t, ends - t) / 0.15)
+                if forms:
+                    size *= 1 - max(form.takes(t0) for form in forms)
             else:
                 continue
             if size > 0.25:
                 ink = self.inks[round(HUES * smooth((row[8] - 0.2) / 0.6))][round(row[7] * 4), i % 3]
                 (over if path.over[k] else under).append(Square(x, y, SIDE * min(1.1, size), ink))
+        for form in forms:
+            under += self._form(form, b, t0, place, ratio)
+
+    def _form(self, form: Form, b: Body, t: float, place: Callable[[float], tuple], ratio: float) -> list[Square]:
+        """The picture a body is just then."""
+        late = t - form.stop
+        built, fall = clamp((t - form.start) / form.rise), 0.0
+        if late > 0:
+            if form.end == "fall":
+                fall = late / FALLS
+            else:
+                built = min(built, 1 - late / form.sink)
+        if built <= 0 or fall >= 1:
+            return []
+        x, y, row, _ = place(t if form.at is None else form.at)
+        into = place(b.path.seconds)[:2]
+        broad = (BROAD_OWN if self.own else BROAD) * 0.8
+
+        def home(i: int) -> Spot:  # each square has its own place in the body
+            if form.end == "in" and late > 0:
+                return into
+            hx, hy, r, _ = place(t - chance(i * 13 + 7) * b.lasts)
+            aside = broad * (2 * chance(i * 29 + 1) - 1)
+            return hx - r[3] * aside, hy + r[2] * aside
+
+        return stamp(form.pic, x + form.dx, y - form.up(t), self.colours[round(HUES * smooth((row[8] - 0.2) / 0.6))], t=t,
+                     frame=None if form.frame is None else form.frame(t), built=built, home=home, fall=fall, ratio=ratio,
+                     flip=self.line.rows[-1][0] < self.line.rows[0][0] if form.flip is None else form.flip)
 
 
 LAID = 1.3  # of a square: how far apart a body is laid down over the raster
@@ -681,16 +767,18 @@ def _soften(v: list[float], times: int) -> None:
 
 
 @functools.lru_cache(maxsize=256)
+def _colours(one: str, two: str) -> tuple[str, ...]:
+    """The steps from the one's colour to the other's."""
+    return tuple(tint(QColor(one), QColor(two), step / HUES).name() for step in range(HUES + 1))
+
+
+@functools.lru_cache(maxsize=256)
 def _inks(one: str, two: str) -> tuple[dict[tuple[int, int], QColor], ...]:
     """For each step from the one's colour to the other's: by how light it is (in quarters) and by its tone."""
-    ground, white, a, b = QColor(look.GROUND), QColor("#ffffff"), QColor(one), QColor(two)
-
-    def tint(c: QColor, to: QColor, u: float) -> QColor:
-        return QColor(round(mix(c.red(), to.red(), u)), round(mix(c.green(), to.green(), u)), round(mix(c.blue(), to.blue(), u)))
-
+    ground, white = QColor(look.GROUND), QColor("#ffffff")
     out = []
-    for step in range(HUES + 1):
-        base = tint(a, b, step / HUES)
+    for name in _colours(one, two):
+        base = QColor(name)
         lights = ((light, n, tone + light / 16) for light in range(-4, 5) for n, tone in enumerate(TONES))
         out.append({(light, n): tint(base, white if u > 0 else ground, min(1.0, abs(u))) for light, n, u in lights})
     return tuple(out)
@@ -710,6 +798,6 @@ def paint(p: QPainter, squares: Iterable[Square]) -> None:
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     fill = p.fillRect
     for x, y, side, ink in squares:
-        s = round(side * k) or 1
-        fill(round(x * k + left - s / 2), round(y * k + top - s / 2), s, s, ink)
+        s = whole(side * k) or 1
+        fill(whole(x * k + left - s / 2), whole(y * k + top - s / 2), s, s, ink)
     p.restore()
