@@ -2851,7 +2851,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             if said is not None and told:
                 if (since := now - said.lands - said.signed) > 0.0 or not lively:
                     self.draw_tick(p, sign.center(), clamp(since / 0.3) if lively else 1.0)
-            else:
+            elif said is None or now < said.knocked:
                 p.setFont(ui_px(13, True))
                 p.setPen(QColor(ASK_SIGN))
                 p.drawText(sign, Qt.AlignmentFlag.AlignCenter, "?")
