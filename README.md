@@ -86,7 +86,7 @@ installed (`tabmancer doctor` says when).
 - Drag anyone, or a whole team by its name: they stay where you put them. Round it stand your projects, the week's
   tokens, who is up next, and the session you picked with a box to write to it.
 
-![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a session's question answered in a card beside it](docs/session-space.webp)
+![Space at work: teams of Claude Code, Antigravity and Codex sessions, a message inside a team, a question from one team to another and its answer, a session's question answered in a card beside it, and one long asleep poked awake](docs/session-space.webp)
 
 Beside Space there are three more views, a click each in the bar above (`v` goes to the last one and back):
 

@@ -1,7 +1,8 @@
-"""docs/session-space.webp: Canvas Space (GraphSpace itself, offscreen) for some ten seconds: two teams of mixed CLIs
-(Claude Code circles, Antigravity squares, Codex hexagons) and lone sessions beside them; a message in a team, a
-letter from one team to another, a member's question answered in its card, and a letter that waits at its reader's
-dot until it is read. Demo names only. It is all played once before it is filmed, so the film starts as it ends.
+"""docs/session-space.webp: Space (GraphSpace itself, offscreen) for some twenty seconds: two teams of mixed CLIs
+(Claude Code round, Antigravity square, Codex six-sided) and lone sessions beside them; a message in a team, a question to
+another team and its answer, a member's question to you answered in its card, one long asleep poked awake, and mail that
+waits beside a head until it is read. Demo names only. It is all played once before it is filmed, so the film starts as
+it ends.
 
 usage: uv run --with pillow python scripts/session_space_media.py [out.webp [preview.png]]"""
 
@@ -28,13 +29,13 @@ from tabmancer.asking import Asking, Option, Question
 from tabmancer.desktop import look, signs, spacebubble
 from tabmancer.desktop.graphspace import YOU, GraphSpace, Member, pair
 from tabmancer.desktop.spacebubble import AnswerCard
-from tabmancer.desktop.spacemessages import Wire
+from tabmancer.desktop.spacemessages import Spoken, Wire
 
 WIDTH, HEIGHT = 960, 480
 HEADER_H = 34
 FPS = 20
 DT = 1.0 / FPS
-TOTAL_SECONDS = 12.8  # whole turns of everything that breathes, so the last picture goes over into the first
+TOTAL_SECONDS = 22.5  # whole turns of everything that breathes, so the last picture goes over into the first
 TOTAL_FRAMES = round(TOTAL_SECONDS * FPS)
 
 
@@ -65,7 +66,7 @@ def grab_frame(space: GraphSpace, caption: str, pointer: QPointF | None = None) 
     p.setFont(f_title)
     p.setPen(QColor(look.TEXT))
     p.drawText(QRect(18, 6, 240, HEADER_H), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-               "Canvas Space")
+               "Space")
 
     f_sub = QFont(look.font(9.0))
     p.setFont(f_sub)
@@ -135,25 +136,28 @@ ASKED = Asking("0" * 32, "s-shop-qa", 0.0, (Question("How should customers sign 
 
 # What happens, by the second: a message, a member's state (and its question), the mail that waits; the words over it.
 EVENTS: list[tuple[float, str, tuple]] = [
-    (0.3, "send", ("shop/lead", "shop/api")),
-    (1.1, "send", ("shop/api", "shop/ui")),
-    (2.1, "send", ("shop/api", "docs-site/lead")),
-    (3.9, "state", ("shop/qa", "asks", "Auth method?")),
-    (4.9, "open", ()),
-    (6.5, "pick", ()),
-    (6.9, "answered", ("shop/qa",)),
-    (9.7, "send", ("docs-site/writer", "docs-site/examples")),
-    (10.6, "mail", ({"docs-site/examples": 1},)),
-    (11.7, "mail", ({},)),
-    (11.7, "state", ("docs-site/examples", "working")),
-    (12.0, "state", ("shop/qa", "idle")),
-    (12.4, "state", ("docs-site/examples", "idle")),
+    (0.2, "send", ("shop/lead", "shop/api", "plain", 0.5)),
+    (2.2, "send", ("shop/api", "docs-site/lead", "question", 0.3)),
+    (5.0, "send", ("docs-site/lead", "shop/api", "answer", 0.3)),
+    (7.0, "state", ("shop/qa", "asks", "Auth method?")),
+    (7.9, "open", ()),
+    (9.3, "pick", ()),
+    (9.7, "answered", ("shop/qa",)),
+    (13.0, "poke", ("shop/ui",)),
+    (17.7, "state", ("shop/ui", "working")),  # as the hand has poked it twice and its eyes open
+    (18.0, "state", ("shop/qa", "idle")),
+    (18.5, "send", ("docs-site/writer", "docs-site/examples", "plain", 0.3)),
+    (19.9, "mail", ({"docs-site/examples": 1},)),
+    (20.8, "state", ("shop/ui", "idle")),
+    (21.1, "mail", ({},)),
+    (21.1, "state", ("docs-site/examples", "working")),
+    (22.0, "state", ("docs-site/examples", "idle")),
 ]
-CAPTIONS = [(0.0, "In a team, a message flies along the link"), (2.0, "To another team, it is a letter along their line"),
-            (3.8, "A session asks you..."), (4.9, "...a click on its bubble, and you answer right there"),
-            (6.9, "Your answer goes to it, and it works on"),
-            (9.6, "Not read yet: a small letter waits at the dot..."), (11.7, "...until its member reads it")]
-POINTER = [(4.2, None), (4.85, "bubble"), (5.2, "bubble"), (6.2, "option"), (6.8, "option")]  # where your pointer is
+CAPTIONS = [(0.0, "In a team, a message runs along the link"), (2.2, "To another team, along their line: a question turns back and waits"),
+            (4.9, "...and its answer comes back"), (6.9, "A session asks you..."), (7.9, "...a click on its bubble, and you answer right there"),
+            (9.7, "Your answer goes to it, and it works on"), (13.0, "Your word to one long asleep wakes it"),
+            (18.5, "Mail not read yet stands beside its reader..."), (21.1, "...until it is read")]
+POINTER = [(7.2, None), (7.85, "bubble"), (8.1, "bubble"), (9.1, "option"), (9.7, "option")]  # where your pointer is
 
 
 def pointing(space: GraphSpace, card: AnswerCard, at: float) -> QPointF | None:
@@ -181,6 +185,12 @@ def play(space: GraphSpace, card: AnswerCard, clock: list[float], members: list[
         now[key] = replace(now[key], state=state, asks=asks)
         space.set_members(list(now.values()), links, teams_known=2)
 
+    def send(a: str, b: str, kind: str, weight: float) -> None:
+        space.send(a, b, Spoken(a, b, kind, weight))
+
+    def poke(key: str) -> None:
+        space.send(YOU, key, Spoken(YOU, key, "own", own="wake"))
+
     def open_card() -> None:
         n = space.space.nodes["shop/qa"]
         head, r = space.to_screen(n.x, n.y).toPoint(), round(n.radius * space.cam.s)
@@ -202,7 +212,7 @@ def play(space: GraphSpace, card: AnswerCard, clock: list[float], members: list[
         at = frame * DT
         while due and due[0][0] <= at + 1e-9:
             _, kind, args = due.pop(0)
-            {"send": space.send, "state": state, "mail": space.set_mail, "open": open_card,
+            {"send": send, "poke": poke, "state": state, "mail": space.set_mail, "open": open_card,
              "pick": lambda: card.rows[0].click(), "answered": answered}[kind](*args)
         if card.isVisible() and card.opening.currentTime() < spacebubble.OPENS:
             card.opening.setCurrentTime(card.opening.currentTime() + round(DT * 1000))
@@ -218,7 +228,7 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     look.fonts_for_offscreen()
     _app = QApplication.instance() or QApplication(["session-space-media"])
 
-    signs.TURN = 360 * 6 / TOTAL_SECONDS  # the working arc's own turn does not fit the film: a little slower here
+    assert TOTAL_SECONDS * signs.TURN % 360 == 0  # the working arc ends as it began
     clock = [10.0]
     space = GraphSpace(now=lambda: clock[0])
     space.set_canvas_mode(True)
@@ -226,6 +236,7 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     space.resize(WIDTH - 10, HEIGHT - HEADER_H - 12)
     space.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     space.show()  # a space out of sight starts no flight of yours
+    space.flows.pickers.clear()  # each message in its kind's own way, the same each time the film is made
     members, links = demo_world()
     # The question is a made-up one: nothing is written for it, nothing asks whether it still waits.
     spacebubble.DEAF, asking.answer, asking.state = 0.0, lambda *_: "", lambda _: "waiting"
@@ -257,7 +268,7 @@ def main(out_path: str | Path, preview_path: str | Path | None = None) -> None:
     print(f"wrote {out} ({out.stat().st_size // 1024} KB, {len(frames)} frames, {TOTAL_SECONDS:.1f}s)")
 
     if preview_path is not None:
-        picks = [14, 54, 124, 152]  # a message, a letter between teams, a question answered, your answer on its way
+        picks = [30, 68, 190, 330]  # a message, a question between teams, one to you answered, one poked awake
         tw, th = WIDTH // 2, HEIGHT // 2
         sheet = Image.new("RGB", (tw * 2, th * 2), (10, 11, 14))
         draw = ImageDraw.Draw(sheet)
