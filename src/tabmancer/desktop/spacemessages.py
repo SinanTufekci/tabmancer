@@ -12,6 +12,7 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, NamedTuple
 
 from .. import messagekind
@@ -58,6 +59,20 @@ class Spoken(NamedTuple):
     weight: float = 0.35
     many: int = 1  # to how many it is said at once, and which of them this is
     nth: int = 0
+    kept: bool = False  # done, and in git
+    fits: bool = False  # the answer to a question that was asked
+
+
+JUST_KEPT = 900.0  # seconds: a commit this long before its session says "done" is that work's
+
+
+class Unread(NamedTuple):
+    """A message its receiver has not read yet: whose (a dot's key, "": it has none), how long, since when (epoch seconds)."""
+
+    id: tuple[str, str, float]
+    sender: str
+    weight: float
+    at: float
 
 
 class Names:
@@ -107,6 +122,13 @@ def members_named(state: object) -> set[str]:
     """Every member of a team, open or not."""
     team = getattr(state, "team", None)
     return {m.name for m in team.members} if team is not None else set()
+
+
+def committed(snap: DashSnapshot, members: list[Member], key: str, at: float) -> bool:
+    """Whether the session of a dot made a commit shortly before (epoch seconds)."""
+    sid = next((m.session for m in members if m.key == key), "")
+    when = getattr((getattr(snap, "sessions", None) or {}).get(sid), "committed", None)
+    return when is not None and 0.0 <= at - when.timestamp() <= JUST_KEPT
 
 
 def said_in(snap: DashSnapshot) -> Iterator[tuple[str, set[str], list[Message]]]:
@@ -208,24 +230,28 @@ class Messages:
                 if first or (now - at > JUST_SAID and
                              any(name.removeprefix(f"{team}-") in other for name in (m.sender, m.receiver))):
                     if now - at < messagekind.WHILE:  # a question what is new may answer
-                        self.meant(names, team, m)
+                        self.meant(names, team, m, snap, members)
                     continue
                 if not self.known(names, team, m, told.ever):
-                    out.extend(self.meant(names, team, m))
+                    out.extend(self.meant(names, team, m, snap, members))
         for gone in set(self.seen) - set(snap.team_states) - {LONE}:
             del self.seen[gone]
             self.looked.pop(gone, None)
             self.in_team.pop(gone, None)
         return out + self.prompts(snap, members)
 
-    def meant(self, names: Names, team: str, m: Message) -> list[Spoken]:
+    def meant(self, names: Names, team: str, m: Message, snap: DashSnapshot, members: list[Member]) -> list[Spoken]:
         """What a message is, to each it goes to."""
         ends, to_all = self.ends(names, team, m), m.receiver in EVERYONE
         if not ends:
             return []
-        what = self.talks.hear(ends[0][0], f"{team}/*" if to_all else ends[0][1], m.at.timestamp(), m.text, m.summary, to_all=to_all)
+        a, b = ends[0]
+        fits = not to_all and self.talks.last.get((b, a), (0.0, ""))[1] == messagekind.QUESTION
+        what = self.talks.hear(a, f"{team}/*" if to_all else b, m.at.timestamp(), m.text, m.summary, to_all=to_all)
         weight = weighs(len(m.text), what.kind)
-        return [Spoken(a, b, what.kind, weight, len(ends), nth) for nth, (a, b) in enumerate(ends)]
+        kept = what.kind == messagekind.DONE and (messagekind.in_git(m.text) or committed(snap, members, a, m.at.timestamp()))
+        return [Spoken(a, b, what.kind, weight, len(ends), nth, kept, fits and what.kind == messagekind.ANSWER)
+                for nth, (a, b) in enumerate(ends)]
 
     def known(self, names: Names, team: str, m: Message, times: int) -> bool:
         """Whether another team's list told of this message: the same words between the same two that often. Who is
@@ -297,11 +323,16 @@ def cross_wires(snap: DashSnapshot, members: list[Member]) -> dict[tuple[str, st
 
 
 def waiting_mail(snap: DashSnapshot, members: list[Member], now: float | None = None) -> dict[str, int]:
-    """The dots with messages they have not read yet, and how many each. Not a message to all: nobody's
+    """The dots with messages they have not read yet, and how many each."""
+    return {b: len(unread) for b, unread in waiting_letters(snap, members, now).items()}
+
+
+def waiting_letters(snap: DashSnapshot, members: list[Member], now: float | None = None) -> dict[str, list[Unread]]:
+    """The messages each dot has not read yet, the oldest first. Not a message to all: nobody's
     reading of one is told. Nor one sent to a session its receiver has left (a handover, /clear): that one had it.
     Mail on the bus waits for whichever session comes."""
     names, now = Names(snap, members), time.time() if now is None else now
-    found: set[tuple[str, str, str, float]] = set()
+    found: dict[tuple[str, str, str, float], str] = {}
     for team, own, said in said_in(snap):
         for m in said:
             if m.delivered or m.receiver in EVERYONE or now - m.at.timestamp() > WAITING_MOST:
@@ -319,8 +350,30 @@ def waiting_mail(snap: DashSnapshot, members: list[Member], now: float | None = 
                     other.delivered and other.text == m.text
                     for other in getattr(state, "said", None) or []):
                 continue
-            found.add((b, names.full(team, m.sender, own), m.text, m.at.timestamp()))
-    out: dict[str, int] = {}
-    for b, *_ in found:
-        out[b] = out.get(b, 0) + 1
+            found.setdefault((b, names.full(team, m.sender, own), m.text, m.at.timestamp()), names.key(team, m.sender) or "")
+    out: dict[str, list[Unread]] = {}
+    for (b, who, text, at), sender in sorted(found.items(), key=lambda one: one[0][3]):
+        out.setdefault(b, []).append(Unread((who, text, at), sender, weighs(len(text)), at))
     return out
+
+
+def open_questions(messages: Messages) -> dict[tuple[str, str], float]:
+    """Who asked whom without an answer yet, and when (epoch seconds). Not you, and not what was asked of all."""
+    return {(a, b): at for (a, b), (at, what) in messages.talks.last.items()
+            if what == messagekind.QUESTION and YOU not in (a, b) and not b.endswith("/*")}
+
+
+FRESH = 900.0  # seconds a team is new
+
+
+def fresh_teams(snap: DashSnapshot, now: float | None = None) -> frozenset[str]:
+    """The teams just made in which at most one word to all was said."""
+    now, out = time.time() if now is None else now, set()
+    for team, state in snap.team_states.items():
+        try:
+            made = datetime.fromisoformat(str(state.team.created)).timestamp()
+        except (AttributeError, ValueError):
+            continue
+        if now - made < FRESH and sum(m.receiver in EVERYONE for m in getattr(state, "said", None) or []) <= 1:
+            out.add(team)
+    return frozenset(out)

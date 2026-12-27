@@ -64,9 +64,10 @@ def tint(c: QColor, to: QColor, u: float) -> QColor:
 
 
 @functools.lru_cache(maxsize=2048)
-def tone(colour: str, n: int) -> QColor:
+def tone(colour: str, n: int, more: float = 0.0) -> QColor:
+    """One of the tones of a colour; more: lighter or darker altogether, in few steps (they are kept)."""
     c = QColor(colour)
-    u = LIT[n] - (PALER if n < 4 and c.red() + c.green() + c.blue() > PALE else 0.0)
+    u = clamp(LIT[n] - (PALER if n < 4 and c.red() + c.green() + c.blue() > PALE else 0.0) + more, -1.0, 1.0)
     return tint(c, QColor("#ffffff" if u > 0 else look.GROUND), abs(u))
 
 
@@ -109,19 +110,20 @@ def cell_at(ratio: float, scale: float = 1.0) -> float:
 
 def stamp(name: str, x: float, y: float, colour: str, *, t: float = 0.0, frame: int | None = None, flip: bool = False,
           built: float = 1.0, home: Callable[[int], Spot] | None = None, fall: float = 0.0, ratio: float = 1.0,
-          scale: float = 1.0) -> list[Square]:
+          scale: float = 1.0, more: float = 0.0, mixed: bool = False) -> list[Square]:
     """A picture on the place (x, y). built: how much of it is, 0 to 1, its squares coming from `home`, from below first;
     fall: how far it has fallen apart; frame: which one, else by the time t; ratio: the screen's pixels in one of ours; scale: of all of it, on a
-    small map."""
+    small map; more: lighter or darker, -1 to 1; mixed: built
+    from everywhere at once."""
     picture = pictures()[name]
     if built <= 0 or fall >= 1:
         return []
     cell, n, way = cell_at(ratio, scale), len(picture.bits), -1 if flip else 1
     shown = (math.floor(t * picture.fps) if frame is None else frame) % picture.frames
     x0, y0 = whole(x * ratio) / ratio, whole(y * ratio) / ratio  # all of it on whole pixels: it stays neat as it moves
-    out = []
+    out, more = [], round(more * 24) / 24
     for i, (column, row, tones, first, far) in enumerate(picture.bits):
-        u = 1.0 if built >= 1 else smooth((built - (0.72 * i / n + 0.28 * first) * 0.62) / 0.38)
+        u = 1.0 if built >= 1 else smooth((built - (first if mixed else 0.72 * i / n + 0.28 * first) * 0.62) / 0.38)
         n_tone = tones[shown]
         if u <= 0 or (u >= 1 and n_tone < 0):
             continue
@@ -136,5 +138,5 @@ def stamp(name: str, x: float, y: float, colour: str, *, t: float = 0.0, frame: 
             side = cell * ((1 - gone) / 0.45 if gone > 0.55 else 1)
             if side < 0.4:
                 continue
-        out.append(Square(px, py, side, tone(colour, n_tone if n_tone >= 0 else max(tones))))
+        out.append(Square(px, py, side, tone(colour, n_tone if n_tone >= 0 else max(tones), more)))
     return out

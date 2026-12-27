@@ -4,6 +4,7 @@ with the map, and what is left as it was without the switch."""
 import importlib
 import math
 import os
+from dataclasses import replace
 from itertools import combinations, pairwise
 
 import pytest
@@ -14,6 +15,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication
 
 from tabmancer.desktop import flowing, look, pixelflow
@@ -120,7 +122,7 @@ def test_the_same_two_speak_one_after_the_other_and_a_flood_stays_out(space):
     while space.flows.going:
         fly(space, 0.05)
         assert space.clock.at < 200
-    assert all(b.start - a.start > pixelflow.passes("plain", 0.35) for a, b in pairwise(going))
+    assert all(b.start - a.start > a.flow.passes for a, b in pairwise(going))
 
 
 def test_to_all_leaves_as_one_and_others_a_moment_apart(space):
@@ -291,3 +293,94 @@ def test_what_waited_while_the_space_was_hidden_is_not_played_late(space):
     space.clock.at += 600
     fly(space, 0.05)
     assert not space.flows.going
+
+
+class Scene:
+    """A small thing beside the messages, as pixelheads has them."""
+
+    def __init__(self):
+        self.stepped, self.drawn, self.moves = 0, [], True
+
+    def step(self, now):
+        self.stepped += 1
+
+    def busy(self):
+        return self.moves
+
+    def rects(self):
+        return [QRect(5, 5, 20, 20)]
+
+    def draw(self, p, now, over):
+        self.drawn.append(over)
+
+    def pose(self, key, q, now):
+        return replace(q, glad=1.0) if key == "shop/api" else q
+
+
+def test_a_scene_plays_beside_the_messages(space):
+    scene = Scene()
+    space.flows.scenes.append(scene)
+    assert space.flying(space.clock.at)
+    fly(space, 0.1)
+    space.grab()
+    assert scene.stepped > 3 and set(scene.drawn) == {True, False} and QRect(5, 5, 20, 20) in space.flight_rects()
+    q = space.pose_of(space.space.nodes["shop/api"], space.clock.at, 20.0)
+    assert space.flows.posed("shop/api", q, space.clock.at).glad == 1.0 and space.flows.posed("shop/ui", q, 0.0) is q
+    scene.moves = False
+    assert not space.flows.busy()
+
+
+def picking(space, *names):
+    """Pickers that would each always take the same way."""
+    asked = []
+    space.flows.pickers.clear()
+    for name in names:
+        space.flows.pickers.append(lambda a, b, said, now, name=name: asked.append(name) or (name, pixelflow.KINDS["answer"]))
+    return asked
+
+
+def test_a_special_way_is_taken_once_at_a_time_and_not_again_soon(space):
+    asked = picking(space, "one", "two")
+
+    def say(a="shop/lead", b="shop/api"):
+        space.send(a, b, Spoken(a, b))
+        return space.flows.going[-1]
+
+    first = say()
+    assert first.special == "one" and first.how is pixelflow.KINDS["answer"]
+    assert say("shop/api", "shop/lead").special == ""  # the way is taken, whichever way it goes
+    assert say("shop/ui", "blog/lead").special == "two"  # others have theirs, another one
+    fly(space, 8)
+    assert say().special == "" and len(asked) == 8  # each hears of every message
+    fly(space, flowing.ANYWHERE)
+    assert say().special == "two" and say("shop/ui", "blog/lead").special == "one"  # each new to these two
+    fly(space, flowing.ANYWHERE)
+    assert say().special == ""
+    fly(space, flowing.AGAIN)
+    assert say().special == "one"
+
+
+def test_what_shows_how_things_stand_comes_each_time(space):
+    picking(space, "one")
+    space.flows.telling.add("one")
+    for _ in range(3):
+        space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api"))
+        assert space.flows.going[-1].special == "one"
+        fly(space, 8)
+
+
+def test_no_special_way_when_turned_off_or_with_motion_reduced(space):
+    picking(space, "one")
+    assert flowing.specials_on() and flowing.set_specials(False) and not flowing.specials_on()
+    space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api"))
+    assert flowing.set_specials(True) and space.flows.going[-1].special == ""
+    space.mode = "calm"
+    space.send("shop/lead", "shop/ui", Spoken("shop/lead", "shop/ui"))
+    assert space.flows.going[-1].special == ""
+
+
+def test_a_word_to_all_goes_the_same_special_way_to_each(space):
+    asked, to = picking(space, "one"), ["shop/api", "shop/ui", "blog/lead"]
+    for nth, b in enumerate(to):
+        space.send("shop/lead", b, Spoken("shop/lead", b, "all", 0.5, len(to), nth))
+    assert [g.special for g in space.flows.going] == ["one"] * 3 and asked == ["one"]
