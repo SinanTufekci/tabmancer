@@ -16,13 +16,15 @@
   how much ran each day and small ads that do not repeat; and as a mixtape whose label Bit writes by hand, your sessions singing
   out of the two speakers; and as a match on television, this week against the last, the score in tokens.
 - **Wrapped's first four films are drawn finer.** In the sky each day has its own colour, those who worked leave clouds in theirs, and the
-  team is seen from another side each time. On the card each number flies into its row, and the room's light goes from noon to night.
+  team is seen from another side each time; its messages are the same small squares as in Space. On the card each number flies into its row, and the room's light goes from noon to night.
   In Bit's game each day is its own ground, from sand to snow, everyone has legs to walk on, and the picture runs on from scene to scene
   where it went dark. On the posters each page has a colour of its own, and the first number is as large as its page.
 - **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
   question turns back once and waits, an answer comes back quicker with a loop, `done` bursts open over the listener, trouble
   comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and leave from the ring round `you`, which comes apart and grows again.
   An answer waits until its question is heard.
+- **The conversation in the List's preview moves too.** A message that comes while you look at its team runs once along its own row,
+  slim and quick, and leaves its arrow; its words are there from the first moment. With motion reduced the arrow just stands there.
 - **Now and then a message becomes something small on its way**: work that is done a flag, and a cup when it is committed too; a long
   report a train; an answer the piece of a puzzle that fits its question; trouble a bug; work handed over a box that one
   pushes and the other pulls; two who talk back and forth play ping-pong, and three short words in a row are a snake. Not for each

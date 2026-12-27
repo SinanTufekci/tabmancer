@@ -222,7 +222,8 @@ transcripts to draw the Team panel:
   are there, not over the picture);
 - under it, the conversation as lanes: a lane for each member (yours on the left), and for
   each message an arrow from the sender's lane to the receiver's, with what it said over it.
-  A message still on its way is a dashed arrow, and a new day is named.
+  A message still on its way is a dashed arrow, and a new day is named. One that comes while you look
+  runs along its row once, as a small body of squares, and leaves its arrow behind.
 
 ### Mixing Claude Code and Antigravity (`@agy`)
 
